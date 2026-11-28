@@ -19,6 +19,7 @@ import { createLogger } from "../config/logger";
 import { DomainError } from "../errors";
 import { assertRetentionExpired } from "../services/retention.service";
 import { recordAudit } from "../services/audit.service";
+import { recordBillPostedFirstAction } from "../services/growth/activation-ledger";
 import { emitDomainEventInTx } from "../platform/event-outbox";
 import {
   assertTransition,
@@ -400,6 +401,10 @@ export function registerBillPayRoutes(app: Express) {
         });
         return { gate, entryId: posted.entry.id };
       });
+      // C2 growth ledger: the first bill actually posted (final approval, journal written) is
+      // first-eligible-action evidence. Opening-balance bills (origin "import") are excluded. Recorded
+      // after commit; never throws.
+      if (outcome.gate.final) await recordBillPostedFirstAction(bill, actor.id);
       await recordAudit({
         userId: actor.id,
         companyId: bill.company_id,
@@ -651,10 +656,7 @@ export function registerBillPayRoutes(app: Express) {
         // FTA 5-year retention: use bill_date (document date), not created_at.
         // The generated retention_expires_at column uses created_at; we override
         // here so the guard reflects when the document was issued, not entered.
-        assertRetentionExpired(
-          { createdAt: bill.bill_date as string },
-          "Vendor bill"
-        );
+        assertRetentionExpired({ createdAt: bill.bill_date as string }, "Vendor bill");
       }
       await pool.query("DELETE FROM vendor_bills WHERE id = $1 AND company_id = $2", [
         bill.id,

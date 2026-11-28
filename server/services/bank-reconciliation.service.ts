@@ -41,6 +41,7 @@ import { assertPeriodNotLocked } from "./period-lock.service";
 import { controlAccountsAmong } from "../ledger/control-accounts";
 import { has, resolve } from "../platform/service-registry";
 import { createLogger } from "../config/logger";
+import { recordFirstActionSafe } from "./growth/activation-ledger";
 import { ACCOUNT_CODES } from "../constants";
 import { fromFils, mulRate, toFils } from "../../shared/money";
 import {
@@ -873,6 +874,78 @@ async function assertMatchable(txn: BankTransaction): Promise<void> {
  * is already matched to the same target or the idempotency key was used before.
  */
 export async function applyMatch(input: ApplyMatchInput): Promise<ApplyMatchResult> {
+  const result = await applyMatchCore(input);
+  if (result.status === "applied") await growthFirstReconciliation(input, result);
+  return result;
+}
+
+/**
+ * C2 growth ledger: the first reconciled bank item (committed, status applied) is first-eligible-action
+ * evidence. A match that settles only imported opening-balance documents or an opening journal is
+ * excluded. Runs after the match committed; never throws.
+ */
+async function growthFirstReconciliation(
+  input: Pick<ApplyMatchInput, "companyId" | "transactionId" | "actorId">,
+  result: ApplyMatchResult
+): Promise<void> {
+  try {
+    const live = result.matches.filter((m) => m.status === "active");
+    if (live.length === 0) return;
+    let allOpening = true;
+    for (const m of live) {
+      if (!(await isOpeningBalanceTarget(input.companyId, m.targetType, m.targetId))) {
+        allOpening = false;
+        break;
+      }
+    }
+    if (allOpening) return;
+    await recordFirstActionSafe({
+      companyId: input.companyId,
+      source: "bank_reconciled",
+      sourceRef: input.transactionId,
+      actor: input.actorId,
+    });
+  } catch (err) {
+    log.error(
+      { err: err instanceof Error ? err.message : String(err) },
+      "Growth first-action check failed after reconciliation; continuing"
+    );
+  }
+}
+
+/** True when a match target is an imported opening-balance document or opening journal. */
+async function isOpeningBalanceTarget(
+  companyId: string,
+  targetType: string,
+  targetId: string | null
+): Promise<boolean> {
+  if (!targetId || !UUID_RE.test(targetId)) return false;
+  if (targetType === "journal") {
+    const { rows } = await pool.query(
+      `SELECT 1 FROM journal_entries WHERE id = $1 AND company_id = $2 AND entry_kind = 'opening' LIMIT 1`,
+      [targetId, companyId]
+    );
+    return rows.length > 0;
+  }
+  if (targetType === "invoice") {
+    const { rows } = await pool.query(
+      `SELECT 1 FROM journal_entries WHERE company_id = $1 AND source = 'invoice'
+          AND source_id::text = $2 AND entry_kind = 'opening' LIMIT 1`,
+      [companyId, targetId]
+    );
+    return rows.length > 0;
+  }
+  if (targetType === "bill") {
+    const { rows } = await pool.query(
+      `SELECT 1 FROM vendor_bills WHERE id = $1 AND company_id = $2 AND origin = 'import' LIMIT 1`,
+      [targetId, companyId]
+    );
+    return rows.length > 0;
+  }
+  return false;
+}
+
+async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult> {
   const { companyId, transactionId, actorId, target } = input;
   if (input.idempotencyKey) {
     const prior = await findByIdempotencyKey(companyId, input.idempotencyKey);
@@ -1510,12 +1583,14 @@ export async function confirmPendingEntry(input: {
   await audit(input, "bank.reconcile_confirm_entry", {
     after: { journalEntryId: pending.journalEntryId },
   });
-  return {
+  const confirmed: ApplyMatchResult = {
     status: "applied",
     transaction: result.updated,
     matches: [result.m],
     journalEntryIds: [pending.journalEntryId],
   };
+  await growthFirstReconciliation(input, confirmed);
+  return confirmed;
 }
 
 // ─── Unmatch (R06-02) ──────────────────────────────────────────────────────

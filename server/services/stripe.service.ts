@@ -14,6 +14,7 @@ import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { getEnv } from "../config/env";
 import { recordGrowthEventSafe } from "./growth/activation-ledger";
+import { recordEntityLostSafe, recordPaymentRefundedSafe } from "./growth/payment-sources";
 import { pq } from "./connectors/pq";
 import { DomainError, errorMessage } from "../errors";
 import { enqueueEmail } from "../outbox";
@@ -394,6 +395,10 @@ async function dispatchWebhookEvent(event: Stripe.Event): Promise<void> {
       await handlePaymentFailed(event.data.object as Stripe.Invoice);
       break;
     }
+    case "charge.refunded": {
+      await handleChargeRefunded(event.data.object as Stripe.Charge, event.created);
+      break;
+    }
     default:
       log.info({ type: event.type }, "Unhandled Stripe event type");
   }
@@ -685,6 +690,16 @@ async function handleSubscriptionDeleted(sub: Stripe.Subscription): Promise<void
 
   if (downgraded) {
     log.info({ companyId: subscription.companyId }, "Subscription cancelled, downgraded to free");
+    // C2 growth ledger: the paying subscription ended and the company fell to free, so no payer
+    // remains. Keyed on the Stripe subscription id (replays collapse); never throws.
+    const endedAt = sub.ended_at ?? sub.canceled_at;
+    await recordEntityLostSafe({
+      companyId: subscription.companyId,
+      source: "stripe",
+      sourceRef: sub.id,
+      occurredAt: endedAt ? new Date(endedAt * 1000) : new Date(),
+      actor: "stripe-webhook",
+    });
   }
 }
 
@@ -817,8 +832,37 @@ async function handleInvoicePaid(invoice: Stripe.Invoice): Promise<void> {
       sourceRef: invoice.id,
       occurredAt: paidAt ? new Date(paidAt * 1000) : new Date(),
       actor: "stripe-webhook",
+      amountFils: invoice.amount_paid ?? invoice.total ?? null,
     });
   }
+}
+
+/**
+ * C2 growth ledger: a FULL refund of a subscription invoice reverses its payment evidence. Stripe
+ * sets `charge.refunded` only when the charge is fully refunded, so partial refunds are ignored.
+ * The refund is matched to the activation's payment by the Stripe invoice id.
+ */
+async function handleChargeRefunded(charge: Stripe.Charge, eventCreated: number): Promise<void> {
+  if (!charge.refunded) return;
+  const rawInvoice = (charge as unknown as { invoice?: string | { id?: string } | null }).invoice;
+  const invoiceId = typeof rawInvoice === "string" ? rawInvoice : (rawInvoice?.id ?? null);
+  if (!invoiceId) {
+    log.warn({ chargeId: charge.id }, "Refunded charge has no invoice; growth ledger not updated");
+    return;
+  }
+  const { rows } = await pq<{ company_id: string }>(
+    `SELECT company_id FROM billing_documents WHERE stripe_invoice_id = $1 LIMIT 1`,
+    [invoiceId]
+  );
+  if (!rows[0]) return;
+  await recordPaymentRefundedSafe({
+    companyId: rows[0].company_id,
+    source: "stripe",
+    paymentRef: invoiceId,
+    occurredAt: new Date(eventCreated * 1000),
+    amountFils: charge.amount_refunded ?? null,
+    actor: "stripe-webhook",
+  });
 }
 
 const DUNNING_COPY = [
