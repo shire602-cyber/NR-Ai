@@ -5,6 +5,7 @@
  * Nothing here claims an email, e-signature or FTA submission that did not
  * happen — the API reports those as in-app / requires_external / manual.
  */
+import { uaeToday } from "@shared/uae-date";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
@@ -114,7 +115,7 @@ const LINK_STATUS_KEYS: Dict = {
   declined: "firm.linkDeclined",
 };
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => uaeToday();
 
 function ClientPicker({
   clients,
