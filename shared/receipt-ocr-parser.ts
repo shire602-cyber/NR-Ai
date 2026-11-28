@@ -2,6 +2,13 @@ import { normalizeForLabelMatching } from "./arabic-text";
 import { uaeToday } from "./uae-date";
 import { roundHalfUp } from "./money";
 import {
+  isChangeOrRefundLine,
+  readNetTotalFils,
+  readPaidCandidatesFils,
+  readTenderMinusChangeFils,
+  resolveNetTotalFils,
+} from "./receipt-tender";
+import {
   amountMismatchMessage,
   hasVatFigure,
   reconcileReceiptAmounts,
@@ -389,6 +396,8 @@ function readZeroVatLines(
 function findLargestLikelyAmount(lines: string[]): number {
   const amounts: number[] = [];
   for (const line of lines) {
+    // A Change / Refund line is money handed back, never the receipt's total.
+    if (isChangeOrRefundLine(line)) continue;
     const hasAmountSignal =
       /\b(aed|dhs?|total|amount|payable|cash|card|vat|tax)\b|درهم|د\.\s?إ|د\.\s?ا|الاجمالي|اجمالي|المبلغ|ضريبة/i.test(
         line
@@ -504,22 +513,26 @@ export function parseReceiptOcrText(
   // A Grand Total / Net Payable / Total Due line is the receipt's total even when a Sub Total, Net
   // Total or plain Total line comes first. "Sub Total", "Net Total" and totals "before tax",
   // "excluding VAT" or "exclusive of VAT" (English and Arabic) are net figures, never the total.
-  const printedTotal = findFirstAmount(matchText, [
+  const labelledTotal = findFirstAmount(matchText, [
     /\b(?:grand\s+total|net\s+payable|total\s+due)\b(?!\s*(?:vat|tax|gst)\b)[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi,
     new RegExp(
-      String.raw`(?<!\b(?:sub|net)[ \t]*)\b(?:amount\s+due|balance\s+due|total\s+amount|total)\b(?!\s*\(?\s*(?:(?:vat|tax|gst|before|${EX_WORDS})\b|${EX_VAT}))[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})`,
+      String.raw`(?<!\b(?:sub|net)[ \t]*)\b(?:amount\s+due|balance\s+due|total\s+amount|total)\b(?!\s*\(?\s*(?:(?:vat|tax|gst|before|change|refund|items?|qty|quantity|savings?|discount|points?|${EX_WORDS})\b|${EX_VAT}))[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})`,
       "gi"
     ),
+    // "صافي المبلغ" / "صافي الاجمالي" (net amount) are Net Total lines, read below, not the total.
     new RegExp(
-      `(?:المبلغ الاجمالي|الاجمالي الكلي|المجموع الكلي|المبلغ المستحق|صافي المبلغ|الاجمالي|اجمالي المبلغ|اجمالي)(?!\\s*(?:الفرعي|الضريبه|الضريبة|ضريبة|قبل|بدون|دون|غير\\s+شامل))[^\\d-]{0,30}${AMT}`,
+      `(?<!صافي\\s+(?:ال)?)(?:المبلغ الاجمالي|الاجمالي الكلي|المجموع الكلي|المبلغ المستحق|الاجمالي|اجمالي المبلغ|اجمالي)(?!\\s*(?:الفرعي|الضريبه|الضريبة|ضريبة|قبل|بدون|دون|غير\\s+شامل))[^\\d-]{0,30}${AMT}`,
       "g"
     ),
+  ]);
+  // Last resort: a currency-led amount ("AED 105.00") or a number before the Arabic total label.
+  const trailingTotalPatterns = [
     /\b(?:AED|DHS?|USD|EUR|GBP|SAR)\s*(-?\d[\d,]*\.?\d{0,2})\s*(?:grand\s+total|net\s+payable|total)?\b/gi,
     new RegExp(
       `(\\d[\\d,]*\\.?\\d{0,2})\\s*${CUR}?\\s*(?:المبلغ الاجمالي|الاجمالي الكلي|المجموع الكلي|الاجمالي|اجمالي)(?!\\s*(?:الفرعي|الضريبه|الضريبة|ضريبة|قبل|بدون|دون))`,
       "g"
     ),
-  ]);
+  ];
   const subtotal = findFirstAmount(matchText, [
     new RegExp(
       String.raw`\b(?:sub\s*total|subtotal|(?:amount|total)\s+before\s+(?:vat|tax)|net\s+amount|taxable\s+amount|${EX_VAT})[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})`,
@@ -564,11 +577,34 @@ export function parseReceiptOcrText(
     }
   }
 
+  // No labelled total line. A labelled Net Total (no Sub Total) is then the receipt's only total
+  // line: it is the VAT-inclusive total, unless Net Total + VAT is exactly what was paid on a
+  // tender-labelled line (cash/card/paid, less any Change line), in which case it is the net.
+  // Otherwise fall back to the currency-led / number-first patterns.
+  let printedTotal = labelledTotal;
+  let netTotalReading = 0;
+  if (printedTotal === 0) {
+    const netFils = subtotal === 0 ? readNetTotalFils(lines) : null;
+    if (netFils !== null) {
+      netTotalReading =
+        resolveNetTotalFils(
+          netFils,
+          Math.round(readVatAmount * 100),
+          readPaidCandidatesFils(lines)
+        ) / 100;
+    } else if (readTenderMinusChangeFils(lines) === 0) {
+      // (With a tender and a Change line the paid amount below is the total, not a stray "AED 200".)
+      printedTotal = findFirstAmount(matchText, trailingTotalPatterns);
+    }
+  }
+
   // A Sub Total with VAT and no total line is the net: total = sub + VAT (flagged below).
   const totalFromSubtotal =
     printedTotal === 0 && subtotal > 0 && readVatAmount > 0 ? round2(subtotal + readVatAmount) : 0;
-  const total = printedTotal || totalFromSubtotal;
-  const readTotal = total || findLargestLikelyAmount(lines);
+  const total = printedTotal || netTotalReading || totalFromSubtotal;
+  // No total line at all: what was paid (tendered minus change) before the largest amount.
+  const readTotal =
+    total || readTenderMinusChangeFils(lines) / 100 || findLargestLikelyAmount(lines);
   const feesInTotal = feeTotal > 0 && (readTotal === 0 || readTotal > feeTotal) ? feeTotal : 0;
 
   // A VAT line that prints zero ("VAT 0% AED 0.00", "VAT 0.00") is a read figure, not a missing

@@ -1,0 +1,128 @@
+import { tryToFils } from "./money";
+
+// Label-anchored readers for the "Net Total" line and for the TENDER lines (cash, card, paid ...)
+// and Change/Refund lines of a receipt. A figure is only ever read from the line that carries the
+// label, and only when the rest of that line is exactly one whole amount token: an item, discount,
+// reference, phone or invoice number on a neighbouring line is never matched. All comparisons are
+// in integer fils. Lines are the parser's normalised lines (ASCII digits, base Arabic letters).
+
+const LINE_START = String.raw`^[ \t*#\-•|:]*`;
+const CUR_WORDS = /(?:AED|DHS?|USD|EUR|GBP|SAR|د\.?إ|د\.?ا|درهم)/gi;
+
+// "Net Total" (and the Arabic net amount) as the line's own label. "Sub Total", "Total Net" and
+// totals that merely contain the words are not this label.
+const NET_TOTAL_LABEL = new RegExp(
+  `${LINE_START}(?:net[ \\t]+total|صافي[ \\t]+(?:الاجمالي|المبلغ|المجموع))[ \\t:]*`,
+  "i"
+);
+
+const TENDER_WORD = String.raw`(?:cash|card|visa|master[ \t]*card|amex|apple[ \t]*pay|google[ \t]*pay|samsung[ \t]*pay|debit|credit|paid|payment|tendered|received|mada)`;
+const TENDER_LABEL = new RegExp(
+  `${LINE_START}(?:` +
+    String.raw`(?:(?:total|amount|grand)[ \t]+)*${TENDER_WORD}(?:[ \t]+(?:${TENDER_WORD}|total|amount|by[ \t]+${TENDER_WORD}))*` +
+    "|" +
+    String.raw`(?:(?:الاجمالي|اجمالي|المبلغ|المجموع)[ \t]+)?(?:نقدا|نقد|بطاقة|بطاقه|فيزا|ماستر|مدفوع|المدفوع|المبلغ المدفوع)(?:[ \t]+(?:الاجمالي|اجمالي|المدفوع))?` +
+    `)[ \\t:]*`,
+  "i"
+);
+
+// Change handed back, and refunds: never a total.
+const CHANGE_LABEL = new RegExp(
+  `${LINE_START}(?:(?:total|cash|your|customer)[ \\t]+)?(?:change(?:[ \\t]+due)?|refund(?:ed)?|balance[ \\t]+returned)[ \\t:]*` +
+    "|" +
+    `${LINE_START}(?:الباقي|الباقي للعميل|المبلغ المسترد|المسترد)[ \\t:]*`,
+  "i"
+);
+
+/** One whole amount token ("105", "105.00", "1,050.50", "105,00") in fils, else null. */
+function wholeAmountFils(token: string): number | null {
+  const t = token.trim();
+  let normalised: string;
+  if (/^\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$/.test(t)) normalised = t.replace(/,/g, "");
+  else if (/^\d+(?:[.,]\d{1,2})?$/.test(t)) normalised = t.replace(",", ".");
+  else return null;
+  return tryToFils(normalised);
+}
+
+/** The amount on a labelled line (or, when the label stands alone, on a bare-amount next line). */
+function labelledAmountFils(
+  line: string,
+  label: RegExp,
+  nextLine: string | undefined
+): number | null {
+  const m = label.exec(line);
+  if (!m) return null;
+  const rest = line
+    .slice(m[0].length)
+    .replace(CUR_WORDS, " ")
+    .replace(/\*{2,}[ \t]*\d{2,4}/g, " ")
+    .replace(/[؀-ۿ:()]+/g, " ")
+    .trim();
+  if (rest) return wholeAmountFils(rest);
+  if (nextLine === undefined) return null;
+  const next = nextLine.replace(CUR_WORDS, " ").trim();
+  return wholeAmountFils(next);
+}
+
+/** The labelled "Net Total" amount in fils, or null when there is no such line or its figure is unclear. */
+export function readNetTotalFils(lines: string[]): number | null {
+  for (let i = 0; i < lines.length; i++) {
+    if (!NET_TOTAL_LABEL.test(lines[i])) continue;
+    const fils = labelledAmountFils(lines[i], NET_TOTAL_LABEL, lines[i + 1]);
+    return fils !== null && fils > 0 ? fils : null;
+  }
+  return null;
+}
+
+/**
+ * The amounts the customer paid, in fils, read only from tender-labelled lines. With a Change line
+ * the paid amount is tendered minus change (a single figure); otherwise each tender line and their
+ * sum are candidates (cash plus card). Empty when there is no tender line.
+ */
+export function readPaidCandidatesFils(lines: string[]): number[] {
+  const tenders: number[] = [];
+  let change: number | null = null;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (CHANGE_LABEL.test(line)) {
+      if (change === null) change = labelledAmountFils(line, CHANGE_LABEL, lines[i + 1]);
+      continue;
+    }
+    if (!TENDER_LABEL.test(line)) continue;
+    const fils = labelledAmountFils(line, TENDER_LABEL, undefined);
+    if (fils !== null && fils > 0) tenders.push(fils);
+  }
+  if (tenders.length === 0) return [];
+  const sum = tenders.reduce((a, b) => a + b, 0);
+  if (change !== null) return sum - change > 0 ? [sum - change] : [];
+  return Array.from(new Set([...tenders, sum]));
+}
+
+/** Tendered minus change, in fils, when both a tender line and a Change line are printed; else 0. */
+export function readTenderMinusChangeFils(lines: string[]): number {
+  let hasChange = false;
+  for (const line of lines) {
+    if (CHANGE_LABEL.test(line)) hasChange = true;
+  }
+  if (!hasChange) return 0;
+  const paid = readPaidCandidatesFils(lines);
+  return paid.length === 1 ? paid[0] : 0;
+}
+
+/** True for a Change / Refund line: its figure is never a total. */
+export function isChangeOrRefundLine(line: string): boolean {
+  return CHANGE_LABEL.test(line);
+}
+
+/**
+ * What a Net Total line means. With VAT on the receipt, a Net Total that, plus VAT, is exactly what
+ * was paid is the net (total = Net Total + VAT); otherwise it is the VAT-inclusive total itself.
+ */
+export function resolveNetTotalFils(
+  netFils: number,
+  vatFils: number,
+  paidCandidates: number[]
+): number {
+  if (vatFils > 0 && paidCandidates.includes(netFils + vatFils)) return netFils + vatFils;
+  return netFils;
+}
