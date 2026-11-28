@@ -1,3 +1,4 @@
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { invoiceRowActions } from "@/lib/invoice-row-actions";
 import { T } from "@/components/layout/T";
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from "react";
@@ -7,7 +8,8 @@ import { useForm, useFieldArray, type UseFormReturn } from "react-hook-form";
 import type { TermsFormShape } from "@/components/invoices/InvoiceTermsFields";
 import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
-import { format, startOfDay } from "date-fns";
+import { format } from "date-fns";
+import { uaeToday } from "@shared/uae-date";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -582,7 +584,7 @@ export default function Invoices() {
     defaultValues: {
       companyId: selectedCompanyId || "",
       ...BLANK_HEADER,
-      date: new Date(),
+      date: uaeTodayAsLocalDate(),
       currency: baseCurrency,
       lines: [blankLine()],
     },
@@ -697,7 +699,7 @@ export default function Invoices() {
     form.reset({
       companyId: selectedCompanyId,
       ...BLANK_HEADER,
-      date: new Date(),
+      date: uaeTodayAsLocalDate(),
       currency: baseCurrency,
       exchangeRate: "",
       lines: [blankLine()],
@@ -733,7 +735,7 @@ export default function Invoices() {
       form.reset({
         companyId: selectedCompanyId,
         ...BLANK_HEADER,
-        date: new Date(),
+        date: uaeTodayAsLocalDate(),
         currency: baseCurrency,
         lines: [blankLine()],
       });
@@ -761,7 +763,7 @@ export default function Invoices() {
       form.reset({
         companyId: selectedCompanyId,
         ...BLANK_HEADER,
-        date: new Date(),
+        date: uaeTodayAsLocalDate(),
         currency: baseCurrency,
         lines: [blankLine()],
       });
@@ -1116,7 +1118,7 @@ export default function Invoices() {
     form.reset({
       companyId: selectedCompanyId,
       ...BLANK_HEADER,
-      date: new Date(),
+      date: uaeTodayAsLocalDate(),
       currency: baseCurrency,
       exchangeRate: "",
       lines: [blankLine()],
@@ -3645,7 +3647,7 @@ function InvoiceStatusTiles({
       overdue: t["invoices.statusFilter.overdue"],
       paid: t["invoices.statusFilter.paid"],
     };
-    return computeInvoiceTiles(all, startOfDay(new Date())).map((b) => ({
+    return computeInvoiceTiles(all, uaeToday()).map((b) => ({
       ...b,
       label: labels[b.key],
     }));
