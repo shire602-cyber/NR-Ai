@@ -1115,6 +1115,6 @@
   "serverErrors.FX_RECONCILIATION_UNSUPPORTED": "لا يمكن تسوية هذا الحساب بعملة أجنبية حاليًا لأن بعض قيود الدفتر عليه لا تحمل مبلغًا بعملة الحساب. صحّح هذه القيود ثم أعد التسوية، أو استخدم كشفًا بالعملة الأساسية.",
   "serverErrors.FAF_RANGE_TOO_LONG": "يغطي ملف التدقيق للهيئة الاتحادية للضرائب 366 يومًا كحد أقصى. اختر نطاق تواريخ أقصر.",
   "serverErrors.INVALID_RANGE": "يجب أن يكون تاريخ البداية في أو قبل تاريخ النهاية.",
-  "serverErrors.PAYMENT_REFERENCE_REUSED": "سبق تسجيل مرجع الدفعة هذا لشركة أو مبلغ مختلف.",
-  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "يجب أن تكون كل شركة مشمولة عميلًا لدى المكتب."
+  "serverErrors.PAYMENT_REFERENCE_REUSED": "استخدم مرجع دفعة جديدًا؛ فقد سبق تسجيل هذا المرجع لشركة أخرى أو بمبلغ مختلف.",
+  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "أضف كل شركة مشمولة كعميل لدى المكتب أولًا."
 }

@@ -1115,6 +1115,6 @@
   "serverErrors.FX_RECONCILIATION_UNSUPPORTED": "This foreign-currency account cannot be reconciled yet because some ledger entries on it have no amount in the account currency. Reconcile it after correcting those entries, or use a base-currency statement.",
   "serverErrors.FAF_RANGE_TOO_LONG": "The FTA audit file covers at most 366 days. Choose a shorter date range.",
   "serverErrors.INVALID_RANGE": "The start date must be on or before the end date.",
-  "serverErrors.PAYMENT_REFERENCE_REUSED": "This payment reference was already recorded for a different company or amount.",
-  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "Every covered company must be a client of the firm."
+  "serverErrors.PAYMENT_REFERENCE_REUSED": "Use a new payment reference — this one was already recorded for a different company or amount.",
+  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "Add every covered company as a client of the firm first."
 }
