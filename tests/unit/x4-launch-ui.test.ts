@@ -27,6 +27,7 @@ import {
   editorPage,
 } from "./helpers/form-harness";
 import { loadLocale } from "../../client/src/lib/i18n";
+import { dubaiToday } from "../helpers/dates";
 
 vi.mock("../../client/src/lib/queryClient", () => formHarnessQueryClientMock());
 vi.mock("../../client/src/hooks/useDefaultCompany", () => formHarnessCompanyMock());
@@ -314,7 +315,7 @@ describe("[X4][J3] budget detail", () => {
 });
 
 describe("[X4][J3] corporate tax: record as filed", () => {
-  it("asks for confirmation with the EmaraTax reference and date before filing", async () => {
+  async function fileReturnAndGetBody(): Promise<Record<string, unknown>> {
     const id = "r0000000-0000-4000-8000-000000000001";
     setFixtures({
       [`/api/companies/${COMPANY_ID}/corporate-tax/returns`]: [
@@ -352,10 +353,26 @@ describe("[X4][J3] corporate tax: record as filed", () => {
     await click(confirm);
     const calls = apiCalls("POST").filter((c) => c.url.endsWith(`/returns/${id}/transition`));
     expect(calls).toHaveLength(1);
-    expect(calls[0].body).toMatchObject({
+    return calls[0].body as Record<string, unknown>;
+  }
+
+  it("asks for confirmation with the EmaraTax reference and date before filing", async () => {
+    const body = await fileReturnAndGetBody();
+    expect(body).toMatchObject({
       to: "filed",
       filingReference: "FTA-CT-2026-001",
-      filedOn: new Date().toISOString().slice(0, 10),
+      filedOn: dubaiToday(),
     });
+  });
+
+  it("defaults the filing date to the Dubai day, not the UTC day (20:30Z is already tomorrow in Dubai)", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-11-28T20:30:00Z"));
+      const body = await fileReturnAndGetBody();
+      expect(body.filedOn).toBe("2026-11-29");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -3,6 +3,7 @@
  * manual elimination journals for the management consolidation. The server enforces access
  * (every member must be accessible; managing needs company-settings rights on the parent).
  */
+import { uaeToday } from "@shared/uae-date";
 import { DatePicker } from "@/components/ui/date-picker";
 import { accountDisplayName } from "@/lib/account-name";
 import { useState } from "react";
@@ -194,7 +195,7 @@ export default function CompanyGroups() {
   const [mapB, setMapB] = useState({ companyId: "", accountId: "" });
 
   // Manual elimination (two lines)
-  const [elDate, setElDate] = useState(new Date().toISOString().slice(0, 10));
+  const [elDate, setElDate] = useState(uaeToday());
   const [elMemo, setElMemo] = useState("");
   const [elAmount, setElAmount] = useState("");
   const [elDr, setElDr] = useState({ companyId: "", accountId: "" });

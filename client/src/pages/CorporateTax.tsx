@@ -21,6 +21,7 @@ import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { uaeToday } from "@shared/uae-date";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -333,7 +334,7 @@ export default function CorporateTax() {
 
   // "Record as filed" dialog (X4/J3): confirmation, EmaraTax reference and filing date,
   // and an audited soft-lock override reason when the provision lands in a closed period.
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = uaeToday();
   const [fileTarget, setFileTarget] = useState<CorporateTaxReturn | null>(null);
   const [filingReference, setFilingReference] = useState("");
   const [filedOn, setFiledOn] = useState(todayIso);

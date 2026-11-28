@@ -1,3 +1,4 @@
+import { uaeToday } from "@shared/uae-date";
 import { errorHeading } from "@/lib/error-heading";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
@@ -125,7 +126,7 @@ export function RunsTab({ companyId }: { companyId: string }) {
   const [year, setYear] = useState(String(new Date().getFullYear()));
   const [payRun, setPayRun] = useState<PayrollRun | null>(null);
   const [payAccount, setPayAccount] = useState("");
-  const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10));
+  const [payDate, setPayDate] = useState(uaeToday());
   const [reverseRun, setReverseRun] = useState<{
     run: PayrollRun;
     action: "unpay" | "unapprove";
