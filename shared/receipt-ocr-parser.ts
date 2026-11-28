@@ -2,11 +2,15 @@ import { normalizeForLabelMatching } from "./arabic-text";
 import { uaeToday } from "./uae-date";
 import { roundHalfUp } from "./money";
 import {
+  hasChangeLine,
   isChangeOrRefundLine,
+  readBareAmountCandidatesFils,
   readNetTotalFils,
   readPaidCandidatesFils,
   readTenderMinusChangeFils,
   resolveNetTotalFils,
+  tenderExceedsFils,
+  vatImplausibleForTotalFils,
 } from "./receipt-tender";
 import {
   amountMismatchMessage,
@@ -513,7 +517,18 @@ export function parseReceiptOcrText(
   // A Grand Total / Net Payable / Total Due line is the receipt's total even when a Sub Total, Net
   // Total or plain Total line comes first. "Sub Total", "Net Total" and totals "before tax",
   // "excluding VAT" or "exclusive of VAT" (English and Arabic) are net figures, never the total.
-  const labelledTotal = findFirstAmount(matchText, [
+  // "Total Paid / Total Tendered 200" beside a Change line is what was handed over, not the total.
+  const totalSearchText = hasChangeLine(lines)
+    ? lines
+        .filter(
+          (l) =>
+            !/^[ \t*#\-•|:]*total[ \t]+(?:paid|tendered|cash|card|received|amount[ \t]+paid)\b/i.test(
+              l
+            )
+        )
+        .join("\n")
+    : matchText;
+  const labelledTotal = findFirstAmount(totalSearchText, [
     /\b(?:grand\s+total|net\s+payable|total\s+due)\b(?!\s*(?:vat|tax|gst)\b)[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi,
     new RegExp(
       String.raw`(?<!\b(?:sub|net)[ \t]*)\b(?:amount\s+due|balance\s+due|total\s+amount|total)\b(?!\s*\(?\s*(?:(?:vat|tax|gst|before|change|refund|items?|qty|quantity|savings?|discount|points?|${EX_WORDS})\b|${EX_VAT}))[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})`,
@@ -583,15 +598,21 @@ export function parseReceiptOcrText(
   // Otherwise fall back to the currency-led / number-first patterns.
   let printedTotal = labelledTotal;
   let netTotalReading = 0;
+  let tenderReviewNote = "";
   if (printedTotal === 0) {
     const netFils = subtotal === 0 ? readNetTotalFils(lines) : null;
     if (netFils !== null) {
-      netTotalReading =
-        resolveNetTotalFils(
-          netFils,
-          Math.round(readVatAmount * 100),
-          readPaidCandidatesFils(lines)
-        ) / 100;
+      const vatFils = Math.round(readVatAmount * 100);
+      const resolvedFils = resolveNetTotalFils(netFils, vatFils, [
+        ...readPaidCandidatesFils(lines),
+        ...readBareAmountCandidatesFils(lines),
+      ]);
+      netTotalReading = resolvedFils / 100;
+      // A tender above Net Total + VAT with no Change line (tip, delivery, service charge,
+      // rounding, gift or loyalty card): the Net Total is not confirmed, so it goes to review.
+      if (vatFils > 0 && resolvedFils === netFils && tenderExceedsFils(lines, netFils + vatFils)) {
+        tenderReviewNote = `A tender line is larger than Net Total ${(netFils / 100).toFixed(2)} + VAT ${readVatAmount.toFixed(2)} and no Change line is printed (a tip, delivery or service charge, rounding or a gift or loyalty card?). The Net Total was used; check the total against the receipt.`;
+      }
     } else if (readTenderMinusChangeFils(lines) === 0) {
       // (With a tender and a Change line the paid amount below is the total, not a stray "AED 200".)
       printedTotal = findFirstAmount(matchText, trailingTotalPatterns);
@@ -603,8 +624,15 @@ export function parseReceiptOcrText(
     printedTotal === 0 && subtotal > 0 && readVatAmount > 0 ? round2(subtotal + readVatAmount) : 0;
   const total = printedTotal || netTotalReading || totalFromSubtotal;
   // No total line at all: what was paid (tendered minus change) before the largest amount.
-  const readTotal =
-    total || readTenderMinusChangeFils(lines) / 100 || findLargestLikelyAmount(lines);
+  const tenderMinusChange = total ? 0 : readTenderMinusChangeFils(lines) / 100;
+  const readTotal = total || tenderMinusChange || findLargestLikelyAmount(lines);
+  if (
+    tenderMinusChange > 0 &&
+    readVatAmount > 0 &&
+    vatImplausibleForTotalFils(Math.round(readVatAmount * 100), Math.round(tenderMinusChange * 100))
+  ) {
+    tenderReviewNote = `VAT ${readVatAmount.toFixed(2)} is too large for the amount paid (${tenderMinusChange.toFixed(2)}, tendered minus change). Check the tender and Change lines against the receipt.`;
+  }
   const feesInTotal = feeTotal > 0 && (readTotal === 0 || readTotal > feeTotal) ? feeTotal : 0;
 
   // A VAT line that prints zero ("VAT 0% AED 0.00", "VAT 0.00") is a read figure, not a missing
@@ -717,6 +745,13 @@ export function parseReceiptOcrText(
             hasVatFigure(vatAmount)
           )
         : `${FEE_VAT_AMBIGUOUS_NOTE} (${feeVat.toFixed(2)}) and on its own line (${readVatAmount.toFixed(2)}). The VAT line was used; check whether the fee-line VAT is already included in it.`,
+    });
+  }
+  if (tenderReviewNote && !validationIssues.some((i) => i.code === "AMOUNT_MISMATCH")) {
+    validationIssues.push({
+      code: "AMOUNT_MISMATCH",
+      severity: "error",
+      message: tenderReviewNote,
     });
   }
   if (vatFiguresConflict && !validationIssues.some((i) => i.code === "AMOUNT_MISMATCH")) {

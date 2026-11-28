@@ -4849,9 +4849,9 @@
       "subtotal": 100,
       "vat": 5,
       "total": 105,
-      "issues": []
+      "issues": ["AMOUNT_MISMATCH"]
     },
-    "note": "from probe4.mts; correct reading differs from the tip (tip: 100/5/200)"
+    "note": "Total Paid beside a Change line is tender minus change; no total is printed, so flagged for review"
   },
   {
     "id": "h371",
@@ -8313,12 +8313,12 @@
     "id": "h609",
     "lines": ["Gross Total 100.00", "VAT 5.00", "Total 105.00"],
     "expected": {
-      "subtotal": 95,
+      "subtotal": 100,
       "vat": 5,
-      "total": 100,
+      "total": 105,
       "issues": []
     },
-    "note": "from sweep5.mts; tip reading reviewed and correct"
+    "note": "same receipt as h446 without a TRN line; the printed Total 105 is the total (known failure)"
   },
   {
     "id": "h610",
@@ -8654,23 +8654,23 @@
     "id": "h642",
     "lines": ["Item 10", "Net Total 10.50", "VAT 0.50", "Cash 11.00"],
     "expected": {
-      "subtotal": 10.5,
+      "subtotal": 10,
       "vat": 0.5,
-      "total": 11,
+      "total": 10.5,
       "issues": []
     },
-    "note": "from mine.mts; tip reading reviewed and correct"
+    "note": "Item 10 + VAT 0.50 = Net Total 10.50; Cash 11 is cash handed over, change not printed (known failure; same receipt as h640 without Change)"
   },
   {
     "id": "h643",
     "lines": ["Item 10", "Net Total 10.50", "VAT 0.50", "Cash 11"],
     "expected": {
-      "subtotal": 10.5,
+      "subtotal": 10,
       "vat": 0.5,
-      "total": 11,
+      "total": 10.5,
       "issues": []
     },
-    "note": "from mine.mts; tip reading reviewed and correct"
+    "note": "Item 10 + VAT 0.50 = Net Total 10.50; Cash 11 is cash handed over, change not printed (known failure; same receipt as h640 without Change)"
   },
   {
     "id": "h644",
@@ -8723,9 +8723,9 @@
       "subtotal": 95,
       "vat": 5,
       "total": 100,
-      "issues": []
+      "issues": ["AMOUNT_MISMATCH"]
     },
-    "note": "from mine.mts; correct reading differs from the tip (tip: 100.5/5/105.5)"
+    "note": "tender 105.50 is above Net Total + VAT and no Change line: ambiguous, flagged for review"
   },
   {
     "id": "h650",
@@ -13205,5 +13205,177 @@
       "issues": []
     },
     "note": "reference number plus tender equal to Net Total"
+  },
+  {
+    "id": "r2-001",
+    "lines": ["Net Total 100", "VAT 5", "AED 105.00"],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "round 2 review: total on a bare AED line"
+  },
+  {
+    "id": "r2-002",
+    "lines": ["Net Total 100.00", "VAT 5.00", "Dhs 105.00"],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "round 2 review: total on a bare Dhs line"
+  },
+  {
+    "id": "r2-003",
+    "lines": ["Net Total 100.00", "VAT 5.00", "Amount 105.00"],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "round 2 review: total on a bare Amount line"
+  },
+  {
+    "id": "r2-004",
+    "lines": ["Net Total 100.00", "VAT 5.00", "Amount AED 105.00"],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "round 2 review: total on a bare Amount AED line"
+  },
+  {
+    "id": "r2-005",
+    "lines": ["Net Total 105.00", "VAT AED 5.00"],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "round 2 review: Net Total is the VAT-inclusive total"
+  },
+  {
+    "id": "r2-006",
+    "lines": ["Net Total 100", "VAT 5", "Tip 10", "Card 115"],
+    "expected": {
+      "subtotal": 95,
+      "vat": 5,
+      "total": 100,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 2 review: tip: card above Net Total + VAT with no Change, flagged (true total 115)"
+  },
+  {
+    "id": "r2-007",
+    "lines": ["Net Total 100.00", "VAT 5.00", "Gratuity 10.00", "Card 115.00"],
+    "expected": {
+      "subtotal": 95,
+      "vat": 5,
+      "total": 100,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 2 review: gratuity, flagged"
+  },
+  {
+    "id": "r2-008",
+    "lines": ["Net Total 100", "VAT 5", "Delivery 10", "Card 115"],
+    "expected": {
+      "subtotal": 95,
+      "vat": 5,
+      "total": 100,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 2 review: delivery fee, flagged"
+  },
+  {
+    "id": "r2-009",
+    "lines": ["Net Total 100", "Service Charge 10", "VAT 5.5", "Card 115.5"],
+    "expected": {
+      "subtotal": 94.5,
+      "vat": 5.5,
+      "total": 100,
+      "issues": ["NON_VAT_FEE", "AMOUNT_MISMATCH"]
+    },
+    "note": "round 2 review: service charge, flagged"
+  },
+  {
+    "id": "r2-010",
+    "lines": ["Net Total 99.98", "VAT 5.00", "Rounding 0.02", "Card 105.00"],
+    "expected": {
+      "subtotal": 94.98,
+      "vat": 5,
+      "total": 99.98,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 2 review: rounding line, flagged"
+  },
+  {
+    "id": "r2-011",
+    "lines": ["Net Total 100", "VAT 5", "Loyalty Card 105"],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "round 2 review: loyalty card is a tender line equal to Net Total + VAT"
+  },
+  {
+    "id": "r2-012",
+    "lines": ["Net Total 105", "VAT 5", "Gift Card 110"],
+    "expected": {
+      "subtotal": 105,
+      "vat": 5,
+      "total": 110,
+      "issues": []
+    },
+    "note": "round 2 review: gift card is a tender line equal to Net Total + VAT"
+  },
+  {
+    "id": "r2-013",
+    "lines": ["Item 100", "VAT 5.00", "Cash 200", "Change 190"],
+    "expected": {
+      "subtotal": 5,
+      "vat": 5,
+      "total": 10,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 2 review: tender minus change makes VAT implausible (10 paid, VAT 5): flagged"
+  },
+  {
+    "id": "r2-014",
+    "lines": ["Item 100", "VAT 5", "Cash 105", "Change 0.00", "Card 50"],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "round 2 review: Change 0.00: the first tender covered the total (Change 0.00 means the first tender covered the total)"
+  },
+  {
+    "id": "r2-015",
+    "lines": [
+      "Shop",
+      "TRN 100111222300003",
+      "Item 100.00",
+      "VAT 5.00",
+      "Total Tendered 200.00",
+      "Change 95.00"
+    ],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "round 2 review: Total Tendered is the tender, not the total"
   }
 ]

@@ -59,6 +59,7 @@ const KNOWN_FAILURE_GROUPS: Record<string, string[]> = {
     "h373",
     "h375",
     "h681",
+    "h609",
   ],
   "Several Total lines or a discount: the wrong line is taken as the total": [
     "h106",
@@ -96,11 +97,9 @@ const KNOWN_FAILURE_GROUPS: Record<string, string[]> = {
     "h684",
     "h686",
   ],
-  "Total Tendered / Total Paid beside a Change line: the tender-led total is taken": [
-    "h342",
-    "h366",
-    "h367",
-  ],
+  "Net Total equals item + VAT and the tender is above it with no Change line: the tender is read as the total":
+    ["h642", "h643"],
+
   "Arabic number-first or bare-label totals": ["h261", "h543", "h544", "h548"],
   'Item named "with VAT" is read as the VAT line': ["h274", "h275"],
   "VAT rate in brackets is read as the VAT amount": ["h339"],

@@ -16,7 +16,7 @@ const NET_TOTAL_LABEL = new RegExp(
   "i"
 );
 
-const TENDER_WORD = String.raw`(?:cash|card|visa|master[ \t]*card|amex|apple[ \t]*pay|google[ \t]*pay|samsung[ \t]*pay|debit|credit|paid|payment|tendered|received|mada)`;
+const TENDER_WORD = String.raw`(?:cash|card|visa|master[ \t]*card|amex|apple[ \t]*pay|google[ \t]*pay|samsung[ \t]*pay|gift[ \t]*card|loyalty[ \t]*card|debit|credit|paid|payment|tendered|received|mada)`;
 const TENDER_LABEL = new RegExp(
   `${LINE_START}(?:` +
     String.raw`(?:(?:total|amount|grand)[ \t]+)*${TENDER_WORD}(?:[ \t]+(?:${TENDER_WORD}|total|amount|by[ \t]+${TENDER_WORD}))*` +
@@ -94,7 +94,8 @@ export function readPaidCandidatesFils(lines: string[]): number[] {
   }
   if (tenders.length === 0) return [];
   const sum = tenders.reduce((a, b) => a + b, 0);
-  if (change !== null) return sum - change > 0 ? [sum - change] : [];
+  // "Change 0.00" means the first tender already covered the total: no figure is derived.
+  if (change !== null && change > 0) return sum - change > 0 ? [sum - change] : [];
   return Array.from(new Set([...tenders, sum]));
 }
 
@@ -125,4 +126,44 @@ export function resolveNetTotalFils(
 ): number {
   if (vatFils > 0 && paidCandidates.includes(netFils + vatFils)) return netFils + vatFils;
   return netFils;
+}
+
+/**
+ * Amounts on a line that is only a currency / "Amount" label and one whole amount ("AED 105.00",
+ * "Dhs 105.00", "Amount 105.00", "Amount AED 105.00"). On a receipt with a Net Total line this is
+ * where the real total is often printed, so it is a candidate next to the tender amounts.
+ */
+export function readBareAmountCandidatesFils(lines: string[]): number[] {
+  const out: number[] = [];
+  const re =
+    /^[ \t*#\-•|:]*(?:(?:amount)[ \t:]*)?(?:(?:AED|DHS?)[ \t:]*)?(\d[\d,]*(?:\.\d{1,2})?)[ \t]*$/i;
+  const label = /^[ \t*#\-•|:]*(?:amount|aed|dhs?)\b/i;
+  for (const line of lines) {
+    if (!label.test(line)) continue;
+    const m = re.exec(line);
+    if (!m) continue;
+    const fils = wholeAmountFils(m[1]);
+    if (fils !== null && fils > 0) out.push(fils);
+  }
+  return out;
+}
+
+/** True when some line is a Change / Refund line. */
+export function hasChangeLine(lines: string[]): boolean {
+  return lines.some((l) => CHANGE_LABEL.test(l));
+}
+
+/**
+ * True when a tender-labelled amount (or the sum of the tenders) is larger than `expectedFils` and
+ * no Change line explains the difference: a tip, delivery, service charge, rounding or a gift or
+ * loyalty card. Such a receipt cannot be read with confidence and goes to review.
+ */
+export function tenderExceedsFils(lines: string[], expectedFils: number): boolean {
+  if (hasChangeLine(lines)) return false;
+  return readPaidCandidatesFils(lines).some((p) => p > expectedFils);
+}
+
+/** True when VAT is more than 5/105 of the total (2 fils of rounding allowed): an implausible pair. */
+export function vatImplausibleForTotalFils(vatFils: number, totalFils: number): boolean {
+  return vatFils * 105 > totalFils * 5 + 210;
 }
