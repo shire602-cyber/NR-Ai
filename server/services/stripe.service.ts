@@ -13,6 +13,8 @@ import type { Company, Subscription } from "../../shared/schema";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { getEnv } from "../config/env";
+import { recordGrowthEventSafe } from "./growth/activation-ledger";
+import { recordEntityLostSafe, recordPaymentRefundedSafe } from "./growth/payment-sources";
 import { pq } from "./connectors/pq";
 import { DomainError, errorMessage } from "../errors";
 import { enqueueEmail } from "../outbox";
@@ -393,6 +395,10 @@ async function dispatchWebhookEvent(event: Stripe.Event): Promise<void> {
       await handlePaymentFailed(event.data.object as Stripe.Invoice);
       break;
     }
+    case "charge.refunded": {
+      await handleChargeRefunded(event.data.object as Stripe.Charge, event.created);
+      break;
+    }
     default:
       log.info({ type: event.type }, "Unhandled Stripe event type");
   }
@@ -684,6 +690,16 @@ async function handleSubscriptionDeleted(sub: Stripe.Subscription): Promise<void
 
   if (downgraded) {
     log.info({ companyId: subscription.companyId }, "Subscription cancelled, downgraded to free");
+    // C2 growth ledger: the paying subscription ended and the company fell to free, so no payer
+    // remains. Keyed on the Stripe subscription id (replays collapse); never throws.
+    const endedAt = sub.ended_at ?? sub.canceled_at;
+    await recordEntityLostSafe({
+      companyId: subscription.companyId,
+      source: "stripe",
+      sourceRef: sub.id,
+      occurredAt: endedAt ? new Date(endedAt * 1000) : new Date(),
+      actor: "stripe-webhook",
+    });
   }
 }
 
@@ -794,7 +810,7 @@ async function handleInvoicePaid(invoice: Stripe.Invoice): Promise<void> {
     (s: number, d: { amount?: number }) => s + (d.amount ?? 0),
     0
   );
-  await recordPaidSubscriptionInvoice({
+  const recorded = await recordPaidSubscriptionInvoice({
     id: invoice.id,
     customer: customerIdOf(invoice),
     total: invoice.total ?? 0,
@@ -802,6 +818,50 @@ async function handleInvoicePaid(invoice: Stripe.Invoice): Promise<void> {
     currency: invoice.currency ?? "aed",
     periodStart: invoice.period_start,
     periodEnd: invoice.period_end,
+  });
+  // C2 growth ledger: a cleared (non-zero) payment is activation evidence. Keyed on the Stripe
+  // invoice id so replays of this or any other event for the invoice collapse to one row. Never
+  // throws into the webhook: recordGrowthEventSafe logs and continues.
+  if (recorded && (invoice.amount_paid ?? invoice.total ?? 0) > 0) {
+    const paidAt = invoice.status_transitions?.paid_at;
+    await recordGrowthEventSafe({
+      idempotencyKey: `payment_cleared:stripe:${invoice.id}`,
+      eventType: "payment_cleared",
+      companyId: recorded.companyId,
+      source: "stripe",
+      sourceRef: invoice.id,
+      occurredAt: paidAt ? new Date(paidAt * 1000) : new Date(),
+      actor: "stripe-webhook",
+      amountFils: invoice.amount_paid ?? invoice.total ?? null,
+    });
+  }
+}
+
+/**
+ * C2 growth ledger: a FULL refund of a subscription invoice reverses its payment evidence. Stripe
+ * sets `charge.refunded` only when the charge is fully refunded, so partial refunds are ignored.
+ * The refund is matched to the activation's payment by the Stripe invoice id.
+ */
+async function handleChargeRefunded(charge: Stripe.Charge, eventCreated: number): Promise<void> {
+  if (!charge.refunded) return;
+  const rawInvoice = (charge as unknown as { invoice?: string | { id?: string } | null }).invoice;
+  const invoiceId = typeof rawInvoice === "string" ? rawInvoice : (rawInvoice?.id ?? null);
+  if (!invoiceId) {
+    log.warn({ chargeId: charge.id }, "Refunded charge has no invoice; growth ledger not updated");
+    return;
+  }
+  const { rows } = await pq<{ company_id: string }>(
+    `SELECT company_id FROM billing_documents WHERE stripe_invoice_id = $1 LIMIT 1`,
+    [invoiceId]
+  );
+  if (!rows[0]) return;
+  await recordPaymentRefundedSafe({
+    companyId: rows[0].company_id,
+    source: "stripe",
+    paymentRef: invoiceId,
+    occurredAt: new Date(eventCreated * 1000),
+    amountFils: charge.amount_refunded ?? null,
+    actor: "stripe-webhook",
   });
 }
 

@@ -60,6 +60,7 @@ import {
   type SupplyType,
 } from "../../shared/vat-classification";
 import { defaultChartOfAccounts } from "../defaultChartOfAccounts";
+import { recordFirstActionSafe } from "./growth/activation-ledger";
 import { allocateInvoiceNumber, type InvoiceDocType } from "./invoice-numbering.service";
 import {
   computeSalesDocument,
@@ -742,9 +743,24 @@ export async function issueInvoice(
   userId: string,
   target: "sent" | "posted" = "sent"
 ): Promise<{ invoice: Invoice; posted: boolean; alreadyIssued: boolean }> {
-  return withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, (tx) =>
+  const result = await withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, (tx) =>
     issueLocked(tx, invoiceId, companyId, userId, target)
   );
+  // C2 growth ledger: the first issued real invoice is first-eligible-action evidence. Recorded
+  // after the issue transaction commits so growth can never roll back or fail an issue. The key is
+  // per company, so only the first issued invoice ever creates the event. Non-production companies
+  // never activate (the ledger checks growth_company_classifications). Imported opening invoices do
+  // not pass through here. Cash-sale issue (issueInvoiceInTx) is hooked in its committing route.
+  if (!result.alreadyIssued && result.invoice.invoiceType !== "credit_note") {
+    await recordFirstActionSafe({
+      companyId,
+      source: "invoice_issued",
+      sourceRef: invoiceId,
+      occurredAt: result.invoice.issuedAt ?? new Date(),
+      actor: userId,
+    });
+  }
+  return result;
 }
 
 /**

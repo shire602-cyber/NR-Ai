@@ -305,6 +305,7 @@ const SKIP_PREFIXES = [
   "auth",
   "firm",
   "admin",
+  "internal",
   "nra",
   "portal",
   "portal-invitations",

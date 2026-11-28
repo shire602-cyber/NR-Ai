@@ -19,6 +19,7 @@ import { createLogger } from "../config/logger";
 import { DomainError } from "../errors";
 import { assertRetentionExpired, computeRetentionExpiry } from "../services/retention.service";
 import { recordAudit } from "../services/audit.service";
+import { recordBillPostedFirstAction } from "../services/growth/activation-ledger";
 import { emitDomainEventInTx } from "../platform/event-outbox";
 import {
   assertTransition,
@@ -410,6 +411,10 @@ export function registerBillPayRoutes(app: Express) {
         });
         return { gate, entryId: posted.entry.id };
       });
+      // C2 growth ledger: the first bill actually posted (final approval, journal written) is
+      // first-eligible-action evidence. Opening-balance bills (origin "import") are excluded. Recorded
+      // after commit; never throws.
+      if (outcome.gate.final) await recordBillPostedFirstAction(bill, actor.id);
       await recordAudit({
         userId: actor.id,
         companyId: bill.company_id,
