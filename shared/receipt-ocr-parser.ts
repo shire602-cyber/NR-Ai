@@ -494,13 +494,22 @@ export function parseReceiptOcrText(
   const matchText = lines.length !== allLines.length ? lines.join("\n") : normalizedText;
   const fallbackDate = options.fallbackDate || uaeToday();
 
+  // ONE "excluding VAT" token (ex, ex., excl., excluding, exclusive of, w/o, without; "(ex. VAT)")
+  // shared by the total lookahead, the VAT-amount lookbehind and the subtotal reader so they
+  // cannot drift apart.
+  const EX_WORDS = String.raw`excl\w*|without|w\/o`;
+  const EX_TOKEN = String.raw`(?:${EX_WORDS}|ex)(?:[ \t]+of)?\.?`;
+  const EX_VAT = String.raw`${EX_TOKEN}[ \t]*\(?[ \t]*(?:vat|tax|gst)\b`;
   const AMT = `(?:${CUR})?\\s*(-?\\d[\\d,]*\\.?\\d{0,2})`;
   // A Grand Total / Net Payable / Total Due line is the receipt's total even when a Sub Total, Net
   // Total or plain Total line comes first. "Sub Total", "Net Total" and totals "before tax",
   // "excluding VAT" or "exclusive of VAT" (English and Arabic) are net figures, never the total.
   const printedTotal = findFirstAmount(matchText, [
     /\b(?:grand\s+total|net\s+payable|total\s+due)\b(?!\s*(?:vat|tax|gst)\b)[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi,
-    /(?<!\b(?:sub|net)[ \t]*)\b(?:amount\s+due|balance\s+due|total\s+amount|total)\b(?!\s*\(?\s*(?:vat|tax|gst|before|excl\w*|exclusive|without|w\/o|ex[ \t.]+(?:vat|tax))\b)[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi,
+    new RegExp(
+      String.raw`(?<!\b(?:sub|net)[ \t]*)\b(?:amount\s+due|balance\s+due|total\s+amount|total)\b(?!\s*\(?\s*(?:(?:vat|tax|gst|before|${EX_WORDS})\b|${EX_VAT}))[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})`,
+      "gi"
+    ),
     new RegExp(
       `(?:المبلغ الاجمالي|الاجمالي الكلي|المجموع الكلي|المبلغ المستحق|صافي المبلغ|الاجمالي|اجمالي المبلغ|اجمالي)(?!\\s*(?:الفرعي|الضريبه|الضريبة|ضريبة|قبل|بدون|دون|غير\\s+شامل))[^\\d-]{0,30}${AMT}`,
       "g"
@@ -512,7 +521,10 @@ export function parseReceiptOcrText(
     ),
   ]);
   const subtotal = findFirstAmount(matchText, [
-    /\b(?:sub\s*total|subtotal|(?:amount|total)\s+before\s+(?:vat|tax)|net\s+amount|taxable\s+amount|excl\.?\s*vat|excluding\s+(?:vat|tax)|exclusive\s+of\s+(?:vat|tax))\b[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi,
+    new RegExp(
+      String.raw`\b(?:sub\s*total|subtotal|(?:amount|total)\s+before\s+(?:vat|tax)|net\s+amount|taxable\s+amount|${EX_VAT})[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})`,
+      "gi"
+    ),
     new RegExp(
       `(?:المجموع الفرعي|الاجمالي الفرعي|(?:المبلغ|الاجمالي|المجموع|اجمالي) قبل الضريب[ةه]|المبلغ الخاضع للضريب[ةه]|(?:المبلغ|الاجمالي|المجموع) بدون (?:ال)?ضريب[ةه])[^\\d-]{0,30}${AMT}`,
       "g"
@@ -524,7 +536,10 @@ export function parseReceiptOcrText(
     // The optional "5%" label must be consumed so the percentage is never read as the VAT amount.
     // Not "Before Tax" / "Excl. VAT" (a net figure) and not "TAX INVOICE" / "VAT No" headers.
     // "Incl. VAT 3.00" with no total word is the VAT amount; "Total incl. VAT 105" is the gross total.
-    /(?<!\b(?:before|excl\.?|excluding|exclusive\s+of|w\/o|without|ex)\s+)(?<!\b(?:total|amount|payable|due|sum|price|net)\b[^\n\d]{0,25}\b(?:incl?\.?|including|inclusive\s+of|with)\s*\(?\s*)\b(?:vat|tax|gst)\b(?!\s+(?:invoice|receipt|registration|reg\b|number|no\b|id\b|code))(?:\s*@?\s*\d+(?:\.\d+)?\s*%)?[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi,
+    new RegExp(
+      String.raw`(?<!\b(?:before\s+|${EX_TOKEN}[ \t]*\(?[ \t]*))(?<!\b(?:total|amount|payable|due|sum|price|net)\b[^\n\d]{0,25}\b(?:incl?\.?|including|inclusive\s+of|with)\s*\(?\s*)\b(?:vat|tax|gst)\b(?!\s+(?:invoice|receipt|registration|reg\b|number|no\b|id\b|code))(?:\s*@?\s*\d+(?:\.\d+)?\s*%)?[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})`,
+      "gi"
+    ),
     // Not "before tax" / "excluding tax" / "including tax" (a net or gross figure, not the VAT).
     new RegExp(
       `(?<!(?:قبل|بدون|دون|غير\\s+شامل)\\s+(?:ال)?)(?<!الخاضع\\s+لل?)(?<!(?:الاجمالي|اجمالي|المجموع|المبلغ|السعر|المستحق)[^\\n\\d]{0,25}(?:شامل|شاملة)\\s+(?:ال)?)(?:ضريب[ةه]\\s+القيم[ةه]\\s+المضاف[ةه]|(?:ال)?ضريب[ةه])(?:\\s*@?\\s*\\d+(?:\\.\\d+)?\\s*%)?[^\\d-]{0,30}${AMT}`,

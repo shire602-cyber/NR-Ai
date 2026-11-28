@@ -824,3 +824,39 @@ describe("R256 total selection keeps the base precedence (review 6098930454)", (
     expect(r.figures).toEqual([100, 5, 105]);
   });
 });
+
+describe("R256-EXVAT one shared excluding-VAT token (review 6099530600)", () => {
+  const T = "TRN 100111222300003";
+  const labels = [
+    "Total ex. VAT",
+    "Total Ex.VAT",
+    "Total (ex. VAT)",
+    "TOTAL EX. VAT",
+    "Total excl. VAT",
+  ];
+  const others: [string, string[]][] = [
+    ["plain", ["VAT 5", "Total 105"]],
+    ["incl", ["VAT 5", "Total incl. VAT 105"]],
+    ["rate", ["VAT 5% 5.00", "Total 105"]],
+    ["rate-incl", ["VAT 5% 5.00", "Total incl. VAT 105"]],
+  ];
+  const cases = labels.flatMap((l) => others.map(([k, rest]) => [l, k, rest] as const));
+  it.each(cases)("R256-EXVAT %s / %s reads 100 / 5 / 105", (label, _k, rest) => {
+    const r = read(["Shop", T, `${label} 100`, ...rest].join("\n"));
+    expect(r.figures).toEqual([100, 5, 105]);
+    expect(r.issues).toEqual([]);
+  });
+
+  it("R256-EXVAT-mismatch: a 110 total still flags AMOUNT_MISMATCH", () => {
+    const r = read(["Shop", T, "Total ex. VAT 100", "VAT 5", "Total 110"].join("\n"));
+    expect(r.issues).toContain("AMOUNT_MISMATCH");
+  });
+
+  it("R256-EXVAT-ar: Arabic before-tax lines are unchanged", () => {
+    const r = read(
+      ["متجر", T, "المجموع قبل الضريبة 100.00", "الضريبة 5.00", "الاجمالي 105.00"].join("\n")
+    );
+    expect(r.figures).toEqual([100, 5, 105]);
+    expect(r.issues).toEqual([]);
+  });
+});
