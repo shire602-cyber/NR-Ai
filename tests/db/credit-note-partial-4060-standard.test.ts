@@ -176,3 +176,141 @@ it("CN-4060: after a foreign partial credit the credited output VAT leaves Box 1
   expect(Number(after.box1bDubaiVat)).toBe(Math.round((18.36 - posted["2020"]) * 100) / 100);
   expect(posted["2020"]).toBeGreaterThan(0);
 });
+
+// ─── Mixed invoice: one default-account line and one line on 4060 ──────────────────────────────
+
+async function issueMixed(
+  t: Tenant,
+  mainPrice: number,
+  otherPrice: number,
+  currency = "AED",
+  rate?: number
+) {
+  const acc = (await accountByCode(t, "4060")).id;
+  const draft = await t.as.post(`${base(t)}/invoices`, {
+    customerName: "Mixed LLC",
+    date,
+    placeOfSupplyEmirate: "dubai",
+    currency,
+    ...(rate ? { exchangeRate: rate } : {}),
+    lines: [stdLine(mainPrice), { ...stdLine(otherPrice), revenueAccountId: acc }],
+  });
+  expect(draft.status, draft.text).toBe(200);
+  const issued = await t.as.patch(`/api/invoices/${draft.body.id}/status`, { status: "sent" });
+  expect(issued.status, issued.text).toBe(200);
+  return { id: draft.body.id as string, acc };
+}
+
+/** Net GL per revenue account (everything that is neither AR, VAT nor cash). */
+async function revenueNets(t: Tenant): Promise<Record<string, number>> {
+  const rows = await h.sql<{ code: string; net: number }>(
+    `SELECT a.code, SUM(jl.debit - jl.credit)::float8 AS net
+       FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
+       JOIN journal_entries je ON je.id = jl.entry_id
+      WHERE je.company_id = $1 AND je.status = 'posted' AND a.code LIKE '4%' GROUP BY a.code`,
+    [t.company.id]
+  );
+  return Object.fromEntries(rows.map((r) => [r.code, Math.round(r.net * 100) / 100]));
+}
+
+for (const [label, currency, rate] of [
+  ["AED", "AED", undefined],
+  ["USD", "USD", 3.6725],
+] as const) {
+  it(`CN-4060-MIX (${label}): crediting one line leaves the other line's revenue account untouched`, async () => {
+    const t = await newTenant();
+    const { id } = await issueMixed(t, 1000, 600, currency, rate);
+    const start = await revenueNets(t);
+    expect(start["4060"]).toBe(-600 * (rate ?? 1));
+    const defaultCode = Object.keys(start).find((c) => c !== "4060")!;
+
+    // Credit only the default-account line.
+    const a = await t.as.post(creditUrl(t, id), { date, lines: [stdLine(400)] });
+    expect(a.status, a.text).toBe(201);
+    const afterA = await revenueNets(t);
+    expect(afterA["4060"]).toBe(start["4060"]);
+    expect(afterA[defaultCode]).toBeCloseTo(start[defaultCode] + 400 * (rate ?? 1), 1);
+    const legsA = await legs(a.body.journalEntryId);
+    expect(legsA["4060"]).toBeUndefined();
+
+    // Credit lines carry no income account, so the default-account line is drawn on first: the
+    // rest of it goes back and 4060 is still untouched.
+    const b = await t.as.post(creditUrl(t, id), { date, lines: [stdLine(600)] });
+    expect(b.status, b.text).toBe(201);
+    const afterB = await revenueNets(t);
+    expect(afterB[defaultCode]).toBeCloseTo(0, 2);
+    expect(afterB["4060"]).toBe(start["4060"]);
+    expect((await legs(b.body.journalEntryId))["4060"]).toBeUndefined();
+
+    // Only now, with the default line consumed, does a credit draw on the 4060 line.
+    const c = await t.as.post(creditUrl(t, id), { date, lines: [stdLine(250)] });
+    expect(c.status, c.text).toBe(201);
+    const afterC = await revenueNets(t);
+    expect(afterC[defaultCode]).toBeCloseTo(0, 2);
+    expect(afterC["4060"]).toBeCloseTo(start["4060"] + 250 * (rate ?? 1), 1);
+
+    // Full credit of the remainder nets every account to zero, with no FX leg.
+    const rest = await t.as.post(creditUrl(t, id), { date });
+    expect(rest.status, rest.text).toBe(201);
+    const posted = await legs(rest.body.journalEntryId);
+    expect(Object.keys(posted).sort()).toEqual(["1040", "2020", "4060"]);
+    const end = await revenueNets(t);
+    expect(end[defaultCode]).toBeCloseTo(0, 2);
+    expect(end["4060"]).toBe(0);
+    expect(await glNet(t, "2020")).toBe(0);
+    expect(await glNet(t, "1040")).toBe(0);
+    if (!rate) {
+      const v = await vat201(t);
+      expect(Number(v.box1bDubaiAmount)).toBe(0);
+      expect(Number(v.box1bDubaiVat)).toBe(0);
+      expect(Number(v.box4ZeroRatedAmount)).toBe(0);
+    }
+  });
+}
+
+it("CN-4060-MIX: Box 1 follows the credited line on a mixed AED invoice", async () => {
+  const t = await newTenant();
+  const { id } = await issueMixed(t, 1000, 600);
+  const cn = await t.as.post(creditUrl(t, id), { date, lines: [stdLine(400)] });
+  expect(cn.status, cn.text).toBe(201);
+  const v = await vat201(t);
+  expect(Number(v.box1bDubaiAmount)).toBe(1200);
+  expect(Number(v.box1bDubaiVat)).toBe(60);
+  expect(Number(v.box4ZeroRatedAmount)).toBe(0);
+});
+
+it("CN-4060-MIX: a standard credit with a named cost centre on a shared 4060 leg finds its base", async () => {
+  const t = await newTenant();
+  const acc = (await accountByCode(t, "4060")).id;
+  const cc = await t.as.post(`${base(t)}/cost-centers`, { code: "J1", name: "J1" });
+  expect(cc.status, cc.text).toBeLessThan(300);
+  const costCenterId = cc.body.id as string;
+  const zero = {
+    description: "Export",
+    quantity: 1,
+    unitPrice: 300,
+    vatRate: 0,
+    vatSupplyType: "zero_rated",
+  };
+  const draft = await t.as.post(`${base(t)}/invoices`, {
+    customerName: "Shared LLC",
+    date,
+    placeOfSupplyEmirate: "dubai",
+    currency: "USD",
+    exchangeRate: 3.6725,
+    lines: [
+      { ...stdLine(100.01), revenueAccountId: acc, costCenterId },
+      { ...zero, revenueAccountId: acc, costCenterId },
+    ],
+  });
+  expect(draft.status, draft.text).toBe(200);
+  const issued = await t.as.patch(`/api/invoices/${draft.body.id}/status`, { status: "sent" });
+  expect(issued.status, issued.text).toBe(200);
+  const cn = await t.as.post(creditUrl(t, draft.body.id), {
+    date,
+    lines: [{ ...stdLine(40.03), costCenterId }],
+  });
+  expect(cn.status, cn.text).toBe(201);
+  const posted = await legs(cn.body.journalEntryId);
+  expect(posted["4060"]).toBeCloseTo(147.01, 2);
+});

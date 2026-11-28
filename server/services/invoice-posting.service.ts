@@ -968,9 +968,11 @@ export function creditBucketBaseAmounts(
         bucket.costCenterId === null
           ? Number.POSITIVE_INFINITY
           : sumFils(
-              legs
-                .filter((l) => legCarriesRole(l, role) && l.costCenterId === bucket.costCenterId)
-                .map((l) => Math.max(0, l.remainingBase))
+              legsForBucket(
+                legs,
+                bucket,
+                (l) => l.costCenterId === bucket.costCenterId && l.remainingBase > 0
+              ).map((l) => Math.max(0, l.remainingBase))
             );
       return {
         bucket,
@@ -1030,6 +1032,29 @@ export function revenueRoleForCode(code: string): RevenueAccountRole {
 /** A credit bucket of `role` may draw on `leg` when the leg carries that role. */
 function legCarriesRole(leg: OriginalLeg, role: RevenueAccountRole): boolean {
   return leg.role === role || (leg.altRoles?.includes(role) ?? false);
+}
+
+/**
+ * Legs a credit bucket may draw on. A line that names its income account matches that account's
+ * leg first; otherwise legs whose own role is the bucket's role, then legs that merely carry the
+ * role (altRoles), then shared legs. This keeps a credit for the default-account line off a
+ * sibling line posted to a reserved split account such as 4060, and the reverse.
+ */
+function legsForBucket(
+  legs: OriginalLeg[],
+  bucket: RevenueBucket,
+  usable: (leg: OriginalLeg) => boolean
+): OriginalLeg[] {
+  const role = bucket.role;
+  if (bucket.accountId) {
+    const named = legs.filter((l) => l.accountId === bucket.accountId && usable(l));
+    if (named.length) return named;
+  }
+  const primary = legs.filter((l) => l.role === role && usable(l));
+  if (primary.length) return primary;
+  const alt = legs.filter((l) => legCarriesRole(l, role) && usable(l));
+  if (alt.length) return alt;
+  return legs.filter((l) => l.sharedRoles?.includes(role) && usable(l));
 }
 
 async function originalLegs(
@@ -1195,10 +1220,7 @@ async function postCreditNoteInTx(args: {
     const usable = (leg: OriginalLeg) =>
       (leg.remainingBase > 0 || (foreign && leg.remainingForeign > 0)) &&
       (costCenterId === null || leg.costCenterId === costCenterId);
-    let roleLegs = revenueLegs.filter((leg) => legCarriesRole(leg, role) && usable(leg));
-    if (!roleLegs.length) {
-      roleLegs = revenueLegs.filter((leg) => leg.sharedRoles?.includes(role) && usable(leg));
-    }
+    const roleLegs = legsForBucket(revenueLegs, bucket, usable);
     if (!roleLegs.length) {
       throw new DomainError(
         "CREDIT_LINE_NOT_ON_INVOICE",
