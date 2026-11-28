@@ -94,6 +94,7 @@ import { registerWebhookRoutes } from "./routes/webhooks.routes";
 import { registerIntegrationStatusRoutes } from "./routes/integration-status.routes";
 import { registerEmailIntakeRoutes } from "./routes/email-intake.routes";
 import { registerAdminHealthRoutes } from "./routes/admin-health.routes";
+import { registerGrowthInternalRoutes } from "./routes/growth-internal.routes";
 import { registerBankStatementRoutes } from "./routes/bank-statements.routes";
 import { registerExchangeRateRoutes } from "./routes/exchange-rates.routes";
 import { registerConsolidationRoutes } from "./routes/consolidation.routes";
@@ -251,6 +252,7 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   // ─── Admin Panel ────────────────────────────────────────
   registerAdminHealthRoutes(app);
   registerAdminRoutes(app);
+  registerGrowthInternalRoutes(app);
 
   // ─── NRA Management Center ──────────────────────────────
   registerNRARoutes(app);

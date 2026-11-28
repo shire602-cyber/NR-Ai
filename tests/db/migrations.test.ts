@@ -72,9 +72,11 @@ describe("migrations", () => {
         // workstream, declares the SQL idempotent, and every DDL statement is re-runnable.
         // Wave workstreams (W1-A ... W5-E) and the final sweep workers (S1 ... S9).
         if (e.tag === auditTag) {
-          expect(body, e.tag).toMatch(new RegExp(`^-- ${auditTag}\\b.*\\(accounting audit\\)`, "m"));
+          expect(body, e.tag).toMatch(
+            new RegExp(`^-- ${auditTag}\\b.*\\(accounting audit\\)`, "m")
+          );
         } else {
-          expect(body, e.tag).toMatch(/^-- \d{4}_\w+\b.*\b(W\d-[A-E]|S\d)\b/m);
+          expect(body, e.tag).toMatch(/^-- \d{4}_\w+\b.*\b(W\d-[A-E]|S\d|C\d)\b/m);
         }
         expect(body, e.tag).toMatch(/^-- .*\bIdempotent\b/im);
         expect(sqlBody, e.tag).not.toBe("SELECT 1;");

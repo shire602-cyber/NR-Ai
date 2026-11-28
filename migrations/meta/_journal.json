@@ -1114,6 +1114,13 @@
    "when": 1795533367303,
    "tag": "0158_s4_einvoice_asp_appointments",
    "breakpoints": false
+  },
+  {
+   "idx": 159,
+   "version": "7",
+   "when": 1795533377303,
+   "tag": "0159_c2_growth_activation_ledger",
+   "breakpoints": false
   }
  ]
 }

@@ -13,6 +13,7 @@ import type { Company, Subscription } from "../../shared/schema";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { getEnv } from "../config/env";
+import { recordGrowthEventSafe } from "./growth/activation-ledger";
 import { pq } from "./connectors/pq";
 import { DomainError, errorMessage } from "../errors";
 import { enqueueEmail } from "../outbox";
@@ -794,7 +795,7 @@ async function handleInvoicePaid(invoice: Stripe.Invoice): Promise<void> {
     (s: number, d: { amount?: number }) => s + (d.amount ?? 0),
     0
   );
-  await recordPaidSubscriptionInvoice({
+  const recorded = await recordPaidSubscriptionInvoice({
     id: invoice.id,
     customer: customerIdOf(invoice),
     total: invoice.total ?? 0,
@@ -803,6 +804,21 @@ async function handleInvoicePaid(invoice: Stripe.Invoice): Promise<void> {
     periodStart: invoice.period_start,
     periodEnd: invoice.period_end,
   });
+  // C2 growth ledger: a cleared (non-zero) payment is activation evidence. Keyed on the Stripe
+  // invoice id so replays of this or any other event for the invoice collapse to one row. Never
+  // throws into the webhook: recordGrowthEventSafe logs and continues.
+  if (recorded && (invoice.amount_paid ?? invoice.total ?? 0) > 0) {
+    const paidAt = invoice.status_transitions?.paid_at;
+    await recordGrowthEventSafe({
+      idempotencyKey: `payment_cleared:stripe:${invoice.id}`,
+      eventType: "payment_cleared",
+      companyId: recorded.companyId,
+      source: "stripe",
+      sourceRef: invoice.id,
+      occurredAt: paidAt ? new Date(paidAt * 1000) : new Date(),
+      actor: "stripe-webhook",
+    });
+  }
 }
 
 const DUNNING_COPY = [
