@@ -111,6 +111,15 @@ export const BACKUP_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   firm_leads: "owned by the NR firm workspace",
   firm_staff_assignments: "owned by the NR firm workspace",
   engagements: "owned by the NR firm workspace",
+  growth_prospects:
+    "NR platform commercial pipeline (references the customer company only as a link): not tenant data",
+  growth_prospect_contacts: "NR commercial pipeline: prospect contacts and consent",
+  growth_prospect_touches: "NR commercial pipeline: channel attribution history",
+  growth_prospect_stage_history: "NR commercial pipeline: append-only stage history",
+  growth_prospect_reviews: "NR commercial pipeline: dedupe review queue",
+  growth_suppressions: "opt-outs must survive every restore (never revive a suppressed contact)",
+  growth_sync_cursors: "NR commercial pipeline: sync checkpoints",
+  growth_sync_failures: "NR commercial pipeline: failed-sync queue",
 };
 
 /** Excluded by name pattern (tamper-evident audit tables added by other modules). */
