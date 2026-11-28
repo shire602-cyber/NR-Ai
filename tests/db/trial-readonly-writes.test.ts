@@ -1,7 +1,7 @@
 /**
  * TRIAL-READONLY: an expired 14-day trial with no active plan is read-only across the workspace.
  * Reads pass, writes (company-scoped and row-id paths) answer 402 PLAN_REQUIRED, and the plan
- * selection routes stay open so the owner can still choose a plan (59 / 119 / 229).
+ * selection routes stay open so the owner can still choose a plan (49 / 129 / 299).
  */
 import { afterEach, expect, it, vi } from "vitest";
 import { useHarness } from "./harness";
