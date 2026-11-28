@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { dubaiInDays, dubaiToday } from "../helpers/dates";
 import { z } from "zod";
 import {
   ISO_4217_CODES,
@@ -81,12 +82,24 @@ describe("date primitives", () => {
   });
 
   it("zDateIn honours configurable range", () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = dubaiToday();
     const noFuture = zDateIn({ maxDaysAhead: 0 });
     expect(ok(noFuture, today)).toBe(today);
-    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-    bad(noFuture, tomorrow);
+    bad(noFuture, dubaiInDays(1));
     bad(zDateIn({ min: "2020-01-01" }), "2019-12-31");
+  });
+
+  it("zDateIn uses the Dubai day at 20:30 UTC (already tomorrow in Dubai)", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-11-28T20:30:00Z"));
+      const noFuture = zDateIn({ maxDaysAhead: 0 });
+      expect(dubaiToday()).toBe("2026-11-29");
+      expect(ok(noFuture, "2026-11-29")).toBe("2026-11-29");
+      bad(noFuture, "2026-11-30");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("parseIsoDate", () => {
