@@ -1,3 +1,4 @@
+import { uaeToday } from "@shared/uae-date";
 import { T } from "@/components/layout/T";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -548,7 +549,7 @@ export default function FixedAssets() {
   const handleOpenDisposeDialog = (asset: FixedAsset) => {
     setDisposingAsset(asset);
     disposeForm.reset({
-      disposalDate: format(new Date(), "yyyy-MM-dd"),
+      disposalDate: uaeToday(),
       disposalAmount: 0,
       notes: "",
     });

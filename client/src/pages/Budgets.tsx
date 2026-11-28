@@ -1,3 +1,4 @@
+import { uaeToday } from "@shared/uae-date";
 import { DatePicker } from "@/components/ui/date-picker";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PiggyBank, Search } from "lucide-react";
@@ -444,7 +445,7 @@ export default function Budgets() {
     resolver: zodResolver(budgetFormSchema),
     defaultValues: {
       name: "",
-      fiscalYear: new Date().getFullYear(),
+      fiscalYear: Number(uaeToday().slice(0, 4)),
       startDate: "",
       endDate: "",
       notes: "",
