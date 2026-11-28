@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * STEP4: the plan step of sign-up (59 / 119 / 229 AED, 14-day Enterprise trial, no card). Renders
+ * STEP4: the plan step of sign-up (49 / 129 / 299 AED, 14-day Enterprise trial, no card). Renders
  * the real /register page in English and Arabic: the plan cards and prices, the default plan, the
  * trial date, keyboard selection, the deep link from /pricing, Change / Back, the payload sent to
  * POST /api/auth/register, the OAuth hand-off, invites, the /pricing CTAs, the trial banner and
@@ -115,19 +115,19 @@ describe.each(["en", "ar"] as const)("sign-up plan step (%s)", (locale) => {
     expect(container.querySelectorAll('input[type="radio"][name$="-plan"]')).toHaveLength(3);
     const prices = (ids: string[]) => ids.map((id) => q(`plan-price-${id}`)?.textContent ?? "");
     const monthly = prices(["starter", "professional", "enterprise"]);
-    expect(monthly[0]).toContain("59");
-    expect(monthly[1]).toContain("119");
-    expect(monthly[2]).toContain("229");
+    expect(monthly[0]).toContain("49");
+    expect(monthly[1]).toContain("129");
+    expect(monthly[2]).toContain("299");
     await click(q("signup-cycle-yearly"));
     const yearly = prices(["starter", "professional", "enterprise"]);
-    expect(yearly[0]).toContain("590");
-    expect(yearly[1]).toContain("1,190");
-    expect(yearly[2]).toContain("2,290");
+    expect(yearly[0]).toContain("468");
+    expect(yearly[1]).toContain("1,188");
+    expect(yearly[2]).toContain("2,988");
     if (locale === "ar") {
       expect(document.documentElement.getAttribute("dir")).toBe("rtl");
-      // The currency follows the figure in reading order: "119 د.إ".
+      // The currency follows the figure in reading order: "129 د.إ".
       const pro = q("plan-price-professional")!;
-      expect(pro.textContent!.indexOf("1,190")).toBeLessThan(pro.textContent!.indexOf("د.إ"));
+      expect(pro.textContent!.indexOf("1,188")).toBeLessThan(pro.textContent!.indexOf("د.إ"));
       // The step itself (the header's language toggle names the other language).
       expect(
         englishWords(clean(q("main-content")?.textContent ?? q("signup-plan-step")!.textContent))
@@ -168,7 +168,7 @@ describe.each(["en", "ar"] as const)("sign-up plan step (%s)", (locale) => {
     await settle();
     expect(q("signup-plan-step")).toBeNull();
     const summary = q("signup-plan-summary")!.textContent!;
-    expect(summary).toContain("59");
+    expect(summary).toContain("49");
     expect(window.location.search).toContain("step=account");
     expect(window.location.search).toContain("plan=starter");
     // Focus moved to the step heading.
@@ -180,13 +180,13 @@ describe.each(["en", "ar"] as const)("sign-up plan step (%s)", (locale) => {
     expect((document.activeElement as HTMLInputElement)?.type).toBe("radio");
   });
 
-  it("a deep link from /pricing opens step 2 with that plan and cycle (Starter, yearly = 590 a year)", async () => {
+  it("a deep link from /pricing opens step 2 with that plan and cycle (Starter, yearly = 468 a year)", async () => {
     await mountRegister(locale, "?plan=starter&cycle=yearly");
     expect(q("signup-plan-step")).toBeNull();
     const summary = clean(q("signup-plan-summary")!.textContent);
-    expect(summary).toContain("590");
+    expect(summary).toContain("468");
     expect(window.location.search).toContain("step=account");
-    if (locale === "en") expect(summary).toContain("Starter · AED 590 a year");
+    if (locale === "en") expect(summary).toContain("Starter · AED 468 a year");
   });
 
   it("an invalid plan or cycle is ignored: step 1 with the default and no error", async () => {
@@ -447,7 +447,7 @@ describe.each(["en", "ar"] as const)("trial banner (%s)", (locale) => {
     billingCycle: "monthly",
     source: "signup_picked",
     chosenAt: null,
-    price: 119,
+    price: 129,
   };
   const trial = (daysLeft: number, ended = false) => ({
     days: 14,

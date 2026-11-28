@@ -8,7 +8,7 @@ import {
   BILLING_CYCLES,
   COMPARE_GROUPS,
   PLANS,
-  YEARLY_FREE,
+  YEARLY_SAVE_PERCENT,
   planNameKey,
   planPrice,
   type BillingCycle,
@@ -198,7 +198,7 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
               options={BILLING_CYCLES.map((c) => ({ value: c, label: t[CYCLE_LABEL[c]] }))}
             />
             <p className="mz-price-note" data-testid="billing-cycle-note">
-              {formatMessage(t["marketing.prYearlyNote"], { months: YEARLY_FREE })}
+              {formatMessage(t["marketing.prYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
             </p>
           </div>
           <PlanCards base={base} locale={locale} tr={tr} immediate cycle={cycle} />

@@ -31,10 +31,7 @@ const editorialHeadings = {
   "/migration-guides/excel": ["Move your books from Excel", "انقل دفاترك من Excel"],
   "/migration-guides/wafeq": ["Move your books from Wafeq", "انقل دفاترك من Wafeq"],
   "/migration-guides/mazeed": ["Move your books from Mazeed", "انقل دفاترك من Mazeed"],
-  "/migration-guides/zoho": [
-    "Move your books from Zoho Books",
-    "انقل دفاترك من Zoho Books",
-  ],
+  "/migration-guides/zoho": ["Move your books from Zoho Books", "انقل دفاترك من Zoho Books"],
   "/trust": ["Trust and security", "الثقة والأمان"],
 };
 const localizedHeadings = {
@@ -207,7 +204,7 @@ async function crawl(locale) {
         (text) =>
           text.replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).match(/\d+/)?.[0]
       );
-      assert.deepEqual(amounts, ["59", "119", "229"], `${path} monthly prices`);
+      assert.deepEqual(amounts, ["49", "129", "299"], `${path} monthly prices`);
       await page
         .getByText(
           locale === "ar"
