@@ -686,5 +686,10 @@
   "activityLog.entity.customer_portal_account": "Customer portal access",
   "activityLog.action.team.firm_access_review": "Reviewed firm access",
   "activityLog.entity.recurring_invoice": "Recurring invoice",
-  "activityLog.action.recurring_invoice.catch_up_drafts": "Created draft invoices for missed recurring periods"
+  "activityLog.action.recurring_invoice.catch_up_drafts": "Created draft invoices for missed recurring periods",
+  "activityLog.action.growth.company_classification": "Set company classification",
+  "activityLog.action.growth.correction": "Recorded growth correction",
+  "activityLog.action.growth.offline_payment": "Recorded offline payment",
+  "activityLog.action.growth.practice_agreement_payment": "Recorded practice agreement payment",
+  "activityLog.entity.practice_agreement": "Practice agreement"
 }
