@@ -522,11 +522,16 @@ export function parseReceiptOcrText(
   const GRAND_RE =
     /\b(?:grand\s+total|net\s+payable|total\s+due)\b(?!\s*(?:vat|tax|gst)\b)[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi;
   const PLAIN_RE =
-    /(?<!\b(?:sub|net)[ \t-]*)\b(?:amount\s+due|balance\s+due|total\s+amount|gross\s+(?:amount|total)|total)\b(?!\s*\(?\s*(?:vat|tax|gst|before|excl\w*|exclusive|without|w\/o|ex[ \t.]+(?:vat|tax)|net(?![ \t]+payable)|taxable)\b)[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi;
+    /(?<!\b(?:sub|net)[ \t-]*)\b(?:amount\s+due|balance\s+due|total\s+amount|total)\b(?!\s*\(?\s*(?:vat|tax|gst|before|excl\w*|exclusive|without|w\/o|ex[ \t.]+(?:vat|tax)|net(?![ \t]+payable)|taxable)\b)[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi;
   const NET_RE =
     /\bnet[ \t-]*total\b(?!\s*\(?\s*(?:vat|tax|gst|before|excl\w*|exclusive|without|w\/o)\b)[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi;
   const grandTotals = amountsOf(GRAND_RE);
-  const plainTotals = amountsOf(PLAIN_RE);
+  // "Gross Amount" / "Gross Total" is the total only when no other plain Total line is printed (a
+  // Gross Amount before a Discount line is the pre-discount figure and a later Total wins).
+  const GROSS_RE =
+    /\bgross[ \t]+(?:amount|total)\b[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi;
+  const ownPlainTotals = amountsOf(PLAIN_RE);
+  const plainTotals = ownPlainTotals.length ? ownPlainTotals : amountsOf(GROSS_RE);
   const netTotals = amountsOf(NET_RE);
   const otherTotalPatterns = [
     new RegExp(
@@ -580,7 +585,20 @@ export function parseReceiptOcrText(
 
   // A Sub Total with VAT and no total line is the net: total = sub + VAT (flagged below).
   const ordinaryTotal = grandTotals[0] ?? plainTotals[0] ?? (otherTotal || netTotals[0] || 0);
-  const printedTotal = ordinaryTotal;
+  // Net Total as the only total, with VAT, and a (non-Change) line printing exactly Net Total + VAT:
+  // the Net Total is the net, so the total is Net Total + VAT ("Net Total 100 / VAT 5 / Cash 105").
+  const netOnly = !grandTotals.length && !plainTotals.length && !otherTotal && netTotals.length > 0;
+  const netPlusVat = netOnly && readVatAmount > 0 ? round2(netTotals[0] + readVatAmount) : 0;
+  const tenderFits =
+    netPlusVat > 0 &&
+    lines.some(
+      (l) =>
+        !CHANGE_LINE.test(l) &&
+        Array.from(l.matchAll(/(\d[\d,]*\.\d{2})/g)).some(
+          (m) => Math.abs(parseAmount(m[1]) - netPlusVat) < 0.005
+        )
+    );
+  const printedTotal = tenderFits ? netPlusVat : ordinaryTotal;
   const totalFromSubtotal =
     printedTotal === 0 && subtotal > 0 && readVatAmount > 0 ? round2(subtotal + readVatAmount) : 0;
   const total = printedTotal || totalFromSubtotal;
