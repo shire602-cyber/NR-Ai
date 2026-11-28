@@ -1,4 +1,5 @@
 import { operatingExpenseLinesOf } from "./financialStatementsLayout";
+import { uaeToday } from "@shared/uae-date";
 import { T } from "@/components/layout/T";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatementLoadError } from "@/components/reports/StatementLoadError";
@@ -522,7 +523,7 @@ function ProfitLossTab({
 
 function BalanceSheetTab({ companyId, locale }: { companyId: string; locale: string }) {
   const { t } = useTranslation();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = uaeToday();
   const [asOfDate, setAsOfDate] = useState(today);
   const [queryDate, setQueryDate] = useState(today);
 
