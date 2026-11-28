@@ -1062,10 +1062,9 @@ function legsForBucket(
   usable: (leg: OriginalLeg) => boolean
 ): OriginalLeg[] {
   const role = bucket.role;
-  if (bucket.accountId) {
-    const named = legs.filter((l) => l.accountId === bucket.accountId && usable(l));
-    if (named.length) return named;
-  }
+  // CN-ACCT: a credit line that names an account draws on that account's leg only; it never
+  // falls back to another leg, so a mismatch is refused rather than credited to the wrong account.
+  if (bucket.accountId) return legs.filter((l) => l.accountId === bucket.accountId && usable(l));
   const primary = legs.filter((l) => l.role === role && usable(l));
   if (primary.length) return primary;
   const alt = legs.filter((l) => legCarriesRole(l, role) && usable(l));
@@ -1407,6 +1406,12 @@ export interface CreditNoteLineInput {
   discountValue?: number | null;
   productId?: string | null;
   costCenterId?: string | null;
+  /**
+   * CN-ACCT: the income account of the invoice line being credited (a standard-rated line the
+   * GL override or a service default posted to a non-default account). It must be an income
+   * account of this company that the original invoice posted to.
+   */
+  revenueAccountId?: string | null;
   marginScheme?: boolean | null;
   /** Margin-scheme purchase cost (major units, document currency). */
   marginPurchaseCost?: number | null;
@@ -1460,6 +1465,39 @@ function assertCreditable(original: Invoice) {
  */
 export function creditNoteDate(date?: string | null): Date {
   return new Date(`${date || todayDubai()}T00:00:00.000Z`);
+}
+
+/**
+ * CN-ACCT: a credit line's income account must belong to the company (another tenant's account
+ * is a 404) and be an income account. Whether the invoice posted to it is checked when the
+ * credit is posted (CREDIT_LINE_NOT_ON_INVOICE), so an archived account the invoice used stays valid.
+ */
+async function assertCreditRevenueAccounts(
+  tx: LedgerTx,
+  companyId: string,
+  lines: Array<{ revenueAccountId?: string | null }>
+) {
+  const ids = [...new Set(lines.map((l) => l.revenueAccountId).filter(Boolean) as string[])];
+  if (!ids.length) return;
+  const rows: Array<{ id: string; type: string }> = await tx
+    .select({ id: accounts.id, type: accounts.type })
+    .from(accounts)
+    .where(and(eq(accounts.companyId, companyId), inArray(accounts.id, ids)));
+  const byId = new Map(rows.map((r) => [r.id, r.type]));
+  for (const id of ids) {
+    const type = byId.get(id);
+    if (type === undefined) {
+      throw new DomainError("ACCOUNT_NOT_FOUND", 404, { revenueAccountId: id });
+    }
+    if (type !== "income") {
+      throw new DomainError(
+        "REVENUE_ACCOUNT_INVALID",
+        422,
+        { fields: { revenueAccountId: ["Choose an income account"] } },
+        "Choose an income account for the line"
+      );
+    }
+  }
 }
 
 /** Insert a credit-note document (status draft) with its lines. */
@@ -1551,6 +1589,7 @@ export async function insertCreditNoteDocument(
       };
     }
   }
+  await assertCreditRevenueAccounts(tx, args.companyId, docLines);
   const date = creditNoteDate(args.date);
   const number = await allocateInvoiceNumber(args.companyId, "credit_note", date, tx);
   const rate = invoiceRate(original, await loadBaseCurrency(args.companyId, tx));
@@ -1599,6 +1638,7 @@ export async function insertCreditNoteDocument(
       netAmount: totals.lines[i] ? -Number(fromFils(totals.lines[i].netFils)) : null,
       productId: l.productId ?? null,
       costCenterId: l.costCenterId ?? null,
+      revenueAccountId: l.revenueAccountId ?? null,
       marginScheme: l.marginScheme ?? false,
       marginPurchaseCost: l.marginScheme ? (l.marginPurchaseCost ?? null) : null,
     });
