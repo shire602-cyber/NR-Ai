@@ -60,6 +60,7 @@ import {
   type SupplyType,
 } from "../../shared/vat-classification";
 import { defaultChartOfAccounts } from "../defaultChartOfAccounts";
+import { recordFirstActionSafe } from "./growth/activation-ledger";
 import { allocateInvoiceNumber, type InvoiceDocType } from "./invoice-numbering.service";
 import {
   computeSalesDocument,
@@ -742,9 +743,24 @@ export async function issueInvoice(
   userId: string,
   target: "sent" | "posted" = "sent"
 ): Promise<{ invoice: Invoice; posted: boolean; alreadyIssued: boolean }> {
-  return withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, (tx) =>
+  const result = await withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, (tx) =>
     issueLocked(tx, invoiceId, companyId, userId, target)
   );
+  // C2 growth ledger: the first issued real invoice is first-eligible-action evidence. Recorded
+  // after the issue transaction commits so growth can never roll back or fail an issue. The key is
+  // per company, so only the first issued invoice ever creates the event. Non-production companies
+  // never activate (the ledger checks growth_company_classifications). Imported opening invoices do
+  // not pass through here. Cash-sale issue (issueInvoiceInTx) is hooked in its committing route.
+  if (!result.alreadyIssued && result.invoice.invoiceType !== "credit_note") {
+    await recordFirstActionSafe({
+      companyId,
+      source: "invoice_issued",
+      sourceRef: invoiceId,
+      occurredAt: result.invoice.issuedAt ?? new Date(),
+      actor: userId,
+    });
+  }
+  return result;
 }
 
 /**
@@ -1004,6 +1020,18 @@ export function creditBucketBaseAmounts(
   return rounded;
 }
 
+/**
+ * Revenue role of a posted revenue account code: the reserved split accounts map to their
+ * role, every other income account (4010/4020 or a line's linked account) is standard sales.
+ * Shared by the credit-note reversal and the VAT engine's posted-net read.
+ */
+export function revenueRoleForCode(code: string): RevenueAccountRole {
+  if (code === REVENUE_ACCOUNT_CODES.zero_rated_sales) return "zero_rated_sales";
+  if (code === REVENUE_ACCOUNT_CODES.exempt_sales) return "exempt_sales";
+  if (code === REVENUE_ACCOUNT_CODES.out_of_scope_revenue) return "out_of_scope_revenue";
+  return "standard_sales";
+}
+
 async function originalLegs(
   tx: LedgerTx,
   original: Invoice,
@@ -1050,11 +1078,6 @@ async function originalLegs(
   const key = (a: string | null, c: string | null) => `${a}|${c ?? ""}`;
   const priorMap = new Map(priorRows.map((r) => [key(r.account_id, r.cost_center_id), r]));
   const f = (v: string | null | undefined) => toFils(v ?? "0", { rounding: "halfUp" });
-  const codeRole: Record<string, RevenueAccountRole> = {
-    [REVENUE_ACCOUNT_CODES.zero_rated_sales]: "zero_rated_sales",
-    [REVENUE_ACCOUNT_CODES.exempt_sales]: "exempt_sales",
-    [REVENUE_ACCOUNT_CODES.out_of_scope_revenue]: "out_of_scope_revenue",
-  };
   return rows.map((r) => {
     const p = priorMap.get(key(r.account_id, r.cost_center_id));
     const isAr = r.account_id === acc.ar;
@@ -1070,7 +1093,7 @@ async function originalLegs(
       accountId: String(r.account_id),
       costCenterId: r.cost_center_id ?? null,
       kind: isAr ? "ar" : isVat ? "vat" : "revenue",
-      role: isAr || isVat ? null : (codeRole[String(r.code)] ?? "standard_sales"),
+      role: isAr || isVat ? null : revenueRoleForCode(String(r.code)),
       remainingBase,
       remainingForeign,
     };

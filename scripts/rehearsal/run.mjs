@@ -551,6 +551,8 @@ async function stageReleaseSchema(database) {
     "0157_preserve_period_locks_and_repair_cash_sale_numbering",
     "0158_s4_einvoice_asp_appointments",
     "0159_preserve_invoice_line_document_discounts",
+    "0161_c2_growth_activation_ledger",
+    "0162_c2_growth_classification_and_lifecycle",
   ]) {
     psql(database, readFileSync(path.join(migrationsFolder, tag + ".sql"), "utf8"));
   }

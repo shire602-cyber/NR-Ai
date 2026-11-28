@@ -127,7 +127,8 @@ async function bootstrap() {
   // Migrations are deploy-phase work, not boot-phase work. Default off in
   // prod; opt-in via AUTO_MIGRATE_ON_BOOT=true (dev/test/single-instance).
   // For prod, run `npm run db:migrate` in the Railway release command
-  // (railway.json -> deploy.preDeployCommand or equivalent).
+  // (the Railway dashboard pre-deploy command, recorded in
+  // deploy/railway-service-settings.json).
   if (env.AUTO_MIGRATE_ON_BOOT) {
     const migrationsFolder = path.join(projectRoot, "migrations");
     log.info({ migrationsFolder }, "Running database migrations...");
