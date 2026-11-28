@@ -293,7 +293,7 @@ before signing off. The earlier production-like run and its findings are in
 | `AUTH_PUBLIC_URL`                                                       | Public base URL used in emails and webhooks.                                                                                                                                                                                                                                                                                                                                                                         |
 | `FRONTEND_URL`                                                          | The public origin of the app (for example `https://app.example.com`), comma-separated extras in `CORS_ORIGIN`. In production the server refuses any request whose `Origin` is not listed (403 `ORIGIN_NOT_ALLOWED`), and browsers send `Origin` for module scripts, so **unset means every page loads blank** (all JS/CSS assets 403). `curl`-based checks do not catch it; open the site in a browser after deploy. |
 | `AUTO_MIGRATE_ON_BOOT`                                                  | Keep `false` and run `node dist/migrate.js` in the release phase.                                                                                                                                                                                                                                                                                                                                                    |
-| `BACKGROUND_JOBS_ENABLED`                                               | Unset (on) in production. Only the exact value `false` stops the cron scheduler and the outbox pollers. Staging sets it to `false` (with `sleepApplication: true` from the `staging` override in `railway.json`) so the service can sleep when idle; the first request after sleeping takes a few seconds. HTTP serving is unaffected.                                                                               |
+| `BACKGROUND_JOBS_ENABLED`                                               | Unset (on) in production. Only the exact value `false` stops the cron scheduler and the outbox pollers. Staging sets it to `false` (with Serverless enabled in the staging dashboard) so the service can sleep when idle; the first request after sleeping takes a few seconds. HTTP serving is unaffected.                                                                                                          |
 | Commit SHA on `/api/version`                                            | See below.                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 **File storage.** Firm VAT evidence uploads and downloads require a private object store. Set
@@ -321,6 +321,40 @@ variable and redeploy. The smoke test below fails when the SHA does not match, s
 Feature variables stay unset until proven (section 9): `EINVOICE_PROVIDER`, `ACUBE_*`, `COMPLYANCE_*`,
 `EINVOICE_INBOUND_WEBHOOK_SECRET`, Stripe keys, email provider. Unset any `ZATCA_*` variables: Saudi ZATCA was removed in STEP2 and
 nothing reads them any more.
+
+## Railway service settings
+
+Railway Config as Code (`railway.json`) stops being read on 2027-01-01 and the replacement has no keys for
+serverless, restart policy or builder, so these settings live in each environment's Railway dashboard. The
+dashboard is the source of truth. `deploy/railway-service-settings.json` is the checked-in record; update it
+in the same PR as any dashboard change. `scripts/check-client-bundle-hygiene.mjs` (part of `npm run check`)
+guards the record and fails if a root `railway.json` or `railway.toml` reappears.
+
+| Setting             | Production                                | Staging                | Dashboard location |
+| ------------------- | ----------------------------------------- | ---------------------- | ------------------ |
+| Builder             | Dockerfile                                | Dockerfile             | Settings > Build   |
+| Dockerfile path     | `Dockerfile`                              | `Dockerfile`           | Settings > Build   |
+| Runtime             | V2                                        | V2                     | Settings > Deploy  |
+| Replicas            | 1                                         | 1                      | Settings > Deploy  |
+| Pre-deploy command  | `node dist/migrate.js`                    | `node dist/migrate.js` | Settings > Deploy  |
+| Start command       | `node --enable-source-maps dist/index.js` | same                   | Settings > Deploy  |
+| Healthcheck path    | `/health/live`                            | `/health/live`         | Settings > Deploy  |
+| Healthcheck timeout | 300 s                                     | 300 s                  | Settings > Deploy  |
+| Restart policy      | On Failure, 10 retries                    | On Failure, 10 retries | Settings > Deploy  |
+| Serverless (sleep)  | Off                                       | On                     | Settings > Deploy  |
+
+### One-time cutover from railway.json (2026-11)
+
+Do this per environment, staging first. Until the dashboard values are set, an environment has no pre-deploy
+command, so migrations are bridged through boot.
+
+1. Before the commit that removes `railway.json` deploys to the environment, set `AUTO_MIGRATE_ON_BOOT=true`
+   on it so migrations run at boot while no pre-deploy command exists.
+2. Deploy the commit.
+3. In that environment's dashboard set the pre-deploy command, start command, healthcheck path and timeout,
+   restart policy On Failure with 10 retries, and Serverless (staging only), per the table above.
+4. Remove `AUTO_MIGRATE_ON_BOOT` and redeploy.
+5. Verify `/api/version`, `/health`, and that Settings no longer says "The value is set in /railway.json".
 
 ## 4. Deploy
 
