@@ -8725,7 +8725,7 @@
       "total": 100,
       "issues": ["AMOUNT_MISMATCH"]
     },
-    "note": "tender 105.50 is above Net Total + VAT and no Change line: ambiguous, flagged for review"
+    "note": "tender 105.50 is above Net Total + VAT and no Change line: ambiguous, flagged for review (true reading most likely 100 / 5 / 105 with 0.50 change not printed)"
   },
   {
     "id": "h650",
@@ -13281,7 +13281,7 @@
       "total": 100,
       "issues": ["AMOUNT_MISMATCH"]
     },
-    "note": "round 2 review: gratuity, flagged"
+    "note": "round 2 review: gratuity, flagged (true total 115)"
   },
   {
     "id": "r2-008",
@@ -13292,7 +13292,7 @@
       "total": 100,
       "issues": ["AMOUNT_MISMATCH"]
     },
-    "note": "round 2 review: delivery fee, flagged"
+    "note": "round 2 review: delivery fee, flagged (true total 115)"
   },
   {
     "id": "r2-009",
@@ -13303,7 +13303,7 @@
       "total": 100,
       "issues": ["NON_VAT_FEE", "AMOUNT_MISMATCH"]
     },
-    "note": "round 2 review: service charge, flagged"
+    "note": "round 2 review: service charge, flagged (true total 115.50)"
   },
   {
     "id": "r2-010",
@@ -13314,7 +13314,7 @@
       "total": 99.98,
       "issues": ["AMOUNT_MISMATCH"]
     },
-    "note": "round 2 review: rounding line, flagged"
+    "note": "round 2 review: rounding line, flagged (true total 105.00)"
   },
   {
     "id": "r2-011",
@@ -13347,7 +13347,7 @@
       "total": 10,
       "issues": ["AMOUNT_MISMATCH"]
     },
-    "note": "round 2 review: tender minus change makes VAT implausible (10 paid, VAT 5): flagged"
+    "note": "round 2 review: tender minus change makes VAT implausible (10 paid, VAT 5): flagged (true reading inconsistent: 190 change from a 200 tender cannot carry VAT 5)"
   },
   {
     "id": "r2-014",
@@ -13377,5 +13377,116 @@
       "issues": []
     },
     "note": "round 2 review: Total Tendered is the tender, not the total"
+  },
+  {
+    "id": "r3-001",
+    "lines": [
+      "TRN 100111222300003",
+      "Net Total 100.00",
+      "VAT 5.00",
+      "Rounding -0.02",
+      "Cash 104.98"
+    ],
+    "expected": {
+      "subtotal": 95,
+      "vat": 5,
+      "total": 100,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 3 review: cash rounded down, tender between Net Total and Net Total + VAT, no Change: flagged (true total 104.98)"
+  },
+  {
+    "id": "r3-002",
+    "lines": [
+      "TRN 100111222300003",
+      "Net Total 100.10",
+      "VAT 5.01",
+      "Rounding -0.11",
+      "Cash 105.00"
+    ],
+    "expected": {
+      "subtotal": 95.09,
+      "vat": 5.01,
+      "total": 100.1,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 3 review: cash rounded down: flagged (true total 105.00)"
+  },
+  {
+    "id": "r3-003",
+    "lines": ["TRN 100111222300003", "Net Total 100.10", "VAT 5.01", "Cash 105.00"],
+    "expected": {
+      "subtotal": 95.09,
+      "vat": 5.01,
+      "total": 100.1,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 3 review: Net Total + VAT is 105.11, cash 105.00 is between: flagged (true total 105.00)"
+  },
+  {
+    "id": "r3-004",
+    "lines": ["TRN 100111222300003", "Net Total 100.00", "VAT 5.00", "Cash 104.75"],
+    "expected": {
+      "subtotal": 95,
+      "vat": 5,
+      "total": 100,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 3 review: cash rounded down to 25 fils: flagged (true total 104.75)"
+  },
+  {
+    "id": "r3-005",
+    "lines": ["TRN 100111222300003", "Net Total 100.00", "VAT 5.00", "Card 102.00"],
+    "expected": {
+      "subtotal": 95,
+      "vat": 5,
+      "total": 100,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 3 review: tender between Net Total and Net Total + VAT: flagged (true total 102.00)"
+  },
+  {
+    "id": "r3-006",
+    "lines": ["TRN 100111222300003", "Net Total 100.10", "VAT 5.01", "AED 105.00"],
+    "expected": {
+      "subtotal": 95.09,
+      "vat": 5.01,
+      "total": 100.1,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 3 review: bare amount between Net Total and Net Total + VAT: flagged (true total 105.00)"
+  },
+  {
+    "id": "r3-007",
+    "lines": ["TRN 100111222300003", "Net Total 100", "VAT 5", "AED 200.00"],
+    "expected": {
+      "subtotal": 95,
+      "vat": 5,
+      "total": 100,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "round 3 review: bare amount above Net Total + VAT, no Change: flagged (true total unknown)"
+  },
+  {
+    "id": "r3-008",
+    "lines": ["TRN 100111222300003", "Item 100", "VAT 5", "Cash 50", "Card 55", "Change 0.00"],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "round 3 review: split tender with Change 0.00: the sum agrees with the VAT and is the total"
+  },
+  {
+    "id": "r3-009",
+    "lines": ["TRN 100111222300003", "Net Total 100", "VAT 5", "Cash 50", "Card 55", "Change 0.00"],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "round 3 review: split tender summing to Net Total + VAT with Change 0.00"
   }
 ]

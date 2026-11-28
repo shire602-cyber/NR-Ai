@@ -153,17 +153,19 @@ export function hasChangeLine(lines: string[]): boolean {
   return lines.some((l) => CHANGE_LABEL.test(l));
 }
 
-/**
- * True when a tender-labelled amount (or the sum of the tenders) is larger than `expectedFils` and
- * no Change line explains the difference: a tip, delivery, service charge, rounding or a gift or
- * loyalty card. Such a receipt cannot be read with confidence and goes to review.
- */
-export function tenderExceedsFils(lines: string[], expectedFils: number): boolean {
-  if (hasChangeLine(lines)) return false;
-  return readPaidCandidatesFils(lines).some((p) => p > expectedFils);
-}
-
 /** True when VAT is more than 5/105 of the total (2 fils of rounding allowed): an implausible pair. */
 export function vatImplausibleForTotalFils(vatFils: number, totalFils: number): boolean {
   return vatFils * 105 > totalFils * 5 + 210;
+}
+
+/**
+ * True when, with no Change line, a tender-labelled or bare amount is strictly above the Net Total
+ * but not Net Total + VAT: cash rounding down, or a tip, delivery or service charge. The Net Total
+ * cannot then be trusted as the VAT-inclusive total, so the receipt goes to review.
+ */
+export function amountOffNetTotalFils(lines: string[], netFils: number, vatFils: number): boolean {
+  if (hasChangeLine(lines)) return false;
+  return [...readPaidCandidatesFils(lines), ...readBareAmountCandidatesFils(lines)].some(
+    (p) => p > netFils && p !== netFils + vatFils
+  );
 }

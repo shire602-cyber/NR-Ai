@@ -9,7 +9,7 @@ import {
   readPaidCandidatesFils,
   readTenderMinusChangeFils,
   resolveNetTotalFils,
-  tenderExceedsFils,
+  amountOffNetTotalFils,
   vatImplausibleForTotalFils,
 } from "./receipt-tender";
 import {
@@ -610,8 +610,12 @@ export function parseReceiptOcrText(
       netTotalReading = resolvedFils / 100;
       // A tender above Net Total + VAT with no Change line (tip, delivery, service charge,
       // rounding, gift or loyalty card): the Net Total is not confirmed, so it goes to review.
-      if (vatFils > 0 && resolvedFils === netFils && tenderExceedsFils(lines, netFils + vatFils)) {
-        tenderReviewNote = `A tender line is larger than Net Total ${(netFils / 100).toFixed(2)} + VAT ${readVatAmount.toFixed(2)} and no Change line is printed (a tip, delivery or service charge, rounding or a gift or loyalty card?). The Net Total was used; check the total against the receipt.`;
+      if (
+        vatFils > 0 &&
+        resolvedFils === netFils &&
+        amountOffNetTotalFils(lines, netFils, vatFils)
+      ) {
+        tenderReviewNote = `A tender or amount line is larger than Net Total ${(netFils / 100).toFixed(2)} + VAT ${readVatAmount.toFixed(2)} and no Change line is printed (a tip, delivery or service charge, rounding or a gift or loyalty card?). The Net Total was used; check the total against the receipt.`;
       }
     } else if (readTenderMinusChangeFils(lines) === 0) {
       // (With a tender and a Change line the paid amount below is the total, not a stray "AED 200".)
@@ -624,7 +628,14 @@ export function parseReceiptOcrText(
     printedTotal === 0 && subtotal > 0 && readVatAmount > 0 ? round2(subtotal + readVatAmount) : 0;
   const total = printedTotal || netTotalReading || totalFromSubtotal;
   // No total line at all: what was paid (tendered minus change) before the largest amount.
-  const tenderMinusChange = total ? 0 : readTenderMinusChangeFils(lines) / 100;
+  let tenderMinusChange = total ? 0 : readTenderMinusChangeFils(lines) / 100;
+  // "Change 0.00" with a split tender (Cash 50 / Card 55): the one tender figure or sum that agrees
+  // with the printed VAT (VAT = 5/105 of it) is what was paid.
+  if (!total && tenderMinusChange === 0 && readVatAmount > 0 && hasChangeLine(lines)) {
+    const vatFils = Math.round(readVatAmount * 100);
+    const fits = readPaidCandidatesFils(lines).filter((p) => Math.abs(p - vatFils * 21) <= 50);
+    if (fits.length === 1) tenderMinusChange = fits[0] / 100;
+  }
   const readTotal = total || tenderMinusChange || findLargestLikelyAmount(lines);
   if (
     tenderMinusChange > 0 &&
