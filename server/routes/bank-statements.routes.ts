@@ -20,6 +20,7 @@ import { createAndEmitNotification } from "../services/socket.service";
 import { notificationCopy } from "../../shared/server-copy";
 import { bankStatementCopy, statementRecognized } from "../../shared/bank-statement-copy";
 import {
+  looksBinary,
   parseBankCsvText,
   toLegacyTransactions,
   type BankParseResult,
@@ -141,6 +142,9 @@ const bankStatementPreviewSchema = z
     ...statementSourceShape,
   })
   .refine(hasStatementSource, statementSourceMessage);
+
+/** O04: lightweight CSV preview without persisting.  Validated by strictBody. */
+const bankCsvImportPreviewSchema = z.object({ csvContent: z.string().min(1) }).strict();
 
 const unmatchBody = z.object({ reason: z.string().trim().max(500).optional() }).strict();
 const emptyBody = z.object({}).strict();
@@ -463,14 +467,24 @@ export function registerBankStatementRoutes(app: Express) {
     "/api/companies/:companyId/bank-statements/import-preview",
     authMiddleware,
     requireCustomer,
+    strictBody(bankCsvImportPreviewSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
-      const parsed = z.object({ csvContent: z.string().min(1) }).safeParse(req.body);
-      if (!parsed.success) {
-        return res.status(400).json({ code: "VALIDATION_ERROR", message: parsed.error.issues[0]?.message ?? "Invalid body" });
+      const { csvContent } = req.body as { csvContent: string };
+      // csvContent is a JS string: PDF magic survives UTF-8, but PNG/JPEG magic bytes (0x89, 0xFF)
+      // become code points, so also test the Latin-1 bytes when every character fits in one byte.
+      const utf8 = Buffer.from(csvContent, "utf8");
+      const singleByte = Array.from(csvContent).every((c) => c.charCodeAt(0) <= 0xff);
+      if (looksBinary(utf8) || (singleByte && looksBinary(Buffer.from(csvContent, "latin1")))) {
+        throw new DomainError(
+          "STATEMENT_CSV_REQUIRED",
+          400,
+          undefined,
+          "Choose a bank CSV export."
+        );
       }
-      const { transactions, format, errors, skippedRows } = parseBankCsv(parsed.data.csvContent);
+      const { transactions, format, errors, skippedRows } = parseBankCsv(csvContent);
       res.json({
         transactionCount: transactions.length,
         skippedRows,

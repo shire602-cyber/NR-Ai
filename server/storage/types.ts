@@ -449,7 +449,8 @@ export interface IStorage {
   updateReceiptIfUnposted(
     id: string,
     companyId: string,
-    data: Partial<InsertReceipt>
+    data: Partial<InsertReceipt>,
+    tx?: typeof db
   ): Promise<Receipt>;
   postReceiptAtomic(
     args: PostReceiptAtomicArgs,
@@ -459,12 +460,14 @@ export interface IStorage {
     args: ReviseReceiptAtomicArgs,
     tx?: typeof db
   ): Promise<{ receipt: Receipt; entry: JournalEntry; reversal: JournalEntry }>;
-  splitReceiptAtomic(args: SplitReceiptAtomicArgs): Promise<Receipt[]>;
-  deleteReceipt(id: string, companyId: string): Promise<void>;
+  splitReceiptAtomic(args: SplitReceiptAtomicArgs, tx?: typeof db): Promise<Receipt[]>;
+  isReceiptImageReferenced(companyId: string, imagePath: string): Promise<boolean>;
+  deleteReceipt(id: string, companyId: string, tx?: typeof db): Promise<boolean>;
 
   // Customer Contacts
   getCustomerContact(id: string): Promise<CustomerContact | undefined>;
   getCustomerContactsByCompanyId(companyId: string): Promise<CustomerContact[]>;
+  getDoNotChaseContactIds(companyId: string): Promise<string[]>;
   getCustomerContactByEmail(companyId: string, email: string): Promise<CustomerContact | undefined>;
   getCustomerContactByTrn(companyId: string, trn: string): Promise<CustomerContact | undefined>;
   createCustomerContact(contact: InsertCustomerContact): Promise<CustomerContact>;

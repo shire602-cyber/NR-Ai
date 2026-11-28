@@ -7,10 +7,11 @@ import { Input } from "@/components/ui/input";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { CashBalance } from "@/components/ui/cash-balance";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { loadNamespaces, t as catalogs, useTranslation, type Locale } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { ApiError, apiRequest, queryClient } from "@/lib/queryClient";
 import { FileDown } from "lucide-react";
 import { sectionState } from "./query-states";
 import { RefreshFailed } from "./RefreshFailed";
@@ -25,6 +26,7 @@ interface StatementItem {
 }
 
 interface Statement {
+  currency?: string;
   totals: Record<string, string>;
   differenceFils: number;
   depositsInTransit: StatementItem[];
@@ -32,6 +34,14 @@ interface Statement {
   unrecordedReceipts: StatementItem[];
   unrecordedPayments: StatementItem[];
 }
+
+// P2: the rows that are a balance (bank or book) say "Overdrawn" when below zero.
+const BALANCE_ROWS = new Set([
+  "bankStatement.bankBalance",
+  "bankStatement.adjustedBank",
+  "bankStatement.glBalance",
+  "bankStatement.adjustedBook",
+]);
 
 interface SavedReconciliation {
   id: string;
@@ -50,9 +60,12 @@ const isKnownOffline = () => !onlineManager.isOnline();
 export default function StatementDialogBody({
   companyId,
   accountId,
+  currency,
 }: {
   companyId: string;
   accountId: string;
+  /** The bank account's currency: the saved-history column is in it. */
+  currency?: string;
 }) {
   // No declared namespaces: this still re-renders when a catalog lands; the effect below loads ours.
   const { t, locale } = useTranslation();
@@ -79,8 +92,17 @@ export default function StatementDialogBody({
   const historyQuery = useQuery<SavedReconciliation[]>({ queryKey: historyKey });
   const { data: history, refetch: refetchHistory } = historyQuery;
   const historyState = sectionState(historyQuery);
-  const onError = (err: Error) =>
+  // A foreign-currency account whose ledger lacks account-currency amounts is refused (409); the
+  // localized reason is shown in place of a statement.
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const onError = (err: Error) => {
+    if (err instanceof ApiError && err.body?.code === "FX_RECONCILIATION_UNSUPPORTED") {
+      setStatement(null);
+      setRefusal(err.message);
+      return;
+    }
     toast({ variant: "destructive", title: tr("banking.common.error"), description: err?.message });
+  };
 
   const previewMutation = useMutation({
     mutationFn: async () => {
@@ -91,7 +113,10 @@ export default function StatementDialogBody({
         `/api/companies/${companyId}/bank-accounts/${accountId}/reconciliation-statement?${q}`
       )) as Statement;
     },
-    onSuccess: setStatement,
+    onSuccess: (st: Statement) => {
+      setRefusal(null);
+      setStatement(st);
+    },
     onError,
   });
   const saveMutation = useMutation({
@@ -102,6 +127,7 @@ export default function StatementDialogBody({
         ...(periodStart ? { periodStart } : {}),
       }),
     onSuccess: (row: { statement: Statement }) => {
+      setRefusal(null);
       setStatement(row.statement);
       queryClient.invalidateQueries({ queryKey: historyKey });
     },
@@ -195,6 +221,16 @@ export default function StatementDialogBody({
           {tr("bankStatement.saveDraft")}
         </Button>
       </div>
+      {refusal && (
+        <div
+          role="alert"
+          data-testid="bank-statement-fx-refusal"
+          className="rounded-md border p-3 text-sm"
+        >
+          <p className="font-semibold">{tr("bankStatement.fxUnsupportedTitle")}</p>
+          <p className="text-muted-foreground">{refusal}</p>
+        </div>
+      )}
       {statement && (
         <Card>
           <CardHeader>
@@ -202,6 +238,9 @@ export default function StatementDialogBody({
               {statement.differenceFils === 0
                 ? tr("bankStatement.reconciled")
                 : tr("bankStatement.notReconciled")}
+              {statement.currency
+                ? ` · ${tr("bankStatement.amountsIn")} ${statement.currency}`
+                : ""}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-1 text-sm">
@@ -209,7 +248,16 @@ export default function StatementDialogBody({
               <div key={key}>
                 <div className="flex justify-between font-medium">
                   <span>{tr(key)}</span>
-                  <span>{value}</span>
+                  {BALANCE_ROWS.has(key) ? (
+                    <CashBalance
+                      amount={value}
+                      currency={statement.currency}
+                      showCurrency={false}
+                      data-statement-row={key}
+                    />
+                  ) : (
+                    <span>{value}</span>
+                  )}
                 </div>
                 {items?.map((it) => (
                   <div
@@ -268,7 +316,13 @@ export default function StatementDialogBody({
               {(history ?? []).map((r) => (
                 <TableRow key={r.id}>
                   <TableCell>{r.periodEnd}</TableCell>
-                  <TableCell>{r.statementClosingBalance}</TableCell>
+                  <TableCell>
+                    <CashBalance
+                      amount={r.statementClosingBalance}
+                      currency={currency}
+                      showCurrency={false}
+                    />
+                  </TableCell>
                   <TableCell>{r.difference}</TableCell>
                   <TableCell>
                     <Badge variant={r.status === "signed_off" ? "default" : "outline"}>

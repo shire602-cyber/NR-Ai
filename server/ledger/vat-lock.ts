@@ -10,8 +10,8 @@
  *   - date the document in the current open period: a net error up to AED 10,000 is corrected
  *     in the return for the period in which it is found;
  *   - above AED 10,000, open a voluntary disclosure first (POST /api/vat-returns/:id/amend).
- *     The amendment draft supersedes the filed return, which re-opens the period until the
- *     amended return is submitted.
+ *     The amendment draft re-opens the period for corrections. The filed return remains
+ *     effective until the amended return is submitted.
  *
  * "Affects VAT": a line on a VAT control account (1050 / 2020 or any account flagged
  * is_vat_account), a tax-document source the VAT engine reads (zero-rated and exempt invoices
@@ -34,12 +34,15 @@ import {
   depositApplicationVatDateSql,
   salesTaxPointSql,
 } from "../tax/sales-tax-point";
+import { effectiveVatFilingStatus } from "../tax/vat-filing-filter";
 import { ledgerQueryable, rowsOf } from "./tx";
 import type { LedgerTx } from "./types";
 import {
+  getFilingVatGroup,
   resolveFilingVatGroup,
   UNVERIFIED_VAT_GROUP,
   vatGroupVerificationRequiredError,
+  type VerifiedVatGroup,
 } from "./vat-group-scope";
 
 /** Journal sources whose documents the VAT engine reports, whatever their lines. */
@@ -169,28 +172,75 @@ export async function lockVatGroupMembership(
   await tx.execute(sql`SELECT pg_advisory_xact_lock(${key})`);
 }
 
-/** Find the submitted or filed company or group return that overlaps the given dates. */
-export async function findFiledVatPeriod(
+async function hasOpenAmendment(
+  tx: LedgerTx,
+  returnId: string,
+  group: VerifiedVatGroup | null
+): Promise<boolean> {
+  const res = await tx.execute(sql`
+    SELECT a.vat_group_id AS "vatGroupId", a.reconciliation_snapshot -> 'filingVatGroup' AS scope
+      FROM vat_returns r
+      JOIN vat_returns a ON a.amends_return_id = r.id AND a.company_id = r.company_id
+       AND a.period_start::date = r.period_start::date AND a.period_end::date = r.period_end::date
+     WHERE r.id = ${returnId} AND a.status IN ('draft', 'pending_review', 'ready')
+  `);
+  return rowsOf<{ vatGroupId: string | null; scope: unknown }>(res).some((amendment) => {
+    if (!group) return amendment.vatGroupId === null && amendment.scope === null;
+    const scope = getFilingVatGroup({ filingVatGroup: amendment.scope });
+    return (
+      amendment.vatGroupId === group.groupId &&
+      scope?.groupId === group.groupId &&
+      scope.memberAuthority === group.memberAuthority &&
+      scope.memberIds.length === group.memberIds.length &&
+      scope.memberIds.every((id, index) => id === group.memberIds[index])
+    );
+  });
+}
+
+interface ClosureCandidate {
+  id: string;
+  status: string;
+  companyId: string;
+  amendsReturnId: string | null;
+  vatGroupId: string | null;
+  authorizedMember: boolean;
+  reconciliationSnapshot: unknown;
+  ps: string;
+  pe: string;
+}
+
+/**
+ * Every submitted / filed return (own, or a group representative's) that overlaps [from, to] and
+ * could cover the company, newest period end first. Shared by the posting lock and the read-only
+ * attribution list so both read the same evidence.
+ */
+async function loadClosureCandidates(
   tx: LedgerTx,
   companyId: string,
   from: string,
-  to = from,
-  excludingReturnId?: string
-): Promise<VatPeriodClosure | null> {
+  to: string,
+  excludeReturnIds?: string[]
+): Promise<ClosureCandidate[]> {
   const memberId = companyId.toLowerCase();
   const withMember = sql`jsonb_build_array(${memberId}::text, g.representative_company_id::text)`;
   const auditMembers = sql`jsonb_build_array(${memberId}::text, a.company_id::text)`;
+  const excludeReturns = excludeReturnIds?.length
+    ? sql`AND vat_returns.id NOT IN (${sql.join(
+        excludeReturnIds.map((id) => sql`${id}::uuid`),
+        sql`, `
+      )})`
+    : sql.empty();
   // Find evidence linking this company to a group before resolving any of its filings.
   // Dated snapshot evidence includes amended ancestors, which keep the original period.
   const res = await tx.execute(sql`
     WITH own_return AS (
-      SELECT * FROM vat_returns
+      SELECT vat_returns.*, ${effectiveVatFilingStatus} AS effective_status FROM vat_returns
        WHERE company_id = ${companyId}
-         AND (${excludingReturnId ?? null}::uuid IS NULL OR id <> ${excludingReturnId ?? null}::uuid)
-         AND status IN ('submitted', 'filed')
+         ${excludeReturns}
+         AND status IN ('submitted', 'filed', 'amended')
+         AND ${effectiveVatFilingStatus} IN ('submitted', 'filed')
          AND period_end >= ${from}::date
          AND period_start < ${to}::date + interval '1 day'
-       ORDER BY period_end DESC LIMIT 1
     ),
     linked_audits AS MATERIALIZED (
       SELECT a.company_id, a.resource_id,
@@ -216,8 +266,7 @@ export async function findFiledVatPeriod(
       SELECT g.id, g.representative_company_id, a.authorized_since
         FROM vat_groups g
         LEFT JOIN linked_audits a ON a.company_id = g.representative_company_id AND a.resource_id = g.id::text
-       WHERE NOT EXISTS (SELECT 1 FROM own_return)
-         AND g.representative_company_id <> ${companyId}
+       WHERE g.representative_company_id <> ${companyId}
          AND (
            EXISTS (
              SELECT 1 FROM vat_group_members m
@@ -242,38 +291,41 @@ export async function findFiledVatPeriod(
            jsonb_build_object('filingVatGroup', reconciliation_snapshot -> 'filingVatGroup') AS "reconciliationSnapshot",
            period_start::date::text AS ps, period_end::date::text AS pe
       FROM (
-        SELECT id, status, company_id, amends_return_id, vat_group_id, reconciliation_snapshot,
+        SELECT id, effective_status AS status, company_id, amends_return_id, vat_group_id, reconciliation_snapshot,
                period_start, period_end, false AS authorized_member
           FROM own_return
         UNION ALL
-        SELECT r.id, r.status, r.company_id, r.amends_return_id, r.vat_group_id,
+        SELECT r.id, r.effective_status, r.company_id, r.amends_return_id, r.vat_group_id,
                r.reconciliation_snapshot, r.period_start, r.period_end,
                COALESCE(g.authorized_since <= r.created_at, false)
           FROM linked_groups g
           CROSS JOIN LATERAL (
-            SELECT * FROM vat_returns r
-             WHERE r.company_id = g.representative_company_id
-               AND (${excludingReturnId ?? null}::uuid IS NULL OR r.id <> ${excludingReturnId ?? null}::uuid)
-               AND (r.vat_group_id = g.id OR (r.vat_group_id IS NULL AND r.amends_return_id IS NOT NULL))
-               AND r.status IN ('submitted', 'filed')
-               AND r.period_end >= ${from}::date
-               AND r.period_start < ${to}::date + interval '1 day'
+            SELECT vat_returns.*, ${effectiveVatFilingStatus} AS effective_status FROM vat_returns
+             WHERE company_id = g.representative_company_id
+               ${excludeReturns}
+               AND (vat_group_id = g.id OR (vat_group_id IS NULL AND amends_return_id IS NOT NULL))
+               AND status IN ('submitted', 'filed', 'amended')
+               AND ${effectiveVatFilingStatus} IN ('submitted', 'filed')
+               AND period_end >= ${from}::date
+               AND period_start < ${to}::date + interval '1 day'
              OFFSET 0
           ) r
       ) candidate
      ORDER BY period_end DESC
   `);
-  const candidates = rowsOf<{
-    id: string;
-    status: string;
-    companyId: string;
-    amendsReturnId: string | null;
-    vatGroupId: string | null;
-    authorizedMember: boolean;
-    reconciliationSnapshot: unknown;
-    ps: string;
-    pe: string;
-  }>(res);
+  return rowsOf<ClosureCandidate>(res);
+}
+
+/** Find a VAT posting lock, or an overlapping effective return when checking filing scope. */
+export async function findFiledVatPeriod(
+  tx: LedgerTx,
+  companyId: string,
+  from: string,
+  to = from,
+  options: { excludeReturnIds?: string[]; includePeriodsUnderAmendment?: boolean } = {}
+): Promise<VatPeriodClosure | null> {
+  const memberId = companyId.toLowerCase();
+  const candidates = await loadClosureCandidates(tx, companyId, from, to, options.excludeReturnIds);
   let unresolved = false;
   for (const r of candidates) {
     const ownReturn = r.companyId === memberId;
@@ -286,6 +338,9 @@ export async function findFiledVatPeriod(
       ownReturn ||
       (group?.memberAuthority === "settings.company" && group.memberIds.includes(memberId))
     ) {
+      if (!options.includePeriodsUnderAmendment && (await hasOpenAmendment(tx, r.id, group))) {
+        continue;
+      }
       return {
         vatReturnId: r.id,
         status: r.status,
@@ -297,6 +352,60 @@ export async function findFiledVatPeriod(
   // These candidates already have a membership link. An unresolved candidate requires
   // verification, while a verified snapshot decides membership by itself.
   return unresolved ? UNVERIFIED_VAT_GROUP : null;
+}
+
+export interface ListedVatClosure extends FiledVatPeriod {
+  /** An amendment draft is open: the return stays effective but its period is re-opened. */
+  underAmendment: boolean;
+  /** True for the company's own return, false for a VAT group representative's return. */
+  ownReturn: boolean;
+}
+
+/**
+ * Read-only batch of the closed returns that cover the company anywhere in [from, to], decided by
+ * the same candidate evidence and group-scope rules as `findFiledVatPeriod` (membership as at the
+ * return's filing, never today's members), but without stopping at the first hit and without
+ * skipping a return whose amendment is open (that is reported as `underAmendment`). One candidate
+ * read plus the per-return scope checks, so the cost follows the number of returns, not dates.
+ * `unresolvedPeriods` are overlapping returns whose group membership could not be verified.
+ */
+export async function listVatClosures(
+  tx: LedgerTx,
+  companyId: string,
+  from: string,
+  to = from
+): Promise<{
+  closures: ListedVatClosure[];
+  unresolvedPeriods: { periodStart: string; periodEnd: string }[];
+}> {
+  const memberId = companyId.toLowerCase();
+  const candidates = await loadClosureCandidates(tx, companyId, from, to);
+  const closures: ListedVatClosure[] = [];
+  const unresolvedPeriods: { periodStart: string; periodEnd: string }[] = [];
+  for (const r of candidates) {
+    const ownReturn = r.companyId === memberId;
+    const group = await resolveFilingVatGroup(tx, r, null);
+    if (group === UNVERIFIED_VAT_GROUP) {
+      if (ownReturn || r.authorizedMember) {
+        unresolvedPeriods.push({ periodStart: r.ps, periodEnd: r.pe });
+      }
+      continue;
+    }
+    if (
+      ownReturn ||
+      (group?.memberAuthority === "settings.company" && group.memberIds.includes(memberId))
+    ) {
+      closures.push({
+        vatReturnId: r.id,
+        status: r.status,
+        periodStart: r.ps,
+        periodEnd: r.pe,
+        underAmendment: await hasOpenAmendment(tx, r.id, group),
+        ownReturn,
+      });
+    }
+  }
+  return { closures, unresolvedPeriods };
 }
 
 async function touchesVatAccount(

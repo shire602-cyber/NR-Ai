@@ -1,4 +1,4 @@
--- 0159_c2_growth_activation_ledger C2 Idempotent
+-- 0161_c2_growth_activation_ledger C2 Idempotent
 CREATE TABLE IF NOT EXISTS growth_entity_events (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   idempotency_key text NOT NULL,

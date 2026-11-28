@@ -84,7 +84,7 @@ import { invoiceDisplayStatus } from "@shared/invoice-balance";
 import { statusLabelKey } from "@/components/ui/status-meta";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { isolateLtrText } from "@/lib/format-bidi";
-import { ApiError, apiRequest, queryClient } from "@/lib/queryClient";
+import { ApiError, apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
 import {
   einvoiceFieldHint,
   einvoiceIssueTextKey,
@@ -118,6 +118,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { TableSkeleton } from "@/components/ui/loading-skeletons";
 import { LoadErrorState } from "@/components/ui/load-error-state";
+import { StaleDataNotice } from "@/components/ui/stale-data-notice";
+import { hasReadData, queryReadState } from "@/lib/queryReadState";
 import {
   downloadServerFile,
   exportToExcel,
@@ -378,7 +380,13 @@ export default function Invoices() {
   const editor = isNewRoute ? "new" : isEditRoute ? editParams?.id : undefined;
   const { t, locale } = useTranslation();
   const { toast } = useToast();
-  const { company, companyId: selectedCompanyId } = useDefaultCompany();
+  const {
+    company,
+    companyId: selectedCompanyId,
+    companyListState,
+    error: companyError,
+    retryCompanyList,
+  } = useDefaultCompany();
   const { can: canDo, gate } = useCompanyPermission();
   // Issuing or voiding writes the ledger (PATCH /status needs ledger.post, like POST /post).
   const canChangeStatus = canDo("ledger.post");
@@ -480,11 +488,15 @@ export default function Invoices() {
   // walk the same status and source filters through every page.
   const invoicePageFilters = `${invoiceStatusQuery(statusFilter)}${sourceFilter !== "all" ? `&source=${encodeURIComponent(sourceFilter)}` : ""}`;
   const fetchInvoicePage = (
-    cursor?: string | null
+    cursor?: string | null,
+    signal?: AbortSignal
   ): Promise<{ items: Invoice[]; nextCursor: string | null }> =>
     apiRequest(
       "GET",
-      `/api/companies/${selectedCompanyId}/invoices?limit=50${invoicePageFilters}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`
+      `/api/companies/${selectedCompanyId}/invoices?limit=50${invoicePageFilters}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      undefined,
+      undefined,
+      { signal }
     );
   const invoicePages = useInfiniteQuery<{ items: Invoice[]; nextCursor: string | null }>({
     queryKey: [
@@ -495,16 +507,25 @@ export default function Invoices() {
       statusFilter ?? "all",
       sourceFilter,
     ],
-    queryFn: ({ pageParam }) => fetchInvoicePage(typeof pageParam === "string" ? pageParam : null),
+    queryFn: ({ pageParam, signal }) =>
+      fetchInvoicePage(typeof pageParam === "string" ? pageParam : null, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.nextCursor,
     enabled: !!selectedCompanyId,
   });
+  // "pending" also covers a paused or not-yet-enabled first read, which is not an empty list.
+  const invoiceReadState = queryReadState(invoicePages);
+  const invoicePagesPaused = invoicePages.fetchStatus === "paused";
   const invoices = useMemo<Invoice[]>(
-    () => invoicePages.data?.pages.flatMap((p) => p.items) ?? [],
-    [invoicePages.data]
+    () =>
+      hasReadData(invoiceReadState) ? (invoicePages.data?.pages.flatMap((p) => p.items) ?? []) : [],
+    [invoiceReadState, invoicePages.data]
   );
-  const isLoading = invoicePages.isLoading;
+  // A failed next page keeps the loaded rows; Retry asks for that page again.
+  const retryInvoicePages = () =>
+    void (invoicePages.isFetchNextPageError
+      ? invoicePages.fetchNextPage()
+      : invoicePages.refetch());
   const loadMoreRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = loadMoreRef.current;
@@ -513,7 +534,9 @@ export default function Invoices() {
       if (
         entries[0]?.isIntersecting &&
         invoicePages.hasNextPage &&
-        !invoicePages.isFetchingNextPage
+        invoicePages.fetchStatus === "idle" &&
+        // After a failure the reader retries; scrolling must not loop on it.
+        !invoicePages.isError
       ) {
         invoicePages.fetchNextPage();
       }
@@ -699,9 +722,7 @@ export default function Invoices() {
     mutationFn: (data: InvoiceFormData) =>
       apiRequest("POST", `/api/companies/${selectedCompanyId}/invoices`, data),
     onSuccess: (created: any) => {
-      queryClient.invalidateQueries({
-        queryKey: ["/api/companies", selectedCompanyId, "invoices"],
-      });
+      refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
       toast({
         title: t["invoices.toastCreated"],
         description: t["invoices.toastCreatedBody"],
@@ -732,9 +753,7 @@ export default function Invoices() {
     mutationFn: ({ id, data }: { id: string; data: InvoiceFormData }) =>
       apiRequest("PUT", `/api/invoices/${id}`, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["/api/companies", selectedCompanyId, "invoices"],
-      });
+      refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
       toast({
         title: t["invoices.toastUpdated"],
         description: t["invoices.toastUpdatedBody"],
@@ -777,9 +796,7 @@ export default function Invoices() {
       return { previous };
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["/api/companies", selectedCompanyId, "invoices"],
-      });
+      refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
       toast({
         title: t["invoices.toastStatusUpdated"],
         description: t["invoices.toastStatusUpdatedBody"],
@@ -852,9 +869,7 @@ export default function Invoices() {
       });
     },
     onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["/api/companies", selectedCompanyId, "invoices"],
-      });
+      refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
     },
   });
 
@@ -871,9 +886,7 @@ export default function Invoices() {
         data
       ),
     onSuccess: (result) => {
-      queryClient.invalidateQueries({
-        queryKey: ["/api/companies", selectedCompanyId, "invoices"],
-      });
+      refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
       toast({
         title: t["invoices.toastPaymentRecorded"],
         description: formatMessage(t["invoices.toastPaymentRecordedBody"], {
@@ -962,12 +975,8 @@ export default function Invoices() {
         title: t["invoices.toastEinvoiceGenerated"],
         description: formatMessage(translateNow("toasts.uuid"), { uuid: result.uuid }),
       });
-      queryClient.invalidateQueries({
-        queryKey: ["/api/companies", selectedCompanyId, "invoices"],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ["/api/companies", selectedCompanyId, "einvoicing"],
-      });
+      refreshAfterWrite(["/api/companies", selectedCompanyId, "invoices"]);
+      refreshAfterWrite(["/api/companies", selectedCompanyId, "einvoicing"]);
     } catch (error: any) {
       // W4-C: a 422 carries the full fix-it / validation list.
       const issues =
@@ -1191,8 +1200,8 @@ export default function Invoices() {
     if (editing) {
       await editMutation.mutateAsync({ id: editing.id, data: invoiceData });
       // E1 validate-on-save: the e-invoice status re-runs its checks on the saved data.
-      queryClient.invalidateQueries({ queryKey: ["einvoice-status", editing.id] });
-      queryClient.invalidateQueries({ queryKey: ["einvoice-validate", editing.id] });
+      refreshAfterWrite(["einvoice-status", editing.id]);
+      refreshAfterWrite(["einvoice-validate", editing.id]);
       if (finalise && editing.status === "draft") {
         await updateStatusMutation.mutateAsync({ id: editing.id, status: "sent" });
       }
@@ -1272,7 +1281,10 @@ export default function Invoices() {
   const validateId = editorOpen && einvoiceEnabled ? editingInvoice?.id : undefined;
   const einvoiceValidation = useQuery<EInvoiceValidation>({
     queryKey: ["einvoice-validate", validateId],
-    queryFn: () => apiRequest("GET", `/api/invoices/${validateId}/einvoice/validate`),
+    queryFn: ({ signal }) =>
+      apiRequest("GET", `/api/invoices/${validateId}/einvoice/validate`, undefined, undefined, {
+        signal,
+      }),
     enabled: !!validateId,
     retry: false,
   });
@@ -1321,8 +1333,14 @@ export default function Invoices() {
       try {
         const state = await queryClient.fetchQuery<TaxReadyState>({
           queryKey: taxReadyKey(selectedCompanyId),
-          queryFn: () =>
-            apiRequest("GET", `/api/companies/${selectedCompanyId}/einvoicing/tax-ready`),
+          queryFn: ({ signal }) =>
+            apiRequest(
+              "GET",
+              `/api/companies/${selectedCompanyId}/einvoicing/tax-ready`,
+              undefined,
+              undefined,
+              { signal }
+            ),
           staleTime: 60_000,
         });
         if (shouldOpenTaxReady(state)) {
@@ -1546,7 +1564,7 @@ export default function Invoices() {
       testId="dialog-invoice-form"
       backHref="/invoices"
       backLabel={t["invoices.editor.back"]}
-      eyebrow="Sales"
+      eyebrow={t["pages.sales"]}
       title={
         editingInvoice
           ? isIssued
@@ -1688,6 +1706,7 @@ export default function Invoices() {
             {!isIssued && (
               <>
                 <FormSection
+                  headingLevel={2}
                   title={t["forms.section.document"]}
                   description={t["forms.section.documentDesc"]}
                 >
@@ -1933,9 +1952,9 @@ export default function Invoices() {
                   </Button>
                 }
               >
-                <ol className="divide-y divide-border rounded-lg bg-surface-sunken/60 px-3">
+                <ol className="divide-y divide-border rounded-xl bg-surface-sunken/60 px-4">
                   {fields.map((field, index) => (
-                    <li key={field.id} className="space-y-3 py-3">
+                    <li key={field.id} className="space-y-4 py-5">
                       {/* Phones: the description takes the full row; picker and remove wrap under it. */}
                       <div className="flex flex-wrap items-start gap-2 sm:flex-nowrap">
                         <span
@@ -2030,7 +2049,7 @@ export default function Invoices() {
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       </div>
-                      <div className="mobile-keep-cols grid grid-cols-2 gap-x-3 gap-y-3 ps-7 sm:grid-cols-[5rem_7rem_minmax(0,1fr)_5rem_minmax(6.5rem,auto)]">
+                      <div className="mobile-keep-cols grid grid-cols-2 gap-x-4 gap-y-4 ps-7 sm:grid-cols-[5.5rem_7.5rem_minmax(0,1fr)_5.5rem_minmax(6.5rem,auto)]">
                         <FormField
                           control={form.control}
                           name={`lines.${index}.quantity`}
@@ -2277,7 +2296,7 @@ export default function Invoices() {
   );
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <Dialog open={!!einvoiceIssues} onOpenChange={(open) => !open && setEinvoiceIssues(null)}>
         <DialogContent data-testid="dialog-einvoice-issues">
           <DialogHeader>
@@ -2340,7 +2359,7 @@ export default function Invoices() {
       </Dialog>
       {!editorOpen && (
         <PageHeader
-          eyebrow="Sales"
+          eyebrow={t["pages.sales"]}
           title={t.invoices}
           description={(t as any).manageInvoices ?? t["invoices.manageInvoicesAndCustomizeTheir"]}
           actions={
@@ -2537,17 +2556,17 @@ export default function Invoices() {
       {editorOpen ? (
         invoiceEditor
       ) : (
-        <div className="space-y-4">
+        <div className="stagger-in space-y-stack">
           <InvoiceStatusTiles
             companyId={selectedCompanyId}
             active={statusFilter}
             onSelect={(status) => (status ? setStatusFilter(status) : clearStatusFilter())}
           />
           <div
-            className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
+            className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
             data-testid="invoices-filter-toolbar"
           >
-            <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+            <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
               <span className="sr-only">{(t as any).filterByDate ?? "Filter by date:"}</span>
               <DateRangeFilter dateRange={dateRange} onDateRangeChange={setDateRange} />
               <Select value={sourceFilter} onValueChange={setSourceFilter}>
@@ -2584,9 +2603,30 @@ export default function Invoices() {
             </div>
           </div>
 
-          {isLoading ? (
-            <TableSkeleton rows={8} columns={6} />
-          ) : invoicePages.isError ? (
+          {!selectedCompanyId && companyListState === "empty" ? (
+            <p className="text-sm text-muted-foreground" data-testid="invoices-no-company">
+              <T k="pages.noCompanySelected" />
+            </p>
+          ) : !selectedCompanyId && companyListState === "error" ? (
+            <LoadErrorState
+              error={companyError}
+              onRetry={retryCompanyList}
+              testId="invoices-company-error"
+            />
+          ) : (!selectedCompanyId && companyListState === "waiting") ||
+            (invoiceReadState === "pending" && invoicePagesPaused) ? (
+            <p
+              className="text-sm text-muted-foreground"
+              role="status"
+              data-testid="invoices-waiting"
+            >
+              {t["banking.query.paused"]}
+            </p>
+          ) : invoiceReadState === "pending" ? (
+            <div data-testid="invoices-loading">
+              <TableSkeleton rows={8} columns={6} />
+            </div>
+          ) : invoiceReadState === "error" ? (
             <LoadErrorState
               error={invoicePages.error}
               onRetry={() => void invoicePages.refetch()}
@@ -2596,13 +2636,25 @@ export default function Invoices() {
             />
           ) : (
             <>
+              {invoicePagesPaused && (
+                <p
+                  className="text-sm text-muted-foreground"
+                  role="status"
+                  data-testid="invoices-paused-cached"
+                >
+                  {t["banking.query.pausedCached"]}
+                </p>
+              )}
+              {!invoicePagesPaused && invoiceReadState === "stale" && (
+                <StaleDataNotice onRetry={retryInvoicePages} testId="invoices-stale" />
+              )}
               {/* Mobile row-cards (CTO 3/8): line 1 name + amount, line 2 number · date + status. */}
               <Card
                 className="divide-hairline overflow-hidden md:hidden"
                 data-testid="mobile-invoice-list"
               >
                 {(filteredInvoices || []).map((invoice) => (
-                  <div key={invoice.id} className="flex items-start gap-2 px-4 py-3">
+                  <div key={invoice.id} className="flex items-start gap-3 px-card py-4">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-3">
                         <p dir="auto" className="truncate text-sm font-medium text-foreground">
@@ -2614,7 +2666,7 @@ export default function Invoices() {
                           className="shrink-0 text-sm font-semibold text-foreground"
                         />
                       </div>
-                      <div className="mt-1 flex items-center justify-between gap-3">
+                      <div className="mt-1.5 flex items-center justify-between gap-3">
                         <p className="min-w-0 truncate text-caption text-muted-foreground">
                           <span dir="ltr" className="[unicode-bidi:isolate]">
                             {invoice.number}
@@ -2997,7 +3049,7 @@ export default function Invoices() {
                                 }
                                 description={
                                   dateRange.from || dateRange.to
-                                    ? "Try widening the date filter or clearing it to see all invoices."
+                                    ? t["invoices.emptyWidenDateFilter"]
                                     : ((t as any).createFirstInvoice ??
                                       "Create your first invoice — VAT, sequential numbering, and PDFs are handled automatically.")
                                 }
@@ -3014,7 +3066,7 @@ export default function Invoices() {
                                 secondaryAction={
                                   dateRange.from || dateRange.to
                                     ? {
-                                        label: "Clear filter",
+                                        label: t["invoices.emptyClearFilter"],
                                         onClick: () =>
                                           setDateRange({ from: undefined, to: undefined }),
                                       }
@@ -3039,7 +3091,7 @@ export default function Invoices() {
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={invoicePages.isFetchingNextPage}
+                    disabled={invoicePages.fetchStatus !== "idle"}
                     onClick={() => invoicePages.fetchNextPage()}
                   >
                     {invoicePages.isFetchingNextPage
@@ -3363,9 +3415,21 @@ export default function Invoices() {
                     {invoicePayments.map((p: InvoicePayment) => (
                       <TableRow key={p.id}>
                         <TableCell>{formatDate(p.date, locale)}</TableCell>
-                        <TableCell className="capitalize">{p.method}</TableCell>
+                        <TableCell
+                          className={
+                            p.method === "write_off" || p.method === "write_off_reinstatement"
+                              ? undefined
+                              : "capitalize"
+                          }
+                        >
+                          {p.method === "write_off"
+                            ? t["invoices.methodWriteOff"]
+                            : p.method === "write_off_reinstatement"
+                              ? t["invoices.methodWriteOffReinstatement"]
+                              : p.method}
+                        </TableCell>
                         <TableCell className="text-muted-foreground">
-                          {p.reference || "—"}
+                          {p.method === "write_off_reinstatement" ? "—" : p.reference || "—"}
                         </TableCell>
                         <MoneyCell
                           amount={Number(p.amount)}
@@ -3457,7 +3521,7 @@ export default function Invoices() {
                   data-testid="button-create-payment-account"
                 >
                   <Plus className="w-4 h-4" />
-                  Create Bank/Cash Account
+                  {t["invoices.createPaymentAccount"]}
                 </Button>
               </div>
             )}
@@ -3562,11 +3626,20 @@ function InvoiceStatusTiles({
   onSelect: (status: InvoiceStatusFilter | null) => void;
 }) {
   const { t } = useTranslation();
-  const { data: all = [], isError } = useQuery<InvoiceListItem[]>({
+  const totalsQuery = useQuery<InvoiceListItem[]>({
     queryKey: ["/api/companies", companyId, "invoices"],
-    queryFn: () => apiRequest("GET", `/api/companies/${companyId}/invoices?all=true`),
+    queryFn: ({ signal }) =>
+      apiRequest("GET", `/api/companies/${companyId}/invoices?all=true`, undefined, undefined, {
+        signal,
+      }),
     enabled: !!companyId,
   });
+  const totalsState = queryReadState(totalsQuery);
+  const totalsPaused = totalsQuery.fetchStatus === "paused";
+  const all = useMemo(
+    () => (hasReadData(totalsState) ? (totalsQuery.data ?? []) : []),
+    [totalsState, totalsQuery.data]
+  );
   const buckets = useMemo(() => {
     const labels: Record<string, string> = {
       draft: t["invoices.statusFilter.draft"],
@@ -3580,12 +3653,28 @@ function InvoiceStatusTiles({
     }));
   }, [all, t]);
 
-  // A failed load must not read as "0 invoices": the list shows the error and the tiles hide.
-  if (isError) return null;
+  // Without a company there are no totals to wait for: the list below says why.
+  if (!companyId) return null;
+  // Neither a pending nor a failed load may read as "0 invoices".
+  if (totalsState === "pending") {
+    return totalsPaused ? null : (
+      <Skeleton className="h-24 w-full rounded-xl" data-testid="invoice-tiles-loading" />
+    );
+  }
+  if (totalsState === "error") {
+    return (
+      <LoadErrorState
+        compact
+        error={totalsQuery.error}
+        onRetry={() => void totalsQuery.refetch()}
+        testId="invoice-tiles-error"
+      />
+    );
+  }
 
-  return (
+  const tiles = (
     <div
-      className="mobile-keep-cols grid grid-cols-2 gap-3 lg:grid-cols-4"
+      className="mobile-keep-cols grid grid-cols-2 gap-3 sm:gap-stack lg:grid-cols-4"
       data-testid="invoice-status-tiles"
     >
       {buckets.map((b) => {
@@ -3597,9 +3686,10 @@ function InvoiceStatusTiles({
             aria-pressed={isActive}
             onClick={() => onSelect(isActive ? null : b.key)}
             data-testid={`invoice-status-tile-${b.key}`}
+            data-tilt="5"
             className={cn(
-              "rounded-xl border bg-card px-4 py-3 text-start shadow-card-soft transition-colors duration-fast",
-              "hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "rounded-xl border bg-card p-card text-start shadow-card-soft",
+              "hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               isActive ? "border-primary ring-1 ring-primary" : "border-border"
             )}
           >
@@ -3621,16 +3711,34 @@ function InvoiceStatusTiles({
             <Money
               amount={b.value}
               className={cn(
-                "mt-1 flex text-h3 font-semibold text-foreground",
+                "mt-2.5 flex text-h2 text-foreground",
                 b.key === "overdue" && b.value > 0 && "text-danger"
               )}
             />
-            <span className="mt-0.5 block text-caption text-muted-foreground">
+            <span className="mt-1 block text-caption text-muted-foreground">
               {formatMessage(t["screens.invoicesCount"], { count: b.count })}
             </span>
           </button>
         );
       })}
+    </div>
+  );
+
+  return (
+    <div className="space-y-3">
+      {totalsPaused && (
+        <p
+          className="text-sm text-muted-foreground"
+          role="status"
+          data-testid="invoice-tiles-paused-cached"
+        >
+          {t["banking.query.pausedCached"]}
+        </p>
+      )}
+      {!totalsPaused && totalsState === "stale" && (
+        <StaleDataNotice onRetry={() => void totalsQuery.refetch()} testId="invoice-tiles-stale" />
+      )}
+      {tiles}
     </div>
   );
 }

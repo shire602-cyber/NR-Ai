@@ -22,7 +22,7 @@ Nothing here is pushed, merged, deployed or verified against staging, Stripe san
 
 ## C2 slice 2 design notes
 
-- Classification: `growth_company_classifications` (migration 0160), keyed by company id, absent row =
+- Classification: `growth_company_classifications` (migration 0162), keyed by company id, absent row =
   `production`; values `staff_demo | sandbox | internal_test` never activate or count. Who/when/previous value
   are on the row and in `audit_logs` (`growth.company_classification`). Admin POST/GET
   `/api/internal/growth/companies/:companyId/classification`. Reclassifying after activation sets the

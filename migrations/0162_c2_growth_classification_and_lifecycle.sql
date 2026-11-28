@@ -1,4 +1,4 @@
--- 0160_c2_growth_classification_and_lifecycle C2 Idempotent
+-- 0162_c2_growth_classification_and_lifecycle C2 Idempotent
 -- Company growth classification (production default when absent), activation lifecycle status and
 -- amount/reason evidence columns for refunds, losses, reactivations and corrections.
 

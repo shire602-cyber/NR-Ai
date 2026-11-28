@@ -190,6 +190,8 @@
   "invoices.toastExportFailed": "Export failed",
   "invoices.endDateOptional": "End date (optional)",
   "invoices.recordPaymentDesc": "Record a payment received for invoice {number} (total: {total})",
+  "invoices.methodWriteOff": "Bad debt write-off",
+  "invoices.methodWriteOffReinstatement": "Write-off reinstated",
   "invoices.methodCash": "Cash",
   "invoices.noCashBankAccounts": "No cash or bank accounts found. Create one in the chart of accounts.",
   "invoices.referenceOptional": "Reference (optional)",
@@ -351,6 +353,7 @@
   "invoices.reminders.result.failed": "Failed",
   "invoices.reminders.result.skipped_max_level": "Last step already sent",
   "invoices.reminders.result.skipped_no_template": "No message for this step",
+  "invoices.reminders.result.skipped_do_not_chase": "Customer marked do-not-chase",
   "invoices.reminders.close": "Close",
   "invoices.reminders.cancel": "Cancel",
   "invoices.reminders.save": "Save message",
@@ -592,5 +595,8 @@
   "invoices.recurring.freq.quarterly": "Quarterly",
   "invoices.recurring.freq.yearly": "Yearly",
   "invoices.recurring.status.active": "Active",
-  "invoices.recurring.status.paused": "Paused"
+  "invoices.recurring.status.paused": "Paused",
+  "invoices.emptyWidenDateFilter": "Try widening the date filter or clearing it to see all invoices.",
+  "invoices.emptyClearFilter": "Clear filter",
+  "invoices.createPaymentAccount": "Create Bank/Cash Account"
 }

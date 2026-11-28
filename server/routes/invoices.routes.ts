@@ -175,6 +175,7 @@ export function lineRow(invoiceId: string, r: PreparedSalesLine) {
     discountType: r.discountType,
     discountValue: r.discountValue,
     discountAmount: r.discountAmount,
+    documentDiscountAmount: r.documentDiscountAmount,
     netAmount: r.netAmount,
     productId: r.productId,
     costCenterId: r.costCenterId,
@@ -1087,6 +1088,7 @@ export function registerInvoiceRoutes(app: Express) {
         date: body.date,
         reason: body.reason,
         userId,
+        blockIfVatReliefClaimed: true,
       });
       if (result.reinstatedFils === 0) {
         throw new DomainError("NO_WRITE_OFF", 409, undefined, "This invoice has no write-off.");

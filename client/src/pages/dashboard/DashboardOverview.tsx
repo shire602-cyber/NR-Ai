@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Money } from "@/components/ui/money";
+import { CashBalance } from "@/components/ui/cash-balance";
 import { formatMessage } from "@/lib/i18n";
 import { Link } from "wouter";
 import { KpiCard } from "./KpiCard";
@@ -76,12 +77,12 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
           );
         })()}
 
-      <section className="space-y-4" aria-labelledby="dashboard-kpi-heading">
+      <section className="space-y-stack" aria-labelledby="dashboard-kpi-heading">
         <h2 id="dashboard-kpi-heading" className="sr-only">
           {tt["dashboard.performanceHeading"]}
         </h2>
         {/* ── Performance (selected period) ─────────────────────────────── */}
-        <div className="mobile-keep-cols grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+        <div className="mobile-keep-cols grid grid-cols-2 gap-3 sm:gap-stack xl:grid-cols-4">
           <KpiCard
             label={tt["dashboard.kpiRevenue"]}
             value={<Money amount={stats?.revenue ?? 0} data-testid="text-revenue" />}
@@ -170,12 +171,14 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
 
         {/* ── Position (as of today) ─────────────────────────────────────── */}
         <div
-          className="mobile-keep-cols grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4"
+          className="mobile-keep-cols grid grid-cols-2 gap-3 sm:gap-stack xl:grid-cols-4"
           data-testid="dashboard-drill-tiles"
         >
           <KpiCard
             label={tt["dashboard.kpiCash"]}
-            value={<Money amount={stats?.cashPosition ?? 0} tone="auto" />}
+            value={
+              <CashBalance amount={stats?.cashPosition ?? 0} data-testid="text-cash-position" />
+            }
             hint={
               stats?.cashRunway == null
                 ? tt["dashboard.cashFromLedger"]

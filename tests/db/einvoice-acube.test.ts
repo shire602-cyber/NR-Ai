@@ -1,3 +1,4 @@
+import { recordTestAppointment } from "./einvoice-appointment-fixture";
 /**
  * E1: UAE e-invoicing through A-Cube on the real app + Postgres, against an in-memory A-Cube
  * built from the doc-derived fixtures (tests/fixtures/pint-ae/asp/acube/README.md).
@@ -18,6 +19,7 @@ import {
   sealCompanyCredentials,
 } from "../../server/services/einvoice/providers/company-credentials";
 import { PINT_AE_FIXTURES, fixtureCompany, type PintAeFixture } from "../fixtures/pint-ae/fixtures";
+import { dubaiToday } from "../helpers/dates";
 
 const h = useHarness();
 const TRN = "100123456700003";
@@ -25,7 +27,7 @@ const TIN = "1001234567";
 
 const PUBLIC_BASE = "https://app.muhasib.example";
 const WEBHOOK = "/api/webhooks/einvoice/acube/sandbox";
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => dubaiToday();
 
 // Opted in to e-invoicing with a go-live date already reached, so FTA reporting applies.
 const SELLER_COLUMNS = {
@@ -285,6 +287,7 @@ for (const k of ENV_KEYS) saved[k] = process.env[k];
 let credentialVariable: string | null = null;
 
 async function useAcube(t: Tenant, webhookToken?: string) {
+  await recordTestAppointment(t, "acube");
   const context = { companyId: t.company.id, provider: "acube", environment: "sandbox" } as const;
   credentialVariable = companyCredentialVariable(context);
   process.env[credentialVariable] = sealCompanyCredentials(context, {
@@ -367,7 +370,11 @@ const linkEvent = (action = "LINK", status = "Active") => ({
   timestamp: new Date().toISOString(),
 });
 
-async function issuedInvoice(t: Tenant, customerTrn = "100765432100003") {
+async function issuedInvoice(
+  t: Tenant,
+  customerTrn = "100765432100003",
+  invoiceFields: Record<string, unknown> = {}
+) {
   const c = await t.as.post(`/api/companies/${t.company.id}/customer-contacts`, {
     name: "Acme Gulf FZ-LLC",
     trnNumber: customerTrn,
@@ -384,6 +391,7 @@ async function issuedInvoice(t: Tenant, customerTrn = "100765432100003") {
     date: today(),
     paymentTerms: "net30",
     lines: [{ description: "Consulting", quantity: 2, unitPrice: 500, vatRate: 5 }],
+    ...invoiceFields,
   });
   expect(inv.status, inv.text).toBe(200);
   const sent = await t.as.patch(`/api/invoices/${inv.body.id}/status`, { status: "sent" });
@@ -1046,6 +1054,89 @@ describe("E1 submit, two tracks and history", () => {
     expect(s.events.filter((e: any) => e.track === "delivery").map((e: any) => e.to)).toEqual(
       expect.arrayContaining(["queued", "sending", "rejected"])
     );
+  });
+
+  it("[PR174] a refusal retry stopped before sending keeps its authorization and provider pins", async () => {
+    const t = await linkedTenant();
+    const verified = (value: boolean) =>
+      h.sql("UPDATE users SET email_verified = $2 WHERE id = $1", [t.user.id, value]);
+    await verified(true);
+    const inv = await issuedInvoice(t, undefined, { currency: "USD", exchangeRate: 3.6725 });
+    const route = `/api/invoices/${inv.id}/einvoice`;
+    const stored = async () =>
+      (
+        await h.sql(
+          `SELECT status, attempts, next_retry_at, last_error_code,
+             validation->'submission' AS pin FROM einvoice_documents WHERE invoice_id = $1`,
+          [inv.id]
+        )
+      )[0];
+    const setPin = (key: string, value: unknown) =>
+      h.sql(
+        `UPDATE einvoice_documents SET validation =
+           jsonb_set(validation::jsonb, ARRAY['submission', $2::text], $3::jsonb)
+         WHERE invoice_id = $1`,
+        [inv.id, key, JSON.stringify(value)]
+      );
+
+    fake.nextSubmit = ["422"];
+    expect((await t.as.post(`${route}/submit`, {})).status).toBe(202);
+    await runEInvoiceRetries();
+    expect((await t.as.post(`${route}/resubmit`, {})).status).toBe(202);
+    // Rewrite the queued retry to the pre-upgrade shape (line amounts in the document currency),
+    // so the worker stops it before the first claim.
+    const { sha256Hex } = await import("../../server/services/einvoice/store");
+    const [{ einvoice_xml: current }] = await h.sql(
+      "SELECT einvoice_xml FROM invoices WHERE id = $1",
+      [inv.id]
+    );
+    const legacy = (current as string).replace(
+      /<cac:ItemPriceExtension>[\s\S]*?<\/cac:ItemPriceExtension>/g,
+      (block) => block.replaceAll('currencyID="AED"', 'currencyID="USD"')
+    );
+    expect(legacy).not.toBe(current);
+    await h.sql("UPDATE invoices SET einvoice_xml = $1, einvoice_hash = $2 WHERE id = $3", [
+      legacy,
+      sha256Hex(legacy),
+      inv.id,
+    ]);
+    await h.sql("UPDATE einvoice_documents SET xml_hash = $1 WHERE invoice_id = $2", [
+      sha256Hex(legacy),
+      inv.id,
+    ]);
+    await runEInvoiceRetries();
+    expect(fake.posts).toBe(1);
+    const stopped = await stored();
+    expect(stopped).toMatchObject({
+      status: "failed",
+      attempts: 0,
+      next_retry_at: null,
+      last_error_code: "EINVOICE_SCHEMA_INVALID",
+      pin: { verifiedEmailRequired: true, providerAttempted: true },
+    });
+
+    const ordinary = await t.as.post(`${route}/submit`, {});
+    expect(ordinary.status, ordinary.text).toBe(409);
+    expect(ordinary.body.code).toBe("EINVOICE_NOT_RESUBMITTABLE");
+
+    await verified(false);
+    const unverified = await t.as.post(`${route}/resubmit`, {});
+    expect(unverified.status, unverified.text).toBe(403);
+    expect(await stored()).toEqual(stopped);
+    await verified(true);
+
+    for (const key of ["legalEntityId", "scope"]) {
+      await setPin(key, "another-provider-connection");
+      const changed = await t.as.post(`${route}/resubmit`, {});
+      expect(changed.status, changed.text).toBe(409);
+      expect(changed.body.code).toBe("EINVOICE_RETRY_PROVIDER_CHANGED");
+      await setPin(key, stopped.pin[key]);
+    }
+
+    const again = await t.as.post(`${route}/resubmit`, {});
+    expect(again.status, again.text).toBe(202);
+    await runEInvoiceRetries();
+    expect(fake.posts).toBe(2);
   });
 
   it("shows a provider-held delivery failure and polls for recovery without another POST", async () => {
@@ -1807,6 +1898,77 @@ describe("Legacy A-Cube environment verification", () => {
     expect((await runProviderEvents({ companyId: t.company.id })).processed).toBe(1);
     expect(await statusOf(t, inv.id)).toMatchObject({ status: "accepted" });
     expect(await runEInvoiceRetries()).toEqual({ attempted: 0, submitted: 0 });
+    expect(fake.posts).toBe(1);
+  });
+});
+
+describe("E1 outbound webhooks: only authenticated events are stored", () => {
+  const stored = async (t: Tenant) =>
+    h.sql<{ event_type: string; status: string }>(
+      `SELECT event_type, status FROM einvoice_provider_events
+        WHERE company_id = $1 AND event_type <> 'legal_entity.synchronized'`,
+      [t.company.id]
+    );
+
+  it("refuses a bad signature and a missing or wrong token without storing, then accepts and deduplicates a good one", async () => {
+    const t = await linkedTenant();
+    const webhookToken = crypto.randomUUID();
+    await useAcube(t, webhookToken);
+    const invoice = await issuedInvoice(t);
+    expect((await t.as.post(`/api/invoices/${invoice.id}/einvoice/submit`, {})).status).toBe(202);
+    await runEInvoiceRetries();
+    const providerDocumentId = (await statusOf(t, invoice.id)).transmission
+      .providerDocumentId as string;
+    fake.docs.get(providerDocumentId)!.status = "delivered";
+    const payload = {
+      eventId: crypto.randomUUID(),
+      eventType: "invoice.outbound",
+      status: "delivered",
+      invoiceUuid: providerDocumentId,
+    };
+
+    const wrongKey = crypto.generateKeyPairSync("ed25519").privateKey;
+    const badSignature = await webhook(t, payload, { token: webhookToken, key: wrongKey });
+    expect(badSignature.status).toBe(401);
+    expect(badSignature.body.code).toBe("EINVOICE_WEBHOOK_BAD_SIGNATURE");
+    const missingToken = await webhook(t, payload);
+    expect(missingToken.status).toBe(401);
+    const wrongToken = await webhook(t, payload, { token: "not-the-token" });
+    expect(wrongToken.status).toBe(401);
+    expect(wrongToken.body.code).toBe("EINVOICE_WEBHOOK_BAD_TOKEN");
+    expect(await stored(t)).toEqual([]);
+
+    const good = await webhook(t, payload, { token: webhookToken });
+    expect(good.status, good.text).toBe(200);
+    expect(good.body).toEqual({ received: true, duplicate: false });
+    const replay = await webhook(t, payload, { token: webhookToken });
+    expect(replay.status).toBe(200);
+    expect(replay.body).toEqual({ received: true, duplicate: true });
+    expect(await stored(t)).toHaveLength(1);
+    await runProviderEvents();
+    expect((await statusOf(t, invoice.id)).tracks.delivery.status).toBe("delivered");
+  });
+
+  it("sends a credit note to /credit-notes with a reference to the original invoice", async () => {
+    const t = await linkedTenant();
+    const invoice = await issuedInvoice(t);
+    const note = await t.as.post(
+      `/api/companies/${t.company.id}/invoices/${invoice.id}/credit-note`,
+      { reason: "Service credit" }
+    );
+    expect(note.status, note.text).toBe(201);
+    expect((await t.as.post(`/api/invoices/${note.body.id}/einvoice/submit`, {})).status).toBe(202);
+    await runEInvoiceRetries();
+    const providerDocumentId = (await statusOf(t, note.body.id)).transmission
+      .providerDocumentId as string;
+    const document = fake.docs.get(providerDocumentId)!;
+    expect(document.kind).toBe("credit-notes");
+    expect(document.xml).toContain("<cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode>");
+    expect(document.xml).toMatch(
+      new RegExp(
+        String.raw`<cac:BillingReference>\s*<cac:InvoiceDocumentReference>\s*<cbc:ID>${invoice.number}</cbc:ID>`
+      )
+    );
     expect(fake.posts).toBe(1);
   });
 });

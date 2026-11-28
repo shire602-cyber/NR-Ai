@@ -17,7 +17,7 @@ import { storage } from "../storage";
 import { pool } from "../db";
 import { createLogger } from "../config/logger";
 import { DomainError } from "../errors";
-import { assertRetentionExpired } from "../services/retention.service";
+import { assertRetentionExpired, computeRetentionExpiry } from "../services/retention.service";
 import { recordAudit } from "../services/audit.service";
 import { recordBillPostedFirstAction } from "../services/growth/activation-ledger";
 import { emitDomainEventInTx } from "../platform/event-outbox";
@@ -47,6 +47,7 @@ import {
 import {
   applyBillRevision,
   applyDebitNote,
+  voidDebitNote,
   applyPrepayment,
   batchPaymentCsv,
   createBill,
@@ -82,6 +83,7 @@ import {
   billReviseSchema,
   billUpdateSchema,
   debitNoteCreateSchema,
+  debitNoteVoidSchema,
   inboundBillSchema,
   inboundVendorCreditSchema,
   prepaymentCreateSchema,
@@ -106,11 +108,17 @@ import { docRateSql, payableOpenSql, payableSettledSql } from "../reporting/sett
 const log = createLogger("bill-pay");
 
 /** Load a bill the caller may act on; another tenant's bill is a 404 (never 403). */
-async function loadBill(req: Request): Promise<BillRow & Record<string, unknown>> {
+async function loadBill(req: Request) {
   const { id } = req.params;
   if (!zUuid.safeParse(id).success)
     throw new DomainError("BILL_NOT_FOUND", 404, undefined, "Bill not found");
-  const r = await pool.query("SELECT * FROM vendor_bills WHERE id = $1", [id]);
+  const r = await pool.query<
+    BillRow &
+      Record<string, unknown> & {
+        created_at: Date | string | null;
+        retention_expires_at: Date | string | null;
+      }
+  >("SELECT * FROM vendor_bills WHERE id = $1", [id]);
   const bill = r.rows[0];
   if (!bill) throw new DomainError("BILL_NOT_FOUND", 404, undefined, "Bill not found");
   const ok = await storage.hasCompanyAccess(req.user!.id, bill.company_id);
@@ -285,7 +293,7 @@ export function registerBillPayRoutes(app: Express) {
       const result = await updateBillInPlace({
         companyId: bill.company_id,
         billId: bill.id,
-        input: req.body as BillUpdateInput,
+        input: parsedBody<BillUpdateInput>(req),
       });
       log.info({ billId: bill.id }, "Vendor bill updated");
       res.json({
@@ -345,7 +353,9 @@ export function registerBillPayRoutes(app: Express) {
       await assertCompanyPermission(actor, bill.company_id, ["documents.approve"]);
       const lines = (
         await pool.query(
-          `SELECT description, amount, vat_amount, account_id, reverse_charge FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at`,
+          `SELECT description, amount, vat_amount, account_id,
+                  reverse_charge, vat_supply_type
+             FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at`,
           [bill.id]
         )
       ).rows;
@@ -489,7 +499,6 @@ export function registerBillPayRoutes(app: Express) {
         );
       }
       const { reason, ...changes } = parsedBody<BillReviseInput>(req);
-      const prepared = await prepareBillRevision(bill.company_id, bill, changes as BillUpdateInput);
       const vendorDefault = bill.vendor_id
         ? ((
             await pool.query(`SELECT default_expense_account_id FROM vendors WHERE id = $1`, [
@@ -521,7 +530,15 @@ export function registerBillPayRoutes(app: Express) {
             undefined,
             "Void the bill's payments first"
           );
-        const reversals = await reverseBillJournal(tx, locked, actor.id, { reason });
+        // Lock old movements' products and the new lines' products together, before the reversal.
+        const prepared = await prepareBillRevision(bill.company_id, locked, changes, tx);
+        const reversals = await reverseBillJournal(tx, locked, actor.id, {
+          reason,
+          revisionProductIds:
+            prepared.lines
+              ?.map((l) => l.product_id)
+              .filter((id): id is string => typeof id === "string") ?? null,
+        });
         const updated = await applyBillRevision(tx, bill.id, prepared);
         const lines = await txRows<{
           description: string;
@@ -529,9 +546,12 @@ export function registerBillPayRoutes(app: Express) {
           vat_amount: string;
           account_id: string | null;
           reverse_charge: boolean;
+          vat_supply_type: string;
         }>(
           tx,
-          `SELECT description, amount, vat_amount, account_id, reverse_charge FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at`,
+          `SELECT description, amount, vat_amount, account_id,
+                  reverse_charge, vat_supply_type
+             FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at`,
           [bill.id]
         );
         const plan = await planBillJournal(updated, lines, {
@@ -653,10 +673,21 @@ export function registerBillPayRoutes(app: Express) {
             "This bill was posted to the ledger; void it instead of deleting it"
           );
         }
-        // FTA 5-year retention: use bill_date (document date), not created_at.
-        // The generated retention_expires_at column uses created_at; we override
-        // here so the guard reflects when the document was issued, not entered.
-        assertRetentionExpired({ createdAt: bill.bill_date as string }, "Vendor bill");
+        const createdAt = new Date(
+          Math.max(
+            new Date(bill.bill_date).getTime(),
+            new Date(bill.created_at ?? bill.bill_date).getTime()
+          )
+        );
+        const floor = computeRetentionExpiry(createdAt);
+        const storedExpiry = bill.retention_expires_at && new Date(bill.retention_expires_at);
+        assertRetentionExpired(
+          {
+            createdAt,
+            retentionExpiresAt: storedExpiry && storedExpiry > floor ? storedExpiry : floor,
+          },
+          "Vendor bill"
+        );
       }
       await pool.query("DELETE FROM vendor_bills WHERE id = $1 AND company_id = $2", [
         bill.id,
@@ -741,13 +772,23 @@ export function registerBillPayRoutes(app: Express) {
     strictBody(billAttachmentSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const bill = await loadBill(req);
-      const { file, filename } = req.body as { file: string; filename?: string | null };
+      const { file, filename } = parsedBody<{ file: string; filename?: string | null }>(req);
       // WQ2: the upload guard checks the bytes; a rejected file is a 4xx, never a 500.
-      const path = await storePurchaseFile(file);
-      await pool.query(
-        `UPDATE vendor_bills SET attachment_path = $2, attachment_name = $3 WHERE id = $1 AND company_id = $4`,
-        [bill.id, path, filename ?? null, bill.company_id]
-      );
+      await withLedgerTx(async (tx) => {
+        const [locked] = await txRows<BillRow>(
+          tx,
+          `SELECT id, company_id, bill_date, vat_amount, is_import, import_vat_amount
+             FROM vendor_bills WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+          [bill.id, bill.company_id]
+        );
+        if (!locked) throw new DomainError("BILL_NOT_FOUND", 404);
+        const path = await storePurchaseFile(file);
+        await txRows(
+          tx,
+          `UPDATE vendor_bills SET attachment_path = $2, attachment_name = $3 WHERE id = $1 AND company_id = $4`,
+          [bill.id, path, filename ?? null, bill.company_id]
+        );
+      });
       res.json({ attachment_name: filename ?? null, has_attachment: true });
     })
   );
@@ -819,7 +860,9 @@ export function registerBillPayRoutes(app: Express) {
         try {
           const lines = (
             await pool.query(
-              `SELECT description, amount, vat_amount, account_id, reverse_charge FROM bill_line_items WHERE bill_id = $1`,
+              `SELECT description, amount, vat_amount, account_id,
+                      reverse_charge, vat_supply_type
+                 FROM bill_line_items WHERE bill_id = $1`,
               [bill.id]
             )
           ).rows;
@@ -1147,6 +1190,26 @@ export function registerBillPayRoutes(app: Express) {
         bill_status: out.billStatus,
         amount_paid: out.amountPaid,
       });
+    })
+  );
+
+  app.post(
+    "/api/companies/:companyId/debit-notes/:debitNoteId/void",
+    authMiddleware,
+    requireCustomer,
+    requirePermission("ledger.post"),
+    strictBody(debitNoteVoidSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId, debitNoteId } = req.params;
+      if (!zUuid.safeParse(debitNoteId).success) throw new DomainError("DEBIT_NOTE_NOT_FOUND", 404);
+      const out = await voidDebitNote({
+        companyId,
+        debitNoteId,
+        actorId: req.user!.id,
+        reason: req.body.reason,
+        req,
+      });
+      res.json(out.debitNote);
     })
   );
 

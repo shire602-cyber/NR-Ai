@@ -10,17 +10,50 @@
  */
 import { describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
+import { dubaiIso, dubaiToday } from "../helpers/dates";
 
 const h = useHarness();
 const TRN = "100000000000003";
 /** WQ2 (4.7): a supplier's TRN differs from the company's own (a self-TRN bill is refused). */
 const SUPPLIER_TRN = "100222333400003";
 const VAT_CO = { trn_vat_number: TRN, emirate: "dubai" };
-const today = () => new Date().toISOString().slice(0, 10);
-const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+const today = () => dubaiToday();
+const daysAgo = (n: number) => dubaiIso(new Date(Date.now() - n * 86_400_000));
 
 const tenant = (over: Parameters<typeof h.createTenant>[0] = {}) =>
   h.createTenant({ ...over, companyColumns: { ...VAT_CO, ...(over?.companyColumns ?? {}) } });
+
+it.each([
+  { documentDate: "2018-01-01", oldCreationDate: false, floor: "creation date" },
+  { documentDate: today(), oldCreationDate: true, floor: "document date" },
+])(
+  "PR #178 enforces the $floor on DELETE of a void bill",
+  async ({ documentDate, oldCreationDate }) => {
+    const t = await tenant();
+    const bill = await t.as.post(`/api/companies/${t.company.id}/bills`, {
+      vendor_name: "Retention supplier",
+      vendor_trn: SUPPLIER_TRN,
+      bill_number: "RETENTION-178",
+      bill_date: documentDate,
+      line_items: [{ description: "Supplies", quantity: 1, unit_price: 100, vat_rate: 5 }],
+    });
+    expect(bill.status, bill.text).toBe(200);
+    const path = `/api/bills/${bill.body.id}`;
+    await h.sql(
+      `UPDATE vendor_bills
+        SET status = 'void', approved_at = now(),
+            created_at = CASE WHEN $2 THEN '2018-01-01'::timestamp ELSE created_at END
+      WHERE id = $1`,
+      [bill.body.id, oldCreationDate]
+    );
+    const deleted = await t.as.delete(path);
+    expect(deleted.status, deleted.text).toBe(409);
+    expect(deleted.body.code).toBe("RETENTION_NOT_EXPIRED");
+    expect(await h.sql("SELECT status FROM vendor_bills WHERE id = $1", [bill.body.id])).toEqual([
+      { status: "void" },
+    ]);
+  }
+);
 
 /** Natural debit − credit balance (fils) of an account code. */
 async function bal(t: Tenant, code: string): Promise<number> {

@@ -1,6 +1,8 @@
 // @ts-expect-error - pdfkit has no type declarations
 import PDFDocument from "pdfkit";
+import Decimal from "decimal.js";
 import { loadCompanyLogo } from "./pdf-logo";
+import { fromFils, mulRate, toFils } from "../../shared/money";
 import { calendarParts } from "../../shared/uae-date";
 import type { Invoice, InvoiceLine, Company } from "../../shared/schema";
 import { renderInvoiceShareQrPng } from "./einvoice-qr.service";
@@ -25,10 +27,16 @@ import {
   lineVatRate,
   ltr,
   MM,
+  sellerIdentity,
   money,
   trnLine,
   type Bi,
 } from "./pdf-ledger";
+import {
+  computeSalesDocument,
+  readStoredInvoiceLineAmounts,
+  storedLineToTotalsInput,
+} from "./document-totals.service";
 
 const PAGE_WIDTH = 595.28;
 const NR_GREEN = "#6F9E3A";
@@ -42,6 +50,11 @@ export interface GenerateInvoicePdfOptions {
   locale?: PdfLocale;
   /** Payments received so far. Defaults to the full total for `paid` invoices, else 0. */
   amountPaid?: number;
+  /**
+   * VAT in AED as posted to the ledger (foreign-currency invoices). When undefined the PDF reads
+   * it from the invoice's posted journal entry; null forces the stored-rate computation (draft).
+   */
+  postedVatAed?: number | null;
   /** Date of supply; defaults to the invoice date when absent. */
   supplyDate?: Date | string | null;
   /** Customer details from the linked contact, used when the invoice has none stored. */
@@ -85,6 +98,12 @@ export async function generateInvoicePDF(
   company: Company,
   options: GenerateInvoicePdfOptions = {}
 ): Promise<Buffer> {
+  // A credit note row never renders as an invoice: it gets the credit note layout, with its
+  // reference invoice and (foreign currency) the posted rate and AED VAT.
+  if (invoice.invoiceType === "credit_note") {
+    const { renderCreditNotePdf } = await import("./credit-note-pdf");
+    return renderCreditNotePdf(invoice, lines, company);
+  }
   const template = invoicePdfTemplateForCompany(company);
   if (template === "nra") {
     return generateNraInvoicePDF(invoice, lines);
@@ -152,7 +171,7 @@ export interface InvoicePdfTotals {
 /** Totals block (R03-15): amount due = total minus payments, never negative. */
 export function computeInvoicePdfTotals(
   invoice: Invoice,
-  options: Pick<GenerateInvoicePdfOptions, "amountPaid"> = {}
+  options: Pick<GenerateInvoicePdfOptions, "amountPaid" | "postedVatAed"> = {}
 ): InvoicePdfTotals {
   const currency = invoice.currency || "AED";
   const total = Number(invoice.total) || 0;
@@ -169,9 +188,59 @@ export function computeInvoicePdfTotals(
     amountPaid,
     amountDue,
     paid: status === "paid" || (total > 0 && amountDue === 0),
-    vatAed: currency === "AED" ? null : (Number(invoice.vatAmount) || 0) * exchangeRate,
+    vatAed:
+      currency === "AED"
+        ? null
+        : // Posted AED VAT when the invoice has a journal entry; else the stored booking rate in
+          // integer fils (draft), never a float product.
+          (options.postedVatAed ??
+          Number(fromFils(mulRate(toFils(Number(invoice.vatAmount) || 0), String(exchangeRate))))),
     exchangeRate,
   };
+}
+
+type PdfLineAmount = { net: number; vat: number; total: number; rate: number };
+
+function computePdfLineAmounts(invoice: Invoice, lines: InvoiceLine[]): PdfLineAmount[] {
+  const { discountType, discountValue, reverseCharge } = invoice;
+  const storedAmounts = readStoredInvoiceLineAmounts(invoice, lines);
+
+  // Legacy lines without a stored net need the sales engine. Keep all lines in
+  // the allocation, using the posted line discount where available.
+  const computed = storedAmounts.some((amount) => amount === null)
+    ? computeSalesDocument(
+        lines.map((line, i) => {
+          const quantity = Math.abs(Number(line.quantity));
+          const unitPrice = Math.abs(Number(line.unitPrice));
+          const stored = storedAmounts[i];
+          if (!stored) return storedLineToTotalsInput({ ...line, quantity, unitPrice });
+
+          const storedPriceFils = stored.netFils + (line.marginScheme ? stored.vatFils : 0);
+          const afterLineDiscount =
+            discountType && discountValue
+              ? toFils(new Decimal(quantity).times(unitPrice).toFixed(), { rounding: "halfUp" }) -
+                Math.abs(toFils(line.discountAmount ?? 0))
+              : storedPriceFils;
+          return {
+            quantity: 1,
+            unitPriceFils: Math.max(storedPriceFils, afterLineDiscount),
+            vatRate: line.vatRate,
+            vatSupplyType: line.vatSupplyType,
+          };
+        }),
+        { discountType, discountValue, reverseCharge }
+      ).lines
+    : [];
+
+  return storedAmounts.map((stored, i) => {
+    const { netFils, vatFils, vatRate } = stored ?? computed[i];
+    return {
+      net: netFils / 100,
+      vat: vatFils / 100,
+      total: (netFils + vatFils) / 100,
+      rate: vatRate,
+    };
+  });
 }
 
 async function generateStandardInvoicePDF(
@@ -200,7 +269,15 @@ async function generateStandardInvoicePDF(
       ).filter((value): value is string => Boolean(value))
     ),
   ];
-  const totals = computeInvoicePdfTotals(invoice, options);
+  const postedVatAed =
+    options.postedVatAed !== undefined
+      ? options.postedVatAed
+      : (invoice.currency || "AED") === "AED" || isDraftStatus(invoice.status)
+        ? null
+        : await import("./invoice-pdf-posted")
+            .then((m) => m.postedInvoiceVatBase(invoice))
+            .catch(() => null);
+  const totals = computeInvoicePdfTotals(invoice, { ...options, postedVatAed });
   const customer = {
     name: options.customer?.displayName || invoice.customerName || options.customer?.name || "",
     trn: invoice.customerTrn || options.customer?.trn || null,
@@ -285,6 +362,7 @@ async function generateStandardInvoicePDF(
     },
   ]);
 
+  const lineAmounts = computePdfLineAmounts(invoice, lines);
   ledger.table(
     [
       { key: "desc", label: bi("Description", "الوصف"), weight: 2.7 },
@@ -296,18 +374,10 @@ async function generateStandardInvoicePDF(
       { key: "vat", label: bi("VAT amount", "قيمة الضريبة"), weight: 1.35, align: "end" },
       { key: "total", label: bi("Total", "الإجمالي"), weight: 1.35, align: "end" },
     ],
-    lines.map((line) => {
+    lines.map((line, i) => {
       const treatment = vatTreatmentForLine(line, !!invoice.reverseCharge);
       const label = TREATMENT_LABELS[treatment];
-      // Net after line + allocated document discount (W3-A); legacy rows
-      // without net_amount fall back to quantity × unit price.
-      const storedNet = (line as InvoiceLine & { netAmount?: number | null }).netAmount;
-      const net =
-        storedNet !== null && storedNet !== undefined
-          ? Math.abs(Number(storedNet))
-          : line.quantity * line.unitPrice;
-      const rate = lineVatRate(line);
-      const vat = net * rate;
+      const { net, vat, total, rate } = lineAmounts[i];
       const [primary, secondary] = ledger.pair(label);
       return {
         cells: {
@@ -318,7 +388,7 @@ async function generateStandardInvoicePDF(
           type: { text: `${primary}\n${secondary}`, size: 7, color: LEDGER_COLORS.muted },
           rate: `${(rate * 100).toFixed(0)}%`,
           vat: amount(vat),
-          total: amount(net + vat),
+          total: amount(total),
         },
       };
     }),
@@ -326,7 +396,7 @@ async function generateStandardInvoicePDF(
   );
 
   // VAT breakdown by treatment and rate
-  const buckets = aggregateVatBuckets(lines, !!invoice.reverseCharge);
+  const buckets = aggregateVatBuckets(lines, !!invoice.reverseCharge, lineAmounts);
   if (buckets.length > 1 || (buckets[0] && buckets[0].treatment !== "standard_rated")) {
     ledger.section(bi("VAT breakdown", "تفاصيل ضريبة القيمة المضافة"));
     ledger.table(
@@ -716,17 +786,18 @@ function drawNraTotalBox(doc: PdfDoc, invoice: Invoice) {
 
 type VatBucket = { treatment: VatTreatment; rate: number; taxable: number; vat: number };
 
-function aggregateVatBuckets(lines: InvoiceLine[], reverseCharge: boolean): VatBucket[] {
+function aggregateVatBuckets(
+  lines: InvoiceLine[],
+  reverseCharge: boolean,
+  lineAmounts: PdfLineAmount[]
+): VatBucket[] {
   const buckets = new Map<string, VatBucket>();
-  for (const line of lines) {
-    const rate = lineVatRate(line);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const rate = lineAmounts[i].rate;
     const treatment = vatTreatmentForLine(line, reverseCharge);
-    const storedNet = (line as InvoiceLine & { netAmount?: number | null }).netAmount;
-    const taxable =
-      storedNet !== null && storedNet !== undefined
-        ? Math.abs(Number(storedNet))
-        : line.quantity * line.unitPrice;
-    const vat = taxable * rate;
+    const taxable = lineAmounts[i].net;
+    const vat = lineAmounts[i].vat;
     const key = `${treatment}:${rate}`;
     const existing = buckets.get(key);
     if (existing) {
@@ -864,18 +935,23 @@ export async function generateDeliveryNotePDF(
   company: Company,
   options: { locale?: PdfLocale } = {}
 ): Promise<Buffer> {
+  const locale = options.locale ?? pdfLocale(company);
   const ledger = new Ledger({
-    locale: options.locale ?? pdfLocale(company),
+    locale,
     info: { Title: `Delivery Note ${invoice.number}`, Author: company.name },
   });
+  const seller = sellerIdentity(company, locale);
   ledger.header({
-    companyName: company.legalName || company.name,
-    details: companyDetails(ledger, {
-      trn: company.trnVatNumber,
-      address: company.businessAddress,
-      phone: company.contactPhone,
-      email: company.contactEmail,
-    }),
+    companyName: seller.name,
+    details: [
+      ...seller.otherNames,
+      ...companyDetails(ledger, {
+        trn: company.trnVatNumber,
+        address: seller.addresses,
+        phone: company.contactPhone,
+        email: company.contactEmail,
+      }),
+    ],
     title: bi("Delivery note", "إشعار تسليم"),
   });
   ledger.meta([

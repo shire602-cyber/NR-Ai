@@ -116,6 +116,27 @@ describe("[G3] every customer-reachable error code has English and Arabic copy",
     }
     expect(bad).toEqual([]);
   });
+
+  it.each(["en", "ar"] as const)(
+    "has plain guidance for both older bill refusals in %s",
+    (locale) => {
+      const errors = readCatalog(locale, "serverErrors");
+      const pages = readCatalog(locale, "pages");
+      const open = errors["serverErrors.LEGACY_BILL_RECLASSIFY_REQUIRED"];
+      const filed = errors["serverErrors.LEGACY_BILL_IN_FILED_RETURN"];
+      expect(open).toBeTruthy();
+      expect(filed).toBeTruthy();
+      expect(open).not.toBe(filed);
+      expect(
+        [
+          open,
+          filed,
+          pages["pages.vendorsBackfillSkipped"],
+          pages["pages.vendorsBackfillFiledSkipped"],
+        ].join(" ")
+      ).not.toMatch(/\b(void\w*|legacy|reclassif\w*|predicate|treatment)\b/i);
+    }
+  );
 });
 
 describe("[G3] common customer 4xx responses carry a code", () => {
@@ -198,6 +219,25 @@ describe("[G3] the lookup", () => {
   beforeAll(async () => {
     await loadLocale("en");
     await loadLocale("ar");
+  });
+
+  it.each([
+    ["en", "This customer is marked do-not-chase.", "Customer marked do-not-chase"],
+    ["ar", "هذا العميل مستثنى من تذكيرات الدفع.", "العميل مستثنى من تذكيرات الدفع"],
+  ] as const)("localizes the single and bulk reminder opt-out in %s", (locale, single, bulk) => {
+    const previous = useI18n.getState().locale;
+    useI18n.setState({ locale });
+    try {
+      expect(
+        localizeApiError({
+          code: "CUSTOMER_DO_NOT_CHASE",
+          message: "Customer is marked do-not-chase",
+        })
+      ).toBe(single);
+      expect(t[locale]["invoices.reminders.result.skipped_do_not_chase"]).toBe(bulk);
+    } finally {
+      useI18n.setState({ locale: previous });
+    }
   });
 
   it("names the duplicate contact email and already-a-member errors in Arabic", () => {
