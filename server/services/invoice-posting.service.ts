@@ -1221,13 +1221,20 @@ async function postCreditNoteInTx(args: {
   type Debit = { leg: OriginalLeg; base: number; foreign: number };
   const debits: Debit[] = [];
   // Reserve named centres first and validate them even when mirroring the final balance.
+  // Named centres first, then buckets that name an income account, so an unnamed bucket cannot
+  // use up a named account's leg and make the result depend on line order.
   const buckets = revenueBuckets(totals, args.lines).sort(
-    (a, b) => Number(b.costCenterId !== null) - Number(a.costCenterId !== null)
+    (a, b) =>
+      Number(b.costCenterId !== null) - Number(a.costCenterId !== null) ||
+      Number(b.accountId !== null) - Number(a.accountId !== null)
   );
+  // Final (remaining-mode) credits reverse every leg, so named-account buckets without a cost
+  // centre are only validated; their use per account is tallied here (legs are not mutated).
+  const namedUse = new Map<string, number>();
   const baseAmounts = mode === "lines" ? creditBucketBaseAmounts(buckets, revenueLegs, rate) : null;
   for (const bucket of buckets) {
     const { role, netFils: docFils, costCenterId } = bucket;
-    if (mode === "remaining" && costCenterId === null) continue;
+    if (mode === "remaining" && costCenterId === null && !bucket.accountId) continue;
     const base = baseAmounts?.get(bucket) ?? docFils;
     // A final reversal mirrors the posted base amounts, including FX rounding residuals.
     // A centre whose base is already consumed can still owe document currency.
@@ -1248,11 +1255,14 @@ async function postCreditNoteInTx(args: {
     const remaining = sumFils(
       roleLegs.map((leg) => (useForeignBalance ? leg.remainingForeign : leg.remainingBase))
     );
-    if (requested > remaining) {
+    const namedOnly = mode === "remaining" && costCenterId === null && !!bucket.accountId;
+    const used = namedOnly ? (namedUse.get(bucket.accountId!) ?? 0) + requested : requested;
+    if (namedOnly) namedUse.set(bucket.accountId!, used);
+    if (used > remaining) {
       throw new DomainError(
         "CREDIT_EXCEEDS_REMAINING",
         409,
-        { role, requested: fromFils(requested), remaining: fromFils(remaining) },
+        { role, requested: fromFils(used), remaining: fromFils(remaining) },
         "Credit amount exceeds the remaining creditable revenue on the invoice."
       );
     }
@@ -1409,7 +1419,10 @@ export interface CreditNoteLineInput {
   /**
    * CN-ACCT: the income account of the invoice line being credited (a standard-rated line the
    * GL override or a service default posted to a non-default account). It must be an income
-   * account of this company that the original invoice posted to.
+   * account of this company that the original invoice posted to. Only standard-rated lines honour
+   * it (as on invoices); it is validated for any line but stored as null on zero-rated, exempt and
+   * out-of-scope lines. A credit with no lines (the full remaining balance) mirrors the posted
+   * legs and leaves the stored account null by design.
    */
   revenueAccountId?: string | null;
   marginScheme?: boolean | null;
@@ -1638,7 +1651,12 @@ export async function insertCreditNoteDocument(
       netAmount: totals.lines[i] ? -Number(fromFils(totals.lines[i].netFils)) : null,
       productId: l.productId ?? null,
       costCenterId: l.costCenterId ?? null,
-      revenueAccountId: l.revenueAccountId ?? null,
+      // Only a standard-rated line posts to a named account (see revenueBuckets), so any other
+      // line stores null and the credit note never shows an account it did not post to.
+      revenueAccountId:
+        totals.lines[i]?.classification.revenueAccountRole === "standard_sales"
+          ? (l.revenueAccountId ?? null)
+          : null,
       marginScheme: l.marginScheme ?? false,
       marginPurchaseCost: l.marginScheme ? (l.marginPurchaseCost ?? null) : null,
     });
