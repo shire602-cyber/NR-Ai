@@ -1142,5 +1142,7 @@
   "serverErrors.GROWTH_ADAPTER_NOT_PULLABLE": "محوّل المزامنة هذا لا يسحب البيانات تلقائيًا.",
   "serverErrors.GROWTH_CSV_INVALID": "يجب أن يحتوي ملف CSV على صف عناوين يتضمن عمود legal_name وصف بيانات واحد على الأقل.",
   "serverErrors.GROWTH_CSV_TOO_LARGE": "ملف CSV محدود بـ 5,000 صف. قسّم الملف واستورده على أجزاء.",
-  "serverErrors.SYNC_UNEXPECTED": "تعذّرت مزامنة هذا العميل المحتمل بسبب مشكلة غير متوقعة. تم وضعه في قائمة الانتظار لإعادة تشغيله مرة واحدة."
+  "serverErrors.SYNC_UNEXPECTED": "تعذّرت مزامنة هذا العميل المحتمل بسبب مشكلة غير متوقعة. تم وضعه في قائمة الانتظار لإعادة تشغيله مرة واحدة.",
+  "serverErrors.PAYMENT_REFERENCE_REUSED": "استخدم مرجع دفعة جديدًا؛ فقد سبق تسجيل هذا المرجع لشركة أخرى أو بمبلغ مختلف.",
+  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "أضف كل شركة مشمولة كعميل لدى المكتب أولًا."
 }

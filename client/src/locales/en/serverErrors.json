@@ -1142,5 +1142,7 @@
   "serverErrors.GROWTH_ADAPTER_NOT_PULLABLE": "This sync adapter does not pull data on its own.",
   "serverErrors.GROWTH_CSV_INVALID": "The CSV needs a header row with a legal_name column and at least one data row.",
   "serverErrors.GROWTH_CSV_TOO_LARGE": "The CSV is limited to 5,000 rows. Split the file and import it in parts.",
-  "serverErrors.SYNC_UNEXPECTED": "This lead could not be synced because of an unexpected problem. It is queued so it can be replayed once."
+  "serverErrors.SYNC_UNEXPECTED": "This lead could not be synced because of an unexpected problem. It is queued so it can be replayed once.",
+  "serverErrors.PAYMENT_REFERENCE_REUSED": "Use a new payment reference — this one was already recorded for a different company or amount.",
+  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "Add every covered company as a client of the firm first."
 }

@@ -120,6 +120,12 @@ export const BACKUP_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   growth_suppressions: "opt-outs must survive every restore (never revive a suppressed contact)",
   growth_sync_cursors: "NR commercial pipeline: sync checkpoints",
   growth_sync_failures: "NR commercial pipeline: failed-sync queue",
+  growth_entity_events:
+    "platform-internal append-only growth evidence (DB trigger rejects UPDATE); a company restore must neither rewrite nor revive it",
+  growth_baseline_entities: "platform-internal growth ledger state",
+  growth_entity_activations:
+    "platform-internal growth ledger state derived from the event evidence",
+  growth_company_classifications: "platform-internal growth classification",
 };
 
 /** Excluded by name pattern (tamper-evident audit tables added by other modules). */
