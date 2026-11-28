@@ -32,3 +32,4 @@ export * from "./schema/corporate-tax";
 export * from "./schema/compliance";
 export * from "./schema/firm-clients";
 export * from "./schema/firm-automation";
+export * from "./schema/growth";
