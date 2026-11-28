@@ -1228,13 +1228,52 @@ async function postCreditNoteInTx(args: {
       Number(b.costCenterId !== null) - Number(a.costCenterId !== null) ||
       Number(b.accountId !== null) - Number(a.accountId !== null)
   );
-  // Final (remaining-mode) credits reverse every leg, so named-account buckets without a cost
-  // centre are only validated; their use per account is tallied here (legs are not mutated).
-  const namedUse = new Map<string, number>();
+  // CN-ACCT: a final credit (remaining mode) mirrors every posted leg, so the split the lines
+  // state is not what gets posted. When any line names an account, first replay the split as a
+  // lines-mode allocation on copies of the legs (same tiers, named buckets first, every bucket
+  // including unnamed ones) and refuse with the same 409/422 if it would not fit. After that
+  // passes, each named account's mirrored amount equals its stored named total, and only the
+  // fil-level residue that the mirror clears (rounding or FX) differs. Capacity is checked in
+  // document currency for a foreign invoice (exact), or in base for an AED one.
+  if (mode === "remaining" && buckets.some((b) => b.accountId)) {
+    const sim = revenueLegs.map((l) => ({ ...l }));
+    const unit = (l: OriginalLeg) => (foreign ? l.remainingForeign : l.remainingBase);
+    for (const bucket of buckets) {
+      const { role, netFils: docFils, costCenterId } = bucket;
+      const usable = (leg: OriginalLeg) =>
+        unit(leg) > 0 && (costCenterId === null || leg.costCenterId === costCenterId);
+      const legsFor = legsForBucket(sim, bucket, usable);
+      if (!legsFor.length) {
+        throw new DomainError(
+          "CREDIT_LINE_NOT_ON_INVOICE",
+          422,
+          { role, costCenterId },
+          `The invoice has no ${role.replace(/_/g, " ")} revenue left to credit at the requested cost centre.`
+        );
+      }
+      const available = sumFils(legsFor.map(unit));
+      if (docFils > available) {
+        throw new DomainError(
+          "CREDIT_EXCEEDS_REMAINING",
+          409,
+          { role, requested: fromFils(docFils), remaining: fromFils(available) },
+          "Credit amount exceeds the remaining creditable revenue on the invoice."
+        );
+      }
+      const parts = allocate(
+        docFils,
+        legsFor.map((l) => Math.max(0, unit(l)))
+      );
+      legsFor.forEach((leg, i) => {
+        if (foreign) leg.remainingForeign -= parts[i];
+        else leg.remainingBase -= parts[i];
+      });
+    }
+  }
   const baseAmounts = mode === "lines" ? creditBucketBaseAmounts(buckets, revenueLegs, rate) : null;
   for (const bucket of buckets) {
     const { role, netFils: docFils, costCenterId } = bucket;
-    if (mode === "remaining" && costCenterId === null && !bucket.accountId) continue;
+    if (mode === "remaining" && costCenterId === null) continue;
     const base = baseAmounts?.get(bucket) ?? docFils;
     // A final reversal mirrors the posted base amounts, including FX rounding residuals.
     // A centre whose base is already consumed can still owe document currency.
@@ -1255,14 +1294,11 @@ async function postCreditNoteInTx(args: {
     const remaining = sumFils(
       roleLegs.map((leg) => (useForeignBalance ? leg.remainingForeign : leg.remainingBase))
     );
-    const namedOnly = mode === "remaining" && costCenterId === null && !!bucket.accountId;
-    const used = namedOnly ? (namedUse.get(bucket.accountId!) ?? 0) + requested : requested;
-    if (namedOnly) namedUse.set(bucket.accountId!, used);
-    if (used > remaining) {
+    if (requested > remaining) {
       throw new DomainError(
         "CREDIT_EXCEEDS_REMAINING",
         409,
-        { role, requested: fromFils(used), remaining: fromFils(remaining) },
+        { role, requested: fromFils(requested), remaining: fromFils(remaining) },
         "Credit amount exceeds the remaining creditable revenue on the invoice."
       );
     }
@@ -1420,8 +1456,9 @@ export interface CreditNoteLineInput {
    * CN-ACCT: the income account of the invoice line being credited (a standard-rated line the
    * GL override or a service default posted to a non-default account). It must be an income
    * account of this company that the original invoice posted to. Only standard-rated lines honour
-   * it (as on invoices); it is validated for any line but stored as null on zero-rated, exempt and
-   * out-of-scope lines. A credit with no lines (the full remaining balance) mirrors the posted
+   * it when posting (invoices also ignore it when posting on other supply types, but store it;
+   * aligning the stored value is a follow-up); it is validated for any line but stored as null
+   * on zero-rated, exempt and out-of-scope credit lines. A credit with no lines (the full remaining balance) mirrors the posted
    * legs and leaves the stored account null by design.
    */
   revenueAccountId?: string | null;

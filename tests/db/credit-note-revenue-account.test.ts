@@ -255,9 +255,14 @@ it("CN-ACCT: a named line is honoured whether it comes before or after an unname
       lines: namedFirst ? lines.reverse() : lines,
     });
     expect(cn.status, cn.text).toBe(201);
-    const posted = await legs(cn.body.journalEntryId);
-    expect(posted["4010"]).toBeGreaterThanOrEqual(450);
-    expect(posted["4010"] + posted["4020"]).toBe(750);
+    // The named 450 reserves 4010 first; the unnamed 300 then spreads over what is left of the
+    // standard-rated legs by weight (4020 1,000 : 4010 50), the same in either line order.
+    expect(await legs(cn.body.journalEntryId)).toEqual({
+      "4010": 464.29,
+      "4020": 285.71,
+      "2020": 37.5,
+      "1040": -787.5,
+    });
   }
 });
 
@@ -333,7 +338,7 @@ it("CN-ACCT: a zero-rated line that names an account stores no account and posts
 
 // ─── VAT 201 placement (pins current behaviour) ────────────────────────────────────────────────
 
-it("CN-ACCT: VAT 201 after an AED and a USD credit on 4060", async () => {
+it("CN-ACCT: VAT 201 after an AED credit naming 4060 keeps the net in Box 1b", async () => {
   const t = await newTenant();
   const a4060 = (await accountByCode(t, "4060")).id;
   const id = await issueMixed(t, 1000, 600);
@@ -341,20 +346,103 @@ it("CN-ACCT: VAT 201 after an AED and a USD credit on 4060", async () => {
   const aed = await vat201(t);
   expect(Number(aed.box4ZeroRatedAmount)).toBe(0);
   expect(Number(aed.box1bDubaiAmount)).toBe(1400);
+  expect(Number(aed.box1bDubaiVat)).toBe(70);
+});
 
+async function usdCreditOn4060() {
   const u = await newTenant();
-  const ua4060 = (await accountByCode(u, "4060")).id;
-  const uid = await issueMixed(u, 100, 100, "USD", 3.6725);
+  const a4060 = (await accountByCode(u, "4060")).id;
+  const id = await issueMixed(u, 100, 100, "USD", 3.6725);
   const before = await vat201(u);
-  await u.as.post(creditUrl(u, uid), { date, lines: [stdLine(40, ua4060)] });
-  const after = await vat201(u);
-  // Known vat-engine behaviour (not changed here): in a foreign currency the engine classifies a
-  // credit by the posted account code, so the 4060 net leaves Box 4 while Box 1b amount keeps the
-  // default-account line and only the credited output VAT leaves Box 1b VAT.
-  expect(
-    [before.box1bDubaiAmount, before.box1bDubaiVat, before.box4ZeroRatedAmount].map(Number)
-  ).toEqual([367.25, 36.73, 367.25]);
-  expect(
-    [after.box1bDubaiAmount, after.box1bDubaiVat, after.box4ZeroRatedAmount].map(Number)
-  ).toEqual([367.25, 29.38, 220.35]);
+  const cn = await u.as.post(creditUrl(u, id), { date, lines: [stdLine(40, a4060)] });
+  expect(cn.status, cn.text).toBe(201);
+  return { before, after: await vat201(u), posted: await legs(cn.body.journalEntryId) };
+}
+
+it("CN-ACCT: a USD credit naming 4060 posts to 4060 and lowers Box 1b VAT by the credited VAT", async () => {
+  const { before, after, posted } = await usdCreditOn4060();
+  expect(Object.keys(posted).sort()).toEqual(["1040", "2020", "4060"]);
+  expect(posted["4060"]).toBe(146.9);
+  expect(Math.round((Number(before.box1bDubaiVat) - Number(after.box1bDubaiVat)) * 100) / 100).toBe(
+    posted["2020"]
+  );
+});
+
+// Known vat-engine defect, owned by another loop (server/tax/vat-engine.ts is not touched here):
+// in a foreign currency the engine classifies a credit by the posted account code, so the net of a
+// standard-rated line posted to 4060 lands in Box 4 (zero-rated) instead of Box 1b. This states
+// the correct figures and is expected to fail until the engine is fixed; then drop `.fails`.
+it.fails(
+  "CN-ACCT: a USD credit naming 4060 keeps the standard-rated net in Box 1b, Box 4 stays 0",
+  async () => {
+    const { before, after } = await usdCreditOn4060();
+    expect(Number(before.box1bDubaiAmount)).toBe(734.5);
+    expect(Number(before.box4ZeroRatedAmount)).toBe(0);
+    expect(Number(after.box1bDubaiAmount)).toBe(587.6);
+    expect(Number(after.box1bDubaiVat)).toBe(29.38);
+    expect(Number(after.box4ZeroRatedAmount)).toBe(0);
+  }
+);
+
+// ─── Final credit: the stated split must fit as a lines credit would ───────────────────────────
+
+it("CN-ACCT: a final credit whose named line understates its account is refused, nothing stored", async () => {
+  const control = await newTenant();
+  const cid = await issueMixed(control, 1000, 600);
+  const c4060 = (await accountByCode(control, "4060")).id;
+  const ok = await control.as.post(creditUrl(control, cid), { date, lines: [stdLine(100, c4060)] });
+  expect(ok.status, ok.text).toBe(201);
+
+  const t = await newTenant();
+  const id = await issueMixed(t, 1000, 600);
+  const a4060 = (await accountByCode(t, "4060")).id;
+  const bad = await t.as.post(creditUrl(t, id), {
+    date,
+    lines: [stdLine(400, a4060), stdLine(1200)],
+  });
+  expect(bad.status, bad.text).toBe(409);
+  expect(await creditRows(id)).toBe(0);
+  const good = await t.as.post(creditUrl(t, id), { date, lines: [stdLine(100, a4060)] });
+  expect(good.status, good.text).toBe(201);
+  expect(good.body.number).toBe(ok.body.number);
+});
+
+it("CN-ACCT: a final credit of 1,000 named 4020 plus 600 unnamed is accepted and zeroes every account", async () => {
+  const t = await newTenant();
+  const id = await issueMixed(t, 1000, 600);
+  const a4020 = (await accountByCode(t, "4020")).id;
+  const cn = await t.as.post(creditUrl(t, id), {
+    date,
+    lines: [stdLine(1000, a4020), stdLine(600)],
+  });
+  expect(cn.status, cn.text).toBe(201);
+  for (const code of ["4020", "4060", "2020", "1040"]) expect(await glNet(t, code)).toBe(0);
+});
+
+it("CN-ACCT: final credits that overdraw or double-name an account are refused; a valid mix passes", async () => {
+  const t = await newTenant();
+  const id = await issueMixed(t, 1000, 600);
+  const a4020 = (await accountByCode(t, "4020")).id;
+  const a4060 = (await accountByCode(t, "4060")).id;
+  const post = (lines: unknown[]) => t.as.post(creditUrl(t, id), { date, lines });
+  expect((await post([stdLine(1100, a4020), stdLine(500, a4060)])).status).toBe(409);
+  expect((await post([stdLine(900, a4020), stdLine(700, a4060)])).status).toBe(409);
+  expect((await post([stdLine(1000, a4020), stdLine(600, a4020)])).status).toBe(409);
+  expect(await creditRows(id)).toBe(0);
+  const ok = await post([stdLine(900, a4020), stdLine(600, a4060), stdLine(100)]);
+  expect(ok.status, ok.text).toBe(201);
+  for (const code of ["4020", "4060", "2020", "1040"]) expect(await glNet(t, code)).toBe(0);
+});
+
+it("CN-ACCT: a USD final credit whose named line understates its account is refused", async () => {
+  const t = await newTenant();
+  const id = await issueMixed(t, 100.01, 60.07, "USD", 3.6725);
+  const a4060 = (await accountByCode(t, "4060")).id;
+  // 4060 holds 60.07; naming 20 with 140.08 unnamed would need 4020 to cover 120.08 of it.
+  const bad = await t.as.post(creditUrl(t, id), {
+    date,
+    lines: [stdLine(20, a4060), stdLine(140.08)],
+  });
+  expect(bad.status, bad.text).toBe(409);
+  expect(await creditRows(id)).toBe(0);
 });
