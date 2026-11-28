@@ -111,6 +111,11 @@ export const BACKUP_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   firm_leads: "owned by the NR firm workspace",
   firm_staff_assignments: "owned by the NR firm workspace",
   engagements: "owned by the NR firm workspace",
+  growth_entity_events: "NR internal activation ledger: append-only, must survive every restore",
+  growth_baseline_entities: "NR internal activation ledger: platform-owned, not tenant data",
+  growth_entity_activations: "NR internal activation ledger: references append-only events",
+  growth_company_classifications:
+    "NR internal growth classification: platform-owned, not tenant data",
 };
 
 /** Excluded by name pattern (tamper-evident audit tables added by other modules). */
