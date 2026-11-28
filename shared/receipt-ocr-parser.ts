@@ -151,6 +151,10 @@ function round2(value: number): number {
   return Number.isFinite(value) ? Number(roundHalfUp(value, 2)) : 0;
 }
 
+// A whole printed amount ("105", "105.0", "1,050.00"; digits are already ASCII here): never a
+// fragment of a longer number ("1105", "105.123"), compared in fils by the Net Total + tender rule.
+const WHOLE_AMOUNT_TOKEN = /(?<![\d.,])\d[\d,]*(?:\.\d{1,2})?(?!\d|\.\d)/g;
+
 function parseAmount(raw: string | undefined): number {
   if (!raw) return 0;
   const cleaned = raw
@@ -594,8 +598,8 @@ export function parseReceiptOcrText(
     lines.some(
       (l) =>
         !CHANGE_LINE.test(l) &&
-        Array.from(l.matchAll(/(\d[\d,]*\.\d{2})/g)).some(
-          (m) => Math.abs(parseAmount(m[1]) - netPlusVat) < 0.005
+        Array.from(l.matchAll(WHOLE_AMOUNT_TOKEN)).some(
+          (m) => Math.round(parseAmount(m[0]) * 100) === Math.round(netPlusVat * 100)
         )
     );
   const printedTotal = tenderFits ? netPlusVat : ordinaryTotal;
