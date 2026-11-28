@@ -13,13 +13,7 @@ const read = (text: string) => {
   };
 };
 
-describe("R244-1 Net Total / Sub Total as the only total line", () => {
-  it("Net Total is the total when it is the only total line (cash tendered is not)", () => {
-    const r = read("Item 10.00\nNet Total 10.50\nVAT 0.50\nCash 100.00\nChange 89.50");
-    expect(r.figures).toEqual([10, 0.5, 10.5]);
-    expect(r.issues).toEqual([]);
-  });
-
+describe("Net Total / Sub Total total lines (base reading kept)", () => {
   it("the same Net Total receipt with a TRN and an AED prefix", () => {
     const r = read(
       "Kiosk\nTRN 100111222300003\nItem 10.00\nNet Total AED 10.50\nVAT 5% 0.50\nCash AED 100.00\nChange AED 89.50"
@@ -99,11 +93,7 @@ describe("R244-2 totals that are net figures", () => {
   });
 });
 
-describe("R244-1 document precedence between several total lines", () => {
-  it("a hyphenated Sub-Total is a subtotal, not the total", () => {
-    expect(read("Sub-Total 100.00\nVAT 5.00\nTotal 105.00").figures).toEqual([100, 5, 105]);
-  });
-
+describe("document precedence between several total lines (base reading kept)", () => {
   it("Grand Total / Net Payable / Total Due beat the first Total line", () => {
     expect(read("Total 35.00\nVAT 1.67\nGrand Total 36.67").figures).toEqual([35, 1.67, 36.67]);
     expect(read("Total 50.00\nVAT 2.50\nNet Payable 52.50").figures).toEqual([50, 2.5, 52.5]);
@@ -210,7 +200,7 @@ describe("R244-2 Arabic taxable amount is the subtotal, not VAT", () => {
   });
 });
 
-// The 92 receipts from the review's regression sweep, with the figures and issue codes the parser
+// The 83 receipts from the regression sweep, with the figures and issue codes the parser
 // gives them now. Each row is [name, text, [subtotal, VAT, total], issue codes].
 type Row = [string, string, [number, number, number], string[]];
 const SWEEP: Row[] = [
@@ -295,12 +285,6 @@ const SWEEP: Row[] = [
     [],
   ],
   ["subtotal-only", "Shop\nSub Total 100.00\nVAT 5.00", [100, 5, 105], ["AMOUNT_MISMATCH"]],
-  [
-    "sub-hyphen",
-    "Shop\nTRN 100111222300003\nSub-Total 100.00\nVAT 5.00\nTotal 105.00",
-    [100, 5, 105],
-    [],
-  ],
   [
     "grand-first",
     "Store\nTRN 100111222300003\nGrand Total 105.00\nSubtotal 100.00\nVAT 5.00",
@@ -500,8 +484,6 @@ const SWEEP: Row[] = [
   ],
   ["tot-excl-dot", "Store\nTotal Excl. VAT 100.00\nVAT 5%  5.00\nTotal 105.00", [100, 5, 105], []],
   ["tot-wo-vat", "Store\nTotal w/o VAT 100.00\nVAT 5.00\nTotal 105.00", [100, 5, 105], []],
-  ["tot-net", "Store\nTotal Net 100.00\nVAT 5.00\nTotal Gross 105.00", [100, 5, 105], []],
-  ["tot-taxable", "Store\nTotal Taxable 100.00\nVAT 5.00\nTotal 105.00", [100, 5, 105], []],
   [
     "tot-before-vat",
     "Store\nTotal before VAT 100.00\nVAT 5.00\nInvoice Total 105.00",
@@ -523,12 +505,6 @@ const SWEEP: Row[] = [
   [
     "only-nettotal-small-items",
     "Store\nItem 10.00\nNet Total 10.50\nVAT 0.50",
-    [10, 0.5, 10.5],
-    [],
-  ],
-  [
-    "only-nettotal-big-cash",
-    "Store\nItem 10.00\nNet Total 10.50\nVAT 0.50\nCash 100.00\nChange 89.50",
     [10, 0.5, 10.5],
     [],
   ],
@@ -601,7 +577,6 @@ const SWEEP: Row[] = [
     [20, 0, 20],
     ["NON_VAT_FEE"],
   ],
-  ["sub-hyphen-2", "Shop\nSub-Total 100.00\nVAT 5.00\nTotal 105.00", [100, 5, 105], []],
   ["total-vat-before", "Shop\nItem 100.00\nTax Invoice\nVAT 5.00\nTotal 105.00", [100, 5, 105], []],
   [
     "vat-no-later",
@@ -649,19 +624,11 @@ const SWEEP: Row[] = [
   ],
 ];
 
-describe("R244-1 R244-2 review 6098131504 regression sweep (92 receipts, English and Arabic)", () => {
+describe("R244-2 R251 regression sweep (83 receipts, English and Arabic)", () => {
   it.each(SWEEP)("%s", (_name, text, figures, issues) => {
     const r = read(text);
     expect(r.figures).toEqual(figures);
     expect(r.issues).toEqual(issues);
-  });
-});
-
-describe("R244-1 Gross Amount is a total word", () => {
-  it("'Net Amount 100 / VAT 5 / Gross Amount 105' is clean", () => {
-    const r = read("Shop\nTRN 100111222300003\nNet Amount 100.00\nVAT 5.00\nGross Amount 105.00");
-    expect(r.figures).toEqual([100, 5, 105]);
-    expect(r.issues).toEqual([]);
   });
 });
 
@@ -696,20 +663,8 @@ describe("R251-INCLVAT two different printed VAT figures go to review with the s
   });
 });
 
-describe("R244-1 a change line is never the total", () => {
-  it("'Total Change 95 / Total 105 / VAT 5' reads 100 / 5 / 105", () => {
-    expect(read("Shop\nItem 100.00\nVAT 5.00\nTotal Change 95.00\nTotal 105.00").figures).toEqual([
-      100, 5, 105,
-    ]);
-  });
-
-  it("a change line is not the largest-amount fallback", () => {
-    expect(read("Shop\nItem 10.00\nVAT 0.50\nCash 10.50\nChange 89.50").figures[2]).toBe(10.5);
-  });
-});
-
 // Ordinary receipts read exactly as they did before the total-line changes.
-describe("R244-1 R251-DERIVEDTOTAL no regression on ordinary receipts", () => {
+describe("R251-DERIVEDTOTAL no regression on ordinary receipts", () => {
   const T = "TRN 100111222300003";
   it.each([
     [
@@ -837,52 +792,6 @@ describe("R256 total selection keeps the base precedence (review 6098930454)", (
       [],
     ],
     ["R256-no-refund", ["Item 100.00", "VAT 5.00", "Total 105.00 No refund"], [100, 5, 105], []],
-    ["R256-total-net", ["Total Net 100.00", "VAT 5.00", "Total Gross 105.00"], [100, 5, 105], []],
-    ["R256-total-taxable", ["Total Taxable 100.00", "VAT 5.00", "Total 105.00"], [100, 5, 105], []],
-    ["R256-k27-cash", ["Net Total 100.00", "VAT 5.00", "Cash 105.00"], [100, 5, 105], []],
-    ["R256-k27-card", ["Net Total 100.00", "VAT 5.00", "Card 105.00"], [100, 5, 105], []],
-    [
-      "R256-k27-paid-by-card",
-      ["Net Total 100.00", "VAT 5% 5.00", "Paid by Card 105.00"],
-      [100, 5, 105],
-      [],
-    ],
-    [
-      "R256-k27-item-first",
-      ["Item 100.00", "Net Total 100.00", "VAT 5.00", "Cash 105.00"],
-      [100, 5, 105],
-      [],
-    ],
-    [
-      "R256-k27-bilingual",
-      ["Net Total صافي 100.00", "VAT 5.00", "Cash نقدا 105.00"],
-      [100, 5, 105],
-      [],
-    ],
-    ["R256-k27-no-decimals", ["Net Total 100", "VAT 5", "Cash 105"], [100, 5, 105], []],
-    ["R256-k27-tender-2dp", ["Net Total 100", "VAT 5", "Cash 105.00"], [100, 5, 105], []],
-    ["R256-k27-one-decimal", ["Net Total 100.0", "VAT 5.0", "Cash 105.0"], [100, 5, 105], []],
-    ["R256-k27-thousands", ["Net Total 1000", "VAT 50", "Card 1,050"], [1000, 50, 1050], []],
-    ["R256-k27-thousands-2dp", ["Net Total 1000", "VAT 50", "Card 1,050.00"], [1000, 50, 1050], []],
-    [
-      "R256-k27-thousands-all-printed",
-      ["Net Total 12,500.00", "VAT 625.00", "Card 13,125"],
-      [12500, 625, 13125],
-      [],
-    ],
-    ["R256-k27-arabic-indic", ["Net Total ١٠٠", "VAT ٥", "Cash ١٠٥"], [100, 5, 105], []],
-    [
-      "R256-k27-arabic-indic-separators",
-      ["Net Total ١٬٠٠٠٫٠٠", "VAT ٥٠٫٠٠", "Card ١٬٠٥٠٫٠٠"],
-      [1000, 50, 1050],
-      [],
-    ],
-    [
-      "R256-k27-item-no-decimals",
-      ["Coffee 20", "Net Total 20", "VAT 1", "Cash 21"],
-      [20, 1, 21],
-      [],
-    ],
     [
       "R256-gross-discount",
       ["Gross Amount 100.00", "Discount 10.00", "Net Amount 90.00", "VAT 4.50", "Total 94.50"],
@@ -899,18 +808,6 @@ describe("R256 total selection keeps the base precedence (review 6098930454)", (
         "Total 189.00",
       ],
       [180, 9, 189],
-      [],
-    ],
-    [
-      "R256-gross-only-total",
-      ["Net Amount 100.00", "VAT 5.00", "Gross Amount 105.00"],
-      [100, 5, 105],
-      [],
-    ],
-    [
-      "R256-net-total-only",
-      ["Item 10.00", "Net Total 10.50", "VAT 0.50", "Cash 100.00", "Change 89.50"],
-      [10, 0.5, 10.5],
       [],
     ],
   ];
