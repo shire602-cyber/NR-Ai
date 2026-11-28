@@ -511,9 +511,9 @@ describe("launch copy guard regressions", () => {
       ["Start a 14-day Enterprise trial. A card is required.", "en"],
       ["Start your Enterprise trial without a card.", "en"],
       ["Start a 14-day Enterprise trial. Pay by card. No.", "en"],
-      ["Start using Enterprise for AED 229 every 14 days. No card needed.", "en"],
+      ["Start using Enterprise for AED 299 every 14 days. No card needed.", "en"],
       [
-        "Start using Enterprise for AED 229 every 14 days and get free support. No card needed.",
+        "Start using Enterprise for AED 299 every 14 days and get free support. No card needed.",
         "en",
       ],
       ["Start a 14-day Enterprise trial. No card needed. A card is required to activate it.", "en"],
@@ -521,7 +521,7 @@ describe("launch copy guard regressions", () => {
       ["لم تعد تجربة باقة المؤسسات لمدة 14 يومًا متاحة دون بطاقة.", "ar"],
       ["تجربة مجانية لباقة المؤسسات لمدة 14 يومًا دون بطاقة.", "ar"],
       ["ابدأ تجربة لمدة 14 يومًا دون بطاقة.", "ar"],
-      ["ابدأ استخدام باقة المؤسسات مقابل 229 درهمًا كل 14 يومًا دون بطاقة.", "ar"],
+      ["ابدأ استخدام باقة المؤسسات مقابل 299 درهمًا كل 14 يومًا دون بطاقة.", "ar"],
       ["ابدأ تجربة باقة المؤسسات لمدة 14 يومًا دون بطاقة. يلزم إدخال بطاقة لتفعيلها.", "ar"],
       ["ابدأ تجربة باقة المؤسسات لمدة 14 يومًا دون بطاقة. بطاقة الدفع مطلوبة للتفعيل.", "ar"],
     ];
@@ -543,7 +543,7 @@ function matches(copy: Copy[], violates: (value: string, entry: Copy) => boolean
     .map(({ file, location, value }) => `${file}:${location} ${value.trim()}`);
 }
 
-const monthlyPrices = { starter: 59, professional: 119, enterprise: 229 } as const;
+const monthlyPrices = { starter: 49, professional: 129, enterprise: 299 } as const;
 const planIds = Object.keys(monthlyPrices) as (keyof typeof monthlyPrices)[];
 const wording = {
   en: {

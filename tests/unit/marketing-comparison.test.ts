@@ -65,9 +65,7 @@ describe("comparison config", () => {
       yearly: perMonthOnAnnual("enterprise"),
     });
     // Plan prices are VAT-inclusive (shared/plans.ts), so they match the "includes 5% VAT" footnote.
-    expect([entry.cells.muhasib.vars?.yearly, top.cells.muhasib.vars?.yearly]).toEqual([
-      49.17, 190.83,
-    ]);
+    expect([entry.cells.muhasib.vars?.yearly, top.cells.muhasib.vars?.yearly]).toEqual([39, 249]);
   });
 
   it("adds VAT to competitor list prices and carries a source on every competitor cell", () => {
