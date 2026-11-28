@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { uaeToday } from "@shared/uae-date";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Money } from "@/components/ui/money";
@@ -12,7 +13,7 @@ const OPEN_INVOICE_STATUSES = new Set(["sent", "partial"]);
 
 /** Open / overdue receivable counts for the Receivables sub-line ("3 invoices · 2 overdue"). */
 function receivableCounts(invoices: any[] | undefined, asOf: string | undefined) {
-  const today = asOf ?? new Date().toISOString().slice(0, 10);
+  const today = asOf ?? uaeToday();
   let open = 0;
   let overdue = 0;
   for (const invoice of invoices ?? []) {
