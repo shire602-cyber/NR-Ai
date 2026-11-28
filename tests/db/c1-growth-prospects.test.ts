@@ -808,7 +808,7 @@ describe("[C1] failed sync queue", () => {
         if (state.broken) throw new SyncMappingError("GROWTH_DATE_INVALID", "bad");
         return mapProspectPayload(rec.source, rec.externalId, rec.payload);
       },
-      pull: async (cursor) => {
+      pull: async () => {
         state.pages++;
         return {
           records: [
