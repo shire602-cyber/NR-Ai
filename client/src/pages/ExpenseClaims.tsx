@@ -1,3 +1,4 @@
+import { uaeToday } from "@shared/uae-date";
 import { T } from "@/components/layout/T";
 import { EditorShell } from "@/components/ui/editor-shell";
 import {
@@ -359,7 +360,7 @@ export default function ExpenseClaims() {
       description: "",
       items: [
         {
-          expense_date: format(new Date(), "yyyy-MM-dd"),
+          expense_date: uaeToday(),
           category: "",
           description: "",
           amount: 0,
@@ -602,7 +603,7 @@ export default function ExpenseClaims() {
       description: "",
       items: [
         {
-          expense_date: format(new Date(), "yyyy-MM-dd"),
+          expense_date: uaeToday(),
           category: "",
           description: "",
           amount: 0,
@@ -645,7 +646,7 @@ export default function ExpenseClaims() {
               }))
             : [
                 {
-                  expense_date: format(new Date(), "yyyy-MM-dd"),
+                  expense_date: uaeToday(),
                   category: "",
                   description: "",
                   amount: 0,
@@ -1079,7 +1080,7 @@ export default function ExpenseClaims() {
                   size="sm"
                   onClick={() =>
                     append({
-                      expense_date: format(new Date(), "yyyy-MM-dd"),
+                      expense_date: uaeToday(),
                       category: "",
                       description: "",
                       amount: 0,

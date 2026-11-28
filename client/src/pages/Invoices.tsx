@@ -81,7 +81,7 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { invoiceStatusTargets } from "@/lib/invoice-status";
 import { invoiceDisplayStatus } from "@shared/invoice-balance";
-import { overdueDaysFor } from "@/lib/invoice-overdue";
+import { defaultPaymentDate, overdueDaysFor } from "@/lib/invoice-overdue";
 import { statusLabelKey } from "@/components/ui/status-meta";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { isolateLtrText } from "@/lib/format-bidi";
@@ -459,7 +459,7 @@ export default function Invoices() {
   const [paymentNotes, setPaymentNotes] = useState("");
   const [paymentAccountForAdd, setPaymentAccountForAdd] = useState("");
   // X5 (J1 D2): payment date and payment-date FX rate (blank = company rate for the date).
-  const [paymentDate, setPaymentDate] = useState(() => format(new Date(), "yyyy-MM-dd"));
+  const [paymentDate, setPaymentDate] = useState(() => defaultPaymentDate());
   const [paymentRate, setPaymentRate] = useState("");
   const [invoicePayments, setInvoicePayments] = useState<InvoicePayment[]>([]);
   const [invoicePendingDelete, setInvoicePendingDelete] = useState<Invoice | null>(null);
@@ -930,7 +930,7 @@ export default function Invoices() {
         invoiceId: invoiceForPayment.id,
         data: {
           amount: due.toFixed(2),
-          date: format(new Date(), "yyyy-MM-dd"),
+          date: defaultPaymentDate(),
           method: "bank",
           paymentAccountId: selectedPaymentAccount,
         },
@@ -1003,7 +1003,7 @@ export default function Invoices() {
     setPaymentAccountForAdd(
       defaultPaymentAccountId(accounts, bankAccounts, { currency: invoice.currency })
     );
-    setPaymentDate(format(new Date(), "yyyy-MM-dd"));
+    setPaymentDate(defaultPaymentDate());
     setPaymentRate("");
     setPaymentMethod("bank");
     setPaymentReference("");
@@ -3229,7 +3229,7 @@ export default function Invoices() {
                 id="invoice-payment-date"
                 data-testid="input-invoice-payment-date"
                 value={paymentDate}
-                max={format(new Date(), "yyyy-MM-dd")}
+                max={defaultPaymentDate()}
                 onChange={setPaymentDate}
               />
             </div>
@@ -3355,7 +3355,7 @@ export default function Invoices() {
                     paymentAccountId: paymentAccountForAdd,
                     reference: paymentReference || undefined,
                     notes: paymentNotes || undefined,
-                    date: paymentDate || format(new Date(), "yyyy-MM-dd"),
+                    date: paymentDate || defaultPaymentDate(),
                     ...(rate ? { exchangeRate: rate } : {}),
                   },
                 });

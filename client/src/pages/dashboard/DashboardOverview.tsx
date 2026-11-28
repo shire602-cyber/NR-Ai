@@ -1,32 +1,13 @@
 import { useMemo } from "react";
-import { uaeToday } from "@shared/uae-date";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Money } from "@/components/ui/money";
 import { CashBalance } from "@/components/ui/cash-balance";
+import { receivableCounts } from "./receivableCounts";
 import { formatMessage } from "@/lib/i18n";
 import { Link } from "wouter";
 import { KpiCard } from "./KpiCard";
 import type { DashboardModel } from "./useCustomerDashboardModel";
-
-const OPEN_INVOICE_STATUSES = new Set(["sent", "partial"]);
-
-/** Open / overdue receivable counts for the Receivables sub-line ("3 invoices · 2 overdue"). */
-function receivableCounts(invoices: any[] | undefined, asOf: string | undefined) {
-  const today = asOf ?? uaeToday();
-  let open = 0;
-  let overdue = 0;
-  for (const invoice of invoices ?? []) {
-    if (!OPEN_INVOICE_STATUSES.has(String(invoice.status))) continue;
-    // E1 (J1-r2): a credit note is not a receivable, and a settled invoice owes nothing.
-    if (invoice.invoiceType === "credit_note") continue;
-    if (typeof invoice.openBalance === "number" && !(invoice.openBalance > 0)) continue;
-    open += 1;
-    const due = invoice.dueDate ? String(invoice.dueDate).slice(0, 10) : null;
-    if (due && due < today) overdue += 1;
-  }
-  return { open, overdue };
-}
 
 /**
  * KPI strips (D2b, CTO 4): one performance strip for the selected period and one

@@ -12,3 +12,8 @@ export function overdueDaysFor(dueDate: string | Date, today: string = uaeToday(
   const days = Math.round((Date.parse(today) - Date.parse(dueDay)) / 86_400_000);
   return days > 0 ? days : 0;
 }
+
+/** Default (and latest allowed) payment date on the Invoices page: today's Dubai day. */
+export function defaultPaymentDate(now: Date = new Date()): string {
+  return uaeToday(now);
+}

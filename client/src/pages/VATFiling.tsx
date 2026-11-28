@@ -1,3 +1,4 @@
+import { uaeToday } from "@shared/uae-date";
 import { T } from "@/components/layout/T";
 import { DatePicker } from "@/components/ui/date-picker";
 import { lazy, Suspense, useState, useMemo } from "react";
@@ -48,10 +49,7 @@ import { VatLoadFailed, VatRefreshNotice, VatWaiting } from "@/components/vat/Va
 import VatReturnControls from "@/components/vat/VatReturnControls";
 import VatFilingActions from "@/components/vat/VatFilingActions";
 import { summariseVatReturns, vatChecklist, vatFilingStage } from "@/lib/vat-filing-stage";
-import {
-  effectiveNetVatDeclared,
-  selectEffectiveVatReturns,
-} from "@shared/vat-effective-returns";
+import { effectiveNetVatDeclared, selectEffectiveVatReturns } from "@shared/vat-effective-returns";
 import { AskNajmaButton } from "@/components/firm/AskNajmaButton";
 import VatWorkpaperPanel from "@/components/vat/VatWorkpaperPanel";
 import { VatPeriodPreview } from "@/components/vat/VatPeriodPreview";
@@ -397,10 +395,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
   const stats = useMemo(() => summariseVatReturns(vatReturns), [vatReturns]);
   // F02: card total and drilldown list use the same effective-version selector so they always agree.
   // effectiveNetVatDeclared(vatReturns) counts each company/period once at its effective version.
-  const effectiveVatTotal = useMemo(
-    () => effectiveNetVatDeclared(vatReturns ?? []),
-    [vatReturns]
-  );
+  const effectiveVatTotal = useMemo(() => effectiveNetVatDeclared(vatReturns ?? []), [vatReturns]);
   const effectiveVatReturns = useMemo(
     () => selectEffectiveVatReturns(vatReturns ?? []),
     [vatReturns]
@@ -520,8 +515,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
   };
 
   // X5 (J1 D7): a period that has not ended is previewed, not generated.
-  const newPeriodEnded =
-    !!newPeriodEnd && vatPeriodEnded(newPeriodEnd, format(new Date(), "yyyy-MM-dd"));
+  const newPeriodEnded = !!newPeriodEnd && vatPeriodEnded(newPeriodEnd, uaeToday());
 
   const handleCreateReturn = () => {
     if (!canGenerateVatReturn) {
@@ -1301,10 +1295,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                   )}
                 </p>
                 {!currentFiling.hasReturn &&
-                  !vatPeriodEnded(
-                    format(currentFiling.periodEnd, "yyyy-MM-dd"),
-                    format(new Date(), "yyyy-MM-dd")
-                  ) && (
+                  !vatPeriodEnded(format(currentFiling.periodEnd, "yyyy-MM-dd"), uaeToday()) && (
                     <div className="mt-3">
                       <VatPeriodPreview
                         companyId={companyId}
