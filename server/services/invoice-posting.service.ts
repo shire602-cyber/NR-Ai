@@ -926,6 +926,17 @@ export interface OriginalLeg {
   costCenterId: string | null;
   kind: "ar" | "vat" | "revenue";
   role: RevenueAccountRole | null;
+  /**
+   * Other roles this leg also carries. A standard-rated line whose income account is a reserved
+   * split account (for example 4060) posts there although its VAT treatment is standard, so a
+   * credit for that line must match the leg the invoice actually posted, not the VAT rate's role.
+   */
+  altRoles?: RevenueAccountRole[];
+  /**
+   * Roles the leg may carry when the invoice also has real lines of the account's own role, so
+   * the leg is shared. Used only when no leg matches by role or altRoles.
+   */
+  sharedRoles?: RevenueAccountRole[];
   /** Remaining creditable base fils on this leg (original minus prior credits). */
   remainingBase: number;
   remainingForeign: number;
@@ -958,7 +969,7 @@ export function creditBucketBaseAmounts(
           ? Number.POSITIVE_INFINITY
           : sumFils(
               legs
-                .filter((l) => l.role === role && l.costCenterId === bucket.costCenterId)
+                .filter((l) => legCarriesRole(l, role) && l.costCenterId === bucket.costCenterId)
                 .map((l) => Math.max(0, l.remainingBase))
             );
       return {
@@ -1016,6 +1027,11 @@ export function revenueRoleForCode(code: string): RevenueAccountRole {
   return "standard_sales";
 }
 
+/** A credit bucket of `role` may draw on `leg` when the leg carries that role. */
+function legCarriesRole(leg: OriginalLeg, role: RevenueAccountRole): boolean {
+  return leg.role === role || (leg.altRoles?.includes(role) ?? false);
+}
+
 async function originalLegs(
   tx: LedgerTx,
   original: Invoice,
@@ -1062,6 +1078,19 @@ async function originalLegs(
   const key = (a: string | null, c: string | null) => `${a}|${c ?? ""}`;
   const priorMap = new Map(priorRows.map((r) => [key(r.account_id, r.cost_center_id), r]));
   const f = (v: string | null | undefined) => toFils(v ?? "0", { rounding: "halfUp" });
+  // Only a standard-rated line can be posted to another role's account (the override in
+  // revenueBuckets), so when the invoice has standard-rated lines, a reserved-account leg may also
+  // be the leg a standard credit line belongs to.
+  const originalLines = await tx
+    .select()
+    .from(invoiceLines)
+    .where(eq(invoiceLines.invoiceId, original.id));
+  const classRoles = new Set(
+    totalsForStoredDocument(original, originalLines).lines.map(
+      (l) => l.classification.revenueAccountRole
+    )
+  );
+  const hasStandardLines = classRoles.has("standard_sales");
   return rows.map((r) => {
     const p = priorMap.get(key(r.account_id, r.cost_center_id));
     const isAr = r.account_id === acc.ar;
@@ -1078,6 +1107,22 @@ async function originalLegs(
       costCenterId: r.cost_center_id ?? null,
       kind: isAr ? "ar" : isVat ? "vat" : "revenue",
       role: isAr || isVat ? null : revenueRoleForCode(String(r.code)),
+      altRoles:
+        !isAr &&
+        !isVat &&
+        hasStandardLines &&
+        revenueRoleForCode(String(r.code)) !== "standard_sales" &&
+        !classRoles.has(revenueRoleForCode(String(r.code)))
+          ? ["standard_sales"]
+          : undefined,
+      sharedRoles:
+        !isAr &&
+        !isVat &&
+        hasStandardLines &&
+        revenueRoleForCode(String(r.code)) !== "standard_sales" &&
+        classRoles.has(revenueRoleForCode(String(r.code)))
+          ? ["standard_sales"]
+          : undefined,
       remainingBase,
       remainingForeign,
     };
@@ -1147,12 +1192,13 @@ async function postCreditNoteInTx(args: {
     // A final reversal mirrors the posted base amounts, including FX rounding residuals.
     // A centre whose base is already consumed can still owe document currency.
     const useForeignBalance = foreign && (mode === "remaining" || base === 0);
-    const roleLegs = revenueLegs.filter(
-      (leg) =>
-        leg.role === role &&
-        (leg.remainingBase > 0 || (foreign && leg.remainingForeign > 0)) &&
-        (costCenterId === null || leg.costCenterId === costCenterId)
-    );
+    const usable = (leg: OriginalLeg) =>
+      (leg.remainingBase > 0 || (foreign && leg.remainingForeign > 0)) &&
+      (costCenterId === null || leg.costCenterId === costCenterId);
+    let roleLegs = revenueLegs.filter((leg) => legCarriesRole(leg, role) && usable(leg));
+    if (!roleLegs.length) {
+      roleLegs = revenueLegs.filter((leg) => leg.sharedRoles?.includes(role) && usable(leg));
+    }
     if (!roleLegs.length) {
       throw new DomainError(
         "CREDIT_LINE_NOT_ON_INVOICE",
