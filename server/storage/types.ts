@@ -658,6 +658,11 @@ export interface IStorage {
     refereeRewardAmount: number | null;
   }): Promise<{ referral: Referral; created: boolean } | null>;
   activateVerifiedReferrals(user: { id: string }): Promise<Referral[]>;
+  createCappedReferralNotification(
+    notification: InsertNotification,
+    dayStart: Date,
+    dailyCap: number
+  ): Promise<boolean>;
 
   // User Feedback
   createUserFeedback(feedback: InsertUserFeedback): Promise<UserFeedback>;

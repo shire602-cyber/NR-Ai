@@ -98,6 +98,8 @@ import {
   createOAuthAuthorizationUrl,
   extractOAuthSignupLocale,
   withOAuthSignupLocale,
+  withOAuthSignupReferral,
+  extractOAuthSignupReferral,
   exchangeOAuthCallback,
   frontendBaseUrl,
   getAuthIdentity,
@@ -280,7 +282,8 @@ async function resolveOAuthUser(
   profile: OAuthIdentityProfile,
   signupPlan: SignupPlanChoice | null = null,
   expectedUserId?: string | null,
-  locale: "en" | "ar" = "en"
+  locale: "en" | "ar" = "en",
+  referralCode?: string
 ): Promise<{ user: User; mode: "existing_identity" | "linked_existing" | "created_customer" }> {
   // Legacy Microsoft links may have been marked verified without a verified email claim.
   if (profile.provider === "microsoft" && !hasOAuthMailboxProof(profile)) {
@@ -313,6 +316,9 @@ async function resolveOAuthUser(
   const createdUser = await createOAuthCustomer(req, profile, signupPlan, locale);
   await linkAuthIdentity(createdUser.id, profile);
   const user = await markOAuthLogin(createdUser.id, profile);
+  // T-046: only after the identity is linked, so a failed link leaves no counted referral or
+  // notification. Same capture as the password sign-up; never throws.
+  await recordSignupReferral(referralCode, { id: user.id, email: user.email });
   return { user, mode: "created_customer" };
 }
 
@@ -325,13 +331,15 @@ async function completeOAuthSignIn(
 ): Promise<string> {
   // The owner's signup language rides on next_path; strip it before redirecting.
   const carried = extractOAuthSignupLocale(nextPath);
-  nextPath = carried.nextPath;
+  const referral = extractOAuthSignupReferral(carried.nextPath);
+  nextPath = referral.nextPath;
   const { user, mode } = await resolveOAuthUser(
     req,
     profile,
     parseSignupPlanFromPath(nextPath),
     expectedUserId,
-    carried.locale
+    carried.locale,
+    referral.referralCode
   );
   if (await isMfaEnabled(user.id)) {
     clearAuthCookies(res);
@@ -879,7 +887,10 @@ export function registerAuthRoutes(app: Express): void {
         const redirectTo = await createOAuthAuthorizationUrl(
           provider,
           req,
-          withOAuthSignupLocale(req.query.next, req.query.locale)
+          withOAuthSignupReferral(
+            withOAuthSignupLocale(req.query.next, req.query.locale),
+            req.query.ref
+          )
         );
         if (provider === "microsoft") {
           const state = redirectTo.searchParams.get("state");
@@ -947,7 +958,11 @@ export function registerAuthRoutes(app: Express): void {
       } catch (err) {
         log.warn({ code: errorCode(err), provider, ip: req.ip }, "OAuth login callback failed");
         clearAuthCookies(res);
-        return res.redirect(oauthCallbackFailureUrl(nextPath));
+        // Never put the carried referral code or signup language in the browser URL.
+        const visibleNext = nextPath
+          ? extractOAuthSignupReferral(extractOAuthSignupLocale(nextPath).nextPath).nextPath
+          : undefined;
+        return res.redirect(oauthCallbackFailureUrl(visibleNext));
       }
     })
   );

@@ -2,6 +2,7 @@ import { storage } from "../storage";
 import { notificationCopy } from "../../shared/server-copy";
 import { createLogger } from "../config/logger";
 import { pq } from "./connectors/pq";
+import { dubaiDayRange } from "./growth/dubai-time";
 
 const log = createLogger("referral-signup");
 
@@ -20,19 +21,35 @@ export async function activateReferralsOnVerification(user: { id: string }): Pro
   }
 }
 
-/** Tell the referrer a referred account signed up (verified). Best effort, after commit. */
+/** T-046: most referral-signup notifications one referrer (one code) gets per UAE day. */
+export const REFERRAL_NOTIFICATIONS_PER_UAE_DAY = 5;
+
+/** A referral code as the sign-up forms and links carry it (same shape the client keeps). */
+export function isPlausibleReferralCode(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+}
+
+/**
+ * Tell the referrer a referred account signed up (verified). Best effort, after commit. Capped
+ * at REFERRAL_NOTIFICATIONS_PER_UAE_DAY per UAE day (counted from the notification rows); the
+ * referral itself is recorded either way.
+ */
 export async function notifyReferrer(referrerId: string): Promise<void> {
   await storage
-    .createNotification({
-      userId: referrerId,
-      type: "referral",
-      ...notificationCopy(
-        "notification.referralSignup.title",
-        "notification.referralSignup.message"
-      ),
-      priority: "normal",
-      actionUrl: "/notifications",
-    })
+    .createCappedReferralNotification(
+      {
+        userId: referrerId,
+        type: "referral",
+        ...notificationCopy(
+          "notification.referralSignup.title",
+          "notification.referralSignup.message"
+        ),
+        priority: "normal",
+        actionUrl: "/notifications",
+      },
+      dubaiDayRange(new Date()).start,
+      REFERRAL_NOTIFICATIONS_PER_UAE_DAY
+    )
     .catch(() => undefined);
 }
 
@@ -73,6 +90,8 @@ export async function recordSignupReferral(
     });
     if (!recorded?.created) return null;
     const { referral } = recorded;
+    // A verified referee (OAuth with mailbox proof) is counted at once; tell the referrer now.
+    if (referral.status === "pending") await notifyReferrer(referralCode.userId);
     return { referralId: referral.id };
   } catch (err) {
     log.warn({ err }, "referral capture at signup failed; registration continues");
