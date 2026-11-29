@@ -104,7 +104,7 @@ describe("[WP-B] /pricing", () => {
     const featured = container.querySelector("[data-testid=card-plan-professional]");
     expect(featured?.getAttribute("data-featured")).toBe("true");
     expect(featured?.textContent).toContain("Most popular");
-    expect(text()).toContain("Pay yearly and save up to 23%.");
+    expect(text()).toContain("Pay yearly and save up to 16%.");
     expect(text()).toContain("delivered through an accredited service provider");
     expect(text()).not.toMatch(/A-?Cube|Complyance/i);
     expect(text()).not.toMatch(/coming\s+soon/i);
@@ -130,7 +130,7 @@ describe("[WP-B] /pricing", () => {
     act(() => useI18n.getState().setLocale("ar"));
     await renderPricing();
     const price = container.querySelector("[data-testid=card-plan-starter] .mk-tier__price");
-    expect(price?.children[0]?.textContent).toBe("49");
+    expect(price?.children[0]?.textContent).toBe("55");
     expect(price?.children[1]?.textContent).toBe("د.إ");
   });
 });

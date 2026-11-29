@@ -662,8 +662,9 @@ describe("the public pricing and signup offer", () => {
         await vi.waitFor(
           async () => {
             await act(async () => {});
+            // The three plans, then Practice, Managed and the E-invoicing package.
             expect(container.querySelectorAll('[data-testid^="card-plan-"]')).toHaveLength(
-              planIds.length
+              planIds.length + 3
             );
           },
           { timeout: 5_000 }
@@ -689,7 +690,7 @@ describe("the public pricing and signup offer", () => {
           normalized(row?.querySelector("th")?.textContent ?? "").replace(/[إأ]/gu, "ا")
         ).toMatch(expected.feature);
         const cells = Array.from(row?.querySelectorAll("td .sr-only") ?? []);
-        expect(cells).toHaveLength(planIds.length);
+        expect(cells).toHaveLength(planIds.length + 2);
         for (const cell of cells)
           expect(normalized(cell.textContent ?? "")).toMatch(expected.included);
         assertTrialCopy(
