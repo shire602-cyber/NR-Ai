@@ -5,7 +5,6 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { recordSignupReferral } from "../../server/services/referral-signup";
 import { useHarness } from "./harness";
 
 const h = useHarness();
@@ -69,6 +68,8 @@ describe("T-028 referral capture at registration", () => {
   });
 
   it("self-referral creates no referral", async () => {
+    // Import after useHarness() has set the per-file DATABASE_URL (static import hits 127.0.0.1:1).
+    const { recordSignupReferral } = await import("../../server/services/referral-signup");
     const ref = await makeReferrer();
     // (a) the referrer's own id/email with their own code.
     expect(await recordSignupReferral(ref.code, { id: ref.id, email: ref.email })).toBeNull();
