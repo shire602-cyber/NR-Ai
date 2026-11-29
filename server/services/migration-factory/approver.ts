@@ -2,6 +2,7 @@
 export interface FirmStaffEvidence {
   hasFirmRole: boolean;
   isPlatformAdmin: boolean;
+  /** Member of a firm that serves this company (not any firm). */
   isFirmMember: boolean;
   hasAssignment: boolean;
   hasFirmGrant: boolean;

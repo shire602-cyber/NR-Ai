@@ -338,6 +338,67 @@ describe("B3 hardening: reversal", () => {
   }, 600_000);
 });
 
+describe("B3 hardening: reversal details", () => {
+  it("an invoice voided by hand still frees its number when the batch is reversed", async () => {
+    const t = await h.createTenant({ name: "B3HardHandVoid" });
+    const f = sampleFiles((await bankGl(t)).code);
+    await t.as.post(`${base(t)}/customer-contacts`, { name: f.names.customer });
+    const first = await approvedBatch(t, f);
+    await postOk(t, first);
+    const [inv] = await h.sql<{ id: string }>(
+      `SELECT id FROM invoices WHERE company_id = $1 AND number = 'INV-1002'`,
+      [t.company.id]
+    );
+    const voided = await t.as.patch(`/api/invoices/${inv.id}/status`, { status: "void" });
+    expect(voided.status, voided.text).toBe(200);
+    const rev = await t.as.post(`${mig(t)}/${first}/reverse`, { reason: "Wrong file" });
+    expect(rev.status, rev.text).toBe(200);
+    const held = await h.sql<{ number: string }>(`SELECT number FROM invoices WHERE id = $1`, [
+      inv.id,
+    ]);
+    expect(held[0].number).toContain("[reversed ");
+
+    const second = await approvedBatch(t, f);
+    await postOk(t, second);
+    const live = await h.sql<{ number: string }>(
+      `SELECT number FROM invoices WHERE company_id = $1 AND status <> 'void' ORDER BY number`,
+      [t.company.id]
+    );
+    expect(live.map((r) => r.number)).toEqual(["INV-1001", "INV-1002"]);
+  }, 600_000);
+
+  it("reversing opening stock does not trip OPENING_STOCK_MOVED for a product with earlier history", async () => {
+    const t = await h.createTenant({ name: "B3HardPriorStock" });
+    const f = sampleFiles((await bankGl(t)).code);
+    await t.as.post(`${base(t)}/customer-contacts`, { name: f.names.customer });
+    // The product had stock once (10 in, 10 out) and now holds none: the batch may open it.
+    const made = await t.as.post(`${base(t)}/products`, {
+      name: "Widget 100",
+      sku: "W-100",
+      productType: "inventory",
+      trackInventory: true,
+      unitPrice: 30,
+      costPrice: 20,
+    });
+    expect(made.status, made.text).toBeLessThan(300);
+    for (const q of [10, -10]) {
+      await h.sql(
+        `INSERT INTO inventory_movements (product_id, company_id, type, quantity) VALUES ($1, $2, 'adjustment', $3)`,
+        [made.body.id, t.company.id, q]
+      );
+    }
+    const id = await approvedBatch(t, f);
+    await postOk(t, id);
+    const rev = await t.as.post(`${mig(t)}/${id}/reverse`, { reason: "Wrong file" });
+    expect(rev.status, rev.text).toBe(200);
+    const [p] = await h.sql<{ current_stock: number }>(
+      `SELECT current_stock FROM products WHERE company_id = $1 AND sku = 'W-100'`,
+      [t.company.id]
+    );
+    expect(Number(p.current_stock)).toBe(0);
+  }, 600_000);
+});
+
 describe("B3 hardening: sign-off and owner", () => {
   it("later normal activity does not block sign-off", async () => {
     const t = await h.createTenant({ name: "B3HardSignoff" });
@@ -385,6 +446,31 @@ describe("B3 hardening: sign-off and owner", () => {
       paymentAccountId: bank.id,
     });
     expect(pay.status, pay.text).toBeLessThan(300);
+    const done = await t.as.post(`${mig(t)}/${id}/complete`, { actualHours: 3, waitHours: 1 });
+    expect(done.status, done.text).toBe(200);
+    expect(done.body.tieOut.ok, JSON.stringify(done.body.tieOut)).toBe(true);
+  }, 600_000);
+
+  it("a credit note dated before the last batch payment does not fail sign-off", async () => {
+    const t = await h.createTenant({ name: "B3HardCreditSignoff" });
+    const f = sampleFiles((await bankGl(t)).code);
+    await t.as.post(`${base(t)}/customer-contacts`, { name: f.names.customer });
+    const id = await approvedBatch(t, f);
+    await postOk(t, id);
+    const [inv] = await h.sql<{ id: string }>(
+      `SELECT id FROM invoices WHERE company_id = $1 AND number = 'INV-1001'`,
+      [t.company.id]
+    );
+    const [je] = await h.sql<{ id: string }>(
+      `SELECT id FROM journal_entries WHERE company_id = $1 LIMIT 1`,
+      [t.company.id]
+    );
+    // Dated after the cut-over and before the batch's last payment: inside the tie-out's as-of.
+    await h.sql(
+      `INSERT INTO credit_notes (company_id, number, customer_name, invoice_id, date, total, status, journal_entry_id)
+       VALUES ($1, 'CN-B3-2', 'Gulf Retail LLC', $2, $3::date, 100, 'issued', $4)`,
+      [t.company.id, inv.id, addDays(CUT_OVER, 10), je.id]
+    );
     const done = await t.as.post(`${mig(t)}/${id}/complete`, { actualHours: 3, waitHours: 1 });
     expect(done.status, done.text).toBe(200);
     expect(done.body.tieOut.ok, JSON.stringify(done.body.tieOut)).toBe(true);

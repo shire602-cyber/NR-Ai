@@ -26,7 +26,8 @@ import { withLedgerTx, reverseBySource, type LedgerTx } from "../../ledger";
 import { findPgError } from "../../ledger/tx";
 import { assertPeriodNotLocked } from "../period-lock.service";
 import {
-  receivableOpenBaseFilsSql,
+  documentAmountBaseFilsSql,
+  localDateSql,
   receivableSettlementPartsSql,
   receivableStatusSql,
 } from "../../reporting/settlement";
@@ -138,12 +139,23 @@ export const claimTimeoutMs = () => {
 const jobFileName = (batchId: string) => `migration-batch-${batchId}`;
 
 /** Leave posting/reversing: the claim time is cleared with the status change. */
-const release = (
-  companyId: string,
-  batchId: string,
+const release = async (
+  batch: MigrationBatch,
   from: readonly string[],
   patch: Partial<MigrationBatch>
-) => storage.updateMigrationBatchIf(companyId, batchId, from, { claimedAt: null, ...patch });
+) => {
+  const released = await storage.updateMigrationBatchIf(
+    batch.companyId,
+    batch.id,
+    from,
+    { claimedAt: null, ...patch },
+    undefined,
+    batch.attempt
+  );
+  // Fenced by the attempt: a reclaimed batch is the recoverer's, so a stale holder changes nothing.
+  if (!released) throw new DomainError("MIGRATION_CLAIM_LOST", 409);
+  return released;
+};
 
 /**
  * Heartbeat and fence in one statement: refresh the claim time only while the batch is still
@@ -151,10 +163,14 @@ const release = (
  * Inside a write transaction it also holds the batch row until that transaction ends, so a
  * concurrent reclaim waits for the write and every later write sees the new attempt and aborts.
  */
-async function holdClaim(batch: MigrationBatch, tx?: LedgerTx): Promise<void> {
+async function holdClaim(
+  batch: MigrationBatch,
+  tx?: LedgerTx,
+  status: "posting" | "reversing" = "posting"
+): Promise<void> {
   const text = `UPDATE migration_batches SET claimed_at = now()
-      WHERE id = $1 AND company_id = $2 AND status = 'posting' AND attempt = $3 RETURNING id`;
-  const params = [batch.id, batch.companyId, batch.attempt];
+      WHERE id = $1 AND company_id = $2 AND status = $3 AND attempt = $4 RETURNING id`;
+  const params = [batch.id, batch.companyId, status, batch.attempt];
   const rows = tx ? await txRows<{ id: string }>(tx, text, params) : (await pq(text, params)).rows;
   if (!rows.length) throw new DomainError("MIGRATION_CLAIM_LOST", 409);
 }
@@ -390,9 +406,17 @@ async function postTrialBalance(batch: MigrationBatch, userId: string, rows: Mig
     `SELECT journal_entry_id FROM import_jobs WHERE id = $1 AND company_id = $2`,
     [jobId, batch.companyId]
   );
-  for (const row of rows) {
-    await markPosted(batch, row, { importJobId: jobId, journalEntryId: job[0]?.journal_entry_id });
-  }
+  await withLedgerTx(async (tx) => {
+    await holdClaim(batch, tx);
+    for (const row of rows) {
+      await markPosted(
+        batch,
+        row,
+        { importJobId: jobId, journalEntryId: job[0]?.journal_entry_id },
+        tx
+      );
+    }
+  });
 }
 
 async function postPayments(batch: MigrationBatch, userId: string, rows: MigrationBatchRow[]) {
@@ -402,12 +426,15 @@ async function postPayments(batch: MigrationBatch, userId: string, rows: Migrati
   for (const row of rows) {
     const d = row.data as Record<string, unknown>;
     const date = String(d.paymentDate);
-    await holdClaim(batch);
     if (date <= cutOver) {
       // Received before the cut-over: already inside the outstanding amount and the bank balance.
-      await markPosted(batch, row, { evidenceOnly: true });
+      await withLedgerTx(async (tx) => {
+        await holdClaim(batch, tx);
+        await markPosted(batch, row, { evidenceOnly: true }, tx);
+      });
       continue;
     }
+    await holdClaim(batch);
     const invoiceKey = importKeyOf(batch.companyId, "open_invoices", lower(d.invoiceNumber));
     const posted = await storage.getPostedMigrationKeys(batch.companyId, [invoiceKey]);
     const invoiceId = (posted.get(invoiceKey)?.postedRef as PostedRef | undefined)?.invoiceId;
@@ -468,7 +495,7 @@ export async function postBatch(input: { companyId: string; batchId: string; use
     // The books may have changed since approval: re-check every row before the first write.
     const state = await refreshBatch(batch);
     if (state.unresolved > 0 || state.discrepancies.length > 0) {
-      await release(companyId, batchId, ["posting"], {
+      await release(batch, ["posting"], {
         status: "mapping",
         approvedBy: null,
         approvedAt: null,
@@ -556,14 +583,18 @@ async function failPosting(batch: MigrationBatch, userId: string, code: string) 
   await holdClaim(batch);
   log.error({ batchId, companyId, code }, "Batch posting failed; unwinding");
   try {
-    await unwind(batch, userId, "Migration batch posting failed", "valid");
-    await release(companyId, batchId, ["posting"], { status: "approved", lastErrorCode: code });
+    await unwind(batch, userId, "Migration batch posting failed", "valid", "posting");
+    await release(batch, ["posting"], { status: "approved", lastErrorCode: code });
   } catch (unwindErr) {
+    // Lost the claim mid-unwind: the newer holder owns the batch; touch nothing more.
+    if (unwindErr instanceof DomainError && unwindErr.code === "MIGRATION_CLAIM_LOST") {
+      throw unwindErr;
+    }
     log.error(
       { batchId, companyId, code: (unwindErr as { code?: string }).code },
       "Batch unwind failed; reverse the batch to finish"
     );
-    await release(companyId, batchId, ["posting"], {
+    await release(batch, ["posting"], {
       status: "posted",
       lastErrorCode: "MIGRATION_UNWIND_FAILED",
     });
@@ -614,29 +645,28 @@ async function batchInvoiceOpenFils(
     if (d > asOf) asOf = d;
   }
   const invoiceIds = await batchInvoiceIds(batch);
-  const { rows: found } = await pq<{ f: string }>(
-    `SELECT COALESCE(SUM(${receivableOpenBaseFilsSql("i", { asOf: "$3::date" })}), 0)::text AS f
-       FROM invoices i
-      WHERE i.company_id = $1 AND i.id = ANY($2::uuid[]) AND ${receivableStatusSql("i")}`,
-    [batch.companyId, invoiceIds, asOf]
-  );
-  // Receipts that are not the batch's own (an ordinary payment recorded later on a batch invoice,
-  // dated on or before `asOf`) are other activity, not part of this migration's figure: add them
-  // back so they cannot fail the tie-out. The batch's invoices are AED, so amount is base money.
   const ownPayments = (
     await storage.getMigrationBatchRows(batch.companyId, batch.id, { status: "posted" })
   )
     .filter((r) => r.fileType === "invoice_payments")
     .map((r) => refOf(r).paymentId)
     .filter((id): id is string => !!id);
-  const { rows: other } = await pq<{ f: string }>(
-    `SELECT COALESCE(SUM(ROUND(p.amount * 100)), 0)::bigint::text AS f
-       FROM invoice_payments p
-      WHERE p.company_id = $1 AND p.invoice_id = ANY($2::uuid[]) AND p.date <= $3::date
-        AND NOT (p.id = ANY($4::uuid[]))`,
+  // The batch's own figure: its invoices' totals less its own receipts up to `asOf`. Credit
+  // notes, applied credits and ordinary receipts recorded later on a batch invoice are other
+  // activity, not part of this migration, so they cannot fail the tie-out; an invoice that is no
+  // longer receivable (voided by hand) still does.
+  const { rows: found } = await pq<{ f: string }>(
+    `SELECT COALESCE(SUM(${documentAmountBaseFilsSql("i.total", "i")}
+              - COALESCE((SELECT SUM(${documentAmountBaseFilsSql("p.amount", "i")})
+                            FROM invoice_payments p
+                           WHERE p.invoice_id = i.id AND p.company_id = i.company_id
+                             AND p.id = ANY($4::uuid[])
+                             AND ${localDateSql("p.date")} <= $3::date), 0)), 0)::text AS f
+       FROM invoices i
+      WHERE i.company_id = $1 AND i.id = ANY($2::uuid[]) AND ${receivableStatusSql("i")}`,
     [batch.companyId, invoiceIds, asOf, ownPayments]
   );
-  return Number(found[0]?.f ?? 0) + Number(other[0]?.f ?? 0);
+  return Number(found[0]?.f ?? 0);
 }
 
 async function batchInvoiceIds(batch: MigrationBatch): Promise<string[]> {
@@ -869,32 +899,40 @@ async function unwind(
   batch: MigrationBatch,
   userId: string,
   reason: string,
-  rowsBecome: "reversed" | "valid" = "reversed"
+  rowsBecome: "reversed" | "valid",
+  claimStatus: "posting" | "reversing"
 ) {
   const { companyId, id: batchId } = batch;
+  // Fence: only the holder of the current claim (this attempt, this status) may undo anything.
+  const hold = (tx?: LedgerTx) => holdClaim(batch, tx, claimStatus);
   const posted = await storage.getMigrationBatchRows(companyId, batchId, { status: "posted" });
   const ofType = (t: MigrationFileType) => posted.filter((r) => r.fileType === t);
   // A reversal ends the rows (`reversed`, their keys are free again); an unwound failed posting
   // returns them to `valid` so the same approved batch can post again.
-  const done = async (r: MigrationBatchRow) =>
+  const done = async (r: MigrationBatchRow, tx?: LedgerTx) =>
     storage.updateMigrationBatchRow(
       companyId,
       batchId,
       r.id,
       rowsBecome === "valid"
         ? { status: "valid", postedRef: null, postedAt: null }
-        : { status: "reversed" }
+        : { status: "reversed" },
+      tx
     );
 
   // Payments (not the evidence-only ones) first: an invoice with payments cannot be voided.
   const reversePayment = resolve<ReverseInvoicePaymentService>("invoices.reversePayment");
   for (const r of ofType("invoice_payments").reverse()) {
     const ref = refOf(r);
-    if (ref.paymentId) {
-      await reversePayment({ companyId, paymentId: ref.paymentId, actorId: userId, reason });
-    }
-    await done(r);
+    await withLedgerTx(async (tx) => {
+      await hold(tx);
+      if (ref.paymentId) {
+        await reversePayment({ companyId, paymentId: ref.paymentId, actorId: userId, reason, tx });
+      }
+      await done(r, tx);
+    });
   }
+  await hold();
   // The trial balance journals (one per import job of the batch), whether or not their rows were
   // marked before a failure.
   const { rows: tbJobRows } = await pq<{ id: string }>(
@@ -908,15 +946,16 @@ async function unwind(
       .filter(Boolean),
   ]);
   for (const jobId of tbJobs) {
-    await withLedgerTx((tx) =>
-      reverseBySource(
+    await withLedgerTx(async (tx) => {
+      await hold(tx);
+      await reverseBySource(
         companyId,
         "opening_balance",
         jobId,
         { void: true, reason },
         { actorId: userId, tx }
-      )
-    );
+      );
+    });
   }
   for (const r of ofType("trial_balance")) await done(r);
   // Bills, then invoices.
@@ -924,6 +963,7 @@ async function unwind(
     const ref = refOf(r);
     if (ref.billId) {
       await withLedgerTx(async (tx) => {
+        await hold(tx);
         const [bill] = await txRows<{ id: string; company_id: string; status: string }>(
           tx,
           `SELECT id, company_id, status FROM vendor_bills WHERE id = $1 AND company_id = $2 FOR UPDATE`,
@@ -962,6 +1002,7 @@ async function unwind(
     const ref = refOf(r);
     if (ref.invoiceId) {
       // The void also frees the invoice number, in the same transaction (invoice service).
+      await hold();
       await voidInvoice(ref.invoiceId, companyId, userId, "void", reason, { freeNumber: true });
     }
     await done(r);
@@ -970,12 +1011,14 @@ async function unwind(
   const stock = ofType("opening_stock");
   if (stock.length) {
     const reverseStock = resolve<OpeningStockReversedFn>("inventory.onOpeningStockReversed");
-    await withLedgerTx((tx) =>
-      reverseStock(tx, { companyId, sourceId: batchId, actorId: userId, reason })
-    );
+    await withLedgerTx(async (tx) => {
+      await hold(tx);
+      await reverseStock(tx, { companyId, sourceId: batchId, actorId: userId, reason });
+    });
     for (const r of stock) await done(r);
   }
   // The import jobs no longer describe the books: a later import may open them afresh.
+  await hold();
   await pq(
     `UPDATE import_jobs SET status = 'reversed'
       WHERE company_id = $1 AND file_name = $2 AND status IN ('committed', 'committing')`,
@@ -1007,14 +1050,16 @@ export async function reverseBatch(input: {
 async function finishReversal(batch: MigrationBatch, userId: string, reason: string) {
   const { companyId, id: batchId } = batch;
   try {
-    await unwind(batch, userId, reason);
+    await unwind(batch, userId, reason, "reversed", "reversing");
   } catch (err) {
     const code = (err as { code?: string }).code ?? "UNKNOWN";
+    // Lost the claim: the newer holder owns the batch; nothing is released or audited here.
+    if (code === "MIGRATION_CLAIM_LOST") throw err;
     log.error({ batchId, companyId, code }, "Batch reversal failed");
-    await release(companyId, batchId, ["reversing"], { status: "posted", lastErrorCode: code });
+    await release(batch, ["reversing"], { status: "posted", lastErrorCode: code });
     throw err;
   }
-  await release(companyId, batchId, ["reversing"], {
+  await release(batch, ["reversing"], {
     status: "reversed",
     reversedBy: userId,
     reversedAt: new Date(),

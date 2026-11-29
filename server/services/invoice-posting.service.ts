@@ -851,7 +851,20 @@ export async function voidInvoice(
   let renamed: { from: string; to: string } | null = null;
   const result = await withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, async (tx) => {
     const inv = await lockInvoice(tx, invoiceId, companyId);
-    if (inv.status === target) return { invoice: inv, reversedEntryIds: [] };
+    if (inv.status === target) {
+      // Already void (for example by hand before the batch was reversed): the number is still
+      // held, so a reversal that frees numbers must still release it.
+      if (opts.freeNumber && !inv.number.includes(" [reversed ")) {
+        const next = `${inv.number} [reversed ${invoiceId.slice(0, 8)}]`;
+        await tx
+          .update(invoices)
+          .set({ number: next })
+          .where(and(eq(invoices.id, invoiceId), eq(invoices.companyId, companyId)));
+        renamed = { from: inv.number, to: next };
+        return { invoice: { ...inv, number: next }, reversedEntryIds: [] };
+      }
+      return { invoice: inv, reversedEntryIds: [] };
+    }
     await assertNoOutstandingEInvoiceHandoff(companyId, invoiceId, tx);
     // B1 (NH3): the invoice that billed an asset disposal carries the disposal's receivable and
     // VAT; voiding it alone would leave the disposal moving proceeds that were never invoiced.

@@ -153,8 +153,14 @@ sign-off.
    owner role only, and the actor must hold the owner membership and must not be firm staff. Firm
    staff are refused with `MIGRATION_APPROVER_IS_FIRM_STAFF` (403) even when they hold an owner row
    (they created the company, accepted an owner invitation, or were assigned onto an owner row).
-   The test is on the person: a firm role, platform admin, firm membership, a `firm_staff_assignments`
-   row for the company, or a `firm_company_grants` row for it. Only the client's own owner approves.
+   The test is on the person: a firm role, platform admin, membership of a firm that serves this
+   company (an active `firm_client_links` row, a `firm_engagement_letters` row, a
+   `firm_company_grants` row, or a member firm of staff assigned to it), a `firm_staff_assignments`
+   row for the company, or a `firm_company_grants` row for it. Membership of an unrelated firm does
+   not block: that person is a client here. Only the client's own owner approves. A company whose
+   only owners are firm staff cannot approve until the client adds a genuine owner. Residual risk:
+   a firm-staff owner could add a new owner user (an account that is not firm staff by any of the
+   tests above); this check does not prevent that.
    Recorded with actor and time. Re-checks the controls.
 5. **Post** (`POST .../post`), described next.
 6. **Tie-out**, stored on the batch.

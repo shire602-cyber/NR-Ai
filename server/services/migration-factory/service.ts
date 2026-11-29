@@ -814,8 +814,10 @@ export async function discardDraft(input: { companyId: string; batchId: string; 
  * The customer's approval: the actor must be a company owner (a direct membership) and must not be
  * firm staff. An owner row alone is not proof of a client: firm staff can hold one (they created
  * the company, accepted an owner invitation, or were assigned onto an existing owner row). So the
- * test is about the person, not the row: any firm role, platform admin, firm membership, staff
- * assignment for this company or firm-created grant on it refuses the approval.
+ * test is about the person, not the row: any firm role, platform admin, membership of a firm that serves
+ * this company (an active client link, engagement letter, grant or staff assignment), a staff
+ * assignment for this company or a firm-created grant on it refuses the approval. Membership of
+ * an unrelated firm does not: that person is a client here.
  */
 export async function assertCompanyOwner(companyId: string, userId: string): Promise<void> {
   const { rows } = await pq<{ role: string }>(
@@ -834,7 +836,18 @@ export async function assertCompanyOwner(companyId: string, userId: string): Pro
   }>(
     `SELECT (u.firm_role IS NOT NULL) AS has_firm_role,
             COALESCE(u.is_admin, false) AS is_admin,
-            EXISTS (SELECT 1 FROM firm_members fm WHERE fm.user_id = u.id) AS is_member,
+            EXISTS (SELECT 1 FROM firm_members fm
+                     WHERE fm.user_id = u.id
+                       AND fm.firm_id IN (
+                         SELECT l.firm_id FROM firm_client_links l
+                          WHERE l.company_id = $1 AND l.status = 'active'
+                         UNION SELECT e.firm_id FROM firm_engagement_letters e
+                          WHERE e.company_id = $1
+                         UNION SELECT g.firm_id FROM firm_company_grants g
+                          WHERE g.company_id = $1
+                         UNION SELECT sm.firm_id FROM firm_members sm
+                           JOIN firm_staff_assignments sa ON sa.user_id = sm.user_id
+                          WHERE sa.company_id = $1)) AS is_member,
             EXISTS (SELECT 1 FROM firm_staff_assignments fsa
                      WHERE fsa.user_id = u.id AND fsa.company_id = $1) AS has_assignment,
             EXISTS (SELECT 1 FROM firm_company_grants fcg

@@ -390,3 +390,108 @@ describe("B3 hardening: duplicate rows", () => {
     expect(await glNet(t, "1070")).toBe(100000);
   }, 600_000);
 });
+
+describe("B3 hardening: unwind fencing", () => {
+  /** After the first row of the batch changes from posted, a "recoverer" takes the claim over. */
+  async function reclaimOnFirstRowUndone(
+    batchId: string,
+    attempt: number,
+    to: string,
+    name: string
+  ) {
+    await h.sql(
+      `CREATE OR REPLACE FUNCTION ${name}() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN
+         UPDATE migration_batches SET attempt = ${attempt + 1}
+          WHERE id = '${batchId}' AND attempt = ${attempt};
+         RETURN NEW;
+       END $$`
+    );
+    await h.sql(
+      `CREATE TRIGGER ${name} AFTER UPDATE ON migration_batch_rows FOR EACH ROW
+       WHEN (OLD.status = 'posted' AND NEW.status = '${to}') EXECUTE FUNCTION ${name}()`
+    );
+  }
+
+  const stillPosted = async (id: string) =>
+    Number(
+      (
+        await h.sql<{ n: string }>(
+          `SELECT COUNT(*)::text AS n FROM migration_batch_rows WHERE batch_id = $1 AND status = 'posted'`,
+          [id]
+        )
+      )[0].n
+    );
+
+  it("a reclaim mid-reversal stops the stale unwinder: nothing newer is touched, nothing is audited", async () => {
+    const t = await h.createTenant({ name: "B3FenceRev" });
+    const f = sampleFiles((await bankGl(t)).code);
+    await t.as.post(`${base(t)}/customer-contacts`, { name: f.names.customer });
+    const id = await approvedBatch(t, f);
+    await postOk(t, id);
+    const [b0] = await h.sql<{ attempt: number }>(
+      `SELECT attempt FROM migration_batches WHERE id = $1`,
+      [id]
+    );
+    const postedBefore = await stillPosted(id);
+    await reclaimOnFirstRowUndone(id, b0.attempt, "reversed", "b3_fence_rev");
+    let res;
+    try {
+      res = await t.as.post(`${mig(t)}/${id}/reverse`, { reason: "Wrong file" });
+    } finally {
+      await h.sql(`DROP TRIGGER IF EXISTS b3_fence_rev ON migration_batch_rows`);
+    }
+    expect(res.status, res.text).toBe(409);
+    expect(res.body.code).toBe("MIGRATION_CLAIM_LOST");
+    const [row] = await h.sql<{ status: string; attempt: number }>(
+      `SELECT status, attempt FROM migration_batches WHERE id = $1`,
+      [id]
+    );
+    // The newer holder's claim is untouched: still reversing under the bumped attempt.
+    expect(row).toEqual({ status: "reversing", attempt: b0.attempt + 1 });
+    expect(await stillPosted(id)).toBeLessThan(postedBefore);
+    expect(await stillPosted(id)).toBeGreaterThan(0);
+    const audited = await h.sql(
+      `SELECT 1 FROM audit_logs WHERE action = 'migration_batch.reversed' AND resource_id = $1`,
+      [id]
+    );
+    expect(audited).toHaveLength(0);
+  }, 600_000);
+
+  it("a reclaim mid-unwind of a stalled posting stops the stale unwinder without auditing", async () => {
+    const t = await h.createTenant({ name: "B3FenceUnwind" });
+    const f = sampleFiles((await bankGl(t)).code);
+    await t.as.post(`${base(t)}/customer-contacts`, { name: f.names.customer });
+    const id = await approvedBatch(t, f);
+    await postOk(t, id);
+    await h.sql(
+      `UPDATE migration_batches SET status = 'posting', claimed_at = now() - interval '2 hours' WHERE id = $1`,
+      [id]
+    );
+    // The recovery run itself reclaims (attempt + 1); a second reclaim lands during its unwind.
+    const [b0] = await h.sql<{ attempt: number }>(
+      `SELECT attempt FROM migration_batches WHERE id = $1`,
+      [id]
+    );
+    await reclaimOnFirstRowUndone(id, b0.attempt + 1, "valid", "b3_fence_unwind");
+    let res;
+    try {
+      res = await t.as.post(`${mig(t)}/${id}/recover`);
+    } finally {
+      await h.sql(`DROP TRIGGER IF EXISTS b3_fence_unwind ON migration_batch_rows`);
+    }
+    expect(res.status, res.text).toBe(409);
+    expect(res.body.code).toBe("MIGRATION_CLAIM_LOST");
+    const [row] = await h.sql<{ status: string; attempt: number }>(
+      `SELECT status, attempt FROM migration_batches WHERE id = $1`,
+      [id]
+    );
+    expect(row).toEqual({ status: "posting", attempt: b0.attempt + 2 });
+    expect(await stillPosted(id)).toBeGreaterThan(0);
+    const audited = await h.sql(
+      `SELECT 1 FROM audit_logs WHERE action = 'migration_batch.recovered' AND resource_id = $1`,
+      [id]
+    );
+    expect(audited).toHaveLength(0);
+  }, 600_000);
+});

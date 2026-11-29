@@ -551,7 +551,12 @@ describe("B3 migration factory: controls and approval", () => {
       await extra?.(u);
       return u;
     };
-    // Firm staff who created the company (firm member holding an owner row).
+    // The firm serves this company (an active client link).
+    await h.sql(
+      `INSERT INTO firm_client_links (firm_id, company_id, status) VALUES ($1, $2, 'active')`,
+      [firm.id, t.company.id]
+    );
+    // Firm staff who created the company (member of the serving firm holding an owner row).
     const creator = await asOwner("B3Creator", async (u) => {
       await h.sql(
         `INSERT INTO firm_members (firm_id, user_id, role) VALUES ($1, $2, 'firm_admin')`,
@@ -576,8 +581,18 @@ describe("B3 migration factory: controls and approval", () => {
     }
     const row = (await h.sql(`SELECT status FROM migration_batches WHERE id = $1`, [b.id]))[0];
     expect(row.status).toBe("draft");
-    // The genuine client owner still approves.
-    expect((await t.as.post(`${mig(t)}/${b.id}/approve`)).status).toBe(200);
+    // A client owner who belongs to a firm that does NOT serve this company is still a client.
+    const [other] = await h.sql(
+      `INSERT INTO firms (name, slug, status) VALUES ('B3 Other Firm', $1, 'active') RETURNING id`,
+      [`b3-other-${Date.now()}`]
+    );
+    const unrelated = await asOwner("B3Unrelated", async (u) => {
+      await h.sql(
+        `INSERT INTO firm_members (firm_id, user_id, role) VALUES ($1, $2, 'firm_admin')`,
+        [other.id, u.user.id]
+      );
+    });
+    expect((await unrelated.as.post(`${mig(t)}/${b.id}/approve`)).status).toBe(200);
   }, 120_000);
 
   it("a draft is reversible and the approval can be withdrawn before posting", async () => {
