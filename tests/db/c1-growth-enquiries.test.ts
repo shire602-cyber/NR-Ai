@@ -1,6 +1,7 @@
 /**
  * C1 public enquiry API: validation, honeypot, rate limit, consent and no outbound email.
  */
+import { enquiryReference } from "../../shared/enquiry-reference";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
@@ -48,6 +49,8 @@ describe("[C1] public enquiries", () => {
     expect(res.status, res.text).toBe(201);
     expect(res.body.received).toBe(true);
     expect(res.body.reference).toMatch(/^ENQ-[0-9A-F]{10}$/);
+    const [{ id: touchId }] = await h.sql(`SELECT id FROM growth_prospect_touches`);
+    expect(res.body.reference).toBe(enquiryReference(touchId));
     const touch = (
       await h.sql(`SELECT source, external_id, is_primary FROM growth_prospect_touches`)
     )[0];
