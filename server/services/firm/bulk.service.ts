@@ -27,6 +27,7 @@ import { toFils, tryToFils } from "../../../shared/money";
 import { csvQuotedCell } from "../../../shared/csv";
 import { accounts, companies, vatGroupMembers, vatGroups } from "../../../shared/schema";
 import { computeVat201 } from "../../tax/vat-engine";
+import { attributeDatesToReturnsDetailed } from "../../tax/vat-return-attribution";
 import { filsToAed } from "../../tax/vat-boxes";
 import {
   currentVatPeriodForCompany,
@@ -645,6 +646,38 @@ export async function vatGroupMembership(
     .innerJoin(vatGroups, eq(vatGroups.id, vatGroupMembers.groupId))
     .where(inArray(vatGroupMembers.companyId, companyIds));
   return new Map(rows.map((r) => [r.companyId, { representativeId: r.representativeId }]));
+}
+
+/**
+ * T-087: the VAT group returns that together carry a company's whole period, read from the filing
+ * scope seam (never from today's membership), so a company that has left the group, or became a
+ * representative, is still attributed for a past period a group return's frozen scope covers.
+ * The period is walked from its first day: each attributed return must be a group return (not the
+ * company's own, not unverifiable) and the next one starts the day after it ends, so a middle gap
+ * (April and June group returns, nothing for May) yields null (not filed by group) instead of
+ * trusting the two ends. Returns each distinct return's owner company and exact period.
+ */
+export async function groupReturnsCoveringPeriod(
+  companyId: string,
+  p: { from: string; to: string }
+): Promise<Array<{ companyId: string; from: string; to: string }> | null> {
+  const found = new Map<string, { companyId: string; from: string; to: string }>();
+  let cursor = p.from;
+  // A VAT period is at most a quarter; the bound only guards against a non-advancing answer.
+  for (let i = 0; i < 24; i++) {
+    const a = (await attributeDatesToReturnsDetailed(companyId, [cursor])).get(cursor);
+    if (!a || a.source !== "group" || a.status === "unverified" || !a.returnCompanyId) return null;
+    found.set(`${a.returnCompanyId}|${a.from}|${a.to}`, {
+      companyId: a.returnCompanyId,
+      from: a.from,
+      to: a.to,
+    });
+    if (a.to >= p.to) return [...found.values()];
+    const next = new Date(`${a.to}T00:00:00.000Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    cursor = next.toISOString().slice(0, 10);
+  }
+  return null;
 }
 
 // ─── Cross-client report pack ────────────────────────────────────────────────

@@ -238,6 +238,7 @@
   "firmOps.confirmAction": "Confirm: {action}",
   "firmOps.bulkVatDraft": "Draft",
   "firmOps.bulkVatPendingReview": "Pending review",
+  "firmOps.bulkVatReady": "Ready to file",
   "firmOps.bulkVatSubmitted": "Submitted",
   "firmOps.bulkVatFiled": "Filed",
   "firmOps.bulkVatNotStarted": "Not started",

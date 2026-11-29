@@ -359,6 +359,8 @@ export interface ListedVatClosure extends FiledVatPeriod {
   underAmendment: boolean;
   /** True for the company's own return, false for a VAT group representative's return. */
   ownReturn: boolean;
+  /** The company that owns the return (lower case): the member itself or the representative. */
+  companyId: string;
 }
 
 /**
@@ -402,6 +404,7 @@ export async function listVatClosures(
         periodEnd: r.pe,
         underAmendment: await hasOpenAmendment(tx, r.id, group),
         ownReturn,
+        companyId: r.companyId,
       });
     }
   }

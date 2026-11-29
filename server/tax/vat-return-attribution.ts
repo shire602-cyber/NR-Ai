@@ -44,11 +44,33 @@ export interface ReturnAttribution {
   source: "company" | "group" | "forecast";
 }
 
+/**
+ * The attribution plus the return that carries the date (T-087): its id and the company that owns
+ * it (a group representative for a group return). Absent for "unverified" and "forecast", where no
+ * single return is known. Kept out of `attributeDatesToReturns` so its callers' output is unchanged.
+ */
+export interface DetailedReturnAttribution extends ReturnAttribution {
+  returnId?: string;
+  returnCompanyId?: string;
+}
+
 export async function attributeDatesToReturns(
   companyId: string,
   dates: string[]
 ): Promise<Map<string, ReturnAttribution | null>> {
+  const detailed = await attributeDatesToReturnsDetailed(companyId, dates);
   const out = new Map<string, ReturnAttribution | null>();
+  for (const [date, a] of detailed) {
+    out.set(date, a ? { from: a.from, to: a.to, status: a.status, source: a.source } : null);
+  }
+  return out;
+}
+
+export async function attributeDatesToReturnsDetailed(
+  companyId: string,
+  dates: string[]
+): Promise<Map<string, DetailedReturnAttribution | null>> {
+  const out = new Map<string, DetailedReturnAttribution | null>();
   const unique = [...new Set(dates)].sort();
   if (!unique.length) return out;
   const min = unique[0];
@@ -68,6 +90,8 @@ export async function attributeDatesToReturns(
         to: hit.periodEnd,
         status: hit.status === "submitted" ? "submitted" : "filed",
         source: hit.ownReturn ? "company" : "group",
+        returnId: hit.vatReturnId,
+        returnCompanyId: hit.companyId,
       });
       return false;
     }
@@ -88,6 +112,8 @@ export async function attributeDatesToReturns(
         to: amended.periodEnd,
         status: "amendment",
         source: amended.ownReturn ? "company" : "group",
+        returnId: amended.vatReturnId,
+        returnCompanyId: amended.companyId,
       });
       return false;
     }
@@ -95,10 +121,10 @@ export async function attributeDatesToReturns(
   });
   if (!pending.length) return out;
 
-  type Draft = { ownerId: string; ps: string; pe: string; createdAt: number };
+  type Draft = { id: string; ownerId: string; ps: string; pe: string; createdAt: number };
   const drafts: Draft[] = [];
   const ownQ = await pool.query(
-    `SELECT company_id, period_start::date::text AS ps, period_end::date::text AS pe, created_at
+    `SELECT id, company_id, period_start::date::text AS ps, period_end::date::text AS pe, created_at
        FROM vat_returns
       WHERE company_id = $1 AND amends_return_id IS NULL
         AND status IN ('draft', 'pending_review', 'ready')
@@ -107,6 +133,7 @@ export async function attributeDatesToReturns(
   );
   for (const r of ownQ.rows) {
     drafts.push({
+      id: r.id,
       ownerId: r.company_id,
       ps: r.ps,
       pe: r.pe,
@@ -138,7 +165,7 @@ export async function attributeDatesToReturns(
   }
   if (groupIds.length) {
     const groupQ = await pool.query(
-      `SELECT company_id, period_start::date::text AS ps, period_end::date::text AS pe, created_at
+      `SELECT id, company_id, period_start::date::text AS ps, period_end::date::text AS pe, created_at
          FROM vat_returns
         WHERE company_id = ANY($1::uuid[]) AND vat_group_id = ANY($2::uuid[])
           AND amends_return_id IS NULL AND status IN ('draft', 'pending_review', 'ready')
@@ -147,6 +174,7 @@ export async function attributeDatesToReturns(
     );
     for (const r of groupQ.rows) {
       drafts.push({
+        id: r.id,
         ownerId: r.company_id,
         ps: r.ps,
         pe: r.pe,
@@ -166,6 +194,8 @@ export async function attributeDatesToReturns(
         to: hits[0].pe,
         status: "open",
         source: hits[0].ownerId.toLowerCase() === companyId.toLowerCase() ? "company" : "group",
+        returnId: hits[0].id,
+        returnCompanyId: hits[0].ownerId.toLowerCase(),
       });
     } else {
       left.push(date);
