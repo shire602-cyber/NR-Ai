@@ -26,22 +26,27 @@ it("keeps expired trial data and billing recovery readable while blocking change
   expect(read.body).toMatchObject({ id: draft.body.id, customerName: body.customerName });
   expect((await t.as.get(`/api/invoices/${draft.body.id}/pdf`)).status).toBe(200);
   expect((await t.as.get(`${base}/reports/pl`)).status).toBe(200);
-  // A1: after the trial the company is on Free; it can still write inside the 20-invoice allowance.
-  const another = await t.as.post(`${base}/invoices`, body);
-  expect(another.status, another.text).toBe(200);
+  for (const write of [
+    await t.as.post(`${base}/invoices`, body),
+    await t.as.delete(`/api/invoices/${draft.body.id}`),
+    await t.as.get(
+      `/api/vat/autopilot/calculate/${t.company.id}?periodStart=2026-07-01&periodEnd=2026-09-30`
+    ),
+  ]) {
+    expect(write.status, write.text).toBe(402);
+    expect(write.body.code).toBe("PLAN_REQUIRED");
+  }
   const list = await t.as.get(`${base}/invoices`);
   expect(list.status, list.text).toBe(200);
   const rows = Array.isArray(list.body) ? list.body : list.body.items;
-  expect(rows.map((row: { id: string }) => row.id)).toEqual(
-    expect.arrayContaining([draft.body.id, another.body.id])
-  );
+  expect(rows.map((row: { id: string }) => row.id)).toEqual([draft.body.id]);
 
   const plans = await h.anon.get("/api/billing/plans");
   expect(plans.status, plans.text).toBe(200);
   expect(plans.body.plans).toContainEqual(expect.objectContaining({ id: "starter" }));
   const subscription = await t.as.get(`${base}/billing/subscription`);
   expect(subscription.status, subscription.text).toBe(200);
-  expect(subscription.body.entitlement.state).toBe("free");
+  expect(subscription.body.entitlement.state).toBe("expired");
   expect(
     (await t.as.put(`${base}/billing/chosen-plan`, { planId: "starter", billingCycle: "monthly" }))
       .status

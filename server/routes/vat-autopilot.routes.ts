@@ -1,3 +1,4 @@
+import { assertTrialAccess } from "../middleware/trialAccessPolicy";
 /**
  * VAT Return Autopilot routes (Phase 3).
  *
@@ -134,6 +135,7 @@ export function registerVATAutopilotRoutes(app: Express) {
 
       // This legacy GET can persist a snapshot unless the caller requests a preview.
       const persist = query.data.persist !== "false";
+      if (persist) await assertTrialAccess(companyId, req.user!);
       try {
         const calc = await calculateVatReturn(companyId, period);
         let periodId: string | null = null;

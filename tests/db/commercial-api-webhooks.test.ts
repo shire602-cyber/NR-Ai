@@ -43,7 +43,7 @@ async function drain() {
 }
 
 describe("W5-B public API keys", () => {
-  it("an existing key stops at trial expiry (Free has no API access) and works again on an API-enabled plan", async () => {
+  it("locks an existing key at trial expiry and restores it on an API-enabled paid plan", async () => {
     process.env.BILLING_ENFORCEMENT = "true";
     try {
       const tenant = await h.createTenant();
@@ -55,9 +55,9 @@ describe("W5-B public API keys", () => {
         tenant.company.id,
       ]);
       const read = await h.anon.get("/api/v1/accounts", request);
-      expect(read.status).toBe(403);
-      expect(read.body).toMatchObject({ code: "TIER_LOCKED", feature: "apiAccess" });
-      expect((await h.anon.post("/api/v1/contacts", { name: "Locked" }, request)).status).toBe(403);
+      expect(read.status).toBe(402);
+      expect(read.body).toMatchObject({ code: "PLAN_REQUIRED", companyId: tenant.company.id });
+      expect((await h.anon.post("/api/v1/contacts", { name: "Locked" }, request)).status).toBe(402);
 
       await h.sql("UPDATE subscriptions SET plan_id = 'enterprise' WHERE company_id = $1", [
         tenant.company.id,

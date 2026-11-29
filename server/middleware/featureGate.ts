@@ -4,13 +4,13 @@ import type { Request, Response, NextFunction } from "express";
 import { createLogger } from "../config/logger";
 import { isStripeConfigured } from "../services/stripe.service";
 import {
-  FREE_LIMITS,
-  FREE_PLAN_ID,
-  PLAN_IDS,
+  NO_PLAN_ID,
+  PLAN_FEATURES,
   UNLIMITED,
   afterTrialPlan,
+  TIER_PLAN_IDS,
   isPlanId,
-  packageDefinition,
+  packageLimits,
   planFeatures,
   planWithMoreOf,
   publicPlanCatalog,
@@ -22,7 +22,12 @@ import {
   type PlanFeature,
   type PlanLimits,
 } from "../../shared/plans";
-import { CORE_COMPANY_MODULES, CORE_ROW_MODULES } from "../../shared/plan-gates";
+import {
+  CORE_COMPANY_MODULES,
+  CORE_ROW_MODULES,
+  EINVOICE_CORE_COMPANY_MODULES,
+  EINVOICE_CORE_ROW_MODULES,
+} from "../../shared/plan-gates";
 
 const log = createLogger("feature-gate");
 
@@ -33,12 +38,17 @@ const log = createLogger("feature-gate");
 // One plan module feeds the pricing page, the subscription page, GET /api/billing/plans and these
 // gates. A company's entitlement (shared/plans.ts resolveEntitlement) is one of:
 //   trial   — no paid plan, inside the 14-day trial: the top plan's features (TRIAL_LIMITS caps);
-//   active  — a paid plan or Practice: its features and limits;
-//   free    — trial over without a paid plan: the Free package (20 invoices per Dubai month).
-// Feature gates refuse writes to modules outside the company's plan; the invoice allowance is
-// enforced where invoices are written (server/services/billing/invoice-quota.ts).
+//   active  — a paid plan: its features and limits;
+//   expired — trial over without a paid plan: the workspace is read-only (writes refused by trialAccessPolicy).
+// Feature gates refuse writes to modules outside an active plan.
 
-export { FREE_PLAN_ID };
+/** Plan id stored for a company with no paid plan (legacy name; it is not a plan). */
+export const FREE_PLAN_ID = NO_PLAN_ID;
+
+const NO_FEATURES = Object.fromEntries(PLAN_FEATURES.map((f) => [f, false])) as Record<
+  PlanFeature,
+  boolean
+>;
 
 /** True for NR-managed client books (firm-billed, not plan-gated). */
 export function isFirmBilledCompany(company: { companyType?: string | null } | null | undefined) {
@@ -109,15 +119,14 @@ export async function companyEntitlement(
   const row = rows[0];
   if (!row || isFirmBilledCompany({ companyType: row.company_type })) return null;
   const trialStartedAt = row.sub_created_at ?? row.company_created_at;
-  const storedPlanId = row.plan_id || FREE_PLAN_ID;
+  const storedPlanId = row.plan_id || NO_PLAN_ID;
   const ent = resolveEntitlement(
     {
       planId: storedPlanId,
       status: row.status,
       trialStartedAt,
       // A paid plan's Stripe trial end is not the product trial; only a planless row's counts.
-      trialEndsAt:
-        isPlanId(storedPlanId) && storedPlanId !== FREE_PLAN_ID ? null : row.trial_ends_at,
+      trialEndsAt: isPlanId(storedPlanId) ? null : row.trial_ends_at,
     },
     now
   );
@@ -148,13 +157,18 @@ export async function companyEntitlement(
   };
 }
 
+/** Effective plan id for the gates: the paid plan, the top plan during the trial, else "free". */
+function effectivePlanId(ent: Entitlement): string {
+  return ent.planId ?? NO_PLAN_ID;
+}
+
 /**
- * Plan id the company's features follow: its paid plan, the top plan while on trial, "free" once
- * the trial has ended without a paid plan. Null for firm-billed client books or an unknown company.
+ * Plan id the company's features follow: its paid plan, the top plan while on trial, "free" (no
+ * features) once the trial has ended. Null for firm-billed client books or an unknown company.
  */
 export async function companyPlanId(companyId: string): Promise<string | null> {
   const ent = await companyEntitlement(companyId);
-  return ent ? ent.planId : null;
+  return ent ? effectivePlanId(ent) : null;
 }
 
 /** Does the company's entitlement include `feature` now? (true for firm-billed client books) */
@@ -237,9 +251,38 @@ export function logBillingEnforcementStatus(): void {
 
 export const UPGRADE_URL = "/subscription";
 
-/** 403 TIER_LOCKED: the company's plan (Free included) lacks the module. */
+export const TRIAL_LOCK_MESSAGE =
+  "Your free trial has ended. Choose and activate a paid plan to make changes. Your data is saved.";
+
+export function refuseExpiredTrial(res: Response, companyId?: string): void {
+  res
+    .set("Cache-Control", "private, no-store")
+    .status(402)
+    .json({
+      message: TRIAL_LOCK_MESSAGE,
+      code: "PLAN_REQUIRED",
+      messageKey: "forms.serverErrors.PLAN_REQUIRED",
+      currentTier: null,
+      ...(companyId && { companyId }),
+      upgrade: { url: UPGRADE_URL },
+    });
+}
+
+/** 402 PLAN_REQUIRED (trial over, no plan) or 403 TIER_LOCKED (the plan lacks the module). */
 function refuseFeature(res: Response, ent: Entitlement, feature: PlanFeature): void {
   const requiredTier = requiredPlanFor(feature);
+  if (ent.state === "expired") {
+    res.status(402).json({
+      message: TRIAL_LOCK_MESSAGE,
+      code: "PLAN_REQUIRED",
+      messageKey: "forms.serverErrors.PLAN_REQUIRED",
+      feature,
+      currentTier: null,
+      requiredTier,
+      upgrade: { requiredPlan: requiredTier, url: UPGRADE_URL },
+    });
+    return;
+  }
   res.status(403).json({
     message: `This module is read-only on your plan. Upgrade to ${requiredTier} to make changes.`,
     code: "TIER_LOCKED",
@@ -286,13 +329,15 @@ export function requireTier(minimumTier: string) {
       if (await isExemptCaller(req)) return next();
       const ent = await companyEntitlement(companyId);
       if (ent === null) return next();
-      const order: readonly string[] = PLAN_IDS;
-      const have = order.indexOf(ent.planId);
+      // Accounting tiers only: the E-invoicing package is on no rung of this ladder.
+      const order: readonly string[] = TIER_PLAN_IDS;
+      const have = ent.planId ? order.indexOf(ent.planId) : -1;
       if (have >= order.indexOf(minimumTier)) return next();
-      res.status(403).json({
+      const status = ent.state === "expired" ? 402 : 403;
+      res.status(status).json({
         message: `This feature requires the ${minimumTier} plan or higher`,
-        code: "TIER_LOCKED",
-        messageKey: "forms.serverErrors.TIER_LOCKED",
+        code: ent.state === "expired" ? "PLAN_REQUIRED" : "TIER_LOCKED",
+        messageKey: `forms.serverErrors.${ent.state === "expired" ? "PLAN_REQUIRED" : "TIER_LOCKED"}`,
         currentTier: ent.planId,
         requiredTier: minimumTier,
         upgrade: { requiredPlan: minimumTier, url: UPGRADE_URL },
@@ -445,11 +490,18 @@ export const PLAN_FEATURE_RULES: readonly GateRule[] = [
   // Public API keys (Enterprise)
   mut("companies/*/api-keys/**", "apiAccess"),
   mut("api-keys/**", "apiAccess"),
-  // E-invoicing: preparing and validating XML, settings, status (every package, Free included)
+  // E-invoicing: preparing, submitting and receiving, settings, provider and identity (every
+  // plan and the E-invoicing package; read-only after the trial without a plan).
   mut("invoices/*/generate-einvoice", "einvoicing"),
   mut("invoices/*/einvoice/**", "einvoicing"),
   mut("companies/*/einvoicing/**", "einvoicing"),
-  // Core bookkeeping (every plan, Free included; Free caps the invoice count, not the module)
+  mut("companies/*/einvoice/**", "einvoicing"),
+  // The parties and documents an e-invoice strictly needs (customers, suppliers, items, sales
+  // documents): in every plan and in the E-invoicing package, ahead of the accounting rules.
+  ...EINVOICE_CORE_COMPANY_MODULES.map((m) => mut(`companies/*/${m}/**`, "einvoiceCore")),
+  ...EINVOICE_CORE_ROW_MODULES.map((m) => mut(`${m}/**`, "einvoiceCore")),
+  // Core bookkeeping (every accounting plan; read-only after the trial without a plan; NOT in
+  // the E-invoicing package)
   ...CORE_COMPANY_MODULES.map((m) => mut(`companies/*/${m}/**`, "bookkeeping")),
   ...CORE_ROW_MODULES.map((m) => mut(`${m}/**`, "bookkeeping")),
   { methods: "POST", pattern: "ocr/**", feature: "bookkeeping" },
@@ -665,11 +717,17 @@ function usageRefusal(
   limit: number
 ): void {
   const key = METRIC_LIMIT_KEY[metric];
-  const requiredPlan = planWithMoreOf(key, used);
+  const requiredPlan = ent?.state === "expired" ? "starter" : planWithMoreOf(key, used);
   res.status(402).json({
-    message: `Monthly ${metric.replace("_", " ")} limit reached on your plan. Upgrade for more.`,
-    code: "USAGE_LIMIT_REACHED",
-    messageKey: `forms.serverErrors.USAGE_LIMIT_REACHED_${metric}`,
+    message:
+      ent?.state === "expired"
+        ? TRIAL_LOCK_MESSAGE
+        : `Monthly ${metric.replace("_", " ")} limit reached on your plan. Upgrade for more.`,
+    code: ent?.state === "expired" ? "PLAN_REQUIRED" : "USAGE_LIMIT_REACHED",
+    messageKey:
+      ent?.state === "expired"
+        ? "forms.serverErrors.PLAN_REQUIRED"
+        : `forms.serverErrors.USAGE_LIMIT_REACHED_${metric}`,
     resource: metric,
     currentUsage: used,
     limit,
@@ -773,8 +831,11 @@ export async function storageLimitPolicy(
       const requiredPlan = planWithMoreOf("maxStorageMb", Math.ceil(used / (1024 * 1024)) + 1);
       res.status(402).json({
         message: `Storage limit reached on your plan (${limitMb} MB). Delete files or upgrade.`,
-        code: "STORAGE_LIMIT_REACHED",
-        messageKey: "forms.serverErrors.STORAGE_LIMIT_REACHED",
+        code: ent.state === "expired" ? "PLAN_REQUIRED" : "STORAGE_LIMIT_REACHED",
+        messageKey:
+          ent.state === "expired"
+            ? "forms.serverErrors.PLAN_REQUIRED"
+            : "forms.serverErrors.STORAGE_LIMIT_REACHED",
         resource: "storage",
         currentUsageBytes: used,
         limitMb,
@@ -887,14 +948,14 @@ export function checkCompanyQuota() {
   };
 }
 
-/** Limits of a package id; anything unknown is the Free limits. */
+/** Limits of a stored plan id; anything else (the planless "free") is the no-plan limits. */
 export function getTierLimits(planId: string): PlanLimits {
-  return isPlanId(planId) ? { ...packageDefinition(planId).limits } : { ...FREE_LIMITS };
+  return isPlanId(planId) ? packageLimits(planId) : resolveEntitlement({ planId: null }).limits;
 }
 
-/** Features of a package id; anything unknown has the Free package's. */
+/** Features of a stored plan id; anything else (the planless "free") has none. */
 export function getTierFeatures(planId: string): Record<PlanFeature, boolean> {
-  return planFeatures(isPlanId(planId) ? planId : FREE_PLAN_ID);
+  return isPlanId(planId) ? planFeatures(planId) : { ...NO_FEATURES };
 }
 
 /** Public JSON for GET /api/billing/plans: shared/plans.ts, the pricing page's own source. */

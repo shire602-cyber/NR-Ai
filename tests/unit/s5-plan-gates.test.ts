@@ -3,9 +3,7 @@
  * and checkCompanyQuota with the plan lookup stubbed. With enforcement on:
  *   - a company inside its trial has the top plan's modules (TRIAL_LIMITS caps);
  *   - a company whose trial ended without a plan (or that has no subscription row and is older
- *     than the trial) is on the Free package (A1): bookkeeping writes pass, modules outside Free
- *     are 403 TIER_LOCKED, reads pass; the invoice allowance is enforced where invoices are
- *     written (tests/db/a1-invoice-allowance.test.ts);
+ *     than the trial) is read-only: writes are 402 PLAN_REQUIRED, reads pass;
  *   - a paid plan lacking a module is 403 TIER_LOCKED on writes only;
  *   - NR-managed client books, admins and NR firm staff are exempt.
  */
@@ -95,7 +93,6 @@ import {
   PLAN_MONTHLY_PRICES,
   PLAN_YEARLY_PRICES,
   TRIAL_LIMITS,
-  FREE_LIMITS,
   TOP_PLAN_ID,
 } from "../../shared/plans";
 
@@ -177,13 +174,12 @@ afterEach(() => {
 });
 
 describe("WQ7 entitlement resolution", () => {
-  it("trial = top plan; ended and no-row = Free; paid = its plan; client books = exempt", async () => {
+  it("trial = top plan; expired and no-row = no plan; paid = its plan; client books = exempt", async () => {
     expect(await companyPlanId(ID.trial)).toBe(TOP_PLAN_ID);
     expect((await companyEntitlement(ID.trial))?.limits).toEqual(TRIAL_LIMITS);
-    expect((await companyEntitlement(ID.expired))?.state).toBe("free");
+    expect((await companyEntitlement(ID.expired))?.state).toBe("expired");
     expect(await companyPlanId(ID.expired)).toBe("free");
-    expect((await companyEntitlement(ID.expired))?.limits.maxInvoicesPerMonth).toBe(20);
-    expect((await companyEntitlement(ID.norow))?.state).toBe("free");
+    expect((await companyEntitlement(ID.norow))?.state).toBe("expired");
     expect(await companyPlanId(ID.pro)).toBe("professional");
     expect(await companyPlanId(ID.client)).toBeNull();
     expect(await companyPlanId("not-a-uuid")).toBeNull();
@@ -191,29 +187,20 @@ describe("WQ7 entitlement resolution", () => {
     expect((await companyEntitlement(ID.extended))?.state).toBe("trial");
   });
 
-  it("the public catalog has five packages; the three paid ones carry the live prices, explicit yearly, below 12 × monthly", () => {
+  it("the public catalog has three paid plans, the live prices, explicit yearly, below 12 × monthly", () => {
     const cat = getAllPlanDefinitions();
-    expect(cat.plans.map((p) => p.id)).toEqual([
-      "free",
-      "starter",
-      "professional",
-      "enterprise",
-      "practice",
-    ]);
+    expect(cat.plans.map((p) => p.id)).toEqual(["starter", "professional", "enterprise"]);
     expect(cat.cycles).toEqual(["monthly", "yearly"]);
-    for (const p of cat.plans.filter((x) => x.checkout)) {
-      const id = p.id as "starter" | "professional" | "enterprise";
-      expect(p.pricing!.monthly).toBe(PLAN_MONTHLY_PRICES[id]);
-      expect(p.pricing!.yearly).toBe(PLAN_YEARLY_PRICES[id]);
-      expect(p.pricing!.yearly).toBeLessThan(PLAN_MONTHLY_PRICES[id] * 12);
+    for (const p of cat.plans) {
+      expect(p.pricing.monthly).toBe(PLAN_MONTHLY_PRICES[p.id]);
+      expect(p.pricing.yearly).toBe(PLAN_YEARLY_PRICES[p.id]);
+      expect(p.pricing.yearly).toBeLessThan(PLAN_MONTHLY_PRICES[p.id] * 12);
       expect(p.limits.maxUsers).toBe(-1);
     }
     expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 49, professional: 129, enterprise: 299 });
     expect(cat.trial).toMatchObject({ days: 14, planId: "enterprise", cardRequired: false });
-    expect(getTierLimits("free").maxInvoicesPerMonth).toBe(20);
-    expect(getTierFeatures("free").bookkeeping).toBe(true);
-    expect(getTierFeatures("free").einvoicing).toBe(true);
-    expect(getTierFeatures("free").payroll).toBe(false);
+    expect(getTierLimits("free").maxInvoicesPerMonth).toBe(0);
+    expect(getTierFeatures("free").bookkeeping).toBe(false);
     expect(getTierFeatures("enterprise").webhooks).toBe(true);
   });
 });
@@ -244,17 +231,12 @@ describe("WQ7 planFeaturePolicy", () => {
     }
   });
 
-  it("after the trial without a plan (Free) bookkeeping writes pass; paid modules are 403 TIER_LOCKED (exports pass)", async () => {
-    for (const path of ["invoices", "journal", "bills"]) {
+  it("after the trial without a plan every bookkeeping write is 402 PLAN_REQUIRED (exports pass)", async () => {
+    for (const path of ["invoices", "journal", "bills", "payroll-runs"]) {
       const r = await run(planFeaturePolicy, req("POST", `/api/companies/${ID.norow}/${path}`));
-      expect(r.passed, path).toBe(true);
+      expect(r.res.statusCode, path).toBe(402);
+      expect(r.res.body.code).toBe("PLAN_REQUIRED");
     }
-    const locked = await run(
-      planFeaturePolicy,
-      req("POST", `/api/companies/${ID.norow}/payroll-runs`)
-    );
-    expect(locked.res.statusCode).toBe(403);
-    expect(locked.res.body).toMatchObject({ code: "TIER_LOCKED", currentTier: "free" });
     expect(
       (await run(planFeaturePolicy, req("POST", `/api/companies/${ID.expired}/invoices/x/pdf`)))
         .passed
@@ -288,14 +270,27 @@ describe("WQ7 planFeaturePolicy", () => {
 });
 
 describe("WQ7 usage limits", () => {
-  it("invoices are not metered by this route middleware: the allowance is enforced where invoices are written", async () => {
-    // A1: Starter's 200 and Free's 20 are enforced in server/services/billing/invoice-quota.ts
-    // (tests/db/a1-invoice-allowance.test.ts); a request that reaches the middleware passes.
-    counters.set(`${ID.starter}:invoices`, 5000);
+  it("Starter's 200 invoices a month: the 201st is 402 USAGE_LIMIT_REACHED naming Professional", async () => {
+    counters.set(`${ID.starter}:invoices`, 199);
+    const ok = await run(usageLimitPolicy, req("POST", `/api/companies/${ID.starter}/invoices`));
+    expect(ok.passed).toBe(true);
+    ok.res.finish(201);
+    const blocked = await run(
+      usageLimitPolicy,
+      req("POST", `/api/companies/${ID.starter}/invoices`)
+    );
+    expect(blocked.res.statusCode).toBe(402);
+    expect(blocked.res.body).toMatchObject({
+      code: "USAGE_LIMIT_REACHED",
+      limit: 200,
+      currentTier: "starter",
+      upgrade: { requiredPlan: "professional" },
+    });
+    // Professional has no invoice limit.
+    counters.set(`${ID.pro}:invoices`, 5000);
     expect(
-      (await run(usageLimitPolicy, req("POST", `/api/companies/${ID.starter}/invoices`))).passed
+      (await run(usageLimitPolicy, req("POST", `/api/companies/${ID.pro}/invoices`))).passed
     ).toBe(true);
-    expect(counters.get(`${ID.starter}:invoices`)).toBe(5000);
   });
 
   it("a failed create releases its reservation; seats are unlimited; off = metered only", async () => {
@@ -328,11 +323,9 @@ describe("WQ7 usage limits", () => {
     const blocked = await run(mw, { params: { companyId: ID.trial }, body: {} });
     expect(blocked.res.statusCode).toBe(402);
     expect(blocked.res.body.code).toBe("USAGE_LIMIT_REACHED");
-    // Free (trial over): 10 AI credits a month, a localisable usage limit rather than a lock.
-    counters.set(`${ID.expired}:ai_calls`, FREE_LIMITS.aiCreditsPerMonth);
     const expired = await run(mw, { params: { companyId: ID.expired }, body: {} });
     expect(expired.res.statusCode).toBe(402);
-    expect(expired.res.body.code).toBe("USAGE_LIMIT_REACHED");
+    expect(expired.res.body.code).toBe("PLAN_REQUIRED");
     const client = await run(mw, { params: { companyId: ID.client }, body: {} });
     expect(client.passed).toBe(true);
   });
@@ -351,7 +344,7 @@ describe("WQ7 usage limits", () => {
     expect((await run(checkCompanyQuota(), { user: { id: "u", isAdmin: true } })).passed).toBe(
       true
     );
-    // Only Free companies (one each): no new trials by creating more companies.
+    // Only expired companies: no new trials by creating more companies.
     owned.length = 0;
     owned.push({ id: ID.expired });
     expect((await run(checkCompanyQuota(), { user: { id: "u" } })).res.statusCode).toBe(403);

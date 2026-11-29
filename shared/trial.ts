@@ -3,15 +3,14 @@ import { MARKETING_BRAND } from "./marketing-brand";
 // Free trial (owner decision, 2026-11-18): every new company gets a 14-day free trial of the top
 // plan, no card required. The trial start is the company's subscription row creation time
 // (existing companies count from when their row was created); an NR admin may extend it
-// (subscriptions.trial_ends_at). When it ends without an active paid plan, the company moves to the
-// Free package (A1: 20 accounting invoices a month, e-invoice XML preparation included); nothing is
-// locked and all data is kept. Checkout or an NR admin can activate the selected plan.
+// (subscriptions.trial_ends_at). When it ends without an active paid plan, workspace access is
+// read-only (reads and exports work, writes answer 402 PLAN_REQUIRED) and all data is kept. Checkout or an NR admin can activate the selected plan.
 
 /** Length of the free trial in days. The one place the public claim and the app read. */
 export const TRIAL_DAYS = 14;
 
-/** What happens when the trial ends: the company is on the Free package until a paid plan is active. */
-export const TRIAL_END_BEHAVIOUR = "free" as const;
+/** What happens when the trial ends: the workspace is read-only until a paid plan is active. */
+export const TRIAL_END_BEHAVIOUR = "locked" as const;
 
 /** Where "Contact us" goes while online checkout is not configured. */
 export const UPGRADE_CONTACT_EMAIL = MARKETING_BRAND.supportEmail;

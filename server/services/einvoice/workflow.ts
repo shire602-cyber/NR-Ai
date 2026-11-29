@@ -37,7 +37,7 @@ import {
   resolveTrackedEInvoiceSource,
 } from "./legacy-tracking";
 import { createLogger } from "../../config/logger";
-import { DomainError } from "../../errors";
+import { DomainError, errorCode } from "../../errors";
 import { scopedCompanyPermissionFailure } from "../../middleware/companyRolePolicy";
 import { recordAudit } from "../audit.service";
 import type {
@@ -108,6 +108,7 @@ import {
 } from "./tracks";
 import { assertLegalEntityCanSend, getLegalEntity, requireCompanyTin } from "./legal-entities";
 import { first, parseXml, partyPeppolEndpoint, partyVatTrn } from "./dom";
+import { claimEInvoiceDocument, notifyOutboundHeld } from "../billing/einvoice-allowance";
 import { submissionAppointmentGate, type AppointmentState } from "../einvoice-appointment.service";
 
 const log = createLogger("einvoice-workflow");
@@ -316,6 +317,19 @@ function isStoppedUnsentRefusalRetry(doc: EInvoiceDocument | undefined) {
 
 /** Validate and freeze the XML, audit history and provider together before reporting it queued. */
 export async function enqueueEInvoiceSubmission(args: QueueArgs): Promise<QueueResult> {
+  try {
+    return await enqueueEInvoiceSubmissionInner(args);
+  } catch (err) {
+    // A1: an outbound document held at the internal cap is reported to the NR admins (outside
+    // the rolled-back transaction); the caller still gets the neutral 409 EINVOICE_ON_HOLD.
+    if (errorCode(err) === "EINVOICE_ON_HOLD") {
+      await notifyOutboundHeld({ companyId: args.company.id, documentNumber: args.invoice.number });
+    }
+    throw err;
+  }
+}
+
+async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueResult> {
   const { provider } = args;
   const now = args.now ?? new Date();
   const source = args.source ?? "user";
@@ -560,6 +574,13 @@ export async function enqueueEInvoiceSubmission(args: QueueArgs): Promise<QueueR
       correctionOf && existing
         ? { required: recordedReportingRequired(existing), reportBy: existing.reportBy }
         : null;
+    // A1: the E-invoicing package counts each document it sends once (a resubmission or retry of
+    // the same invoice never counts again); at its internal cap the document is held.
+    await claimEInvoiceDocument(tx, company.id, {
+      direction: "outbound",
+      documentId: invoice.id,
+      now,
+    });
     await updateInvoiceInTransaction(tx, invoice, {
       einvoiceUuid: built.uuid,
       einvoiceXml: built.xml,

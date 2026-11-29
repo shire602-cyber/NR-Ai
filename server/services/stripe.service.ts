@@ -1,7 +1,9 @@
 import {
   BILLING_CYCLES,
-  FREE_LIMITS,
-  PAID_PLAN_IDS,
+  CHECKOUT_PLAN_IDS,
+  EINVOICE_LIMITS,
+  EINVOICE_PLAN_ID,
+  NO_PLAN_LIMITS,
   PLAN_DEFINITIONS,
   PRACTICE_LIMITS,
   isBillingCycle,
@@ -44,18 +46,25 @@ export function isStripeConfigured(): boolean {
   return !!getStripe();
 }
 
+/** The cycles a package is sold in: the E-invoicing package is yearly only. */
+export function checkoutCycles(planId: string): readonly BillingCycle[] {
+  return planId === EINVOICE_PLAN_ID ? ["yearly"] : BILLING_CYCLES;
+}
+
 /**
- * Stripe price ids per paid plan and cycle (shared/plans.ts ids and cycles), from
- * STRIPE_PRICE_<PLAN>_<CYCLE>. The Stripe prices must carry shared/plans.ts planPrice() amounts.
+ * Stripe price ids per package and cycle (shared/plans.ts ids and cycles), from
+ * STRIPE_PRICE_<PLAN>_<CYCLE> (test-mode ids until the owner creates live prices). The Stripe
+ * prices must carry shared/plans.ts amounts: planPrice() for the three plans and
+ * EINVOICE_YEARLY_PRICE for STRIPE_PRICE_EINVOICE_YEARLY (all AED, excluding VAT).
  */
 export const PLAN_PRICE_MAP: Record<
   string,
   Record<string, string | undefined>
 > = Object.fromEntries(
-  PAID_PLAN_IDS.map((id) => [
+  CHECKOUT_PLAN_IDS.map((id) => [
     id,
     Object.fromEntries(
-      BILLING_CYCLES.map((cycle) => [
+      checkoutCycles(id).map((cycle) => [
         cycle,
         process.env[`STRIPE_PRICE_${id.toUpperCase()}_${cycle.toUpperCase()}`],
       ])
@@ -88,15 +97,19 @@ function storedLimits(l: SharedPlanLimits): PlanLimits {
 }
 
 const PLAN_LIMITS: Record<string, PlanLimits> = {
-  free: storedLimits(FREE_LIMITS),
+  free: storedLimits(NO_PLAN_LIMITS),
   practice: storedLimits(PRACTICE_LIMITS),
+  managed: storedLimits(PRACTICE_LIMITS),
+  [EINVOICE_PLAN_ID]: storedLimits(EINVOICE_LIMITS),
   ...Object.fromEntries(PLAN_DEFINITIONS.map((p) => [p.id, storedLimits(p.limits)])),
 };
 
 function planForStripePrice(priceId: string | undefined) {
   if (!priceId) return;
-  for (const planId of PAID_PLAN_IDS) {
-    const billingCycle = BILLING_CYCLES.find((cycle) => PLAN_PRICE_MAP[planId][cycle] === priceId);
+  for (const planId of CHECKOUT_PLAN_IDS) {
+    const billingCycle = checkoutCycles(planId).find(
+      (cycle) => PLAN_PRICE_MAP[planId][cycle] === priceId
+    );
     if (billingCycle) return { planId, billingCycle };
   }
 }

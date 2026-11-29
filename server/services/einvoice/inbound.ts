@@ -44,6 +44,7 @@ import {
   type CompanyTinSource,
 } from "./legal-entities";
 import { providerModule } from "./providers/registry";
+import { claimEInvoiceDocument, notifyInboundOverCap } from "../billing/einvoice-allowance";
 import { summariseValidation, validateEInvoiceXml } from "./validate";
 import {
   archiveEInvoiceXml,
@@ -565,7 +566,9 @@ export async function processInboundEInvoice(args: {
   const validation = summariseValidation(await validateEInvoiceXml(xml, { now }));
   // Persist the inbound receipt and archive first. Failed bill preparation can then be retried
   // against the same immutable source, and a finished credit note stays available for review.
+  let overCapDocument = null as string | null;
   const captured = await withLedgerTx(async (tx): Promise<InboundResult | { id: string }> => {
+    overCapDocument = null;
     await assertInboundOwnershipCurrent(company.id, args.onboardedEntity, buyer, tx);
     const prior = await find(tx);
     if (args.legacyRecovery && !prior) return { status: 200, body: { status: "unmatched" } };
@@ -589,6 +592,15 @@ export async function processInboundEInvoice(args: {
       (await find(tx));
     if (!row) throw new Error("Inbound receipt could not be acquired.");
     assertSameInboundSource(row, hash);
+    // A1: the E-invoicing package counts each received document once (a duplicate delivery or a
+    // retry finds its marker). Inbound is NEVER refused: over the internal cap it is still stored
+    // and marked, and the NR admins are told below, after the receipt has committed.
+    const claim = await claimEInvoiceDocument(tx, company.id, {
+      direction: "inbound",
+      documentId: row.id,
+      now,
+    });
+    if (claim.counted && claim.over) overCapDocument = row.id;
     const priorArchiveId = await inboundArchiveId(row, tx);
     if (completedInbound(row, isCredit) && priorArchiveId) return duplicateInbound(row);
 
@@ -712,6 +724,13 @@ export async function processInboundEInvoice(args: {
     );
     return { id: row.id };
   });
+  if (overCapDocument) {
+    await notifyInboundOverCap({
+      companyId: company.id,
+      documentNumber: parsed.documentNumber,
+      supplierName: parsed.supplierName,
+    });
+  }
   if ("status" in captured) return captured;
 
   try {

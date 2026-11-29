@@ -1,12 +1,8 @@
-// A1: Free is a real package (shared/plans.ts: 20 accounting invoices a month, e-invoice XML
-// preparation included). The catalogs must state it the same way everywhere, in English and Arabic:
-// a sentence about the Free package that gives an invoice count gives the one allowance, and no
-// sentence tells a customer their workspace locks after the trial. (Before A1 this file banned
-// every free-plan sentence.)
+// There is no free plan (shared/plans.ts: three paid plans, a 14-day trial). The catalogs must not
+// carry free-plan names or sentences, in English or Arabic. A free TRIAL is fine.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FREE_INVOICES_PER_MONTH } from "../../shared/plans";
 
 const dir = (loc: string) => join(process.cwd(), "client", "src", "locales", loc);
 
@@ -19,34 +15,23 @@ function entries(loc: "en" | "ar"): Array<[string, string]> {
   return out;
 }
 
-const ALLOWANCE = String(FREE_INVOICES_PER_MONTH);
-const FREE_PACKAGE = { en: /\bFree package\b/i, ar: /الباقة المجانية/ };
+const FREE_KEY = /(plan_?free|planfree|inheritsfree|subscriptionfree|norenewal)/i;
+const FREE_EN = /\bfree (plan|tier)\b|\b(in|for) free\b|\bfree (and|or) starter\b|\bfree users?\b/i;
+const FREE_AR = /(الخطة|الباقة|الخطتين) المجاني|المجانية والمبتدئة|خطة مجانية|باقة مجانية/;
 
-describe("Free package copy states one allowance", () => {
+// The comparison table states a competitor's public price fact (Zoho Books has a free plan; the
+// rebuild brief requires it, see docs/site-rebuild/REBUILD-BRIEF.md). It says nothing about Muhasib.
+const COMPETITOR_FACT_KEYS = new Set(["marketing.hxCmpZohoEntry"]);
+
+describe("no free plan copy in the catalogs", () => {
   for (const loc of ["en", "ar"] as const) {
-    it(`${loc}: a Free-package sentence that counts invoices counts ${ALLOWANCE}`, () => {
-      const wrong = entries(loc).filter(([, v]) => {
-        if (!FREE_PACKAGE[loc].test(v)) return false;
-        const numbers = v.match(/\b\d{1,4}\b/g) ?? [];
-        // 14 is the trial length; every other figure beside the Free package must be the allowance.
-        return numbers.some((n) => n !== ALLOWANCE && n !== "14");
-      });
-      expect(wrong.map(([k]) => k)).toEqual([]);
-    });
-
-    it(`${loc}: the five Free bullets exist and the second states the allowance`, () => {
-      const all = new Map(entries(loc));
-      for (let i = 1; i <= 5; i++) expect(all.has(`marketing.prFreeB${i}`)).toBe(true);
-      expect(all.get("marketing.prFreeB2")).toContain(ALLOWANCE);
+    it(`${loc}: no free-plan keys or sentences`, () => {
+      const bad = entries(loc).filter(
+        ([k, v]) =>
+          !COMPETITOR_FACT_KEYS.has(k) &&
+          (FREE_KEY.test(k) || (loc === "en" ? FREE_EN.test(v) : FREE_AR.test(v)))
+      );
+      expect(bad.map(([k]) => k)).toEqual([]);
     });
   }
-
-  it("no English sentence tells a customer their workspace locks after the trial", () => {
-    const LOCK = /becomes read-only until you activate|workspace is read-only until/i;
-    expect(
-      entries("en")
-        .filter(([, v]) => LOCK.test(v))
-        .map(([k]) => k)
-    ).toEqual([]);
-  });
 });

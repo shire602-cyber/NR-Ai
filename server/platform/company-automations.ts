@@ -46,7 +46,7 @@ export async function automationWritesAllowed(
   now?: Date,
   tx?: Pick<AppDatabase, "execute">
 ): Promise<boolean> {
-  return !billingEnforced() || (await companyEntitlement(companyId, now, tx))?.state !== "free";
+  return !billingEnforced() || (await companyEntitlement(companyId, now, tx))?.state !== "expired";
 }
 
 /** Can this company run the automation? A missing switch row defaults to on. */

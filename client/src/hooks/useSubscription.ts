@@ -7,16 +7,15 @@ import {
   type BillingCycle,
   type PaidPlanId,
   type PlanFeature,
-  type PlanId,
   type PlanLimits,
   type PlanState,
 } from "@shared/plans";
 
 export interface EntitlementData {
-  /** trial | active | free; "firm" = NR-managed client books (billed through the firm). */
+  /** trial | active | expired; "firm" = NR-managed client books (billed through the firm). */
   state: PlanState | "firm";
-  /** Plan whose features apply (the top plan during the trial, "free" on Free); null for firm books. */
-  planId: PlanId | null;
+  /** Plan whose features apply (the top plan during the trial); null when expired. */
+  planId: PaidPlanId | null;
   storedPlanId: string;
   features: Record<PlanFeature, boolean> | null;
   limits?: PlanLimits;
@@ -52,7 +51,6 @@ interface SubscriptionData {
   limits: Record<string, number>;
   entitlement?: EntitlementData;
   enforcement?: boolean;
-  /** Never sent since A1 (the trial ends on Free, not a lock); read only by the unmounted lock UI. */
   trialLocked?: boolean;
   /** False while Stripe is not configured: the plan buttons become "Contact us". */
   checkoutAvailable?: boolean;
@@ -93,6 +91,7 @@ export function useCompanySubscription(watchTrial = false, enabled = true) {
     refetchInterval: watchTrial
       ? ({ state: { data } }) => {
           if (!data?.enforcement) return false;
+          if (data.trialLocked) return 15_000;
           if (data.entitlement?.state !== "trial" || !data.entitlement.trialEndsAt) return false;
           return Math.max(
             1000,
@@ -165,19 +164,20 @@ export function useSubscription() {
     usage: usageData?.usage,
     limits: subData?.limits,
     entitlement,
-    /** trial | active | free | firm (null while loading or without billing). */
+    /** trial | active | expired | firm (null while loading or without billing). */
     planState,
     /** Plan limits are enforced (server billingEnforced()). */
     enforcement: subData?.enforcement === true,
+    trialLocked: subData?.trialLocked === true,
     checkoutAvailable: subData?.checkoutAvailable === true,
     trial: subData?.trial ?? null,
     chosenPlan: entitlement?.chosenPlan ?? null,
     activationRequestedAt: entitlement?.activationRequestedAt ?? null,
     tierName,
-    /** The workspace is never locked: a company without a paid plan is on the Free package. */
-    isReadOnly: false,
-    /** On the Free package (the trial is over and no paid plan is active). */
-    isFreeTier: !gatesOpen && planState === "free",
+    /** Trial over with no active plan. The protected shell handles the workspace lock. */
+    isReadOnly: !gatesOpen && planState === "expired",
+    /** @deprecated there is no free plan; kept for older callers (true = expired trial). */
+    isFreeTier: !gatesOpen && planState === "expired",
     canAccess,
     canWrite,
     getRequiredTier,

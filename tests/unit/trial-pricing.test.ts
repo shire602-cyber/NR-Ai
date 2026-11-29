@@ -196,13 +196,7 @@ describe("/pricing", () => {
       container.querySelector("[data-testid=card-plan-starter] .mk-tier__price")?.textContent ?? "";
     expect(price()).toContain(String(planPrice("starter", "monthly")));
     expect(container.querySelector("[data-testid=billing-cycle-quarterly]")).toBeNull();
-    // A1: Free is a package of its own (AED 0), Practice has no figure at all.
-    expect(
-      container.querySelector("[data-testid=card-plan-free] .mk-tier__price strong")?.textContent
-    ).toBe("0");
-    expect(
-      container.querySelector("[data-testid=card-plan-practice] .mk-tier__price strong")
-    ).toBeNull();
+    expect(container.querySelector("[data-testid=card-plan-free]")).toBeNull();
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-testid=billing-cycle-yearly]")!.click();
     });
@@ -247,10 +241,12 @@ describe("trial banner", () => {
     expect(container.querySelector("[data-testid=trial-contact-us]")).toBeNull();
   });
 
-  it("explains that the Free package applies once the trial has ended and links to choosing a plan", async () => {
+  it("explains that access is locked once the trial has ended and links to choosing a plan", async () => {
     const el = await banner(trialState(new Date(Date.now() - 30 * 86400_000)));
     expect(el?.getAttribute("data-trial-state")).toBe("ended");
-    expect(el?.textContent).toContain("You are on the Free package: 20 invoices a month");
+    expect(el?.textContent).toContain(
+      "Your workspace is read-only until you choose and activate a paid plan"
+    );
     expect(container.querySelector("[data-testid=trial-contact-us]")?.getAttribute("href")).toBe(
       "/subscription"
     );
@@ -299,15 +295,15 @@ describe("/subscription", () => {
     expect(payroll?.querySelectorAll("td")[2]?.textContent).toContain("Included");
   });
 
-  it("after the trial: names the Free package and offers plan selection", async () => {
+  it("after the trial: explains the lock and offers plan selection", async () => {
     sub.state = {
       ...freshState(),
-      planState: "free",
-      entitlement: { state: "free", planId: "free", storedPlanId: "free", features: {} },
+      planState: "expired",
+      entitlement: { state: "expired", planId: null, storedPlanId: "free", features: {} },
       trial: trialState(new Date(Date.now() - 30 * 86400_000)),
     };
     await renderSubscription();
-    expect(container.querySelector("[data-testid=text-current-plan]")?.textContent).toBe("Free");
+    expect(container.querySelector("[data-testid=text-current-plan]")?.textContent).toBe("No plan");
     expect(text()).toContain("Your 14-day trial has ended");
     // One state, one CTA: without checkout the plan block holds the only "choose" button.
     expect(container.querySelector("[data-testid=button-see-plans-choice]")).not.toBeNull();
@@ -411,11 +407,9 @@ describe("owner-approved prices on every surface (en and ar)", () => {
     expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 49, professional: 129, enterprise: 299 });
     expect(getAllPlanDefinitions()).toEqual(publicPlanCatalog());
     expect(getAllPlanDefinitions().plans.map((p) => [p.id, p.pricing])).toEqual([
-      ["free", { monthly: 0, yearly: 0, currency: "AED" }],
       ["starter", { monthly: 49, yearly: 468, currency: "AED" }],
       ["professional", { monthly: 129, yearly: 1188, currency: "AED" }],
       ["enterprise", { monthly: 299, yearly: 2988, currency: "AED" }],
-      ["practice", null],
     ]);
     const { PLAN_YEARLY_PRICES } = await import("../../shared/plans");
     expect(PLAN_YEARLY_PRICES).toEqual({ starter: 468, professional: 1188, enterprise: 2988 });

@@ -15,18 +15,36 @@ import {
 } from "../plans";
 
 /**
- * PUT /api/admin/companies/:companyId/plan. "none" removes the paid plan (trial, then Free).
- * "practice" is the assisted-sale package: only an NR admin can assign it, there is no checkout.
+ * PUT /api/admin/companies/:companyId/plan. "none" removes the paid plan (trial, then read-only).
+ * "practice" is the assisted-sale package and "einvoice" the annual E-invoicing package: only an
+ * NR admin or a verified checkout can set them, and they add no company membership or role.
  */
 export const adminSetPlanBody = z
   .object({
-    planId: z.enum([...PAID_PLAN_IDS, "practice", "none"]),
+    planId: z.enum([...PAID_PLAN_IDS, "practice", "managed", "einvoice", "none"]),
     billingCycle: z.enum(["monthly", "yearly"]).optional(),
     /** Extend (or end) the trial of a company without a paid plan; ISO date-time or null. */
     trialEndsAt: z.string().datetime({ offset: true }).nullable().optional(),
     note: z.string().trim().max(500).optional(),
   })
   .strict();
+/**
+ * PUT /api/admin/companies/:companyId/einvoice-cap: an NR admin raises (a number) or lifts
+ * (`lift: true`) the internal e-invoice document cap of one company. A reason is mandatory and
+ * is audited with the actor. `perYear: null` restores the default cap.
+ */
+export const adminEInvoiceCapBody = z
+  .object({
+    perYear: z.number().int().min(1).max(1_000_000).nullable().optional(),
+    lift: z.boolean().optional(),
+    reason: z.string().trim().min(5).max(500),
+  })
+  .strict()
+  .refine((b) => b.lift === true || b.perYear !== undefined, {
+    message: "Give a new cap, lift it, or send perYear null to restore the default",
+  });
+export type AdminEInvoiceCapBody = z.infer<typeof adminEInvoiceCapBody>;
+
 export type AdminSetPlanBody = z.infer<typeof adminSetPlanBody>;
 
 /** PUT /api/companies/:companyId/automations/:key */

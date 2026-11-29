@@ -69,20 +69,18 @@ describe("WQ7 public plans", () => {
     expect(r.body.cycles).toEqual(["monthly", "yearly"]);
     expect(r.body.trial).toEqual({ days: 14, planId: "enterprise", cardRequired: false });
     const prices = Object.fromEntries(
-      r.body.plans.map((p: { id: string; pricing: { monthly: number; yearly: number } | null }) => [
+      r.body.plans.map((p: { id: string; pricing: { monthly: number; yearly: number } }) => [
         p.id,
-        p.pricing ? [p.pricing.monthly, p.pricing.yearly] : null,
+        [p.pricing.monthly, p.pricing.yearly],
       ])
     );
     expect(prices).toEqual({
-      free: [0, 0],
       starter: [49, 468],
       professional: [129, 1188],
       enterprise: [299, 2988],
-      practice: null,
     });
     for (const p of r.body.plans) expect(p.limits.maxUsers).toBe(-1);
-    expect(JSON.stringify(r.body)).not.toMatch(/quarter/i);
+    expect(JSON.stringify(r.body)).not.toMatch(/quarter|"free"/i);
   });
 });
 
@@ -134,7 +132,7 @@ describe("WQ7 plan gates (enforced)", () => {
     expect(proHooks.body).toMatchObject({ feature: "webhooks", requiredTier: "enterprise" });
   });
 
-  it("[WQ7-gate-free] after the trial the company is on Free: readable, bookkeeping writes work, paid modules are 403, activation lifts it", async () => {
+  it("[WQ7-gate-expired] after the trial the workspace stays readable and writes resume on activation", async () => {
     setEnforcement("true");
     const t = await h.createTenant({ name: "Expired" });
     const made = await invoice(t);
@@ -142,22 +140,18 @@ describe("WQ7 plan gates (enforced)", () => {
     await endTrial(t);
 
     const sub = await t.as.get(`/api/companies/${t.company.id}/billing/subscription`);
-    expect(sub.body.entitlement).toMatchObject({ state: "free", planId: "free" });
+    expect(sub.body.entitlement).toMatchObject({ state: "expired", planId: null });
 
-    // Free keeps the bookkeeping core (within its 20 invoices a month).
-    const second = await invoice(t);
-    expect(second.status, second.text).toBe(200);
+    const refused = await invoice(t);
+    expect(refused.status).toBe(402);
+    expect(refused.body).toMatchObject({
+      code: "PLAN_REQUIRED",
+      messageKey: "forms.serverErrors.PLAN_REQUIRED",
+    });
     const contact = await t.as.post(`/api/companies/${t.company.id}/customer-contacts`, {
       name: "New customer",
     });
-    expect([200, 201], contact.text).toContain(contact.status);
-    // A module outside Free is read-only, with the localisable TIER_LOCKED answer.
-    const refused = await t.as.post(`/api/companies/${t.company.id}/employees`, { name: "Nope" });
-    expect(refused.status).toBe(403);
-    expect(refused.body).toMatchObject({
-      code: "TIER_LOCKED",
-      messageKey: "forms.serverErrors.TIER_LOCKED",
-    });
+    expect(contact.status).toBe(402);
 
     const base = `/api/companies/${t.company.id}`;
     for (const path of [
@@ -171,13 +165,16 @@ describe("WQ7 plan gates (enforced)", () => {
       const read = await t.as.get(path);
       expect(read.status, path).toBe(200);
     }
-    expect((await t.as.get("/api/companies")).body[0]).toMatchObject({
+    expect((await t.as.patch(base, { name: "Blocked update" })).status).toBe(402);
+    expect((await t.as.delete(`/api/invoices/${made.body.id}`)).status).toBe(402);
+    expect((await t.as.get("/api/companies")).body[0]).toEqual({
       id: t.company.id,
       name: t.company.name,
+      companyType: expect.any(String),
+      onboardingCompleted: expect.any(Boolean),
       myRole: "owner",
     });
-    expect(sub.body).toMatchObject({ trialEndBehaviour: "free" });
-    expect(sub.body.trialLocked).toBeUndefined();
+    expect(sub.body).toMatchObject({ trialLocked: true, trialEndBehaviour: "locked" });
     expect(
       (
         await t.as.put(`${base}/billing/chosen-plan`, {
@@ -203,31 +200,30 @@ describe("WQ7 plan gates (enforced)", () => {
       planId: "starter",
     });
     expect(activated.status, activated.text).toBe(200);
-    expect((await t.as.get(`${base}/billing/subscription`)).body.entitlement).toMatchObject({
-      state: "active",
-      planId: "starter",
-    });
+    expect((await t.as.get(`${base}/billing/subscription`)).body.trialLocked).toBe(false);
     const list = await t.as.get(`${base}/invoices`);
     expect(list.status).toBe(200);
     const rows = Array.isArray(list.body) ? list.body : list.body.items;
-    expect(rows.map((i: { id: string }) => i.id)).toEqual(
-      expect.arrayContaining([made.body.id, second.body.id])
-    );
+    expect(rows.map((i: { id: string }) => i.id)).toEqual([made.body.id]);
   });
 
   it("[WQ7-gate-usage] Starter's 200 invoices a month is a 402 with the upgrade hint; users are unlimited", async () => {
     setEnforcement("true");
     const t = await h.createTenant({ name: "Usage", planId: "starter" });
     await h.sql(
-      `INSERT INTO invoices (company_id, number, customer_name, date)
-       SELECT $1, 'SEED-' || g, 'Seed', now() FROM generate_series(1, 200) g`,
+      `INSERT INTO usage_counters (company_id, period, metric, count)
+       SELECT $1, to_char(now() + interval '4 hours', 'YYYY-MM'), 'invoices', 200
+       ON CONFLICT (company_id, period, metric) DO UPDATE SET count = 200`,
       [t.company.id]
     );
     const r = await invoice(t);
     expect(r.status).toBe(402);
     expect(r.body).toMatchObject({
-      code: "INVOICE_LIMIT_REACHED",
-      details: { resource: "invoices", limit: 200, used: 200, upgrade: { url: "/subscription" } },
+      code: "USAGE_LIMIT_REACHED",
+      messageKey: "forms.serverErrors.USAGE_LIMIT_REACHED_invoices",
+      resource: "invoices",
+      limit: 200,
+      upgrade: { requiredPlan: "professional" },
     });
     const usage = await t.as.get(`/api/companies/${t.company.id}/billing/usage`);
     expect(usage.body.usage.invoices).toMatchObject({ used: 200, limit: 200 });
@@ -246,9 +242,7 @@ describe("WQ7 plan gates (enforced)", () => {
     setEnforcement("true");
     const t = await h.createTenant({ name: "Contact" });
     await endTrial(t);
-    expect(
-      (await t.as.post(`/api/companies/${t.company.id}/employees`, { name: "Nope" })).status
-    ).toBe(403);
+    expect((await invoice(t)).status).toBe(402);
 
     const self = await t.as.put(`/api/admin/companies/${t.company.id}/plan`, {
       planId: "enterprise",

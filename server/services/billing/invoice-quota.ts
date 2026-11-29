@@ -19,9 +19,11 @@
  * frees its slot. Cash sales, recurring invoices, quote conversions, API and connector-created
  * invoices count the same as invoices typed in the app.
  *
- * The allowance comes from the company's entitlement (shared/plans.ts): Free 20, Starter 200,
- * the rest unlimited, the trial unlimited. Firm-billed client books have no entitlement and are
- * not metered. Enforcement follows billingEnforced() like every other plan gate.
+ * The allowance comes from the company's entitlement (shared/plans.ts): Starter 200, the rest
+ * unlimited, the trial unlimited (there is no Free plan). A company past its trial with no plan is
+ * read-only (402 PLAN_REQUIRED), the same refusal the route-level lock gives. Firm-billed client
+ * books have no entitlement and are not metered. Enforcement follows billingEnforced() like every
+ * other plan gate.
  */
 import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
@@ -151,6 +153,16 @@ export async function claimInvoiceSlot(
   if (!billingEnforced()) return { replayOf: null };
   const ent = await companyEntitlement(companyId, now, tx);
   if (ent === null) return { replayOf: null }; // firm-billed client books are not plan-metered
+  if (ent.state === "expired") {
+    // Background paths (recurring generation, API and connector drafts) reach here without the
+    // route-level lock: the read-only rule applies to them as well.
+    throw new DomainError(
+      "PLAN_REQUIRED",
+      402,
+      { companyId },
+      "Your free trial has ended. Choose and activate a paid plan to make changes. Your data is saved."
+    );
+  }
   const limit = ent.limits.maxInvoicesPerMonth;
   if (limit === UNLIMITED) return { replayOf: null };
 

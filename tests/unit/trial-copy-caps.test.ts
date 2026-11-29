@@ -1,7 +1,7 @@
 /**
  * Trial copy must not promise more than TRIAL_LIMITS gives (shared/plans.ts): broad standalone
  * claims state the caps, nothing about the trial says "every/all/full/unlimited" without them, and
- * the post-trial state is the Free package. Reads the locale catalogs, which are the copy itself.
+ * the expired state is called read-only. Reads the locale catalogs, which are the copy itself.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -84,9 +84,9 @@ describe("trial copy states the trial's real limits", () => {
     expect(names).toEqual(["companies", "credits", "storage"]);
   });
 
-  it("labels the post-trial state Free (A1: the trial ends on the Free package, not a lock)", () => {
-    expect(messages("en")["pages.subscriptionStateReadOnly"]).toBe("Free");
-    expect(messages("ar")["pages.subscriptionStateReadOnly"]).toBe("مجانية");
+  it("labels the expired state read-only", () => {
+    expect(messages("en")["pages.subscriptionStateReadOnly"]).toBe("Read-only");
+    expect(messages("ar")["pages.subscriptionStateReadOnly"]).toBe("للقراءة فقط");
   });
 
   it("keeps the same EN and AR keys and placeholders in the trial catalogs", () => {

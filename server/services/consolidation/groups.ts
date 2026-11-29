@@ -16,6 +16,12 @@ import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../../db";
 import { storage } from "../../storage";
 import { DomainError } from "../../errors";
+import { billingEnforced } from "../../middleware/featureGate";
+import {
+  assertTrialAccess,
+  bypassesTrialLock,
+  companyTrialLocked,
+} from "../../middleware/trialAccessPolicy";
 import {
   accounts,
   companies,
@@ -104,6 +110,9 @@ export async function assertCanViewGroup(
       "You need access to every company in the group to view it"
     );
   }
+  await Promise.all(
+    [...new Set([group.parentCompanyId, ...ids])].map((id) => assertTrialAccess(id, user))
+  );
   return group;
 }
 
@@ -128,7 +137,17 @@ export async function assertCanManageGroup(
 export async function listGroupsForUser(user: Express.User) {
   const userId = user.id;
   const mine = await storage.getCompaniesByUserId(userId);
-  const companyIds = new Set<string>(mine.map((c) => c.id));
+  const lockedIds =
+    billingEnforced() && !bypassesTrialLock(user)
+      ? new Set(
+          (
+            await Promise.all(
+              mine.map(async ({ id }) => ((await companyTrialLocked(id)) ? id : null))
+            )
+          ).filter(Boolean)
+        )
+      : new Set();
+  const companyIds = new Set<string>(mine.map((c) => c.id).filter((id) => !lockedIds.has(id)));
   if (!companyIds.size) return [];
   const groups = await db
     .select()
@@ -137,6 +156,7 @@ export async function listGroupsForUser(user: Express.User) {
   const out = [];
   for (const g of groups) {
     const ids = await memberIds(g.id);
+    if (ids.some((id) => lockedIds.has(id))) continue;
     let canView = true;
     for (const id of ids) {
       if (!(await storage.hasCompanyAccess(userId, id))) {
@@ -286,6 +306,7 @@ export async function addMember(args: {
       "Adding a company to a group needs the company settings permission on that company"
     );
   }
+  await assertTrialAccess(args.companyId, args.user);
   assertDates(args.effectiveFrom, args.effectiveTo);
   const existing = await db
     .select({ id: companyGroupMembers.id })

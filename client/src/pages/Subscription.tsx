@@ -3,7 +3,7 @@ import { PlanCard } from "@/components/marketing/PlanCard";
 import { Segmented } from "@/components/marketing/Segmented";
 import {
   COMPARE_GROUPS,
-  PAID_PLANS,
+  PLANS,
   YEARLY_SAVE_PERCENT,
   planNameKey,
   type BillingCycle,
@@ -12,7 +12,7 @@ import {
 } from "@/components/marketing/plans";
 import { SettingsLayout } from "@/components/layout/SettingsLayout";
 import { T } from "@/components/layout/T";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatMessage, useI18n, useTranslation } from "@/lib/i18n";
 import { usePlanChoiceActions, useSubscription, type ChosenPlan } from "@/hooks/useSubscription";
@@ -308,6 +308,7 @@ export default function Subscription() {
     entitlement,
     planState,
     trial,
+    trialLocked,
     planLoading,
     loadError,
     isPaused,
@@ -326,7 +327,7 @@ export default function Subscription() {
     const id = new URLSearchParams(window.location.search).get("choose");
     return isPaidPlanId(id) ? id : null;
   });
-  const inTrialFlow = (planState === "trial" || planState === "free") && !checkoutAvailable;
+  const inTrialFlow = (planState === "trial" || planState === "expired") && !checkoutAvailable;
   const { companyId, isLoading: companyLoading } = useDefaultCompany();
   const { can } = useCompanyPermission();
   const { toast } = useToast();
@@ -334,8 +335,7 @@ export default function Subscription() {
   const canManageBilling = can("billing.manage");
   const hasStripeSubscription = Boolean(subscription?.stripeSubscriptionId);
   /** The paid plan the company is on (null during the trial and after it). */
-  const activePlanId = planState === "active" ? (entitlement?.planId ?? null) : null;
-  const paidPlan: PaidPlanId | null = isPaidPlanId(activePlanId) ? activePlanId : null;
+  const paidPlan: PaidPlanId | null = planState === "active" ? (entitlement?.planId ?? null) : null;
 
   const planMutation = useMutation({
     mutationFn: ({ planId, companyId }: { planId: PaidPlanId; companyId: string | undefined }) => {
@@ -441,7 +441,7 @@ export default function Subscription() {
   };
 
   const phase = planPhase({
-    trialEnded: planState === "free",
+    trialEnded: planState === "expired",
     chosen: !!chosenPlan,
     activationRequestedAt,
   });
@@ -450,13 +450,13 @@ export default function Subscription() {
   const statusTitle =
     planState === "trial"
       ? formatMessage(t["pages.subscriptionTrialOf"], { plan: t[planNameKey(TOP_PLAN_ID)] })
-      : planState === "free"
-        ? t[planNameKey("free")]
-        : activePlanId
-          ? t[planNameKey(activePlanId)]
+      : planState === "expired"
+        ? t["pages.subscriptionNoPlan"]
+        : paidPlan
+          ? t[planNameKey(paidPlan)]
           : t["pages.subscriptionFirmBilled"];
 
-  const Layout = SettingsLayout;
+  const Layout = trialLocked ? Fragment : SettingsLayout;
   return (
     <Layout>
       <div className="space-y-6">
@@ -475,7 +475,7 @@ export default function Subscription() {
           />
         ) : null}
 
-        {planState === "free" ? (
+        {planState === "expired" ? (
           <Alert
             tone="warning"
             icon={Lock}
@@ -518,7 +518,7 @@ export default function Subscription() {
                   <Badge dot variant="info">
                     {t["pages.subscriptionStateTrial"]}
                   </Badge>
-                ) : planState === "free" ? (
+                ) : planState === "expired" ? (
                   <Badge dot variant="warning">
                     {t["pages.subscriptionStateReadOnly"]}
                   </Badge>
@@ -568,13 +568,13 @@ export default function Subscription() {
                   </p>
                 </>
               ) : null}
-              {planState === "free" ? (
+              {planState === "expired" ? (
                 <p className="text-muted-foreground">
                   {
                     t[
                       phase.choice === "none"
-                        ? "pages.subscriptionFreeExplain"
-                        : "pages.subscriptionFreeChosen"
+                        ? "pages.subscriptionExpiredExplain"
+                        : "pages.subscriptionExpiredSafe"
                     ]
                   }
                 </p>
@@ -606,7 +606,7 @@ export default function Subscription() {
                   chosenPlan={chosenPlan}
                   activationRequestedAt={activationRequestedAt ?? null}
                   endsAt={trial?.endsAt ?? entitlement?.trialEndsAt ?? null}
-                  trialEnded={planState === "free"}
+                  trialEnded={planState === "expired"}
                   canManage={canManageBilling}
                   pending={activate.isPending}
                   onActivate={() =>
@@ -745,7 +745,7 @@ export default function Subscription() {
             className="grid scroll-mt-4 items-stretch gap-4 md:grid-cols-3"
           >
             {/* Spec 3.15: the plan grid reuses the site's PlanCard; only the action differs. */}
-            {PAID_PLANS.map((plan) => {
+            {PLANS.map((plan) => {
               const isCurrent = plan.id === paidPlan;
               const planName = t[planPhraseKey(plan.id)];
               const isChosen = inTrialFlow && chosenPlan?.planId === plan.id;
@@ -867,7 +867,7 @@ export default function Subscription() {
                     <th className="py-3 pe-4 text-start font-medium text-muted-foreground">
                       <T k="pageLabels.feature" />
                     </th>
-                    {PAID_PLANS.map((plan) => (
+                    {PLANS.map((plan) => (
                       <th key={plan.id} className="px-4 py-3 text-center font-medium">
                         {t[planNameKey(plan.id)]}
                       </th>
@@ -878,7 +878,7 @@ export default function Subscription() {
                   {COMPARE_GROUPS.flatMap((g) => g.rows).map((row) => (
                     <tr key={row.key} className="border-b last:border-0">
                       <td className="py-3 pe-4 text-muted-foreground">{t[row.key]}</td>
-                      {PAID_PLANS.map((plan) => (
+                      {PLANS.map((plan) => (
                         <td key={plan.id} className="px-4 py-3 text-center">
                           <CompareCell cell={row.cells[plan.id]} unit={row.unit} />
                         </td>

@@ -57,9 +57,9 @@ describe("R20-10 NR-only surfaces are firm-gated", () => {
       [companyId]
     );
 
-    // A1: a company past its trial is on Free, not locked: its history stays readable.
-    const afterTrial = await staff.as.get(path);
-    expect(afterTrial.status, afterTrial.text).toBe(200);
+    const locked = await staff.as.get(path);
+    expect(locked.status, locked.text).toBe(402);
+    expect(locked.body).toMatchObject({ code: "PLAN_REQUIRED", companyId });
   });
 
   it("refuses a customer on document requirement and chasing APIs of their own company", async () => {

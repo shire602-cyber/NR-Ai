@@ -110,11 +110,11 @@ function stateFor(name: PhaseName): Record<string, unknown> {
     isLoading: false,
     enforcement: true,
     checkoutAvailable: false,
-    planState: ended ? "free" : "trial",
+    planState: ended ? "expired" : "trial",
     isReadOnly: ended,
     entitlement: {
-      state: ended ? "free" : "trial",
-      planId: ended ? "free" : "enterprise",
+      state: ended ? "expired" : "trial",
+      planId: ended ? null : "enterprise",
       storedPlanId: "free",
       features: ended ? {} : planFeatures("enterprise"),
       limits: TRIAL_LIMITS,
@@ -295,8 +295,8 @@ describe.each(["en", "ar"] as const)("trial banner states (%s)", (locale) => {
     expect(el.getAttribute("data-trial-state")).toBe("ended");
     expect(text(el)).toContain(
       L(
-        "You are on the Free package: 20 invoices a month",
-        "أنت الآن على الباقة المجانية: 20 فاتورة شهريًا"
+        "read-only until you choose and activate a paid plan",
+        "للقراءة فقط حتى تختار خطة مدفوعة وتفعّلها"
       )
     );
     expect(q("trial-contact-us")!.textContent).toBe(L("Choose a plan", "اختر خطة"));
@@ -306,9 +306,9 @@ describe.each(["en", "ar"] as const)("trial banner states (%s)", (locale) => {
   it("ended + chosen: a true past tense, no 'stays open until', one 'Activate' and no 'Choose a plan'", async () => {
     const el = await banner("ended-chosen");
     const body = text(el);
-    expect(body).toContain(L("Your trial ended on", "انتهت تجربتك في"));
+    expect(body).toContain(L("Your trial ended on", "انتهت فترتك التجريبية في"));
     expect(body).toContain(
-      L("on the Free package until Professional is activated", "على الباقة المجانية حتى يتم تفعيل")
+      L("read-only until Professional is activated", "حتى تفعيل الخطة الاحترافية")
     );
     expect(body).not.toContain(L("stays open", "مفتوحة"));
     expect(body).not.toContain(L("Choose a plan", "اختر خطة"));
@@ -329,10 +329,7 @@ describe.each(["en", "ar"] as const)("trial banner states (%s)", (locale) => {
       )
     );
     expect(body).toContain(
-      L(
-        "stay on the Free package until we activate your plan",
-        "تبقى على الباقة المجانية حتى نفعّل خطتك"
-      )
+      L("stays read-only until we activate your plan", "للقراءة فقط حتى نفعّل خطتك")
     );
     expect(body).not.toContain(L("Activate Professional", "فعّل الخطة الاحترافية"));
     expect(el.querySelectorAll("a, button")).toHaveLength(1);
@@ -349,12 +346,15 @@ describe.each(["en", "ar"] as const)("trial lock screen and plan-limit dialog (%
   const cases = [
     {
       name: "ended-none" as const,
-      body: L("Choose and activate a paid plan to do more.", "اختر خطة مدفوعة وفعّلها للمزيد."),
+      body: L(
+        "Choose and activate a paid plan to make changes.",
+        "اختر خطة مدفوعة وفعّلها لإجراء تغييرات."
+      ),
       cta: L("Choose a plan", "اختر خطة"),
     },
     {
       name: "ended-chosen" as const,
-      body: L("Activate Professional to do more.", "فعّل الخطة الاحترافية للمزيد."),
+      body: L("Activate Professional to make changes.", "فعّل الخطة الاحترافية لإجراء تغييرات."),
       cta: L("Activate Professional", "فعّل الخطة الاحترافية"),
     },
     {
@@ -421,7 +421,7 @@ describe.each(["en", "ar"] as const)("trial lock screen and plan-limit dialog (%
       const body = text(dialog);
       if (name === "ended-none") {
         expect(body).toContain(
-          L("Choose and activate a paid plan to do more.", "اختر خطة مدفوعة وفعّلها")
+          L("Choose and activate a paid plan to make changes.", "اختر خطة مدفوعة وفعّلها")
         );
       } else {
         expect(body).not.toContain(L("Choose a plan", "اختر خطة"));
@@ -431,7 +431,7 @@ describe.each(["en", "ar"] as const)("trial lock screen and plan-limit dialog (%
         expect(action.textContent).toBe(cta);
       }
       if (name === "ended-chosen") {
-        expect(body).toContain(L("Activate Professional to do more", "فعّل الخطة الاحترافية"));
+        expect(body).toContain(L("Activate Professional to make changes", "فعّل الخطة الاحترافية"));
       }
       if (name === "ended-requested") {
         expect(body).toContain(L("Activation requested on", "طُلب التفعيل في"));
@@ -553,8 +553,8 @@ describe.each(["en", "ar"] as const)("Settings > Billing states (%s)", (locale) 
     const block = q("activation-requested")!;
     expect(text(block)).toContain(
       L(
-        "You stay on the Free package until we activate your plan. Your data is saved.",
-        "تبقى على الباقة المجانية حتى نفعّل خطتك. بياناتك محفوظة."
+        "Your workspace stays read-only until we activate your plan. Your data is saved.",
+        "تبقى مساحة عملك للقراءة فقط حتى نفعّل خطتك. بياناتك محفوظة."
       )
     );
     expect(text()).not.toContain(L("stay fully open", "مفتوحة بالكامل"));
@@ -574,8 +574,8 @@ describe.each(["en", "ar"] as const)("Settings > Billing states (%s)", (locale) 
     expect(body).toContain(L("Your trial ended on", "انتهت فترتك التجريبية في"));
     expect(body).toContain(
       L(
-        "Activate Professional to do more than the Free package allows.",
-        "فعّل الخطة الاحترافية للمزيد مما تتيحه الباقة المجانية."
+        "Activate Professional to add records again.",
+        "فعّل الخطة الاحترافية لتعود إلى إضافة السجلات."
       )
     );
     expect(body).not.toContain(L("It starts after your trial ends", "تبدأ بعد انتهاء"));
@@ -667,7 +667,7 @@ describe.each(["en", "ar"] as const)("sign-up plan step (%s)", (locale) => {
 
   it("each radio's accessible name is the plan name; the description carries price and audience", async () => {
     const { PlanChoiceList } = await import("../../client/src/components/billing/PlanChoiceList");
-    const { PAID_PLANS: PLANS } = await import("../../client/src/components/marketing/plans");
+    const { PLANS } = await import("../../client/src/components/marketing/plans");
     await render(
       createElement(PlanChoiceList, {
         value: "professional",
@@ -985,10 +985,13 @@ describe("ended + no choice says choose AND activate", () => {
   it("the dashboard banner, the lock alert, the plan card and the plan block (en + ar)", async () => {
     const both = (en: string, ar: string) => ({ en, ar });
     const needles = [
-      both("activate a paid plan to do more", "وفعّلها للمزيد"),
-      both("you are on the Free package", "أنت الآن على الباقة المجانية"),
-      both("Choose and activate a paid plan to do more.", "اختر خطة مدفوعة وفعّلها للمزيد."),
-      both("Choose a plan and activate it to do more", "اختر خطة وفعّلها للمزيد"),
+      both("choose and activate a paid plan", "تختار خطة مدفوعة وتفعّلها"),
+      both("Your workspace is read-only.", "مساحة عملك للقراءة فقط."),
+      both(
+        "Choose and activate a paid plan to make changes.",
+        "اختر خطة مدفوعة وفعّلها لإجراء تغييرات."
+      ),
+      both("Choose a plan and activate it to add records again", "اختر خطة وفعّلها لتعود"),
     ];
     for (const locale of ["en", "ar"] as const) {
       await setLocale(locale);
@@ -1087,14 +1090,14 @@ describe("one trial-end rule", () => {
     );
     expect(state.endsAt).toBe(end.toISOString());
     expect(gate.trialEndsAt).toBe(state.endsAt);
-    expect(state.ended).toBe(gate.state === "free");
+    expect(state.ended).toBe(gate.state === "expired");
     expect(state.daysLeft).toBe(1);
     // Past the end both agree it ended.
     const later = new Date("2026-11-14T22:00:01Z");
     expect(trialState(start, later, TRIAL_DAYS, end)!.ended).toBe(true);
     expect(
       resolveEntitlement({ planId: "free", trialStartedAt: start, trialEndsAt: end }, later).state
-    ).toBe("free");
+    ).toBe("expired");
     // No stored end: start + TRIAL_DAYS in both.
     const dflt = trialState(start, now)!;
     expect(dflt.endsAt).toBe(new Date(start.getTime() + TRIAL_DAYS * 86400_000).toISOString());
@@ -1164,7 +1167,7 @@ describe("catalog copy", () => {
       ["pages", "pages.subscriptionBilled_monthly"],
       ["pages", "pages.subscriptionBilled_yearly"],
       ["pages", "pages.subscriptionTrialOpen"],
-      ["pages", "pages.subscriptionFreeChosen"],
+      ["pages", "pages.subscriptionExpiredSafe"],
       ["components", "components.planLockBodyChosen"],
       ["components", "components.planLimitBodyChosen"],
       ["components", "components.planUntilThenReadable"],

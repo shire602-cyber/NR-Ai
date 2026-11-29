@@ -30,7 +30,7 @@ import {
   splitCodeAndName,
 } from "../../server/services/migration-import/mappers";
 
-const TIERS = ["free", "starter", "professional", "enterprise", "practice"] as const;
+const TIERS = ["starter", "professional", "enterprise"] as const;
 
 /**
  * R20-10 / WQ7: the Pricing page is rendered in jsdom and its comparison table is read back (a
@@ -92,12 +92,12 @@ describe("WQ7 plan matrix (pricing page = server gates = shared/plans.ts)", () =
   it("[R19-05] every plan-differentiated module is on the Pricing page with the tiers the server enforces", async () => {
     const rows = await pricingRows();
     const differentiated = (Object.keys(FEATURE_MIN_PLAN) as PlanFeature[]).filter(
-      (f) => FEATURE_MIN_PLAN[f] !== "starter" && FEATURE_MIN_PLAN[f] !== "free"
+      (f) => FEATURE_MIN_PLAN[f] !== "starter"
     );
     expect(differentiated.sort()).toEqual(Object.keys(GATE_ROW_LABELS).sort());
     for (const [gate, label] of Object.entries(GATE_ROW_LABELS)) {
       const cells = rowCells(rows, label);
-      expect(cells.length, label).toBe(5);
+      expect(cells.length, label).toBe(3);
       const included = cells.map((c) => c.querySelector(".lucide-check") !== null);
       expect(centrallyGatedFeatures(), gate).toContain(gate);
       TIERS.forEach((tier, i) => {
@@ -111,11 +111,8 @@ describe("WQ7 plan matrix (pricing page = server gates = shared/plans.ts)", () =
   it("[WQ7] limit rows show the shared limits; users are unlimited on every plan", async () => {
     const rows = await pricingRows();
     const text = (label: string) => rowCells(rows, label).map((c) => c.textContent?.trim());
-    expect(text("Companies")).toEqual(["1", "1", "3", "Unlimited", "Unlimited"]);
+    expect(text("Companies")).toEqual(["1", "3", "Unlimited"]);
     expect(text("Invoices and receipts")[0]).toBe(
-      String(getTierLimits("free").maxInvoicesPerMonth)
-    );
-    expect(text("Invoices and receipts")[1]).toBe(
       String(getTierLimits("starter").maxInvoicesPerMonth)
     );
     for (const tier of TIERS) expect(getTierLimits(tier).maxUsers).toBe(-1);
@@ -153,9 +150,7 @@ describe("WQ7 plan matrix (pricing page = server gates = shared/plans.ts)", () =
   it("[R19-04] metered creates and the UAE usage month", () => {
     const m = (meth: string, p: string) =>
       matchGateRule(USAGE_LIMIT_RULES, meth, p)?.metric ?? null;
-    // A1: invoices are not metered by a route rule; the allowance is claimed in the transaction
-    // that inserts the invoice (server/services/billing/invoice-quota.ts), on every creation path.
-    expect(m("POST", "/api/companies/c1/invoices")).toBeNull();
+    expect(m("POST", "/api/companies/c1/invoices")).toBe("invoices");
     expect(m("GET", "/api/companies/c1/invoices")).toBeNull();
     expect(m("POST", "/api/companies/c1/invoices/x/payments")).toBeNull();
     expect(m("POST", "/api/companies/c1/receipts")).toBe("receipts");

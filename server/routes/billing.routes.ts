@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from "express";
+import { bypassesTrialLock } from "../middleware/trialAccessPolicy";
 import { billingCheckoutBody } from "../../shared/validators/route-bodies";
 import { parsedBody } from "../http/parsed-body";
 import { adminMiddleware, authMiddleware, requireCustomer } from "../middleware/auth";
@@ -29,12 +30,26 @@ import { z } from "zod";
 import { createLogger } from "../config/logger";
 import { errorMessage } from "../errors";
 import { TRIAL_DAYS, TRIAL_END_BEHAVIOUR, trialState, type TrialState } from "../../shared/trial";
-import { NO_PLAN_ID, PAID_PLAN_IDS, isPaidPlanId } from "../../shared/plans";
+import {
+  EINVOICE_PLAN_ID,
+  NO_PLAN_ID,
+  PAID_PLAN_IDS,
+  isCheckoutPlanId,
+  isPaidPlanId,
+} from "../../shared/plans";
+import {
+  LIFTED_CAP,
+  anchorEInvoiceSubscription,
+  internalAllowanceStatus,
+  setPerYearCap,
+} from "../services/billing/einvoice-allowance";
 import {
   activationRequestBody,
+  adminEInvoiceCapBody,
   adminSetPlanBody,
   chosenPlanBody,
   type ActivationRequestBody,
+  type AdminEInvoiceCapBody,
   type AdminSetPlanBody,
   type ChosenPlanBody,
 } from "../../shared/validators/plans";
@@ -109,6 +124,7 @@ export function registerBillingRoutes(app: Express) {
         // Plan gates follow server/middleware/featureGate.ts billingEnforced(): the client locks
         // exactly what the API refuses, and nothing while enforcement is off.
         enforcement: billingEnforced() && ent !== null,
+        trialLocked: billingEnforced() && ent?.state === "expired" && !bypassesTrialLock(req.user!),
         trialDays: TRIAL_DAYS,
         // The Upgrade button becomes "Contact us" while checkout cannot work.
         checkoutAvailable: isStripeConfigured(),
@@ -159,7 +175,7 @@ export function registerBillingRoutes(app: Express) {
   );
 
   // NR admin: set a company's plan while online checkout is not configured (the "contact us"
-  // path), or remove it ("none": trial if it has not ended, else Free). Audited.
+  // path), or remove it ("none": trial if it has not ended, else read-only). Audited.
   app.put(
     "/api/admin/companies/:companyId/plan",
     authMiddleware,
@@ -211,6 +227,9 @@ export function registerBillingRoutes(app: Express) {
       if (isPaidPlanId(body.planId)) {
         await onPlanActivated(companyId, body.planId, body.billingCycle ?? null);
       }
+      // The E-invoicing package is annual: its internal document safeguard counts subscription
+      // years from the day it was first activated (carry-over of unused documents needs the anchor).
+      if (body.planId === EINVOICE_PLAN_ID) await anchorEInvoiceSubscription(companyId);
       const after = await companyEntitlement(companyId);
       await recordAudit({
         userId: req.user!.id,
@@ -236,6 +255,50 @@ export function registerBillingRoutes(app: Express) {
         storedPlanId: after?.storedPlanId ?? planId,
         trialEndsAt: after?.trialEndsAt ?? null,
       });
+    })
+  );
+
+  // NR admin only: the internal e-invoice document cap of a company on the E-invoicing package.
+  // Never reachable by a tenant and never shown to one; every change is audited with its reason.
+  app.get(
+    "/api/admin/companies/:companyId/einvoice-cap",
+    authMiddleware,
+    adminMiddleware,
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      if (!zUuid.safeParse(companyId).success || !(await storage.getCompany(companyId))) {
+        return res.status(404).json({ message: "Company not found", code: "NOT_FOUND" });
+      }
+      res.set("Cache-Control", "private, no-store").json({
+        companyId,
+        status: await internalAllowanceStatus(companyId),
+      });
+    })
+  );
+  app.put(
+    "/api/admin/companies/:companyId/einvoice-cap",
+    authMiddleware,
+    adminMiddleware,
+    strictBody(adminEInvoiceCapBody),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      if (!zUuid.safeParse(companyId).success || !(await storage.getCompany(companyId))) {
+        return res.status(404).json({ message: "Company not found", code: "NOT_FOUND" });
+      }
+      const body = parsedBody<AdminEInvoiceCapBody>(req);
+      const next = body.lift === true ? LIFTED_CAP : (body.perYear ?? null);
+      const { previous, current } = await setPerYearCap(companyId, next);
+      await recordAudit({
+        userId: req.user!.id,
+        companyId,
+        action: "billing.einvoice_cap_set",
+        entityType: "subscription",
+        entityId: companyId,
+        before: { perYear: previous },
+        after: { perYear: current, lifted: body.lift === true, reason: body.reason },
+        req,
+      });
+      res.json({ companyId, perYear: current, lifted: body.lift === true });
     })
   );
 
@@ -462,8 +525,14 @@ export function registerBillingRoutes(app: Express) {
           .json({ message: "planId and billingCycle are required", code: "PLAN_REQUIRED_FIELDS" });
       }
 
-      if (!(PAID_PLAN_IDS as readonly string[]).includes(planId)) {
+      if (!isCheckoutPlanId(planId)) {
         return res.status(400).json({ message: "Invalid plan", code: "INVALID_PLAN" });
+      }
+      // The E-invoicing package is sold per year only.
+      if (planId === EINVOICE_PLAN_ID && billingCycle !== "yearly") {
+        return res
+          .status(400)
+          .json({ message: "This package is billed yearly", code: "INVALID_BILLING_CYCLE" });
       }
 
       if (!["monthly", "yearly"].includes(billingCycle)) {

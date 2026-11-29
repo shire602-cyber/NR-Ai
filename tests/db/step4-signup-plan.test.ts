@@ -251,7 +251,7 @@ describe("STEP4 gates ignore the choice", () => {
     expect([402, 403]).not.toContain(hooks.status);
   });
 
-  it("[STEP4-gates-after-trial] after the trial the company is on Free (writes within the allowance) and the chosen plan is still reported", async () => {
+  it("[STEP4-gates-after-trial] after the trial, writes are 402 and the chosen plan is still reported", async () => {
     setEnforcement("true");
     const { tenant: t } = await signUp("S4after", {
       plan: "professional",
@@ -263,11 +263,12 @@ describe("STEP4 gates ignore the choice", () => {
       date: today(),
       lines: [{ description: "Item", quantity: 1, unitPrice: 10, vatRate: 5 }],
     });
-    expect(inv.status, inv.text).toBe(200);
+    expect(inv.status).toBe(402);
+    expect(inv.body.code).toBe("PLAN_REQUIRED");
     const list = await t!.as.get(`/api/companies/${t!.company.id}/invoices`);
     expect(list.status).toBe(200);
     const sub = await t!.as.get(subUrl(t!));
-    expect(sub.body.entitlement.state).toBe("free");
+    expect(sub.body.entitlement.state).toBe("expired");
     expect(sub.body.entitlement.chosenPlan).toMatchObject({ planId: "professional" });
   });
 });
@@ -546,13 +547,11 @@ describe("STEP4 trial reminders", () => {
       [ended!.company.id]
     );
     expect(expiryEmail.text_body).toContain(
-      "Your data is kept safe and stays available. Choose and activate a paid plan for more than the Free allowance."
+      "Your data is kept safe. You can access it again once you choose and activate a paid plan."
     );
-    expect(expiryEmail.text_body).toContain("Your company is on the Free package");
     expect(expiryEmail.text_body).toContain(
-      "تبقى بياناتك محفوظة بأمان ومتاحة. اختر خطة مدفوعة وفعّلها للحصول على أكثر من حصة الباقة المجانية."
+      "تبقى بياناتك محفوظة بأمان. يمكنك الوصول إليها مجددًا بعد اختيار خطة مدفوعة وتفعيلها."
     );
-    expect(expiryEmail.text_body).not.toMatch(/locked|مقفلة/);
     expect(expiryEmail.text_body).not.toMatch(/safe and readable|آمنة ومقروءة/);
 
     await sendTrialReminders(new Date());
@@ -607,7 +606,7 @@ describe("STEP4 finisher: the plan emails, the admin queue and the day key", () 
       [companyId, like]
     );
 
-  it("[STEP4-fix-email-ended] after the trial the customer email says the Free package applies, never 'stays open until <past date>' (en + ar)", async () => {
+  it("[STEP4-fix-email-ended] after the trial the customer email says the workspace is locked, never 'stays open until <past date>' (en + ar)", async () => {
     const { tenant: t } = await signUp("S4fixend", {
       plan: "professional",
       billingCycle: "monthly",
@@ -616,13 +615,9 @@ describe("STEP4 finisher: the plan emails, the admin queue and the day key", () 
     const res = await t!.as.post(activateUrl(t!), {});
     expect(res.status, res.text).toBe(202);
     const customer = (await mailText(t!.company.id, "plan-activation:%:customer"))[0];
-    expect(customer.text_body).toContain(
-      "You are on the Free package (20 invoices a month) until we activate your plan."
-    );
+    expect(customer.text_body).toContain("Your workspace is locked until we activate your plan.");
     expect(customer.text_body).not.toContain("stay fully open until");
-    expect(customer.text_body).toContain(
-      "تبقى على الباقة المجانية (20 فاتورة شهريًا) حتى نفعّل خطتك"
-    );
+    expect(customer.text_body).toContain("تبقى مساحة عملك مقفلة حتى نفعّل خطتك");
     expect(customer.text_body).not.toContain("تبقى دفاترك مفتوحة بالكامل");
     // The Arabic plan phrase agrees with the noun (the email said "الخطة المبتدئ" before).
     expect(customer.text_body).toContain("استلمنا طلب تفعيل الخطة الاحترافية");

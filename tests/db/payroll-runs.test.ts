@@ -616,9 +616,8 @@ describe("leave (R09-15)", () => {
       expect((await owner.as.get(`${base}/payroll/leave-types`)).status).toBe(200);
       expect((await owner.as.get(`/api/employees/${employee.id}/leave-balances`)).status).toBe(200);
       const blocked = await owner.as.post(sifPath, {});
-      // Payroll is outside the Free package: read-only (403 TIER_LOCKED), nothing changed.
-      expect(blocked.status, blocked.text).toBe(403);
-      expect(blocked.body.code).toBe("TIER_LOCKED");
+      expect(blocked.status, blocked.text).toBe(402);
+      expect(blocked.body.code).toBe("PLAN_REQUIRED");
       expect(await storedSif()).toEqual(before.sif);
       expect(await leaveTypes()).toEqual(before.leave);
     } finally {

@@ -75,6 +75,23 @@ export const CORE_ROW_MODULES = [
   "reminder-settings",
 ] as const;
 
+/**
+ * The modules inside the core lists above that the E-invoicing package keeps (they hold the
+ * customers, suppliers, items and sales documents an e-invoice strictly needs). The server gates
+ * them on the `einvoiceCore` feature, which every plan and the package include, and gates the
+ * rest of the core on `bookkeeping`, which the package does not include.
+ */
+export const EINVOICE_CORE_COMPANY_MODULES = [
+  "invoices",
+  "credit-notes",
+  "debit-notes",
+  "customer-contacts",
+  "vendors",
+  "products",
+] as const;
+
+export const EINVOICE_CORE_ROW_MODULES = ["invoices", "credit-notes", "products"] as const;
+
 export type CoreGatedModule =
   | (typeof CORE_COMPANY_MODULES)[number]
   | (typeof CORE_ROW_MODULES)[number];
