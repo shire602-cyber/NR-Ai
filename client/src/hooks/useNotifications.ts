@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { Socket } from "socket.io-client";
-import { getAuthHeaders } from "@/lib/auth";
+import { getAuthHeaders, refreshSession } from "@/lib/auth";
 import { API_BASE_URL, apiUrl } from "@/lib/api";
 import { useCurrentUser } from "./useCurrentUser";
 
@@ -74,20 +74,41 @@ export function useNotifications(): UseNotificationsReturn {
       // password change). Retry once; the handshake re-validates the cookie, so a revoked
       // client gets connect_error and stops. The flag resets only after a good connect.
       let retried = false;
+      let refreshedForError = false;
       socket.on("connect", () => {
         retried = false;
+        refreshedForError = false;
         setIsConnected(true);
       });
       socket.on("disconnect", (reason) => {
         setIsConnected(false);
         if (reason === "io server disconnect" && !retried && !cancelled) {
           retried = true;
-          // No session refresh here: rotation has reuse detection and there is no cross-tab
-          // lock, so every tab refreshing at once would log the user out everywhere.
+          // No refresh here; an expired token surfaces as connect_error (handled below).
           setTimeout(() => {
             if (!cancelled) socket.connect();
           }, 1000);
         }
+      });
+
+      // An expired access token fails the handshake with connect_error. Refresh once per burst
+      // (refreshSession is cross-tab safe) and reconnect; the flag resets after a good connect.
+      socket.on("connect_error", (err: Error) => {
+        setIsConnected(false);
+        if (refreshedForError || cancelled) return;
+        if (!/invalid token|authentication required/i.test(err?.message ?? "")) return;
+        refreshedForError = true;
+        setTimeout(() => {
+          if (cancelled) return;
+          void refreshSession()
+            .catch(() => false)
+            .then((ok) => {
+              if (cancelled) return;
+              // A failed refresh does not reconnect; re-arm so a later expiry can refresh again.
+              if (ok) socket.connect();
+              else refreshedForError = false;
+            });
+        }, 1000);
       });
 
       socket.on("notification:new", (notification: AppNotification) => {

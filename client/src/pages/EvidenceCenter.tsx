@@ -212,7 +212,10 @@ export default function EvidenceCenter() {
       {
         id: "refund",
         label: t["evidenceCenter.metric.refund"],
-        value: formatCurrency(data.totals.refundExposure, "AED", locale),
+        value:
+          data.totals.refundExposure === null
+            ? "-"
+            : formatCurrency(data.totals.refundExposure, "AED", locale),
         detail: t["evidenceCenter.metric.refundDetail"],
       },
       {

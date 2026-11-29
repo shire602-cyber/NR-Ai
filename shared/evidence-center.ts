@@ -149,12 +149,13 @@ export interface EvidenceCenterResponse {
   };
   readinessScore: number;
   totals: {
-    vatOutputAmount: number;
-    vatOutputVat: number;
-    vatInputAmount: number;
-    vatInputVat: number;
-    vatNetPayable: number;
-    refundExposure: number;
+    vatOutputAmount: number | null;
+    vatOutputVat: number | null;
+    vatInputAmount: number | null;
+    vatInputVat: number | null;
+    /** VAT 201 Box 14 from the engine; null when the engine figure is absent. */
+    vatNetPayable: number | null;
+    refundExposure: number | null;
     salesEvidenceAmount: number;
     purchaseEvidenceAmount: number;
     corporateTaxPayable: number;

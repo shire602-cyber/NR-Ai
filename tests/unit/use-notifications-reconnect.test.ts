@@ -84,10 +84,56 @@ describe("useNotifications reconnect", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it("never refreshes the session on reconnect", async () => {
+  it("does not refresh on a plain server disconnect", async () => {
     act(() => handlers.disconnect("io server disconnect"));
     await tick();
     expect(connect).toHaveBeenCalledTimes(1);
     expect(refreshSession).not.toHaveBeenCalled();
+  });
+
+  it("T-082: refreshes once after an auth connect_error, reconnects, and does not loop", async () => {
+    act(() => handlers.connect_error(new Error("Invalid token")));
+    await tick();
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+
+    // The reconnect fails again within the same burst: no second refresh, no second connect.
+    act(() => handlers.connect_error(new Error("Invalid token")));
+    await tick();
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(connect).toHaveBeenCalledTimes(1);
+
+    // A good connect ends the burst; a later expiry may refresh again.
+    act(() => handlers.connect());
+    act(() => handlers.connect_error(new Error("Authentication required")));
+    await tick();
+    expect(refreshSession).toHaveBeenCalledTimes(2);
+    expect(connect).toHaveBeenCalledTimes(2);
+  });
+
+  it("T-082: ignores connect_error that is not auth expiry, and does not connect when refresh fails", async () => {
+    act(() => handlers.connect_error(new Error("Not allowed by CORS")));
+    await tick();
+    expect(refreshSession).not.toHaveBeenCalled();
+
+    refreshSession.mockResolvedValueOnce(false);
+    act(() => handlers.connect_error(new Error("Invalid token")));
+    await tick();
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("T-082: a failed refresh does not reconnect and re-arms the flag", async () => {
+    refreshSession.mockRejectedValueOnce(new Error("network"));
+    act(() => handlers.connect_error(new Error("Invalid token")));
+    await tick();
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
+
+    // Re-armed: a later genuine expiry may refresh again, once.
+    act(() => handlers.connect_error(new Error("Invalid token")));
+    await tick();
+    expect(refreshSession).toHaveBeenCalledTimes(2);
+    expect(connect).toHaveBeenCalledTimes(1);
   });
 });

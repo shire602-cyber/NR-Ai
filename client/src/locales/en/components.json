@@ -677,6 +677,7 @@
   "components.srv.evidence.workflow.refundPack.description": "Builds a refund-ready support pack from input VAT rows, attachments, and evidence gaps.",
   "components.srv.evidence.workflow.refundPack.metric": "AED {amount} refund exposure",
   "components.srv.evidence.workflow.refundPack.noExposure": "No refund exposure",
+  "components.srv.evidence.workflow.refundPack.notComputed": "Not computed: no VAT figure for this period",
   "components.srv.evidence.workflow.refundPack.bullet.inputRows": "{count} approved input VAT row(s)",
   "components.srv.evidence.workflow.refundPack.bullet.gaps": "{count} refund evidence gap(s)",
   "components.srv.evidence.workflow.refundPack.bullet.certs": "{count} tax certificate document(s) in vault",

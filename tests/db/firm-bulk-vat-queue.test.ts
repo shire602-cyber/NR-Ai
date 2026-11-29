@@ -2,9 +2,22 @@
  * T-058: the firm bulk VAT queue reads computeVat201 (credit notes, zero-rated supplies, posted
  * receipts) instead of summing invoice/receipt headers, and shows a refund as a negative amount.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { summariseVatQueue } from "../../shared/vat-queue-totals";
 import { useHarness, type Tenant } from "./harness";
+
+// Companies listed here make the VAT engine throw, to exercise the "could not be computed" path.
+const failIds = vi.hoisted(() => new Set<string>());
+vi.mock("../../server/tax/vat-engine", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../server/tax/vat-engine")>();
+  return {
+    ...real,
+    computeVat201: (...args: Parameters<typeof real.computeVat201>) => {
+      if (failIds.has(args[0].companyId)) return Promise.reject(new Error("engine failure"));
+      return real.computeVat201(...args);
+    },
+  };
+});
 
 const h = useHarness();
 const FROM = "2026-04-01";
@@ -57,6 +70,78 @@ async function postReceipt(owner: Tenant, companyId: string, amount: number, vat
     paymentAccountId: await accountId(companyId, "1020"),
   });
   expect(p.status, p.text).toBe(200);
+}
+
+/** A return on the representative; with `memberIds` it carries the frozen group filing scope. */
+async function groupReturn(
+  owner: Tenant,
+  repId: string,
+  groupId: string | null,
+  memberIds: string[] | null,
+  from: string,
+  to: string,
+  status: string,
+  amends: string | null = null
+) {
+  const snapshot =
+    groupId && memberIds
+      ? {
+          filingVatGroup: {
+            groupId,
+            name: "VAT Group",
+            groupTrn: "100000000000029",
+            memberIds: memberIds.map((m) => m.toLowerCase()).sort(),
+            provenance: "recorded",
+            memberAuthority: "settings.company",
+          },
+        }
+      : null;
+  const rows = await h.sql<{ id: string }>(
+    `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, vat_group_id,
+                              created_by, reconciliation_snapshot, amends_return_id)
+     VALUES ($1, $2::date, $3::date, ($3::date + 28), $4, $5, $6, $7::jsonb, $8) RETURNING id`,
+    [
+      repId,
+      from,
+      to,
+      status,
+      groupId,
+      owner.user.id,
+      snapshot ? JSON.stringify(snapshot) : null,
+      amends,
+    ]
+  );
+  return rows[0].id;
+}
+
+async function makeGroup(owner: Tenant, rep: string, members: string[]) {
+  const [group] = await h.sql<{ id: string }>(
+    `INSERT INTO vat_groups (representative_company_id, name, group_trn, created_by)
+     VALUES ($1, 'VAT Group', '100000000000029', $2) RETURNING id`,
+    [rep, owner.user.id]
+  );
+  for (const m of [rep, ...members]) {
+    await h.sql("INSERT INTO vat_group_members (group_id, company_id) VALUES ($1, $2)", [
+      group.id,
+      m,
+    ]);
+  }
+  return group.id;
+}
+
+type GroupState = { companyId: string | null; companyName: string | null; status: string | null };
+async function memberRow(owner: Tenant, companyId: string, period?: string) {
+  const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+    companyIds: [companyId],
+    ...(period ? { period } : {}),
+  });
+  expect(q.status, q.text).toBe(200);
+  return q.body[0] as {
+    status: string;
+    periodFrom: string;
+    periodTo: string;
+    filedByGroup: GroupState | null;
+  };
 }
 
 async function queueRow(owner: Tenant, companyId: string) {
@@ -237,9 +322,16 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
       memberA,
       memberB,
     ]);
-    // Member A invoices member B (an intra-group supply); the outsider has its own sale.
-    await issueInvoice(owner, memberA, { unitPrice: 1000, vatRate: 5 });
+    // Member A invoices member B (an intra-group supply: the customer TRN is B's own TRN, which
+    // the standalone figure still counts); the outsider has its own sale.
+    await h.sql(`UPDATE companies SET trn_vat_number = '100000000000011' WHERE id = $1`, [memberB]);
+    const intraInvoice = await issueInvoice(owner, memberA, { unitPrice: 1000, vatRate: 5 });
+    await h.sql(`UPDATE invoices SET customer_trn = '100000000000011' WHERE id = $1`, [
+      intraInvoice,
+    ]);
     await issueInvoice(owner, outsider, { unitPrice: 1000, vatRate: 5 });
+    // The group return for Q2 2026 is submitted on the representative (member A); B has none.
+    await groupReturn(owner, memberA, group.id, [memberA, memberB], FROM, TO, "submitted");
 
     const q = await owner.as.post("/api/firm/bulk/vat-queue", {
       companyIds: [memberA, memberB, outsider],
@@ -249,7 +341,9 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     const rows = q.body as Array<{
       companyId: string;
       vatGroupMember: boolean;
-      vatPayable: number;
+      vatPayable: number | null;
+      status: string;
+      filedByGroup: { companyId: string; companyName: string; status: string } | null;
     }>;
     const byId = new Map(rows.map((r) => [r.companyId, r]));
     expect(byId.get(memberA)!.vatGroupMember).toBe(true);
@@ -258,9 +352,241 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     // Standalone figure is still shown on the member's row.
     expect(byId.get(memberA)!.vatPayable).toBe(50);
 
+    // Member B shows "filed by group" with the representative's name and its status for the SAME
+    // period (submitted), not its own "none". The representative and the outsider are not.
+    expect(byId.get(memberB)!.status).toBe("none");
+    expect(byId.get(memberB)!.filedByGroup).toEqual({
+      companyId: memberA,
+      companyName: "VatQ Group A",
+      status: "submitted",
+    });
+    expect(byId.get(memberA)!.filedByGroup).toBeNull();
+    expect(byId.get(outsider)!.filedByGroup).toBeNull();
+
+    // A period with no group return is not filed by group.
+    const other = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [memberB],
+      period: "Q1 2026",
+    });
+    expect(other.status, other.text).toBe(200);
+    expect(other.body[0].filedByGroup).toBeNull();
+    expect(other.body[0].status).toBe("none");
+
+    // Group members (representative and member) stay out of the money totals; the intra-group
+    // supply is not counted twice.
     const totals = summariseVatQueue(rows);
     expect(totals.groupExcluded).toBe(2);
+    expect(totals.leftOut).toBe(0);
     expect(totals.totalVatPayable).toBe(50); // the outsider only
     expect(totals.totalVatRefund).toBe(0);
+  });
+
+  it("does not expose a representative outside the firm's clients", async () => {
+    const owner = await h.createTenant({ name: "VatQ Scope Firm", firmRole: "firm_owner" });
+    // A plain tenant company: not one of the firm's clients.
+    const other = await h.createTenant({ name: "VatQ Other Tenant" });
+    const member = await firmClient(owner, "VatQ Scope Member");
+    const foreignRep = other.company.id;
+    const [group] = await h.sql<{ id: string }>(
+      `INSERT INTO vat_groups (representative_company_id, name, group_trn, created_by)
+       VALUES ($1, 'VAT Group', '100000000000037', $2) RETURNING id`,
+      [foreignRep, other.user.id]
+    );
+    await h.sql("INSERT INTO vat_group_members (group_id, company_id) VALUES ($1, $2), ($1, $3)", [
+      group.id,
+      foreignRep,
+      member,
+    ]);
+    await groupReturn(other, foreignRep, group.id, [foreignRep, member], FROM, TO, "filed");
+    const row = await queueRow(owner, member);
+    expect(row.vatGroupMember).toBe(true);
+    // Filed by group, but the representative is not the firm's client: nameless state.
+    expect((row as { filedByGroup: unknown }).filedByGroup).toEqual({
+      companyId: null,
+      companyName: null,
+      status: null,
+    });
+  });
+
+  it("does not call a period filed by group when the member joined after the standalone filing", async () => {
+    const owner = await h.createTenant({ name: "VatQ Late Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Late Rep");
+    const member = await firmClient(owner, "VatQ Late Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    // The representative filed Q2 on its own (no group scope); the member joined later.
+    await groupReturn(owner, rep, null, null, FROM, TO, "filed");
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup).toBeNull();
+    // A group return whose frozen scope omits the member does not carry it either.
+    await groupReturn(owner, rep, groupId, [rep], "2026-01-01", "2026-03-31", "filed");
+    const q1 = await memberRow(owner, member, "Q1 2026");
+    expect(q1.filedByGroup).toBeNull();
+    expect(q1.status).toBe("none");
+  });
+
+  it("does not call a draft filed by group for a legacy group without member authority", async () => {
+    const owner = await h.createTenant({ name: "VatQ Legacy Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Legacy Rep");
+    const member = await firmClient(owner, "VatQ Legacy Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "draft");
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup).toBeNull();
+  });
+
+  it("matches the representative's return for a member on another stagger, without a period", async () => {
+    const owner = await h.createTenant({ name: "VatQ Stagger Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Stagger Rep");
+    const member = await firmClient(owner, "VatQ Stagger Member");
+    await h.sql(
+      `UPDATE companies SET vat_filing_frequency = 'Monthly', vat_period_start_month = 1 WHERE id = $1`,
+      [member]
+    );
+    await h.sql(
+      `UPDATE companies SET vat_filing_frequency = 'Quarterly', vat_period_start_month = 2 WHERE id = $1`,
+      [rep]
+    );
+    const groupId = await makeGroup(owner, rep, [member]);
+    const own = await memberRow(owner, member);
+    expect(own.filedByGroup).toBeNull();
+    // The representative's (quarterly, staggered) return covers the member's current month but
+    // does not share its start or end date.
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, vat_group_id,
+                                created_by, reconciliation_snapshot)
+       VALUES ($1, $2::date - 40, $3::date + 40, $3::date + 80, 'submitted', $4, $5, $6::jsonb)`,
+      [
+        rep,
+        own.periodFrom,
+        own.periodTo,
+        groupId,
+        owner.user.id,
+        JSON.stringify({
+          filingVatGroup: {
+            groupId,
+            name: "VAT Group",
+            groupTrn: "100000000000029",
+            memberIds: [rep, member].map((m) => m.toLowerCase()).sort(),
+            provenance: "recorded",
+            memberAuthority: "settings.company",
+          },
+        }),
+      ]
+    );
+    const row = await memberRow(owner, member);
+    expect(row.status).toBe("none");
+    expect(row.filedByGroup).toEqual({
+      companyId: rep,
+      companyName: "VatQ Stagger Rep",
+      status: "submitted",
+    });
+  });
+
+  it("returns the nameless state when the representative requires MFA the user lacks", async () => {
+    const owner = await h.createTenant({ name: "VatQ Mfa Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Mfa Rep");
+    const member = await firmClient(owner, "VatQ Mfa Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "submitted");
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup?.companyName).toBe(
+      "VatQ Mfa Rep"
+    );
+    await h.sql(
+      "INSERT INTO company_security_policies (company_id, require_mfa) VALUES ($1, 'all')",
+      [rep]
+    );
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup).toEqual({
+      companyId: null,
+      companyName: null,
+      status: null,
+    });
+  });
+
+  // The app's amend flow marks the original "amended" as soon as the amendment draft exists, and
+  // it stays "amended" once the amendment is filed (server/tax/vat-returns.service.ts).
+  it("shows the effective status while an amendment draft is open (original amended)", async () => {
+    const owner = await h.createTenant({ name: "VatQ Amend Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Amend Rep");
+    const member = await firmClient(owner, "VatQ Amend Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    const original = await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "amended");
+    await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "draft", original);
+    // No FTA reference: the original still stands as "submitted"; with one, as "filed".
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup).toEqual({
+      companyId: rep,
+      companyName: "VatQ Amend Rep",
+      status: "submitted",
+    });
+    expect((await queueRow(owner, rep)).status).toBe("submitted");
+    await h.sql(`UPDATE vat_returns SET fta_reference_number = 'FTA-REF-1' WHERE id = $1`, [
+      original,
+    ]);
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup?.status).toBe("filed");
+    expect((await queueRow(owner, rep)).status).toBe("filed");
+  });
+
+  it("shows the filed amendment when the original is amended and the amendment is filed", async () => {
+    const owner = await h.createTenant({ name: "VatQ Amend2 Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Amend2 Rep");
+    const member = await firmClient(owner, "VatQ Amend2 Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    const original = await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "amended");
+    await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "filed", original);
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup?.status).toBe("filed");
+    // "filed" is counted by the "ready to file" counter (submitted or filed), never Draft/amended.
+    expect((await queueRow(owner, rep)).status).toBe("filed");
+  });
+
+  it("is not filed by group when only one end of the period is in a group return", async () => {
+    const owner = await h.createTenant({ name: "VatQ Straddle Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Straddle Rep");
+    const member = await firmClient(owner, "VatQ Straddle Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    // Covers the start of Q2 only; nothing covers 30 June.
+    await groupReturn(owner, rep, groupId, [rep, member], "2026-03-01", "2026-04-30", "filed");
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup).toBeNull();
+  });
+
+  it("shows the less advanced status when the period spans two group returns", async () => {
+    const owner = await h.createTenant({ name: "VatQ Span Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Span Rep");
+    const member = await firmClient(owner, "VatQ Span Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    const ids = [rep, member];
+    await groupReturn(owner, rep, groupId, ids, "2026-04-01", "2026-05-31", "filed");
+    await groupReturn(owner, rep, groupId, ids, "2026-06-01", "2026-06-30", "submitted");
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup?.status).toBe("submitted");
+  });
+
+  it("counts a member whose VAT could not be computed under leftOut, never as a total", async () => {
+    const owner = await h.createTenant({ name: "VatQ Failed Firm", firmRole: "firm_owner" });
+    const ok = await firmClient(owner, "VatQ Computable");
+    const failing = await firmClient(owner, "VatQ Failing Member");
+    failIds.add(failing);
+    const [group] = await h.sql<{ id: string }>(
+      `INSERT INTO vat_groups (representative_company_id, name, group_trn, created_by)
+       VALUES ($1, 'VAT Group', '100000000000045', $2) RETURNING id`,
+      [ok, owner.user.id]
+    );
+    await h.sql("INSERT INTO vat_group_members (group_id, company_id) VALUES ($1, $2), ($1, $3)", [
+      group.id,
+      ok,
+      failing,
+    ]);
+    await issueInvoice(owner, ok, { unitPrice: 1000, vatRate: 5 });
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [ok, failing],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    const rows = q.body as Array<{
+      companyId: string;
+      vatPayable: number | null;
+      issues: string[];
+    }>;
+    const failed = rows.find((r) => r.companyId === failing)!;
+    expect(failed.vatPayable).toBeNull();
+    expect(failed.issues).toEqual(["VAT_COMPUTE_FAILED"]);
+    const totals = summariseVatQueue(rows as never);
+    expect(totals.leftOut).toBe(1);
+    expect(totals.totalVatPayable).toBe(0);
   });
 });

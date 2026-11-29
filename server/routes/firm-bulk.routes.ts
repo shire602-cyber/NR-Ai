@@ -19,14 +19,22 @@ import {
   prepareJournalImport,
   resolveBulkPeriod,
   resolveBulkTargets,
-  vatGroupMemberIds,
+  vatGroupMembership,
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
+import { listAccessibleClientIds } from "../services/firm/scope";
+import { attributeDatesToReturns } from "../tax/vat-return-attribution";
+import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
 import { eq, and, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
+import {
+  activeVatReturnFilter,
+  effectiveVatFilingStatus,
+  vatFilingVersionOrder,
+} from "../tax/vat-filing-filter";
 import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
@@ -345,6 +353,14 @@ router.post(
 
 const VAT_QUEUE_CONCURRENCY = 5;
 
+/** How far a return has progressed, to pick the less advanced of two. */
+function statusRank(status: string): number {
+  if (["filed", "paid", "accepted"].includes(status)) return 3;
+  if (status === "submitted") return 2;
+  if (["pending_review", "ready"].includes(status)) return 1;
+  return 0;
+}
+
 /** Maps `items` with at most `limit` workers in flight, keeping input order. */
 async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -382,35 +398,96 @@ router.post(
     // for its own current VAT period (T-068); a requested period applies to every company.
     const now = new Date();
     const requested = scope.period ? resolveBulkPeriod(scope.period) : null;
-    const groupMembers = await vatGroupMemberIds(clientCompanies.map((c) => c.id));
+    const groupMembers = await vatGroupMembership(clientCompanies.map((c) => c.id));
+    // A group return is filed on the representative: name it only when the firm may see that
+    // company (tenancy) and the caller passes the representative's own MFA requirement, which
+    // the handler applied to the targets above but not to this company read outside them.
+    const accessible = new Set(await listAccessibleClientIds(firmContextOf(res)));
+    const repIds: string[] = [];
+    for (const id of new Set([...groupMembers.values()].map((g) => g.representativeId))) {
+      if (!accessible.has(id)) continue;
+      if (req.user!.isAdmin !== true && (await firmMfaRequirement([id], req.user!.id))) continue;
+      repIds.push(id);
+    }
+    const repNames = new Map<string, string>();
+    if (repIds.length > 0) {
+      const reps = await db
+        .select({ id: companies.id, name: companies.name })
+        .from(companies)
+        .where(inArray(companies.id, repIds));
+      for (const r of reps) repNames.set(r.id, r.name);
+    }
+    const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+    const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
+    // The return for exactly this period (none = "not started").
+    const returnStatusFor = async (companyId: string, p: { from: string; to: string }) => {
+      const [r] = await db
+        .select({ status: effectiveVatFilingStatus })
+        .from(vatReturns)
+        .where(
+          and(
+            eq(vatReturns.companyId, companyId),
+            gte(vatReturns.periodStart, dayStart(p.from)),
+            lt(vatReturns.periodStart, nextDay(p.from)),
+            gte(vatReturns.periodEnd, dayStart(p.to)),
+            lt(vatReturns.periodEnd, nextDay(p.to)),
+            // An open amendment must not turn the filed return into "Draft"/"amended": the
+            // predecessor stands for the filing until the amendment is filed (as firm/shared.ts).
+            activeVatReturnFilter
+          )
+        )
+        .orderBy(...vatFilingVersionOrder)
+        .limit(1);
+      return r?.status;
+    };
 
     const queue = await mapWithConcurrency(
       clientCompanies,
       VAT_QUEUE_CONCURRENCY,
       async (company) => {
-        // The return for exactly this row's period (resolved first); none = "not started".
         const p = resolveVatQueuePeriod(company, requested, now);
-        const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
-        const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
-        const [periodVat] = await db
-          .select({ status: vatReturns.status })
-          .from(vatReturns)
-          .where(
-            and(
-              eq(vatReturns.companyId, company.id),
-              gte(vatReturns.periodStart, dayStart(p.from)),
-              lt(vatReturns.periodStart, nextDay(p.from)),
-              gte(vatReturns.periodEnd, dayStart(p.to)),
-              lt(vatReturns.periodEnd, nextDay(p.to))
-            )
-          )
-          .orderBy(desc(vatReturns.createdAt))
-          .limit(1);
+        const membership = groupMembers.get(company.id);
+        const repId = membership?.representativeId;
+        const repName = repId ? repNames.get(repId) : undefined;
+        // "Filed by group" only when the filing-scope seam (the posting lock's evidence: a return
+        // whose frozen group scope lists this member, drafts only under member authority)
+        // attributes the member's period to a group return. The attributed return's own status is
+        // shown; a representative the caller may not see yields the nameless state.
+        let filedByGroup: {
+          companyId: string | null;
+          companyName: string | null;
+          status: string | null;
+        } | null = null;
+        if (repId && repId !== company.id) {
+          // Both ends of the member's period must land in group returns; with two different
+          // returns the less advanced status is shown.
+          const attrs = await attributeDatesToReturns(company.id, [p.from, p.to]);
+          const ends = [attrs.get(p.from), attrs.get(p.to)];
+          if (ends.every((a) => a && a.source === "group" && a.status !== "unverified")) {
+            const distinct = new Map(ends.map((a) => [`${a!.from}|${a!.to}`, a!]));
+            const statuses: Array<string | undefined> = [];
+            for (const a of distinct.values()) {
+              statuses.push(
+                repName !== undefined
+                  ? await returnStatusFor(repId, { from: a.from, to: a.to })
+                  : undefined
+              );
+            }
+            const status = statuses.some((x) => x === undefined)
+              ? undefined
+              : statuses.reduce((low, x) => (statusRank(x!) < statusRank(low!) ? x : low));
+            filedByGroup =
+              repName !== undefined && status !== undefined
+                ? { companyId: repId, companyName: repName, status }
+                : { companyId: null, companyName: null, status: null };
+          }
+        }
         return buildVatQueueRow(company, {
           requested,
           now,
-          periodStatus: periodVat?.status,
-          vatGroupMember: groupMembers.has(company.id),
+          periodStatus: await returnStatusFor(company.id, p),
+          vatGroupMember: membership !== undefined,
+          filedByGroup,
           onError: (err) =>
             log.error(
               { companyId: company.id, err: errorMessage(err) },
