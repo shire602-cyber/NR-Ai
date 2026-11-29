@@ -7,7 +7,7 @@
  * period whose return is already filed.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { freezeTime, postJournalEntry, useHarness, type Tenant } from "./harness";
+import { freezeTime, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 let restore: (() => void) | null = null;
@@ -98,27 +98,19 @@ async function seedStaggerOne(t: Tenant) {
 }
 
 async function expectKeptButNotLive(t: Tenant) {
-  // Rows a user acted on (or that sent reminders) survive with their status...
+  // Rows a user acted on survive with their status and are not live obligations...
   expect((await stored(t, "vat:2026-03-31"))?.status).toBe("dismissed");
   expect((await stored(t, "vat:2026-06-30"))?.status).toBe("completed");
-  const reminded = await stored(t, "vat:2026-09-30");
-  expect(reminded?.reminders_sent).toBe("30");
-  // ...a system sweep never rewrites a status (it must not look like a user dismissal)...
-  expect(reminded?.status).not.toBe("dismissed");
-  // ...the untouched old row is gone...
-  expect(await stored(t, "vat:2026-12-31")).toBeUndefined();
-  // ...and none of the stale rows is a live obligation.
-  const keys = (await liveVat(t)).map((r) => r.obligationKey);
-  for (const k of STALE_KEYS) expect(keys).not.toContain(k);
+  const listed = (await liveVat(t)).map((r) => r.obligationKey);
+  expect(listed).not.toContain("vat:2026-03-31");
+  expect(listed).not.toContain("vat:2026-06-30");
   const up = await t.as.get(`${cal(t)}/upcoming?days=366`);
   expect(up.status, up.text).toBe(200);
   const upKeys = (up.body as Row[]).map((r) => r.obligationKey);
   for (const k of STALE_KEYS) expect(upKeys).not.toContain(k);
-  // The stored-only read the reminder scan uses offers no reminder candidate either, even though
-  // the kept row is still upcoming.
-  const { listCalendar } = await import("../../server/services/compliance-obligations.service");
-  const scan = await listCalendar(t.company.id, { live: false });
-  expect(scan.map((r) => r.obligationKey)).not.toContain("vat:2026-09-30");
+  // ...rows nobody acted on are removed, even one that had already sent a reminder.
+  expect(await stored(t, "vat:2026-09-30")).toBeUndefined();
+  expect(await stored(t, "vat:2026-12-31")).toBeUndefined();
 }
 
 describe("compliance calendar keeps rows a user has acted on when the VAT stagger changes", () => {
@@ -151,12 +143,11 @@ describe("compliance calendar keeps rows a user has acted on when the VAT stagge
   });
 });
 
-describe("a kept row comes back when the stagger flips back", () => {
+describe("stagger flip back and the year rollover", () => {
   async function setGrouped(t: Tenant, grouped: boolean) {
-    await h.sql(`UPDATE companies SET name = $2, company_type = $3 WHERE id = $1`, [
+    await h.sql(`UPDATE companies SET name = $2, company_type = 'client' WHERE id = $1`, [
       t.company.id,
       grouped ? GROUP_2_CLIENT : "Flip Back Co",
-      "client",
     ]);
   }
   async function firmRisk(t: Tenant): Promise<number> {
@@ -164,101 +155,67 @@ describe("a kept row comes back when the stagger flips back", () => {
     const dash = await buildFirmValueOps([t.company.id], new Date());
     return dash.clients.find((c) => c.companyId === t.company.id)!.scores.complianceRisk;
   }
-  async function forecastVatSources(t: Tenant): Promise<Array<string | undefined>> {
-    const { generateCashFlowForecast } =
-      await import("../../server/services/cashflow-forecast.service");
-    const f = await generateCashFlowForecast(t.company.id, { days: 90 });
-    return f.items.filter((i) => i.kind === "vat").map((i) => i.sourceId);
-  }
 
-  it("is not listed, forecast or reminded while stale, and is live again with its history after", async () => {
+  it("a reminded-only row is replaced by a fresh one on flip back, reminded once per offset", async () => {
     restore = freezeTime("2026-10-14T08:00:00Z");
     const { runDeadlineScan } =
       await import("../../server/services/compliance-obligations.service");
     const t = await h.createTenant({ companyColumns: cols });
     await setGrouped(t, false);
     await regen(t);
-    // VAT payable on the books so the cash-flow forecast has a VAT payment to place.
-    await postJournalEntry(t, {
-      date: "2026-10-01",
-      lines: [
-        { code: "1010", debit: 100 },
-        { code: "2020", credit: 100 },
-      ],
-    });
     await settle();
     // Sep-2026 period (due 2026-10-28): a first reminder already went out.
     await setRow(t, "vat:2026-09-30", "reminders_sent", "30");
-    const rowId = (await stored(t, "vat:2026-09-30"))!.id as string;
-    expect(await forecastVatSources(t)).toContain(rowId);
-
-    // Stagger changes to the group's: the row is kept as it was, but is not live.
     await setGrouped(t, true);
     await regen(t);
-    expect(await stored(t, "vat:2026-09-30")).toMatchObject({
-      status: "upcoming",
-      reminders_sent: "30",
-    });
-    expect((await liveVat(t)).map((r) => r.obligationKey)).not.toContain("vat:2026-09-30");
-    const up = await t.as.get(`${cal(t)}/upcoming?days=60`);
-    expect((up.body as Row[]).map((r) => r.obligationKey)).not.toContain("vat:2026-09-30");
-    expect(await forecastVatSources(t)).not.toContain(rowId);
-    await runDeadlineScan(new Date());
-    expect((await stored(t, "vat:2026-09-30"))?.reminders_sent).toBe("30");
-
-    // Stagger flips back: the same row is live again, upcoming, and reminded by the normal rules
-    // (14 days before 2026-10-28), keeping the history of the earlier reminder.
+    // Nobody acted on it: it is removed like any stale row.
+    expect(await stored(t, "vat:2026-09-30")).toBeUndefined();
+    // Flip back: a fresh row; 14 days before the due date it is reminded once, not twice.
     await setGrouped(t, false);
     await regen(t);
-    expect(await stored(t, "vat:2026-09-30")).toMatchObject({
-      status: "upcoming",
-      reminders_sent: "30",
-    });
-    expect((await liveVat(t)).find((r) => r.obligationKey === "vat:2026-09-30")?.status).toBe(
-      "upcoming"
-    );
-    const up2 = await t.as.get(`${cal(t)}/upcoming?days=60`);
-    expect((up2.body as Row[]).map((r) => r.obligationKey)).toContain("vat:2026-09-30");
-    expect(await forecastVatSources(t)).toContain(rowId);
+    expect((await stored(t, "vat:2026-09-30"))?.reminders_sent).toBe("");
     await runDeadlineScan(new Date());
-    expect((await stored(t, "vat:2026-09-30"))?.reminders_sent).toBe("30,14");
+    expect((await stored(t, "vat:2026-09-30"))?.reminders_sent).toBe("14");
+    await runDeadlineScan(new Date());
+    expect((await stored(t, "vat:2026-09-30"))?.reminders_sent).toBe("14");
   });
 
-  it("firm overdue counts ignore the kept stale row and count it again after the flip back", async () => {
-    restore = freezeTime("2026-10-30T08:00:00Z"); // the Sep-2026 period (due 2026-10-28) is overdue
+  it("on 1 January a kept row is not overdue, upcoming, next open or counted by the firm", async () => {
+    restore = freezeTime("2026-07-05T08:00:00Z");
     const t = await h.createTenant({ companyColumns: cols });
-    await setGrouped(t, false);
+    await seedStaggerOne(t);
+    await h.sql(`UPDATE companies SET name = $2, company_type = 'client' WHERE id = $1`, [
+      t.company.id,
+      GROUP_2_CLIENT,
+    ]);
     await regen(t);
-    await settle();
-    await setRow(t, "vat:2026-09-30", "reminders_sent", "30");
-    // Park every other open row so the overdue count (capped in the score) moves with this one.
-    const park = () =>
-      h.sql(
-        `UPDATE compliance_calendar SET status = 'completed'
-          WHERE company_id = $1 AND obligation_key <> 'vat:2026-09-30' AND status <> 'completed'`,
-        [t.company.id]
-      );
-    await park();
-    // A completed row never counts: that is the reference for "not counted".
-    expect((await stored(t, "vat:2026-09-30"))?.status).toBe("overdue");
-    const live = await firmRisk(t);
-    await setRow(t, "vat:2026-09-30", "status", "completed");
-    expect(live).toBeGreaterThan(await firmRisk(t)); // while live, it counts
-    await setRow(t, "vat:2026-09-30", "status", "overdue");
-
-    await setGrouped(t, true);
-    await regen(t);
-    expect((await stored(t, "vat:2026-09-30"))?.status).toBe("overdue");
-    await park();
-    const stale = await firmRisk(t);
-    await setRow(t, "vat:2026-09-30", "status", "completed");
-    expect(stale).toBe(await firmRisk(t)); // the kept stale row adds nothing
-    await setRow(t, "vat:2026-09-30", "status", "overdue");
-
-    await setGrouped(t, false);
-    await regen(t);
-    await park();
-    expect(await firmRisk(t)).toBe(live);
+    restore();
+    restore = freezeTime("2027-01-01T08:00:00Z");
+    // (Direct service reads: the test token would have expired across the date jump.)
+    const { listCalendar, listUpcoming, nextOpenObligation } =
+      await import("../../server/services/compliance-obligations.service");
+    const kept = ["vat:2026-03-31", "vat:2026-06-30"];
+    const all = await listCalendar(t.company.id, { from: "2026-01-01", to: "2027-12-31" });
+    for (const r of all.filter((x) => kept.includes(String(x.obligationKey)))) {
+      expect(["dismissed", "completed"]).toContain(r.status);
+    }
+    const up = await listUpcoming(t.company.id, { days: 366 });
+    for (const k of kept) expect(up.map((r) => r.obligationKey)).not.toContain(k);
+    const next = await nextOpenObligation(t.company.id, "vat_return");
+    expect(kept).not.toContain(next?.obligationKey);
+    // Firm overdue count: only a manual row (NULL obligation_key) counts; the kept rows do not.
+    await h.sql(
+      `UPDATE compliance_calendar SET status = 'completed'
+        WHERE company_id = $1 AND source = 'generated' AND status IN ('upcoming', 'overdue')`,
+      [t.company.id]
+    );
+    const before = await firmRisk(t);
+    await h.sql(
+      `INSERT INTO compliance_calendar (company_id, event_type, description, event_date, source)
+       VALUES ($1, 'other', 'Manual overdue item', '2026-12-15', 'manual')`,
+      [t.company.id]
+    );
+    expect(await firmRisk(t)).toBeGreaterThan(before);
   });
 });
 

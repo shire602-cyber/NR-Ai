@@ -13,7 +13,6 @@
  * ("insufficient data") instead of inventing weekly averages.
  */
 import { pool } from "../db";
-import { staleGeneratedKeys } from "./compliance-obligations.service";
 import { DomainError } from "../errors";
 import { cashForecastCopy, type CopyDescriptor } from "../../shared/server-copy";
 import {
@@ -336,16 +335,13 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
     if (a.type === "liability") vatNet += naturalBalance("liability", t);
     else if (a.type === "asset") vatNet -= naturalBalance("asset", t);
   }
-  // Dismissed rows are not forecast; neither are generated rows kept after a stagger change.
-  const stale = await staleGeneratedKeys(companyId);
   const calendar = await db.query(
     `SELECT id, event_type, description, ${localDate("event_date")} AS d, status,
             period_start::text AS period_start, period_end::text AS period_end
        FROM compliance_calendar
       WHERE company_id = $1 AND status NOT IN ('completed', 'dismissed')
-        AND event_date::date BETWEEN $2::date AND $3::date
-        AND (obligation_key IS NULL OR NOT (obligation_key = ANY($4::text[])))`,
-    [companyId, today, to, stale]
+        AND event_date::date BETWEEN $2::date AND $3::date`,
+    [companyId, today, to]
   );
   const vatRows = calendar.rows.filter((r) => /vat/i.test(String(r.event_type)));
   const ctRows = calendar.rows.filter((r) => /corporate|\bct\b/i.test(String(r.event_type)));

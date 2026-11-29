@@ -511,8 +511,7 @@ export interface GenerateResult {
 export async function generateObligations(
   companyId: string,
   year: number,
-  now: Date = new Date(),
-  collectKeys?: Set<string>
+  now: Date = new Date()
 ): Promise<GenerateResult> {
   const today = uaeToday(now);
   const specs = await buildObligationSpecs(companyId, year);
@@ -570,16 +569,14 @@ export async function generateObligations(
       ]
     );
   }
-  // Rows generated earlier for this year from settings that changed (e.g. a new licence expiry
-  // or a changed VAT stagger) no longer apply. Only untouched ones are deleted: a row a user has
-  // acted on (completed, marked not applicable, a requirement linked) or that already sent
-  // reminders is kept as history, because its note lives only in audit_logs and deleting it
-  // would lose the record. Their status is left as it was (so a stagger that flips back revives
-  // them as they were); live reads (`mergeLiveSpecs`), the stored-only reminder read
-  // (`dropSupersededRows`) and the status-only readers (`staleGeneratedKeys`) skip them while their
-  // key is not produced.
+  // Rows generated earlier for this year from settings that changed (e.g. a new licence expiry or
+  // a changed VAT stagger) no longer apply. Untouched ones are deleted. A row a user has acted on
+  // (marked not applicable, completed, or linked to a document requirement) is kept as history:
+  // its note lives only in audit_logs. Dismissed and completed rows are inert in every live read
+  // (never overdue, upcoming, next-open, counted or reminded), so they stay out of the way at
+  // any date. Only manual rows carry a requirement link, so that clause never keeps an open
+  // generated row.
   const keys = specs.map((s) => s.key);
-  for (const k of keys) collectKeys?.add(k);
   const removed = await pool.query(
     `DELETE FROM compliance_calendar
       WHERE company_id = $1 AND source = 'generated'
@@ -587,7 +584,6 @@ export async function generateObligations(
         AND NOT (obligation_key = ANY($3::text[]))
         AND obligation_type = ANY($4::text[])
         AND status NOT IN ('dismissed', 'completed')
-        AND reminders_sent = ''
         AND linked_requirement_id IS NULL`,
     [companyId, year, keys, REMOVABLE_TYPES]
   );
@@ -782,59 +778,6 @@ async function mergeLiveSpecs(
   return out;
 }
 
-/**
- * Stored-only reads (the reminder scan): drop generated rows that the current settings no longer
- * produce and that the sweep kept because a user had acted on them. They stay in the table as
- * history but are neither live obligations nor reminder candidates.
- */
-async function dropSupersededRows(
-  companyId: string,
-  rows: CalendarDbRow[],
-  today: IsoDate,
-  knownKeys?: Set<string>
-): Promise<CalendarDbRow[]> {
-  const year = Number(today.slice(0, 4));
-  const keys = knownKeys ?? (await expectedKeys(companyId, year));
-  return rows.filter((row) => {
-    if (row.source !== "generated" || !row.obligation_key) return true;
-    if (!REMOVABLE_TYPES.includes(row.obligation_type ?? "")) return true;
-    const rowYear = Number(row.due.slice(0, 4));
-    if (rowYear !== year && rowYear !== year + 1) return true;
-    return keys.has(row.obligation_key);
-  });
-}
-
-async function expectedKeys(companyId: string, year: number): Promise<Set<string>> {
-  const keys = new Set<string>();
-  for (const y of [year, year + 1]) {
-    for (const spec of await buildObligationSpecs(companyId, y)) keys.add(spec.key);
-  }
-  return keys;
-}
-
-/**
- * Keys of stored generated rows (current and next year) that the current settings no longer
- * produce, i.e. rows the sweep kept because a user had acted on them. Readers that look at the
- * stored status alone (cash-flow forecast, firm overdue counts) exclude these keys.
- */
-export async function staleGeneratedKeys(
-  companyId: string,
-  now: Date = new Date()
-): Promise<string[]> {
-  const year = Number(uaeToday(now).slice(0, 4));
-  const r = await pool.query(
-    `SELECT obligation_key FROM compliance_calendar
-      WHERE company_id = $1 AND source = 'generated' AND obligation_key IS NOT NULL
-        AND obligation_type = ANY($2::text[])
-        AND EXTRACT(YEAR FROM event_date) IN ($3, $4)`,
-    [companyId, REMOVABLE_TYPES, year, year + 1]
-  );
-  const stored = (r.rows as Array<{ obligation_key: string }>).map((x) => x.obligation_key);
-  if (stored.length === 0) return [];
-  const keys = await expectedKeys(companyId, year);
-  return stored.filter((k) => !keys.has(k));
-}
-
 function compareRows(a: CalendarDbRow, b: CalendarDbRow): number {
   if (a.due !== b.due) return a.due < b.due ? -1 : 1;
   const ak = a.obligation_key;
@@ -859,15 +802,12 @@ export async function listCalendar(
     includeFirmLinks?: boolean;
     now?: Date;
     live?: boolean;
-    /** Expected keys already built by `ensureGenerated` (saves rebuilding them). */
-    expectedKeys?: Set<string>;
   } = {}
 ): Promise<CalendarRow[]> {
   const today = uaeToday(opts.now);
   const r = await pool.query(`${SELECT_ROWS} WHERE company_id = $1`, [companyId]);
   let rows = r.rows as CalendarDbRow[];
   if (opts.live !== false) rows = await mergeLiveSpecs(companyId, rows, today);
-  else rows = await dropSupersededRows(companyId, rows, today, opts.expectedKeys);
   return rows
     .filter((row) => (!opts.from || row.due >= opts.from) && (!opts.to || row.due <= opts.to))
     .sort(compareRows)
@@ -923,15 +863,10 @@ export async function nextOpenObligation(
 }
 
 /** Store the current and next year (daily job, change observer and explicit generate). */
-export async function ensureGenerated(
-  companyId: string,
-  now: Date = new Date()
-): Promise<Set<string>> {
+export async function ensureGenerated(companyId: string, now: Date = new Date()): Promise<void> {
   const year = Number(uaeToday(now).slice(0, 4));
-  const keys = new Set<string>();
-  await generateObligations(companyId, year, now, keys);
-  await generateObligations(companyId, year + 1, now, keys);
-  return keys;
+  await generateObligations(companyId, year, now);
+  await generateObligations(companyId, year + 1, now);
 }
 
 /**
@@ -946,9 +881,8 @@ export async function runDeadlineScan(now: Date = new Date()): Promise<{ emitted
   let emitted = 0;
   for (const { id } of companies.rows as Array<{ id: string }>) {
     try {
-      const expected = await ensureGenerated(id, now);
+      await ensureGenerated(id, now);
       const rows = await listCalendar(id, {
-        expectedKeys: expected,
         from: today,
         to: addDays(today, 31),
         now,

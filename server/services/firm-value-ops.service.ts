@@ -3,7 +3,6 @@ import { and, count, desc, eq, gte, inArray, lt, lte, max, ne, sql, sum } from "
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
-import { staleGeneratedKeys } from "./compliance-obligations.service";
 import { isDueDayPast } from "../../shared/uae-date";
 import { daysUntil, uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../reporting";
@@ -576,18 +575,6 @@ export async function buildFirmValueOps(
     companyId: string;
     overdue: string | null;
   };
-  // Generated rows the sweep kept after a stagger change (a user had acted on them) keep their
-  // status but are not live obligations; leave them out of the overdue count.
-  const staleTuples: ReturnType<typeof sql>[] = [];
-  for (const cid of companyIds) {
-    for (const key of await staleGeneratedKeys(cid, now)) {
-      staleTuples.push(sql`(${cid}::uuid, ${key})`);
-    }
-  }
-  const notStale =
-    staleTuples.length > 0
-      ? sql`not ((${complianceCalendar.companyId}, ${complianceCalendar.obligationKey}) in (${sql.join(staleTuples, sql`, `)}))`
-      : undefined;
   const calendarRows = (await db
     .select({
       companyId: complianceCalendar.companyId,
@@ -595,7 +582,7 @@ export async function buildFirmValueOps(
       overdue: sql<string>`count(*) filter (where ${complianceCalendar.status} = 'overdue' or (${complianceCalendar.eventDate} < ${uaeOverdueCutoff(now)} and ${complianceCalendar.status} = 'upcoming'))`,
     })
     .from(complianceCalendar)
-    .where(and(inArray(complianceCalendar.companyId, companyIds), notStale))
+    .where(inArray(complianceCalendar.companyId, companyIds))
     .groupBy(complianceCalendar.companyId)) as CalendarAggRow[];
   const calendarMap = new Map(calendarRows.map((r) => [r.companyId, r]));
 
