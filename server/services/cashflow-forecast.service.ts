@@ -347,8 +347,8 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
   const vatRows = calendar.rows.filter((r) => /vat/i.test(String(r.event_type)));
   const ctRows = calendar.rows.filter((r) => /corporate|\bct\b/i.test(String(r.event_type)));
 
-  if (vatAccountBalanceFils > 0) {
-    if (vatRows.length > 0) {
+  if (vatRows.length > 0) {
+    if (vatAccountBalanceFils > 0) {
       const r = vatRows[0];
       out.push({
         kind: "vat",
@@ -362,23 +362,37 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
         sourceId: String(r.id),
         note: "Amount = current VAT payable balance in the ledger",
       });
-    } else {
-      const draft = await db.query(
-        `SELECT id, ${localDate("due_date")} AS d, box14_payable_tax
-           FROM vat_returns
-          WHERE company_id = $1 AND status = 'draft'
-          ORDER BY period_end DESC LIMIT 1`,
-        [companyId]
-      );
-      const r = draft.rows[0];
-      if (r && String(r.d) >= today && String(r.d) <= to) {
-        const amount = Number(r.box14_payable_tax) || aed(vatAccountBalanceFils);
+    }
+  } else {
+    const draft = await db.query(
+      `SELECT id, ${localDate("due_date")} AS d, box14_payable_tax
+         FROM vat_returns
+        WHERE company_id = $1 AND status = 'draft'
+        ORDER BY period_end DESC LIMIT 1`,
+      [companyId]
+    );
+    const r = draft.rows[0];
+    if (r && String(r.d) >= today && String(r.d) <= to) {
+      const box14 = r.box14_payable_tax === null ? null : Number(r.box14_payable_tax);
+      if (box14 !== null && Number.isFinite(box14)) {
+        // The draft return's own Box 14: only a positive payable is a payment, attributed to it.
+        if (box14 > 0) {
+          out.push({
+            kind: "vat",
+            date: String(r.d),
+            amount: -aed(fils(box14)),
+            description: "VAT return payment (latest draft return)",
+            sourceId: String(r.id),
+          });
+        }
+      } else if (vatAccountBalanceFils > 0) {
+        // No Box 14 on the draft: fall back to the ledger VAT account balance, not attributed.
         out.push({
           kind: "vat",
           date: String(r.d),
-          amount: -aed(fils(amount)),
-          description: "VAT return payment (latest draft return)",
-          sourceId: String(r.id),
+          amount: -aed(vatAccountBalanceFils),
+          description: "VAT return payment",
+          note: "Amount = current VAT payable balance in the ledger",
         });
       }
     }

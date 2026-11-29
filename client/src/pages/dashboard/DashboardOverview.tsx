@@ -200,7 +200,7 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
             isLoading={statsLoading}
           />
           <KpiCard
-            label={tt["dashboard.kpiVatPayable"]}
+            label={tt["dashboard.kpiVatAccountBalance"]}
             value={<Money amount={stats?.vat.vatAccountBalance ?? 0} />}
             hint={
               stats ? (

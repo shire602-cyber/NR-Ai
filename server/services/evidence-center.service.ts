@@ -7,6 +7,8 @@ import PDFDocument from "pdfkit";
 import { storage } from "../storage";
 import { calendarDateKey, isDueDayPast } from "../../shared/uae-date";
 import { pool } from "../db";
+import { DomainError } from "../errors";
+import { computeVat201 } from "../tax/vat-engine";
 import { getCloseChecklist } from "./month-end.service";
 import { buildCtReturnWorkbook } from "./ct-workpaper-export.service";
 import { ctFilingDeadline } from "./corporate-tax/deadlines";
@@ -94,6 +96,21 @@ function currentQuarter(now = new Date()) {
   const start = new Date(Date.UTC(now.getUTCFullYear(), startMonth, 1));
   const end = new Date(Date.UTC(now.getUTCFullYear(), startMonth + 3, 0, 23, 59, 59, 999));
   return { start, end };
+}
+
+/** VAT 201 Box 14 in fils from the engine for one period; null when the engine cannot compute it. */
+async function engineBox14Fils(
+  companyId: string,
+  from: string,
+  to: string
+): Promise<number | null> {
+  try {
+    const c = await computeVat201({ companyId, from, to });
+    return c.boxesFils.box14PayableTax;
+  } catch (err) {
+    if (err instanceof DomainError) return null;
+    throw err;
+  }
 }
 
 function currentMonth(now = new Date()) {
@@ -1310,11 +1327,13 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   const vatOutputVat = toMoney(vatTotals.box8TotalVat);
   const vatInputAmount = toMoney(vatTotals.box11TotalAmount);
   const vatInputVat = toMoney(vatTotals.box13RecoverableTax ?? vatTotals.box11TotalVat);
-  // VAT 201 Box 14 comes only from the engine (computeVat201). When it is absent the figure is
-  // uncomputable: null, never output minus input. A negative Box 14 is a refund due.
-  const box14 = typeof vatTotals.box14PayableTax === "number" ? vatTotals.box14PayableTax : null;
-  const vatNetPayable: number | null = box14 === null ? null : toMoney(box14);
-  const refundExposure: number | null = box14 === null ? null : Math.max(0, toMoney(-box14));
+  // Net VAT payable (Box 14) is the engine's: computeVat201 over this VAT period, in fils, converted
+  // to AED for display only. It is null when the engine cannot compute the period (a DomainError
+  // such as a blocking issue), never output minus input. A negative Box 14 is a refund due.
+  const box14Fils = await engineBox14Fils(companyId, isoDay(quarter.start), isoDay(quarter.end));
+  const vatNetPayable: number | null = box14Fils === null ? null : toMoney(box14Fils / 100);
+  const refundExposure: number | null =
+    box14Fils === null ? null : Math.max(0, toMoney(-box14Fils / 100));
   const salesEvidenceAmount = toMoney(
     periodInvoices.reduce((sum: number, invoice: AnyRecord) => sum + toMoney(invoice.total), 0)
   );
@@ -1476,11 +1495,13 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
       title: ec("evidence.workflow.refundPack.title"),
       score: refundScore,
       metric:
-        refundExposure !== null && refundExposure > 0
-          ? ec("evidence.workflow.refundPack.metric", {
-              amount: refundExposure.toLocaleString("en-AE"),
-            })
-          : ec("evidence.workflow.refundPack.noExposure"),
+        refundExposure === null
+          ? ec("evidence.workflow.refundPack.notComputed")
+          : refundExposure > 0
+            ? ec("evidence.workflow.refundPack.metric", {
+                amount: refundExposure.toLocaleString("en-AE"),
+              })
+            : ec("evidence.workflow.refundPack.noExposure"),
       description: ec("evidence.workflow.refundPack.description"),
       primaryHref: "/vat-filing",
       primaryAction: ec("evidence.action.openVatEvidence"),
