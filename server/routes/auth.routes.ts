@@ -255,8 +255,7 @@ async function createOAuthCustomer(
   req: Request,
   profile: OAuthIdentityProfile,
   signupPlan: SignupPlanChoice | null = null,
-  locale: "en" | "ar" = "en",
-  referralCode?: string
+  locale: "en" | "ar" = "en"
 ) {
   const passwordHash = await bcrypt.hash(randomBytes(32).toString("hex"), 10);
   const user = await storage.createUser({
@@ -275,8 +274,6 @@ async function createOAuthCustomer(
   if (signupPlan) {
     await recordPlanChoice(company.id, signupPlan, { userId: user.id, req });
   }
-  // T-046: same capture as the password sign-up; never throws, a bad code never blocks sign-in.
-  await recordSignupReferral(referralCode, { id: user.id, email: user.email });
   return user;
 }
 
@@ -316,9 +313,12 @@ async function resolveOAuthUser(
     return { user, mode: "linked_existing" };
   }
 
-  const createdUser = await createOAuthCustomer(req, profile, signupPlan, locale, referralCode);
+  const createdUser = await createOAuthCustomer(req, profile, signupPlan, locale);
   await linkAuthIdentity(createdUser.id, profile);
   const user = await markOAuthLogin(createdUser.id, profile);
+  // T-046: only after the identity is linked, so a failed link leaves no counted referral or
+  // notification. Same capture as the password sign-up; never throws.
+  await recordSignupReferral(referralCode, { id: user.id, email: user.email });
   return { user, mode: "created_customer" };
 }
 
@@ -958,7 +958,11 @@ export function registerAuthRoutes(app: Express): void {
       } catch (err) {
         log.warn({ code: errorCode(err), provider, ip: req.ip }, "OAuth login callback failed");
         clearAuthCookies(res);
-        return res.redirect(oauthCallbackFailureUrl(nextPath));
+        // Never put the carried referral code or signup language in the browser URL.
+        const visibleNext = nextPath
+          ? extractOAuthSignupReferral(extractOAuthSignupLocale(nextPath).nextPath).nextPath
+          : undefined;
+        return res.redirect(oauthCallbackFailureUrl(visibleNext));
       }
     })
   );

@@ -394,6 +394,8 @@ export class EngagementStorage extends InsightStorage {
    * per user) per UAE calendar day. The count reads the durable notification rows under a
    * per-referrer advisory lock, so it holds across restarts and instances and two concurrent
    * sign-ups cannot both take the last slot. Returns false (no row written) over the cap.
+   * The cap counts EVERY `type = 'referral'` notification of the user, so any future
+   * notification of that type shares this cap.
    */
   async createCappedReferralNotification(
     notification: InsertNotification,

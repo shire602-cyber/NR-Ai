@@ -12,7 +12,11 @@ import { randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { useHarness } from "./harness";
 
-const oauth = vi.hoisted(() => ({ nextPath: "/dashboard", profile: null as null | object }));
+const oauth = vi.hoisted(() => ({
+  nextPath: "/dashboard",
+  profile: null as null | object,
+  failLink: false,
+}));
 
 vi.mock("../../server/services/oauth.service", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../server/services/oauth.service")>();
@@ -25,6 +29,10 @@ vi.mock("../../server/services/oauth.service", async (importOriginal) => {
       nonce: "n",
       nextPath: oauth.nextPath,
     })),
+    linkAuthIdentity: vi.fn(async (...args: Parameters<typeof actual.linkAuthIdentity>) => {
+      if (oauth.failLink) throw new Error("forced link failure");
+      return actual.linkAuthIdentity(...args);
+    }),
     exchangeOAuthCallback: vi.fn(async () => {
       if (!oauth.profile) throw new Error("no mocked profile queued");
       return oauth.profile;
@@ -151,6 +159,17 @@ describe("T-046 referrer notification cap per UAE day", () => {
     expect(await total(ref.code)).toBe(cap + 1);
   });
 
+  it("concurrent notifications for one referrer never exceed the cap", async () => {
+    // On PGlite (one connection) the calls queue instead of overlapping; on Postgres they race
+    // and the advisory lock is what holds the cap.
+    const { notifyReferrer, REFERRAL_NOTIFICATIONS_PER_UAE_DAY } =
+      await import("../../server/services/referral-signup");
+    const cap = REFERRAL_NOTIFICATIONS_PER_UAE_DAY;
+    const ref = await makeReferrer();
+    await Promise.all(Array.from({ length: cap + 3 }, () => notifyReferrer(ref.userId)));
+    expect(await notesFor(ref.userId)).toHaveLength(cap);
+  });
+
   it("yesterday's notifications (UAE day) do not count against today's cap", async () => {
     const { notifyReferrer, REFERRAL_NOTIFICATIONS_PER_UAE_DAY } =
       await import("../../server/services/referral-signup");
@@ -194,7 +213,7 @@ describe("T-046 referral code through the OAuth sign-up", () => {
     const ref = await makeReferrer();
     const { res, user } = await socialSignup(`/dashboard?signup_ref=${ref.code}`);
     expect(res.status).toBe(302);
-    expect(String(res.headers.location)).not.toContain("signup_ref");
+    expect(String(res.headers.get("location"))).not.toContain("signup_ref");
     const rows = await referralOf(user!.id);
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ status: "pending", referrer_id: ref.userId });
@@ -211,6 +230,27 @@ describe("T-046 referral code through the OAuth sign-up", () => {
       expect(user).toBeTruthy();
       expect(await referralOf(user!.id)).toHaveLength(0);
     }
+  });
+
+  it("a link failure after the customer is created leaves no referral, count or notification; the failure URL hides the code", async () => {
+    const ref = await makeReferrer();
+    oauth.failLink = true;
+    try {
+      const { res, user } = await socialSignup(
+        `/dashboard?signup_ref=${ref.code}&signup_locale=ar`
+      );
+      expect(res.status).toBe(302);
+      const location = String(res.headers.get("location"));
+      expect(location).toContain("oauth_error");
+      expect(location).not.toContain("signup_ref");
+      expect(location).not.toContain("signup_locale");
+      expect(user).toBeTruthy(); // the orphan account exists, but nothing was recorded for it
+      expect(await referralOf(user!.id)).toHaveLength(0);
+    } finally {
+      oauth.failLink = false;
+    }
+    expect(await total(ref.code)).toBe(0);
+    expect(await notesFor(ref.userId)).toHaveLength(0);
   });
 
   it("the start route embeds only a plausible code in the stored next path", async () => {
