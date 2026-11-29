@@ -20,16 +20,16 @@ import {
   resolveBulkPeriod,
   resolveBulkTargets,
   vatGroupMembership,
+  groupReturnsCoveringPeriod,
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
 import { listAccessibleClientIds } from "../services/firm/scope";
-import { attributeDatesToReturns } from "../tax/vat-return-attribution";
 import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
+import { eq, and, or, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
 import {
   activeVatReturnFilter,
   effectiveVatFilingStatus,
@@ -399,28 +399,40 @@ router.post(
     const now = new Date();
     const requested = scope.period ? resolveBulkPeriod(scope.period) : null;
     const groupMembers = await vatGroupMembership(clientCompanies.map((c) => c.id));
-    // A group return is filed on the representative: name it only when the firm may see that
-    // company (tenancy) and the caller passes the representative's own MFA requirement, which
-    // the handler applied to the targets above but not to this company read outside them.
+    // A group return is filed on the company that owns it (read from the return the filing-scope
+    // seam attributed, not from today's membership): name it only when the firm may see that
+    // company (tenancy) and the caller passes its own MFA requirement, which the handler applied
+    // to the targets above but not to this company read outside them.
     const accessible = new Set(await listAccessibleClientIds(firmContextOf(res)));
-    const repIds: string[] = [];
-    for (const id of new Set([...groupMembers.values()].map((g) => g.representativeId))) {
-      if (!accessible.has(id)) continue;
-      if (req.user!.isAdmin !== true && (await firmMfaRequirement([id], req.user!.id))) continue;
-      repIds.push(id);
-    }
-    const repNames = new Map<string, string>();
-    if (repIds.length > 0) {
-      const reps = await db
-        .select({ id: companies.id, name: companies.name })
-        .from(companies)
-        .where(inArray(companies.id, repIds));
-      for (const r of reps) repNames.set(r.id, r.name);
-    }
+    const nameLookups = new Map<string, Promise<string | undefined>>();
+    const visibleName = (id: string) => {
+      let lookup = nameLookups.get(id);
+      if (!lookup) {
+        lookup = (async () => {
+          if (!accessible.has(id)) return undefined;
+          if (req.user!.isAdmin !== true && (await firmMfaRequirement([id], req.user!.id))) {
+            return undefined;
+          }
+          const [c] = await db
+            .select({ name: companies.name })
+            .from(companies)
+            .where(eq(companies.id, id));
+          return c?.name;
+        })();
+        nameLookups.set(id, lookup);
+      }
+      return lookup;
+    };
     const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
     const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
     // The return for exactly this period (none = "not started").
-    const returnStatusFor = async (companyId: string, p: { from: string; to: string }) => {
+    // With `returnId` only that return's chain counts (the attributed return or its amendment),
+    // so another active return of the same company and period cannot lend its status.
+    const returnStatusFor = async (
+      companyId: string,
+      p: { from: string; to: string },
+      returnId?: string
+    ) => {
       const [r] = await db
         .select({ status: effectiveVatFilingStatus })
         .from(vatReturns)
@@ -433,7 +445,10 @@ router.post(
             lt(vatReturns.periodEnd, nextDay(p.to)),
             // An open amendment must not turn the filed return into "Draft"/"amended": the
             // predecessor stands for the filing until the amendment is filed (as firm/shared.ts).
-            activeVatReturnFilter
+            activeVatReturnFilter,
+            returnId
+              ? or(eq(vatReturns.id, returnId), eq(vatReturns.amendsReturnId, returnId))
+              : undefined
           )
         )
         .orderBy(...vatFilingVersionOrder)
@@ -447,40 +462,37 @@ router.post(
       async (company) => {
         const p = resolveVatQueuePeriod(company, requested, now);
         const membership = groupMembers.get(company.id);
-        const repId = membership?.representativeId;
-        const repName = repId ? repNames.get(repId) : undefined;
-        // "Filed by group" only when the filing-scope seam (the posting lock's evidence: a return
-        // whose frozen group scope lists this member, drafts only under member authority)
-        // attributes the member's period to a group return. The attributed return's own status is
-        // shown; a representative the caller may not see yields the nameless state.
+        // "Filed by group" for every row (also a company that has left the group or is now a
+        // representative) when the filing-scope seam (the posting lock's evidence: a return whose
+        // frozen group scope lists this company, drafts only under member authority) attributes
+        // the WHOLE period to group returns. The attributed return's company, name and effective
+        // status are shown; one the caller may not see yields the nameless state. A period with a
+        // middle gap (no group return for part of it) is not filed by group, not a partial claim:
+        // showing the least advanced status would read as a complete group filing.
         let filedByGroup: {
           companyId: string | null;
           companyName: string | null;
           status: string | null;
         } | null = null;
-        if (repId && repId !== company.id) {
-          // Both ends of the member's period must land in group returns; with two different
-          // returns the less advanced status is shown.
-          const attrs = await attributeDatesToReturns(company.id, [p.from, p.to]);
-          const ends = [attrs.get(p.from), attrs.get(p.to)];
-          if (ends.every((a) => a && a.source === "group" && a.status !== "unverified")) {
-            const distinct = new Map(ends.map((a) => [`${a!.from}|${a!.to}`, a!]));
-            const statuses: Array<string | undefined> = [];
-            for (const a of distinct.values()) {
-              statuses.push(
-                repName !== undefined
-                  ? await returnStatusFor(repId, { from: a.from, to: a.to })
-                  : undefined
-              );
+        const covering = await groupReturnsCoveringPeriod(company.id, p);
+        if (covering) {
+          // With several returns the least advanced one is shown.
+          let lowest: { companyId: string; companyName: string; status: string } | null = null;
+          let visible = true;
+          for (const r of covering) {
+            const name = await visibleName(r.companyId);
+            const status =
+              name === undefined ? undefined : await returnStatusFor(r.companyId, r, r.returnId);
+            if (name === undefined || status === undefined) {
+              visible = false;
+              break;
             }
-            const status = statuses.some((x) => x === undefined)
-              ? undefined
-              : statuses.reduce((low, x) => (statusRank(x!) < statusRank(low!) ? x : low));
-            filedByGroup =
-              repName !== undefined && status !== undefined
-                ? { companyId: repId, companyName: repName, status }
-                : { companyId: null, companyName: null, status: null };
+            if (!lowest || statusRank(status) < statusRank(lowest.status)) {
+              lowest = { companyId: r.companyId, companyName: name, status };
+            }
           }
+          filedByGroup =
+            visible && lowest ? lowest : { companyId: null, companyName: null, status: null };
         }
         return buildVatQueueRow(company, {
           requested,

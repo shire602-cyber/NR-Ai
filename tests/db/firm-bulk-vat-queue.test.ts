@@ -556,6 +556,160 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     expect((await memberRow(owner, member, "Q2 2026")).filedByGroup?.status).toBe("submitted");
   });
 
+  // T-087: the attribution runs for every row, from the frozen filing scope of the group returns.
+  it("is filed by group for a company that left the group, and keeps its figure out of the totals", async () => {
+    const owner = await h.createTenant({ name: "VatQ Left Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Left Rep");
+    const former = await firmClient(owner, "VatQ Left Former");
+    const groupId = await makeGroup(owner, rep, [former]);
+    await issueInvoice(owner, former, { unitPrice: 1000, vatRate: 5 });
+    await groupReturn(owner, rep, groupId, [rep, former], FROM, TO, "filed");
+    // The company leaves the group after the return was filed: today's membership is gone.
+    await h.sql("DELETE FROM vat_group_members WHERE group_id = $1 AND company_id = $2", [
+      groupId,
+      former,
+    ]);
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [former],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    const row = q.body[0];
+    expect(row.vatGroupMember).toBe(false);
+    expect(row.vatPayable).toBe(50);
+    expect(row.filedByGroup).toEqual({
+      companyId: rep,
+      companyName: "VatQ Left Rep",
+      status: "filed",
+    });
+    // Its standalone 50 is not summed for the period the group return covers.
+    expect(summariseVatQueue(q.body)).toEqual({
+      totalVatPayable: 0,
+      totalVatRefund: 0,
+      leftOut: 0,
+      groupExcluded: 1,
+    });
+    // A later period the frozen scope does not cover is the company's own again.
+    const q3 = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [former],
+      period: "Q3 2026",
+    });
+    expect(q3.body[0].filedByGroup).toBeNull();
+    expect(summariseVatQueue(q3.body).groupExcluded).toBe(0);
+  });
+
+  it("is filed by group for a company that is now a representative of its own group", async () => {
+    const owner = await h.createTenant({ name: "VatQ NowRep Firm", firmRole: "firm_owner" });
+    const oldRep = await firmClient(owner, "VatQ NowRep Old Rep");
+    const nowRep = await firmClient(owner, "VatQ NowRep New Rep");
+    const oldGroup = await makeGroup(owner, oldRep, [nowRep]);
+    await groupReturn(owner, oldRep, oldGroup, [oldRep, nowRep], FROM, TO, "submitted");
+    await h.sql("DELETE FROM vat_group_members WHERE group_id = $1 AND company_id = $2", [
+      oldGroup,
+      nowRep,
+    ]);
+    await makeGroup(owner, nowRep, []);
+    const row = await memberRow(owner, nowRep, "Q2 2026");
+    expect(row.filedByGroup).toEqual({
+      companyId: oldRep,
+      companyName: "VatQ NowRep Old Rep",
+      status: "submitted",
+    });
+  });
+
+  it("takes the representative from the attributed return, not from today's membership", async () => {
+    const owner = await h.createTenant({ name: "VatQ RepChange Firm", firmRole: "firm_owner" });
+    const oldRep = await firmClient(owner, "VatQ RepChange Old Rep");
+    const newRep = await firmClient(owner, "VatQ RepChange New Rep");
+    const member = await firmClient(owner, "VatQ RepChange Member");
+    const oldGroup = await makeGroup(owner, oldRep, [member]);
+    await groupReturn(owner, oldRep, oldGroup, [oldRep, member], FROM, TO, "filed");
+    // The member moves to another group whose representative only has a draft for the period.
+    await h.sql("DELETE FROM vat_group_members WHERE group_id = $1 AND company_id = $2", [
+      oldGroup,
+      member,
+    ]);
+    const newGroup = await makeGroup(owner, newRep, [member]);
+    await groupReturn(owner, newRep, newGroup, null, FROM, TO, "draft");
+    const row = await memberRow(owner, member, "Q2 2026");
+    expect(row.filedByGroup).toEqual({
+      companyId: oldRep,
+      companyName: "VatQ RepChange Old Rep",
+      status: "filed",
+    });
+  });
+
+  it("is not filed by group when a middle part of the period has no group return", async () => {
+    const owner = await h.createTenant({ name: "VatQ Gap Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Gap Rep");
+    const member = await firmClient(owner, "VatQ Gap Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    const ids = [rep, member];
+    await groupReturn(owner, rep, groupId, ids, "2026-04-01", "2026-04-30", "filed");
+    await groupReturn(owner, rep, groupId, ids, "2026-06-01", "2026-06-30", "filed");
+    // Both ends of Q2 are in group returns, but nothing covers May: not filed by group.
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup).toBeNull();
+    // Filling the gap makes the whole quarter filed by group, at the least advanced status.
+    await groupReturn(owner, rep, groupId, ids, "2026-05-01", "2026-05-31", "submitted");
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup).toEqual({
+      companyId: rep,
+      companyName: "VatQ Gap Rep",
+      status: "submitted",
+    });
+  });
+
+  it("keeps a former member's gap period out of 'filed by group' and its figure in the totals", async () => {
+    const owner = await h.createTenant({ name: "VatQ GapFormer Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ GapFormer Rep");
+    const former = await firmClient(owner, "VatQ GapFormer Member");
+    const groupId = await makeGroup(owner, rep, [former]);
+    const ids = [rep, former];
+    await issueInvoice(owner, former, { unitPrice: 1000, vatRate: 5 });
+    await groupReturn(owner, rep, groupId, ids, "2026-04-01", "2026-04-30", "filed");
+    await groupReturn(owner, rep, groupId, ids, "2026-06-01", "2026-06-30", "filed");
+    await h.sql("DELETE FROM vat_group_members WHERE group_id = $1 AND company_id = $2", [
+      groupId,
+      former,
+    ]);
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [former],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    expect(q.body[0].vatGroupMember).toBe(false);
+    expect(q.body[0].filedByGroup).toBeNull();
+    expect(summariseVatQueue(q.body)).toEqual({
+      totalVatPayable: 50,
+      totalVatRefund: 0,
+      leftOut: 0,
+      groupExcluded: 0,
+    });
+  });
+
+  it("always shows the company's own filed return when a group return ends the same day", async () => {
+    const owner = await h.createTenant({ name: "VatQ Tie Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Tie Rep");
+    const former = await firmClient(owner, "VatQ Tie Member");
+    const groupId = await makeGroup(owner, rep, [former]);
+    await issueInvoice(owner, former, { unitPrice: 1000, vatRate: 5 });
+    await groupReturn(owner, rep, groupId, [rep, former], FROM, TO, "filed");
+    await groupReturn(owner, former, null, null, FROM, TO, "filed");
+    await h.sql("DELETE FROM vat_group_members WHERE group_id = $1 AND company_id = $2", [
+      groupId,
+      former,
+    ]);
+    for (let i = 0; i < 4; i++) {
+      const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+        companyIds: [former],
+        period: "Q2 2026",
+      });
+      expect(q.status, q.text).toBe(200);
+      expect(q.body[0].filedByGroup).toBeNull();
+      expect(q.body[0].status).toBe("filed");
+      expect(summariseVatQueue(q.body).totalVatPayable).toBe(50);
+    }
+  });
+
   it("counts a member whose VAT could not be computed under leftOut, never as a total", async () => {
     const owner = await h.createTenant({ name: "VatQ Failed Firm", firmRole: "firm_owner" });
     const ok = await firmClient(owner, "VatQ Computable");

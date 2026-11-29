@@ -151,6 +151,10 @@ function VatStatusBadge({ status }: { status: string }) {
       label: t["firmOps.bulkVatPendingReview"],
       cls: "bg-info-subtle text-info border-info/30",
     },
+    ready: {
+      label: t["firmOps.bulkVatReady"],
+      cls: "bg-info-subtle text-info border-info/30",
+    },
     submitted: {
       label: t["firmOps.bulkVatSubmitted"],
       cls: "bg-warning-subtle text-warning border-warning/30",

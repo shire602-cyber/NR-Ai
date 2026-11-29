@@ -160,6 +160,18 @@ describe("group member row and totals", () => {
       ])
     ).toEqual({ totalVatPayable: 20, totalVatRefund: 5, leftOut: 2, groupExcluded: 1 });
   });
+
+  it("keeps a filed-by-group row out of the totals even when it is no longer a group member", () => {
+    const filedByGroup = { companyId: "rep", companyName: "Group Rep LLC", status: "filed" };
+    expect(
+      summariseVatQueue([
+        { vatPayable: 70, vatGroupMember: false, filedByGroup },
+        { vatPayable: -9, filedByGroup },
+        { vatPayable: null, filedByGroup },
+        { vatPayable: 20, filedByGroup: null },
+      ])
+    ).toEqual({ totalVatPayable: 20, totalVatRefund: 0, leftOut: 1, groupExcluded: 2 });
+  });
 });
 
 describe("VatQueueStatusCell", () => {
@@ -210,6 +222,20 @@ describe("VatQueueStatusCell", () => {
     };
     expect(await render("en", nameless)).toBe("Filed by group");
     expect(await render("ar", nameless)).toBe("مقدَّم عبر المجموعة");
+  });
+
+  it("labels a ready return in English and Arabic instead of falling back to Draft", async () => {
+    const ready = {
+      status: "none",
+      filedByGroup: { companyId: "rep", companyName: "Group Rep LLC", status: "ready" },
+    };
+    const en = await render("en", ready);
+    expect(en).toContain("Ready to file");
+    expect(en).not.toContain("Draft");
+    const ar = await render("ar", ready);
+    expect(ar).toContain("جاهز للتقديم");
+    expect(ar).not.toContain("مسودة");
+    expect(await render("en", { status: "ready", filedByGroup: null })).toBe("Ready to file");
   });
 
   it("falls back to the member's own status without a group", async () => {
