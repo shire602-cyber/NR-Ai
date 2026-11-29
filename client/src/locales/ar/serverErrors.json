@@ -536,7 +536,7 @@
   "serverErrors.PAYROLL_RUN_NOT_CALCULATED": "احسب مسير الرواتب قبل إنشاء ملف SIF.",
   "serverErrors.PAYROLL_RUN_NOT_FOUND": "تعذّر العثور على مسير الرواتب.",
   "serverErrors.PAYROLL_RUN_PAID": "اعكس دفع الرواتب قبل إلغاء اعتماد المسير.",
-  "serverErrors.PAYROLL_RUN_ZERO_PAY": "جميع الموظفين في مسير الرواتب هذا رواتبهم صفر، فلا شيء للاعتماد. حدّد الرواتب أولاً.",
+  "serverErrors.PAYROLL_RUN_ZERO_PAY": "جميع الموظفين في مسير الرواتب هذا رواتبهم صفر، فلا شيء للاعتماد. راجع الرواتب والإجازات غير المدفوعة.",
   "serverErrors.PAYSLIP_NOT_FOUND": "تعذّر العثور على قسيمة الراتب.",
   "serverErrors.PAYSLIP_NOT_READY": "اعتمد مسير الرواتب قبل إرسال قسائم الرواتب.",
   "serverErrors.PENSION_PAYMENT_EXCEEDS_LIABILITY": "الدفعة أكبر من اشتراك التقاعد المستحق.",
