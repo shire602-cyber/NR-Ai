@@ -47,6 +47,20 @@ describe("computeAllowance", () => {
     });
   });
 
+  it("a changed cap applies from its year on and never rewrites an earlier year's carry-over", () => {
+    // Year 0 ran under the default (2,000, 500 used -> 1,500 carried); the cap changes in year 1.
+    const schedule = (year: number) => (year >= 1 ? 100 : INTERNAL_DOCUMENTS_PER_YEAR);
+    expect(computeAllowance(new Map([[0, 500]]), 1, schedule)).toMatchObject({
+      allowance: 1600,
+      carriedOver: 1500,
+    });
+    // A lifted year carries nothing forward (it has no meaningful unused part).
+    const lifted = (year: number) => (year === 0 ? 1_000_000_000 : INTERNAL_DOCUMENTS_PER_YEAR);
+    expect(computeAllowance(new Map([[0, 5]]), 1, lifted).allowance).toBe(
+      INTERNAL_DOCUMENTS_PER_YEAR
+    );
+  });
+
   it("remaining never goes negative", () => {
     expect(computeAllowance(new Map([[0, 2600]]), 0).remaining).toBe(0);
   });

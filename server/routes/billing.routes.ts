@@ -287,16 +287,12 @@ export function registerBillingRoutes(app: Express) {
       }
       const body = parsedBody<AdminEInvoiceCapBody>(req);
       const next = body.lift === true ? LIFTED_CAP : (body.perYear ?? null);
-      const { previous, current } = await setPerYearCap(companyId, next);
-      await recordAudit({
+      // The change and its audit row (actor, previous and new value, reason) commit together.
+      const { current } = await setPerYearCap(companyId, next, {
         userId: req.user!.id,
-        companyId,
-        action: "billing.einvoice_cap_set",
-        entityType: "subscription",
-        entityId: companyId,
-        before: { perYear: previous },
-        after: { perYear: current, lifted: body.lift === true, reason: body.reason },
-        req,
+        reason: body.reason,
+        ip: req.ip ?? null,
+        userAgent: (req.headers["user-agent"] as string | undefined) ?? null,
       });
       res.json({ companyId, perYear: current, lifted: body.lift === true });
     })

@@ -30,7 +30,7 @@
  *   period `einv-doc`,    metric `over:<id>`      marker: inbound document <id> arrived over the cap
  *   period `einv-doc`,    metric `hold:<day>`     marker: admins were told about a hold that day
  *   period `einv-anchor`, metric `<YYYY-MM-DD>`   the day the subscription year starts
- *   period `einv-cap`,    metric `override`       count = this company's per-year cap
+ *   period `einv-cap`,    metric `from:<k>`       count = this company's per-year cap from year k on
  *
  * CONCURRENCY: every claim takes a per-company transaction advisory lock, so two documents
  * arriving together cannot both take the last slot; the marker, the counter and the decision are
@@ -77,7 +77,6 @@ const COUNT_METRIC = "documents";
 const MARKER_PERIOD = "einv-doc";
 const ANCHOR_PERIOD = "einv-anchor";
 const CAP_PERIOD = "einv-cap";
-const CAP_METRIC = "override";
 const yearPeriod = (k: number) => `einv-y${k}`;
 const markerMetric = (direction: EInvoiceDirection, id: string) =>
   `${direction === "outbound" ? "out" : "in"}:${id}`;
@@ -119,13 +118,16 @@ export interface Allowance {
 export function computeAllowance(
   usedByYear: ReadonlyMap<number, number>,
   yearIndex: number,
-  perYear: number = INTERNAL_DOCUMENTS_PER_YEAR
+  perYear: number | ((year: number) => number) = INTERNAL_DOCUMENTS_PER_YEAR
 ): Allowance {
+  const perYearOf = typeof perYear === "function" ? perYear : () => perYear;
   let carry = 0;
   for (let k = 0; k < yearIndex; k += 1) {
-    carry = Math.max(0, perYear + carry - (usedByYear.get(k) ?? 0));
+    // A lifted year has no meaningful "unused" part: it carries nothing forward.
+    carry =
+      perYearOf(k) >= LIFTED_CAP ? 0 : Math.max(0, perYearOf(k) + carry - (usedByYear.get(k) ?? 0));
   }
-  const allowance = perYear + carry;
+  const allowance = perYearOf(yearIndex) + carry;
   const used = usedByYear.get(yearIndex) ?? 0;
   return { allowance, used, remaining: Math.max(0, allowance - used), carriedOver: carry };
 }
@@ -184,35 +186,69 @@ async function readUsedByYear(tx: Tx, companyId: string): Promise<Map<number, nu
   return out;
 }
 
-/** This company's per-year cap: the NR admin override, else the internal default. */
-export async function readPerYearCap(tx: Tx, companyId: string): Promise<number> {
-  const { rows } = await tx.execute<{ count: number }>(sql`
-    SELECT count FROM usage_counters
-     WHERE company_id = ${companyId} AND period = ${CAP_PERIOD} AND metric = ${CAP_METRIC}`);
-  const v = rows[0] ? Number(rows[0].count) : null;
-  return v && v > 0 ? v : INTERNAL_DOCUMENTS_PER_YEAR;
+/**
+ * The company's per-year cap as a schedule: rows `from:<year>` (count = the cap that applies from
+ * that subscription year on). An NR admin's change only ever adds a row for the CURRENT year, so
+ * past years (and the carry-over computed from them) are never rewritten. No row = the default.
+ */
+export async function readCapSchedule(
+  tx: Tx,
+  companyId: string
+): Promise<(year: number) => number> {
+  const { rows } = await tx.execute<{ metric: string; count: number }>(sql`
+    SELECT metric, count FROM usage_counters
+     WHERE company_id = ${companyId} AND period = ${CAP_PERIOD} AND metric LIKE 'from:%'`);
+  const steps = rows
+    .map((r) => ({ from: Number(r.metric.slice("from:".length)), perYear: Number(r.count) }))
+    .filter((r) => Number.isInteger(r.from) && r.perYear > 0)
+    .sort((x, y) => x.from - y.from);
+  return (year) => {
+    let value = INTERNAL_DOCUMENTS_PER_YEAR;
+    for (const step of steps) if (step.from <= year) value = step.perYear;
+    return value;
+  };
 }
 
-/** NR admin: set the company's per-year cap (null = back to the default). Returns old and new. */
+export interface CapAudit {
+  userId: string;
+  reason: string;
+  ip?: string | null;
+  userAgent?: string | null;
+}
+
+/**
+ * NR admin: set the company's per-year cap from the CURRENT subscription year on (null = back to
+ * the default). The change and its audit row are written in one transaction. Returns old and new.
+ */
 export async function setPerYearCap(
   companyId: string,
-  perYear: number | null
+  perYear: number | null,
+  audit: CapAudit,
+  now: Date = new Date()
 ): Promise<{ previous: number; current: number }> {
   return db.transaction(async (tx) => {
     await lockCompany(tx, companyId);
-    const previous = await readPerYearCap(tx, companyId);
-    if (perYear === null) {
-      await tx.execute(sql`
-        DELETE FROM usage_counters
-         WHERE company_id = ${companyId} AND period = ${CAP_PERIOD} AND metric = ${CAP_METRIC}`);
-    } else {
-      await tx.execute(sql`
-        INSERT INTO usage_counters (company_id, period, metric, count, updated_at)
-             VALUES (${companyId}, ${CAP_PERIOD}, ${CAP_METRIC}, ${perYear}, now())
-        ON CONFLICT (company_id, period, metric)
-             DO UPDATE SET count = ${perYear}, updated_at = now()`);
-    }
-    return { previous, current: perYear ?? INTERNAL_DOCUMENTS_PER_YEAR };
+    const anchor = await ensureAnchor(tx, companyId, now);
+    const year = subscriptionYearIndex(anchor, now);
+    const schedule = await readCapSchedule(tx, companyId);
+    const previous = schedule(year);
+    const next = perYear ?? INTERNAL_DOCUMENTS_PER_YEAR;
+    await tx.execute(sql`
+      INSERT INTO usage_counters (company_id, period, metric, count, updated_at)
+           VALUES (${companyId}, ${CAP_PERIOD}, ${`from:${year}`}, ${next}, now())
+      ON CONFLICT (company_id, period, metric)
+           DO UPDATE SET count = ${next}, updated_at = now()`);
+    const details = JSON.stringify({
+      companyId,
+      before: { perYear: previous },
+      after: { perYear: next, lifted: next >= LIFTED_CAP, fromYear: year, reason: audit.reason },
+    });
+    await tx.execute(sql`
+      INSERT INTO audit_logs
+        (user_id, company_id, action, resource_type, resource_id, details, ip_address, user_agent)
+      VALUES (${audit.userId}, ${companyId}, 'billing.einvoice_cap_set', 'subscription',
+              ${companyId}, ${details}, ${audit.ip ?? null}, ${audit.userAgent ?? null})`);
+    return { previous, current: next };
   });
 }
 
@@ -233,13 +269,13 @@ export async function internalAllowanceStatus(
   if (!ent || ent.storedPlanId !== EINVOICE_PLAN_ID) return null;
   const anchor = (await readAnchor(tx, companyId)) ?? utcDay(now);
   const year = subscriptionYearIndex(anchor, now);
-  const perYear = await readPerYearCap(tx, companyId);
+  const schedule = await readCapSchedule(tx, companyId);
   return {
-    ...computeAllowance(await readUsedByYear(tx, companyId), year, perYear),
+    ...computeAllowance(await readUsedByYear(tx, companyId), year, schedule),
     year,
     yearStart: subscriptionYearStart(anchor, year),
     yearEnd: subscriptionYearStart(anchor, year + 1),
-    perYear,
+    perYear: schedule(year),
   };
 }
 
@@ -288,8 +324,8 @@ export async function claimEInvoiceDocument(
 
   const anchor = await ensureAnchor(tx, companyId, now);
   const year = subscriptionYearIndex(anchor, now);
-  const perYear = await readPerYearCap(tx, companyId);
-  const before = computeAllowance(await readUsedByYear(tx, companyId), year, perYear);
+  const schedule = await readCapSchedule(tx, companyId);
+  const before = computeAllowance(await readUsedByYear(tx, companyId), year, schedule);
 
   if (seen.length > 0) {
     // A retry, a resubmission or a duplicate delivery of a document that already counted.

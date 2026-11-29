@@ -276,6 +276,33 @@ describe("A1 E-invoicing package: NR admin unblock and privacy of the cap", () =
     expect(audit[1].details).toContain("Refunded and unblocked");
   });
 
+  it("a changed cap applies from the current year only; the audit commits with it", async () => {
+    const t = await packageTenant();
+    const admin = await h.createTenant({ isAdmin: true });
+    const { internalAllowanceStatus } =
+      await import("../../server/services/billing/einvoice-allowance");
+    const anchor = new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10);
+    await seedUsed(t.company.id, 500, anchor);
+    const set = await admin.as.put(`/api/admin/companies/${t.company.id}/einvoice-cap`, {
+      perYear: 100,
+      reason: "Reduced by agreement",
+    });
+    expect(set.status, set.text).toBe(200);
+    // Year 0's carry-over (1,500) is untouched; only this year's own cap changed.
+    expect(await internalAllowanceStatus(t.company.id)).toMatchObject({
+      year: 1,
+      carriedOver: 1500,
+      perYear: 100,
+      allowance: 1600,
+    });
+    const audit = await h.sql<{ details: string }>(
+      `SELECT details FROM audit_logs WHERE company_id = $1 AND action = 'billing.einvoice_cap_set'`,
+      [t.company.id]
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0].details).toContain("Reduced by agreement");
+  });
+
   it("no tenant or public API returns the document figure", async () => {
     const t = await packageTenant();
     await seedUsed(t.company.id, 1234);
