@@ -38,6 +38,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ReportBasisCaption } from "@/pages/reports/ReportBasisCaption";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { pegRatePrefill } from "@/lib/document-currency";
 import { useToast } from "@/hooks/use-toast";
@@ -695,6 +696,7 @@ export default function ExchangeRates() {
             {t["exchangeRates.fxBasis"]} {t["exchangeRates.valuesIn"]} {base}.
           </CardDescription>
         </CardHeader>
+        <ReportBasisCaption reportId="fx-gains-losses" />
         <CardContent>
           {fxReport === undefined ? (
             fxPaused ? (
