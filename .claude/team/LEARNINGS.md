@@ -7,18 +7,14 @@ practical, non-obvious things that rules don't say.
 
 ## Build and checks
 
-- 2026-11-29: node_modules junction: PowerShell `New-Item -ItemType Junction -Path <wt>
-ode_modules -Target C:UsersarahmProjectsNR-Ai
-ode_modules`; `mklink /J` from Git Bash fails.
+- 2026-11-29: node_modules junction: PowerShell `New-Item -ItemType Junction -Path <wt>\node_modules -Target C:\Users\arahm\Projects\NR-Ai\node_modules`; `mklink /J` from Git Bash fails.
 - 2026-11-29: GitHub API often 504s/TLS-times-out; `gh pr create`/push may have succeeded anyway, so check `gh pr list --head <branch>` before retrying.
 - 2026-11-29: `git push` can take >2 min (pre-push hook); run it in the background and verify with `git ls-remote`. If `git worktree add -b` leaves only a branch, run `git worktree add <path> <branch>`.
 - 2026-11-29: Prettier reflows the big tables in docs/release/*.md; insert text there without running prettier on the file.
-
 - 2026-11-29: `npm run check` needs ~6 GB of heap (it sets `--max-old-space-size=6144`); don't run
   several in parallel worktrees on a small machine.
 - 2026-11-29: Format only the files you changed (`npx prettier --write <files>`); the repo-wide
   baseline is not clean.
-
 - 2026-11-29: Branch flow: feature PRs merge into the integration branch `claude/eloquent-maxwell-kjxxjc`;
   release PRs (like #285) merge it into `main`, and `main` deploys to Railway. Branch from, read and
   target `origin/claude/eloquent-maxwell-kjxxjc`, never the owner's local checkout (500+ commits behind).
@@ -42,8 +38,8 @@ ode_modules`; `mklink /J` from Git Bash fails.
 - 2026-11-29: form-harness query mocks record apiRequest calls only, not useQuery fetches; to test paging, key a fixture by the full URL (`?limit=50&offset=50`) and assert on rendered rows.
 - 2026-11-29: `gh pr create --body` with a multi-line PowerShell here-string containing quotes breaks; use `--body-file`.
 - 2026-11-29: Run DB tests with `npm run test:db -- <files>` (config is tests/db/vitest.config.ts); PGlite takes about 110s for 2 files.
-- 2026-11-29: phase.css is CRLF; check it with `prettier --check --end-of-line auto`.
-- 2026-11-29: `prettier --check` can flag every file in a worktree because of CRLF; compare with the base or use `--end-of-line auto` before reformatting.
+- 2026-11-29: Query keys are often one URL string with the query string, so exact-key invalidation misses period variants; use a prefix predicate. Under load use `vitest --pool=threads` if forks time out. Switch locale in jsdom with `useI18n.getState().setLocale("ar")` inside act.
+- 2026-11-29: `prettier --check` can flag every file (e.g. phase.css) in a worktree because of CRLF; compare with the base or use `--end-of-line auto` before reformatting.
 - 2026-11-29: `createUser` lower-cases emails; assert stored emails against the lower-cased value.
 - 2026-11-29: A guard behind an early return (e.g. register with an existing email) is never reached through the route; test it by calling the service directly.
 - 2026-11-29: The local DB harness silently falls back to PGlite when Postgres refuses; tests then skip or crawl. A cold `receipt-ocr-routes` run can hit the 5s timeout; rerun with `--testTimeout=30000` before calling it a failure.
@@ -59,7 +55,6 @@ ode_modules`; `mklink /J` from Git Bash fails.
 - 2026-11-29: Payroll accrual lines are pushed only for amounts > 0, so an all-zero run reaches postJournal with no lines unless guarded; guard on what buildAccrualLines returns, because gratuity accrues on full basic even with zero pay (full-month unpaid leave).
 - 2026-11-29: `docs/release/RELEASE-REGISTER-2026-11-25.md` is the best index of open tax and
   e-invoice items (S04, O01, F07...); read it before auditing.
-
 - 2026-11-29: Credit notes mixing standard and own-type lines are split by `ownTypeReserves` (invoice-posting.service.ts), rebuilt from stored lines and approximate; keep the "final credit still clears" test on any credit-note change.
 
 ## Reporting
@@ -71,13 +66,11 @@ ode_modules`; `mklink /J` from Git Bash fails.
 ## Firm
 
 - 2026-11-29: The whole referral router (incl. `/validate/:code`) is behind authMiddleware; anonymous signup flows must validate codes server-side at registration.
-
 - 2026-11-29: With Turnstile configured, any anonymous public form must send `captchaToken`; `verifyCaptcha` fails closed.
 
 ## AI
 
 - 2026-11-29: The AI GL idempotency key is per (item, mode, account), not per item; "one entry per queue item" needs a row claim on ai_gl_queue. The kernel already enforces period locks, so a test cannot tell a service-level lock guard from the kernel check.
-
 - 2026-11-29: PR #264's 13k added lines are mostly the receipt corpus JSON; review
   `shared/receipt-tender.ts` and the parser diff, not the fixture.
 
@@ -90,10 +83,9 @@ ode_modules`; `mklink /J` from Git Bash fails.
 
 ## Platform and migrations
 
+- 2026-11-29: postJournal and applyMatch replay on an idempotency-key hit without comparing mode or account; a caller that widens a key must check `replayed` and the entry status. For stacked PRs, diff with three dots and merge the parent head into the child whenever the parent gains a commit.
 - 2026-11-29: This machine has no Docker or Postgres; the scripted rehearsal needs Docker. CI DB harness runs `npm run test:migration-rehearsal` on Postgres 16: take rehearsal evidence from that job log.
-
 - 2026-11-29: `git stash` is shared by every worktree; concurrent builders pop each other changes. Never stash; compare with `git show <base>:<file>`.
-
 - 2026-11-29: A migration that rewrites rows needs its DEPLOY-RUNBOOK entry (pre-flight count of changed rows, lock note) and the head bump in the same PR; `real` -> numeric goes through the text form, not a direct cast. Add `SET LOCAL lock_timeout` (drizzle runs the whole batch in one transaction, so it holds for later migrations too). `SET LOCAL` is a no-op under autocommit psql. The list in scripts/rehearsal/run.mjs `stageReleaseSchema` is a bank-repair baseline, not migration coverage (coverage comes from the journal).
 - 2026-11-29: The migrations journal is hand-maintained (0110-0166 added by hand, synthetic `when`, only 0000/0001 snapshots); never run `db:generate` to renumber. Renumbering = rename the file, fix its header, add a journal entry at idx = last + 1.
 - 2026-11-29: $TEMP is shared between builders; use unique log names. `git checkout --theirs .` overwrites unresolved edits in every unmerged file; `git add` resolved files first.
@@ -101,28 +93,23 @@ ode_modules`; `mklink /J` from Git Bash fails.
 
 ## Briefing (how to write tickets that come back right the first time)
 
+- 2026-11-29: A withheld money figure must be null/absent, never 0; trace every consumer (comparison rows, automation queue, exports, workspace pack) and relabel every header when rows change currency.
+- 2026-11-29: Read docs/release/GROWTH-RELEASE-LEDGER.md "Known gaps" before planning growth tickets. When auditing money rules, grep `sum(invoices.vatAmount)` across server/routes, not only server/tax; firm bulk tests pin status codes, not figures.
+- 2026-11-29: companyRolePolicy answers first on any route that names a companyId (403 named, 404 row id); a handler-level tenancy change is invisible to customers there. Tenancy tickets need a tests/db case on the real app. Arabic copy writes tanween as fathatan + alif (أولًا, not أولاً); tests/unit/step4-plan-states.test.ts enforces it. A useState initialiser that reads async data (company settings) freezes the fallback: use `override ?? computed(data)`.
+- 2026-11-29: A status-code change must grep all of tests/db and tests/unit for the route path; older sweep tests (W1A-*, R20-*) pin the same behaviour.
 - 2026-11-29: A new customer-reachable error code needs en/ar copy in serverErrors.json (tests/unit/server-error-copy.test.ts [G3]); put it in the brief. Derive rounding tolerances (VAT x 21 is within 10 fils) instead of letting builders pick a round number.
-
 - 2026-11-29: Check both sides before sizing a gap (T-004 said the query takes no period; the server did, the client did not pass it). A basis caption is only as true as the catalog `dataBasis`: check it against the endpoint. Grep locale catalogs for a near-duplicate key before adding copy. `allowServerOwned: ["companyId"]` only lets the field through: confirm the handler checks access itself.
-
 - 2026-11-29: In briefs, say: reuse `pages.eyebrowAdmin` and similar keys (titles/eyebrows get hard-coded in English); any list over a paged API shows `total` and pages (default limit 50); a formatter that must match server output goes in `shared/` and is imported by both sides.
-
 - 2026-11-29: Check the PR file list (`gh pr view <n> --json files`) before trusting a builder summary; a PR with only a new test is a red flag. Builders can write into another builder worktree: brief them to use absolute paths in their own worktree and to `git status` and stage only the ticket paths before commit.
-
 - 2026-11-29: Vitest only picks up `*.test.ts` (no .tsx); render pages in en/ar with tests/unit/helpers/form-harness.ts and loadLocale/useI18n.setLocale. Radix Tabs switch on mousedown, not click. Helpers exported from a page file trip react-refresh/only-export-components: put them in their own file.
-
 - 2026-11-29: Boot-time registrations (jobs registered from route setup) fail only at server start; brief a unit test that imports the real module, since local builders skip the full typecheck and CI Boot gate is the first to see it.
-
 - 2026-11-29: A PR GitHub marks CONFLICTING gets no Actions run; "checks pass" can mean GitGuardian only. Check `mergeable` before trusting a green rollup.
 - 2026-11-29: The e-invoice readiness `done === total` drives the dashboard getting-started step and the success badge; a new checklist item is a requirement, not a warning. A fix hint must point to a screen that exists.
-
 - 2026-11-29: A test that reads a source file as text needs the AGENTS.md "why not a behaviour test" comment; put it in the brief, builders skip it.
 - 2026-11-29: Growth env vars (GROWTH_*) are documented in `.env.example` and docs/release/GROWTH-RELEASE-LEDGER.md; a ticket adding one must update both.
-
 - 2026-11-29: A builder reusing a branch whose PR already merged leaves commits in no open PR, and the old PR shows stale green CI. Before briefing "finish PR #n", check `gh pr view <n> --json state,headRefOid`.
 - 2026-11-29: AI GL queue routes return 400 (not 404) for another tenant's item; check the real status before asserting the tenancy rule in a test.
 - 2026-11-29: Referral conversion matches by `lower(referee_email)`; any path writing a referral for an unverified email is a reward-attribution vector.
-
 - 2026-11-29: Round 1 wasted 6 of 12 tickets on bugs already fixed: the codex audit PRs (#80-#88)
   and the launch/phase PRs were "failing" when written but fixed later (e.g. commit fbcb9e3c fixed
   tax-point, partial exemption, bad-debt recovery and foreign A/R with the same test names). A PM
@@ -134,3 +121,7 @@ ode_modules`; `mklink /J` from Git Bash fails.
 - 2026-11-29: Before adopting an old PR, check its `baseRefName` and whether the base already has
   its test file names; four "open" PRs had merged under other numbers.
 - 2026-11-29: An e2e script with no package.json or CI reference is not a gate; check ci.yml.
+- 2026-11-29: An idempotency-key hit is not proof of identity: an adopt path must find the item's live entry by source/source_id (every key generation, e.g. ai-gl:<id>:replaces:<draft>) and compare status and account; inject the failure after every ledger commit, not only the first.
+- 2026-11-29: A merged PR number does not prove its last commits are on the base (pushed after merge); check `git merge-base --is-ancestor <commit> origin/<base>` before building on it.
+- 2026-11-29: A figure that could not be computed is null and shown as "-", never 0, and stays out of totals; type it `number | null` first so the compiler finds every use. VAT box 8/11 amounts include reverse charge and imports, so they are not sales/purchases; do arithmetic on `boxesFils`, `boxes` is display-only.
+- 2026-11-29: A new App.tsx route goes in shared/spa-paths.ts, tests/e2e/launch-routes.mjs (route group or skip list), client/src/lib/route-config.ts and the nav config. Arabic values need Arabic script even for brand names (transliterate).
