@@ -37,7 +37,10 @@ import {
 const log = createLogger("einvoice-exchange");
 
 let missedWrites = 0;
-/** Evidence writes that failed since this process started (a counter for health checks and tests). */
+/**
+ * Evidence writes that failed since this process started. An in-process counter used by tests; it
+ * is not exposed by any health check or screen yet.
+ */
 export function exchangeWriteFailureCount(): number {
   return missedWrites;
 }
@@ -58,7 +61,9 @@ type Savepointable = {
 /**
  * Run evidence writes in a savepoint so a failure can never poison the caller's transaction. A
  * failure is logged at error level with the company and invoice and leaves a marker row (in its
- * own savepoint) that a reconcile can find, so a missed provider observation is never silent.
+ * own savepoint) in einvoice_exchange_missed_observations, so a missed provider observation is
+ * never silent. Nothing reads the markers automatically yet; they are for an operator or a later
+ * reconcile.
  */
 async function isolated(
   conn: EInvoiceDb,
@@ -540,7 +545,7 @@ export async function mirrorTracksToExchange(
           observedAt: meta.observedAt ?? null,
           // Keyed on the provider document too: a resend answered with a new provider id repeats
           // the same word ("processed") and must still move the dispatch track.
-          dedupeKey: `${doc?.providerMessageId ?? ex.providerDocumentId ?? "no-id"}|${meta.providerEventId ?? "state"}|${patch.providerStatus.trim().toLowerCase()}`,
+          dedupeKey: `${doc?.providerMessageId ?? ex.providerDocumentId ?? "no-id"}|${meta.providerEventId ?? "state"}|${patch.providerStatus.trim().toLowerCase()}${meta.observedAt ? `|${meta.observedAt.toISOString()}` : ""}`,
         },
         conn
       );

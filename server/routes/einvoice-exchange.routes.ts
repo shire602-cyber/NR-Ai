@@ -125,7 +125,8 @@ export function registerEInvoiceExchangeRoutes(app: Express) {
     strictBody(lifecycleTransitionBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const { to, reason, attestSandbox }: LifecycleTransitionBody = req.body;
+      const { to, reason, attestSandbox, confirmProductionGate }: LifecycleTransitionBody =
+        req.body;
       // An attestation stands in for evidence, so only an administrator may give one.
       if (attestSandbox) await assertDirectCompanyPermission(req.user!, companyId, "team.manage");
       const { provider, environment } = await chosenProvider(companyId);
@@ -138,6 +139,7 @@ export function registerEInvoiceExchangeRoutes(app: Express) {
         actorUserId: req.user!.id,
         actorLabel: req.user!.email ?? null,
         attestSandbox: attestSandbox === true,
+        confirmProductionGate: confirmProductionGate === true,
       });
       await recordAudit({
         userId: req.user!.id,

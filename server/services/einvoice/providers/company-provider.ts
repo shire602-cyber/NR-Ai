@@ -20,9 +20,15 @@ type CompanyProviderConfiguration = {
 function previousWebhookSecretFrom(credentials: {
   previousWebhookToken?: string;
   previousWebhookTokenUntil?: string;
+  previousWebhookTokenSince?: string;
 }): { token: string; until: Date } | null {
   if (!credentials.previousWebhookToken) return null;
-  const until = parseGraceUntil(credentials.previousWebhookTokenUntil, "previousWebhookTokenUntil");
+  const until = parseGraceUntil(
+    credentials.previousWebhookTokenUntil,
+    "previousWebhookTokenUntil",
+    new Date(),
+    credentials.previousWebhookTokenSince
+  );
   return until ? { token: credentials.previousWebhookToken, until } : null;
 }
 

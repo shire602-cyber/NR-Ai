@@ -16,6 +16,11 @@ export const lifecycleTransitionBody = z
     reason: z.string().trim().min(3).max(500),
     /** Administrator attestation of sandbox verification (no sandbox evidence on this database). */
     attestSandbox: z.boolean().optional(),
+    /**
+     * Required for the first lifecycle step of a company that already sends live e-invoices and
+     * has no lifecycle row: the step gates production dispatch until production_enabled.
+     */
+    confirmProductionGate: z.boolean().optional(),
   })
   .strict();
 export type LifecycleTransitionBody = z.infer<typeof lifecycleTransitionBody>;

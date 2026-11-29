@@ -120,9 +120,20 @@ Full inventory, status-word table and external blockers: [release/A2-ACUBE-INVEN
   sealed credential bundle) and a retired pinned signature key
   (`ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS` + `ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_UNTIL`) are accepted until
   their instant, then refused. The instant must be strict ISO 8601 with a zone and at most 30 days
-  ahead; anything else is logged as a configuration error and treated as no previous secret.
-- Verified company-scoped callbacks retry with backoff and dead-letter after 20 attempts; an operator
-  lists and requeues them (`/api/companies/:companyId/einvoicing/exchange/events/...`).
+  after the rotation start; anything else is logged once per configuration value (not per webhook)
+  as a configuration error and treated as no previous secret. The rotation start is
+  `previousWebhookTokenSince` / `ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_SINCE` when set; otherwise it
+  is the first time the process saw that value (so it resets on restart: set the start explicitly
+  to make the cap durable).
+- Verified company-scoped callbacks retry with backoff and dead-letter after 20 failed attempts; an
+  operator lists and requeues them (`/api/companies/:companyId/einvoicing/exchange/events/...`). An
+  event whose processing lease keeps expiring (a crashing or hung worker) counts a failure each time
+  and is dead-lettered at claim time once it reaches the same budget.
+- Provider status time: the A-Cube status response is read from `updatedAt` (`acube.ts`). That field
+  name is unverified: confirm it against a real A-Cube sandbox response before relying on it. When
+  the provider time is missing on the incoming or the stored observation, a different buyer decision
+  received later applies (as the legacy track did); when both are present the strictly newer wins.
+  Exact replays are caught by the observation dedupe key either way.
 
 ## Mandate timeline shown in product
 

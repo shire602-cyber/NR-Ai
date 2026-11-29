@@ -24,6 +24,7 @@ import {
   type EInvoiceLifecycleState,
 } from "../../../../shared/schema";
 import { DomainError } from "../../../errors";
+import { rowsOf } from "../../../ledger/tx";
 import { getLegalEntity, companyTin } from "../legal-entities";
 import type { EInvoiceDb } from "../store";
 
@@ -158,6 +159,27 @@ async function assertEvidence(
   }
 }
 
+/** Whether this company has ever handed an e-invoice to the provider in production. */
+async function hasProductionDispatches(
+  companyId: string,
+  provider: string,
+  conn: Pick<typeof db, "execute">
+): Promise<boolean> {
+  const rows = await conn.execute(sql`
+    SELECT 1 WHERE EXISTS (
+      SELECT 1 FROM einvoice_exchange_documents
+       WHERE company_id = ${companyId} AND provider = ${provider}
+         AND environment = 'production' AND direction = 'outbound'
+         AND dispatch_state IN ('queued', 'handed_over', 'unknown')
+    ) OR EXISTS (
+      SELECT 1 FROM einvoice_documents
+       WHERE company_id = ${companyId} AND provider = ${provider}
+         AND provider_message_id IS NOT NULL
+         AND validation->'submission'->>'environment' = 'production'
+    )`);
+  return rowsOf<unknown>(rows).length > 0;
+}
+
 export async function transitionLifecycle(args: {
   companyId: string;
   provider: string;
@@ -173,6 +195,14 @@ export async function transitionLifecycle(args: {
    * has already checked the actor is an administrator; the reason is the attestation.
    */
   attestSandbox?: boolean;
+  /**
+   * The first row for a company that already dispatches in production makes the gate apply to it,
+   * which stops that production dispatch until production_enabled (the table is append-only).
+   * That must be confirmed explicitly; it is not needed once EINVOICE_LIFECYCLE_ENFORCE is on
+   * (the gate already applies) or for a company with no production dispatches.
+   */
+  confirmProductionGate?: boolean;
+  env?: NodeJS.ProcessEnv;
 }): Promise<EInvoiceLifecycleEvent> {
   const reason = args.reason.trim();
   if (!reason) {
@@ -195,6 +225,19 @@ export async function transitionLifecycle(args: {
         409,
         { from: view.state, to: args.to },
         "That step is not available from the current state."
+      );
+    }
+    if (
+      view.state === null &&
+      !args.confirmProductionGate &&
+      !lifecycleEnforced(args.env) &&
+      (await hasProductionDispatches(args.companyId, args.provider, tx))
+    ) {
+      throw new DomainError(
+        "EINVOICE_LIFECYCLE_PRODUCTION_GATE_UNCONFIRMED",
+        409,
+        { to: args.to },
+        "This company already sends live e-invoices; starting the lifecycle stops that until production is enabled. Confirm to proceed."
       );
     }
     if (args.attestSandbox && (args.to !== "sandbox_verified" || view.state !== "partner_linked")) {

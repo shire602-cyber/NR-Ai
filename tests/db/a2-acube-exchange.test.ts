@@ -1219,6 +1219,37 @@ describe("A2: lifecycle enforcement is opt-in", () => {
     }
   });
 
+  it("the first lifecycle step of a company already dispatching in production needs an explicit confirmation", async () => {
+    const { assertLifecycleAllowsDispatch } =
+      await import("../../server/services/einvoice/exchange/lifecycle");
+    const { db } = await import("../../server/db");
+    const a = await linkedTenant();
+    await sendInvoice(a);
+    // Make the dispatch a production one (the fake provider only speaks sandbox).
+    await h.sql(
+      "UPDATE einvoice_documents SET validation = jsonb_set(coalesce(validation, '{}'::jsonb), '{submission}', '{\"environment\": \"production\"}'::jsonb) WHERE company_id = $1",
+      [a.company.id]
+    );
+    const path = `/api/companies/${a.company.id}/einvoicing/lifecycle/transition`;
+    const refused = await a.as.post(path, { to: "onboarding_requested", reason: "start setup" });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("EINVOICE_LIFECYCLE_PRODUCTION_GATE_UNCONFIRMED");
+    // Nothing was written: production dispatch still proceeds (flag off, no row).
+    expect(
+      await h.sql("SELECT id FROM einvoice_lifecycle_events WHERE company_id = $1", [a.company.id])
+    ).toEqual([]);
+    await assertLifecycleAllowsDispatch(a.company.id, "acube", "production", db, noEnv);
+    const confirmed = await a.as.post(path, {
+      to: "onboarding_requested",
+      reason: "start setup",
+      confirmProductionGate: true,
+    });
+    expect(confirmed.status, confirmed.text).toBe(200);
+    await expect(
+      assertLifecycleAllowsDispatch(a.company.id, "acube", "production", db, noEnv)
+    ).rejects.toMatchObject({ code: "EINVOICE_LIFECYCLE_NOT_PRODUCTION_ENABLED" });
+  });
+
   it("flag on, no row: production is refused, the sandbox is not", async () => {
     const { assertLifecycleAllowsDispatch } =
       await import("../../server/services/einvoice/exchange/lifecycle");
@@ -1340,6 +1371,35 @@ describe("A2: provider event retry accounting", () => {
     await due();
     await runProviderEvents({ companyId: b.t.company.id });
     expect(await read()).toMatchObject({ status: "pending", failures: 1 });
+  });
+
+  it("an event whose lease keeps expiring is dead-lettered at claim time, not reclaimed forever", async () => {
+    const { MAX_SCOPED_ATTEMPTS, DEAD_LETTER } =
+      await import("../../server/services/einvoice/provider-events");
+    const { b, read } = await pendingInboundEvent();
+    const row = await read();
+    // A worker claimed it and then crashed: processing with an expired lease, one failure left.
+    await h.sql(
+      "UPDATE einvoice_provider_events SET status = 'processing', attempts = 30, failures = $2, locked_until = now() - interval '1 minute' WHERE id = $1",
+      [row.id, MAX_SCOPED_ATTEMPTS - 2]
+    );
+    await runProviderEvents({ companyId: b.t.company.id });
+    // Failure 19 of 20: reclaimed and retried, not dead yet.
+    expect((await read()).failures).toBe(MAX_SCOPED_ATTEMPTS - 1);
+    await h.sql(
+      "UPDATE einvoice_provider_events SET status = 'processing', locked_until = now() - interval '1 minute' WHERE id = $1",
+      [row.id]
+    );
+    const claimed = await runProviderEvents({ companyId: b.t.company.id });
+    expect(claimed.claimed).toBe(0);
+    expect(await read()).toMatchObject({
+      status: "dead",
+      failures: MAX_SCOPED_ATTEMPTS,
+      last_error: DEAD_LETTER,
+    });
+    // It stays dead on the next runs.
+    await runProviderEvents({ companyId: b.t.company.id });
+    expect((await read()).status).toBe("dead");
   });
 
   it("a legacy recheck that dies and is requeued is still treated as legacy", async () => {
@@ -1482,7 +1542,6 @@ describe("A2: exchange status ordering and missed observations", () => {
     expect(await state()).toBe("accepted");
     expect((await word("rejected", at("2026-11-20T09:00:00Z"), "k2")).applied).toBe(false);
     expect((await word("rejected", at("2026-11-20T10:00:00Z"), "k3")).applied).toBe(false);
-    expect((await word("rejected", null, "k4")).applied).toBe(false);
     expect(await state()).toBe("accepted");
     // A strictly newer provider time may supersede the decision.
     expect((await word("rejected", at("2026-11-20T11:00:00Z"), "k5")).applied).toBe(true);
@@ -1490,6 +1549,69 @@ describe("A2: exchange status ordering and missed observations", () => {
     // Anything older than that still cannot bring accepted back.
     expect((await word("accepted", at("2026-11-20T10:30:00Z"), "k6")).applied).toBe(false);
     expect(await state()).toBe("rejected");
+  });
+
+  it("a different decision with no provider time applies when received later; an exact replay does not", async () => {
+    const { recordObservation } =
+      await import("../../server/services/einvoice/exchange/exchange-tracks");
+    const a = await linkedTenant();
+    await sendInvoice(a);
+    const [row] = await exchangeRows(a.company.id, "outbound");
+    const word = (raw: string, observedAt: Date | null, key: string) =>
+      recordObservation({
+        exchangeId: row.id,
+        companyId: a.company.id,
+        track: "buyer_delivery",
+        source: "poll",
+        provider: "acube",
+        raw,
+        observedAt,
+        dedupeKey: key,
+      });
+    const state = async () =>
+      (await exchangeRows(a.company.id, "outbound"))[0].buyer_delivery_state;
+    await word("accepted", null, "n1");
+    expect((await word("rejected", null, "n2")).applied).toBe(true);
+    expect(await state()).toBe("rejected");
+    // Stored time missing, incoming time present: also applies.
+    expect((await word("accepted", at("2026-11-20T10:00:00Z"), "n3")).applied).toBe(true);
+    expect(await state()).toBe("accepted");
+    // Stored time present, incoming time missing: applies.
+    expect((await word("rejected", null, "n4")).applied).toBe(true);
+    expect(await state()).toBe("rejected");
+    // The same observation again is a duplicate and changes nothing.
+    const replay = await word("rejected", null, "n4");
+    expect(replay.duplicate).toBe(true);
+    expect(await state()).toBe("rejected");
+  });
+
+  it("a poll sequence accepted, rejected, accepted keeps every provider-timed decision", async () => {
+    const { mirrorTracksToExchange } =
+      await import("../../server/services/einvoice/exchange/exchange-tracks");
+    const a = await linkedTenant();
+    const { inv } = await sendInvoice(a);
+    const poll = (status: string, iso: string) =>
+      mirrorTracksToExchange(
+        a.company.id,
+        inv.id,
+        { providerStatus: status },
+        { source: "poll", observedAt: at(iso) }
+      );
+    const state = async () =>
+      (await exchangeRows(a.company.id, "outbound"))[0].buyer_delivery_state;
+    await poll("accepted", "2026-11-20T10:00:00Z");
+    expect(await state()).toBe("accepted");
+    await poll("rejected", "2026-11-20T11:00:00Z");
+    expect(await state()).toBe("rejected");
+    await poll("accepted", "2026-11-20T12:00:00Z");
+    expect(await state()).toBe("accepted");
+    // Polling the same state at the same time again is still a replay.
+    await poll("accepted", "2026-11-20T12:00:00Z");
+    const obs = await h.sql<Record<string, any>>(
+      "SELECT 1 FROM einvoice_exchange_observations WHERE company_id = $1 AND track = 'buyer_delivery' AND raw_status = 'accepted'",
+      [a.company.id]
+    );
+    expect(obs).toHaveLength(2);
   });
 
   it("the provider status time reaches the exchange track through applyTracks", async () => {
@@ -1530,7 +1652,7 @@ describe("A2: exchange status ordering and missed observations", () => {
     expect((await exchangeRows(a.company.id, "outbound"))[0].dispatch_state).toBe("handed_over");
   });
 
-  it("a failed evidence write is logged and leaves a marker a reconcile can find", async () => {
+  it("a failed evidence write is logged and leaves a missed-observation marker", async () => {
     const { mirrorTracksToExchange, exchangeWriteFailureCount } =
       await import("../../server/services/einvoice/exchange/exchange-tracks");
     const a = await linkedTenant();

@@ -233,16 +233,21 @@ describe("buyer decisions are sticky", () => {
       nextObservedAt: nextAt,
       fromProvider,
     });
-  it("does not flip on an older, equal or missing time, but does on a strictly newer one", () => {
+  it("does not flip on an older or equal time, but does on a strictly newer one", () => {
     const t1 = t("2026-11-20T10:00:00Z");
     expect(decide("accepted", t1, "rejected", t("2026-11-20T09:00:00Z"))).toBe(true);
     expect(decide("accepted", t1, "rejected", t1)).toBe(true);
-    expect(decide("accepted", t1, "rejected", null)).toBe(true);
-    expect(decide("accepted", null, "rejected", t1)).toBe(true);
     expect(decide("accepted", t1, "rejected", t("2026-11-20T11:00:00Z"))).toBe(false);
-    // A receipt never replaces a decision, however new; a local write does not either.
+    // A receipt never replaces a decision, however new.
     expect(decide("accepted", t1, "received", t("2026-11-20T11:00:00Z"))).toBe(true);
-    expect(decide("rejected", t1, "accepted", null, false)).toBe(true);
+    expect(decide("accepted", t1, "received", null)).toBe(true);
+  });
+  it("applies a different decision received later when either provider time is missing", () => {
+    const t1 = t("2026-11-20T10:00:00Z");
+    expect(decide("accepted", t1, "rejected", null)).toBe(false);
+    expect(decide("accepted", null, "rejected", t1)).toBe(false);
+    expect(decide("accepted", null, "rejected", null)).toBe(false);
+    expect(decide("rejected", t1, "accepted", null, false)).toBe(false);
   });
 });
 

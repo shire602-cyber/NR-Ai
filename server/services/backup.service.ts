@@ -98,6 +98,8 @@ export const BACKUP_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
     "external transmission evidence (provider ids, per-track provider status); a restore must not revive stale remote state",
   einvoice_exchange_observations:
     "append-only provider status observation log (DB trigger); mirrors external transmission history",
+  einvoice_exchange_missed_observations:
+    "markers for provider observations that could not be recorded; external transmission evidence a restore must not revive",
   payroll_expiry_alerts: "alert emission receipts",
   email_outbox: "delivery queue (re-sending on restore would spam customers)",
   email_outbox_attachments: "delivery queue",

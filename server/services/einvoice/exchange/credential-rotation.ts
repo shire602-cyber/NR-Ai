@@ -18,24 +18,55 @@ export const MAX_GRACE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 const STRICT_ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
 
+/** First instant this process saw each (label, value) configuration, and what it already logged. */
+const firstSeen = new Map<string, number>();
+const logged = new Set<string>();
+
+function logOnce(key: string, label: string, message: string): void {
+  if (logged.has(key)) return;
+  logged.add(key);
+  log.error({ label }, message);
+}
+
+function strictInstant(raw: string | undefined | null): number {
+  const text = raw?.trim() ?? "";
+  return STRICT_ISO_WITH_ZONE.test(text) ? Date.parse(text) : Number.NaN;
+}
+
 /**
- * A grace-window end from configuration. Strict ISO 8601 with a zone, and no more than 30 days
- * ahead; anything else is a logged configuration error and yields null (no previous secret).
+ * A grace-window end from configuration. Strict ISO 8601 with a zone. The window is capped at 30
+ * days measured from the rotation start, not from "now" (which would let a window be re-armed on
+ * every call). The start is the explicit `since` instant when configured; otherwise the first
+ * time this process saw this exact value, so a window that is too long when first seen is
+ * refused and stays refused. Anything invalid yields null (no previous secret) and is logged once
+ * per configuration value, not on every webhook.
  */
 export function parseGraceUntil(
   raw: string | undefined | null,
   label: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  since?: string | null
 ): Date | null {
   if (!raw) return null;
-  const text = raw.trim();
-  const ms = STRICT_ISO_WITH_ZONE.test(text) ? Date.parse(text) : Number.NaN;
+  const key = `${label}|${raw.trim()}|${since ?? ""}`;
+  const ms = strictInstant(raw);
   if (!Number.isFinite(ms)) {
-    log.error({ label }, "Rotation grace window ignored: not ISO 8601 with a zone");
+    logOnce(key, label, "Rotation grace window ignored: not ISO 8601 with a zone");
     return null;
   }
-  if (ms - now.getTime() > MAX_GRACE_WINDOW_MS) {
-    log.error({ label }, "Rotation grace window ignored: further out than 30 days");
+  let start: number;
+  if (since) {
+    start = strictInstant(since);
+    if (!Number.isFinite(start)) {
+      logOnce(key, label, "Rotation start ignored the window: not ISO 8601 with a zone");
+      return null;
+    }
+  } else {
+    if (!firstSeen.has(key)) firstSeen.set(key, now.getTime());
+    start = firstSeen.get(key)!;
+  }
+  if (ms - start > MAX_GRACE_WINDOW_MS) {
+    logOnce(key, label, "Rotation grace window ignored: longer than 30 days from rotation start");
     return null;
   }
   return new Date(ms);
@@ -73,7 +104,8 @@ export function previousPinnedSignatureKeys(
     ? parseGraceUntil(
         env.ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_UNTIL,
         "ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_UNTIL",
-        now
+        now,
+        env.ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_SINCE
       )
     : null;
   if (!material || !until || now.getTime() >= until.getTime()) return [];

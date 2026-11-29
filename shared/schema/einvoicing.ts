@@ -267,7 +267,7 @@ export const einvoiceInboundDocuments = pgTable(
     debitNoteId: uuid("debit_note_id"),
     archiveId: uuid("archive_id"),
     error: text("error"),
-    /** The supplier's endpoint was missing or in a TRN-equivalent form; the tenant sees this. */
+    /** The supplier's endpoint was missing or in a TRN-equivalent form. Returned by the inbound list API; no screen renders it yet. */
     participantFlag: text("participant_flag"),
     receivedAt: timestamp("received_at").defaultNow().notNull(),
   },
@@ -540,7 +540,9 @@ export type EInvoiceExchangeObservation = typeof einvoiceExchangeObservations.$i
 
 /**
  * A provider observation this application could not record on the exchange evidence (the write
- * failed). A reconcile finds these by `reconciledAt IS NULL` and re-reads the provider.
+ * failed). Marker rows only: nothing reads them yet (no reconcile job or screen exists). An
+ * operator finds them with `reconciledAt IS NULL` and re-reads the provider by hand; a later
+ * reconcile can use the same query.
  */
 export const einvoiceExchangeMissedObservations = pgTable(
   "einvoice_exchange_missed_observations",

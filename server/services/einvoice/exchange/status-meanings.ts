@@ -147,8 +147,9 @@ const BUYER_DECISIONS = new Set(["accepted", "rejected"]);
 /**
  * Whether an observation may replace the current state. Local decisions are not rank-guarded (a
  * resend legitimately moves a failed dispatch back to queued), with one exception: a buyer
- * decision is sticky for every source. It changes only to a different decision on a strictly
- * newer provider time; a replay with an older or equal time (or none) never flips it.
+ * decision is sticky for every source. It changes only to a different decision: on a strictly
+ * newer provider time when both times are known, or on arrival order when either time is missing.
+ * A replay with an older or equal time never flips it (an exact replay is deduplicated).
  */
 export function observationIsStale(args: {
   track: ExchangeTrack;
@@ -170,12 +171,14 @@ export function observationIsStale(args: {
     BUYER_DECISIONS.has(args.currentState) &&
     args.nextState !== args.currentState
   ) {
-    const strictlyNewer =
-      args.nextObservedAt !== null &&
-      args.currentObservedAt !== null &&
-      args.nextObservedAt.getTime() > args.currentObservedAt.getTime();
-    // Only another decision can supersede a decision, and only on a strictly newer provider time.
-    return !(strictlyNewer && BUYER_DECISIONS.has(args.nextState));
+    // When both provider times are present the next must be strictly newer. When either is
+    // missing there is no order to protect, so a different decision received later applies (the
+    // legacy track did the same); exact replays are caught by the observation dedupe key.
+    const timesKnown = args.nextObservedAt !== null && args.currentObservedAt !== null;
+    const supersedes =
+      !timesKnown || args.nextObservedAt!.getTime() > args.currentObservedAt!.getTime();
+    // Only another decision can supersede a decision.
+    return !(supersedes && BUYER_DECISIONS.has(args.nextState));
   }
   if (!args.fromProvider) return false;
   if (args.nextState === "unmapped") return args.currentState !== TRACK_INITIAL_STATE[args.track];

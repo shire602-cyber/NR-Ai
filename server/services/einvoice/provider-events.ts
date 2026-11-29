@@ -259,6 +259,28 @@ async function claimEvents(opts: {
   provider?: EInvoiceProvider;
   limit: number;
 }): Promise<EInvoiceProviderEvent[]> {
+  // A lease that expired mid-processing is a crash or a hang and spends one failure. When that
+  // failure reaches the retry budget the event is dead-lettered here, at claim time: settle only
+  // runs when the worker survives, so an event that always crashes it would otherwise be
+  // reclaimed forever. The budget is the same one settle applies.
+  await db.execute(sql`
+    UPDATE einvoice_provider_events e
+       SET status = 'dead',
+           failures = e.failures + 1,
+           locked_until = NULL,
+           processed_at = NULL,
+           last_error = ${DEAD_LETTER}
+     WHERE e.status = 'processing' AND e.locked_until < ${databaseUtcNow}
+       AND e.failures + 1 >= CASE
+             WHEN e.company_id IS NOT NULL
+              AND lower(e.event_type) IN ('document.received', 'invoice.inbound', 'credit_note.inbound',
+                                         'document.delivered', 'invoice.outbound', 'credit_note.outbound',
+                                         'legal_entity.synchronized')
+             THEN ${MAX_SCOPED_ATTEMPTS}::int ELSE ${MAX_ATTEMPTS}::int END
+       ${opts.id ? sql`AND e.id = ${opts.id}` : sql``}
+       ${opts.companyId ? sql`AND e.company_id = ${opts.companyId}` : sql``}
+       ${opts.provider ? sql`AND e.provider = ${opts.provider.name} AND e.environment = ${opts.provider.environment}` : sql``}
+  `);
   // Legacy "dead" rows used a generic error for both outages and missing configuration.
   // Recheck earlier ignores when the link activated later or its activation time is unknown.
   // Legacy processed rows are only revisited for an incomplete same-company receipt; the

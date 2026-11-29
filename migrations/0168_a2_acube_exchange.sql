@@ -166,7 +166,8 @@ DROP TRIGGER IF EXISTS einvoice_exchange_documents_no_delete ON einvoice_exchang
 CREATE TRIGGER einvoice_exchange_documents_no_delete BEFORE DELETE
   ON einvoice_exchange_documents FOR EACH ROW EXECUTE FUNCTION einvoice_append_only_guard();
 
--- Observations the exchange evidence write missed (a reconcile finds the open ones).
+-- Observations the exchange evidence write missed (open ones: reconciled_at IS NULL; nothing reads
+-- them automatically yet).
 CREATE TABLE IF NOT EXISTS einvoice_exchange_missed_observations (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
@@ -191,5 +192,5 @@ UPDATE einvoice_provider_events SET legacy_recheck = true
     AND last_error LIKE 'Legacy inbound receipt requires reconciliation%';
 
 -- A received document whose supplier endpoint was missing or in a TRN-equivalent form is stored
--- and flagged for the tenant instead of being refused.
+-- and flagged (returned by the inbound list API) instead of being refused.
 ALTER TABLE einvoice_inbound_documents ADD COLUMN IF NOT EXISTS participant_flag text;

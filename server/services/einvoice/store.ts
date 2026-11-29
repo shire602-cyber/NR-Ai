@@ -702,6 +702,7 @@ async function queryInboundDocuments(
       billId: einvoiceInboundDocuments.billId,
       archiveId: einvoiceInboundDocuments.archiveId,
       error: einvoiceInboundDocuments.error,
+      // Returned to API callers; no screen renders it yet.
       participantFlag: einvoiceInboundDocuments.participantFlag,
       validation: einvoiceInboundDocuments.validation,
       receivedAt: einvoiceInboundDocuments.receivedAt,
