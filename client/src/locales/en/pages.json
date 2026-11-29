@@ -653,6 +653,8 @@
   "pages.vatQueueIncomplete": "VAT return incomplete: review needed",
   "pages.vatQueueRefundTotal": "Refunds (not netted)",
   "pages.vatQueueLeftOut": "{count} client(s) left out: VAT could not be computed",
+  "pages.vatQueueGroupMember": "VAT group member",
+  "pages.vatQueueGroupMemberHint": "VAT group member: this is the company's standalone position",
   "pages.vatProductionBoard": "VAT production board",
   "pages.vatQueue": "VAT queue",
   "pages.vatQueue2": "VAT queue",

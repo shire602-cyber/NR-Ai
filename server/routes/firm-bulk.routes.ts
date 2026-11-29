@@ -12,11 +12,13 @@ import { firmContextOf, requireFirmAccess, requireFirmPermission } from "../midd
 import { strictBody } from "../http/strict-body";
 import {
   buildReportPack,
+  buildVatQueueRow,
   bulkScopeSchema,
   importJournalsAcrossClients,
   prepareJournalImport,
   resolveBulkPeriod,
   resolveBulkTargets,
+  vatGroupMemberIds,
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
@@ -26,7 +28,6 @@ import { db } from "../db";
 import { eq, and, inArray, count, sum, max, desc } from "drizzle-orm";
 import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
-import { computeVat201 } from "../tax/vat-engine";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
 import { isUaeVatRateFraction } from "../../shared/vat-classification";
 import { createLogger } from "../config/logger";
@@ -376,9 +377,10 @@ router.post(
       : [];
 
     // Figures come only from the VAT 201 engine (credit notes, bad-debt relief, zero-rated, exempt,
-    // out-of-scope, reverse charge and tax-point rules), for the requested (default: current) quarter.
-    const resolved = resolveBulkPeriod(scope.period);
-    const period = resolved.label;
+    // out-of-scope, reverse charge and tax-point rules). With no period given each company is read
+    // for its own current VAT period (T-068); a requested period applies to every company.
+    const requested = scope.period ? resolveBulkPeriod(scope.period) : null;
+    const groupMembers = await vatGroupMemberIds(clientCompanies.map((c) => c.id));
 
     const queue = await mapWithConcurrency(
       clientCompanies,
@@ -390,50 +392,16 @@ router.post(
           .where(eq(vatReturns.companyId, company.id))
           .orderBy(desc(vatReturns.periodEnd))
           .limit(1);
-
-        const row = {
-          companyId: company.id,
-          companyName: company.name,
-          trn: company.trnVatNumber ?? "N/A",
-          period,
-          // null = the engine could not compute it: never shown as 0 and never summed.
-          totalSales: null as number | null,
-          totalPurchases: null as number | null,
-          vatPayable: null as number | null,
-          status: (latestVat?.status ?? "draft") as string,
-          complete: false,
-          issues: [] as string[],
-        };
-        try {
-          // One client's engine failure must not fail the whole queue: it is flagged incomplete.
-          const vat = await computeVat201({
-            companyId: company.id,
-            from: resolved.start,
-            to: resolved.end,
-            allowIncomplete: true,
-            includeGroup: false,
-          });
-          // AED amounts: sales = supplies made (boxes 1a-1g, 2, 4, 5: box 8 less the reverse-charge
-          // and import boxes 3, 6, 7), purchases = box 9 expenses, payable = signed box 14
-          // (negative is a refund position, never floored).
-          const b = vat.boxes;
-          row.totalSales =
-            b.box8TotalAmount -
-            b.box3ReverseChargeAmount -
-            b.box6ImportsAmount -
-            b.box7ImportsAdjAmount;
-          row.totalPurchases = b.box9ExpensesAmount;
-          row.vatPayable = vat.boxes.box14PayableTax;
-          row.complete = vat.complete;
-          row.issues = vat.issues.map((i) => i.code);
-        } catch (err) {
-          log.error(
-            { companyId: company.id, err: errorMessage(err) },
-            "bulk vat-queue: VAT 201 computation failed"
-          );
-          row.issues = ["VAT_COMPUTE_FAILED"];
-        }
-        return row;
+        return buildVatQueueRow(company, {
+          requested,
+          latestStatus: latestVat?.status,
+          vatGroupMember: groupMembers.has(company.id),
+          onError: (err) =>
+            log.error(
+              { companyId: company.id, err: errorMessage(err) },
+              "bulk vat-queue: VAT 201 computation failed"
+            ),
+        });
       }
     );
 

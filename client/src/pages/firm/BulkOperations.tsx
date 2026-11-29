@@ -88,6 +88,9 @@ interface VatQueueEntry {
   companyName: string;
   trn: string;
   period: string;
+  periodFrom?: string;
+  periodTo?: string;
+  vatGroupMember?: boolean;
   totalSales: number | null;
   totalPurchases: number | null;
   vatPayable: number | null;
@@ -554,7 +557,22 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                         <TableCell className="text-muted-foreground tabular-nums text-sm">
                           {entry.trn}
                         </TableCell>
-                        <TableCell>{entry.period}</TableCell>
+                        <TableCell>
+                          {entry.period}
+                          {entry.periodFrom && entry.periodTo && (
+                            <div className="text-xs text-muted-foreground tabular-nums" dir="ltr">
+                              {entry.periodFrom} - {entry.periodTo}
+                            </div>
+                          )}
+                          {entry.vatGroupMember && (
+                            <div
+                              className="text-xs text-muted-foreground"
+                              title={t["pages.vatQueueGroupMemberHint"]}
+                            >
+                              {t["pages.vatQueueGroupMember"]}
+                            </div>
+                          )}
+                        </TableCell>
                         <TableCell data-numeric>
                           {entry.totalSales === null ? "-" : formatAed(entry.totalSales)}
                         </TableCell>

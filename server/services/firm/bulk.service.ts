@@ -25,7 +25,13 @@ import { postJournal } from "../../ledger";
 import { trialBalance } from "../../reporting";
 import { toFils, tryToFils } from "../../../shared/money";
 import { csvQuotedCell } from "../../../shared/csv";
-import { accounts, companies } from "../../../shared/schema";
+import { accounts, companies, vatGroupMembers } from "../../../shared/schema";
+import { computeVat201 } from "../../tax/vat-engine";
+import { filsToAed } from "../../tax/vat-boxes";
+import {
+  currentVatPeriodForCompany,
+  resolveNrClientVatPeriodStartMonth,
+} from "../firm-clients.service";
 import { zUuid } from "../../../shared/validators/primitives";
 import { accessibleClientCondition, listAccessibleClientIds, type FirmContext } from "./scope";
 
@@ -465,6 +471,149 @@ export async function importJournalsAcrossClients(
     entries: results,
     rowErrors,
   };
+}
+
+// ─── VAT filing queue (T-068) ────────────────────────────────────────────────
+
+export type Vat201Computer = typeof computeVat201;
+
+export interface VatQueueCompany {
+  id: string;
+  name: string;
+  trnVatNumber: string | null;
+  vatPeriodStartMonth: number | null;
+  vatFilingFrequency: string | null;
+  companyType?: string | null;
+}
+
+export interface VatQueueRow {
+  companyId: string;
+  companyName: string;
+  trn: string;
+  period: string;
+  periodFrom: string;
+  periodTo: string;
+  /** "requested" = the caller's period; "company" = the company's own current VAT period. */
+  periodSource: "requested" | "company";
+  /** True when the company is a member of a VAT group (the figure is its standalone position). */
+  vatGroupMember: boolean;
+  // null = the engine could not compute it: never shown as 0 and never summed.
+  totalSales: number | null;
+  totalPurchases: number | null;
+  vatPayable: number | null;
+  status: string;
+  complete: boolean;
+  issues: string[];
+}
+
+function isoDay(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/** Label for a company's own period: calendar month, calendar quarter, else the date range. */
+function companyPeriodLabel(from: string, to: string): string {
+  const [fy, fm] = from.split("-").map(Number);
+  const [ty, tm] = to.split("-").map(Number);
+  if (fy === ty && fm === tm) return `${fy}-${String(fm).padStart(2, "0")}`;
+  if (fy === ty && (fm - 1) % 3 === 0 && tm === fm + 2) return `Q${(fm - 1) / 3 + 1} ${fy}`;
+  return `${from} to ${to}`;
+}
+
+/**
+ * The period a VAT queue row covers: the requested period for every company, or (none given) the
+ * company's own current VAT period (its start month and filing frequency, as the filing uses).
+ */
+export function resolveVatQueuePeriod(
+  company: VatQueueCompany,
+  requested: ResolvedPeriod | null,
+  now: Date = new Date()
+): { label: string; from: string; to: string; source: "requested" | "company" } {
+  if (requested) {
+    return {
+      label: requested.label,
+      from: requested.start,
+      to: requested.end,
+      source: "requested",
+    };
+  }
+  const startMonth = resolveNrClientVatPeriodStartMonth(
+    company.name,
+    company.vatPeriodStartMonth,
+    company.companyType ?? "client"
+  );
+  const window = currentVatPeriodForCompany(now, startMonth, company.vatFilingFrequency);
+  const from = isoDay(window.periodStart);
+  const to = isoDay(window.periodEnd);
+  return { label: companyPeriodLabel(from, to), from, to, source: "company" };
+}
+
+/**
+ * One VAT queue row. Figures come only from the VAT 201 engine (`compute` is injectable for
+ * tests), read from integer-fils boxes and converted to AED once. An engine failure yields null
+ * figures and the VAT_COMPUTE_FAILED issue, never 0.
+ */
+export async function buildVatQueueRow(
+  company: VatQueueCompany,
+  opts: {
+    requested: ResolvedPeriod | null;
+    latestStatus?: string | null;
+    vatGroupMember?: boolean;
+    now?: Date;
+    compute?: Vat201Computer;
+    onError?: (err: unknown) => void;
+  }
+): Promise<VatQueueRow> {
+  const p = resolveVatQueuePeriod(company, opts.requested, opts.now);
+  const row: VatQueueRow = {
+    companyId: company.id,
+    companyName: company.name,
+    trn: company.trnVatNumber ?? "N/A",
+    period: p.label,
+    periodFrom: p.from,
+    periodTo: p.to,
+    periodSource: p.source,
+    vatGroupMember: opts.vatGroupMember ?? false,
+    totalSales: null,
+    totalPurchases: null,
+    vatPayable: null,
+    status: opts.latestStatus ?? "draft",
+    complete: false,
+    issues: [],
+  };
+  try {
+    // One client's engine failure must not fail the whole queue: it is flagged incomplete.
+    const vat = await (opts.compute ?? computeVat201)({
+      companyId: company.id,
+      from: p.from,
+      to: p.to,
+      allowIncomplete: true,
+      includeGroup: false,
+    });
+    // Sales = supplies made (box 8 less the reverse-charge and import boxes 3, 6, 7), summed in
+    // fils and converted once; purchases = box 9; payable = signed box 14 (a refund is negative).
+    const b = vat.boxesFils;
+    row.totalSales = filsToAed(
+      b.box8TotalAmount - b.box3ReverseChargeAmount - b.box6ImportsAmount - b.box7ImportsAdjAmount
+    );
+    row.totalPurchases = filsToAed(b.box9ExpensesAmount);
+    row.vatPayable = filsToAed(b.box14PayableTax);
+    row.complete = vat.complete;
+    row.issues = vat.issues.map((i) => i.code);
+  } catch (err) {
+    opts.onError?.(err);
+    row.issues = ["VAT_COMPUTE_FAILED"];
+  }
+  return row;
+}
+
+/** Which of these companies are members of a VAT group. */
+export async function vatGroupMemberIds(companyIds: string[]): Promise<Set<string>> {
+  if (companyIds.length === 0) return new Set();
+  const rows = await db
+    .select({ companyId: vatGroupMembers.companyId })
+    .from(vatGroupMembers)
+    .where(inArray(vatGroupMembers.companyId, companyIds));
+  return new Set(rows.map((r) => r.companyId));
 }
 
 // ─── Cross-client report pack ────────────────────────────────────────────────

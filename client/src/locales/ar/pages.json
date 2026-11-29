@@ -653,6 +653,8 @@
   "pages.vatQueueIncomplete": "إقرار الضريبة غير مكتمل: يلزم المراجعة",
   "pages.vatQueueRefundTotal": "المبالغ المستردة (غير مقاصة)",
   "pages.vatQueueLeftOut": "{count} عميل مستبعد: تعذر احتساب ضريبة القيمة المضافة",
+  "pages.vatQueueGroupMember": "عضو في مجموعة ضريبية",
+  "pages.vatQueueGroupMemberHint": "عضو في مجموعة ضريبية: هذا مركز الشركة منفردةً",
   "pages.vatProductionBoard": "لوحة إنتاج الضريبة",
   "pages.vatQueue": "قائمة الضريبة",
   "pages.vatQueue2": "قائمة الضريبة",

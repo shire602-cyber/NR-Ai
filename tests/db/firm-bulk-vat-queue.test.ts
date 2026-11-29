@@ -71,6 +71,10 @@ async function queueRow(owner: Tenant, companyId: string) {
     complete: boolean;
     issues: string[];
     period: string;
+    periodFrom: string;
+    periodTo: string;
+    periodSource: string;
+    vatGroupMember: boolean;
   };
 }
 
@@ -93,6 +97,20 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     );
     expect(credit.status, credit.text).toBe(201);
     await postReceipt(owner, companyId, 400, 20);
+    // T-068: a reverse-charge purchase (100 net, 5 VAT) adds equal output and input VAT. It is not
+    // a supply made, so it must stay out of totalSales and totalPurchases and leave box 14 alone.
+    const rc = await owner.as.post(`/api/companies/${companyId}/bills`, {
+      vendor_name: "Foreign SaaS Inc",
+      vendor_trn: null,
+      bill_number: "RC-1",
+      bill_date: "2026-05-18",
+      due_date: "2026-06-18",
+      reverse_charge: true,
+      line_items: [{ description: "SaaS", quantity: 1, unit_price: 100, vat_rate: 5 }],
+    });
+    expect(rc.status, rc.text).toBe(200);
+    const rcApproved = await owner.as.post(`/api/bills/${rc.body.id}/approve`, {});
+    expect(rcApproved.status, rcApproved.text).toBe(200);
 
     const { computeVat201 } = await import("../../server/tax/vat-engine");
     const engine = await computeVat201({
@@ -103,10 +121,14 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
       includeGroup: false,
     });
     // 50 output VAT - 10 credit-note VAT - 20 input VAT; the old header sum ignored the credit.
+    // The 5 reverse-charge VAT is both output and input, so it nets to nothing.
+    expect(engine.boxes.box10ReverseChargeVat).toBe(5);
     expect(engine.boxes.box14PayableTax).toBe(20);
 
     const row = await queueRow(owner, companyId);
     expect(row.period).toBe("Q2 2026");
+    expect([row.periodFrom, row.periodTo, row.periodSource]).toEqual([FROM, TO, "requested"]);
+    expect(row.vatGroupMember).toBe(false);
     expect(row.vatPayable).toBe(engine.boxes.box14PayableTax);
     // Literal fixture values (AED): sales = 1,000 standard - 200 credit note + 500 zero-rated;
     // purchases = the 400 receipt net (the 20 VAT is input tax, not a purchase amount).
@@ -133,5 +155,50 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     const row = await queueRow(owner, companyId);
     expect(row.complete).toBe(false);
     expect(row.issues).toContain("EMIRATE_MISSING");
+  });
+
+  it("uses each company's own VAT period when none is given and flags VAT group members", async () => {
+    const owner = await h.createTenant({ name: "VatQ Period Firm", firmRole: "firm_owner" });
+    const quarterly = await firmClient(owner, "VatQ Quarterly Client");
+    const monthly = await firmClient(owner, "VatQ Monthly Client");
+    await h.sql(
+      `UPDATE companies SET vat_filing_frequency = 'Monthly', vat_period_start_month = 1 WHERE id = $1`,
+      [monthly]
+    );
+    await h.sql(
+      `UPDATE companies SET vat_filing_frequency = 'Quarterly', vat_period_start_month = 2 WHERE id = $1`,
+      [quarterly]
+    );
+    const [group] = await h.sql<{ id: string }>(
+      `INSERT INTO vat_groups (representative_company_id, name, group_trn, created_by)
+       VALUES ($1, 'VAT Group', '100000000000029', $2) RETURNING id`,
+      [monthly, owner.user.id]
+    );
+    await h.sql("INSERT INTO vat_group_members (group_id, company_id) VALUES ($1, $2)", [
+      group.id,
+      monthly,
+    ]);
+
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", { companyIds: [quarterly, monthly] });
+    expect(q.status, q.text).toBe(200);
+    const byId = new Map<string, Record<string, unknown>>(
+      (q.body as Array<Record<string, unknown>>).map((r) => [r.companyId as string, r])
+    );
+    const { currentVatPeriodForCompany } =
+      await import("../../server/services/firm-clients.service");
+    const now = new Date();
+    for (const [id, frequency, startMonth] of [
+      [quarterly, "Quarterly", 2],
+      [monthly, "Monthly", 1],
+    ] as const) {
+      const expected = currentVatPeriodForCompany(now, startMonth, frequency);
+      const row = byId.get(id)!;
+      expect(row.periodSource).toBe("company");
+      expect(row.periodFrom).toBe(expected.periodStart.toISOString().slice(0, 10));
+      expect(row.periodTo).toBe(expected.periodEnd.toISOString().slice(0, 10));
+    }
+    expect(byId.get(quarterly)!.periodFrom).not.toBe(byId.get(monthly)!.periodFrom);
+    expect(byId.get(monthly)!.vatGroupMember).toBe(true);
+    expect(byId.get(quarterly)!.vatGroupMember).toBe(false);
   });
 });
