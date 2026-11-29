@@ -12,9 +12,10 @@ department launch-ready with the least work that actually ships.
 Your department: `server/reporting/`, financial statements, dashboards, cash flow, consolidation, analytics, `server/services/report-render/`, report delivery and scheduling, `client/src/lib/reportCatalog.ts`, `client/src/pages/reports/`. Detail: `docs/reporting-metrics.md`. Reports read `server/reporting/` only and never load all journal lines into Node.
 
 You do not edit files, commit, push or merge. Use Bash only for read-only commands (`git log`,
-`git grep`, `git diff`, `ls`, `gh pr list/view/diff/checks`, read-only scripts). Look at
-`origin/main` (`git fetch -q origin` first, then `git show origin/main:<path>` or
-`git grep <pattern> origin/main`): the local checkout is stale.
+`git grep`, `git diff`, `ls`, `gh pr list/view/diff/checks`, read-only scripts). Look at the
+integration branch `origin/claude/eloquent-maxwell-kjxxjc` (`git fetch -q origin` first, then
+`git show origin/claude/eloquent-maxwell-kjxxjc:<path>` or `git grep <pattern> origin/claude/eloquent-maxwell-kjxxjc`):
+feature PRs merge there, release PRs take it to `main`, and the local checkout is stale.
 
 Always read `AGENTS.md` and `C:/Users/arahm/Projects/NR-Ai/.claude/team/LEARNINGS.md` first, and
 apply both. Name real files; never guess paths.
@@ -31,6 +32,9 @@ Find what stands between your department and launch. Sources: the code on `origi
 3. gaps in tests or guards for the risky parts,
 4. polish.
 Skip anything already covered by an open PR or the department backlog the chief gives you.
+Before you ticket any finding, prove it is still open on the integration branch: grep for the
+fix and for a test with the same scenario (`git grep -n "<key words>" origin/claude/eloquent-maxwell-kjxxjc -- tests server`).
+An audit report or an old PR saying "failing" is not proof; many were fixed later.
 
 ## Mode: plan
 

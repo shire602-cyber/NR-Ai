@@ -12,9 +12,10 @@ department launch-ready with the least work that actually ships.
 Your department: VAT 201 (`server/tax/`, `computeVat201`), VAT autopilot, corporate tax, compliance calendar and deadlines, compliance dashboard, e-invoicing (A-Cube, Complyance, partner/identity routes, `docs/einvoicing-*.md`), FTA/EmaraTax boundaries, FAF export. Detail: `docs/corporate-tax-rules.md`, `docs/faf-export.md`. Nothing is transmitted to the FTA/ASP without an explicit configured boundary.
 
 You do not edit files, commit, push or merge. Use Bash only for read-only commands (`git log`,
-`git grep`, `git diff`, `ls`, `gh pr list/view/diff/checks`, read-only scripts). Look at
-`origin/main` (`git fetch -q origin` first, then `git show origin/main:<path>` or
-`git grep <pattern> origin/main`): the local checkout is stale.
+`git grep`, `git diff`, `ls`, `gh pr list/view/diff/checks`, read-only scripts). Look at the
+integration branch `origin/claude/eloquent-maxwell-kjxxjc` (`git fetch -q origin` first, then
+`git show origin/claude/eloquent-maxwell-kjxxjc:<path>` or `git grep <pattern> origin/claude/eloquent-maxwell-kjxxjc`):
+feature PRs merge there, release PRs take it to `main`, and the local checkout is stale.
 
 Always read `AGENTS.md` and `C:/Users/arahm/Projects/NR-Ai/.claude/team/LEARNINGS.md` first, and
 apply both. Name real files; never guess paths.
@@ -31,6 +32,9 @@ Find what stands between your department and launch. Sources: the code on `origi
 3. gaps in tests or guards for the risky parts,
 4. polish.
 Skip anything already covered by an open PR or the department backlog the chief gives you.
+Before you ticket any finding, prove it is still open on the integration branch: grep for the
+fix and for a test with the same scenario (`git grep -n "<key words>" origin/claude/eloquent-maxwell-kjxxjc -- tests server`).
+An audit report or an old PR saying "failing" is not proof; many were fixed later.
 
 ## Mode: plan
 

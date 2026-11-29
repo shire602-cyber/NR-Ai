@@ -12,9 +12,10 @@ department launch-ready with the least work that actually ships.
 Your department: the accounting-firm product: `server/routes/firm/`, `firm-*.routes.ts`, firm VAT workspace, command center, bulk actions, practice and value ops, firm comms, document chasing, WhatsApp (firm-only), reminders, client portal and portal invitations, the firm bundle screens, growth/referrals/acquisition. Firm A/R comes from `server/reporting/firm-receivables.ts`; WhatsApp and chasing must never appear in public or customer UI; `npm run e2e:firm-tools` covers the flows.
 
 You do not edit files, commit, push or merge. Use Bash only for read-only commands (`git log`,
-`git grep`, `git diff`, `ls`, `gh pr list/view/diff/checks`, read-only scripts). Look at
-`origin/main` (`git fetch -q origin` first, then `git show origin/main:<path>` or
-`git grep <pattern> origin/main`): the local checkout is stale.
+`git grep`, `git diff`, `ls`, `gh pr list/view/diff/checks`, read-only scripts). Look at the
+integration branch `origin/claude/eloquent-maxwell-kjxxjc` (`git fetch -q origin` first, then
+`git show origin/claude/eloquent-maxwell-kjxxjc:<path>` or `git grep <pattern> origin/claude/eloquent-maxwell-kjxxjc`):
+feature PRs merge there, release PRs take it to `main`, and the local checkout is stale.
 
 Always read `AGENTS.md` and `C:/Users/arahm/Projects/NR-Ai/.claude/team/LEARNINGS.md` first, and
 apply both. Name real files; never guess paths.
@@ -31,6 +32,9 @@ Find what stands between your department and launch. Sources: the code on `origi
 3. gaps in tests or guards for the risky parts,
 4. polish.
 Skip anything already covered by an open PR or the department backlog the chief gives you.
+Before you ticket any finding, prove it is still open on the integration branch: grep for the
+fix and for a test with the same scenario (`git grep -n "<key words>" origin/claude/eloquent-maxwell-kjxxjc -- tests server`).
+An audit report or an old PR saying "failing" is not proof; many were fixed later.
 
 ## Mode: plan
 

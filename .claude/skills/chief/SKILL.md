@@ -31,7 +31,9 @@ context small: read reports and diffs, not whole files.
   for one to finish. Always start agents in the background.
 - Each department may have several builders at once, but two tickets that touch the same files
   never run at the same time, and migration tickets never run in parallel with each other.
-- Never push to or edit `main` directly, never force-push a branch you did not create, never
+- Feature PRs target the integration branch `claude/eloquent-maxwell-kjxxjc`; only release PRs
+  (integration -> `main`) touch `main`, and every merge to `main` deploys to production.
+- Never push to or edit `main` or the integration branch directly, never force-push a branch you did not create, never
   rewrite history on `main`, never touch the owner's checkout (`C:/Users/arahm/Projects/NR-Ai`)
   beyond `.claude/team/`. Never stop, archive or delete other sessions.
 
@@ -57,13 +59,18 @@ Do these in order, then go back to waiting. Every step is quick bookkeeping exce
 3. **Advance the PR pipeline** (no agents needed). For every ticket or PR in `ci`:
    `gh pr view <n> --json mergeable,mergeStateStatus,statusCheckRollup`.
    - All checks green and mergeable: give the diff one last read yourself (scope, no secrets, no
-     disabled tests, matches the brief), then merge it: `gh pr merge <n> --merge --delete-branch`.
+     disabled tests, matches the brief), then merge it: `gh pr merge <n> --merge --delete-branch` (into the integration branch).
      Status `done`, log the merge. After a merge, other open team PRs may need `origin/main` merged
      in; CI will tell you.
    - A check failed: read the failing job's log (`gh run view --log-failed`, last ~60 lines) and make
      a `ready` fix ticket on the same branch. Flaky-looking failure: rerun once (`gh run rerun --failed`).
    - Conflicts or behind with conflicts: `ready` ticket "merge origin/main into <branch>".
    - Still running: leave it.
+   **Release to production** at most once every 12 hours, and only when the integration branch is
+   ahead of `main` with merged team work and its latest CI run is green: open a PR from
+   `claude/eloquent-maxwell-kjxxjc` to `main` titled "Release: <date> - <n> changes" listing the
+   merged PRs; when all its checks are green, merge it with `--merge` (never `--delete-branch`).
+   After a release, check `/api/version` on staging if reachable and log the result.
    **Do not merge** (put in `## Needs owner` instead, with one line why): a migration that drops or
    deletes data or rewrites existing rows; a change that removes a CI check or guard; anything a PM
    or the reviewer flagged as needing the owner.
@@ -71,7 +78,7 @@ Do these in order, then go back to waiting. Every step is quick bookkeeping exce
    a. PM `review` for any department with tickets in `pm_review` (one PM run reviews all of that
       department's waiting tickets).
    b. `reviewer` for each high-risk ticket in `fable_review`.
-   c. `builder` for `ready` tickets: P0 before P1 before P2, fix tickets first, no file overlap
+   c. `builder` for `ready` tickets (every brief starts with "prove it is still broken on the base"): P0 before P1 before P2, fix tickets first, no file overlap
       with running tickets, `depends_on` all `done`. Use the brief template.
    d. PM `audit` for a department whose backlog has fewer than 3 `ready` tickets and that has not
       been audited in the last 6 hours (on the very first run: every department).

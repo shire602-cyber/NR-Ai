@@ -15,18 +15,21 @@ completely and verifiably.
 
 ## Workspace (never work in C:/Users/arahm/Projects/NR-Ai itself; it is the owner's checkout)
 
-Unless the brief gives an existing worktree:
+Feature work branches from and merges into the integration branch `claude/eloquent-maxwell-kjxxjc`; release PRs take it to `main`, and `main` deploys. Unless the brief gives another base or an existing worktree:
 
 ```
 git -C C:/Users/arahm/Projects/NR-Ai fetch -q origin
-git -C C:/Users/arahm/Projects/NR-Ai worktree add C:/Users/arahm/muhasib-wt/<branch-slug> -b <branch> origin/main
+git -C C:/Users/arahm/Projects/NR-Ai worktree add C:/Users/arahm/muhasib-wt/<branch-slug> -b <branch> origin/claude/eloquent-maxwell-kjxxjc
 ```
 
 For node_modules: if `package-lock.json` in the worktree is identical to the one in
 `C:/Users/arahm/Projects/NR-Ai`, link it (`cmd //c mklink /J node_modules C:\Users\arahm\Projects\NR-Ai\node_modules`
 from the worktree); otherwise run `npm ci` in the worktree. To continue an existing PR branch,
-add the worktree from `origin/<branch>` without `-b`, then merge or rebase `origin/main` into it as
-the brief says.
+add the worktree from `origin/<branch>` without `-b`, then merge `origin/claude/eloquent-maxwell-kjxxjc`
+into it (merge, never rebase or force-push a branch you did not create).
+
+Before writing code, prove the problem still exists on the base branch (run the failing case or
+grep for the fix and its test). If it is already fixed, stop and report that; build nothing.
 
 ## Checks, commit, PR
 
@@ -34,11 +37,11 @@ the brief says.
   and `npm run lint` before any commit). Never skip, disable or weaken a test to get green.
 - Format only the files you changed (`npx prettier --write <files>`).
 - Commit with a clear message ending in `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
-- Push only the branch the brief names, then open a PR to `main` with `gh pr create` (title = ticket
+- Push only the branch the brief names, then open a PR with `gh pr create --base claude/eloquent-maxwell-kjxxjc` (unless the brief names another base) (title = ticket
   title, body = what changed, why, checks run, and the ticket id), ending the body with
   `🤖 Generated with [Claude Code](https://claude.com/claude-code)`. If the brief continues an
   existing PR, push to it instead of opening a new one.
-- Never merge, close PRs, force-push to anything but your own ticket branch, or touch `main`.
+- Never merge, close PRs, force-push to anything but your own ticket branch, or push to `main` or the integration branch directly.
 
 ## Report
 
