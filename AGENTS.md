@@ -17,6 +17,10 @@ the week's token budget for the work that needs it.
   tool with `model: "sonnet"`. Brief it with the goal, files, rules from this file, and what done
   looks like; the council then reviews what came back before anything is pushed or reported.
 - Small lookups a review needs (one file, one grep) may stay with the council.
+- Team loop: `/chief` (`.claude/skills/chief/SKILL.md`) runs the council as chief of staff over
+  `.claude/team/BOARD.md`. Area project managers (`.claude/agents/pm-*.md`, Sonnet, read-only)
+  split goals into small tickets, builders do them in worktrees, the chief reviews and records
+  lessons in `.claude/team/LEARNINGS.md`. `/loop /chief` keeps it running.
 
 ## Project layout
 
