@@ -232,6 +232,9 @@ export interface ConsolidatedStatementsReport {
   periodLabel: string;
   currency: string;
   consolidationBasis: string;
+  /** False when entities use different base currencies: the totals are withheld (0), not summed. */
+  totalsTranslated: boolean;
+  totalsNotice: string;
   rows: ConsolidatedStatementEntityRow[];
   entityCount: number;
   loadedEntityCount: number;

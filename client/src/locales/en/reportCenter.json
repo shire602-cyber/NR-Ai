@@ -862,6 +862,7 @@
   "reportCenter.text.consSingle": "Single entity roll-up",
   "reportCenter.text.consReady": "Ready for pack",
   "reportCenter.text.consIncluded": "Included",
+  "reportCenter.text.consTotalsNeedGroup": "Totals need a company group to translate currencies.",
   "reportCenter.text.consFxReview": "FX review",
   "reportCenter.text.consAllPosted": "All posted activity",
   "reportCenter.text.topShare": "{share}% top share",
