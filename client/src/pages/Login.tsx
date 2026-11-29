@@ -88,7 +88,6 @@ function MfaChallenge({
             autoComplete="one-time-code"
             inputMode="text"
             autoFocus
-            disabled={busy}
             className={AUTH_INPUT}
             value={code}
             onChange={(e) => setCode(e.target.value)}
@@ -98,7 +97,7 @@ function MfaChallenge({
         <Button type="submit" className={AUTH_BUTTON} disabled={busy || code.trim().length < 6}>
           {t["security.verify"]}
         </Button>
-        <Button type="button" variant="ghost" className={AUTH_BUTTON} disabled={busy} onClick={onBack}>
+        <Button type="button" variant="ghost" className={AUTH_BUTTON} onClick={onBack}>
           {t["security.loginMfaBack"]}
         </Button>
       </form>
@@ -149,7 +148,6 @@ function MicrosoftMailboxChallenge({ onBack }: { onBack: () => void }) {
             dir="ltr"
             maxLength={8}
             autoFocus
-            disabled={busy}
             className={AUTH_INPUT}
             value={code}
             onChange={(event) => setCode(toAsciiDigits(event.target.value).replace(/\D/g, ""))}
@@ -159,7 +157,7 @@ function MicrosoftMailboxChallenge({ onBack }: { onBack: () => void }) {
         <Button type="submit" className={AUTH_BUTTON} disabled={busy || code.length !== 8}>
           {t["security.verify"]}
         </Button>
-        <Button type="button" variant="ghost" className={AUTH_BUTTON} disabled={busy} onClick={onBack}>
+        <Button type="button" variant="ghost" className={AUTH_BUTTON} onClick={onBack}>
           {t["security.loginMfaBack"]}
         </Button>
       </form>

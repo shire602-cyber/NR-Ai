@@ -45,36 +45,12 @@ import { useAppSurface } from "@/lib/motion/surface";
 const PortalMotion = lazy(() => import("@/components/layout/PortalMotion"));
 
 const NAV_ITEMS = [
-  {
-    labelKey: "shell.portalDashboard",
-    href: "/client-portal/dashboard",
-    icon: LayoutDashboard,
-  },
-  {
-    labelKey: "shell.portalInvoices",
-    href: "/client-portal/invoices",
-    icon: FileText,
-  },
-  {
-    labelKey: "shell.portalDocuments",
-    href: "/client-portal/documents",
-    icon: FolderOpen,
-  },
-  {
-    labelKey: "shell.portalStatements",
-    href: "/client-portal/statements",
-    icon: BarChart2,
-  },
-  {
-    labelKey: "shell.portalMessages",
-    href: "/client-portal/messages",
-    icon: MessageSquare,
-  },
-  {
-    labelKey: "portal.account.nav",
-    href: "/client-portal/account",
-    icon: UserRound,
-  },
+  { labelKey: "shell.portalDashboard", href: "/client-portal/dashboard", icon: LayoutDashboard },
+  { labelKey: "shell.portalInvoices", href: "/client-portal/invoices", icon: FileText },
+  { labelKey: "shell.portalDocuments", href: "/client-portal/documents", icon: FolderOpen },
+  { labelKey: "shell.portalStatements", href: "/client-portal/statements", icon: BarChart2 },
+  { labelKey: "shell.portalMessages", href: "/client-portal/messages", icon: MessageSquare },
+  { labelKey: "portal.account.nav", href: "/client-portal/account", icon: UserRound },
 ];
 
 interface PortalAccountRow {

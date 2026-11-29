@@ -177,6 +177,38 @@ async function checkEncodedPage(locale, encoded, canonical) {
   assert.equal((await page.request.head(encodedSeparator)).status(), 404, encodedSeparator);
 }
 
+// Check the shared gutters at the navigation and two-column hero breakpoints in both directions.
+async function checkHomeAlignment(locale) {
+  for (const width of [320, 390, 768, 1190, 1200, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const layout = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+      const header = rect(".phase-header-inner");
+      const hero = rect(".mz-hero > .phase-wrap");
+      const footer = rect(".mz-foot-wrap");
+      const copy = rect(".mz-hero-copy");
+      const visual = rect(".mz-hero-visual");
+      return {
+        gutterDelta: Math.max(
+          Math.abs(header.left - hero.left),
+          Math.abs(header.right - hero.right),
+          Math.abs(footer.left - hero.left),
+          Math.abs(footer.right - hero.right)
+        ),
+        reflows: document.documentElement.scrollWidth <= window.innerWidth,
+        stacked: visual.top >= copy.bottom - 1,
+        sideBySide: visual.left >= copy.right - 1 || visual.right <= copy.left + 1,
+      };
+    });
+    const label = `${locale} homepage at ${width}px`;
+    assert.ok(layout.gutterDelta <= 1, `${label} gutters differ by ${layout.gutterDelta}px`);
+    assert.ok(layout.reflows, `${label} overflows`);
+    assert.ok(width >= 1200 ? layout.sideBySide : layout.stacked, `${label} hero layout`);
+  }
+  await page.setViewportSize({ width: 320, height: 800 });
+}
+
 async function crawl(locale) {
   const prefix = `/${locale}`;
   const queue = new Set([prefix]);
@@ -187,6 +219,7 @@ async function crawl(locale) {
     const response = await page.goto(new URL(path, base).href);
     assert.equal(response?.status(), 200, path);
     await checkPage(page, locale, path);
+    if (path === prefix) await checkHomeAlignment(locale);
     if (path === `${prefix}/product/bank-reconciliation`) {
       const csv = translated(
         [

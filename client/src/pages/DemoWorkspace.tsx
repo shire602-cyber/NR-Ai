@@ -2,11 +2,8 @@ import { Link } from "wouter";
 import {
   ArrowRight,
   Building2,
-  Calculator,
   CheckCircle2,
   Download,
-  FileText,
-  Landmark,
   Receipt,
   Sparkles,
 } from "lucide-react";
@@ -153,28 +150,23 @@ export default function DemoWorkspace() {
       <section className="mk-container mk-inner-section">
         <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4">
           {[
-            { key: "marketing.demoKpiReceivables", amount: 16275, icon: FileText },
-            { key: "marketing.demoKpiBankMatched", percent: 89, icon: Landmark },
-            { key: "marketing.demoKpiVat", amount: 11100, icon: Receipt },
-            { key: "marketing.demoKpiCt", amount: 7425, icon: Calculator },
-          ].map(({ key, amount, percent, icon: Icon }) => (
-            <div key={key} className="relative min-w-0 rounded-xl border bg-card shadow-sm">
-              <Icon
-                className="pointer-events-none absolute end-4 top-4 z-10 size-4 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <StatCard
-                className="border-0 bg-transparent shadow-none"
-                label={<span className="block whitespace-normal pe-5">{t[key]}</span>}
-                value={
-                  amount !== undefined ? (
-                    <Money amount={amount} />
-                  ) : (
-                    <span className="money">{`${percent}%`}</span>
-                  )
-                }
-              />
-            </div>
+            { key: "marketing.demoKpiReceivables", amount: 16275 },
+            { key: "marketing.demoKpiBankMatched", percent: 89 },
+            { key: "marketing.demoKpiVat", amount: 11100 },
+            { key: "marketing.demoKpiCt", amount: 7425 },
+          ].map(({ key, amount, percent }) => (
+            <StatCard
+              key={key}
+              className="min-w-0 shadow-sm [&_.truncate]:whitespace-normal"
+              label={t[key]}
+              value={
+                amount !== undefined ? (
+                  <Money amount={amount} />
+                ) : (
+                  <span className="money">{`${percent}%`}</span>
+                )
+              }
+            />
           ))}
         </div>
 
@@ -356,7 +348,7 @@ export default function DemoWorkspace() {
                       {row.amount !== null && (
                         <dl className="col-start-1 row-start-3 text-sm sm:col-start-3 sm:row-start-1 sm:text-end">
                           <dt className="text-xs text-muted-foreground">
-                            {locale === "ar" ? "المبلغ قبل الضريبة" : "Amount before VAT"}
+                            {t["marketing.invoiceDocSubtotal"]}
                           </dt>
                           <dd className="mt-1">
                             <Money amount={row.amount} />

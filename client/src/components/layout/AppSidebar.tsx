@@ -66,18 +66,10 @@ const CLIENT_PORTAL_DOCUMENT_ITEMS: ClientPortalItem[] = [
 const CLIENT_PORTAL_COMPLIANCE_ITEMS: ClientPortalItem[] = [
   { titleKey: "vatFiling", icon: ClipboardList, url: "/vat-filing" },
   { titleKey: "corporateTax", icon: FileStack, url: "/corporate-tax" },
-  {
-    titleKey: "complianceCalendar",
-    icon: CalendarDays,
-    url: "/compliance-calendar",
-  },
+  { titleKey: "complianceCalendar", icon: CalendarDays, url: "/compliance-calendar" },
   { titleKey: "taxReturnArchive", icon: FileStack, url: "/tax-return-archive" },
   // The task centre became the calendar's List view (WP-D); /task-center only redirects.
-  {
-    titleKey: "taskCenter",
-    icon: ListTodo,
-    url: "/compliance-calendar?view=list",
-  },
+  { titleKey: "taskCenter", icon: ListTodo, url: "/compliance-calendar?view=list" },
 ];
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -177,17 +169,19 @@ export function AppSidebar() {
     if (groupUrl) {
       return (
         <SidebarMenuItem key={group.key}>
-          <SidebarMenuButton isActive={hasActive} asChild data-testid={`group-${group.key}`}>
-            <Link
-              href={groupUrl}
-              aria-current={hasActive ? "page" : undefined}
-              onClick={closeMobileNav}
-            >
-              <Icon className="w-4 h-4" aria-hidden />
-              <span className="min-w-0 truncate" title={groupTitle}>
-                {groupTitle}
-              </span>
-            </Link>
+          <SidebarMenuButton
+            isActive={hasActive}
+            aria-current={hasActive ? "page" : undefined}
+            onClick={() => {
+              closeMobileNav();
+              setLocation(groupUrl);
+            }}
+            data-testid={`group-${group.key}`}
+          >
+            <Icon className="w-4 h-4" />
+            <span className="min-w-0 truncate" title={groupTitle}>
+              {groupTitle}
+            </span>
           </SidebarMenuButton>
         </SidebarMenuItem>
       );

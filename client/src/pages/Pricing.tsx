@@ -38,7 +38,6 @@ import {
   type PlanId,
 } from "@/components/marketing/plans";
 import { formatAmountDigits, formatMoneyText } from "@/lib/format-money";
-import { signupPlanUrl } from "@/components/auth/signup-plan";
 import { planContactHref } from "@/lib/planContact";
 import { TRIAL_LIMITS } from "@shared/plans";
 
@@ -117,19 +116,6 @@ function PriceShort({ id, cycle }: { id: PlanId; cycle: BillingCycle }) {
   );
 }
 
-function ComparePlanAction({ plan, cycle }: { plan: (typeof PLANS)[number]; cycle: BillingCycle }) {
-  const { t } = useTranslation();
-  return (
-    <Button asChild variant="outline" size="sm" className="min-h-11 whitespace-normal text-center">
-      {plan.cta === "contact" ? (
-        <a href={planContactHref(t[planNameKey(plan.id)])}>{t["marketing.pricingTalkToUs"]}</a>
-      ) : (
-        <Link href={signupPlanUrl(plan.id, cycle)}>{t["marketing.prTryCta"]}</Link>
-      )}
-    </Button>
-  );
-}
-
 function CompareTable({ cycle }: { cycle: BillingCycle }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState<Record<string, boolean>>(() =>
@@ -157,7 +143,17 @@ function CompareTable({ cycle }: { cycle: BillingCycle }) {
             >
               <span>{t[planNameKey(plan.id)]}</span>
               <PriceShort id={plan.id} cycle={cycle} />
-              <ComparePlanAction plan={plan} cycle={cycle} />
+              {plan.cta === "contact" ? (
+                <Button asChild variant="outline" size="sm">
+                  <a href={planContactHref(t[planNameKey(plan.id)])}>
+                    {t["marketing.pricingTalkToUs"]}
+                  </a>
+                </Button>
+              ) : (
+                <Button asChild variant="outline" size="sm">
+                  <Link href="/register">{t["marketing.prTryCta"]}</Link>
+                </Button>
+              )}
             </th>
           ))}
         </tr>
@@ -200,27 +196,19 @@ function CompareTable({ cycle }: { cycle: BillingCycle }) {
 }
 
 /** Phones: a plan picker and one column per group, no horizontal scroll. */
-function CompareList({ cycle }: { cycle: BillingCycle }) {
+function CompareList() {
   const { t } = useTranslation();
   const [plan, setPlan] = useState<PlanId>("professional");
-  const selectedPlan = PLANS.find((item) => item.id === plan)!;
   return (
     <div className="mk-compare-list">
       <Segmented
-        className="mk-compare-list__picker min-h-[3.25rem] [&_button]:whitespace-normal"
+        className="mk-compare-list__picker"
         dense
         value={plan}
         onChange={setPlan}
         label={t["marketing.prPickPlan"]}
         options={PLANS.map((p) => ({ value: p.id, label: t[planNameKey(p.id)] }))}
       />
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-small font-medium" aria-live="polite">
-          {t[planNameKey(plan)]} <span aria-hidden="true">·</span>{" "}
-          <PriceShort id={plan} cycle={cycle} />
-        </p>
-        <ComparePlanAction plan={selectedPlan} cycle={cycle} />
-      </div>
       {COMPARE_GROUPS.map((group) => (
         <section key={group.key} className="mk-compare-list__group">
           <h3>{t[group.key]}</h3>
@@ -280,7 +268,6 @@ export default function Pricing() {
           </div>
           <div className="mk-prhead__billing">
             <Segmented
-              className="min-h-[3.25rem]"
               value={cycle}
               onChange={setCycle}
               label={t["marketing.pricingBillingPeriod"]}
@@ -300,7 +287,7 @@ export default function Pricing() {
         <div className="mk-container">
           <div className="mk-prplans__row">
             {PLANS.map((plan) => (
-              <PlanCard key={plan.id} plan={plan} cycle={cycle} showFeaturedCaption={false} />
+              <PlanCard key={plan.id} plan={plan} cycle={cycle} />
             ))}
           </div>
           <p className="mk-prplans__terms">
@@ -347,7 +334,7 @@ export default function Pricing() {
           <div className="mk-compare">
             <CompareTable cycle={cycle} />
           </div>
-          <CompareList cycle={cycle} />
+          <CompareList />
         </div>
       </section>
 

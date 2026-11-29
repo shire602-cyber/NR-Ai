@@ -1550,14 +1550,19 @@ input[type="number"]::-webkit-outer-spin-button {
   margin: 0;
 }
 
-/* A scrolling tab strip can clip its outer focus outline at either edge. */
+/* Scroll containers can clip an outside outline. */
+.ui-table-scroll:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: -2px;
+}
+
 .ui-tab-trigger:focus-visible {
   outline-offset: -2px;
 }
 
 @media (forced-colors: active) {
   :focus-visible {
-    outline: 2px solid Highlight;
+    outline: 2px solid Highlight !important;
   }
 
   :where([role="option"], [role^="menuitem"])[data-highlighted],
@@ -1584,6 +1589,17 @@ input[type="number"]::-webkit-outer-spin-button {
   .ui-switch {
     border-color: transparent;
     background-color: Canvas;
+  }
+
+  @media (max-width: 767px) {
+    .ui-switch[data-touch-target] {
+      box-shadow: none;
+      background-color: transparent;
+    }
+
+    .ui-switch[data-touch-target]::before {
+      background-color: Canvas;
+    }
   }
 
   .ui-switch-thumb {
