@@ -158,7 +158,7 @@ jobs:
     name: Browser E2E · full route crawl
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -251,14 +251,47 @@ jobs:
       - name: Arabic RTL polish crawl (desktop and phone)
         run: npm run e2e:arabic-rtl
 
-      # Both scripts register synthetic users, so they use the job DATABASE_URL (firm roles and the
-      # portal invite mailbox are read and written through it).
+      # The auth/portal and firm-tools scripts measure the production bundles (the firm build's
+      # first-load budget, the portal's JS size), so they run against `npm start` on port 5003 with
+      # the same database. Both register synthetic users and use the job DATABASE_URL (firm roles
+      # and the portal invite mailbox are read and written through it).
+      - name: Production build
+        if: ${{ !cancelled() }}
+        run: npm run build
+
+      - name: Start production server (port 5003)
+        if: ${{ !cancelled() }}
+        env:
+          PORT: "5003"
+          FRONTEND_URL: http://127.0.0.1:5003
+          CORS_ORIGIN: http://127.0.0.1:5003
+          # `npm start` forces NODE_ENV=production; CI has no persistent volume.
+          ALLOW_LOCAL_STORAGE: "true"
+        run: |
+          redis_dir="$(mktemp -d)"
+          node tests/fixtures/redis-rest.mjs cert "$redis_dir"
+          export UPSTASH_REDIS_REST_TOKEN="$(openssl rand -hex 32)"
+          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5083
+          export NODE_EXTRA_CA_CERTS="$redis_dir/cert.pem"
+          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5083 > /tmp/redis-rest.log 2>&1 &
+          npm start > /tmp/server-prod.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5003/api/version > /dev/null; then echo "up"; exit 0; fi
+            sleep 2
+          done
+          echo "Production server failed to boot"; tail -80 /tmp/server-prod.log; exit 1
+
       - name: Auth, password recovery and client portal flow
+        # Independent of earlier crawls: still runs (and reports) when one of them failed.
+        if: ${{ !cancelled() }}
+        env:
+          BASE_URL: http://127.0.0.1:5003
         run: npm run e2e:auth-portal
 
       - name: Firm tools flow
-        # Independent of the portal flow: still runs (and reports) when that step failed.
         if: ${{ !cancelled() }}
+        env:
+          BASE_URL: http://127.0.0.1:5003
         run: npm run e2e:firm-tools
 
       # The expired-trial lock only exists with billing enforcement on, and the server above runs
@@ -286,6 +319,7 @@ jobs:
         run: |
           tail -100 /tmp/server.log || true
           tail -100 /tmp/server-billing.log || true
+          tail -100 /tmp/server-prod.log || true
 
       - name: Upload failure screenshots
         if: failure()

@@ -123,6 +123,8 @@ const DATA_ALLOW = [
   "Unassigned Preparer",
   "Firm Owner",
   "Audit Client",
+  // Left by the earlier crawls on the shared CI database (core-flows names its clients this way).
+  "E2E Client",
   "Desert Rose Catering",
   "FZ-LLC",
   "Omar Haddad",
