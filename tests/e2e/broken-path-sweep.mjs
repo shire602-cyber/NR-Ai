@@ -50,6 +50,7 @@ import { chromium } from "playwright-core";
 import { ADMIN_ROUTES, ALL_AUTH_ROUTES, FIRM_ROUTES, PUBLIC_ROUTES } from "./launch-routes.mjs";
 import { ARTIFACT_DIR, apiClient, setupPersonas } from "./lib/sweep-personas.mjs";
 import { REPORT_URLS } from "./lib/report-urls.mjs";
+import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import {
   GATE_STATUSES,
   collectUserStrings,
@@ -220,7 +221,7 @@ function attach(page, state) {
   page.on("requestfailed", (req) => {
     const url = req.url();
     const failure = req.failure()?.errorText ?? "";
-    if (/ERR_ABORTED|NS_BINDING_ABORTED/.test(failure)) return;
+    if (isIgnorableRequestFailure(failure)) return;
     if (!url.startsWith(BASE)) {
       state.external.push(`${failure} ${url.slice(0, 120)}`);
       return;
