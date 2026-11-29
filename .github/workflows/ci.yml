@@ -257,6 +257,8 @@ jobs:
         run: npm run e2e:auth-portal
 
       - name: Firm tools flow
+        # Independent of the portal flow: still runs (and reports) when that step failed.
+        if: ${{ !cancelled() }}
         run: npm run e2e:firm-tools
 
       # The expired-trial lock only exists with billing enforcement on, and the server above runs

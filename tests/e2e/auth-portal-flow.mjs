@@ -33,6 +33,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { chromium, devices, request } from "playwright-core";
+import pg from "pg";
 import { classifyLines } from "./lib/latin-text.mjs";
 import { readPortalInviteMail } from "./lib/portal-invite-mail.mjs";
 import { dubaiIso } from "../helpers/dates.mjs";
@@ -141,6 +142,16 @@ async function seed() {
   });
   if (sent.status >= 300)
     throw new Error(`send failed: ${sent.status} ${JSON.stringify(sent.json)}`);
+
+  // Portal invites need a verified inviter; a disposable database has no mailbox to click.
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required to verify the inviter");
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    await db.query("UPDATE users SET email_verified = true WHERE email = $1", [owner]);
+  } finally {
+    await db.end();
+  }
 
   const member = `client+${RUN}@example.com`;
   const invited = await api(
