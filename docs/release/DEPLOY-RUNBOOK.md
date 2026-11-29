@@ -1,4 +1,4 @@
-# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0166)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0167)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
@@ -6,8 +6,8 @@ For the Vercel production deployment, follow the [Vercel and UAE PostgreSQL runb
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
-head on the integration branch is 0166 (`0166_c3_growth_tasks`, 166 journal entries in total; number 0163 is unused).
-The first production deploy applies 78 journal entries (0089 through 0166) that rewrite some production data
+head on the integration branch is 0167 (`0167_widen_bill_line_quantity`, 167 journal entries in total; number 0163 is unused).
+The first production deploy applies 79 journal entries (0089 through 0167) that rewrite some production data
 (users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
@@ -20,7 +20,7 @@ owner; Platform means whoever runs the Railway project. Sections 1 to 9 below ho
 Ready to verify (Platform unless stated):
 
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
-- [ ] Migration rehearsal (0089 through 0166) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Migration rehearsal (0089 through 0167) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`).
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, `COMPLYANCE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
@@ -270,6 +270,36 @@ separate ticket covers that.
   guard triggers. New tables only.
 - `0166_c3_growth_tasks` creates `growth_tasks` and the append-only `growth_task_events`. New tables only.
 
+#### Quantity precision widening (0167)
+
+`0167_widen_bill_line_quantity` widens `bill_line_items.quantity` from `numeric(10,2)` and the purchase order and receipt
+quantities (`purchase_order_lines.quantity`, `quantity_received`, `quantity_billed`, and
+`purchase_order_receipt_lines.quantity`) from `real` to `numeric(16,4)`. It is idempotent and skips columns already
+converted.
+
+Locking: each of `purchase_order_lines`, `purchase_order_receipt_lines` and `bill_line_items` is rewritten under
+`ACCESS EXCLUSIVE` with its indexes rebuilt, so run it inside the release window. The migration sets
+`lock_timeout = '10s'`, so it fails fast (and can simply be re-run) instead of queueing behind a long transaction or
+deadlocking with a bill insert.
+
+Pre-flight, on production before migrating (each count must be 0 for the migration to be value-preserving; run one per
+real column: `quantity`, `quantity_received`, `quantity_billed` on `purchase_order_lines`, and `quantity` on
+`purchase_order_receipt_lines`):
+
+```sql
+SELECT count(*) FROM purchase_order_lines WHERE quantity::text::numeric <> round(quantity::text::numeric, 4);
+SELECT count(*) FROM purchase_order_lines WHERE quantity_received::text::numeric <> round(quantity_received::text::numeric, 4);
+SELECT count(*) FROM purchase_order_lines WHERE quantity_billed::text::numeric <> round(quantity_billed::text::numeric, 4);
+SELECT count(*) FROM purchase_order_receipt_lines WHERE quantity::text::numeric <> round(quantity::text::numeric, 4);
+```
+
+If every count is 0 the conversion preserves every value. If any is non-zero, list those rows (`SELECT id, quantity ...`)
+for the Owner before migrating: those quantities will be rounded to four decimals.
+
+Abort case: the migration raises `Cannot widen <table>.<column>: id <id>, value <v> rounds to 0.0000` when a positive
+quantity would round to zero (for example `0.00001`). Nothing is changed (the whole migration rolls back). Fix the named
+row first (correct the quantity to a real amount, or set it to 0 if the line was never received), then re-run.
+
 After migrating, confirm there is no stray unique index on `vat_returns` (expect only the primary key) and that the
 growth objects exist (expect the `growth_*` tables from 0161 to 0166 and the `growth_entity_events_append_only` trigger):
 
@@ -502,7 +532,7 @@ without a CAPTCHA.
 Migration `0117_e2_einvoice_complyance.sql` (journal idx 116) adds the nullable column
 `einvoice_legal_entities.provider_details jsonb`. It is additive and idempotent (`IF NOT EXISTS`);
 safe to re-run, no data rewrite, no lock beyond a brief catalog change. Rehearse it with the rest of
-0089 through 0166 in journal order, then run it a second time to confirm it is a no-op. Do the same for 0160 to 0166 (see section 2d): each uses `IF NOT EXISTS`, `DROP ... IF EXISTS` or `CREATE OR REPLACE`, so a second run changes nothing (0160 drops only unique indexes that are not the primary key, and none remain after the first run).
+0089 through 0167 in journal order, then run it a second time to confirm it is a no-op. Do the same for 0160 to 0167 (see section 2d): each uses `IF NOT EXISTS`, `DROP ... IF EXISTS` or `CREATE OR REPLACE`, so a second run changes nothing (0160 drops only unique indexes that are not the primary key, and none remain after the first run).
 
 One provider is active at a time, selected by `EINVOICE_PROVIDER` (unset = e-invoicing off; a
 provider that is selected but not fully configured stays hidden/"Not connected"):
