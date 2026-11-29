@@ -490,7 +490,10 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
     const claimed = await claimQueueItem(item.id, companyId, ["pending_review"]);
     if (!claimed) continue;
     try {
-      const journalEntryId = await createJournalEntryForQueueItem(companyId, item);
+      // An earlier run may have committed the entry and then failed to record it: adopt it.
+      const journalEntryId =
+        (await findQueueEntryId(companyId, item.id)) ??
+        (await createJournalEntryForQueueItem(companyId, item));
 
       // Mark queue item as auto-actioned. The JE itself is a DRAFT — see
       // createJournalEntryForQueueItem. Bank transactions are NOT marked
@@ -520,7 +523,7 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
         },
       });
     } catch (err: unknown) {
-      await releaseQueueItem(item.id, companyId, "pending_review");
+      await releaseQueueItem(item.id, companyId);
       log.error({ err, queueItemId: item.id }, "Failed to draft queue item");
       errors.push(`Failed to draft item ${item.id}: ${errorMessage(err)}`);
     }
@@ -554,12 +557,35 @@ async function claimQueueItem(
   return (rows[0] as AIGLQueueItem | undefined) ?? null;
 }
 
-/** Give a claimed item back (the work failed or was refused) so it can be processed again. */
-async function releaseQueueItem(id: string, companyId: string, status: string): Promise<void> {
-  await pool.query(
-    `UPDATE ai_gl_queue SET status = $3 WHERE id = $1 AND company_id = $2 AND status = 'processing'`,
-    [id, companyId, status]
+/**
+ * Give a claimed item back (the work failed or was refused) so it can be processed again: to
+ * 'auto_posted' when an entry is linked, else 'pending_review'. Never throws, so a failed release
+ * cannot abort the caller's loop or hide the original error.
+ */
+async function releaseQueueItem(id: string, companyId: string): Promise<void> {
+  try {
+    await pool.query(
+      `UPDATE ai_gl_queue
+       SET status = CASE WHEN journal_entry_id IS NOT NULL THEN 'auto_posted' ELSE 'pending_review' END
+       WHERE id = $1 AND company_id = $2 AND status = 'processing'`,
+      [id, companyId]
+    );
+  } catch (err) {
+    log.error({ err, queueItemId: id }, "Failed to release AI GL queue claim");
+  }
+}
+
+/**
+ * The entry an earlier attempt already created for this item (its ledger idempotency key), if the
+ * queue row never recorded it. The ledger replays such an entry whatever mode or account the new
+ * call asks for, so callers must treat it as the item's draft/posted entry and never re-post.
+ */
+async function findQueueEntryId(companyId: string, itemId: string): Promise<string | null> {
+  const { rows } = await pool.query(
+    `SELECT id FROM journal_entries WHERE company_id = $1 AND idempotency_key = $2`,
+    [companyId, `ai-gl:${itemId}`]
   );
+  return (rows[0]?.id as string | undefined) ?? null;
 }
 
 async function notifyOwnerOfDrafts(companyId: string, draftCount: number): Promise<void> {
@@ -789,7 +815,6 @@ export async function processUserFeedback(
 
   // Claim the row before touching the ledger: accept, correct, reject and autopilot all race for
   // it and exactly one wins; the losers get the same "already processed" outcome as above.
-  const previousStatus = item.status;
   const claimed = await claimQueueItem(queueId, companyId, ["pending_review", "auto_posted"]);
   if (!claimed) {
     return {
@@ -800,10 +825,10 @@ export async function processUserFeedback(
   }
   try {
     const result = await applyClaimedFeedback(claimed, action, userId, userAccountId, companyId);
-    if (!result.success) await releaseQueueItem(queueId, companyId, previousStatus);
+    if (!result.success) await releaseQueueItem(queueId, companyId);
     return result;
   } catch (err) {
-    await releaseQueueItem(queueId, companyId, previousStatus);
+    await releaseQueueItem(queueId, companyId);
     throw err;
   }
 }
@@ -832,6 +857,10 @@ async function applyClaimedFeedback(
   companyId: string
 ): Promise<{ success: boolean; message: string; code?: string }> {
   const queueId = item.id;
+  if (!item.journal_entry_id) {
+    const adopted = await findQueueEntryId(companyId, queueId);
+    if (adopted) item = { ...item, journal_entry_id: adopted };
+  }
   if (action === "accept") {
     // If not yet posted, create journal entry
     let journalEntryId = item.journal_entry_id;
@@ -855,8 +884,8 @@ async function applyClaimedFeedback(
     await pool.query(
       `UPDATE ai_gl_queue
        SET status = 'accepted', journal_entry_id = $1, reviewed_by = $2, reviewed_at = now()
-       WHERE id = $3 AND status = 'processing'`,
-      [journalEntryId, userId, queueId]
+       WHERE id = $3 AND company_id = $4 AND status = 'processing'`,
+      [journalEntryId, userId, queueId, companyId]
     );
 
     // Update ai_company_rules: increment times_accepted
@@ -903,8 +932,8 @@ async function applyClaimedFeedback(
     await pool.query(
       `UPDATE ai_gl_queue
        SET status = 'rejected', reviewed_by = $1, reviewed_at = now()
-       WHERE id = $2 AND status = 'processing'`,
-      [userId, queueId]
+       WHERE id = $2 AND company_id = $3 AND status = 'processing'`,
+      [userId, queueId, companyId]
     );
 
     // Update ai_company_rules: increment times_rejected
@@ -954,8 +983,8 @@ async function applyClaimedFeedback(
       `UPDATE ai_gl_queue
        SET status = 'corrected', user_selected_account_id = $1,
            journal_entry_id = $2, reviewed_by = $3, reviewed_at = now()
-       WHERE id = $4 AND status = 'processing'`,
-      [userAccountId, journalEntryId, userId, queueId]
+       WHERE id = $4 AND company_id = $5 AND status = 'processing'`,
+      [userAccountId, journalEntryId, userId, queueId, companyId]
     );
 
     // Create or update rule for this merchant/description pattern
