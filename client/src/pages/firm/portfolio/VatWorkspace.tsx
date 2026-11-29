@@ -1059,6 +1059,12 @@ export function VatWorkspaceDialog({
                     <T k="components.vwWorkpaperBox14" />: {formatAed(payableVat)} ·{" "}
                     <T k="components.vwEngineBox14" />:{" "}
                     {engineBox14 === null ? "-" : formatAed(engineBox14)}
+                    {detail?.engineCompanyOnly && (
+                      <>
+                        {" "}
+                        (<T k="components.vwEngineCompanyOnly" />)
+                      </>
+                    )}
                   </p>
                   {box14Differs && (
                     <p className="text-xs text-destructive" data-testid="vat-workpaper-box14-diff">
