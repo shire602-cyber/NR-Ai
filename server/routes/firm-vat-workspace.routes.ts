@@ -32,6 +32,7 @@ import {
   pullVatWorkpaperRowsFromBooks,
   generateVatReturnFromWorkpaper,
   getVatWorkpaperDetail,
+  withEngineBox14,
   listVatWorkpapers,
   normalizeWorkpaperStatus,
   recalculateVatWorkpaper,
@@ -311,7 +312,7 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       if (!parsed.success) return res.status(400).json({ message: "Invalid VAT workpaper id" });
       const detail = await requireWorkpaperAccess(req, res, parsed.data.id);
       if (!detail) return;
-      res.json(detail);
+      res.json(await withEngineBox14(detail));
     })
   );
 

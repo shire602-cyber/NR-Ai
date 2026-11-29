@@ -20,7 +20,7 @@ import {
   type LedgerTx,
 } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
-import { mulRate, toFils } from "../../shared/money";
+import { filsToNumber, mulRate, sumFils, toFils } from "../../shared/money";
 import { validateUaeTrn } from "../../shared/receipt-ocr-parser";
 import { classifySupply } from "../../shared/vat-classification";
 import { computeVat201 } from "../tax/vat-engine";
@@ -194,8 +194,15 @@ function parseDate(value: Date | string | null | undefined): Date | null {
   return date;
 }
 
-function add(totals: Vat201Totals, key: string, value: unknown): void {
-  totals[key] = toMoney((totals[key] ?? 0) + toMoney(value));
+/** Workpaper amount to integer fils; a non-finite value counts as 0 (same as toMoney). */
+function toWorkpaperFils(value: unknown): number {
+  const parsed = Number(value ?? 0);
+  if (!Number.isFinite(parsed)) return 0;
+  return toFils(parsed, { rounding: "halfUp" });
+}
+
+function addFils(fils: Record<string, number>, key: string, value: number): void {
+  fils[key] = (fils[key] ?? 0) + value;
 }
 
 function requireAuditReasonForOverride(input: VatWorkpaperRowInput): void {
@@ -282,17 +289,18 @@ export function calculateVatWorkpaperTotals(
     >
   >
 ): Vat201Totals {
-  const totals = emptyVat201Totals();
+  // All arithmetic is in integer fils; AED numbers are produced only at the output (T-086).
+  const fils: Record<string, number> = Object.fromEntries(ALL_TOTAL_KEYS.map((key) => [key, 0]));
 
   for (const row of rows) {
     if (row.status !== "approved") continue;
     const category = row.rowCategory as VatWorkpaperCategory;
-    const taxableAmount = toMoney(row.taxableAmount);
-    const vatAmount = toMoney(row.vatAmount);
-    const adjustmentAmount = toMoney(row.adjustmentAmount);
+    const taxableFils = toWorkpaperFils(row.taxableAmount);
+    const vatFils = toWorkpaperFils(row.vatAmount);
+    const adjustmentFils = toWorkpaperFils(row.adjustmentAmount);
 
     if (category === "manual_adjustment") {
-      add(totals, row.vat201Box, adjustmentAmount || vatAmount || taxableAmount);
+      addFils(fils, row.vat201Box as string, adjustmentFils || vatFils || taxableFils);
       continue;
     }
 
@@ -310,46 +318,45 @@ export function calculateVatWorkpaperTotals(
     }
     // Box 2 (tourist refunds) sits on the output side and reduces output tax.
     const sign = category === "tourist_refund" ? -1 : 1;
-    add(totals, amountBox, sign === -1 ? -Math.abs(taxableAmount) : taxableAmount);
+    addFils(fils, amountBox, sign === -1 ? -Math.abs(taxableFils) : taxableFils);
 
     if (amountBox.endsWith("Amount")) {
       const vatBox = amountBox.replace(/Amount$/, "Vat");
       if ((ALL_TOTAL_KEYS as readonly string[]).includes(vatBox))
-        add(totals, vatBox, sign === -1 ? -Math.abs(vatAmount) : vatAmount);
+        addFils(fils, vatBox, sign === -1 ? -Math.abs(vatFils) : vatFils);
     }
 
     if (category === "standard_sale") {
       const adjBox = amountBox.replace(/Amount$/, "Adj");
-      add(totals, adjBox, adjustmentAmount);
+      addFils(fils, adjBox, adjustmentFils);
     } else if (category === "standard_expense") {
-      add(totals, "box9ExpensesAdj", adjustmentAmount);
+      addFils(fils, "box9ExpensesAdj", adjustmentFils);
     }
   }
 
-  totals.box8TotalAmount = toMoney(
-    OUTPUT_AMOUNT_BOXES.reduce((sum, key) => sum + (totals[key] ?? 0), 0)
-  );
-  totals.box8TotalVat = toMoney(OUTPUT_VAT_BOXES.reduce((sum, key) => sum + (totals[key] ?? 0), 0));
-  totals.box8TotalAdj = toMoney(OUTPUT_ADJ_BOXES.reduce((sum, key) => sum + (totals[key] ?? 0), 0));
-  totals.box11TotalAmount = toMoney(
-    INPUT_AMOUNT_BOXES.reduce((sum, key) => sum + (totals[key] ?? 0), 0)
-  );
-  totals.box11TotalVat = toMoney(INPUT_VAT_BOXES.reduce((sum, key) => sum + (totals[key] ?? 0), 0));
-  totals.box11TotalAdj = toMoney(INPUT_ADJ_BOXES.reduce((sum, key) => sum + (totals[key] ?? 0), 0));
-  totals.box12TotalDueTax = totals.box8TotalVat;
+  const sumKeys = (keys: readonly string[]) => sumFils(keys.map((key) => fils[key] ?? 0));
+  fils.box8TotalAmount = sumKeys(OUTPUT_AMOUNT_BOXES);
+  fils.box8TotalVat = sumKeys(OUTPUT_VAT_BOXES);
+  fils.box8TotalAdj = sumKeys(OUTPUT_ADJ_BOXES);
+  fils.box11TotalAmount = sumKeys(INPUT_AMOUNT_BOXES);
+  fils.box11TotalVat = sumKeys(INPUT_VAT_BOXES);
+  fils.box11TotalAdj = sumKeys(INPUT_ADJ_BOXES);
+  fils.box12TotalDueTax = fils.box8TotalVat;
   // A-B6: import VAT (boxes 6 and 7) is declared as output/due tax above, but
   // under the import-VAT mechanism a fully-taxable person also recovers it as
   // input tax — otherwise net VAT payable is overstated by the full import VAT.
   // Mirror the import VAT into recoverable so it nets to nil for fully-taxable
   // importers. (There is no manual import-recovery row category, so this cannot
   // double-count an existing entry.)
-  const importVatRecoverable = toMoney(
-    (totals.box6ImportsVat ?? 0) + (totals.box7ImportsAdjVat ?? 0)
-  );
-  totals.box13RecoverableTax = toMoney(totals.box11TotalVat + importVatRecoverable);
-  totals.box14PayableTax = toMoney(totals.box12TotalDueTax - totals.box13RecoverableTax);
+  const importVatRecoverableFils = (fils.box6ImportsVat ?? 0) + (fils.box7ImportsAdjVat ?? 0);
+  fils.box13RecoverableTax = fils.box11TotalVat + importVatRecoverableFils;
+  // T-086: this is the workpaper's own reconciliation sum (approved workpaper rows only),
+  // NOT the VAT 201 return figure. The return's Box 14 comes from computeVat201; the workpaper
+  // detail serves both so a reviewer can see any difference (see withEngineBox14).
+  const workpaperNetTaxFils = fils.box12TotalDueTax - fils.box13RecoverableTax;
+  fils.box14PayableTax = workpaperNetTaxFils;
 
-  return totals;
+  return Object.fromEntries(ALL_TOTAL_KEYS.map((key) => [key, filsToNumber(fils[key] ?? 0)]));
 }
 
 /**
@@ -588,6 +595,61 @@ export async function listVatWorkpapers(
     .orderBy(desc(vatWorkpapers.periodEnd), desc(vatWorkpapers.updatedAt));
 
   return rows;
+}
+
+export interface VatWorkpaperEngineComparison {
+  /** VAT 201 Box 14 for the workpaper's period, from computeVat201 (AED); null if not computable. */
+  engineBox14PayableTax: number | null;
+  /** Workpaper Box 14 minus engine Box 14 (AED); null when the engine figure is null. */
+  box14Difference: number | null;
+}
+
+/**
+ * T-086: the workpaper's Box 14 is its own sum over approved rows. This returns the engine's
+ * Box 14 for the same period so the two can be shown side by side. A 422 from the engine (the
+ * period has blocking issues, e.g. a missing emirate) yields null, never 0.
+ */
+export async function compareWorkpaperBox14ToEngine(
+  workpaper: Pick<VatWorkpaper, "companyId" | "periodStart" | "periodEnd">,
+  workpaperBox14: number
+): Promise<VatWorkpaperEngineComparison> {
+  const from = parseDate(workpaper.periodStart);
+  const to = parseDate(workpaper.periodEnd);
+  if (!from || !to) return { engineBox14PayableTax: null, box14Difference: null };
+  let engineFils: number;
+  try {
+    const computation = await computeVat201({
+      companyId: workpaper.companyId,
+      from: isoDay(from),
+      to: isoDay(to),
+      includeGroup: false,
+    });
+    engineFils = computation.boxesFils.box14PayableTax;
+  } catch (err) {
+    if (err instanceof DomainError && err.httpStatus === 422) {
+      return { engineBox14PayableTax: null, box14Difference: null };
+    }
+    throw err;
+  }
+  const workpaperFils = toWorkpaperFils(workpaperBox14);
+  return {
+    engineBox14PayableTax: filsToNumber(engineFils),
+    box14Difference: filsToNumber(workpaperFils - engineFils),
+  };
+}
+
+/** Adds the engine comparison to a workpaper detail (served by the GET detail routes). */
+export async function withEngineBox14<
+  T extends {
+    workpaper: Pick<VatWorkpaper, "companyId" | "periodStart" | "periodEnd">;
+    totals: Vat201Totals;
+  },
+>(detail: T): Promise<T & VatWorkpaperEngineComparison> {
+  const comparison = await compareWorkpaperBox14ToEngine(
+    detail.workpaper,
+    detail.totals.box14PayableTax ?? 0
+  );
+  return { ...detail, ...comparison };
 }
 
 export async function getVatWorkpaperDetail(workpaperId: string) {

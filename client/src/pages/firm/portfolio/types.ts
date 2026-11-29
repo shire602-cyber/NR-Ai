@@ -265,4 +265,6 @@ export interface VatWorkpaperDetail {
   rows: VatWorkpaperRow[];
   attachments: VatWorkpaperAttachment[];
   totals: Record<string, number>;
+  engineBox14PayableTax?: number | null;
+  box14Difference?: number | null;
 }
