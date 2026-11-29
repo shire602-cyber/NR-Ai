@@ -4,7 +4,12 @@
  * note conversion). With DB_POOL_MAX=1 (PGlite harness) that waits on the one connection the
  * caller holds and times out; on Postgres it reads outside the transaction. Every read now runs
  * on the supplied transaction.
+ *
+ * Pinned to a single-connection pool (set before the harness imports server/db.ts) so a read
+ * that leaves the transaction waits on the connection the caller holds and times out.
  */
+process.env.DB_POOL_MAX = "1";
+
 import { describe, expect, it } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 import { dubaiToday } from "../helpers/dates";
@@ -90,5 +95,58 @@ describe("T-077 debit note reads run on the caller's transaction", () => {
     });
     expect([200, 201], dn.text).toContain(dn.status);
     expect(await balance(t, "1050")).toBe(4_500);
+  });
+
+  async function inTx(t: Tenant, over: Record<string, unknown>) {
+    const date = dubaiToday();
+    const bill = await approvedBill(t, date);
+    const { withLedgerTx } = await import("../../server/ledger");
+    const { createDebitNote } = await import("../../server/services/bill-payment.service");
+    const { debitNoteCreateSchema } = await import("../../shared/validators/bills");
+    const input = debitNoteCreateSchema.parse({
+      bill_id: bill.id,
+      note_date: date,
+      reason: "T-077",
+      lines: [{ description: "Discount", amount: 100, vat_rate: 5, ...over }],
+    });
+    return withLedgerTx((tx) =>
+      createDebitNote({ companyId: t.company.id, actorId: t.user.id, input, tx })
+    );
+  }
+
+  const newTenant = () =>
+    h.createTenant({ companyColumns: { trn_vat_number: "100000000000003", emirate: "dubai" } });
+
+  it("a product line reads its ref ownership through the tx; a foreign tenant product is 404", async () => {
+    const t = await newTenant();
+    const other = await h.createSecondTenant();
+    const product = async (companyId: string) =>
+      (
+        await h.sql<{ id: string }>(
+          `INSERT INTO products (company_id, name, unit_price, vat_rate, product_type, track_inventory)
+           VALUES ($1, 'Service item', 100, 0.05, 'service', false) RETURNING id`,
+          [companyId]
+        )
+      )[0].id;
+    const own = await product(t.company.id);
+    const out = await inTx(t, { product_id: own });
+    expect(out.journalEntryId).toBeTruthy();
+
+    const foreign = await product(other.company.id);
+    await expect(inTx(t, { product_id: foreign })).rejects.toMatchObject({
+      statusCode: 404,
+      code: "PRODUCT_NOT_FOUND",
+    });
+  });
+
+  it("a missing general expense account is created on the tx and exists after commit", async () => {
+    const t = await newTenant();
+    await h.sql(`DELETE FROM accounts WHERE company_id = $1 AND code = '5000'`, [t.company.id]);
+    const out = await inTx(t, {});
+    expect(out.journalEntryId).toBeTruthy();
+    const rows = await h.sql(`SELECT 1 FROM accounts WHERE company_id = $1 AND code = '5000'`, [
+      t.company.id,
+    ]);
+    expect(rows).toHaveLength(1);
   });
 });
