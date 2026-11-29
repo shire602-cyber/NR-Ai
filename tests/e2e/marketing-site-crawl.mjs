@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "playwright-core";
 
@@ -179,6 +181,8 @@ async function checkEncodedPage(locale, encoded, canonical) {
 
 // Check the shared gutters at the navigation and two-column hero breakpoints in both directions.
 async function checkHomeAlignment(locale) {
+  const screenshotDir = process.env.DESIGN_SCREENSHOT_DIR;
+  if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
   for (const width of [320, 390, 768, 1190, 1200, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     const layout = await page.evaluate(async () => {
@@ -205,6 +209,12 @@ async function checkHomeAlignment(locale) {
     assert.ok(layout.gutterDelta <= 1, `${label} gutters differ by ${layout.gutterDelta}px`);
     assert.ok(layout.reflows, `${label} overflows`);
     assert.ok(width >= 1200 ? layout.sideBySide : layout.stacked, `${label} hero layout`);
+    if (screenshotDir && [390, 768, 1440].includes(width)) {
+      await page.screenshot({
+        path: join(screenshotDir, `home-${locale}-${width}.png`),
+        animations: "disabled",
+      });
+    }
   }
   await page.setViewportSize({ width: 320, height: 800 });
 }

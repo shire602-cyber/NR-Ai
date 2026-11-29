@@ -10,7 +10,7 @@ import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
 import { format } from "date-fns";
 import { uaeToday } from "@shared/uae-date";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -3211,10 +3211,11 @@ export default function Invoices() {
           </DialogHeader>
           <div className="space-y-4 py-2">
             <div className="space-y-2">
-              <label className="text-sm font-medium">
+              <label htmlFor="invoice-payment-amount" className="text-sm font-medium">
                 <T k="banking.common.amount" />
               </label>
               <Input
+                id="invoice-payment-amount"
                 type="number"
                 step="0.01"
                 placeholder="0.00"
@@ -3247,24 +3248,25 @@ export default function Invoices() {
                   </label>
                   <Input
                     id="invoice-payment-rate"
+                    aria-describedby="invoice-payment-rate-hint"
                     ltr
                     inputMode="decimal"
                     data-testid="input-invoice-payment-rate"
                     value={paymentRate}
                     onChange={(e) => setPaymentRate(e.target.value)}
                   />
-                  <p className="text-caption text-muted-foreground">
+                  <p id="invoice-payment-rate-hint" className="text-caption text-muted-foreground">
                     {t["invoices.payment.rateHint"]}
                   </p>
                 </div>
               )}
 
             <div className="space-y-2">
-              <label className="text-sm font-medium">
+              <label htmlFor="invoice-payment-method" className="text-sm font-medium">
                 <T k="pages.paymentMethod" />
               </label>
               <Select value={paymentMethod} onValueChange={setPaymentMethod}>
-                <SelectTrigger>
+                <SelectTrigger id="invoice-payment-method">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -3283,12 +3285,12 @@ export default function Invoices() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium">
+              <label htmlFor="invoice-payment-account" className="text-sm font-medium">
                 <T k="pageLabels.depositAccount" />
               </label>
               {paymentAccounts.length > 0 ? (
                 <Select value={paymentAccountForAdd} onValueChange={setPaymentAccountForAdd}>
-                  <SelectTrigger>
+                  <SelectTrigger id="invoice-payment-account">
                     <SelectValue placeholder={t["bankReconciliation.selectAccount"]} />
                   </SelectTrigger>
                   <SelectContent>
@@ -3308,8 +3310,11 @@ export default function Invoices() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium">{t["invoices.referenceOptional"]}</label>
+              <label htmlFor="invoice-payment-reference" className="text-sm font-medium">
+                {t["invoices.referenceOptional"]}
+              </label>
               <Input
+                id="invoice-payment-reference"
                 placeholder={t["invoices.referencePlaceholder"]}
                 value={paymentReference}
                 onChange={(e) => setPaymentReference(e.target.value)}
@@ -3317,8 +3322,11 @@ export default function Invoices() {
             </div>
 
             <div className="space-y-2">
-              <label className="text-sm font-medium">{t["invoices.notesOptional"]}</label>
+              <label htmlFor="invoice-payment-notes" className="text-sm font-medium">
+                {t["invoices.notesOptional"]}
+              </label>
               <Input
+                id="invoice-payment-notes"
                 placeholder={t["invoices.additionalNotes"]}
                 value={paymentNotes}
                 onChange={(e) => setPaymentNotes(e.target.value)}
@@ -3482,27 +3490,25 @@ export default function Invoices() {
             {paymentAccounts.length > 0 ? (
               <div className="space-y-2">
                 {paymentAccounts.map((account) => (
-                  <Card
+                  <button
                     key={account.id}
+                    type="button"
+                    aria-pressed={selectedPaymentAccount === account.id}
                     className={cn(
-                      "cursor-pointer transition-all hover-elevate",
+                      "flex w-full items-center justify-between gap-3 rounded-lg border bg-card p-4 text-start hover-elevate focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
                       selectedPaymentAccount === account.id && "ring-2 ring-primary"
                     )}
                     onClick={() => setSelectedPaymentAccount(account.id)}
                     data-testid={`select-payment-account-${account.id}`}
                   >
-                    <CardContent className="p-4">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <div className="font-medium">{accountDisplayName(account, locale)}</div>
-                          <div className="text-sm text-muted-foreground">{account.code}</div>
-                        </div>
-                        {selectedPaymentAccount === account.id && (
-                          <div className="text-primary">✓</div>
-                        )}
-                      </div>
-                    </CardContent>
-                  </Card>
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      <span className="block font-medium">{accountDisplayName(account, locale)}</span>
+                      <bdi className="block text-sm text-muted-foreground">{account.code}</bdi>
+                    </span>
+                    {selectedPaymentAccount === account.id && (
+                      <span aria-hidden="true" className="shrink-0 text-primary">✓</span>
+                    )}
+                  </button>
                 ))}
               </div>
             ) : (

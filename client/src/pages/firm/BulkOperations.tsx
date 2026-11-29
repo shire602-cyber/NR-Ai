@@ -3,7 +3,7 @@ import { localizeFirmText } from "@shared/server-copy";
 import { T } from "@/components/layout/T";
 import { useTranslation, translateNow, formatMessage } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
-import { useState, useRef, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Upload,
@@ -177,7 +177,6 @@ function BatchOCRTab({ clients }: { clients: ClientWithStats[] }) {
   const { toast } = useToast();
   const [items, setItems] = useState<OcrFileItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const addFiles = useCallback(
     (files: FileList | File[]) => {
@@ -273,7 +272,7 @@ function BatchOCRTab({ clients }: { clients: ClientWithStats[] }) {
 
       {/* Drop zone */}
       <div
-        className={`border-2 border-dashed rounded-lg p-10 text-center cursor-pointer transition-colors ${
+        className={`relative border-2 focus-within:ring-2 focus-within:ring-ring border-dashed rounded-lg p-10 text-center cursor-pointer transition-colors ${
           isDragging
             ? "border-primary bg-primary/5"
             : "border-muted-foreground/25 hover:border-primary/50"
@@ -284,21 +283,21 @@ function BatchOCRTab({ clients }: { clients: ClientWithStats[] }) {
         }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={onDrop}
-        onClick={() => inputRef.current?.click()}
       >
         <Upload className="w-10 h-10 mx-auto mb-3 text-muted-foreground" />
-        <p className="font-medium">
+        <p id="bulk-receipt-browse" className="font-medium">
           <T k="pages.dropReceiptImagesHereOrClickToBrowse" />
         </p>
-        <p className="text-sm text-muted-foreground mt-1">
+        <p id="bulk-receipt-file-types" className="text-sm text-muted-foreground mt-1">
           {t["bulkOperations.jpegPngWebpMultipleFiles"]}
         </p>
         <input
-          ref={inputRef}
+          aria-labelledby="bulk-receipt-browse"
+          aria-describedby="bulk-receipt-file-types"
           type="file"
           multiple
           accept="image/*"
-          className="hidden"
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
           onChange={(e) => e.target.files && addFiles(e.target.files)}
         />
       </div>
@@ -745,9 +744,11 @@ function BulkInvoicingTab({ clients }: { clients: ClientWithStats[] }) {
           </CardHeader>
           <CardContent className="max-h-64 overflow-y-auto space-y-1 pe-2">
             {clients.map((client) => (
-              <div
+              <button
                 key={client.id}
-                className={`flex items-center gap-3 p-2 rounded-md cursor-pointer transition-colors ${
+                type="button"
+                aria-pressed={selectedIds.has(client.id)}
+                className={`flex w-full items-center gap-3 p-2 text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-md cursor-pointer transition-colors ${
                   selectedIds.has(client.id) ? "bg-primary/10" : "hover:bg-muted/50"
                 }`}
                 onClick={() => toggleClient(client.id)}
@@ -757,8 +758,8 @@ function BulkInvoicingTab({ clients }: { clients: ClientWithStats[] }) {
                 ) : (
                   <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />
                 )}
-                <span className="text-sm">{client.name}</span>
-              </div>
+                <span className="min-w-0 text-sm [overflow-wrap:anywhere]">{client.name}</span>
+              </button>
             ))}
           </CardContent>
         </Card>
@@ -960,9 +961,11 @@ function PeriodCloseTab({ clients }: { clients: ClientWithStats[] }) {
           </CardHeader>
           <CardContent className="max-h-64 overflow-y-auto space-y-1">
             {clients.map((client) => (
-              <div
+              <button
                 key={client.id}
-                className={`flex items-center gap-3 p-2 rounded-md cursor-pointer transition-colors ${
+                type="button"
+                aria-pressed={selectedIds.has(client.id)}
+                className={`flex w-full items-center gap-3 p-2 text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-md cursor-pointer transition-colors ${
                   selectedIds.has(client.id) ? "bg-primary/10" : "hover:bg-muted/50"
                 }`}
                 onClick={() => toggleClient(client.id)}
@@ -972,8 +975,8 @@ function PeriodCloseTab({ clients }: { clients: ClientWithStats[] }) {
                 ) : (
                   <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />
                 )}
-                <span className="text-sm">{client.name}</span>
-              </div>
+                <span className="min-w-0 text-sm [overflow-wrap:anywhere]">{client.name}</span>
+              </button>
             ))}
           </CardContent>
         </Card>

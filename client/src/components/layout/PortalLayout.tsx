@@ -184,7 +184,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-canvas flex h-screen w-full bg-background supports-[height:100dvh]:h-dvh">
       {/* Sidebar (desktop) */}
-      <aside className="hidden w-52 shrink-0 flex-col border-e border-border bg-sidebar/80 md:flex lg:w-64">
+      <aside className="hidden w-60 flex-shrink-0 flex-col border-e border-border bg-sidebar/80 md:flex lg:w-64">
         {/* Company header */}
         <div className="border-b border-border px-5 py-6">
           <div className="flex items-center gap-3">

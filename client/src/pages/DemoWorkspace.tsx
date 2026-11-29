@@ -199,7 +199,7 @@ export default function DemoWorkspace() {
             </div>
 
             <Tabs defaultValue="invoices" className="p-4 sm:p-5">
-              <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-xl p-1 sm:grid-cols-4 [&_[role=tab]]:min-h-11 [&_[role=tab]]:whitespace-normal [&_[role=tab]]:rounded-lg">
+              <TabsList className="mobile-keep-cols grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4 rounded-xl p-1 [&_[role=tab]]:min-h-11 [&_[role=tab]]:whitespace-normal [&_[role=tab]]:rounded-lg">
                 <TabsTrigger value="invoices">
                   <T k="pages.invoices" />
                 </TabsTrigger>
@@ -337,7 +337,7 @@ export default function DemoWorkspace() {
                   {vatRows.map((row) => (
                     <div
                       key={row.box}
-                      className={`grid grid-cols-2 items-start gap-3 p-4 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] ${row.amount === null ? "bg-surface-sunken" : ""}`}
+                      className={`mobile-keep-cols grid grid-cols-2 items-start gap-3 p-4 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] ${row.amount === null ? "bg-surface-sunken" : ""}`}
                     >
                       <Badge variant="outline" className="col-start-1 row-start-1 w-fit">
                         {formatMessage(t["marketing.demoBox"], { box: row.box })}

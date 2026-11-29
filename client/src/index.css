@@ -263,7 +263,6 @@
   --badge-outline: hsl(var(--neutral-200));
   --opaque-button-border-intensity: -6;
   --elevate-1: hsl(var(--shadow-color) / 0.035);
-  --elevate-2: hsl(var(--shadow-color) / 0.07);
 
   --tracking-normal: 0em;
   --spacing: 0.25rem;
@@ -383,7 +382,6 @@
   --badge-outline: hsl(222 18% 22%);
   --opaque-button-border-intensity: 8;
   --elevate-1: hsl(0 0% 100% / 0.04);
-  --elevate-2: hsl(0 0% 100% / 0.08);
 
   --primary-border: hsl(159 66% 36%);
   --secondary-border: hsl(222 18% 22%);
@@ -799,9 +797,6 @@ html[data-surface="app"].dark {
   }
 }
 
-/**
- * Elevate system (legacy — preserved for compatibility with existing components)
- */
 @layer utilities {
   input[type="search"]::-webkit-search-cancel-button {
     @apply hidden;
@@ -813,65 +808,19 @@ html[data-surface="app"].dark {
     pointer-events: none;
   }
 
-  .no-default-hover-elevate {
-  }
-  .no-default-active-elevate {
-  }
-
-  .toggle-elevate::before,
-  .toggle-elevate-2::before {
-    content: "";
-    pointer-events: none;
-    position: absolute;
-    inset: 0px;
-    border-radius: inherit;
-    z-index: -1;
-  }
-
-  .toggle-elevate.toggle-elevated::before {
-    background-color: var(--elevate-2);
-  }
-
-  .border.toggle-elevate::before {
-    inset: -1px;
-  }
-
-  .hover-elevate:not(.no-default-hover-elevate),
-  .active-elevate:not(.no-default-active-elevate),
-  .hover-elevate-2:not(.no-default-hover-elevate),
-  .active-elevate-2:not(.no-default-active-elevate) {
+  /* Payment account choices and calendar days retain their selected surface on hover. */
+  .hover-elevate {
     position: relative;
-    z-index: 0;
+    isolation: isolate;
   }
 
-  .hover-elevate:not(.no-default-hover-elevate)::after,
-  .active-elevate:not(.no-default-active-elevate)::after,
-  .hover-elevate-2:not(.no-default-hover-elevate)::after,
-  .active-elevate-2:not(.no-default-active-elevate)::after {
+  .hover-elevate:hover::after {
     content: "";
-    pointer-events: none;
     position: absolute;
-    inset: 0px;
+    inset: 0;
     border-radius: inherit;
-    z-index: 999;
-  }
-
-  .hover-elevate:hover:not(.no-default-hover-elevate)::after,
-  .active-elevate:active:not(.no-default-active-elevate)::after {
-    background-color: var(--elevate-1);
-  }
-
-  .hover-elevate-2:hover:not(.no-default-hover-elevate)::after,
-  .active-elevate-2:active:not(.no-default-active-elevate)::after {
-    background-color: var(--elevate-2);
-  }
-
-  .border.hover-elevate:not(.no-hover-interaction-elevate)::after,
-  .border.active-elevate:not(.no-active-interaction-elevate)::after,
-  .border.hover-elevate-2:not(.no-hover-interaction-elevate)::after,
-  .border.active-elevate-2:not(.no-active-interaction-elevate)::after,
-  .border.hover-elevate:not(.no-hover-interaction-elevate)::after {
-    inset: -1px;
+    background: var(--elevate-1);
+    pointer-events: none;
   }
 
   /* ── Animations ───────────────────────────────────────────────────────── */
