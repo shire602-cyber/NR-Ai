@@ -265,11 +265,12 @@ async function loadClosureCandidates(
        GROUP BY a.company_id, a.resource_id
     ),
     linked_groups AS MATERIALIZED (
-      SELECT g.id, g.representative_company_id, a.authorized_since
+      -- The company's own group is kept too: after a representative change the company may be the
+      -- current representative while the returns were filed by the previous one. Its own returns
+      -- are excluded in the lateral read below, so an ordinary representative gains no candidates.
+      SELECT g.id, g.representative_company_id
         FROM vat_groups g
-        LEFT JOIN linked_audits a ON a.company_id = g.representative_company_id AND a.resource_id = g.id::text
-       WHERE g.representative_company_id <> ${companyId}
-         AND (
+       WHERE (
            EXISTS (
              SELECT 1 FROM vat_group_members m
               WHERE m.company_id = ${companyId} AND m.group_id = g.id
@@ -285,7 +286,7 @@ async function loadClosureCandidates(
                 AND lower((h.reconciliation_snapshot #> '{filingVatGroup,memberIds}')::text)::jsonb
                     @> ${withFiler}
            )
-           OR a.resource_id IS NOT NULL
+           OR EXISTS (SELECT 1 FROM linked_audits a WHERE a.resource_id = g.id::text)
          )
     )
     SELECT id, status, company_id AS "companyId", amends_return_id AS "amendsReturnId",
@@ -300,7 +301,12 @@ async function loadClosureCandidates(
         UNION ALL
         SELECT r.id, r.effective_status, r.company_id, r.amends_return_id, r.vat_group_id,
                r.reconciliation_snapshot, r.period_start, r.period_end,
-               COALESCE(g.authorized_since <= r.created_at, false)
+               -- The authorising audit belongs to the filer (the return's company), not to
+               -- whoever represents the group today.
+               COALESCE((
+                 SELECT a.authorized_since FROM linked_audits a
+                  WHERE a.resource_id = g.id::text AND a.company_id = r.company_id
+               ) <= r.created_at, false)
           FROM linked_groups g
           CROSS JOIN LATERAL (
             SELECT vat_returns.*, ${effectiveVatFilingStatus} AS effective_status FROM vat_returns
@@ -308,6 +314,8 @@ async function loadClosureCandidates(
                ${excludeReturns}
                AND (
                  vat_group_id = g.id
+                 -- Known residue: an amendment draft with no vat_group_id is still found only
+                 -- through the group's current representative.
                  OR (company_id = g.representative_company_id
                      AND vat_group_id IS NULL AND amends_return_id IS NOT NULL)
                )

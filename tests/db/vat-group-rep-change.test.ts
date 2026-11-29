@@ -19,7 +19,7 @@ async function firmClient(owner: Tenant, name: string) {
   return id;
 }
 
-async function groupFixture(label: string) {
+async function groupFixture(label: string, opts: { legacy?: boolean } = {}) {
   const owner = await h.createTenant({ name: `${label} Firm`, firmRole: "firm_owner" });
   const oldRep = await firmClient(owner, `${label} Old Rep`);
   const member = await firmClient(owner, `${label} Member`);
@@ -78,7 +78,7 @@ async function groupFixture(label: string) {
     `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, vat_group_id,
                               created_by, reconciliation_snapshot)
      VALUES ($1, '2026-04-01', '2026-06-30', '2026-07-28', 'filed', $2, $3, $4::jsonb)`,
-    [oldRep, group.id, owner.user.id, JSON.stringify(snapshot)]
+    [oldRep, group.id, owner.user.id, opts.legacy ? null : JSON.stringify(snapshot)]
   );
   return { owner, oldRep, member, newRep, groupId: group.id };
 }
@@ -162,5 +162,50 @@ describe("T-092 VAT group representative cannot change in place", () => {
     await expectPeriodClosed(f.owner, f.member);
     await expectPeriodClosed(f.owner, f.oldRep);
     await expectQueueFiledByGroup(f.owner, f.member, f.oldRep);
+  });
+
+  it("keeps the filed group return closing the period when the row is repointed to an existing member", async () => {
+    const f = await groupFixture("RepToMember");
+    await h.sql("UPDATE vat_groups SET representative_company_id = $2 WHERE id = $1", [
+      f.groupId,
+      f.member,
+    ]);
+    // The new representative (the former member) has no own return: the old filing still closes it.
+    await expectPeriodClosed(f.owner, f.member);
+    await expectPeriodClosed(f.owner, f.oldRep);
+    await expectQueueFiledByGroup(f.owner, f.member, f.oldRep);
+  });
+
+  it("an ordinary representative with no repoint still sees only its own return as the closure", async () => {
+    const f = await groupFixture("RepOrdinary");
+    await expectPeriodClosed(f.owner, f.oldRep);
+    await expectPeriodClosed(f.owner, f.member);
+    const [closures] = await h.sql<{ n: string }>(
+      "SELECT count(*)::text AS n FROM vat_returns WHERE vat_group_id = $1",
+      [f.groupId]
+    );
+    expect(closures.n).toBe("1");
+  });
+
+  it("fails closed for a legacy group return with no snapshot after the row is repointed", async () => {
+    const f = await groupFixture("RepLegacy", { legacy: true });
+    await h.sql("UPDATE vat_groups SET representative_company_id = $2 WHERE id = $1", [
+      f.groupId,
+      f.newRep,
+    ]);
+    const draft = await f.owner.as.post(`/api/companies/${f.member}/invoices`, {
+      customerName: "Customer",
+      placeOfSupplyEmirate: "dubai",
+      date: "2026-05-10",
+      supplyDate: "2026-05-10",
+      currency: "AED",
+      lines: [{ description: "Item", quantity: 1, unitPrice: 1000, vatRate: 5 }],
+    });
+    expect(draft.status, draft.text).toBe(200);
+    const issued = await f.owner.as.patch(`/api/invoices/${draft.body.id}/status`, {
+      status: "sent",
+    });
+    expect(issued.status, issued.text).toBe(409);
+    expect(issued.body.code).toBe("VAT_GROUP_MEMBERSHIP_VERIFICATION_REQUIRED");
   });
 });
