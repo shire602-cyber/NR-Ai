@@ -8,6 +8,7 @@
 
 import { and, asc, desc, eq, gte, lte, ne, sql } from "drizzle-orm";
 import { db } from "../db";
+import { calendarDateKey } from "@shared/uae-date";
 import {
   documentRequirements,
   documentChases,
@@ -41,9 +42,16 @@ const ESCALATION_THRESHOLDS: Array<{ daysOverdue: number; level: ChaseLevel }> =
   { daysOverdue: 0, level: "friendly" },
 ];
 
+/**
+ * Whole calendar days from `a` to `b`, both read as business days on the Dubai calendar
+ * (`calendarDateKey`: a due date stored at UTC midnight or at 20:00Z the day before is the same
+ * day), the rule `overdueDaysFor` (client) and the aging buckets use. An instant comparison
+ * counted a due day overdue from 04:00 Dubai.
+ */
 export function daysBetween(a: Date, b: Date): number {
-  const start = Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate());
-  const end = Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate());
+  const start = Date.parse(calendarDateKey(a));
+  const end = Date.parse(calendarDateKey(b));
+  if (Number.isNaN(start) || Number.isNaN(end)) return 0;
   return Math.round((end - start) / MS_PER_DAY);
 }
 
@@ -168,7 +176,7 @@ export function renderChaseMessage(
   companyName: string,
   daysOverdue: number
 ): string {
-  const due = new Date(dueDate).toISOString().slice(0, 10);
+  const due = calendarDateKey(dueDate);
   const human = humanizeDocumentType(documentType);
   switch (level) {
     case "friendly":

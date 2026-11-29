@@ -25,9 +25,9 @@ function daysFromNow(d: number) {
 }
 
 describe("document-chasing: time helpers", () => {
-  it("daysBetween counts whole days regardless of intra-day time", () => {
+  it("daysBetween counts whole Dubai calendar days regardless of intra-day time", () => {
     const a = new Date("2026-04-30T01:00:00.000Z");
-    const b = new Date("2026-05-02T23:00:00.000Z");
+    const b = new Date("2026-05-02T18:00:00.000Z"); // 22:00 on 2 May in Dubai
     expect(daysBetween(a, b)).toBe(2);
   });
 
@@ -503,5 +503,34 @@ describe("document-chasing: multi-tenancy isolation (logic level)", () => {
     const eff = computeEffectiveness(reqs as any, chases as any);
     expect(eff.totalChased).toBe(2); // chased ids tracked from chases input
     expect(eff.totalReceived).toBe(1); // only the requirement we know is received
+  });
+});
+
+describe("document chasing overdue days are Dubai calendar days (follow-up to #275)", () => {
+  // 06:00Z = 10:00 in Dubai on 1 April 2026.
+  const MID_DAY_DUBAI = new Date("2026-04-01T06:00:00.000Z");
+
+  it("a document due 2026-03-30 is 2 days overdue however its due date is stored", () => {
+    for (const due of ["2026-03-30T00:00:00.000Z", "2026-03-29T20:00:00.000Z"]) {
+      const [out] = detectMissingDocuments(
+        [
+          {
+            id: "r1",
+            status: "pending",
+            dueDate: new Date(due),
+            documentType: "bank_statement",
+            receivedAt: null,
+          } as never,
+        ],
+        MID_DAY_DUBAI
+      );
+      expect(out.daysOverdue, due).toBe(2);
+      expect(daysUntil(due, MID_DAY_DUBAI), due).toBe(-2);
+    }
+  });
+
+  it("a document due today is not overdue", () => {
+    expect(daysUntil("2026-03-31T20:00:00.000Z", MID_DAY_DUBAI)).toBe(0);
+    expect(daysUntil("2026-04-01T00:00:00.000Z", MID_DAY_DUBAI)).toBe(0);
   });
 });
