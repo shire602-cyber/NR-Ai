@@ -32,7 +32,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { chromium, devices, request } from "playwright-core";
+import { chromium, devices } from "playwright-core";
 import pg from "pg";
 import { classifyLines } from "./lib/latin-text.mjs";
 import { readPortalInviteMail } from "./lib/portal-invite-mail.mjs";
@@ -166,24 +166,29 @@ async function seed() {
     );
   }
   const mail = await readPortalInviteMail(invited.json.invitation.id);
-  const guest = await request.newContext({ baseURL: BASE });
-  try {
-    const { csrfToken } = await (await guest.get("/api/csrf-token")).json();
-    const accepted = await guest.post("/api/portal-invitations/accept", {
-      headers: { "X-CSRF-Token": csrfToken },
-      data: {
-        token: mail.token,
-        email: member,
-        name: "Layla Al Hashimi",
-        password: PW,
-        acceptTerms: true,
-      },
-    });
-    if (!accepted.ok())
-      throw new Error(`Portal invitation acceptance failed: ${accepted.status()}`);
-  } finally {
-    await guest.dispose();
-  }
+  // The production server names its CSRF cookies "__Host-*" (Secure), which a Node cookie jar
+  // drops on plain http, so carry the cookies by hand.
+  const csrfRes = await fetch(BASE + "/api/csrf-token");
+  const { csrfToken } = await csrfRes.json();
+  const cookie = csrfRes.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
+  const accepted = await fetch(BASE + "/api/portal-invitations/accept", {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-CSRF-Token": csrfToken, cookie },
+    body: JSON.stringify({
+      token: mail.token,
+      email: member,
+      name: "Layla Al Hashimi",
+      password: PW,
+      acceptTerms: true,
+    }),
+  });
+  if (!accepted.ok)
+    throw new Error(
+      `Portal invitation acceptance failed: ${accepted.status} ${await accepted.text()}`
+    );
   return { member };
 }
 
