@@ -660,14 +660,26 @@ export async function vatGroupMembership(
 export async function groupReturnsCoveringPeriod(
   companyId: string,
   p: { from: string; to: string }
-): Promise<Array<{ companyId: string; from: string; to: string }> | null> {
-  const found = new Map<string, { companyId: string; from: string; to: string }>();
+): Promise<Array<{ returnId: string; companyId: string; from: string; to: string }> | null> {
+  const found = new Map<
+    string,
+    { returnId: string; companyId: string; from: string; to: string }
+  >();
   let cursor = p.from;
   // A VAT period is at most a quarter; the bound only guards against a non-advancing answer.
   for (let i = 0; i < 24; i++) {
     const a = (await attributeDatesToReturnsDetailed(companyId, [cursor])).get(cursor);
-    if (!a || a.source !== "group" || a.status === "unverified" || !a.returnCompanyId) return null;
+    if (
+      !a ||
+      a.source !== "group" ||
+      a.status === "unverified" ||
+      !a.returnCompanyId ||
+      !a.returnId
+    ) {
+      return null;
+    }
     found.set(`${a.returnCompanyId}|${a.from}|${a.to}`, {
+      returnId: a.returnId,
       companyId: a.returnCompanyId,
       from: a.from,
       to: a.to,

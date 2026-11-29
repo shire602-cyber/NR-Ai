@@ -658,6 +658,58 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     });
   });
 
+  it("keeps a former member's gap period out of 'filed by group' and its figure in the totals", async () => {
+    const owner = await h.createTenant({ name: "VatQ GapFormer Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ GapFormer Rep");
+    const former = await firmClient(owner, "VatQ GapFormer Member");
+    const groupId = await makeGroup(owner, rep, [former]);
+    const ids = [rep, former];
+    await issueInvoice(owner, former, { unitPrice: 1000, vatRate: 5 });
+    await groupReturn(owner, rep, groupId, ids, "2026-04-01", "2026-04-30", "filed");
+    await groupReturn(owner, rep, groupId, ids, "2026-06-01", "2026-06-30", "filed");
+    await h.sql("DELETE FROM vat_group_members WHERE group_id = $1 AND company_id = $2", [
+      groupId,
+      former,
+    ]);
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [former],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    expect(q.body[0].vatGroupMember).toBe(false);
+    expect(q.body[0].filedByGroup).toBeNull();
+    expect(summariseVatQueue(q.body)).toEqual({
+      totalVatPayable: 50,
+      totalVatRefund: 0,
+      leftOut: 0,
+      groupExcluded: 0,
+    });
+  });
+
+  it("always shows the company's own filed return when a group return ends the same day", async () => {
+    const owner = await h.createTenant({ name: "VatQ Tie Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Tie Rep");
+    const former = await firmClient(owner, "VatQ Tie Member");
+    const groupId = await makeGroup(owner, rep, [former]);
+    await issueInvoice(owner, former, { unitPrice: 1000, vatRate: 5 });
+    await groupReturn(owner, rep, groupId, [rep, former], FROM, TO, "filed");
+    await groupReturn(owner, former, null, null, FROM, TO, "filed");
+    await h.sql("DELETE FROM vat_group_members WHERE group_id = $1 AND company_id = $2", [
+      groupId,
+      former,
+    ]);
+    for (let i = 0; i < 4; i++) {
+      const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+        companyIds: [former],
+        period: "Q2 2026",
+      });
+      expect(q.status, q.text).toBe(200);
+      expect(q.body[0].filedByGroup).toBeNull();
+      expect(q.body[0].status).toBe("filed");
+      expect(summariseVatQueue(q.body).totalVatPayable).toBe(50);
+    }
+  });
+
   it("counts a member whose VAT could not be computed under leftOut, never as a total", async () => {
     const owner = await h.createTenant({ name: "VatQ Failed Firm", firmRole: "firm_owner" });
     const ok = await firmClient(owner, "VatQ Computable");

@@ -29,7 +29,7 @@ import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
+import { eq, and, or, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
 import {
   activeVatReturnFilter,
   effectiveVatFilingStatus,
@@ -426,7 +426,13 @@ router.post(
     const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
     const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
     // The return for exactly this period (none = "not started").
-    const returnStatusFor = async (companyId: string, p: { from: string; to: string }) => {
+    // With `returnId` only that return's chain counts (the attributed return or its amendment),
+    // so another active return of the same company and period cannot lend its status.
+    const returnStatusFor = async (
+      companyId: string,
+      p: { from: string; to: string },
+      returnId?: string
+    ) => {
       const [r] = await db
         .select({ status: effectiveVatFilingStatus })
         .from(vatReturns)
@@ -439,7 +445,10 @@ router.post(
             lt(vatReturns.periodEnd, nextDay(p.to)),
             // An open amendment must not turn the filed return into "Draft"/"amended": the
             // predecessor stands for the filing until the amendment is filed (as firm/shared.ts).
-            activeVatReturnFilter
+            activeVatReturnFilter,
+            returnId
+              ? or(eq(vatReturns.id, returnId), eq(vatReturns.amendsReturnId, returnId))
+              : undefined
           )
         )
         .orderBy(...vatFilingVersionOrder)
@@ -472,7 +481,8 @@ router.post(
           let visible = true;
           for (const r of covering) {
             const name = await visibleName(r.companyId);
-            const status = name === undefined ? undefined : await returnStatusFor(r.companyId, r);
+            const status =
+              name === undefined ? undefined : await returnStatusFor(r.companyId, r, r.returnId);
             if (name === undefined || status === undefined) {
               visible = false;
               break;

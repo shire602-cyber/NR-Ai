@@ -83,7 +83,10 @@ export async function attributeDatesToReturnsDetailed(
   // unverifiable group return, else a return under amendment (which does not lock).
   const pending = unique.filter((date) => {
     const covering = closures.filter((c) => within(date, c.periodStart, c.periodEnd));
-    const hit = covering.find((c) => !c.underAmendment);
+    // The lock query orders by period end only, so two closed returns ending on the same day
+    // come back in no defined order: the company's own return wins, then a group return.
+    const open = covering.filter((c) => !c.underAmendment);
+    const hit = open.find((c) => c.ownReturn) ?? open[0];
     if (hit) {
       out.set(date, {
         from: hit.periodStart,
@@ -105,7 +108,7 @@ export async function attributeDatesToReturnsDetailed(
       });
       return false;
     }
-    const amended = covering[0];
+    const amended = covering.find((c) => c.ownReturn) ?? covering[0];
     if (amended) {
       out.set(date, {
         from: amended.periodStart,
