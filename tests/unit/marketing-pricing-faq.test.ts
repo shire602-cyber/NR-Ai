@@ -111,12 +111,13 @@ const pricing = async (locale: "en" | "ar") => {
 describe.each(["en", "ar"] as const)("%s", (locale) => {
   const catalog = catalogs[locale] as Record<string, string>;
 
-  it("shows three plan cards with the e-invoicing badge and the prices from shared/plans.ts", async () => {
+  it("shows the plan cards with the e-invoicing badge and the prices from shared/plans.ts", async () => {
     await render(locale, "", () => pricing(locale));
     const section = container.querySelector('section#pricing[data-testid="section-pricing"]');
     expect(section).not.toBeNull();
     const cards = [...container.querySelectorAll('[data-testid^="card-plan-"]')];
-    expect(cards).toHaveLength(3);
+    // Starter, Professional, Enterprise, Practice, Managed and the E-invoicing package.
+    expect(cards).toHaveLength(6);
     for (const plan of PLAN_DEFINITIONS) {
       const card = container.querySelector(`[data-testid="card-plan-${plan.id}"]`)!;
       expect(card.textContent).toContain(String(plan.monthlyPrice));
@@ -239,18 +240,18 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
       await import("../../client/src/components/marketing/phase/pages/PricingPage");
     await render(locale, "/pricing", async () => createElement(PricingPage, sectionProps(locale)));
     const page = container.querySelector('[data-testid="pricing-page"]')!;
-    expect(page.querySelectorAll('[data-testid^="card-plan-"]')).toHaveLength(3);
+    expect(page.querySelectorAll('[data-testid^="card-plan-"]')).toHaveLength(6);
     const matrix = page.querySelector('table[data-testid="plan-matrix"]')!;
     expect(matrix).not.toBeNull();
-    expect(matrix.querySelectorAll("thead th[data-plan]")).toHaveLength(3);
+    expect(matrix.querySelectorAll("thead th[data-plan]")).toHaveLength(5);
     // E-invoicing: included on every plan.
     const einvoicing = matrix.querySelector(
       'tr[data-row="marketing.prEveryEinvoiceTitle"]'
     ) as HTMLElement;
-    expect(einvoicing.querySelectorAll("td .mz-price-yes")).toHaveLength(3);
+    expect(einvoicing.querySelectorAll("td .mz-price-yes")).toHaveLength(5);
     // Gated rows come from the shared plan matrix: fixed assets start above Starter.
     const fixedAssets = matrix.querySelector('tr[data-row="marketing.prRowFixedAssets"]')!;
-    expect(fixedAssets.querySelectorAll("td .mz-price-yes").length).toBeLessThan(3);
+    expect(fixedAssets.querySelectorAll("td .mz-price-yes").length).toBeLessThan(5);
     // The competitor table (prices, sources) is on the /compare pages; here a strip links to them.
     expect(page.querySelector('[data-testid="section-compare"]')).toBeNull();
     expect(page.querySelector("[data-column]")).toBeNull();

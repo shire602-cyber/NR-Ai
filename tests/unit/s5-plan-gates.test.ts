@@ -278,22 +278,13 @@ describe("WQ7 planFeaturePolicy", () => {
 });
 
 describe("WQ7 usage limits", () => {
-  it("Starter's 200 invoices a month: the 201st is 402 USAGE_LIMIT_REACHED naming Professional", async () => {
-    counters.set(`${ID.starter}:invoices`, 199);
+  it("Starter's 200 invoices a month are enforced where invoices are written, not by this meter", async () => {
+    // A1: the allowance is counted from the invoices table inside the creating transaction
+    // (server/services/billing/invoice-quota.ts; tests/db/a1-invoice-allowance.test.ts covers the
+    // 200th and the 201st). The route-level counter no longer meters invoices.
+    counters.set(`${ID.starter}:invoices`, 5000);
     const ok = await run(usageLimitPolicy, req("POST", `/api/companies/${ID.starter}/invoices`));
     expect(ok.passed).toBe(true);
-    ok.res.finish(201);
-    const blocked = await run(
-      usageLimitPolicy,
-      req("POST", `/api/companies/${ID.starter}/invoices`)
-    );
-    expect(blocked.res.statusCode).toBe(402);
-    expect(blocked.res.body).toMatchObject({
-      code: "USAGE_LIMIT_REACHED",
-      limit: 200,
-      currentTier: "starter",
-      upgrade: { requiredPlan: "professional" },
-    });
     // Professional has no invoice limit.
     counters.set(`${ID.pro}:invoices`, 5000);
     expect(
