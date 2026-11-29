@@ -122,4 +122,18 @@ describe("useNotifications reconnect", () => {
     expect(refreshSession).toHaveBeenCalledTimes(1);
     expect(connect).not.toHaveBeenCalled();
   });
+
+  it("T-082: a failed refresh does not reconnect and re-arms the flag", async () => {
+    refreshSession.mockRejectedValueOnce(new Error("network"));
+    act(() => handlers.connect_error(new Error("Invalid token")));
+    await tick();
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(connect).not.toHaveBeenCalled();
+
+    // Re-armed: a later genuine expiry may refresh again, once.
+    act(() => handlers.connect_error(new Error("Invalid token")));
+    await tick();
+    expect(refreshSession).toHaveBeenCalledTimes(2);
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
 });

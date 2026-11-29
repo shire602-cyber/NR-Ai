@@ -100,9 +100,14 @@ export function useNotifications(): UseNotificationsReturn {
         refreshedForError = true;
         setTimeout(() => {
           if (cancelled) return;
-          void refreshSession().then((ok) => {
-            if (ok && !cancelled) socket.connect();
-          });
+          void refreshSession()
+            .catch(() => false)
+            .then((ok) => {
+              if (cancelled) return;
+              // A failed refresh does not reconnect; re-arm so a later expiry can refresh again.
+              if (ok) socket.connect();
+              else refreshedForError = false;
+            });
         }, 1000);
       });
 

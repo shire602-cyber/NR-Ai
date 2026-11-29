@@ -27,12 +27,17 @@ let accessFresh: boolean;
 let refreshPosts: number;
 let meGets: number;
 let csrfHeaders: Array<string | undefined>;
+let failNext: "none" | "me" | "refresh";
 
 function installServer() {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url.includes("/api/auth/refresh")) {
+        if (failNext === "refresh") {
+          failNext = "none";
+          throw new DOMException("timed out", "TimeoutError");
+        }
         refreshPosts++;
         csrfHeaders.push((init?.headers as Record<string, string> | undefined)?.["x-csrf-token"]);
         await Promise.resolve();
@@ -41,6 +46,10 @@ function installServer() {
       }
       if (url.includes("/api/auth/me")) {
         meGets++;
+        if (failNext === "me") {
+          failNext = "none";
+          throw new DOMException("timed out", "TimeoutError");
+        }
         return { ok: accessFresh, status: accessFresh ? 200 : 401 };
       }
       return { ok: false, status: 404 };
@@ -70,6 +79,7 @@ beforeEach(() => {
   refreshPosts = 0;
   meGets = 0;
   csrfHeaders = [];
+  failNext = "none";
   installServer();
 });
 afterEach(() => {
@@ -117,5 +127,37 @@ describe("refreshSession across tabs", () => {
     expect(await tab.refreshSession()).toBe(true);
     expect(meGets).toBe(1);
     expect(refreshPosts).toBe(1);
+  });
+
+  it("a timed-out POST releases the lock and clears the in-flight promise", async () => {
+    const request = installLocks();
+    const tab = await loadTab();
+    failNext = "refresh";
+    expect(await tab.refreshSession()).toBe(false);
+    // Lock released and refreshInFlight cleared: a second call runs and succeeds.
+    expect(await tab.refreshSession()).toBe(true);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(refreshPosts).toBe(1);
+  });
+
+  it("a failed probe in tab B after tab A rotated makes B POST with the current CSRF token", async () => {
+    installLocks();
+    const tabA = await loadTab();
+    const tabB = await loadTab();
+    await tabA.refreshSession();
+    expect(refreshPosts).toBe(1);
+    failNext = "me"; // B's probe throws although the cookies are fresh
+    expect(await tabB.refreshSession()).toBe(true);
+    expect(refreshPosts).toBe(2);
+    expect(csrfHeaders).toEqual(["tok", "tok"]);
+  });
+
+  it("falls back to the direct POST when navigator.locks.request itself rejects", async () => {
+    const request = installLocks();
+    request.mockImplementation(() => Promise.reject(new DOMException("denied", "SecurityError")));
+    const tab = await loadTab();
+    expect(await tab.refreshSession()).toBe(true);
+    expect(refreshPosts).toBe(1);
+    expect(meGets).toBe(0);
   });
 });
