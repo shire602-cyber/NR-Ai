@@ -86,3 +86,13 @@ export function calendarTimeKey(value: Date | string): string {
   const ms = value instanceof Date ? value.getTime() : Date.parse(value);
   return Number.isNaN(ms) ? "" : new Date(calendarClockMillis(ms)).toISOString().slice(11, 19);
 }
+
+/**
+ * True when a due date's business day is before the Dubai day of `now` ("overdue only when due
+ * date < Dubai today", the same rule as the server obligation status and the client task badge).
+ * False for an empty or invalid due date.
+ */
+export function isDueDayPast(dueDate: CalendarInput, now: Date = new Date()): boolean {
+  const day = calendarDateKey(dueDate);
+  return day !== "" && day < uaeToday(now);
+}

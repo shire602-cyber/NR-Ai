@@ -1,3 +1,5 @@
+import { uaeToday } from "@shared/uae-date";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { DatePicker } from "@/components/ui/date-picker";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PiggyBank, Search } from "lucide-react";
@@ -444,7 +446,7 @@ export default function Budgets() {
     resolver: zodResolver(budgetFormSchema),
     defaultValues: {
       name: "",
-      fiscalYear: new Date().getFullYear(),
+      fiscalYear: Number(uaeToday().slice(0, 4)),
       startDate: "",
       endDate: "",
       notes: "",
@@ -747,7 +749,7 @@ export default function Budgets() {
   const handleOpenCreateBudget = () => {
     setEditingBudget(null);
     // X4 (J3): default to the company's fiscal year (fiscalYearStartMonth), not Jan-Dec.
-    const fy = fiscalYearContaining(fyStartMonth);
+    const fy = fiscalYearContaining(fyStartMonth, uaeTodayAsLocalDate());
     budgetForm.reset({
       name: "",
       fiscalYear: fy.fiscalYear,

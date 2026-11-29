@@ -14,6 +14,7 @@ import { useEditorRoute } from "@/hooks/useEditorRoute";
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
 import { format } from "date-fns";
@@ -160,7 +161,7 @@ export default function RecurringInvoices() {
       customerTrn: "",
       currency: "AED",
       frequency: "monthly",
-      startDate: new Date(),
+      startDate: uaeTodayAsLocalDate(),
       endDate: null,
       lines: [{ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 }],
       autoIssue: true,
@@ -294,7 +295,7 @@ export default function RecurringInvoices() {
       customerTrn: "",
       currency: "AED",
       frequency: "monthly",
-      startDate: new Date(),
+      startDate: uaeTodayAsLocalDate(),
       endDate: null,
       lines: [{ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 }],
     });
@@ -375,7 +376,7 @@ export default function RecurringInvoices() {
         customerTrn: inv.customerTrn ?? "",
         currency: inv.currency ?? "AED",
         frequency: "monthly",
-        startDate: new Date(),
+        startDate: uaeTodayAsLocalDate(),
         endDate: null,
         lines: (inv.lines ?? []).map(
           (l: {

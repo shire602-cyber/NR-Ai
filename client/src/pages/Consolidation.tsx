@@ -3,6 +3,7 @@
  * (GET /api/company-groups/:groupId/consolidated-statements) — eliminations, translation, CTA
  * and NCI are computed on the server; this page only renders them.
  */
+import { uaeToday } from "@shared/uae-date";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -133,7 +134,7 @@ interface Statements {
   warnings: string[];
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => uaeToday();
 
 export default function Consolidation() {
   const { t, locale } = useTranslation();

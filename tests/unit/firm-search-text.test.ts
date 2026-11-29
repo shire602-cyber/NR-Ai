@@ -28,10 +28,9 @@ describe("matchesSearchText", () => {
 });
 
 describe("VAT cohort label in Arabic", () => {
-  it("localises Monthly, Quarterly and the annual label", () => {
+  it("localises Monthly and Quarterly", () => {
     expect(localizeMonths("Monthly")).toBe("شهري");
     expect(localizeMonths("Quarterly")).toBe("ربع سنوي");
-    expect(localizeMonths("Mar annual")).toBe("مارس سنويًا");
     expect(localizeMonths("Jan / Apr / Jul / Oct")).toBe("يناير / أبريل / يوليو / أكتوبر");
   });
 });

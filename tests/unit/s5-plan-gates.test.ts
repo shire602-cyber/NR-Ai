@@ -89,7 +89,12 @@ import {
   planFeaturePolicy,
   usageLimitPolicy,
 } from "../../server/middleware/featureGate";
-import { PLAN_MONTHLY_PRICES, TRIAL_LIMITS, TOP_PLAN_ID } from "../../shared/plans";
+import {
+  PLAN_MONTHLY_PRICES,
+  PLAN_YEARLY_PRICES,
+  TRIAL_LIMITS,
+  TOP_PLAN_ID,
+} from "../../shared/plans";
 
 type Res = {
   statusCode: number;
@@ -182,16 +187,17 @@ describe("WQ7 entitlement resolution", () => {
     expect((await companyEntitlement(ID.extended))?.state).toBe("trial");
   });
 
-  it("the public catalog has three paid plans, the live prices, yearly = 10 × monthly", () => {
+  it("the public catalog has three paid plans, the live prices, explicit yearly, below 12 × monthly", () => {
     const cat = getAllPlanDefinitions();
     expect(cat.plans.map((p) => p.id)).toEqual(["starter", "professional", "enterprise"]);
     expect(cat.cycles).toEqual(["monthly", "yearly"]);
     for (const p of cat.plans) {
       expect(p.pricing.monthly).toBe(PLAN_MONTHLY_PRICES[p.id]);
-      expect(p.pricing.yearly).toBe(PLAN_MONTHLY_PRICES[p.id] * 10);
+      expect(p.pricing.yearly).toBe(PLAN_YEARLY_PRICES[p.id]);
+      expect(p.pricing.yearly).toBeLessThan(PLAN_MONTHLY_PRICES[p.id] * 12);
       expect(p.limits.maxUsers).toBe(-1);
     }
-    expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 59, professional: 119, enterprise: 229 });
+    expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 49, professional: 129, enterprise: 299 });
     expect(cat.trial).toMatchObject({ days: 14, planId: "enterprise", cardRequired: false });
     expect(getTierLimits("free").maxInvoicesPerMonth).toBe(0);
     expect(getTierFeatures("free").bookkeeping).toBe(false);

@@ -4,6 +4,7 @@
  * search string on every navigation (not only on first mount), so a second drill-through while
  * the page is open still applies.
  */
+import { uaeToday } from "@shared/uae-date";
 
 export const BILL_STATUS_FILTERS = [
   "all",
@@ -62,7 +63,7 @@ export function filterBills<T extends FilterableBill>(
   bills: readonly T[],
   status: string,
   search: string,
-  todayIso: string = new Date().toISOString().slice(0, 10)
+  todayIso: string = uaeToday()
 ): T[] {
   let out = [...bills];
   if (status === "to_complete") {
@@ -124,7 +125,7 @@ export interface ApprovalQueueEntry {
 export function billTabCounts<T extends FilterableBill & { id: string }>(
   bills: readonly T[],
   queue: readonly ApprovalQueueEntry[] = [],
-  todayIso: string = new Date().toISOString().slice(0, 10)
+  todayIso: string = uaeToday()
 ): Record<BillListTabId, number> & { awaitingMe: number } {
   const counts = Object.fromEntries(
     BILL_LIST_TABS.map((tab) => [tab.id, filterBills(bills, tab.filter, "", todayIso).length])

@@ -5,6 +5,7 @@ import path from "node:path";
 import PDFDocument from "pdfkit";
 
 import { storage } from "../storage";
+import { calendarDateKey, isDueDayPast } from "../../shared/uae-date";
 import { pool } from "../db";
 import { getCloseChecklist } from "./month-end.service";
 import { buildCtReturnWorkbook } from "./ct-workpaper-export.service";
@@ -906,8 +907,8 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   const openComplianceTasks = complianceTasks.filter(
     (task: AnyRecord) => task.status !== "completed" && task.status !== "cancelled"
   );
-  const overdueComplianceTasks = openComplianceTasks.filter(
-    (task: AnyRecord) => new Date(task.dueDate as string | Date).getTime() < now.getTime()
+  const overdueComplianceTasks = openComplianceTasks.filter((task: AnyRecord) =>
+    isDueDayPast(task.dueDate as string | Date, now)
   );
   const bankSummary = bankRows[0] ?? { total: 0, reconciled: 0, unreconciled: 0 };
   const documentCategoryCount = new Map(
@@ -1000,7 +1001,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   }
 
   for (const requirement of openDocumentRequirements) {
-    const overdue = new Date(requirement.due_date as string | Date).getTime() < now.getTime();
+    const overdue = isDueDayPast(requirement.due_date as string | Date, now);
     missingEvidence.push(
       makeIssue({
         id: `document-requirement:${requirement.id}`,
@@ -1179,7 +1180,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
         title: ec("evidence.issue.overdueTask.title", { title: String(task.title) }),
         detail: isoDate(task.dueDate)
           ? ec("evidence.issue.overdueTask.detail", {
-              date: String(isoDate(task.dueDate)).slice(0, 10),
+              date: calendarDateKey(task.dueDate as string | Date),
             })
           : ec("evidence.issue.overdueTaskNoDate.detail"),
         href: "/compliance-calendar",
@@ -1335,7 +1336,11 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
           ? ec("evidence.timeline.consequence.vat")
           : ec("evidence.timeline.consequence.task"),
       readinessScore:
-        task.status === "completed" ? 100 : new Date(task.dueDate as string | Date) < now ? 20 : 70,
+        task.status === "completed"
+          ? 100
+          : isDueDayPast(task.dueDate as string | Date, now)
+            ? 20
+            : 70,
       href: "/compliance-calendar",
     })),
   ];
@@ -1389,7 +1394,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   const closeScore = scoreFromOpenItems(incompleteCloseItems.length, closeChecklist.length);
   const ctScore = latestCtReturn ? (latestCtReturn.workpaper ? 85 : 65) : 35;
   const overdueTimelineCount = timeline.filter(
-    (item) => new Date(item.dueDate) < now && item.status !== "completed"
+    (item) => isDueDayPast(item.dueDate, now) && item.status !== "completed"
   ).length;
 
   const ownerActions: EvidenceOwnerAction[] = [];

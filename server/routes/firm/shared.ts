@@ -14,6 +14,7 @@ import {
   normalizeClientServices,
 } from "@shared/client-services";
 import type { Request, Response } from "express";
+import { daysUntil } from "../../utils/date";
 import {
   type VatCohort,
   vatCohortFromPeriodStart,
@@ -239,13 +240,6 @@ export type BookkeeperQueueItem = {
   action: string;
   blockers: string[];
 };
-
-export function daysUntil(date: Date | string | null | undefined, now: Date): number | null {
-  if (!date) return null;
-  const d = new Date(date);
-  if (Number.isNaN(d.getTime())) return null;
-  return Math.ceil((d.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
-}
 
 export function daysSince(date: Date | string | null | undefined, now: Date): number | null {
   if (!date) return null;
@@ -710,3 +704,6 @@ export const firmClientsImportBody = z
   })
   .strict();
 export type FirmClientsImportBody = z.output<typeof firmClientsImportBody>;
+
+// One shared implementation (server/utils/date.ts); re-exported for the firm route modules.
+export { daysUntil };

@@ -12,7 +12,7 @@
  * claim with receipt), bank reconciliation (import, suggestions, rules, match / unmatch), the VAT
  * return lifecycle, reports, plans/trial, e-invoicing settings and the approver page, and the
  * Assistant. Static truths are checked too: no Saudi ZATCA and no 15% KSA rate anywhere (even for a company with a Saudi address),
- * and the owner prices (AED 59 / 119 / 229 a month, 590 / 1,190 / 2,290 a year) on /pricing and
+ * and the owner prices (AED 49 / 129 / 299 a month, 468 / 1,188 / 2,988 a year) on /pricing and
  * GET /api/billing/plans in both languages.
  *
  * A flow fails on a failed assertion, a page error, a console error or a 5xx response. Steps in
@@ -353,7 +353,7 @@ async function signupFlow(h, { phone }) {
     expect(await visible(page, "signup-plan-step"), "no plan step on /register");
     expect((await page.locator('[data-testid^="radio-plan-"]').count()) === 3, "not 3 plans");
     const body = (await tid(page, "signup-plan-step").innerText()).replace(/[⁦-⁩]/g, "");
-    for (const n of ["59", "119", "229"]) expect(body.includes(n), `price ${n} missing`);
+    for (const n of ["49", "129", "299"]) expect(body.includes(n), `price ${n} missing`);
     expect(
       await tid(page, "radio-plan-professional").isChecked(),
       "Professional is not the default"
@@ -380,17 +380,17 @@ async function signupFlow(h, { phone }) {
       }
     }
   });
-  await h.step("yearly shows 590 / 1,190 / 2,290", async () => {
+  await h.step("yearly shows 468 / 1,188 / 2,988", async () => {
     await click(page, "signup-cycle-yearly");
     const body = (await tid(page, "signup-plan-step").innerText()).replace(/[⁦-⁩]/g, "");
-    for (const n of ["590", "1,190", "2,290"]) expect(body.includes(n), `yearly ${n} missing`);
+    for (const n of ["468", "1,188", "2,988"]) expect(body.includes(n), `yearly ${n} missing`);
   });
   await h.step("pick Starter, Continue opens step 2 with the plan summary", async () => {
     await tid(page, "signup-plan-starter").click();
     await click(page, "button-signup-continue");
     expect(await visible(page, "signup-plan-summary"), "no summary on step 2");
     const summary = (await tid(page, "signup-plan-summary").innerText()).replace(/[⁦-⁩]/g, "");
-    expect(summary.includes("590"), `summary ${summary}`);
+    expect(summary.includes("468"), `summary ${summary}`);
     if (phone) await noSideScroll("step 2");
   });
   await h.step(`in-page switch to ${other} and back keeps the step and the plan`, async () => {
@@ -820,7 +820,9 @@ async function expiredTrialJourney(h) {
       });
       expect(legacy.status === 200, `seed existing Saudi address ${legacy.status}`);
       await goto(page, "/settings/company");
-      await tid(page, "select-address-country").getByText(saudi, { exact: true }).waitFor();
+      await tid(page, "select-address-country")
+        .getByText(h.ar ? "أخرى (قيمة قديمة)" : "Other (legacy value)", { exact: false })
+        .waitFor();
       await click(page, "select-address-country");
       expect(
         (await page.getByRole("option", { name: saudi, exact: true }).count()) === 0,
@@ -942,7 +944,7 @@ const FLOWS = [
   ),
   flow(
     "signup",
-    "Sign up: choose a plan (59/119/229), account, trial starts with the choice recorded",
+    "Sign up: choose a plan (49/129/299), account, trial starts with the choice recorded",
     (h) => signupFlow(h, { phone: false })
   ),
 
@@ -961,7 +963,7 @@ const FLOWS = [
         expect(/plan=professional/.test(url) && /cycle=yearly/.test(url), `url ${url}`);
         expect(await visible(page, "signup-plan-summary"), "no plan summary on step 2");
         expect(
-          (await tid(page, "signup-plan-summary").innerText()).includes("1,190"),
+          (await tid(page, "signup-plan-summary").innerText()).includes("1,188"),
           "summary does not show the yearly Professional price"
         );
       });
@@ -970,7 +972,7 @@ const FLOWS = [
         expect(await visible(page, "signup-plan-step"), "step 1 not shown");
         expect(await tid(page, "radio-plan-professional").isChecked(), "Professional not selected");
         const price = await tid(page, "plan-price-professional").innerText();
-        expect(price.includes("1,190"), `yearly not kept: ${price}`);
+        expect(price.includes("1,188"), `yearly not kept: ${price}`);
       });
     }
   ),
@@ -1964,30 +1966,30 @@ const FLOWS = [
 
   flow("prices", "Owner prices on /pricing and /api/billing/plans", async (h) => {
     const { page } = h;
-    await h.step("API plans: 59 / 119 / 229 monthly, 590 / 1,190 / 2,290 yearly", async () => {
+    await h.step("API plans: 49 / 129 / 299 monthly, 468 / 1,188 / 2,988 yearly", async () => {
       const res = await api("", "GET", "/api/billing/plans");
       const plans = listOf(res.body.plans ?? res.body);
       const nums = JSON.stringify(plans);
-      for (const n of [59, 119, 229, 590, 1190, 2290]) {
+      for (const n of [49, 129, 299, 468, 1188, 2988]) {
         expect(
           new RegExp(`(?<![0-9])${n}(?![0-9])|${n * 100}`).test(nums),
           `missing ${n} in ${nums.slice(0, 200)}`
         );
       }
     });
-    await h.step("/pricing monthly shows 59 / 119 / 229", async () => {
+    await h.step("/pricing monthly shows 49 / 129 / 299", async () => {
       await goto(page, "/pricing");
       await click(page, "billing-cycle-monthly").catch(() => {});
       const text = await page.locator("main").innerText();
       const western = text.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٬/g, ",");
-      for (const n of ["59", "119", "229"])
+      for (const n of ["49", "129", "299"])
         expect(new RegExp(`(?<![0-9,])${n}(?![0-9])`).test(western), `missing ${n}`);
     });
-    await h.step("/pricing yearly shows 590 / 1,190 / 2,290", async () => {
+    await h.step("/pricing yearly shows 468 / 1,188 / 2,988", async () => {
       await click(page, "billing-cycle-yearly");
       const text = await page.locator("main").innerText();
       const western = text.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).replace(/٬/g, ",");
-      for (const n of ["590", "1,190", "2,290"]) expect(western.includes(n), `missing ${n}`);
+      for (const n of ["468", "1,188", "2,988"]) expect(western.includes(n), `missing ${n}`);
     });
   }),
 ];

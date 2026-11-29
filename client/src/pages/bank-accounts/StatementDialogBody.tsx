@@ -1,4 +1,5 @@
 /** Body of the reconciliation statement dialog; loaded on demand by the Bank accounts page. */
+import { uaeToday } from "@shared/uae-date";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { onlineManager, useMutation, useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
@@ -85,7 +86,7 @@ export default function StatementDialogBody({
     };
   }, [locale]);
   const [periodStart, setPeriodStart] = useState("");
-  const [periodEnd, setPeriodEnd] = useState(new Date().toISOString().slice(0, 10));
+  const [periodEnd, setPeriodEnd] = useState(uaeToday());
   const [closing, setClosing] = useState("");
   const [statement, setStatement] = useState<Statement | null>(null);
   const historyKey = ["/api/companies", companyId, "bank-accounts", accountId, "reconciliations"];

@@ -36,6 +36,8 @@ import { useDocumentTitle, useLinkLocale } from "@/lib/customer-link";
 import { apiUrl } from "@/lib/api";
 import { DateText } from "@/components/documents/DateText";
 import { formatDate } from "@/lib/format-date";
+import { overdueDaysFor } from "@/lib/invoice-overdue";
+import { isQuoteExpired } from "@/lib/quote-expiry";
 import { customerEInvoiceLabel, type CustomerEInvoiceOutcome } from "@/lib/einvoice-outcome";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 
@@ -92,6 +94,7 @@ interface PortalQuote {
   id: string;
   number: string;
   date: string;
+  expiryDate?: string | null;
   currency: string;
   total: number;
   status: string;
@@ -166,9 +169,7 @@ function overdueKey(days: number): string {
 }
 
 function daysOverdue(dueDate: string | null): number {
-  if (!dueDate) return 0;
-  const due = new Date(dueDate.length === 10 ? `${dueDate}T00:00:00` : dueDate);
-  return Math.max(0, Math.floor((Date.now() - due.getTime()) / 86_400_000));
+  return dueDate ? overdueDaysFor(dueDate) : 0;
 }
 
 function readSession(): string | null {
@@ -803,7 +804,7 @@ function PortalHome({ token }: { token: string | null }) {
                   />
                 ) : (
                   <>
-                    {quotes.some((q) => q.status === "sent") && (
+                    {quotes.some((q) => q.status === "sent" && !isQuoteExpired(q.expiryDate)) && (
                       <div className="max-w-sm space-y-1.5">
                         <Label htmlFor="signer">
                           <T k="portal.doc.signer" />
@@ -831,7 +832,7 @@ function PortalHome({ token }: { token: string | null }) {
                               <DateText value={q.date} locale={locale} />
                             </p>
                           </div>
-                          {q.status === "sent" ? (
+                          {q.status === "sent" && !isQuoteExpired(q.expiryDate) ? (
                             <div className="flex gap-2">
                               <Button
                                 size="sm"
@@ -857,7 +858,11 @@ function PortalHome({ token }: { token: string | null }) {
                                   : "neutral"
                               }
                             >
-                              <T k={`portal.quoteStatus.${q.status}`} />
+                              <T
+                                k={`portal.quoteStatus.${
+                                  q.status === "sent" ? "expired" : q.status
+                                }`}
+                              />
                             </StatusBadge>
                           )}
                         </li>

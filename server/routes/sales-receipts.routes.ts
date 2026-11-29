@@ -44,6 +44,7 @@ import { bankCurrencyOf } from "../services/fx/bank-currency";
 import { loadBaseCurrency, postJournal, withLedgerTx, type LedgerTx } from "../ledger";
 import { emitDomainEvent } from "../platform/domain-events";
 import { recordAudit } from "../services/audit.service";
+import { recordFirstActionSafe } from "../services/growth/activation-ledger";
 import { isB2cCashSale } from "../services/einvoice/applicability";
 import { lineRow, prepareNewDocument } from "./invoices.routes";
 
@@ -426,6 +427,15 @@ export function registerSalesReceiptRoutes(app: Express) {
         };
       });
 
+      // C2 growth ledger: a committed cash sale is first-eligible-action evidence (recorded after
+      // commit, never throws; the per-company key means only the first ever counts).
+      await recordFirstActionSafe({
+        companyId,
+        source: "cash_sale_issued",
+        sourceRef: result.invoice.id,
+        occurredAt: result.issued.issuedAt ?? new Date(),
+        actor: userId,
+      });
       emitDomainEvent("invoice.created", {
         companyId,
         entityId: result.invoice.id,

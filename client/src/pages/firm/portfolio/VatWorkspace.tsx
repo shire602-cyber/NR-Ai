@@ -62,7 +62,7 @@ import {
   vatRowCategoryLabel,
   type VatRowCategory,
 } from "@/lib/vat-workpaper-grid";
-import { format } from "date-fns";
+import { uaeMonthBounds } from "@/lib/uae-month";
 import { POSTABLE_VAT_CATEGORIES } from "./types";
 import { useFirmText } from "./text";
 import { resolveSelectedId } from "@/lib/selection";
@@ -370,14 +370,8 @@ export function VatWorkspaceDialog({
   useEffect(() => {
     if (!open || !client) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrates local form state from fetched data
-    setPeriodStart(
-      inputDate(ops?.vat.periodStart) ||
-        format(new Date(new Date().getFullYear(), new Date().getMonth(), 1), "yyyy-MM-dd")
-    );
-    setPeriodEnd(
-      inputDate(ops?.vat.periodEnd) ||
-        format(new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0), "yyyy-MM-dd")
-    );
+    setPeriodStart(inputDate(ops?.vat.periodStart) || uaeMonthBounds().start);
+    setPeriodEnd(inputDate(ops?.vat.periodEnd) || uaeMonthBounds().end);
     setDueDate(inputDate(ops?.vat.dueDate));
     setRowForm((form) => ({ ...form, emirate: client.emirate ?? "dubai" }));
   }, [client, open, ops?.vat.dueDate, ops?.vat.periodEnd, ops?.vat.periodStart]);

@@ -305,6 +305,7 @@ const SKIP_PREFIXES = [
   "auth",
   "firm",
   "admin",
+  "internal",
   "nra",
   "portal",
   "portal-invitations",
@@ -324,6 +325,7 @@ const SKIP_PREFIXES = [
   "version",
   "webhooks/email-intake",
   "webhooks/stripe",
+  "public/enquiries",
   "csp-report",
 ];
 

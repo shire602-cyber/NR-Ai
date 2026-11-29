@@ -1,4 +1,5 @@
 import { T } from "@/components/layout/T";
+import { uaeToday } from "@shared/uae-date";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Alert } from "@/components/ui/alert";
 import { SetupNotice } from "@/components/ui/setup-notice";
@@ -185,8 +186,13 @@ interface Revaluation {
   createdAt: string;
 }
 
-const yesterdayIso = () => new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => uaeToday();
+// Calendar math on the YYYY-MM-DD string in UTC, so the browser time zone cannot shift it.
+const yesterdayIso = () => {
+  const d = new Date(`${uaeToday()}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+};
 
 /**
  * G9: the FX service words its warnings in English. Known shapes are re-worded in Arabic from

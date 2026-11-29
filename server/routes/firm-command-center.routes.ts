@@ -21,6 +21,7 @@ import {
 } from "../middleware/rbac";
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
+import { uaeOverdueCutoff } from "../utils/date";
 import { db } from "../db";
 import { companies, invoices, receipts } from "../../shared/schema";
 import { recordAudit } from "../services/audit.service";
@@ -560,7 +561,7 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
           and(
             inArray(invoices.companyId, allowedCompanyIds),
             inArray(invoices.status, ["sent", "partial"]),
-            lt(invoices.dueDate, now),
+            lt(invoices.dueDate, uaeOverdueCutoff(now)),
             or(isNull(invoices.lastReminderSentAt), lt(invoices.lastReminderSentAt, startOfToday))
           )
         )) as Array<{

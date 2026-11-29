@@ -215,6 +215,23 @@ describe("S5 backup manifest + snapshot (unit)", () => {
     expect(names).not.toContain("audit_logs");
     expect(s.exclusionReason("audit_logs")).toMatch(/audit/);
     expect(s.exclusionReason("invoices")).toBeNull();
+    // The append-only growth ledger (DB trigger rejects UPDATE/DELETE-by-rewrite) is NR-internal and
+    // must never be captured or restored per tenant.
+    for (const table of [
+      "growth_entity_events",
+      "growth_baseline_entities",
+      "growth_entity_activations",
+      "growth_company_classifications",
+      "growth_plan_versions",
+      "growth_plan_targets",
+      "growth_plan_capacity",
+      "growth_entity_channels",
+      "growth_month_snapshots",
+      "growth_tasks",
+      "growth_task_events",
+    ]) {
+      expect(s.exclusionReason(table), table).toMatch(/platform-internal/);
+    }
     const lines = m.tables.find((t) => t.name === "invoice_lines")!;
     expect(lines.scope).toBe("child");
     expect(lines.predicate).toContain('FROM "invoices" p');
