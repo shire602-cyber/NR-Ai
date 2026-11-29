@@ -7,10 +7,12 @@
 
 import {
   bigint,
+  boolean,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -120,6 +122,258 @@ export const growthCompanyClassifications = pgTable(
   })
 );
 export type GrowthCompanyClassification = typeof growthCompanyClassifications.$inferSelect;
+
+// ===========================
+// C1: prospect capture, attribution, dedupe and pipeline
+// ===========================
+// NR's own commercial pipeline. firm_leads is NR-firm-workspace-specific (one row per firm user, NRA
+// lead stages) and is the wrong shape here: no legal-entity identity, no source attribution, no
+// touches. The prospect is a legal entity (never an email); contacts and touches hang off it.
+
+export const growthProspects = pgTable(
+  "growth_prospects",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    legalName: text("legal_name").notNull(),
+    legalNameNormalized: text("legal_name_normalized").notNull(),
+    jurisdiction: text("jurisdiction"),
+    jurisdictionNormalized: text("jurisdiction_normalized"),
+    licenceId: text("licence_id"),
+    licenceIdNormalized: text("licence_id_normalized"),
+    trn: text("trn"),
+    /** en | ar */
+    language: text("language").notNull().default("en"),
+    currentSoftware: text("current_software"),
+    sizeBand: text("size_band"),
+    /** First-arriving channel. Immutable once set (DB trigger) and preserved through merges. */
+    originalSource: text("original_source").notNull(),
+    partnerFirmId: uuid("partner_firm_id").references(() => firms.id, { onDelete: "set null" }),
+    partnerRef: text("partner_ref"),
+    ownerUserId: uuid("owner_user_id").references(() => users.id, { onDelete: "set null" }),
+    nextAction: text("next_action"),
+    /** Calendar date YYYY-MM-DD (Asia/Dubai). */
+    nextActionDue: text("next_action_due"),
+    /** new | qualified | demo_held | scoped | accepted | payment_cleared | activated | lost */
+    stage: text("stage").notNull().default("new"),
+    lossReason: text("loss_reason"),
+    /** none | opted_in | opted_out */
+    consentState: text("consent_state").notNull().default("none"),
+    suppressedAt: timestamp("suppressed_at"),
+    /** Link to the customer company once converted. Grants no company access. */
+    linkedCompanyId: uuid("linked_company_id").references(() => companies.id, {
+      onDelete: "set null",
+    }),
+    /** Set when this prospect was merged into another (it then stays as history only). */
+    mergedIntoId: uuid("merged_into_id"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    nameIdx: index("idx_growth_prospects_name").on(table.legalNameNormalized),
+    stageIdx: index("idx_growth_prospects_stage").on(table.stage),
+    ownerIdx: index("idx_growth_prospects_owner").on(table.ownerUserId),
+    dueIdx: index("idx_growth_prospects_due").on(table.nextActionDue),
+  })
+);
+export type GrowthProspect = typeof growthProspects.$inferSelect;
+
+export const growthProspectContacts = pgTable(
+  "growth_prospect_contacts",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    prospectId: uuid("prospect_id")
+      .notNull()
+      .references(() => growthProspects.id),
+    fullName: text("full_name"),
+    email: text("email"),
+    emailNormalized: text("email_normalized"),
+    phone: text("phone"),
+    phoneNormalized: text("phone_normalized"),
+    role: text("role"),
+    language: text("language"),
+    /** none | opted_in | opted_out */
+    consentState: text("consent_state").notNull().default("none"),
+    consentAt: timestamp("consent_at"),
+    consentSource: text("consent_source"),
+    suppressedAt: timestamp("suppressed_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    prospectIdx: index("idx_growth_prospect_contacts_prospect").on(table.prospectId),
+    emailIdx: index("idx_growth_prospect_contacts_email").on(table.emailNormalized),
+  })
+);
+export type GrowthProspectContact = typeof growthProspectContacts.$inferSelect;
+
+export const growthProspectTouches = pgTable(
+  "growth_prospect_touches",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    prospectId: uuid("prospect_id")
+      .notNull()
+      .references(() => growthProspects.id),
+    /** The prospect this touch first landed on (never changes; prospect_id moves on merge). */
+    ingestedProspectId: uuid("ingested_prospect_id").notNull(),
+    contactId: uuid("contact_id").references(() => growthProspectContacts.id),
+    /** abc_crm | nr_referral | practice_referral | funnelloop | inbound_form | direct | csv_import */
+    source: text("source").notNull(),
+    externalId: text("external_id").notNull(),
+    receivedAt: timestamp("received_at").notNull(),
+    payloadHash: text("payload_hash").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>(),
+    /** true for the touch that set the prospect's original source; assists are false. */
+    isPrimary: boolean("is_primary").notNull().default(false),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    sourceExternalUnique: uniqueIndex("uniq_growth_prospect_touches_source_external").on(
+      table.source,
+      table.externalId
+    ),
+    prospectIdx: index("idx_growth_prospect_touches_prospect").on(table.prospectId),
+  })
+);
+export type GrowthProspectTouch = typeof growthProspectTouches.$inferSelect;
+
+/** Append-only stage transitions (a DB trigger rejects UPDATE and DELETE). */
+export const growthProspectStageHistory = pgTable(
+  "growth_prospect_stage_history",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    prospectId: uuid("prospect_id")
+      .notNull()
+      .references(() => growthProspects.id),
+    fromStage: text("from_stage"),
+    toStage: text("to_stage").notNull(),
+    reason: text("reason"),
+    /** True when the C2 ledger (not a person) moved the stage. */
+    derived: boolean("derived").notNull().default(false),
+    actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    occurredAt: timestamp("occurred_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    prospectIdx: index("idx_growth_prospect_stage_history_prospect").on(
+      table.prospectId,
+      table.occurredAt
+    ),
+  })
+);
+export type GrowthProspectStageHistory = typeof growthProspectStageHistory.$inferSelect;
+
+export const growthProspectReviews = pgTable(
+  "growth_prospect_reviews",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    /** Ordered pair: prospect_id < candidate_prospect_id (text order), so a pair queues once. */
+    prospectId: uuid("prospect_id")
+      .notNull()
+      .references(() => growthProspects.id),
+    candidateProspectId: uuid("candidate_prospect_id")
+      .notNull()
+      .references(() => growthProspects.id),
+    /** name_only | fuzzy | strong_key_conflict | key_mismatch */
+    matchKind: text("match_kind").notNull(),
+    score: integer("score").notNull().default(0),
+    /** open | merged | kept_separate | superseded */
+    status: text("status").notNull().default("open"),
+    note: text("note"),
+    resolvedBy: uuid("resolved_by").references(() => users.id, { onDelete: "set null" }),
+    resolvedAt: timestamp("resolved_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    pairUnique: uniqueIndex("uniq_growth_prospect_reviews_pair").on(
+      table.prospectId,
+      table.candidateProspectId
+    ),
+    statusIdx: index("idx_growth_prospect_reviews_status").on(table.status),
+  })
+);
+export type GrowthProspectReview = typeof growthProspectReviews.$inferSelect;
+
+/** Append-only opt-outs. Keyed by contact and/or prospect plus the normalised email/phone. */
+export const growthSuppressions = pgTable(
+  "growth_suppressions",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    contactId: uuid("contact_id").references(() => growthProspectContacts.id),
+    prospectId: uuid("prospect_id").references(() => growthProspects.id),
+    emailNormalized: text("email_normalized"),
+    phoneNormalized: text("phone_normalized"),
+    /** all: every channel and campaign (the only scope in slice 1). */
+    scope: text("scope").notNull().default("all"),
+    reason: text("reason"),
+    source: text("source").notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    contactIdx: index("idx_growth_suppressions_contact").on(table.contactId),
+    prospectIdx: index("idx_growth_suppressions_prospect").on(table.prospectId),
+    emailIdx: index("idx_growth_suppressions_email").on(table.emailNormalized),
+  })
+);
+export type GrowthSuppression = typeof growthSuppressions.$inferSelect;
+
+export const growthSyncCursors = pgTable(
+  "growth_sync_cursors",
+  {
+    adapter: text("adapter").notNull(),
+    scope: text("scope").notNull().default("default"),
+    cursor: text("cursor"),
+    checkpointAt: timestamp("checkpoint_at").defaultNow().notNull(),
+    lastRunStats: jsonb("last_run_stats").$type<Record<string, unknown>>(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.adapter, table.scope] }),
+  })
+);
+
+export const growthSyncFailures = pgTable(
+  "growth_sync_failures",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    adapter: text("adapter").notNull(),
+    source: text("source").notNull(),
+    externalId: text("external_id").notNull(),
+    payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
+    errorCode: text("error_code").notNull(),
+    errorMessage: text("error_message"),
+    /** Automatic attempts so far (capped backoff, then dead). */
+    attempts: integer("attempts").notNull().default(1),
+    nextAttemptAt: timestamp("next_attempt_at"),
+    /** pending | resolved | dead */
+    status: text("status").notNull().default("pending"),
+    /** Manual replay is allowed once; set when it is used. */
+    replayedAt: timestamp("replayed_at"),
+    replayedBy: uuid("replayed_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    eventUnique: uniqueIndex("uniq_growth_sync_failures_event").on(
+      table.adapter,
+      table.source,
+      table.externalId
+    ),
+    statusIdx: index("idx_growth_sync_failures_status").on(table.status),
+  })
+);
+export type GrowthSyncFailure = typeof growthSyncFailures.$inferSelect;
 
 // ─── C4: founder growth dashboard inputs ───────────────────────────────────────────────────────
 // Plan versions are immutable (DB triggers reject UPDATE/DELETE, migration 0164): a revision is a

@@ -131,3 +131,85 @@ Nothing here is pushed, merged, deployed or verified against staging, Stripe san
 - `tests/db/purchases-bills.test.ts` + `banking-reconciliation.test.ts`: 18 failed / 70 passed / 1 skipped
   on both base 8ece2dab and 9b3cc676 (bill approve 500: needs a second pooled connection, PGlite has one).
 - `tests/unit/public-launch-surface.test.ts`: 1 of 67 fails on the shared checkout; not triaged.
+
+## C1 prospect capture, attribution, dedupe and pipeline (slice 1)
+
+Branch `claude/growth-lead-capture` (worktree `C:/Users/arahm/muhasib-wt/growth-lead-capture`), cut from
+`origin/claude/eloquent-maxwell-kjxxjc` at `6e54c238` (includes the merged C2 ledger, PR 258).
+Not pushed, no PR. Nothing is sent: no email, WhatsApp or campaign; no live connector.
+
+| Ticket              | Commit      | Test command                                                                                                                                                                                                                                                                                             | Evidence                                                                                                                                                                                                                                                               | Unresolved dependency                                                                                                                                           | Next action                                                                                                                                                                                                                                                     |
+| ------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C1 prospect slice 1 | see git log | `npx vitest run tests/unit/c1-growth-prospect-match.test.ts`; `npx vitest run --config tests/db/vitest.config.ts tests/db/c1-growth-prospects.test.ts tests/db/c1-growth-enquiries.test.ts tests/db/migrations.test.ts tests/db/route-matrix.test.ts tests/db/audit-au7-backup.test.ts`; `npm run check` | 22 unit; 18 + 7 DB (PGlite); 7 DB files 104 pass / 9 skipped incl. C2, migrations, route-matrix, au7-backup; full unit 100 failed / 6096 passed, all 100 also fail on base 6e54c238 (108 there); migration 0165; internal API 401/403/404; public enquiry API, no page | Native PostgreSQL not installed (PGlite only; advisory-lock serialisation not stress tested); no public page; no live ABC/FunnelLoop connector (no credentials) | Native PG + staging run; journal re-sequenced after merging C4 (0164 keeps idx 163; 0165 is idx 164, `when` = C4 + 10000; rehearsal stageReleaseSchema lists 0165 after 0164); build the form page and an ops screen; outbox confirmation behind an opt-in gate |
+
+## C1 design notes
+
+- System of record: a new `growth_prospects` model, NOT `firm_leads`. `firm_leads` is the NR firm
+  workspace's per-user lead list (`user_id NOT NULL`, firm scoped, NRA stages
+  `prospect|contacted|interested|converted|lost`, no legal-entity identity, no source attribution, no
+  touches) and is excluded from tenant backups as firm-workspace data. `referrals` / `referral_codes` are
+  the customer referral reward programme between users. Neither can hold NR's own commercial pipeline, so
+  C1 adds its own tables and leaves both untouched (no data copied, no coupling).
+- Tables (migration 0165, idempotent): `growth_prospects` (legal entity: name and normalised name,
+  jurisdiction, licence id, TRN optional, language, software, size band, `original_source` immutable by DB
+  trigger, partner firm/ref, owner, next action + due date, stage, loss reason, consent, suppression,
+  `linked_company_id`, `merged_into_id`), `growth_prospect_contacts` (people; an email never identifies a
+  prospect), `growth_prospect_touches` (UNIQUE `(source, external_id)`, payload hash, `is_primary`),
+  `growth_prospect_stage_history` (append-only trigger), `growth_prospect_reviews` (dedupe queue, one row per
+  ordered pair), `growth_suppressions` (append-only), `growth_sync_cursors`, `growth_sync_failures`.
+  Partial unique indexes keep one live prospect per strong key (licence + jurisdiction, TRN, linked company).
+- Dedupe (`prospect-match.ts`, pure and unit tested): strong = exact licence id in the same jurisdiction,
+  TRN, or identical normalised name in the same known jurisdiction. A strong match auto-merges: the arriving
+  touch attaches as an assist and the first-arriving touch stays primary. A strong hit whose other strong
+  keys contradict (different licence or TRN), several distinct strong hits, name-only (jurisdiction missing
+  or different) and fuzzy names (Jaccard or bigram similarity >= 0.8, same or unknown jurisdiction) create a
+  NEW prospect plus a review item; nothing is merged silently. A reviewer can merge (the earlier prospect
+  survives, so the original source is preserved; touches, contacts and consent move; the retired row stays
+  as history) or keep separate (the pair does not requeue). Ingestion runs under one advisory lock, so the
+  unique indexes never race.
+- Stages: `new` (entry state, added so an unqualified enquiry is not "qualified"), then `qualified`,
+  `demo_held`, `scoped`, `accepted`, then `payment_cleared`, `activated`, plus `lost` (loss reason required,
+  also a DB check). `payment_cleared` and `activated` are derived on read from `growth_entity_events` /
+  `growth_entity_activations` for the linked company (a non-production classification never derives); a
+  person cannot set them and cannot move a ledger stage by hand. Linking a company only records
+  `linked_company_id`: no `company_users` row, no access.
+- Suppression: `isSuppressed({id, prospectId, email, phone})` (`prospect-suppression.ts`) is the single gate
+  for any future dispatcher. An opt-out is an append-only row keyed by contact, prospect and normalised
+  email/phone, so the same address arriving again on any channel or under another prospect is born
+  suppressed. The campaign CSV export keeps only contacts with stored marketing consent that are not
+  suppressed; the review export keeps everyone and flags `suppressed`.
+- Sync contract (`prospect-sync.ts`): `SyncAdapter { name, map, pull? }`, `runSync` (idempotent via touches,
+  cursor/checkpoint row, failed-event queue). A failed record is stored with an attempt count and
+  `next_attempt_at` (60s doubling, capped at 3600s, dead after 5 attempts); `retryDueFailures` is the
+  automatic retry (not scheduled yet) and `replayFailure` is one manual replay per event (a second replay is
+  409, a success resolves the event, a failed replay marks it dead). Adapter implemented: CSV
+  (`prospect-csv.ts`): preview (writes nothing), commit, reconciliation report, and export with the import's
+  own identifiers (`source`, `external_id`), `csvCell` on every cell.
+- Public form: `POST /api/public/enquiries` (CSRF token like every public POST, per-IP rate limit
+  `RL_PUBLIC_ENQUIRY_MAX` / `RL_PUBLIC_ENQUIRY_WINDOW_MS`, honeypot field `website`, Turnstile when
+  configured, strictBody, bilingual validation text). Marketing consent is stored only when
+  `marketingConsent: true`. The visitor's `partnerRef` stays in the touch payload as a claim only (not
+  trusted as attribution). The reply is a reference and never says whether the company already existed. No
+  email is sent; the outbox confirmation is a TODO behind an opt-in gate.
+- Copy: error codes in `serverErrors.json` and activity labels in `adminConsole.json` (en and ar) are
+  appended as one contiguous block at the end of each file, for an easy merge with the parallel catalog edits.
+- Backup: all eight C1 tables are in `BACKUP_EXCLUDED_TABLES` (NR platform-internal; suppressions must never
+  be revived by a restore).
+
+## Known gaps (C1)
+
+- No public enquiry page, no ops screen, no live connectors (ABC CRM, FunnelLoop): only the contract, the
+  CSV adapter and the failed-event queue exist. `retryDueFailures` is not registered as a scheduled job.
+- "First-arriving touch is primary" means first processed, not earliest `received_at`: a back-dated CSV
+  import of old ABC data arriving after a live form touch becomes the assist.
+- Fuzzy matching loads up to 400 candidates sharing a name token; fine for thousands of prospects, not for a
+  large CRM load. Arabic fuzzy matching relies on letter folding only (no transliteration between scripts).
+- Re-opting in (lifting a suppression) is intentionally not implemented; an unsubscribe link/endpoint and the
+  confirmation email through the outbox are slice 2.
+- Merge never un-merges. A retired prospect keeps its own stage history on its row (the survivor's detail view
+  includes it).
+- Derived stages are computed when a prospect list, drilldown or detail is read (and on link and merge), not by
+  a job, so the history timestamp is the first read after the ledger event.
+- Only an NR platform admin can use the internal endpoints; there is no finer NR sales role yet.
+- The journal entry for 0165 uses idx 163 and the next 10,000 ms `when` after 0162; if 0163/0164 land first,
+  re-sequence idx and `when` (the migrations test enforces idx = position and a fixed cadence).
