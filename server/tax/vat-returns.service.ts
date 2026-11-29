@@ -212,7 +212,7 @@ async function findOpenAmendment(tx: LedgerTx, original: VatReturn) {
   return amendment;
 }
 
-async function lockVatReturnScope(
+export async function lockVatReturnScope(
   tx: LedgerTx,
   companyId: string,
   existing?: VatReturn

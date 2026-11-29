@@ -11,7 +11,18 @@ import { issueInvoiceInTx } from "./invoice-posting.service";
 import { recordAudit } from "./audit.service";
 import { assertDifferentActor } from "../middleware/companyRolePolicy";
 import { lockVatGroupMembership, lockVatReturns } from "../ledger/vat-lock";
-import { assertReturnIsEditable, findReturnForPeriod } from "../tax/vat-returns.service";
+import {
+  assertReturnIsEditable,
+  findReturnForPeriod,
+  lockVatReturnScope,
+  reconciliationSnapshot,
+  vatReturnColumns,
+} from "../tax/vat-returns.service";
+import {
+  assertVerifiedVatGroup,
+  authorizeVatFilingGroup,
+  loadVatGroupForRepresentative,
+} from "../ledger/vat-group-scope";
 import {
   defineMachine,
   reverseBySource,
@@ -602,6 +613,11 @@ export interface VatWorkpaperEngineComparison {
   engineBox14PayableTax: number | null;
   /** Workpaper Box 14 minus engine Box 14 (AED); null when the engine figure is null. */
   box14Difference: number | null;
+  /**
+   * True when the company represents a VAT group: the comparison above is this company only,
+   * while the generated return carries the group's figures.
+   */
+  engineCompanyOnly: boolean;
 }
 
 /**
@@ -615,7 +631,10 @@ export async function compareWorkpaperBox14ToEngine(
 ): Promise<VatWorkpaperEngineComparison> {
   const from = parseDate(workpaper.periodStart);
   const to = parseDate(workpaper.periodEnd);
-  if (!from || !to) return { engineBox14PayableTax: null, box14Difference: null };
+  const engineCompanyOnly = (await loadVatGroupForRepresentative(workpaper.companyId)) !== null;
+  if (!from || !to) {
+    return { engineBox14PayableTax: null, box14Difference: null, engineCompanyOnly };
+  }
   let engineFils: number;
   try {
     const computation = await computeVat201({
@@ -627,7 +646,7 @@ export async function compareWorkpaperBox14ToEngine(
     engineFils = computation.boxesFils.box14PayableTax;
   } catch (err) {
     if (err instanceof DomainError && err.httpStatus === 422) {
-      return { engineBox14PayableTax: null, box14Difference: null };
+      return { engineBox14PayableTax: null, box14Difference: null, engineCompanyOnly };
     }
     throw err;
   }
@@ -635,6 +654,7 @@ export async function compareWorkpaperBox14ToEngine(
   return {
     engineBox14PayableTax: filsToNumber(engineFils),
     box14Difference: filsToNumber(workpaperFils - engineFils),
+    engineCompanyOnly,
   };
 }
 
@@ -1781,11 +1801,15 @@ export async function updateVatWorkpaperStatus(
   });
 }
 
-function computeWorkpaperReturn(
-  workpaper: VatWorkpaper,
-  rows: VatWorkpaperRow[],
-  actorUserId: string
-) {
+/**
+ * T-090: a generated return takes every box from computeVat201 for the workpaper's period, with
+ * the same filing scope and columns as `generateVatReturn` (including Box 8/11 adjustment columns
+ * and Boxes 12/13/14 moved together). The workpaper's own sums stay a reconciliation view (kept
+ * in `totalsSnapshot`, compared in the UI); they never feed vat_returns. Chosen over refusing
+ * generation while `box14Difference != 0`: a difference is the normal reason a workpaper exists,
+ * and a refusal would leave the preparer unable to produce the return the engine says is due.
+ */
+function assertWorkpaperReadyForReturn(workpaper: VatWorkpaper) {
   const status = normalizeWorkpaperStatus(workpaper.status);
   if (status !== "prepared" && status !== "reviewed") {
     throw new DomainError(
@@ -1795,113 +1819,25 @@ function computeWorkpaperReturn(
       "Generate the return from a prepared or reviewed workpaper"
     );
   }
-  const unmapped = rows.filter((r) => {
-    if (r.rowCategory === "manual_adjustment") return false;
-    try {
-      mapVatWorkpaperRowToBox({
-        rowCategory: r.rowCategory,
-        emirate: r.emirate,
-        vat201Box: r.vat201Box,
-      });
-      return false;
-    } catch {
-      return true;
-    }
-  });
-  if (unmapped.length) {
-    throw new DomainError(
-      "EMIRATE_MISSING",
-      422,
-      {
-        rows: unmapped.map((r: VatWorkpaperRow) => ({ id: r.id, invoiceNumber: r.invoiceNumber })),
-      },
-      "Approved standard-rated rows need an emirate before a return can be generated"
-    );
-  }
-  const totals = calculateVatWorkpaperTotals(rows);
-  const vatReturnPayload = {
-    companyId: workpaper.companyId,
-    periodStart: workpaper.periodStart,
-    periodEnd: workpaper.periodEnd,
-    dueDate: workpaper.dueDate,
-    status: "pending_review",
-    vatStagger: "quarterly",
-    box1aAbuDhabiAmount: totals.box1aAbuDhabiAmount,
-    box1aAbuDhabiVat: totals.box1aAbuDhabiVat,
-    box1aAbuDhabiAdj: totals.box1aAbuDhabiAdj,
-    box1bDubaiAmount: totals.box1bDubaiAmount,
-    box1bDubaiVat: totals.box1bDubaiVat,
-    box1bDubaiAdj: totals.box1bDubaiAdj,
-    box1cSharjahAmount: totals.box1cSharjahAmount,
-    box1cSharjahVat: totals.box1cSharjahVat,
-    box1cSharjahAdj: totals.box1cSharjahAdj,
-    box1dAjmanAmount: totals.box1dAjmanAmount,
-    box1dAjmanVat: totals.box1dAjmanVat,
-    box1dAjmanAdj: totals.box1dAjmanAdj,
-    box1eUmmAlQuwainAmount: totals.box1eUmmAlQuwainAmount,
-    box1eUmmAlQuwainVat: totals.box1eUmmAlQuwainVat,
-    box1eUmmAlQuwainAdj: totals.box1eUmmAlQuwainAdj,
-    box1fRasAlKhaimahAmount: totals.box1fRasAlKhaimahAmount,
-    box1fRasAlKhaimahVat: totals.box1fRasAlKhaimahVat,
-    box1fRasAlKhaimahAdj: totals.box1fRasAlKhaimahAdj,
-    box1gFujairahAmount: totals.box1gFujairahAmount,
-    box1gFujairahVat: totals.box1gFujairahVat,
-    box1gFujairahAdj: totals.box1gFujairahAdj,
-    box2TouristRefundAmount: totals.box2TouristRefundAmount,
-    box2TouristRefundVat: totals.box2TouristRefundVat,
-    box3ReverseChargeAmount: totals.box3ReverseChargeAmount,
-    box3ReverseChargeVat: totals.box3ReverseChargeVat,
-    box4ZeroRatedAmount: totals.box4ZeroRatedAmount,
-    box5ExemptAmount: totals.box5ExemptAmount,
-    box6ImportsAmount: totals.box6ImportsAmount,
-    box6ImportsVat: totals.box6ImportsVat,
-    box7ImportsAdjAmount: totals.box7ImportsAdjAmount,
-    box7ImportsAdjVat: totals.box7ImportsAdjVat,
-    box8TotalAmount: totals.box8TotalAmount,
-    box8TotalVat: totals.box8TotalVat,
-    box8TotalAdj: totals.box8TotalAdj,
-    box9ExpensesAmount: totals.box9ExpensesAmount,
-    box9ExpensesVat: totals.box9ExpensesVat,
-    box9ExpensesAdj: totals.box9ExpensesAdj,
-    box10ReverseChargeAmount: totals.box10ReverseChargeAmount,
-    box10ReverseChargeVat: totals.box10ReverseChargeVat,
-    box11TotalAmount: totals.box11TotalAmount,
-    box11TotalVat: totals.box11TotalVat,
-    box11TotalAdj: totals.box11TotalAdj,
-    box12TotalDueTax: totals.box12TotalDueTax,
-    box13RecoverableTax: totals.box13RecoverableTax,
-    box14PayableTax: totals.box14PayableTax,
-    box1SalesStandard:
-      totals.box1aAbuDhabiAmount +
-      totals.box1bDubaiAmount +
-      totals.box1cSharjahAmount +
-      totals.box1dAjmanAmount +
-      totals.box1eUmmAlQuwainAmount +
-      totals.box1fRasAlKhaimahAmount +
-      totals.box1gFujairahAmount,
-    box2SalesOtherEmirates: 0,
-    box3SalesTaxExempt: totals.box4ZeroRatedAmount,
-    box4SalesExempt: totals.box5ExemptAmount,
-    box5TotalOutputTax: totals.box8TotalVat,
-    box6ExpensesStandard: totals.box9ExpensesAmount,
-    box7ExpensesTouristRefund: totals.box2TouristRefundVat,
-    box8TotalInputTax: totals.box11TotalVat,
-    box9NetTax: totals.box14PayableTax,
-    notes: "Generated from NRA VAT Submission Workspace. No FTA submission was performed.",
-    createdBy: actorUserId,
-    updatedAt: new Date(),
-  };
-
-  return { vatReturnPayload, totals };
 }
 
 export async function generateVatReturnFromWorkpaper(workpaperId: string, actorUserId: string) {
-  const { companyId } = await getWorkpaperOrThrow(workpaperId);
+  const { companyId, generatedVatReturnId: linkedId } = await getWorkpaperOrThrow(workpaperId);
   return withLedgerTx(async (tx) => {
     await lockVatGroupMembership(tx, companyId);
-    await lockVatReturns(tx, companyId);
+    const [linkedBefore] = linkedId
+      ? await tx
+          .select()
+          .from(vatReturns)
+          .where(and(eq(vatReturns.id, linkedId), eq(vatReturns.companyId, companyId)))
+      : [];
+    // Same lock order as generateVatReturn: every VAT lock, sorted, before any period policy lock.
+    const scope = await lockVatReturnScope(tx, companyId, linkedBefore);
+    assertVerifiedVatGroup(scope);
+    const group = await authorizeVatFilingGroup(tx, scope, actorUserId);
     const current = await getWorkpaperOrThrow(workpaperId, tx, true);
     await assertPeriodNotLocked(companyId, current.periodEnd, tx);
+    assertWorkpaperReadyForReturn(current);
     // Row edits hold the same parent lock, so generation sees the committed row set.
     const rows = await tx
       .select()
@@ -1909,7 +1845,7 @@ export async function generateVatReturnFromWorkpaper(workpaperId: string, actorU
       .where(
         and(eq(vatWorkpaperRows.workpaperId, workpaperId), eq(vatWorkpaperRows.status, "approved"))
       );
-    const { vatReturnPayload, totals } = computeWorkpaperReturn(current, rows, actorUserId);
+    const totals = calculateVatWorkpaperTotals(rows);
     if (current.generatedVatReturnId) {
       const [linked] = await tx
         .select()
@@ -1920,11 +1856,13 @@ export async function generateVatReturnFromWorkpaper(workpaperId: string, actorU
       assertReturnIsEditable(linked);
       if (!linked) throw new DomainError("VAT_RETURN_NOT_FOUND", 404);
     }
+    const from = isoDay(parseDate(current.periodStart) as Date);
+    const to = isoDay(parseDate(current.periodEnd) as Date);
     const existing = await findReturnForPeriod(
       tx,
       companyId,
-      current.periodStart.toISOString().slice(0, 10),
-      current.periodEnd.toISOString().slice(0, 10),
+      from,
+      to,
       current.generatedVatReturnId
     );
     assertReturnIsEditable(existing);
@@ -1937,6 +1875,26 @@ export async function generateVatReturnFromWorkpaper(workpaperId: string, actorU
       );
     }
 
+    // Engine refusals (DomainError 422: missing emirate, no rate...) abort the transaction here,
+    // before any vat_returns row is written, so a return is never stored with null boxes.
+    const computation = await computeVat201({ companyId, from, to }, tx, group);
+    const vatReturnPayload = {
+      companyId,
+      periodStart: current.periodStart,
+      periodEnd: current.periodEnd,
+      dueDate: current.dueDate,
+      status: "pending_review",
+      vatStagger: computation.company.frequency,
+      ...vatReturnColumns(computation.boxes),
+      reconciliationSnapshot: reconciliationSnapshot(computation),
+      engineVersion: computation.engineVersion,
+      vatGroupId: computation.group?.groupId ?? null,
+      partialExemptionRatio: computation.company.exemptSupplyRatio,
+      notes: "Generated from NRA VAT Submission Workspace. No FTA submission was performed.",
+      createdBy: actorUserId,
+      updatedAt: new Date(),
+    };
+
     const [vatReturn] = current.generatedVatReturnId
       ? await tx
           .update(vatReturns)
@@ -1947,8 +1905,6 @@ export async function generateVatReturnFromWorkpaper(workpaperId: string, actorU
             reconciliationOverrideReason: null,
             reconciliationOverrideBy: null,
             reconciliationOverrideAt: null,
-            reconciliationSnapshot: null,
-            engineVersion: null,
           })
           .where(eq(vatReturns.id, current.generatedVatReturnId))
           .returning()
