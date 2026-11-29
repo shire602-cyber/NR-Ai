@@ -15,7 +15,7 @@
  *
  * Tenant-scoped assertions only: the DB is shared by every test in the file.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -272,5 +272,70 @@ describe("T-026 AI GL posting guard rails", () => {
     expect(matches).toHaveLength(1);
     expect(new Set(matches.map((m) => m.journal_entry_id)).size).toBe(1);
     expect(matches.every((m) => m.journal_entry_id)).toBe(true);
+    const forLine = await h.sql(
+      `SELECT DISTINCT journal_entry_id FROM bank_transaction_matches
+        WHERE company_id = $1 AND bank_transaction_id = $2 AND journal_entry_id IS NOT NULL`,
+      [t.company.id, line.id]
+    );
+    expect(forLine).toHaveLength(1);
+    const q = await queueRow(item.id);
+    expect(["accepted", "auto_posted"]).toContain(q.status);
+    expect(q.journal_entry_id).toBe(matches[0].journal_entry_id);
+  });
+
+  it("[T-049] a committed draft whose queue update failed is adopted, never replayed as posted", async () => {
+    const t = await h.createTenant({ name: "AiGlAdopt" });
+    const { pool } = await import("../../server/db");
+    const real = pool.query.bind(pool);
+    const failOnce = async (kind: "accept" | "correct") => {
+      const item = await queueItem(t, {
+        confidence: 0.95,
+        amount: 33 + (kind === "accept" ? 0 : 1),
+      });
+      let failed = false;
+      const spy = vi.spyOn(pool, "query").mockImplementation(((
+        sql: unknown,
+        ...rest: unknown[]
+      ) => {
+        if (
+          !failed &&
+          typeof sql === "string" &&
+          sql.includes("status = 'auto_posted'") &&
+          sql.includes("journal_entry_id = $1")
+        ) {
+          failed = true;
+          return Promise.reject(new Error("injected queue update failure"));
+        }
+        return (real as (...a: unknown[]) => unknown)(sql, ...rest);
+      }) as typeof pool.query);
+      const auto = await autoPost(t);
+      spy.mockRestore();
+      expect(failed).toBe(true);
+      expect(auto.posted).toBe(0);
+      // The draft committed; the item went back to the queue with no link.
+      expect(await queueRow(item.id)).toEqual({ status: "pending_review", journal_entry_id: null });
+      expect(await entryCount(t, "draft")).toBeGreaterThanOrEqual(1);
+      return item;
+    };
+
+    const a = await failOnce("accept");
+    const acc = await t.as.post(`${base(t)}/ai-gl/queue/${a.id}/accept`, {});
+    expect(acc.status, acc.text).toBe(200);
+    const aRows = await h.sql<{ status: string }>(
+      `SELECT status FROM journal_entries WHERE company_id = $1 AND source_id = $2`,
+      [t.company.id, a.id]
+    );
+    expect(aRows).toEqual([{ status: "posted" }]);
+
+    const b = await failOnce("correct");
+    const other = (await accountByCode(t, "5100")).id;
+    const cor = await t.as.post(`${base(t)}/ai-gl/queue/${b.id}/correct`, { accountId: other });
+    expect(cor.status, cor.text).toBe(200);
+    const bRows = await h.sql<{ status: string; account_id: string }>(
+      `SELECT e.status, l.account_id FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id
+        WHERE e.company_id = $1 AND e.source = 'ai_gl' AND e.source_id = $2 AND l.debit > 0`,
+      [t.company.id, b.id]
+    );
+    expect(bRows).toEqual([{ status: "posted", account_id: other }]);
   });
 });
