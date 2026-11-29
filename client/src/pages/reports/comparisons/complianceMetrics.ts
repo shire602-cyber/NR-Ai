@@ -566,54 +566,50 @@ export function complianceComparisonMetrics({
       personas: ["freelancer", "accountant"],
       tab: "balances",
     }),
-    ...(consolidatedMetricSource.withheld
-      ? []
-      : [
-          makeComparisonMetric({
-            id: "consolidated-revenue",
-            label: `${consolidatedMetricSource.label} revenue`,
-            current: consolidatedMetricSource.currentRevenue,
-            previous: consolidatedMetricSource.previousRevenue,
-            currency: consolidatedMetricSource.currency,
-            signal: "Group revenue",
-            favorable: "increase",
-            personas: ["accountant"],
-            tab: "close",
-          }),
-          makeComparisonMetric({
-            id: "consolidated-expenses",
-            label: `${consolidatedMetricSource.label} expenses`,
-            current: consolidatedMetricSource.currentExpenses,
-            previous: consolidatedMetricSource.previousExpenses,
-            currency: consolidatedMetricSource.currency,
-            signal: "Group expenses",
-            favorable: "decrease",
-            personas: ["accountant"],
-            tab: "close",
-          }),
-          makeComparisonMetric({
-            id: "consolidated-net-profit",
-            label: `${consolidatedMetricSource.label} net profit`,
-            current: consolidatedMetricSource.currentNetProfit,
-            previous: consolidatedMetricSource.previousNetProfit,
-            currency: consolidatedMetricSource.currency,
-            signal: "Multi-entity roll-up",
-            favorable: "increase",
-            personas: ["accountant"],
-            tab: "close",
-          }),
-          makeComparisonMetric({
-            id: "consolidated-margin",
-            label: `${consolidatedMetricSource.label} margin`,
-            current: currentConsolidatedMargin,
-            previous: previousConsolidatedMargin,
-            currency: "%",
-            signal: "Group profitability",
-            favorable: "increase",
-            personas: ["accountant"],
-            tab: "close",
-          }),
-        ]),
+    makeComparisonMetric({
+      id: "consolidated-revenue",
+      label: `${consolidatedMetricSource.label} revenue`,
+      current: consolidatedMetricSource.currentRevenue,
+      previous: consolidatedMetricSource.previousRevenue,
+      currency: consolidatedMetricSource.currency,
+      signal: "Group revenue",
+      favorable: "increase",
+      personas: ["accountant"],
+      tab: "close",
+    }),
+    makeComparisonMetric({
+      id: "consolidated-expenses",
+      label: `${consolidatedMetricSource.label} expenses`,
+      current: consolidatedMetricSource.currentExpenses,
+      previous: consolidatedMetricSource.previousExpenses,
+      currency: consolidatedMetricSource.currency,
+      signal: "Group expenses",
+      favorable: "decrease",
+      personas: ["accountant"],
+      tab: "close",
+    }),
+    makeComparisonMetric({
+      id: "consolidated-net-profit",
+      label: `${consolidatedMetricSource.label} net profit`,
+      current: consolidatedMetricSource.currentNetProfit,
+      previous: consolidatedMetricSource.previousNetProfit,
+      currency: consolidatedMetricSource.currency,
+      signal: "Multi-entity roll-up",
+      favorable: "increase",
+      personas: ["accountant"],
+      tab: "close",
+    }),
+    makeComparisonMetric({
+      id: "consolidated-margin",
+      label: `${consolidatedMetricSource.label} margin`,
+      current: currentConsolidatedMargin,
+      previous: previousConsolidatedMargin,
+      currency: "%",
+      signal: "Group profitability",
+      favorable: "increase",
+      personas: ["accountant"],
+      tab: "close",
+    }),
     makeComparisonMetric({
       id: "consolidation-review-items",
       label: "Consolidation review items",
@@ -732,5 +728,15 @@ export function complianceComparisonMetrics({
       personas: ["accountant"],
       tab: "ledger",
     }),
-  ];
+  ].filter(
+    // Withheld (mixed-currency) fallback totals: drop the four total-based consolidated rows.
+    (metric) => !consolidatedMetricSource.withheld || !withheldConsolidatedMetricIds.has(metric.id)
+  );
 }
+
+const withheldConsolidatedMetricIds = new Set([
+  "consolidated-revenue",
+  "consolidated-expenses",
+  "consolidated-net-profit",
+  "consolidated-margin",
+]);
