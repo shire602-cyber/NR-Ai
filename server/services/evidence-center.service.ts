@@ -1310,8 +1310,11 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   const vatOutputVat = toMoney(vatTotals.box8TotalVat);
   const vatInputAmount = toMoney(vatTotals.box11TotalAmount);
   const vatInputVat = toMoney(vatTotals.box13RecoverableTax ?? vatTotals.box11TotalVat);
-  const vatNetPayable = toMoney(vatTotals.box14PayableTax ?? vatOutputVat - vatInputVat);
-  const refundExposure = Math.max(0, toMoney(vatInputVat - vatOutputVat));
+  // VAT 201 Box 14 comes only from the engine (computeVat201). When it is absent the figure is
+  // uncomputable: null, never output minus input. A negative Box 14 is a refund due.
+  const box14 = typeof vatTotals.box14PayableTax === "number" ? vatTotals.box14PayableTax : null;
+  const vatNetPayable: number | null = box14 === null ? null : toMoney(box14);
+  const refundExposure: number | null = box14 === null ? null : Math.max(0, toMoney(-box14));
   const salesEvidenceAmount = toMoney(
     periodInvoices.reduce((sum: number, invoice: AnyRecord) => sum + toMoney(invoice.total), 0)
   );
@@ -1409,7 +1412,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
       actionLabel: firstCritical.actionLabel || ec("evidence.action.resolveNow"),
     });
   }
-  if (refundExposure > 0) {
+  if (refundExposure !== null && refundExposure > 0) {
     ownerActions.push({
       id: "refund-pack",
       priority: "now",
@@ -1473,7 +1476,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
       title: ec("evidence.workflow.refundPack.title"),
       score: refundScore,
       metric:
-        refundExposure > 0
+        refundExposure !== null && refundExposure > 0
           ? ec("evidence.workflow.refundPack.metric", {
               amount: refundExposure.toLocaleString("en-AE"),
             })
@@ -1813,7 +1816,7 @@ export async function buildEvidenceRefundPackWorkbook(
     ["VAT period", `${center.period.vatStart} to ${center.period.vatEnd}`],
     ["Generated", center.generatedAt],
     ["Evidence readiness", `${center.readinessScore}%`],
-    ["Refund exposure", center.totals.refundExposure],
+    ["Refund exposure", center.totals.refundExposure ?? "-"],
     [
       "Open evidence gaps",
       center.missingEvidence.filter(
@@ -1864,12 +1867,12 @@ export async function buildEvidenceRefundPackWorkbook(
       },
       {
         metric: "Net VAT payable",
-        amount: center.totals.vatNetPayable,
+        amount: center.totals.vatNetPayable ?? "-",
         comment: "Negative means refund exposure.",
       },
       {
         metric: "Refund exposure",
-        amount: center.totals.refundExposure,
+        amount: center.totals.refundExposure ?? "-",
         comment: "Input VAT above output VAT.",
       },
     ]
@@ -1979,7 +1982,9 @@ export async function buildEvidenceRefundPackCoverPdf(
     doc.moveDown(0.5);
     doc.fontSize(11);
     doc.text(`Evidence readiness: ${center.readinessScore}%`);
-    doc.text(`Refund exposure: AED ${center.totals.refundExposure.toLocaleString("en-AE")}`);
+    doc.text(
+      `Refund exposure: ${center.totals.refundExposure === null ? "-" : `AED ${center.totals.refundExposure.toLocaleString("en-AE")}`}`
+    );
     doc.text(`Proof rows indexed: ${center.proofDrilldowns.length}`);
     doc.text(
       `Source files linked: ${center.proofDrilldowns.filter((line) => line.attachmentCount > 0).length}`

@@ -72,7 +72,7 @@ export interface DashboardStats {
     }>;
   };
   topOverdue: { receivables: DashboardOverdueDocument[]; payables: DashboardOverdueDocument[] };
-  vat: { source: "ledger"; outputVat: number; inputVat: number; netPayable: number };
+  vat: { source: "ledger"; outputVat: number; inputVat: number; vatAccountBalance: number };
   corporateTax: {
     source: "ledger";
     periodFrom: string;

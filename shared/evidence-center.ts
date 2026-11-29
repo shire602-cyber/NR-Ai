@@ -153,8 +153,9 @@ export interface EvidenceCenterResponse {
     vatOutputVat: number;
     vatInputAmount: number;
     vatInputVat: number;
-    vatNetPayable: number;
-    refundExposure: number;
+    /** VAT 201 Box 14 from the engine; null when the engine figure is absent. */
+    vatNetPayable: number | null;
+    refundExposure: number | null;
     salesEvidenceAmount: number;
     purchaseEvidenceAmount: number;
     corporateTaxPayable: number;

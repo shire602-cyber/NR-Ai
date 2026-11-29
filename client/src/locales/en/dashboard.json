@@ -66,7 +66,7 @@
   "dashboard.kpiCash": "Cash",
   "dashboard.kpiReceivables": "Receivables",
   "dashboard.kpiPayables": "Payables",
-  "dashboard.kpiVatPayable": "VAT payable",
+  "dashboard.kpiVatPayable": "VAT account balance (ledger)",
   "dashboard.vsPriorPeriod": "vs prior period",
   "dashboard.marginHint": "Net profit ÷ revenue",
   "dashboard.cashRunwayHint": "Runway {months} months",

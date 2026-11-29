@@ -82,6 +82,8 @@ const ALLOWED: Record<string, string> = {
     "Splits one debit note's own line VAT into recoverable and non-recoverable shares; a document split, not a return.",
   "server/services/firm-value-ops.service.ts":
     "Evidence-pack counts and gross spend (output/input VAT 'represented'); the payable it shows is the stored vat_returns.payableTax.",
+  "server/services/evidence-center.service.ts":
+    "T-083: only the gross purchase-evidence spend (receipt amount + VAT) matches; vatNetPayable/refundExposure read the engine's Box 14 and are null when it is absent.",
   "server/routes/analytics.routes.ts":
     "Gross spend per category (amount + VAT) for the analytics chart; not a VAT figure.",
   "server/services/customer-deposits.service.ts":
@@ -96,17 +98,10 @@ const ALLOWED: Record<string, string> = {
     "Footer totals of the exported receipts list (subtotal, VAT, amount); a list total, not a VAT due.",
   "server/services/vat-workpaper-export.service.ts":
     "Totals row of the workpaper export over approved rows, the same rows that feed the engine; not the Box 14 figure.",
-  "server/services/dashboard-stats.service.ts":
-    "Ledger widget: nets the VAT control-account balances (source 'ledger'); a balance read, not the VAT 201 return. PM to decide whether it should read the engine.",
-  "server/services/cashflow-forecast.service.ts":
-    "Cash forecast item from the current VAT account balance in the ledger; a balance read, not a return figure.",
 };
 
 /** Real violations found by T-060. Fix each one and delete the entry; never add to this list. */
-const KNOWN_FINDINGS: Record<string, string> = {
-  "server/services/evidence-center.service.ts":
-    "FINDING: vatNetPayable falls back to vatOutputVat - vatInputVat when the engine's box14PayableTax is absent, and refundExposure re-derives a refund from output/input. Read the engine figure only (pm-tax).",
-};
+const KNOWN_FINDINGS: Record<string, string> = {};
 
 describe("VAT single source guard (T-060)", () => {
   const found = scanServer();

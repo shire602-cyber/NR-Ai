@@ -328,12 +328,12 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
     accountTotals(companyId, { to: today }),
     loadCompany(companyId),
   ]);
-  let vatNet = 0; // fils
+  let vatAccountBalanceFils = 0; // fils
   for (const a of accounts) {
     if (!/\bvat\b|value added/i.test(a.nameEn)) continue;
     const t = totals.get(a.id);
-    if (a.type === "liability") vatNet += naturalBalance("liability", t);
-    else if (a.type === "asset") vatNet -= naturalBalance("asset", t);
+    if (a.type === "liability") vatAccountBalanceFils += naturalBalance("liability", t);
+    else if (a.type === "asset") vatAccountBalanceFils -= naturalBalance("asset", t);
   }
   const calendar = await db.query(
     `SELECT id, event_type, description, ${localDate("event_date")} AS d, status,
@@ -347,13 +347,13 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
   const vatRows = calendar.rows.filter((r) => /vat/i.test(String(r.event_type)));
   const ctRows = calendar.rows.filter((r) => /corporate|\bct\b/i.test(String(r.event_type)));
 
-  if (vatNet > 0) {
+  if (vatAccountBalanceFils > 0) {
     if (vatRows.length > 0) {
       const r = vatRows[0];
       out.push({
         kind: "vat",
         date: String(r.d),
-        amount: -aed(vatNet),
+        amount: -aed(vatAccountBalanceFils),
         // X4 (J3): a template sentence (localised in the UI), never the calendar's free text.
         description:
           r.period_start && r.period_end
@@ -372,7 +372,7 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
       );
       const r = draft.rows[0];
       if (r && String(r.d) >= today && String(r.d) <= to) {
-        const amount = Number(r.box14_payable_tax) || aed(vatNet);
+        const amount = Number(r.box14_payable_tax) || aed(vatAccountBalanceFils);
         out.push({
           kind: "vat",
           date: String(r.d),
