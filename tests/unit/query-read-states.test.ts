@@ -302,7 +302,7 @@ describe("firm list read states", () => {
     const cancel = vi.spyOn(client, "cancelQueries");
     const invalidate = vi.spyOn(client, "invalidateQueries");
     await mount(Page);
-    await act(async () => byTestId("firm-role-s1")?.closest("div")?.click());
+    await clickButton(staff[0].name);
     await act(async () => document.querySelector<HTMLButtonElement>('[role="checkbox"]')?.click());
     await clickButton(t.en["pages.saveChanges"]);
 
