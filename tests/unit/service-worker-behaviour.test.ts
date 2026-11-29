@@ -88,12 +88,14 @@ describe("service worker behaviour", () => {
     expect(sw.stores.has("old-cache")).toBe(false);
   });
 
-  it("serves offline.html (not the manifest) for offline navigations", async () => {
+  it('serves offline.html (not the manifest or the "/" shell) for offline navigations', async () => {
     const sw = loadSw({ online: false });
     await sw.run("install", {});
+    // A cached public homepage must not be served for a /firm/* navigation.
+    sw.stores.get("muhasib-v3")!.set("/", "body:home");
     const res = await sw.run("fetch", {
       request: {
-        url: "https://app.test/invoices",
+        url: "https://app.test/firm/clients",
         method: "GET",
         mode: "navigate",
         headers: new Headers(),
