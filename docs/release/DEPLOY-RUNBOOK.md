@@ -21,10 +21,10 @@ Ready to verify (Platform unless stated):
 
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
 - [ ] Migration rehearsal (0089 through 0167) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
-- [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`).
+- [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, `COMPLYANCE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
-- [ ] Liveness and readiness answer: `curl -s https://<host>/health/live` and `curl -s https://<host>/health`.
+- [ ] Liveness and readiness answer: `curl -s https://<host>/health/live`, `curl -s https://<host>/health/ready` and `curl -s https://<host>/health`.
 - [ ] `/api/version` commit equals the merged SHA: `curl -s https://<host>/api/version`.
 - [ ] Post-deploy smoke passes and the site loads in a browser: [section 5](#5-post-deploy-checks).
 - [ ] Rollback understood, with the backup kept until sign-off: [section 7](#7-rollback).
@@ -412,8 +412,17 @@ Timestamp columns carry no zone and node-pg reads them in the process zone, so a
 every trial end by hours. Dates people read are formatted in `Asia/Dubai` explicitly. Do not set
 `TZ` to anything else on Railway.
 
-**Commit SHA.** `/api/version` returns `commit: process.env.RAILWAY_GIT_COMMIT_SHA || process.env.COMMIT_SHA || null`
-(`server/index.ts`). Railway injects `RAILWAY_GIT_COMMIT_SHA` for GitHub-triggered deploys, and the
+**Production boot checks (PR #324).** When `NODE_ENV=production` (or `VERCEL=1`, which counts as production),
+`validateEnv` in `server/config/env.ts` refuses to start unless `FRONTEND_URL` is set and Redis is configured
+(`REDIS_URL`, or both `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`). The process exits after writing
+`Production environment validation failed:` and a list of the missing variables to stderr, so the release deploy
+fails its health checks. A missing `AUTH_PUBLIC_URL` is only a warning (auth links may use the wrong origin).
+
+**Commit SHA.** `/api/version` (served from `server/app.ts`, not `server/index.ts`) returns
+`commit: process.env.VERCEL_GIT_COMMIT_SHA || process.env.RAILWAY_GIT_COMMIT_SHA || process.env.COMMIT_SHA || null`,
+so `VERCEL_GIT_COMMIT_SHA` wins when it is set. On Railway it is normally unset, so compare the `commit` field with
+the merged SHA (it is `RAILWAY_GIT_COMMIT_SHA`, or `COMMIT_SHA` if you set it). If a stray `VERCEL_GIT_COMMIT_SHA`
+variable exists on the service, remove it or `commit` will show that value instead. Railway injects `RAILWAY_GIT_COMMIT_SHA` for GitHub-triggered deploys, and the
 Dockerfile re-exports it as a build ARG. It is `null` on a local build and on a CLI deploy (`railway up`)
 that has no git metadata. If it is `null` after deploy, set `COMMIT_SHA=<full or short sha>` as a service
 variable and redeploy. The smoke test below fails when the SHA does not match, so confirm it first.
@@ -462,11 +471,16 @@ command, so migrations are bridged through boot.
    coverage, build, bundle budget, `test:db`, boot gate, perf budget).
 2. Take the verified backup (section 1) immediately before.
 3. Merge to `main` (Railway deploys from `origin/main`). Railway runs `node dist/migrate.js` in the release phase.
-4. Watch the deploy log for migration errors; `/health/live` then `/health/ready` must be 200.
+4. Watch the deploy log for migration errors; `/health/live` then `/health/ready` must be 200. If the deploy
+   fails its health checks and the log says `Production environment validation failed`, a required variable
+   is missing: see section 3 (production boot checks) and section 7.
 
 ## 5. Post-deploy checks
 
 ```
+curl -s https://<host>/health/live                 # 200, process is up (no database call)
+curl -s https://<host>/health/ready                # 200 only when the database answers (503 degraded otherwise; alias /readyz)
+curl -s https://<host>/health                      # 200/503 on the database check; status only for anonymous callers
 curl -s https://<host>/api/version                 # commit must equal the merged sha
 SMOKE_READ_ONLY=true SMOKE_EXPECTED_COMMIT=<short-sha> npm run smoke:prod -- https://<host>
 SMOKE_BASE_URL=https://<host> SMOKE_EMAIL=<smoke user> SMOKE_PASSWORD=<password> \
@@ -495,6 +509,10 @@ network (SSH) once a key is registered.
 
 ## 7. Rollback
 
+- **Release deploy fails health checks, stderr says `Production environment validation failed`:** not a
+  code or data fault. Set the missing variable(s) listed in the log (`FRONTEND_URL`; `REDIS_URL` or
+  `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`) and redeploy; the previous release keeps serving
+  meanwhile. Do not work around it with `NODE_ENV` changes. `AUTH_PUBLIC_URL` missing is only a warning.
 - **Authorization surprises** (a legitimate user is denied): set `RBAC_ENFORCE=report` and redeploy or
   restart. This is a one-variable rollback; it logs would-be denials instead of blocking, so use it
   only briefly and set it back to `enforce`.
