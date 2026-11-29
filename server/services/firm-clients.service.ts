@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { normalizeClientServices, type ClientServiceCode } from "@shared/client-services";
-import { isDueDayPast } from "@shared/uae-date";
+import { isDueDayPast, uaeToday } from "@shared/uae-date";
+import { ctFilingDeadline } from "./corporate-tax/deadlines";
 
 /**
  * Firm-managed-client domain helpers.
@@ -270,6 +271,14 @@ function addUtcMonths(date: Date, months: number): Date {
   return new Date(Date.UTC(targetYear, normalisedMonthIndex, day));
 }
 
+/**
+ * CT return due date for a period end: the canonical `ctFilingDeadline` (9 months after the
+ * period end, a month-end period end stays a month-end), as a UTC-midnight business day.
+ */
+function ctDueDateFor(periodEnd: Date): Date {
+  return new Date(`${ctFilingDeadline(periodEnd.toISOString().slice(0, 10))}T00:00:00.000Z`);
+}
+
 function addUtcDays(date: Date, days: number): Date {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + days));
 }
@@ -467,12 +476,14 @@ export function corporateTaxWindow(
   fiscalYearStartMonth: number | string | null | undefined
 ): TaxPeriodWindow {
   const startMonth = normaliseMonth(fiscalYearStartMonth);
-  const currentYear = toUtcYear(now);
-  const currentMonth = toUtcMonth(now);
+  // The current month is the Dubai month (a Dubai day, not the UTC instant).
+  const [dubaiYear, dubaiMonth] = uaeToday(now).split("-").map(Number);
+  const currentYear = dubaiYear;
+  const currentMonth = dubaiMonth;
   const periodStartYear = currentMonth >= startMonth ? currentYear : currentYear - 1;
   const periodStart = utcMonthStart(periodStartYear, startMonth);
   const periodEnd = addUtcDays(addUtcMonths(periodStart, 12), -1);
-  const dueDate = addUtcMonths(periodEnd, 9);
+  const dueDate = ctDueDateFor(periodEnd);
 
   return { periodStart, periodEnd, dueDate };
 }
@@ -487,7 +498,7 @@ export function nextCorporateTaxFilingWindow(
   const previousWindow = {
     periodStart: previousPeriodStart,
     periodEnd: previousPeriodEnd,
-    dueDate: addUtcMonths(previousPeriodEnd, 9),
+    dueDate: ctDueDateFor(previousPeriodEnd),
   };
 
   // Due through the whole Dubai due day: the previous period's return is still the next
