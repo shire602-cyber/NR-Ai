@@ -92,6 +92,7 @@ interface VatQueueEntry {
   totalPurchases: number;
   vatPayable: number;
   status: string;
+  complete?: boolean;
 }
 
 interface BulkInvoiceResult {
@@ -538,6 +539,16 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                         <TableCell data-numeric>{formatAed(entry.totalPurchases)}</TableCell>
                         <TableCell data-numeric className=" font-semibold">
                           {formatAed(entry.vatPayable)}
+                          {entry.vatPayable < 0 && (
+                            <div className="text-xs font-normal text-muted-foreground">
+                              {t["compliance.vatFlow.box14Refund"]}
+                            </div>
+                          )}
+                          {entry.complete === false && (
+                            <div className="text-xs font-normal text-destructive">
+                              {t["pages.vatQueueIncomplete"]}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell>
                           <VatStatusBadge status={entry.status} />

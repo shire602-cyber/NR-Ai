@@ -23,9 +23,10 @@ import {
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, gte, lte, inArray, count, sum, max, not, desc } from "drizzle-orm";
+import { eq, and, inArray, count, sum, max, desc } from "drizzle-orm";
 import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
+import { computeVat201 } from "../tax/vat-engine";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
 import { isUaeVatRateFraction } from "../../shared/vat-classification";
 import { createLogger } from "../config/logger";
@@ -354,39 +355,13 @@ router.post(
       ? await db.select().from(companies).where(inArray(companies.id, targetIds))
       : [];
 
-    // Restrict aggregation to the requested (default: current) quarter so the
-    // queue reflects only the live VAT period rather than all-time totals.
+    // Figures come only from the VAT 201 engine (credit notes, bad-debt relief, zero-rated, exempt,
+    // out-of-scope, reverse charge and tax-point rules), for the requested (default: current) quarter.
     const resolved = resolveBulkPeriod(scope.period);
     const period = resolved.label;
-    const periodStart = new Date(`${resolved.start}T00:00:00`);
-    const periodEnd = new Date(`${resolved.end}T23:59:59`);
 
     const queue = await Promise.all(
       clientCompanies.map(async (company) => {
-        const [salesRow] = await db
-          .select({ total: sum(invoices.subtotal), vat: sum(invoices.vatAmount) })
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.companyId, company.id),
-              gte(invoices.date, periodStart),
-              lte(invoices.date, periodEnd),
-              not(inArray(invoices.status, ["draft", "void", "cancelled"]))
-            )
-          );
-
-        const [purchasesRow] = await db
-          .select({ total: sum(receipts.amount), vat: sum(receipts.vatAmount) })
-          .from(receipts)
-          .where(
-            and(
-              eq(receipts.companyId, company.id),
-              eq(receipts.posted, true),
-              gte(receipts.date, periodStart),
-              lte(receipts.date, periodEnd)
-            )
-          );
-
         const [latestVat] = await db
           .select({ status: vatReturns.status })
           .from(vatReturns)
@@ -394,22 +369,43 @@ router.post(
           .orderBy(desc(vatReturns.periodEnd))
           .limit(1);
 
-        const totalSales = Number(salesRow?.total ?? 0);
-        const totalPurchases = Number(purchasesRow?.total ?? 0);
-        const salesVat = Number(salesRow?.vat ?? 0);
-        const purchasesVat = Number(purchasesRow?.vat ?? 0);
-        const vatPayable = Math.max(0, salesVat - purchasesVat);
-
-        return {
+        const row = {
           companyId: company.id,
           companyName: company.name,
           trn: company.trnVatNumber ?? "N/A",
           period,
-          totalSales,
-          totalPurchases,
-          vatPayable,
+          totalSales: 0,
+          totalPurchases: 0,
+          vatPayable: 0,
           status: (latestVat?.status ?? "draft") as string,
+          complete: false,
+          issues: [] as string[],
         };
+        try {
+          // One client's engine failure must not fail the whole queue: it is flagged incomplete.
+          const vat = await computeVat201({
+            companyId: company.id,
+            from: resolved.start,
+            to: resolved.end,
+            allowIncomplete: true,
+            includeGroup: false,
+          });
+          // AED amounts: sales = box 8 total (standard, zero-rated, exempt, reverse charge, adjustments),
+          // purchases = box 11 total (expenses and reverse-charge input), payable = signed box 14
+          // (negative is a refund position, never floored).
+          row.totalSales = vat.boxes.box8TotalAmount;
+          row.totalPurchases = vat.boxes.box11TotalAmount;
+          row.vatPayable = vat.boxes.box14PayableTax;
+          row.complete = vat.complete;
+          row.issues = vat.issues.map((i) => i.code);
+        } catch (err) {
+          log.error(
+            { companyId: company.id, err: errorMessage(err) },
+            "bulk vat-queue: VAT 201 computation failed"
+          );
+          row.issues = ["VAT_COMPUTE_FAILED"];
+        }
+        return row;
       })
     );
 
