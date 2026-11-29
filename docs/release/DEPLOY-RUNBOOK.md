@@ -25,6 +25,7 @@ Ready to verify (Platform unless stated):
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, `COMPLYANCE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
 - [ ] Liveness and readiness answer: `curl -s https://<host>/health/live`, `curl -s https://<host>/health/ready` and `curl -s https://<host>/health`.
+- [ ] Railway healthcheck path set to `/health/ready` (there is no `railway.json`, so check Settings > Deploy in the dashboard); with it, a failed boot leaves the previous deployment serving.
 - [ ] `/api/version` commit equals the merged SHA: `curl -s https://<host>/api/version`.
 - [ ] Post-deploy smoke passes and the site loads in a browser: [section 5](#5-post-deploy-checks).
 - [ ] Rollback understood, with the backup kept until sign-off: [section 7](#7-rollback).
@@ -511,8 +512,9 @@ network (SSH) once a key is registered.
 
 - **Release deploy fails health checks, stderr says `Production environment validation failed`:** not a
   code or data fault. Set the missing variable(s) listed in the log (`FRONTEND_URL`; `REDIS_URL` or
-  `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`) and redeploy; the previous release keeps serving
-  meanwhile. Do not work around it with `NODE_ENV` changes. `AUTH_PUBLIC_URL` missing is only a warning.
+  `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`) and redeploy. If the Railway service has a healthcheck
+  path set (use `/health/ready`), Railway keeps the previous deployment serving meanwhile; confirm this in the
+  service settings before the release. Do not work around it with `NODE_ENV` changes. `AUTH_PUBLIC_URL` missing is only a warning.
 - **Authorization surprises** (a legitimate user is denied): set `RBAC_ENFORCE=report` and redeploy or
   restart. This is a one-variable rollback; it logs would-be denials instead of blocking, so use it
   only briefly and set it back to `enforce`.
