@@ -7,7 +7,7 @@ import {
   PLAN_DEFINITIONS,
   PRACTICE_LIMITS,
   isBillingCycle,
-  isPaidPlanId,
+  isCheckoutPlanId,
   type BillingCycle,
   type PlanLimits as SharedPlanLimits,
 } from "../../shared/plans";
@@ -521,6 +521,7 @@ async function reconcileStripeCheckout(
   checkoutMetadata?: Stripe.Metadata | null
 ): Promise<CheckoutReconciliation> {
   // A webhook that arrives during this Stripe read waits for linking to commit.
+  let appliedEInvoice = false;
   const result = await storage.reconcileStripeSubscription<CheckoutReconciliation>(
     subscription,
     async (locked) => {
@@ -541,7 +542,11 @@ async function reconcileStripeCheckout(
       const billingCycle =
         billedPlan?.billingCycle ??
         (current.metadata?.billingCycle || checkoutMetadata?.billingCycle);
-      const knownPlan = isPaidPlanId(planId) && isBillingCycle(billingCycle);
+      // The three plans (monthly or yearly) and the yearly-only E-invoicing package.
+      const knownPlan =
+        isCheckoutPlanId(planId) &&
+        isBillingCycle(billingCycle) &&
+        checkoutCycles(planId).includes(billingCycle);
       if (stripeSubscriptionClosed(current)) {
         return {
           result: "closed",
@@ -558,6 +563,7 @@ async function reconcileStripeCheckout(
         return { result: "unresolved" };
       }
 
+      appliedEInvoice = planId === EINVOICE_PLAN_ID;
       return {
         result: "applied",
         data: {
@@ -575,6 +581,12 @@ async function reconcileStripeCheckout(
       };
     }
   );
+  if (result === "applied" && appliedEInvoice) {
+    // The document safeguard counts subscription years from the real subscription start.
+    // Dynamic import: the allowance module reads the entitlement, which imports this file.
+    const { anchorEInvoiceSubscription } = await import("./billing/einvoice-allowance");
+    await anchorEInvoiceSubscription(subscription.companyId);
+  }
   return result ?? "unresolved";
 }
 
