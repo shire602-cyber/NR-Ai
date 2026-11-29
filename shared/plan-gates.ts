@@ -92,6 +92,34 @@ export const EINVOICE_CORE_COMPANY_MODULES = [
 
 export const EINVOICE_CORE_ROW_MODULES = ["invoices", "credit-notes", "products"] as const;
 
+/**
+ * The E-invoicing package is e-invoicing only, so it is DEFAULT-DENY on the server for reads and
+ * writes: a request that resolves to a company is refused (403 TIER_LOCKED) unless its path (under
+ * /api, "*" one segment, "**" the rest) is listed here. Allowed: e-invoicing itself, the
+ * customers, suppliers, items and sales documents it needs (with the exchange rates a
+ * foreign-currency invoice uses), and what any account needs (company settings, onboarding,
+ * billing, team). Routes with no company (auth, notifications, ...) are not plan-gated.
+ */
+export const EINVOICE_PACKAGE_ALLOWED_PATHS: readonly string[] = [
+  "companies/*",
+  "companies/*/preferences",
+  "companies/*/logo",
+  "companies/*/onboarding/**",
+  "companies/*/billing/**",
+  "companies/*/team/**",
+  "companies/*/einvoicing/**",
+  "companies/*/einvoice/**",
+  "companies/*/exchange-rates/**",
+  ...EINVOICE_CORE_COMPANY_MODULES.map((m) => `companies/*/${m}/**`),
+  "invoices/**",
+  "credit-notes/**",
+  "debit-notes/**",
+  "products/**",
+  "customer-contacts/**",
+  "vendors/**",
+  "exchange-rates/**",
+];
+
 export type CoreGatedModule =
   | (typeof CORE_COMPANY_MODULES)[number]
   | (typeof CORE_ROW_MODULES)[number];

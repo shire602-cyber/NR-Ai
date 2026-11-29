@@ -236,7 +236,12 @@ export const EINVOICE_LIMITS: PlanLimits = {
   maxStorageMb: 2048,
 };
 /** Features of the package: e-invoicing and the parties and documents it strictly needs. */
-export const EINVOICE_PACKAGE_FEATURES: readonly PlanFeature[] = ["einvoicing", "einvoiceCore"];
+export const EINVOICE_PACKAGE_FEATURES: readonly PlanFeature[] = [
+  "einvoicing",
+  "einvoiceCore",
+  // Foreign-currency e-invoices are in scope (owner decision).
+  "multiCurrency",
+];
 
 /**
  * The trial is the top plan's features and document limits. Three cost / abuse caps stay finite

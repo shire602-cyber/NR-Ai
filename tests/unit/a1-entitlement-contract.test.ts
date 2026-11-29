@@ -142,7 +142,8 @@ describe("A1 e-invoicing is in every plan and in its own package", () => {
 
   it("the E-invoicing package has none of the accounting modules", () => {
     const f = planFeatures(EINVOICE_PLAN_ID);
-    const allowed = new Set(["einvoicing", "einvoiceCore"]);
+    // Foreign-currency e-invoices are in scope, so multiCurrency is part of the package.
+    const allowed = new Set(["einvoicing", "einvoiceCore", "multiCurrency"]);
     for (const [feature, on] of Object.entries(f)) {
       expect(on, feature).toBe(allowed.has(feature));
     }

@@ -8,6 +8,7 @@ import {
   PLAN_FEATURES,
   UNLIMITED,
   afterTrialPlan,
+  EINVOICE_PLAN_ID,
   TIER_PLAN_IDS,
   isPlanId,
   packageLimits,
@@ -27,6 +28,7 @@ import {
   CORE_ROW_MODULES,
   EINVOICE_CORE_COMPANY_MODULES,
   EINVOICE_CORE_ROW_MODULES,
+  EINVOICE_PACKAGE_ALLOWED_PATHS,
 } from "../../shared/plan-gates";
 
 const log = createLogger("feature-gate");
@@ -688,7 +690,28 @@ async function isExemptCaller(req: Request): Promise<boolean> {
   return user?.isAdmin === true || !!user?.firmRole;
 }
 
-/** Central feature gate (writes only): 403 TIER_LOCKED, or 402 PLAN_REQUIRED after the trial. */
+/** May a company on the E-invoicing package use this route? (default-deny; reads and writes) */
+export function einvoicePackageAllows(path: string): boolean {
+  const segs = apiSegments(path);
+  return EINVOICE_PACKAGE_ALLOWED_PATHS.some((p) => gatePathMatches(p, segs));
+}
+
+function refuseOutsideEInvoicePackage(res: Response): void {
+  res.status(403).json({
+    message: "This is not part of your E-invoicing package. Upgrade your plan to use it.",
+    code: "TIER_LOCKED",
+    messageKey: "forms.serverErrors.TIER_LOCKED",
+    currentTier: EINVOICE_PLAN_ID,
+    requiredTier: "starter",
+    upgrade: { requiredPlan: "starter", url: UPGRADE_URL },
+  });
+}
+
+/**
+ * Central feature gate: 403 TIER_LOCKED, or 402 PLAN_REQUIRED after the trial (writes). For a
+ * company on the E-invoicing package it also refuses every read and write outside the allow-list
+ * (einvoicePackageAllows).
+ */
 export async function planFeaturePolicy(
   req: Request,
   res: Response,
@@ -696,7 +719,17 @@ export async function planFeaturePolicy(
 ): Promise<void> {
   try {
     if (!billingEnforced()) return next();
-    const feature = featureForRequest(req.method, req.originalUrl || req.path, req);
+    const fullPath = req.originalUrl || req.path;
+    if (req.method !== "OPTIONS" && !einvoicePackageAllows(fullPath)) {
+      const owner = await gateCompany(req);
+      if (owner && !(await isExemptCaller(req))) {
+        const pkg = await companyEntitlement(owner);
+        if (pkg && pkg.state === "active" && pkg.storedPlanId === EINVOICE_PLAN_ID) {
+          return refuseOutsideEInvoicePackage(res);
+        }
+      }
+    }
+    const feature = featureForRequest(req.method, fullPath, req);
     if (!feature) return next();
     const companyId = await gateCompany(req);
     if (!companyId) return next(); // the route answers 400/401/404 itself
