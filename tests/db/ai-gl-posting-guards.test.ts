@@ -338,4 +338,108 @@ describe("T-026 AI GL posting guard rails", () => {
     );
     expect(bRows).toEqual([{ status: "posted", account_id: other }]);
   });
+
+  it("[T-066] a bank-linked draft whose queue update failed is adopted through its bank match", async () => {
+    const t = await h.createTenant({ name: "AiGlBankAdopt" });
+    const { pool } = await import("../../server/db");
+    const real = pool.query.bind(pool);
+    const gl = await accountByCode(t, "1020");
+    const other = (await accountByCode(t, "5100")).id;
+    const [bank] = await h.sql<{ id: string }>(
+      `INSERT INTO bank_accounts (company_id, name_en, bank_name, currency, gl_account_id)
+       VALUES ($1, 'Adopt bank', 'Other', 'AED', $2) RETURNING id`,
+      [t.company.id, gl.id]
+    );
+    const draftBankItem = async (amount: number) => {
+      const item = await queueItem(t, { confidence: 0.95, amount });
+      const [line] = await h.sql<{ id: string }>(
+        `INSERT INTO bank_transactions
+           (company_id, bank_statement_account_id, bank_account_id, transaction_date, description, amount)
+         VALUES ($1, $2, $3, '2026-10-05', 'T-066 OFFICE RENT', $4) RETURNING id`,
+        [t.company.id, bank.id, gl.id, -amount]
+      );
+      await h.sql(`UPDATE ai_gl_queue SET bank_transaction_id = $1 WHERE id = $2`, [
+        line.id,
+        item.id,
+      ]);
+      let failed = false;
+      const spy = vi.spyOn(pool, "query").mockImplementation(((
+        sql: unknown,
+        ...rest: unknown[]
+      ) => {
+        if (
+          !failed &&
+          typeof sql === "string" &&
+          sql.includes("status = 'auto_posted'") &&
+          sql.includes("journal_entry_id = $1")
+        ) {
+          failed = true;
+          return Promise.reject(new Error("injected queue update failure"));
+        }
+        return (real as (...a: unknown[]) => unknown)(sql, ...rest);
+      }) as typeof pool.query);
+      await autoPost(t);
+      spy.mockRestore();
+      expect(failed).toBe(true);
+      // The pending match and its draft committed; the item went back with no link.
+      expect(await queueRow(item.id)).toEqual({ status: "pending_review", journal_entry_id: null });
+      return { item, lineId: line.id };
+    };
+    const state = async (lineId: string) => {
+      const live = await h.sql<{ status: string; debit_account: string | null; match: string }>(
+        `SELECT e.status, m.status AS match,
+                (SELECT l.account_id FROM journal_lines l WHERE l.entry_id = e.id AND l.debit > 0 LIMIT 1) AS debit_account
+           FROM bank_transaction_matches m
+           JOIN journal_entries e ON e.id = m.journal_entry_id
+          WHERE m.company_id = $1 AND m.bank_transaction_id = $2 AND m.status <> 'reversed'`,
+        [t.company.id, lineId]
+      );
+      const [tx] = await h.sql<{ is_reconciled: boolean }>(
+        `SELECT is_reconciled FROM bank_transactions WHERE id = $1`,
+        [lineId]
+      );
+      return { live, reconciled: tx.is_reconciled };
+    };
+
+    const a = await draftBankItem(41);
+    const acc = await t.as.post(`${base(t)}/ai-gl/queue/${a.item.id}/accept`, {});
+    expect(acc.status, acc.text).toBe(200);
+    const sa = await state(a.lineId);
+    expect(sa.live).toHaveLength(1);
+    expect(sa.live[0]).toMatchObject({
+      status: "posted",
+      match: "active",
+      debit_account: a.item.accountId,
+    });
+    expect(sa.reconciled).toBe(true);
+    const qa = await queueRow(a.item.id);
+    expect(qa.status).toBe("accepted");
+    expect(qa.journal_entry_id).not.toBeNull();
+
+    const b = await draftBankItem(42);
+    const cor = await t.as.post(`${base(t)}/ai-gl/queue/${b.item.id}/correct`, {
+      accountId: other,
+    });
+    expect(cor.status, cor.text).toBe(200);
+    const sb = await state(b.lineId);
+    expect(sb.live).toHaveLength(1);
+    expect(sb.live[0]).toMatchObject({ status: "posted", match: "active", debit_account: other });
+    expect(sb.reconciled).toBe(true);
+    const qb = await queueRow(b.item.id);
+    expect(qb.status).toBe("corrected");
+    expect(qb.journal_entry_id).not.toBeNull();
+
+    const c = await draftBankItem(43);
+    const rej = await t.as.post(`${base(t)}/ai-gl/queue/${c.item.id}/reject`, {});
+    expect(rej.status, rej.text).toBe(200);
+    const sc = await state(c.lineId);
+    expect(sc.live).toHaveLength(0);
+    expect(sc.reconciled).toBe(false);
+    const matchesC = await h.sql<{ status: string }>(
+      `SELECT status FROM bank_transaction_matches WHERE company_id = $1 AND bank_transaction_id = $2`,
+      [t.company.id, c.lineId]
+    );
+    expect(matchesC.every((m) => m.status === "reversed")).toBe(true);
+    expect(await queueRow(c.item.id)).toEqual({ status: "rejected", journal_entry_id: null });
+  });
 });

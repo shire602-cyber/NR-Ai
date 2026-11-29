@@ -585,7 +585,17 @@ async function findQueueEntryId(companyId: string, itemId: string): Promise<stri
     `SELECT id FROM journal_entries WHERE company_id = $1 AND idempotency_key = $2`,
     [companyId, `ai-gl:${itemId}`]
   );
-  return (rows[0]?.id as string | undefined) ?? null;
+  if (rows[0]) return rows[0].id as string;
+  // A bank-linked item's entry is created by applyMatch: keyed `bankmatch:<groupId>`, with the
+  // item's key stored on its bank_transaction_matches row instead. Adopt that entry.
+  const { rows: matches } = await pool.query(
+    `SELECT journal_entry_id FROM bank_transaction_matches
+      WHERE company_id = $1 AND idempotency_key = $2
+        AND status <> 'reversed' AND journal_entry_id IS NOT NULL
+      LIMIT 1`,
+    [companyId, `ai-gl:${itemId}`]
+  );
+  return (matches[0]?.journal_entry_id as string | undefined) ?? null;
 }
 
 async function notifyOwnerOfDrafts(companyId: string, draftCount: number): Promise<void> {
