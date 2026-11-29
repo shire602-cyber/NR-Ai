@@ -1,12 +1,7 @@
 // Natural-language gateway and grounded Ask handlers (ask, ask history).
 // Handlers moved from ai.routes.ts (R20-09); the route registrations (paths and
 // middleware order) stay in ai.routes.ts.
-import {
-  DATA_BLOCK_INSTRUCTION,
-  TONE_PRESETS,
-  TONE_PRESET_NAMES,
-  wrapUserData,
-} from "../../services/ai/data-blocks";
+import { DATA_BLOCK_INSTRUCTION, TONE_PRESETS, wrapUserData } from "../../services/ai/data-blocks";
 import { INSUFFICIENT_DATA_ANSWER } from "../../services/ai/grounding";
 import {
   FACT_SOURCES,
@@ -24,6 +19,8 @@ import { getEnv } from "../../config/env";
 import { storage } from "../../storage";
 import { z } from "zod";
 import { AiHandlerContext, log } from "./shared";
+import { askBody } from "./bodies";
+import { parsedBody } from "../../http/parsed-body";
 
 /** POST /api/ai/nl-gateway */
 export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">) {
@@ -229,24 +226,20 @@ export function handlePostAsk({ getAI, openai }: Pick<AiHandlerContext, "getAI" 
     let isStreaming = false;
     // Models a client may request: cost-controlled allow-list derived from the router config.
     const allowedModels = allowedClientModels();
-    const validationSchema = z.object({
-      message: z.string().min(1, "Message is required").max(10000, "Message is too long"),
-      companyId: z.string().guid("Invalid company ID format").optional(),
-      // Unknown or legacy model names (e.g. gpt-3.5-turbo from older clients) fall back to the
-      // configured default rather than failing the request or reaching an unapproved model.
-      model: z
-        .string()
-        .optional()
-        .transform((m) => (m && allowedModels.includes(m) ? m : resolveModel("nl"))),
-      tone: z.enum(TONE_PRESET_NAMES).optional().default("default"),
-      stream: z.boolean().optional().default(false),
-    });
-    let validated: z.infer<typeof validationSchema> | undefined;
+    type AskValidated = Omit<z.infer<typeof askBody>, "model"> & { model: string };
+    let validated: AskValidated | undefined;
 
     try {
       const userId = req.user!.id;
 
-      validated = validationSchema.parse(req.body);
+      // Body already validated by strictBody(askBody). Unknown or legacy model names (e.g.
+      // gpt-3.5-turbo from older clients) fall back to the configured default rather than
+      // failing the request or reaching an unapproved model.
+      const { systemPrompt: _ignored, ...body } = parsedBody<z.infer<typeof askBody>>(req);
+      validated = {
+        ...body,
+        model: body.model && allowedModels.includes(body.model) ? body.model : resolveModel("nl"),
+      };
 
       // If companyId is provided, verify access
       if (validated.companyId) {
