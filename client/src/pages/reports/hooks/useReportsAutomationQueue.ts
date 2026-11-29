@@ -345,8 +345,10 @@ export function useReportsAutomationQueue({
             ? `${consolidatedStatementsReport.reviewCount} entity, balance, or FX checks need review before pack delivery.`
             : `${consolidatedStatementsReport.loadedEntityCount} entities rolled up with no eliminations applied.`,
         count: consolidatedStatementsReport.reviewCount,
+        // Every "amount at risk" reducer sums item.amount as AED, so a non-AED roll-up has no amount.
         amount:
-          consolidatedStatementsReport.netProfit === null
+          consolidatedStatementsReport.netProfit === null ||
+          consolidatedStatementsReport.currency !== "AED"
             ? undefined
             : Math.abs(consolidatedStatementsReport.netProfit),
         currency: consolidatedStatementsReport.currency,

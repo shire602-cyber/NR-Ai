@@ -1524,7 +1524,11 @@ export function prepareConsolidatedStatementsForExport(report: any): ExportData[
       ],
       rows: [
         { metric: "Period", value: report?.periodLabel ?? "" },
-        { metric: "Currency", value: report?.currency ?? "AED" },
+        {
+          metric: "Currency",
+          value:
+            report?.totalsTranslated === false ? "Mixed currencies" : (report?.currency ?? "AED"),
+        },
         { metric: "Basis", value: report?.consolidationBasis ?? "" },
         { metric: "Entities available", value: report?.entityCount ?? 0 },
         { metric: "Entities included", value: report?.loadedEntityCount ?? 0 },

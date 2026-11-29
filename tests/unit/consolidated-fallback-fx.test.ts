@@ -128,6 +128,24 @@ describe("T-055 consolidated fallback with mixed currencies", () => {
     expect(item?.amount).toBeUndefined();
   });
 
+  it("gives the roll-up queue item an amount only when the report currency is AED", () => {
+    const queueItem = (sources: ReturnType<typeof source>[]) => {
+      const deps = new Proxy(
+        { consolidatedStatementsReport: buildConsolidatedStatementsReport(sources, "2026") },
+        { get: (t, key) => (key in t ? (t as never)[key] : stub()) }
+      );
+      const queue = useReportsAutomationQueue(deps as never) as unknown as
+        { id: string; amount?: number }[] | { automationQueue: { id: string; amount?: number }[] };
+      const items = Array.isArray(queue) ? queue : queue.automationQueue;
+      return items.find((i) => i.id === "consolidated-statements-review");
+    };
+    // Two USD entities with net profit 1,000 + 500 = 1,500: no AED amount is invented.
+    const usd = queueItem([source("a", "USD", 2000), source("b", "USD", 1000)]);
+    expect(usd?.amount).toBeUndefined();
+    const aed = queueItem([source("a", "AED", 2000), source("b", "AED", 1000)]);
+    expect(aed?.amount).toBe(1500);
+  });
+
   it("has the notice in the Arabic catalog", async () => {
     const ar = (await import("../../client/src/locales/ar/reportCenter.json")).default as Record<
       string,
