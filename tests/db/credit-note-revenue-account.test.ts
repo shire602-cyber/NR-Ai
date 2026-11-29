@@ -386,7 +386,7 @@ it.fails(
 
 // ─── Final credit: the stated split must fit as a lines credit would ───────────────────────────
 
-it("CN-ACCT: a final credit whose named line understates its account is refused, nothing stored", async () => {
+it("CN-ACCT: a final credit whose named line overdraws its account is refused, nothing stored", async () => {
   const control = await newTenant();
   const cid = await issueMixed(control, 1000, 600);
   const c4060 = (await accountByCode(control, "4060")).id;
@@ -398,7 +398,8 @@ it("CN-ACCT: a final credit whose named line understates its account is refused,
   const a4060 = (await accountByCode(t, "4060")).id;
   const bad = await t.as.post(creditUrl(t, id), {
     date,
-    lines: [stdLine(400, a4060), stdLine(1200)],
+    // CN-SPILL: the unnamed 900 may spill, but the named 700 cannot exceed 4060's 600.
+    lines: [stdLine(700, a4060), stdLine(900)],
   });
   expect(bad.status, bad.text).toBe(409);
   expect(await creditRows(id)).toBe(0);
@@ -434,14 +435,14 @@ it("CN-ACCT: final credits that overdraw or double-name an account are refused; 
   for (const code of ["4020", "4060", "2020", "1040"]) expect(await glNet(t, code)).toBe(0);
 });
 
-it("CN-ACCT: a USD final credit whose named line understates its account is refused", async () => {
+it("CN-ACCT: a USD final credit whose named line overdraws its account is refused", async () => {
   const t = await newTenant();
   const id = await issueMixed(t, 100.01, 60.07, "USD", 3.6725);
   const a4060 = (await accountByCode(t, "4060")).id;
-  // 4060 holds 60.07; naming 20 with 140.08 unnamed would need 4020 to cover 120.08 of it.
+  // 4060 holds 60.07; naming 70 overdraws it however the unnamed 90.08 is placed (CN-SPILL).
   const bad = await t.as.post(creditUrl(t, id), {
     date,
-    lines: [stdLine(20, a4060), stdLine(140.08)],
+    lines: [stdLine(70, a4060), stdLine(90.08)],
   });
   expect(bad.status, bad.text).toBe(409);
   expect(await creditRows(id)).toBe(0);
