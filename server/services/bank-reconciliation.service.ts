@@ -41,7 +41,7 @@ import { assertPeriodNotLocked } from "./period-lock.service";
 import { controlAccountsAmong } from "../ledger/control-accounts";
 import { has, resolve } from "../platform/service-registry";
 import { createLogger } from "../config/logger";
-import { recordFirstActionSafe } from "./growth/activation-ledger";
+import { hasFirstActionEvent, recordFirstActionSafe } from "./growth/activation-ledger";
 import { ACCOUNT_CODES } from "../constants";
 import { fromFils, mulRate, toFils } from "../../shared/money";
 import {
@@ -890,6 +890,9 @@ async function growthFirstReconciliation(
   result: ApplyMatchResult
 ): Promise<void> {
   try {
+    // Short-circuit: once `first_action:<companyId>` exists, later reconciliations can add nothing, so
+    // skip the opening-balance target queries (one indexed lookup instead of up to 2 per match).
+    if (await hasFirstActionEvent(input.companyId)) return;
     const live = result.matches.filter((m) => m.status === "active");
     if (live.length === 0) return;
     let allOpening = true;

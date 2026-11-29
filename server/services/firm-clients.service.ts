@@ -2,6 +2,7 @@ import { z } from "zod";
 import { normalizeClientServices, type ClientServiceCode } from "@shared/client-services";
 import { isDueDayPast, uaeToday } from "@shared/uae-date";
 import { ctFilingDeadline } from "./corporate-tax/deadlines";
+import { addDaysIso, frequencyOf, periodContaining, vatDueDate } from "../tax/vat-periods";
 
 /**
  * Firm-managed-client domain helpers.
@@ -74,12 +75,7 @@ const VALID_EMIRATES = new Set([
 
 const VALID_VAT_FILING = new Set(["monthly", "quarterly", "annually"]);
 
-export type VatCohortKey =
-  | "jan_apr_jul_oct"
-  | "feb_may_aug_nov"
-  | "mar_jun_sep_dec"
-  | "monthly"
-  | "annual";
+export type VatCohortKey = "jan_apr_jul_oct" | "feb_may_aug_nov" | "mar_jun_sep_dec" | "monthly";
 
 export type NrClientVatGroupKey = "group_1" | "group_2" | "group_3";
 
@@ -248,14 +244,6 @@ const MONTH_NAME_ALIASES = new Map<string, number>([
   ["december", 12],
 ]);
 
-function toUtcMonth(date: Date): number {
-  return date.getUTCMonth() + 1;
-}
-
-function toUtcYear(date: Date): number {
-  return date.getUTCFullYear();
-}
-
 function utcMonthStart(year: number, month: number): Date {
   return new Date(Date.UTC(year, normaliseMonth(month) - 1, 1));
 }
@@ -392,7 +380,9 @@ export function vatCohortFromPeriodStart(
   periodStartMonth: number | string | null | undefined,
   filingFrequency: string | null | undefined = "quarterly"
 ): VatCohort {
-  const frequency = (filingFrequency || "quarterly").toLowerCase();
+  // The server's own frequency rule (`frequencyOf`): anything but monthly files quarterly, so an
+  // "Annually" company is shown in its quarterly cohort, matching the period it is asked to file.
+  const frequency = frequencyOf(filingFrequency);
   const startMonth = normaliseMonth(periodStartMonth);
 
   if (frequency === "monthly") {
@@ -400,16 +390,6 @@ export function vatCohortFromPeriodStart(
     return {
       key: "monthly",
       label: "Monthly",
-      closeMonths,
-      closeMonthLabels: closeMonths.map(monthName),
-    };
-  }
-
-  if (frequency === "annually") {
-    const closeMonths = [normaliseMonth(startMonth + 11)];
-    return {
-      key: "annual",
-      label: `${monthName(closeMonths[0])} annual`,
       closeMonths,
       closeMonthLabels: closeMonths.map(monthName),
     };
@@ -426,49 +406,26 @@ export function vatCohortFromPeriodStart(
   };
 }
 
+/**
+ * The VAT period to file as of `now`: the most recent period that ended before the Dubai day.
+ * The period containing the Dubai day is still open, so the one before it is returned. The
+ * period grid is the server's own (`periodContaining` / `frequencyOf`, the same start month and
+ * frequency the filing uses; `periodStartMonth` is the already-resolved NR group month).
+ */
 export function currentVatPeriodForCompany(
   now: Date,
   periodStartMonth: number | string | null | undefined,
   filingFrequency: string | null | undefined = "quarterly"
 ): TaxPeriodWindow {
-  const frequency = (filingFrequency || "quarterly").toLowerCase();
-  const currentYear = toUtcYear(now);
-  const currentMonth = toUtcMonth(now);
-
-  if (frequency === "monthly") {
-    const periodStart = utcMonthStart(currentYear, currentMonth);
-    const periodEnd = addUtcDays(addUtcMonths(periodStart, 1), -1);
-    if (periodEnd >= now) {
-      const previousPeriodStart = addUtcMonths(periodStart, -1);
-      const previousPeriodEnd = addUtcDays(periodStart, -1);
-      return {
-        periodStart: previousPeriodStart,
-        periodEnd: previousPeriodEnd,
-        dueDate: addUtcDays(previousPeriodEnd, 28),
-      };
-    }
-    return { periodStart, periodEnd, dueDate: addUtcDays(periodEnd, 28) };
-  }
-
-  const periodLength = frequency === "annually" ? 12 : 3;
+  const frequency = frequencyOf(filingFrequency);
   const startMonth = normaliseMonth(periodStartMonth);
-  const distance = (currentMonth - startMonth + 12) % 12;
-  const cycleOffset = Math.floor(distance / periodLength) * periodLength;
-  const candidateStartMonth = normaliseMonth(startMonth + cycleOffset);
-  const candidateYear = candidateStartMonth > currentMonth ? currentYear - 1 : currentYear;
-  const periodStart = utcMonthStart(candidateYear, candidateStartMonth);
-  const periodEnd = addUtcDays(addUtcMonths(periodStart, periodLength), -1);
-  if (periodEnd >= now) {
-    const previousPeriodStart = addUtcMonths(periodStart, -periodLength);
-    const previousPeriodEnd = addUtcDays(periodStart, -1);
-    return {
-      periodStart: previousPeriodStart,
-      periodEnd: previousPeriodEnd,
-      dueDate: addUtcDays(previousPeriodEnd, 28),
-    };
-  }
-
-  return { periodStart, periodEnd, dueDate: addUtcDays(periodEnd, 28) };
+  const open = periodContaining(uaeToday(now), frequency, startMonth);
+  const filed = periodContaining(addDaysIso(open.from, -1), frequency, startMonth);
+  return {
+    periodStart: new Date(`${filed.from}T00:00:00.000Z`),
+    periodEnd: new Date(`${filed.to}T00:00:00.000Z`),
+    dueDate: new Date(`${vatDueDate(filed.to)}T00:00:00.000Z`),
+  };
 }
 
 export function corporateTaxWindow(

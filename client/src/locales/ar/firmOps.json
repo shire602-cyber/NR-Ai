@@ -69,6 +69,7 @@
   "firmOps.selectClient": "تحديد {name}",
   "firmOps.healthDeadlineVat": "إقرار ضريبة القيمة المضافة",
   "firmOps.healthDaysOverdue": "متأخر {n} يومًا",
+  "firmOps.healthDueToday": "يستحق اليوم",
   "firmOps.healthDueInDays": "يستحق خلال {n} يومًا",
   "firmOps.healthInDays": "خلال {n} يومًا",
   "firmOps.healthOverdueCount": "{n} متأخرة",

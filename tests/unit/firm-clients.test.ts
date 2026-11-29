@@ -314,6 +314,22 @@ describe("firm-clients.service: import mapping", () => {
       });
     });
 
+    it("puts an annual filer in the quarterly cohort of its start month, not a Dec annual one", () => {
+      for (const frequency of ["annually", "Annually", "annual"]) {
+        expect(vatCohortFromPeriodStart(1, frequency)).toMatchObject({
+          key: "jan_apr_jul_oct",
+          closeMonths: [1, 4, 7, 10],
+        });
+        expect(vatCohortFromPeriodStart(3, frequency)).toMatchObject({
+          key: "mar_jun_sep_dec",
+          label: "Mar / Jun / Sep / Dec",
+        });
+      }
+      expect(vatCohortFromPeriodStart(1, "annually")).toEqual(
+        vatCohortFromPeriodStart(1, "quarterly")
+      );
+    });
+
     it("calculates the latest completed VAT filing period and 28-day due date", () => {
       const window = currentVatPeriodForCompany(new Date("2026-05-16T12:00:00Z"), 1, "quarterly");
       expect(window.periodStart.toISOString()).toBe("2026-01-01T00:00:00.000Z");

@@ -26,8 +26,7 @@ export function localizeMonths(text: string): string {
   return text
     .replace(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g, (m) => MONTH_AR[m])
     .replace(/^Monthly$/, "شهري")
-    .replace(/^Quarterly$/, "ربع سنوي")
-    .replace(/ annual$/, " سنويًا");
+    .replace(/^Quarterly$/, "ربع سنوي");
 }
 
 const VAT_NAME_AR: Record<string, string> = {

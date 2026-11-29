@@ -1,6 +1,8 @@
+import { frequencyOf, periodContaining } from "../../tax/vat-periods";
+
 /**
- * Pure date maths for UAE filing deadlines (R08-03, R08-21). No imports, no
- * Date-with-timezone arithmetic: every value is a calendar date "YYYY-MM-DD".
+ * Pure date maths for UAE filing deadlines (R08-03, R08-21). VAT periods come from
+ * `server/tax/vat-periods.ts`. No Date-with-timezone arithmetic: every value is a calendar date "YYYY-MM-DD".
  *
  * - Corporate tax return and payment: 9 months after the end of the tax
  *   period (FDL 47/2022 Art. 53(1), Art. 48(1)). A period ending on the last
@@ -87,15 +89,14 @@ export function exciseFilingDeadline(periodEnd: IsoDate): IsoDate {
   return addDays(periodEnd, 15);
 }
 
-export type VatFrequency = "monthly" | "quarterly" | "annual";
+export type VatFrequency = "monthly" | "quarterly";
 
+/**
+ * The server only files monthly or quarterly VAT returns, so "Annually" and unset fall back to
+ * quarterly exactly as the VAT workspace and the filing route do (`frequencyOf`).
+ */
 export function normalizeVatFrequency(raw: unknown): VatFrequency {
-  const v = String(raw ?? "")
-    .trim()
-    .toLowerCase();
-  if (v.startsWith("month")) return "monthly";
-  if (v.startsWith("annual") || v.startsWith("year")) return "annual";
-  return "quarterly";
+  return frequencyOf(raw == null ? null : String(raw).trim());
 }
 
 export interface TaxPeriod {
@@ -105,31 +106,26 @@ export interface TaxPeriod {
 }
 
 /**
- * VAT tax periods whose DUE DATE falls in `year`. Quarterly periods follow
- * the FTA stagger: `startMonth` is the first month of a quarter (1, 2 or 3).
+ * VAT tax periods whose DUE DATE falls in `year`. The periods are the ones the filing route
+ * accepts (`periodContaining`); `startMonth` is the first month of a quarter (1, 2 or 3).
  */
 export function vatPeriodsDueInYear(
   frequency: VatFrequency,
   startMonth: number,
   year: number
 ): TaxPeriod[] {
-  const length = frequency === "monthly" ? 1 : frequency === "annual" ? 12 : 3;
   const anchor = Math.min(12, Math.max(1, Math.trunc(startMonth) || 1));
   const out: TaxPeriod[] = [];
-  // Walk period starts from two years back; keep the ones due inside `year`.
-  let index = (year - 2) * 12 + (anchor - 1);
-  for (let guard = 0; guard < 80; guard += 1, index += length) {
-    const sy = Math.floor(index / 12);
-    const sm = (index % 12) + 1;
-    const endIndex = index + length - 1;
-    const ey = Math.floor(endIndex / 12);
-    const em = (endIndex % 12) + 1;
-    const periodEnd = lastDayOfMonth(ey, em);
-    const dueDate = vatFilingDeadline(periodEnd);
+  // Walk periods from two years back; keep the ones due inside `year`.
+  let cursor: IsoDate = `${year - 2}-01-01`;
+  for (let guard = 0; guard < 80; guard += 1) {
+    const p = periodContaining(cursor, frequency, anchor);
+    cursor = addDays(p.to, 1);
+    const dueDate = vatFilingDeadline(p.to);
     const dueYear = Number(dueDate.slice(0, 4));
     if (dueYear < year) continue;
     if (dueYear > year) break;
-    out.push({ periodStart: `${sy}-${pad(sm)}-01`, periodEnd, dueDate });
+    out.push({ periodStart: p.from, periodEnd: p.to, dueDate });
   }
   return out;
 }

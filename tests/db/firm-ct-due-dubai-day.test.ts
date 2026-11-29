@@ -35,9 +35,10 @@ describe("firm days-until and CT due date (Dubai day)", () => {
     // Previous period ended 30 Jun 2025: due 31 Mar 2026 (the old clamp gave 30 Mar, already past).
     expect(row.corporateTax.dueDate.slice(0, 10)).toBe("2026-03-31");
     expect(row.corporateTax.daysTilDue).toBe(0);
-    // VAT days-until is whole Dubai calendar days from 31 Mar to the (planned) due day.
-    const vatDue = Date.parse(row.vat.dueDate.slice(0, 10));
-    expect(row.vat.daysTilDue).toBe(Math.round((vatDue - Date.parse("2026-03-31")) / 86_400_000));
+    // Dubai day 31 Mar: the open quarter is Q1, so the period to file is Q4 2025, due 28 Jan 2026,
+    // which is 62 days in the past (literal, not recomputed with the code's formula).
+    expect(row.vat.dueDate.slice(0, 10)).toBe("2026-01-28");
+    expect(row.vat.daysTilDue).toBe(-62);
 
     const health = await owner.as.get("/api/firm/health");
     expect(health.status, health.text).toBe(200);
