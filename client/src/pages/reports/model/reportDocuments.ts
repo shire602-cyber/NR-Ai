@@ -493,32 +493,23 @@ export function buildConsolidatedStatementsReport(
     multiCurrencyEntityCount +
     (singleEntityOnly ? 1 : 0);
 
-  const totalRevenue = roundReportAmount(loadedRows.reduce((sum, row) => sum + row.revenue, 0));
-  const totalExpenses = roundReportAmount(loadedRows.reduce((sum, row) => sum + row.expenses, 0));
-  const netProfit = roundReportAmount(loadedRows.reduce((sum, row) => sum + row.netProfit, 0));
-  const currentComparisonRevenue = roundReportAmount(
-    loadedRows.reduce((sum, row) => sum + row.currentComparisonRevenue, 0)
-  );
-  const previousRevenue = roundReportAmount(
-    loadedRows.reduce((sum, row) => sum + row.previousRevenue, 0)
-  );
-  const currentComparisonExpenses = roundReportAmount(
-    loadedRows.reduce((sum, row) => sum + row.currentComparisonExpenses, 0)
-  );
-  const previousExpenses = roundReportAmount(
-    loadedRows.reduce((sum, row) => sum + row.previousExpenses, 0)
-  );
-  const currentComparisonNetProfit = roundReportAmount(
-    loadedRows.reduce((sum, row) => sum + row.currentComparisonNetProfit, 0)
-  );
-  const previousNetProfit = roundReportAmount(
-    loadedRows.reduce((sum, row) => sum + row.previousNetProfit, 0)
-  );
-  const totalAssets = roundReportAmount(loadedRows.reduce((sum, row) => sum + row.assets, 0));
-  const totalLiabilities = roundReportAmount(
-    loadedRows.reduce((sum, row) => sum + row.liabilities, 0)
-  );
-  const totalEquity = roundReportAmount(loadedRows.reduce((sum, row) => sum + row.equity, 0));
+  // Client fallback has no FX translation (rates are tenant-scoped, server-side only), so mixed
+  // currencies are never added together; the per-entity rows stay and the totals are withheld.
+  const totalsTranslated = multiCurrencyEntityCount === 0;
+  const sumRows = (pick: (row: (typeof loadedRows)[number]) => number) =>
+    totalsTranslated ? roundReportAmount(loadedRows.reduce((sum, row) => sum + pick(row), 0)) : 0;
+  const totalRevenue = sumRows((row) => row.revenue);
+  const totalExpenses = sumRows((row) => row.expenses);
+  const netProfit = sumRows((row) => row.netProfit);
+  const currentComparisonRevenue = sumRows((row) => row.currentComparisonRevenue);
+  const previousRevenue = sumRows((row) => row.previousRevenue);
+  const currentComparisonExpenses = sumRows((row) => row.currentComparisonExpenses);
+  const previousExpenses = sumRows((row) => row.previousExpenses);
+  const currentComparisonNetProfit = sumRows((row) => row.currentComparisonNetProfit);
+  const previousNetProfit = sumRows((row) => row.previousNetProfit);
+  const totalAssets = sumRows((row) => row.assets);
+  const totalLiabilities = sumRows((row) => row.liabilities);
+  const totalEquity = sumRows((row) => row.equity);
   const balanceDifference = roundReportAmount(totalAssets - totalLiabilities - totalEquity);
 
   return {
@@ -528,6 +519,10 @@ export function buildConsolidatedStatementsReport(
       "consolidationBasis",
       "Management roll-up of accessible companies; no eliminations applied."
     ),
+    totalsTranslated,
+    totalsNotice: totalsTranslated
+      ? ""
+      : reportText("consTotalsNeedGroup", "Totals need a company group to translate currencies."),
     rows,
     entityCount: rows.length,
     loadedEntityCount: loadedRows.length,
