@@ -306,9 +306,9 @@ export function registerJournalRoutes(app: Express) {
       });
       const adjustmentReason = control.length ? (body.controlAdjustment?.reason ?? null) : null;
       const requested = body.status ?? "draft";
-      const accountingDate = (await assertPeriodNotLocked(companyId, body.date, {
-        storesBusinessDate: true,
-      })) ?? { date: new Date(body.date) };
+      const accountingDate =
+        (await assertPeriodNotLocked(companyId, body.date, { storesBusinessDate: true })) ??
+        { date: new Date(body.date) };
       const entryDate = accountingDate.date;
       const input = {
         companyId,
@@ -504,9 +504,9 @@ export function registerJournalRoutes(app: Express) {
         req,
         controlAdjustment: reason ? { reason, role } : null,
       };
-      const accountingDate = (await assertPeriodNotLocked(entry.companyId, body.date, {
-        storesBusinessDate: true,
-      })) ?? { date: new Date(body.date) };
+      const accountingDate =
+        (await assertPeriodNotLocked(entry.companyId, body.date, { storesBusinessDate: true })) ??
+        { date: new Date(body.date) };
       const entryDate = accountingDate.date;
       let result = await updateDraftEntry(
         entry.id,
@@ -696,14 +696,27 @@ export function registerJournalRoutes(app: Express) {
           )
         );
       const bankTxnIds = [...new Set(pendingMatches.map((m) => m.bankTransactionId))];
+      let reversedPosted = false;
       for (const transactionId of bankTxnIds) {
-        await unmatchTransaction({
+        const result = await unmatchTransaction({
           companyId: entry.companyId,
           transactionId,
           actorId: userId,
           reason: "Draft entry deleted",
           req,
         });
+        if (result.reversedEntryIds.length > 0) reversedPosted = true;
+      }
+      // Race: someone confirmed (posted) the draft between the draft check above and the unmatch,
+      // so the seam reversed a posted entry instead of deleting a draft. Do not report a delete
+      // or write a journal.delete audit row for that.
+      if (reversedPosted) {
+        throw new DomainError(
+          "ENTRY_NOT_DRAFT",
+          409,
+          { status: "posted" },
+          "This entry was posted before it could be deleted and has been reversed. Reverse or void entries instead of deleting them."
+        );
       }
       if (bankTxnIds.length === 0) {
         // WP6: drafts are deleted only through the ledger kernel (audited,
