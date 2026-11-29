@@ -8,7 +8,9 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
-import { frequencyOf } from "../tax/vat-periods";
+import { frequencyOf, nextVatDeadline } from "../tax/vat-periods";
+import { resolveNrClientVatPeriodStartMonth } from "../services/firm-clients.service";
+import { todayDubai } from "../../shared/accounting-date";
 import { receivableOpenSql } from "../reporting/settlement";
 import {
   createReminderSettingBody,
@@ -205,16 +207,17 @@ export function registerReminderRoutes(app: Express) {
       if (company?.trnVatNumber) {
         // The server files monthly or quarterly only; "Annually" and unset file quarterly.
         const filingFrequency = frequencyOf(company.vatFilingFrequency);
-        const nextDeadline = new Date();
-
-        if (filingFrequency === "monthly") {
-          nextDeadline.setMonth(nextDeadline.getMonth() + 1);
-          nextDeadline.setDate(28); // Due by 28th of next month
-        } else {
-          const currentQuarter = Math.floor(today.getMonth() / 3);
-          nextDeadline.setMonth((currentQuarter + 1) * 3 + 1); // Month after quarter end
-          nextDeadline.setDate(28);
-        }
+        const todayIso = todayDubai();
+        const startMonth = resolveNrClientVatPeriodStartMonth(
+          company.name,
+          company.vatPeriodStartMonth,
+          company.companyType
+        );
+        const next = nextVatDeadline(todayIso, filingFrequency, startMonth);
+        const nextDeadline = new Date(`${next.dueDate}T00:00:00.000Z`);
+        const vatDays = Math.round(
+          (nextDeadline.getTime() - new Date(`${todayIso}T00:00:00.000Z`).getTime()) / 86_400_000
+        );
 
         deadlines.push({
           id: "vat-return",
@@ -222,13 +225,8 @@ export function registerReminderRoutes(app: Express) {
           title: "VAT Return Due",
           description: `Submit VAT return for ${filingFrequency} period`,
           dueDate: nextDeadline.toISOString(),
-          daysRemaining: Math.ceil(
-            (nextDeadline.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
-          ),
-          priority:
-            Math.ceil((nextDeadline.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)) <= 7
-              ? "high"
-              : "normal",
+          daysRemaining: vatDays,
+          priority: vatDays <= 7 ? "high" : "normal",
           actionUrl: "/reports",
         });
       }

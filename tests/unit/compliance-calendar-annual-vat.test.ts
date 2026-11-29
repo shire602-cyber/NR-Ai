@@ -59,3 +59,22 @@ describe("compliance calendar VAT deadlines for 'Annually' companies", () => {
     ]);
   });
 });
+
+describe("nextVatDeadline (the /api/deadlines VAT entry)", () => {
+  it("shows the just-ended period while it is still due, else the open period", async () => {
+    const { nextVatDeadline } = await import("../../server/tax/vat-periods");
+    // 10 Jan 2026, Jan stagger: the Oct-Dec 2025 return is due 28 Jan 2026.
+    expect(nextVatDeadline("2026-01-10", "quarterly", 1)).toEqual({
+      periodStart: "2025-10-01",
+      periodEnd: "2025-12-31",
+      dueDate: "2026-01-28",
+    });
+    // Feb stagger: Nov-Jan is open, the Aug-Oct return was due 28 Nov 2025.
+    expect(nextVatDeadline("2026-01-10", "quarterly", 2).dueDate).toBe("2026-02-28");
+    // Monthly: December's return is due 28 Jan; after the 28th, January's is due 28 Feb.
+    expect(nextVatDeadline("2026-01-10", "monthly", 1).dueDate).toBe("2026-01-28");
+    expect(nextVatDeadline("2026-01-31", "monthly", 1).dueDate).toBe("2026-02-28");
+    // The 29th to 31st never skip a month.
+    expect(nextVatDeadline("2026-03-31", "quarterly", 1).dueDate).toBe("2026-04-28");
+  });
+});
