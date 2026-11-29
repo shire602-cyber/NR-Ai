@@ -57,27 +57,39 @@ describe("A1 the internal e-invoice limit is not visible to customers", () => {
     expect(src).not.toMatch(/einvoice(InboundOverCap|OutboundHeld)/);
   });
 
-  it("bundled shared and client sources carry no limit wording in code", () => {
-    const files = [
-      "shared/plans.ts",
-      "shared/plan-gates.ts",
-      "shared/server-copy.ts",
-      "shared/validators/plans.ts",
-      ...walk(path.join(ROOT, "client/src/components/marketing"))
-        .filter((f) => /\.(ts|tsx)$/.test(f))
-        .map((f) => path.relative(ROOT, f)),
-    ];
+  it("no shared or client source carries limit wording in code (every file the browser bundles)", () => {
+    const files = [...walk(path.join(ROOT, "shared")), ...walk(path.join(ROOT, "client/src"))]
+      .filter((f) => /\.(ts|tsx)$/.test(f))
+      .map((f) => path.relative(ROOT, f));
+    expect(files.length).toBeGreaterThan(500);
     const offenders: string[] = [];
     for (const rel of files) {
       const code = stripComments(fs.readFileSync(path.join(ROOT, rel), "utf8"));
-      for (const line of code.split("\n")) {
-        // Only e-invoice related code lines; "capture", "caption" and the like never match \bcap\b.
-        if (/PENALTY/.test(line)) continue;
-        if (
-          /\bcap\b|\bcaps\b|DOCUMENTS_PER_YEAR|EINVOICE_ON_HOLD|["'`][^"'`]*\b2,?000\b/.test(line)
-        ) {
+      for (const line of code.split(String.fromCharCode(10))) {
+        // Public FTA penalty ceilings and demo chart data are unrelated to this feature.
+        if (/PENALTY|penalty/.test(line)) continue;
+        // Identifiers of the limit are never in a bundled file; limit wording is checked on
+        // e-invoice lines (unrelated words like caption, ledger-cap and year 2000 stay out of it).
+        const identifier =
+          /DOCUMENTS_PER_YEAR|EINVOICE_ON_HOLD|einvoice-cap|LIFTED_CAP|INTERNAL_DOCUMENTS/.test(
+            line
+          );
+        const wording = /e-?invoic/i.test(line) && /\bcaps?\b|\b2,?000\b/.test(line);
+        if (identifier || wording) {
           offenders.push(`${rel}: ${line.trim()}`);
         }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("no shared or client file imports anything from server/ (the limit module cannot be bundled)", () => {
+    const importer = /(?:from|import)\s*\(?\s*["'](?:\.\.?\/)*(?:server|@server)\//;
+    const offenders: string[] = [];
+    for (const dir of ["shared", "client/src"]) {
+      for (const file of walk(path.join(ROOT, dir)).filter((f) => /\.(ts|tsx)$/.test(f))) {
+        const code = stripComments(fs.readFileSync(file, "utf8"));
+        if (importer.test(code)) offenders.push(path.relative(ROOT, file));
       }
     }
     expect(offenders).toEqual([]);
