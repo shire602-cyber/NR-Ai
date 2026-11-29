@@ -1018,8 +1018,8 @@
   "components.clientImportErrors": "Errors ({count})",
   "components.clientImportInvitations": "Invitations ({count})",
   "components.clientImportUnknown": "Unknown",
-  "components.srv.notification.einvoiceInboundOverCap.title": "E-invoicing needs review",
-  "components.srv.notification.einvoiceInboundOverCap.message": "Document {number} from {supplier} was received and stored, but the company is over its internal e-invoice cap. Review the company and lift or raise the cap if appropriate.",
-  "components.srv.notification.einvoiceOutboundHeld.title": "E-invoice held",
-  "components.srv.notification.einvoiceOutboundHeld.message": "Outgoing e-invoice {number} was held at the company's internal cap. The customer was told our team will contact them."
+  "components.srv.notification.einvoiceReviewInbound.title": "E-invoicing needs review for {company}",
+  "components.srv.notification.einvoiceReviewInbound.message": "Document {number} from {supplier} was received and stored. Please review the account.",
+  "components.srv.notification.einvoiceReviewOutbound.title": "E-invoicing needs attention for {company}",
+  "components.srv.notification.einvoiceReviewOutbound.message": "Outgoing e-invoice {number} is waiting for review."
 }

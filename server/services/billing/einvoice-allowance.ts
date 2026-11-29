@@ -37,6 +37,7 @@
  * written in the caller's transaction (a rollback undoes the count with the document).
  */
 import { sql } from "drizzle-orm";
+import { z } from "zod";
 import { db, type AppDatabase } from "../../db";
 import { DomainError } from "../../errors";
 import { EINVOICE_PLAN_ID, type PlanId } from "../../../shared/plans";
@@ -52,6 +53,23 @@ type Tx = Pick<AppDatabase, "execute">;
 export const INTERNAL_DOCUMENTS_PER_YEAR = 2000;
 /** The per-company cap stored when an NR admin lifts the cap entirely. */
 export const LIFTED_CAP = 1_000_000_000;
+
+/**
+ * PUT /api/admin/companies/:companyId/einvoice-cap body: an NR admin raises (a number) or lifts
+ * (`lift: true`) one company's internal limit; `perYear: null` restores the default. A reason is
+ * mandatory and audited. Server-only on purpose: nothing client-reachable names the limit.
+ */
+export const adminEInvoiceCapBody = z
+  .object({
+    perYear: z.number().int().min(1).max(1_000_000).nullable().optional(),
+    lift: z.boolean().optional(),
+    reason: z.string().trim().min(5).max(500),
+  })
+  .strict()
+  .refine((b) => b.lift === true || b.perYear !== undefined, {
+    message: "Give a new value, lift it, or send perYear null to restore the default",
+  });
+export type AdminEInvoiceCapBody = z.infer<typeof adminEInvoiceCapBody>;
 
 export type EInvoiceDirection = "outbound" | "inbound";
 
@@ -342,13 +360,17 @@ async function notifyNrAdmins(
   const { rows } = await db.execute<{ id: string }>(
     sql`SELECT id FROM users WHERE is_admin = true`
   );
+  const { rows: names } = await db.execute<{ name: string }>(
+    sql`SELECT name FROM companies WHERE id = ${companyId}`
+  );
+  const withCompany = { ...params, company: names[0]?.name ?? "" };
   const { createAndEmitNotification } = await import("../socket.service");
   for (const r of rows) {
     await createAndEmitNotification({
       userId: r.id,
       companyId,
       type: "system",
-      ...notificationCopy(titleKey, messageKey, params),
+      ...notificationCopy(titleKey, messageKey, withCompany),
       priority: "high",
       actionUrl: `/admin/companies/${companyId}`,
     } as Parameters<typeof createAndEmitNotification>[0]);
@@ -364,8 +386,8 @@ export async function notifyInboundOverCap(args: {
   try {
     await notifyNrAdmins(
       args.companyId,
-      "notification.einvoiceInboundOverCap.title",
-      "notification.einvoiceInboundOverCap.message",
+      "notification.einvoiceReviewInbound.title",
+      "notification.einvoiceReviewInbound.message",
       { number: args.documentNumber, supplier: args.supplierName }
     );
   } catch (err) {
@@ -389,8 +411,8 @@ export async function notifyOutboundHeld(args: {
     if (rows.length === 0) return;
     await notifyNrAdmins(
       args.companyId,
-      "notification.einvoiceOutboundHeld.title",
-      "notification.einvoiceOutboundHeld.message",
+      "notification.einvoiceReviewOutbound.title",
+      "notification.einvoiceReviewOutbound.message",
       { number: args.documentNumber }
     );
   } catch (err) {

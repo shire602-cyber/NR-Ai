@@ -1018,8 +1018,8 @@
   "components.clientImportErrors": "الأخطاء ({count})",
   "components.clientImportInvitations": "الدعوات ({count})",
   "components.clientImportUnknown": "غير معروف",
-  "components.srv.notification.einvoiceInboundOverCap.title": "الفوترة الإلكترونية تحتاج إلى مراجعة",
-  "components.srv.notification.einvoiceInboundOverCap.message": "استُلم المستند {number} من {supplier} وحُفظ، لكن الشركة تجاوزت الحد الداخلي للفواتير الإلكترونية. راجع الشركة وارفع الحد أو ألغه عند الحاجة.",
-  "components.srv.notification.einvoiceOutboundHeld.title": "فاتورة إلكترونية قيد الانتظار",
-  "components.srv.notification.einvoiceOutboundHeld.message": "أُوقفت الفاتورة الإلكترونية الصادرة {number} عند الحد الداخلي للشركة. أُبلغ العميل بأن فريقنا سيتواصل معه."
+  "components.srv.notification.einvoiceReviewInbound.title": "الفوترة الإلكترونية لشركة {company} تحتاج إلى مراجعة",
+  "components.srv.notification.einvoiceReviewInbound.message": "استُلم المستند {number} من {supplier} وحُفظ. يرجى مراجعة الحساب.",
+  "components.srv.notification.einvoiceReviewOutbound.title": "الفوترة الإلكترونية لشركة {company} تحتاج إلى انتباه",
+  "components.srv.notification.einvoiceReviewOutbound.message": "الفاتورة الإلكترونية الصادرة {number} بانتظار المراجعة."
 }

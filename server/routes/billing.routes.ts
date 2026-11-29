@@ -39,17 +39,17 @@ import {
 } from "../../shared/plans";
 import {
   LIFTED_CAP,
+  adminEInvoiceCapBody,
+  type AdminEInvoiceCapBody,
   anchorEInvoiceSubscription,
   internalAllowanceStatus,
   setPerYearCap,
 } from "../services/billing/einvoice-allowance";
 import {
   activationRequestBody,
-  adminEInvoiceCapBody,
   adminSetPlanBody,
   chosenPlanBody,
   type ActivationRequestBody,
-  type AdminEInvoiceCapBody,
   type AdminSetPlanBody,
   type ChosenPlanBody,
 } from "../../shared/validators/plans";

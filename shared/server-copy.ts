@@ -48,8 +48,8 @@ export const NOTIFICATION_TITLE_TEMPLATES: readonly CopyTemplate[] = [
   T("notification.invoiceIssued.title", "Invoice {number} issued"),
   T("notification.invoicePaid.title", "Invoice {number} paid"),
   T("notification.portalJoined.title", "{customer} joined your customer portal"),
-  T("notification.einvoiceInboundOverCap.title", "E-invoicing needs review"),
-  T("notification.einvoiceOutboundHeld.title", "E-invoice held"),
+  T("notification.einvoiceReviewInbound.title", "E-invoicing needs review for {company}"),
+  T("notification.einvoiceReviewOutbound.title", "E-invoicing needs attention for {company}"),
   T("notification.paymentReceived.title", "Payment received[ for {number}]"),
   T("notification.billApproved.title", "Bill approved {label}"),
   T("notification.billPaid.title", "Bill paid {label}"),
@@ -96,12 +96,12 @@ export const NOTIFICATION_MESSAGE_TEMPLATES: readonly CopyTemplate[] = [
   T("notification.invoiceIssued.message", "Invoice {number} was issued[ for {amount}]."),
   T("notification.invoicePaid.message", "Invoice {number} is fully paid."),
   T(
-    "notification.einvoiceInboundOverCap.message",
-    "Document {number} from {supplier} was received and stored, but the company is over its internal e-invoice cap. Review the company and lift or raise the cap if appropriate."
+    "notification.einvoiceReviewInbound.message",
+    "Document {number} from {supplier} was received and stored. Please review the account."
   ),
   T(
-    "notification.einvoiceOutboundHeld.message",
-    "Outgoing e-invoice {number} was held at the company's internal cap. The customer was told our team will contact them."
+    "notification.einvoiceReviewOutbound.message",
+    "Outgoing e-invoice {number} is waiting for review."
   ),
   T(
     "notification.portalJoined.message",
