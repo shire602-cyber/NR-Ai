@@ -303,6 +303,21 @@ describe("A1 E-invoicing package: NR admin unblock and privacy of the cap", () =
     expect(audit[0].details).toContain("Reduced by agreement");
   });
 
+  it("the limit routes refuse a company that is not on the package and create no state", async () => {
+    const t = await h.createTenant({ planId: "starter" });
+    const admin = await h.createTenant({ isAdmin: true });
+    const r = await admin.as.put(`/api/admin/companies/${t.company.id}/einvoice-cap`, {
+      perYear: 5000,
+      reason: "Not a package company",
+    });
+    expect(r.status, r.text).toBe(409);
+    const rows = await h.sql(
+      `SELECT 1 FROM usage_counters WHERE company_id = $1 AND period IN ('einv-cap', 'einv-anchor')`,
+      [t.company.id]
+    );
+    expect(rows).toHaveLength(0);
+  });
+
   it("no tenant or public API returns the document figure", async () => {
     const t = await packageTenant();
     await seedUsed(t.company.id, 1234);

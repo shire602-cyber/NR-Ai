@@ -317,6 +317,13 @@ export async function claimEInvoiceDocument(
   }
 
   await lockCompany(tx, companyId);
+  if (args.direction === "inbound") {
+    // A later successful claim supersedes an earlier "unmetered" mark of the same document.
+    await tx.execute(sql`
+      DELETE FROM usage_counters
+       WHERE company_id = ${companyId} AND period = ${MARKER_PERIOD}
+         AND metric = ${`unmetered:${args.documentId}`}`);
+  }
   const marker = markerMetric(args.direction, args.documentId);
   const { rows: seen } = await tx.execute<{ n: number }>(sql`
     SELECT 1 AS n FROM usage_counters
@@ -404,6 +411,36 @@ export async function claimInboundSafely(
     }
     return { metered: false, counted: false, over: false };
   }
+}
+
+/**
+ * NR admin: claim every inbound document that was stored unmetered (metering failed when it
+ * arrived) and clear its mark. Idempotent: a claim of an already counted document counts nothing.
+ */
+export async function reconcileUnmetered(
+  companyId: string,
+  now: Date = new Date()
+): Promise<{ reconciled: number; remaining: number }> {
+  return db.transaction(async (tx) => {
+    const { rows } = await tx.execute<{ metric: string }>(sql`
+      SELECT metric FROM usage_counters
+       WHERE company_id = ${companyId} AND period = ${MARKER_PERIOD} AND metric LIKE 'unmetered:%'
+       ORDER BY updated_at`);
+    let reconciled = 0;
+    for (const row of rows) {
+      const documentId = row.metric.slice("unmetered:".length);
+      const claim = await claimEInvoiceDocument(tx, companyId, {
+        direction: "inbound",
+        documentId,
+        now,
+      });
+      if (claim.metered) reconciled += 1;
+    }
+    const { rows: left } = await tx.execute<{ n: number }>(sql`
+      SELECT count(*)::int AS n FROM usage_counters
+       WHERE company_id = ${companyId} AND period = ${MARKER_PERIOD} AND metric LIKE 'unmetered:%'`);
+    return { reconciled, remaining: Number(left[0]?.n ?? 0) };
+  });
 }
 
 /** INTERNAL: which of these inbound documents arrived over the cap (admin and tests only). */

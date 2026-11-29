@@ -43,6 +43,7 @@ import {
   type AdminEInvoiceCapBody,
   anchorEInvoiceSubscription,
   internalAllowanceStatus,
+  reconcileUnmetered,
   setPerYearCap,
 } from "../services/billing/einvoice-allowance";
 import {
@@ -275,6 +276,32 @@ export function registerBillingRoutes(app: Express) {
       });
     })
   );
+  // Claim inbound documents that were stored unmetered (metering failed on receipt) and clear
+  // their marks. NR admin only, audited.
+  app.post(
+    "/api/admin/companies/:companyId/einvoice-cap/reconcile",
+    authMiddleware,
+    adminMiddleware,
+    strictBody(z.object({}).strict()),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      if (!zUuid.safeParse(companyId).success || !(await storage.getCompany(companyId))) {
+        return res.status(404).json({ message: "Company not found", code: "NOT_FOUND" });
+      }
+      const result = await reconcileUnmetered(companyId);
+      await recordAudit({
+        userId: req.user!.id,
+        companyId,
+        action: "billing.einvoice_reconcile",
+        entityType: "subscription",
+        entityId: companyId,
+        before: null,
+        after: result,
+        req,
+      });
+      res.json({ companyId, ...result });
+    })
+  );
   app.put(
     "/api/admin/companies/:companyId/einvoice-cap",
     authMiddleware,
@@ -284,6 +311,13 @@ export function registerBillingRoutes(app: Express) {
       const { companyId } = req.params;
       if (!zUuid.safeParse(companyId).success || !(await storage.getCompany(companyId))) {
         return res.status(404).json({ message: "Company not found", code: "NOT_FOUND" });
+      }
+      // The limit only exists for a company on the package: never create state for another plan.
+      if ((await companyEntitlement(companyId))?.storedPlanId !== EINVOICE_PLAN_ID) {
+        return res.status(409).json({
+          message: "This company is not on the E-invoicing package",
+          code: "NOT_EINVOICE_PACKAGE",
+        });
       }
       const body = parsedBody<AdminEInvoiceCapBody>(req);
       const next = body.lift === true ? LIFTED_CAP : (body.perYear ?? null);

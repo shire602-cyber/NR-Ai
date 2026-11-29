@@ -63,4 +63,26 @@ it("stores the inbound document and marks it unmetered when metering throws", as
     [t.company.id]
   );
   expect(counted).toHaveLength(0);
+
+  // Reconcile: an NR admin claims the unmetered document once metering works again.
+  flags.fail = false;
+  const admin = await h.createTenant({ isAdmin: true });
+  const url = `/api/admin/companies/${t.company.id}/einvoice-cap/reconcile`;
+  expect([401, 403]).toContain((await t.as.post(url, {})).status);
+  const first = await admin.as.post(url, {});
+  expect(first.status, first.text).toBe(200);
+  expect(first.body).toMatchObject({ reconciled: 1, remaining: 0 });
+  const after = await h.sql(
+    `SELECT 1 FROM usage_counters WHERE company_id = $1 AND period = 'einv-doc' AND metric = $2`,
+    [t.company.id, `unmetered:${rows[0].id}`]
+  );
+  expect(after).toHaveLength(0);
+  const counted2 = await h.sql<{ count: number }>(
+    `SELECT count FROM usage_counters WHERE company_id = $1 AND metric = 'documents'`,
+    [t.company.id]
+  );
+  expect(Number(counted2[0].count)).toBe(1);
+  // Idempotent: nothing left to claim, nothing counted twice.
+  const second = await admin.as.post(url, {});
+  expect(second.body).toMatchObject({ reconciled: 0, remaining: 0 });
 });
