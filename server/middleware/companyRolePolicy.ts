@@ -178,6 +178,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/najma-handoff", "reports.read"),
   r("*", "companies/*/backups/**", "backups.manage"),
   r("*", "backups/**", "backups.manage"),
+  // B3 migration factory: the customer owner approves a batch; staff who may post build it.
+  r("POST", "companies/*/migrations/*/approve", "migration.approve"),
+  r("MUT", "companies/*/migrations/**", "ledger.post"),
+  r("MUT", "companies/*/migration-templates/**", "ledger.post"),
 
   // Period lock / unlock
   r("POST", "companies/*/month-end/lock-period", "period.lock"),

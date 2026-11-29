@@ -46,6 +46,8 @@ const previewBody = z
   })
   .strict();
 
+const RESERVED_BATCH_FILE_PREFIX = "migration-batch-";
+
 function jobId(req: Request): string {
   const parsed = zUuid.safeParse(req.params.jobId);
   if (!parsed.success) throw new DomainError("NOT_FOUND", 404, undefined, "Import job not found");
@@ -92,6 +94,11 @@ export function registerImportRoutes(app: Express) {
     strictBody(previewBody),
     asyncHandler(async (req: Request, res: Response) => {
       const body = parsedBody<z.output<typeof previewBody>>(req);
+      // The migration factory links its import jobs to a batch by this file name (to unwind them);
+      // an ordinary upload must not be able to claim it.
+      if (body.fileName?.startsWith(RESERVED_BATCH_FILE_PREFIX)) {
+        throw new DomainError("IMPORT_FILE_NAME_RESERVED", 422);
+      }
       const job = await previewImport({
         companyId: req.params.companyId,
         userId: req.user!.id,
