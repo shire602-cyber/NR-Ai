@@ -1,7 +1,7 @@
+import { uaeToday } from "@shared/uae-date";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Banknote, CheckCircle2, Loader2, Send, Undo2 } from "lucide-react";
-import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -69,7 +69,7 @@ export default function VatFilingActions({
   const { toast } = useToast();
   const { gate } = useCompanyPermission();
   const [open, setOpen] = useState<Dlg>(null);
-  const today = format(new Date(), "yyyy-MM-dd");
+  const today = uaeToday();
   const periodEnd = String(vatReturn.periodEnd).slice(0, 10);
   const earliest = dayAfter(periodEnd);
   const net = Number(vatReturn.box14PayableTax ?? 0) || 0;

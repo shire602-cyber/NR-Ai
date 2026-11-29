@@ -1,6 +1,7 @@
 // Insights > Budget vs actual (spec 3.11). Lines come from the approved-budget variance service
 // (server/services/budget-variance.service.ts); headline totals from the kernel P&L compared
 // with the same budget. The UI never adds amounts up.
+import { uaeToday } from "@shared/uae-date";
 import { useQuery } from "@tanstack/react-query";
 import { PiggyBank } from "lucide-react";
 import { useState } from "react";
@@ -64,7 +65,7 @@ const CHART_LINES = 6;
 
 export default function BudgetView({ companyId }: { companyId: string }) {
   const { t, locale } = useTranslation();
-  const thisYear = new Date().getFullYear();
+  const thisYear = Number(uaeToday().slice(0, 4));
   const [year, setYear] = useState(thisYear);
   const rows = useQuery<BudgetActualRow[]>({
     queryKey: [`/api/analytics/budget-vs-actual?companyId=${companyId}&year=${year}&month=all`],

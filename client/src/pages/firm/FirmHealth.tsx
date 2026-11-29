@@ -138,9 +138,22 @@ function HealthBadge({ status }: { status: HealthStatus }) {
   );
 }
 
-function DeadlineBadge({ status, daysTilDue }: { status: DeadlineStatus; daysTilDue: number }) {
+export function DeadlineBadge({
+  status,
+  daysTilDue,
+}: {
+  status: DeadlineStatus;
+  daysTilDue: number;
+}) {
   const { t } = useTranslation();
   const n = Math.abs(daysTilDue);
+  if (status !== "overdue" && daysTilDue === 0) {
+    return (
+      <Badge className="bg-warning-subtle text-warning-subtle-foreground border-warning/30">
+        {t["firmOps.healthDueToday"]}
+      </Badge>
+    );
+  }
   if (status === "overdue") {
     return (
       <Badge className="bg-danger-subtle text-danger-subtle-foreground border-destructive/30">

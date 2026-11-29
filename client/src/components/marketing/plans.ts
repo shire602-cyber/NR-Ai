@@ -10,7 +10,8 @@ import {
   BILLING_CYCLES as SHARED_CYCLES,
   PLAN_DEFINITIONS,
   UNLIMITED,
-  YEARLY_FREE_MONTHS,
+  MAX_YEARLY_SAVING_PERCENT,
+  yearlySavingAed,
   planIncludes,
   planPrice as sharedPlanPrice,
   type BillingCycle as SharedCycle,
@@ -81,18 +82,18 @@ export const PLANS: readonly Plan[] = PLAN_DEFINITIONS.map((p) => ({
 export const planNameKey = (id: PlanId) => `marketing.prPlan_${id}`;
 export const planAudienceKey = (id: PlanId) => `marketing.prAudience_${id}`;
 
-/** Price for the billing period: a month's, or a year's (10 × monthly). */
+/** Price for the billing period: a month's, or a year's (its own explicit price). */
 export function planPrice(plan: Plan, cycle: BillingCycle): number {
   return sharedPlanPrice(plan.id, cycle);
 }
 
 /** What paying a year up front saves against twelve monthly payments, in AED. */
 export function yearlySaving(plan: Plan): number {
-  return sharedPlanPrice(plan.id, "monthly") * 12 - sharedPlanPrice(plan.id, "yearly");
+  return yearlySavingAed(plan.id);
 }
 
-/** Months free when paying yearly (2), for the saving note. */
-export const YEARLY_FREE = YEARLY_FREE_MONTHS;
+/** Largest whole-percent saving when paying yearly, for the "save up to N%" note. */
+export const YEARLY_SAVE_PERCENT = MAX_YEARLY_SAVING_PERCENT;
 
 // ── Comparison table ─────────────────────────────────────────────────────────────────────────
 

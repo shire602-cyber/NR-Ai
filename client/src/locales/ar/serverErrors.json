@@ -1144,5 +1144,10 @@
   "serverErrors.GROWTH_CSV_TOO_LARGE": "ملف CSV محدود بـ 5,000 صف. قسّم الملف واستورده على أجزاء.",
   "serverErrors.SYNC_UNEXPECTED": "تعذّرت مزامنة هذا العميل المحتمل بسبب مشكلة غير متوقعة. تم وضعه في قائمة الانتظار لإعادة تشغيله مرة واحدة.",
   "serverErrors.PAYMENT_REFERENCE_REUSED": "استخدم مرجع دفعة جديدًا؛ فقد سبق تسجيل هذا المرجع لشركة أخرى أو بمبلغ مختلف.",
-  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "أضف كل شركة مشمولة كعميل لدى المكتب أولًا."
+  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "أضف كل شركة مشمولة كعميل لدى المكتب أولًا.",
+  "serverErrors.DUPLICATE_PLAN_CELL": "أزل صفوف الشهر والقناة المكررة من الخطة ثم احفظها مرة أخرى.",
+  "serverErrors.INVALID_PLAN_CELL": "صحّح الشهر أو القناة أو المبلغ غير الصالح في الخطة ثم احفظها مرة أخرى.",
+  "serverErrors.ORIGINAL_BUDGET_FROZEN": "احفظ التغييرات كتوقع منقّح جديد. الميزانية الأصلية مجمّدة ولا يمكن تعديلها.",
+  "serverErrors.PLAN_NOT_FOUND": "أنشئ خطة نمو أو أضف بياناتها الأولية أولًا. لا توجد نسخة خطة بعد.",
+  "serverErrors.RANGE_TOO_LARGE": "اختر نطاقًا أقصر. تغطي لوحة المتابعة 60 شهرًا كحد أقصى في المرة الواحدة."
 }

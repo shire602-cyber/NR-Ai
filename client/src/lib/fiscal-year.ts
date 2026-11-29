@@ -3,6 +3,8 @@
  * company's `fiscalYearStartMonth` instead of assuming 1 Jan - 31 Dec.
  */
 
+import { uaeTodayAsLocalDate } from "./uae-calendar";
+
 function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
@@ -23,7 +25,7 @@ export interface FiscalYearRange {
 /** The fiscal year that contains `today` for a company whose year starts in `startMonth` (1-12). */
 export function fiscalYearContaining(
   startMonth: number | null | undefined,
-  today: Date = new Date()
+  today: Date = uaeTodayAsLocalDate()
 ): FiscalYearRange {
   const m = Number.isInteger(startMonth) && startMonth! >= 1 && startMonth! <= 12 ? startMonth! : 1;
   const y = today.getFullYear();
@@ -37,7 +39,7 @@ export function fiscalYearContaining(
  */
 export function lastEndedFiscalYear(
   startMonth: number | null | undefined,
-  today: Date = new Date()
+  today: Date = uaeTodayAsLocalDate()
 ): FiscalYearRange {
   const current = fiscalYearContaining(startMonth, today);
   const [y, m] = current.start.split("-").map(Number);
@@ -50,7 +52,7 @@ export function lastEndedFiscalYear(
  */
 export function fiscalYearToDate(
   startMonth: number | null | undefined,
-  today: Date = new Date()
+  today: Date = uaeTodayAsLocalDate()
 ): { startDate: string; endDate: string } {
   return {
     startDate: fiscalYearContaining(startMonth, today).start,

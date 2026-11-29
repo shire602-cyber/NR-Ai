@@ -1144,5 +1144,10 @@
   "serverErrors.GROWTH_CSV_TOO_LARGE": "The CSV is limited to 5,000 rows. Split the file and import it in parts.",
   "serverErrors.SYNC_UNEXPECTED": "This lead could not be synced because of an unexpected problem. It is queued so it can be replayed once.",
   "serverErrors.PAYMENT_REFERENCE_REUSED": "Use a new payment reference — this one was already recorded for a different company or amount.",
-  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "Add every covered company as a client of the firm first."
+  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "Add every covered company as a client of the firm first.",
+  "serverErrors.DUPLICATE_PLAN_CELL": "Remove the duplicate month and channel rows from the plan, then save it again.",
+  "serverErrors.INVALID_PLAN_CELL": "Correct the plan month, channel or amount that is not valid, then save it again.",
+  "serverErrors.ORIGINAL_BUDGET_FROZEN": "Save changes as a new revised forecast. The original budget is frozen and cannot be edited.",
+  "serverErrors.PLAN_NOT_FOUND": "Create or seed a growth plan first. No plan version exists yet.",
+  "serverErrors.RANGE_TOO_LARGE": "Choose a shorter range. The dashboard covers at most 60 months at a time."
 }

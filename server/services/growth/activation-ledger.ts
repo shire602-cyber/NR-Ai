@@ -21,6 +21,7 @@ import {
 } from "../../../shared/schema";
 import { createLogger } from "../../config/logger";
 import {
+  dubaiMonthRange,
   reduceEntityTimeline,
   rollForwardWindow,
   type EntityTimeline,
@@ -191,21 +192,6 @@ export function validateGrowthEvent(evt: GrowthEventInput): void {
   ) {
     throw new Error("amountFils must be a non-negative integer (fils)");
   }
-}
-
-// ─── Dubai month boundaries ────────────────────────────────────────────────
-
-/** [start, end) of a YYYY-MM month in Asia/Dubai (fixed UTC+4), as UTC instants. */
-export function dubaiMonthRange(month: string): { start: Date; end: Date } {
-  const m = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month);
-  if (!m) throw new Error("month must be YYYY-MM");
-  const y = Number(m[1]);
-  const mo = Number(m[2]);
-  const offsetMs = 4 * 3_600_000;
-  return {
-    start: new Date(Date.UTC(y, mo - 1, 1) - offsetMs),
-    end: new Date(Date.UTC(y, mo, 1) - offsetMs),
-  };
 }
 
 // ─── DB operations ──────────────────────────────────────────────────────────
@@ -419,6 +405,16 @@ export async function recordGrowthEventSafe(evt: GrowthEventInput): Promise<Reco
     );
     return null;
   }
+}
+
+/** One indexed lookup on idempotency_key: has this company's first-action evidence been recorded? */
+export async function hasFirstActionEvent(companyId: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: growthEntityEvents.id })
+    .from(growthEntityEvents)
+    .where(eq(growthEntityEvents.idempotencyKey, `first_action:${companyId}`))
+    .limit(1);
+  return Boolean(row);
 }
 
 /**

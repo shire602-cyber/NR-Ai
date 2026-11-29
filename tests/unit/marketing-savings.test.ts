@@ -45,7 +45,7 @@ describe("savings model", () => {
     expect(r.software).toEqual({
       theirsYearAed: 2520,
       oursYearAed: planPrice("professional", "yearly"),
-      diffAed: 1330,
+      diffAed: 1332,
     });
   });
 
@@ -69,9 +69,9 @@ describe("savings model", () => {
   it("keeps a negative software difference negative (Muhasib dearer)", () => {
     const zoho = computeSavings({ ...DEFAULTS, comparator: "zoho", plan: "enterprise" });
     expect(zoho.software.theirsYearAed).toBe(1134);
-    expect(zoho.software.diffAed).toBe(1134 - 2290);
+    expect(zoho.software.diffAed).toBe(1134 - 2988);
     expect(zoho.software.diffAed).toBeLessThan(0);
-    expect(computeSavings({ ...DEFAULTS, comparator: "sheet" }).software.diffAed).toBe(-1190);
+    expect(computeSavings({ ...DEFAULTS, comparator: "sheet" }).software.diffAed).toBe(-1188);
   });
 
   it("has no price for Xero and Other", () => {
@@ -156,8 +156,8 @@ describe("savings render", () => {
       "Annual subscription cost (VAT included)"
     );
     expect(byId("savings-theirs").textContent).toBe("AED 2,520");
-    expect(byId("savings-ours").textContent).toBe("AED 1,190");
-    expect(byId("savings-diff").textContent).toBe("Muhasib costs AED 1,330 less per year.");
+    expect(byId("savings-ours").textContent).toBe("AED 1,188");
+    expect(byId("savings-diff").textContent).toBe("Muhasib costs AED 1,332 less per year.");
     expect(container.querySelector("[aria-live=polite]")).not.toBeNull();
     expect(container.textContent).toContain("Estimate");
 
@@ -188,7 +188,7 @@ describe("savings render", () => {
     expect(byId("savings-software").textContent).toContain("US dollars");
     setValue(software, "zoho");
     expect(byId("savings-theirs").textContent).toBe("AED 1,134");
-    expect(byId("savings-diff").textContent).toBe("Muhasib costs AED 56 more per year.");
+    expect(byId("savings-diff").textContent).toBe("Muhasib costs AED 54 more per year.");
     expect(byId("savings-diff").getAttribute("data-tone")).toBe("more");
   });
 
@@ -243,7 +243,7 @@ describe("savings render", () => {
   it("renders Arabic with Western digits and Arabic copy", async () => {
     await mount("ar");
     expect(byId("savings-software").textContent).toContain("شاملة ضريبة القيمة المضافة");
-    expect(byId("savings-ours").textContent).toBe("1,190 درهم");
+    expect(byId("savings-ours").textContent).toBe("1,188 درهم");
     expect(container.querySelector("h2")?.textContent).toBe("كم ستوفّر عند الانتقال؟");
     expect(byId("savings-month").textContent).toBe("680 درهم");
     expect(byId("savings-hours").textContent).toBe("5.7 ساعة");

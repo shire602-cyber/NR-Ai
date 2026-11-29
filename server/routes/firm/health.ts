@@ -18,6 +18,7 @@ import {
   vatFilingRecordedFilter,
 } from "../../tax/vat-filing-filter";
 import { db } from "../../db";
+import { uaeOverdueCutoff } from "../../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../../reporting";
 import { getAccessibleCompanyIds } from "../../middleware/rbac";
 import {
@@ -76,6 +77,7 @@ export const handleGetFirmHealth = async (req: Request, res: Response) => {
   if (clientIds.length === 0) return res.json(emptyHealthPayload());
 
   const now = new Date();
+  const overdueCutoff = uaeOverdueCutoff(now);
 
   // Latest VAT return per company (subquery join)
   const latestVatSub = db
@@ -129,8 +131,8 @@ export const handleGetFirmHealth = async (req: Request, res: Response) => {
     .select({
       companyId: invoices.companyId,
       totalOutstanding: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') then ${invoices.total} else 0 end)`,
-      overdueAmount: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${now} then ${invoices.total} else 0 end)`,
-      overdueCount: sql<string>`count(*) filter (where ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${now})`,
+      overdueAmount: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${overdueCutoff} then ${invoices.total} else 0 end)`,
+      overdueCount: sql<string>`count(*) filter (where ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${overdueCutoff})`,
     })
     .from(invoices)
     .where(inArray(invoices.companyId, clientIds))
@@ -411,7 +413,7 @@ export const handleGetFirmOverview = async (req: Request, res: Response) => {
       and(
         inArray(vatReturns.companyId, clientIds),
         vatFilingOutstandingFilter,
-        lt(vatReturns.dueDate, now)
+        lt(vatReturns.dueDate, uaeOverdueCutoff(now))
       )
     )
     .groupBy(vatReturns.companyId);

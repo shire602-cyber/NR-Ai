@@ -1,3 +1,5 @@
+import { uaeToday } from "@shared/uae-date";
+
 /**
  * E2 (J3-r2): depreciation is dated at month end and never in the future (the server refuses a
  * month that has not ended with 422 DEPRECIATION_PERIOD_NOT_ENDED). These pick the default month
@@ -5,8 +7,9 @@
  */
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** Today's Dubai day (the business date), whatever the browser's time zone. */
 export function localIsoToday(now: Date = new Date()): string {
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return uaeToday(now);
 }
 
 export function depreciationPeriodEnd(year: number, month: number): string {

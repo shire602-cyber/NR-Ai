@@ -126,6 +126,13 @@ export const BACKUP_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   growth_entity_activations:
     "platform-internal growth ledger state derived from the event evidence",
   growth_company_classifications: "platform-internal growth classification",
+  growth_plan_versions:
+    "platform-internal founder plan inputs (original budget is frozen); not tenant data",
+  growth_plan_targets: "platform-internal founder plan targets per version",
+  growth_plan_capacity: "platform-internal founder capacity plan per version",
+  growth_entity_channels: "platform-internal acquisition channel attribution",
+  growth_month_snapshots:
+    "platform-internal frozen founder dashboard month snapshots used to measure drift",
 };
 
 /** Excluded by name pattern (tamper-evident audit tables added by other modules). */
