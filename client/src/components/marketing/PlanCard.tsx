@@ -8,11 +8,13 @@ import { formatMessage, useTranslation } from "@/lib/i18n";
 import { planContactHref } from "@/lib/planContact";
 import { signupPlanUrl } from "@/components/auth/signup-plan";
 import {
+  displayPrice,
   planAudienceKey,
   planNameKey,
   planPrice,
   yearlySaving,
   type BillingCycle,
+  type PaidPlan,
   type Plan,
 } from "./plans";
 
@@ -97,13 +99,26 @@ export function PlanCard({
   const { t, locale } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const featured = !!plan.featured;
-  const price = planPrice(plan, cycle);
-  const saving = yearlySaving(plan);
+  const price = displayPrice(plan, cycle);
+  // Only the three self-serve plans have a yearly saving to state; Free is 0 and Practice is quoted.
+  const paid = plan.id !== "free" && plan.id !== "practice" ? (plan as PaidPlan) : null;
   const Heading = headingLevel;
   const name = t[planNameKey(plan.id)];
 
   const defaultAction =
-    plan.cta === "contact" ? (
+    plan.cta === "register" ? (
+      <Button asChild variant="outline" className="h-10 w-full">
+        <Link href="/register" data-testid={`button-plan-${plan.id}`}>
+          {t["marketing.pricingStartFree"]}
+        </Link>
+      </Button>
+    ) : plan.cta === "quote" ? (
+      <Button asChild variant="outline" className="h-10 w-full">
+        <a href={planContactHref(name)} data-testid={`button-plan-${plan.id}`}>
+          {t["marketing.pricingGetQuote"]}
+        </a>
+      </Button>
+    ) : paid && plan.cta === "contact" ? (
       <>
         <Button asChild variant="outline" className={cn("h-10 w-full", featured && "border-0")}>
           <a href={planContactHref(name)} data-testid={`button-plan-${plan.id}`}>
@@ -111,20 +126,20 @@ export function PlanCard({
           </a>
         </Button>
         <Link
-          href={signupPlanUrl(plan.id, cycle)}
+          href={signupPlanUrl(paid.id, cycle)}
           className="mt-1 flex min-h-11 items-center justify-center text-small font-medium text-accent underline-offset-4 hover:underline"
           data-testid={`link-plan-trial-${plan.id}`}
         >
           {t["marketing.pricingOrStartTrial"]}
         </Link>
       </>
-    ) : (
+    ) : paid ? (
       <Button asChild variant={featured ? "default" : "outline"} className="h-10 w-full">
-        <Link href={signupPlanUrl(plan.id, cycle)} data-testid={`button-plan-${plan.id}`}>
+        <Link href={signupPlanUrl(paid.id, cycle)} data-testid={`button-plan-${plan.id}`}>
           {t["marketing.startFreeTrial"]}
         </Link>
       </Button>
-    );
+    ) : null;
 
   const extra = plan.bulletKeys.length > 4;
 
@@ -161,21 +176,39 @@ export function PlanCard({
       >
         {t[planAudienceKey(plan.id)]}
       </p>
-      <PlanPrice amount={price} inverse={featured} cycle={cycle} className="mt-4" />
+      {price === null ? (
+        // Practice: an assisted sale. No figure is published, so none is shown or invented.
+        <p
+          className="mk-tier__price mt-4 text-[1.75rem] font-semibold leading-[3rem]"
+          data-testid={`price-quote-${plan.id}`}
+        >
+          {t["marketing.pricingCustomQuote"]}
+        </p>
+      ) : (
+        <PlanPrice amount={price} inverse={featured} cycle={cycle} className="mt-4" />
+      )}
       <p
         className={cn(
           "mk-tier__billed mt-1 min-h-4 text-caption",
           featured ? "text-surface-inverse-muted" : "text-muted-foreground"
         )}
+        data-testid={`billed-${plan.id}`}
       >
-        {formatMessage(t[cycle === "yearly" ? "marketing.prYearlySaves" : "marketing.prOrYearly"], {
-          amount: formatMoneyText(
-            cycle === "yearly" ? saving : planPrice(plan, "yearly"),
-            "AED",
-            locale,
-            { fractionDigits: 0 }
-          ),
-        })}
+        {paid
+          ? formatMessage(
+              t[cycle === "yearly" ? "marketing.prYearlySaves" : "marketing.prOrYearly"],
+              {
+                amount: formatMoneyText(
+                  cycle === "yearly" ? yearlySaving(paid) : planPrice(paid, "yearly"),
+                  "AED",
+                  locale,
+                  { fractionDigits: 0 }
+                ),
+              }
+            )
+          : plan.id === "free"
+            ? t["marketing.pricingFreeNote"]
+            : t["marketing.pricingQuoteNote"]}
       </p>
       <div className="mt-5">{action ?? defaultAction}</div>
       {compact ? null : (

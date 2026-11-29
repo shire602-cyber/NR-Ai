@@ -58,8 +58,13 @@ const text = () => (container.textContent ?? "").replace(/\s+/g, " ");
 
 describe("[WP-B] plan data", () => {
   it("reads yearly prices from the shared plan module (never hard-coded)", async () => {
-    const { PLANS, COMPARE_GROUPS, planPrice, yearlySaving, YEARLY_SAVE_PERCENT } =
-      await import("../../client/src/components/marketing/plans");
+    const {
+      PAID_PLANS: PLANS,
+      COMPARE_GROUPS,
+      planPrice,
+      yearlySaving,
+      YEARLY_SAVE_PERCENT,
+    } = await import("../../client/src/components/marketing/plans");
     const shared = await import("../../shared/plans");
     expect(PLANS.map((p) => p.id)).toEqual([...shared.PAID_PLAN_IDS]);
     for (const plan of PLANS) {

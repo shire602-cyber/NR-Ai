@@ -236,10 +236,10 @@ describe.each(["en", "ar"] as const)("Settings > Billing, chosen plan (%s)", (lo
     expect(q("subscription-chosen-plan")).toBeNull();
   });
 
-  it("after the trial the chosen card offers Activate and the page explains that access is locked", async () => {
+  it("after the trial the chosen card offers Activate and the page says the Free package applies", async () => {
     sub.state = trialState_({
-      planState: "expired",
-      entitlement: { state: "expired", planId: null, storedPlanId: "free", features: {} },
+      planState: "free",
+      entitlement: { state: "free", planId: "free", storedPlanId: "free", features: {} },
       trial: trialState(new Date(Date.now() - 30 * 86400_000)),
     });
     await renderSubscription();

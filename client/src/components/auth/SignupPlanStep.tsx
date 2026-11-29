@@ -9,20 +9,19 @@ import {
   BILLING_CYCLES,
   YEARLY_SAVE_PERCENT,
   type BillingCycle,
-  type PlanId,
 } from "@/components/marketing/plans";
 import { formatDate } from "@/lib/format-date";
 import { formatAmountDigits, formatMoneyText } from "@/lib/format-money";
 import { formatMessage, useTranslation } from "@/lib/i18n";
-import { TRIAL_LIMITS } from "@shared/plans";
+import { TRIAL_LIMITS, type PaidPlanId } from "@shared/plans";
 import { TRIAL_DAYS } from "@shared/trial";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface SignupPlanStepProps {
-  planId: PlanId;
+  planId: PaidPlanId;
   cycle: BillingCycle;
-  onPlanChange: (id: PlanId) => void;
+  onPlanChange: (id: PaidPlanId) => void;
   onCycleChange: (c: BillingCycle) => void;
   onContinue: () => void;
 }

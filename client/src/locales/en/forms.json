@@ -384,7 +384,7 @@
   "forms.accountGroupFixedAssets": "Fixed assets",
   "forms.accountGroupOtherAssets": "Other assets",
   "forms.serverErrors.PLAN_REQUIRED": "Your free trial has ended. Choose and activate a paid plan to make changes. Your data is saved.",
-  "forms.serverErrors.USAGE_LIMIT_REACHED_invoices": "This month's invoice limit on your plan is used up. Upgrade for unlimited invoices.",
+  "forms.serverErrors.USAGE_LIMIT_REACHED_invoices": "This month's invoice limit on your plan is used up. Upgrade to create more invoices.",
   "forms.serverErrors.USAGE_LIMIT_REACHED_receipts": "This month's receipt limit on your plan is used up. Upgrade for unlimited receipts.",
   "forms.serverErrors.USAGE_LIMIT_REACHED_ai_calls": "This month's AI credits on your plan are used up. Upgrade for more.",
   "forms.serverErrors.NUMBERING_BELOW_ISSUED": "The next number must be above the last number issued.",
@@ -496,5 +496,6 @@
   "forms.serverErrors.PLAN_ALREADY_ACTIVE": "This company is already on a paid plan.",
   "forms.serverErrors.FIRM_BILLED": "This company is billed through your accounting firm.",
   "forms.serverErrors.NO_PLAN_CHOSEN": "Choose a plan first.",
-  "forms.serverErrors.CHECKOUT_AVAILABLE": "Online checkout is available: activate your plan there."
+  "forms.serverErrors.CHECKOUT_AVAILABLE": "Online checkout is available: activate your plan there.",
+  "forms.serverErrors.INVOICE_LIMIT_REACHED": "You have used all the invoices your plan allows this month. Upgrade your plan or wait for next month to create more."
 }

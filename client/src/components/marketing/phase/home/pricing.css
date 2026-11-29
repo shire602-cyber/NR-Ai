@@ -4,6 +4,9 @@
  * every card, the middle (Professional) card lifted, and the plan matrix table.
  */
 .phase-site .mz-price .phase-plan-grid {
+  /* Five packages (Free, Starter, Professional, Enterprise, Practice): five across on wide screens,
+     wrapping to fewer columns and a single column on a phone, never a horizontal scroll. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 232px), 1fr));
   align-items: stretch;
   gap: clamp(14px, 2vw, 24px);
   margin-block: 0;

@@ -6,7 +6,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { PLAN_DEFINITIONS, TRIAL_LIMITS } from "../../shared/plans";
+import { ALL_PLAN_DEFINITIONS, TRIAL_LIMITS } from "../../shared/plans";
 import { isEnglishLine } from "../e2e/lib/latin-text.mjs";
 import enMarketingBase from "../../client/src/locales/en/marketing.json";
 import arMarketingBase from "../../client/src/locales/ar/marketing.json";
@@ -111,15 +111,21 @@ const pricing = async (locale: "en" | "ar") => {
 describe.each(["en", "ar"] as const)("%s", (locale) => {
   const catalog = catalogs[locale] as Record<string, string>;
 
-  it("shows three plan cards with the e-invoicing badge and the prices from shared/plans.ts", async () => {
+  it("shows five package cards with the e-invoicing badge and the prices from shared/plans.ts", async () => {
     await render(locale, "", () => pricing(locale));
     const section = container.querySelector('section#pricing[data-testid="section-pricing"]');
     expect(section).not.toBeNull();
     const cards = [...container.querySelectorAll('[data-testid^="card-plan-"]')];
-    expect(cards).toHaveLength(3);
-    for (const plan of PLAN_DEFINITIONS) {
+    expect(cards).toHaveLength(5);
+    for (const plan of ALL_PLAN_DEFINITIONS) {
       const card = container.querySelector(`[data-testid="card-plan-${plan.id}"]`)!;
-      expect(card.textContent).toContain(String(plan.monthlyPrice));
+      if (plan.monthlyPrice === null) {
+        // Practice: a quote, never a figure.
+        expect(card.textContent).toContain(catalog["marketing.pricingCustomQuote"]);
+        expect(card.querySelector(".mk-tier__price strong")).toBeNull();
+      } else {
+        expect(card.textContent).toContain(String(plan.monthlyPrice));
+      }
       const badge = container.querySelector(`[data-testid="badge-einvoicing-${plan.id}"]`);
       expect(badge?.textContent).toBe(catalog["marketing.hxPriceBadge"]);
       expect(badge?.parentElement?.contains(card)).toBe(true);
@@ -239,18 +245,18 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
       await import("../../client/src/components/marketing/phase/pages/PricingPage");
     await render(locale, "/pricing", async () => createElement(PricingPage, sectionProps(locale)));
     const page = container.querySelector('[data-testid="pricing-page"]')!;
-    expect(page.querySelectorAll('[data-testid^="card-plan-"]')).toHaveLength(3);
+    expect(page.querySelectorAll('[data-testid^="card-plan-"]')).toHaveLength(5);
     const matrix = page.querySelector('table[data-testid="plan-matrix"]')!;
     expect(matrix).not.toBeNull();
-    expect(matrix.querySelectorAll("thead th[data-plan]")).toHaveLength(3);
+    expect(matrix.querySelectorAll("thead th[data-plan]")).toHaveLength(5);
     // E-invoicing: included on every plan.
     const einvoicing = matrix.querySelector(
       'tr[data-row="marketing.prEveryEinvoiceTitle"]'
     ) as HTMLElement;
-    expect(einvoicing.querySelectorAll("td .mz-price-yes")).toHaveLength(3);
+    expect(einvoicing.querySelectorAll("td .mz-price-yes")).toHaveLength(5);
     // Gated rows come from the shared plan matrix: fixed assets start above Starter.
     const fixedAssets = matrix.querySelector('tr[data-row="marketing.prRowFixedAssets"]')!;
-    expect(fixedAssets.querySelectorAll("td .mz-price-yes").length).toBeLessThan(3);
+    expect(fixedAssets.querySelectorAll("td .mz-price-yes").length).toBeLessThan(5);
     // The competitor table (prices, sources) is on the /compare pages; here a strip links to them.
     expect(page.querySelector('[data-testid="section-compare"]')).toBeNull();
     expect(page.querySelector("[data-column]")).toBeNull();
@@ -316,18 +322,18 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
     const yearly = page.querySelector('[data-testid="billing-cycle-yearly"]') as HTMLElement;
     expect(monthly).not.toBeNull();
     expect(yearly).not.toBeNull();
-    expect(prices()).toEqual(["49", "129", "299"]);
+    expect(prices()).toEqual(["0", "49", "129", "299"]);
     expect(hrefs().every((href) => href && !/cycle=yearly/.test(href))).toBe(true);
 
     await act(async () => yearly.click());
-    expect(prices()).toEqual(["468", "1188", "2988"]);
+    expect(prices()).toEqual(["0", "468", "1188", "2988"]);
     expect(
       hrefs().map((href) => /plan=(starter|professional|enterprise)/.test(href ?? ""))
     ).toEqual([true, true, true]);
     expect(hrefs().every((href) => /cycle=yearly/.test(href ?? ""))).toBe(true);
 
     await act(async () => monthly.click());
-    expect(prices()).toEqual(["49", "129", "299"]);
+    expect(prices()).toEqual(["0", "49", "129", "299"]);
   });
 
   it("links the full plan comparison to #plan-matrix on the current page in the current language", async () => {

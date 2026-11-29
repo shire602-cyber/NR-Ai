@@ -69,18 +69,20 @@ describe("WQ7 public plans", () => {
     expect(r.body.cycles).toEqual(["monthly", "yearly"]);
     expect(r.body.trial).toEqual({ days: 14, planId: "enterprise", cardRequired: false });
     const prices = Object.fromEntries(
-      r.body.plans.map((p: { id: string; pricing: { monthly: number; yearly: number } }) => [
+      r.body.plans.map((p: { id: string; pricing: { monthly: number; yearly: number } | null }) => [
         p.id,
-        [p.pricing.monthly, p.pricing.yearly],
+        p.pricing ? [p.pricing.monthly, p.pricing.yearly] : null,
       ])
     );
     expect(prices).toEqual({
+      free: [0, 0],
       starter: [49, 468],
       professional: [129, 1188],
       enterprise: [299, 2988],
+      practice: null,
     });
     for (const p of r.body.plans) expect(p.limits.maxUsers).toBe(-1);
-    expect(JSON.stringify(r.body)).not.toMatch(/quarter|"free"/i);
+    expect(JSON.stringify(r.body)).not.toMatch(/quarter/i);
   });
 });
 

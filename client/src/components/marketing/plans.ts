@@ -7,31 +7,39 @@
  * (tests/unit/commercial-plan-matrix.test.ts).
  */
 import {
+  ALL_PLAN_DEFINITIONS,
   BILLING_CYCLES as SHARED_CYCLES,
-  PLAN_DEFINITIONS,
   UNLIMITED,
   MAX_YEARLY_SAVING_PERCENT,
+  isPaidPlanId,
   yearlySavingAed,
   planIncludes,
+  packagePrice,
   planPrice as sharedPlanPrice,
   type BillingCycle as SharedCycle,
   type PaidPlanId,
   type PlanFeature,
+  type PlanId as SharedPlanId,
   type PlanLimits,
 } from "@shared/plans";
 
-export type PlanId = PaidPlanId;
+/** All five packages: free, starter, professional, enterprise, practice. */
+export type PlanId = SharedPlanId;
 export type BillingCycle = SharedCycle;
 
 export const BILLING_CYCLES: readonly BillingCycle[] = SHARED_CYCLES;
 
 export interface Plan {
   id: PlanId;
-  /** Price per month in AED when billed monthly. */
-  monthlyPrice: number;
+  /** Price per month in AED when billed monthly; 0 for Free; null for Practice (a quote). */
+  monthlyPrice: number | null;
   featured?: boolean;
-  /** "trial" opens a workspace (/register); "contact" writes to us. */
-  cta: "trial" | "contact";
+  /**
+   * "register" opens a Free workspace (/register), "trial" starts the trial of a paid plan,
+   * "contact" writes to us (with the trial as a second link), "quote" is the Practice assisted
+   * sale (no published price, no checkout).
+   */
+  cta: "register" | "trial" | "contact" | "quote";
   /** Catalog key of the "Everything in X, plus" lead-in above the bullets (upper tiers). */
   inheritsKey?: string;
   /** Five short differentiators, limits first (an equal count keeps the row free of blank blocks). */
@@ -39,6 +47,25 @@ export interface Plan {
 }
 
 const COPY: Record<PlanId, Pick<Plan, "inheritsKey" | "bulletKeys">> = {
+  free: {
+    bulletKeys: [
+      "marketing.prFreeB1",
+      "marketing.prFreeB2",
+      "marketing.prFreeB3",
+      "marketing.prFreeB4",
+      "marketing.prFreeB5",
+    ],
+  },
+  practice: {
+    inheritsKey: "marketing.prInheritsEnt",
+    bulletKeys: [
+      "marketing.prPracticeB1",
+      "marketing.prPracticeB2",
+      "marketing.prPracticeB3",
+      "marketing.prPracticeB4",
+      "marketing.prPracticeB5",
+    ],
+  },
   starter: {
     bulletKeys: [
       "marketing.prStarterB1u",
@@ -70,7 +97,8 @@ const COPY: Record<PlanId, Pick<Plan, "inheritsKey" | "bulletKeys">> = {
   },
 };
 
-export const PLANS: readonly Plan[] = PLAN_DEFINITIONS.map((p) => ({
+/** Every package, in display order. The pricing page, the homepage strip and the comparison read this. */
+export const PLANS: readonly Plan[] = ALL_PLAN_DEFINITIONS.map((p) => ({
   id: p.id,
   monthlyPrice: p.monthlyPrice,
   featured: p.featured,
@@ -78,17 +106,30 @@ export const PLANS: readonly Plan[] = PLAN_DEFINITIONS.map((p) => ({
   ...COPY[p.id],
 }));
 
+/** A package with a published price and an online checkout. */
+export type PaidPlan = Plan & { id: PaidPlanId; monthlyPrice: number };
+
+/** Self-serve paid plans only: sign-up, plan choice and checkout never offer Free or Practice. */
+export const PAID_PLANS: readonly PaidPlan[] = PLANS.filter((p): p is PaidPlan =>
+  isPaidPlanId(p.id)
+);
+
 /** Catalog keys per plan: name and one-line audience. */
 export const planNameKey = (id: PlanId) => `marketing.prPlan_${id}`;
 export const planAudienceKey = (id: PlanId) => `marketing.prAudience_${id}`;
 
-/** Price for the billing period: a month's, or a year's (its own explicit price). */
-export function planPrice(plan: Plan, cycle: BillingCycle): number {
+/** Price for the billing period: a month's, or a year's (its own explicit price). Paid plans only. */
+export function planPrice(plan: PaidPlan, cycle: BillingCycle): number {
   return sharedPlanPrice(plan.id, cycle);
 }
 
+/** Price shown on a card: AED amount, 0 for Free, null for Practice (no published price). */
+export function displayPrice(plan: Plan, cycle: BillingCycle): number | null {
+  return packagePrice(plan.id, cycle);
+}
+
 /** What paying a year up front saves against twelve monthly payments, in AED. */
-export function yearlySaving(plan: Plan): number {
+export function yearlySaving(plan: PaidPlan): number {
   return yearlySavingAed(plan.id);
 }
 
@@ -121,7 +162,7 @@ export interface CompareGroup {
   rows: CompareRow[];
 }
 
-const IDS = PLAN_DEFINITIONS.map((p) => p.id);
+const IDS = ALL_PLAN_DEFINITIONS.map((p) => p.id);
 
 const gated = (key: string, gate: PlanFeature, noteKey?: string): CompareRow => ({
   key,
@@ -139,7 +180,7 @@ const limited = (
   limit,
   ...opts,
   cells: Object.fromEntries(
-    PLAN_DEFINITIONS.map((p) => {
+    ALL_PLAN_DEFINITIONS.map((p) => {
       const v = p.limits[limit];
       if (v === UNLIMITED) return [p.id, "marketing.prValUnlimited"];
       return [p.id, opts.unit === "gb" ? Math.round(v / 1024) : v];

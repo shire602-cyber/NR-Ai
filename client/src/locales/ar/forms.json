@@ -384,7 +384,7 @@
   "forms.accountGroupFixedAssets": "الأصول الثابتة",
   "forms.accountGroupOtherAssets": "أصول أخرى",
   "forms.serverErrors.PLAN_REQUIRED": "انتهت تجربتك المجانية. اختر خطة مدفوعة وفعّلها لإجراء تغييرات. بياناتك محفوظة.",
-  "forms.serverErrors.USAGE_LIMIT_REACHED_invoices": "استُخدم حد الفواتير الشهري في خطتك. قم بالترقية لفواتير بلا حد.",
+  "forms.serverErrors.USAGE_LIMIT_REACHED_invoices": "استُخدم حد الفواتير الشهري في خطتك. قم بالترقية لإنشاء المزيد من الفواتير.",
   "forms.serverErrors.USAGE_LIMIT_REACHED_receipts": "استُخدم حد الإيصالات الشهري في خطتك. قم بالترقية لإيصالات بلا حد.",
   "forms.serverErrors.USAGE_LIMIT_REACHED_ai_calls": "استُخدمت أرصدة الذكاء الاصطناعي لهذا الشهر في خطتك. قم بالترقية للمزيد.",
   "forms.serverErrors.NUMBERING_BELOW_ISSUED": "يجب أن يكون الرقم التالي أكبر من آخر رقم صادر.",
@@ -496,5 +496,6 @@
   "forms.serverErrors.PLAN_ALREADY_ACTIVE": "هذه الشركة على خطة مدفوعة بالفعل.",
   "forms.serverErrors.FIRM_BILLED": "تتم فوترة هذه الشركة عبر مكتب المحاسبة الخاص بك.",
   "forms.serverErrors.NO_PLAN_CHOSEN": "اختر خطة أولًا.",
-  "forms.serverErrors.CHECKOUT_AVAILABLE": "الدفع عبر الإنترنت متاح: فعّل خطتك من هناك."
+  "forms.serverErrors.CHECKOUT_AVAILABLE": "الدفع عبر الإنترنت متاح: فعّل خطتك من هناك.",
+  "forms.serverErrors.INVOICE_LIMIT_REACHED": "استخدمت كل الفواتير التي تسمح بها خطتك هذا الشهر. رقِّ خطتك أو انتظر الشهر القادم لإنشاء المزيد."
 }

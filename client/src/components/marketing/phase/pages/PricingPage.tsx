@@ -9,8 +9,8 @@ import {
   COMPARE_GROUPS,
   PLANS,
   YEARLY_SAVE_PERCENT,
+  displayPrice,
   planNameKey,
-  planPrice,
   type BillingCycle,
   type Cell,
   type CompareGroup,
@@ -83,7 +83,10 @@ function MatrixCell({
 }
 
 /** Plans by feature, from the real entitlements. */
-export function FeatureMatrix({ locale }: Pick<LegacySectionProps, "locale">) {
+export function FeatureMatrix({
+  locale,
+  cycle = "monthly",
+}: Pick<LegacySectionProps, "locale"> & { cycle?: BillingCycle }) {
   const text = useMarketingText(locale);
   return (
     <section
@@ -114,12 +117,14 @@ export function FeatureMatrix({ locale }: Pick<LegacySectionProps, "locale">) {
                     data-featured={plan.featured ? "true" : undefined}
                   >
                     {text(keyOf(planNameKey(plan.id)))}
-                    <small>
-                      {text("prPerMonthShort", {
-                        amount: formatMoneyText(planPrice(plan, "monthly"), "AED", locale, {
-                          fractionDigits: 0,
-                        }),
-                      })}
+                    <small data-testid={`matrix-price-${plan.id}`}>
+                      {displayPrice(plan, cycle) === null
+                        ? text("pricingCustomQuote")
+                        : text(cycle === "yearly" ? "prPerYearShort" : "prPerMonthShort", {
+                            amount: formatMoneyText(displayPrice(plan, cycle) ?? 0, "AED", locale, {
+                              fractionDigits: 0,
+                            }),
+                          })}
                     </small>
                   </th>
                 ))}
@@ -216,7 +221,7 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
           </p>
         </div>
       </section>
-      <FeatureMatrix locale={locale} />
+      <FeatureMatrix locale={locale} cycle={cycle} />
       <SwitchStrip base={base} locale={locale} />
       <Faq base={base} locale={locale} tr={tr} />
     </div>

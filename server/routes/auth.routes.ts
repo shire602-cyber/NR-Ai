@@ -81,7 +81,11 @@ import {
   type SignupPlanChoice,
 } from "../../shared/validators/plans";
 import { recordSignupReferral } from "../services/referral-signup";
-import { freezeTrialEnd, recordPlanChoice } from "../services/billing/plan-choice";
+import {
+  freezeTrialEnd,
+  readChoiceForUser,
+  recordPlanChoice,
+} from "../services/billing/plan-choice";
 import { getCapability } from "../../shared/capabilities";
 import type { User } from "../../shared/schema";
 import { createDefaultAccountsForCompany } from "../defaultChartOfAccounts";
@@ -1558,7 +1562,8 @@ export function registerAuthRoutes(app: Express): void {
         });
       }
       await auditSecurityEvent(req, "auth.email_verified", result.userId, {});
-      res.json({ verified: true });
+      // A1: hand back the plan and cycle chosen at sign-up so the confirmation screen shows it again.
+      res.json({ verified: true, chosenPlan: await readChoiceForUser(result.userId) });
     })
   );
 

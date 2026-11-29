@@ -189,6 +189,25 @@ export interface EInvoiceReadiness {
     environment: string | null;
     reason: "no_provider" | "test_provider" | "legal_entity_not_active" | null;
   };
+  /** A1: live-activation onboarding state with the one next step (never blank, never an error). */
+  activation?: {
+    state:
+      | "no_provider"
+      | "not_connected"
+      | "reserved"
+      | "pending"
+      | "active"
+      | "inactive"
+      | "unknown";
+    nextStep:
+      | "connect_provider"
+      | "complete_emaratax"
+      | "wait_for_provider"
+      | "relink_provider"
+      | "contact_support"
+      | null;
+    fixHref: string;
+  };
   items: Array<{
     key:
       | "scope"

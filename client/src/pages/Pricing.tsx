@@ -31,7 +31,7 @@ import {
   PLANS,
   YEARLY_SAVE_PERCENT,
   planNameKey,
-  planPrice,
+  displayPrice,
   type BillingCycle,
   type Cell,
   type CompareRow,
@@ -103,7 +103,8 @@ function CellValue({ cell, unit }: { cell: Cell; unit?: CompareRow["unit"] }) {
 function PriceShort({ id, cycle }: { id: PlanId; cycle: BillingCycle }) {
   const { t, locale } = useTranslation();
   const plan = PLANS.find((p) => p.id === id)!;
-  const price = planPrice(plan, cycle);
+  const price = displayPrice(plan, cycle);
+  if (price === null) return <small>{t["marketing.pricingCustomQuote"]}</small>;
   return (
     <small>
       {formatMessage(

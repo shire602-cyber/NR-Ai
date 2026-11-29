@@ -16,10 +16,10 @@ import { apiRequest } from "@/lib/queryClient";
 import { PAID_PLAN_IDS, TRIAL_LIMITS } from "@shared/plans";
 import { TRIAL_DAYS } from "@shared/trial";
 
-type Choice = (typeof PAID_PLAN_IDS)[number] | "none";
+type Choice = (typeof PAID_PLAN_IDS)[number] | "practice" | "none";
 
 interface PlanDetail {
-  state: "trial" | "active" | "expired" | "firm";
+  state: "trial" | "active" | "free" | "firm";
   planId: string | null;
   trialEndsAt: string | null;
   chosenPlan: {
@@ -32,7 +32,7 @@ interface PlanDetail {
 }
 
 interface PlanResult {
-  state: "trial" | "active" | "expired" | null;
+  state: "trial" | "active" | "free" | null;
   planId: string | null;
   storedPlanId: string;
   trialEndsAt: string | null;
@@ -143,6 +143,7 @@ export function AdminPlanControl({ companyId }: { companyId: string }) {
                   {t[`marketing.prPlan_${id}`]}
                 </SelectItem>
               ))}
+              <SelectItem value="practice">{t["marketing.prPlan_practice"]}</SelectItem>
               <SelectItem value="none">{t["adminConsole.planNone"]}</SelectItem>
             </SelectContent>
           </Select>
