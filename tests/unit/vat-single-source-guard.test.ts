@@ -148,7 +148,7 @@ const KNOWN_FINDINGS: Record<string, string> = {
   "server/services/firm-vat-workspace.service.ts":
     "T-086 workpaper totals derive Box 14 outside the engine (box12 - box13 over approved workpaper rows).",
   "server/services/vat-autopilot.service.ts":
-    "T-086 follow-up: the autopilot recomputes box14PayableTax as box12 - box13 on its working boxes instead of reading the engine's Box 14.",
+    "T-088: the autopilot recomputes box14PayableTax as box12 - box13 on its working boxes instead of reading the engine's Box 14.",
 };
 
 describe("VAT single source guard (T-060)", () => {

@@ -373,26 +373,15 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
     );
     const r = draft.rows[0];
     if (r && String(r.d) >= today && String(r.d) <= to) {
-      const box14 = r.box14_payable_tax === null ? null : Number(r.box14_payable_tax);
-      if (box14 !== null && Number.isFinite(box14)) {
-        // The draft return's own Box 14: only a positive payable is a payment, attributed to it.
-        if (box14 > 0) {
-          out.push({
-            kind: "vat",
-            date: String(r.d),
-            amount: -aed(fils(box14)),
-            description: "VAT return payment (latest draft return)",
-            sourceId: String(r.id),
-          });
-        }
-      } else if (vatAccountBalanceFils > 0) {
-        // No Box 14 on the draft: fall back to the ledger VAT account balance, not attributed.
+      // The draft return's own Box 14 (NOT NULL column): only a positive payable is a payment.
+      const box14 = Number(r.box14_payable_tax);
+      if (Number.isFinite(box14) && box14 > 0) {
         out.push({
           kind: "vat",
           date: String(r.d),
-          amount: -aed(vatAccountBalanceFils),
-          description: "VAT return payment",
-          note: "Amount = current VAT payable balance in the ledger",
+          amount: -aed(fils(box14)),
+          description: "VAT return payment (latest draft return)",
+          sourceId: String(r.id),
         });
       }
     }
