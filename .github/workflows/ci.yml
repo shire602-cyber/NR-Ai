@@ -242,6 +242,9 @@ jobs:
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8080/ -o /dev/null
           npm run e2e:firm-site
 
+      - name: Accessibility crawl (axe, serious and critical)
+        run: npm run e2e:a11y
+
       - name: Server log on failure
         if: failure()
         run: tail -100 /tmp/server.log || true

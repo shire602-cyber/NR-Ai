@@ -35,6 +35,21 @@ import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 
+function ConsolidatedTotal({
+  report,
+  amount,
+}: {
+  report: { totalsTranslated: boolean; currency: string };
+  amount: number | null;
+}) {
+  // Mixed base currencies are not summed on the client; show a dash, the notice explains why.
+  return report.totalsTranslated !== false && amount !== null ? (
+    <Money amount={amount} currency={report.currency} />
+  ) : (
+    <span>-</span>
+  );
+}
+
 export default function CloseTab() {
   const { t, locale } = useTranslation();
   const {
@@ -58,8 +73,14 @@ export default function CloseTab() {
   } = useReportsPageContext();
   return (
     <>
-      <SecondaryQueryError error={secondaryLoadErrors.monthEndCloseStatus} testId="close-tab-month-end-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.consolidatedStatements} testId="close-tab-consolidated-statements-error" />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.monthEndCloseStatus}
+        testId="close-tab-month-end-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.consolidatedStatements}
+        testId="close-tab-consolidated-statements-error"
+      />
       <div
         className={reportSectionClass(
           ["month-end-close-status", "audit-trail", "consolidated-statements"],
@@ -432,30 +453,45 @@ export default function CloseTab() {
                     {consolidatedStatementsReport.entityCount}
                   </div>
                 </div>
-                <div className="rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">
-                    <T k="reportCenter.revenue" />
+                {serverGroupConsolidation ? null : (
+                  <div className="rounded-md border p-3">
+                    <div className="text-xs text-muted-foreground">
+                      <T k="reportCenter.revenue" />
+                    </div>
+                    <div className="tabular-nums text-xl font-semibold">
+                      <ConsolidatedTotal
+                        report={consolidatedStatementsReport}
+                        amount={consolidatedStatementsReport.totalRevenue}
+                      />
+                    </div>
                   </div>
-                  <div className="tabular-nums text-xl font-semibold">
-                    <Money amount={consolidatedStatementsReport.totalRevenue} currency={"AED"} />
+                )}
+                {serverGroupConsolidation ? null : (
+                  <div className="rounded-md border p-3">
+                    <div className="text-xs text-muted-foreground">
+                      <T k="reportCenter.netProfit2" />
+                    </div>
+                    <div className="tabular-nums text-xl font-semibold">
+                      <ConsolidatedTotal
+                        report={consolidatedStatementsReport}
+                        amount={consolidatedStatementsReport.netProfit}
+                      />
+                    </div>
                   </div>
-                </div>
-                <div className="rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">
-                    <T k="reportCenter.netProfit2" />
+                )}
+                {serverGroupConsolidation ? null : (
+                  <div className="rounded-md border p-3">
+                    <div className="text-xs text-muted-foreground">
+                      <T k="reportCenter.assets" />
+                    </div>
+                    <div className="tabular-nums text-xl font-semibold">
+                      <ConsolidatedTotal
+                        report={consolidatedStatementsReport}
+                        amount={consolidatedStatementsReport.totalAssets}
+                      />
+                    </div>
                   </div>
-                  <div className="tabular-nums text-xl font-semibold">
-                    <Money amount={consolidatedStatementsReport.netProfit} currency={"AED"} />
-                  </div>
-                </div>
-                <div className="rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">
-                    <T k="reportCenter.assets" />
-                  </div>
-                  <div className="tabular-nums text-xl font-semibold">
-                    <Money amount={consolidatedStatementsReport.totalAssets} currency={"AED"} />
-                  </div>
-                </div>
+                )}
                 <div className="rounded-md border p-3">
                   <div className="text-xs text-muted-foreground">
                     <T k="reportCenter.reviewItems" />
@@ -466,6 +502,14 @@ export default function CloseTab() {
                 </div>
               </div>
 
+              {consolidatedStatementsReport.totalsNotice && !serverGroupConsolidation ? (
+                <div
+                  role="status"
+                  className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
+                >
+                  {consolidatedStatementsReport.totalsNotice}
+                </div>
+              ) : null}
               <div className="flex flex-wrap items-center gap-2">
                 <Badge
                   variant={consolidatedStatementsReport.reviewCount > 0 ? "warning" : "success"}
@@ -515,13 +559,13 @@ export default function CloseTab() {
                           </TableCell>
                           <TableCell>{reportCodeLabel(row.companyType)}</TableCell>
                           <TableCell data-numeric>
-                            <Money amount={row.revenue} currency={"AED"} />
+                            <Money amount={row.revenue} currency={row.baseCurrency} />
                           </TableCell>
                           <TableCell data-numeric>
-                            <Money amount={row.netProfit} currency={"AED"} />
+                            <Money amount={row.netProfit} currency={row.baseCurrency} />
                           </TableCell>
                           <TableCell data-numeric>
-                            <Money amount={row.assets} currency={"AED"} />
+                            <Money amount={row.assets} currency={row.baseCurrency} />
                           </TableCell>
                           <TableCell>
                             <Badge variant={consolidatedStatusVariant(row.status)} dot>
