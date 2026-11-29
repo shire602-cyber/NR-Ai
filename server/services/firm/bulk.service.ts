@@ -770,6 +770,25 @@ export async function representativePeriodScope(
   return { kind: "frozen", group: scope ?? null };
 }
 
+export type VatClosureRead = Awaited<ReturnType<typeof listVatClosures>>;
+
+/**
+ * T-100: one `listVatClosures` read per company and period, shared by `groupCoverageForPeriod` and
+ * `doubleFilingGroupOwners` (create one per request). Concurrent callers share the same promise.
+ */
+export function createVatClosureReader() {
+  const reads = new Map<string, Promise<VatClosureRead>>();
+  return (companyId: string, p: { from: string; to: string }): Promise<VatClosureRead> => {
+    const key = `${companyId.toLowerCase()}|${p.from}|${p.to}`;
+    let read = reads.get(key);
+    if (!read) {
+      read = listVatClosures(db, companyId, p.from, p.to);
+      reads.set(key, read);
+    }
+    return read;
+  };
+}
+
 /**
  * T-098: the owners (lower-case company ids) of authorised VAT group returns that cover some of
  * the same days as the company's OWN closed return in the period. Read from `listVatClosures` (the
@@ -780,9 +799,10 @@ export async function representativePeriodScope(
  */
 export async function doubleFilingGroupOwners(
   companyId: string,
-  p: { from: string; to: string }
+  p: { from: string; to: string },
+  closureRead?: VatClosureRead
 ): Promise<Set<string>> {
-  const { closures } = await listVatClosures(db, companyId, p.from, p.to);
+  const { closures } = closureRead ?? (await listVatClosures(db, companyId, p.from, p.to));
   const own = closures.filter((c) => c.ownReturn);
   const owners = new Set<string>();
   if (own.length === 0) return owners;
@@ -820,7 +840,8 @@ const MAX_COVERAGE_DAYS = 800;
  */
 export async function groupCoverageForPeriod(
   companyId: string,
-  p: { from: string; to: string }
+  p: { from: string; to: string },
+  closureRead?: VatClosureRead
 ): Promise<GroupReturnCoverage> {
   const days: string[] = [];
   const end = new Date(`${p.to}T00:00:00.000Z`);
@@ -835,7 +856,7 @@ export async function groupCoverageForPeriod(
   if (days.length === 0 || days.length > MAX_COVERAGE_DAYS) {
     return { covering: null, partial: false };
   }
-  const attributed = await attributeDatesToReturnsDetailed(companyId, days);
+  const attributed = await attributeDatesToReturnsDetailed(companyId, days, closureRead);
   const found = new Map<
     string,
     { returnId: string; companyId: string; from: string; to: string }

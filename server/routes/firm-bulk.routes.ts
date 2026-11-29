@@ -20,6 +20,7 @@ import {
   resolveBulkPeriod,
   resolveBulkTargets,
   vatGroupMembership,
+  createVatClosureReader,
   doubleFilingGroupOwners,
   groupCoverageForPeriod,
   representativePeriodScope,
@@ -451,14 +452,17 @@ router.post(
       }
       return lookup;
     };
-    // One closure read per company and period (T-098), shared by the member's own row and the
-    // representative's check of that member.
+    // One closure read per company and period (T-100), shared by the coverage attribution and the
+    // double-filing check; the owners are cached too (T-098), so the member's own row and the
+    // representative's check of that member share them.
+    const closuresFor = createVatClosureReader();
     const ownerLookups = new Map<string, Promise<Set<string>>>();
     const groupOwnersFor = (companyId: string, p: { from: string; to: string }) => {
       const key = `${companyId.toLowerCase()}|${p.from}|${p.to}`;
       let lookup = ownerLookups.get(key);
       if (!lookup) {
-        lookup = doubleFilingGroupOwners(companyId, p);
+        lookup = (async () =>
+          doubleFilingGroupOwners(companyId, p, await closuresFor(companyId, p)))();
         ownerLookups.set(key, lookup);
       }
       return lookup;
@@ -516,7 +520,11 @@ router.post(
         } | null = null;
         // One attribution read per row (T-085); also says whether the period is only partly
         // carried by a group return, which keeps its standalone figure out of the totals.
-        const { covering, partial } = await groupCoverageForPeriod(company.id, p);
+        const { covering, partial } = await groupCoverageForPeriod(
+          company.id,
+          p,
+          await closuresFor(company.id, p)
+        );
         if (covering) {
           // With several returns the least advanced one is shown.
           let lowest: { companyId: string; companyName: string; status: string } | null = null;
@@ -568,6 +576,9 @@ router.post(
           const repKey = company.id.toLowerCase();
           for (const memberId of scope.group.memberIds) {
             if (memberId === repKey) continue;
+            // Known limit (T-100): a conflicting member the caller may not see (tenancy or MFA) is
+            // skipped, so the contradiction is silent for that caller. Deliberate: flagging it
+            // would reveal that the hidden company has filed its own return.
             if (!targetSet.has(memberId) && (await visibleName(memberId)) === undefined) continue;
             if ((await groupOwnersFor(memberId, p)).has(repKey)) {
               doubleFiling = true;

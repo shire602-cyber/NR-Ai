@@ -834,6 +834,8 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     expect(q.status, q.text).toBe(200);
     expect(q.body[0].filedByGroup).toBeNull();
     expect(q.body[0].partialGroupCoverage).toBe(true);
+    // Own return June, group return April to May: the days do not overlap, so no double filing.
+    expect(q.body[0].doubleFiling).toBe(false);
     expect(summariseVatQueue(q.body)).toEqual({
       totalVatPayable: 0,
       totalVatRefund: 0,
@@ -866,9 +868,37 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     });
     expect(q.status, q.text).toBe(200);
     expect(q.body[1].filedByGroup).not.toBeNull();
-    // Two reads per row (the attribution and the T-098 double-filing check, cached per company and
-    // period), still independent of the three returns.
-    expect(closureCalls.n).toBe(2 * ids.length);
+    // One read per row (T-100: shared by the attribution and the T-098 double-filing check),
+    // independent of the three returns.
+    expect(closureCalls.n).toBe(ids.length);
+  });
+
+  it("T-100: a group return without member authority next to the member's own return is not a double filing", async () => {
+    const owner = await h.createTenant({ name: "VatQ T100 Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ T100 Rep");
+    const a = await firmClient(owner, "VatQ T100 A");
+    const groupId = await makeGroup(owner, rep, [a]);
+    await issueInvoice(owner, a, { unitPrice: 2000, vatRate: 5 });
+    const legacy = await groupReturn(owner, rep, groupId, [rep, a], FROM, TO, "filed");
+    // A legacy group return: no recorded member authority, so it is not evidence about A.
+    await h.sql(
+      `UPDATE vat_returns SET reconciliation_snapshot = reconciliation_snapshot #- '{filingVatGroup,memberAuthority}'
+        WHERE id = $1`,
+      [legacy]
+    );
+    await h.sql("DELETE FROM vat_group_members WHERE group_id = $1 AND company_id = $2", [
+      groupId,
+      a,
+    ]);
+    await groupReturn(owner, a, null, null, FROM, TO, "filed");
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [rep, a],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    const byId = new Map((q.body as Array<Record<string, any>>).map((r) => [r.companyId, r]));
+    expect(byId.get(a)!.doubleFiling).toBe(false);
+    expect(byId.get(rep)!.doubleFiling).toBe(false);
   });
 
   it("T-098: a former member with its own closed return AND a group return listing it is flagged on both rows and kept out of the totals", async () => {

@@ -68,7 +68,13 @@ export async function attributeDatesToReturns(
 
 export async function attributeDatesToReturnsDetailed(
   companyId: string,
-  dates: string[]
+  dates: string[],
+  /**
+   * Optional: a `listVatClosures(db, companyId, min, max)` result the caller already read for
+   * exactly the range of `dates` (min to max), so one read can serve several readers. Omitted
+   * (every other caller), the read happens here as before.
+   */
+  closureRead?: Awaited<ReturnType<typeof listVatClosures>>
 ): Promise<Map<string, DetailedReturnAttribution | null>> {
   const out = new Map<string, DetailedReturnAttribution | null>();
   const unique = [...new Set(dates)].sort();
@@ -77,7 +83,8 @@ export async function attributeDatesToReturnsDetailed(
   const max = unique[unique.length - 1];
   const within = (date: string, from: string, to: string) => from <= date && date <= to;
 
-  const { closures, unresolvedPeriods } = await listVatClosures(db, companyId, min, max);
+  const { closures, unresolvedPeriods } =
+    closureRead ?? (await listVatClosures(db, companyId, min, max));
 
   // The lock's own order: the first verified, non-amended return covering the date, else an
   // unverifiable group return, else a return under amendment (which does not lock).
