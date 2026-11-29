@@ -5,7 +5,7 @@ import crypto from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 
-import { AppError, ValidationError } from "../errors";
+import { AppError, NotFoundError, ValidationError } from "../errors";
 import { storage } from "../storage";
 import { authMiddleware } from "../middleware/auth";
 import { firmContextOf, requireFirmAdmin } from "../middleware/rbac";
@@ -184,8 +184,8 @@ async function requireCompanyAccess(
 ): Promise<boolean> {
   const accessible = await accessibleClientIdsFor(req);
   if (!accessible.includes(companyId)) {
-    res.status(403).json({ message: "Access denied to this client" });
-    return false;
+    // Not a client this user's firm serves: indistinguishable from a missing row (404).
+    throw new NotFoundError("Client");
   }
   return true;
 }
@@ -194,8 +194,8 @@ async function requireWorkpaperAccess(req: Request, res: Response, workpaperId: 
   const detail = await getVatWorkpaperDetail(workpaperId);
   const accessible = await accessibleClientIdsFor(req);
   if (!accessible.includes(detail.workpaper.companyId)) {
-    res.status(403).json({ message: "Access denied to this VAT workpaper" });
-    return null;
+    // Another firm's (or tenant's) workpaper is a 404, never a 403.
+    throw new NotFoundError("VAT workpaper");
   }
   return detail;
 }
