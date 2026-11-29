@@ -42,6 +42,7 @@ import {
   adminEInvoiceCapBody,
   type AdminEInvoiceCapBody,
   anchorEInvoiceSubscription,
+  clearEInvoiceLastPlan,
   internalAllowanceStatus,
   reconcileUnmetered,
   setPerYearCap,
@@ -231,6 +232,7 @@ export function registerBillingRoutes(app: Express) {
       // The E-invoicing package is annual: its internal document safeguard counts subscription
       // years from the day it was first activated (carry-over of unused documents needs the anchor).
       if (body.planId === EINVOICE_PLAN_ID) await anchorEInvoiceSubscription(companyId);
+      else if (isPaidPlanId(body.planId)) await clearEInvoiceLastPlan(companyId);
       const after = await companyEntitlement(companyId);
       await recordAudit({
         userId: req.user!.id,
@@ -288,16 +290,11 @@ export function registerBillingRoutes(app: Express) {
       if (!zUuid.safeParse(companyId).success || !(await storage.getCompany(companyId))) {
         return res.status(404).json({ message: "Company not found", code: "NOT_FOUND" });
       }
-      const result = await reconcileUnmetered(companyId);
-      await recordAudit({
+      // The reconciliation and its audit row commit together.
+      const result = await reconcileUnmetered(companyId, new Date(), {
         userId: req.user!.id,
-        companyId,
-        action: "billing.einvoice_reconcile",
-        entityType: "subscription",
-        entityId: companyId,
-        before: null,
-        after: result,
-        req,
+        ip: req.ip ?? null,
+        userAgent: (req.headers["user-agent"] as string | undefined) ?? null,
       });
       res.json({ companyId, ...result });
     })

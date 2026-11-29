@@ -563,10 +563,20 @@ function gatePathMatches(pattern: string, segs: string[]): boolean {
   return i === segs.length;
 }
 
+/**
+ * The path as the gates see it, relative to /api. Express matches routes case-insensitively and
+ * the company resolver lowercases, so the gates lowercase too ("/Api/..." and ".../Payments" are
+ * the same route as "/api/.../payments"), and the prefix is stripped case-insensitively.
+ */
+function gateRelativePath(path: string): string {
+  return path
+    .split("?")[0]
+    .toLowerCase()
+    .replace(/^\/api(?=\/|$)/, "");
+}
+
 function apiSegments(path: string): string[] {
-  const p = path.split("?")[0];
-  const rel = p.startsWith("/api/") ? p.slice(4) : p;
-  return rel.split("/").filter(Boolean);
+  return gateRelativePath(path).split("/").filter(Boolean);
 }
 
 export function matchGateRule(
@@ -711,8 +721,7 @@ function gateCompany(req: Request): Promise<string | null> {
   const memo = memoOf(req);
   memo.company ??= (async () => {
     const { resolveRequestCompany } = await import("./companyRolePolicy");
-    const path = req.originalUrl?.split("?")[0] || req.path;
-    const rel = path.startsWith("/api/") ? path.slice(4) : path;
+    const rel = gateRelativePath(req.originalUrl || req.path);
     return (
       (await resolveRequestCompany(req, rel)) ??
       (await resolveGroupCompany(rel.split("/").filter(Boolean)))
@@ -752,8 +761,10 @@ function entitlementOnce(req: Request, companyId: string): Promise<CompanyEntitl
 /**
  * Is this company an E-invoicing package company? Its stored plan is "einvoice", or the package
  * lapsed (cancelled or expired: the stored plan fell back to the no-plan marker) and its
- * subscription-year anchor still exists. A lapsed package keeps its package gating: expiry never
- * reopens the accounting reads.
+ * "last paid plan was the package" marker (usage_counters period 'einv-last') is set. A later
+ * tier plan clears the marker, so
+ * package -> Starter -> cancel is the ordinary read-only no-plan state. A lapsed package keeps
+ * its package gating: expiry never reopens the accounting reads.
  */
 async function isPackageCompany(req: Request, companyId: string): Promise<boolean> {
   const ent = await entitlementOnce(req, companyId);
@@ -762,10 +773,35 @@ async function isPackageCompany(req: Request, companyId: string): Promise<boolea
   if (ent.storedPlanId !== NO_PLAN_ID) return false;
   const { pq } = await import("../services/connectors/pq");
   const { rows } = await pq(
-    `SELECT 1 FROM usage_counters WHERE company_id = $1 AND period = 'einv-anchor' LIMIT 1`,
+    `SELECT 1 FROM usage_counters WHERE company_id = $1 AND period = 'einv-last' LIMIT 1`,
     [companyId]
   );
   return rows.length > 0;
+}
+
+/**
+ * The ids that are NOT E-invoicing package companies (active or lapsed). For routes that
+ * aggregate across the caller's companies: the package has no VAT autopilot, reports or ledger
+ * data, so its companies are left out of such lists.
+ */
+export async function withoutPackageCompanies(companyIds: readonly string[]): Promise<string[]> {
+  const kept: string[] = [];
+  for (const id of companyIds) {
+    const ent = await companyEntitlement(id);
+    if (ent) {
+      if (ent.storedPlanId === EINVOICE_PLAN_ID) continue;
+      if (ent.storedPlanId === NO_PLAN_ID) {
+        const { pq } = await import("../services/connectors/pq");
+        const { rows } = await pq(
+          `SELECT 1 FROM usage_counters WHERE company_id = $1 AND period = 'einv-last' LIMIT 1`,
+          [id]
+        );
+        if (rows.length > 0) continue;
+      }
+    }
+    kept.push(id);
+  }
+  return kept;
 }
 
 /** Is every company of the caller an E-invoicing package company (and has the caller one)? */
@@ -780,7 +816,7 @@ function callerOnlyOnPackage(req: Request): Promise<boolean> {
               count(*) FILTER (WHERE s.plan_id = 'einvoice'
                  OR (COALESCE(s.plan_id, 'free') = 'free' AND EXISTS (
                       SELECT 1 FROM usage_counters u
-                       WHERE u.company_id = cu.company_id AND u.period = 'einv-anchor')))::int AS pkg
+                       WHERE u.company_id = cu.company_id AND u.period = 'einv-last')))::int AS pkg
          FROM company_users cu
          LEFT JOIN LATERAL (
            SELECT plan_id FROM subscriptions WHERE company_id = cu.company_id

@@ -30,6 +30,9 @@
  *   period `einv-doc`,    metric `over:<id>`      marker: inbound document <id> arrived over the cap
  *   period `einv-doc`,    metric `hold:<day>`     marker: admins were told about a hold that day
  *   period `einv-anchor`, metric `<YYYY-MM-DD>`   the day the subscription year starts
+ *   period `einv-last`,   metric `einvoice`       marker: the company's last paid plan was the
+ *                          package (set on activation, cleared when a tier plan is applied; a
+ *                          cancelled package keeps it, so the gate knows the company lapsed)
  *   period `einv-cap`,    metric `from:<k>`       count = this company's per-year cap from year k on
  *
  * CONCURRENCY: every claim takes a per-company transaction advisory lock, so two documents
@@ -77,6 +80,7 @@ const COUNT_METRIC = "documents";
 const MARKER_PERIOD = "einv-doc";
 const ANCHOR_PERIOD = "einv-anchor";
 const CAP_PERIOD = "einv-cap";
+const LAST_PLAN_PERIOD = "einv-last";
 const yearPeriod = (k: number) => `einv-y${k}`;
 const markerMetric = (direction: EInvoiceDirection, id: string) =>
   `${direction === "outbound" ? "out" : "in"}:${id}`;
@@ -174,7 +178,21 @@ export async function anchorEInvoiceSubscription(
   await db.transaction(async (tx) => {
     await lockCompany(tx, companyId);
     await ensureAnchor(tx, companyId, now);
+    await tx.execute(sql`
+      INSERT INTO usage_counters (company_id, period, metric, count, updated_at)
+           VALUES (${companyId}, ${LAST_PLAN_PERIOD}, 'einvoice', 1, now())
+      ON CONFLICT (company_id, period, metric) DO NOTHING`);
   });
+}
+
+/**
+ * A tier plan (Starter, Pro ...) was applied: the company's last paid plan is no longer the
+ * package, so cancelling that plan later leaves the ordinary read-only no-plan state.
+ */
+export async function clearEInvoiceLastPlan(companyId: string): Promise<void> {
+  await db.execute(sql`
+    DELETE FROM usage_counters
+     WHERE company_id = ${companyId} AND period = ${LAST_PLAN_PERIOD}`);
 }
 
 async function readUsedByYear(tx: Tx, companyId: string): Promise<Map<number, number>> {
@@ -295,6 +313,11 @@ export interface ClaimArgs {
   /** The outbound invoice id or the inbound document row id. */
   documentId: string;
   now?: Date;
+  /**
+   * When the document arrived. The subscription year it counts in follows this time (default
+   * `now`): a document that arrived last year is not counted in this year by a late reconcile.
+   */
+  arrivedAt?: Date;
 }
 
 export const EINVOICE_ON_HOLD = "EINVOICE_ON_HOLD";
@@ -330,7 +353,7 @@ export async function claimEInvoiceDocument(
      WHERE company_id = ${companyId} AND period = ${MARKER_PERIOD} AND metric = ${marker}`);
 
   const anchor = await ensureAnchor(tx, companyId, now);
-  const year = subscriptionYearIndex(anchor, now);
+  const year = subscriptionYearIndex(anchor, args.arrivedAt ?? now);
   const schedule = await readCapSchedule(tx, companyId);
   const before = computeAllowance(await readUsedByYear(tx, companyId), year, schedule);
 
@@ -419,7 +442,9 @@ export async function claimInboundSafely(
  */
 export async function reconcileUnmetered(
   companyId: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  /** When given, the audit row is written in the same transaction as the reconciliation. */
+  audit?: Omit<CapAudit, "reason">
 ): Promise<{ reconciled: number; remaining: number }> {
   return db.transaction(async (tx) => {
     const { rows } = await tx.execute<{ metric: string }>(sql`
@@ -429,17 +454,31 @@ export async function reconcileUnmetered(
     let reconciled = 0;
     for (const row of rows) {
       const documentId = row.metric.slice("unmetered:".length);
+      const { rows: doc } = await tx.execute<{ received_at: Date | string | null }>(sql`
+        SELECT received_at FROM einvoice_inbound_documents
+         WHERE company_id = ${companyId} AND id::text = ${documentId}`);
+      const received = doc[0]?.received_at ? new Date(doc[0].received_at) : null;
       const claim = await claimEInvoiceDocument(tx, companyId, {
         direction: "inbound",
         documentId,
         now,
+        arrivedAt: received && !Number.isNaN(received.getTime()) ? received : undefined,
       });
       if (claim.metered) reconciled += 1;
     }
     const { rows: left } = await tx.execute<{ n: number }>(sql`
       SELECT count(*)::int AS n FROM usage_counters
        WHERE company_id = ${companyId} AND period = ${MARKER_PERIOD} AND metric LIKE 'unmetered:%'`);
-    return { reconciled, remaining: Number(left[0]?.n ?? 0) };
+    const result = { reconciled, remaining: Number(left[0]?.n ?? 0) };
+    if (audit) {
+      const details = JSON.stringify({ companyId, before: null, after: result });
+      await tx.execute(sql`
+        INSERT INTO audit_logs
+          (user_id, company_id, action, resource_type, resource_id, details, ip_address, user_agent)
+        VALUES (${audit.userId}, ${companyId}, 'billing.einvoice_reconcile', 'subscription',
+                ${companyId}, ${details}, ${audit.ip ?? null}, ${audit.userAgent ?? null})`);
+    }
+    return result;
   });
 }
 

@@ -586,6 +586,9 @@ async function reconcileStripeCheckout(
     // Dynamic import: the allowance module reads the entitlement, which imports this file.
     const { anchorEInvoiceSubscription } = await import("./billing/einvoice-allowance");
     await anchorEInvoiceSubscription(subscription.companyId);
+  } else if (result === "applied") {
+    const { clearEInvoiceLastPlan } = await import("./billing/einvoice-allowance");
+    await clearEInvoiceLastPlan(subscription.companyId);
   }
   return result ?? "unresolved";
 }
@@ -645,7 +648,7 @@ async function reconcileLinkedStripeSubscription(
 ) {
   // Serialize the Stripe read and local write so overlapping deliveries cannot
   // commit their results in reverse order.
-  return storage.reconcileStripeSubscription(subscription, async (locked) => {
+  const reconciled = await storage.reconcileStripeSubscription(subscription, async (locked) => {
     if (locked.stripeSubscriptionId !== stripeSubscriptionId) return { result: undefined };
 
     const current = await stripeClient.subscriptions.retrieve(stripeSubscriptionId);
@@ -672,6 +675,16 @@ async function reconcileLinkedStripeSubscription(
       },
     };
   });
+  if (reconciled && isCheckoutPlanId(reconciled.planId)) {
+    // A1: keep "the last paid plan was the E-invoicing package" in step with the plan applied.
+    const allowance = await import("./billing/einvoice-allowance");
+    if (reconciled.planId === EINVOICE_PLAN_ID) {
+      await allowance.anchorEInvoiceSubscription(subscription.companyId);
+    } else {
+      await allowance.clearEInvoiceLastPlan(subscription.companyId);
+    }
+  }
+  return reconciled;
 }
 
 async function handleSubscriptionDeleted(sub: Stripe.Subscription): Promise<void> {
