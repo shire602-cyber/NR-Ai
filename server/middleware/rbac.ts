@@ -111,6 +111,11 @@ export function requireNraAccess() {
   };
 }
 
+/** Off by default: external accounting firms stay out of /api/firm/* (X6b) until the owner enables them. */
+export function externalPracticesEnabled(): boolean {
+  return process.env.FIRM_EXTERNAL_PRACTICES === "true";
+}
+
 /** The firm context requireFirmAccess() resolved for this request. */
 export function firmContextOf(res: Response): FirmContext {
   const ctx = res.locals.firmContext as FirmContext | undefined;
@@ -129,8 +134,11 @@ function attachFirmContext(
     return;
   }
   // Accounting-firm management is NR-internal: staff of any other firm are refused on every
-  // /api/firm/* surface, whatever the route-level permission would have said.
-  if (!ctx.isNr) {
+  // /api/firm/* surface, whatever the route-level permission would have said. B1 (Practice
+  // package) opens the practice surface to approved external firms only when the platform owner
+  // switches FIRM_EXTERNAL_PRACTICES=true; their reach is still limited to clients that have
+  // accepted their link, and NR-only surfaces keep their own gates.
+  if (!ctx.isNr && !externalPracticesEnabled()) {
     res.status(403).json({ message: "NRA firm staff access required", code: "NR_FIRM_ONLY" });
     return;
   }

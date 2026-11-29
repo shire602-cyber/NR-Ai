@@ -49,6 +49,7 @@ import {
   historicDirectCompanyRole,
   recordedFirmOrigin,
   canAccessFirmClient,
+  linkInForce,
   NR_FIRM_ID,
   resolveFirmContext,
 } from "../services/firm/scope";
@@ -58,6 +59,7 @@ import { DomainError } from "../errors";
 import { RAW_WEBHOOK_PREFIXES } from "../http/body-limits";
 import { authenticateRequest } from "./auth";
 import {
+  companyRoleForLink,
   FIRM_ROLE_COMPANY_ROLE,
   firmRoleSeesAllClients,
   isFirmRole,
@@ -326,6 +328,7 @@ const SKIP_PREFIXES = [
   "webhooks/email-intake",
   "webhooks/stripe",
   "public/enquiries",
+  "public/practice-quotes",
   "csp-report",
 ];
 
@@ -825,7 +828,7 @@ export async function scopedCompanyPermissionFailure(
   // Validate firm and link before locking company_users, following link revocation's lock order.
   const firmAuthority = grant
     ? conn
-        .select({ role: firmMembers.role })
+        .select({ role: firmMembers.role, accessLevel: firmClientLinks.accessLevel })
         .from(firms)
         .innerJoin(firmMembers, eq(firmMembers.firmId, firms.id))
         .innerJoin(
@@ -833,7 +836,8 @@ export async function scopedCompanyPermissionFailure(
           and(
             eq(firmClientLinks.firmId, firms.id),
             eq(firmClientLinks.companyId, companyId),
-            eq(firmClientLinks.status, "active")
+            // B1: a link outside its active dates grants nothing, whatever company_users says.
+            linkInForce()
           )
         )
         .where(
@@ -912,7 +916,7 @@ export async function scopedCompanyPermissionFailure(
       const [assigned] = await (lock ? assignment.for(lock) : assignment);
       if (!assigned) return { code: "COMPANY_ACCESS_DENIED" };
     }
-    const currentRole = FIRM_ROLE_COMPANY_ROLE[authority.role];
+    const currentRole = companyRoleForLink(authority.role, authority.accessLevel);
     if (!roleHasAnyPermission(currentRole, [permission])) {
       return { code: "PERMISSION_DENIED", role: currentRole };
     }

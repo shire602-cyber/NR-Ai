@@ -11,7 +11,7 @@
  *   approves it before any practice route accepts its staff.
  */
 import { randomBytes } from "node:crypto";
-import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { databaseUtcNow } from "../../config/database-time";
 import { db, type AppDatabase } from "../../db";
 import { DomainError } from "../../errors";
@@ -19,6 +19,7 @@ import {
   companies,
   companyUsers,
   firmClientLinks,
+  firmCompanyGrants,
   firmMembers,
   firms,
   firmStaffAssignments,
@@ -31,6 +32,9 @@ import {
   firmRoleHasPermission,
   firmRoleSeesAllClients,
   isFirmRole,
+  companyRoleForLink,
+  LINK_ACCESS_LEVELS,
+  type LinkAccessLevel,
 } from "../../../shared/access";
 import { clientNameKey } from "../firm-clients.service";
 import { lockFirmMembership, requireFirmOwner } from "./ownership";
@@ -165,9 +169,13 @@ export async function endClientLink(
 
 // ─── Invitations (firm side) ─────────────────────────────────────────────────
 
+/** How long a client invitation can be accepted (B1); a forwarded or stale one then fails. */
+export const CLIENT_INVITATION_TTL_DAYS = 14;
+const invitationDeadline = sql`(${databaseUtcNow} + (${CLIENT_INVITATION_TTL_DAYS}::int * interval '1 day'))`;
+
 export async function inviteClient(
   ctx: FirmContext,
-  input: { inviteeEmail: string; message?: string | null }
+  input: { inviteeEmail: string; message?: string | null; accessLevel?: LinkAccessLevel }
 ): Promise<FirmClientLink> {
   const email = input.inviteeEmail.trim().toLowerCase();
   return db.transaction(async (tx) => {
@@ -183,7 +191,20 @@ export async function inviteClient(
         )
       )
       .limit(1);
-    if (pending) return pending;
+    if (pending) {
+      // Inviting the same address again renews the acceptance window (and the proposed level).
+      const [renewed] = await tx
+        .update(firmClientLinks)
+        .set({
+          inviteExpiresAt: invitationDeadline as unknown as Date,
+          accessLevel: input.accessLevel ?? pending.accessLevel,
+          message: input.message ?? pending.message,
+          updatedAt: databaseUtcNow,
+        })
+        .where(eq(firmClientLinks.id, pending.id))
+        .returning();
+      return renewed;
+    }
     const [row] = await tx
       .insert(firmClientLinks)
       .values({
@@ -192,6 +213,8 @@ export async function inviteClient(
         status: "invited",
         message: input.message ?? null,
         invitedBy: ctx.userId,
+        accessLevel: input.accessLevel ?? "full",
+        inviteExpiresAt: invitationDeadline as unknown as Date,
       })
       .returning();
     return row;
@@ -280,6 +303,14 @@ export async function withdrawFirmLink(
 
 // ─── Invitations (client owner side) ─────────────────────────────────────────
 
+/** A pending invitation inside its acceptance window (no deadline = legacy, still open). */
+function notExpired() {
+  return or(
+    isNull(firmClientLinks.inviteExpiresAt),
+    gt(firmClientLinks.inviteExpiresAt, databaseUtcNow)
+  );
+}
+
 async function isCompanyOwner(
   userId: string,
   companyId: string,
@@ -322,6 +353,8 @@ export async function listInvitationsForUser(user: { id: string; email: string }
       firmName: firms.name,
       message: firmClientLinks.message,
       invitedAt: firmClientLinks.invitedAt,
+      expiresAt: firmClientLinks.inviteExpiresAt,
+      accessLevel: firmClientLinks.accessLevel,
     })
     .from(firmClientLinks)
     .innerJoin(firms, eq(firms.id, firmClientLinks.firmId))
@@ -329,6 +362,7 @@ export async function listInvitationsForUser(user: { id: string; email: string }
       and(
         eq(firmClientLinks.status, "invited"),
         eq(firms.status, "active"),
+        notExpired(),
         sql`lower(btrim(${firmClientLinks.inviteeEmail})) = ${email}`,
         unambiguousInvitationRecipient(user.id, email)
       )
@@ -366,6 +400,9 @@ async function loadInvitation(
     )
     .limit(1);
   if (!link || link.firmStatus !== "active") throw new DomainError("INVITATION_NOT_FOUND", 404);
+  if (link.link.inviteExpiresAt && link.link.inviteExpiresAt.getTime() <= Date.now()) {
+    throw new DomainError("INVITATION_EXPIRED", 410, undefined, "This invitation has expired");
+  }
   return link;
 }
 
@@ -391,11 +428,41 @@ async function lockInvitationRecipient(
   return recipient.email.trim().toLowerCase();
 }
 
+export interface AcceptInvitationOptions {
+  /** The owner narrows (or confirms) what the practice may do; defaults to what was proposed. */
+  accessLevel?: LinkAccessLevel;
+  startsAt?: Date | null;
+  endsAt?: Date | null;
+  /** Replace the company's current practice with this one, atomically (client transfer). */
+  transfer?: boolean;
+}
+
+function assertLinkWindow(startsAt: Date | null | undefined, endsAt: Date | null | undefined) {
+  if (endsAt && endsAt.getTime() <= Date.now()) {
+    throw new DomainError(
+      "LINK_WINDOW_INVALID",
+      400,
+      undefined,
+      "The end date must be in the future"
+    );
+  }
+  if (startsAt && endsAt && endsAt.getTime() <= startsAt.getTime()) {
+    throw new DomainError(
+      "LINK_WINDOW_INVALID",
+      400,
+      undefined,
+      "The end date must follow the start"
+    );
+  }
+}
+
 export async function acceptInvitation(
   user: { id: string; email: string },
   linkId: string,
-  companyId: string
-): Promise<FirmClientLink> {
+  companyId: string,
+  options: AcceptInvitationOptions = {}
+): Promise<FirmClientLink & { transferredFromFirmId?: string }> {
+  assertLinkWindow(options.startsAt, options.endsAt);
   const { link, firmIsNr } = await loadInvitation(user, linkId);
   return db.transaction(async (tx) => {
     await lockFirmMembership(tx, link.firmId);
@@ -404,19 +471,49 @@ export async function acceptInvitation(
     const lockedOwners = await lockFirmLinkActors(link.firmId, firmIsNr, user.id, tx);
     await assertClientOwner(user.id, companyId, tx);
     const email = await lockInvitationRecipient(user.id, link.firmId, link.id, tx);
-    if (await activeLinkForCompany(companyId, tx)) {
-      throw new DomainError(
-        "COMPANY_ALREADY_LINKED",
-        409,
-        undefined,
-        "This company is already managed by a firm; revoke that link first"
+    const existing = await activeLinkForCompany(companyId, tx);
+    let transferredFromFirmId: string | undefined;
+    if (existing) {
+      if (!options.transfer || existing.firmId === link.firmId) {
+        throw new DomainError(
+          "COMPANY_ALREADY_LINKED",
+          409,
+          undefined,
+          "This company is already managed by a firm; revoke that link first"
+        );
+      }
+      // Transfer: the owner ends the old practice access and starts the new one in one
+      // transaction. The books, documents and audit history stay with the company.
+      const [previousFirm] = await tx
+        .select({ isNr: firms.isNr })
+        .from(firms)
+        .where(eq(firms.id, existing.firmId));
+      await revokeCompanyAccess(
+        {
+          firmId: existing.firmId,
+          isNr: previousFirm?.isNr ?? false,
+          companyId,
+          disconnect: {
+            linkId: existing.id,
+            actorId: user.id,
+            reason: "Transferred to another practice",
+            authority: "client_owner",
+          },
+        },
+        tx
       );
+      transferredFromFirmId = existing.firmId;
     }
     const [updated] = await tx
       .update(firmClientLinks)
       .set({
         companyId,
         status: "active",
+        accessLevel: options.accessLevel ?? link.accessLevel,
+        // External practices need the owner approval for each staff member (B1).
+        staffApproval: firmIsNr ? "firm_managed" : "owner_approval",
+        startsAt: options.startsAt ?? null,
+        endsAt: options.endsAt ?? null,
         acceptedBy: user.id,
         acceptedAt: databaseUtcNow,
         updatedAt: databaseUtcNow,
@@ -426,6 +523,7 @@ export async function acceptInvitation(
           eq(firmClientLinks.id, link.id),
           eq(firmClientLinks.firmId, link.firmId),
           eq(firmClientLinks.status, "invited"),
+          notExpired(),
           sql`lower(btrim(${firmClientLinks.inviteeEmail})) = ${email}`,
           unambiguousInvitationRecipient(user.id, email)
         )
@@ -443,7 +541,7 @@ export async function acceptInvitation(
         );
       }
     }
-    return updated;
+    return { ...updated, transferredFromFirmId };
   });
 }
 
@@ -496,7 +594,86 @@ export async function listCompanyLinks(userId: string, companyId: string) {
     .orderBy(desc(firmClientLinks.createdAt));
 }
 
-/** Client owner revokes the firm's access. Effective immediately. */
+/**
+ * The client owner changes the scope or dates of an active link (B1). A shorter window or a
+ * lower level takes effect on the next request: every read re-evaluates the link.
+ */
+export async function updateLinkByClient(
+  userId: string,
+  companyId: string,
+  linkId: string,
+  patch: { accessLevel?: LinkAccessLevel; startsAt?: Date | null; endsAt?: Date | null }
+): Promise<FirmClientLink> {
+  if (patch.accessLevel && !LINK_ACCESS_LEVELS.includes(patch.accessLevel)) {
+    throw new DomainError("LINK_ACCESS_LEVEL_INVALID", 400);
+  }
+  return db.transaction(async (tx) => {
+    await lockFirmClientAccess(tx, companyId);
+    await lockClientCompany(companyId, tx);
+    await assertClientOwner(userId, companyId, tx);
+    const [current] = await tx
+      .select()
+      .from(firmClientLinks)
+      .where(
+        and(
+          eq(firmClientLinks.id, linkId),
+          eq(firmClientLinks.companyId, companyId),
+          eq(firmClientLinks.status, "active")
+        )
+      )
+      .for("update");
+    if (!current) throw new DomainError("LINK_NOT_FOUND", 404);
+    const startsAt = patch.startsAt === undefined ? current.startsAt : patch.startsAt;
+    const endsAt = patch.endsAt === undefined ? current.endsAt : patch.endsAt;
+    if (startsAt && endsAt && endsAt.getTime() <= startsAt.getTime()) {
+      throw new DomainError("LINK_WINDOW_INVALID", 400);
+    }
+    const [updated] = await tx
+      .update(firmClientLinks)
+      .set({
+        accessLevel: patch.accessLevel ?? current.accessLevel,
+        startsAt,
+        endsAt,
+        updatedAt: databaseUtcNow,
+      })
+      .where(eq(firmClientLinks.id, linkId))
+      .returning();
+    if (patch.accessLevel && patch.accessLevel !== current.accessLevel) {
+      // Staff memberships the practice created follow the new ceiling.
+      const grants = await tx
+        .select({ userId: firmCompanyGrants.userId, membershipId: firmCompanyGrants.membershipId })
+        .from(firmCompanyGrants)
+        .where(
+          and(
+            eq(firmCompanyGrants.firmId, current.firmId),
+            eq(firmCompanyGrants.companyId, companyId),
+            eq(firmCompanyGrants.createdMembership, true)
+          )
+        );
+      for (const grant of grants) {
+        if (!grant.membershipId) continue;
+        const [member] = await tx
+          .select({ role: firmMembers.role })
+          .from(firmMembers)
+          .where(and(eq(firmMembers.firmId, current.firmId), eq(firmMembers.userId, grant.userId)));
+        if (!member || !isFirmRole(member.role)) continue;
+        await tx
+          .update(companyUsers)
+          .set({ role: companyRoleForLink(member.role, updated.accessLevel) })
+          .where(
+            and(
+              eq(companyUsers.id, grant.membershipId),
+              eq(companyUsers.companyId, companyId),
+              ne(companyUsers.role, "owner")
+            )
+          );
+      }
+    }
+    return updated;
+  });
+}
+
+/** Client owner revokes the firm access. Effective immediately. */
 export async function revokeLinkByClient(
   userId: string,
   companyId: string,
@@ -545,6 +722,7 @@ export async function applyForFirm(
       .for("update");
     if (!user) throw new DomainError("USER_NOT_FOUND", 404);
     if (user.userType === "client_portal") throw new DomainError("FIRM_MEMBER_INELIGIBLE", 409);
+    // Applying creates the person's first practice; an extra one arrives by invitation.
     const [membership] = await tx
       .select({ firmId: firmMembers.firmId })
       .from(firmMembers)
@@ -572,8 +750,24 @@ export async function applyForFirm(
 }
 
 /** The caller's firm (including a pending application), role and permissions. */
-export async function getMyFirm(actor: FirmActor) {
-  const ctx = await resolveFirmContext(actor);
+/** Every practice the person sits on (the firm switcher), earliest first. */
+export async function listMyFirms(actor: FirmActor) {
+  return db
+    .select({
+      id: firms.id,
+      name: firms.name,
+      status: firms.status,
+      isNr: firms.isNr,
+      role: firmMembers.role,
+    })
+    .from(firmMembers)
+    .innerJoin(firms, eq(firms.id, firmMembers.firmId))
+    .where(eq(firmMembers.userId, actor.id))
+    .orderBy(firmMembers.createdAt, firmMembers.firmId);
+}
+
+export async function getMyFirm(actor: FirmActor, preferredFirmId?: string) {
+  const ctx = await resolveFirmContext(actor, db, preferredFirmId);
   if (ctx) {
     const [firm] = await db.select().from(firms).where(eq(firms.id, ctx.firmId)).limit(1);
     return {
@@ -589,6 +783,7 @@ export async function getMyFirm(actor: FirmActor) {
     .from(firmMembers)
     .innerJoin(firms, eq(firms.id, firmMembers.firmId))
     .where(eq(firmMembers.userId, actor.id))
+    .orderBy(firmMembers.createdAt, firmMembers.firmId)
     .limit(1);
   if (!pending) return null;
   return {

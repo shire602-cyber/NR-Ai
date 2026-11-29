@@ -11,6 +11,7 @@
 import type { Express } from "express";
 import { createLogger } from "./config/logger";
 import { companyRolePolicy } from "./middleware/companyRolePolicy";
+import { firmHintMiddleware } from "./services/firm/scope";
 import { rejectApiKeysOutsidePublicApi } from "./middleware/api-key-auth";
 import { planFeaturePolicy, storageLimitPolicy, usageLimitPolicy } from "./middleware/featureGate";
 import { trialAccessPolicy } from "./middleware/trialAccessPolicy";
@@ -98,6 +99,7 @@ import { registerGrowthInternalRoutes } from "./routes/growth-internal.routes";
 import { registerGrowthProspectInternalRoutes } from "./routes/growth-prospects-internal.routes";
 import { registerGrowthTaskInternalRoutes } from "./routes/growth-tasks-internal.routes";
 import { registerPublicEnquiryRoutes } from "./routes/public-enquiries.routes";
+import { registerPracticeQuoteRoutes } from "./routes/practice-quotes.routes";
 import { registerBankStatementRoutes } from "./routes/bank-statements.routes";
 import { registerExchangeRateRoutes } from "./routes/exchange-rates.routes";
 import { registerConsolidationRoutes } from "./routes/consolidation.routes";
@@ -136,6 +138,7 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   // Runs before every route module: resolves the permission for METHOD+path
   // and the company the request acts on, then checks the caller's
   // company_users role. See server/middleware/companyRolePolicy.ts.
+  app.use("/api", firmHintMiddleware); // B1: X-Firm-Id picks the practice of a multi-firm person
   app.use("/api", companyRolePolicy);
   app.use("/api", securityPolicyMiddleware); // W5-E: MFA policy, step-up, email verification
 
@@ -259,6 +262,7 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   registerGrowthProspectInternalRoutes(app);
   registerGrowthTaskInternalRoutes(app);
   registerPublicEnquiryRoutes(app);
+  registerPracticeQuoteRoutes(app);
 
   // ─── NRA Management Center ──────────────────────────────
   registerNRARoutes(app);

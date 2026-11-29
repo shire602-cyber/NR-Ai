@@ -16,6 +16,7 @@ import {
   NR_FIRM_ID,
   accessibleClientCondition,
   canAccessFirmClient,
+  firmGrantOutOfForce,
   hasFirmCreatedCompanyMembership,
   reconcileCompanyMembershipOrigin,
   lockFirmClientAccess,
@@ -108,7 +109,8 @@ export class CompanyStorage extends UserStorage {
           eq(companyUsers.userId, userId),
           isNull(companies.deletedAt),
           // Portal customers are never company members (see PORTAL_USER_TYPE).
-          ne(users.userType, PORTAL_USER_TYPE)
+          ne(users.userType, PORTAL_USER_TYPE),
+          sql`not ${firmGrantOutOfForce()}`
         )
       );
 
@@ -121,7 +123,13 @@ export class CompanyStorage extends UserStorage {
       .select({ companyId: companyUsers.companyId, role: companyUsers.role })
       .from(companyUsers)
       .innerJoin(users, eq(users.id, companyUsers.userId))
-      .where(and(eq(companyUsers.userId, userId), ne(users.userType, PORTAL_USER_TYPE)));
+      .where(
+        and(
+          eq(companyUsers.userId, userId),
+          ne(users.userType, PORTAL_USER_TYPE),
+          sql`not ${firmGrantOutOfForce()}`
+        )
+      );
     const out: Record<string, string> = {};
     for (const r of rows) out[r.companyId] = r.role;
     return out;
@@ -156,7 +164,9 @@ export class CompanyStorage extends UserStorage {
         and(
           eq(companyUsers.companyId, companyId),
           eq(companyUsers.userId, userId),
-          ne(users.userType, PORTAL_USER_TYPE)
+          ne(users.userType, PORTAL_USER_TYPE),
+          // B1: a practice grant outside its link window is no membership at all.
+          sql`not ${firmGrantOutOfForce()}`
         )
       );
     return row?.companyUser || undefined;
@@ -342,7 +352,7 @@ export class CompanyStorage extends UserStorage {
         .where(and(eq(companies.id, id), isNull(companies.deletedAt)));
       if (!active) return null;
       if (firmActor) {
-        const current = await resolveFirmContext({ id: firmActor.userId }, tx);
+        const current = await resolveFirmContext({ id: firmActor.userId }, tx, firmActor.firmId);
         if (
           active.companyType !== "client" ||
           current?.firmId !== firmActor.firmId ||

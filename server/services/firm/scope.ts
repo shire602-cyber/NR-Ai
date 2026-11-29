@@ -16,7 +16,23 @@
  * created by other code paths keep working). A revoked link, or a link to
  * another firm, always removes the company from NR's set.
  */
-import { and, eq, inArray, isNull, ne, not, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  ne,
+  not,
+  or,
+  sql,
+  type SQL,
+  type SQLWrapper,
+} from "drizzle-orm";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { NextFunction, Request, Response } from "express";
 import { db } from "../../db";
 import { DomainError } from "../../errors";
 import {
@@ -31,7 +47,7 @@ import {
   users,
 } from "../../../shared/schema";
 import {
-  FIRM_ROLE_COMPANY_ROLE,
+  companyRoleForLink,
   FIRM_ROLES,
   firmRoleHasPermission,
   firmRoleSeesAllClients,
@@ -44,6 +60,25 @@ import {
   normalizeCompanyRole,
   permissionsForRole,
 } from "../../../shared/permissions";
+
+/**
+ * The practice a multi-firm person is acting for in this request (the X-Firm-Id header, set by
+ * firmHintMiddleware). Code that already knows the firm passes it explicitly instead.
+ */
+const requestFirmHint = new AsyncLocalStorage<{ firmId: string | undefined }>();
+
+const HINT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The X-Firm-Id header when it is a well formed id; anything else is ignored. */
+export function requestedFirmIdFromRequest(req: Pick<Request, "headers">): string | undefined {
+  const raw = req.headers["x-firm-id"];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value && HINT_UUID.test(value) ? value.toLowerCase() : undefined;
+}
+
+export function firmHintMiddleware(req: Request, _res: Response, next: NextFunction): void {
+  requestFirmHint.run({ firmId: requestedFirmIdFromRequest(req) }, next);
+}
 
 /** Seeded by migration 0108. */
 export const NR_FIRM_ID = "00000000-0000-4000-8000-000000000001";
@@ -66,12 +101,22 @@ export interface FirmContext {
 
 type Executor = Pick<typeof db, "select" | "insert" | "update" | "delete" | "execute">;
 
-/** Resolve the firm the user acts for, or null when they are not firm staff. */
+/**
+ * Resolve the firm the user acts for, or null when they are not firm staff.
+ *
+ * A person may sit on several practice rosters. `preferredFirmId` (the X-Firm-Id header, or the
+ * firm a transaction already locked) picks the roster; naming a firm the user is not on yields
+ * null, never another firm. Without it the earliest roster wins, so callers that cannot name a
+ * firm still act only inside a firm the user genuinely belongs to.
+ */
 export async function resolveFirmContext(
   actor: FirmActor | null | undefined,
-  conn: Pick<Executor, "select"> = db
+  conn: Pick<Executor, "select"> = db,
+  explicitFirmId?: string | null
 ): Promise<FirmContext | null> {
   if (!actor?.id || actor.userType === "client_portal") return null;
+  const preferredFirmId = explicitFirmId ?? requestFirmHint.getStore()?.firmId ?? null;
+  const wantsExternalFirm = !!preferredFirmId && preferredFirmId !== NR_FIRM_ID;
   let firmRole = actor.firmRole;
   if (firmRole === undefined) {
     const [u] = await conn
@@ -83,7 +128,7 @@ export async function resolveFirmContext(
     firmRole = u.firmRole;
     if (actor.isAdmin === undefined) actor = { ...actor, isAdmin: u.isAdmin };
   }
-  if (isFirmRole(firmRole)) {
+  if (isFirmRole(firmRole) && !wantsExternalFirm) {
     return {
       firmId: NR_FIRM_ID,
       isNr: true,
@@ -92,7 +137,7 @@ export async function resolveFirmContext(
       platformAdmin: false,
     };
   }
-  if (actor.isAdmin === true) {
+  if (actor.isAdmin === true && !wantsExternalFirm) {
     return {
       firmId: NR_FIRM_ID,
       isNr: true,
@@ -110,7 +155,13 @@ export async function resolveFirmContext(
     })
     .from(firmMembers)
     .innerJoin(firms, eq(firms.id, firmMembers.firmId))
-    .where(eq(firmMembers.userId, actor.id))
+    .where(
+      and(
+        eq(firmMembers.userId, actor.id),
+        preferredFirmId ? eq(firmMembers.firmId, preferredFirmId) : undefined
+      )
+    )
+    .orderBy(asc(firmMembers.createdAt), asc(firmMembers.firmId))
     .limit(1);
   if (row && row.status === "active" && isFirmRole(row.role)) {
     return {
@@ -135,13 +186,14 @@ export async function lockFirmLinkAuthority(
     .select({ id: firmMembers.id })
     .from(firmMembers)
     .where(eq(firmMembers.userId, expected.userId))
+    .orderBy(asc(firmMembers.id))
     .for("share");
   const [firm] = await tx
     .select({ status: firms.status })
     .from(firms)
     .where(eq(firms.id, expected.firmId))
     .for("share");
-  const current = await resolveFirmContext({ id: expected.userId }, tx);
+  const current = await resolveFirmContext({ id: expected.userId }, tx, expected.firmId);
   if (
     !current ||
     current.firmId !== expected.firmId ||
@@ -188,11 +240,40 @@ export async function assertClientOwner(
   }
 }
 
+/** The link row `alias` grants access now: active, started and not past its end date. */
+export function linkInForceSql(alias: string): SQL {
+  const a = sql.raw(alias);
+  const now = sql`(statement_timestamp() at time zone 'UTC')`;
+  return sql`(${a}.status = 'active' and (${a}.starts_at is null or ${a}.starts_at <= ${now}) and (${a}.ends_at is null or ${a}.ends_at > ${now}))`;
+}
+
+/**
+ * Predicate on company_users: this membership was created by an external practice and its link is
+ * no longer in force (expired, not started, revoked). Such a row grants nothing; a direct
+ * membership (owner, accountant) is never matched and keeps working.
+ */
+export function firmGrantOutOfForce(): SQL {
+  return sql`exists (select 1 from firm_company_grants g join firms gf on gf.id = g.firm_id
+    where g.membership_id = ${companyUsers.id} and g.created_membership and not gf.is_nr
+      and not exists (select 1 from firm_client_links gl where gl.firm_id = g.firm_id
+        and gl.company_id = g.company_id and ${linkInForceSql("gl")}))`;
+}
+
+/** Drizzle form of {@link linkInForceSql} for firm_client_links. */
+export function linkInForce(): SQL {
+  const now = sql`(statement_timestamp() at time zone 'UTC')`;
+  return and(
+    eq(firmClientLinks.status, "active"),
+    or(isNull(firmClientLinks.startsAt), lte(firmClientLinks.startsAt, now)),
+    or(isNull(firmClientLinks.endsAt), gt(firmClientLinks.endsAt, now))
+  ) as SQL;
+}
+
 const noFirmLinkHistory = sql`not exists (select 1 from firm_client_links fcl where fcl.company_id = ${companies.id})`;
 
 /** SQL predicate on `companies`: the company belongs to the firm's client set. */
 export function firmClientCondition(firmId: string, isNr: boolean): SQL {
-  const activeLink = sql`exists (select 1 from firm_client_links fcl where fcl.company_id = ${companies.id} and fcl.firm_id = ${firmId} and fcl.status = 'active')`;
+  const activeLink = sql`exists (select 1 from firm_client_links fcl where fcl.company_id = ${companies.id} and fcl.firm_id = ${firmId} and ${linkInForceSql("fcl")})`;
   if (!isNr) return and(isNull(companies.deletedAt), activeLink) as SQL;
   const legacy = and(eq(companies.companyType, "client"), noFirmLinkHistory);
   return and(isNull(companies.deletedAt), or(activeLink, legacy)) as SQL;
@@ -454,7 +535,7 @@ export function recordedFirmOrigin() {
 
 function assignedCondition(ctx: FirmContext): SQL {
   const grants = sql`select 1 from firm_company_grants fcg where fcg.company_id = ${companies.id} and fcg.user_id = ${ctx.userId}`;
-  const assignment = sql`exists (select 1 from firm_staff_assignments fsa where fsa.company_id = ${companies.id} and fsa.user_id = ${ctx.userId})`;
+  const assignment = sql`exists (select 1 from firm_staff_assignments fsa where fsa.company_id = ${companies.id} and fsa.user_id = ${ctx.userId} and (fsa.firm_id is null or fsa.firm_id = ${ctx.firmId}))`;
   const verifiedAssignment = and(
     assignment,
     sql`(not exists (${grants}) or exists (${grants} and fcg.firm_id = ${ctx.firmId}))`,
@@ -648,7 +729,7 @@ export async function listFirmMemberIds(
 
 /** The firm role a user holds in `firmId`, or null when not a member there. */
 export async function firmRoleOf(userId: string, firmId: string): Promise<FirmRole | null> {
-  const ctx = await resolveFirmContext({ id: userId });
+  const ctx = await resolveFirmContext({ id: userId }, db, firmId);
   if (!ctx || ctx.platformAdmin || ctx.firmId !== firmId) return null;
   return ctx.role;
 }
@@ -835,7 +916,7 @@ export async function settleClientTimersAtAccessLoss(
   if (running.length === 0) return;
   const authorized: string[] = [];
   for (const timer of running) {
-    const member = await resolveFirmContext({ id: timer.userId }, exec);
+    const member = await resolveFirmContext({ id: timer.userId }, exec, timer.firmId);
     if (
       member?.firmId === timer.firmId &&
       firmRoleHasPermission(member.role, "firm.time.track") &&
@@ -860,12 +941,23 @@ export async function grantCompanyAccess(
   // must never be marked as firm-created merely because our insert lost the unique-key race.
   if (!exec) return db.transaction((tx) => grantCompanyAccess(input, tx));
   await exec.select({ id: users.id }).from(users).where(eq(users.id, input.userId)).for("update");
+  const [link] = await exec
+    .select({ accessLevel: firmClientLinks.accessLevel })
+    .from(firmClientLinks)
+    .where(
+      and(
+        eq(firmClientLinks.firmId, input.firmId),
+        eq(firmClientLinks.companyId, input.companyId),
+        eq(firmClientLinks.status, "active")
+      )
+    )
+    .limit(1);
   const [created] = await exec
     .insert(companyUsers)
     .values({
       companyId: input.companyId,
       userId: input.userId,
-      role: FIRM_ROLE_COMPANY_ROLE[input.role],
+      role: companyRoleForLink(input.role, link?.accessLevel),
     })
     .onConflictDoNothing()
     .returning({ id: companyUsers.id });
@@ -1129,6 +1221,7 @@ export async function revokeCompanyAccess(
       generated.map(({ id }) => id)
     )
   );
+  await stopDeliveriesOfRevokedUsers(exec, input.companyId, [...affected]);
   if (memberIds.length > 0) {
     await exec
       .delete(firmStaffAssignments)
@@ -1141,6 +1234,29 @@ export async function revokeCompanyAccess(
       );
   }
   return { removedMemberships: removed };
+}
+
+/**
+ * Report delivery subscriptions last configured by a person who no longer has any access to the
+ * company stop sending (B1). A person who keeps a direct role is untouched.
+ */
+async function stopDeliveriesOfRevokedUsers(exec: Executor, companyId: string, userIds: string[]) {
+  if (!userIds.length) return;
+  await exec.execute(sql`
+    UPDATE company_report_delivery_subscriptions s
+       SET enabled = false, updated_at = (statement_timestamp() AT TIME ZONE 'UTC')
+     WHERE s.company_id = ${companyId}
+       AND s.enabled
+       AND coalesce(s.updated_by, s.created_by) IN (${sql.join(
+         userIds.map((id) => sql`${id}::uuid`),
+         sql`, `
+       )})
+       AND NOT EXISTS (SELECT 1 FROM company_users cu
+                        WHERE cu.company_id = s.company_id
+                          AND cu.user_id = coalesce(s.updated_by, s.created_by))
+       AND NOT EXISTS (SELECT 1 FROM users u
+                        WHERE u.id = coalesce(s.updated_by, s.created_by)
+                          AND (u.is_admin OR u.firm_role IS NOT NULL))`);
 }
 
 /** Active link of a company (any firm), if any. */
