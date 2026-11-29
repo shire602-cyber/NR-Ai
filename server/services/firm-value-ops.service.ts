@@ -3,7 +3,7 @@ import { and, count, desc, eq, gte, inArray, lt, lte, max, ne, sql, sum } from "
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
-import { isDueDayPast } from "../../shared/uae-date";
+import { calendarDateKey, isDueDayPast, uaeToday } from "../../shared/uae-date";
 import { uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../reporting";
 import {
@@ -243,11 +243,12 @@ function asNumber(value: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
-function daysUntil(date: Date | string | null | undefined, now: Date): number | null {
+/** Whole Dubai calendar days from today (Dubai) to a stored due date's business day. */
+export function daysUntil(date: Date | string | null | undefined, now: Date): number | null {
   if (!date) return null;
-  const d = new Date(date);
-  if (Number.isNaN(d.getTime())) return null;
-  return Math.ceil((d.getTime() - now.getTime()) / 86_400_000);
+  const day = calendarDateKey(date);
+  if (day === "") return null;
+  return Math.round((Date.parse(day) - Date.parse(uaeToday(now))) / 86_400_000);
 }
 
 function daysSince(date: Date | string | null | undefined, now: Date): number | null {
@@ -407,15 +408,6 @@ function clientHealthSignals(client: ValueOpsClient): string[] {
     `${client.workload.reviewerQueueItems} reviews`,
     `${client.workload.missingDocuments} docs`,
   ];
-}
-
-/**
- * Obligations in the 30-day "upcoming" window: Dubai today through Dubai today + 30 days
- * inclusive, by calendar day (an event stored at UTC midnight or at 20:00Z the day before is the
- * same Dubai day).
- */
-export function upcomingCalendarPredicate(now: Date) {
-  return sql`${complianceCalendar.status} = 'upcoming' and ${complianceCalendar.eventDate} >= ${uaeOverdueCutoff(now)} and ${complianceCalendar.eventDate} < ${uaeUpcomingWindowEnd(now, 30)}`;
 }
 
 export async function buildFirmValueOps(
@@ -589,13 +581,11 @@ export async function buildFirmValueOps(
 
   type CalendarAggRow = {
     companyId: string;
-    upcoming: string | null;
     overdue: string | null;
   };
   const calendarRows = (await db
     .select({
       companyId: complianceCalendar.companyId,
-      upcoming: sql<string>`count(*) filter (where ${upcomingCalendarPredicate(now)})`,
       // W4-A carry-over: completed / dismissed obligations are never overdue.
       overdue: sql<string>`count(*) filter (where ${complianceCalendar.status} = 'overdue' or (${complianceCalendar.eventDate} < ${uaeOverdueCutoff(now)} and ${complianceCalendar.status} = 'upcoming'))`,
     })
@@ -1536,7 +1526,8 @@ export async function buildFirmReviewQueue(
   const companyName = new Map<string, string>(
     companyRows.map((company: CompanyNameRow) => [company.id, company.name])
   );
-  const dueSoon = new Date(now.getTime() + 14 * 86_400_000);
+  // Dubai today through Dubai today + 14 inclusive, by calendar day (exclusive end instant).
+  const dueSoonEnd = uaeUpcomingWindowEnd(now, 14);
 
   type BankReviewRow = {
     id: string;
@@ -1644,7 +1635,7 @@ export async function buildFirmReviewQueue(
       and(
         inArray(vatReturns.companyId, companyIds),
         vatFilingOutstandingFilter,
-        lte(vatReturns.dueDate, dueSoon)
+        lt(vatReturns.dueDate, dueSoonEnd)
       )
     )
     .orderBy(vatReturns.dueDate)
@@ -1672,7 +1663,7 @@ export async function buildFirmReviewQueue(
       and(
         inArray(documentRequirements.companyId, companyIds),
         inArray(documentRequirements.status, ["pending", "requested", "overdue"]),
-        lte(documentRequirements.dueDate, dueSoon)
+        lt(documentRequirements.dueDate, dueSoonEnd)
       )
     )
     .orderBy(documentRequirements.dueDate)

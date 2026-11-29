@@ -534,3 +534,29 @@ describe("document chasing overdue days are Dubai calendar days (follow-up to #2
     expect(daysUntil("2026-04-01T00:00:00.000Z", MID_DAY_DUBAI)).toBe(0);
   });
 });
+
+describe("document-chasing: real instants read on the Dubai day (follow-up to #277)", () => {
+  // 10:00 in Dubai on 1 April 2026.
+  const MID_DAY_DUBAI = new Date("2026-04-01T06:00:00.000Z");
+  const requirement = {
+    dueDate: "2026-04-02",
+    status: "requested",
+    receivedAt: null,
+  };
+
+  it("a chase sent at 23:59:59Z on 31 March was sent on Dubai 1 April: no second send that day", () => {
+    const lastChase = { sentAt: "2026-03-31T23:59:59.000Z", chaseLevel: 1 as const };
+    expect(shouldChaseNow(requirement, lastChase, [7, 3, 1, 0], MID_DAY_DUBAI)).toBe(false);
+  });
+
+  it("a chase sent on the previous Dubai day may be followed up", () => {
+    const lastChase = { sentAt: "2026-03-31T19:59:59.000Z", chaseLevel: 1 as const };
+    expect(shouldChaseNow(requirement, lastChase, [7, 3, 1, 0], MID_DAY_DUBAI)).toBe(true);
+  });
+
+  it("days until a due date count from the Dubai day of now", () => {
+    // 00:30 Dubai on 2 April is 20:30Z on 1 April: a 2 April due day is today (0 days).
+    expect(daysUntil("2026-04-02", new Date("2026-04-01T20:30:00Z"))).toBe(0);
+    expect(daysUntil("2026-04-02", new Date("2026-04-01T19:30:00Z"))).toBe(1);
+  });
+});
