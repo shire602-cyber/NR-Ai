@@ -58,6 +58,7 @@ interface FakeIncoming extends FakeDocument {
 
 interface FakeDoc extends FakeDocument {
   status: string;
+  updatedAt?: string;
   tdd: boolean;
 }
 
@@ -265,6 +266,7 @@ async function acube(url: URL, init: RequestInit): Promise<Response> {
     }
     return json(200, {
       ...restDocument(document, "outgoing", document.status),
+      ...(document.updatedAt ? { updatedAt: document.updatedAt } : {}),
       ...(fake.outboundOwnerTin ? { ownerFiscalId: fake.outboundOwnerTin } : {}),
     });
   }
@@ -740,9 +742,10 @@ describe("A2: receiving", () => {
     const b = await buyerTenant();
     const { remoteId } = await sendInvoice(a);
     const remote = fake.docs.get(remoteId)!;
+    // A malformed scheme carrying a different 10 digit tax id: clearly another party.
     const broken = remote.xml.replace(
       `schemeID="0235">${TIN}</cbc:EndpointID>`,
-      `schemeID="0235">NOT-A-TIN</cbc:EndpointID>`
+      `schemeID="ABC">1999999999</cbc:EndpointID>`
     );
     expect(broken).not.toBe(remote.xml);
     remote.xml = broken;
@@ -1075,12 +1078,15 @@ describe("A2: entity lifecycle gates dispatch", () => {
     expect(fake.posts).toBe(0);
   });
 
-  it("refuses production dispatch before production_enabled", async () => {
+  it("with enforcement on, refuses production dispatch before production_enabled", async () => {
     const { assertLifecycleAllowsDispatch, transitionLifecycle } =
       await import("../../server/services/einvoice/exchange/lifecycle");
+    const { db } = await import("../../server/db");
     const a = await linkedTenant();
     await expect(
-      assertLifecycleAllowsDispatch(a.company.id, "acube", "production")
+      assertLifecycleAllowsDispatch(a.company.id, "acube", "production", db, {
+        EINVOICE_LIFECYCLE_ENFORCE: "true",
+      } as unknown as NodeJS.ProcessEnv)
     ).rejects.toMatchObject({
       code: "EINVOICE_LIFECYCLE_NOT_PRODUCTION_ENABLED",
     });
@@ -1096,7 +1102,9 @@ describe("A2: entity lifecycle gates dispatch", () => {
       });
     }
     await expect(
-      assertLifecycleAllowsDispatch(a.company.id, "acube", "production")
+      assertLifecycleAllowsDispatch(a.company.id, "acube", "production", db, {
+        EINVOICE_LIFECYCLE_ENFORCE: "true",
+      } as unknown as NodeJS.ProcessEnv)
     ).rejects.toMatchObject({
       code: "EINVOICE_LIFECYCLE_NOT_PRODUCTION_ENABLED",
     });
@@ -1165,5 +1173,431 @@ describe("A2: credential rotation", () => {
     expect((await webhook(a, body(), { key: keys.privateKey })).status).toBe(401);
     delete process.env.ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS;
     delete process.env.ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_UNTIL;
+  });
+});
+
+// ─── A2 review fixes ────────────────────────────────────────────────────
+
+describe("A2: lifecycle enforcement is opt-in", () => {
+  const noEnv = {} as NodeJS.ProcessEnv;
+  const enforced = { EINVOICE_LIFECYCLE_ENFORCE: "true" } as unknown as NodeJS.ProcessEnv;
+
+  it("flag off, no lifecycle row: production dispatch proceeds as before", async () => {
+    const { assertLifecycleAllowsDispatch } =
+      await import("../../server/services/einvoice/exchange/lifecycle");
+    const { db } = await import("../../server/db");
+    const a = await linkedTenant();
+    await assertLifecycleAllowsDispatch(a.company.id, "acube", "production", db, noEnv);
+    await assertLifecycleAllowsDispatch(a.company.id, "acube", "sandbox", db, noEnv);
+    // The process default is off too.
+    await assertLifecycleAllowsDispatch(a.company.id, "acube", "production");
+  });
+
+  it("flag off, a company with a row is still gated by its state", async () => {
+    const { assertLifecycleAllowsDispatch, transitionLifecycle } =
+      await import("../../server/services/einvoice/exchange/lifecycle");
+    const { db } = await import("../../server/db");
+    const a = await linkedTenant();
+    const move = (to: "onboarding_requested" | "suspended") =>
+      transitionLifecycle({
+        companyId: a.company.id,
+        provider: "acube",
+        environment: "sandbox",
+        to,
+        reason: "test",
+      });
+    await move("onboarding_requested");
+    // Started but not production_enabled: production is refused even with the flag off.
+    await expect(
+      assertLifecycleAllowsDispatch(a.company.id, "acube", "production", db, noEnv)
+    ).rejects.toMatchObject({ code: "EINVOICE_LIFECYCLE_NOT_PRODUCTION_ENABLED" });
+    await move("suspended");
+    for (const environment of ["sandbox", "production"]) {
+      await expect(
+        assertLifecycleAllowsDispatch(a.company.id, "acube", environment, db, noEnv)
+      ).rejects.toMatchObject({ code: "EINVOICE_LIFECYCLE_SUSPENDED" });
+    }
+  });
+
+  it("flag on, no row: production is refused, the sandbox is not", async () => {
+    const { assertLifecycleAllowsDispatch } =
+      await import("../../server/services/einvoice/exchange/lifecycle");
+    const { db } = await import("../../server/db");
+    const a = await linkedTenant();
+    await expect(
+      assertLifecycleAllowsDispatch(a.company.id, "acube", "production", db, enforced)
+    ).rejects.toMatchObject({ code: "EINVOICE_LIFECYCLE_NOT_PRODUCTION_ENABLED" });
+    await assertLifecycleAllowsDispatch(a.company.id, "acube", "sandbox", db, enforced);
+  });
+
+  it("an administrator attests sandbox_verified (audited), then production_enabled, and resume keeps it", async () => {
+    const a = await linkedTenant();
+    const path = `/api/companies/${a.company.id}/einvoicing/lifecycle`;
+    const step = (to: string, extra: Record<string, unknown> = {}) =>
+      a.as.post(`${path}/transition`, {
+        to,
+        reason: "operator attested on this database",
+        ...extra,
+      });
+    for (const to of ["onboarding_requested", "identity_checked", "partner_linked"]) {
+      expect((await step(to)).status, to).toBe(200);
+    }
+    // No sandbox document was ever handed over on this database.
+    expect((await step("sandbox_verified")).status).toBe(409);
+    // Attestation applies only to the sandbox step.
+    const wrong = await step("production_enabled", { attestSandbox: true });
+    expect(wrong.status).toBe(409);
+    expect((await step("sandbox_verified", { attestSandbox: true })).status).toBe(200);
+    const view = await a.as.get(path);
+    expect(view.body.history.at(-1)).toMatchObject({ toState: "sandbox_verified", attested: true });
+    expect(
+      await h.sql(
+        "SELECT id FROM audit_logs WHERE company_id = $1 AND action = 'einvoice.lifecycle_attested'",
+        [a.company.id]
+      )
+    ).toHaveLength(1);
+    expect((await step("production_enabled")).status).toBe(200);
+    // Suspend and resume: the attested step is not re-demanded as sandbox evidence...
+    expect((await step("suspended")).status).toBe(200);
+    expect((await step("production_enabled")).status).toBe(200);
+    // ...but the evidence of the state resumed to is re-checked.
+    expect((await step("suspended")).status).toBe(200);
+    await h.sql("UPDATE einvoice_asp_appointments SET revoked_at = now() WHERE company_id = $1", [
+      a.company.id,
+    ]);
+    const resumed = await step("production_enabled");
+    expect(resumed.status).toBe(409);
+    expect(resumed.body.code).toBe("EINVOICE_LIFECYCLE_EVIDENCE_MISSING");
+    // A person who cannot change settings cannot attest.
+    await h.sql(
+      "UPDATE company_users SET role = 'accountant' WHERE company_id = $1 AND user_id = $2",
+      [a.company.id, a.user.id]
+    );
+    expect((await step("sandbox_verified", { attestSandbox: true })).status).toBe(403);
+  });
+});
+
+describe("A2: provider event retry accounting", () => {
+  async function pendingInboundEvent() {
+    const a = await linkedTenant();
+    const b = await buyerTenant();
+    const { remoteId } = await sendInvoice(a);
+    const remote = fake.docs.get(remoteId)!;
+    const id = documentUuid();
+    fake.incoming.push({
+      id,
+      kind: "invoices",
+      number: remote.number,
+      xml: remote.xml,
+      ownerTin: B_TIN,
+      leId: b.leB,
+    });
+    expect(
+      (
+        await webhook(b.t, {
+          eventId: crypto.randomUUID(),
+          eventType: "invoice.inbound",
+          invoiceUuid: id,
+        })
+      ).status
+    ).toBe(200);
+    const due = () =>
+      h.sql(
+        "UPDATE einvoice_provider_events SET next_attempt_at = now() - interval '1 second' WHERE company_id = $1 AND status = 'pending'",
+        [b.t.company.id]
+      );
+    const read = async () =>
+      (
+        await h.sql(
+          "SELECT id, status, attempts, failures, legacy_recheck, last_error FROM einvoice_provider_events WHERE company_id = $1 AND event_type = 'document.received'",
+          [b.t.company.id]
+        )
+      )[0];
+    return { a, b, due, read };
+  }
+
+  it("waits for configuration never spend the dead-letter budget", async () => {
+    const { MAX_SCOPED_ATTEMPTS } = await import("../../server/services/einvoice/provider-events");
+    const { b, due, read } = await pendingInboundEvent();
+    const variable = companyCredentialVariable({
+      companyId: b.t.company.id,
+      provider: "acube",
+      environment: "sandbox",
+    });
+    const sealed = process.env[variable];
+    delete process.env[variable];
+    for (let n = 0; n < MAX_SCOPED_ATTEMPTS + 3; n++) {
+      await due();
+      await runProviderEvents({ companyId: b.t.company.id });
+    }
+    const waiting = await read();
+    expect(waiting.status).toBe("pending");
+    expect(waiting.failures).toBe(0);
+    expect(waiting.attempts).toBeGreaterThan(MAX_SCOPED_ATTEMPTS);
+    // Configuration comes back and the provider then fails once: one failure, not a dead letter.
+    process.env[variable] = sealed;
+    fake.sourceStatus = 503;
+    await due();
+    await runProviderEvents({ companyId: b.t.company.id });
+    expect(await read()).toMatchObject({ status: "pending", failures: 1 });
+  });
+
+  it("a legacy recheck that dies and is requeued is still treated as legacy", async () => {
+    const { DEAD_LETTER } = await import("../../server/services/einvoice/provider-events");
+    const { b, read } = await pendingInboundEvent();
+    const row = await read();
+    // As the claim of a legacy processed receipt leaves it, then dead-lettered.
+    await h.sql(
+      "UPDATE einvoice_provider_events SET status = 'dead', legacy_recheck = true, last_error = $2 WHERE id = $1",
+      [row.id, DEAD_LETTER]
+    );
+    const requeue = await b.t.as.post(
+      `/api/companies/${b.t.company.id}/einvoicing/exchange/events/${row.id}/requeue`,
+      {}
+    );
+    expect(requeue.status, requeue.text).toBe(200);
+    expect(await read()).toMatchObject({
+      status: "pending",
+      legacy_recheck: true,
+      last_error: null,
+    });
+    await runProviderEvents({ companyId: b.t.company.id });
+    // Legacy: a receipt we never stored is not created as a fresh one.
+    expect(
+      await h.sql("SELECT id FROM vendor_bills WHERE company_id = $1", [b.t.company.id])
+    ).toEqual([]);
+    expect(
+      await h.sql("SELECT id FROM einvoice_inbound_documents WHERE company_id = $1", [
+        b.t.company.id,
+      ])
+    ).toEqual([]);
+    expect(await read()).toMatchObject({
+      status: "processed",
+      last_error: "Legacy inbound receipt was checked",
+      legacy_recheck: false,
+    });
+  });
+});
+
+describe("A2: the supplier participant check", () => {
+  const SUPPLIER_ENDPOINT = `<cbc:EndpointID schemeID="0235">${TIN}</cbc:EndpointID>`;
+
+  async function receiveWith(replacement: string) {
+    const a = await linkedTenant();
+    const b = await buyerTenant();
+    const { remoteId } = await sendInvoice(a);
+    const remote = fake.docs.get(remoteId)!;
+    expect(remote.xml).toContain(SUPPLIER_ENDPOINT);
+    remote.xml = remote.xml.replace(SUPPLIER_ENDPOINT, replacement);
+    await deliverToBuyer(b, remoteId);
+    const [event] = await h.sql(
+      "SELECT status, last_error FROM einvoice_provider_events WHERE company_id = $1 AND event_type = 'document.received'",
+      [b.t.company.id]
+    );
+    const inbound = await h.sql(
+      "SELECT participant_flag FROM einvoice_inbound_documents WHERE company_id = $1",
+      [b.t.company.id]
+    );
+    return { b, event, inbound };
+  }
+
+  it("stores a document with no supplier endpoint, flagged, never silently ignored", async () => {
+    const { event, inbound } = await receiveWith("");
+    expect(event.status).not.toBe("ignored");
+    expect(inbound).toEqual([{ participant_flag: "supplier_endpoint_missing" }]);
+  });
+
+  it("stores a 0235 endpoint carrying a 15 digit TRN, flagged", async () => {
+    const { event, inbound } = await receiveWith(
+      `<cbc:EndpointID schemeID="0235">${TRN}</cbc:EndpointID>`
+    );
+    expect(event.status).not.toBe("ignored");
+    expect(inbound).toEqual([{ participant_flag: "supplier_endpoint_trn_form" }]);
+  });
+
+  it("stores an unrecognised endpoint that does not clearly name another party, flagged", async () => {
+    const { event, inbound } = await receiveWith(
+      `<cbc:EndpointID schemeID="0235">NOT-A-TIN</cbc:EndpointID>`
+    );
+    expect(event.status).not.toBe("ignored");
+    expect(inbound).toEqual([{ participant_flag: "supplier_endpoint_unrecognised" }]);
+  });
+
+  it("refuses an endpoint that clearly names another party", async () => {
+    const { event, inbound } = await receiveWith(
+      `<cbc:EndpointID schemeID="ABC">1999999999</cbc:EndpointID>`
+    );
+    expect(event).toEqual({
+      status: "ignored",
+      last_error: "inbound document has an invalid participant id",
+    });
+    expect(inbound).toEqual([]);
+  });
+
+  it("a legacy recheck never ends ignored because of the supplier endpoint", async () => {
+    const a = await linkedTenant();
+    const b = await buyerTenant();
+    const { remoteId } = await sendInvoice(a);
+    const remote = fake.docs.get(remoteId)!;
+    remote.xml = remote.xml.replace(
+      SUPPLIER_ENDPOINT,
+      `<cbc:EndpointID schemeID="ABC">1999999999</cbc:EndpointID>`
+    );
+    const { processInboundEInvoice } = await import("../../server/services/einvoice/inbound");
+    const { storage } = await import("../../server/storage");
+    const real = await storage.getCompany(b.t.company.id);
+    const result = await processInboundEInvoice({
+      company: real!,
+      xml: remote.xml,
+      provider: "acube",
+      providerMessageId: remoteId,
+      legacyRecovery: true,
+    });
+    expect(result).toEqual({ status: 200, body: { status: "unmatched" } });
+  });
+});
+
+describe("A2: exchange status ordering and missed observations", () => {
+  const at = (iso: string) => new Date(iso);
+
+  it("a buyer decision is sticky: a replayed rejection with an older or equal time does not flip it", async () => {
+    const { recordObservation } =
+      await import("../../server/services/einvoice/exchange/exchange-tracks");
+    const a = await linkedTenant();
+    await sendInvoice(a);
+    const [row] = await exchangeRows(a.company.id, "outbound");
+    const base = { exchangeId: row.id, companyId: a.company.id, track: "buyer_delivery" as const };
+    const word = (raw: string, observedAt: Date | null, key: string) =>
+      recordObservation({
+        ...base,
+        source: "poll",
+        provider: "acube",
+        raw,
+        observedAt,
+        dedupeKey: key,
+      });
+    const state = async () =>
+      (await exchangeRows(a.company.id, "outbound"))[0].buyer_delivery_state;
+    await word("accepted", at("2026-11-20T10:00:00Z"), "k1");
+    expect(await state()).toBe("accepted");
+    expect((await word("rejected", at("2026-11-20T09:00:00Z"), "k2")).applied).toBe(false);
+    expect((await word("rejected", at("2026-11-20T10:00:00Z"), "k3")).applied).toBe(false);
+    expect((await word("rejected", null, "k4")).applied).toBe(false);
+    expect(await state()).toBe("accepted");
+    // A strictly newer provider time may supersede the decision.
+    expect((await word("rejected", at("2026-11-20T11:00:00Z"), "k5")).applied).toBe(true);
+    expect(await state()).toBe("rejected");
+    // Anything older than that still cannot bring accepted back.
+    expect((await word("accepted", at("2026-11-20T10:30:00Z"), "k6")).applied).toBe(false);
+    expect(await state()).toBe("rejected");
+  });
+
+  it("the provider status time reaches the exchange track through applyTracks", async () => {
+    const a = await linkedTenant();
+    const { inv, remoteId } = await sendInvoice(a);
+    const remote = fake.docs.get(remoteId)! as { status: string; updatedAt?: string };
+    remote.status = "accepted";
+    remote.updatedAt = "2026-11-20T10:00:00Z";
+    await a.as.post(`/api/invoices/${inv.id}/einvoice/refresh-status`, {});
+    const [row] = await exchangeRows(a.company.id, "outbound");
+    expect(row.buyer_delivery_state).toBe("accepted");
+    expect(new Date(row.buyer_delivery_observed_at).toISOString()).toBe("2026-11-20T10:00:00.000Z");
+  });
+
+  it("a resend answered by a new provider document id moves dispatch from queued to handed_over", async () => {
+    const { mirrorTracksToExchange } =
+      await import("../../server/services/einvoice/exchange/exchange-tracks");
+    const a = await linkedTenant();
+    const { inv } = await sendInvoice(a);
+    const poll = () =>
+      mirrorTracksToExchange(
+        a.company.id,
+        inv.id,
+        { providerStatus: "processed" },
+        { source: "poll" }
+      );
+    await poll(); // the first handover word is recorded under the first provider id
+    // The invoice is resent: queued again, and the provider answers with a new document id.
+    await h.sql(
+      "UPDATE einvoice_exchange_documents SET dispatch_state = 'queued' WHERE company_id = $1",
+      [a.company.id]
+    );
+    await h.sql("UPDATE einvoice_documents SET provider_message_id = $2 WHERE invoice_id = $1", [
+      inv.id,
+      documentUuid(),
+    ]);
+    await poll();
+    expect((await exchangeRows(a.company.id, "outbound"))[0].dispatch_state).toBe("handed_over");
+  });
+
+  it("a failed evidence write is logged and leaves a marker a reconcile can find", async () => {
+    const { mirrorTracksToExchange, exchangeWriteFailureCount } =
+      await import("../../server/services/einvoice/exchange/exchange-tracks");
+    const a = await linkedTenant();
+    const { inv } = await sendInvoice(a);
+    await h.sql(
+      "CREATE OR REPLACE FUNCTION a2_inject_failure() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END; $$ LANGUAGE plpgsql"
+    );
+    await h.sql(
+      "CREATE TRIGGER a2_inject_failure BEFORE INSERT ON einvoice_exchange_observations FOR EACH ROW EXECUTE FUNCTION a2_inject_failure()"
+    );
+    const before = exchangeWriteFailureCount();
+    try {
+      await mirrorTracksToExchange(
+        a.company.id,
+        inv.id,
+        { providerStatus: "delivered" },
+        { source: "poll", observedAt: new Date("2026-11-20T10:00:00Z") }
+      );
+    } finally {
+      await h.sql("DROP TRIGGER a2_inject_failure ON einvoice_exchange_observations");
+    }
+    expect(exchangeWriteFailureCount()).toBe(before + 1);
+    const markers = await h.sql<Record<string, any>>(
+      "SELECT * FROM einvoice_exchange_missed_observations WHERE company_id = $1",
+      [a.company.id]
+    );
+    expect(markers).toHaveLength(1);
+    expect(markers[0]).toMatchObject({
+      invoice_id: inv.id,
+      operation: "mirror_tracks",
+      provider_status: "delivered",
+      reconciled_at: null,
+    });
+    // The exchange row is unchanged: nothing half-written.
+    expect((await exchangeRows(a.company.id, "outbound"))[0].buyer_delivery_state).toBe("pending");
+  });
+
+  it("refuses to delete an exchange document while its company exists", async () => {
+    const a = await linkedTenant();
+    await sendInvoice(a);
+    await expect(
+      h.sql("DELETE FROM einvoice_exchange_documents WHERE company_id = $1", [a.company.id])
+    ).rejects.toThrow(/append-only/);
+  });
+});
+
+describe("A2: rotation grace windows are bounded", () => {
+  it("treats a far-future or loosely formatted window as no previous secret", async () => {
+    const { previousPinnedSignatureKeys, parseGraceUntil } =
+      await import("../../server/services/einvoice/exchange/credential-rotation");
+    const old = crypto
+      .generateKeyPairSync("ed25519")
+      .publicKey.export({ type: "spki", format: "pem" })
+      .toString();
+    const now = new Date("2026-11-20T00:00:00Z");
+    const env = (until: string) =>
+      ({
+        ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS: old,
+        ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_UNTIL: until,
+      }) as unknown as NodeJS.ProcessEnv;
+    expect(previousPinnedSignatureKeys(env("2026-11-25T00:00:00Z"), now)).toHaveLength(1);
+    expect(previousPinnedSignatureKeys(env("2026-11-25T00:00:00+04:00"), now)).toHaveLength(1);
+    // Beyond 30 days, no zone, or a non-ISO form Date.parse would accept: refused.
+    expect(previousPinnedSignatureKeys(env("2027-06-01T00:00:00Z"), now)).toEqual([]);
+    expect(previousPinnedSignatureKeys(env("2026-11-25T00:00:00"), now)).toEqual([]);
+    expect(previousPinnedSignatureKeys(env("Nov 25 2026"), now)).toEqual([]);
+    expect(parseGraceUntil("2026-12-20T00:00:00Z", "x", now)).toBeInstanceOf(Date);
+    expect(parseGraceUntil("2026-12-21T00:00:01Z", "x", now)).toBeNull();
   });
 });

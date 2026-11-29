@@ -18,6 +18,7 @@ import { createLogger } from "../../../config/logger";
 import {
   einvoiceArchive,
   einvoiceExchangeDocuments,
+  einvoiceExchangeMissedObservations,
   einvoiceExchangeObservations,
   einvoiceLegalEntities,
   invoices,
@@ -35,16 +36,81 @@ import {
 
 const log = createLogger("einvoice-exchange");
 
-/** Run evidence writes in a savepoint so a failure can never poison the caller's transaction. */
-async function isolated(conn: EInvoiceDb, fn: (c: EInvoiceDb) => Promise<void>): Promise<void> {
-  const t = (
-    conn as unknown as { transaction?: (f: (tx: EInvoiceDb) => Promise<void>) => Promise<void> }
-  ).transaction;
+let missedWrites = 0;
+/** Evidence writes that failed since this process started (a counter for health checks and tests). */
+export function exchangeWriteFailureCount(): number {
+  return missedWrites;
+}
+
+export interface EvidenceWriteContext {
+  companyId: string;
+  invoiceId?: string | null;
+  inboundDocumentId?: string | null;
+  operation: string;
+  providerStatus?: string | null;
+  observedAt?: Date | null;
+}
+
+type Savepointable = {
+  transaction?: (f: (tx: EInvoiceDb) => Promise<void>) => Promise<void>;
+};
+
+/**
+ * Run evidence writes in a savepoint so a failure can never poison the caller's transaction. A
+ * failure is logged at error level with the company and invoice and leaves a marker row (in its
+ * own savepoint) that a reconcile can find, so a missed provider observation is never silent.
+ */
+async function isolated(
+  conn: EInvoiceDb,
+  context: EvidenceWriteContext,
+  fn: (c: EInvoiceDb) => Promise<void>
+): Promise<void> {
+  const t = (conn as unknown as Savepointable).transaction;
   try {
     if (t) await t.call(conn, fn);
     else await fn(conn);
   } catch (err) {
-    log.warn({ err: (err as Error).message }, "exchange evidence write failed");
+    missedWrites++;
+    const message = (err as Error).message;
+    log.error(
+      {
+        err: message,
+        companyId: context.companyId,
+        invoiceId: context.invoiceId ?? null,
+        inboundDocumentId: context.inboundDocumentId ?? null,
+        operation: context.operation,
+      },
+      "exchange evidence write failed; a missed-observation marker was recorded"
+    );
+    await recordMissedObservation(conn, context, message);
+  }
+}
+
+async function recordMissedObservation(
+  conn: EInvoiceDb,
+  context: EvidenceWriteContext,
+  error: string
+): Promise<void> {
+  const write = async (c: EInvoiceDb) => {
+    await c.insert(einvoiceExchangeMissedObservations).values({
+      companyId: context.companyId,
+      invoiceId: context.invoiceId ?? null,
+      inboundDocumentId: context.inboundDocumentId ?? null,
+      operation: context.operation,
+      providerStatus: context.providerStatus ?? null,
+      observedAt: context.observedAt ?? null,
+      error: error.slice(0, 500),
+    });
+  };
+  try {
+    const t = (conn as unknown as Savepointable).transaction;
+    if (t) await t.call(conn, write);
+    else await write(conn);
+  } catch (err) {
+    log.error(
+      { err: (err as Error).message, companyId: context.companyId },
+      "could not record the missed exchange observation"
+    );
   }
 }
 
@@ -379,11 +445,20 @@ export async function mirrorTracksToExchange(
   meta: {
     source: "user" | "webhook" | "poll" | "job" | "system";
     providerEventId?: string | null;
+    /** The provider's own time for the status it reported, when it gave one. */
+    observedAt?: Date | null;
     now?: Date;
   },
   conn: EInvoiceDb = db
 ): Promise<void> {
-  await isolated(conn, async (conn) => {
+  const context: EvidenceWriteContext = {
+    companyId,
+    invoiceId,
+    operation: "mirror_tracks",
+    providerStatus: patch.providerStatus ?? patch.delivery ?? patch.reporting ?? null,
+    observedAt: meta.observedAt ?? null,
+  };
+  await isolated(conn, context, async (conn) => {
     const now = meta.now ?? new Date();
     const doc = await getEInvoiceDocument(companyId, invoiceId, conn);
     const ex = await ensureOutboundExchange(companyId, invoiceId, doc, conn, now);
@@ -462,7 +537,10 @@ export async function mirrorTracksToExchange(
           track: "buyer_delivery",
           source: local === "local" ? "poll" : local,
           raw: patch.providerStatus,
-          dedupeKey: `${meta.providerEventId ?? "state"}|${patch.providerStatus.trim().toLowerCase()}`,
+          observedAt: meta.observedAt ?? null,
+          // Keyed on the provider document too: a resend answered with a new provider id repeats
+          // the same word ("processed") and must still move the dispatch track.
+          dedupeKey: `${doc?.providerMessageId ?? ex.providerDocumentId ?? "no-id"}|${meta.providerEventId ?? "state"}|${patch.providerStatus.trim().toLowerCase()}`,
         },
         conn
       );
@@ -492,7 +570,7 @@ export async function mirrorValidationToExchange(
   valid: boolean,
   conn: EInvoiceDb = db
 ): Promise<void> {
-  await isolated(conn, async (conn) => {
+  await isolated(conn, { companyId, invoiceId, operation: "mirror_validation" }, async (conn) => {
     const doc = await getEInvoiceDocument(companyId, invoiceId, conn);
     const ex = await ensureOutboundExchange(companyId, invoiceId, doc, conn);
     if (!ex) return;
@@ -584,7 +662,25 @@ export async function recordInboundExchange(args: {
       return row ?? null;
     });
   } catch (err) {
-    log.warn({ err: (err as Error).message }, "inbound exchange evidence write failed");
+    missedWrites++;
+    log.error(
+      {
+        err: (err as Error).message,
+        companyId: args.companyId,
+        inboundDocumentId: args.inboundDocumentId,
+      },
+      "inbound exchange evidence write failed; a missed-observation marker was recorded"
+    );
+    await recordMissedObservation(
+      db,
+      {
+        companyId: args.companyId,
+        inboundDocumentId: args.inboundDocumentId,
+        operation: "inbound_exchange",
+        providerStatus: "received",
+      },
+      (err as Error).message
+    );
     return null;
   }
 }

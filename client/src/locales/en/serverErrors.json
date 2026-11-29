@@ -1121,6 +1121,7 @@
   "serverErrors.EINVOICE_LIFECYCLE_NOT_PRODUCTION_ENABLED": "E-invoicing is not enabled for live sending for this company yet. Finish the setup steps first.",
   "serverErrors.EINVOICE_LIFECYCLE_TRANSITION_INVALID": "That setup step is not available from the current state.",
   "serverErrors.EINVOICE_LIFECYCLE_EVIDENCE_MISSING": "The evidence this setup step needs is not recorded yet.",
+  "serverErrors.EINVOICE_LIFECYCLE_ATTEST_INVALID": "Attestation applies only to the sandbox verification step, after the entity is linked.",
   "serverErrors.EINVOICE_LIFECYCLE_REASON_REQUIRED": "Enter a reason for this change.",
   "serverErrors.EINVOICE_INBOUND_INVALID_PARTICIPANT": "The sender or buyer address on the received e-invoice is not valid, so it was not accepted."
 }

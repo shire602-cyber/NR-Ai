@@ -127,7 +127,12 @@ export const einvoiceProviderEvents = pgTable(
     companyId: uuid("company_id"),
     payload: jsonb("payload").notNull(),
     status: text("status").notNull().default("pending"), // pending | processing | processed | ignored | dead
+    /** Claims, including waits (it is also the optimistic claim token). */
     attempts: integer("attempts").notNull().default(0),
+    /** Real failures only (a wait for onboarding or configuration never counts); dead-letters on these. */
+    failures: integer("failures").notNull().default(0),
+    /** A legacy inbound receipt being rechecked; survives dead-lettering and requeue. */
+    legacyRecheck: boolean("legacy_recheck").notNull().default(false),
     nextAttemptAt: timestamp("next_attempt_at").defaultNow().notNull(),
     lockedUntil: timestamp("locked_until"),
     lastError: text("last_error"),
@@ -262,6 +267,8 @@ export const einvoiceInboundDocuments = pgTable(
     debitNoteId: uuid("debit_note_id"),
     archiveId: uuid("archive_id"),
     error: text("error"),
+    /** The supplier's endpoint was missing or in a TRN-equivalent form; the tenant sees this. */
+    participantFlag: text("participant_flag"),
     receivedAt: timestamp("received_at").defaultNow().notNull(),
   },
   (table) => ({
@@ -530,3 +537,32 @@ export const einvoiceExchangeObservations = pgTable(
   })
 );
 export type EInvoiceExchangeObservation = typeof einvoiceExchangeObservations.$inferSelect;
+
+/**
+ * A provider observation this application could not record on the exchange evidence (the write
+ * failed). A reconcile finds these by `reconciledAt IS NULL` and re-reads the provider.
+ */
+export const einvoiceExchangeMissedObservations = pgTable(
+  "einvoice_exchange_missed_observations",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    invoiceId: uuid("invoice_id"),
+    inboundDocumentId: uuid("inbound_document_id"),
+    operation: text("operation").notNull(),
+    providerStatus: text("provider_status"),
+    observedAt: timestamp("observed_at"),
+    error: text("error"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    reconciledAt: timestamp("reconciled_at"),
+  },
+  (table) => ({
+    openIdx: index("idx_einvoice_exchange_missed_open").on(table.companyId, table.reconciledAt),
+  })
+);
+export type EInvoiceExchangeMissedObservation =
+  typeof einvoiceExchangeMissedObservations.$inferSelect;

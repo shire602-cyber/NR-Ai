@@ -6,11 +6,13 @@
  *
  * Every change is one append-only row in einvoice_lifecycle_events (actor, reason, time); the
  * latest row is the state. Production dispatch is refused unless the entity is
- * production_enabled, and nothing is dispatched while it is suspended. The partner link and
+ * production_enabled, and nothing is dispatched while it is suspended. Enforcement for a company
+ * that has no lifecycle row at all is opt-in (EINVOICE_LIFECYCLE_ENFORCE): until it is switched on,
+ * a company that has never been through the lifecycle keeps sending as it did before. The partner link and
  * the EmaraTax appointment are evidence this module reads (einvoice_legal_entities and
  * einvoice_asp_appointments); it does not duplicate them.
  */
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "../../../db";
 import {
   EINVOICE_LIFECYCLE_STATES,
@@ -132,6 +134,7 @@ async function assertEvidence(
       .limit(1);
     if (!handedOver) throw evidenceMissing("sandbox_document_handed_over");
   } else if (to === "production_enabled") {
+    // The latest confirmed appointment decides; a revoked one does not count.
     const [appointment] = await conn
       .select({
         confirmed: einvoiceAspAppointments.emarataxConfirmedAt,
@@ -141,8 +144,13 @@ async function assertEvidence(
       .where(
         and(
           eq(einvoiceAspAppointments.companyId, companyId),
-          eq(einvoiceAspAppointments.provider, provider)
+          eq(einvoiceAspAppointments.provider, provider),
+          isNotNull(einvoiceAspAppointments.emarataxConfirmedAt)
         )
+      )
+      .orderBy(
+        desc(einvoiceAspAppointments.emarataxConfirmedAt),
+        desc(einvoiceAspAppointments.createdAt)
       )
       .limit(1);
     if (!appointment?.confirmed || appointment.revoked)
@@ -159,6 +167,12 @@ export async function transitionLifecycle(args: {
   actorUserId?: string | null;
   actorLabel?: string | null;
   evidence?: Record<string, unknown> | null;
+  /**
+   * Operator attestation: take sandbox_verified without a sandbox hand-over on this database
+   * (a production deployment usually has its own database and no sandbox evidence). The caller
+   * has already checked the actor is an administrator; the reason is the attestation.
+   */
+  attestSandbox?: boolean;
 }): Promise<EInvoiceLifecycleEvent> {
   const reason = args.reason.trim();
   if (!reason) {
@@ -183,8 +197,26 @@ export async function transitionLifecycle(args: {
         "That step is not available from the current state."
       );
     }
-    // Resuming returns to a state whose evidence was already established.
-    if (view.state !== "suspended") await assertEvidence(args.to, args, tx);
+    if (args.attestSandbox && (args.to !== "sandbox_verified" || view.state !== "partner_linked")) {
+      throw new DomainError(
+        "EINVOICE_LIFECYCLE_ATTEST_INVALID",
+        409,
+        { from: view.state, to: args.to },
+        "Attestation applies only to the sandbox verification step."
+      );
+    }
+    let attested = false;
+    if (view.state === "suspended") {
+      // Resuming re-checks the evidence of the state it returns to (an appointment may have
+      // been revoked meanwhile). A step that was attested stays attested.
+      const prior = [...view.history].reverse().find((e) => e.toState === args.to);
+      attested = Boolean((prior?.evidence as { attested?: boolean } | null)?.attested);
+      if (!(args.to === "sandbox_verified" && attested)) await assertEvidence(args.to, args, tx);
+    } else if (args.attestSandbox) {
+      attested = true;
+    } else {
+      await assertEvidence(args.to, args, tx);
+    }
     const [row] = await tx
       .insert(einvoiceLifecycleEvents)
       .values({
@@ -196,22 +228,30 @@ export async function transitionLifecycle(args: {
         actorUserId: args.actorUserId ?? null,
         actorLabel: args.actorLabel ?? null,
         reason,
-        evidence: args.evidence ?? null,
+        evidence: attested ? { ...(args.evidence ?? {}), attested: true } : (args.evidence ?? null),
       })
       .returning();
     return row;
   });
 }
 
+/** Strict gate for every company, including those with no lifecycle row (default off). */
+export function lifecycleEnforced(env: NodeJS.ProcessEnv = process.env): boolean {
+  return /^(1|true|on|yes)$/i.test((env.EINVOICE_LIFECYCLE_ENFORCE ?? "").trim());
+}
+
 /**
- * Dispatch gate. Production needs production_enabled; any environment refuses a suspended
- * entity. An entity with no recorded lifecycle may still use the sandbox.
+ * Dispatch gate. A company with a lifecycle row is gated by its state: a suspended entity sends
+ * nowhere and production needs production_enabled. A company with no row keeps its earlier
+ * behaviour (no new refusal) unless EINVOICE_LIFECYCLE_ENFORCE is on, when production is refused
+ * for it too; the sandbox never needs the lifecycle.
  */
 export async function assertLifecycleAllowsDispatch(
   companyId: string,
   provider: string,
   environment: string,
-  conn: EInvoiceDb = db
+  conn: EInvoiceDb = db,
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<void> {
   const [latest] = await conn
     .select({ toState: einvoiceLifecycleEvents.toState })
@@ -225,6 +265,7 @@ export async function assertLifecycleAllowsDispatch(
     .orderBy(desc(einvoiceLifecycleEvents.seq))
     .limit(1);
   const state = latest?.toState ?? null;
+  if (state === null && !lifecycleEnforced(env)) return;
   if (state === "suspended") {
     throw new DomainError(
       "EINVOICE_LIFECYCLE_SUSPENDED",

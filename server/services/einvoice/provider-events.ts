@@ -269,6 +269,10 @@ async function claimEvents(opts: {
     UPDATE einvoice_provider_events e
        SET status = 'processing',
            attempts = e.attempts + 1,
+           -- a lease that expired mid-processing is a failure (a crash), not a wait
+           failures = e.failures + CASE WHEN e.status = 'processing' THEN 1 ELSE 0 END,
+           legacy_recheck = CASE WHEN e.event_type = 'document.received' AND e.status = 'processed'
+                        THEN true ELSE e.legacy_recheck END,
            last_error = CASE WHEN e.event_type = 'document.received' AND e.status = 'processed'
                         THEN ${LEGACY_INBOUND_RECHECK} ELSE e.last_error END,
            locked_until = ${databaseUtcNow} + (${LEASE_MS}::int * interval '1 millisecond')
@@ -368,7 +372,8 @@ async function claimEvents(opts: {
         FOR UPDATE OF candidate SKIP LOCKED)
     RETURNING e.id, e.provider, e.environment, e.event_id AS "eventId",
               e.event_type AS "eventType", e.company_id AS "companyId", e.payload,
-              e.status, e.attempts, e.next_attempt_at AS "nextAttemptAt",
+              e.status, e.attempts, e.failures, e.legacy_recheck AS "legacyRecheck",
+              e.next_attempt_at AS "nextAttemptAt",
               e.locked_until AS "lockedUntil", e.last_error AS "lastError",
               e.received_at AS "receivedAt", e.processed_at AS "processedAt"`);
   return rowsOf<EInvoiceProviderEvent>(res);
@@ -501,7 +506,7 @@ async function handleReceived(row: CompanyEvent, override?: EInvoiceProvider): P
   if (!owner.legalEntityId && !owner.tin && !owner.vatTrn)
     throw new Error("Provider did not confirm inbound ownership");
   const xml = await provider.fetchSource(documentId, ref);
-  const legacyRecovery = row.lastError?.startsWith(LEGACY_INBOUND_RECHECK) ?? false;
+  const legacyRecovery = isLegacyRecheck(row);
   let receivedId: string | null = null;
   try {
     const received = await processInboundEInvoice({
@@ -732,6 +737,11 @@ async function processRow(row: CompanyEvent, override?: EInvoiceProvider): Promi
   }
 }
 
+/** The legacy marker is its own column so dead-lettering and requeue cannot erase it. */
+function isLegacyRecheck(row: Pick<EInvoiceProviderEvent, "legacyRecheck" | "lastError">): boolean {
+  return row.legacyRecheck || (row.lastError?.startsWith(LEGACY_INBOUND_RECHECK) ?? false);
+}
+
 export function eventBackoffMs(attempts: number): number {
   return Math.min(60 * 60 * 1000, BASE_BACKOFF_MS * 2 ** Math.max(0, attempts - 1));
 }
@@ -744,7 +754,7 @@ async function settle(row: EInvoiceProviderEvent, provider?: EInvoiceProvider) {
   );
   const scopedCallback = Boolean(row.companyId) && canonicalEventType({}, row.eventType) !== null;
   const inbound = scopedCallback && row.eventType === "document.received";
-  const legacyRecheck = inbound && row.lastError?.startsWith(LEGACY_INBOUND_RECHECK);
+  const legacyRecheck = inbound && isLegacyRecheck(row);
   const retryAt = sql`${databaseUtcNow} + (${eventBackoffMs(row.attempts)}::int * interval '1 millisecond')`;
   const inboundNote = (note: string) =>
     legacyRecheck ? `${LEGACY_INBOUND_RECHECK}: ${note}` : note;
@@ -781,6 +791,7 @@ async function settle(row: EInvoiceProviderEvent, provider?: EInvoiceProvider) {
         processedAt: databaseUtcNow,
         lockedUntil: null,
         lastError: out.note ?? null,
+        legacyRecheck: false,
         companyId: out.companyId ?? row.companyId ?? null,
       })
       .where(claim);
@@ -790,12 +801,15 @@ async function settle(row: EInvoiceProviderEvent, provider?: EInvoiceProvider) {
       scopedCallback &&
       err instanceof EInvoiceProviderError &&
       err.code === "EINVOICE_PROVIDER_NOT_CONFIGURED";
+    // Only a real failure spends the retry budget; a wait for configuration never does.
+    const failures = row.failures + (waitingForConfig ? 0 : 1);
     const dead =
-      !waitingForConfig && row.attempts >= (scopedCallback ? MAX_SCOPED_ATTEMPTS : MAX_ATTEMPTS);
+      !waitingForConfig && failures >= (scopedCallback ? MAX_SCOPED_ATTEMPTS : MAX_ATTEMPTS);
     await db
       .update(einvoiceProviderEvents)
       .set({
         status: dead ? "dead" : "pending",
+        failures,
         processedAt: null,
         lockedUntil: null,
         lastError:
@@ -1100,6 +1114,7 @@ export async function requeueDeadProviderEvent(companyId: string, id: string): P
     .set({
       status: "pending",
       attempts: 0,
+      failures: 0,
       lockedUntil: null,
       processedAt: null,
       lastError: null,

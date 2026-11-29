@@ -10,8 +10,14 @@ import {
   classifyProviderStatus,
   observationIsStale,
 } from "../../server/services/einvoice/exchange/status-meanings";
-import { checkParticipantId } from "../../server/services/einvoice/exchange/participants";
-import { allowedTransitions } from "../../server/services/einvoice/exchange/lifecycle";
+import {
+  checkParticipantId,
+  classifySupplierParticipant,
+} from "../../server/services/einvoice/exchange/participants";
+import {
+  allowedTransitions,
+  lifecycleEnforced,
+} from "../../server/services/einvoice/exchange/lifecycle";
 import {
   previousPinnedSignatureKeys,
   webhookTokenVerdict,
@@ -178,5 +184,79 @@ describe("credential rotation", () => {
         now
       )
     ).toEqual([]);
+  });
+});
+
+describe("supplier participant classification", () => {
+  const TRN = "100123456700003";
+  it("accepts a valid id and tolerates a missing endpoint or a TRN form, flagged", () => {
+    expect(classifySupplierParticipant("0235", "1001234567", TRN)).toEqual({ outcome: "ok" });
+    expect(classifySupplierParticipant(null, null, TRN)).toEqual({
+      outcome: "flag",
+      flag: "supplier_endpoint_missing",
+    });
+    expect(classifySupplierParticipant("0235", TRN, null)).toEqual({
+      outcome: "flag",
+      flag: "supplier_endpoint_trn_form",
+    });
+    expect(classifySupplierParticipant("0235", "NOT-A-TIN", TRN)).toEqual({
+      outcome: "flag",
+      flag: "supplier_endpoint_unrecognised",
+    });
+  });
+  it("refuses only a malformed endpoint that is another party's tax id", () => {
+    expect(classifySupplierParticipant("ABC", "1999999999", TRN).outcome).toBe("refuse");
+    // The same shape that carries the supplier's own TIN is its own TRN-equivalent form.
+    expect(classifySupplierParticipant("ABC", "1001234567", TRN)).toEqual({
+      outcome: "flag",
+      flag: "supplier_endpoint_trn_form",
+    });
+    // With no supplier TRN to compare against nothing can be called another party.
+    expect(classifySupplierParticipant("ABC", "1999999999", null).outcome).toBe("flag");
+  });
+});
+
+describe("buyer decisions are sticky", () => {
+  const t = (iso: string) => new Date(iso);
+  const decide = (
+    currentState: string,
+    currentAt: Date | null,
+    nextState: string,
+    nextAt: Date | null,
+    fromProvider = true
+  ) =>
+    observationIsStale({
+      track: "buyer_delivery",
+      currentState,
+      currentObservedAt: currentAt,
+      nextState,
+      nextObservedAt: nextAt,
+      fromProvider,
+    });
+  it("does not flip on an older, equal or missing time, but does on a strictly newer one", () => {
+    const t1 = t("2026-11-20T10:00:00Z");
+    expect(decide("accepted", t1, "rejected", t("2026-11-20T09:00:00Z"))).toBe(true);
+    expect(decide("accepted", t1, "rejected", t1)).toBe(true);
+    expect(decide("accepted", t1, "rejected", null)).toBe(true);
+    expect(decide("accepted", null, "rejected", t1)).toBe(true);
+    expect(decide("accepted", t1, "rejected", t("2026-11-20T11:00:00Z"))).toBe(false);
+    // A receipt never replaces a decision, however new; a local write does not either.
+    expect(decide("accepted", t1, "received", t("2026-11-20T11:00:00Z"))).toBe(true);
+    expect(decide("rejected", t1, "accepted", null, false)).toBe(true);
+  });
+});
+
+describe("lifecycle enforcement flag", () => {
+  it("is off unless EINVOICE_LIFECYCLE_ENFORCE is switched on", () => {
+    expect(lifecycleEnforced({} as NodeJS.ProcessEnv)).toBe(false);
+    expect(
+      lifecycleEnforced({ EINVOICE_LIFECYCLE_ENFORCE: "false" } as unknown as NodeJS.ProcessEnv)
+    ).toBe(false);
+    expect(
+      lifecycleEnforced({ EINVOICE_LIFECYCLE_ENFORCE: "true" } as unknown as NodeJS.ProcessEnv)
+    ).toBe(true);
+    expect(
+      lifecycleEnforced({ EINVOICE_LIFECYCLE_ENFORCE: "1" } as unknown as NodeJS.ProcessEnv)
+    ).toBe(true);
   });
 });

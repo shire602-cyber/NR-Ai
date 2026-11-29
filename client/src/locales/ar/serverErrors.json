@@ -1121,6 +1121,7 @@
   "serverErrors.EINVOICE_LIFECYCLE_NOT_PRODUCTION_ENABLED": "لم يُفعَّل الإرسال الفعلي للفوترة الإلكترونية لهذه الشركة بعد. أكمل خطوات الإعداد أولًا.",
   "serverErrors.EINVOICE_LIFECYCLE_TRANSITION_INVALID": "خطوة الإعداد هذه غير متاحة من الحالة الحالية.",
   "serverErrors.EINVOICE_LIFECYCLE_EVIDENCE_MISSING": "الدليل الذي تحتاجه خطوة الإعداد هذه غير مسجَّل بعد.",
+  "serverErrors.EINVOICE_LIFECYCLE_ATTEST_INVALID": "الإقرار ينطبق فقط على خطوة التحقق من البيئة التجريبية، بعد ربط الكيان.",
   "serverErrors.EINVOICE_LIFECYCLE_REASON_REQUIRED": "أدخل سبب هذا التغيير.",
   "serverErrors.EINVOICE_INBOUND_INVALID_PARTICIPANT": "عنوان المرسِل أو المشتري في الفاتورة الإلكترونية المستلمة غير صالح، ولذلك لم تُقبل."
 }

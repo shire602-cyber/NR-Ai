@@ -39,6 +39,8 @@ export interface TrackMeta {
   provider?: string | null;
   providerEventId?: string | null;
   now?: Date;
+  /** The provider's own time for the status it reported (ordering evidence), when it gave one. */
+  providerObservedAt?: Date | null;
   /** Extra document-row fields written in the same upsert (legacy status, attempts ...). */
   document?: EInvoiceDocumentPatch;
   /** A resend or recovery attempt can enter the same delivery state as the preceding attempt. */
@@ -118,7 +120,12 @@ export async function applyTracks(
       providerStatus: patch.providerStatus,
       errorCode: patch.errorCode,
     },
-    { source: meta.source, providerEventId: meta.providerEventId, now },
+    {
+      source: meta.source,
+      providerEventId: meta.providerEventId,
+      observedAt: meta.providerObservedAt ?? null,
+      now,
+    },
     conn
   );
   return doc;

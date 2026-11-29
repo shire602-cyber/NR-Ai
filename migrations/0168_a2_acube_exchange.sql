@@ -160,3 +160,36 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS einvoice_exchange_documents_guard ON einvoice_exchange_documents;
 CREATE TRIGGER einvoice_exchange_documents_guard BEFORE INSERT OR UPDATE
   ON einvoice_exchange_documents FOR EACH ROW EXECUTE FUNCTION einvoice_exchange_document_guard();
+
+-- Exchange documents are evidence: a DELETE is refused unless the owning company is being removed.
+DROP TRIGGER IF EXISTS einvoice_exchange_documents_no_delete ON einvoice_exchange_documents;
+CREATE TRIGGER einvoice_exchange_documents_no_delete BEFORE DELETE
+  ON einvoice_exchange_documents FOR EACH ROW EXECUTE FUNCTION einvoice_append_only_guard();
+
+-- Observations the exchange evidence write missed (a reconcile finds the open ones).
+CREATE TABLE IF NOT EXISTS einvoice_exchange_missed_observations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  company_id uuid NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  invoice_id uuid,
+  inbound_document_id uuid,
+  operation text NOT NULL,
+  provider_status text,
+  observed_at timestamp,
+  error text,
+  created_at timestamp NOT NULL DEFAULT now(),
+  reconciled_at timestamp
+);
+CREATE INDEX IF NOT EXISTS idx_einvoice_exchange_missed_open
+  ON einvoice_exchange_missed_observations (company_id, reconciled_at);
+
+-- Provider event retry accounting: waits (onboarding, configuration) never spend the dead-letter
+-- budget, only real failures do; a legacy inbound recheck keeps its marker through death and requeue.
+ALTER TABLE einvoice_provider_events ADD COLUMN IF NOT EXISTS failures integer NOT NULL DEFAULT 0;
+ALTER TABLE einvoice_provider_events ADD COLUMN IF NOT EXISTS legacy_recheck boolean NOT NULL DEFAULT false;
+UPDATE einvoice_provider_events SET legacy_recheck = true
+  WHERE legacy_recheck = false
+    AND last_error LIKE 'Legacy inbound receipt requires reconciliation%';
+
+-- A received document whose supplier endpoint was missing or in a TRN-equivalent form is stored
+-- and flagged for the tenant instead of being refused.
+ALTER TABLE einvoice_inbound_documents ADD COLUMN IF NOT EXISTS participant_flag text;

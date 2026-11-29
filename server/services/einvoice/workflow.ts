@@ -1325,6 +1325,7 @@ async function persistSubmissionOutcome(args: {
       source,
       provider: provider.name,
       now,
+      providerObservedAt: r.providerObservedAt ?? null,
       recordReporting:
         !!observedReporting && !reportingEvidenceAt(current.validation, observedReporting),
       document: {
@@ -1907,6 +1908,7 @@ export async function refreshAndPersist(args: {
         provider: provider.name,
         providerEventId: args.providerEventId ?? null,
         recordDelivery: !!r.providerStatus && r.providerStatus !== current?.providerStatus,
+        providerObservedAt: r.providerObservedAt ?? null,
         recordReporting:
           !!observedReporting &&
           (replacesRevision || !reportingEvidenceAt(current?.validation, observedReporting)),

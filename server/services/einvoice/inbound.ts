@@ -17,7 +17,7 @@ import {
 } from "../../../shared/schema";
 import { allocate } from "../../../shared/money";
 import { hasStoredBillQuantityPrecision } from "../../../shared/bill-line-edit";
-import { checkParticipantId } from "./exchange/participants";
+import { checkParticipantId, classifySupplierParticipant } from "./exchange/participants";
 import { DomainError } from "../../errors";
 import { db, pool, type AppDatabase } from "../../db";
 import { rowsOf, withLedgerTx } from "../../ledger/tx";
@@ -556,10 +556,23 @@ export async function processInboundEInvoice(args: {
       matchesOnboardedTaxpayer(args.onboardedEntity, buyer, company.trnVatNumber)
     : matchesCompanyTaxpayer(company, buyer);
   if (!addressedToUs) throw wrongRecipient();
-  // A2: both participants must be well formed Peppol ids before anything is stored.
+  // A2: participants must be well formed Peppol ids before anything is stored. The buyer has to
+  // be us, so it is strict (an older buyer identified by its TRN alone has no endpoint to check).
+  // The supplier is the other side: a missing endpoint, or a TRN-equivalent form, is accepted and
+  // flagged on the stored row; only an endpoint that clearly names another party is refused.
+  // A legacy recheck never refuses on the supplier.
+  const supplierVerdict = classifySupplierParticipant(
+    parsed.supplierEndpointScheme,
+    parsed.supplierEndpoint,
+    parsed.supplierTrn
+  );
+  const supplierRefused = supplierVerdict.outcome === "refuse" && !args.legacyRecovery;
+  const participantFlag =
+    supplierVerdict.outcome === "ok"
+      ? null
+      : (supplierVerdict.flag ?? "supplier_endpoint_unrecognised");
   if (
-    !checkParticipantId(parsed.supplierEndpointScheme, parsed.supplierEndpoint).valid ||
-    // A buyer identified by its TRN alone (older documents) has no endpoint to check.
+    supplierRefused ||
     (Boolean(parsed.buyerEndpoint || parsed.buyerEndpointScheme) &&
       !checkParticipantId(parsed.buyerEndpointScheme, parsed.buyerEndpoint).valid)
   ) {
@@ -605,6 +618,7 @@ export async function processInboundEInvoice(args: {
           uuid: parsed.uuid,
           sha256: hash,
           validation,
+          participantFlag,
           receivedAt: now,
         },
         tx
@@ -612,6 +626,9 @@ export async function processInboundEInvoice(args: {
       (await find(tx));
     if (!row) throw new Error("Inbound receipt could not be acquired.");
     assertSameInboundSource(row, hash);
+    if (participantFlag && !row.participantFlag) {
+      await updateInboundDocument(company.id, row.id, { participantFlag }, tx);
+    }
     const priorArchiveId = await inboundArchiveId(row, tx);
     if (completedInbound(row, isCredit) && priorArchiveId) return duplicateInbound(row);
 

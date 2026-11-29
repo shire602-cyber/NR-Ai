@@ -17,17 +17,17 @@ company configuration check shows `not_configured` when the local credential bun
 
 ## Adapter (`server/services/einvoice/providers/acube.ts`)
 
-| Need                 | Implementation                                                                                                                                                                                       |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Auth                 | `POST common.api.acubeapi.com/login {email,password,environment}` → JWT (24 h); cached, refreshed 1 h before `exp`; a 401 triggers one fresh login and one retry; credentials are never logged       |
+| Need                 | Implementation                                                                                                                                                                                                                                                                            |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auth                 | `POST common.api.acubeapi.com/login {email,password,environment}` → JWT (24 h); cached, refreshed 1 h before `exp`; a 401 triggers one fresh login and one retry; credentials are never logged                                                                                            |
 | Submit               | Raw XML with `Content-Type: application/xml`. Invoices use `ACUBE_INVOICE_SUBMIT_PATH` (default `/invoices`). Credit note codes 81, 261 and 381 use `ACUBE_CREDIT_NOTE_SUBMIT_PATH` (default `/credit-notes`). The response `uuid` identifies the document for status and source lookups. |
-| Errors               | 422 `violations[]` → rejection reasons (field = `propertyPath`, rule = `code`); 400/404 → rejected; 5xx/408/429/transport → retryable                                                                |
-| Status               | `GET /{invoices\|credit-notes}/{id}` distinguishes Peppol handover, recipient receipt and the final Message Level Status (MLS) decision. |
-| FTA reporting        | Required reports remain pending. `GET /{kind}/{id}/tdd` documents retrieval of the tax-data file. Confirmation requires a separate FTA acknowledgment. |
-| Inbound              | Page through both incoming collections, then fetch `/{kind}/{id}/source` using the document's collection and preserve the original UTF-8 XML before importing a draft bill. |
-| Legal entities       | `POST /legal-entities {tin}` reserves the TIN. The response `uuid` identifies the entity in `GET /legal-entities/{uuid}`.                                                                                |
-| Webhook destinations | Page through `GET /event-destinations`. Create missing event targets with `POST /event-destinations`. Update authentication for a matching target with `PUT /event-destinations/{uuid}`. |
-| Cancel               | none: `capabilities.cancel = false`; a sent invoice is corrected with a credit note                                                                                                                  |
+| Errors               | 422 `violations[]` → rejection reasons (field = `propertyPath`, rule = `code`); 400/404 → rejected; 5xx/408/429/transport → retryable                                                                                                                                                     |
+| Status               | `GET /{invoices\|credit-notes}/{id}` distinguishes Peppol handover, recipient receipt and the final Message Level Status (MLS) decision.                                                                                                                                                  |
+| FTA reporting        | Required reports remain pending. `GET /{kind}/{id}/tdd` documents retrieval of the tax-data file. Confirmation requires a separate FTA acknowledgment.                                                                                                                                    |
+| Inbound              | Page through both incoming collections, then fetch `/{kind}/{id}/source` using the document's collection and preserve the original UTF-8 XML before importing a draft bill.                                                                                                               |
+| Legal entities       | `POST /legal-entities {tin}` reserves the TIN. The response `uuid` identifies the entity in `GET /legal-entities/{uuid}`.                                                                                                                                                                 |
+| Webhook destinations | Page through `GET /event-destinations`. Create missing event targets with `POST /event-destinations`. Update authentication for a matching target with `PUT /event-destinations/{uuid}`.                                                                                                  |
+| Cancel               | none: `capabilities.cancel = false`; a sent invoice is corrected with a credit note                                                                                                                                                                                                       |
 
 ## Two-track status
 
@@ -105,11 +105,22 @@ Full inventory, status-word table and external blockers: [release/A2-ACUBE-INVEN
   `exchange/status-meanings.ts` are mapped; everything else stays `unmapped`.
 - `einvoice_lifecycle_events` is the append-only per-entity lifecycle (onboarding requested, identity
   checked, partner linked, sandbox verified, production enabled, suspended). Production dispatch is
-  refused unless `production_enabled`; a suspended entity sends nowhere.
+  refused unless `production_enabled`; a suspended entity sends nowhere. Enforcement for a company
+  with **no** lifecycle row is opt-in: `EINVOICE_LIFECYCLE_ENFORCE` (default off) keeps companies that
+  already send behaving as before (migration 0168 backfills nothing). A company that has a row is
+  always gated by its state (`suspended` refuses everywhere; production needs `production_enabled`).
+  With the flag on, the strict gate applies to everyone. Production deployments usually run on their
+  own database with no sandbox evidence, so an administrator (`team.manage`) may attest
+  `sandbox_verified` from `partner_linked` (`attestSandbox: true` on the transition, reason required,
+  audited as `einvoice.lifecycle_attested`, marked `attested` in the history); `production_enabled`
+  still needs the confirmed EmaraTax appointment. Resuming from `suspended` re-checks the evidence of
+  the state it returns to. The lifecycle table is excluded from backups, so a rebuilt company needs
+  re-attestation; with the flag off it is not blocked meanwhile.
 - Rotation: a retired webhook token (`previousWebhookToken` + `previousWebhookTokenUntil` in the
   sealed credential bundle) and a retired pinned signature key
   (`ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS` + `ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_UNTIL`) are accepted until
-  their instant, then refused.
+  their instant, then refused. The instant must be strict ISO 8601 with a zone and at most 30 days
+  ahead; anything else is logged as a configuration error and treated as no previous secret.
 - Verified company-scoped callbacks retry with backoff and dead-letter after 20 attempts; an operator
   lists and requeues them (`/api/companies/:companyId/einvoicing/exchange/events/...`).
 

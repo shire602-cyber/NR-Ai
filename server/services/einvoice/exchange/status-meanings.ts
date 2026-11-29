@@ -141,9 +141,14 @@ export function trackRank(track: ExchangeTrack, state: string): number {
   return RANK[track][state] ?? 0;
 }
 
+/** A buyer decision: accepted and rejected share a rank, so rank cannot order them. */
+const BUYER_DECISIONS = new Set(["accepted", "rejected"]);
+
 /**
- * Whether a provider observation (webhook or poll) may replace the current state. Local
- * decisions are not rank-guarded (a resend legitimately moves a failed dispatch back to queued).
+ * Whether an observation may replace the current state. Local decisions are not rank-guarded (a
+ * resend legitimately moves a failed dispatch back to queued), with one exception: a buyer
+ * decision is sticky for every source. It changes only to a different decision on a strictly
+ * newer provider time; a replay with an older or equal time (or none) never flips it.
  */
 export function observationIsStale(args: {
   track: ExchangeTrack;
@@ -159,6 +164,18 @@ export function observationIsStale(args: {
     args.nextObservedAt.getTime() < args.currentObservedAt.getTime()
   ) {
     return true;
+  }
+  if (
+    args.track === "buyer_delivery" &&
+    BUYER_DECISIONS.has(args.currentState) &&
+    args.nextState !== args.currentState
+  ) {
+    const strictlyNewer =
+      args.nextObservedAt !== null &&
+      args.currentObservedAt !== null &&
+      args.nextObservedAt.getTime() > args.currentObservedAt.getTime();
+    // Only another decision can supersede a decision, and only on a strictly newer provider time.
+    return !(strictlyNewer && BUYER_DECISIONS.has(args.nextState));
   }
   if (!args.fromProvider) return false;
   if (args.nextState === "unmapped") return args.currentState !== TRACK_INITIAL_STATE[args.track];

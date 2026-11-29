@@ -654,6 +654,7 @@ export type InboundListItem = Pick<
   | "billId"
   | "archiveId"
   | "error"
+  | "participantFlag"
   | "validation"
   | "receivedAt"
 > & { vendorCreditReviewable: boolean };
@@ -701,6 +702,7 @@ async function queryInboundDocuments(
       billId: einvoiceInboundDocuments.billId,
       archiveId: einvoiceInboundDocuments.archiveId,
       error: einvoiceInboundDocuments.error,
+      participantFlag: einvoiceInboundDocuments.participantFlag,
       validation: einvoiceInboundDocuments.validation,
       receivedAt: einvoiceInboundDocuments.receivedAt,
       vendorCreditReviewable: sql<boolean>`coalesce(${vendorCreditReviewable}, false)`,

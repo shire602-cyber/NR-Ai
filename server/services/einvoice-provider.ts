@@ -70,6 +70,8 @@ export interface EInvoiceProviderResult {
   reporting?: ReportingStatus;
   /** The provider's own status word, kept for the history drawer. */
   providerStatus?: string | null;
+  /** The provider's own time for that status, when its response carries one (orders observations). */
+  providerObservedAt?: Date | null;
   /** Stable error code (tracks.ts EINVOICE_ERROR_CODES) for the UI to localise. */
   errorCode?: string | null;
   /**

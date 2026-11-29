@@ -25,3 +25,41 @@ export function checkParticipantId(
     return { valid: false, reason: "bad_tin" };
   return { valid: true };
 }
+
+export type SupplierParticipantFlag =
+  | "supplier_endpoint_missing"
+  | "supplier_endpoint_trn_form"
+  | "supplier_endpoint_unrecognised";
+
+export interface SupplierParticipantVerdict {
+  outcome: "ok" | "flag" | "refuse";
+  flag?: SupplierParticipantFlag;
+}
+
+/**
+ * The supplier's endpoint on a received document. A buyer is checked strictly because it has to
+ * be us; the supplier is the other side and older senders omit the endpoint or put a 15 digit TRN
+ * under scheme 0235. Missing, or a TRN-equivalent form, is accepted and flagged for the tenant.
+ * A present endpoint in no recognised form is refused only when it clearly names another party:
+ * a malformed value that is itself a 10 or 15 digit tax id different from the supplier's own.
+ */
+export function classifySupplierParticipant(
+  scheme: string | null | undefined,
+  value: string | null | undefined,
+  supplierTrn: string | null | undefined
+): SupplierParticipantVerdict {
+  const s = scheme?.trim() ?? "";
+  const v = value?.trim() ?? "";
+  if (!s && !v) return { outcome: "flag", flag: "supplier_endpoint_missing" };
+  if (checkParticipantId(s, v).valid) return { outcome: "ok" };
+  const trn = /^\d{15}$/.test(supplierTrn?.trim() ?? "") ? supplierTrn!.trim() : null;
+  const taxIdShaped = /^(\d{10}|\d{15})$/.test(v);
+  if (s === PEPPOL_SCHEME_UAE_TIN && /^\d{15}$/.test(v)) {
+    return { outcome: "flag", flag: "supplier_endpoint_trn_form" };
+  }
+  if (taxIdShaped && trn && v.slice(0, 10) === trn.slice(0, 10)) {
+    return { outcome: "flag", flag: "supplier_endpoint_trn_form" };
+  }
+  if (taxIdShaped && trn) return { outcome: "refuse" };
+  return { outcome: "flag", flag: "supplier_endpoint_unrecognised" };
+}

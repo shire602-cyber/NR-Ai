@@ -109,6 +109,7 @@ export function registerEInvoiceExchangeRoutes(app: Express) {
           toState: e.toState,
           environment: e.environment,
           reason: e.reason,
+          attested: Boolean((e.evidence as { attested?: boolean } | null)?.attested),
           actorLabel: e.actorLabel,
           createdAt: e.createdAt,
         })),
@@ -124,7 +125,9 @@ export function registerEInvoiceExchangeRoutes(app: Express) {
     strictBody(lifecycleTransitionBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const { to, reason }: LifecycleTransitionBody = req.body;
+      const { to, reason, attestSandbox }: LifecycleTransitionBody = req.body;
+      // An attestation stands in for evidence, so only an administrator may give one.
+      if (attestSandbox) await assertDirectCompanyPermission(req.user!, companyId, "team.manage");
       const { provider, environment } = await chosenProvider(companyId);
       const event = await transitionLifecycle({
         companyId,
@@ -134,11 +137,12 @@ export function registerEInvoiceExchangeRoutes(app: Express) {
         reason,
         actorUserId: req.user!.id,
         actorLabel: req.user!.email ?? null,
+        attestSandbox: attestSandbox === true,
       });
       await recordAudit({
         userId: req.user!.id,
         companyId,
-        action: "einvoice.lifecycle_transition",
+        action: attestSandbox ? "einvoice.lifecycle_attested" : "einvoice.lifecycle_transition",
         entityType: "einvoice_lifecycle",
         entityId: event.id,
         before: { state: event.fromState },
