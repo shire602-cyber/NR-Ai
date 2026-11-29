@@ -956,6 +956,27 @@ export interface OriginalLeg {
   /** Remaining creditable base fils on this leg (original minus prior credits). */
   remainingBase: number;
   remainingForeign: number;
+  /**
+   * CN-SHARED: on a shared leg (a reserved account that holds its own supply type as well as
+   * standard-rated lines), the part of the remainder still owed to the leg's own supply type
+   * (original revenue of that type on the leg, net of earlier credits of that type). A standard
+   * credit that falls back to the leg may only draw on `remaining - reserved`. Base fils, and
+   * document-currency fils for a foreign invoice.
+   */
+  reservedBase?: number;
+  reservedForeign?: number;
+}
+
+/**
+ * What `bucket` may still draw on `leg`, in base or document-currency fils. A bucket of the leg's
+ * own role, or one that names the account, may use the whole remainder; any other unnamed bucket
+ * reaching the leg through the shared fallback gets the remainder less the leg's own-type reserve.
+ */
+function legAvailable(leg: OriginalLeg, bucket: RevenueBucket, unit: "base" | "foreign"): number {
+  const remaining = unit === "base" ? leg.remainingBase : leg.remainingForeign;
+  if (bucket.accountId !== null || leg.role === bucket.role) return remaining;
+  const reserved = (unit === "base" ? leg.reservedBase : leg.reservedForeign) ?? 0;
+  return reserved > 0 ? Math.max(0, remaining - reserved) : remaining;
 }
 
 /**
@@ -988,7 +1009,7 @@ export function creditBucketBaseAmounts(
                 legs,
                 bucket,
                 (l) => l.costCenterId === bucket.costCenterId && l.remainingBase > 0
-              ).map((l) => Math.max(0, l.remainingBase))
+              ).map((l) => Math.max(0, legAvailable(l, bucket, "base")))
             );
       return {
         bucket,
@@ -1067,9 +1088,10 @@ function legsForBucket(
 /**
  * The same legs as `legsForBucket`, grouped by tier in draw order. CN-SPILL: a named bucket has
  * one tier (its account, no spill). An unnamed bucket draws on the primary tier first and spills
- * to the next tier (altRoles, then sharedRoles) only once the earlier tier is exhausted. The tiers
- * hold disjoint legs, and the supply-type caps in `creditTaxBalances` still bound the total a
- * bucket may take, so a standard credit never consumes zero-rated, exempt or out-of-scope revenue.
+ * to the next tier (altRoles) only once the earlier tier is exhausted. Shared legs are the
+ * fallback only when there is no earlier tier at all. The caps in `creditTaxBalances` bound each
+ * supply type's total on the invoice, and `legAvailable` bounds what a fallback bucket may draw on a
+ * shared leg to that leg's own revenue of the bucket's supply type (CN-SHARED).
  */
 function tiersForBucket(
   legs: OriginalLeg[],
@@ -1087,16 +1109,18 @@ function tiersForBucket(
     legs.filter((l) => l.role === role && usable(l)),
     legs.filter((l) => l.role !== role && legCarriesRole(l, role) && usable(l)),
   ].filter((tier) => tier.length > 0);
-  // A shared leg also holds revenue of its own role (for example zero-rated sales on 4060), and the
-  // supply-type caps are per invoice, not per leg or cost centre. So a shared leg is only the
-  // fallback when no earlier tier exists (the pre-spill rule); a bucket never spills into it.
+  // A shared leg also holds revenue of its own role (for example zero-rated sales on 4060). It is
+  // only the fallback when no earlier tier exists (the pre-spill rule); a bucket never spills into
+  // it from an earlier tier. What a bucket may draw there is capped by `legAvailable`, so it never
+  // takes the leg's zero-rated, exempt or out-of-scope share.
   if (own.length) return own;
   const shared = legs.filter((l) => l.sharedRoles?.includes(role) && usable(l));
   return shared.length ? [shared] : [];
 }
 
 /**
- * Split `amount` over the tiers in order: each tier takes up to its capacity (sum of `capacity`),
+ * Split `amount` over the tiers in order: each tier takes up to its capacity (sum of `capacity`,
+ * which callers make bucket-aware through `legAvailable`),
  * shared pro rata inside the tier, and the rest spills to the next tier. Returns one amount per
  * leg in the flattened tier order. Amounts beyond the total capacity are put on the last tier
  * so the caller's capacity check sees the shortfall.
@@ -1134,7 +1158,8 @@ function fillTiers(
 async function originalLegs(
   tx: LedgerTx,
   original: Invoice,
-  acc: { ar: string; vat: string | null }
+  acc: { ar: string; vat: string | null },
+  rate: string
 ): Promise<OriginalLeg[]> {
   // Original revenue entry(ies) of the invoice (non-reversal, still posted).
   const res = await tx.execute(sql`
@@ -1190,6 +1215,9 @@ async function originalLegs(
     )
   );
   const hasStandardLines = classRoles.has("standard_sales");
+  const reserves = hasStandardLines
+    ? await ownTypeReserves(tx, original, originalLines, rows, rate)
+    : new Map<string, { base: number; foreign: number }>();
   return rows.map((r) => {
     const p = priorMap.get(key(r.account_id, r.cost_center_id));
     const isAr = r.account_id === acc.ar;
@@ -1224,8 +1252,102 @@ async function originalLegs(
           : undefined,
       remainingBase,
       remainingForeign,
+      reservedBase: reserves.get(key(r.account_id, r.cost_center_id))?.base,
+      reservedForeign: reserves.get(key(r.account_id, r.cost_center_id))?.foreign,
     };
   });
+}
+
+/**
+ * CN-SHARED: for each reserved-account leg that holds its own supply type (for example zero-rated
+ * sales on 4060) alongside standard-rated lines, how much of the leg is still that type's. That is
+ * the original revenue of the type posted to the leg (line classification x account x cost centre,
+ * the same buckets the invoice posted) less earlier credits of the type. A non-standard credit line
+ * only ever draws on legs of its own role, so earlier consumption comes from the stored credit-note
+ * lines. A credit line without a cost centre may have been spread over several legs of the role; the
+ * reserve then takes the smallest consumption that is certain, so the reserve is never understated.
+ * Document currency is exact; base uses the posting rule (`toBase` per bucket) for the original and
+ * `toBase` of the consumed document amount for the credits.
+ */
+async function ownTypeReserves(
+  tx: LedgerTx,
+  original: Invoice,
+  originalLines: InvoiceLine[],
+  legRows: Array<Record<string, string | null>>,
+  rate: string
+): Promise<Map<string, { base: number; foreign: number }>> {
+  const out = new Map<string, { base: number; foreign: number }>();
+  const key = (a: string | null, c: string | null) => `${a}|${c ?? ""}`;
+  const originalBuckets = revenueBuckets(
+    totalsForStoredDocument(original, originalLines),
+    originalLines
+  ).filter((b) => b.role !== "standard_sales");
+  const roleLegs = legRows
+    .map((r) => ({ r, role: revenueRoleForCode(String(r.code)) }))
+    .filter(({ role }) => role !== "standard_sales");
+  if (!originalBuckets.length || !roleLegs.length) return out;
+
+  // Net document fils credited so far per non-standard role: by cost centre and with no centre.
+  const credited = new Map<string, { byCc: Map<string, number>; noCc: number }>();
+  const priorIds = await tx.execute(sql`
+    SELECT DISTINCT cn.id
+      FROM journal_lines jl
+      JOIN journal_entries je ON je.id = jl.entry_id
+      JOIN invoices cn ON cn.id = je.source_id
+     WHERE je.company_id = ${original.companyId} AND je.source = 'invoice'
+       AND cn.original_invoice_id = ${original.id} AND cn.invoice_type = 'credit_note'
+       AND je.status = 'posted' AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL`);
+  const ids = (((priorIds as { rows?: unknown[] }).rows ?? priorIds) as Array<{ id: string }>).map(
+    (r) => r.id
+  );
+  if (ids.length) {
+    const docs: Invoice[] = await tx.select().from(invoices).where(inArray(invoices.id, ids));
+    const allLines: InvoiceLine[] = await tx
+      .select()
+      .from(invoiceLines)
+      .where(inArray(invoiceLines.invoiceId, ids));
+    for (const doc of docs) {
+      const lines = allLines.filter((l) => l.invoiceId === doc.id);
+      const totals = totalsForStoredDocument(doc, lines);
+      totals.lines.forEach((line, i) => {
+        const role = line.classification.revenueAccountRole;
+        if (role === "standard_sales") return;
+        const storedNet = lines[i].netAmount;
+        const net =
+          storedNet == null ? line.netFils : Math.abs(toFils(storedNet, { rounding: "halfUp" }));
+        const entry = credited.get(role) ?? { byCc: new Map<string, number>(), noCc: 0 };
+        const cc = lines[i].costCenterId;
+        if (cc) entry.byCc.set(cc, (entry.byCc.get(cc) ?? 0) + net);
+        else entry.noCc += net;
+        credited.set(role, entry);
+      });
+    }
+  }
+
+  for (const role of new Set(roleLegs.map((l) => l.role))) {
+    const sameRole = roleLegs.filter((l) => l.role === role);
+    const prior = credited.get(role) ?? { byCc: new Map<string, number>(), noCc: 0 };
+    const perLeg = sameRole.map(({ r }) => {
+      const cc = r.cost_center_id ?? null;
+      const mine = originalBuckets.filter((b) => b.role === role && b.costCenterId === cc);
+      const orig = sumFils(mine.map((b) => b.netFils));
+      const origBase = sumFils(mine.map((b) => toBase(b.netFils, rate)));
+      const definite = cc ? Math.min(orig, prior.byCc.get(cc) ?? 0) : 0;
+      return { r, orig, origBase, definite };
+    });
+    for (const leg of perLeg) {
+      if (leg.orig <= 0) continue;
+      const others = sumFils(
+        perLeg.filter((o) => o !== leg).map((o) => Math.max(0, o.orig - o.definite))
+      );
+      const consumed = Math.min(leg.orig, leg.definite + Math.max(0, prior.noCc - others));
+      out.set(key(leg.r.account_id, leg.r.cost_center_id), {
+        base: Math.max(0, leg.origBase - toBase(consumed, rate)),
+        foreign: leg.orig - consumed,
+      });
+    }
+  }
+  return out;
 }
 
 export interface CreditNoteResult {
@@ -1273,7 +1395,7 @@ async function postCreditNoteInTx(args: {
         eq(accounts.isVatAccount, true)
       )
     );
-  const legs = await originalLegs(tx, original, { ar: arId, vat: vatRow?.id ?? null });
+  const legs = await originalLegs(tx, original, { ar: arId, vat: vatRow?.id ?? null }, rate);
   const revenueLegs = legs.filter((l) => l.kind === "revenue");
   const vatLeg = legs.find((l) => l.kind === "vat");
 
@@ -1297,11 +1419,13 @@ async function postCreditNoteInTx(args: {
   // document currency for a foreign invoice (exact), or in base for an AED one.
   if (mode === "remaining" && buckets.some((b) => b.accountId)) {
     const sim = revenueLegs.map((l) => ({ ...l }));
-    const unit = (l: OriginalLeg) => (foreign ? l.remainingForeign : l.remainingBase);
     for (const bucket of buckets) {
       const { role, netFils: docFils, costCenterId } = bucket;
+      const rawUnit = (l: OriginalLeg) => (foreign ? l.remainingForeign : l.remainingBase);
+      // CN-SHARED: what this bucket may draw (a shared leg's own-type reserve is not its to take).
+      const unit = (l: OriginalLeg) => legAvailable(l, bucket, foreign ? "foreign" : "base");
       const usable = (leg: OriginalLeg) =>
-        unit(leg) > 0 && (costCenterId === null || leg.costCenterId === costCenterId);
+        rawUnit(leg) > 0 && (costCenterId === null || leg.costCenterId === costCenterId);
       const tiers = tiersForBucket(sim, bucket, usable);
       const legsFor = tiers.flat();
       if (!legsFor.length) {
@@ -1351,7 +1475,7 @@ async function postCreditNoteInTx(args: {
     }
     const requested = useForeignBalance ? docFils : base;
     const remaining = sumFils(
-      roleLegs.map((leg) => (useForeignBalance ? leg.remainingForeign : leg.remainingBase))
+      roleLegs.map((leg) => legAvailable(leg, bucket, useForeignBalance ? "foreign" : "base"))
     );
     if (requested > remaining) {
       throw new DomainError(
@@ -1363,7 +1487,9 @@ async function postCreditNoteInTx(args: {
     }
     // CN-SPILL: on a foreign invoice the document-currency amount must fit the bucket's legs too.
     if (foreign && mode !== "remaining") {
-      const docRemaining = sumFils(roleLegs.map((leg) => Math.max(0, leg.remainingForeign)));
+      const docRemaining = sumFils(
+        roleLegs.map((leg) => Math.max(0, legAvailable(leg, bucket, "foreign")))
+      );
       if (docFils > docRemaining) {
         throw new DomainError(
           "CREDIT_EXCEEDS_REMAINING",
@@ -1376,10 +1502,10 @@ async function postCreditNoteInTx(args: {
     if (mode === "remaining") continue;
 
     const baseParts = fillTiers(tiers, base, (l) =>
-      base === 0 ? l.remainingForeign : l.remainingBase
+      legAvailable(l, bucket, base === 0 ? "foreign" : "base")
     );
     const docParts = fillTiers(tiers, docFils, (l) =>
-      foreign ? l.remainingForeign : l.remainingBase
+      legAvailable(l, bucket, foreign ? "foreign" : "base")
     );
     roleLegs.forEach((leg, i) => {
       if (baseParts[i] > 0 || (foreign && docParts[i] > 0)) {
