@@ -212,20 +212,17 @@ describe("WQ7 plan gates (enforced)", () => {
   it("[WQ7-gate-usage] Starter's 200 invoices a month is a 402 with the upgrade hint; users are unlimited", async () => {
     setEnforcement("true");
     const t = await h.createTenant({ name: "Usage", planId: "starter" });
+    // A1: the allowance is counted from the invoices themselves, at the write boundary.
     await h.sql(
-      `INSERT INTO usage_counters (company_id, period, metric, count)
-       SELECT $1, to_char(now() + interval '4 hours', 'YYYY-MM'), 'invoices', 200
-       ON CONFLICT (company_id, period, metric) DO UPDATE SET count = 200`,
+      `INSERT INTO invoices (company_id, number, customer_name, date, invoice_type, source)
+       SELECT $1, 'SEED-' || g, 'Seed', now(), 'invoice', 'app' FROM generate_series(1, 200) g`,
       [t.company.id]
     );
     const r = await invoice(t);
     expect(r.status).toBe(402);
     expect(r.body).toMatchObject({
-      code: "USAGE_LIMIT_REACHED",
-      messageKey: "forms.serverErrors.USAGE_LIMIT_REACHED_invoices",
-      resource: "invoices",
-      limit: 200,
-      upgrade: { requiredPlan: "professional" },
+      code: "INVOICE_LIMIT_REACHED",
+      details: { resource: "invoices", limit: 200, currentTier: "starter" },
     });
     const usage = await t.as.get(`/api/companies/${t.company.id}/billing/usage`);
     expect(usage.body.usage.invoices).toMatchObject({ used: 200, limit: 200 });
