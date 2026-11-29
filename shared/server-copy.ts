@@ -48,6 +48,8 @@ export const NOTIFICATION_TITLE_TEMPLATES: readonly CopyTemplate[] = [
   T("notification.invoiceIssued.title", "Invoice {number} issued"),
   T("notification.invoicePaid.title", "Invoice {number} paid"),
   T("notification.portalJoined.title", "{customer} joined your customer portal"),
+  T("notification.einvoiceInboundOverCap.title", "E-invoicing needs review"),
+  T("notification.einvoiceOutboundHeld.title", "E-invoice held"),
   T("notification.paymentReceived.title", "Payment received[ for {number}]"),
   T("notification.billApproved.title", "Bill approved {label}"),
   T("notification.billPaid.title", "Bill paid {label}"),
@@ -93,6 +95,14 @@ export const NOTIFICATION_MESSAGE_TEMPLATES: readonly CopyTemplate[] = [
   ),
   T("notification.invoiceIssued.message", "Invoice {number} was issued[ for {amount}]."),
   T("notification.invoicePaid.message", "Invoice {number} is fully paid."),
+  T(
+    "notification.einvoiceInboundOverCap.message",
+    "Document {number} from {supplier} was received and stored, but the company is over its internal e-invoice cap. Review the company and lift or raise the cap if appropriate."
+  ),
+  T(
+    "notification.einvoiceOutboundHeld.message",
+    "Outgoing e-invoice {number} was held at the company's internal cap. The customer was told our team will contact them."
+  ),
   T(
     "notification.portalJoined.message",
     "{email} accepted your invitation and can now see the invoices issued to {customer}."
@@ -1539,7 +1549,8 @@ export function bankStatementUpdateFailureCopy(n: StoredNotificationText) {
     !n.eventKey?.startsWith(RETIRED_BANK_NOTIFICATION_PREFIX) &&
     n.copy?.titleKey !== "notification.bankSyncFailed.title" &&
     !isBankStatementReviewCopy(n)
-  ) return null;
+  )
+    return null;
   return {
     actionUrl: BANK_STATEMENT_ENTRY,
     title: BANK_STATEMENT_REVIEW_TITLE.en,

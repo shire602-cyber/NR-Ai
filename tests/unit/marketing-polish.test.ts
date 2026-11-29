@@ -41,7 +41,11 @@ describe("home metadata", () => {
     const meta = marketingMetadata(base);
     expect(meta?.title).toBeTruthy();
     expect(meta?.description).toMatch(
-      new RegExp(base === "/ar" ? String(planPrice("starter", "monthly")) : `AED ${planPrice("starter", "monthly")}`)
+      new RegExp(
+        base === "/ar"
+          ? String(planPrice("starter", "monthly"))
+          : `AED ${planPrice("starter", "monthly")}`
+      )
     );
     expect(meta?.description).toMatch(base === "/ar" ? /فوترة إلكترونية/ : /e-invoicing/i);
   });

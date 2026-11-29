@@ -172,29 +172,29 @@ describe("A1 no URL, query parameter or practice purchase expands access", () =>
   it.each(["practice", "managed"] as const)(
     "only an NR admin can assign %s, and it adds no role, company or firm access",
     async (planId) => {
-    const owner = await h.createTenant();
-    const stranger = await h.createTenant();
-    const refused = await owner.as.put(`/api/admin/companies/${owner.company.id}/plan`, {
-      planId,
-    });
-    expect([401, 403], refused.text).toContain(refused.status);
+      const owner = await h.createTenant();
+      const stranger = await h.createTenant();
+      const refused = await owner.as.put(`/api/admin/companies/${owner.company.id}/plan`, {
+        planId,
+      });
+      expect([401, 403], refused.text).toContain(refused.status);
 
-    const admin = await h.createTenant({ isAdmin: true });
-    const before = await h.sql<{ n: string }>(`SELECT count(*) AS n FROM company_users`);
-    const ok = await admin.as.put(`/api/admin/companies/${owner.company.id}/plan`, {
-      planId,
-    });
-    expect(ok.status, ok.text).toBe(200);
-    expect(ok.body).toMatchObject({ state: "active", planId });
-    const after = await h.sql<{ n: string }>(`SELECT count(*) AS n FROM company_users`);
-    expect(after[0].n).toBe(before[0].n);
-    // The purchaser's company is entitled; nobody else gained a thing.
-    const cross = await stranger.as.get(`/api/companies/${owner.company.id}/invoices`);
-    expect([403, 404]).toContain(cross.status);
-    const roles = await h.sql(`SELECT role FROM company_users WHERE user_id = $1`, [
-      stranger.user.id,
-    ]);
-    expect(roles.every((r: { role: string }) => r.role === "owner")).toBe(true);
+      const admin = await h.createTenant({ isAdmin: true });
+      const before = await h.sql<{ n: string }>(`SELECT count(*) AS n FROM company_users`);
+      const ok = await admin.as.put(`/api/admin/companies/${owner.company.id}/plan`, {
+        planId,
+      });
+      expect(ok.status, ok.text).toBe(200);
+      expect(ok.body).toMatchObject({ state: "active", planId });
+      const after = await h.sql<{ n: string }>(`SELECT count(*) AS n FROM company_users`);
+      expect(after[0].n).toBe(before[0].n);
+      // The purchaser's company is entitled; nobody else gained a thing.
+      const cross = await stranger.as.get(`/api/companies/${owner.company.id}/invoices`);
+      expect([403, 404]).toContain(cross.status);
+      const roles = await h.sql(`SELECT role FROM company_users WHERE user_id = $1`, [
+        stranger.user.id,
+      ]);
+      expect(roles.every((r: { role: string }) => r.role === "owner")).toBe(true);
     }
   );
 });

@@ -29,7 +29,11 @@ const packageTenant = (opts: Parameters<typeof h.createTenant>[0] = {}) =>
   h.createTenant({ ...opts, planId: "einvoice" });
 
 /** Put `n` documents into the current subscription year's counter (anchored today). */
-async function seedUsed(companyId: string, n: number, anchor = new Date().toISOString().slice(0, 10)) {
+async function seedUsed(
+  companyId: string,
+  n: number,
+  anchor = new Date().toISOString().slice(0, 10)
+) {
   await h.sql(
     `INSERT INTO usage_counters (company_id, period, metric, count)
           VALUES ($1, 'einv-anchor', $2, 1)
@@ -46,7 +50,8 @@ async function seedUsed(companyId: string, n: number, anchor = new Date().toISOS
 
 async function claim(companyId: string, direction: "outbound" | "inbound", documentId: string) {
   const { db } = await import("../../server/db");
-  const { claimEInvoiceDocument } = await import("../../server/services/billing/einvoice-allowance");
+  const { claimEInvoiceDocument } =
+    await import("../../server/services/billing/einvoice-allowance");
   return db.transaction((tx) => claimEInvoiceDocument(tx, companyId, { direction, documentId }));
 }
 
@@ -105,8 +110,11 @@ describe("A1 E-invoicing package: the internal document cap", () => {
     } catch (e) {
       err = e;
     }
-    expect(err).toMatchObject({ code: "EINVOICE_ON_HOLD", status: 409 });
-    const text = JSON.stringify({ m: (err as Error).message, d: (err as { details?: unknown }).details });
+    expect(err).toMatchObject({ code: "EINVOICE_ON_HOLD", statusCode: 409 });
+    const text = JSON.stringify({
+      m: (err as Error).message,
+      d: (err as { details?: unknown }).details,
+    });
     expect(text).not.toMatch(/\d{3,}/);
     expect((err as Error).message).toMatch(/needs attention/i);
     expect(await used(t.company.id)).toBe(2000);
@@ -136,7 +144,9 @@ describe("A1 E-invoicing package: the internal document cap", () => {
 
   it("other plans are not metered", async () => {
     const t = await h.createTenant({ planId: "enterprise" });
-    expect(await claim(t.company.id, "outbound", "00000000-0000-4000-8000-0000000000c1")).toMatchObject({
+    expect(
+      await claim(t.company.id, "outbound", "00000000-0000-4000-8000-0000000000c1")
+    ).toMatchObject({
       metered: false,
     });
     expect(await used(t.company.id)).toBe(0);
@@ -144,7 +154,8 @@ describe("A1 E-invoicing package: the internal document cap", () => {
 
   it("unused documents carry over to the next subscription year", async () => {
     const t = await packageTenant();
-    const { internalAllowanceStatus } = await import("../../server/services/billing/einvoice-allowance");
+    const { internalAllowanceStatus } =
+      await import("../../server/services/billing/einvoice-allowance");
     const anchor = new Date(Date.now() - 400 * 86_400_000).toISOString().slice(0, 10);
     await seedUsed(t.company.id, 500, anchor);
     const s = await internalAllowanceStatus(t.company.id);
@@ -154,8 +165,12 @@ describe("A1 E-invoicing package: the internal document cap", () => {
       `INSERT INTO usage_counters (company_id, period, metric, count) VALUES ($1, 'einv-y1', 'documents', 3499)`,
       [t.company.id]
     );
-    expect((await claim(t.company.id, "outbound", "00000000-0000-4000-8000-0000000000d1")).counted).toBe(true);
-    await expect(claim(t.company.id, "outbound", "00000000-0000-4000-8000-0000000000d2")).rejects.toMatchObject({
+    expect(
+      (await claim(t.company.id, "outbound", "00000000-0000-4000-8000-0000000000d1")).counted
+    ).toBe(true);
+    await expect(
+      claim(t.company.id, "outbound", "00000000-0000-4000-8000-0000000000d2")
+    ).rejects.toMatchObject({
       code: "EINVOICE_ON_HOLD",
     });
   });
@@ -195,19 +210,19 @@ describe("A1 E-invoicing package: inbound is never dropped", () => {
       [t.company.id, `over:${rows[0].id}`]
     );
     expect(flagged).toHaveLength(1);
-    const notes = await h.sql(`SELECT 1 FROM notifications WHERE user_id = $1 AND company_id = $2`, [
-      admin.user.id,
-      t.company.id,
-    ]);
+    const notes = await h.sql(
+      `SELECT 1 FROM notifications WHERE user_id = $1 AND company_id = $2`,
+      [admin.user.id, t.company.id]
+    );
     expect(notes.length).toBeGreaterThan(0);
 
     // The same document delivered again (a duplicate): still one row, counted once, no second alert.
     await processInboundEInvoice(input).catch(() => undefined);
     expect(await used(t.company.id)).toBe(2001);
-    const after = await h.sql(`SELECT 1 FROM notifications WHERE user_id = $1 AND company_id = $2`, [
-      admin.user.id,
-      t.company.id,
-    ]);
+    const after = await h.sql(
+      `SELECT 1 FROM notifications WHERE user_id = $1 AND company_id = $2`,
+      [admin.user.id, t.company.id]
+    );
     expect(after).toHaveLength(notes.length);
   });
 
@@ -232,13 +247,20 @@ describe("A1 E-invoicing package: NR admin unblock and privacy of the cap", () =
     expect([401, 403]).toContain((await t.as.get(url)).status);
     // A reason is mandatory; unknown fields are refused.
     expect((await admin.as.put(url, { perYear: 5000 })).status).toBe(400);
-    expect((await admin.as.put(url, { perYear: 5000, reason: "ok ok ok", companyId: "x" })).status).toBe(400);
+    expect(
+      (await admin.as.put(url, { perYear: 5000, reason: "ok ok ok", companyId: "x" })).status
+    ).toBe(400);
     expect((await admin.as.put(url, { reason: "no change given" })).status).toBe(400);
 
     await seedUsed(t.company.id, 2000);
-    const raised = await admin.as.put(url, { perYear: 5000, reason: "Customer approved extra volume" });
+    const raised = await admin.as.put(url, {
+      perYear: 5000,
+      reason: "Customer approved extra volume",
+    });
     expect(raised.status, raised.text).toBe(200);
-    expect((await claim(t.company.id, "outbound", "00000000-0000-4000-8000-0000000000e1")).counted).toBe(true);
+    expect(
+      (await claim(t.company.id, "outbound", "00000000-0000-4000-8000-0000000000e1")).counted
+    ).toBe(true);
     const status = await admin.as.get(url);
     expect(status.body.status).toMatchObject({ perYear: 5000, used: 2001 });
 

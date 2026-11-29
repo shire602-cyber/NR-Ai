@@ -187,7 +187,11 @@ describe("A1 what a company is entitled to comes only from its stored plan", () 
   });
 
   it("a cancelled paid plan after the trial is read-only too", () => {
-    const e = resolveEntitlement({ planId: "starter", status: "canceled", trialStartedAt: longAgo });
+    const e = resolveEntitlement({
+      planId: "starter",
+      status: "canceled",
+      trialStartedAt: longAgo,
+    });
     expect(e.state).toBe("expired");
   });
 

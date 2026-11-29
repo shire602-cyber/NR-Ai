@@ -87,7 +87,10 @@ describe("STEP3 price editor removed", () => {
     });
     expect(put.status, put.text).toBe(200);
     const r = await h.anon.get("/api/billing/plans");
-    expect(prices(r.body).starter).toEqual([planPrice("starter", "monthly"), planPrice("starter", "yearly")]);
+    expect(prices(r.body).starter).toEqual([
+      planPrice("starter", "monthly"),
+      planPrice("starter", "yearly"),
+    ]);
   });
 
   it("STEP3 /api/admin/users returns each user's own live company count", async () => {

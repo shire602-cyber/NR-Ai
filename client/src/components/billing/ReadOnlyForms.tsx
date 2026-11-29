@@ -1,10 +1,6 @@
 import { useEffect } from "react";
 import { useLocation } from "wouter";
-import {
-  accountingFeatureForRoute,
-  featureForRoute,
-  routeWritesAreGated,
-} from "@/lib/plan-routes";
+import { accountingFeatureForRoute, featureForRoute, routeWritesAreGated } from "@/lib/plan-routes";
 import { useSubscription } from "@/hooks/useSubscription";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 

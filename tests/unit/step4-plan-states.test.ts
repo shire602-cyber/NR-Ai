@@ -13,7 +13,12 @@ import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { PLAN_MONTHLY_PRICES, TRIAL_LIMITS, planFeatures, resolveEntitlement } from "../../shared/plans";
+import {
+  PLAN_MONTHLY_PRICES,
+  TRIAL_LIMITS,
+  planFeatures,
+  resolveEntitlement,
+} from "../../shared/plans";
 import { TRIAL_DAYS, trialState } from "../../shared/trial";
 import { applySignupChange, readSignupPlan } from "../../client/src/components/auth/signup-plan";
 import { planCta, planPhase } from "../../client/src/lib/plan-state";
@@ -693,7 +698,11 @@ describe.each(["en", "ar"] as const)("sign-up plan step (%s)", (locale) => {
           .map((id) => document.getElementById(id)?.textContent ?? "")
           .join(" ")
       );
-      expect(described).toMatch(new RegExp(`${[PLAN_MONTHLY_PRICES.starter, PLAN_MONTHLY_PRICES.professional, PLAN_MONTHLY_PRICES.enterprise][i]}`));
+      expect(described).toMatch(
+        new RegExp(
+          `${[PLAN_MONTHLY_PRICES.starter, PLAN_MONTHLY_PRICES.professional, PLAN_MONTHLY_PRICES.enterprise][i]}`
+        )
+      );
       expect(described.length).toBeGreaterThan(nameEl.textContent!.length);
       if (plan.featured) expect(radio.getAttribute("aria-describedby")).toContain("-pop-");
     });

@@ -339,7 +339,9 @@ async function notifyNrAdmins(
   messageKey: string,
   params: Record<string, string>
 ): Promise<void> {
-  const { rows } = await db.execute<{ id: string }>(sql`SELECT id FROM users WHERE is_admin = true`);
+  const { rows } = await db.execute<{ id: string }>(
+    sql`SELECT id FROM users WHERE is_admin = true`
+  );
   const { createAndEmitNotification } = await import("../socket.service");
   for (const r of rows) {
     await createAndEmitNotification({
