@@ -44,7 +44,6 @@ const STAGES = [
   "lost",
 ];
 const PERIODS = [1, 3, 6, 12];
-const BASE = "/api/internal/growth";
 
 /** Shown wherever the API cannot give a value: never 0. */
 const DASH = "-";
@@ -72,10 +71,14 @@ export default function GrowthDashboard() {
   const [months, setMonths] = useState(3);
   const { from, to } = periodRange(months);
 
-  const drill = useQuery<Drilldown>({ queryKey: [`${BASE}/prospects/drilldown`] });
-  const overdue = useQuery<TaskTotal>({ queryKey: [`${BASE}/tasks?due=overdue&limit=1`] });
-  const today = useQuery<TaskTotal>({ queryKey: [`${BASE}/tasks?due=today&limit=1`] });
-  const founder = useQuery<FounderView>({ queryKey: [`${BASE}/founder?from=${from}&to=${to}`] });
+  const drill = useQuery<Drilldown>({ queryKey: [`/api/internal/growth/prospects/drilldown`] });
+  const overdue = useQuery<TaskTotal>({
+    queryKey: [`/api/internal/growth/tasks?due=overdue&limit=1`],
+  });
+  const today = useQuery<TaskTotal>({ queryKey: [`/api/internal/growth/tasks?due=today&limit=1`] });
+  const founder = useQuery<FounderView>({
+    queryKey: [`/api/internal/growth/founder?from=${from}&to=${to}`],
+  });
 
   const num = (n: number | null | undefined) =>
     typeof n === "number" ? formatInteger(n, locale) : DASH;
