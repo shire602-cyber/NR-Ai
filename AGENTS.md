@@ -20,7 +20,9 @@ the week's token budget for the work that needs it.
 - Team loop: `/chief` (`.claude/skills/chief/SKILL.md`) runs the council as chief of staff over
   `.claude/team/BOARD.md`. Area project managers (`.claude/agents/pm-*.md`, Sonnet, read-only)
   split goals into small tickets, builders do them in worktrees, the chief reviews and records
-  lessons in `.claude/team/LEARNINGS.md`. `/loop /chief` keeps it running.
+  lessons in `.claude/team/LEARNINGS.md`. High-risk tickets (ledger, tax, money, migrations,
+  tenancy, RBAC) also get the `reviewer` agent (`.claude/agents/reviewer.md`, Fable 5.2); no other
+  work uses Fable. `/loop /chief` keeps it running.
 
 ## Project layout
 

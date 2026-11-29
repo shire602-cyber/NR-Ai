@@ -19,6 +19,7 @@ huge prompt. Keep your own context small - read summaries, not file dumps.
   reads it. This is how the team improves from run to run.
 - `.claude/agents/pm-*.md` - project managers, one per area (read-only, Sonnet).
 - `.claude/agents/builder.md` - the worker (Sonnet).
+- `.claude/agents/reviewer.md` - second reviewer (Fable 5.2), for high-risk tickets only.
 
 ## The pass
 
@@ -41,13 +42,17 @@ huge prompt. Keep your own context small - read summaries, not file dumps.
    `isolation: "worktree"` and the brief below. Set them `in_progress`.
 
 5. **Review.** For each builder report, look at the diff (`git -C <worktree> diff <base>...`) and the
-   test output it quoted. Then set the ticket to:
+   test output it quoted. If the ticket is **high-risk** (see below) and `fable_review` on the board
+   is `high-risk`, also start the `reviewer` agent (Fable 5.2) with the ticket brief, worktree path,
+   branch, base branch and the builder's report, and wait for its verdict. A `changes_needed` or
+   `reject` verdict from the reviewer outweighs your own read: send the blocking findings back as
+   the `fix:` note. Do not call the reviewer for any other ticket. Then set the ticket to:
    - `done` - the brief's "done when" is met and checks pass. Record the branch.
    - `ready` again with a `fix:` note - fixable; at most 2 retries, then `blocked`.
    - `blocked` - with one line saying why, and an entry under `## Needs owner` if the owner must act.
    Never merge, push to `main`, or close PRs. Push a ticket branch only if `push: yes` on the board.
 
-6. **Learn.** Collect the `Lessons` lines from PM and builder reports. Add the ones that are new,
+6. **Learn.** Collect the `Lessons` lines from PM, builder and reviewer reports. Add the ones that are new,
    true and reusable to `LEARNINGS.md` (one line each, under the right heading, dated). Remove or
    fix any lesson this pass proved wrong. Keep the file under 150 lines - merge before you append.
 
@@ -63,6 +68,16 @@ huge prompt. Keep your own context small - read summaries, not file dumps.
   `npm run check` and `npm run lint` before commit).
 - Says which AGENTS.md hard rules apply (ledger, tenancy, RBAC, migrations, i18n...).
 - Migration tickets never run in parallel with each other.
+
+## High-risk tickets (get the Fable reviewer)
+
+A ticket is high-risk when its area is `ledger`, when its rules name ledger, money, FX, tenancy,
+RBAC or migrations, or when its diff touches any of: `server/ledger/`, `server/tax/`,
+`server/reporting/settlement.ts`, `shared/money.ts`, `server/services/fx/`, payroll or inventory
+services, `bank-reconciliation.service.ts`, `migrations/`, `shared/schema/`, `server/tenancy/`,
+`server/middleware/companyRolePolicy.ts`, `shared/permissions.ts`, `shared/access.ts`. Decide
+from the diff, not only the brief. Expect this to be roughly 10-20% of tickets; if it is much
+more, say so in the pass report so the owner can see the cost.
 
 ## Builder brief template
 

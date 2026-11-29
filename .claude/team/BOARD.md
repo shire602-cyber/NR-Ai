@@ -9,6 +9,8 @@ with `/loop /chief`.
 - paused: no
 - max_builders_per_pass: 3
 - push: no
+- fable_review: high-risk  <!-- high-risk = Fable 5.2 reviewer on ledger/tax/money/migration/tenancy/RBAC tickets; off = chief reviews alone -->
+
 - base_branch: main
 
 ## Project managers
