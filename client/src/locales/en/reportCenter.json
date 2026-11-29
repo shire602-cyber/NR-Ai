@@ -1006,6 +1006,5 @@
   "reportCenter.ledgerCap.notice": "This view covers only the most recent {count} journal entries. Totals, entry counts and account activity below do not include older entries.",
   "reportCenter.ledgerCap.export": "Use the Excel export or the general ledger download for the full ledger.",
   "reportCenter.ledgerCap.kpi": "Most recent {count} entries only",
-  "reportCenter.basisCaptionDocuments": "Basis: document status (invoices, bills, payroll and asset records), not posted ledger totals.",
-  "reportCenter.basisCaptionSnapshot": "Basis: a current snapshot or estimate, not a historical posted-ledger figure."
+  "reportCenter.basisCaptionPrefix": "Basis:"
 }

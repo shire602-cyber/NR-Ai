@@ -389,8 +389,8 @@ export default function CloseTab() {
           )}
         </CardContent>
       </Card>
+      {/* No basis caption: this roll-up reads per-company /reports/pl and /reports/balance-sheet (posted ledger via server/reporting), so a snapshot caption would contradict it. */}
       <Card className={reportSectionClass(["consolidated-statements"])}>
-        <ReportBasisCaption reportId="consolidated-statements" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>

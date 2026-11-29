@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,7 +25,7 @@ describe("ReportBasisCaption", () => {
           continue;
         }
         expect(html, report.id).toContain('data-testid="report-basis-caption"');
-        expect(html, report.id).not.toContain("reportCenter.basisCaption");
+        expect(html, report.id).not.toContain("reportCenter.");
         seen.add(html.replace(/data-report-id="[^"]*"/, ""));
       }
       // documents and snapshot/proxy reports get different wording
@@ -31,9 +33,23 @@ describe("ReportBasisCaption", () => {
     });
   }
 
-  it("treats an unknown report id as a snapshot/proxy", () => {
-    expect(renderToStaticMarkup(createElement(ReportBasisCaption, { reportId: "nope" }))).toContain(
-      "report-basis-caption"
-    );
+  it("renders nothing for an id that is not in the catalog", () => {
+    expect(renderToStaticMarkup(createElement(ReportBasisCaption, { reportId: "nope" }))).toBe("");
+  });
+
+  // Source inspection on purpose: the tabs render inside a data-heavy page that cannot be mounted
+  // here, so the only way to see which ids they pass is to read the JSX they are written in.
+  it("only passes catalog report ids from the tab files", () => {
+    const dir = join(__dirname, "../../client/src/pages/reports/tabs");
+    const ids = new Set(reportCatalog.map((r) => r.id));
+    let found = 0;
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".tsx"))) {
+      const src = readFileSync(join(dir, file), "utf8");
+      for (const m of src.matchAll(/<ReportBasisCaption reportId="([^"]+)"/g)) {
+        found++;
+        expect(ids.has(m[1]), `${file}: ${m[1]}`).toBe(true);
+      }
+    }
+    expect(found).toBeGreaterThan(0);
   });
 });
