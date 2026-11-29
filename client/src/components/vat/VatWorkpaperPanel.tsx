@@ -97,6 +97,7 @@ interface VatWorkpaperDetail {
   totals: Record<string, number>;
   engineBox14PayableTax?: number | null;
   box14Difference?: number | null;
+  engineCompanyOnly?: boolean;
 }
 
 interface VatWorkpaperPanelProps {
@@ -733,6 +734,12 @@ export default function VatWorkpaperPanel({
               <T k="components.vwWorkpaperBox14" />: <Money amount={payableVat} /> ·{" "}
               <T k="components.vwEngineBox14" />:{" "}
               {engineBox14 === null ? "-" : <Money amount={engineBox14} />}
+              {detail?.engineCompanyOnly && (
+                <>
+                  {" "}
+                  (<T k="components.vwEngineCompanyOnly" />)
+                </>
+              )}
             </p>
             {box14Differs && (
               <p className="text-xs text-destructive" data-testid="vat-workpaper-box14-diff">

@@ -267,4 +267,5 @@ export interface VatWorkpaperDetail {
   totals: Record<string, number>;
   engineBox14PayableTax?: number | null;
   box14Difference?: number | null;
+  engineCompanyOnly?: boolean;
 }
