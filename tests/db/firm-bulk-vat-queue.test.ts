@@ -2,9 +2,22 @@
  * T-058: the firm bulk VAT queue reads computeVat201 (credit notes, zero-rated supplies, posted
  * receipts) instead of summing invoice/receipt headers, and shows a refund as a negative amount.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { summariseVatQueue } from "../../shared/vat-queue-totals";
 import { useHarness, type Tenant } from "./harness";
+
+// Companies listed here make the VAT engine throw, to exercise the "could not be computed" path.
+const failIds = vi.hoisted(() => new Set<string>());
+vi.mock("../../server/tax/vat-engine", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../server/tax/vat-engine")>();
+  return {
+    ...real,
+    computeVat201: (...args: Parameters<typeof real.computeVat201>) => {
+      if (failIds.has(args[0].companyId)) return Promise.reject(new Error("engine failure"));
+      return real.computeVat201(...args);
+    },
+  };
+});
 
 const h = useHarness();
 const FROM = "2026-04-01";
@@ -237,9 +250,20 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
       memberA,
       memberB,
     ]);
-    // Member A invoices member B (an intra-group supply); the outsider has its own sale.
-    await issueInvoice(owner, memberA, { unitPrice: 1000, vatRate: 5 });
+    // Member A invoices member B (an intra-group supply: the customer TRN is B's own TRN, which
+    // the standalone figure still counts); the outsider has its own sale.
+    await h.sql(`UPDATE companies SET trn_vat_number = '100000000000011' WHERE id = $1`, [memberB]);
+    const intraInvoice = await issueInvoice(owner, memberA, { unitPrice: 1000, vatRate: 5 });
+    await h.sql(`UPDATE invoices SET customer_trn = '100000000000011' WHERE id = $1`, [
+      intraInvoice,
+    ]);
     await issueInvoice(owner, outsider, { unitPrice: 1000, vatRate: 5 });
+    // The group return for Q2 2026 is submitted on the representative (member A); B has none.
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, '2026-04-01', '2026-06-30', '2026-07-28', 'submitted', $2)`,
+      [memberA, owner.user.id]
+    );
 
     const q = await owner.as.post("/api/firm/bulk/vat-queue", {
       companyIds: [memberA, memberB, outsider],
@@ -249,7 +273,9 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     const rows = q.body as Array<{
       companyId: string;
       vatGroupMember: boolean;
-      vatPayable: number;
+      vatPayable: number | null;
+      status: string;
+      filedByGroup: { companyId: string; companyName: string; status: string } | null;
     }>;
     const byId = new Map(rows.map((r) => [r.companyId, r]));
     expect(byId.get(memberA)!.vatGroupMember).toBe(true);
@@ -258,9 +284,86 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     // Standalone figure is still shown on the member's row.
     expect(byId.get(memberA)!.vatPayable).toBe(50);
 
+    // Member B shows "filed by group" with the representative's name and its status for the SAME
+    // period (submitted), not its own "none". The representative and the outsider are not.
+    expect(byId.get(memberB)!.status).toBe("none");
+    expect(byId.get(memberB)!.filedByGroup).toEqual({
+      companyId: memberA,
+      companyName: "VatQ Group A",
+      status: "submitted",
+    });
+    expect(byId.get(memberA)!.filedByGroup).toBeNull();
+    expect(byId.get(outsider)!.filedByGroup).toBeNull();
+
+    // Only the member's own period counts: a different period has no representative return.
+    const other = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [memberB],
+      period: "Q1 2026",
+    });
+    expect(other.status, other.text).toBe(200);
+    expect(other.body[0].filedByGroup.status).toBe("none");
+
+    // Group members (representative and member) stay out of the money totals; the intra-group
+    // supply is not counted twice.
     const totals = summariseVatQueue(rows);
     expect(totals.groupExcluded).toBe(2);
+    expect(totals.leftOut).toBe(0);
     expect(totals.totalVatPayable).toBe(50); // the outsider only
     expect(totals.totalVatRefund).toBe(0);
+  });
+
+  it("does not expose a representative outside the firm's clients", async () => {
+    const owner = await h.createTenant({ name: "VatQ Scope Firm", firmRole: "firm_owner" });
+    // A plain tenant company: not one of the firm's clients.
+    const other = await h.createTenant({ name: "VatQ Other Tenant" });
+    const member = await firmClient(owner, "VatQ Scope Member");
+    const foreignRep = other.company.id;
+    const [group] = await h.sql<{ id: string }>(
+      `INSERT INTO vat_groups (representative_company_id, name, group_trn, created_by)
+       VALUES ($1, 'VAT Group', '100000000000037', $2) RETURNING id`,
+      [foreignRep, other.user.id]
+    );
+    await h.sql("INSERT INTO vat_group_members (group_id, company_id) VALUES ($1, $2), ($1, $3)", [
+      group.id,
+      foreignRep,
+      member,
+    ]);
+    const row = await queueRow(owner, member);
+    expect(row.vatGroupMember).toBe(true);
+    expect((row as { filedByGroup: unknown }).filedByGroup).toBeNull();
+  });
+
+  it("counts a member whose VAT could not be computed under leftOut, never as a total", async () => {
+    const owner = await h.createTenant({ name: "VatQ Failed Firm", firmRole: "firm_owner" });
+    const ok = await firmClient(owner, "VatQ Computable");
+    const failing = await firmClient(owner, "VatQ Failing Member");
+    failIds.add(failing);
+    const [group] = await h.sql<{ id: string }>(
+      `INSERT INTO vat_groups (representative_company_id, name, group_trn, created_by)
+       VALUES ($1, 'VAT Group', '100000000000045', $2) RETURNING id`,
+      [ok, owner.user.id]
+    );
+    await h.sql("INSERT INTO vat_group_members (group_id, company_id) VALUES ($1, $2), ($1, $3)", [
+      group.id,
+      ok,
+      failing,
+    ]);
+    await issueInvoice(owner, ok, { unitPrice: 1000, vatRate: 5 });
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [ok, failing],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    const rows = q.body as Array<{
+      companyId: string;
+      vatPayable: number | null;
+      issues: string[];
+    }>;
+    const failed = rows.find((r) => r.companyId === failing)!;
+    expect(failed.vatPayable).toBeNull();
+    expect(failed.issues).toEqual(["VAT_COMPUTE_FAILED"]);
+    const totals = summariseVatQueue(rows as never);
+    expect(totals.leftOut).toBe(1);
+    expect(totals.totalVatPayable).toBe(0);
   });
 });

@@ -19,10 +19,11 @@ import {
   prepareJournalImport,
   resolveBulkPeriod,
   resolveBulkTargets,
-  vatGroupMemberIds,
+  vatGroupMembership,
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
+import { listAccessibleClientIds } from "../services/firm/scope";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
@@ -382,35 +383,66 @@ router.post(
     // for its own current VAT period (T-068); a requested period applies to every company.
     const now = new Date();
     const requested = scope.period ? resolveBulkPeriod(scope.period) : null;
-    const groupMembers = await vatGroupMemberIds(clientCompanies.map((c) => c.id));
+    const groupMembers = await vatGroupMembership(clientCompanies.map((c) => c.id));
+    // A group return is filed on the representative: name it only when the firm may see that
+    // company (tenancy: a representative outside the firm's clients is never exposed).
+    const accessible = new Set(await listAccessibleClientIds(firmContextOf(res)));
+    const repIds = [...new Set([...groupMembers.values()].map((g) => g.representativeId))].filter(
+      (id) => accessible.has(id)
+    );
+    const repNames = new Map<string, string>();
+    if (repIds.length > 0) {
+      const reps = await db
+        .select({ id: companies.id, name: companies.name })
+        .from(companies)
+        .where(inArray(companies.id, repIds));
+      for (const r of reps) repNames.set(r.id, r.name);
+    }
+    const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+    const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
+    // The return for exactly this period (none = "not started").
+    const returnStatusFor = async (companyId: string, p: { from: string; to: string }) => {
+      const [r] = await db
+        .select({ status: vatReturns.status })
+        .from(vatReturns)
+        .where(
+          and(
+            eq(vatReturns.companyId, companyId),
+            gte(vatReturns.periodStart, dayStart(p.from)),
+            lt(vatReturns.periodStart, nextDay(p.from)),
+            gte(vatReturns.periodEnd, dayStart(p.to)),
+            lt(vatReturns.periodEnd, nextDay(p.to))
+          )
+        )
+        .orderBy(desc(vatReturns.createdAt))
+        .limit(1);
+      return r?.status;
+    };
 
     const queue = await mapWithConcurrency(
       clientCompanies,
       VAT_QUEUE_CONCURRENCY,
       async (company) => {
-        // The return for exactly this row's period (resolved first); none = "not started".
         const p = resolveVatQueuePeriod(company, requested, now);
-        const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
-        const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
-        const [periodVat] = await db
-          .select({ status: vatReturns.status })
-          .from(vatReturns)
-          .where(
-            and(
-              eq(vatReturns.companyId, company.id),
-              gte(vatReturns.periodStart, dayStart(p.from)),
-              lt(vatReturns.periodStart, nextDay(p.from)),
-              gte(vatReturns.periodEnd, dayStart(p.to)),
-              lt(vatReturns.periodEnd, nextDay(p.to))
-            )
-          )
-          .orderBy(desc(vatReturns.createdAt))
-          .limit(1);
+        const membership = groupMembers.get(company.id);
+        const repId = membership?.representativeId;
+        const repName = repId ? repNames.get(repId) : undefined;
+        // A non-representative member is "filed by group": carry the representative's status for
+        // this row's period.
+        const filedByGroup =
+          repId && repId !== company.id && repName !== undefined
+            ? {
+                companyId: repId,
+                companyName: repName,
+                status: (await returnStatusFor(repId, p)) ?? "none",
+              }
+            : null;
         return buildVatQueueRow(company, {
           requested,
           now,
-          periodStatus: periodVat?.status,
-          vatGroupMember: groupMembers.has(company.id),
+          periodStatus: await returnStatusFor(company.id, p),
+          vatGroupMember: membership !== undefined,
+          filedByGroup,
           onError: (err) =>
             log.error(
               { companyId: company.id, err: errorMessage(err) },

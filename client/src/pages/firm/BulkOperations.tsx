@@ -92,6 +92,7 @@ interface VatQueueEntry {
   periodFrom?: string;
   periodTo?: string;
   vatGroupMember?: boolean;
+  filedByGroup?: { companyId: string; companyName: string; status: string } | null;
   totalSales: number | null;
   totalPurchases: number | null;
   vatPayable: number | null;
@@ -161,6 +162,32 @@ function VatStatusBadge({ status }: { status: string }) {
   };
   const { label, cls } = map[status] ?? map.draft;
   return <Badge className={cls}>{label}</Badge>;
+}
+
+/**
+ * Status of a VAT queue row. A VAT group member whose group return is filed on the representative
+ * shows "filed by group" with the representative's name and its status for the same period (never
+ * the member's own "not started").
+ */
+export function VatQueueStatusCell({
+  entry,
+}: {
+  entry: Pick<VatQueueEntry, "status" | "filedByGroup">;
+}) {
+  const { t } = useTranslation();
+  const group = entry.filedByGroup;
+  if (!group) return <VatStatusBadge status={entry.status} />;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Badge className="bg-info-subtle text-info border-info/30">
+        {t["pages.vatQueueFiledByGroup"]}
+      </Badge>
+      <span className="text-xs text-muted-foreground">
+        {formatMessage(t["pages.vatQueueFiledByGroupOn"], { name: group.companyName })}
+      </span>
+      <VatStatusBadge status={group.status} />
+    </div>
+  );
 }
 
 function CheckItem({ ok, label }: { ok: boolean; label: string }) {
@@ -600,7 +627,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                           )}
                         </TableCell>
                         <TableCell>
-                          <VatStatusBadge status={entry.status} />
+                          <VatQueueStatusCell entry={entry} />
                         </TableCell>
                       </TableRow>
                     ))}

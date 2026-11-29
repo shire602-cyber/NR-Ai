@@ -1,7 +1,13 @@
+// @vitest-environment jsdom
 /**
  * T-068: the VAT queue row mapper, with the VAT engine injected (no database).
  */
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
+import { loadNamespaces, useI18n } from "@/lib/i18n";
+import { VatQueueStatusCell } from "@/pages/firm/BulkOperations";
+import { summariseVatQueue } from "../../shared/vat-queue-totals";
 import {
   buildVatQueueRow,
   resolveBulkPeriod,
@@ -110,5 +116,92 @@ describe("resolveVatQueuePeriod", () => {
       to: "2026-06-30",
       source: "requested",
     });
+  });
+});
+
+describe("group member row and totals", () => {
+  const zeros = {
+    box8TotalAmount: 0,
+    box3ReverseChargeAmount: 0,
+    box6ImportsAmount: 0,
+    box7ImportsAdjAmount: 0,
+    box2TouristRefundAmount: 0,
+    box11TotalAmount: 0,
+    box14PayableTax: 0,
+  };
+
+  it("carries the representative's status on a filed-by-group row", async () => {
+    const filedByGroup = { companyId: "rep", companyName: "Group Rep LLC", status: "submitted" };
+    const row = await buildVatQueueRow(company, {
+      requested: null,
+      now: NOW,
+      compute: fakeEngine(zeros),
+      vatGroupMember: true,
+      filedByGroup,
+    });
+    expect(row.status).toBe("none");
+    expect(row.filedByGroup).toEqual(filedByGroup);
+    const plain = await buildVatQueueRow(company, {
+      requested: null,
+      now: NOW,
+      compute: fakeEngine(zeros),
+    });
+    expect(plain.filedByGroup).toBeNull();
+  });
+
+  it("counts a failed group member under leftOut, not under groupExcluded", () => {
+    expect(
+      summariseVatQueue([
+        { vatPayable: null, vatGroupMember: true },
+        { vatPayable: 50, vatGroupMember: true },
+        { vatPayable: null },
+        { vatPayable: 20 },
+        { vatPayable: -5 },
+      ])
+    ).toEqual({ totalVatPayable: 20, totalVatRefund: 5, leftOut: 2, groupExcluded: 1 });
+  });
+});
+
+describe("VatQueueStatusCell", () => {
+  async function render(
+    locale: "en" | "ar",
+    entry: Parameters<typeof VatQueueStatusCell>[0]["entry"]
+  ) {
+    await loadNamespaces(locale, ["pages", "firmOps"]);
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    act(() => {
+      useI18n.getState().setLocale(locale);
+      root.render(createElement(VatQueueStatusCell, { entry }));
+    });
+    const text = container.textContent ?? "";
+    act(() => root.unmount());
+    useI18n.setState({ locale: "en" });
+    return text;
+  }
+  const entry = {
+    status: "none",
+    filedByGroup: { companyId: "rep", companyName: "Group Rep LLC", status: "submitted" },
+  };
+
+  it("shows filed by group with the representative's name and status in English", async () => {
+    const text = await render("en", entry);
+    expect(text).toContain("Filed by group");
+    expect(text).toContain("Group return on Group Rep LLC");
+    expect(text).toContain("Submitted");
+    expect(text).not.toContain("Not started");
+  });
+
+  it("shows the same state in Arabic", async () => {
+    const text = await render("ar", entry);
+    expect(text).toContain("مقدَّم عبر المجموعة");
+    expect(text).toContain("إقرار المجموعة لدى Group Rep LLC");
+    expect(text).not.toContain("Filed by group");
+    expect(text).not.toContain("لم يبدأ");
+  });
+
+  it("falls back to the member's own status without a group", async () => {
+    expect(await render("en", { status: "none", filedByGroup: null })).toBe("Not started");
   });
 });
