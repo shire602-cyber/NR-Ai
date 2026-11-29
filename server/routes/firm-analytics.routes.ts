@@ -44,6 +44,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import { createLogger } from "../config/logger";
+import { uaeOverdueCutoff } from "../utils/date";
 
 const logger = createLogger("firm-analytics-routes");
 
@@ -268,7 +269,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
         });
       }
 
-      const now = new Date();
+      const overdueCutoff = uaeOverdueCutoff();
 
       type InvRow = { companyId: string; cnt: number; maxDue: Date | null };
       type VatRow = { companyId: string; cnt: number };
@@ -284,7 +285,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           and(
             inArray(invoices.companyId, clientIds),
             or(eq(invoices.status, "sent"), eq(invoices.status, "partial")),
-            lt(invoices.dueDate, now)
+            lt(invoices.dueDate, overdueCutoff)
           )
         )
         .groupBy(invoices.companyId)) as InvRow[];
@@ -299,7 +300,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           and(
             inArray(vatReturns.companyId, clientIds),
             vatFilingOutstandingFilter,
-            lt(vatReturns.dueDate, now)
+            lt(vatReturns.dueDate, overdueCutoff)
           )
         )
         .groupBy(vatReturns.companyId)) as VatRow[];
