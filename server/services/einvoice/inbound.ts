@@ -44,7 +44,7 @@ import {
   type CompanyTinSource,
 } from "./legal-entities";
 import { providerModule } from "./providers/registry";
-import { claimEInvoiceDocument, notifyInboundOverCap } from "../billing/einvoice-allowance";
+import { claimInboundSafely, notifyInboundOverCap } from "../billing/einvoice-allowance";
 import { summariseValidation, validateEInvoiceXml } from "./validate";
 import {
   archiveEInvoiceXml,
@@ -595,11 +595,7 @@ export async function processInboundEInvoice(args: {
     // A1: the E-invoicing package counts each received document once (a duplicate delivery or a
     // retry finds its marker). Inbound is NEVER refused: over the internal cap it is still stored
     // and marked, and the NR admins are told below, after the receipt has committed.
-    const claim = await claimEInvoiceDocument(tx, company.id, {
-      direction: "inbound",
-      documentId: row.id,
-      now,
-    });
+    const claim = await claimInboundSafely(tx, company.id, { documentId: row.id, now });
     if (claim.counted && claim.over) overCapDocument = row.id;
     const priorArchiveId = await inboundArchiveId(row, tx);
     if (completedInbound(row, isCredit) && priorArchiveId) return duplicateInbound(row);

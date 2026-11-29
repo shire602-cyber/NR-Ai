@@ -334,6 +334,42 @@ export async function claimEInvoiceDocument(
   return { metered: true, counted: true, over };
 }
 
+/**
+ * Inbound metering that can never lose a document: the claim runs in a savepoint; if metering
+ * fails for any reason the failure is logged, the document is marked "unmetered" (for a later
+ * reconciliation) and the receipt carries on, so the inbound document is always stored.
+ */
+export async function claimInboundSafely(
+  tx: Pick<AppDatabase, "execute" | "transaction">,
+  companyId: string,
+  args: Omit<ClaimArgs, "direction">
+): Promise<DocumentClaim> {
+  try {
+    return await tx.transaction((savepoint) =>
+      claimEInvoiceDocument(savepoint, companyId, { ...args, direction: "inbound" })
+    );
+  } catch (err) {
+    log.error(
+      { err: (err as Error)?.message, companyId, documentId: args.documentId },
+      "inbound e-invoice metering failed; storing the document unmetered"
+    );
+    try {
+      await tx.transaction((savepoint) =>
+        savepoint.execute(sql`
+          INSERT INTO usage_counters (company_id, period, metric, count, updated_at)
+               VALUES (${companyId}, ${MARKER_PERIOD}, ${`unmetered:${args.documentId}`}, 1, now())
+          ON CONFLICT (company_id, period, metric) DO NOTHING`)
+      );
+    } catch (markErr) {
+      log.error(
+        { err: (markErr as Error)?.message },
+        "could not mark the inbound document unmetered"
+      );
+    }
+    return { metered: false, counted: false, over: false };
+  }
+}
+
 /** INTERNAL: which of these inbound documents arrived over the cap (admin and tests only). */
 export async function overCapInboundIds(
   companyId: string,
