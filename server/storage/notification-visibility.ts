@@ -1,3 +1,4 @@
+import { firmGrantOutOfForce } from "../services/firm/link-window";
 import { and, eq, exists, isNull, ne, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
@@ -25,7 +26,13 @@ function companyNoticeAccess() {
   const membership = db
     .select({ id: companyUsers.id })
     .from(companyUsers)
-    .where(and(eq(companyUsers.companyId, companies.id), eq(companyUsers.userId, users.id)));
+    .where(
+      and(
+        eq(companyUsers.companyId, companies.id),
+        eq(companyUsers.userId, users.id),
+        sql`not ${firmGrantOutOfForce()}`
+      )
+    );
   const assignment = db
     .select({ id: firmStaffAssignments.id })
     .from(firmStaffAssignments)

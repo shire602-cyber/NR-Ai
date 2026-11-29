@@ -42,6 +42,7 @@ import {
   activateClientLink,
   activeLinkForCompany,
   assertClientOwner,
+  assertClientOwnerScoped,
   firmClientCondition,
   grantCompanyAccess,
   listAccessibleClientIds,
@@ -126,7 +127,7 @@ export async function linkNewClientToFirm(
   if (ctx.platformAdmin || firmRoleSeesAllClients(ctx.role)) return;
   await tx
     .insert(firmStaffAssignments)
-    .values({ userId: ctx.userId, companyId, role: "accountant" })
+    .values({ userId: ctx.userId, companyId, role: "accountant", firmId: ctx.firmId })
     .onConflictDoNothing();
   await grantCompanyAccess(
     { firmId: ctx.firmId, userId: ctx.userId, companyId, role: ctx.role },
@@ -610,7 +611,7 @@ export async function updateLinkByClient(
   return db.transaction(async (tx) => {
     await lockFirmClientAccess(tx, companyId);
     await lockClientCompany(companyId, tx);
-    await assertClientOwner(userId, companyId, tx);
+    await assertClientOwnerScoped(userId, companyId, tx);
     const [current] = await tx
       .select()
       .from(firmClientLinks)

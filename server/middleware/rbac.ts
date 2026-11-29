@@ -1,6 +1,7 @@
+import { firmGrantOutOfForce } from "../services/firm/link-window";
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { db } from "../db";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { companyUsers } from "../../shared/schema";
 import {
   canAccessNraCenter,
@@ -14,7 +15,9 @@ import {
   NR_FIRM_ID,
   canAccessFirmClient,
   listAccessibleClientIds,
+  requestedFirmIdFromRequest,
   resolveFirmContext,
+  runWithFirmChoice,
   type FirmContext,
 } from "../services/firm/scope";
 
@@ -58,7 +61,13 @@ export function requireRole(...roles: string[]) {
     const [membership] = await db
       .select({ role: companyUsers.role })
       .from(companyUsers)
-      .where(and(eq(companyUsers.companyId, companyId), eq(companyUsers.userId, req.user.id)))
+      .where(
+        and(
+          eq(companyUsers.companyId, companyId),
+          eq(companyUsers.userId, req.user.id),
+          sql`not ${firmGrantOutOfForce()}`
+        )
+      )
       .limit(1);
 
     if (!membership) {
@@ -147,7 +156,7 @@ function attachFirmContext(
     return;
   }
   res.locals.firmContext = ctx;
-  next();
+  runWithFirmChoice(ctx.userId, ctx.firmId, next);
 }
 
 /**
@@ -189,7 +198,11 @@ export function requireFirmAccess(): RequestHandler {
       attachFirmContext(req, res, next, null);
       return;
     }
-    resolveFirmContext({ id: user.id, isAdmin: false, firmRole: null })
+    resolveFirmContext(
+      { id: user.id, isAdmin: false, firmRole: null },
+      db,
+      requestedFirmIdFromRequest(req)
+    )
       .then((ctx) => attachFirmContext(req, res, next, ctx))
       .catch(next);
   };

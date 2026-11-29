@@ -1,3 +1,4 @@
+import { membershipInForceRaw } from "./firm/link-window";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { NextFunction, Request, Response } from "express";
 import { sql } from "drizzle-orm";
@@ -168,7 +169,8 @@ export async function resolveCloseActor(
 ): Promise<CloseActor> {
   const [membership] = rowsOf<{ role: string }>(
     await tx.execute(sql`
-      SELECT role FROM company_users WHERE company_id = ${companyId} AND user_id = ${user.id}
+      SELECT role FROM company_users cu WHERE company_id = ${companyId} AND user_id = ${user.id}
+      AND ${sql.raw(membershipInForceRaw("cu"))}
       LIMIT 1`)
   );
   const companyRole = membership?.role ?? null;

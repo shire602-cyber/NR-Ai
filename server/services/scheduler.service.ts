@@ -29,6 +29,7 @@ import { buildReminderEmail, sendEmail, sendInvoiceEmail } from "./email.service
 import { registerOutboxJob, type OutgoingAttachment } from "../outbox";
 import { registerGrowthTaskJob } from "./growth/task-generator";
 import { registerEventOutboxJob } from "../platform/event-outbox";
+import { registerLinkExpiryJob } from "./firm/link-expiry";
 import { registerObjectDeletionJob } from "./object-deletion-queue";
 import { registerNotificationEngine } from "./notification-engine.service";
 import { sendTrialReminders } from "./billing/plan-choice";
@@ -583,6 +584,8 @@ function registerBuiltInJobs() {
   registerOutboxJob();
   // F8: durable domain-event dispatcher.
   registerEventOutboxJob();
+  // B1: practice links past their end date are ended like a revoke.
+  registerLinkExpiryJob();
   // C3: growth acquisition task generator (internal tasks only; off unless GROWTH_TASKS_JOB_ENABLED=true).
   registerGrowthTaskJob();
   registerNotificationEngine();

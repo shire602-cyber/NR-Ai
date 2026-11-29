@@ -25,6 +25,7 @@ import {
   users,
 } from "../../../shared/schema";
 import {
+  companyRoleForLink,
   FIRM_ROLE_COMPANY_ROLE,
   firmRoleHasPermission,
   firmRoleSeesAllClients,
@@ -37,7 +38,7 @@ import {
   accessibleClientCondition,
   accessibleClientsQuery,
   activeLinkForCompany,
-  assertClientOwner,
+  assertClientOwnerScoped,
   assertNoUnresolvedFirmAccess,
   canAccessFirmClient,
   linkInForce,
@@ -286,7 +287,7 @@ export async function assignStaff(
 
 /** Open and recent staff requests for a client, visible to its owner only. */
 export async function listStaffRequestsForClient(ownerId: string, companyId: string) {
-  await assertClientOwner(ownerId, companyId, db);
+  await assertClientOwnerScoped(ownerId, companyId, db);
   return db
     .select({
       id: firmStaffAccessRequests.id,
@@ -333,7 +334,7 @@ export async function decideStaffRequest(input: {
   requestId: string;
   decision: "approve" | "reject";
   note?: string | null;
-}): Promise<{ status: "approved" | "rejected"; firmId: string; userId: string }> {
+}): Promise<{ status: "approved" | "rejected" | "cancelled"; firmId: string; userId: string }> {
   const [preview] = await db
     .select({ firmId: firmStaffAccessRequests.firmId, userId: firmStaffAccessRequests.userId })
     .from(firmStaffAccessRequests)
@@ -349,7 +350,7 @@ export async function decideStaffRequest(input: {
     await lockFirmMembership(tx, preview.firmId);
     await lockFirmClientAccess(tx, input.companyId);
     await lockClientCompany(input.companyId, tx);
-    await assertClientOwner(input.ownerId, input.companyId, tx);
+    await assertClientOwnerScoped(input.ownerId, input.companyId, tx);
     const [request] = await tx
       .select()
       .from(firmStaffAccessRequests)
@@ -396,7 +397,8 @@ export async function decideStaffRequest(input: {
         .update(firmStaffAccessRequests)
         .set({ status: "cancelled", ...decided, decisionNote: "Not on the practice roster" })
         .where(eq(firmStaffAccessRequests.id, request.id));
-      throw new DomainError("NOT_FIRM_STAFF", 409, undefined, "Person is no longer on the roster");
+      // Persist the cancellation: the caller reports the conflict after this commits.
+      return { status: "cancelled" as const, firmId: request.firmId, userId: request.userId };
     }
     await tx
       .insert(firmStaffAssignments)
@@ -437,7 +439,7 @@ export async function removeStaffByOwner(
     await lockFirmTimerUser(tx, staffUserId);
     await lockFirmClientAccess(tx, companyId);
     await lockClientCompany(companyId, tx);
-    await assertClientOwner(ownerId, companyId, tx);
+    await assertClientOwnerScoped(ownerId, companyId, tx);
     const link = await activeLinkForCompany(companyId, tx);
     if (!link) throw new DomainError("LINK_NOT_FOUND", 404);
     const [firm] = await tx
@@ -572,17 +574,17 @@ async function setFirmMemberRole(
     const previous = await resolveFirmContext(asActor, tx, ctx.firmId);
     if (existingOnly && previous?.firmId !== ctx.firmId)
       throw new DomainError("STAFF_NOT_FOUND", 404);
+    // NR staff keep their internal privileges separate: they never join an external roster.
+    if (isFirmRole(user.role) && !ctx.isNr) throw new DomainError("USER_IN_OTHER_FIRM", 409);
+    if (previous && previous.firmId !== ctx.firmId)
+      throw new DomainError("USER_IN_OTHER_FIRM", 409);
     // Joining a second practice goes through that person own acceptance (member invitation),
     // never through an owner typing their email.
     const rosters = await tx
       .select({ firmId: firmMembers.firmId })
       .from(firmMembers)
       .where(eq(firmMembers.userId, userId));
-    const elsewhere = previous ? null : await resolveFirmContext(asActor, tx);
-    if (
-      (elsewhere && elsewhere.firmId !== ctx.firmId) ||
-      (!previous && rosters.some((row) => row.firmId !== ctx.firmId))
-    ) {
+    if (!previous && rosters.some((row) => row.firmId !== ctx.firmId)) {
       throw new DomainError("USER_IN_OTHER_FIRM", 409);
     }
     if (previous?.role === "firm_owner" && role !== "firm_owner") {
@@ -631,9 +633,21 @@ async function setFirmMemberRole(
         continue;
       }
       if (!membershipId) continue;
+      // The link level caps the role, whatever the new firm role would allow (B1).
+      const [link] = await tx
+        .select({ accessLevel: firmClientLinks.accessLevel })
+        .from(firmClientLinks)
+        .where(
+          and(
+            eq(firmClientLinks.firmId, ctx.firmId),
+            eq(firmClientLinks.companyId, companyId),
+            eq(firmClientLinks.status, "active")
+          )
+        )
+        .limit(1);
       await tx
         .update(companyUsers)
-        .set({ role: companyRole })
+        .set({ role: companyRoleForLink(role, link?.accessLevel) })
         .where(
           and(
             eq(companyUsers.id, membershipId),

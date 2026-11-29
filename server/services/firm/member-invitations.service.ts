@@ -163,6 +163,7 @@ export async function acceptMemberInvitation(
     const [account] = await tx
       .select({
         email: users.email,
+        emailVerified: users.emailVerified,
         isAdmin: users.isAdmin,
         firmRole: users.firmRole,
         userType: users.userType,
@@ -176,19 +177,23 @@ export async function acceptMemberInvitation(
     if (account.userType === "client_portal" || account.isAdmin || isFirmRole(account.firmRole)) {
       throw new DomainError("FIRM_MEMBER_INELIGIBLE", 409);
     }
+    if (!account.emailVerified) {
+      throw new DomainError("EMAIL_NOT_VERIFIED", 403, undefined, "Verify your email first");
+    }
     if (!isFirmRole(invitation.role)) throw new DomainError("INVALID_FIRM_ROLE", 400);
-    await tx
-      .insert(firmMembers)
-      .values({
-        firmId: invitation.firmId,
-        userId: user.id,
-        role: invitation.role,
-        invitedBy: invitation.invitedBy,
-      })
-      .onConflictDoUpdate({
-        target: [firmMembers.firmId, firmMembers.userId],
-        set: { role: invitation.role, updatedAt: databaseUtcNow },
-      });
+    // An invitation never changes the role of someone already on the roster: that goes through
+    // the member role change, which reconciles their client access.
+    const [existing] = await tx
+      .select({ userId: firmMembers.userId })
+      .from(firmMembers)
+      .where(and(eq(firmMembers.firmId, invitation.firmId), eq(firmMembers.userId, user.id)));
+    if (existing) throw new DomainError("ALREADY_FIRM_MEMBER", 409);
+    await tx.insert(firmMembers).values({
+      firmId: invitation.firmId,
+      userId: user.id,
+      role: invitation.role,
+      invitedBy: invitation.invitedBy,
+    });
     await tx
       .update(firmMemberInvitations)
       .set({ status: "accepted", acceptedBy: user.id, acceptedAt: databaseUtcNow })

@@ -16,6 +16,7 @@ import {
   NR_FIRM_ID,
   accessibleClientCondition,
   canAccessFirmClient,
+  firmGrantCeiling,
   firmGrantOutOfForce,
   hasFirmCreatedCompanyMembership,
   reconcileCompanyMembershipOrigin,
@@ -32,7 +33,7 @@ import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { isScopedIdPair, scopedGet } from "../tenancy";
 import { UserStorage } from "./users";
 import type { CompanyMemberWithUser } from "./types";
-import { firmRoleHasPermission } from "@shared/access";
+import { capCompanyRoleAtLevel, firmRoleHasPermission } from "@shared/access";
 
 const companyMemberUserColumns = {
   id: users.id,
@@ -157,7 +158,7 @@ export class CompanyStorage extends UserStorage {
     // A `client_portal` user is a customer, never a member: a stray company_users row grants
     // nothing. This is the single choke point for hasCompanyAccess and the RBAC role lookup.
     const [row] = await db
-      .select({ companyUser: companyUsers })
+      .select({ companyUser: companyUsers, ceiling: firmGrantCeiling() })
       .from(companyUsers)
       .innerJoin(users, eq(users.id, companyUsers.userId))
       .where(
@@ -169,7 +170,11 @@ export class CompanyStorage extends UserStorage {
           sql`not ${firmGrantOutOfForce()}`
         )
       );
-    return row?.companyUser || undefined;
+    if (!row) return undefined;
+    // B1: never trust the stored role of a practice-created row; the link level is the ceiling.
+    return row.ceiling
+      ? { ...row.companyUser, role: capCompanyRoleAtLevel(row.companyUser.role, row.ceiling) }
+      : row.companyUser;
   }
 
   /**
@@ -183,14 +188,20 @@ export class CompanyStorage extends UserStorage {
     const [owner] = await db
       .select({ userId: companyUsers.userId })
       .from(companyUsers)
-      .where(and(eq(companyUsers.companyId, companyId), eq(companyUsers.role, "owner")))
+      .where(
+        and(
+          eq(companyUsers.companyId, companyId),
+          eq(companyUsers.role, "owner"),
+          sql`not ${firmGrantOutOfForce()}`
+        )
+      )
       .limit(1);
     if (owner?.userId) return owner.userId;
 
     const [anyMember] = await db
       .select({ userId: companyUsers.userId })
       .from(companyUsers)
-      .where(eq(companyUsers.companyId, companyId))
+      .where(and(eq(companyUsers.companyId, companyId), sql`not ${firmGrantOutOfForce()}`))
       .limit(1);
     if (anyMember?.userId) return anyMember.userId;
 

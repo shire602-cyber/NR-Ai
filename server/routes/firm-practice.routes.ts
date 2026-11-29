@@ -607,6 +607,14 @@ export function registerFirmPracticeRoutes(app: Express): void {
           req,
           extra: { firmId: out.firmId, staffUserId: out.userId },
         });
+        if (out.status === "cancelled") {
+          throw new DomainError(
+            "NOT_FIRM_STAFF",
+            409,
+            undefined,
+            "Person is no longer on the roster"
+          );
+        }
         res.json({ status: out.status });
       })
     );

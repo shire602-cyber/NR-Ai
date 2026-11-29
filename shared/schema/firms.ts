@@ -154,6 +154,9 @@ export const firmClientLinks = pgTable(
   (table) => ({
     firmIdx: index("idx_firm_client_links_firm").on(table.firmId, table.status),
     companyIdx: index("idx_firm_client_links_company").on(table.companyId),
+    oneActivePerCompany: uniqueIndex("uniq_firm_client_links_one_active")
+      .on(table.companyId)
+      .where(sql`status = 'active' and company_id is not null`),
   })
 );
 export type FirmClientLink = typeof firmClientLinks.$inferSelect;

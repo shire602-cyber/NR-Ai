@@ -106,7 +106,7 @@ describe("[B1] overlapping staff across two practices", () => {
     await linkClient(B, b1);
 
     // One person on both rosters: the first by the owner adding them, the second by invitation.
-    const reviewer = await h.createTenant({ name: "Reviewer" });
+    const reviewer = await h.createTenant({ name: "Reviewer", emailVerified: true });
     await addToRoster(A, reviewer, "reviewer");
     const invitationId = await inviteToRoster(B, reviewer, "reviewer");
     const accepted = await reviewer.as.post(
@@ -316,7 +316,7 @@ describe("[B1] stale, forwarded and reused invitations fail safely", () => {
 
   it("roster invitations: wrong user, expired, used and revoked", async () => {
     const A = await makeFirm("RosterInviter");
-    const person = await h.createTenant({ name: "Joiner" });
+    const person = await h.createTenant({ name: "Joiner", emailVerified: true });
     const forwardedTo = await h.createTenant({ name: "Nosy" });
     const accept = (who: Tenant, id: string) =>
       who.as.post(`/api/firm-member-invitations/${id}/accept`, {});
@@ -336,7 +336,7 @@ describe("[B1] stale, forwarded and reused invitations fail safely", () => {
     expect((await accept(person, again)).status).toBe(200);
     expect((await accept(person, again)).status).toBe(404);
 
-    const other = await h.createTenant({ name: "Revoked" });
+    const other = await h.createTenant({ name: "Revoked", emailVerified: true });
     const revokedId = await inviteToRoster(A, other, "viewer");
     const revoked = await A.owner.as.delete(`/api/firm/member-invitations/${revokedId}`);
     expect(revoked.status, revoked.text).toBe(200);

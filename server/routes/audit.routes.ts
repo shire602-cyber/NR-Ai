@@ -12,6 +12,7 @@
  * Company routes need `settings.company` (owners and admins). The central policy table
  * already refuses non-members (403) before these handlers run.
  */
+import { membershipInForceRaw } from "../services/firm/link-window";
 import { todayDubai } from "@shared/accounting-date";
 import type { Express, Request, Response } from "express";
 import { Router } from "express";
@@ -233,7 +234,7 @@ export function registerAuditRoutes(app: Express): void {
       }>(
         `SELECT cu.user_id::text AS user_id, u.email, cu.role, u.mfa_enabled
            FROM company_users cu JOIN users u ON u.id = cu.user_id
-          WHERE cu.company_id = $1
+          WHERE cu.company_id = $1 AND ${membershipInForceRaw("cu")}
           ORDER BY u.email`,
         [companyId]
       );

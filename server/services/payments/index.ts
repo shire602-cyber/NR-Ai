@@ -9,6 +9,7 @@
  * With no live/sandbox provider nothing is offered: paymentsAvailability() reports
  * requires_external and the UI shows no Pay button.
  */
+import { membershipInForceRaw } from "../firm/link-window";
 import { todayDubai } from "@shared/accounting-date";
 import { journalLine, journalMemo } from "@shared/journal-memo";
 import crypto from "crypto";
@@ -477,7 +478,7 @@ export async function checkoutForInvoice(args: {
 async function companyActor(companyId: string, preferred?: string | null): Promise<string> {
   if (preferred) return preferred;
   const { rows } = await pool.query(
-    `SELECT user_id FROM company_users WHERE company_id = $1
+    `SELECT user_id FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}
       ORDER BY (role = 'owner') DESC, created_at ASC LIMIT 1`,
     [companyId]
   );

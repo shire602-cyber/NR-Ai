@@ -32,7 +32,7 @@ import {
   type SQLWrapper,
 } from "drizzle-orm";
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { NextFunction, Request, Response } from "express";
+import type { Request } from "express";
 import { db } from "../../db";
 import { DomainError } from "../../errors";
 import {
@@ -41,6 +41,7 @@ import {
   firmClientLinks,
   firmCompanyGrants,
   firmMembers,
+  firmStaffAccessRequests,
   firmStaffAssignments,
   firmTimeEntries,
   firms,
@@ -62,10 +63,15 @@ import {
 } from "../../../shared/permissions";
 
 /**
- * The practice a multi-firm person is acting for in this request (the X-Firm-Id header, set by
- * firmHintMiddleware). Code that already knows the firm passes it explicitly instead.
+ * The practice the authenticated request user chose (requireFirmAccess records it after it has
+ * resolved their context). It is bound to that user id: resolving anybody else, or an NR staff
+ * member or platform admin, never reads it.
  */
-const requestFirmHint = new AsyncLocalStorage<{ firmId: string | undefined }>();
+const requestFirmChoice = new AsyncLocalStorage<{ userId: string; firmId: string }>();
+
+export function runWithFirmChoice(userId: string, firmId: string, next: () => void): void {
+  requestFirmChoice.run({ userId, firmId }, next);
+}
 
 const HINT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -74,10 +80,6 @@ export function requestedFirmIdFromRequest(req: Pick<Request, "headers">): strin
   const raw = req.headers["x-firm-id"];
   const value = Array.isArray(raw) ? raw[0] : raw;
   return value && HINT_UUID.test(value) ? value.toLowerCase() : undefined;
-}
-
-export function firmHintMiddleware(req: Request, _res: Response, next: NextFunction): void {
-  requestFirmHint.run({ firmId: requestedFirmIdFromRequest(req) }, next);
 }
 
 /** Seeded by migration 0108. */
@@ -104,10 +106,10 @@ type Executor = Pick<typeof db, "select" | "insert" | "update" | "delete" | "exe
 /**
  * Resolve the firm the user acts for, or null when they are not firm staff.
  *
- * A person may sit on several practice rosters. `preferredFirmId` (the X-Firm-Id header, or the
- * firm a transaction already locked) picks the roster; naming a firm the user is not on yields
- * null, never another firm. Without it the earliest roster wins, so callers that cannot name a
- * firm still act only inside a firm the user genuinely belongs to.
+ * A person may sit on several practice rosters. `explicitFirmId` (the X-Firm-Id header checked by
+ * requireFirmAccess, or the firm a transaction already locked) picks the roster; naming a firm the
+ * user is not on yields null, never another firm. NR staff (users.firm_role) and platform admins
+ * ignore the hint completely, so a header can never change their context or their MFA scope.
  */
 export async function resolveFirmContext(
   actor: FirmActor | null | undefined,
@@ -115,8 +117,9 @@ export async function resolveFirmContext(
   explicitFirmId?: string | null
 ): Promise<FirmContext | null> {
   if (!actor?.id || actor.userType === "client_portal") return null;
-  const preferredFirmId = explicitFirmId ?? requestFirmHint.getStore()?.firmId ?? null;
-  const wantsExternalFirm = !!preferredFirmId && preferredFirmId !== NR_FIRM_ID;
+  const ambient = requestFirmChoice.getStore();
+  const preferredFirmId =
+    explicitFirmId ?? (ambient && ambient.userId === actor.id ? ambient.firmId : null) ?? null;
   let firmRole = actor.firmRole;
   if (firmRole === undefined) {
     const [u] = await conn
@@ -128,7 +131,7 @@ export async function resolveFirmContext(
     firmRole = u.firmRole;
     if (actor.isAdmin === undefined) actor = { ...actor, isAdmin: u.isAdmin };
   }
-  if (isFirmRole(firmRole) && !wantsExternalFirm) {
+  if (isFirmRole(firmRole)) {
     return {
       firmId: NR_FIRM_ID,
       isNr: true,
@@ -137,7 +140,7 @@ export async function resolveFirmContext(
       platformAdmin: false,
     };
   }
-  if (actor.isAdmin === true && !wantsExternalFirm) {
+  if (actor.isAdmin === true) {
     return {
       firmId: NR_FIRM_ID,
       isNr: true,
@@ -240,24 +243,8 @@ export async function assertClientOwner(
   }
 }
 
-/** The link row `alias` grants access now: active, started and not past its end date. */
-export function linkInForceSql(alias: string): SQL {
-  const a = sql.raw(alias);
-  const now = sql`(statement_timestamp() at time zone 'UTC')`;
-  return sql`(${a}.status = 'active' and (${a}.starts_at is null or ${a}.starts_at <= ${now}) and (${a}.ends_at is null or ${a}.ends_at > ${now}))`;
-}
-
-/**
- * Predicate on company_users: this membership was created by an external practice and its link is
- * no longer in force (expired, not started, revoked). Such a row grants nothing; a direct
- * membership (owner, accountant) is never matched and keeps working.
- */
-export function firmGrantOutOfForce(): SQL {
-  return sql`exists (select 1 from firm_company_grants g join firms gf on gf.id = g.firm_id
-    where g.membership_id = ${companyUsers.id} and g.created_membership and not gf.is_nr
-      and not exists (select 1 from firm_client_links gl where gl.firm_id = g.firm_id
-        and gl.company_id = g.company_id and ${linkInForceSql("gl")}))`;
-}
+export { firmGrantCeiling, firmGrantOutOfForce, linkInForceSql } from "./link-window";
+import { linkInForceSql } from "./link-window";
 
 /** Drizzle form of {@link linkInForceSql} for firm_client_links. */
 export function linkInForce(): SQL {
@@ -267,6 +254,21 @@ export function linkInForce(): SQL {
     or(isNull(firmClientLinks.startsAt), lte(firmClientLinks.startsAt, now)),
     or(isNull(firmClientLinks.endsAt), gt(firmClientLinks.endsAt, now))
   ) as SQL;
+}
+
+/** Like assertClientOwner, but a company the caller has no membership in is a 404, not a 403. */
+export async function assertClientOwnerScoped(
+  userId: string,
+  companyId: string,
+  tx: Pick<Executor, "select">
+) {
+  const [membership] = await tx
+    .select({ id: companyUsers.id })
+    .from(companyUsers)
+    .where(and(eq(companyUsers.companyId, companyId), eq(companyUsers.userId, userId)))
+    .for("share");
+  if (!membership) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
+  await assertClientOwner(userId, companyId, tx);
 }
 
 const noFirmLinkHistory = sql`not exists (select 1 from firm_client_links fcl where fcl.company_id = ${companies.id})`;
@@ -1097,7 +1099,7 @@ export async function revokeCompanyAccess(
       linkId?: string;
       actorId: string;
       reason: string | null;
-      authority: "client_owner" | "firm.clients.link" | "firm.clients.archive";
+      authority: "client_owner" | "firm.clients.link" | "firm.clients.archive" | "link_expired";
     };
   },
   exec?: Executor
@@ -1133,6 +1135,8 @@ export async function revokeCompanyAccess(
     const { linkId, actorId, reason, authority } = input.disconnect;
     if (authority === "client_owner") {
       await assertClientOwner(actorId, input.companyId, exec);
+    } else if (authority === "link_expired") {
+      // The sweep job ends a link whose window closed; the stored end date is the authority.
     } else {
       const actor = await lockFirmLinkAuthority(
         { firmId: input.firmId, isNr: input.isNr, userId: actorId },
@@ -1144,6 +1148,21 @@ export async function revokeCompanyAccess(
       }
     }
     const endedAt = new Date();
+    // Approvals still waiting on the owner die with the link.
+    await exec
+      .update(firmStaffAccessRequests)
+      .set({
+        status: "cancelled",
+        decidedAt: endedAt,
+        decisionNote: "Practice link ended",
+      })
+      .where(
+        and(
+          eq(firmStaffAccessRequests.firmId, input.firmId),
+          eq(firmStaffAccessRequests.companyId, input.companyId),
+          eq(firmStaffAccessRequests.status, "requested")
+        )
+      );
     await settleClientTimersAtAccessLoss(exec, input.companyId, endedAt, input.firmId);
     const [link] = await exec
       .update(firmClientLinks)

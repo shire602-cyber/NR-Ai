@@ -32,15 +32,20 @@ DO $$ BEGIN
     CHECK ("ends_at" IS NULL OR "starts_at" IS NULL OR "ends_at" > "starts_at");
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- One active practice per customer (a transfer revokes the old link in the same transaction).
--- Skipped, with a notice, when legacy data already has two active links for one company.
-DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM "firm_client_links" WHERE "status" = 'active' AND "company_id" IS NOT NULL
-             GROUP BY "company_id" HAVING count(*) > 1) THEN
-    RAISE NOTICE 'uniq_firm_client_links_one_active skipped: duplicate active links exist';
-  ELSE
-    CREATE UNIQUE INDEX IF NOT EXISTS "uniq_firm_client_links_one_active"
-      ON "firm_client_links" ("company_id") WHERE "status" = 'active' AND "company_id" IS NOT NULL;
+-- Fails loudly (with the count) when existing data already has two active links for one
+-- company: resolve those rows first, the release must not ship without the constraint.
+DO $$
+DECLARE dupes integer;
+BEGIN
+  SELECT count(*) INTO dupes FROM (
+    SELECT "company_id" FROM "firm_client_links"
+     WHERE "status" = 'active' AND "company_id" IS NOT NULL
+     GROUP BY "company_id" HAVING count(*) > 1) d;
+  IF dupes > 0 THEN
+    RAISE EXCEPTION 'uniq_firm_client_links_one_active: % companies have more than one active firm link', dupes;
   END IF;
+  CREATE UNIQUE INDEX IF NOT EXISTS "uniq_firm_client_links_one_active"
+    ON "firm_client_links" ("company_id") WHERE "status" = 'active' AND "company_id" IS NOT NULL;
 END $$;
 
 CREATE INDEX IF NOT EXISTS "idx_firm_company_grants_user_company" ON "firm_company_grants" ("user_id", "company_id");

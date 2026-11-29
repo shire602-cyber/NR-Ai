@@ -1,6 +1,7 @@
+import { firmGrantOutOfForce } from "../services/firm/link-window";
 import { MAX_UPLOAD_BYTES } from "../../shared/upload-limits";
 import type { Express, Request, Response } from "express";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { storage } from "../storage";
@@ -113,7 +114,13 @@ async function companyRole(userId: string, companyId: string): Promise<string | 
   const [m] = await db
     .select({ role: companyUsers.role })
     .from(companyUsers)
-    .where(and(eq(companyUsers.companyId, companyId), eq(companyUsers.userId, userId)))
+    .where(
+      and(
+        eq(companyUsers.companyId, companyId),
+        eq(companyUsers.userId, userId),
+        sql`not ${firmGrantOutOfForce()}`
+      )
+    )
     .limit(1);
   return m?.role ?? null;
 }

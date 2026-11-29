@@ -16,6 +16,7 @@
  * switch `automations.isEnabled(companyId, jobName)` is respected and each company's run is
  * recorded through `automations.recordRun` (last run, result, "n assets depreciated").
  */
+import { membershipInForceRaw } from "../firm/link-window";
 import { pool } from "../../db";
 import { createLogger } from "../../config/logger";
 import { todayIso } from "../../ledger/normalize";
@@ -85,7 +86,7 @@ async function recordRun(run: CompanyDepreciationRun): Promise<void> {
 /** The user the job posts as: the company owner, else its earliest member. */
 async function jobActor(companyId: string): Promise<string | null> {
   const { rows } = await pool.query(
-    `SELECT user_id FROM company_users WHERE company_id = $1
+    `SELECT user_id FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}
       ORDER BY (role = 'owner') DESC, created_at ASC LIMIT 1`,
     [companyId]
   );
