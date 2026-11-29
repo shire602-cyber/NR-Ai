@@ -25,7 +25,7 @@ export const handleGetAutocompleteAccounts = async (req: Request, res: Response)
     // Verify company access
     const companyUsers = await storage.getCompanyUsersByCompanyId(companyId as string);
     if (!companyUsers.some((cu) => cu.userId === userId)) {
-      return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+      return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
     let accounts = await storage.getAccountsByCompanyId(companyId as string);
@@ -83,7 +83,7 @@ export const handleGetAutocompleteCustomers = async (req: Request, res: Response
     // Verify company access
     const companyUsers = await storage.getCompanyUsersByCompanyId(companyId as string);
     if (!companyUsers.some((cu) => cu.userId === userId)) {
-      return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+      return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
     // Get unique customers from invoices
@@ -146,7 +146,7 @@ export const handleGetAutocompleteMerchants = async (req: Request, res: Response
     // Verify company access
     const companyUsers = await storage.getCompanyUsersByCompanyId(companyId as string);
     if (!companyUsers.some((cu) => cu.userId === userId)) {
-      return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+      return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
     // Get unique merchants from receipts
@@ -215,7 +215,7 @@ export const handleGetAutocompleteDescriptions = async (req: Request, res: Respo
     // Verify company access
     const companyUsers = await storage.getCompanyUsersByCompanyId(companyId as string);
     if (!companyUsers.some((cu) => cu.userId === userId)) {
-      return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+      return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
     const descriptions = new Map<string, number>();
@@ -284,7 +284,7 @@ export function handlePostAiSmartSuggest({ getAI }: Pick<AiHandlerContext, "getA
       // Verify company access
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       const accounts = await storage.getAccountsByCompanyId(companyId);
