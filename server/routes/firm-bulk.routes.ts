@@ -13,6 +13,7 @@ import { strictBody } from "../http/strict-body";
 import {
   buildReportPack,
   buildVatQueueRow,
+  resolveVatQueuePeriod,
   bulkScopeSchema,
   importJournalsAcrossClients,
   prepareJournalImport,
@@ -25,7 +26,7 @@ import {
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, inArray, count, sum, max, desc } from "drizzle-orm";
+import { eq, and, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
 import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
@@ -379,6 +380,7 @@ router.post(
     // Figures come only from the VAT 201 engine (credit notes, bad-debt relief, zero-rated, exempt,
     // out-of-scope, reverse charge and tax-point rules). With no period given each company is read
     // for its own current VAT period (T-068); a requested period applies to every company.
+    const now = new Date();
     const requested = scope.period ? resolveBulkPeriod(scope.period) : null;
     const groupMembers = await vatGroupMemberIds(clientCompanies.map((c) => c.id));
 
@@ -386,15 +388,28 @@ router.post(
       clientCompanies,
       VAT_QUEUE_CONCURRENCY,
       async (company) => {
-        const [latestVat] = await db
+        // The return for exactly this row's period (resolved first); none = "not started".
+        const p = resolveVatQueuePeriod(company, requested, now);
+        const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+        const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
+        const [periodVat] = await db
           .select({ status: vatReturns.status })
           .from(vatReturns)
-          .where(eq(vatReturns.companyId, company.id))
-          .orderBy(desc(vatReturns.periodEnd))
+          .where(
+            and(
+              eq(vatReturns.companyId, company.id),
+              gte(vatReturns.periodStart, dayStart(p.from)),
+              lt(vatReturns.periodStart, nextDay(p.from)),
+              gte(vatReturns.periodEnd, dayStart(p.to)),
+              lt(vatReturns.periodEnd, nextDay(p.to))
+            )
+          )
+          .orderBy(desc(vatReturns.createdAt))
           .limit(1);
         return buildVatQueueRow(company, {
           requested,
-          latestStatus: latestVat?.status,
+          now,
+          periodStatus: periodVat?.status,
           vatGroupMember: groupMembers.has(company.id),
           onError: (err) =>
             log.error(

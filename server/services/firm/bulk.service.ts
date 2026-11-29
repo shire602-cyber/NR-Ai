@@ -510,13 +510,13 @@ function isoDay(d: Date): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Label for a company's own period: calendar month, calendar quarter, else the date range. */
+/** Label for a company's own period: calendar month or quarter; "" for a staggered period (the UI shows the dates). */
 function companyPeriodLabel(from: string, to: string): string {
   const [fy, fm] = from.split("-").map(Number);
   const [ty, tm] = to.split("-").map(Number);
   if (fy === ty && fm === tm) return `${fy}-${String(fm).padStart(2, "0")}`;
   if (fy === ty && (fm - 1) % 3 === 0 && tm === fm + 2) return `Q${(fm - 1) / 3 + 1} ${fy}`;
-  return `${from} to ${to}`;
+  return "";
 }
 
 /**
@@ -556,7 +556,8 @@ export async function buildVatQueueRow(
   company: VatQueueCompany,
   opts: {
     requested: ResolvedPeriod | null;
-    latestStatus?: string | null;
+    /** Status of the return whose period equals the row's period; null/undefined = none. */
+    periodStatus?: string | null;
     vatGroupMember?: boolean;
     now?: Date;
     compute?: Vat201Computer;
@@ -576,7 +577,8 @@ export async function buildVatQueueRow(
     totalSales: null,
     totalPurchases: null,
     vatPayable: null,
-    status: opts.latestStatus ?? "draft",
+    // "none" = no VAT return exists for exactly this period (not started).
+    status: opts.periodStatus ?? "none",
     complete: false,
     issues: [],
   };
@@ -589,13 +591,17 @@ export async function buildVatQueueRow(
       allowIncomplete: true,
       includeGroup: false,
     });
-    // Sales = supplies made (box 8 less the reverse-charge and import boxes 3, 6, 7), summed in
-    // fils and converted once; purchases = box 9; payable = signed box 14 (a refund is negative).
+    // Sales = supplies made (box 8 less the tourist-refund, reverse-charge and import boxes 2, 3, 6, 7; box 2 is stored negative), summed in
+    // fils and converted once; purchases = box 11 (local expenses plus reverse-charge purchases); payable = signed box 14 (a refund is negative).
     const b = vat.boxesFils;
     row.totalSales = filsToAed(
-      b.box8TotalAmount - b.box3ReverseChargeAmount - b.box6ImportsAmount - b.box7ImportsAdjAmount
+      b.box8TotalAmount -
+        b.box2TouristRefundAmount -
+        b.box3ReverseChargeAmount -
+        b.box6ImportsAmount -
+        b.box7ImportsAdjAmount
     );
-    row.totalPurchases = filsToAed(b.box9ExpensesAmount);
+    row.totalPurchases = filsToAed(b.box11TotalAmount);
     row.vatPayable = filsToAed(b.box14PayableTax);
     row.complete = vat.complete;
     row.issues = vat.issues.map((i) => i.code);

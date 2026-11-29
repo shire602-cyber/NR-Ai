@@ -25,14 +25,17 @@ describe("buildVatQueueRow", () => {
   it("sums sales in fils and converts once; payable keeps its sign", async () => {
     const compute = fakeEngine({
       box8TotalAmount: 130_033,
+      // Tourist refund is stored negative and is part of box 8; it is not a supply made.
+      box2TouristRefundAmount: -100,
       box3ReverseChargeAmount: 10_010,
       box6ImportsAmount: 20,
       box7ImportsAdjAmount: 3,
-      box9ExpensesAmount: 40_001,
+      box9ExpensesAmount: 30_000,
+      box11TotalAmount: 40_001, // box 11 includes reverse-charge purchases
       box14PayableTax: -2_005,
     });
     const row = await buildVatQueueRow(company, { requested: null, now: NOW, compute });
-    expect(row.totalSales).toBe(1200);
+    expect(row.totalSales).toBe(1201);
     expect(row.totalPurchases).toBe(400.01);
     expect(row.vatPayable).toBe(-20.05);
     expect(row.complete).toBe(true);
@@ -58,7 +61,8 @@ describe("buildVatQueueRow", () => {
       box3ReverseChargeAmount: 0,
       box6ImportsAmount: 0,
       box7ImportsAdjAmount: 0,
-      box9ExpensesAmount: 0,
+      box2TouristRefundAmount: 0,
+      box11TotalAmount: 0,
       box14PayableTax: 0,
     });
     const row = await buildVatQueueRow(company, {
@@ -66,8 +70,10 @@ describe("buildVatQueueRow", () => {
       now: NOW,
       compute,
       vatGroupMember: true,
-      latestStatus: "submitted",
+      periodStatus: "submitted",
     });
+    const unfiled = await buildVatQueueRow(company, { requested: null, now: NOW, compute });
+    expect(unfiled.status).toBe("none"); // no return for exactly this period
     expect(row.vatGroupMember).toBe(true);
     expect(row.status).toBe("submitted");
     expect(row.totalSales).toBe(0);
@@ -86,6 +92,7 @@ describe("resolveVatQueuePeriod", () => {
     expect(resolveVatQueuePeriod(shifted, null, NOW)).toMatchObject({
       from: "2026-08-01",
       to: "2026-10-31",
+      label: "",
       source: "company",
     });
     const monthly = { ...company, vatFilingFrequency: "Monthly" };
