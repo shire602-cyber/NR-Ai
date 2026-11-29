@@ -945,7 +945,8 @@ async function pendingReferralForCompany(companyId: string): Promise<PendingRefe
        JOIN referral_codes rc ON rc.id = r.referral_code_id
        JOIN company_users cu ON cu.company_id = $1 AND cu.role = 'owner'
        JOIN users u ON u.id = cu.user_id
-      WHERE r.status IN ('pending', 'signed_up', 'qualified')
+      WHERE (r.status IN ('pending', 'signed_up', 'qualified')
+             OR (r.status = 'unverified' AND u.email_verified = true))
         AND (r.referee_id = u.id OR lower(r.referee_email) = lower(u.email))
         AND r.referrer_id <> u.id
         AND (r.expires_at IS NULL OR r.expires_at > now())

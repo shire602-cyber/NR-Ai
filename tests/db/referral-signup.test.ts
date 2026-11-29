@@ -5,7 +5,7 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { useHarness } from "./harness";
+import { useHarness, type ApiClient } from "./harness";
 
 const h = useHarness();
 const uniq = () => randomBytes(4).toString("hex");
@@ -104,110 +104,108 @@ describe("T-028 referral capture at registration", () => {
   });
 });
 
-// T-029: idempotent track-signup, and nothing counts until the referee's email is verified.
+// T-029: the caller is always the referee; idempotent per account; nothing counts or pays
+// until the referee's email is verified.
 describe("T-029 referral hardening", () => {
   const codeCount = async (code: string) =>
     Number(
       (await h.sql(`SELECT total_referrals FROM referral_codes WHERE code = $1`, [code]))[0]
         .total_referrals
     );
+  const notesFor = (userId: string) =>
+    h.sql(`SELECT 1 FROM notifications WHERE user_id = $1 AND type = 'referral'`, [userId]);
+  const track = (as: ApiClient, code: string, extra: Record<string, unknown> = {}) =>
+    as.post(`/api/referral/track-signup`, { code, ...extra });
+
+  async function referrerWithCode() {
+    const referrer = await h.createTenant();
+    const code = (await referrer.as.get(`/api/referral/my-code`)).body.code as string;
+    return { referrer, code };
+  }
 
   it("my-code issues a long random code", async () => {
-    const t = await h.createTenant();
-    const res = await t.as.get(`/api/referral/my-code`);
-    expect(res.status).toBe(200);
-    expect(res.body.code).toMatch(/^REF-[2-9A-Z]{4}-[2-9A-Z]{4}-[2-9A-Z]{4}$/);
+    const { code } = await referrerWithCode();
+    expect(code).toMatch(/^REF-[2-9A-Z]{4}-[2-9A-Z]{4}-[2-9A-Z]{4}$/);
   });
 
-  it("an unverified referee is stored pending-verification and not counted or notified", async () => {
-    const referrer = await h.createTenant();
-    const code = (await referrer.as.get(`/api/referral/my-code`)).body.code as string;
-    const email = `unverified-${uniq()}@example.test`;
-    const res = await referrer.as.post(`/api/referral/track-signup`, { code, refereeEmail: email });
-    expect(res.status, res.text).toBe(200);
-    expect(res.body.status).toBe("unverified");
-    expect(await codeCount(code)).toBe(0);
-    const notes = await h.sql(
-      `SELECT 1 FROM notifications WHERE user_id = $1 AND type = 'referral'`,
-      [referrer.user.id]
-    );
-    expect(notes).toHaveLength(0);
+  it("track-signup takes no email: another user's email is refused, and the caller cannot use their own code", async () => {
+    const { referrer, code } = await referrerWithCode();
+    const victim = await h.createTenant();
+    const res = await track(referrer.as, code, { refereeEmail: victim.email });
+    expect(res.status).toBe(400); // strictBody: unknown field
+    expect(await referralsFor(victim.email)).toHaveLength(0);
+    const self = await track(referrer.as, code);
+    expect(self.status).toBe(400);
+    expect(self.body.code).toBe("SELF_REFERRAL");
   });
 
-  it("a repeat track-signup for the same code and email creates no second row and bumps nothing", async () => {
-    const referrer = await h.createTenant();
-    const referee = await h.createTenant({ emailVerified: true });
-    const code = (await referrer.as.get(`/api/referral/my-code`)).body.code as string;
-    const body = { code, refereeEmail: referee.email };
-    const first = await referrer.as.post(`/api/referral/track-signup`, body);
-    const second = await referrer.as.post(`/api/referral/track-signup`, {
-      ...body,
-      refereeEmail: referee.email.toUpperCase(),
-    });
-    expect(first.status, first.text).toBe(200);
-    expect(second.status, second.text).toBe(200);
-    expect(second.body.id).toBe(first.body.id);
-    expect(first.body.status).toBe("pending");
-    expect(await referralsFor(referee.email)).toHaveLength(1);
-    expect(await codeCount(code)).toBe(1);
-    const notes = await h.sql(
-      `SELECT 1 FROM notifications WHERE user_id = $1 AND type = 'referral'`,
-      [referrer.user.id]
-    );
-    expect(notes).toHaveLength(1);
-  });
-
-  it("concurrent identical track-signup calls create one row", async () => {
-    const referrer = await h.createTenant();
-    const code = (await referrer.as.get(`/api/referral/my-code`)).body.code as string;
-    const email = `race-${uniq()}@example.test`;
-    await Promise.all(
-      [1, 2, 3].map(() =>
-        referrer.as.post(`/api/referral/track-signup`, { code, refereeEmail: email })
-      )
-    );
-    expect(await referralsFor(email)).toHaveLength(1);
-  });
-
-  it("a signup through ?ref= counts only after the email is verified, once", async () => {
-    const ref = await makeReferrer();
-    const { activateReferralsOnVerification } =
-      await import("../../server/services/referral-signup");
-    const email = `verify-${uniq()}@example.test`;
-    expect((await register(email, { referralCode: ref.code })).status).toBe(200);
-    const [rows] = [await referralsFor(email)];
-    expect(rows).toHaveLength(1);
-    expect(rows[0].status).toBe("unverified");
-    expect(await codeCount(ref.code)).toBe(0);
-
-    const [u] = await h.sql(`SELECT id, email FROM users WHERE email = $1`, [email]);
-    expect(await activateReferralsOnVerification({ id: u.id, email: u.email })).toBe(1);
-    expect((await referralsFor(email))[0].status).toBe("pending");
-    expect(await codeCount(ref.code)).toBe(1);
-    const notes = await h.sql(
-      `SELECT 1 FROM notifications WHERE user_id = $1 AND type = 'referral'`,
-      [ref.id]
-    );
-    expect(notes).toHaveLength(1);
-
-    // A second verification event changes nothing.
-    expect(await activateReferralsOnVerification({ id: u.id, email: u.email })).toBe(0);
-    expect(await codeCount(ref.code)).toBe(1);
-  });
-
-  it("an unverified track-signup is activated when the referee verifies", async () => {
-    const referrer = await h.createTenant();
-    const code = (await referrer.as.get(`/api/referral/my-code`)).body.code as string;
+  it("an unverified caller is stored unverified: not counted, no notification, no reward", async () => {
+    const { referrer, code } = await referrerWithCode();
     const referee = await h.createTenant();
-    const res = await referrer.as.post(`/api/referral/track-signup`, {
-      code,
-      refereeEmail: referee.email,
-    });
-    expect(res.body.status).toBe("unverified");
-    const { activateReferralsOnVerification } =
-      await import("../../server/services/referral-signup");
-    await activateReferralsOnVerification({ id: referee.user.id, email: referee.email });
+    const res = await track(referee.as, code);
+    expect(res.status, res.text).toBe(200);
+    expect(res.body).toEqual({ recorded: true });
+    expect((await referralsFor(referee.email))[0].status).toBe("unverified");
+    expect(await codeCount(code)).toBe(0);
+    expect(await notesFor(referrer.user.id)).toHaveLength(0);
+
+    const { recordReferralConversion } = await import("../../server/services/stripe.service");
+    expect(await recordReferralConversion(referee.company.id)).toBeNull();
+    expect(await h.sql(`SELECT 1 FROM billing_credits`)).toHaveLength(0);
+
+    // Eligibility derives from users.email_verified: no hook has run, yet the reward is paid.
+    await h.sql(`UPDATE users SET email_verified = true WHERE id = $1`, [referee.user.id]);
+    const converted = await recordReferralConversion(referee.company.id);
+    expect(converted?.credits).toBeGreaterThan(0);
+  });
+
+  it("a repeat call is uniform and creates no second row, counter bump or notification", async () => {
+    const { referrer, code } = await referrerWithCode();
+    const referee = await h.createTenant({ emailVerified: true });
+    const first = await track(referee.as, code);
+    const second = await track(referee.as, code);
+    expect(first.body).toEqual({ recorded: true });
+    expect(second.body).toEqual({ recorded: true });
+    expect(await referralsFor(referee.email)).toHaveLength(1);
     expect((await referralsFor(referee.email))[0].status).toBe("pending");
     expect(await codeCount(code)).toBe(1);
+    expect(await notesFor(referrer.user.id)).toHaveLength(1);
+  });
+
+  it("concurrent identical calls create one row", async () => {
+    const { code } = await referrerWithCode();
+    const referee = await h.createTenant({ emailVerified: true });
+    await Promise.all([1, 2, 3].map(() => track(referee.as, code)));
+    expect(await referralsFor(referee.email)).toHaveLength(1);
+    expect(await codeCount(code)).toBe(1);
+  });
+
+  it("a ?ref= signup counts only after the real /auth/verify-email, once", async () => {
+    const ref = await makeReferrer();
+    const email = `verify-${uniq()}@example.test`;
+    expect((await register(email, { referralCode: ref.code })).status).toBe(200);
+    expect((await referralsFor(email))[0].status).toBe("unverified");
+    expect(await codeCount(ref.code)).toBe(0);
+
+    const [u] = await h.sql(`SELECT id FROM users WHERE email = $1`, [email]);
+    const { hashVerificationToken } =
+      await import("../../server/services/security/email-verification");
+    const raw = randomBytes(32).toString("hex");
+    await h.sql(`DELETE FROM email_verification_tokens WHERE user_id = $1`, [u.id]);
+    await h.sql(
+      `INSERT INTO email_verification_tokens (user_id, email, token_hash, expires_at)
+       VALUES ($1, $2, $3, now() + interval '1 hour')`,
+      [u.id, email, hashVerificationToken(raw)]
+    );
+    const res = await h.anon.post(`/api/auth/verify-email`, { token: raw });
+    expect(res.status, res.text).toBe(200);
+    expect((await referralsFor(email))[0].status).toBe("pending");
+    expect(await codeCount(ref.code)).toBe(1);
+    expect(await notesFor(ref.id)).toHaveLength(1);
+
+    const { activateReferralsOnVerification } =
+      await import("../../server/services/referral-signup");
+    expect(await activateReferralsOnVerification({ id: u.id })).toBe(0); // idempotent
+    expect(await codeCount(ref.code)).toBe(1);
   });
 });

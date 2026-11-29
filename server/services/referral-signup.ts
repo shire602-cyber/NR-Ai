@@ -9,10 +9,7 @@ const log = createLogger("referral-signup");
  * The referee's email is now verified (T-029): activate their pending referrals (count them and
  * notify the referrer). Idempotent; never throws, so verification can never fail because of it.
  */
-export async function activateReferralsOnVerification(user: {
-  id: string;
-  email: string;
-}): Promise<number> {
+export async function activateReferralsOnVerification(user: { id: string }): Promise<number> {
   try {
     const activated = await storage.activateVerifiedReferrals(user);
     for (const referral of activated) await notifyReferrer(referral.referrerId);
@@ -23,7 +20,7 @@ export async function activateReferralsOnVerification(user: {
   }
 }
 
-/** Tell the referrer a referred account signed up (verified). Best effort. */
+/** Tell the referrer a referred account signed up (verified). Best effort, after commit. */
 export async function notifyReferrer(referrerId: string): Promise<void> {
   await storage
     .createNotification({
@@ -66,17 +63,16 @@ export async function recordSignupReferral(
 
     // A brand-new account has not verified its email yet, so the row is stored as
     // `unverified` (not counted, no notification) until `activateReferralsOnVerification`.
-    const { referral, created } = await storage.recordReferralSignup({
+    const recorded = await storage.recordReferralSignup({
       referralCodeId: referralCode.id,
       referrerId: referralCode.userId,
       refereeId: user.id,
-      refereeEmail: user.email,
       signupSource: "link",
       referrerRewardAmount: referralCode.referrerRewardValue ?? null,
       refereeRewardAmount: referralCode.refereeRewardValue ?? null,
-      emailVerified: false,
     });
-    if (!created) return null;
+    if (!recorded?.created) return null;
+    const { referral } = recorded;
     return { referralId: referral.id };
   } catch (err) {
     log.warn({ err }, "referral capture at signup failed; registration continues");

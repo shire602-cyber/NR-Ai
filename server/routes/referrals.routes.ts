@@ -6,7 +6,7 @@ import { z } from "zod";
 import { pq } from "../services/connectors/pq";
 import { strictBody } from "../http/strict-body";
 import { buildLimiter } from "../middleware/rateLimit";
-import { zEmail, zText } from "../../shared/validators/primitives";
+import { zText } from "../../shared/validators/primitives";
 import { generateReferralCode } from "../services/referral-code";
 import { notifyReferrer } from "../services/referral-signup";
 
@@ -19,7 +19,6 @@ const trackSignupLimiter = buildLimiter("referral-track-signup", {
 
 const trackSignupSchema = z.object({
   code: zText(64, { min: 1 }),
-  refereeEmail: zEmail,
   source: zText(32).optional(),
 });
 
@@ -121,39 +120,42 @@ export function registerReferralRoutes(app: Express) {
     trackSignupLimiter,
     strictBody(trackSignupSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const { code, refereeEmail, source } = req.body as z.output<typeof trackSignupSchema>;
+      // The referee is always the caller: nobody can record a referral for another account.
+      const { code, source } = req.body as z.output<typeof trackSignupSchema>;
+      const userId = req.user!.id;
 
       const referralCode = await storage.getReferralCodeByCode(code);
-      if (!referralCode || !referralCode.isActive) {
+      if (
+        !referralCode ||
+        !referralCode.isActive ||
+        (referralCode.expiresAt && new Date(referralCode.expiresAt) < new Date())
+      ) {
         return res
           .status(400)
           .json({ message: "Invalid referral code", code: "REFERRAL_CODE_INVALID" });
       }
-      const self = await pq<{ email: string }>(`SELECT email FROM users WHERE id = $1`, [
-        referralCode.userId,
-      ]);
-      if (self.rows[0]?.email?.toLowerCase() === refereeEmail.toLowerCase()) {
+      if (referralCode.userId === userId) {
         return res
           .status(400)
           .json({ message: "You cannot refer yourself", code: "SELF_REFERRAL" });
       }
 
-      // Idempotent per referee email: a repeat returns the existing row and bumps nothing. The
-      // referral counts (and the referrer is told) only once the referee's email is verified.
-      const referee = await storage.getUserByEmail(refereeEmail);
-      const { referral, created } = await storage.recordReferralSignup({
+      // Idempotent per referee account. It counts (and the referrer is told) only once the
+      // caller's email is verified; the notification is best effort after the commit. The body
+      // is the same for a first call and a repeat, so it reveals nothing about earlier referrals.
+      const recorded = await storage.recordReferralSignup({
         referralCodeId: referralCode.id,
         referrerId: referralCode.userId,
-        refereeId: referee?.id ?? null,
-        refereeEmail,
+        refereeId: userId,
         signupSource: source || "link",
         referrerRewardAmount: referralCode.referrerRewardValue ?? null,
         refereeRewardAmount: referralCode.refereeRewardValue ?? null,
-        emailVerified: Boolean(referee?.emailVerified),
       });
-      if (created && referral.status === "pending") await notifyReferrer(referralCode.userId);
+      if (recorded?.created && recorded.referral.status === "pending") {
+        await notifyReferrer(referralCode.userId);
+      }
 
-      res.json(referral);
+      res.json({ recorded: true });
     })
   );
 

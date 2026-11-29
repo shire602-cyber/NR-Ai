@@ -295,15 +295,9 @@ describe("W5-B billing", () => {
     const referee = await h.createTenant({ name: "Referee", emailVerified: true });
     const code = await referrer.as.get(`/api/referral/my-code`);
     expect(code.status).toBe(200);
-    const track = await referrer.as.post(`/api/referral/track-signup`, {
-      code: code.body.code,
-      refereeEmail: referee.email,
-    });
+    const track = await referee.as.post(`/api/referral/track-signup`, { code: code.body.code });
     expect(track.status, track.text).toBe(200);
-    const self = await referrer.as.post(`/api/referral/track-signup`, {
-      code: code.body.code,
-      refereeEmail: referrer.email,
-    });
+    const self = await referrer.as.post(`/api/referral/track-signup`, { code: code.body.code });
     expect(self.status).toBe(400);
 
     await h.sql(

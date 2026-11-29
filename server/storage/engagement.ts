@@ -10,6 +10,7 @@ import {
   notifications,
   referralCodes,
   referrals,
+  users,
   regulatoryNews,
   reminderLogs,
   reminderSettings,
@@ -41,7 +42,7 @@ import {
   type UserOnboarding,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { InsightStorage } from "./insights";
 import { customerVisibleNotification } from "./notification-visibility";
 
@@ -308,45 +309,45 @@ export class EngagementStorage extends InsightStorage {
   }
 
   /**
-   * T-029: record a referral for one referee email exactly once. A per-email advisory lock
-   * serialises concurrent calls; a repeat (same email, or the same referee account) returns the
-   * existing row with `created: false` and touches no counter. An unverified referee is stored as
-   * `unverified` (not counted, not credited); a verified one is `pending` and counted now.
+   * T-029: record a referral for one referee ACCOUNT exactly once. A per-account advisory lock
+   * serialises concurrent calls and `users.email_verified` is read under it, so there is no
+   * read-then-insert race. A repeat returns the existing row with `created: false` and touches
+   * no counter. An unverified referee is stored as `unverified` (not counted); a verified one is
+   * `pending` and counted now. Reward eligibility also derives from `users.email_verified`
+   * (stripe.service pendingReferralForCompany), so it never depends on a hook having run.
    */
   async recordReferralSignup(input: {
     referralCodeId: string;
     referrerId: string;
-    refereeId?: string | null;
-    refereeEmail: string;
+    refereeId: string;
     signupSource: string;
     referrerRewardAmount: number | null;
     refereeRewardAmount: number | null;
-    emailVerified: boolean;
-  }): Promise<{ referral: Referral; created: boolean }> {
-    const email = input.refereeEmail.trim().toLowerCase();
+  }): Promise<{ referral: Referral; created: boolean } | null> {
     return db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-signup:${email}`}))`);
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-signup:${input.refereeId}`}))`
+      );
+      const [referee] = await tx
+        .select({ email: users.email, verified: users.emailVerified })
+        .from(users)
+        .where(eq(users.id, input.refereeId));
+      if (!referee) return null;
       const [existing] = await tx
         .select()
         .from(referrals)
-        .where(
-          input.refereeId
-            ? or(
-                sql`lower(${referrals.refereeEmail}) = ${email}`,
-                eq(referrals.refereeId, input.refereeId)
-              )
-            : sql`lower(${referrals.refereeEmail}) = ${email}`
-        )
+        .where(eq(referrals.refereeId, input.refereeId))
         .limit(1);
       if (existing) return { referral: existing, created: false };
+      const verified = Boolean(referee.verified);
       const [referral] = await tx
         .insert(referrals)
         .values({
           referralCodeId: input.referralCodeId,
           referrerId: input.referrerId,
-          refereeId: input.refereeId ?? null,
-          refereeEmail: email,
-          status: input.emailVerified ? "pending" : "unverified",
+          refereeId: input.refereeId,
+          refereeEmail: referee.email.toLowerCase(),
+          status: verified ? "pending" : "unverified",
           signupSource: input.signupSource,
           referrerRewardStatus: "pending",
           refereeRewardStatus: "pending",
@@ -354,7 +355,7 @@ export class EngagementStorage extends InsightStorage {
           refereeRewardAmount: input.refereeRewardAmount,
         })
         .returning();
-      if (input.emailVerified) {
+      if (verified) {
         await tx
           .update(referralCodes)
           .set({ totalReferrals: sql`coalesce(${referralCodes.totalReferrals}, 0) + 1` })
@@ -368,19 +369,15 @@ export class EngagementStorage extends InsightStorage {
    * T-029: the referee's email is now verified. Moves their `unverified` referrals to `pending`
    * and counts them. The status guard makes this idempotent: a second call finds nothing.
    */
-  async activateVerifiedReferrals(user: { id: string; email: string }): Promise<Referral[]> {
-    const email = user.email.trim().toLowerCase();
+  async activateVerifiedReferrals(user: { id: string }): Promise<Referral[]> {
     return db.transaction(async (tx) => {
-      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-signup:${email}`}))`);
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-signup:${user.id}`}))`
+      );
       const activated = await tx
         .update(referrals)
-        .set({ status: "pending", refereeId: user.id })
-        .where(
-          and(
-            eq(referrals.status, "unverified"),
-            or(sql`lower(${referrals.refereeEmail}) = ${email}`, eq(referrals.refereeId, user.id))
-          )
-        )
+        .set({ status: "pending" })
+        .where(and(eq(referrals.status, "unverified"), eq(referrals.refereeId, user.id)))
         .returning();
       for (const r of activated) {
         await tx
