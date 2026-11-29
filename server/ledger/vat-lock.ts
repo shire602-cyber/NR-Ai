@@ -222,7 +222,9 @@ async function loadClosureCandidates(
   excludeReturnIds?: string[]
 ): Promise<ClosureCandidate[]> {
   const memberId = companyId.toLowerCase();
-  const withMember = sql`jsonb_build_array(${memberId}::text, g.representative_company_id::text)`;
+  // The filer is the return's own company: a group's past returns stay attributed to the
+  // representative that filed them even if the group row later names another representative.
+  const withFiler = sql`jsonb_build_array(${memberId}::text, h.company_id::text)`;
   const auditMembers = sql`jsonb_build_array(${memberId}::text, a.company_id::text)`;
   const excludeReturns = excludeReturnIds?.length
     ? sql`AND vat_returns.id NOT IN (${sql.join(
@@ -274,13 +276,14 @@ async function loadClosureCandidates(
            )
            OR EXISTS (
              SELECT 1 FROM vat_returns h
-              WHERE h.company_id = g.representative_company_id
+              WHERE (h.company_id = g.representative_company_id OR h.vat_group_id = g.id)
+                AND h.company_id <> ${companyId}
                 AND h.status IN ('submitted', 'filed', 'amended')
                 AND h.period_end >= ${from}::date
                 AND h.period_start < ${to}::date + interval '1 day'
                 AND lower(h.reconciliation_snapshot #>> '{filingVatGroup,groupId}') = g.id::text
                 AND lower((h.reconciliation_snapshot #> '{filingVatGroup,memberIds}')::text)::jsonb
-                    @> ${withMember}
+                    @> ${withFiler}
            )
            OR a.resource_id IS NOT NULL
          )
@@ -301,9 +304,13 @@ async function loadClosureCandidates(
           FROM linked_groups g
           CROSS JOIN LATERAL (
             SELECT vat_returns.*, ${effectiveVatFilingStatus} AS effective_status FROM vat_returns
-             WHERE company_id = g.representative_company_id
+             WHERE company_id <> ${companyId}
                ${excludeReturns}
-               AND (vat_group_id = g.id OR (vat_group_id IS NULL AND amends_return_id IS NOT NULL))
+               AND (
+                 vat_group_id = g.id
+                 OR (company_id = g.representative_company_id
+                     AND vat_group_id IS NULL AND amends_return_id IS NOT NULL)
+               )
                AND status IN ('submitted', 'filed', 'amended')
                AND ${effectiveVatFilingStatus} IN ('submitted', 'filed')
                AND period_end >= ${from}::date
