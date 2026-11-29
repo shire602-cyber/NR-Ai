@@ -105,16 +105,18 @@ export function assertAlignedPeriod(input: {
 
 /**
  * The VAT return deadline to show next for `today` (a Dubai calendar date): the due date of the
- * period that just ended while it is still on or ahead of today, else the open period's due date.
+ * period that just ended while it is still on or ahead of today and not yet filed (`isFiled`),
+ * else the open period's due date.
  */
 export function nextVatDeadline(
   today: string,
   frequency: VatFrequency,
-  startMonth: number
+  startMonth: number,
+  isFiled: (periodEnd: string) => boolean = () => false
 ): { periodStart: string; periodEnd: string; dueDate: string } {
   const open = periodContaining(today, frequency, startMonth);
   const prev = periodContaining(addDaysIso(open.from, -1), frequency, startMonth);
   const prevDue = vatDueDate(prev.to);
-  const p = prevDue >= today ? prev : open;
+  const p = prevDue >= today && !isFiled(prev.to) ? prev : open;
   return { periodStart: p.from, periodEnd: p.to, dueDate: vatDueDate(p.to) };
 }
