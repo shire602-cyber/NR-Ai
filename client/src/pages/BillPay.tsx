@@ -1696,8 +1696,8 @@ export default function BillPay() {
                               <Input
                                 {...field}
                                 type="number"
-                                min={watchLines[index]?.savedQuantity === 0 ? 0 : 0.01}
-                                step="0.01"
+                                min={watchLines[index]?.savedQuantity === 0 ? 0 : 0.0001}
+                                step="0.0001"
                               />
                             </FormControl>
                             <FormMessage />

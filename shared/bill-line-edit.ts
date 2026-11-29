@@ -54,7 +54,7 @@ export function isBillWideReverseCharge(
 }
 
 export function hasStoredBillQuantityPrecision(quantity: number): boolean {
-  return quantity > 0 && quantity < 100_000_000 && /^\d+(?:\.\d{1,2})?$/.test(String(quantity));
+  return quantity > 0 && quantity < 100_000_000 && /^\d+(?:\.\d{1,4})?$/.test(String(quantity));
 }
 
 export function billLineAmount(

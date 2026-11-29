@@ -43,6 +43,7 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   production JWT secrets so the verification run records that acknowledgement.
 - `npm run e2e` requires a running app plus `BASE_URL` and `DATABASE_URL`; it registers a
   fresh user, promotes it through Postgres, crawls workspace routes, and posts a balanced journal.
+- `npm run e2e:arabic-runtime` and `npm run e2e:arabic-public` (0 English text nodes in Arabic mode on the 22 launch routes and the signed-out public routes) run in the CI `e2e` job after the public launch crawl; they register a synthetic customer themselves, so they need no extra credentials or seed.
 - `npm run e2e:customer` requires a running app and optional `BASE_URL`; it registers a fresh
   SaaS customer without Postgres role promotion, crawls public/launch-critical customer routes,
   reruns mobile checks for invoices, receipts, banking, reports, and VAT, exercises

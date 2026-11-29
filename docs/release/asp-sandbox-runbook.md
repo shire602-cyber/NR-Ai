@@ -4,6 +4,15 @@ Owner-run. Both accredited ASPs are built from their published documentation and
 doc-derived contract fixtures. Neither has been exercised against its real sandbox yet. This runbook
 lists what each needs, how to run the sandbox dry run, and what to ask each ASP for.
 
+**What is still unproven (T-020, 2026-11-29).** Line-summed tax subtotals under the F01 rounding rule
+(0.01 residuals, mixed rates, foreign-currency AED tax total) are covered by unit tests only. Still unproven against a real ASP:
+
+- Live ASP submission: no document has reached a real A-Cube or Complyance sandbox, so real 422 bodies, status vocabulary and ASP-side schematron results are unknown.
+- Real credentials: none are configured; every run so far uses fixtures and the local mock.
+- Buyer without a TRN: refused locally with `EINVOICE_BUYER_ENDPOINT_MISSING`; the endpoint scheme each ASP accepts is unconfirmed.
+- Whether an ASP or the FTA accepts a document-level AED tax total rounded once from the summed document VAT (not per line), and a tax-point rate that differs from the booked rate. The generator also emits per-line AED VAT converted line by line (`einvoice.service.ts`, ItemPriceExtension), so the lines may not sum to the document AED tax total: in the unit test's own scenario two lines carry 0.04 + 0.04 = 0.08 AED against a document AED tax total of 0.07, which an ASP schematron may reject.
+- FTA reporting outcome (TDD, recipient MLS acceptance) and webhook delivery and signing.
+
 **A-Cube, short owner version:** [einvoicing-acube-sandbox-runbook.md](../einvoicing-acube-sandbox-runbook.md)
 (`npm run test:acube-sandbox`).
 
