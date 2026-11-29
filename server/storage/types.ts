@@ -257,7 +257,11 @@ export interface IStorage {
 
   // Company Users
   createCompanyUser(companyUser: InsertCompanyUser): Promise<CompanyUser>;
-  getUserRole(companyId: string, userId: string): Promise<CompanyUser | undefined>;
+  getUserRole(
+    companyId: string,
+    userId: string,
+    tx?: Pick<AppDatabase, "select">
+  ): Promise<CompanyUser | undefined>;
   resolveCompanyActorUserId(companyId: string): Promise<string | null>;
   getCompanyUsersByCompanyId(companyId: string): Promise<CompanyUser[]>;
   getReportAutomationPreferences(

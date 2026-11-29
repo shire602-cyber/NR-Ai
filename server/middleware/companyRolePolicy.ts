@@ -599,9 +599,10 @@ export async function resolveRequestCompany(req: Request, path: string): Promise
 /** The caller's normalised role in a company, or null when not a member. */
 export async function getCompanyRole(
   userId: string,
-  companyId: string
+  companyId: string,
+  tx?: Pick<AppDatabase, "select">
 ): Promise<CompanyRole | null> {
-  const membership = await storage.getUserRole(companyId, userId);
+  const membership = await storage.getUserRole(companyId, userId, tx);
   return membership ? normalizeCompanyRole(membership.role) : null;
 }
 
