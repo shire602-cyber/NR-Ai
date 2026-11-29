@@ -69,6 +69,7 @@ async function queueRow(owner: Tenant, companyId: string) {
     totalSales: number;
     totalPurchases: number;
     complete: boolean;
+    issues: string[];
     period: string;
   };
 }
@@ -107,8 +108,11 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     const row = await queueRow(owner, companyId);
     expect(row.period).toBe("Q2 2026");
     expect(row.vatPayable).toBe(engine.boxes.box14PayableTax);
-    expect(row.totalSales).toBe(engine.boxes.box8TotalAmount);
-    expect(row.totalPurchases).toBe(engine.boxes.box11TotalAmount);
+    // Literal fixture values (AED): sales = 1,000 standard - 200 credit note + 500 zero-rated;
+    // purchases = the 400 receipt net (the 20 VAT is input tax, not a purchase amount).
+    expect(row.totalSales).toBe(1300);
+    expect(row.totalPurchases).toBe(400);
+    expect(row.complete).toBe(true);
   });
 
   it("returns a negative vatPayable for a refund position instead of flooring at zero", async () => {
@@ -118,5 +122,16 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
 
     const row = await queueRow(owner, companyId);
     expect(row.vatPayable).toBe(-20);
+  });
+
+  it("flags an invoice with no place-of-supply emirate as incomplete with its issue code", async () => {
+    const owner = await h.createTenant({ name: "VatQ Incomplete Firm", firmRole: "firm_owner" });
+    const companyId = await firmClient(owner, "VatQ Incomplete Client");
+    const invoiceId = await issueInvoice(owner, companyId, { unitPrice: 1000, vatRate: 5 });
+    await h.sql(`UPDATE invoices SET place_of_supply_emirate = NULL WHERE id = $1`, [invoiceId]);
+
+    const row = await queueRow(owner, companyId);
+    expect(row.complete).toBe(false);
+    expect(row.issues).toContain("EMIRATE_MISSING");
   });
 });

@@ -651,6 +651,8 @@
   "pages.vatPayable": "VAT payable",
   "pages.vatPayable2": "VAT payable",
   "pages.vatQueueIncomplete": "VAT return incomplete: review needed",
+  "pages.vatQueueRefundTotal": "Refunds (not netted)",
+  "pages.vatQueueLeftOut": "{count} client(s) left out: VAT could not be computed",
   "pages.vatProductionBoard": "VAT production board",
   "pages.vatQueue": "VAT queue",
   "pages.vatQueue2": "VAT queue",

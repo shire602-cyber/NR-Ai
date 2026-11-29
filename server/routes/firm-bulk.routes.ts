@@ -341,6 +341,26 @@ router.post(
   })
 );
 
+const VAT_QUEUE_CONCURRENCY = 5;
+
+/** Maps `items` with at most `limit` workers in flight, keeping input order. */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 // ─── POST /api/firm/bulk/vat-queue ────────────────────────────────────────────
 
 router.post(
@@ -360,8 +380,10 @@ router.post(
     const resolved = resolveBulkPeriod(scope.period);
     const period = resolved.label;
 
-    const queue = await Promise.all(
-      clientCompanies.map(async (company) => {
+    const queue = await mapWithConcurrency(
+      clientCompanies,
+      VAT_QUEUE_CONCURRENCY,
+      async (company) => {
         const [latestVat] = await db
           .select({ status: vatReturns.status })
           .from(vatReturns)
@@ -374,9 +396,10 @@ router.post(
           companyName: company.name,
           trn: company.trnVatNumber ?? "N/A",
           period,
-          totalSales: 0,
-          totalPurchases: 0,
-          vatPayable: 0,
+          // null = the engine could not compute it: never shown as 0 and never summed.
+          totalSales: null as number | null,
+          totalPurchases: null as number | null,
+          vatPayable: null as number | null,
           status: (latestVat?.status ?? "draft") as string,
           complete: false,
           issues: [] as string[],
@@ -390,11 +413,16 @@ router.post(
             allowIncomplete: true,
             includeGroup: false,
           });
-          // AED amounts: sales = box 8 total (standard, zero-rated, exempt, reverse charge, adjustments),
-          // purchases = box 11 total (expenses and reverse-charge input), payable = signed box 14
+          // AED amounts: sales = supplies made (boxes 1a-1g, 2, 4, 5: box 8 less the reverse-charge
+          // and import boxes 3, 6, 7), purchases = box 9 expenses, payable = signed box 14
           // (negative is a refund position, never floored).
-          row.totalSales = vat.boxes.box8TotalAmount;
-          row.totalPurchases = vat.boxes.box11TotalAmount;
+          const b = vat.boxes;
+          row.totalSales =
+            b.box8TotalAmount -
+            b.box3ReverseChargeAmount -
+            b.box6ImportsAmount -
+            b.box7ImportsAdjAmount;
+          row.totalPurchases = b.box9ExpensesAmount;
           row.vatPayable = vat.boxes.box14PayableTax;
           row.complete = vat.complete;
           row.issues = vat.issues.map((i) => i.code);
@@ -406,7 +434,7 @@ router.post(
           row.issues = ["VAT_COMPUTE_FAILED"];
         }
         return row;
-      })
+      }
     );
 
     res.json(queue);
