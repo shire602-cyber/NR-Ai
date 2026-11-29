@@ -28,7 +28,7 @@ export function handlePostAiReconcile({ getAI }: Pick<AiHandlerContext, "getAI">
       // Verify company access
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       const bankTransactions = await storage.getUnreconciledBankTransactions(companyId);
@@ -145,7 +145,7 @@ export const handleGetCompaniesBankTransactions = async (req: Request, res: Resp
     // Verify company access
     const hasAccess = await storage.hasCompanyAccess(userId, companyId);
     if (!hasAccess) {
-      return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+      return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
     const transactions = await storage.getBankTransactionsByCompanyId(companyId);
@@ -162,7 +162,7 @@ export const handlePostCompaniesBankTransactions = async (req: Request, res: Res
   const { companyId } = req.params;
   const userId = req.user!.id as string;
   if (!(await storage.hasCompanyAccess(userId, companyId))) {
-    return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
   }
   const body = parsedBody<ManualBankTransactionBody>(req);
   const [row] = aiRowsToParsedRows([
@@ -228,7 +228,7 @@ export const handlePostCompaniesBankTransactionsImport = async (req: Request, re
   const { companyId } = req.params;
   const userId = req.user!.id as string;
   if (!(await storage.hasCompanyAccess(userId, companyId))) {
-    return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
   }
   res.status(410).json({
     code: "STATEMENT_CSV_REQUIRED",
