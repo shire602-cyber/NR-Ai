@@ -71,7 +71,6 @@ import {
 } from "./document-totals.service";
 import { invoiceMachine, settlementStatus } from "./invoice-state-machine";
 import { assertNoOutstandingEInvoiceHandoff } from "./einvoice/store";
-import { recordAudit } from "./audit.service";
 import { has, resolve } from "../platform/service-registry";
 import { receivableSettlementPartsSql } from "../reporting/settlement";
 
@@ -963,6 +962,9 @@ export async function voidInvoice(
   });
   if (renamed) {
     const { from, to } = renamed as { from: string; to: string };
+    // Dynamic import: audit.service imports storage, whose sales module imports this file; a
+    // static edge makes a cycle that esbuild cannot order around top-level await in server/db.ts.
+    const { recordAudit } = await import("./audit.service");
     await recordAudit({
       userId,
       companyId,
