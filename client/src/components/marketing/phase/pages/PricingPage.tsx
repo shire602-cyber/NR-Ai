@@ -9,6 +9,7 @@ import {
   COMPARE_GROUPS,
   PLANS,
   YEARLY_SAVE_PERCENT,
+  displayCycle,
   displayPrice,
   planNameKey,
   type BillingCycle,
@@ -120,11 +121,19 @@ export function FeatureMatrix({
                     <small data-testid={`matrix-price-${plan.id}`}>
                       {displayPrice(plan, cycle) === null
                         ? text("pricingCustomQuote")
-                        : text(cycle === "yearly" ? "prPerYearShort" : "prPerMonthShort", {
-                            amount: formatMoneyText(displayPrice(plan, cycle) ?? 0, "AED", locale, {
-                              fractionDigits: 0,
-                            }),
-                          })}
+                        : text(
+                            displayCycle(plan, cycle) === "yearly"
+                              ? "prPerYearShort"
+                              : "prPerMonthShort",
+                            {
+                              amount: formatMoneyText(
+                                displayPrice(plan, cycle) ?? 0,
+                                "AED",
+                                locale,
+                                { fractionDigits: 0 }
+                              ),
+                            }
+                          )}
                     </small>
                   </th>
                 ))}

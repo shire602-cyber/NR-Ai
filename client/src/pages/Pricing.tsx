@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { MarketingLayout } from "@/components/marketing/MarketingLayout";
 import { ClosingCta, FaqSection, SectionHeading } from "@/components/marketing/Sections";
-import { PlanCard } from "@/components/marketing/PlanCard";
+import { EInvoicePackageCard, PlanCard } from "@/components/marketing/PlanCard";
 import { Segmented } from "@/components/marketing/Segmented";
 import {
   BILLING_CYCLES,
@@ -31,6 +31,7 @@ import {
   PLANS,
   YEARLY_SAVE_PERCENT,
   planNameKey,
+  displayCycle,
   displayPrice,
   type BillingCycle,
   type Cell,
@@ -107,8 +108,13 @@ function PriceShort({ id, cycle }: { id: PlanId; cycle: BillingCycle }) {
   if (price === null) return <small>{t["marketing.pricingCustomQuote"]}</small>;
   return (
     <small>
+      {plan.priceFrom ? `${t["marketing.pricingFrom"]} ` : ""}
       {formatMessage(
-        t[cycle === "yearly" ? "marketing.prPerYearShort" : "marketing.prPerMonthShort"],
+        t[
+          displayCycle(plan, cycle) === "yearly"
+            ? "marketing.prPerYearShort"
+            : "marketing.prPerMonthShort"
+        ],
         {
           amount: formatMoneyText(price, "AED", locale, { fractionDigits: 0 }),
         }
@@ -290,6 +296,7 @@ export default function Pricing() {
             {PLANS.map((plan) => (
               <PlanCard key={plan.id} plan={plan} cycle={cycle} />
             ))}
+            <EInvoicePackageCard />
           </div>
           <p className="mk-prplans__terms">
             <span data-testid="trial-claim">{t["marketing.trialClaim"]}</span>

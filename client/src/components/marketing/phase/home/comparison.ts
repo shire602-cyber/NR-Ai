@@ -53,15 +53,16 @@ function includingVat(aed: number): number {
 
 /**
  * Muhasib's price cell: the monthly price and the annual-billing price per month, both from
- * shared/plans.ts (VAT included there, like the footnote says). Per month = yearly / 12, rounded
- * to whole fils (two decimals) like the competitors' VAT-inclusive figures in this table.
+ * shared/plans.ts (which holds prices EXCLUDING VAT) with 5% UAE VAT added here, so the cell is
+ * like-for-like with the competitors' VAT-inclusive figures and the footnote. Per month =
+ * yearly / 12, rounded to whole fils (two decimals).
  */
 export function muhasibPriceCell(plan: PaidPlanId): ComparisonCell {
   return {
     key: "hxCmpPriceYearly",
     vars: {
-      monthly: PLAN_MONTHLY_PRICES[plan],
-      yearly: Math.round((planPrice(plan, "yearly") / 12) * 100) / 100,
+      monthly: includingVat(PLAN_MONTHLY_PRICES[plan]),
+      yearly: Math.round((includingVat(planPrice(plan, "yearly")) / 12) * 100) / 100,
     },
   };
 }

@@ -7,39 +7,44 @@
  * (tests/unit/commercial-plan-matrix.test.ts).
  */
 import {
-  ALL_PLAN_DEFINITIONS,
   BILLING_CYCLES as SHARED_CYCLES,
+  EINVOICE_YEARLY_PRICE,
+  MANAGED_FROM_MONTHLY_PRICE,
+  MANAGED_PLAN_ID,
+  PLAN_DEFINITIONS,
+  PRACTICE_PLAN_ID,
   UNLIMITED,
   MAX_YEARLY_SAVING_PERCENT,
   isPaidPlanId,
   yearlySavingAed,
+  packageLimits,
   planIncludes,
-  packagePrice,
   planPrice as sharedPlanPrice,
   type BillingCycle as SharedCycle,
   type PaidPlanId,
   type PlanFeature,
-  type PlanId as SharedPlanId,
   type PlanLimits,
+  type TierPlanId,
 } from "@shared/plans";
 
-/** All five packages: free, starter, professional, enterprise, practice. */
-export type PlanId = SharedPlanId;
+/** The accounting packages on the plan cards: Starter, Professional, Enterprise, Practice, Managed. */
+export type PlanId = TierPlanId;
 export type BillingCycle = SharedCycle;
 
 export const BILLING_CYCLES: readonly BillingCycle[] = SHARED_CYCLES;
 
 export interface Plan {
   id: PlanId;
-  /** Price per month in AED when billed monthly; 0 for Free; null for Practice (a quote). */
+  /** Price per month in AED (excl. VAT); null for Practice (a quote, no figure). */
   monthlyPrice: number | null;
+  /** Managed: the monthly figure is a starting price ("from"). */
+  priceFrom?: boolean;
   featured?: boolean;
   /**
-   * "register" opens a Free workspace (/register), "trial" starts the trial of a paid plan,
-   * "contact" writes to us (with the trial as a second link), "quote" is the Practice assisted
-   * sale (no published price, no checkout).
+   * "trial" starts the trial of a paid plan, "contact" writes to us (with the trial as a second
+   * link), "quote" is an assisted sale (Practice, Managed): no checkout, the enquiry path only.
    */
-  cta: "register" | "trial" | "contact" | "quote";
+  cta: "trial" | "contact" | "quote";
   /** Catalog key of the "Everything in X, plus" lead-in above the bullets (upper tiers). */
   inheritsKey?: string;
   /** Five short differentiators, limits first (an equal count keeps the row free of blank blocks). */
@@ -47,13 +52,14 @@ export interface Plan {
 }
 
 const COPY: Record<PlanId, Pick<Plan, "inheritsKey" | "bulletKeys">> = {
-  free: {
+  managed: {
+    inheritsKey: "marketing.prInheritsEnt",
     bulletKeys: [
-      "marketing.prFreeB1",
-      "marketing.prFreeB2",
-      "marketing.prFreeB3",
-      "marketing.prFreeB4",
-      "marketing.prFreeB5",
+      "marketing.prManagedB1",
+      "marketing.prManagedB2",
+      "marketing.prManagedB3",
+      "marketing.prManagedB4",
+      "marketing.prManagedB5",
     ],
   },
   practice: {
@@ -97,19 +103,48 @@ const COPY: Record<PlanId, Pick<Plan, "inheritsKey" | "bulletKeys">> = {
   },
 };
 
-/** Every package, in display order. The pricing page, the homepage strip and the comparison read this. */
-export const PLANS: readonly Plan[] = ALL_PLAN_DEFINITIONS.map((p) => ({
-  id: p.id,
-  monthlyPrice: p.monthlyPrice,
-  featured: p.featured,
-  cta: p.cta,
-  ...COPY[p.id],
-}));
+/** Every accounting package, in display order. The pricing page, the homepage strip and the comparison read this. */
+export const PLANS: readonly Plan[] = [
+  ...PLAN_DEFINITIONS.map(
+    (p): Plan => ({
+      id: p.id,
+      monthlyPrice: p.monthlyPrice,
+      featured: p.featured,
+      cta: p.cta,
+      ...COPY[p.id],
+    })
+  ),
+  { id: PRACTICE_PLAN_ID, monthlyPrice: null, cta: "quote", ...COPY[PRACTICE_PLAN_ID] },
+  {
+    id: MANAGED_PLAN_ID,
+    monthlyPrice: MANAGED_FROM_MONTHLY_PRICE,
+    priceFrom: true,
+    cta: "quote",
+    ...COPY[MANAGED_PLAN_ID],
+  },
+];
+
+/**
+ * The E-invoicing package: annual only, for companies that keep their existing accounting
+ * software. Marketed as unlimited e-invoices; shown as its own card, never as a column of the
+ * accounting comparison (it has none of the accounting modules).
+ */
+export const EINVOICE_PACKAGE = {
+  id: "einvoice" as const,
+  yearlyPrice: EINVOICE_YEARLY_PRICE,
+  bulletKeys: [
+    "marketing.prEinvoiceB1",
+    "marketing.prEinvoiceB2",
+    "marketing.prEinvoiceB3",
+    "marketing.prEinvoiceB4",
+    "marketing.prEinvoiceB5",
+  ],
+} as const;
 
 /** A package with a published price and an online checkout. */
 export type PaidPlan = Plan & { id: PaidPlanId; monthlyPrice: number };
 
-/** Self-serve paid plans only: sign-up, plan choice and checkout never offer Free or Practice. */
+/** Self-serve paid plans only: sign-up, plan choice and checkout never offer Practice or Managed. */
 export const PAID_PLANS: readonly PaidPlan[] = PLANS.filter((p): p is PaidPlan =>
   isPaidPlanId(p.id)
 );
@@ -123,9 +158,19 @@ export function planPrice(plan: PaidPlan, cycle: BillingCycle): number {
   return sharedPlanPrice(plan.id, cycle);
 }
 
-/** Price shown on a card: AED amount, 0 for Free, null for Practice (no published price). */
+/**
+ * Price shown on a card (AED, excl. VAT): the plan's price for the cycle; null for Practice (no
+ * published price); the "from" monthly figure for Managed whatever the cycle.
+ */
 export function displayPrice(plan: Plan, cycle: BillingCycle): number | null {
-  return packagePrice(plan.id, cycle);
+  if (plan.id === PRACTICE_PLAN_ID) return null;
+  if (plan.id === MANAGED_PLAN_ID) return MANAGED_FROM_MONTHLY_PRICE;
+  return sharedPlanPrice(plan.id as PaidPlanId, cycle);
+}
+
+/** The billing period the shown figure is for (Managed is always per month). */
+export function displayCycle(plan: Plan, cycle: BillingCycle): BillingCycle {
+  return plan.id === MANAGED_PLAN_ID ? "monthly" : cycle;
 }
 
 /** What paying a year up front saves against twelve monthly payments, in AED. */
@@ -162,7 +207,7 @@ export interface CompareGroup {
   rows: CompareRow[];
 }
 
-const IDS = ALL_PLAN_DEFINITIONS.map((p) => p.id);
+const IDS = PLANS.map((p) => p.id);
 
 const gated = (key: string, gate: PlanFeature, noteKey?: string): CompareRow => ({
   key,
@@ -180,8 +225,8 @@ const limited = (
   limit,
   ...opts,
   cells: Object.fromEntries(
-    ALL_PLAN_DEFINITIONS.map((p) => {
-      const v = p.limits[limit];
+    PLANS.map((p) => {
+      const v = packageLimits(p.id)[limit];
       if (v === UNLIMITED) return [p.id, "marketing.prValUnlimited"];
       return [p.id, opts.unit === "gb" ? Math.round(v / 1024) : v];
     })

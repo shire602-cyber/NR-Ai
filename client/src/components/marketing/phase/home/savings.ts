@@ -79,7 +79,9 @@ export function computeSavings(input: SavingsInput): SavingsResult {
   const perMonth = comparator?.perMonth;
   const theirsYearAed =
     perMonth == null ? null : vatBreakdown(perMonth * 12 * 100, "add", "standard").gross / 100;
-  const oursYearAed = planPrice(input.plan, "yearly");
+  // shared/plans.ts prices exclude VAT; the competitor figure above includes it: compare like for like.
+  const oursYearAed =
+    vatBreakdown(planPrice(input.plan, "yearly") * 100, "add", "standard").gross / 100;
   return {
     rawMinutes,
     capMinutes,

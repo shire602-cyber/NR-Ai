@@ -22,7 +22,7 @@ import {
 } from "@/components/marketing/ProductPreview";
 import { SAMPLE } from "@/components/marketing/sample";
 import { Checklist, ClosingCta, FaqSection, SectionHeading } from "@/components/marketing/Sections";
-import { PlanCard } from "@/components/marketing/PlanCard";
+import { EInvoicePackageCard, PlanCard } from "@/components/marketing/PlanCard";
 import { PLANS } from "@/components/marketing/plans";
 import { StatusBadge as Status } from "@/components/ui/status-badge";
 
@@ -380,6 +380,7 @@ function PricingTeaser() {
           {PLANS.map((plan) => (
             <PlanCard key={plan.id} plan={plan} cycle="monthly" compact headingLevel="h3" />
           ))}
+          <EInvoicePackageCard headingLevel="h3" />
         </div>
         <div className="mk-plans__foot">
           <Button asChild variant="outline" size="lg">
