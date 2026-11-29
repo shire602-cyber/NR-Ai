@@ -45,7 +45,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { matchesSearchText } from "@shared/arabic-text";
-import { useTranslation } from "@/lib/i18n";
+import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -77,6 +77,8 @@ interface ImportBatch {
   id: string;
   bankAccountId: string | null;
   fileName: string | null;
+  format?: string | null;
+  source?: string | null;
   rowCount: number;
   importedCount: number;
   status: string;
@@ -425,7 +427,13 @@ export default function BankAccounts() {
                     {accountName(b.bankAccountId)}
                   </TableCell>
                   <TableCell data-truncate="" data-cell="title">
-                    {b.fileName ? <bdi>{b.fileName}</bdi> : tr("banking.imports.sourceImport")}
+                    {b.fileName ? (
+                      <bdi>{b.fileName}</bdi>
+                    ) : (
+                      formatMessage(t["banking.imports.sourceImport"], {
+                        format: (b.format || b.source || "CSV").toUpperCase(),
+                      })
+                    )}
                     {b.continuityWarning && (
                       <p className="truncate text-caption text-warning" title={b.continuityWarning}>
                         {tr("banking.imports.continuity")}: {b.continuityWarning}
