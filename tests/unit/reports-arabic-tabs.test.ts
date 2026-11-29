@@ -295,6 +295,9 @@ describe("Reports in Arabic: no English UI text", () => {
     const consolidated = {
       periodLabel: "كل الحركات المرحّلة",
       consolidationBasis: "تجميع إداري",
+      totalsTranslated: true,
+      totalsNotice: "",
+      currency: "AED",
       statusLabel: "جاهز للحزمة",
       reviewCount: 0,
       loadedEntityCount: 1,
@@ -389,6 +392,55 @@ describe("Reports in Arabic: no English UI text", () => {
     expect(text).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
     expect(text).toContain("2/4");
     expect(text).toContain("31 ديسمبر 2026");
+  });
+
+  it("consolidated roll-up with mixed currencies shows a dash and the Arabic notice, not a total", async () => {
+    const row = (companyId: string, baseCurrency: string) => ({
+      companyId,
+      companyName: "شركة " + companyId,
+      companyType: "customer",
+      baseCurrency,
+      revenue: 5,
+      netProfit: 1,
+      assets: 1,
+      status: "included",
+      statusLabel: "مضمّنة",
+      reviewReason: "",
+    });
+    await renderTab("CloseTab", {
+      consolidatedStatementsReport: {
+        periodLabel: "كل الحركات المرحّلة",
+        consolidationBasis: "تجميع إداري",
+        totalsTranslated: false,
+        totalsNotice: "تحتاج الإجماليات إلى مجموعة شركات لتحويل العملات.",
+        currency: "AED",
+        statusLabel: "جاهز للحزمة",
+        reviewCount: 1,
+        loadedEntityCount: 2,
+        entityCount: 2,
+        totalRevenue: null,
+        netProfit: null,
+        totalAssets: null,
+        rows: [row("a", "AED"), row("b", "USD")],
+      },
+      serverGroupConsolidation: null,
+      monthEndChecklist: [],
+      monthEndCloseStatus: { periodStart: "2026-11-01", periodEnd: "2026-11-30", checklist: [] },
+      auditTrailReport: {
+        logCount: 0,
+        highRiskCount: 0,
+        postingActionCount: 0,
+        userCount: 0,
+        actionRows: [],
+        entityRows: [],
+        rows: [],
+      },
+      dateRange: { from: new Date("2026-11-01T00:00:00"), to: new Date("2026-11-30T00:00:00") },
+    });
+    const status = container.querySelector('[role="status"]');
+    expect(status?.textContent).toContain("لتحويل العملات");
+    expect(container.textContent).toContain("-");
+    expect(englishLines()).toEqual([]);
   });
 
   it("sales by product, overdue chasing and invoice status", async () => {

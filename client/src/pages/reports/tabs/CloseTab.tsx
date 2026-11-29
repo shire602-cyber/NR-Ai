@@ -39,11 +39,15 @@ function ConsolidatedTotal({
   report,
   amount,
 }: {
-  report: { totalsTranslated: boolean };
-  amount: number;
+  report: { totalsTranslated: boolean; currency: string };
+  amount: number | null;
 }) {
   // Mixed base currencies are not summed on the client; show a dash, the notice explains why.
-  return report.totalsTranslated ? <Money amount={amount} currency={"AED"} /> : <span>-</span>;
+  return report.totalsTranslated !== false && amount !== null ? (
+    <Money amount={amount} currency={report.currency} />
+  ) : (
+    <span>-</span>
+  );
 }
 
 export default function CloseTab() {
@@ -449,39 +453,45 @@ export default function CloseTab() {
                     {consolidatedStatementsReport.entityCount}
                   </div>
                 </div>
-                <div className="rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">
-                    <T k="reportCenter.revenue" />
+                {serverGroupConsolidation ? null : (
+                  <div className="rounded-md border p-3">
+                    <div className="text-xs text-muted-foreground">
+                      <T k="reportCenter.revenue" />
+                    </div>
+                    <div className="tabular-nums text-xl font-semibold">
+                      <ConsolidatedTotal
+                        report={consolidatedStatementsReport}
+                        amount={consolidatedStatementsReport.totalRevenue}
+                      />
+                    </div>
                   </div>
-                  <div className="tabular-nums text-xl font-semibold">
-                    <ConsolidatedTotal
-                      report={consolidatedStatementsReport}
-                      amount={consolidatedStatementsReport.totalRevenue}
-                    />
+                )}
+                {serverGroupConsolidation ? null : (
+                  <div className="rounded-md border p-3">
+                    <div className="text-xs text-muted-foreground">
+                      <T k="reportCenter.netProfit2" />
+                    </div>
+                    <div className="tabular-nums text-xl font-semibold">
+                      <ConsolidatedTotal
+                        report={consolidatedStatementsReport}
+                        amount={consolidatedStatementsReport.netProfit}
+                      />
+                    </div>
                   </div>
-                </div>
-                <div className="rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">
-                    <T k="reportCenter.netProfit2" />
+                )}
+                {serverGroupConsolidation ? null : (
+                  <div className="rounded-md border p-3">
+                    <div className="text-xs text-muted-foreground">
+                      <T k="reportCenter.assets" />
+                    </div>
+                    <div className="tabular-nums text-xl font-semibold">
+                      <ConsolidatedTotal
+                        report={consolidatedStatementsReport}
+                        amount={consolidatedStatementsReport.totalAssets}
+                      />
+                    </div>
                   </div>
-                  <div className="tabular-nums text-xl font-semibold">
-                    <ConsolidatedTotal
-                      report={consolidatedStatementsReport}
-                      amount={consolidatedStatementsReport.netProfit}
-                    />
-                  </div>
-                </div>
-                <div className="rounded-md border p-3">
-                  <div className="text-xs text-muted-foreground">
-                    <T k="reportCenter.assets" />
-                  </div>
-                  <div className="tabular-nums text-xl font-semibold">
-                    <ConsolidatedTotal
-                      report={consolidatedStatementsReport}
-                      amount={consolidatedStatementsReport.totalAssets}
-                    />
-                  </div>
-                </div>
+                )}
                 <div className="rounded-md border p-3">
                   <div className="text-xs text-muted-foreground">
                     <T k="reportCenter.reviewItems" />
@@ -492,7 +502,7 @@ export default function CloseTab() {
                 </div>
               </div>
 
-              {consolidatedStatementsReport.totalsNotice ? (
+              {consolidatedStatementsReport.totalsNotice && !serverGroupConsolidation ? (
                 <div
                   role="status"
                   className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm"
