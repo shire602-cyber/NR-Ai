@@ -111,12 +111,31 @@ export const BACKUP_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   firm_leads: "owned by the NR firm workspace",
   firm_staff_assignments: "owned by the NR firm workspace",
   engagements: "owned by the NR firm workspace",
+  growth_prospects:
+    "NR platform commercial pipeline (references the customer company only as a link): not tenant data",
+  growth_prospect_contacts: "NR commercial pipeline: prospect contacts and consent",
+  growth_prospect_touches: "NR commercial pipeline: channel attribution history",
+  growth_prospect_stage_history: "NR commercial pipeline: append-only stage history",
+  growth_prospect_reviews: "NR commercial pipeline: dedupe review queue",
+  growth_suppressions: "opt-outs must survive every restore (never revive a suppressed contact)",
+  growth_sync_cursors: "NR commercial pipeline: sync checkpoints",
+  growth_sync_failures: "NR commercial pipeline: failed-sync queue",
+  growth_tasks: "platform-internal NR acquisition tasks (owner, due date, retry state)",
+  growth_task_events:
+    "platform-internal append-only task completion record (DB trigger rejects UPDATE/DELETE)",
   growth_entity_events:
     "platform-internal append-only growth evidence (DB trigger rejects UPDATE); a company restore must neither rewrite nor revive it",
   growth_baseline_entities: "platform-internal growth ledger state",
   growth_entity_activations:
     "platform-internal growth ledger state derived from the event evidence",
   growth_company_classifications: "platform-internal growth classification",
+  growth_plan_versions:
+    "platform-internal founder plan inputs (original budget is frozen); not tenant data",
+  growth_plan_targets: "platform-internal founder plan targets per version",
+  growth_plan_capacity: "platform-internal founder capacity plan per version",
+  growth_entity_channels: "platform-internal acquisition channel attribution",
+  growth_month_snapshots:
+    "platform-internal frozen founder dashboard month snapshots used to measure drift",
 };
 
 /** Excluded by name pattern (tamper-evident audit tables added by other modules). */
