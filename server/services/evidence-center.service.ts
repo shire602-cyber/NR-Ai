@@ -105,20 +105,45 @@ async function companyVatPeriod(companyId: string) {
   };
 }
 
+type EngineVat201 = Awaited<ReturnType<typeof computeVat201>>;
+
 /**
- * The engine's VAT 201 for one period (boxes in fils); null when the engine reports blocking
- * issues for the period (HTTP 422, e.g. EMIRATE_MISSING). Other errors (COMPANY_NOT_FOUND,
- * missing exchange rate) propagate: they are not "no VAT figure for this period".
+ * The engine's VAT 201 for one period (boxes in fils). When the engine refuses the period with
+ * a DomainError 422 (blocking issues such as EMIRATE_MISSING or NO_EXCHANGE_RATE) there is no
+ * VAT figure: `vat201` is null and `issueCode` carries the engine's code so the page can say
+ * why. Other errors (e.g. COMPANY_NOT_FOUND, a 404) propagate: they are not "no VAT figure for
+ * this period".
  */
-async function engineVat201(companyId: string, from: string, to: string) {
+export async function engineVat201(
+  companyId: string,
+  from: string,
+  to: string
+): Promise<{ vat201: EngineVat201 | null; issueCode: string | null }> {
   try {
     // includeGroup: false. The evidence pack covers this company's own documents; a VAT group's
     // aggregate belongs to the group's return.
-    return await computeVat201({ companyId, from, to, includeGroup: false });
+    const vat201 = await computeVat201({ companyId, from, to, includeGroup: false });
+    return { vat201, issueCode: null };
   } catch (err) {
-    if (err instanceof DomainError && err.httpStatus === 422) return null;
+    if (err instanceof DomainError && err.httpStatus === 422) {
+      return { vat201: null, issueCode: err.code || "VAT_ENGINE_BLOCKED" };
+    }
     throw err;
   }
+}
+
+/**
+ * The workpaper for exactly the VAT period the engine figures use (same from/to days), newest
+ * first. Null when none exists for that period: the pack never shows another period's rows
+ * beside the engine's figures.
+ */
+export function workpaperForPeriod<T extends { periodStart: unknown; periodEnd: unknown }>(
+  workpapers: T[],
+  from: string,
+  to: string
+): T | null {
+  const day = (value: unknown) => isoDate(value)?.slice(0, 10) ?? null;
+  return workpapers.find((wp) => day(wp.periodStart) === from && day(wp.periodEnd) === to) ?? null;
 }
 
 function currentMonth(now = new Date()) {
@@ -515,7 +540,11 @@ async function collectEvidenceBundleSources(
   const documentsById = new Map(
     (documents as AnyRecord[]).map((document) => [document.id, document])
   );
-  const latestVatWorkpaper = vatWorkpapers[0] ?? null;
+  const latestVatWorkpaper = workpaperForPeriod(
+    vatWorkpapers,
+    center.period.vatStart.slice(0, 10),
+    center.period.vatEnd.slice(0, 10)
+  );
   const vatWorkpaperDetail = latestVatWorkpaper
     ? await getVatWorkpaperDetail(latestVatWorkpaper.id).catch(() => null)
     : null;
@@ -893,7 +922,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   const vatWorkpapers = await listVatWorkpapers([companyId], companyId, {
     clientOnly: false,
   }).catch(() => []);
-  const latestVatWorkpaper = vatWorkpapers[0] ?? null;
+  const latestVatWorkpaper = workpaperForPeriod(vatWorkpapers, quarter.from, quarter.to);
   const vatWorkpaperDetail = latestVatWorkpaper
     ? await getVatWorkpaperDetail(latestVatWorkpaper.id).catch(() => null)
     : null;
@@ -1330,7 +1359,11 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   // Every VAT figure in the pack summary is the engine's (computeVat201 over this company's VAT
   // period, boxes in fils, converted to AED for display only). All are null when the engine cannot
   // compute the period; nothing is derived from output minus input. A negative Box 14 is a refund.
-  const vat201 = await engineVat201(companyId, quarter.from, quarter.to);
+  const { vat201, issueCode: vatIssueCode } = await engineVat201(
+    companyId,
+    quarter.from,
+    quarter.to
+  );
   const aedOrNull = (fils: number | undefined) =>
     vat201 === null || fils === undefined ? null : toMoney(fils / 100);
   const vatOutputAmount = aedOrNull(vat201?.boxesFils.box8TotalAmount);
@@ -1725,6 +1758,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
       vatInputVat,
       vatNetPayable,
       refundExposure,
+      vatIssueCode,
       salesEvidenceAmount,
       purchaseEvidenceAmount,
       corporateTaxPayable,
@@ -1878,9 +1912,9 @@ export async function buildEvidenceRefundPackWorkbook(
     ],
     [
       {
-        metric: "Output taxable amount",
+        metric: "Total outputs (Box 8)",
         amount: center.totals.vatOutputAmount ?? "-",
-        comment: "VAT 201 output base from approved rows.",
+        comment: "VAT 201 Box 8 from the VAT engine.",
       },
       {
         metric: "Output VAT",
@@ -1888,9 +1922,9 @@ export async function buildEvidenceRefundPackWorkbook(
         comment: "VAT due on outputs.",
       },
       {
-        metric: "Input taxable amount",
+        metric: "Total inputs (Box 11)",
         amount: center.totals.vatInputAmount ?? "-",
-        comment: "VAT 201 input base from approved rows.",
+        comment: "VAT 201 Box 11 from the VAT engine.",
       },
       {
         metric: "Recoverable input VAT",

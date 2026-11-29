@@ -119,6 +119,26 @@ function getSourceFilter(search: string) {
   };
 }
 
+/** Short message for the engine issue code that blocked the VAT figures (generic fallback). */
+function vatIssueMessage(t: Record<string, string>, code: string | null): string {
+  switch (code) {
+    case "EMIRATE_MISSING":
+      return t["evidenceCenter.vatIssue.EMIRATE_MISSING"];
+    case "NO_EXCHANGE_RATE":
+      return t["evidenceCenter.vatIssue.NO_EXCHANGE_RATE"];
+    case "COMPANY_EMIRATE_MISSING":
+      return t["evidenceCenter.vatIssue.COMPANY_EMIRATE_MISSING"];
+    case "INVALID_TRN":
+      return t["evidenceCenter.vatIssue.INVALID_TRN"];
+    case "NO_TRN":
+      return t["evidenceCenter.vatIssue.NO_TRN"];
+    case "INPUT_VAT_NO_SUPPLIER_TRN":
+      return t["evidenceCenter.vatIssue.INPUT_VAT_NO_SUPPLIER_TRN"];
+    default:
+      return t["evidenceCenter.vatIssue.fallback"];
+  }
+}
+
 interface CtEvidencePackSummary {
   readinessScore: number;
   adviserReviewPending: boolean;
@@ -216,7 +236,10 @@ export default function EvidenceCenter() {
           data.totals.refundExposure === null
             ? "-"
             : formatCurrency(data.totals.refundExposure, "AED", locale),
-        detail: t["evidenceCenter.metric.refundDetail"],
+        detail:
+          data.totals.refundExposure === null && data.totals.vatIssueCode
+            ? vatIssueMessage(t, data.totals.vatIssueCode)
+            : t["evidenceCenter.metric.refundDetail"],
       },
       {
         id: "missing",

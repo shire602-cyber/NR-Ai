@@ -156,6 +156,8 @@ export interface EvidenceCenterResponse {
     /** VAT 201 Box 14 from the engine; null when the engine figure is absent. */
     vatNetPayable: number | null;
     refundExposure: number | null;
+    /** Engine issue code (e.g. EMIRATE_MISSING) when the VAT figures are null; null otherwise. */
+    vatIssueCode: string | null;
     salesEvidenceAmount: number;
     purchaseEvidenceAmount: number;
     corporateTaxPayable: number;
