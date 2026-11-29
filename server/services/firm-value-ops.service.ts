@@ -4,7 +4,7 @@ import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
 import { isDueDayPast } from "../../shared/uae-date";
-import { uaeOverdueCutoff } from "../utils/date";
+import { uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../reporting";
 import {
   anomalyAlerts,
@@ -409,6 +409,15 @@ function clientHealthSignals(client: ValueOpsClient): string[] {
   ];
 }
 
+/**
+ * Obligations in the 30-day "upcoming" window: Dubai today through Dubai today + 30 days
+ * inclusive, by calendar day (an event stored at UTC midnight or at 20:00Z the day before is the
+ * same Dubai day).
+ */
+export function upcomingCalendarPredicate(now: Date) {
+  return sql`${complianceCalendar.status} = 'upcoming' and ${complianceCalendar.eventDate} >= ${uaeOverdueCutoff(now)} and ${complianceCalendar.eventDate} < ${uaeUpcomingWindowEnd(now, 30)}`;
+}
+
 export async function buildFirmValueOps(
   companyIds: string[],
   now: Date = new Date()
@@ -586,7 +595,7 @@ export async function buildFirmValueOps(
   const calendarRows = (await db
     .select({
       companyId: complianceCalendar.companyId,
-      upcoming: sql<string>`count(*) filter (where ${complianceCalendar.status} = 'upcoming' and ${complianceCalendar.eventDate} <= ${new Date(now.getTime() + 30 * 86_400_000)})`,
+      upcoming: sql<string>`count(*) filter (where ${upcomingCalendarPredicate(now)})`,
       // W4-A carry-over: completed / dismissed obligations are never overdue.
       overdue: sql<string>`count(*) filter (where ${complianceCalendar.status} = 'overdue' or (${complianceCalendar.eventDate} < ${uaeOverdueCutoff(now)} and ${complianceCalendar.status} = 'upcoming'))`,
     })

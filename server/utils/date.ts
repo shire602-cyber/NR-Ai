@@ -106,3 +106,14 @@ export function uaeDayOfWeek(date: Date): number {
 export function uaeOverdueCutoff(now: Date = new Date()): Date {
   return uaeDayStart(new Date(now.getTime() + UAE_OFFSET_MS).toISOString().slice(0, 10));
 }
+
+/**
+ * Exclusive end of an "upcoming" window that runs from Dubai today through Dubai today + `days`
+ * inclusive: the UTC instant at which Dubai today + `days` + 1 starts. Pair it with
+ * `uaeOverdueCutoff(now)` as the inclusive start. A stored due/event date is in the window when
+ * its Dubai calendar day falls in that range, whatever instant of the day it was stored at.
+ */
+export function uaeUpcomingWindowEnd(now: Date = new Date(), days: number = 30): Date {
+  const start = uaeOverdueCutoff(now).getTime();
+  return new Date(start + (days + 1) * 24 * 60 * 60 * 1000);
+}
