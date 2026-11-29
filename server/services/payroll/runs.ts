@@ -932,26 +932,16 @@ export async function approveRun(
         "Cannot approve a payroll run with no items"
       );
     }
-    // An all-zero run has nothing to accrue: buildAccrualLines would return no lines and the
-    // ledger would fail with TOO_FEW_LINES. Refuse it clearly (zero-pay employees on a run that
-    // has at least one paid employee are fine).
-    const totalGrossFils = items.reduce(
-      (s, it) =>
-        s +
-        fils(it.basic_salary) +
-        fils(it.housing_allowance) +
-        fils(it.transport_allowance) +
-        fils(it.other_allowance) +
-        fils(it.overtime) -
-        fils(it.unpaid_leave_deduction),
-      0
-    );
-    const totalNetFils = items.reduce((s, it) => s + fils(it.net_salary), 0);
-    const totalPensionFils = items.reduce(
-      (s, it) => s + fils(it.pension_employee) + fils(it.pension_employer),
-      0
-    );
-    if (totalGrossFils === 0 && totalNetFils === 0 && totalPensionFils === 0) {
+    const accounts = await payrollAccounts(companyId, tx);
+    if (items.some((it) => String(it.pension_fund ?? "") === "adpf")) {
+      await alignPensionPayableName(companyId, tx);
+    }
+    const label = periodLabel(run);
+    const lines = buildAccrualLines(items, accounts, label);
+    // Decide on what actually posts: a run whose items yield no accrual lines (no gross, net,
+    // pension, deductions or gratuity) would fail the ledger with TOO_FEW_LINES. Refuse it
+    // clearly, before anything is posted; the run stays "calculated".
+    if (lines.length === 0) {
       throw new DomainError(
         "PAYROLL_RUN_ZERO_PAY",
         422,
@@ -959,12 +949,6 @@ export async function approveRun(
         "Cannot approve a payroll run where every employee has zero pay"
       );
     }
-    const accounts = await payrollAccounts(companyId, tx);
-    if (items.some((it) => String(it.pension_fund ?? "") === "adpf")) {
-      await alignPensionPayableName(companyId, tx);
-    }
-    const label = periodLabel(run);
-    const lines = buildAccrualLines(items, accounts, label);
     const { start, end } = periodBounds(run.period_month, run.period_year);
     // L6: no future-dated payroll journals (final settlements refuse them too). A run approved
     // inside its month accrues today (the same month); a later approval accrues at period end;

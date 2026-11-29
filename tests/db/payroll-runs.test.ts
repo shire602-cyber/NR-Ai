@@ -452,6 +452,53 @@ describe("zero-pay runs (T-045)", () => {
     ]);
     expect(items).toHaveLength(2);
   });
+
+  it("T-045: a whole-month unpaid-leave employee (gross 0, gratuity accrual > 0) approves and balances", async () => {
+    const owner = await h.createTenant({ name: "UnpaidMonth" });
+    const approver = await approverFor(owner, "UnpaidMonthApprover");
+    const emp = await createEmployee(owner, {
+      fullName: "Long Leave",
+      nationality: "IN",
+      joinDate: "2018-01-01",
+      basicSalary: "10000.00",
+      openingGratuityProvision: "0.00",
+    });
+    const lt = await owner.as.get(`/api/companies/${owner.company.id}/payroll/leave-types`);
+    const unpaid = lt.body.find((x: { code: string }) => x.code === "unpaid");
+    const req = await owner.as.post(`/api/companies/${owner.company.id}/payroll/leave-requests`, {
+      employeeId: emp.id,
+      leaveTypeId: unpaid.id,
+      startDate: "2026-04-01",
+      endDate: "2026-04-30",
+    });
+    expect(req.status, req.text).toBe(201);
+    const dec = await owner.as.post(
+      `/api/companies/${owner.company.id}/payroll/leave-requests/${req.body.id}/decision`,
+      { decision: "approve" }
+    );
+    expect(dec.status, dec.text).toBe(200);
+    const run = await createRun(owner, 4);
+    await calculate(owner, run.id);
+    const item = await h.sql<{ net: string; gratuity: string; ded: string }>(
+      `SELECT net_salary::text AS net, gratuity_accrual::text AS gratuity,
+              unpaid_leave_deduction::text AS ded
+         FROM payroll_items WHERE payroll_run_id = $1`,
+      [run.id]
+    );
+    expect(Number(item[0].net)).toBe(0);
+    expect(Number(item[0].gratuity)).toBeGreaterThan(0);
+    const r = await approver.as.post(`/api/payroll-runs/${run.id}/approve`, {});
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.status).toBe("approved");
+    const totals = await h.sql<{ d: string; c: string }>(
+      `SELECT SUM(jl.debit)::text AS d, SUM(jl.credit)::text AS c
+         FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+        WHERE je.company_id = $1 AND je.source = 'payroll' AND je.source_id = $2`,
+      [owner.company.id, run.id]
+    );
+    expect(Number(totals[0].d)).toBeGreaterThan(0);
+    expect(totals[0].d).toBe(totals[0].c);
+  });
 });
 
 describe("leave (R09-15)", () => {
