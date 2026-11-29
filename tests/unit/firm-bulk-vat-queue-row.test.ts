@@ -174,6 +174,45 @@ describe("group member row and totals", () => {
   });
 });
 
+describe("group return counted once (T-085)", () => {
+  it("sums the representative's group row and keeps members and partial rows out", () => {
+    expect(
+      summariseVatQueue([
+        { vatPayable: 350, vatGroupMember: true, groupRepresentative: true },
+        { vatPayable: 100, vatGroupMember: true },
+        { vatPayable: 200, vatGroupMember: true },
+        { vatPayable: 50, partialGroupCoverage: true },
+        { vatPayable: -8, vatGroupMember: true, groupRepresentative: true },
+        { vatPayable: 20 },
+      ])
+    ).toEqual({ totalVatPayable: 370, totalVatRefund: 8, leftOut: 0, groupExcluded: 3 });
+  });
+});
+
+describe("group row never carries filed-by-group or partial flags (T-085)", () => {
+  it("is not the group row when the period is filed by another group", async () => {
+    const filedByGroup = { companyId: "rep2", companyName: "Other Rep", status: "filed" };
+    const row = await buildVatQueueRow(company, {
+      requested: null,
+      now: NOW,
+      compute: fakeEngine({
+        box8TotalAmount: 0,
+        box3ReverseChargeAmount: 0,
+        box6ImportsAmount: 0,
+        box7ImportsAdjAmount: 0,
+        box2TouristRefundAmount: 0,
+        box11TotalAmount: 0,
+        box14PayableTax: 0,
+      }),
+      vatGroupMember: true,
+      groupRepresentative: false,
+      filedByGroup,
+    });
+    expect(row.groupRepresentative).toBe(false);
+    expect(summariseVatQueue([{ ...row, vatPayable: 70 }]).totalVatPayable).toBe(0);
+  });
+});
+
 describe("VatQueueStatusCell", () => {
   async function render(
     locale: "en" | "ar",
