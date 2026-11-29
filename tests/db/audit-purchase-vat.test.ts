@@ -126,7 +126,8 @@ describe("Purchase VAT audit", () => {
     expect(edited.body.line_items).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          quantity: "0.00",
+          // 0167 widened line quantity to numeric(16,4), so zero renders with four decimals.
+          quantity: "0.0000",
           unit_price: "1000.00",
           amount: "4.00",
           vat_amount: "0.20",
@@ -875,14 +876,16 @@ describe("PR 184 bill quantity precision", () => {
     const t = await registeredTenant();
     const url = `/api/companies/${t.company.id}/bills`;
     const fields = { vendor_name: "Supplier", bill_date: "2026-01-15", line_items: [domestic] };
-    const invalid = [{ ...domestic, quantity: 1.234 }];
+    // 0167: four decimals are now stored, so excess precision starts at five.
+    const invalid = [{ ...domestic, quantity: 1.23456 }];
     expect((await t.as.post(url, { ...fields, line_items: invalid })).status).toBe(400);
     const draft = await bill(t, {});
     const edited = await t.as.patch(`/api/bills/${draft.id}`, {
       line_items: [{ ...invalid[0], id: draft.line_items[0].id }],
     });
     expect(edited.status, edited.text).toBe(400);
-    expect(edited.body.code).toBe("INVALID_BILL_QUANTITY");
+    // 0167: the line schema (zQuantity, max 4 dp) now rejects five decimals before the service check.
+    expect(edited.body.code).toBe("VALIDATION_ERROR");
 
     const recurringUrl = `/api/companies/${t.company.id}/recurring-bills`;
     const recurring = await t.as.post(recurringUrl, {
@@ -893,20 +896,20 @@ describe("PR 184 bill quantity precision", () => {
     });
     expect(recurring.status, recurring.text).toBe(201);
     await h.sql(
-      "UPDATE recurring_bills SET template = jsonb_set(template, '{line_items,0,quantity}', '0.004') WHERE id = $1",
+      "UPDATE recurring_bills SET template = jsonb_set(template, '{line_items,0,quantity}', '0.00004') WHERE id = $1",
       [recurring.body.id]
     );
     const run = await t.as.post(`${recurringUrl}/${recurring.body.id}/run`, {});
     expect(run.status, run.text).toBe(200);
-    expect(run.body.bill).toMatchObject({ subtotal: "4.00", vat_amount: "0.20" });
+    expect(run.body.bill).toMatchObject({ subtotal: "0.04", vat_amount: "0.00" });
     const savedUrl = `/api/bills/${run.body.bill.id}`;
     const saved = await t.as.get(savedUrl);
-    expect(saved.body.line_items).toMatchObject([{ quantity: "0.00", amount: "4.00" }]);
+    expect(saved.body.line_items).toMatchObject([{ quantity: "0.0000", amount: "0.04" }]);
     const unchanged = await t.as.patch(savedUrl, {
       line_items: saved.body.line_items.map(editorLine),
       notes: "Retain the recorded valuation",
     });
     expect(unchanged.status, unchanged.text).toBe(200);
-    expect(unchanged.body).toMatchObject({ subtotal: "4.00", vat_amount: "0.20" });
+    expect(unchanged.body).toMatchObject({ subtotal: "0.04", vat_amount: "0.00" });
   });
 });
