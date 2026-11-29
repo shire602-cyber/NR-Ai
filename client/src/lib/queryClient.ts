@@ -181,7 +181,13 @@ export function apiRequest(
   data?: unknown | undefined,
   /** Extra request headers, e.g. `X-Period-Lock-Reason` for an audited soft-lock override. */
   extraHeaders?: Record<string, string>,
-  options?: { queueWhenOffline?: boolean; keepalive?: boolean; signal?: AbortSignal }
+  options?: {
+    queueWhenOffline?: boolean;
+    keepalive?: boolean;
+    signal?: AbortSignal;
+    /** Called with the final response headers before the body is parsed (e.g. `X-Next-Cursor`). */
+    onResponseHeaders?: (headers: Headers) => void;
+  }
 ): Promise<any> {
   const authHeaders = PORTAL_API_PREFIX.test(url) ? portalRequestHeaders() : getAuthHeaders();
   return requestWithHeaders(method, url, data, authHeaders, extraHeaders, options);
@@ -193,7 +199,13 @@ async function requestWithHeaders(
   data: unknown,
   authHeaders: Record<string, string>,
   extraHeaders?: Record<string, string>,
-  options?: { queueWhenOffline?: boolean; keepalive?: boolean; signal?: AbortSignal }
+  options?: {
+    queueWhenOffline?: boolean;
+    keepalive?: boolean;
+    signal?: AbortSignal;
+    /** Called with the final response headers before the body is parsed (e.g. `X-Next-Cursor`). */
+    onResponseHeaders?: (headers: Headers) => void;
+  }
 ): Promise<any> {
   const withExtra = (h: Record<string, string>) => (extraHeaders ? { ...h, ...extraHeaders } : h);
   const upperMethod = method.toUpperCase();
@@ -279,6 +291,7 @@ async function requestWithHeaders(
     res,
     PORTAL_API_PREFIX.test(url) ? new Headers(headers).get("X-Portal-Account") : undefined
   );
+  options?.onResponseHeaders?.(res.headers);
   return parseResponseBody(res);
 }
 
