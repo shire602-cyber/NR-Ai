@@ -17,6 +17,7 @@ import { useEditorRoute } from "@/hooks/useEditorRoute";
 import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
+import { uaeTodayAsLocalDate, uaeTodayPlusDays } from "@/lib/uae-calendar";
 import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
 import { format } from "date-fns";
@@ -214,8 +215,8 @@ export default function PurchaseOrders() {
       number: `PO-${Date.now()}`,
       vendorName: "",
       vendorTrn: "",
-      date: new Date(),
-      expectedDeliveryDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+      date: uaeTodayAsLocalDate(),
+      expectedDeliveryDate: uaeTodayPlusDays(14),
       currency: "AED",
       notes: "",
       lines: [{ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 }],
@@ -351,8 +352,8 @@ export default function PurchaseOrders() {
       number: `PO-${Date.now()}`,
       vendorName: "",
       vendorTrn: "",
-      date: new Date(),
-      expectedDeliveryDate: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+      date: uaeTodayAsLocalDate(),
+      expectedDeliveryDate: uaeTodayPlusDays(14),
       currency: "AED",
       notes: "",
       lines: [{ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 }],

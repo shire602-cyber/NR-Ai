@@ -264,9 +264,11 @@ describe("isFrequencyEligible", () => {
     expect(isFrequencyEligible("2026-04-23T00:00:00Z", 7, today)).toBe(false);
   });
 
-  it("treats lastChasedAt later in the day as same calendar day (UTC-midnight aging)", () => {
-    // 7 days ago at 23:59 UTC is still day-7 by UTC-midnight bucketing.
-    expect(isFrequencyEligible("2026-04-22T23:59:59Z", 7, today)).toBe(true);
+  it("treats lastChasedAt later in the day as same calendar day (Dubai-day aging)", () => {
+    // 22 April at 23:59 Dubai (19:59Z) is still day-7 by Dubai-day bucketing; 23:59Z is already
+    // 23 April in Dubai.
+    expect(isFrequencyEligible("2026-04-22T19:59:59Z", 7, today)).toBe(true);
+    expect(isFrequencyEligible("2026-04-22T23:59:59Z", 7, today)).toBe(false);
   });
 
   it("with frequencyDays=0 always re-allows (no throttle)", () => {
@@ -600,5 +602,44 @@ describe("outstandingFor edge cases", () => {
         { invoiceId: "inv-1", amount: 33.33 },
       ])
     ).toBe(0.01);
+  });
+});
+
+describe("payment chasing on the Dubai day (follow-up to #277)", () => {
+  // 10:00 in Dubai on 1 April 2026.
+  const MID_DAY_DUBAI = new Date("2026-04-01T06:00:00.000Z");
+
+  it("an invoice due 30 March is 2 days overdue whichever way the due date is stored", () => {
+    // UTC midnight, the Dubai day boundary (20:00Z the day before), and the plain date string.
+    expect(calculateDaysOverdue(new Date("2026-03-30T00:00:00Z"), MID_DAY_DUBAI)).toBe(2);
+    expect(calculateDaysOverdue(new Date("2026-03-29T20:00:00Z"), MID_DAY_DUBAI)).toBe(2);
+    expect(calculateDaysOverdue("2026-03-30", MID_DAY_DUBAI)).toBe(2);
+  });
+
+  it("a due day is not overdue until the Dubai day after it", () => {
+    // 23:30 Dubai on the due day (19:30Z) is still day 0; 00:30 Dubai next day is day 1.
+    expect(calculateDaysOverdue("2026-03-30", new Date("2026-03-30T19:30:00Z"))).toBe(0);
+    expect(calculateDaysOverdue("2026-03-30", new Date("2026-03-30T20:30:00Z"))).toBe(1);
+  });
+
+  it("the frequency throttle counts Dubai days: no second send on the same Dubai day", () => {
+    // Chased 01:00 Dubai on 1 April (21:00Z on 31 March); 07:00 Dubai the same day is too soon.
+    const last = new Date("2026-03-31T21:00:00Z");
+    expect(isFrequencyEligible(last, 1, new Date("2026-04-01T03:00:00Z"))).toBe(false);
+    // Eligible again from the next Dubai day (00:30 Dubai on 2 April = 20:30Z on 1 April).
+    expect(isFrequencyEligible(last, 1, new Date("2026-04-01T20:30:00Z"))).toBe(true);
+  });
+
+  it("the reminder shows the due day as written", () => {
+    const ctx = contextForInvoice(
+      {
+        invoice: inv({ dueDate: new Date("2026-03-29T20:00:00Z") }),
+        outstanding: 10,
+        daysOverdue: 2,
+      } as unknown as ChaseAgingRow,
+      null,
+      { senderName: "NR", paymentLink: "" }
+    );
+    expect(ctx.dueDate).toBe("2026-03-30");
   });
 });

@@ -22,6 +22,7 @@ const SendQuoteDialog = lazy(() =>
 );
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
+import { uaeTodayAsLocalDate, uaeTodayPlusDays } from "@/lib/uae-calendar";
 import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
 import { format } from "date-fns";
@@ -170,8 +171,8 @@ export default function Quotes() {
       contactId: "",
       customerName: "",
       customerTrn: "",
-      date: new Date(),
-      expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      date: uaeTodayAsLocalDate(),
+      expiryDate: uaeTodayPlusDays(30),
       currency: "AED",
       notes: "",
       lines: [
@@ -277,8 +278,8 @@ export default function Quotes() {
       contactId: "",
       customerName: "",
       customerTrn: "",
-      date: new Date(),
-      expiryDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      date: uaeTodayAsLocalDate(),
+      expiryDate: uaeTodayPlusDays(30),
       currency: "AED",
       notes: "",
       lines: [

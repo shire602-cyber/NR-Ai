@@ -4,6 +4,8 @@
 // calendar day, so report period filters bucket transactions by the UAE day
 // the user actually transacted in.
 
+import { calendarDateKey, uaeToday } from "../../shared/uae-date";
+
 const UAE_OFFSET_MS = 4 * 60 * 60 * 1000;
 
 /**
@@ -94,4 +96,34 @@ export function uaeTodayStart(now: Date = new Date()): Date {
 export function uaeDayOfWeek(date: Date): number {
   const shifted = new Date(date.getTime() + UAE_OFFSET_MS);
   return shifted.getUTCDay();
+}
+
+/**
+ * Overdue cutoff for business due dates: the UTC instant at which Dubai `today` starts
+ * (20:00Z the day before). A stored due date is overdue when it is strictly before this
+ * instant, i.e. when its Dubai calendar day is before the Dubai day of `now` (the same rule as
+ * `isDueDayPast` and the aging buckets in server/reporting/aging.ts). Comparing a due date to
+ * `now` instead counts it overdue from 04:00 Dubai on its due day.
+ */
+export function uaeOverdueCutoff(now: Date = new Date()): Date {
+  return uaeDayStart(new Date(now.getTime() + UAE_OFFSET_MS).toISOString().slice(0, 10));
+}
+
+/**
+ * Exclusive end of an "upcoming" window that runs from Dubai today through Dubai today + `days`
+ * inclusive: the UTC instant at which Dubai today + `days` + 1 starts. Pair it with
+ * `uaeOverdueCutoff(now)` as the inclusive start. A stored due/event date is in the window when
+ * its Dubai calendar day falls in that range, whatever instant of the day it was stored at.
+ */
+export function uaeUpcomingWindowEnd(now: Date = new Date(), days: number = 30): Date {
+  const start = uaeOverdueCutoff(now).getTime();
+  return new Date(start + (days + 1) * 24 * 60 * 60 * 1000);
+}
+
+/** Whole Dubai calendar days from Dubai today to a stored due date's business day (due today = 0). */
+export function daysUntil(date: Date | string | null | undefined, now: Date): number | null {
+  if (!date) return null;
+  const day = calendarDateKey(date);
+  if (day === "") return null;
+  return Math.round((Date.parse(day) - Date.parse(uaeToday(now))) / 86_400_000);
 }

@@ -1,7 +1,7 @@
+import { uaeToday } from "@shared/uae-date";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { format } from "date-fns";
 import { Wand2 } from "lucide-react";
 import { EditorShell } from "@/components/ui/editor-shell";
 import { FormSection } from "@/components/ui/form-layout";
@@ -100,7 +100,7 @@ export default function ReceivePayment() {
   const [pickedAccountId, setAccountId] = useState("");
   // The primary bank (or cash) account until one is picked.
   const accountId = pickedAccountId || defaultPaymentAccountId(accounts, bankAccounts);
-  const [date, setDate] = useState(() => format(new Date(), "yyyy-MM-dd"));
+  const [date, setDate] = useState(() => uaeToday());
   const [amount, setAmount] = useState("");
   const [fee, setFee] = useState("");
   // A typed rate belongs to the currency it was typed for.

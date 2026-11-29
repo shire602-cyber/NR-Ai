@@ -49,6 +49,8 @@ import { controlAccountsAmong, type ControlLedger } from "../../ledger/control-a
 import { emitDomainEvent } from "../../platform/domain-events";
 import { txRows } from "../bill-posting.service";
 import { pq, type Queryable } from "../connectors/pq";
+import { frequencyOf, periodContaining } from "../../tax/vat-periods";
+import { resolveNrClientVatPeriodStartMonth } from "../firm-clients.service";
 import { syncOpeningGratuity } from "../payroll/opening-gratuity";
 import { isSubTypeForType } from "../../../shared/validators/accounts";
 import {
@@ -525,24 +527,29 @@ async function registerOpeningFils(companyId: string): Promise<Map<string, numbe
 
 /**
  * D1 (N4): whether `date` is the last day of one of the company's VAT tax periods (monthly,
- * quarterly from vat_period_start_month, or annual). A cut-over strictly inside a period leaves
- * that period's return to be filed here.
+ * quarterly from vat_period_start_month; "Annually" files quarterly). A cut-over strictly inside
+ * a period leaves that period's return to be filed here.
  */
-async function isVatPeriodEnd(companyId: string, date: string): Promise<boolean> {
-  const { rows } = await pq<{ freq: string | null; start: number | null }>(
-    `SELECT vat_filing_frequency AS freq, vat_period_start_month AS start FROM companies WHERE id = $1`,
+export async function isVatPeriodEnd(companyId: string, date: string): Promise<boolean> {
+  const { rows } = await pq<{
+    freq: string | null;
+    start: number | null;
+    name: string | null;
+    company_type: string | null;
+  }>(
+    `SELECT vat_filing_frequency AS freq, vat_period_start_month AS start, name, company_type
+       FROM companies WHERE id = $1`,
     [companyId]
   );
-  const d = new Date(`${date}T00:00:00Z`);
-  const next = new Date(d.getTime() + 86_400_000);
-  if (next.getUTCDate() !== 1) return false; // not a month end
-  const month = d.getUTCMonth() + 1;
-  const start = rows[0]?.start && rows[0].start >= 1 && rows[0].start <= 12 ? rows[0].start : 1;
-  const freq = String(rows[0]?.freq ?? "quarterly").toLowerCase();
-  const offset = (month - start + 12) % 12;
-  if (freq.startsWith("month")) return true;
-  if (freq.startsWith("annual") || freq.startsWith("year")) return offset === 11;
-  return offset % 3 === 2;
+  const stored = rows[0]?.start && rows[0].start >= 1 && rows[0].start <= 12 ? rows[0].start : 1;
+  // The filing route's stagger: the NR group month for a grouped client, else the stored month.
+  const start = resolveNrClientVatPeriodStartMonth(
+    rows[0]?.name,
+    stored,
+    rows[0]?.company_type ?? null
+  );
+  // Same rule as the filing route: monthly or quarterly ("Annually" and unset are quarterly).
+  return periodContaining(date, frequencyOf(rows[0]?.freq), start).to === date;
 }
 
 /**

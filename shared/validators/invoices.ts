@@ -134,6 +134,21 @@ export const salesLinesSchema = z
   .min(1, "At least one invoice line is required")
   .max(500, "An invoice can carry at most 500 lines");
 
+/**
+ * CN-ACCT: a credit-note line may name the income account of the invoice line it credits, so a
+ * credit on a mixed invoice draws on that account's leg (null/absent = the default order).
+ */
+export const creditLineInputSchema = z
+  .object({ ...lineShape, revenueAccountId: zUuid.optional().nullable() })
+  .strict()
+  .superRefine(discountRefine);
+export type CreditLineInput = z.output<typeof creditLineInputSchema>;
+
+export const creditLinesSchema = z
+  .array(creditLineInputSchema)
+  .min(1, "At least one invoice line is required")
+  .max(500, "An invoice can carry at most 500 lines");
+
 /** Money in major units with at most 2 decimals, zero or more → integer fils. */
 export const zNonNegativeFils = z.union([z.number(), z.string()]).transform((value, ctx) => {
   try {
@@ -286,7 +301,7 @@ export const invoiceStatusSchema = z
 /** Credit note against an invoice. Omit `lines` (or send {}) to credit the remaining balance. */
 export const creditNoteRequestSchema = z
   .object({
-    lines: salesLinesSchema.optional(),
+    lines: creditLinesSchema.optional(),
     /** S1: product lines go back into stock (default) or are written off (false). */
     restock: z.boolean().optional(),
     reason: zText(500).optional(),

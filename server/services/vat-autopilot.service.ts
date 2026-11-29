@@ -21,6 +21,8 @@ import { and, desc, inArray, sql } from "drizzle-orm";
 import { vatReturns } from "../../shared/schema";
 import { UAE_VAT_RATE } from "../constants";
 import { DomainError } from "../errors";
+import { uaeToday } from "../../shared/uae-date";
+import { periodContaining } from "../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "./firm-clients.service";
 import { isFiledReturnStatus, loadVatApplicability, periodApplies } from "./vat-applicability";
 import { computeVat201, type VatComputation } from "../tax/vat-engine";
@@ -260,7 +262,6 @@ function lifecycleStatus(
 
 // ─── Pure helpers (testable without a DB) ────────────────────────────────────
 
-const QUARTER_LENGTH_MONTHS = 3;
 const FILING_DAYS_AFTER_PERIOD_END = 28;
 
 /**
@@ -286,70 +287,50 @@ export function computeDueDate(periodEnd: Date): Date {
 }
 
 /**
- * Detect the VAT period that contains `referenceDate` for a company filing on
- * `frequency`. `periodStartMonth` is the calendar month (1-12) that the
- * registrant's stagger begins on — FTA assigns each registrant a stagger so
- * Q1 may run Jan-Mar, Feb-Apr, or Mar-May.
+ * Detect the VAT period that contains the Dubai day of `referenceDate` for a company filing on
+ * `frequency`. `periodStartMonth` is the calendar month (1-12) that the registrant's stagger
+ * begins on (the already-resolved NR group month): FTA assigns each registrant a stagger so Q1
+ * may run Jan-Mar, Feb-Apr, or Mar-May.
  *
- * Period boundaries are computed in UTC: `start` is the first instant of the
- * starting month, `end` is the last instant (23:59:59.999) of the closing
- * month, so that `inv.date <= end` correctly includes invoices issued on the
- * last day of the period.
+ * The day is the UAE day (`uaeToday`), the same day the firm dashboard and the filing route use,
+ * so from 00:00 to 03:59 Dubai on the first day of a period the new period is already current.
+ * The grid is the server's own (`periodContaining`); nothing here re-implements period maths.
+ * `start` is the first instant of the first day (UTC midnight of the date), `end` the last
+ * instant (23:59:59.999) of the last day, so `inv.date <= end` includes the last day.
  */
 export function detectPeriod(
   frequency: VatFrequency,
   periodStartMonth: number,
   referenceDate: Date = new Date()
 ): VatPeriod {
-  const startMonth0 = (((periodStartMonth - 1) % 12) + 12) % 12; // 0-indexed, robust to negatives
-  const refYear = referenceDate.getUTCFullYear();
-  const refMonth0 = referenceDate.getUTCMonth();
-
-  let periodStartYear: number;
-  let periodStartMonth0: number;
-  let lengthMonths: number;
-
-  if (frequency === "monthly") {
-    periodStartYear = refYear;
-    periodStartMonth0 = refMonth0;
-    lengthMonths = 1;
-  } else {
-    // Find which quarter, anchored at startMonth0, the reference date falls in.
-    const monthsSinceAnchor = (((refMonth0 - startMonth0) % 12) + 12) % 12;
-    const quarterIndex = Math.floor(monthsSinceAnchor / QUARTER_LENGTH_MONTHS);
-    periodStartMonth0 = (startMonth0 + quarterIndex * QUARTER_LENGTH_MONTHS) % 12;
-    // Year may roll back when the anchor month is later in the year than ref.
-    periodStartYear = refYear - (periodStartMonth0 > refMonth0 ? 1 : 0);
-    lengthMonths = QUARTER_LENGTH_MONTHS;
-  }
-
-  const start = new Date(Date.UTC(periodStartYear, periodStartMonth0, 1, 0, 0, 0, 0));
-  const endMonthIndex = periodStartMonth0 + lengthMonths;
-  // last day of the closing month at 23:59:59.999 UTC
-  const end = new Date(Date.UTC(periodStartYear, endMonthIndex, 0, 23, 59, 59, 999));
-  return {
-    start,
-    end,
-    dueDate: computeDueDate(end),
-    frequency,
-  };
+  const { from, to } = periodContaining(uaeToday(referenceDate), frequency, periodStartMonth);
+  const start = new Date(`${from}T00:00:00.000Z`);
+  const end = new Date(`${to}T23:59:59.999Z`);
+  return { start, end, dueDate: computeDueDate(end), frequency };
 }
 
 /**
- * Detect the VAT return that is currently fileable. Unlike `detectPeriod`,
- * this never returns a still-open period. In June 2026, for a Mar/Jun/Sep/Dec
- * Group 3 filer, this returns the Mar-May return due on 28 Jun 2026.
+ * Detect the VAT return that is currently fileable: the period before the one containing the
+ * Dubai day (the open period is never returned). In June 2026, for a Mar/Jun/Sep/Dec Group 3
+ * filer, this returns the Mar-May return due on 28 Jun 2026.
  */
 export function detectFilingPeriod(
   frequency: VatFrequency,
   periodStartMonth: number,
   referenceDate: Date = new Date()
 ): VatPeriod {
-  const activePeriod = detectPeriod(frequency, periodStartMonth, referenceDate);
-  if (activePeriod.end.getTime() <= referenceDate.getTime()) {
-    return activePeriod;
-  }
-  return detectPeriod(frequency, periodStartMonth, new Date(activePeriod.start.getTime() - 1));
+  const open = detectPeriod(frequency, periodStartMonth, referenceDate);
+  return detectPeriod(frequency, periodStartMonth, dayBefore(open.start));
+}
+
+/** A reference instant inside the Dubai day before `start` (midday UTC is 16:00 Dubai). */
+function dayBefore(start: Date): Date {
+  return new Date(start.getTime() - 12 * 3_600_000);
+}
+
+/** A reference instant inside the first Dubai day of the period starting at `start`. */
+function firstDayOf(start: Date): Date {
+  return new Date(start.getTime() + 12 * 3_600_000);
 }
 
 /**
@@ -368,9 +349,8 @@ export function listRecentPeriods(
   for (let i = 0; i < count; i++) {
     const period = detectFilingPeriod(frequency, periodStartMonth, cursor);
     periods.push(period);
-    // Step to the final millisecond before this period so the next iteration
-    // lands on the completed period immediately before it.
-    cursor = new Date(period.start.getTime() - 1);
+    // Step into this period: the filing period of a day inside it is the one just before it.
+    cursor = firstDayOf(period.start);
   }
   return periods;
 }
