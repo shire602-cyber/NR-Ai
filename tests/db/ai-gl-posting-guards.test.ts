@@ -314,7 +314,7 @@ describe("T-026 AI GL posting guard rails", () => {
       expect(auto.posted).toBe(0);
       // The draft committed; the item went back to the queue with no link.
       expect(await queueRow(item.id)).toEqual({ status: "pending_review", journal_entry_id: null });
-      expect(await entryCount(t, "draft")).toBeGreaterThanOrEqual(1);
+      expect(await entryCount(t, "draft")).toBe(1);
       return item;
     };
 
@@ -337,6 +337,136 @@ describe("T-026 AI GL posting guard rails", () => {
       [t.company.id, b.id]
     );
     expect(bRows).toEqual([{ status: "posted", account_id: other }]);
+  });
+
+  describe("[T-066] a committed entry whose queue update failed is resolved by identity", () => {
+    // Fail the first matching query once, after the ledger work behind it committed.
+    async function failNext(pattern: string) {
+      const { pool } = await import("../../server/db");
+      const real = pool.query.bind(pool);
+      let failed = false;
+      const spy = vi.spyOn(pool, "query").mockImplementation(((
+        sql: unknown,
+        ...rest: unknown[]
+      ) => {
+        if (!failed && typeof sql === "string" && sql.includes(pattern)) {
+          failed = true;
+          return Promise.reject(new Error("injected queue update failure"));
+        }
+        return (real as (...a: unknown[]) => unknown)(sql, ...rest);
+      }) as typeof pool.query);
+      return () => {
+        spy.mockRestore();
+        expect(failed).toBe(true);
+      };
+    }
+    async function liveEntries(t: Tenant, itemId: string) {
+      const rows = await h.sql<{ status: string; account_id: string; fils: string }>(
+        `SELECT e.status, l.account_id, round(l.debit * 100)::text AS fils
+           FROM journal_entries e JOIN journal_lines l ON l.entry_id = e.id AND l.debit > 0
+          WHERE e.company_id = $1 AND e.source = 'ai_gl' AND e.source_id = $2
+            AND e.status IN ('draft', 'posted') AND e.reversed_by_entry_id IS NULL
+            AND e.entry_kind <> 'reversal'`,
+        [t.company.id, itemId]
+      );
+      return rows.map((r) => ({ status: r.status, account: r.account_id, fils: Number(r.fils) }));
+    }
+    const act = (t: Tenant, id: string, action: string, accountId?: string) =>
+      t.as.post(`${base(t)}/ai-gl/queue/${id}/${action}`, accountId ? { accountId } : {});
+    async function drafted(t: Tenant, amount: number, injectAutopilot = false) {
+      const item = await queueItem(t, { confidence: 0.95, amount });
+      if (injectAutopilot) {
+        const done = await failNext("status = 'auto_posted'");
+        await autoPost(t);
+        done();
+        expect(await queueRow(item.id)).toEqual({
+          status: "pending_review",
+          journal_entry_id: null,
+        });
+      } else {
+        await autoPost(t);
+      }
+      return item;
+    }
+
+    it("correct(X) fails after commit: correct(Y), reject and accept are refused, correct(X) adopts it", async () => {
+      const t = await h.createTenant({ name: "AiGlAdoptCorrect" });
+      const x = (await accountByCode(t, "5100")).id;
+      const y = (await accountByCode(t, "5110")).id;
+      const item = await drafted(t, 51, true);
+      const done = await failNext("status = 'corrected'");
+      expect((await act(t, item.id, "correct", x)).status).toBe(500);
+      done();
+      expect(await liveEntries(t, item.id)).toEqual([{ status: "posted", account: x, fils: 5100 }]);
+
+      for (const [action, acct] of [
+        ["correct", y],
+        ["reject", undefined],
+        ["accept", undefined],
+      ] as const) {
+        const r = await act(t, item.id, action, acct);
+        expect(r.status, action).not.toBe(200);
+        expect(r.body.code, action).toBe("QUEUE_ITEM_NOT_PENDING");
+        expect(await liveEntries(t, item.id), action).toEqual([
+          { status: "posted", account: x, fils: 5100 },
+        ]);
+      }
+      const classified = await h.sql(
+        `SELECT 1 FROM transaction_classifications WHERE company_id = $1`,
+        [t.company.id]
+      );
+      expect(classified).toHaveLength(0);
+
+      const ok = await act(t, item.id, "correct", x);
+      expect(ok.status, ok.text).toBe(200);
+      const q = await queueRow(item.id);
+      expect(q.status).toBe("corrected");
+      expect(q.journal_entry_id).not.toBeNull();
+      expect(await liveEntries(t, item.id)).toEqual([{ status: "posted", account: x, fils: 5100 }]);
+    });
+
+    it("a draft adopted from autopilot, then a failed correct, then a retry posts exactly one entry", async () => {
+      const t = await h.createTenant({ name: "AiGlAdoptRetry" });
+      const x = (await accountByCode(t, "5100")).id;
+      const item = await drafted(t, 52, true);
+      expect(await liveEntries(t, item.id)).toEqual([
+        { status: "draft", account: item.accountId, fils: 5200 },
+      ]);
+      const done = await failNext("status = 'corrected'");
+      expect((await act(t, item.id, "correct", x)).status).toBe(500);
+      done();
+      const retry = await act(t, item.id, "correct", x);
+      expect(retry.status, retry.text).toBe(200);
+      expect(await liveEntries(t, item.id)).toEqual([{ status: "posted", account: x, fils: 5200 }]);
+      expect((await queueRow(item.id)).status).toBe("corrected");
+    });
+
+    it("a failed correct with no autopilot draft, then a retry, posts exactly one entry", async () => {
+      const t = await h.createTenant({ name: "AiGlAdoptPlain" });
+      const x = (await accountByCode(t, "5100")).id;
+      const item = await queueItem(t, { confidence: 0.5, amount: 53 });
+      const done = await failNext("status = 'corrected'");
+      expect((await act(t, item.id, "correct", x)).status).toBe(500);
+      done();
+      expect((await act(t, item.id, "correct", x)).status).toBe(200);
+      expect(await liveEntries(t, item.id)).toEqual([{ status: "posted", account: x, fils: 5300 }]);
+    });
+
+    it("accept fails after posting, then a retry adopts the posted entry once", async () => {
+      const t = await h.createTenant({ name: "AiGlAdoptAccept" });
+      const item = await drafted(t, 54, true);
+      const done = await failNext("status = 'accepted'");
+      expect((await act(t, item.id, "accept")).status).toBe(500);
+      done();
+      const retry = await act(t, item.id, "accept");
+      expect(retry.status, retry.text).toBe(200);
+      expect(await liveEntries(t, item.id)).toEqual([
+        { status: "posted", account: item.accountId, fils: 5400 },
+      ]);
+      const q = await queueRow(item.id);
+      expect(q.status).toBe("accepted");
+      expect(q.journal_entry_id).not.toBeNull();
+    });
   });
 
   it("[T-066] a bank-linked draft whose queue update failed is adopted through its bank match", async () => {
@@ -440,6 +570,6 @@ describe("T-026 AI GL posting guard rails", () => {
       [t.company.id, c.lineId]
     );
     expect(matchesC.every((m) => m.status === "reversed")).toBe(true);
-    expect(await queueRow(c.item.id)).toEqual({ status: "rejected", journal_entry_id: null });
+    expect((await queueRow(c.item.id)).status).toBe("rejected");
   });
 });

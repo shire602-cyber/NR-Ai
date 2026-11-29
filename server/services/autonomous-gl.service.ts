@@ -492,7 +492,7 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
     try {
       // An earlier run may have committed the entry and then failed to record it: adopt it.
       const journalEntryId =
-        (await findQueueEntryId(companyId, item.id)) ??
+        (await findLiveQueueEntry(companyId, item))?.id ??
         (await createJournalEntryForQueueItem(companyId, item));
 
       // Mark queue item as auto-actioned. The JE itself is a DRAFT — see
@@ -576,26 +576,47 @@ async function releaseQueueItem(id: string, companyId: string): Promise<void> {
 }
 
 /**
- * The entry an earlier attempt already created for this item (its ledger idempotency key), if the
- * queue row never recorded it. The ledger replays such an entry whatever mode or account the new
- * call asks for, so callers must treat it as the item's draft/posted entry and never re-post.
+ * The live entry an earlier attempt created for this item, found by identity rather than by
+ * idempotency key (the key differs for a corrected replacement, and the queue row may still point
+ * at a draft that no longer exists). Non-bank items: the ai_gl entry whose source_id is the item.
+ * Bank-linked items: the non-reversed bank match of the item's line whose key starts with
+ * `ai-gl:<itemId>` (applyMatch keys the entry itself `bankmatch:<groupId>`). "Live" is a draft or a
+ * posted entry that has not been reversed. Always scoped to the company.
  */
-async function findQueueEntryId(companyId: string, itemId: string): Promise<string | null> {
+async function findLiveQueueEntry(
+  companyId: string,
+  item: { id: string; bank_transaction_id?: string | null }
+): Promise<{ id: string; status: string } | null> {
+  const liveSql = `e.status IN ('draft', 'posted') AND e.reversed_by_entry_id IS NULL AND e.entry_kind <> 'reversal'`;
+  const { rows } = item.bank_transaction_id
+    ? await pool.query(
+        `SELECT e.id, e.status FROM bank_transaction_matches m
+           JOIN journal_entries e ON e.id = m.journal_entry_id AND e.company_id = m.company_id
+          WHERE m.company_id = $1 AND m.bank_transaction_id = $2 AND m.status <> 'reversed'
+            AND (m.idempotency_key = $3 OR m.idempotency_key LIKE $4) AND ${liveSql}
+          ORDER BY m.created_at DESC LIMIT 1`,
+        [companyId, item.bank_transaction_id, `ai-gl:${item.id}`, `ai-gl:${item.id}:replaces:%`]
+      )
+    : await pool.query(
+        `SELECT e.id, e.status FROM journal_entries e
+          WHERE e.company_id = $1 AND e.source = 'ai_gl' AND e.source_id = $2 AND ${liveSql}
+          ORDER BY e.created_at DESC LIMIT 1`,
+        [companyId, item.id]
+      );
+  return rows[0] ? { id: rows[0].id as string, status: rows[0].status as string } : null;
+}
+
+async function entryHasAccount(
+  companyId: string,
+  entryId: string,
+  accountId: string
+): Promise<boolean> {
   const { rows } = await pool.query(
-    `SELECT id FROM journal_entries WHERE company_id = $1 AND idempotency_key = $2`,
-    [companyId, `ai-gl:${itemId}`]
+    `SELECT 1 FROM journal_lines l JOIN journal_entries e ON e.id = l.entry_id
+      WHERE e.company_id = $1 AND l.entry_id = $2 AND l.account_id = $3 LIMIT 1`,
+    [companyId, entryId, accountId]
   );
-  if (rows[0]) return rows[0].id as string;
-  // A bank-linked item's entry is created by applyMatch: keyed `bankmatch:<groupId>`, with the
-  // item's key stored on its bank_transaction_matches row instead. Adopt that entry.
-  const { rows: matches } = await pool.query(
-    `SELECT journal_entry_id FROM bank_transaction_matches
-      WHERE company_id = $1 AND idempotency_key = $2
-        AND status <> 'reversed' AND journal_entry_id IS NOT NULL
-      LIMIT 1`,
-    [companyId, `ai-gl:${itemId}`]
-  );
-  return (matches[0]?.journal_entry_id as string | undefined) ?? null;
+  return rows.length > 0;
 }
 
 async function notifyOwnerOfDrafts(companyId: string, draftCount: number): Promise<void> {
@@ -843,16 +864,6 @@ export async function processUserFeedback(
   }
 }
 
-/** True when the draft linked to the item was already posted (e.g. from the journal screen). */
-async function linkedEntryAlreadyPosted(companyId: string, item: AIGLQueueItem): Promise<boolean> {
-  if (!item.journal_entry_id) return false;
-  const { rows } = await pool.query(
-    `SELECT status FROM journal_entries WHERE id = $1 AND company_id = $2`,
-    [item.journal_entry_id, companyId]
-  );
-  return !!rows[0] && rows[0].status !== "draft";
-}
-
 const ALREADY_POSTED = {
   success: false,
   code: "QUEUE_ITEM_NOT_PENDING",
@@ -867,10 +878,23 @@ async function applyClaimedFeedback(
   companyId: string
 ): Promise<{ success: boolean; message: string; code?: string }> {
   const queueId = item.id;
-  if (!item.journal_entry_id) {
-    const adopted = await findQueueEntryId(companyId, queueId);
-    if (adopted) item = { ...item, journal_entry_id: adopted };
+  // Resolve the item's live entry by identity. The queue link may be missing (the final UPDATE of
+  // an earlier attempt failed) or stale (it names a draft that was since replaced or deleted).
+  const originalLink = item.journal_entry_id;
+  const live = await findLiveQueueEntry(companyId, item);
+  item = { ...item, journal_entry_id: live?.id ?? null };
+  if (live && live.id !== originalLink) {
+    await pool.query(
+      `UPDATE ai_gl_queue SET journal_entry_id = $1
+        WHERE id = $2 AND company_id = $3 AND status = 'processing'`,
+      [live.id, queueId, companyId]
+    );
   }
+  // A posted entry is final: only the account it was posted to may be recorded as the choice.
+  const postedOn = async (accountId: string | null | undefined): Promise<boolean> =>
+    live?.status === "posted" &&
+    !!accountId &&
+    (await entryHasAccount(companyId, live.id, accountId));
   if (action === "accept") {
     // If not yet posted, create journal entry
     let journalEntryId = item.journal_entry_id;
@@ -884,8 +908,17 @@ async function applyClaimedFeedback(
       }
       // human accepted -> post to GL now (bank-linked: through the bank match service, which
       // writes the allocation row and reconciles the line in the same transaction)
-      journalEntryId = await createJournalEntryForQueueItem(item.company_id, item, true, userId);
+      journalEntryId = await createJournalEntryForQueueItem(
+        item.company_id,
+        item,
+        true,
+        userId,
+        originalLink
+      );
     } else {
+      if (live?.status === "posted" && !(await postedOn(item.suggested_account_id))) {
+        return ALREADY_POSTED;
+      }
       // A draft already exists (auto-drafted by autopilot) — accepting it is the human
       // approval: post it through the ledger kernel (and confirm the pending bank match).
       await postQueueDraft(item.company_id, item, journalEntryId, userId);
@@ -936,7 +969,7 @@ async function applyClaimedFeedback(
   }
 
   if (action === "reject") {
-    if (await linkedEntryAlreadyPosted(companyId, item)) return ALREADY_POSTED;
+    if (live?.status === "posted") return ALREADY_POSTED;
     // An autopilot draft for a rejected suggestion must not stay postable.
     await discardQueueDraft(item.company_id, item, userId);
     await pool.query(
@@ -973,21 +1006,27 @@ async function applyClaimedFeedback(
       };
     }
 
-    if (await linkedEntryAlreadyPosted(companyId, item)) return ALREADY_POSTED;
-    // Replace any autopilot draft, then post with the user's chosen account.
-    await discardQueueDraft(item.company_id, item, userId);
-    const correctedItem = {
-      ...item,
-      journal_entry_id: null,
-      suggested_account_id: userAccountId,
-    };
-    const journalEntryId = await createJournalEntryForQueueItem(
-      item.company_id,
-      correctedItem,
-      true, // human corrected + approved -> post to GL now
-      userId,
-      item.journal_entry_id
-    );
+    let journalEntryId: string;
+    if (live?.status === "posted") {
+      // An earlier correct already posted this item: adopt it if it is the account asked for.
+      if (!(await postedOn(userAccountId))) return ALREADY_POSTED;
+      journalEntryId = live.id;
+    } else {
+      // Replace any autopilot draft, then post with the user's chosen account.
+      await discardQueueDraft(item.company_id, item, userId);
+      const correctedItem = {
+        ...item,
+        journal_entry_id: null,
+        suggested_account_id: userAccountId,
+      };
+      journalEntryId = await createJournalEntryForQueueItem(
+        item.company_id,
+        correctedItem,
+        true, // human corrected + approved -> post to GL now
+        userId,
+        live?.id ?? originalLink
+      );
+    }
 
     await pool.query(
       `UPDATE ai_gl_queue
