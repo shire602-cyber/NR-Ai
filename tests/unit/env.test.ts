@@ -32,6 +32,8 @@ describe("Environment Validation", () => {
     async (environment) => {
       process.env.NODE_ENV = environment;
       delete process.env.TURNSTILE_SECRET_KEY;
+      process.env.FRONTEND_URL = "https://app.example.com";
+      process.env.REDIS_URL = "redis://localhost:6379";
       const warning = vi.spyOn(process.stderr, "write").mockReturnValue(true);
       try {
         const { validateEnv } = await import("../../server/config/env");
@@ -46,6 +48,77 @@ describe("Environment Validation", () => {
       }
     }
   );
+
+  describe("production boot requirements", () => {
+    const base = () => {
+      process.env.DATABASE_URL = "postgresql://user:pass@host:5432/db";
+      process.env.SESSION_SECRET = "a".repeat(32);
+      process.env.JWT_SECRET = "b".repeat(32);
+      delete process.env.FRONTEND_URL;
+      delete process.env.REDIS_URL;
+      delete process.env.UPSTASH_REDIS_REST_URL;
+      delete process.env.UPSTASH_REDIS_REST_TOKEN;
+      delete process.env.VERCEL;
+    };
+    const run = async () => {
+      const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      const exit = vi.spyOn(process, "exit").mockImplementation(() => {
+        throw new Error("process.exit called");
+      });
+      try {
+        const { validateEnv } = await import("../../server/config/env");
+        let exited = false;
+        try {
+          validateEnv();
+        } catch {
+          exited = true;
+        }
+        return { exited, output: stderr.mock.calls.map(([m]) => String(m)).join("") };
+      } finally {
+        stderr.mockRestore();
+        exit.mockRestore();
+      }
+    };
+
+    it("exits in production without FRONTEND_URL", async () => {
+      base();
+      process.env.NODE_ENV = "production";
+      process.env.REDIS_URL = "redis://localhost:6379";
+      const r = await run();
+      expect(r.exited).toBe(true);
+      expect(r.output).toContain("FRONTEND_URL");
+    });
+
+    it("exits in production without Redis", async () => {
+      base();
+      process.env.NODE_ENV = "production";
+      process.env.FRONTEND_URL = "https://app.example.com";
+      process.env.UPSTASH_REDIS_REST_URL = "https://redis.example.com";
+      const r = await run();
+      expect(r.exited).toBe(true);
+      expect(r.output).toContain("REDIS_URL");
+    });
+
+    it.each([
+      { REDIS_URL: "redis://localhost:6379" },
+      { UPSTASH_REDIS_REST_URL: "https://r.example.com", UPSTASH_REDIS_REST_TOKEN: "tok" },
+    ])("passes in production with FRONTEND_URL and Redis (%o)", async (redis) => {
+      base();
+      process.env.NODE_ENV = "production";
+      process.env.FRONTEND_URL = "https://app.example.com";
+      Object.assign(process.env, redis);
+      const r = await run();
+      expect(r.exited).toBe(false);
+      expect(r.output).toContain("AUTH_PUBLIC_URL is unset");
+    });
+
+    it("does not require them in development", async () => {
+      base();
+      process.env.NODE_ENV = "development";
+      const r = await run();
+      expect(r.exited).toBe(false);
+    });
+  });
 
   it("should reject missing DATABASE_URL", async () => {
     delete process.env.DATABASE_URL;
