@@ -247,6 +247,11 @@ export function registerReportRoutes(app: Express) {
       if (!hasAccess)
         return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
 
+      // Overdue = Dubai due day before the Dubai day of today (the aging rule), not an instant
+      // check: a document due today is not overdue until the next Dubai day. `today` comes from
+      // Node so the cutoff is deterministic (and testable) rather than Postgres NOW().
+      const today = uaeToday();
+      const OVD = "(due_date + interval '4 hours')::date < $2::date";
       const [customerResult, vendorResult] = await Promise.all([
         // Open balances use the one settlement rule (server/reporting/settlement.ts, D5c), the
         // same as aged receivables / payables: payments, credit notes, applied customer
@@ -267,15 +272,15 @@ export function registerReportRoutes(app: Express) {
             COALESCE(SUM(total - open), 0)::float AS paid_amount,
             COALESCE(SUM(open), 0)::float AS open_balance,
             COALESCE(SUM(open * fx), 0)::float AS open_balance_aed,
-            COALESCE(SUM(open) FILTER (WHERE due_date < NOW()), 0)::float AS overdue_balance,
-            COALESCE(SUM(open * fx) FILTER (WHERE due_date < NOW()), 0)::float AS overdue_balance_aed,
-            MAX(CASE WHEN due_date < NOW() THEN DATE_PART('day', NOW() - due_date) ELSE 0 END)::int
+            COALESCE(SUM(open) FILTER (WHERE ${OVD}), 0)::float AS overdue_balance,
+            COALESCE(SUM(open * fx) FILTER (WHERE ${OVD}), 0)::float AS overdue_balance_aed,
+            MAX(CASE WHEN ${OVD} THEN ($2::date - (due_date + interval '4 hours')::date) ELSE 0 END)::int
               AS max_days_overdue
           FROM docs
           WHERE open > 0
           GROUP BY customer_name, currency
           ORDER BY open_balance DESC`,
-          [companyId]
+          [companyId, today]
         ),
         pool.query(
           `WITH docs AS (
@@ -292,15 +297,15 @@ export function registerReportRoutes(app: Express) {
             COALESCE(SUM(total - open), 0)::float AS paid_amount,
             COALESCE(SUM(open), 0)::float AS open_balance,
             COALESCE(SUM(open * fx), 0)::float AS open_balance_aed,
-            COALESCE(SUM(open) FILTER (WHERE due_date < NOW()), 0)::float AS overdue_balance,
-            COALESCE(SUM(open * fx) FILTER (WHERE due_date < NOW()), 0)::float AS overdue_balance_aed,
-            MAX(CASE WHEN due_date < NOW() THEN DATE_PART('day', NOW() - due_date) ELSE 0 END)::int
+            COALESCE(SUM(open) FILTER (WHERE ${OVD}), 0)::float AS overdue_balance,
+            COALESCE(SUM(open * fx) FILTER (WHERE ${OVD}), 0)::float AS overdue_balance_aed,
+            MAX(CASE WHEN ${OVD} THEN ($2::date - (due_date + interval '4 hours')::date) ELSE 0 END)::int
               AS max_days_overdue
           FROM docs
           WHERE open > 0
           GROUP BY vendor_name, currency
           ORDER BY open_balance DESC`,
-          [companyId]
+          [companyId, today]
         ),
       ]);
 

@@ -19,7 +19,8 @@ import { ssoStatus } from "./auth.routes";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../../shared/schema";
 import { errorMessage } from "../errors";
-import { isDueDayPast } from "../../shared/uae-date";
+import { isDueDayPast, uaeToday } from "../../shared/uae-date";
+import { localDateSql, receivableOpenSql, receivableStatusSql } from "../reporting/settlement";
 
 const logger = createLogger("admin-health-routes");
 
@@ -156,14 +157,19 @@ export function registerAdminHealthRoutes(app: Express): void {
             const invoices = await storage.getInvoicesByCompanyId(company.id);
             const complianceTasksList = await storage.getComplianceTasks(company.id);
 
-            // Count overdue invoices (status is not 'paid' or 'void', and invoice date is past 30 days)
+            // Overdue invoices: Dubai due day before Dubai today with an open balance, by the
+            // one settlement rule and the aging day basis (due date, else invoice date + 30).
             const now = new Date();
-            const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-            const overdueInvoices = invoices.filter((inv) => {
-              if (inv.status === "paid" || inv.status === "void") return false;
-              const invoiceDate = inv.date ? new Date(inv.date) : null;
-              return invoiceDate && invoiceDate < thirtyDaysAgo;
-            });
+            const { rows: overdueRows } = await pool.query(
+              `SELECT COUNT(*)::int AS n
+                 FROM invoices i
+                WHERE i.company_id = $1 AND ${receivableStatusSql("i")}
+                  AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'
+                  AND COALESCE(${localDateSql("i.due_date")}, ${localDateSql("i.date")} + 30) < $2::date
+                  AND ${receivableOpenSql("i")} > 0`,
+              [company.id, uaeToday(now)]
+            );
+            const overdueInvoiceCount = Number(overdueRows[0]?.n) || 0;
 
             // Count overdue compliance tasks
             const overdueTasks = complianceTasksList.filter((task) => {
@@ -172,7 +178,7 @@ export function registerAdminHealthRoutes(app: Express): void {
               return isDueDayPast(task.dueDate, now);
             });
 
-            const totalOverdue = overdueInvoices.length + overdueTasks.length;
+            const totalOverdue = overdueInvoiceCount + overdueTasks.length;
 
             // Determine health status
             let status: "healthy" | "attention" | "critical";
@@ -199,8 +205,8 @@ export function registerAdminHealthRoutes(app: Express): void {
             const upcomingTasks = complianceTasksList
               .filter((task) => {
                 if (task.status === "completed" || task.status === "cancelled") return false;
-                const dueDate = task.dueDate ? new Date(task.dueDate) : null;
-                return dueDate && dueDate >= now;
+                // Due today is still upcoming: it drops out only after the Dubai due day.
+                return !!task.dueDate && !isDueDayPast(task.dueDate, now);
               })
               .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
 
@@ -211,7 +217,7 @@ export function registerAdminHealthRoutes(app: Express): void {
               companyId: company.id,
               companyName: company.name,
               status,
-              outstandingInvoices: overdueInvoices.length,
+              outstandingInvoices: overdueInvoiceCount,
               lastActivity,
               nextDeadline,
             };
