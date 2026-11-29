@@ -339,7 +339,7 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
     `SELECT id, event_type, description, ${localDate("event_date")} AS d, status,
             period_start::text AS period_start, period_end::text AS period_end
        FROM compliance_calendar
-      WHERE company_id = $1 AND status <> 'completed'
+      WHERE company_id = $1 AND status NOT IN ('completed', 'dismissed')
         AND event_date::date BETWEEN $2::date AND $3::date`,
     [companyId, today, to]
   );

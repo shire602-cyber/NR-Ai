@@ -569,15 +569,29 @@ export async function generateObligations(
       ]
     );
   }
-  // Rows generated earlier for this year from settings that changed (e.g. a
-  // new licence expiry) no longer apply.
+  // Rows generated earlier for this year from settings that changed (e.g. a new licence expiry
+  // or a changed VAT stagger) no longer apply. Only untouched ones are deleted: a row a user has
+  // acted on (completed, marked not applicable, a requirement linked) or that already sent
+  // reminders is kept as history, because its note lives only in audit_logs and deleting it
+  // would lose the record. Kept rows are excluded from the live calendar by `isSuperseded`.
   const keys = specs.map((s) => s.key);
-  const removed = await pool.query(
-    `DELETE FROM compliance_calendar
-      WHERE company_id = $1 AND source = 'generated'
+  const stale = `company_id = $1 AND source = 'generated'
         AND EXTRACT(YEAR FROM event_date) = $2
         AND NOT (obligation_key = ANY($3::text[]))
-        AND obligation_type = ANY($4::text[])`,
+        AND obligation_type = ANY($4::text[])`;
+  const removed = await pool.query(
+    `DELETE FROM compliance_calendar
+      WHERE ${stale}
+        AND status NOT IN ('dismissed', 'completed')
+        AND reminders_sent = ''
+        AND linked_requirement_id IS NULL`,
+    [companyId, year, keys, REMOVABLE_TYPES]
+  );
+  // A kept row that is still open (reminders were sent) is retired as not applicable so every
+  // reader that looks at status alone stops treating it as a live deadline.
+  await pool.query(
+    `UPDATE compliance_calendar SET status = 'dismissed', updated_at = now()
+      WHERE ${stale} AND status IN ('upcoming', 'overdue')`,
     [companyId, year, keys, REMOVABLE_TYPES]
   );
   return { year, generated: specs.length, removed: removed.rowCount ?? 0 };
@@ -771,6 +785,30 @@ async function mergeLiveSpecs(
   return out;
 }
 
+/**
+ * Stored-only reads (the reminder scan): drop generated rows that the current settings no longer
+ * produce and that the sweep kept because a user had acted on them. They stay in the table as
+ * history but are neither live obligations nor reminder candidates.
+ */
+async function dropSupersededRows(
+  companyId: string,
+  rows: CalendarDbRow[],
+  today: IsoDate
+): Promise<CalendarDbRow[]> {
+  const year = Number(today.slice(0, 4));
+  const keys = new Set<string>();
+  for (const y of [year, year + 1]) {
+    for (const spec of await buildObligationSpecs(companyId, y)) keys.add(spec.key);
+  }
+  return rows.filter((row) => {
+    if (row.source !== "generated" || !row.obligation_key) return true;
+    if (!REMOVABLE_TYPES.includes(row.obligation_type ?? "")) return true;
+    const rowYear = Number(row.due.slice(0, 4));
+    if (rowYear !== year && rowYear !== year + 1) return true;
+    return keys.has(row.obligation_key);
+  });
+}
+
 function compareRows(a: CalendarDbRow, b: CalendarDbRow): number {
   if (a.due !== b.due) return a.due < b.due ? -1 : 1;
   const ak = a.obligation_key;
@@ -801,6 +839,7 @@ export async function listCalendar(
   const r = await pool.query(`${SELECT_ROWS} WHERE company_id = $1`, [companyId]);
   let rows = r.rows as CalendarDbRow[];
   if (opts.live !== false) rows = await mergeLiveSpecs(companyId, rows, today);
+  else rows = await dropSupersededRows(companyId, rows, today);
   return rows
     .filter((row) => (!opts.from || row.due >= opts.from) && (!opts.to || row.due <= opts.to))
     .sort(compareRows)
