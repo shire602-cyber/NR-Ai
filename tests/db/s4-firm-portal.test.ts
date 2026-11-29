@@ -128,7 +128,7 @@ describe("S4 VAT workpaper maker-checker uses canPrepare/canReviewFirmWorkpaper"
       expect(objects.get(filePath)?.buffer.toString()).toBe(evidence);
 
       const url = `${base}/attachments/${id}/download`;
-      expect((await unassigned.as.get(url)).status).toBe(404);
+      expect((await unassigned.as.get(url)).status).toBe(403);
       expect(reads).toEqual([]);
       const downloaded = await owner.as.get(url);
       expect(downloaded.status, downloaded.text).toBe(200);
