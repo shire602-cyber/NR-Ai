@@ -13532,5 +13532,23 @@
       "issues": ["AMOUNT_MISMATCH"]
     },
     "note": "T-023 review: Net Total with a Change line, rounding line, cash and Change 5.25: flagged"
+  },
+  {
+    "id": "t24-001",
+    "lines": ["Corner Shop", "VAT 0.00", "Net Total 47.50", "Cash 50.00"],
+    "expected": {"subtotal": 47.5, "vat": 0, "total": 47.5, "issues": ["AMOUNT_MISMATCH"]},
+    "note": "T-024: zero-VAT, cash above Net Total and no Change line: Net Total kept, flagged"
+  },
+  {
+    "id": "t24-002",
+    "lines": ["Corner Shop", "VAT 0.00", "Net Total 47.50", "Cash 50.00", "Change 2.50"],
+    "expected": {"subtotal": 47.5, "vat": 0, "total": 47.5, "issues": []},
+    "note": "T-024: zero-VAT, cash above Net Total with the Change line printed: not flagged"
+  },
+  {
+    "id": "t24-003",
+    "lines": ["Shop", "VAT 2.38", "Cash 50.00", "Card 55.00", "Change 0.00"],
+    "expected": {"subtotal": 47.62, "vat": 2.38, "total": 50, "issues": []},
+    "note": "T-024: 21 x VAT = 49.98 matches the printed Cash 50.00 within rounding: the split tender is read as 50.00"
   }
 ]

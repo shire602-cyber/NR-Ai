@@ -10,6 +10,8 @@ import {
   readTenderMinusChangeFils,
   resolveNetTotalFils,
   amountOffNetTotalFils,
+  tenderAboveNetTotalWithoutChangeFils,
+  tenderFittingVatFils,
   vatImplausibleForTotalFils,
 } from "./receipt-tender";
 import {
@@ -617,6 +619,15 @@ export function parseReceiptOcrText(
       ) {
         tenderReviewNote = `A tender or amount line is larger than Net Total ${(netFils / 100).toFixed(2)} + VAT ${readVatAmount.toFixed(2)} and no Change line is printed (a tip, delivery or service charge, rounding or a gift or loyalty card?). The Net Total was used; check the total against the receipt.`;
       }
+      // An explicit zero-VAT receipt with a tender above the Net Total and no Change line: the
+      // tender is not the total, and the change given is not printed to confirm it.
+      if (
+        vatFils === 0 &&
+        readZeroVatLines(lines)?.kind === "zero" &&
+        tenderAboveNetTotalWithoutChangeFils(lines, netFils)
+      ) {
+        tenderReviewNote = `A tender line is larger than Net Total ${(netFils / 100).toFixed(2)} on a zero-VAT receipt and no Change line is printed. The Net Total was used as the total, not the tender; check it against the receipt.`;
+      }
     } else if (readTenderMinusChangeFils(lines) === 0) {
       // (With a tender and a Change line the paid amount below is the total, not a stray "AED 200".)
       printedTotal = findFirstAmount(matchText, trailingTotalPatterns);
@@ -632,9 +643,11 @@ export function parseReceiptOcrText(
   // "Change 0.00" with a split tender (Cash 50 / Card 55): the one tender figure or sum that agrees
   // with the printed VAT (VAT = 5/105 of it) is what was paid.
   if (!total && tenderMinusChange === 0 && readVatAmount > 0 && hasChangeLine(lines)) {
-    const vatFils = Math.round(readVatAmount * 100);
-    const fits = readPaidCandidatesFils(lines).filter((p) => Math.abs(p - vatFils * 21) <= 50);
-    if (fits.length === 1) tenderMinusChange = fits[0] / 100;
+    const fit = tenderFittingVatFils(
+      Math.round(readVatAmount * 100),
+      readPaidCandidatesFils(lines)
+    );
+    if (fit !== null) tenderMinusChange = fit / 100;
   }
   const readTotal = total || tenderMinusChange || findLargestLikelyAmount(lines);
   if (
