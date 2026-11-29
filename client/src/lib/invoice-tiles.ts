@@ -4,6 +4,7 @@
  * Paid show document totals in base currency.
  */
 import { invoiceDisplayStatus, type InvoiceListItem } from "@shared/invoice-balance";
+import { overdueDaysFor } from "./invoice-overdue";
 
 export type InvoiceTileKey = "draft" | "open" | "overdue" | "paid";
 export interface InvoiceTile {
@@ -15,13 +16,21 @@ export interface InvoiceTile {
 const docBase = (inv: InvoiceListItem) => Number(inv.baseCurrencyAmount ?? inv.total ?? 0);
 const owedBase = (inv: InvoiceListItem) => Number(inv.openBalanceBase ?? 0);
 
-export function computeInvoiceTiles(all: InvoiceListItem[], today: Date): InvoiceTile[] {
+/**
+ * `today` is the Dubai day key (`uaeToday()`), the rule the overdue badge uses (`overdueDaysFor`).
+ * A Date is still accepted and compared as an instant.
+ */
+export function computeInvoiceTiles(all: InvoiceListItem[], today: Date | string): InvoiceTile[] {
   const live = all.filter((inv) => Number(inv.total) >= 0);
   const draft = live.filter((inv) => inv.status === "draft");
   const open = live.filter(
     (inv) => (inv.status === "sent" || inv.status === "partial") && owedBase(inv) > 0
   );
-  const overdue = open.filter((inv) => inv.dueDate && new Date(inv.dueDate) < today);
+  const overdue = open.filter((inv) =>
+    typeof today === "string"
+      ? Boolean(inv.dueDate) && overdueDaysFor(inv.dueDate!, today) > 0
+      : inv.dueDate && new Date(inv.dueDate) < today
+  );
   // Credited invoices (settled by credit notes, nothing received) are not "paid" revenue cash.
   const paid = live.filter((inv) => invoiceDisplayStatus(inv) === "paid");
   const sum = (rows: InvoiceListItem[], f: (i: InvoiceListItem) => number) =>

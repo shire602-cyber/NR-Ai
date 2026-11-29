@@ -375,6 +375,117 @@ export const growthSyncFailures = pgTable(
 );
 export type GrowthSyncFailure = typeof growthSyncFailures.$inferSelect;
 
+// ─── C4: founder growth dashboard inputs ───────────────────────────────────────────────────────
+// Plan versions are immutable (DB triggers reject UPDATE/DELETE, migration 0164): a revision is a
+// new version, never an overwrite. No prices or AED amounts live in these tables.
+
+/** One immutable plan version. label = original_budget | revised_forecast; version counts per label. */
+export const growthPlanVersions = pgTable(
+  "growth_plan_versions",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    label: text("label").notNull(),
+    version: integer("version").notNull(),
+    note: text("note"),
+    createdBy: uuid("created_by"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    labelVersionUnique: uniqueIndex("uniq_growth_plan_versions_label_version").on(
+      table.label,
+      table.version
+    ),
+  })
+);
+export type GrowthPlanVersion = typeof growthPlanVersions.$inferSelect;
+
+/** Monthly gross target per channel plus the loss budget (channel `all` = loss not split by channel). */
+export const growthPlanTargets = pgTable(
+  "growth_plan_targets",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    planVersionId: uuid("plan_version_id")
+      .notNull()
+      .references(() => growthPlanVersions.id),
+    /** Denormalised copy of the version label (original_budget | revised_forecast). */
+    planLabel: text("plan_label").notNull(),
+    /** YYYY-MM (Asia/Dubai calendar month). */
+    month: text("month").notNull(),
+    /** partner | abc_nr | direct | inbound | all */
+    channel: text("channel").notNull(),
+    grossTarget: integer("gross_target").notNull().default(0),
+    lossBudget: integer("loss_budget").notNull().default(0),
+    createdBy: uuid("created_by"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    cellUnique: uniqueIndex("uniq_growth_plan_targets_cell").on(
+      table.planVersionId,
+      table.month,
+      table.channel
+    ),
+    monthIdx: index("idx_growth_plan_targets_month").on(table.planLabel, table.month),
+  })
+);
+export type GrowthPlanTarget = typeof growthPlanTargets.$inferSelect;
+
+/** Optional per-month available staff hours for a plan version (no row = not provided). */
+export const growthPlanCapacity = pgTable(
+  "growth_plan_capacity",
+  {
+    planVersionId: uuid("plan_version_id")
+      .notNull()
+      .references(() => growthPlanVersions.id),
+    month: text("month").notNull(),
+    availableStaffHours: integer("available_staff_hours"),
+    createdBy: uuid("created_by"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    cellUnique: uniqueIndex("uniq_growth_plan_capacity_cell").on(table.planVersionId, table.month),
+  })
+);
+
+/** Acquisition channel of a legal entity (admin-set). Absent row = unattributed, never guessed. */
+export const growthEntityChannels = pgTable("growth_entity_channels", {
+  companyId: uuid("company_id")
+    .primaryKey()
+    .references(() => companies.id, { onDelete: "cascade" }),
+  /** partner | abc_nr | direct | inbound */
+  channel: text("channel").notNull(),
+  sourceRef: text("source_ref"),
+  setBy: uuid("set_by").references(() => users.id, { onDelete: "set null" }),
+  setAt: timestamp("set_at").defaultNow().notNull(),
+});
+export type GrowthEntityChannel = typeof growthEntityChannels.$inferSelect;
+
+/** Frozen month-end founder rows. Append-only; revision n+1 supersedes n for display, never rewrites it. */
+export const growthMonthSnapshots = pgTable(
+  "growth_month_snapshots",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    month: text("month").notNull(),
+    revision: integer("revision").notNull(),
+    payload: jsonb("payload").notNull(),
+    createdBy: uuid("created_by"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    reason: text("reason"),
+  },
+  (table) => ({
+    monthRevisionUnique: uniqueIndex("uniq_growth_month_snapshots_month_revision").on(
+      table.month,
+      table.revision
+    ),
+  })
+);
+export type GrowthMonthSnapshot = typeof growthMonthSnapshots.$inferSelect;
+
 // ===========================
 // C3: accountable acquisition tasks
 // ===========================

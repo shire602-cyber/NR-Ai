@@ -88,6 +88,7 @@
   "portal.quoteStatus.declined": "Declined",
   "portal.quoteStatus.converted": "Invoiced",
   "portal.quoteStatus.sent": "Awaiting your answer",
+  "portal.quoteStatus.expired": "Expired",
   "portal.quotes": "Quotes",
   "portal.reference": "Reference",
   "portal.requiresExternal": "Provider not set up",

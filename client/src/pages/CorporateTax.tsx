@@ -1,4 +1,5 @@
 import { T } from "@/components/layout/T";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import {
   buildDraftBody,
   isEmptyCalculation,
@@ -21,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { DatePicker } from "@/components/ui/date-picker";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { uaeToday } from "@shared/uae-date";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -320,20 +322,20 @@ export default function CorporateTax() {
   // Calculator state: defaults to the company's fiscal year (X4/J3), not 1 Jan - 31 Dec.
   const fyStartMonth = (company as { fiscalYearStartMonth?: number } | null | undefined)
     ?.fiscalYearStartMonth;
-  const defaultFy = fiscalYearContaining(fyStartMonth);
+  const defaultFy = fiscalYearContaining(fyStartMonth, uaeTodayAsLocalDate());
   const [periodStart, setPeriodStart] = useState(defaultFy.start);
   const [periodEnd, setPeriodEnd] = useState(defaultFy.end);
   const periodTouched = useRef(false);
   useEffect(() => {
     if (periodTouched.current) return;
-    const fy = fiscalYearContaining(fyStartMonth);
+    const fy = fiscalYearContaining(fyStartMonth, uaeTodayAsLocalDate());
     setPeriodStart(fy.start);
     setPeriodEnd(fy.end);
   }, [fyStartMonth]);
 
   // "Record as filed" dialog (X4/J3): confirmation, EmaraTax reference and filing date,
   // and an audited soft-lock override reason when the provision lands in a closed period.
-  const todayIso = new Date().toISOString().slice(0, 10);
+  const todayIso = uaeToday();
   const [fileTarget, setFileTarget] = useState<CorporateTaxReturn | null>(null);
   const [filingReference, setFilingReference] = useState("");
   const [filedOn, setFiledOn] = useState(todayIso);

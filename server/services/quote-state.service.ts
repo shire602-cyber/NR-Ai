@@ -16,6 +16,7 @@
  */
 import { and, eq, inArray } from "drizzle-orm";
 import { db } from "../db";
+import { isDueDayPast } from "../../shared/uae-date";
 import { DomainError } from "../errors";
 import { has, provide } from "../platform/service-registry";
 import { portalQuoteResponses, quotes, type Quote } from "../../shared/schema";
@@ -105,8 +106,6 @@ export interface QuoteResponseInput {
   now?: Date;
 }
 
-const DAY_MS = 86_400_000;
-
 /** The customer's portal answer (see header). Returns the updated quote. */
 export async function respondToQuote(input: QuoteResponseInput): Promise<Quote> {
   const now = input.now ?? new Date();
@@ -126,7 +125,8 @@ export async function respondToQuote(input: QuoteResponseInput): Promise<Quote> 
     if (q.status !== "sent") {
       throw new DomainError("QUOTE_NOT_OPEN", 409, undefined, "This quote cannot be answered");
     }
-    if (q.expiryDate && new Date(q.expiryDate).getTime() < now.getTime() - DAY_MS) {
+    // Valid through the whole Dubai expiry day: expired once that day is before the Dubai today.
+    if (q.expiryDate && isDueDayPast(q.expiryDate, now)) {
       throw new DomainError("QUOTE_EXPIRED", 409, undefined, "This quote has expired");
     }
     let updated: Quote;

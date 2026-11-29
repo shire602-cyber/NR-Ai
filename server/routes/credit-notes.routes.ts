@@ -18,7 +18,7 @@ import { DomainError } from "../errors";
 import { storage } from "../storage";
 import type { Invoice, InvoiceLine } from "../../shared/schema";
 import { renderCreditNotePdf } from "../services/credit-note-pdf";
-import { salesLinesSchema } from "../../shared/validators/invoices";
+import { creditLinesSchema } from "../../shared/validators/invoices";
 import { zDate, zText, zUuid } from "../../shared/validators/primitives";
 import {
   createDraftCreditNote,
@@ -105,7 +105,7 @@ async function creditNoteForUser(userId: string, id: string) {
 const standaloneCreditNoteSchema = z
   .object({
     invoiceId: zUuid,
-    lines: salesLinesSchema.optional(),
+    lines: creditLinesSchema.optional(),
     restock: z.boolean().optional(),
     reason: zText(500).optional(),
     date: zDate.optional(),

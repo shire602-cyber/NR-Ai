@@ -222,6 +222,11 @@ describe("S5 backup manifest + snapshot (unit)", () => {
       "growth_baseline_entities",
       "growth_entity_activations",
       "growth_company_classifications",
+      "growth_plan_versions",
+      "growth_plan_targets",
+      "growth_plan_capacity",
+      "growth_entity_channels",
+      "growth_month_snapshots",
       "growth_tasks",
       "growth_task_events",
     ]) {

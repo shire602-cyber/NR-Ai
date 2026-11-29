@@ -1,3 +1,4 @@
+import { uaeToday } from "@shared/uae-date";
 import { errorHeading } from "@/lib/error-heading";
 import { useContext, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
@@ -113,10 +114,10 @@ export function SettlementTab({ companyId }: { companyId: string }) {
   const [payNowAccount, setPayNowAccount] = useState("");
   const [paying, setPaying] = useState<SettlementRow | null>(null);
   const [payAccount, setPayAccount] = useState("");
-  const [payDate, setPayDate] = useState(new Date().toISOString().slice(0, 10));
+  const [payDate, setPayDate] = useState(uaeToday());
   const [form, setForm] = useState({
     employeeId: "",
-    terminationDate: new Date().toISOString().slice(0, 10),
+    terminationDate: uaeToday(),
     reason: "",
     noticeDaysInLieu: "0",
     leaveEncashmentDays: "",
@@ -381,7 +382,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
                           onClick={() => {
                             setPaying(s);
                             setPayAccount("");
-                            setPayDate(new Date().toISOString().slice(0, 10));
+                            setPayDate(uaeToday());
                           }}
                         >
                           <Wallet className="me-1.5 h-4 w-4" aria-hidden />

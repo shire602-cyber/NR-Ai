@@ -36,7 +36,7 @@ export function PlanPrice({
   amount: number;
   className?: string;
   inverse?: boolean;
-  /** "yearly" labels the figure "per year" (the year's price, 10 × monthly). */
+  /** "yearly" labels the figure "per year" (the plan's explicit yearly price). */
   cycle?: BillingCycle;
 }) {
   const { t, locale } = useTranslation();
@@ -106,10 +106,7 @@ export function PlanCard({
     plan.cta === "contact" ? (
       <>
         <Button asChild variant="outline" className={cn("h-10 w-full", featured && "border-0")}>
-          <a
-            href={planContactHref(name)}
-            data-testid={`button-plan-${plan.id}`}
-          >
+          <a href={planContactHref(name)} data-testid={`button-plan-${plan.id}`}>
             {t["marketing.pricingTalkToUs"]}
           </a>
         </Button>
@@ -144,15 +141,17 @@ export function PlanCard({
       data-testid={`card-plan-${plan.id}`}
     >
       {/* Every card reserves the caption row so names and prices align across the row. */}
-      {showFeaturedCaption && <p
-        className={cn(
-          "mb-2 min-h-4 text-caption font-semibold uppercase tracking-[0.08em] text-brand-300 rtl:normal-case rtl:tracking-normal",
-          !featured && "max-[719px]:hidden"
-        )}
-        aria-hidden={featured ? undefined : true}
-      >
-        {featured ? t["marketing.pricingMostPopular"] : null}
-      </p>}
+      {showFeaturedCaption && (
+        <p
+          className={cn(
+            "mb-2 min-h-4 text-caption font-semibold uppercase tracking-[0.08em] text-brand-300 rtl:normal-case rtl:tracking-normal",
+            !featured && "max-[719px]:hidden"
+          )}
+          aria-hidden={featured ? undefined : true}
+        >
+          {featured ? t["marketing.pricingMostPopular"] : null}
+        </p>
+      )}
       <Heading className="text-[0.9375rem] font-semibold leading-[1.375rem]">{name}</Heading>
       <p
         className={cn(

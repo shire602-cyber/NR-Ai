@@ -1,3 +1,4 @@
+import { uaeToday } from "@shared/uae-date";
 import { errorHeading } from "@/lib/error-heading";
 import { translateNow } from "@/lib/i18n";
 import { useContext, useState } from "react";
@@ -309,7 +310,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         disabled={readOnly || e.status === "terminated"}
         onClick={() => {
           setTerminating(e);
-          setTermDate(new Date().toISOString().slice(0, 10));
+          setTermDate(uaeToday());
           setTermReason("");
         }}
       >

@@ -23,6 +23,7 @@ import { sharedInvoicePayment, publicBaseUrl } from "../services/payments";
 import { logPortalAccess } from "../services/portal-access.service";
 import { db } from "../db";
 import { invoiceOpenFils } from "../services/invoice-posting.service";
+import { isDueDayPast } from "../../shared/uae-date";
 import { recordInvoiceView } from "../services/invoice-activity.service";
 import { getCustomerEInvoiceOutcome } from "../services/einvoice/customer-outcome";
 
@@ -214,7 +215,7 @@ export function registerInvoiceShareRoutes(app: Express) {
                 ? "paid"
                 : Number(pdfOpts.amountPaid ?? 0) > 0
                   ? "partially_paid"
-                  : invoice.dueDate && new Date(invoice.dueDate) < new Date()
+                  : isDueDayPast(invoice.dueDate)
                     ? "overdue"
                     : "unpaid",
         },
