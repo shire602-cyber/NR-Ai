@@ -255,6 +255,8 @@ jobs:
       # NODE_ENV=development (fail open). Start a second server on its own port with the flag set,
       # against the same database, and point the script at it.
       - name: Expired trial read-only flow
+        # Independent of the RTL crawl: still runs (and reports) when that step failed.
+        if: ${{ !cancelled() }}
         env:
           BILLING_ENFORCEMENT: "true"
         run: |
@@ -278,6 +280,9 @@ jobs:
         with:
           name: e2e-failure-screenshots
           path: tests/e2e/.artifacts/
+          # The directory is hidden (.artifacts); upload-artifact skips hidden paths by default,
+          # so earlier failures uploaded nothing.
+          include-hidden-files: true
           if-no-files-found: ignore
 
   boot-and-perf:
