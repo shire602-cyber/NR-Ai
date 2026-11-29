@@ -29,7 +29,7 @@ export function handlePostAiCategorize({ getAI }: Pick<AiHandlerContext, "getAI"
       // Verify company access
       const hasAccess = await storage.hasCompanyAccess(userId, validated.companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       // Phase 2: Try internal classifier first. Only fall through to OpenAI when
@@ -270,7 +270,7 @@ export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "g
       // Verify company access
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       const accounts = await storage.getAccountsByCompanyId(companyId);
