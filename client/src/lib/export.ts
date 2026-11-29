@@ -1524,7 +1524,11 @@ export function prepareConsolidatedStatementsForExport(report: any): ExportData[
       ],
       rows: [
         { metric: "Period", value: report?.periodLabel ?? "" },
-        { metric: "Currency", value: report?.currency ?? "AED" },
+        {
+          metric: "Currency",
+          value:
+            report?.totalsTranslated === false ? "Mixed currencies" : (report?.currency ?? "AED"),
+        },
         { metric: "Basis", value: report?.consolidationBasis ?? "" },
         { metric: "Entities available", value: report?.entityCount ?? 0 },
         { metric: "Entities included", value: report?.loadedEntityCount ?? 0 },
@@ -1535,18 +1539,36 @@ export function prepareConsolidatedStatementsForExport(report: any): ExportData[
         ...(report?.totalsTranslated === false
           ? [{ metric: "Totals", value: report?.totalsNotice ?? "" }]
           : [
-              { metric: "Revenue (AED)", value: formatExportAmount(report?.totalRevenue) },
-              { metric: "Expenses (AED)", value: formatExportAmount(report?.totalExpenses) },
-              { metric: "Net profit (AED)", value: formatExportAmount(report?.netProfit) },
               {
-                metric: "Prior net profit (AED)",
+                metric: `Revenue (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.totalRevenue),
+              },
+              {
+                metric: `Expenses (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.totalExpenses),
+              },
+              {
+                metric: `Net profit (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.netProfit),
+              },
+              {
+                metric: `Prior net profit (${report?.currency ?? "AED"})`,
                 value: formatExportAmount(report?.previousNetProfit),
               },
-              { metric: "Assets (AED)", value: formatExportAmount(report?.totalAssets) },
-              { metric: "Liabilities (AED)", value: formatExportAmount(report?.totalLiabilities) },
-              { metric: "Equity (AED)", value: formatExportAmount(report?.totalEquity) },
               {
-                metric: "Balance difference (AED)",
+                metric: `Assets (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.totalAssets),
+              },
+              {
+                metric: `Liabilities (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.totalLiabilities),
+              },
+              {
+                metric: `Equity (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.totalEquity),
+              },
+              {
+                metric: `Balance difference (${report?.currency ?? "AED"})`,
                 value: formatExportAmount(report?.balanceDifference),
               },
             ]),
@@ -1560,14 +1582,14 @@ export function prepareConsolidatedStatementsForExport(report: any): ExportData[
         { header: "Company", key: "companyName", width: 30 },
         { header: "Type", key: "companyType", width: 18 },
         { header: "Currency", key: "baseCurrency", width: 12 },
-        { header: "Revenue (AED)", key: "revenue", width: 18 },
-        { header: "Expenses (AED)", key: "expenses", width: 18 },
-        { header: "Net Profit (AED)", key: "netProfit", width: 18 },
-        { header: "Prior Net Profit (AED)", key: "previousNetProfit", width: 22 },
-        { header: "Assets (AED)", key: "assets", width: 18 },
-        { header: "Liabilities (AED)", key: "liabilities", width: 18 },
-        { header: "Equity (AED)", key: "equity", width: 18 },
-        { header: "Balance Difference (AED)", key: "balanceDifference", width: 24 },
+        { header: "Revenue", key: "revenue", width: 18 },
+        { header: "Expenses", key: "expenses", width: 18 },
+        { header: "Net Profit", key: "netProfit", width: 18 },
+        { header: "Prior Net Profit", key: "previousNetProfit", width: 22 },
+        { header: "Assets", key: "assets", width: 18 },
+        { header: "Liabilities", key: "liabilities", width: 18 },
+        { header: "Equity", key: "equity", width: 18 },
+        { header: "Balance Difference", key: "balanceDifference", width: 24 },
         { header: "Status", key: "statusLabel", width: 20 },
         { header: "Review", key: "reviewReason", width: 56 },
       ],

@@ -23,9 +23,10 @@ import {
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, gte, lte, inArray, count, sum, max, not, desc } from "drizzle-orm";
+import { eq, and, inArray, count, sum, max, desc } from "drizzle-orm";
 import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
+import { computeVat201 } from "../tax/vat-engine";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
 import { isUaeVatRateFraction } from "../../shared/vat-classification";
 import { createLogger } from "../config/logger";
@@ -340,6 +341,26 @@ router.post(
   })
 );
 
+const VAT_QUEUE_CONCURRENCY = 5;
+
+/** Maps `items` with at most `limit` workers in flight, keeping input order. */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 // ─── POST /api/firm/bulk/vat-queue ────────────────────────────────────────────
 
 router.post(
@@ -354,39 +375,15 @@ router.post(
       ? await db.select().from(companies).where(inArray(companies.id, targetIds))
       : [];
 
-    // Restrict aggregation to the requested (default: current) quarter so the
-    // queue reflects only the live VAT period rather than all-time totals.
+    // Figures come only from the VAT 201 engine (credit notes, bad-debt relief, zero-rated, exempt,
+    // out-of-scope, reverse charge and tax-point rules), for the requested (default: current) quarter.
     const resolved = resolveBulkPeriod(scope.period);
     const period = resolved.label;
-    const periodStart = new Date(`${resolved.start}T00:00:00`);
-    const periodEnd = new Date(`${resolved.end}T23:59:59`);
 
-    const queue = await Promise.all(
-      clientCompanies.map(async (company) => {
-        const [salesRow] = await db
-          .select({ total: sum(invoices.subtotal), vat: sum(invoices.vatAmount) })
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.companyId, company.id),
-              gte(invoices.date, periodStart),
-              lte(invoices.date, periodEnd),
-              not(inArray(invoices.status, ["draft", "void", "cancelled"]))
-            )
-          );
-
-        const [purchasesRow] = await db
-          .select({ total: sum(receipts.amount), vat: sum(receipts.vatAmount) })
-          .from(receipts)
-          .where(
-            and(
-              eq(receipts.companyId, company.id),
-              eq(receipts.posted, true),
-              gte(receipts.date, periodStart),
-              lte(receipts.date, periodEnd)
-            )
-          );
-
+    const queue = await mapWithConcurrency(
+      clientCompanies,
+      VAT_QUEUE_CONCURRENCY,
+      async (company) => {
         const [latestVat] = await db
           .select({ status: vatReturns.status })
           .from(vatReturns)
@@ -394,23 +391,50 @@ router.post(
           .orderBy(desc(vatReturns.periodEnd))
           .limit(1);
 
-        const totalSales = Number(salesRow?.total ?? 0);
-        const totalPurchases = Number(purchasesRow?.total ?? 0);
-        const salesVat = Number(salesRow?.vat ?? 0);
-        const purchasesVat = Number(purchasesRow?.vat ?? 0);
-        const vatPayable = Math.max(0, salesVat - purchasesVat);
-
-        return {
+        const row = {
           companyId: company.id,
           companyName: company.name,
           trn: company.trnVatNumber ?? "N/A",
           period,
-          totalSales,
-          totalPurchases,
-          vatPayable,
+          // null = the engine could not compute it: never shown as 0 and never summed.
+          totalSales: null as number | null,
+          totalPurchases: null as number | null,
+          vatPayable: null as number | null,
           status: (latestVat?.status ?? "draft") as string,
+          complete: false,
+          issues: [] as string[],
         };
-      })
+        try {
+          // One client's engine failure must not fail the whole queue: it is flagged incomplete.
+          const vat = await computeVat201({
+            companyId: company.id,
+            from: resolved.start,
+            to: resolved.end,
+            allowIncomplete: true,
+            includeGroup: false,
+          });
+          // AED amounts: sales = supplies made (boxes 1a-1g, 2, 4, 5: box 8 less the reverse-charge
+          // and import boxes 3, 6, 7), purchases = box 9 expenses, payable = signed box 14
+          // (negative is a refund position, never floored).
+          const b = vat.boxes;
+          row.totalSales =
+            b.box8TotalAmount -
+            b.box3ReverseChargeAmount -
+            b.box6ImportsAmount -
+            b.box7ImportsAdjAmount;
+          row.totalPurchases = b.box9ExpensesAmount;
+          row.vatPayable = vat.boxes.box14PayableTax;
+          row.complete = vat.complete;
+          row.issues = vat.issues.map((i) => i.code);
+        } catch (err) {
+          log.error(
+            { companyId: company.id, err: errorMessage(err) },
+            "bulk vat-queue: VAT 201 computation failed"
+          );
+          row.issues = ["VAT_COMPUTE_FAILED"];
+        }
+        return row;
+      }
     );
 
     res.json(queue);

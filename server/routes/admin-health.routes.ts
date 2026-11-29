@@ -14,6 +14,7 @@ import { authMiddleware, adminMiddleware, optionalAuthUser } from "../middleware
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
 import { getPoolStats, pingDb, pool } from "../db";
+import { activeProviderName } from "../outbox/providers";
 import { monitoringConfigured, monitoringDsnIgnored } from "../services/monitoring";
 import { ssoStatus } from "./auth.routes";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -382,6 +383,16 @@ export function createHealthHandler(environment: string) {
       return;
     }
     const mem = process.memoryUsage();
+    // Outbox rows stuck without a provider (T-072). A failed count must not fail the health check.
+    let blockedNoProvider: number | null = null;
+    try {
+      const r = await pool.query(
+        "SELECT count(*)::int AS n FROM email_outbox WHERE status = 'blocked_no_provider'"
+      );
+      blockedNoProvider = Number(r.rows[0]?.n ?? 0);
+    } catch {
+      blockedNoProvider = null;
+    }
     res.status(code).json({
       status,
       timestamp: new Date().toISOString(),
@@ -400,6 +411,8 @@ export function createHealthHandler(environment: string) {
         databaseLatencyMs: ping.latencyMs,
         databaseError: ping.error,
         pool: getPoolStats(),
+        emailProvider: activeProviderName() ?? "none",
+        emailBlockedNoProvider: blockedNoProvider,
         errorTracking: monitoringConfigured() ? "configured" : "logs-only",
         errorTrackingNote: monitoringDsnIgnored()
           ? "DSN is set but no error forwarder is wired; errors are logged only"

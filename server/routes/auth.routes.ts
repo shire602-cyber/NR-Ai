@@ -80,7 +80,7 @@ import {
   signupPlanFields,
   type SignupPlanChoice,
 } from "../../shared/validators/plans";
-import { recordSignupReferral } from "../services/referral-signup";
+import { activateReferralsOnVerification, recordSignupReferral } from "../services/referral-signup";
 import { freezeTrialEnd, recordPlanChoice } from "../services/billing/plan-choice";
 import { getCapability } from "../../shared/capabilities";
 import type { User } from "../../shared/schema";
@@ -1558,6 +1558,7 @@ export function registerAuthRoutes(app: Express): void {
         });
       }
       await auditSecurityEvent(req, "auth.email_verified", result.userId, {});
+      await activateReferralsOnVerification({ id: result.userId });
       res.json({ verified: true });
     })
   );

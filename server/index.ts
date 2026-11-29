@@ -15,6 +15,7 @@ import type { Server as IoServer } from "socket.io";
 import { createApp } from "./app";
 import { validateEnv, isDevelopment } from "./config/env";
 import { createLogger } from "./config/logger";
+import { activeProviderName } from "./outbox/providers";
 import { logBillingEnforcementStatus } from "./middleware/featureGate";
 import { initSocketServer } from "./services/socket.service";
 import { setupVite, serveStatic } from "./vite";
@@ -177,6 +178,16 @@ async function bootstrap() {
     log.info(`✓ Database: ${env.DATABASE_URL ? "Connected" : "Not configured"}`);
     log.info(`✓ AI: ${env.OPENAI_API_KEY ? "Configured" : "Not configured"}`);
     logBillingEnforcementStatus();
+    const emailProvider = activeProviderName();
+    if (emailProvider) {
+      log.info(`✓ Email provider: ${emailProvider}`);
+    } else if (env.NODE_ENV === "production") {
+      log.error(
+        "No email provider configured (set RESEND_API_KEY, or SMTP_HOST, SMTP_USER and SMTP_PASS): verification, password-reset, portal-OTP and report emails will be blocked (blocked_no_provider)"
+      );
+    } else {
+      log.info("Email provider: none (emails stay blocked_no_provider)");
+    }
     // W4-C: e-invoice XSD + PINT AE schematron ship in server/assets/einvoice
     // (copied into the image with server/assets). Without them validation
     // reports `available: false` for those layers, so say so at boot.

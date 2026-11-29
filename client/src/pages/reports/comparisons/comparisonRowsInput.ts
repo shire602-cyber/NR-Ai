@@ -91,13 +91,15 @@ export interface ComparisonRowsInput {
   };
   /** consolidatedStatementsReport.currentComparisonExpenses, consolidatedStatementsReport.currentComparisonNetProfit, consolidatedStatementsReport.currentComparisonRevenue, consolidatedStatementsReport.previousExpenses, consolidatedStatementsReport.previousNetProfit, consolidatedStatementsReport.previousRevenue, consolidatedStatementsReport.reviewCount */
   consolidatedStatementsReport: {
-    currentComparisonExpenses: number;
-    currentComparisonNetProfit: number;
-    currentComparisonRevenue: number;
-    previousExpenses: number;
-    previousNetProfit: number;
-    previousRevenue: number;
+    currentComparisonExpenses: number | null;
+    currentComparisonNetProfit: number | null;
+    currentComparisonRevenue: number | null;
+    previousExpenses: number | null;
+    previousNetProfit: number | null;
+    previousRevenue: number | null;
     reviewCount: number;
+    totalsTranslated: boolean;
+    currency: string;
   };
   /** serverGroupConsolidation */
   serverGroupConsolidation: {
