@@ -2,6 +2,7 @@
 // Part of the shared/schema.ts barrel (R20-09); import from "@shared/schema".
 
 import {
+  type AnyPgColumn,
   boolean,
   index,
   integer,
@@ -41,9 +42,13 @@ export const firmStaffAssignments = pgTable(
     // Role this staff member plays for the assigned client (e.g. accountant | reviewer | manager).
     // Phase 6 added this column so workload analytics can group by responsibility, not just assignment.
     role: text("role").notNull().default("accountant"),
+    // B1: the practice the assignment belongs to. Null only for rows older than the column; a DB
+    // trigger requires an external practice to list the user and hold an active link to the client.
+    firmId: uuid("firm_id").references((): AnyPgColumn => firms.id, { onDelete: "cascade" }),
     assignedAt: timestamp("assigned_at").defaultNow().notNull(),
   },
   (table) => ({
+    firmClientIdx: index("idx_firm_staff_assignments_firm").on(table.firmId, table.companyId),
     userCompanyUnique: unique().on(table.userId, table.companyId),
     userIdIdx: index("idx_firm_staff_assignments_user_id").on(table.userId),
     companyIdIdx: index("idx_firm_staff_assignments_company_id").on(table.companyId),
@@ -84,7 +89,7 @@ export const firms = pgTable("firms", {
 });
 export type Firm = typeof firms.$inferSelect;
 
-/** One firm per user; role is one of shared/access.ts FIRM_ROLES. */
+/** A person may sit on several rosters (one row per firm); role is one of shared/access.ts FIRM_ROLES. */
 export const firmMembers = pgTable(
   "firm_members",
   {
@@ -103,7 +108,8 @@ export const firmMembers = pgTable(
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
   (table) => ({
-    userUnique: uniqueIndex("uniq_firm_members_user").on(table.userId),
+    firmUserUnique: uniqueIndex("uniq_firm_members_firm_user").on(table.firmId, table.userId),
+    userIdx: index("idx_firm_members_user").on(table.userId),
     firmIdx: index("idx_firm_members_firm").on(table.firmId),
   })
 );
@@ -133,6 +139,15 @@ export const firmClientLinks = pgTable(
     revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
     revokedAt: timestamp("revoked_at"),
     revokeReason: text("revoke_reason"),
+    /** B1: what the practice may do in the books: view | bookkeeping | full (caps staff company roles). */
+    accessLevel: text("access_level").notNull().default("full"),
+    /** B1: firm_managed | owner_approval (each staff member needs the client owner's approval). */
+    staffApproval: text("staff_approval").notNull().default("firm_managed"),
+    /** B1: access window. Outside it the link grants nothing (null = open ended). */
+    startsAt: timestamp("starts_at"),
+    endsAt: timestamp("ends_at"),
+    /** B1: a pending invitation cannot be accepted after this instant. */
+    inviteExpiresAt: timestamp("invite_expires_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
@@ -166,6 +181,7 @@ export const firmCompanyGrants = pgTable(
   },
   (table) => ({
     membershipIdx: index("idx_firm_company_grants_membership").on(table.membershipId),
+    userCompanyIdx: index("idx_firm_company_grants_user_company").on(table.userId, table.companyId),
     grantUnique: uniqueIndex("uniq_firm_company_grants").on(
       table.firmId,
       table.userId,
@@ -173,6 +189,71 @@ export const firmCompanyGrants = pgTable(
     ),
   })
 );
+
+/** B1: the client owner approves each external staff member before any access exists. */
+export const firmStaffAccessRequests = pgTable(
+  "firm_staff_access_requests",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    firmId: uuid("firm_id")
+      .notNull()
+      .references(() => firms.id, { onDelete: "cascade" }),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    linkId: uuid("link_id")
+      .notNull()
+      .references(() => firmClientLinks.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    role: text("role").notNull().default("accountant"),
+    status: text("status").notNull().default("requested"), // requested | approved | rejected | cancelled
+    requestedBy: uuid("requested_by").references(() => users.id, { onDelete: "set null" }),
+    requestedAt: timestamp("requested_at").defaultNow().notNull(),
+    decidedBy: uuid("decided_by").references(() => users.id, { onDelete: "set null" }),
+    decidedAt: timestamp("decided_at"),
+    decisionNote: text("decision_note"),
+  },
+  (table) => ({
+    openUnique: uniqueIndex("uniq_firm_staff_access_requests_open")
+      .on(table.firmId, table.companyId, table.userId)
+      .where(sql`status = 'requested'`),
+    companyIdx: index("idx_firm_staff_access_requests_company").on(table.companyId, table.status),
+  })
+);
+export type FirmStaffAccessRequest = typeof firmStaffAccessRequests.$inferSelect;
+
+/** B1: invitation of an existing person to a practice roster; accepted with their own account. */
+export const firmMemberInvitations = pgTable(
+  "firm_member_invitations",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    firmId: uuid("firm_id")
+      .notNull()
+      .references(() => firms.id, { onDelete: "cascade" }),
+    inviteeEmail: text("invitee_email").notNull(),
+    role: text("role").notNull(),
+    status: text("status").notNull().default("invited"), // invited | accepted | declined | revoked
+    invitedBy: uuid("invited_by").references(() => users.id, { onDelete: "set null" }),
+    invitedAt: timestamp("invited_at").defaultNow().notNull(),
+    expiresAt: timestamp("expires_at").notNull(),
+    acceptedBy: uuid("accepted_by").references(() => users.id, { onDelete: "set null" }),
+    acceptedAt: timestamp("accepted_at"),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+    revokedAt: timestamp("revoked_at"),
+  },
+  (table) => ({
+    openUnique: uniqueIndex("uniq_firm_member_invitations_open")
+      .on(table.firmId, sql`lower(${table.inviteeEmail})`)
+      .where(sql`status = 'invited'`),
+  })
+);
+export type FirmMemberInvitation = typeof firmMemberInvitations.$inferSelect;
 
 export const firmTaskTemplates = pgTable(
   "firm_task_templates",

@@ -57,6 +57,8 @@ export const BACKUP_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   company_security_policies: "access control: company MFA requirements remain in effect",
   firm_client_links: "access control: firm links follow the current client relationship",
   firm_company_grants: "access control: firm grants follow current staff access",
+  firm_staff_access_requests:
+    "access control: client-owner approvals of practice staff must not be revived by a restore",
   invitations: "access control",
   company_invitations: "access control",
   api_keys: "credentials: a restore must never revive a revoked key",
