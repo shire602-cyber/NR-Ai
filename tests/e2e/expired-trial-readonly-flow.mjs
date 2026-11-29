@@ -90,10 +90,13 @@ try {
     const browserLog = [];
     page.on("console", (message) => browserLog.push(`${message.type()}: ${message.text()}`));
     page.on("pageerror", (error) => browserLog.push(`pageerror: ${error.message}`));
+    page.on("response", (response) => {
+      if (response.status() >= 400) browserLog.push(`${response.status()} ${response.url()}`);
+    });
     await page.goto(new URL("/login", base).href);
     await page
       .getByTestId("input-email")
-      .waitFor({ timeout: 180_000 })
+      .waitFor({ timeout: 60_000 })
       .catch(async (error) => {
         // Leave evidence in the CI log: where the page ended up and what it printed.
         console.error(`Login form missing at ${page.url()}\n${browserLog.slice(-20).join("\n")}`);

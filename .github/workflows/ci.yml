@@ -259,6 +259,9 @@ jobs:
         if: ${{ !cancelled() }}
         env:
           BILLING_ENFORCEMENT: "true"
+          # Dev builds only allow the browser origins on ports 5000/5173/3000 (security.ts);
+          # without this the app's module requests from :5002 are refused with 403.
+          CORS_ORIGIN: http://127.0.0.1:5002
         run: |
           PORT=5002 npm run dev > /tmp/server-billing.log 2>&1 &
           for i in $(seq 1 60); do
