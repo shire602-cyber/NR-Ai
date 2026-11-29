@@ -19,6 +19,19 @@ vi.mock("../../server/tax/vat-engine", async (importOriginal) => {
   };
 });
 
+// Counts the filing-scope closure reads the queue makes (T-085: one per row, not one per return).
+const closureCalls = vi.hoisted(() => ({ n: 0 }));
+vi.mock("../../server/ledger/vat-lock", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../server/ledger/vat-lock")>();
+  return {
+    ...real,
+    listVatClosures: (...args: Parameters<typeof real.listVatClosures>) => {
+      closureCalls.n += 1;
+      return real.listVatClosures(...args);
+    },
+  };
+});
+
 const h = useHarness();
 const FROM = "2026-04-01";
 const TO = "2026-06-30";
@@ -127,6 +140,28 @@ async function makeGroup(owner: Tenant, rep: string, members: string[]) {
     ]);
   }
   return group.id;
+}
+
+/** The audit record a saved group carries: it gives the group member authority (a real group). */
+async function authorizeGroup(owner: Tenant, rep: string, groupId: string, members: string[]) {
+  const ids = [...new Set([rep, ...members].map((m) => m.toLowerCase()))].sort();
+  await h.sql(
+    `INSERT INTO audit_logs (company_id, user_id, action, resource_type, resource_id, details)
+     VALUES ($1, $2, 'vat.group.upsert', 'vat_group', $3, $4)`,
+    [
+      rep,
+      owner.user.id,
+      groupId,
+      JSON.stringify({
+        after: {
+          name: "VAT Group",
+          groupTrn: "100000000000029",
+          members: ids,
+          memberAuthority: "settings.company",
+        },
+      }),
+    ]
+  );
 }
 
 type GroupState = { companyId: string | null; companyName: string | null; status: string | null };
@@ -307,7 +342,7 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     expect((await queueRow(owner, companyId)).status).toBe("submitted");
   });
 
-  it("keeps VAT group members out of the payable totals and counts them separately", async () => {
+  it("keeps VAT group members out of the payable totals and counts them separately (legacy group)", async () => {
     const owner = await h.createTenant({ name: "VatQ Group Firm", firmRole: "firm_owner" });
     const memberA = await firmClient(owner, "VatQ Group A");
     const memberB = await firmClient(owner, "VatQ Group B");
@@ -332,7 +367,8 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     await issueInvoice(owner, outsider, { unitPrice: 1000, vatRate: 5 });
     // The group return for Q2 2026 is submitted on the representative (member A); B has none.
     await groupReturn(owner, memberA, group.id, [memberA, memberB], FROM, TO, "submitted");
-
+    // A legacy group (no recorded member authority) is computed standalone by the engine, so the
+    // representative cannot stand for the group: it stays out of the totals with its members.
     const q = await owner.as.post("/api/firm/bulk/vat-queue", {
       companyIds: [memberA, memberB, outsider],
       period: "Q2 2026",
@@ -658,7 +694,7 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     });
   });
 
-  it("keeps a former member's gap period out of 'filed by group' and its figure in the totals", async () => {
+  it("marks a former member's gap period partial and keeps its figure out of the totals", async () => {
     const owner = await h.createTenant({ name: "VatQ GapFormer Firm", firmRole: "firm_owner" });
     const rep = await firmClient(owner, "VatQ GapFormer Rep");
     const former = await firmClient(owner, "VatQ GapFormer Member");
@@ -678,11 +714,15 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     expect(q.status, q.text).toBe(200);
     expect(q.body[0].vatGroupMember).toBe(false);
     expect(q.body[0].filedByGroup).toBeNull();
+    // April and June are in the group's returns, May is not: the standalone 50 would count the
+    // group's months again, so the row is partial and left out (no sub-range figure is invented).
+    expect(q.body[0].partialGroupCoverage).toBe(true);
+    expect(q.body[0].vatPayable).toBe(50);
     expect(summariseVatQueue(q.body)).toEqual({
-      totalVatPayable: 50,
+      totalVatPayable: 0,
       totalVatRefund: 0,
       leftOut: 0,
-      groupExcluded: 0,
+      groupExcluded: 1,
     });
   });
 
@@ -708,6 +748,114 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
       expect(q.body[0].status).toBe("filed");
       expect(summariseVatQueue(q.body).totalVatPayable).toBe(50);
     }
+  });
+
+  it("counts a VAT group's return once: the representative's group figure, never its members", async () => {
+    const owner = await h.createTenant({ name: "VatQ Once Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Once Rep");
+    const memberB = await firmClient(owner, "VatQ Once B");
+    const memberC = await firmClient(owner, "VatQ Once C");
+    const outsider = await firmClient(owner, "VatQ Once Outsider");
+    const groupId = await makeGroup(owner, rep, [memberB, memberC]);
+    await authorizeGroup(owner, rep, groupId, [memberB, memberC]);
+    await issueInvoice(owner, rep, { unitPrice: 1000, vatRate: 5 }); // 50
+    await issueInvoice(owner, memberB, { unitPrice: 2000, vatRate: 5 }); // 100
+    await issueInvoice(owner, memberC, { unitPrice: 4000, vatRate: 5 }); // 200
+    await issueInvoice(owner, outsider, { unitPrice: 1000, vatRate: 5 }); // 50
+
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [rep, memberB, memberC, outsider],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    const rows = q.body as Array<{
+      companyId: string;
+      vatPayable: number;
+      vatGroupMember: boolean;
+      groupRepresentative: boolean;
+      filedByGroup: unknown;
+    }>;
+    const byId = new Map(rows.map((r) => [r.companyId, r]));
+    // The representative's row is the whole group (includeGroup:true): 50 + 100 + 200.
+    expect(byId.get(rep)!.groupRepresentative).toBe(true);
+    expect(byId.get(rep)!.vatPayable).toBe(350);
+    // Members keep their standalone figures and are never counted.
+    expect(byId.get(memberB)!.groupRepresentative).toBe(false);
+    expect(byId.get(memberB)!.vatPayable).toBe(100);
+    expect(byId.get(memberC)!.vatPayable).toBe(200);
+    expect(byId.get(outsider)!.groupRepresentative).toBe(false);
+    // The group's 350 once, plus the outsider's 50; not 350 + 100 + 200 + 50.
+    expect(summariseVatQueue(rows)).toEqual({
+      totalVatPayable: 400,
+      totalVatRefund: 0,
+      leftOut: 0,
+      groupExcluded: 2,
+    });
+    // Members alone (representative not in the queue): nothing stands for the group.
+    const onlyMembers = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [memberB, memberC],
+      period: "Q2 2026",
+    });
+    expect(summariseVatQueue(onlyMembers.body)).toEqual({
+      totalVatPayable: 0,
+      totalVatRefund: 0,
+      leftOut: 0,
+      groupExcluded: 2,
+    });
+  });
+
+  it("marks a former member partial when the group covers only part and its own filing the rest", async () => {
+    const owner = await h.createTenant({ name: "VatQ Split Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Split Rep");
+    const former = await firmClient(owner, "VatQ Split Former");
+    const groupId = await makeGroup(owner, rep, [former]);
+    await issueInvoice(owner, former, { unitPrice: 1000, vatRate: 5 });
+    await groupReturn(owner, rep, groupId, [rep, former], "2026-04-01", "2026-05-31", "filed");
+    await groupReturn(owner, former, null, null, "2026-06-01", "2026-06-30", "filed");
+    await h.sql("DELETE FROM vat_group_members WHERE group_id = $1 AND company_id = $2", [
+      groupId,
+      former,
+    ]);
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [former],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    expect(q.body[0].filedByGroup).toBeNull();
+    expect(q.body[0].partialGroupCoverage).toBe(true);
+    expect(summariseVatQueue(q.body)).toEqual({
+      totalVatPayable: 0,
+      totalVatRefund: 0,
+      leftOut: 0,
+      groupExcluded: 1,
+    });
+    // A period no group return touches is not partial and is counted.
+    const q3 = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [former],
+      period: "Q3 2026",
+    });
+    expect(q3.body[0].partialGroupCoverage).toBe(false);
+  });
+
+  it("reads the filing scope once per row, however many group returns the period spans", async () => {
+    const owner = await h.createTenant({ name: "VatQ Cost Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Cost Rep");
+    const a = await firmClient(owner, "VatQ Cost A");
+    const b = await firmClient(owner, "VatQ Cost B");
+    const groupId = await makeGroup(owner, rep, [a, b]);
+    const ids = [rep, a, b];
+    // Three monthly group returns cover Q2: the old walk read the closures once per return.
+    await groupReturn(owner, rep, groupId, ids, "2026-04-01", "2026-04-30", "filed");
+    await groupReturn(owner, rep, groupId, ids, "2026-05-01", "2026-05-31", "filed");
+    await groupReturn(owner, rep, groupId, ids, "2026-06-01", "2026-06-30", "filed");
+    closureCalls.n = 0;
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: ids,
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    expect(q.body[1].filedByGroup).not.toBeNull();
+    expect(closureCalls.n).toBe(ids.length);
   });
 
   it("counts a member whose VAT could not be computed under leftOut, never as a total", async () => {

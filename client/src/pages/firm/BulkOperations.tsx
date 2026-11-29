@@ -92,6 +92,8 @@ interface VatQueueEntry {
   periodFrom?: string;
   periodTo?: string;
   vatGroupMember?: boolean;
+  groupRepresentative?: boolean;
+  partialGroupCoverage?: boolean;
   filedByGroup?: {
     companyId: string | null;
     companyName: string | null;
@@ -603,7 +605,14 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                           )}
                           {entry.vatGroupMember && (
                             <div className="text-xs font-medium text-warning">
-                              {t["pages.vatQueueGroupMember"]}
+                              {entry.groupRepresentative
+                                ? t["pages.vatQueueGroupRepresentative"]
+                                : t["pages.vatQueueGroupMember"]}
+                            </div>
+                          )}
+                          {entry.partialGroupCoverage && (
+                            <div className="text-xs font-medium text-warning">
+                              {t["pages.vatQueuePartialGroup"]}
                             </div>
                           )}
                         </TableCell>

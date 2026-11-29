@@ -20,7 +20,7 @@ import {
   resolveBulkPeriod,
   resolveBulkTargets,
   vatGroupMembership,
-  groupReturnsCoveringPeriod,
+  groupCoverageForPeriod,
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
@@ -474,7 +474,9 @@ router.post(
           companyName: string | null;
           status: string | null;
         } | null = null;
-        const covering = await groupReturnsCoveringPeriod(company.id, p);
+        // One attribution read per row (T-085); also says whether the period is only partly
+        // carried by a group return, which keeps its standalone figure out of the totals.
+        const { covering, partial } = await groupCoverageForPeriod(company.id, p);
         if (covering) {
           // With several returns the least advanced one is shown.
           let lowest: { companyId: string; companyName: string; status: string } | null = null;
@@ -499,6 +501,9 @@ router.post(
           now,
           periodStatus: await returnStatusFor(company.id, p),
           vatGroupMember: membership !== undefined,
+          // The representative's row is the group's return, counted once in the totals.
+          groupRepresentative: membership?.representativeId === company.id,
+          partialGroupCoverage: partial,
           filedByGroup,
           onError: (err) =>
             log.error(

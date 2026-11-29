@@ -174,6 +174,21 @@ describe("group member row and totals", () => {
   });
 });
 
+describe("group return counted once (T-085)", () => {
+  it("sums the representative's group row and keeps members and partial rows out", () => {
+    expect(
+      summariseVatQueue([
+        { vatPayable: 350, vatGroupMember: true, groupRepresentative: true },
+        { vatPayable: 100, vatGroupMember: true },
+        { vatPayable: 200, vatGroupMember: true },
+        { vatPayable: 50, partialGroupCoverage: true },
+        { vatPayable: -8, vatGroupMember: true, groupRepresentative: true },
+        { vatPayable: 20 },
+      ])
+    ).toEqual({ totalVatPayable: 370, totalVatRefund: 8, leftOut: 0, groupExcluded: 3 });
+  });
+});
+
 describe("VatQueueStatusCell", () => {
   async function render(
     locale: "en" | "ar",

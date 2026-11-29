@@ -654,6 +654,8 @@
   "pages.vatQueueRefundTotal": "Refunds (not netted)",
   "pages.vatQueueLeftOut": "{count} client(s) left out: VAT could not be computed",
   "pages.vatQueueGroupMember": "VAT group member: standalone figures, not the group return",
+  "pages.vatQueueGroupRepresentative": "VAT group representative: the group return, counted once",
+  "pages.vatQueuePartialGroup": "Partial: some of this period is filed by a VAT group, kept out of the totals",
   "pages.vatQueueFiledByGroup": "Filed by group",
   "pages.vatQueueFiledByGroupOn": "Group return on {name}",
   "pages.vatQueueGroupExcluded": "{count} VAT group member(s) kept out of the totals (standalone figures)",
