@@ -70,7 +70,7 @@ export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "g
       // Verify company access
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       const invoices = await storage.getInvoicesByCompanyId(companyId);
@@ -214,7 +214,7 @@ export const handleGetCompaniesAnomalyAlerts = async (req: Request, res: Respons
     // Verify company access
     const hasAccess = await storage.hasCompanyAccess(userId, companyId);
     if (!hasAccess) {
-      return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+      return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
     let alerts;
@@ -247,7 +247,7 @@ export const handlePostAnomalyAlertsResolve = async (req: Request, res: Response
 
     const hasAccess = await storage.hasCompanyAccess(userId, alert.companyId);
     if (!hasAccess) {
-      return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+      return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
     const resolvedAlert = await storage.resolveAnomalyAlert(id, userId, note);

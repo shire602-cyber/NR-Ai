@@ -47,7 +47,7 @@ export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">
       }
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       // Throws 503 AI_NOT_CONFIGURED / 429 AI_QUOTA_EXCEEDED before any query runs.
@@ -245,7 +245,7 @@ export function handlePostAsk({ getAI, openai }: Pick<AiHandlerContext, "getAI" 
       if (validated.companyId) {
         const hasAccess = await storage.hasCompanyAccess(userId, validated.companyId);
         if (!hasAccess) {
-          return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+          return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
         }
       }
 
@@ -503,7 +503,7 @@ export const handleGetAskHistory = async (req: Request, res: Response) => {
       // Verify access
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
       conversations = await storage.getAiConversationsByCompanyId(companyId, limit);
     } else {

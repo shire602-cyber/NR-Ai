@@ -45,7 +45,7 @@ export const handlePostAiForecastCashflow = async (req: Request, res: Response) 
   const body = parsedBody<z.infer<typeof forecastCashflowBody>>(req);
   const userId = req.user!.id;
   if (!(await storage.hasCompanyAccess(userId, body.companyId))) {
-    return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
   }
   const months = body.forecastMonths ?? (body.days ? Math.max(1, Math.ceil(body.days / 30)) : 3);
   const result = await regenerateStoredForecast(body.companyId, { months });
@@ -98,7 +98,7 @@ export const handlePostAiClassificationFeedback = async (req: Request, res: Resp
     }
     const hasAccess = await storage.hasCompanyAccess(userId, existing.companyId);
     if (!hasAccess) {
-      return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+      return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
     // Cross-tenant guard: a feedback submission for our own classification id
@@ -144,7 +144,7 @@ export const handlePostAiAutopilotProcess = async (req: Request, res: Response) 
   const { companyId, ocr } = body;
   const hasAccess = await storage.hasCompanyAccess(userId, companyId);
   if (!hasAccess)
-    return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
 
   // Persist any submitted image bytes through the sanitizing helper so the
   // DB only ever sees a server-generated relative path under uploads/receipts.
@@ -205,7 +205,7 @@ export const handleGetAiClassifierStats = async (req: Request, res: Response) =>
   const { companyId } = parsed.data;
   const hasAccess = await storage.hasCompanyAccess(userId, companyId);
   if (!hasAccess)
-    return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
   const stats = await getModelStats(companyId);
   res.json(stats);
 };
@@ -222,7 +222,7 @@ export const handleGetAiClassifierConfig = async (req: Request, res: Response) =
   const { companyId } = parsed.data;
   const hasAccess = await storage.hasCompanyAccess(userId, companyId);
   if (!hasAccess)
-    return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
   const config = await getClassifierConfig(companyId);
   res.json(config);
 };
@@ -234,7 +234,7 @@ export const handlePatchAiClassifierConfig = async (req: Request, res: Response)
   const { companyId, mode, accuracyThreshold, autopilotEnabled, autopostThreshold } = body;
   const hasAccess = await storage.hasCompanyAccess(userId, companyId);
   if (!hasAccess)
-    return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
   const patch: Partial<{
     mode: "hybrid" | "openai_only";
     accuracyThreshold: number;
