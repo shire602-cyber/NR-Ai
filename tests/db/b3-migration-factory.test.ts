@@ -533,6 +533,53 @@ describe("B3 migration factory: controls and approval", () => {
     expect((await accountant.as.post(`${mig(t)}/${b.id}/post`)).status).toBe(200);
   }, 120_000);
 
+  it("firm staff cannot approve even with an owner row; a genuine client owner can", async () => {
+    const t = await h.createTenant({ name: "B3FirmOwner" });
+    const s = sample(await bankGl(t));
+    const b = await readyDraft(t, s);
+    expect((await t.as.post(`${mig(t)}/${b.id}/draft`)).status).toBe(200);
+    const [firm] = await h.sql(
+      `INSERT INTO firms (name, slug, status) VALUES ('B3 Firm', $1, 'active') RETURNING id`,
+      [`b3-firm-${Date.now()}`]
+    );
+    const asOwner = async (name: string, extra?: (u: Tenant) => Promise<void>) => {
+      const u = await h.createTenant({ name });
+      await h.sql(
+        `INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'owner')`,
+        [t.company.id, u.user.id]
+      );
+      await extra?.(u);
+      return u;
+    };
+    // Firm staff who created the company (firm member holding an owner row).
+    const creator = await asOwner("B3Creator", async (u) => {
+      await h.sql(
+        `INSERT INTO firm_members (firm_id, user_id, role) VALUES ($1, $2, 'firm_admin')`,
+        [firm.id, u.user.id]
+      );
+    });
+    // Assigned staff whose owner row survived the assignment.
+    const assigned = await asOwner("B3Assigned", async (u) => {
+      await h.sql(`INSERT INTO firm_staff_assignments (user_id, company_id) VALUES ($1, $2)`, [
+        u.user.id,
+        t.company.id,
+      ]);
+    });
+    // Firm-scoped NR staff user.
+    const nr = await asOwner("B3Nr", async (u) => {
+      await h.sql(`UPDATE users SET firm_role = 'firm_admin' WHERE id = $1`, [u.user.id]);
+    });
+    for (const who of [creator, assigned, nr]) {
+      const r = await who.as.post(`${mig(t)}/${b.id}/approve`);
+      expect(r.status, r.text).toBe(403);
+      expect(r.body.code).toBe("MIGRATION_APPROVER_IS_FIRM_STAFF");
+    }
+    const row = (await h.sql(`SELECT status FROM migration_batches WHERE id = $1`, [b.id]))[0];
+    expect(row.status).toBe("draft");
+    // The genuine client owner still approves.
+    expect((await t.as.post(`${mig(t)}/${b.id}/approve`)).status).toBe(200);
+  }, 120_000);
+
   it("a draft is reversible and the approval can be withdrawn before posting", async () => {
     const t = await h.createTenant({ name: "B3Draft" });
     const s = sample(await bankGl(t));

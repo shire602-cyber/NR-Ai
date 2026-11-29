@@ -26,6 +26,7 @@ import {
 } from "../../../shared/migration-factory";
 import type { MigrationBatch, MigrationBatchRow } from "../../../shared/schema";
 import { pq } from "../connectors/pq";
+import { firmStaffRoute } from "./approver";
 import {
   compareControls,
   computeTotals,
@@ -809,7 +810,13 @@ export async function discardDraft(input: { companyId: string; batchId: string; 
   return batchView(input.companyId, batch.id);
 }
 
-/** The customer's approval: the actor must be a company owner (a direct membership). */
+/**
+ * The customer's approval: the actor must be a company owner (a direct membership) and must not be
+ * firm staff. An owner row alone is not proof of a client: firm staff can hold one (they created
+ * the company, accepted an owner invitation, or were assigned onto an existing owner row). So the
+ * test is about the person, not the row: any firm role, platform admin, firm membership, staff
+ * assignment for this company or firm-created grant on it refuses the approval.
+ */
 export async function assertCompanyOwner(companyId: string, userId: string): Promise<void> {
   const { rows } = await pq<{ role: string }>(
     `SELECT role FROM company_users WHERE company_id = $1 AND user_id = $2`,
@@ -818,6 +825,34 @@ export async function assertCompanyOwner(companyId: string, userId: string): Pro
   if (rows[0]?.role !== "owner") {
     throw new DomainError("MIGRATION_OWNER_APPROVAL_REQUIRED", 403);
   }
+  const { rows: ev } = await pq<{
+    has_firm_role: boolean;
+    is_admin: boolean;
+    is_member: boolean;
+    has_assignment: boolean;
+    has_grant: boolean;
+  }>(
+    `SELECT (u.firm_role IS NOT NULL) AS has_firm_role,
+            COALESCE(u.is_admin, false) AS is_admin,
+            EXISTS (SELECT 1 FROM firm_members fm WHERE fm.user_id = u.id) AS is_member,
+            EXISTS (SELECT 1 FROM firm_staff_assignments fsa
+                     WHERE fsa.user_id = u.id AND fsa.company_id = $1) AS has_assignment,
+            EXISTS (SELECT 1 FROM firm_company_grants fcg
+                     WHERE fcg.user_id = u.id AND fcg.company_id = $1) AS has_grant
+       FROM users u WHERE u.id = $2`,
+    [companyId, userId]
+  );
+  const e = ev[0];
+  const route = e
+    ? firmStaffRoute({
+        hasFirmRole: e.has_firm_role,
+        isPlatformAdmin: e.is_admin,
+        isFirmMember: e.is_member,
+        hasAssignment: e.has_assignment,
+        hasFirmGrant: e.has_grant,
+      })
+    : null;
+  if (route) throw new DomainError("MIGRATION_APPROVER_IS_FIRM_STAFF", 403, { route });
 }
 
 export async function approveBatch(input: { companyId: string; batchId: string; userId: string }) {

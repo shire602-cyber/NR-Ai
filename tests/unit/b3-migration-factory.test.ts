@@ -30,6 +30,7 @@ import {
   computeTotals,
   type TotalsRow,
 } from "../../server/services/migration-factory/controls";
+import { firmStaffRoute } from "../../server/services/migration-factory/approver";
 import {
   allowedResolutions,
   deriveRowStates,
@@ -561,5 +562,27 @@ describe("access rules", () => {
     for (const role of ["admin", "accountant", "bookkeeper", "approver", "employee", "viewer"]) {
       expect(roleHasPermission(role, "migration.approve"), role).toBe(false);
     }
+  });
+});
+
+describe("B3 migration approver: firm staff route", () => {
+  const none = {
+    hasFirmRole: false,
+    isPlatformAdmin: false,
+    isFirmMember: false,
+    hasAssignment: false,
+    hasFirmGrant: false,
+  };
+  it("a client user has no firm route", () => {
+    expect(firmStaffRoute(none)).toBeNull();
+  });
+  it.each([
+    ["hasFirmRole", "firm_role"],
+    ["isPlatformAdmin", "platform_admin"],
+    ["isFirmMember", "firm_member"],
+    ["hasAssignment", "staff_assignment"],
+    ["hasFirmGrant", "firm_grant"],
+  ] as const)("%s marks the user as firm staff", (flag, route) => {
+    expect(firmStaffRoute({ ...none, [flag]: true })).toBe(route);
   });
 });

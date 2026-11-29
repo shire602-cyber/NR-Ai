@@ -150,8 +150,12 @@ sign-off.
    documents and stock a migration creates have no draft state, and draft journals would take entry
    numbers and show in the journal.)
 4. **Approval** (`POST .../approve`): needs the `migration.approve` permission, held by the company
-   owner role only, and the actor must hold the owner membership (NR staff cannot approve for a
-   customer). Recorded with actor and time. Re-checks the controls.
+   owner role only, and the actor must hold the owner membership and must not be firm staff. Firm
+   staff are refused with `MIGRATION_APPROVER_IS_FIRM_STAFF` (403) even when they hold an owner row
+   (they created the company, accepted an owner invitation, or were assigned onto an owner row).
+   The test is on the person: a firm role, platform admin, firm membership, a `firm_staff_assignments`
+   row for the company, or a `firm_company_grants` row for it. Only the client's own owner approves.
+   Recorded with actor and time. Re-checks the controls.
 5. **Post** (`POST .../post`), described next.
 6. **Tie-out**, stored on the batch.
 7. **Sign-off** (`POST .../complete`): needs a passing tie-out; records **actual hours, wait hours and
