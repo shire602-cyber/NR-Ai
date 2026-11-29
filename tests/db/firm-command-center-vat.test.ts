@@ -156,8 +156,8 @@ describe("T-059 command-center batch VAT uses computeVat201", () => {
       expect(own.body.period).toBeNull();
       expect(own.body.results).toHaveLength(1);
       // Each client's own last ended VAT period (ISO dates), not the calendar quarter.
-      expect(own.body.results[0].period.from).toMatch(/^d{4}-d{2}-d{2}$/);
-      expect(own.body.results[0].period.to).toMatch(/^d{4}-d{2}-d{2}$/);
+      expect(own.body.results[0].period.from).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      expect(own.body.results[0].period.to).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
       const q2 = await post({ companyIds: [id], period: "Q2 2026" });
       expect(q2.status).toBe(200);
