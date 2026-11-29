@@ -2,13 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main, refactor/platform-overhaul]
+    # claude/eloquent-maxwell-kjxxjc is the integration branch: test the merged state after every PR lands.
+    # CI only builds and tests; nothing here deploys (Railway deploys from main only).
+    branches: [main, refactor/platform-overhaul, claude/eloquent-maxwell-kjxxjc]
   pull_request:
     # The release line (PR #67) is stacked work: PRs into it (e.g. #68) get the full suite too.
     branches: [main, refactor/platform-overhaul, claude/eloquent-maxwell-kjxxjc]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Event in the key: a push run and a PR run never share a group, so neither cancels the other.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
