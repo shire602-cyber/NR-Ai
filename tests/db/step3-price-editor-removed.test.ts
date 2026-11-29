@@ -57,7 +57,8 @@ describe("STEP3 price editor removed", () => {
       professional: [planPrice("professional", "monthly"), planPrice("professional", "yearly")],
       enterprise: [planPrice("enterprise", "monthly"), planPrice("enterprise", "yearly")],
     });
-    for (const id of ["starter", "professional", "enterprise"] as const) {
+    // Professional and Enterprise are cheaper yearly; Starter's owner-set yearly total is not.
+    for (const id of ["professional", "enterprise"] as const) {
       expect(PLAN_YEARLY_PRICES[id]).toBeLessThan(PLAN_MONTHLY_PRICES[id] * 12);
     }
   });

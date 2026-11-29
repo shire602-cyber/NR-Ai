@@ -35,7 +35,6 @@ describe("Stripe price map", () => {
     for (const id of PAID_PLAN_IDS) {
       expect(planPrice(id, "monthly")).toBe(PLAN_MONTHLY_PRICES[id]);
       expect(planPrice(id, "yearly")).toBe(PLAN_YEARLY_PRICES[id]);
-      expect(PLAN_YEARLY_PRICES[id]).toBeLessThan(PLAN_MONTHLY_PRICES[id] * 12);
     }
   });
 });

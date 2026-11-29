@@ -779,5 +779,6 @@
   "marketing.prEinvoiceB4": "شركة واحدة، بفوترة سنوية",
   "marketing.prEinvoiceB5": "تعمل إلى جانب برنامجك المحاسبي الحالي",
   "marketing.pricingEinvoiceNote": "فوترة سنوية لكل شركة.",
-  "marketing.pricingEinvoiceCta": "احصل على الفوترة الإلكترونية"
+  "marketing.pricingEinvoiceCta": "احصل على الفوترة الإلكترونية",
+  "marketing.prBilledYearly": "تُفوتر سنويًا: {amount} في السنة"
 }

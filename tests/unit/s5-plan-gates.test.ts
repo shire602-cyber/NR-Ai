@@ -189,12 +189,20 @@ describe("WQ7 entitlement resolution", () => {
 
   it("the public catalog has three paid plans, the live prices, explicit yearly, below 12 × monthly", () => {
     const cat = getAllPlanDefinitions();
-    expect(cat.plans.map((p) => p.id)).toEqual(["starter", "professional", "enterprise"]);
+    // The three self-serve plans, then Practice and Managed (assisted) and the E-invoicing package.
+    expect(cat.plans.map((p) => p.id)).toEqual([
+      "starter",
+      "professional",
+      "enterprise",
+      "practice",
+      "managed",
+      "einvoice",
+    ]);
     expect(cat.cycles).toEqual(["monthly", "yearly"]);
-    for (const p of cat.plans) {
-      expect(p.pricing.monthly).toBe(PLAN_MONTHLY_PRICES[p.id]);
-      expect(p.pricing.yearly).toBe(PLAN_YEARLY_PRICES[p.id]);
-      expect(p.pricing.yearly).toBeLessThan(PLAN_MONTHLY_PRICES[p.id] * 12);
+    for (const p of cat.plans.filter((x) => x.id in PLAN_MONTHLY_PRICES)) {
+      const id = p.id as keyof typeof PLAN_MONTHLY_PRICES;
+      expect(p.pricing!.monthly).toBe(PLAN_MONTHLY_PRICES[id]);
+      expect(p.pricing!.yearly).toBe(PLAN_YEARLY_PRICES[id]);
       expect(p.limits.maxUsers).toBe(-1);
     }
     expect(Object.keys(PLAN_MONTHLY_PRICES)).toEqual(["starter", "professional", "enterprise"]);

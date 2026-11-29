@@ -61,15 +61,16 @@ describe("[WP-B] plan data", () => {
     const { PLANS, COMPARE_GROUPS, planPrice, yearlySaving, YEARLY_SAVE_PERCENT } =
       await import("../../client/src/components/marketing/plans");
     const shared = await import("../../shared/plans");
-    expect(PLANS.map((p) => p.id)).toEqual([...shared.PAID_PLAN_IDS]);
-    for (const plan of PLANS) {
+    // The first three cards are the self-serve plans; Practice and Managed follow.
+    expect(PLANS.slice(0, 3).map((p) => p.id)).toEqual([...shared.PAID_PLAN_IDS]);
+    for (const plan of PLANS.filter((p) => shared.isPaidPlanId(p.id))) {
       expect(planPrice(plan, "monthly")).toBe(shared.PLAN_MONTHLY_PRICES[plan.id]);
       expect(planPrice(plan, "yearly")).toBe(shared.PLAN_YEARLY_PRICES[plan.id]);
       expect(yearlySaving(plan)).toBe(
         shared.PLAN_MONTHLY_PRICES[plan.id] * 12 - shared.PLAN_YEARLY_PRICES[plan.id]
       );
     }
-    expect(YEARLY_SAVE_PERCENT).toBe(23);
+    expect(YEARLY_SAVE_PERCENT).toBe(shared.MAX_YEARLY_SAVING_PERCENT);
     // Spec 3.1: at most six bullets per plan, at most 24 comparison rows.
     for (const plan of PLANS) expect(plan.bulletKeys.length).toBeLessThanOrEqual(6);
     expect(COMPARE_GROUPS.flatMap((g) => g.rows).length).toBeLessThanOrEqual(24);

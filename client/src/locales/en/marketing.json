@@ -779,5 +779,6 @@
   "marketing.prEinvoiceB4": "One company, billed yearly",
   "marketing.prEinvoiceB5": "Works alongside your existing accounting software",
   "marketing.pricingEinvoiceNote": "Billed yearly, per company.",
-  "marketing.pricingEinvoiceCta": "Get e-invoicing"
+  "marketing.pricingEinvoiceCta": "Get e-invoicing",
+  "marketing.prBilledYearly": "Billed yearly: {amount} a year"
 }

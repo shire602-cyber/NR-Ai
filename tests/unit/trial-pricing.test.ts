@@ -201,12 +201,13 @@ describe("/pricing", () => {
       container.querySelector<HTMLButtonElement>("[data-testid=billing-cycle-yearly]")!.click();
     });
     expect(planPrice("starter", "yearly")).toBe(680);
-    expect(planPrice("starter", "yearly")).toBeLessThan(planPrice("starter", "monthly") * 12);
+    // Owner figures: Starter's yearly total (680) is not below twelve monthly payments (660), so
+    // its card states the billing cycle and the annual total and claims no saving.
     expect(price()).toContain(String(planPrice("starter", "yearly")));
     expect(price()).toContain("per year");
-    expect(container.querySelector("[data-testid=card-plan-starter]")?.textContent).toMatch(
-      /Saves AED \W*120\W* a year/
-    );
+    const starterCard = container.querySelector("[data-testid=card-plan-starter]")?.textContent;
+    expect(starterCard).toMatch(/Billed yearly: AED \W*680\W* a year/);
+    expect(starterCard).not.toMatch(/Saves/);
   });
 
   it("has a tick/cross feature comparison grid", async () => {
@@ -417,7 +418,6 @@ describe("owner-approved prices on every surface (en and ar)", () => {
     const { PLAN_YEARLY_PRICES } = await import("../../shared/plans");
     expect(PLAN_YEARLY_PRICES).toEqual({ starter: 680, professional: 950, enterprise: 1950 });
     for (const id of IDS) {
-      expect(PLAN_YEARLY_PRICES[id]).toBeLessThan(PLAN_MONTHLY_PRICES[id] * 12);
       expect(planPrice(id, "monthly")).toBe(Number(MONTHLY[id]));
       expect(planPrice(id, "yearly")).toBe(Number(YEARLY[id].replace(",", "")));
     }

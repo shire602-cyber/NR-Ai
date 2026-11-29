@@ -60,9 +60,13 @@ describe("A1 the packages and their prices (owner decisions)", () => {
     expect(PLAN_YEARLY_PRICES).toEqual({ starter: 680, professional: 950, enterprise: 1950 });
     expect(EINVOICE_YEARLY_PRICE).toBe(990);
     expect(MANAGED_FROM_MONTHLY_PRICE).toBe(499);
-    for (const id of PAID_PLAN_IDS) {
+    // Professional and Enterprise are cheaper yearly. Starter as specified (680 a year against
+    // 12 x 55 = 660) is NOT: the card states the annual total and claims no saving. Flagged to the
+    // owner in the audit doc; pinned here so a change is deliberate.
+    for (const id of ["professional", "enterprise"] as const) {
       expect(PLAN_YEARLY_PRICES[id]).toBeLessThan(PLAN_MONTHLY_PRICES[id] * 12);
     }
+    expect(PLAN_YEARLY_PRICES.starter - PLAN_MONTHLY_PRICES.starter * 12).toBe(20);
     expect(publicPlanCatalog().vatIncluded).toBe(false);
   });
 

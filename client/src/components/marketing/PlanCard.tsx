@@ -211,17 +211,24 @@ export function PlanCard({
         data-testid={`billed-${plan.id}`}
       >
         {paid
-          ? formatMessage(
-              t[cycle === "yearly" ? "marketing.prYearlySaves" : "marketing.prOrYearly"],
-              {
-                amount: formatMoneyText(
-                  cycle === "yearly" ? yearlySaving(paid) : planPrice(paid, "yearly"),
-                  "AED",
-                  locale,
-                  { fractionDigits: 0 }
-                ),
-              }
-            )
+          ? cycle === "yearly" && yearlySaving(paid) <= 0
+            ? // No saving to claim: state the billing cycle and the annual total plainly.
+              formatMessage(t["marketing.prBilledYearly"], {
+                amount: formatMoneyText(planPrice(paid, "yearly"), "AED", locale, {
+                  fractionDigits: 0,
+                }),
+              })
+            : formatMessage(
+                t[cycle === "yearly" ? "marketing.prYearlySaves" : "marketing.prOrYearly"],
+                {
+                  amount: formatMoneyText(
+                    cycle === "yearly" ? yearlySaving(paid) : planPrice(paid, "yearly"),
+                    "AED",
+                    locale,
+                    { fractionDigits: 0 }
+                  ),
+                }
+              )
           : plan.priceFrom
             ? t["marketing.pricingManagedNote"]
             : t["marketing.pricingQuoteNote"]}
