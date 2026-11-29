@@ -932,6 +932,33 @@ export async function approveRun(
         "Cannot approve a payroll run with no items"
       );
     }
+    // An all-zero run has nothing to accrue: buildAccrualLines would return no lines and the
+    // ledger would fail with TOO_FEW_LINES. Refuse it clearly (zero-pay employees on a run that
+    // has at least one paid employee are fine).
+    const totalGrossFils = items.reduce(
+      (s, it) =>
+        s +
+        fils(it.basic_salary) +
+        fils(it.housing_allowance) +
+        fils(it.transport_allowance) +
+        fils(it.other_allowance) +
+        fils(it.overtime) -
+        fils(it.unpaid_leave_deduction),
+      0
+    );
+    const totalNetFils = items.reduce((s, it) => s + fils(it.net_salary), 0);
+    const totalPensionFils = items.reduce(
+      (s, it) => s + fils(it.pension_employee) + fils(it.pension_employer),
+      0
+    );
+    if (totalGrossFils === 0 && totalNetFils === 0 && totalPensionFils === 0) {
+      throw new DomainError(
+        "PAYROLL_RUN_ZERO_PAY",
+        422,
+        undefined,
+        "Cannot approve a payroll run where every employee has zero pay"
+      );
+    }
     const accounts = await payrollAccounts(companyId, tx);
     if (items.some((it) => String(it.pension_fund ?? "") === "adpf")) {
       await alignPensionPayableName(companyId, tx);

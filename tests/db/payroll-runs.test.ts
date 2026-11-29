@@ -395,6 +395,65 @@ describe("segregation of duties (R09-23)", () => {
   });
 });
 
+describe("zero-pay runs (T-045)", () => {
+  async function approverFor(owner: Tenant, name: string) {
+    const approver = await h.createSecondTenant({ name });
+    await h.sql(
+      `INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'approver')`,
+      [owner.company.id, approver.user.id]
+    );
+    return approver;
+  }
+
+  it("T-045: an all-zero run is refused with 422 PAYROLL_RUN_ZERO_PAY and nothing is posted", async () => {
+    const owner = await h.createTenant({ name: "ZeroPay" });
+    const approver = await approverFor(owner, "ZeroPayApprover");
+    await createEmployee(owner, {
+      fullName: "Zero Pay",
+      nationality: "IN",
+      joinDate: "2024-01-01",
+    });
+    const run = await createRun(owner, 4);
+    await calculate(owner, run.id);
+    const r = await approver.as.post(`/api/payroll-runs/${run.id}/approve`, {});
+    expect(r.status, r.text).toBe(422);
+    expect(r.body.code).toBe("PAYROLL_RUN_ZERO_PAY");
+    expect(await entriesFor(owner.company.id, "payroll", run.id)).toEqual([]);
+    const rows = await h.sql(`SELECT status, journal_entry_id FROM payroll_runs WHERE id = $1`, [
+      run.id,
+    ]);
+    expect(rows[0]).toMatchObject({ status: "calculated", journal_entry_id: null });
+  });
+
+  it("T-045: a run with one paid and one zero-pay employee approves and balances", async () => {
+    const owner = await h.createTenant({ name: "MixedPay" });
+    const approver = await approverFor(owner, "MixedPayApprover");
+    await createEmployee(owner, {
+      fullName: "Zero Pay",
+      nationality: "IN",
+      joinDate: "2024-01-01",
+    });
+    await createEmployee(owner, expat);
+    const run = await createRun(owner, 4);
+    await calculate(owner, run.id);
+    const r = await approver.as.post(`/api/payroll-runs/${run.id}/approve`, {});
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.status).toBe("approved");
+    const totals = await h.sql<{ d: string; c: string }>(
+      `SELECT SUM(jl.debit)::text AS d, SUM(jl.credit)::text AS c
+         FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+        WHERE je.company_id = $1 AND je.source = 'payroll' AND je.source_id = $2`,
+      [owner.company.id, run.id]
+    );
+    expect(Number(totals[0].d)).toBeGreaterThan(0);
+    expect(totals[0].d).toBe(totals[0].c);
+    const items = await h.sql(`SELECT status FROM payroll_items WHERE payroll_run_id = $1`, [
+      run.id,
+    ]);
+    expect(items).toHaveLength(2);
+  });
+});
+
 describe("leave (R09-15)", () => {
   it("R09-15: 5 approved unpaid-leave days reduce basic by 5/30 and flow into the SIF", async () => {
     const lt = await t.as.get(`${base}/payroll/leave-types`);

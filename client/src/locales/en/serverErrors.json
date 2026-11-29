@@ -536,6 +536,7 @@
   "serverErrors.PAYROLL_RUN_NOT_CALCULATED": "Calculate the payroll run before generating the SIF file.",
   "serverErrors.PAYROLL_RUN_NOT_FOUND": "The payroll run could not be found.",
   "serverErrors.PAYROLL_RUN_PAID": "Reverse the salary payment before unapproving the run.",
+  "serverErrors.PAYROLL_RUN_ZERO_PAY": "Every employee on this payroll run has zero pay, so there is nothing to approve. Set salaries first.",
   "serverErrors.PAYSLIP_NOT_FOUND": "The payslip could not be found.",
   "serverErrors.PAYSLIP_NOT_READY": "Approve the payroll run before sending payslips.",
   "serverErrors.PENSION_PAYMENT_EXCEEDS_LIABILITY": "The payment is more than the pension contribution owed.",
