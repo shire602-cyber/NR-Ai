@@ -177,21 +177,6 @@ function actorSatisfies(rule: ApprovalRuleRow, actor: ApprovalActor, role: Compa
  * Throws 403 SAME_ACTOR_APPROVAL (maker), 403 APPROVAL_RULE_DENIED (role/permission short of the
  * current step), 409 APPROVAL_STEP_DUPLICATE_ACTOR (same person approving two steps).
  */
-/** The caller's role in the company, read on `tx` (same rule as getCompanyRole: portal users are not members). */
-async function txCompanyRole(
-  tx: LedgerTx,
-  userId: string,
-  companyId: string
-): Promise<CompanyRole | null> {
-  const rows = await txRows<{ role: string }>(
-    tx,
-    `SELECT cu.role FROM company_users cu JOIN users u ON u.id = cu.user_id
-      WHERE cu.company_id = $1 AND cu.user_id = $2 AND u.user_type IS DISTINCT FROM 'client_portal'`,
-    [companyId, userId]
-  );
-  return rows[0] ? normalizeCompanyRole(rows[0].role) : null;
-}
-
 export async function evaluateApproval(
   tx: LedgerTx,
   args: {
@@ -209,7 +194,7 @@ export async function evaluateApproval(
   await assertMakerChecker(companyId, args.makerId, actor.id, tx);
   const role = bypasses(actor)
     ? null
-    : (actor.role ?? (await txCompanyRole(tx, actor.id, companyId)));
+    : (actor.role ?? (await getCompanyRole(actor.id, companyId, tx)));
 
   const rules = (await listRules(companyId, documentType, tx)).filter((r) =>
     ruleApplies(r, amountFils)
