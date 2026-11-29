@@ -116,6 +116,7 @@ interface CompanyFacts {
   booksStart: IsoDate;
 }
 
+import { resolveNrClientVatPeriodStartMonth } from "./firm-clients.service";
 // E1: one rule for "does this period belong to the books", shared with the VAT Periods tab.
 import {
   isFiledReturnStatus,
@@ -127,7 +128,7 @@ export { obligationsApplyFrom };
 async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null> {
   const r = await pool.query(
     `SELECT c.id, c.name, c.trn_vat_number, c.vat_filing_frequency, c.vat_period_start_month,
-            c.fiscal_year_start_month, c.corporate_tax_id, c.created_at
+            c.fiscal_year_start_month, c.corporate_tax_id, c.created_at, c.company_type
        FROM companies c WHERE c.id = $1`,
     [companyId]
   );
@@ -139,7 +140,12 @@ async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null>
     name: row.name,
     trnVatNumber: row.trn_vat_number ?? null,
     vatFilingFrequency: row.vat_filing_frequency ?? null,
-    vatPeriodStartMonth: Number(row.vat_period_start_month) || 1,
+    // Same stagger the filing route and the VAT workspace use (NR group month for grouped clients).
+    vatPeriodStartMonth: resolveNrClientVatPeriodStartMonth(
+      row.name,
+      Number(row.vat_period_start_month) || 1,
+      row.company_type ?? null
+    ),
     fiscalYearStartMonth: Number(row.fiscal_year_start_month) || 1,
     corporateTaxId: row.corporate_tax_id ?? null,
     createdAt: uaeToday(new Date(row.created_at)),
