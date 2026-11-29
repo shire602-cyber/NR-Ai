@@ -6,6 +6,7 @@ import * as oidc from "openid-client";
 import { db, rowsFromResult } from "../db";
 import { getEnv, isProduction } from "../config/env";
 import { authIdentities, oauthLoginStates, users } from "../../shared/schema";
+import { activateReferralsOnVerification } from "./referral-signup";
 import { BANK_STATEMENT_ENTRY, isRetiredBankReturnPath } from "../../shared/bank-statement-routes";
 
 export type OAuthProviderId = "google" | "microsoft";
@@ -514,6 +515,13 @@ export async function linkAuthIdentity(
 }
 
 export async function markOAuthLogin(userId: string, profile: OAuthIdentityProfile) {
+  const marked = await markOAuthLoginTx(userId, profile);
+  // T-029: the mailbox proof may have just verified the email; count a waiting referral.
+  if (marked.emailVerified) await activateReferralsOnVerification({ id: userId });
+  return marked;
+}
+
+async function markOAuthLoginTx(userId: string, profile: OAuthIdentityProfile) {
   const now = new Date();
   const mailbox = microsoftMailboxMatch(profile);
   return db.transaction(async (tx) => {

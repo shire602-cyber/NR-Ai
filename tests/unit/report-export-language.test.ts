@@ -52,6 +52,8 @@ const setLocale = (locale: ExportLocale) => useI18n.setState({ locale });
 
 /** Text the user typed: never translated, so it may stay Latin in an Arabic workbook. */
 const USER_DATA = new Set([
+  // Pre-localised by the report model (reportText); the export passes it through unchanged.
+  "Totals need a company group to translate currencies.",
   "Acme LLC",
   "Sales Desk",
   "Cash at Bank",
@@ -401,6 +403,13 @@ function allSheets(): ExportData[] {
           revenue: 10,
         },
       ],
+    }),
+    // Mixed base currencies: totals are withheld and the summary shows the notice instead.
+    ...prepareConsolidatedStatementsForExport({
+      periodLabel: "June 2026",
+      totalsTranslated: false,
+      totalsNotice: "Totals need a company group to translate currencies.",
+      rows: [],
     }),
     ...preparePlanningReportsForExport({
       budget: { name: "Annual budget 2026" },

@@ -2,13 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main, refactor/platform-overhaul]
+    # claude/eloquent-maxwell-kjxxjc is the integration branch: test the merged state after every PR lands.
+    # CI only builds and tests; nothing here deploys (Railway deploys from main only).
+    branches: [main, refactor/platform-overhaul, claude/eloquent-maxwell-kjxxjc]
   pull_request:
     # The release line (PR #67) is stacked work: PRs into it (e.g. #68) get the full suite too.
     branches: [main, refactor/platform-overhaul, claude/eloquent-maxwell-kjxxjc]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Event in the key: a push run and a PR run never share a group, so neither cancels the other.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -336,6 +339,8 @@ jobs:
           npx tsx tests/e2e/einvoice-infrastructure-flow.mjs
 
       - name: Start server
+        env:
+          FRONTEND_URL: http://127.0.0.1:5000
         run: |
           redis_dir="$(mktemp -d)"
           node tests/fixtures/redis-rest.mjs cert "$redis_dir"
@@ -389,6 +394,7 @@ jobs:
             echo "JWT_SECRET=$(openssl rand -hex 32)"
             echo "TOKEN_ENCRYPTION_KEY=$(openssl rand -hex 32)"
             echo "AUTH_PUBLIC_URL=https://localhost"
+            echo "FRONTEND_URL=https://localhost"
             echo "RBAC_ENFORCE=enforce"
             echo "UPSTASH_REDIS_REST_URL=https://redis-rest:5081"
             echo "UPSTASH_REDIS_REST_TOKEN=$(openssl rand -hex 32)"

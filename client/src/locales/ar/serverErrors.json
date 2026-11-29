@@ -1,4 +1,5 @@
 {
+  "serverErrors.AI_GL_ENTRY_NOT_LIVE": "تم عكس القيد المحاسبي لهذا البند أو إلغاؤه، لذلك لم يُستخدم. راجع البند مرة أخرى.",
   "serverErrors.STRIPE_CHECKOUT_IN_PROGRESS": "هناك عملية دفع قيد التنفيذ. أكملها في علامة التبويب الأصلية أو حاول مجددًا بعد انتهاء صلاحيتها.",
   "serverErrors.EINVOICE_NOT_REQUIRED": "الفوترة الإلكترونية غير مطلوبة لهذه المبيعة النقدية.",
   "serverErrors.AUTHORIZATION_RETRY": "تعذّر إكمال التفويض. أعد المحاولة.",
@@ -350,8 +351,8 @@
   "serverErrors.INVALID_ACCOUNT_ID": "الحساب المحدد غير صالح.",
   "serverErrors.INVALID_ACTION": "هذا الإجراء غير معروف.",
   "serverErrors.INVALID_BANK_TRANSACTION": "حركة البنك هذه غير صالحة. راجع تاريخها ومبلغها ووصفها.",
-  "serverErrors.issue.enter_a_quantity_greater_than_zero_with_up_to_two_decimal_places": "أدخل كمية أكبر من صفر وبحد أقصى منزلتين عشريتين.",
-  "serverErrors.INVALID_BILL_QUANTITY": "أدخل كمية أكبر من صفر وبحد أقصى منزلتين عشريتين.",
+  "serverErrors.issue.enter_a_quantity_greater_than_zero_with_up_to_four_decimal_places": "أدخل كمية أكبر من صفر وبحد أقصى أربع منازل عشرية.",
+  "serverErrors.INVALID_BILL_QUANTITY": "أدخل كمية أكبر من صفر وبحد أقصى أربع منازل عشرية.",
   "serverErrors.LEGACY_BILL_IN_FILED_RETURN": "سجّل التصحيح كتسوية في فترة ضريبية مفتوحة، أو استشر محاسبك. لا يمكن تعديل هذه الفاتورة لأنها مدرجة في إقرار ضريبة القيمة المضافة سبق تقديمه.",
   "serverErrors.LEGACY_BILL_RECLASSIFY_REQUIRED": "أدخل فاتورة جديدة بضريبة القيمة المضافة الصحيحة، ثم سجّل إشعارًا مدينًا لهذه الفاتورة. لا يمكن تعديل الفاتورة القديمة بأمان لأن تفاصيل الضريبة فيها غير كافية. تحتاج إلى مساعدة؟ تواصل مع الدعم.",
   "serverErrors.INVALID_BILLING_CYCLE": "دورة الفوترة غير صالحة. اختر شهرية أو سنوية.",

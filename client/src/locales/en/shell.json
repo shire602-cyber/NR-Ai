@@ -324,5 +324,6 @@
   "paidStatus": "Paid",
   "installApp": "Install App",
   "offlineMessage": "You are currently offline",
-  "shell.reconnecting": "Reconnecting…"
+  "shell.reconnecting": "Reconnecting…",
+  "shell.nav.adminGrowth": "Growth prospects"
 }
