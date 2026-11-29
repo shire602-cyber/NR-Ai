@@ -691,5 +691,10 @@
   "activityLog.action.growth.correction": "Recorded growth correction",
   "activityLog.action.growth.offline_payment": "Recorded offline payment",
   "activityLog.action.growth.practice_agreement_payment": "Recorded practice agreement payment",
-  "activityLog.entity.practice_agreement": "Practice agreement"
+  "activityLog.entity.practice_agreement": "Practice agreement",
+  "activityLog.action.einvoice.callback_wrong_tenant": "E-invoicing provider event refused: it named a different company",
+  "activityLog.action.einvoice.lifecycle_transition": "E-invoicing setup step changed",
+  "activityLog.action.einvoice.event_requeued": "E-invoicing provider event requeued",
+  "activityLog.entity.einvoice_provider_event": "E-invoicing provider event",
+  "activityLog.entity.einvoice_lifecycle": "E-invoicing setup"
 }

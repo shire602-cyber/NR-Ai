@@ -17,6 +17,7 @@ import {
 } from "../../../shared/schema";
 import { allocate } from "../../../shared/money";
 import { hasStoredBillQuantityPrecision } from "../../../shared/bill-line-edit";
+import { checkParticipantId } from "./exchange/participants";
 import { DomainError } from "../../errors";
 import { db, pool, type AppDatabase } from "../../db";
 import { rowsOf, withLedgerTx } from "../../ledger/tx";
@@ -120,6 +121,9 @@ export interface ParsedInboundDocument {
   supplierName: string;
   supplierTrn: string | null;
   supplierEndpoint: string | null;
+  supplierEndpointScheme: string | null;
+  /** A credit note's BillingReference: the invoice it credits. */
+  referencedDocumentNumber: string | null;
   buyerTrn: string | null;
   buyerEndpoint: string | null;
   buyerEndpointScheme: string | null;
@@ -206,6 +210,11 @@ export function parseInboundUbl(xml: string): ParsedInboundDocument {
       "Unknown supplier",
     supplierTrn: partyVatTrn(seller),
     supplierEndpoint: textAt(seller, "cbc:EndpointID"),
+    supplierEndpointScheme: attr(first(seller, "cbc:EndpointID"), "schemeID"),
+    referencedDocumentNumber: textAt(
+      root,
+      "cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID"
+    ),
     buyerTrn: partyVatTrn(buyer),
     buyerEndpoint: text(buyerEndpoint),
     buyerEndpointScheme: attr(buyerEndpoint, "schemeID"),
@@ -547,6 +556,20 @@ export async function processInboundEInvoice(args: {
       matchesOnboardedTaxpayer(args.onboardedEntity, buyer, company.trnVatNumber)
     : matchesCompanyTaxpayer(company, buyer);
   if (!addressedToUs) throw wrongRecipient();
+  // A2: both participants must be well formed Peppol ids before anything is stored.
+  if (
+    !checkParticipantId(parsed.supplierEndpointScheme, parsed.supplierEndpoint).valid ||
+    // A buyer identified by its TRN alone (older documents) has no endpoint to check.
+    (Boolean(parsed.buyerEndpoint || parsed.buyerEndpointScheme) &&
+      !checkParticipantId(parsed.buyerEndpointScheme, parsed.buyerEndpoint).valid)
+  ) {
+    throw new DomainError(
+      "EINVOICE_INBOUND_INVALID_PARTICIPANT",
+      422,
+      undefined,
+      "The sender or buyer participant id on the document is not a valid Peppol id"
+    );
+  }
 
   const isCredit = parsed.root === "CreditNote";
   const hash = sha256Hex(xml);

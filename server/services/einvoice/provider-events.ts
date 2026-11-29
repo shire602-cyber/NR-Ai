@@ -19,6 +19,8 @@
  */
 import { createHash } from "node:crypto";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { recordAudit } from "../audit.service";
+import { recordInboundExchange } from "./exchange/exchange-tracks";
 import { db } from "../../db";
 import { databaseUtcNow } from "../../config/database-time";
 import { rowsOf } from "../../ledger/tx";
@@ -26,6 +28,7 @@ import {
   companies,
   einvoiceArchive,
   einvoiceDocuments,
+  einvoiceInboundDocuments,
   einvoiceLegalEntities,
   einvoiceProviderEvents,
   invoices,
@@ -45,6 +48,7 @@ import {
   InboundTaxpayerChangedError,
   currentProviderReceiptTin,
   isCurrentReceiptEnvironment,
+  parseInboundUbl,
   processInboundEInvoice,
   readInboundCompany,
   sameInboundRegistration,
@@ -76,6 +80,13 @@ const log = createLogger("einvoice-provider-events");
 export const PROVIDER_EVENTS_JOB = "einvoice.providerEvents";
 export const ACUBE_POLL_JOB = "einvoice.acubePoll";
 const MAX_ATTEMPTS = 10;
+/**
+ * A verified, company-scoped callback is retried with capped exponential backoff (30 s doubling to
+ * 1 h, about 11 h in all, longer than the provider's own ~10 h retry) and then dead-lettered for an
+ * operator to requeue. A wait for provider configuration is not a failure and never counts.
+ */
+export const MAX_SCOPED_ATTEMPTS = 20;
+export const DEAD_LETTER = "Provider event exceeded its retry budget";
 const LEASE_MS = 5 * 60 * 1000;
 const BASE_BACKOFF_MS = 30_000;
 const OUTBOUND_REFERENCE_UNVERIFIED = "no document in this company and environment";
@@ -174,6 +185,31 @@ function matchesReceiptEntityIds(entity: EInvoiceLegalEntity, payload: Record<st
   );
 }
 
+/**
+ * A callback addressed to this company that names another taxpayer or registration is refused
+ * and audited. Only identifiers are recorded, never the payload.
+ */
+async function auditWrongTenantEvent(
+  args: ProviderEventInput,
+  reason: string,
+  conn?: Parameters<typeof recordAudit>[0]["tx"]
+) {
+  await recordAudit({
+    companyId: args.companyId,
+    action: "einvoice.callback_wrong_tenant",
+    entityType: "einvoice_provider_event",
+    entityId: null,
+    after: {
+      provider: args.provider,
+      environment: args.environment,
+      eventType: args.type,
+      documentId: typeof args.payload.documentId === "string" ? args.payload.documentId : null,
+      reason,
+    },
+    tx: conn,
+  });
+}
+
 /** Called only after a callback has passed the provider's signature and environment checks. */
 export async function enqueueVerifiedProviderCallback(
   args: ProviderEventInput
@@ -189,8 +225,10 @@ export async function enqueueVerifiedProviderCallback(
       !tin ||
       !isCurrentReceiptEnvironment(args.provider, args.environment) ||
       (args.payload.ownerFiscalId != null && args.payload.ownerFiscalId !== tin)
-    )
+    ) {
+      await auditWrongTenantEvent(args, "owner_or_environment_mismatch", tx);
       return ignored;
+    }
     const entity = await getLegalEntity(
       args.companyId,
       args.provider,
@@ -202,8 +240,10 @@ export async function enqueueVerifiedProviderCallback(
       entity &&
       (!currentOnboardingEntity(company, entity, args.provider, args.environment) ||
         !matchesReceiptEntityIds(entity, args.payload))
-    )
+    ) {
+      await auditWrongTenantEvent(args, "legal_entity_mismatch", tx);
       return ignored;
+    }
     // A current taxpayer's early receipts may wait for onboarding. The reserved TIN must
     // still match when the worker eventually obtains the XML and writes its draft bill.
     return enqueueProviderEvent(
@@ -438,7 +478,16 @@ async function handleReceived(row: CompanyEvent, override?: EInvoiceProvider): P
         ? "381"
         : "380",
   };
+  const eventInput = {
+    provider: row.provider,
+    environment: row.environment,
+    type: "document.received" as const,
+    eventId: row.eventId,
+    payload,
+    companyId: row.companyId,
+  };
   if (!matchesReceiptEntityIds(le, payload)) {
+    await auditWrongTenantEvent(eventInput, "legal_entity_mismatch");
     return { status: "ignored", note: "document does not match the linked legal entity" };
   }
   const owner = await provider.inboundOwner(documentId, ref, payload);
@@ -446,12 +495,14 @@ async function handleReceived(row: CompanyEvent, override?: EInvoiceProvider): P
     !matchesProviderEntityOwner(le, owner) ||
     (owner.vatTrn != null && !matchesTaxpayerVat(tin, company.trnVatNumber, owner.vatTrn))
   ) {
+    await auditWrongTenantEvent(eventInput, "provider_owner_mismatch");
     return { status: "ignored", note: "document does not match the linked legal entity" };
   }
   if (!owner.legalEntityId && !owner.tin && !owner.vatTrn)
     throw new Error("Provider did not confirm inbound ownership");
   const xml = await provider.fetchSource(documentId, ref);
   const legacyRecovery = row.lastError?.startsWith(LEGACY_INBOUND_RECHECK) ?? false;
+  let receivedId: string | null = null;
   try {
     const received = await processInboundEInvoice({
       company,
@@ -462,6 +513,7 @@ async function handleReceived(row: CompanyEvent, override?: EInvoiceProvider): P
       legacyRecovery,
     });
     if (received.status >= 500) throw new Error("Inbound e-invoice processing is unavailable");
+    if (typeof received.body.id === "string") receivedId = received.body.id;
     if (received.body.status === "unmatched") {
       return { status: "processed", companyId: company.id, note: LEGACY_INBOUND_CHECKED };
     }
@@ -505,6 +557,7 @@ async function handleReceived(row: CompanyEvent, override?: EInvoiceProvider): P
         "EINVOICE_INBOUND_SOURCE_CONFLICT",
         "EINVOICE_INBOUND_UNPARSEABLE",
         "EINVOICE_INBOUND_WRONG_RECIPIENT",
+        "EINVOICE_INBOUND_INVALID_PARTICIPANT",
       ].includes(code ?? "")
     )
       throw err;
@@ -514,16 +567,73 @@ async function handleReceived(row: CompanyEvent, override?: EInvoiceProvider): P
       note:
         code === "EINVOICE_INBOUND_WRONG_RECIPIENT"
           ? "inbound document has a different buyer"
-          : code === "EINVOICE_INBOUND_SOURCE_CONFLICT"
-            ? "inbound source differs from the original receipt"
-            : "inbound source could not be validated",
+          : code === "EINVOICE_INBOUND_INVALID_PARTICIPANT"
+            ? "inbound document has an invalid participant id"
+            : code === "EINVOICE_INBOUND_SOURCE_CONFLICT"
+              ? "inbound source differs from the original receipt"
+              : "inbound source could not be validated",
     };
+  }
+  if (receivedId) {
+    await recordInboundEvidence({
+      row,
+      companyId: company.id,
+      inboundId: receivedId,
+      xml,
+      le,
+      documentId,
+    });
   }
   return {
     status: "processed",
     companyId: company.id,
     note: legacyRecovery ? LEGACY_INBOUND_CHECKED : undefined,
   };
+}
+
+/** A2: keep the received document's exchange evidence (ids, source hash, tracks) beside the draft. */
+async function recordInboundEvidence(args: {
+  row: CompanyEvent;
+  companyId: string;
+  inboundId: string;
+  xml: string;
+  le: EInvoiceLegalEntity;
+  documentId: string;
+}) {
+  const [inbound] = await db
+    .select()
+    .from(einvoiceInboundDocuments)
+    .where(
+      and(
+        eq(einvoiceInboundDocuments.companyId, args.companyId),
+        eq(einvoiceInboundDocuments.id, args.inboundId)
+      )
+    )
+    .limit(1);
+  if (!inbound) return;
+  const parsed = parseInboundUbl(args.xml);
+  await recordInboundExchange({
+    companyId: args.companyId,
+    inboundDocumentId: inbound.id,
+    provider: args.row.provider,
+    environment: args.row.environment,
+    providerDocumentId: args.documentId,
+    providerLegalEntityId: args.le.legalEntityId,
+    documentNumber: inbound.documentNumber,
+    documentType: inbound.documentType,
+    sha256: inbound.sha256,
+    archiveId: inbound.archiveId,
+    supplierParticipantId:
+      parsed.supplierEndpointScheme && parsed.supplierEndpoint
+        ? parsed.supplierEndpointScheme + ":" + parsed.supplierEndpoint
+        : null,
+    recipientParticipantId:
+      parsed.buyerEndpointScheme && parsed.buyerEndpoint
+        ? parsed.buyerEndpointScheme + ":" + parsed.buyerEndpoint
+        : null,
+    referencedDocumentNumber: parsed.referencedDocumentNumber,
+    valid: (inbound.validation as { valid?: boolean } | null)?.valid === true,
+  });
 }
 
 async function handleLegalEntity(row: CompanyEvent, provider: EInvoiceProvider): Promise<Outcome> {
@@ -680,20 +790,24 @@ async function settle(row: EInvoiceProviderEvent, provider?: EInvoiceProvider) {
       scopedCallback &&
       err instanceof EInvoiceProviderError &&
       err.code === "EINVOICE_PROVIDER_NOT_CONFIGURED";
-    const dead = !scopedCallback && row.attempts >= MAX_ATTEMPTS;
+    const dead =
+      !waitingForConfig && row.attempts >= (scopedCallback ? MAX_SCOPED_ATTEMPTS : MAX_ATTEMPTS);
     await db
       .update(einvoiceProviderEvents)
       .set({
         status: dead ? "dead" : "pending",
         processedAt: null,
         lockedUntil: null,
-        lastError: inbound
-          ? inboundNote(waitingForConfig ? INBOUND_WAIT_CONFIG : INBOUND_FAILURE)
-          : waitingForConfig
-            ? CALLBACK_WAIT_CONFIG
-            : scopedCallback
-              ? CALLBACK_FAILURE
-              : EVENT_FAILURE,
+        lastError:
+          dead && scopedCallback
+            ? DEAD_LETTER
+            : inbound
+              ? inboundNote(waitingForConfig ? INBOUND_WAIT_CONFIG : INBOUND_FAILURE)
+              : waitingForConfig
+                ? CALLBACK_WAIT_CONFIG
+                : scopedCallback
+                  ? CALLBACK_FAILURE
+                  : EVENT_FAILURE,
         nextAttemptAt: retryAt,
       })
       .where(claim);
@@ -954,4 +1068,51 @@ export async function providerEventSummary(companyId: string) {
     )
     .groupBy(einvoiceProviderEvents.status);
   return Object.fromEntries(rows.map((r) => [r.status, r.n]));
+}
+
+/** Dead-lettered events of one company, for an operator to inspect. */
+export async function listDeadProviderEvents(companyId: string, limit = 50) {
+  return db
+    .select({
+      id: einvoiceProviderEvents.id,
+      eventType: einvoiceProviderEvents.eventType,
+      provider: einvoiceProviderEvents.provider,
+      environment: einvoiceProviderEvents.environment,
+      attempts: einvoiceProviderEvents.attempts,
+      receivedAt: einvoiceProviderEvents.receivedAt,
+    })
+    .from(einvoiceProviderEvents)
+    .where(
+      and(
+        eq(einvoiceProviderEvents.companyId, companyId),
+        eq(einvoiceProviderEvents.status, "dead"),
+        eq(einvoiceProviderEvents.lastError, DEAD_LETTER)
+      )
+    )
+    .orderBy(asc(einvoiceProviderEvents.receivedAt))
+    .limit(Math.min(Math.max(limit, 1), 200));
+}
+
+/** Put one dead-lettered event of this company back in the queue with a fresh retry budget. */
+export async function requeueDeadProviderEvent(companyId: string, id: string): Promise<boolean> {
+  const rows = await db
+    .update(einvoiceProviderEvents)
+    .set({
+      status: "pending",
+      attempts: 0,
+      lockedUntil: null,
+      processedAt: null,
+      lastError: null,
+      nextAttemptAt: databaseUtcNow,
+    })
+    .where(
+      and(
+        eq(einvoiceProviderEvents.id, id),
+        eq(einvoiceProviderEvents.companyId, companyId),
+        eq(einvoiceProviderEvents.status, "dead"),
+        eq(einvoiceProviderEvents.lastError, DEAD_LETTER)
+      )
+    )
+    .returning({ id: einvoiceProviderEvents.id });
+  return rows.length === 1;
 }

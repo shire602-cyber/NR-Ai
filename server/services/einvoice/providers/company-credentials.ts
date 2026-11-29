@@ -16,6 +16,9 @@ const acubeSchema = z
     email: z.email().max(254),
     password: credentialSchema,
     webhookToken: headerSchema.optional(),
+    // Rotation: the token being retired stays valid until this instant, then is refused.
+    previousWebhookToken: headerSchema.optional(),
+    previousWebhookTokenUntil: z.iso.datetime().optional(),
   })
   .strict();
 const complyanceSchema = z

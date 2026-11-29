@@ -20,6 +20,7 @@ import {
   type EInvoiceDocumentPatch,
 } from "./store";
 import type { DeliveryStatus, ReportingStatus } from "./tracks";
+import { mirrorTracksToExchange, mirrorValidationToExchange } from "./exchange/exchange-tracks";
 
 export type HistorySource = "user" | "webhook" | "poll" | "job" | "system";
 
@@ -107,6 +108,19 @@ export async function applyTracks(
 
   const doc = await upsertEInvoiceDocument(companyId, invoiceId, row, conn);
   if (events.length) await conn.insert(einvoiceDocumentEvents).values(events);
+  // A2: the same change, kept beside the legacy tracks as four independent evidence tracks.
+  await mirrorTracksToExchange(
+    companyId,
+    invoiceId,
+    {
+      delivery: patch.delivery,
+      reporting: patch.reporting,
+      providerStatus: patch.providerStatus,
+      errorCode: patch.errorCode,
+    },
+    { source: meta.source, providerEventId: meta.providerEventId, now },
+    conn
+  );
   return doc;
 }
 
@@ -127,6 +141,7 @@ export async function recordValidationEvent(
     source: meta.source,
     createdAt: meta.now ?? new Date(),
   });
+  await mirrorValidationToExchange(companyId, invoiceId, valid, conn);
 }
 
 export async function listDocumentEvents(

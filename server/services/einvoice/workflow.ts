@@ -107,6 +107,7 @@ import {
   type ReportingStatus,
 } from "./tracks";
 import { assertLegalEntityCanSend, getLegalEntity, requireCompanyTin } from "./legal-entities";
+import { assertLifecycleAllowsDispatch } from "./exchange/lifecycle";
 import { first, parseXml, partyPeppolEndpoint, partyVatTrn } from "./dom";
 import { submissionAppointmentGate, type AppointmentState } from "../einvoice-appointment.service";
 
@@ -138,6 +139,8 @@ async function assertCanTransmit(
   const le = await getLegalEntity(company.id, provider.name, provider.environment, tx, lock);
   const displayName = provider.displayName ?? provider.name;
   assertLegalEntityCanSend(le, displayName);
+  // A2: production needs the entity to be production_enabled; a suspended entity sends nowhere.
+  await assertLifecycleAllowsDispatch(company.id, provider.name, provider.environment, tx);
   const scheme = company.peppolScheme?.trim() || PEPPOL_SCHEME_UAE_TIN;
   const tin = requireCompanyTin(company);
   if (scheme !== PEPPOL_SCHEME_UAE_TIN || tin !== le?.tin) {

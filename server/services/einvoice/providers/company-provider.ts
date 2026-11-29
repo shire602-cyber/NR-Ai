@@ -12,6 +12,8 @@ type CompanyProviderConfiguration = {
   env: NodeJS.ProcessEnv;
   environment: ProviderEnvironment;
   webhookSecret: string | null;
+  /** A retired webhook token and the instant it stops being accepted (rotation grace window). */
+  previousWebhookSecret?: { token: string; until: Date } | null;
 };
 
 function asProviderId(id: string | null | undefined): ProviderId | null {
@@ -47,6 +49,13 @@ export async function companyProviderConfiguration(
         ACUBE_CREDENTIAL_SCOPE: companyId,
       },
       webhookSecret: bundle.credentials.webhookToken ?? null,
+      previousWebhookSecret:
+        bundle.credentials.previousWebhookToken && bundle.credentials.previousWebhookTokenUntil
+          ? {
+              token: bundle.credentials.previousWebhookToken,
+              until: new Date(bundle.credentials.previousWebhookTokenUntil),
+            }
+          : null,
     };
   }
   return {

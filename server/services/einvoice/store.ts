@@ -10,6 +10,7 @@ import { db, type AppDatabase } from "../../db";
 import { DomainError } from "../../errors";
 import {
   einvoiceArchive,
+  einvoiceExchangeDocuments,
   einvoiceBuyerEndpoints,
   einvoiceDocuments,
   einvoiceInboundDocuments,
@@ -487,6 +488,22 @@ export async function assertSubmittedArchiveRevision(
  * Write-once: identical content (same company/direction/kind/hash) returns the
  * existing row; the table itself rejects UPDATE/DELETE (migration trigger).
  */
+/** A2: an outbound exchange row points at the immutable archive entry holding its exact bytes. */
+async function linkExchangeArchive(row: EInvoiceArchiveRow, conn: EInvoiceDb): Promise<void> {
+  if (row.direction !== "outbound" || !row.invoiceId) return;
+  await conn
+    .update(einvoiceExchangeDocuments)
+    .set({ sourceArchiveId: row.id })
+    .where(
+      and(
+        eq(einvoiceExchangeDocuments.companyId, row.companyId),
+        eq(einvoiceExchangeDocuments.invoiceId, row.invoiceId),
+        eq(einvoiceExchangeDocuments.sourceSha256, row.sha256),
+        isNull(einvoiceExchangeDocuments.sourceArchiveId)
+      )
+    );
+}
+
 export async function archiveEInvoiceXml(
   input: ArchiveInput,
   conn: EInvoiceDb = db
@@ -512,6 +529,7 @@ export async function archiveEInvoiceXml(
     })
     .onConflictDoNothing()
     .returning();
+  if (inserted[0]) await linkExchangeArchive(inserted[0], conn);
   if (inserted[0]) return inserted[0];
   const existing = await conn
     .select()

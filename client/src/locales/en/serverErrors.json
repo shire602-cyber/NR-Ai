@@ -1116,5 +1116,11 @@
   "serverErrors.FAF_RANGE_TOO_LONG": "The FTA audit file covers at most 366 days. Choose a shorter date range.",
   "serverErrors.INVALID_RANGE": "The start date must be on or before the end date.",
   "serverErrors.PAYMENT_REFERENCE_REUSED": "Use a new payment reference — this one was already recorded for a different company or amount.",
-  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "Add every covered company as a client of the firm first."
+  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "Add every covered company as a client of the firm first.",
+  "serverErrors.EINVOICE_LIFECYCLE_SUSPENDED": "E-invoicing is suspended for this company. Nothing is sent until it is resumed.",
+  "serverErrors.EINVOICE_LIFECYCLE_NOT_PRODUCTION_ENABLED": "E-invoicing is not enabled for live sending for this company yet. Finish the setup steps first.",
+  "serverErrors.EINVOICE_LIFECYCLE_TRANSITION_INVALID": "That setup step is not available from the current state.",
+  "serverErrors.EINVOICE_LIFECYCLE_EVIDENCE_MISSING": "The evidence this setup step needs is not recorded yet.",
+  "serverErrors.EINVOICE_LIFECYCLE_REASON_REQUIRED": "Enter a reason for this change.",
+  "serverErrors.EINVOICE_INBOUND_INVALID_PARTICIPANT": "The sender or buyer address on the received e-invoice is not valid, so it was not accepted."
 }

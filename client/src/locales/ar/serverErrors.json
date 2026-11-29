@@ -1116,5 +1116,11 @@
   "serverErrors.FAF_RANGE_TOO_LONG": "يغطي ملف التدقيق للهيئة الاتحادية للضرائب 366 يومًا كحد أقصى. اختر نطاق تواريخ أقصر.",
   "serverErrors.INVALID_RANGE": "يجب أن يكون تاريخ البداية في أو قبل تاريخ النهاية.",
   "serverErrors.PAYMENT_REFERENCE_REUSED": "استخدم مرجع دفعة جديدًا؛ فقد سبق تسجيل هذا المرجع لشركة أخرى أو بمبلغ مختلف.",
-  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "أضف كل شركة مشمولة كعميل لدى المكتب أولًا."
+  "serverErrors.COMPANY_NOT_LINKED_TO_FIRM": "أضف كل شركة مشمولة كعميل لدى المكتب أولًا.",
+  "serverErrors.EINVOICE_LIFECYCLE_SUSPENDED": "الفوترة الإلكترونية معلّقة لهذه الشركة. لن يُرسل شيء حتى يُستأنف التشغيل.",
+  "serverErrors.EINVOICE_LIFECYCLE_NOT_PRODUCTION_ENABLED": "لم يُفعَّل الإرسال الفعلي للفوترة الإلكترونية لهذه الشركة بعد. أكمل خطوات الإعداد أولاً.",
+  "serverErrors.EINVOICE_LIFECYCLE_TRANSITION_INVALID": "خطوة الإعداد هذه غير متاحة من الحالة الحالية.",
+  "serverErrors.EINVOICE_LIFECYCLE_EVIDENCE_MISSING": "الدليل الذي تحتاجه خطوة الإعداد هذه غير مسجَّل بعد.",
+  "serverErrors.EINVOICE_LIFECYCLE_REASON_REQUIRED": "أدخل سبب هذا التغيير.",
+  "serverErrors.EINVOICE_INBOUND_INVALID_PARTICIPANT": "عنوان المرسِل أو المشتري في الفاتورة الإلكترونية المستلمة غير صالح، ولذلك لم تُقبل."
 }

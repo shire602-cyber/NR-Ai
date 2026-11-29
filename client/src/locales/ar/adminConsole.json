@@ -691,5 +691,10 @@
   "activityLog.action.growth.correction": "سُجل تصحيح في سجل النمو",
   "activityLog.action.growth.offline_payment": "سُجلت دفعة خارج المنصة",
   "activityLog.action.growth.practice_agreement_payment": "سُجلت دفعة اتفاقية المكتب",
-  "activityLog.entity.practice_agreement": "اتفاقية المكتب"
+  "activityLog.entity.practice_agreement": "اتفاقية المكتب",
+  "activityLog.action.einvoice.callback_wrong_tenant": "رُفض حدث من مزود الفوترة الإلكترونية لأنه يخص شركة أخرى",
+  "activityLog.action.einvoice.lifecycle_transition": "تغيير خطوة إعداد الفوترة الإلكترونية",
+  "activityLog.action.einvoice.event_requeued": "إعادة إدراج حدث مزود الفوترة الإلكترونية في الطابور",
+  "activityLog.entity.einvoice_provider_event": "حدث مزود الفوترة الإلكترونية",
+  "activityLog.entity.einvoice_lifecycle": "إعداد الفوترة الإلكترونية"
 }

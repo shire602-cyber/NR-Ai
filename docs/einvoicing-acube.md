@@ -93,6 +93,26 @@ require reconciliation after the retry budget expires. The `einvoice.acubePoll` 
 in-flight documents and enqueues incoming ones every ten minutes.
 [A-Cube document pagination](https://docs.acubeapi.com/documentation/gov-ae/documents/search-for-documents)
 
+## Exchange evidence, entity lifecycle and rotation (A2 slice 1)
+
+Full inventory, status-word table and external blockers: [release/A2-ACUBE-INVENTORY.md](release/A2-ACUBE-INVENTORY.md).
+
+- `einvoice_exchange_documents` holds, per outbound revision or inbound document, the participant ids,
+  document version, partner ids, the SHA-256 of the source (the bytes are the immutable
+  `einvoice_archive` entry it points at) and four independent tracks: validation, dispatch, buyer
+  delivery, reporting. Each track has a state, the raw provider word, the provider's time and ours.
+  `einvoice_exchange_observations` is the append-only log. Only the words in
+  `exchange/status-meanings.ts` are mapped; everything else stays `unmapped`.
+- `einvoice_lifecycle_events` is the append-only per-entity lifecycle (onboarding requested, identity
+  checked, partner linked, sandbox verified, production enabled, suspended). Production dispatch is
+  refused unless `production_enabled`; a suspended entity sends nowhere.
+- Rotation: a retired webhook token (`previousWebhookToken` + `previousWebhookTokenUntil` in the
+  sealed credential bundle) and a retired pinned signature key
+  (`ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS` + `ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_UNTIL`) are accepted until
+  their instant, then refused.
+- Verified company-scoped callbacks retry with backoff and dead-letter after 20 attempts; an operator
+  lists and requeues them (`/api/companies/:companyId/einvoicing/exchange/events/...`).
+
 ## Mandate timeline shown in product
 
 From `server/services/einvoice/scope.ts` (Ministerial Decision No. 244 of 2025): revenue of AED 50
