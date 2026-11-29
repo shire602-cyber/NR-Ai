@@ -8,7 +8,8 @@ import {
 } from "../../shared/validators/route-bodies";
 import { parseIsoDate } from "../../shared/validators/primitives";
 import { db } from "../db";
-import { ValidationError } from "../errors";
+import { ValidationError, errorCode } from "../errors";
+import { claimInvoiceSlot } from "../services/billing/invoice-quota";
 import { storage } from "../storage";
 import * as googleSheets from "../integrations/googleSheets";
 import type { LedgerTx } from "../ledger/types";
@@ -64,7 +65,10 @@ async function saveSheetImport<Row>(
         // Keep the import's row-level failure handling without aborting the outer transaction.
         await tx.transaction((rowTx) => create(row, new Date(date), rowTx));
         createdCount++;
-      } catch {
+      } catch (err) {
+        // A plan refusal is not a bad row: it stops the import (and rolls it back) instead of
+        // silently skipping the rows the plan does not allow.
+        if (["INVOICE_LIMIT_REACHED", "PLAN_REQUIRED"].includes(errorCode(err) ?? "")) throw err;
         log.warn({ dataType }, "Could not save spreadsheet import row");
       }
     }
@@ -467,8 +471,10 @@ export function registerIntegrationRoutes(app: Express) {
           rows: invoices,
           dateOf: (row) => row.issueDate,
         },
-        (invoiceData, date, tx) =>
-          storage.createInvoice(
+        async (invoiceData, date, tx) => {
+          // A1: invoices created through the connector count against the plan allowance.
+          await claimInvoiceSlot(tx, companyId);
+          return storage.createInvoice(
             {
               companyId,
               number: invoiceData.invoiceNumber,
@@ -481,7 +487,8 @@ export function registerIntegrationRoutes(app: Express) {
               status: invoiceData.status || "draft",
             },
             tx
-          )
+          );
+        }
       );
 
       res.json({
