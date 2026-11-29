@@ -147,7 +147,10 @@ let _env: Env | null = null;
  * Validate and parse environment variables.
  * Call once at startup. Throws if validation fails.
  */
-export function validateEnv(): Env {
+export function validateEnv(options: { scope?: "server" | "migrate" } = {}): Env {
+  // The release-phase migration process never serves HTTP, so it only needs the schema-level
+  // variables. FRONTEND_URL and Redis are web-server boot requirements ("server" is the default).
+  const scope = options.scope ?? "server";
   const result = envSchema.safeParse(process.env);
 
   if (!result.success) {
@@ -169,7 +172,7 @@ export function validateEnv(): Env {
 
   // VERCEL=1 is treated as production by the throttle (redis-throttle.ts).
   const isProd = result.data.NODE_ENV === "production" || process.env.VERCEL === "1";
-  if (isProd) {
+  if (isProd && scope === "server") {
     const problems: string[] = [];
     if (!process.env.FRONTEND_URL?.trim()) {
       problems.push(

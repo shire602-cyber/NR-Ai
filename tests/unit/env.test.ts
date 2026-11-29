@@ -60,7 +60,7 @@ describe("Environment Validation", () => {
       delete process.env.UPSTASH_REDIS_REST_TOKEN;
       delete process.env.VERCEL;
     };
-    const run = async () => {
+    const run = async (scope?: "server" | "migrate") => {
       const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
       const exit = vi.spyOn(process, "exit").mockImplementation(() => {
         throw new Error("process.exit called");
@@ -69,7 +69,7 @@ describe("Environment Validation", () => {
         const { validateEnv } = await import("../../server/config/env");
         let exited = false;
         try {
-          validateEnv();
+          validateEnv(scope ? { scope } : undefined);
         } catch {
           exited = true;
         }
@@ -110,6 +110,28 @@ describe("Environment Validation", () => {
       const r = await run();
       expect(r.exited).toBe(false);
       expect(r.output).toContain("AUTH_PUBLIC_URL is unset");
+    });
+
+    it("migrate-only scope does not require FRONTEND_URL or Redis in production", async () => {
+      base();
+      process.env.NODE_ENV = "production";
+      const migrate = await run("migrate");
+      expect(migrate.exited).toBe(false);
+      expect(migrate.output).not.toContain("FRONTEND_URL");
+      // The same environment still refuses to boot the web server.
+      const server = await run("server");
+      expect(server.exited).toBe(true);
+      expect(server.output).toContain("FRONTEND_URL");
+      expect(server.output).toContain("REDIS_URL");
+    });
+
+    it("migrate-only scope still requires the database and secrets", async () => {
+      base();
+      process.env.NODE_ENV = "production";
+      delete process.env.DATABASE_URL;
+      const r = await run("migrate");
+      expect(r.exited).toBe(true);
+      expect(r.output).toContain("DATABASE_URL");
     });
 
     it("does not require them in development", async () => {
