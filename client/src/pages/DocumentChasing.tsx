@@ -6,7 +6,7 @@ import { useTranslation, formatMessage, translateNow } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { differenceInDays } from "date-fns";
+import { daysUntilUae } from "@/lib/uae-calendar";
 import { localizeServerText } from "@shared/server-copy";
 import { formatDate, formatEmbeddedDates, parseCalendarDate } from "@/lib/format-date";
 import { CheckCircle2, Plus, Send } from "lucide-react";
@@ -254,10 +254,10 @@ export default function DocumentChasing() {
 
   const stats = useMemo(() => {
     const overdue = missingDocs.filter(
-      (r) => differenceInDays(new Date(), parseCalendarDate(r.dueDate)) > 0
+      (r) => daysUntilUae(parseCalendarDate(r.dueDate)) < 0
     ).length;
     const dueSoon = missingDocs.filter((r) => {
-      const d = differenceInDays(parseCalendarDate(r.dueDate), new Date());
+      const d = daysUntilUae(parseCalendarDate(r.dueDate));
       return d >= 0 && d <= 14;
     }).length;
     return { overdue, dueSoon, total: missingDocs.length };
@@ -426,7 +426,7 @@ export default function DocumentChasing() {
                 <div className="divide-y">
                   {missingDocs.map((r) => {
                     const due = parseCalendarDate(r.dueDate);
-                    const daysFromDue = differenceInDays(new Date(), due);
+                    const daysFromDue = -daysUntilUae(due);
                     const isOverdue = daysFromDue > 0;
                     return (
                       <div
@@ -607,7 +607,7 @@ export default function DocumentChasing() {
                 <div className="divide-y">
                   {events.map((e) => {
                     const ed = parseCalendarDate(e.eventDate);
-                    const dUntil = differenceInDays(ed, new Date());
+                    const dUntil = daysUntilUae(ed);
                     return (
                       <div
                         key={e.id}

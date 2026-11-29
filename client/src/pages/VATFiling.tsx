@@ -3,7 +3,8 @@ import { T } from "@/components/layout/T";
 import { DatePicker } from "@/components/ui/date-picker";
 import { lazy, Suspense, useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { format, startOfQuarter, endOfQuarter, addDays, differenceInCalendarDays } from "date-fns";
+import { format, addDays } from "date-fns";
+import { daysUntilUae, uaeQuarterBounds } from "@/lib/uae-calendar";
 import { dateFnsOptions } from "@/lib/date-locale";
 import { Link, useLocation, useSearch } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -401,13 +402,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
     [vatReturns]
   );
 
-  const currentQuarter = useMemo(() => {
-    const now = new Date();
-    return {
-      start: startOfQuarter(now),
-      end: endOfQuarter(now),
-    };
-  }, []);
+  const currentQuarter = useMemo(() => uaeQuarterBounds(), []);
   const canGenerateVatReturn = Boolean(company?.trnVatNumber);
   const hasVatReturns = (vatReturns?.length ?? 0) > 0;
 
@@ -437,7 +432,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
     const periodStart = active ? parseCalendarDate(active.periodStart) : currentQuarter.start;
     const periodEnd = active ? parseCalendarDate(active.periodEnd) : currentQuarter.end;
     const dueDate = active?.dueDate ? parseCalendarDate(active.dueDate) : addDays(periodEnd, 28);
-    const daysUntilDue = differenceInCalendarDays(dueDate, new Date());
+    const daysUntilDue = daysUntilUae(dueDate);
     const net = active?.box14PayableTax ?? 0;
 
     return {
