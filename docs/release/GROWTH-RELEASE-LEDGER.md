@@ -162,3 +162,69 @@ Not pushed, no PR. Nothing is sent: no email, WhatsApp or campaign; no live conn
 - Only an NR platform admin can use the internal endpoints; there is no finer NR sales role yet.
 - The journal entry for 0165 uses idx 163 and the next 10,000 ms `when` after 0162; if 0163/0164 land first,
   re-sequence idx and `when` (the migrations test enforces idx = position and a fixed cadence).
+
+## C3 acquisition workflows the team can run (slice 1: accountable tasks)
+
+Branch `claude/growth-acquisition-tasks` (worktree `C:/Users/arahm/muhasib-wt/growth-acquisition-tasks`), cut from the
+local, unpushed `claude/growth-lead-capture` (C1) at `a36ce313`. Not pushed, no PR. Nothing is sent: no email,
+WhatsApp or SMS is enqueued anywhere in this slice.
+
+| Ticket                    | Commit      | Test command                                                                                                                                                                                                                                          | Evidence                                       | Unresolved dependency                                                                   | Next action                                                                                   |
+| ------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| C3 growth tasks (slice 1) | see git log | `npx vitest run tests/unit/c3-growth-task-planner.test.ts tests/unit/c3-growth-task-dispatch.test.ts`; `npx vitest run --config tests/db/vitest.config.ts tests/db/c3-growth-tasks.test.ts tests/db/migrations.test.ts tests/db/route-matrix.test.ts` | counts are in the slice report; migration 0166 | Native PostgreSQL not installed (PGlite only); no staging run; job not enabled anywhere | Staging run with `GROWTH_TASKS_JOB_ENABLED=true`; task queue screen; channel flows (slice 2+) |
+
+## C3 design notes
+
+- Tables (migration 0166, idempotent): `growth_tasks` (UNIQUE `business_key`, kind CHECK, company and/or
+  prospect subject, owner, `due_at`, status, `attempts`/`next_attempt_at`/`last_error`, completion fields) and
+  `growth_task_events` (append-only trigger; created, assigned, started, completed, cancelled, auto_closed,
+  dispatch_blocked, dispatched (reserved for the sending slice), retry_scheduled, dead; actor user or system).
+  Both are in `BACKUP_EXCLUDED_TABLES`. `dead` was added to the status list for the retry strategy.
+- Keys: `lifecycle:<kind>:<companyId>` and `prospect:followup_1bd:<ingestedProspectId>:<touchId>` (the
+  ingested prospect id never changes on merge, so a merge cannot duplicate a task).
+- Pure planner `server/services/growth/task-planner.ts`; Dubai maths in `dubai-time.ts` (fixed UTC+4; UAE
+  weekend Saturday and Sunday; public holidays NOT modelled). The runner `task-generator.ts` reads the C2
+  ledger (production companies only: a non-production classification plans nothing and cancels open tasks).
+- Anchors: `setup_24h` and `migration_escalation_d7` hang on the earliest live `payment_cleared` (+24h, +7d)
+  and apply while there is no `first_eligible_action`; when the action already exists at the checkpoint a
+  `skipped_not_applicable` row is recorded instead of an open task. `support_check_d14`,
+  `close_referral_d30`, `renewal_review_d45` hang on the activation (the later of payment and first action)
+  at +14/+30/+45 days and apply only while the company is active. `followup_1bd` hangs on the referral touch
+  `received_at` (+1 UAE business day) for sources abc_crm, nr_referral, practice_referral.
+- Tasks are created only once their checkpoint has arrived and only within 90 days of it (no backfill flood
+  for old customers). Auto-close (condition resolved) sets `skipped_not_applicable` with an `auto_closed`
+  event; a reversal, refund, loss or non-production reclassification sets `cancelled` with a `cancelled`
+  event. A task a person already completed or cancelled is never touched.
+- Owner defaults to the owner of the prospect linked via `growth_prospects.linked_company_id` (or the
+  referral prospect's owner); otherwise the unassigned queue. Starting an unowned task claims it.
+- Retry (generator, not sending): per-subject failure isolation; live tasks of a failing subject get
+  `attempts + 1`, `last_error`, `next_attempt_at` (5m doubling, 6h cap) and a `retry_scheduled` event; at 5
+  attempts the task goes `dead` (staff complete or cancel it). A failure before any task exists is logged and
+  retried on the next run. The job is registered as `growth.taskGenerator` (every 15 minutes) ONLY when
+  `GROWTH_TASKS_JOB_ENABLED=true` (default off). `POST /api/internal/growth/tasks/run` runs it on demand.
+- Dispatch gate `task-dispatch.ts` (`canDispatch`, `attemptDispatch`): (1) `SENDING_NOT_AUTHORIZED` unless the
+  channel is in `GROWTH_SENDING_AUTHORIZED_CHANNELS` (default empty; no per-channel operator or connector
+  "sending authorized" flag exists in the codebase, and provider API keys mean capable, not authorized);
+  (2) `QUIET_HOURS` in Dubai time, default 21:00-08:00 plus all of Saturday and Sunday
+  (`GROWTH_QUIET_HOURS`, `GROWTH_QUIET_WEEKENDS`); (3) `DUPLICATE_DISPATCH` per task and channel from a
+  `dispatched` event; (4) `RECIPIENT_SUPPRESSED` via C1 `isSuppressed`. Blocked attempts write
+  `dispatch_blocked`. Nothing is enqueued.
+- Admin API `/api/internal/growth/tasks` (auth + admin): list (owner, kind, status, due=today|overdue),
+  detail with events, assign, start, complete (outcome and note required), cancel (reason required), run.
+  Audit actions `growth.task_assign|start|complete|cancel|run`, entity `growth_task`.
+- The 0166 journal entry uses idx 164 and the next 10,000 ms `when` after C1's 0165 (idx 163). C1's idx 163
+  collides with C4's 0164 on another branch; re-sequence all of them together. `scripts/rehearsal/run.mjs`
+  stages 0165 and 0166 in `stageReleaseSchema()`.
+
+## C3 known gaps
+
+- Operator outbound limits: none exist in the codebase (searched server/ and shared/); the gate has no
+  rate cap. Needs an operator-set daily/hourly cap and connector budget before any sender is built.
+- "Logged contact" does not exist in C1 (no contact log). A follow-up auto-closes when the prospect leaves
+  stage `new`, opts out or is merged; otherwise staff complete it with an outcome.
+- Out of scope this slice: firm pilot and batch tracker, FunnelLoop sync/campaign membership, demo and
+  clinic booking, inbound setup sessions, any UI (queue screen), and actually sending anything.
+- Public holidays are not modelled in business-day maths.
+- No cross-instance lock on the runner (only in-process overlap protection plus the job registry); the
+  UNIQUE business key keeps a double run harmless.
+- Task-queue UI, SLA breach alerts and escalation to a manager are not built.

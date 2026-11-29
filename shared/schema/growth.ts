@@ -374,3 +374,70 @@ export const growthSyncFailures = pgTable(
   })
 );
 export type GrowthSyncFailure = typeof growthSyncFailures.$inferSelect;
+
+// ===========================
+// C3: accountable acquisition tasks
+// ===========================
+// One row per durable business key. growth_task_events is the append-only completion record (a DB
+// trigger rejects UPDATE and DELETE). Nothing in these tables sends a message.
+
+export const growthTasks = pgTable(
+  "growth_tasks",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    /** e.g. `lifecycle:setup_24h:<companyId>` or `prospect:followup_1bd:<prospectId>:<touchId>`. */
+    businessKey: text("business_key").notNull(),
+    /** setup_24h | migration_escalation_d7 | support_check_d14 | close_referral_d30 | renewal_review_d45 | followup_1bd */
+    kind: text("kind").notNull(),
+    companyId: uuid("company_id").references(() => companies.id, { onDelete: "set null" }),
+    prospectId: uuid("prospect_id").references(() => growthProspects.id),
+    ownerUserId: uuid("owner_user_id").references(() => users.id, { onDelete: "set null" }),
+    dueAt: timestamp("due_at").notNull(),
+    /** open | in_progress | done | cancelled | skipped_not_applicable | dead */
+    status: text("status").notNull().default("open"),
+    /** Generator retries for this subject (not message sends). */
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at"),
+    lastError: text("last_error"),
+    completedAt: timestamp("completed_at"),
+    completedBy: uuid("completed_by").references(() => users.id, { onDelete: "set null" }),
+    outcome: text("outcome"),
+    note: text("note"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    keyUnique: uniqueIndex("uniq_growth_tasks_business_key").on(table.businessKey),
+    statusDueIdx: index("idx_growth_tasks_status_due").on(table.status, table.dueAt),
+    ownerIdx: index("idx_growth_tasks_owner").on(table.ownerUserId),
+    companyIdx: index("idx_growth_tasks_company").on(table.companyId),
+    prospectIdx: index("idx_growth_tasks_prospect").on(table.prospectId),
+  })
+);
+export type GrowthTask = typeof growthTasks.$inferSelect;
+
+export const growthTaskEvents = pgTable(
+  "growth_task_events",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    taskId: uuid("task_id")
+      .notNull()
+      .references(() => growthTasks.id),
+    /** created | assigned | started | completed | cancelled | auto_closed | dispatch_blocked | dispatched (reserved: written by the sending slice) | retry_scheduled | dead */
+    eventType: text("event_type").notNull(),
+    actorUserId: uuid("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    /** user | system */
+    actorKind: text("actor_kind").notNull().default("user"),
+    reason: text("reason"),
+    detail: jsonb("detail").$type<Record<string, unknown>>(),
+    occurredAt: timestamp("occurred_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    taskIdx: index("idx_growth_task_events_task").on(table.taskId, table.occurredAt),
+  })
+);
+export type GrowthTaskEvent = typeof growthTaskEvents.$inferSelect;
