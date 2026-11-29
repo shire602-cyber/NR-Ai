@@ -16,6 +16,7 @@ import { errorCode } from "../errors";
 import { recordAudit } from "./audit.service";
 import { assertPeriodNotLocked, lockPeriodPolicy } from "./period-lock.service";
 import { allocateInvoiceNumber } from "./invoice-numbering.service";
+import { claimInvoiceSlot } from "./billing/invoice-quota";
 import { salesLinesSchema, type SalesLineInput } from "../../shared/validators/invoices";
 import { dueDateFromTerms, prepareSalesLines, termsFromDays } from "./invoice-lifecycle";
 import { issueInvoice, resolveCustomerHeader } from "./invoice-posting.service";
@@ -806,6 +807,16 @@ export async function generateDueRecurringInvoices(): Promise<number> {
             "Skipping recurring invoice generation — target period is locked"
           );
           return note("period_locked", "Target period is locked; will retry");
+        }
+
+        try {
+          await claimInvoiceSlot(tx, template.companyId);
+        } catch (err) {
+          if (errorCode(err) !== "INVOICE_LIMIT_REACHED") throw err;
+          return note(
+            "invoice_limit",
+            "The plan's monthly invoice allowance is used up; will retry next month or after an upgrade"
+          );
         }
 
         const currency = (template.currency || "AED").toUpperCase();

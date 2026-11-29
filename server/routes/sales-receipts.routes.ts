@@ -39,7 +39,12 @@ import { getInvoiceBalances } from "../services/invoice-balances";
 import { assertCashOrBankAccount, recordInvoicePayment } from "../services/invoice-payment.service";
 import { issueInvoiceInTx, isIssuedStatus } from "../services/invoice-posting.service";
 import { allocateInvoiceNumber } from "../services/invoice-numbering.service";
-import { assertNotFutureDate, assertPeriodNotLocked } from "../services/period-lock.service";
+import { claimInvoiceSlot } from "../services/billing/invoice-quota";
+import {
+  assertNotFutureDate,
+  assertPeriodNotLocked,
+  lockPeriodPolicy,
+} from "../services/period-lock.service";
 import { bankCurrencyOf } from "../services/fx/bank-currency";
 import { loadBaseCurrency, postJournal, withLedgerTx, type LedgerTx } from "../ledger";
 import { emitDomainEvent } from "../platform/domain-events";
@@ -375,6 +380,9 @@ export function registerSalesReceiptRoutes(app: Express) {
       const result = await withLedgerTx(async (tx) => {
         // CASH-SERIES: cash sales take numbers only from their own series (Settings › Numbering),
         // allocated inside this transaction, so a failed save rolls the counter back too.
+        // Same lock order as every creation path: period policy first, then the invoice allowance.
+        await lockPeriodPolicy(tx, companyId, "shared");
+        await claimInvoiceSlot(tx, companyId);
         const number = await allocateInvoiceNumber(companyId, "cash_sale", invoiceDate, tx);
         const [inserted] = await tx
           .insert(invoicesTable)
