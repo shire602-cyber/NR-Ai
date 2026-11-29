@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
+import { TurnstileWidget } from "@/components/security/TurnstileWidget";
 import { supportEmail } from "@shared/marketing-brand";
 import type { Bilingual, SiteLocale } from "./content";
 import { submitEnquiry, validateEnquiry, type EnquiryOutcome } from "./enquiry-submit";
@@ -10,6 +11,8 @@ export function EnquiryForm({ tr, locale }: { tr: Translate; locale: SiteLocale 
   const [invalid, setInvalid] = useState<string[]>([]);
   const [reference, setReference] = useState<string>();
   const requestId = useRef<string>();
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaKey, setCaptchaKey] = useState(0);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (status === "sending" || status === "success") return;
@@ -34,7 +37,13 @@ export function EnquiryForm({ tr, locale }: { tr: Translate; locale: SiteLocale 
       requestId: requestId.current,
       language: locale,
       honeypot: text("website"),
+      captchaToken,
     });
+    if (outcome.kind === "captcha" || outcome.kind === "validation") {
+      // A Turnstile token is single use: remount the widget for a fresh one.
+      setCaptchaToken(null);
+      setCaptchaKey((k) => k + 1);
+    }
     if (outcome.kind === "validation") setInvalid(outcome.fields);
     if (outcome.kind === "success") setReference(outcome.reference);
     setStatus(outcome.kind);
@@ -105,6 +114,8 @@ export function EnquiryForm({ tr, locale }: { tr: Translate; locale: SiteLocale 
               <input name="website" tabIndex={-1} autoComplete="off" />
             </label>
           </div>
+          {/* Renders only when the server reports Turnstile as live (same rule as sign-up). */}
+          <TurnstileWidget key={captchaKey} onToken={setCaptchaToken} />
           <button type="submit" className="phase-button phase-primary">
             {status === "sending"
               ? tr(["Sending…", "جارٍ الإرسال…"])
@@ -135,6 +146,14 @@ export function EnquiryForm({ tr, locale }: { tr: Translate; locale: SiteLocale 
             {tr([
               "Too many enquiries from your network. Please try again in a few minutes.",
               "وردت استفسارات كثيرة من شبكتك. حاول مجددًا بعد دقائق.",
+            ])}
+          </p>
+        )}
+        {status === "captcha" && (
+          <p role="alert">
+            {tr([
+              "Please complete the bot check and try again.",
+              "يرجى إكمال التحقق من أنك لست روبوتًا ثم المحاولة مجددًا.",
             ])}
           </p>
         )}

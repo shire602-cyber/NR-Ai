@@ -10,6 +10,7 @@ export type EnquiryOutcome =
   | { kind: "success"; reference?: string }
   | { kind: "validation"; fields: string[] }
   | { kind: "rate-limited"; retryAfterSeconds?: number }
+  | { kind: "captcha" }
   | { kind: "error" };
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -26,7 +27,7 @@ export function validateEnquiry(f: EnquiryFields): string[] {
 
 export async function submitEnquiry(
   f: EnquiryFields,
-  opts: { requestId: string; language: "en" | "ar"; honeypot?: string; fetchImpl?: typeof fetch }
+  opts: { requestId: string; language: "en" | "ar"; honeypot?: string; captchaToken?: string | null; fetchImpl?: typeof fetch }
 ): Promise<EnquiryOutcome> {
   const doFetch = opts.fetchImpl ?? fetch;
   try {
@@ -45,6 +46,7 @@ export async function submitEnquiry(
         language: opts.language,
         marketingConsent: f.consent,
         website: opts.honeypot ?? "",
+        ...(opts.captchaToken ? { captchaToken: opts.captchaToken } : {}),
       }),
     });
     if (res.status === 201) {
@@ -60,6 +62,7 @@ export async function submitEnquiry(
         code?: string;
         fields?: Record<string, string[]>;
       };
+      if (body.code === "CAPTCHA_FAILED") return { kind: "captcha" };
       if (body.code === "VALIDATION_ERROR") {
         return { kind: "validation", fields: Object.keys(body.fields ?? {}) };
       }
