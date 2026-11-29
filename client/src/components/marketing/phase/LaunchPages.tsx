@@ -1,6 +1,7 @@
 import { Link } from "wouter";
 import { MARKETING_BRAND } from "@shared/marketing-brand";
-import { features, type Bilingual } from "./content";
+import { features, type Bilingual, type SiteLocale } from "./content";
+import { EnquiryForm } from "./EnquiryForm";
 import type { LaunchPagePath } from "./editorial/pages";
 import { featurePath } from "./route-content";
 
@@ -11,10 +12,12 @@ export function LaunchPages({
   path,
   base,
   tr,
+  locale,
 }: {
   path: LaunchPagePath;
   base: string;
   tr: Translate;
+  locale: SiteLocale;
 }) {
   // /tools is rendered by pages/ToolsIndex (lazy), not here.
   if (path === "/product") {
@@ -77,6 +80,7 @@ export function LaunchPages({
             </Link>
           </div>
         </article>
+        {path === "/contact" && <EnquiryForm tr={tr} locale={locale} />}
       </div>
     );
   }
