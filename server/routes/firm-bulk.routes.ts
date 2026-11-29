@@ -29,7 +29,12 @@ import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, inArray, count, sum, max, desc, gte, lt, isNull } from "drizzle-orm";
+import { eq, and, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
+import {
+  activeVatReturnFilter,
+  effectiveVatFilingStatus,
+  vatFilingVersionOrder,
+} from "../tax/vat-filing-filter";
 import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
@@ -348,6 +353,14 @@ router.post(
 
 const VAT_QUEUE_CONCURRENCY = 5;
 
+/** How far a return has progressed, to pick the less advanced of two. */
+function statusRank(status: string): number {
+  if (["filed", "paid", "accepted"].includes(status)) return 3;
+  if (status === "submitted") return 2;
+  if (["pending_review", "ready"].includes(status)) return 1;
+  return 0;
+}
+
 /** Maps `items` with at most `limit` workers in flight, keeping input order. */
 async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -409,7 +422,7 @@ router.post(
     // The return for exactly this period (none = "not started").
     const returnStatusFor = async (companyId: string, p: { from: string; to: string }) => {
       const [r] = await db
-        .select({ status: vatReturns.status })
+        .select({ status: effectiveVatFilingStatus })
         .from(vatReturns)
         .where(
           and(
@@ -418,11 +431,12 @@ router.post(
             lt(vatReturns.periodStart, nextDay(p.from)),
             gte(vatReturns.periodEnd, dayStart(p.to)),
             lt(vatReturns.periodEnd, nextDay(p.to)),
-            // A later amendment draft must not turn a filed return into "Draft".
-            isNull(vatReturns.amendsReturnId)
+            // An open amendment must not turn the filed return into "Draft"/"amended": the
+            // predecessor stands for the filing until the amendment is filed (as firm/shared.ts).
+            activeVatReturnFilter
           )
         )
-        .orderBy(desc(vatReturns.createdAt))
+        .orderBy(...vatFilingVersionOrder)
         .limit(1);
       return r?.status;
     };
@@ -445,12 +459,23 @@ router.post(
           status: string | null;
         } | null = null;
         if (repId && repId !== company.id) {
-          const attr = (await attributeDatesToReturns(company.id, [p.to])).get(p.to);
-          if (attr && attr.source === "group" && attr.status !== "unverified") {
-            const status =
-              repName !== undefined
-                ? await returnStatusFor(repId, { from: attr.from, to: attr.to })
-                : undefined;
+          // Both ends of the member's period must land in group returns; with two different
+          // returns the less advanced status is shown.
+          const attrs = await attributeDatesToReturns(company.id, [p.from, p.to]);
+          const ends = [attrs.get(p.from), attrs.get(p.to)];
+          if (ends.every((a) => a && a.source === "group" && a.status !== "unverified")) {
+            const distinct = new Map(ends.map((a) => [`${a!.from}|${a!.to}`, a!]));
+            const statuses: Array<string | undefined> = [];
+            for (const a of distinct.values()) {
+              statuses.push(
+                repName !== undefined
+                  ? await returnStatusFor(repId, { from: a.from, to: a.to })
+                  : undefined
+              );
+            }
+            const status = statuses.some((x) => x === undefined)
+              ? undefined
+              : statuses.reduce((low, x) => (statusRank(x!) < statusRank(low!) ? x : low));
             filedByGroup =
               repName !== undefined && status !== undefined
                 ? { companyId: repId, companyName: repName, status }

@@ -500,20 +500,60 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     });
   });
 
-  it("shows the filed status when a later amendment draft exists", async () => {
+  // The app's amend flow marks the original "amended" as soon as the amendment draft exists, and
+  // it stays "amended" once the amendment is filed (server/tax/vat-returns.service.ts).
+  it("shows the effective status while an amendment draft is open (original amended)", async () => {
     const owner = await h.createTenant({ name: "VatQ Amend Firm", firmRole: "firm_owner" });
     const rep = await firmClient(owner, "VatQ Amend Rep");
     const member = await firmClient(owner, "VatQ Amend Member");
     const groupId = await makeGroup(owner, rep, [member]);
-    const filed = await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "filed");
-    await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "draft", filed);
+    const original = await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "amended");
+    await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "draft", original);
+    // No FTA reference: the original still stands as "submitted"; with one, as "filed".
     expect((await memberRow(owner, member, "Q2 2026")).filedByGroup).toEqual({
       companyId: rep,
       companyName: "VatQ Amend Rep",
-      status: "filed",
+      status: "submitted",
     });
-    // The representative's own row also keeps the filed status.
+    expect((await queueRow(owner, rep)).status).toBe("submitted");
+    await h.sql(`UPDATE vat_returns SET fta_reference_number = 'FTA-REF-1' WHERE id = $1`, [
+      original,
+    ]);
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup?.status).toBe("filed");
     expect((await queueRow(owner, rep)).status).toBe("filed");
+  });
+
+  it("shows the filed amendment when the original is amended and the amendment is filed", async () => {
+    const owner = await h.createTenant({ name: "VatQ Amend2 Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Amend2 Rep");
+    const member = await firmClient(owner, "VatQ Amend2 Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    const original = await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "amended");
+    await groupReturn(owner, rep, groupId, [rep, member], FROM, TO, "filed", original);
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup?.status).toBe("filed");
+    // "filed" is counted by the "ready to file" counter (submitted or filed), never Draft/amended.
+    expect((await queueRow(owner, rep)).status).toBe("filed");
+  });
+
+  it("is not filed by group when only one end of the period is in a group return", async () => {
+    const owner = await h.createTenant({ name: "VatQ Straddle Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Straddle Rep");
+    const member = await firmClient(owner, "VatQ Straddle Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    // Covers the start of Q2 only; nothing covers 30 June.
+    await groupReturn(owner, rep, groupId, [rep, member], "2026-03-01", "2026-04-30", "filed");
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup).toBeNull();
+  });
+
+  it("shows the less advanced status when the period spans two group returns", async () => {
+    const owner = await h.createTenant({ name: "VatQ Span Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Span Rep");
+    const member = await firmClient(owner, "VatQ Span Member");
+    const groupId = await makeGroup(owner, rep, [member]);
+    const ids = [rep, member];
+    await groupReturn(owner, rep, groupId, ids, "2026-04-01", "2026-05-31", "filed");
+    await groupReturn(owner, rep, groupId, ids, "2026-06-01", "2026-06-30", "submitted");
+    expect((await memberRow(owner, member, "Q2 2026")).filedByGroup?.status).toBe("submitted");
   });
 
   it("counts a member whose VAT could not be computed under leftOut, never as a total", async () => {
