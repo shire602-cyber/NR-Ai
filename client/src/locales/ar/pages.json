@@ -659,7 +659,7 @@
   "pages.vatQueueDoubleFiling": "تقديم مزدوج: هذه الفترة مشمولة بإقرار ضريبي خاص بالشركة وبإقرار مجموعة ضريبية معًا. مستبعد من الإجماليات حتى يُعدَّل أحد الإقرارين أو يُسحب.",
   "pages.vatQueueFiledByGroup": "مقدَّم عبر المجموعة",
   "pages.vatQueueFiledByGroupOn": "إقرار المجموعة لدى {name}",
-  "pages.vatQueueGroupExcluded": "{count} عضو في مجموعة ضريبية مستبعد من الإجماليات (أرقام منفردة)",
+  "pages.vatQueueGroupExcluded": "{count} صف(وف) مجموعة ضريبية مستبعدة من الإجماليات",
   "pages.vatQueuePeriodHint": "يعرض كل عميل آخر فترة ضريبية منتهية، وهي الإقرار المطلوب تقديمه.",
   "pages.vatProductionBoard": "لوحة إنتاج الضريبة",
   "pages.vatQueue": "قائمة الضريبة",
