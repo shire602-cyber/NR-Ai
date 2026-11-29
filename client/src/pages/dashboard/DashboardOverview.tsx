@@ -200,8 +200,8 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
             isLoading={statsLoading}
           />
           <KpiCard
-            label={tt["dashboard.kpiVatPayable"]}
-            value={<Money amount={stats?.vat.netPayable ?? 0} />}
+            label={tt["dashboard.kpiVatAccountBalance"]}
+            value={<Money amount={stats?.vat.vatAccountBalance ?? 0} />}
             hint={
               stats ? (
                 <span data-testid="tile-corporate-tax">

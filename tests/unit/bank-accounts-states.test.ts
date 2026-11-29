@@ -176,6 +176,35 @@ describe("bank accounts offline and refresh states", { timeout: 90_000 }, () => 
     expect(document.body.textContent).toContain("No imports yet");
   });
 
+  it("T-094: interpolates the import format into the source label in English and Arabic", async () => {
+    const batch = {
+      id: "b2",
+      bankAccountId: "a1",
+      fileName: null,
+      format: "mt940",
+      source: "mt940",
+      rowCount: 3,
+      importedCount: 3,
+      status: "completed",
+      continuityWarning: null,
+      createdAt: "2026-03-01T00:00:00Z",
+      removedCount: null,
+    };
+    setFixtures({ [`${C}/bank-accounts`]: ACCOUNTS, [IMPORTS_PATH]: [batch] });
+    await mountPage();
+    await flushUntil(() => document.body.textContent?.includes("MT940") === true);
+    expect(document.body.textContent).toContain("MT940 import");
+    expect(document.body.textContent).not.toContain("{format}");
+
+    await unmountPage();
+    useI18n.setState({ locale: "ar" });
+    setFixtures({ [`${C}/bank-accounts`]: ACCOUNTS, [IMPORTS_PATH]: [batch] });
+    await mountPage();
+    await flushUntil(() => document.body.textContent?.includes("MT940") === true);
+    expect(document.body.textContent).toContain("استيراد MT940");
+    expect(document.body.textContent).not.toContain("{format}");
+  });
+
   it("localizes offline feedback in Arabic", async () => {
     useI18n.setState({ locale: "ar" });
     onlineManager.setOnline(false);

@@ -389,6 +389,39 @@ export class EngagementStorage extends InsightStorage {
     });
   }
 
+  /**
+   * T-046: notify a referrer about a referral sign-up, at most `dailyCap` per referrer (one code
+   * per user) per UAE calendar day. The count reads the durable notification rows under a
+   * per-referrer advisory lock, so it holds across restarts and instances and two concurrent
+   * sign-ups cannot both take the last slot. Returns false (no row written) over the cap.
+   * The cap counts EVERY `type = 'referral'` notification of the user, so any future
+   * notification of that type shares this cap.
+   */
+  async createCappedReferralNotification(
+    notification: InsertNotification,
+    dayStart: Date,
+    dailyCap: number
+  ): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-notify:${notification.userId}`}))`
+      );
+      const [{ n }] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.userId, notification.userId),
+            eq(notifications.type, "referral"),
+            gte(notifications.createdAt, dayStart)
+          )
+        );
+      if (Number(n) >= dailyCap) return false;
+      await tx.insert(notifications).values(notification);
+      return true;
+    });
+  }
+
   // User Feedback
   async createUserFeedback(insertFeedback: InsertUserFeedback): Promise<UserFeedback> {
     const [feedback] = await db.insert(userFeedback).values(insertFeedback).returning();

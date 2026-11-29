@@ -25,8 +25,9 @@ import { postJournal } from "../../ledger";
 import { trialBalance } from "../../reporting";
 import { toFils, tryToFils } from "../../../shared/money";
 import { csvQuotedCell } from "../../../shared/csv";
-import { accounts, companies, vatGroupMembers } from "../../../shared/schema";
+import { accounts, companies, vatGroupMembers, vatGroups } from "../../../shared/schema";
 import { computeVat201 } from "../../tax/vat-engine";
+import { attributeDatesToReturnsDetailed } from "../../tax/vat-return-attribution";
 import { filsToAed } from "../../tax/vat-boxes";
 import {
   currentVatPeriodForCompany,
@@ -486,6 +487,13 @@ export interface VatQueueCompany {
   companyType?: string | null;
 }
 
+/** Nameless (all null) when the caller may not see the representative. */
+export interface VatQueueFiledByGroup {
+  companyId: string | null;
+  companyName: string | null;
+  status: string | null;
+}
+
 export interface VatQueueRow {
   companyId: string;
   companyName: string;
@@ -497,6 +505,12 @@ export interface VatQueueRow {
   periodSource: "requested" | "company";
   /** True when the company is a member of a VAT group (the figure is its standalone position). */
   vatGroupMember: boolean;
+  /**
+   * Set when the filing-scope seam attributes this member's period to a VAT group return: the
+   * representative's name and the status of that return.
+   * The member's row is never counted again in money totals.
+   */
+  filedByGroup: VatQueueFiledByGroup | null;
   // null = the engine could not compute it: never shown as 0 and never summed.
   totalSales: number | null;
   totalPurchases: number | null;
@@ -559,6 +573,7 @@ export async function buildVatQueueRow(
     /** Status of the return whose period equals the row's period; null/undefined = none. */
     periodStatus?: string | null;
     vatGroupMember?: boolean;
+    filedByGroup?: VatQueueFiledByGroup | null;
     now?: Date;
     compute?: Vat201Computer;
     onError?: (err: unknown) => void;
@@ -574,6 +589,7 @@ export async function buildVatQueueRow(
     periodTo: p.to,
     periodSource: p.source,
     vatGroupMember: opts.vatGroupMember ?? false,
+    filedByGroup: opts.filedByGroup ?? null,
     totalSales: null,
     totalPurchases: null,
     vatPayable: null,
@@ -612,14 +628,68 @@ export async function buildVatQueueRow(
   return row;
 }
 
-/** Which of these companies are members of a VAT group. */
-export async function vatGroupMemberIds(companyIds: string[]): Promise<Set<string>> {
-  if (companyIds.length === 0) return new Set();
+/**
+ * The VAT group each of these companies belongs to, keyed by company id. `representativeId` is the
+ * group's representative member (the company the group return is filed on); a representative maps
+ * to itself.
+ */
+export async function vatGroupMembership(
+  companyIds: string[]
+): Promise<Map<string, { representativeId: string }>> {
+  if (companyIds.length === 0) return new Map();
   const rows = await db
-    .select({ companyId: vatGroupMembers.companyId })
+    .select({
+      companyId: vatGroupMembers.companyId,
+      representativeId: vatGroups.representativeCompanyId,
+    })
     .from(vatGroupMembers)
+    .innerJoin(vatGroups, eq(vatGroups.id, vatGroupMembers.groupId))
     .where(inArray(vatGroupMembers.companyId, companyIds));
-  return new Set(rows.map((r) => r.companyId));
+  return new Map(rows.map((r) => [r.companyId, { representativeId: r.representativeId }]));
+}
+
+/**
+ * T-087: the VAT group returns that together carry a company's whole period, read from the filing
+ * scope seam (never from today's membership), so a company that has left the group, or became a
+ * representative, is still attributed for a past period a group return's frozen scope covers.
+ * The period is walked from its first day: each attributed return must be a group return (not the
+ * company's own, not unverifiable) and the next one starts the day after it ends, so a middle gap
+ * (April and June group returns, nothing for May) yields null (not filed by group) instead of
+ * trusting the two ends. Returns each distinct return's owner company and exact period.
+ */
+export async function groupReturnsCoveringPeriod(
+  companyId: string,
+  p: { from: string; to: string }
+): Promise<Array<{ returnId: string; companyId: string; from: string; to: string }> | null> {
+  const found = new Map<
+    string,
+    { returnId: string; companyId: string; from: string; to: string }
+  >();
+  let cursor = p.from;
+  // A VAT period is at most a quarter; the bound only guards against a non-advancing answer.
+  for (let i = 0; i < 24; i++) {
+    const a = (await attributeDatesToReturnsDetailed(companyId, [cursor])).get(cursor);
+    if (
+      !a ||
+      a.source !== "group" ||
+      a.status === "unverified" ||
+      !a.returnCompanyId ||
+      !a.returnId
+    ) {
+      return null;
+    }
+    found.set(`${a.returnCompanyId}|${a.from}|${a.to}`, {
+      returnId: a.returnId,
+      companyId: a.returnCompanyId,
+      from: a.from,
+      to: a.to,
+    });
+    if (a.to >= p.to) return [...found.values()];
+    const next = new Date(`${a.to}T00:00:00.000Z`);
+    next.setUTCDate(next.getUTCDate() + 1);
+    cursor = next.toISOString().slice(0, 10);
+  }
+  return null;
 }
 
 // ─── Cross-client report pack ────────────────────────────────────────────────
