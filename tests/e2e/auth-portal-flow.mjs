@@ -550,7 +550,7 @@ async function signedOutScreens(browser, viewport, lang, member) {
   await noToken.page.close();
 
   // Pricing: the Enterprise mailto subject follows the language.
-  const pricing = await openScreen(ctx, "/pricing", { ...base, name: "pricing" });
+  const pricing = await openScreen(ctx, `/${lang}/pricing`, { ...base, name: "pricing" });
   const hrefs = await pricing.page.$$eval('a[href^="mailto:"]', (as) =>
     as.map((a) => a.getAttribute("href"))
   );
