@@ -31,3 +31,13 @@ describe("T-056 AI GL tenancy on the real app", () => {
     expect(await snapshotRow(h.sql, "ai_gl_queue", id)).toBe(before);
   });
 });
+
+describe("T-056 AI GL handler-level gate", () => {
+  it("a platform admin with no membership passes the policy and gets 404 COMPANY_NOT_FOUND", async () => {
+    const a = await h.createTenant({ name: "T056C" });
+    const admin = await h.createSecondTenant({ name: "T056D", isAdmin: true });
+    const r = await admin.as.get(`/api/companies/${a.company.id}/ai-gl/stats`);
+    expect(r.status, r.text).toBe(404);
+    expect(r.body.code).toBe("COMPANY_NOT_FOUND");
+  });
+});
