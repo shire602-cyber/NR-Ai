@@ -251,7 +251,7 @@ describe("STEP4 gates ignore the choice", () => {
     expect([402, 403]).not.toContain(hooks.status);
   });
 
-  it("[STEP4-gates-after-trial] after the trial, writes are 402 and the chosen plan is still reported", async () => {
+  it("[STEP4-gates-after-trial] after the trial the company is on Free (writes within the allowance) and the chosen plan is still reported", async () => {
     setEnforcement("true");
     const { tenant: t } = await signUp("S4after", {
       plan: "professional",
@@ -263,12 +263,11 @@ describe("STEP4 gates ignore the choice", () => {
       date: today(),
       lines: [{ description: "Item", quantity: 1, unitPrice: 10, vatRate: 5 }],
     });
-    expect(inv.status).toBe(402);
-    expect(inv.body.code).toBe("PLAN_REQUIRED");
+    expect(inv.status, inv.text).toBe(200);
     const list = await t!.as.get(`/api/companies/${t!.company.id}/invoices`);
     expect(list.status).toBe(200);
     const sub = await t!.as.get(subUrl(t!));
-    expect(sub.body.entitlement.state).toBe("expired");
+    expect(sub.body.entitlement.state).toBe("free");
     expect(sub.body.entitlement.chosenPlan).toMatchObject({ planId: "professional" });
   });
 });

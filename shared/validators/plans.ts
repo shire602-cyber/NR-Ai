@@ -14,10 +14,13 @@ import {
   type PlanChoiceSource,
 } from "../plans";
 
-/** PUT /api/admin/companies/:companyId/plan — "none" removes the paid plan (trial, then read-only). */
+/**
+ * PUT /api/admin/companies/:companyId/plan. "none" removes the paid plan (trial, then Free).
+ * "practice" is the assisted-sale package: only an NR admin can assign it, there is no checkout.
+ */
 export const adminSetPlanBody = z
   .object({
-    planId: z.enum([...PAID_PLAN_IDS, "none"]),
+    planId: z.enum([...PAID_PLAN_IDS, "practice", "none"]),
     billingCycle: z.enum(["monthly", "yearly"]).optional(),
     /** Extend (or end) the trial of a company without a paid plan; ISO date-time or null. */
     trialEndsAt: z.string().datetime({ offset: true }).nullable().optional(),

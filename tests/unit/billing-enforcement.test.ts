@@ -151,13 +151,13 @@ describe("BILLING_ENFORCEMENT=true", () => {
     );
   });
 
-  it("[S5] fails closed: no subscription row past the trial = read-only (402 PLAN_REQUIRED)", async () => {
+  it("[S5] fails closed to Free: no subscription row past the trial = the Free package (paid modules 403 TIER_LOCKED)", async () => {
     const app = appWithGates();
     const res = await call(app, "POST", `/api/companies/${ID.norow}/purchase-orders`);
-    expect(res.status).toBe(402);
-    expect(res.body.code).toBe("PLAN_REQUIRED");
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({ code: "TIER_LOCKED", currentTier: "free" });
     expect((await call(app, "GET", `/api/companies/${ID.norow}/purchase-orders`)).status).toBe(200);
-    expect((await call(app, "POST", `/api/companies/${ID.expired}/payroll`)).status).toBe(402);
+    expect((await call(app, "POST", `/api/companies/${ID.expired}/payroll`)).status).toBe(403);
   });
 
   it("[S5] NR-managed client books (company_type client) are firm-billed and not gated", async () => {

@@ -19,7 +19,7 @@ import crypto from "node:crypto";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { pq } from "../services/connectors/pq";
 import { createLogger } from "../config/logger";
-import { billingEnforced, companyEntitlement, refuseExpiredTrial } from "./featureGate";
+import { billingEnforced, companyEntitlement } from "./featureGate";
 
 const log = createLogger("api-key-auth");
 
@@ -190,7 +190,6 @@ export const apiKeyAuth: RequestHandler = (req: Request, res: Response, next: Ne
     // Plan gate: the public API is the `apiAccess` feature (same matrix as the pricing page).
     if (billingEnforced()) {
       const entitlement = await companyEntitlement(key.company_id);
-      if (entitlement?.state === "expired") return refuseExpiredTrial(res, key.company_id);
       if (entitlement && !entitlement.features.apiAccess) {
         res.status(403).json({
           message: "Upgrade required to use the public API",

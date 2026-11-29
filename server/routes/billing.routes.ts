@@ -1,5 +1,4 @@
 import type { Express, Request, Response } from "express";
-import { bypassesTrialLock } from "../middleware/trialAccessPolicy";
 import { billingCheckoutBody } from "../../shared/validators/route-bodies";
 import { parsedBody } from "../http/parsed-body";
 import { adminMiddleware, authMiddleware, requireCustomer } from "../middleware/auth";
@@ -30,7 +29,7 @@ import { z } from "zod";
 import { createLogger } from "../config/logger";
 import { errorMessage } from "../errors";
 import { TRIAL_DAYS, TRIAL_END_BEHAVIOUR, trialState, type TrialState } from "../../shared/trial";
-import { NO_PLAN_ID, PAID_PLAN_IDS, type PaidPlanId } from "../../shared/plans";
+import { NO_PLAN_ID, PAID_PLAN_IDS, isPaidPlanId } from "../../shared/plans";
 import {
   activationRequestBody,
   adminSetPlanBody,
@@ -110,7 +109,6 @@ export function registerBillingRoutes(app: Express) {
         // Plan gates follow server/middleware/featureGate.ts billingEnforced(): the client locks
         // exactly what the API refuses, and nothing while enforcement is off.
         enforcement: billingEnforced() && ent !== null,
-        trialLocked: billingEnforced() && ent?.state === "expired" && !bypassesTrialLock(req.user!),
         trialDays: TRIAL_DAYS,
         // The Upgrade button becomes "Contact us" while checkout cannot work.
         checkoutAvailable: isStripeConfigured(),
@@ -161,7 +159,7 @@ export function registerBillingRoutes(app: Express) {
   );
 
   // NR admin: set a company's plan while online checkout is not configured (the "contact us"
-  // path), or remove it ("none": trial if it has not ended, else read-only). Audited.
+  // path), or remove it ("none": trial if it has not ended, else Free). Audited.
   app.put(
     "/api/admin/companies/:companyId/plan",
     authMiddleware,
@@ -210,8 +208,8 @@ export function registerBillingRoutes(app: Express) {
       );
       // A paid plan answers the customer's activation request: clear it and queue the
       // "your plan is active" email (outbox, once per company + plan).
-      if (paid) {
-        await onPlanActivated(companyId, body.planId as PaidPlanId, body.billingCycle ?? null);
+      if (isPaidPlanId(body.planId)) {
+        await onPlanActivated(companyId, body.planId, body.billingCycle ?? null);
       }
       const after = await companyEntitlement(companyId);
       await recordAudit({

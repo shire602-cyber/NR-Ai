@@ -2,8 +2,8 @@
  * STEP4: the plan a customer chose for after the 14-day trial.
  *
  * The choice lives in subscriptions.chosen_* (migration 0135) and is NEVER read by the plan gates:
- * the trial stays a planless trial of the top plan, and after it the workspace is locked until
- * the chosen plan is activated (an NR admin applies it, or checkout when Stripe is configured).
+ * the trial stays a planless trial of the top plan, and after it the company is on the Free package
+ * (20 invoices a month) until the chosen plan is activated (an NR admin applies it, or checkout when Stripe is configured).
  * Every email goes through the durable outbox (sendEmail); without a provider it is queued as
  * blocked_no_provider and nothing claims to be sent.
  */
@@ -70,6 +70,30 @@ export async function readChoice(companyId: string): Promise<StoredChoice | null
     `SELECT chosen_plan_id, chosen_billing_cycle, chosen_plan_source, chosen_plan_at
        FROM subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1`,
     [companyId]
+  );
+  return rows[0] ? rowToChoice(rows[0]) : null;
+}
+
+/**
+ * The plan and cycle the user chose most recently across the companies they belong to. Used after
+ * email verification so the customer sees the choice they made at sign-up again. Read-only and
+ * informational: it grants nothing, and only the holder of the user's own verification token
+ * (or the signed-in user) ever receives it.
+ */
+export async function readChoiceForUser(userId: string): Promise<StoredChoice | null> {
+  const { rows } = await pq<{
+    chosen_plan_id: string | null;
+    chosen_billing_cycle: string | null;
+    chosen_plan_source: string | null;
+    chosen_plan_at: Date | null;
+  }>(
+    `SELECT s.chosen_plan_id, s.chosen_billing_cycle, s.chosen_plan_source, s.chosen_plan_at
+       FROM subscriptions s
+       JOIN company_users cu ON cu.company_id = s.company_id
+      WHERE cu.user_id = $1 AND s.chosen_plan_id IS NOT NULL
+      ORDER BY s.chosen_plan_at DESC NULLS LAST
+      LIMIT 1`,
+    [userId]
   );
   return rows[0] ? rowToChoice(rows[0]) : null;
 }
@@ -216,7 +240,7 @@ export async function requestActivation(
   const companyName = co.rows[0]?.name ?? companyId;
   const end = await trialEndOf(companyId);
   const day = dubaiDay(now);
-  // The "books stay open" promise only holds while the trial runs; after it the workspace is locked.
+  // The "books stay fully open" promise only holds while the trial runs; after it the Free package applies.
   const ended = end !== null && end.getTime() <= now.getTime();
   const plan = PLAN_NAMES[choice.planId];
   const price = priceLine(choice.planId, choice.billingCycle);
@@ -251,7 +275,7 @@ export async function requestActivation(
     `We've got your request to activate ${plan.en} (${price.en}).`,
     "We'll email you to confirm. Nothing is charged until we confirm with you.",
     ended
-      ? "Your workspace is locked until we activate your plan. Your data is saved."
+      ? "You are on the Free package (20 invoices a month) until we activate your plan. Your data is saved."
       : end
         ? `Your books stay fully open until ${dateEn(end)}.`
         : "",
@@ -261,7 +285,7 @@ export async function requestActivation(
     `استلمنا طلب تفعيل ${plan.ar} (${price.ar}).`,
     "سنراسلك بالبريد للتأكيد. لا يُحصَّل أي مبلغ حتى نؤكد معك.",
     ended
-      ? "تبقى مساحة عملك مقفلة حتى نفعّل خطتك. بياناتك محفوظة."
+      ? "تبقى على الباقة المجانية (20 فاتورة شهريًا) حتى نفعّل خطتك. بياناتك محفوظة."
       : end
         ? `تبقى دفاترك مفتوحة بالكامل حتى ${dateAr(end)}.`
         : "",
@@ -485,23 +509,23 @@ export async function sendTrialReminders(now: Date = new Date()): Promise<Remind
       ? `الخطة بعد الفترة التجريبية: ${PLAN_NAMES[choice.planId].ar} (${priceLine(choice.planId, choice.billingCycle).ar}). فعّلها لمواصلة إضافة السجلات.`
       : "اختر الخطة التي تريدها لمواصلة إضافة السجلات.";
     const subjectEn = ended
-      ? "Your trial ended and your workspace is locked"
+      ? "Your trial ended and you are now on the Free package"
       : `Your free trial ends on ${dateEn(end)}`;
     const subjectAr = ended
-      ? "انتهت الفترة التجريبية وأُقفلت مساحة عملك"
+      ? "انتهت الفترة التجريبية وانتقلت شركتك إلى الباقة المجانية"
       : `تنتهي فترتك التجريبية في ${dateAr(end)}`;
     const bodyEn = ended
-      ? `Your free trial of ${r.company_name} ended on ${dateEn(end)}. Your workspace is locked until a paid plan is active.`
+      ? `Your free trial of ${r.company_name} ended on ${dateEn(end)}. Your company is on the Free package (20 invoices a month) until a paid plan is active.`
       : `Your free trial of ${r.company_name} ends on ${dateEn(end)}.`;
     const bodyAr = ended
-      ? `انتهت فترتك التجريبية لشركة ${r.company_name} في ${dateAr(end)}. تبقى مساحة عملك مقفلة حتى تفعيل خطة مدفوعة.`
+      ? `انتهت فترتك التجريبية لشركة ${r.company_name} في ${dateAr(end)}. انتقلت شركتك إلى الباقة المجانية (20 فاتورة شهريًا) حتى تفعيل خطة مدفوعة.`
       : `تنتهي فترتك التجريبية لشركة ${r.company_name} في ${dateAr(end)}.`;
     const text = [
       bodyEn,
       planEn,
       `Manage your plan: ${link}`,
       ended
-        ? "Your data is kept safe. You can access it again once you choose and activate a paid plan."
+        ? "Your data is kept safe and stays available. Choose and activate a paid plan for more than the Free allowance."
         : "Your data is kept safe and remains available through the end of your trial.",
       "",
       "---",
@@ -510,7 +534,7 @@ export async function sendTrialReminders(now: Date = new Date()): Promise<Remind
       planAr,
       `إدارة خطتك: ${link}`,
       ended
-        ? "تبقى بياناتك محفوظة بأمان. يمكنك الوصول إليها مجددًا بعد اختيار خطة مدفوعة وتفعيلها."
+        ? "تبقى بياناتك محفوظة بأمان ومتاحة. اختر خطة مدفوعة وفعّلها للحصول على أكثر من حصة الباقة المجانية."
         : "تبقى بياناتك محفوظة بأمان ومتاحة حتى نهاية فترتك التجريبية.",
     ].join("\n");
     const idempotencyKey = `${ended ? "trial-ended" : "trial-ending"}:${r.company_id}:${endDay}:${r.owner_email}`;

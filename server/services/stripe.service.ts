@@ -1,8 +1,9 @@
 import {
   BILLING_CYCLES,
-  NO_PLAN_LIMITS,
+  FREE_LIMITS,
   PAID_PLAN_IDS,
   PLAN_DEFINITIONS,
+  PRACTICE_LIMITS,
   isBillingCycle,
   isPaidPlanId,
   type BillingCycle,
@@ -87,7 +88,8 @@ function storedLimits(l: SharedPlanLimits): PlanLimits {
 }
 
 const PLAN_LIMITS: Record<string, PlanLimits> = {
-  free: storedLimits(NO_PLAN_LIMITS),
+  free: storedLimits(FREE_LIMITS),
+  practice: storedLimits(PRACTICE_LIMITS),
   ...Object.fromEntries(PLAN_DEFINITIONS.map((p) => [p.id, storedLimits(p.limits)])),
 };
 

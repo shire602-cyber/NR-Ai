@@ -335,7 +335,7 @@ it.each([
       const canceled = await t.as.get(`/api/companies/${companyId}/billing/subscription`);
       expect(canceled.body).toMatchObject({
         subscription: { planId: "free", stripeSubscriptionId: null, stripeCheckoutCompleted: true },
-        entitlement: { state: "expired", planId: null },
+        entitlement: { state: "free", planId: "free" },
       });
     }
   } finally {

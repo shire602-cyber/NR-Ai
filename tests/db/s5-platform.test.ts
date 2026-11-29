@@ -99,8 +99,8 @@ describe("S5 plan gates fail closed (W5-B FAIL-OPEN)", () => {
       t.company.id,
     ]);
     const central = await t.as.post(`/api/companies/${t.company.id}/fixed-assets`, {});
-    expect(central.status, central.text).toBe(402);
-    expect(central.body).toMatchObject({ code: "PLAN_REQUIRED", currentTier: null });
+    expect(central.status, central.text).toBe(403);
+    expect(central.body).toMatchObject({ code: "TIER_LOCKED", currentTier: "free" });
     const read = await t.as.get(`/api/companies/${t.company.id}/fixed-assets`);
     expect(read.status, read.text).toBe(200);
     expect(read.body).toEqual([]);
@@ -145,8 +145,8 @@ describe("S5 plan gates fail closed (W5-B FAIL-OPEN)", () => {
       }
     );
     expect(passed).toBe(false);
-    expect(status).toBe(402);
-    expect(body).toMatchObject({ code: "PLAN_REQUIRED", feature: "quotes" });
+    expect(status).toBe(403);
+    expect(body).toMatchObject({ code: "TIER_LOCKED", feature: "quotes" });
 
     // NR-managed client books are firm-billed: an explicit, documented exemption.
     await h.sql(`UPDATE companies SET company_type = 'client' WHERE id = $1`, [t.company.id]);
