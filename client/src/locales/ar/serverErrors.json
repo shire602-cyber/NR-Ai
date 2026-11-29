@@ -1126,6 +1126,7 @@
   "serverErrors.GROWTH_PROSPECT_NOT_FOUND": "لم يتم العثور على هذا العميل المحتمل.",
   "serverErrors.GROWTH_PROSPECT_MERGED": "تم دمج هذا العميل المحتمل في سجل آخر. افتح السجل المدمج بدلًا منه.",
   "serverErrors.GROWTH_MERGE_SELF": "لا يمكن دمج العميل المحتمل مع نفسه.",
+  "serverErrors.DAILY_CAP_REACHED": "تم بلوغ الحد اليومي للإرسال. تبقى المهمة معلّقة حتى اليوم التالي أو إلى أن يُرفع الحد.",
   "serverErrors.GROWTH_MERGE_COMPANY_CONFLICT": "هذان العميلان المحتملان مرتبطان بشركتين مختلفتين، لذلك لا يمكن دمجهما.",
   "serverErrors.GROWTH_STAGE_DERIVED": "مرحلتا تم الدفع والتفعيل تُحدَّدان من سجلات الدفع والنشاط ولا يمكن تعيينهما يدويًا.",
   "serverErrors.GROWTH_STAGE_LOCKED_BY_LEDGER": "هذه المرحلة مستمدة من سجلات الدفع والنشاط ولا يمكن تغييرها يدويًا.",

@@ -1126,6 +1126,7 @@
   "serverErrors.GROWTH_PROSPECT_NOT_FOUND": "This prospect was not found.",
   "serverErrors.GROWTH_PROSPECT_MERGED": "This prospect was merged into another one. Open the merged prospect instead.",
   "serverErrors.GROWTH_MERGE_SELF": "A prospect cannot be merged with itself.",
+  "serverErrors.DAILY_CAP_REACHED": "The daily send limit has been reached. This task stays pending until the next day or until the limit is raised.",
   "serverErrors.GROWTH_MERGE_COMPANY_CONFLICT": "These prospects are linked to different companies, so they cannot be merged.",
   "serverErrors.GROWTH_STAGE_DERIVED": "Payment cleared and activated are set from the payment and activity records. They cannot be set by hand.",
   "serverErrors.GROWTH_STAGE_LOCKED_BY_LEDGER": "This stage comes from the payment and activity records and cannot be changed by hand.",
