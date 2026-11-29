@@ -218,8 +218,10 @@ export function registerReminderRoutes(app: Express) {
         // calendar) is not the next deadline, even while its due date is still ahead.
         const { rows: vatReturnRows } = await pool.query(
           `SELECT (period_end::date)::text AS period_end, status, fta_reference_number
-             FROM vat_returns WHERE company_id = $1`,
-          [companyId]
+             FROM vat_returns
+            WHERE company_id = $1 AND period_end::date < $2::date
+              AND period_end::date >= $2::date - 120`,
+          [companyId, todayIso]
         );
         const filedEnds = new Set(
           (
