@@ -17,12 +17,12 @@ the week's token budget for the work that needs it.
   tool with `model: "sonnet"`. Brief it with the goal, files, rules from this file, and what done
   looks like; the council then reviews what came back before anything is pushed or reported.
 - Small lookups a review needs (one file, one grep) may stay with the council.
-- Team loop: `/chief` (`.claude/skills/chief/SKILL.md`) runs the council as chief of staff over
-  `.claude/team/BOARD.md`. Area project managers (`.claude/agents/pm-*.md`, Sonnet, read-only)
-  split goals into small tickets, builders do them in worktrees, the chief reviews and records
-  lessons in `.claude/team/LEARNINGS.md`. High-risk tickets (ledger, tax, money, migrations,
-  tenancy, RBAC) also get the `reviewer` agent (`.claude/agents/reviewer.md`, Fable 5.2); no other
-  work uses Fable. `/loop /chief` keeps it running.
+- Team loop: `/loop /chief` (`.claude/skills/chief/SKILL.md`) runs the council as chief of staff
+  over `.claude/team/BOARD.md`, at most 10 agents at once. Seven department project managers
+  (`.claude/agents/pm-*.md`, Sonnet, read-only) audit, plan and review their department; builders
+  do tickets in worktrees and open PRs; high-risk tickets (ledger, tax, money, migrations, tenancy,
+  RBAC, auth) also get the `reviewer` agent (Fable 5.2); the chief merges PRs with green CI and
+  records lessons in `.claude/team/LEARNINGS.md`. Owner decisions wait without blocking other work.
 
 ## Project layout
 

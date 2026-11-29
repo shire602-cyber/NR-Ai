@@ -12,6 +12,12 @@ practical, non-obvious things that rules don't say.
 - 2026-11-29: Format only the files you changed (`npx prettier --write <files>`); the repo-wide
   baseline is not clean.
 
+- 2026-11-29: The owner's checkout `C:/Users/arahm/Projects/NR-Ai` is far behind `origin/main`
+  (541 commits on this date). Always branch from and read `origin/main`, never the local checkout.
+- 2026-11-29: PRs merge with merge commits (`gh pr merge --merge`), and `main` deploys to Railway,
+  so every merge is a production deploy. CI checks: Typecheck/Lint/Unit/Audit/Build/Bundle, DB
+  harness, Browser E2E crawl, Boot gate, Self-hosting gate, GitGuardian.
+
 ## Tests
 
 ## Ledger and tax
