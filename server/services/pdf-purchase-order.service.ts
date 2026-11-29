@@ -1,7 +1,14 @@
+import { filsToNumber, mulRate, toFils } from "../../shared/money";
 import { pdfLocale } from "./pdf-fonts";
 import { bi, date, lineVatPercent, ltr, renderSimpleDocument } from "./pdf-ledger";
 import { loadCompanyLogo } from "./pdf-logo";
 import type { PurchaseOrder, PurchaseOrderLine, Company } from "../../shared/schema";
+
+/** Line amount via integer fils (quantity has up to four decimals), returned in major units. */
+function lineAmount(quantity: string | number, unitPrice: number): number {
+  if (!(Number(quantity) > 0)) return 0;
+  return filsToNumber(mulRate(toFils(String(unitPrice), { rounding: "halfUp" }), quantity));
+}
 
 /**
  * Purchase order PDF in the "Ledger" layout (server/services/pdf-ledger.ts).
@@ -44,7 +51,7 @@ export async function generatePurchaseOrderPDF(
       quantity: Number(line.quantity),
       unitPrice: line.unitPrice,
       vatPercent: lineVatPercent(line),
-      amount: Number(line.quantity) * line.unitPrice,
+      amount: lineAmount(line.quantity, line.unitPrice),
     })),
     totals: {
       subtotal: po.subtotal,

@@ -448,7 +448,9 @@ export function registerPurchaseOrderRoutes(app: Express) {
         const lines = await linesOf(po.id);
         const text =
           `${message ? `${message}\n\n` : ""}Purchase order ${po.number} from ${company?.name ?? ""}\n` +
-          lines.map((l) => `- ${l.description}: ${l.quantity} × ${l.unitPrice}`).join("\n") +
+          lines
+            .map((l) => `- ${l.description}: ${Number(l.quantity)} × ${l.unitPrice}`)
+            .join("\n") +
           `\nTotal: ${po.currency} ${po.total}`;
         // W4-D: the outbox carries attachments, so the PO PDF goes with the email.
         const pdf = company ? await generatePurchaseOrderPDF(po, lines, company) : null;
