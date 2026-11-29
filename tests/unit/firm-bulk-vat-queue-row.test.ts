@@ -197,8 +197,19 @@ describe("VatQueueStatusCell", () => {
     const text = await render("ar", entry);
     expect(text).toContain("مقدَّم عبر المجموعة");
     expect(text).toContain("إقرار المجموعة لدى Group Rep LLC");
+    expect(text).toContain("مُقدَّم");
     expect(text).not.toContain("Filed by group");
+    expect(text).not.toContain("Submitted");
     expect(text).not.toContain("لم يبدأ");
+  });
+
+  it("shows only the state label when the representative is not visible", async () => {
+    const nameless = {
+      status: "none",
+      filedByGroup: { companyId: null, companyName: null, status: null },
+    };
+    expect(await render("en", nameless)).toBe("Filed by group");
+    expect(await render("ar", nameless)).toBe("مقدَّم عبر المجموعة");
   });
 
   it("falls back to the member's own status without a group", async () => {

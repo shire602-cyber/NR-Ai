@@ -24,10 +24,12 @@ import {
   zBulkPeriod,
 } from "../services/firm/bulk.service";
 import { listAccessibleClientIds } from "../services/firm/scope";
+import { attributeDatesToReturns } from "../tax/vat-return-attribution";
+import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
+import { eq, and, inArray, count, sum, max, desc, gte, lt, isNull } from "drizzle-orm";
 import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
@@ -385,11 +387,15 @@ router.post(
     const requested = scope.period ? resolveBulkPeriod(scope.period) : null;
     const groupMembers = await vatGroupMembership(clientCompanies.map((c) => c.id));
     // A group return is filed on the representative: name it only when the firm may see that
-    // company (tenancy: a representative outside the firm's clients is never exposed).
+    // company (tenancy) and the caller passes the representative's own MFA requirement, which
+    // the handler applied to the targets above but not to this company read outside them.
     const accessible = new Set(await listAccessibleClientIds(firmContextOf(res)));
-    const repIds = [...new Set([...groupMembers.values()].map((g) => g.representativeId))].filter(
-      (id) => accessible.has(id)
-    );
+    const repIds: string[] = [];
+    for (const id of new Set([...groupMembers.values()].map((g) => g.representativeId))) {
+      if (!accessible.has(id)) continue;
+      if (req.user!.isAdmin !== true && (await firmMfaRequirement([id], req.user!.id))) continue;
+      repIds.push(id);
+    }
     const repNames = new Map<string, string>();
     if (repIds.length > 0) {
       const reps = await db
@@ -411,7 +417,9 @@ router.post(
             gte(vatReturns.periodStart, dayStart(p.from)),
             lt(vatReturns.periodStart, nextDay(p.from)),
             gte(vatReturns.periodEnd, dayStart(p.to)),
-            lt(vatReturns.periodEnd, nextDay(p.to))
+            lt(vatReturns.periodEnd, nextDay(p.to)),
+            // A later amendment draft must not turn a filed return into "Draft".
+            isNull(vatReturns.amendsReturnId)
           )
         )
         .orderBy(desc(vatReturns.createdAt))
@@ -427,16 +435,28 @@ router.post(
         const membership = groupMembers.get(company.id);
         const repId = membership?.representativeId;
         const repName = repId ? repNames.get(repId) : undefined;
-        // A non-representative member is "filed by group": carry the representative's status for
-        // this row's period.
-        const filedByGroup =
-          repId && repId !== company.id && repName !== undefined
-            ? {
-                companyId: repId,
-                companyName: repName,
-                status: (await returnStatusFor(repId, p)) ?? "none",
-              }
-            : null;
+        // "Filed by group" only when the filing-scope seam (the posting lock's evidence: a return
+        // whose frozen group scope lists this member, drafts only under member authority)
+        // attributes the member's period to a group return. The attributed return's own status is
+        // shown; a representative the caller may not see yields the nameless state.
+        let filedByGroup: {
+          companyId: string | null;
+          companyName: string | null;
+          status: string | null;
+        } | null = null;
+        if (repId && repId !== company.id) {
+          const attr = (await attributeDatesToReturns(company.id, [p.to])).get(p.to);
+          if (attr && attr.source === "group" && attr.status !== "unverified") {
+            const status =
+              repName !== undefined
+                ? await returnStatusFor(repId, { from: attr.from, to: attr.to })
+                : undefined;
+            filedByGroup =
+              repName !== undefined && status !== undefined
+                ? { companyId: repId, companyName: repName, status }
+                : { companyId: null, companyName: null, status: null };
+          }
+        }
         return buildVatQueueRow(company, {
           requested,
           now,

@@ -92,7 +92,11 @@ interface VatQueueEntry {
   periodFrom?: string;
   periodTo?: string;
   vatGroupMember?: boolean;
-  filedByGroup?: { companyId: string; companyName: string; status: string } | null;
+  filedByGroup?: {
+    companyId: string | null;
+    companyName: string | null;
+    status: string | null;
+  } | null;
   totalSales: number | null;
   totalPurchases: number | null;
   vatPayable: number | null;
@@ -182,10 +186,12 @@ export function VatQueueStatusCell({
       <Badge className="bg-info-subtle text-info border-info/30">
         {t["pages.vatQueueFiledByGroup"]}
       </Badge>
-      <span className="text-xs text-muted-foreground">
-        {formatMessage(t["pages.vatQueueFiledByGroupOn"], { name: group.companyName })}
-      </span>
-      <VatStatusBadge status={group.status} />
+      {group.companyName !== null && (
+        <span className="text-xs text-muted-foreground">
+          {formatMessage(t["pages.vatQueueFiledByGroupOn"], { name: group.companyName })}
+        </span>
+      )}
+      {group.status !== null && <VatStatusBadge status={group.status} />}
     </div>
   );
 }

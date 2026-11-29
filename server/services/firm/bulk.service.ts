@@ -486,6 +486,13 @@ export interface VatQueueCompany {
   companyType?: string | null;
 }
 
+/** Nameless (all null) when the caller may not see the representative. */
+export interface VatQueueFiledByGroup {
+  companyId: string | null;
+  companyName: string | null;
+  status: string | null;
+}
+
 export interface VatQueueRow {
   companyId: string;
   companyName: string;
@@ -498,11 +505,11 @@ export interface VatQueueRow {
   /** True when the company is a member of a VAT group (the figure is its standalone position). */
   vatGroupMember: boolean;
   /**
-   * Set on a non-representative member whose group return is filed on the representative: the
-   * representative's name and its return status for this row's period ("none" = not started).
+   * Set when the filing-scope seam attributes this member's period to a VAT group return: the
+   * representative's name and the status of that return.
    * The member's row is never counted again in money totals.
    */
-  filedByGroup: { companyId: string; companyName: string; status: string } | null;
+  filedByGroup: VatQueueFiledByGroup | null;
   // null = the engine could not compute it: never shown as 0 and never summed.
   totalSales: number | null;
   totalPurchases: number | null;
@@ -565,7 +572,7 @@ export async function buildVatQueueRow(
     /** Status of the return whose period equals the row's period; null/undefined = none. */
     periodStatus?: string | null;
     vatGroupMember?: boolean;
-    filedByGroup?: { companyId: string; companyName: string; status: string } | null;
+    filedByGroup?: VatQueueFiledByGroup | null;
     now?: Date;
     compute?: Vat201Computer;
     onError?: (err: unknown) => void;
