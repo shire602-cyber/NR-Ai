@@ -25,12 +25,14 @@ import { formatReportDate, ledgerDetailPageSize, reportCodeLabel } from "../shar
 import { useReportsPageContext } from "../context";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 import { StatementDownloads } from "../StatementParts";
+import { LedgerCapNotice } from "../LedgerCapNotice";
 
 export default function LedgerTab() {
   const { t } = useTranslation();
   const {
     accountActivity,
     dateRange,
+    journalHasMore,
     ledgerDetailCurrentPage,
     ledgerDetailPageCount,
     ledgerDetailPageLines,
@@ -47,8 +49,17 @@ export default function LedgerTab() {
   } = useReportsPageContext();
   return (
     <>
-      <SecondaryQueryError error={secondaryLoadErrors.journalEntries} testId="ledger-tab-journal-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.activityLogs} testId="ledger-tab-activity-error" />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.journalEntries}
+        testId="ledger-tab-journal-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.activityLogs}
+        testId="ledger-tab-activity-error"
+      />
+      <div className={reportSectionClass(["general-ledger", "account-transactions"])}>
+        <LedgerCapNotice capped={journalHasMore} />
+      </div>
       <div
         className={reportSectionClass(
           ["general-ledger", "account-transactions"],
@@ -65,7 +76,10 @@ export default function LedgerTab() {
             {ledgerLoading ? (
               <Skeleton className="h-8 w-20" />
             ) : (
-              <div className="tabular-nums text-kpi">{ledgerReport.entryCount}</div>
+              <>
+                <div className="tabular-nums text-kpi">{ledgerReport.entryCount}</div>
+                <LedgerCapNotice capped={journalHasMore} compact testId="ledger-cap-kpi-entries" />
+              </>
             )}
           </CardContent>
         </Card>
@@ -89,6 +103,11 @@ export default function LedgerTab() {
                     ? t["consolidation.balanced"]
                     : t["reportCenter.needsReview"]}
                 </Badge>
+                <LedgerCapNotice
+                  capped={journalHasMore}
+                  compact
+                  testId="ledger-cap-kpi-difference"
+                />
               </div>
             )}
           </CardContent>
@@ -104,7 +123,10 @@ export default function LedgerTab() {
             {ledgerLoading ? (
               <Skeleton className="h-8 w-20" />
             ) : (
-              <div className="tabular-nums text-kpi">{ledgerReport.accountCount}</div>
+              <>
+                <div className="tabular-nums text-kpi">{ledgerReport.accountCount}</div>
+                <LedgerCapNotice capped={journalHasMore} compact testId="ledger-cap-kpi-accounts" />
+              </>
             )}
           </CardContent>
         </Card>
@@ -359,7 +381,11 @@ export default function LedgerTab() {
                             ? localizeJournalLine(
                                 t,
                                 locale,
-                                { description: line.memo, lineKey: line.lineKey, lineParams: line.lineParams },
+                                {
+                                  description: line.memo,
+                                  lineKey: line.lineKey,
+                                  lineParams: line.lineParams,
+                                },
                                 line
                               )
                             : "-"}
