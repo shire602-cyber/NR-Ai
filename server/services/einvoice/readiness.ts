@@ -44,6 +44,8 @@ export interface ReadinessItem {
   /** The PINT AE rule ids behind this check, for the fix hint. */
   rules: string[];
   fixHref: string;
+  /** Warning only: shown with its count but excluded from done/total. */
+  advisory?: boolean;
 }
 
 export interface EInvoiceReadiness {
@@ -245,6 +247,7 @@ export async function computeEInvoiceReadiness(
       samples: noEndpoint.slice(0, MAX_SAMPLES).map((x) => x.name),
       rules: ["ibt-049"],
       fixHref: "/contacts",
+      advisory: true,
     },
     {
       key: "product_codes",
@@ -284,7 +287,8 @@ export async function computeEInvoiceReadiness(
       reason,
     },
     items,
-    done: items.filter((i) => i.status === "done").length,
-    total: items.length,
+    // Advisory items warn but never block "set up" (a walk-in customer is normal).
+    done: items.filter((i) => !i.advisory && i.status === "done").length,
+    total: items.filter((i) => !i.advisory).length,
   };
 }

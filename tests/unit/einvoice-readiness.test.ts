@@ -33,6 +33,7 @@ describe("e-invoice readiness: buyer with no TRN and no Peppol endpoint (IBT-049
       ) as Record<string, string>;
       for (const p of ["Item", "Done", "Hint"]) {
         expect(j[`launchProof.readiness${p}_buyer_endpoint`]?.length).toBeGreaterThan(10);
+        expect(j[`launchProof.readiness${p}_buyer_endpoint`]).not.toMatch(/peppol/i);
       }
     }
   });
