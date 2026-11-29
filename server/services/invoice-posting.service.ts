@@ -972,6 +972,17 @@ export interface OriginalLeg {
  * own role, or one that names the account, may use the whole remainder; any other unnamed bucket
  * reaching the leg through the shared fallback gets the remainder less the leg's own-type reserve.
  */
+/**
+ * CN-SHARED: a bucket of the leg's own role that draws on the leg uses up that much of the leg's
+ * own-type reserve, so a standard bucket later in the same credit note still sees its own share
+ * (the posting does not depend on line order).
+ */
+function spendReserve(leg: OriginalLeg, bucket: RevenueBucket, base: number, foreign: number) {
+  if (bucket.accountId !== null || leg.role !== bucket.role) return;
+  if (leg.reservedBase) leg.reservedBase -= Math.min(base, leg.reservedBase);
+  if (leg.reservedForeign) leg.reservedForeign -= Math.min(foreign, leg.reservedForeign);
+}
+
 function legAvailable(leg: OriginalLeg, bucket: RevenueBucket, unit: "base" | "foreign"): number {
   const remaining = unit === "base" ? leg.remainingBase : leg.remainingForeign;
   if (bucket.accountId !== null || leg.role === bucket.role) return remaining;
@@ -1287,8 +1298,13 @@ async function ownTypeReserves(
     .filter(({ role }) => role !== "standard_sales");
   if (!originalBuckets.length || !roleLegs.length) return out;
 
-  // Net document fils credited so far per non-standard role: by cost centre and with no centre.
-  const credited = new Map<string, { byCc: Map<string, number>; noCc: number }>();
+  // Net document fils credited so far per non-standard role, by cost centre and with no centre,
+  // and the base each earlier credit converted them to (one `toBase` per credit and role, as the
+  // credit posted, so rounding matches the ledger rather than the converted total).
+  type Spent = { net: number; base: number };
+  type Credited = { byCc: Map<string, Spent>; noCc: Spent };
+  const newCredited = (): Credited => ({ byCc: new Map(), noCc: { net: 0, base: 0 } });
+  const credited = new Map<string, Credited>();
   const priorIds = await tx.execute(sql`
     SELECT DISTINCT cn.id
       FROM journal_lines jl
@@ -1309,40 +1325,59 @@ async function ownTypeReserves(
     for (const doc of docs) {
       const lines = allLines.filter((l) => l.invoiceId === doc.id);
       const totals = totalsForStoredDocument(doc, lines);
+      const parts = new Map<string, Map<string, number>>();
       totals.lines.forEach((line, i) => {
         const role = line.classification.revenueAccountRole;
         if (role === "standard_sales") return;
         const storedNet = lines[i].netAmount;
         const net =
           storedNet == null ? line.netFils : Math.abs(toFils(storedNet, { rounding: "halfUp" }));
-        const entry = credited.get(role) ?? { byCc: new Map<string, number>(), noCc: 0 };
-        const cc = lines[i].costCenterId;
-        if (cc) entry.byCc.set(cc, (entry.byCc.get(cc) ?? 0) + net);
-        else entry.noCc += net;
-        credited.set(role, entry);
+        const roleParts = parts.get(role) ?? new Map<string, number>();
+        const cc = lines[i].costCenterId ?? "";
+        roleParts.set(cc, (roleParts.get(cc) ?? 0) + net);
+        parts.set(role, roleParts);
       });
+      for (const [role, roleParts] of parts) {
+        const entry = credited.get(role) ?? newCredited();
+        // One cost-centre group: the credit converted the role total once. Several: per group.
+        const total = sumFils([...roleParts.values()]);
+        for (const [cc, net] of roleParts) {
+          const base = roleParts.size === 1 ? toBase(total, rate) : toBase(net, rate);
+          const spent = cc ? (entry.byCc.get(cc) ?? { net: 0, base: 0 }) : entry.noCc;
+          spent.net += net;
+          spent.base += base;
+          if (cc) entry.byCc.set(cc, spent);
+        }
+        credited.set(role, entry);
+      }
     }
   }
 
   for (const role of new Set(roleLegs.map((l) => l.role))) {
     const sameRole = roleLegs.filter((l) => l.role === role);
-    const prior = credited.get(role) ?? { byCc: new Map<string, number>(), noCc: 0 };
+    const prior = credited.get(role) ?? newCredited();
     const perLeg = sameRole.map(({ r }) => {
       const cc = r.cost_center_id ?? null;
       const mine = originalBuckets.filter((b) => b.role === role && b.costCenterId === cc);
       const orig = sumFils(mine.map((b) => b.netFils));
       const origBase = sumFils(mine.map((b) => toBase(b.netFils, rate)));
-      const definite = cc ? Math.min(orig, prior.byCc.get(cc) ?? 0) : 0;
-      return { r, orig, origBase, definite };
+      const spentCc = cc ? prior.byCc.get(cc) : undefined;
+      const definite = spentCc ? Math.min(orig, spentCc.net) : 0;
+      const definiteBase =
+        spentCc && spentCc.net > 0 ? Math.round((spentCc.base * definite) / spentCc.net) : 0;
+      return { r, orig, origBase, definite, definiteBase };
     });
     for (const leg of perLeg) {
       if (leg.orig <= 0) continue;
       const others = sumFils(
         perLeg.filter((o) => o !== leg).map((o) => Math.max(0, o.orig - o.definite))
       );
-      const consumed = Math.min(leg.orig, leg.definite + Math.max(0, prior.noCc - others));
+      const consumedNoCc = Math.min(leg.orig - leg.definite, Math.max(0, prior.noCc.net - others));
+      const consumed = leg.definite + consumedNoCc;
+      const consumedNoCcBase =
+        prior.noCc.net > 0 ? Math.round((prior.noCc.base * consumedNoCc) / prior.noCc.net) : 0;
       out.set(key(leg.r.account_id, leg.r.cost_center_id), {
-        base: Math.max(0, leg.origBase - toBase(consumed, rate)),
+        base: Math.max(0, leg.origBase - leg.definiteBase - consumedNoCcBase),
         foreign: leg.orig - consumed,
       });
     }
@@ -1449,6 +1484,7 @@ async function postCreditNoteInTx(args: {
       legsFor.forEach((leg, i) => {
         if (foreign) leg.remainingForeign -= parts[i];
         else leg.remainingBase -= parts[i];
+        spendReserve(leg, bucket, foreign ? 0 : parts[i], foreign ? parts[i] : 0);
       });
     }
   }
@@ -1512,6 +1548,7 @@ async function postCreditNoteInTx(args: {
         debits.push({ leg, base: baseParts[i], foreign: docParts[i] });
         leg.remainingBase -= baseParts[i];
         if (foreign) leg.remainingForeign -= docParts[i];
+        spendReserve(leg, bucket, baseParts[i], foreign ? docParts[i] : 0);
       }
     });
   }

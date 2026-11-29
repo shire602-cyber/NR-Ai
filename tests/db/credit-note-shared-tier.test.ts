@@ -187,3 +187,56 @@ it("CN-SHARED (USD 3.6725): no FX line, the standard credit stays on its share a
   ]);
   expect(await residue(t)).toEqual({});
 });
+
+it("CN-SHARED (order): an own-type line and a standard line in one note post the same in either order", async () => {
+  const results: Array<Record<string, number>> = [];
+  for (const zeroFirst of [true, false]) {
+    const t = await newTenant();
+    const { id } = await issueShared(t);
+    const lines = [zeroLine(200), stdLine(100)];
+    const cn = await t.as.post(creditUrl(t, id), {
+      date,
+      lines: zeroFirst ? lines : [...lines].reverse(),
+    });
+    expect(cn.status, cn.text).toBe(201);
+    results.push(await legs(cn.body.journalEntryId));
+    const rest = await t.as.post(creditUrl(t, id), { date });
+    expect(rest.status, rest.text).toBe(201);
+    expect(await residue(t)).toEqual({});
+  }
+  expect(results[0]).toEqual(results[1]);
+  expect(results[0]).toEqual({ "4060": 300, "2020": 5, "1040": -305 });
+});
+
+it("CN-SHARED (order): a partial zero-rated line before a standard line in one note is accepted", async () => {
+  const t = await newTenant();
+  const { id } = await issueShared(t);
+  const cn = await t.as.post(creditUrl(t, id), { date, lines: [zeroLine(50), stdLine(100)] });
+  expect(cn.status, cn.text).toBe(201);
+  expect(await legs(cn.body.journalEntryId)).toEqual({ "4060": 150, "2020": 5, "1040": -155 });
+});
+
+for (const rate of [3.6725, 3.67301]) {
+  it(`CN-SHARED (USD ${rate} rounding): small zero-rated credits do not hold back the standard share`, async () => {
+    const t = await newTenant();
+    const a4060 = (await accountByCode(t, "4060")).id;
+    const id = await issue(
+      t,
+      [stdLine(100, { revenueAccountId: a4060 }), zeroLine(1)],
+      "USD",
+      rate
+    );
+    for (let i = 0; i < 5; i++) {
+      const c = await t.as.post(creditUrl(t, id), { date, lines: [zeroLine(0.01)] });
+      expect(c.status, c.text).toBe(201);
+    }
+    const std = await t.as.post(creditUrl(t, id), { date, lines: [stdLine(100)] });
+    expect(std.status, std.text).toBe(201);
+    const posted = await legs(std.body.journalEntryId);
+    expect(Object.keys(posted).sort()).toEqual(["1040", "2020", "4060"]);
+    expect(Math.round(Object.values(posted).reduce((a, b) => a + b, 0) * 100)).toBe(0);
+    const rest = await t.as.post(creditUrl(t, id), { date });
+    expect(rest.status, rest.text).toBe(201);
+    expect(await residue(t)).toEqual({});
+  });
+}
