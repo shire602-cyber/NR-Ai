@@ -608,13 +608,20 @@ describe("T-026 AI GL posting guard rails", () => {
         };
       };
       // A bank-linked item whose autopilot draft committed but was never linked.
-      const draftBankItem = async (amount: number) => {
-        const item = await queueItem(t, { confidence: 0.95, amount });
+      const draftBankItem = async (
+        amount: number,
+        opts: { inflow?: boolean; accountCode?: string } = {}
+      ) => {
+        const item = await queueItem(t, {
+          confidence: 0.95,
+          amount,
+          accountCode: opts.accountCode,
+        });
         const [line] = await h.sql<{ id: string }>(
           `INSERT INTO bank_transactions
              (company_id, bank_statement_account_id, bank_account_id, transaction_date, description, amount)
            VALUES ($1, $2, $3, '2026-10-05', 'T-070 OFFICE RENT', $4) RETURNING id`,
-          [t.company.id, bank.id, gl.id, -amount]
+          [t.company.id, bank.id, gl.id, opts.inflow ? amount : -amount]
         );
         await h.sql(`UPDATE ai_gl_queue SET bank_transaction_id = $1 WHERE id = $2`, [
           line.id,
@@ -630,17 +637,24 @@ describe("T-026 AI GL posting guard rails", () => {
         return { item, lineId: line.id };
       };
       const live = (lineId: string) =>
-        h.sql<{ status: string; debit_account: string | null; match: string }>(
+        h.sql<{
+          status: string;
+          debit_account: string | null;
+          item_account: string | null;
+          match: string;
+        }>(
           `SELECT e.status, m.status AS match,
-                  (SELECT l.account_id FROM journal_lines l WHERE l.entry_id = e.id AND l.debit > 0 LIMIT 1) AS debit_account
+                  (SELECT l.account_id FROM journal_lines l WHERE l.entry_id = e.id AND l.debit > 0 LIMIT 1) AS debit_account,
+                  (SELECT l.account_id FROM journal_lines l WHERE l.entry_id = e.id AND l.account_id <> $3 LIMIT 1) AS item_account
              FROM bank_transaction_matches m
              JOIN journal_entries e ON e.id = m.journal_entry_id
             WHERE m.company_id = $1 AND m.bank_transaction_id = $2 AND m.status <> 'reversed'`,
-          [t.company.id, lineId]
+          [t.company.id, lineId, gl.id]
         );
+      const liveCount = async (lineId: string) => (await live(lineId)).length;
       const act = (id: string, action: string, accountId?: string) =>
         t.as.post(`${base(t)}/ai-gl/queue/${id}/${action}`, accountId ? { accountId } : {});
-      return { t, gl, other, failNext, draftBankItem, live, act };
+      return { t, gl, other, failNext, draftBankItem, live, liveCount, act };
     }
 
     it("failed correct: the bank GL account is never the item side, the retry adopts the entry once", async () => {
@@ -709,6 +723,55 @@ describe("T-026 AI GL posting guard rails", () => {
       const ok = await act(x.item.id, "correct", other);
       expect(ok.status, ok.text).toBe(200);
       expect(await live(x.lineId)).toMatchObject([{ status: "posted", debit_account: other }]);
+    });
+
+    it("an inflow item (income from a deposit) sits on the credit side; the bank GL is still refused", async () => {
+      const { gl, failNext, draftBankItem, live, act } = await setup("AiGlBankInflow");
+      const x = await draftBankItem(64, { inflow: true, accountCode: "4010" });
+      const done = failNext("status = 'accepted'");
+      expect((await act(x.item.id, "accept")).status).toBe(500);
+      done();
+      const rows = await live(x.lineId);
+      expect(rows).toHaveLength(1);
+      // Deposit: debit bank, credit income. The item side is the income account, not the bank GL.
+      expect(rows[0]).toMatchObject({ status: "posted", match: "active", debit_account: gl.id });
+      expect(rows[0].item_account).toBe(x.item.accountId);
+      const refused = await act(x.item.id, "correct", gl.id);
+      expect(refused.body.code).toBe("QUEUE_ITEM_NOT_PENDING");
+      const retry = await act(x.item.id, "accept");
+      expect(retry.status, retry.text).toBe(200);
+      expect(await live(x.lineId)).toHaveLength(1);
+      expect((await queueRow(x.item.id)).status).toBe("accepted");
+    });
+
+    it("a draft unmatched on Banking after a failed queue update: accept and autopilot both post once", async () => {
+      for (const via of ["accept", "autopilot"] as const) {
+        const { t, draftBankItem, liveCount, act } = await setup(`AiGlBankUnmatched-${via}`);
+        const x = await draftBankItem(65);
+        expect(await liveCount(x.lineId)).toBe(1);
+        const { unmatchTransaction } =
+          await import("../../server/services/bank-reconciliation.service");
+        await unmatchTransaction({
+          companyId: t.company.id,
+          transactionId: x.lineId,
+          actorId: t.user.id,
+          reason: "T-070 unmatched on Banking",
+        });
+        expect(await liveCount(x.lineId)).toBe(0);
+        expect((await queueRow(x.item.id)).journal_entry_id).toBeNull();
+
+        if (via === "accept") {
+          const r = await act(x.item.id, "accept");
+          expect(r.status, r.text).toBe(200);
+          expect((await queueRow(x.item.id)).status).toBe("accepted");
+        } else {
+          const r = await autoPost(t);
+          expect(r.errors).toEqual([]);
+          expect(r.posted).toBe(1);
+          expect((await queueRow(x.item.id)).status).toBe("auto_posted");
+        }
+        expect(await liveCount(x.lineId)).toBe(1);
+      }
     });
   });
 });

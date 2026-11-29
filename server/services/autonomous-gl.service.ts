@@ -590,11 +590,14 @@ async function findDeadQueueEntryId(
 ): Promise<string | null> {
   const { rows } = item.bank_transaction_id
     ? await pool.query(
-        `SELECT e.id FROM bank_transaction_matches m
-           JOIN journal_entries e ON e.id = m.journal_entry_id AND e.company_id = m.company_id
+        // LEFT JOIN: unmatching a draft deletes it and the match FK sets journal_entry_id to NULL,
+        // so the spent key is only visible on the match row itself (keyed on m.id then).
+        `SELECT COALESCE(e.id, m.id) AS id FROM bank_transaction_matches m
+           LEFT JOIN journal_entries e ON e.id = m.journal_entry_id AND e.company_id = m.company_id
           WHERE m.company_id = $1 AND m.bank_transaction_id = $2
             AND (m.idempotency_key = $3 OR m.idempotency_key LIKE $4)
-            AND e.entry_kind <> 'reversal' AND (m.status = 'reversed' OR NOT (${LIVE_ENTRY_SQL}))
+            AND (e.id IS NULL OR e.entry_kind <> 'reversal')
+            AND (m.status = 'reversed' OR e.id IS NULL OR NOT (${LIVE_ENTRY_SQL}))
           ORDER BY m.created_at DESC LIMIT 1`,
         [companyId, item.bank_transaction_id, `ai-gl:${item.id}`, `ai-gl:${item.id}:replaces:%`]
       )
