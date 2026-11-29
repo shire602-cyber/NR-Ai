@@ -219,6 +219,12 @@ jobs:
       - name: Public launch crawl
         run: npm run e2e:customer:public
 
+      - name: Arabic runtime crawl (22 launch routes)
+        run: npm run e2e:arabic-runtime
+
+      - name: Arabic runtime crawl (public routes)
+        run: npm run e2e:arabic-public
+
       - name: Owner report pack downloads
         run: npm run e2e:owner-report-pack
 
@@ -235,6 +241,9 @@ jobs:
           trap 'kill "$firm_site_pid"' EXIT
           curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:8080/ -o /dev/null
           npm run e2e:firm-site
+
+      - name: Accessibility crawl (axe, serious and critical)
+        run: npm run e2e:a11y
 
       - name: Server log on failure
         if: failure()

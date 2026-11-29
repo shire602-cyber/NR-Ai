@@ -798,7 +798,18 @@ describe("Accounting audit — VAT 201", () => {
         claimId,
       ])
     ).toEqual([{ status: "reversed", reversal_entry_id: null }]);
-    expect((await vatBoxes(t, "2026-10-01", "2026-12-31")).box1bDubaiAdj).toBe(50);
+    const boxAdj = (await vatBoxes(t, "2026-10-01", "2026-12-31")).box1bDubaiAdj;
+    expect(boxAdj).toBe(50);
+
+    // The relief screen uses the same recovery test, so its add-back equals Box 1's.
+    const listed = await t.as.get(`/api/companies/${companyId}/vat/bad-debt-relief`);
+    expect(listed.status, listed.text).toBe(200);
+    const row = listed.body.find((r: { id: string }) => r.id === claimId);
+    const listedAddBack = (row.reversalReturns as Array<{ addBack: number }>).reduce(
+      (sum, r) => sum + Math.round(r.addBack * 100),
+      0
+    );
+    expect(listedAddBack).toBe(Math.round(boxAdj * 100));
   });
 
   it("reopens a fully recovered claim when its AED 105 receipt is reversed and restores VAT on repayment", async () => {

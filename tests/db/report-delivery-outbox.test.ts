@@ -198,3 +198,90 @@ describe("W5-A report delivery through the outbox", () => {
     expect(own.status).toBe(404);
   });
 });
+
+describe("T-002 scheduled report delivery tick", () => {
+  // A Monday after 08:00 UTC: the owner weekly executive pack is due.
+  const MONDAY = new Date("2026-06-22T09:00:00.000Z");
+
+  async function runsFor(companyId: string) {
+    return h.sql<{ id: string; status: string; blocked_reason: string | null }>(
+      `SELECT id, status, blocked_reason FROM company_report_delivery_runs
+       WHERE company_id = $1 AND subscription_id = $2`,
+      [companyId, SUB]
+    );
+  }
+
+  async function outboxFor(runId: string) {
+    return h.sql<{ id: string; status: string; category: string; to_address: string }>(
+      `SELECT id, status, category, to_address FROM email_outbox WHERE related_entity_id = $1`,
+      [runId]
+    );
+  }
+
+  it("[T-002] a due subscription enqueues exactly one outbox row with PDF and XLSX attachments", async () => {
+    const t = await withBooks();
+    const send = await useTransport(async () => ({ providerMessageId: "tick-1" }));
+    const { scanDueReportDeliveries } =
+      await import("../../server/services/report-delivery-scheduler.service");
+
+    await scanDueReportDeliveries(MONDAY);
+
+    const runs = await runsFor(t.company.id);
+    expect(runs).toHaveLength(1);
+    const outbox = await outboxFor(runs[0].id);
+    expect(outbox).toHaveLength(1);
+    expect(outbox[0]).toMatchObject({
+      category: "report_delivery",
+      to_address: t.email.toLowerCase(),
+    });
+    const attachments = await h.sql<{ filename: string; size_bytes: number }>(
+      `SELECT filename, size_bytes FROM email_outbox_attachments WHERE outbox_id = $1`,
+      [outbox[0].id]
+    );
+    expect(attachments.map((a) => a.filename.split(".").pop()).sort()).toEqual(["pdf", "xlsx"]);
+    expect(attachments.every((a) => a.size_bytes > 1000)).toBe(true);
+    // The scan covers every tenant in the shared DB, and the same address also receives other
+    // mail (account/notification rows drained on the same tick); count only this run's report
+    // row, identified by its outbox id.
+    const mine = send.mock.calls.filter(
+      ([m]) => (m as { outboxId?: string }).outboxId === outbox[0].id
+    );
+    expect(mine).toHaveLength(1);
+  });
+
+  it("[T-002] a second tick for the same period enqueues no duplicate", async () => {
+    const t = await withBooks();
+    await useTransport(async () => ({ providerMessageId: "tick-2" }));
+    const { scanDueReportDeliveries } =
+      await import("../../server/services/report-delivery-scheduler.service");
+
+    await scanDueReportDeliveries(MONDAY);
+    const afterFirst = await runsFor(t.company.id);
+    expect(afterFirst).toHaveLength(1);
+
+    await scanDueReportDeliveries(new Date(MONDAY.getTime() + 60 * 60 * 1000));
+    const afterSecond = await runsFor(t.company.id);
+    expect(afterSecond.map((r) => r.id)).toEqual(afterFirst.map((r) => r.id));
+    expect(await outboxFor(afterFirst[0].id)).toHaveLength(1);
+  });
+
+  it("[T-002] with no email provider the tick ends blocked/no_email_provider and sends nothing", async () => {
+    const t = await withBooks();
+    delete process.env.RESEND_API_KEY;
+    delete process.env.SMTP_HOST;
+    const { scanDueReportDeliveries } =
+      await import("../../server/services/report-delivery-scheduler.service");
+
+    await scanDueReportDeliveries(MONDAY);
+
+    const runs = await runsFor(t.company.id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ status: "blocked", blocked_reason: "no_email_provider" });
+    expect(await outboxFor(runs[0].id)).toHaveLength(0);
+    const sent = await h.sql(
+      `SELECT id FROM email_outbox WHERE company_id = $1 AND status = 'sent'`,
+      [t.company.id]
+    );
+    expect(sent).toHaveLength(0);
+  });
+});

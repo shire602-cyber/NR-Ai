@@ -13532,5 +13532,16 @@
       "issues": ["AMOUNT_MISMATCH"]
     },
     "note": "T-023 review: Net Total with a Change line, rounding line, cash and Change 5.25: flagged"
+  },
+  {
+    "id": "r4-004",
+    "lines": ["TRN 100111222300003", "Net Total 105", "VAT 5", "Cash 200", "Change -95.00"],
+    "expected": {
+      "subtotal": 100,
+      "vat": 5,
+      "total": 105,
+      "issues": []
+    },
+    "note": "T-041: cash with an unreadable (negative) Change line: no paid candidates, so no AMOUNT_MISMATCH"
   }
 ]

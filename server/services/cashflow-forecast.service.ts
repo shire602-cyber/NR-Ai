@@ -340,7 +340,8 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
             period_start::text AS period_start, period_end::text AS period_end
        FROM compliance_calendar
       WHERE company_id = $1 AND status NOT IN ('completed', 'dismissed')
-        AND event_date::date BETWEEN $2::date AND $3::date`,
+        AND event_date::date BETWEEN $2::date AND $3::date
+      ORDER BY event_date, id`,
     [companyId, today, to]
   );
   const vatRows = calendar.rows.filter((r) => /vat/i.test(String(r.event_type)));

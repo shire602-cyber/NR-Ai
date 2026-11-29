@@ -485,6 +485,10 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
   const draftedEntryIds: string[] = [];
 
   for (const item of highConfItems) {
+    // Claim the row atomically; a concurrent accept/correct/reject (or a second autopilot run)
+    // that got there first leaves nothing for us to post.
+    const claimed = await claimQueueItem(item.id, companyId, ["pending_review"]);
+    if (!claimed) continue;
     try {
       const journalEntryId = await createJournalEntryForQueueItem(companyId, item);
 
@@ -495,8 +499,8 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
       await pool.query(
         `UPDATE ai_gl_queue
          SET journal_entry_id = $1, status = 'auto_posted'
-         WHERE id = $2`,
-        [journalEntryId, item.id]
+         WHERE id = $2 AND company_id = $3 AND status = 'processing'`,
+        [journalEntryId, item.id, companyId]
       );
 
       draftedEntryIds.push(journalEntryId);
@@ -516,6 +520,7 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
         },
       });
     } catch (err: unknown) {
+      await releaseQueueItem(item.id, companyId, "pending_review");
       log.error({ err, queueItemId: item.id }, "Failed to draft queue item");
       errors.push(`Failed to draft item ${item.id}: ${errorMessage(err)}`);
     }
@@ -528,6 +533,33 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
   }
 
   return { posted, errors };
+}
+
+/**
+ * Atomically take a queue item for processing: the only way to start posting or discarding for
+ * it. Exactly one concurrent caller gets the row back (status 'processing'); everyone else gets
+ * null and must post nothing. Scoped to the company.
+ */
+async function claimQueueItem(
+  id: string,
+  companyId: string,
+  fromStatuses: string[]
+): Promise<AIGLQueueItem | null> {
+  const { rows } = await pool.query(
+    `UPDATE ai_gl_queue SET status = 'processing'
+     WHERE id = $1 AND company_id = $2 AND status = ANY($3::text[])
+     RETURNING *`,
+    [id, companyId, fromStatuses]
+  );
+  return (rows[0] as AIGLQueueItem | undefined) ?? null;
+}
+
+/** Give a claimed item back (the work failed or was refused) so it can be processed again. */
+async function releaseQueueItem(id: string, companyId: string, status: string): Promise<void> {
+  await pool.query(
+    `UPDATE ai_gl_queue SET status = $3 WHERE id = $1 AND company_id = $2 AND status = 'processing'`,
+    [id, companyId, status]
+  );
 }
 
 async function notifyOwnerOfDrafts(companyId: string, draftCount: number): Promise<void> {
@@ -571,8 +603,15 @@ async function createJournalEntryForQueueItem(
   // Human-reviewed actions (accept/correct) POST immediately — the review IS
   // the approval. Only the unattended autopilot path drafts for later review.
   postImmediately = false,
-  actorUserId?: string
+  actorUserId?: string,
+  // The autopilot draft this call replaces (correct). Its idempotency key was spent when the
+  // draft was unmatched, so the replacement gets its own, still one key per item and draft.
+  replacedEntryId?: string | null
 ): Promise<string> {
+  // One key per item, whatever the mode or account, so accept and autopilot can never both post.
+  const idempotencyKey = replacedEntryId
+    ? `ai-gl:${item.id}:replaces:${replacedEntryId}`
+    : `ai-gl:${item.id}`;
   const txnDate = new Date(item.transaction_date);
 
   // Block AI auto-posting into a locked period.
@@ -606,7 +645,7 @@ async function createJournalEntryForQueueItem(
         memoParams: memoFields.memoParams,
         postingMode: postImmediately ? "posted" : "draft",
       },
-      idempotencyKey: `ai-gl:${item.id}:${postImmediately ? "post" : "draft"}:${item.suggested_account_id}`,
+      idempotencyKey,
     });
     const entryId = result.journalEntryIds[0];
     if (!entryId) throw new Error("Bank match created no journal entry");
@@ -644,7 +683,7 @@ async function createJournalEntryForQueueItem(
       ...memoFields,
       source: "ai_gl",
       sourceId: item.id,
-      idempotencyKey: `ai-gl:${item.id}:${postImmediately ? "post" : "draft"}:${item.suggested_account_id}`,
+      idempotencyKey,
       status: postImmediately ? "posted" : "draft",
       lines,
     },
@@ -748,6 +787,51 @@ export async function processUserFeedback(
     };
   }
 
+  // Claim the row before touching the ledger: accept, correct, reject and autopilot all race for
+  // it and exactly one wins; the losers get the same "already processed" outcome as above.
+  const previousStatus = item.status;
+  const claimed = await claimQueueItem(queueId, companyId, ["pending_review", "auto_posted"]);
+  if (!claimed) {
+    return {
+      success: false,
+      code: "QUEUE_ITEM_NOT_PENDING",
+      message: "Queue item was already processed",
+    };
+  }
+  try {
+    const result = await applyClaimedFeedback(claimed, action, userId, userAccountId, companyId);
+    if (!result.success) await releaseQueueItem(queueId, companyId, previousStatus);
+    return result;
+  } catch (err) {
+    await releaseQueueItem(queueId, companyId, previousStatus);
+    throw err;
+  }
+}
+
+/** True when the draft linked to the item was already posted (e.g. from the journal screen). */
+async function linkedEntryAlreadyPosted(companyId: string, item: AIGLQueueItem): Promise<boolean> {
+  if (!item.journal_entry_id) return false;
+  const { rows } = await pool.query(
+    `SELECT status FROM journal_entries WHERE id = $1 AND company_id = $2`,
+    [item.journal_entry_id, companyId]
+  );
+  return !!rows[0] && rows[0].status !== "draft";
+}
+
+const ALREADY_POSTED = {
+  success: false,
+  code: "QUEUE_ITEM_NOT_PENDING",
+  message: "Its journal entry is already posted; reverse that entry instead",
+} as const;
+
+async function applyClaimedFeedback(
+  item: AIGLQueueItem,
+  action: "accept" | "reject" | "correct",
+  userId: string,
+  userAccountId: string | undefined,
+  companyId: string
+): Promise<{ success: boolean; message: string; code?: string }> {
+  const queueId = item.id;
   if (action === "accept") {
     // If not yet posted, create journal entry
     let journalEntryId = item.journal_entry_id;
@@ -771,7 +855,7 @@ export async function processUserFeedback(
     await pool.query(
       `UPDATE ai_gl_queue
        SET status = 'accepted', journal_entry_id = $1, reviewed_by = $2, reviewed_at = now()
-       WHERE id = $3`,
+       WHERE id = $3 AND status = 'processing'`,
       [journalEntryId, userId, queueId]
     );
 
@@ -813,12 +897,13 @@ export async function processUserFeedback(
   }
 
   if (action === "reject") {
+    if (await linkedEntryAlreadyPosted(companyId, item)) return ALREADY_POSTED;
     // An autopilot draft for a rejected suggestion must not stay postable.
     await discardQueueDraft(item.company_id, item, userId);
     await pool.query(
       `UPDATE ai_gl_queue
        SET status = 'rejected', reviewed_by = $1, reviewed_at = now()
-       WHERE id = $2`,
+       WHERE id = $2 AND status = 'processing'`,
       [userId, queueId]
     );
 
@@ -849,6 +934,7 @@ export async function processUserFeedback(
       };
     }
 
+    if (await linkedEntryAlreadyPosted(companyId, item)) return ALREADY_POSTED;
     // Replace any autopilot draft, then post with the user's chosen account.
     await discardQueueDraft(item.company_id, item, userId);
     const correctedItem = {
@@ -860,14 +946,15 @@ export async function processUserFeedback(
       item.company_id,
       correctedItem,
       true, // human corrected + approved -> post to GL now
-      userId
+      userId,
+      item.journal_entry_id
     );
 
     await pool.query(
       `UPDATE ai_gl_queue
        SET status = 'corrected', user_selected_account_id = $1,
            journal_entry_id = $2, reviewed_by = $3, reviewed_at = now()
-       WHERE id = $4`,
+       WHERE id = $4 AND status = 'processing'`,
       [userAccountId, journalEntryId, userId, queueId]
     );
 

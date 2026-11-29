@@ -109,3 +109,23 @@ export function applySignupChange(
   }
   return { ...state, cycle: change.cycle };
 }
+
+const REFERRAL_STORAGE_KEY = "muhasib.signup.ref";
+
+/**
+ * T-028: the `?ref=CODE` referral code on the register URL. Remembered for the tab so the plan
+ * step (which rewrites the query string) does not lose it. Only a plausible code is kept; the
+ * server decides whether it is real, and a bad one never blocks sign-up.
+ */
+export function readReferralCode(search: string): string | undefined {
+  const fromUrl = single(new URLSearchParams(search), "ref")?.trim();
+  try {
+    if (fromUrl && /^[A-Za-z0-9_-]{1,64}$/.test(fromUrl)) {
+      window.sessionStorage.setItem(REFERRAL_STORAGE_KEY, fromUrl);
+      return fromUrl;
+    }
+    return window.sessionStorage.getItem(REFERRAL_STORAGE_KEY) || undefined;
+  } catch {
+    return fromUrl && /^[A-Za-z0-9_-]{1,64}$/.test(fromUrl) ? fromUrl : undefined;
+  }
+}
