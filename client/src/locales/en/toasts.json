@@ -234,6 +234,7 @@
   "toasts.paymentChaseQueued": "Payment chase queued",
   "toasts.batchVatFailed": "Batch VAT failed",
   "toasts.clientsCalculated": "{count} clients calculated.",
+  "toasts.clientsLeftOut": "{count} client(s) left out: VAT could not be computed.",
   "toasts.batchVatCalcComplete": "Batch VAT calc complete",
   "toasts.refreshFailed": "Refresh failed",
   "toasts.bulkAcceptFailed": "Bulk accept failed",
