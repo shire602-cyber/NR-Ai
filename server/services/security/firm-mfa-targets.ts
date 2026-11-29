@@ -1,11 +1,13 @@
 import type { Request } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../../db";
+import { externalPracticesEnabled } from "../firm/link-window";
 import { zUuid } from "../../../shared/validators/primitives";
 import {
   accessibleClientsQuery,
   canAccessFirmClient,
   listAccessibleClientIds,
+  requestedFirmIdFromRequest,
   resolveFirmContext,
   type FirmContext,
 } from "../firm/scope";
@@ -135,8 +137,11 @@ export async function firmMfaTargetCompanies(
   const bulkOcr = path === "firm/bulk/ocr";
   if (!named && !rowRoute && !filteredList && !fromBody && !fromList && !allClients && !bulkOcr)
     return [];
-  const ctx = await resolveFirmContext(user);
-  if (!ctx || (preDispatch && !ctx.isNr)) return [];
+  // With external practices on, their staff are checked like NR staff, for the practice they
+  // selected with X-Firm-Id (same rules as requireFirmAccess). Off, only NR staff reach this.
+  const external = externalPracticesEnabled();
+  const ctx = await resolveFirmContext(user, db, external ? requestedFirmIdFromRequest(req) : null);
+  if (!ctx || (preDispatch && !ctx.isNr && !external)) return [];
 
   // A record ID wins over any company named in request input.
   if (rowRoute && !fromBody && !fromList && !allClients) {

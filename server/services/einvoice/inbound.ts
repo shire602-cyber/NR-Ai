@@ -5,6 +5,7 @@
  * id, and create a DRAFT vendor bill through the bills module
  * (service "bills.prepareDraftFromInbound"). Nothing is approved or posted.
  */
+import { membershipInForceRaw } from "../firm/link-window";
 import crypto from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -274,7 +275,7 @@ export interface InboundResult {
 
 async function companyOwnerId(companyId: string): Promise<string | null> {
   const r: { rows: Array<{ user_id: string }> } = await pool.query(
-    `SELECT user_id FROM company_users WHERE company_id = $1
+    `SELECT user_id FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}
       ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, created_at
       LIMIT 1`,
     [companyId]

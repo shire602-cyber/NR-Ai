@@ -1,4 +1,5 @@
-import { membershipInForceRaw } from "./firm/link-window";
+import { membershipCeilingRaw, membershipInForceRaw } from "./firm/link-window";
+import { capCompanyRoleAtLevel } from "../../shared/access";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { NextFunction, Request, Response } from "express";
 import { sql } from "drizzle-orm";
@@ -167,13 +168,15 @@ export async function resolveCloseActor(
   user: { id: string; isAdmin?: boolean; firmRole?: string | null },
   tx: LedgerTx = db
 ): Promise<CloseActor> {
-  const [membership] = rowsOf<{ role: string }>(
+  const [membership] = rowsOf<{ role: string; ceiling: string | null }>(
     await tx.execute(sql`
-      SELECT role FROM company_users cu WHERE company_id = ${companyId} AND user_id = ${user.id}
+      SELECT role, ${sql.raw(membershipCeilingRaw("cu"))} AS ceiling FROM company_users cu WHERE company_id = ${companyId} AND user_id = ${user.id}
       AND ${sql.raw(membershipInForceRaw("cu"))}
       LIMIT 1`)
   );
-  const companyRole = membership?.role ?? null;
+  const companyRole = membership
+    ? capCompanyRoleAtLevel(membership.role, membership.ceiling)
+    : null;
   if (user.isAdmin) return { kind: "platform_admin", companyRole };
   if (user.firmRole === "firm_owner") return { kind: "firm_owner", companyRole };
   if (user.firmRole === "firm_admin") return { kind: "firm_admin", companyRole };

@@ -3,7 +3,6 @@
  * imports so low-level modules (outbox, notifications, scheduled jobs) can use them.
  */
 import { sql, type SQL } from "drizzle-orm";
-import { companyUsers } from "../../../shared/schema";
 
 /** The link row `alias` grants access now: active, started and not past its end date. */
 export function linkInForceSql(alias: string): SQL {
@@ -19,7 +18,7 @@ export function linkInForceSql(alias: string): SQL {
  */
 export function firmGrantOutOfForce(): SQL {
   return sql`exists (select 1 from firm_company_grants g join firms gf on gf.id = g.firm_id
-    where g.membership_id = ${companyUsers.id} and g.created_membership and not gf.is_nr
+    where g.membership_id = "company_users"."id" and g.created_membership and not gf.is_nr
       and not exists (select 1 from firm_client_links gl where gl.firm_id = g.firm_id
         and gl.company_id = g.company_id and ${linkInForceSql("gl")}))`;
 }
@@ -33,7 +32,20 @@ export function firmGrantCeiling(): SQL<string | null> {
   return sql<string | null>`(select gl.access_level from firm_company_grants g
     join firms gf on gf.id = g.firm_id
     join firm_client_links gl on gl.firm_id = g.firm_id and gl.company_id = g.company_id and gl.status = 'active'
-    where g.membership_id = ${companyUsers.id} and g.created_membership and not gf.is_nr limit 1)`;
+    where g.membership_id = "company_users"."id" and g.created_membership and not gf.is_nr limit 1)`;
+}
+
+/** Off by default (X6b): external accounting firms stay out of /api/firm/* until the owner enables them. */
+export function externalPracticesEnabled(): boolean {
+  return process.env.FIRM_EXTERNAL_PRACTICES === "true";
+}
+
+/** Raw SQL scalar: the access level capping the practice-created company_users row `alias` (null if direct). */
+export function membershipCeilingRaw(alias: string): string {
+  return `(SELECT fl.access_level FROM firm_company_grants fg
+    JOIN firms ff ON ff.id = fg.firm_id
+    JOIN firm_client_links fl ON fl.firm_id = fg.firm_id AND fl.company_id = fg.company_id AND fl.status = 'active'
+    WHERE fg.membership_id = ${alias}.id AND fg.created_membership AND NOT ff.is_nr LIMIT 1)`;
 }
 
 /**

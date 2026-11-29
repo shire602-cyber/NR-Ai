@@ -1,4 +1,9 @@
-import { firmGrantOutOfForce } from "../services/firm/link-window";
+import {
+  externalPracticesEnabled,
+  firmGrantCeiling,
+  firmGrantOutOfForce,
+} from "../services/firm/link-window";
+import { capCompanyRoleAtLevel } from "../../shared/access";
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { db } from "../db";
 import { eq, and, sql } from "drizzle-orm";
@@ -59,7 +64,7 @@ export function requireRole(...roles: string[]) {
     }
 
     const [membership] = await db
-      .select({ role: companyUsers.role })
+      .select({ role: companyUsers.role, ceiling: firmGrantCeiling() })
       .from(companyUsers)
       .where(
         and(
@@ -69,6 +74,7 @@ export function requireRole(...roles: string[]) {
         )
       )
       .limit(1);
+    if (membership) membership.role = capCompanyRoleAtLevel(membership.role, membership.ceiling);
 
     if (!membership) {
       res
@@ -120,10 +126,7 @@ export function requireNraAccess() {
   };
 }
 
-/** Off by default: external accounting firms stay out of /api/firm/* (X6b) until the owner enables them. */
-export function externalPracticesEnabled(): boolean {
-  return process.env.FIRM_EXTERNAL_PRACTICES === "true";
-}
+export { externalPracticesEnabled };
 
 /** The firm context requireFirmAccess() resolved for this request. */
 export function firmContextOf(res: Response): FirmContext {

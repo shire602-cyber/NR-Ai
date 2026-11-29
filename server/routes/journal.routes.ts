@@ -1,4 +1,5 @@
-import { firmGrantOutOfForce } from "../services/firm/link-window";
+import { firmGrantCeiling, firmGrantOutOfForce } from "../services/firm/link-window";
+import { capCompanyRoleAtLevel } from "../../shared/access";
 import { MAX_UPLOAD_BYTES } from "../../shared/upload-limits";
 import type { Express, Request, Response } from "express";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -112,7 +113,7 @@ async function requireCompanyAccess(req: Request, companyId: string): Promise<vo
 
 async function companyRole(userId: string, companyId: string): Promise<string | null> {
   const [m] = await db
-    .select({ role: companyUsers.role })
+    .select({ role: companyUsers.role, ceiling: firmGrantCeiling() })
     .from(companyUsers)
     .where(
       and(
@@ -122,7 +123,7 @@ async function companyRole(userId: string, companyId: string): Promise<string | 
       )
     )
     .limit(1);
-  return m?.role ?? null;
+  return m ? capCompanyRoleAtLevel(m.role, m.ceiling) : null;
 }
 
 /** Members need an allowed role; firm staff reaching the company via hasCompanyAccess pass. */
@@ -311,9 +312,9 @@ export function registerJournalRoutes(app: Express) {
       });
       const adjustmentReason = control.length ? (body.controlAdjustment?.reason ?? null) : null;
       const requested = body.status ?? "draft";
-      const accountingDate =
-        (await assertPeriodNotLocked(companyId, body.date, { storesBusinessDate: true })) ??
-        { date: new Date(body.date) };
+      const accountingDate = (await assertPeriodNotLocked(companyId, body.date, {
+        storesBusinessDate: true,
+      })) ?? { date: new Date(body.date) };
       const entryDate = accountingDate.date;
       const input = {
         companyId,
@@ -509,9 +510,9 @@ export function registerJournalRoutes(app: Express) {
         req,
         controlAdjustment: reason ? { reason, role } : null,
       };
-      const accountingDate =
-        (await assertPeriodNotLocked(entry.companyId, body.date, { storesBusinessDate: true })) ??
-        { date: new Date(body.date) };
+      const accountingDate = (await assertPeriodNotLocked(entry.companyId, body.date, {
+        storesBusinessDate: true,
+      })) ?? { date: new Date(body.date) };
       const entryDate = accountingDate.date;
       let result = await updateDraftEntry(
         entry.id,

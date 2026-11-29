@@ -244,6 +244,7 @@ export async function assertClientOwner(
 }
 
 export { firmGrantCeiling, firmGrantOutOfForce, linkInForceSql } from "./link-window";
+import { firmGrantOutOfForce } from "./link-window";
 import { linkInForceSql } from "./link-window";
 
 /** Drizzle form of {@link linkInForceSql} for firm_client_links. */
@@ -265,7 +266,13 @@ export async function assertClientOwnerScoped(
   const [membership] = await tx
     .select({ id: companyUsers.id })
     .from(companyUsers)
-    .where(and(eq(companyUsers.companyId, companyId), eq(companyUsers.userId, userId)))
+    .where(
+      and(
+        eq(companyUsers.companyId, companyId),
+        eq(companyUsers.userId, userId),
+        sql`not ${firmGrantOutOfForce()}`
+      )
+    )
     .for("share");
   if (!membership) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
   await assertClientOwner(userId, companyId, tx);
@@ -537,7 +544,7 @@ export function recordedFirmOrigin() {
 
 function assignedCondition(ctx: FirmContext): SQL {
   const grants = sql`select 1 from firm_company_grants fcg where fcg.company_id = ${companies.id} and fcg.user_id = ${ctx.userId}`;
-  const assignment = sql`exists (select 1 from firm_staff_assignments fsa where fsa.company_id = ${companies.id} and fsa.user_id = ${ctx.userId} and (fsa.firm_id is null or fsa.firm_id = ${ctx.firmId}))`;
+  const assignment = sql`exists (select 1 from firm_staff_assignments fsa where fsa.company_id = ${companies.id} and fsa.user_id = ${ctx.userId} and (${ctx.isNr ? sql`fsa.firm_id is null or ` : sql``}fsa.firm_id = ${ctx.firmId}))`;
   const verifiedAssignment = and(
     assignment,
     sql`(not exists (${grants}) or exists (${grants} and fcg.firm_id = ${ctx.firmId}))`,
@@ -1097,7 +1104,8 @@ export async function revokeCompanyAccess(
     userId?: string;
     disconnect?: {
       linkId?: string;
-      actorId: string;
+      /** Null only for the expiry sweep (authority link_expired): nobody is recorded as revoker. */
+      actorId: string | null;
       reason: string | null;
       authority: "client_owner" | "firm.clients.link" | "firm.clients.archive" | "link_expired";
     };
@@ -1120,7 +1128,7 @@ export async function revokeCompanyAccess(
     .from(firmCompanyGrants)
     .where(grantWhere);
   const affected = new Set([...memberIds, ...recorded.map((row) => row.userId)]);
-  if (input.disconnect) affected.add(input.disconnect.actorId);
+  if (input.disconnect?.actorId) affected.add(input.disconnect.actorId);
   if (affected.size) {
     await exec
       .select({ id: users.id })
@@ -1133,10 +1141,27 @@ export async function revokeCompanyAccess(
     // Staff assignment locks the user before the link. Keep this order while committing the
     // link change, grants and assignments together.
     const { linkId, actorId, reason, authority } = input.disconnect;
-    if (authority === "client_owner") {
+    if (authority === "link_expired") {
+      // The sweep ends a link whose window closed. Re-read it under lock: if the owner renewed
+      // or replaced it since the sweep looked, there is nothing to end.
+      const [current] = await exec
+        .select({ id: firmClientLinks.id })
+        .from(firmClientLinks)
+        .where(
+          and(
+            linkId ? eq(firmClientLinks.id, linkId) : undefined,
+            eq(firmClientLinks.firmId, input.firmId),
+            eq(firmClientLinks.companyId, input.companyId),
+            eq(firmClientLinks.status, "active"),
+            sql`${firmClientLinks.endsAt} <= (statement_timestamp() at time zone 'UTC')`
+          )
+        )
+        .for("update");
+      if (!current) return { removedMemberships: 0 };
+    } else if (!actorId) {
+      throw new DomainError("AUTH_REQUIRED", 401);
+    } else if (authority === "client_owner") {
       await assertClientOwner(actorId, input.companyId, exec);
-    } else if (authority === "link_expired") {
-      // The sweep job ends a link whose window closed; the stored end date is the authority.
     } else {
       const actor = await lockFirmLinkAuthority(
         { firmId: input.firmId, isNr: input.isNr, userId: actorId },

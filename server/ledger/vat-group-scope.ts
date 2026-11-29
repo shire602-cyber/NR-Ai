@@ -1,4 +1,5 @@
-import { membershipInForceRaw } from "../services/firm/link-window";
+import { membershipCeilingRaw, membershipInForceRaw } from "../services/firm/link-window";
+import { capCompanyRoleAtLevel } from "../../shared/access";
 import { and, eq, or, sql } from "drizzle-orm";
 import { vatReturns, type VatReturn } from "../../shared/schema";
 import { validateUaeTrn } from "../../shared/receipt-ocr-parser";
@@ -139,14 +140,16 @@ function parseMembershipAudit(details: string | null) {
 export async function assertVatGroupManagers(tx: LedgerTx, userId: string, companyIds: string[]) {
   const ids = [...new Set(companyIds.map((id) => id.toLowerCase()))];
   const { rows } = await ledgerQueryable(tx).query(
-    `SELECT company_id, role FROM company_users cu
+    `SELECT company_id, role, ${membershipCeilingRaw("cu")} AS ceiling FROM company_users cu
       WHERE user_id = $1 AND company_id = ANY($2::uuid[]) AND ${membershipInForceRaw("cu")}
       ORDER BY company_id FOR SHARE`,
     [userId, ids]
   );
   if (
     rows.length !== ids.length ||
-    rows.some((row) => !roleHasPermission(row.role, "settings.company"))
+    rows.some(
+      (row) => !roleHasPermission(capCompanyRoleAtLevel(row.role, row.ceiling), "settings.company")
+    )
   ) {
     throw new DomainError(
       "VAT_GROUP_MEMBER_AUTHORIZATION_REQUIRED",

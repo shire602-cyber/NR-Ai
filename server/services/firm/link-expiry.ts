@@ -22,7 +22,6 @@ export async function sweepExpiredLinks(): Promise<number> {
       id: firmClientLinks.id,
       firmId: firmClientLinks.firmId,
       companyId: firmClientLinks.companyId,
-      actorId: firmClientLinks.acceptedBy,
       isNr: firms.isNr,
     })
     .from(firmClientLinks)
@@ -37,7 +36,10 @@ export async function sweepExpiredLinks(): Promise<number> {
     );
   let ended = 0;
   for (const link of due) {
-    if (!link.companyId || !link.actorId) continue;
+    if (!link.companyId) {
+      log.warn({ linkId: link.id }, "Expired practice link has no company; skipped");
+      continue;
+    }
     try {
       await revokeCompanyAccess({
         firmId: link.firmId,
@@ -45,7 +47,7 @@ export async function sweepExpiredLinks(): Promise<number> {
         companyId: link.companyId,
         disconnect: {
           linkId: link.id,
-          actorId: link.actorId,
+          actorId: null,
           reason: "Access window ended",
           authority: "link_expired",
         },

@@ -16,6 +16,7 @@
  * `invoices.recordPayment` on the same date, amount, rate and reference against the company's
  * primary bank account GL. Nothing is deleted from the ledger.
  */
+import { membershipInForceRaw } from "./firm/link-window";
 import { pool } from "../db";
 import { fromFils, toFils } from "../../shared/money";
 import { resolve } from "../platform/service-registry";
@@ -127,7 +128,7 @@ export interface RepairOutcome {
 
 async function ownerOf(companyId: string): Promise<string | null> {
   const r = await pool.query(
-    `SELECT user_id FROM company_users WHERE company_id = $1
+    `SELECT user_id FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}
       ORDER BY (role = 'owner') DESC, created_at ASC LIMIT 1`,
     [companyId]
   );
