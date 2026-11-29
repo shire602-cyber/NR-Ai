@@ -190,7 +190,13 @@ export interface EInvoiceReadiness {
     reason: "no_provider" | "test_provider" | "legal_entity_not_active" | null;
   };
   items: Array<{
-    key: "scope" | "supplier_identity" | "customer_details" | "product_codes" | "provider";
+    key:
+      | "scope"
+      | "supplier_identity"
+      | "customer_details"
+      | "buyer_endpoint"
+      | "product_codes"
+      | "provider";
     status: "done" | "todo";
     count: number;
     total: number;

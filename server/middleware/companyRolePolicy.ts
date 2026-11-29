@@ -180,6 +180,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/najma-handoff", "reports.read"),
   r("*", "companies/*/backups/**", "backups.manage"),
   r("*", "backups/**", "backups.manage"),
+  // B3 migration factory: the customer owner approves a batch; staff who may post build it.
+  r("POST", "companies/*/migrations/*/approve", "migration.approve"),
+  r("MUT", "companies/*/migrations/**", "ledger.post"),
+  r("MUT", "companies/*/migration-templates/**", "ledger.post"),
 
   // Period lock / unlock
   r("POST", "companies/*/month-end/lock-period", "period.lock"),
@@ -327,6 +331,7 @@ const SKIP_PREFIXES = [
   "version",
   "webhooks/email-intake",
   "webhooks/stripe",
+  "public/enquiries",
   "csp-report",
 ];
 
@@ -600,9 +605,10 @@ export async function resolveRequestCompany(req: Request, path: string): Promise
 /** The caller's normalised role in a company, or null when not a member. */
 export async function getCompanyRole(
   userId: string,
-  companyId: string
+  companyId: string,
+  tx?: Pick<AppDatabase, "select">
 ): Promise<CompanyRole | null> {
-  const membership = await storage.getUserRole(companyId, userId);
+  const membership = await storage.getUserRole(companyId, userId, tx);
   return membership ? normalizeCompanyRole(membership.role) : null;
 }
 

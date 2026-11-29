@@ -107,7 +107,7 @@ Full inventory, status-word table and external blockers: [release/A2-ACUBE-INVEN
   checked, partner linked, sandbox verified, production enabled, suspended). Production dispatch is
   refused unless `production_enabled`; a suspended entity sends nowhere. Enforcement for a company
   with **no** lifecycle row is opt-in: `EINVOICE_LIFECYCLE_ENFORCE` (default off) keeps companies that
-  already send behaving as before (migration 0168 backfills nothing). A company that has a row is
+  already send behaving as before (migration 0169 backfills nothing). A company that has a row is
   always gated by its state (`suspended` refuses everywhere; production needs `production_enabled`).
   With the flag on, the strict gate applies to everyone. Production deployments usually run on their
   own database with no sandbox evidence, so an administrator (`team.manage`) may attest
@@ -151,6 +151,12 @@ How to run it, in plain language: [einvoicing-acube-sandbox-runbook.md](einvoici
 (`tests/fixtures/pint-ae/asp/acube/mock-server.ts`), which proves our side only: one POST per document,
 lost-reply reconciliation, and the 422/400/404/429/503/401 paths.
 
+Set `ASP_DRYRUN_SELLER_TRN` to the sandbox legal entity's TRN and `ASP_DRYRUN_SELLER_TIN` to its TIN
+(both shown on the A-Cube dashboard's Legal entities page). The TIN is the seller EndpointID; it is
+not always the first 10 digits of the TRN (TRN 135174495481203 has TIN 1651315159). Without
+`ASP_DRYRUN_SELLER_TIN` the TRN-derived TIN is used, and A-Cube answers `Legal entity with TIN "..."
+not found` when they differ. The sandbox showed the legal-entity status as `Active`.
+
 1. Confirm that `POST /invoices` and `POST /credit-notes` select the legal entity from the supplier
    EndpointID and accept our PINT AE fixtures. [A-Cube UAE OpenAPI](https://docs.acubeapi.com/openapi/gov-ae-api.json)
 2. Real 422 body and status words; whether a re-post with the same UUID is refused (no idempotency
@@ -160,6 +166,6 @@ lost-reply reconciliation, and the 422/400/404/429/503/401 paths.
    or both (we verify both). Webhook event names actually delivered (`document.*` vs `invoice.outbound` etc.), the
    delivery-error payload, retry re-signing, the public-key format, and `@target-uri` behind our
    proxy (set `ACUBE_WEBHOOK_BASE_URL`).
-5. Legal-entity status casing (`RESERVED` vs `Active`), reservation expiry, and the sandbox
+5. Legal-entity status casing (the sandbox showed `Active`; `RESERVED` still unconfirmed), reservation expiry, and the sandbox
    "Simulate onboarding" flow end to end.
 6. Re-record `tests/fixtures/pint-ae/asp/acube/*.json` from those exchanges.

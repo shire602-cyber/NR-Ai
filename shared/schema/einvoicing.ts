@@ -375,7 +375,7 @@ export const einvoiceAspAppointments = pgTable(
 export type EInvoiceAspAppointment = typeof einvoiceAspAppointments.$inferSelect;
 
 // ===========================
-// A2 (migration 0168): A-Cube exchange evidence
+// A2 (migration 0169): A-Cube exchange evidence
 // ===========================
 
 /** Per-legal-entity onboarding lifecycle (e-invoicing partner). */

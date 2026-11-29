@@ -85,7 +85,7 @@ describe("migrations", () => {
         } else if (e.tag === allocationTag || e.tag === vatUniqueDriftTag) {
           expect(body, e.tag).toMatch(new RegExp(`^-- ${e.tag}\\b`, "m"));
         } else {
-          expect(body, e.tag).toMatch(/^-- \d{4}_\w+\b.*\b(W\d-[A-E]|S\d|C\d|A\d)\b/m);
+          expect(body, e.tag).toMatch(/^-- \d{4}_\w+\b.*\b(W\d-[A-E]|S\d|C\d|B\d)\b/m);
         }
         expect(body, e.tag).toMatch(/^-- .*\bIdempotent\b/im);
         expect(sqlBody, e.tag).not.toBe("SELECT 1;");

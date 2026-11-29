@@ -553,8 +553,12 @@ async function stageReleaseSchema(database) {
     "0159_preserve_invoice_line_document_discounts",
     "0161_c2_growth_activation_ledger",
     "0162_c2_growth_classification_and_lifecycle",
-    // 0168 is the A2 slice; 0163-0167 are held by other branches and re-sequenced at merge.
-    "0168_a2_acube_exchange",
+    "0164_c4_growth_founder_dashboard",
+    "0165_c1_growth_prospect_capture",
+    "0166_c3_growth_tasks",
+    "0167_widen_bill_line_quantity",
+    "0168_b3_migration_factory",
+    "0169_a2_acube_exchange",
   ]) {
     psql(database, readFileSync(path.join(migrationsFolder, tag + ".sql"), "utf8"));
   }

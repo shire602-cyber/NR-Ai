@@ -120,9 +120,7 @@ with this table once the partner confirms the words.
 - `delivery_failed` (provider word) and `ACUBE_*_FAILED` codes map `sending_failed` both as "sending"
   (`tracks.ts:324`) and as an error code (`tracks.ts:378`): inconsistent, unconfirmed. Left as is.
 - The A-Cube reporting window (14 days) is an assumption (`tracks.ts` `reportWindowDays`).
-- Migration numbering: this branch adds `0168_a2_acube_exchange` after `0162` because other branches
-  hold 0164 to 0167. The journal `idx` is sequential (163); re-sequence the file name and tag with
-  those branches at merge (`scripts/rehearsal/run.mjs` `stageReleaseSchema` lists it).
+- Migration numbering: `0169_a2_acube_exchange` follows `0168_b3_migration_factory` (journal idx 168); `scripts/rehearsal/run.mjs` `stageReleaseSchema` lists it.
 
 ## 5. External blockers (needed from A-Cube or the operator)
 

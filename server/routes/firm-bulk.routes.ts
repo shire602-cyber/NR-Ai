@@ -12,18 +12,21 @@ import { firmContextOf, requireFirmAccess, requireFirmPermission } from "../midd
 import { strictBody } from "../http/strict-body";
 import {
   buildReportPack,
+  buildVatQueueRow,
+  resolveVatQueuePeriod,
   bulkScopeSchema,
   importJournalsAcrossClients,
   prepareJournalImport,
   resolveBulkPeriod,
   resolveBulkTargets,
+  vatGroupMemberIds,
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, gte, lte, inArray, count, sum, max, not, desc } from "drizzle-orm";
+import { eq, and, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
 import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
@@ -340,6 +343,26 @@ router.post(
   })
 );
 
+const VAT_QUEUE_CONCURRENCY = 5;
+
+/** Maps `items` with at most `limit` workers in flight, keeping input order. */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 // ─── POST /api/firm/bulk/vat-queue ────────────────────────────────────────────
 
 router.post(
@@ -354,63 +377,47 @@ router.post(
       ? await db.select().from(companies).where(inArray(companies.id, targetIds))
       : [];
 
-    // Restrict aggregation to the requested (default: current) quarter so the
-    // queue reflects only the live VAT period rather than all-time totals.
-    const resolved = resolveBulkPeriod(scope.period);
-    const period = resolved.label;
-    const periodStart = new Date(`${resolved.start}T00:00:00`);
-    const periodEnd = new Date(`${resolved.end}T23:59:59`);
+    // Figures come only from the VAT 201 engine (credit notes, bad-debt relief, zero-rated, exempt,
+    // out-of-scope, reverse charge and tax-point rules). With no period given each company is read
+    // for its own current VAT period (T-068); a requested period applies to every company.
+    const now = new Date();
+    const requested = scope.period ? resolveBulkPeriod(scope.period) : null;
+    const groupMembers = await vatGroupMemberIds(clientCompanies.map((c) => c.id));
 
-    const queue = await Promise.all(
-      clientCompanies.map(async (company) => {
-        const [salesRow] = await db
-          .select({ total: sum(invoices.subtotal), vat: sum(invoices.vatAmount) })
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.companyId, company.id),
-              gte(invoices.date, periodStart),
-              lte(invoices.date, periodEnd),
-              not(inArray(invoices.status, ["draft", "void", "cancelled"]))
-            )
-          );
-
-        const [purchasesRow] = await db
-          .select({ total: sum(receipts.amount), vat: sum(receipts.vatAmount) })
-          .from(receipts)
-          .where(
-            and(
-              eq(receipts.companyId, company.id),
-              eq(receipts.posted, true),
-              gte(receipts.date, periodStart),
-              lte(receipts.date, periodEnd)
-            )
-          );
-
-        const [latestVat] = await db
+    const queue = await mapWithConcurrency(
+      clientCompanies,
+      VAT_QUEUE_CONCURRENCY,
+      async (company) => {
+        // The return for exactly this row's period (resolved first); none = "not started".
+        const p = resolveVatQueuePeriod(company, requested, now);
+        const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+        const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
+        const [periodVat] = await db
           .select({ status: vatReturns.status })
           .from(vatReturns)
-          .where(eq(vatReturns.companyId, company.id))
-          .orderBy(desc(vatReturns.periodEnd))
+          .where(
+            and(
+              eq(vatReturns.companyId, company.id),
+              gte(vatReturns.periodStart, dayStart(p.from)),
+              lt(vatReturns.periodStart, nextDay(p.from)),
+              gte(vatReturns.periodEnd, dayStart(p.to)),
+              lt(vatReturns.periodEnd, nextDay(p.to))
+            )
+          )
+          .orderBy(desc(vatReturns.createdAt))
           .limit(1);
-
-        const totalSales = Number(salesRow?.total ?? 0);
-        const totalPurchases = Number(purchasesRow?.total ?? 0);
-        const salesVat = Number(salesRow?.vat ?? 0);
-        const purchasesVat = Number(purchasesRow?.vat ?? 0);
-        const vatPayable = Math.max(0, salesVat - purchasesVat);
-
-        return {
-          companyId: company.id,
-          companyName: company.name,
-          trn: company.trnVatNumber ?? "N/A",
-          period,
-          totalSales,
-          totalPurchases,
-          vatPayable,
-          status: (latestVat?.status ?? "draft") as string,
-        };
-      })
+        return buildVatQueueRow(company, {
+          requested,
+          now,
+          periodStatus: periodVat?.status,
+          vatGroupMember: groupMembers.has(company.id),
+          onError: (err) =>
+            log.error(
+              { companyId: company.id, err: errorMessage(err) },
+              "bulk vat-queue: VAT 201 computation failed"
+            ),
+        });
+      }
     );
 
     res.json(queue);

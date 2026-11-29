@@ -16,6 +16,7 @@ import { planFeaturePolicy, storageLimitPolicy, usageLimitPolicy } from "./middl
 import { trialAccessPolicy } from "./middleware/trialAccessPolicy";
 import { registerPublicApiRoutes } from "./routes/public-api.routes";
 import { registerImportRoutes } from "./routes/import.routes";
+import { registerMigrationFactoryRoutes } from "./routes/migration-factory.routes";
 
 // ─── Route modules ──────────────────────────────────────────
 import { registerAuthRoutes } from "./routes/auth.routes";
@@ -96,6 +97,9 @@ import { registerIntegrationStatusRoutes } from "./routes/integration-status.rou
 import { registerEmailIntakeRoutes } from "./routes/email-intake.routes";
 import { registerAdminHealthRoutes } from "./routes/admin-health.routes";
 import { registerGrowthInternalRoutes } from "./routes/growth-internal.routes";
+import { registerGrowthProspectInternalRoutes } from "./routes/growth-prospects-internal.routes";
+import { registerGrowthTaskInternalRoutes } from "./routes/growth-tasks-internal.routes";
+import { registerPublicEnquiryRoutes } from "./routes/public-enquiries.routes";
 import { registerBankStatementRoutes } from "./routes/bank-statements.routes";
 import { registerExchangeRateRoutes } from "./routes/exchange-rates.routes";
 import { registerConsolidationRoutes } from "./routes/consolidation.routes";
@@ -228,6 +232,7 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   registerOnboardingRoutes(app);
   registerBackupRoutes(app);
   registerImportRoutes(app);
+  registerMigrationFactoryRoutes(app);
   registerReferralRoutes(app);
   registerFeedbackRoutes(app);
   registerMarketingRoutes(app);
@@ -255,6 +260,9 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   registerAdminHealthRoutes(app);
   registerAdminRoutes(app);
   registerGrowthInternalRoutes(app);
+  registerGrowthProspectInternalRoutes(app);
+  registerGrowthTaskInternalRoutes(app);
+  registerPublicEnquiryRoutes(app);
 
   // ─── NRA Management Center ──────────────────────────────
   registerNRARoutes(app);

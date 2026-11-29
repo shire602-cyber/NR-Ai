@@ -9,7 +9,7 @@
 import type { Express, Request, Response } from "express";
 import { Router } from "express";
 import { z } from "zod";
-import { and, eq, gte, inArray, isNull, lt, or, sql, sum } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, or, sql, sum } from "drizzle-orm";
 
 import { authMiddleware } from "../middleware/auth";
 import { denyClientAccess } from "./firm/shared";
@@ -23,7 +23,11 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
 import { uaeOverdueCutoff } from "../utils/date";
 import { db } from "../db";
-import { companies, invoices, receipts } from "../../shared/schema";
+import { companies, invoices } from "../../shared/schema";
+import { strictBody } from "../http/strict-body";
+import { parsedBody } from "../http/parsed-body";
+import { computeBatchVatRows } from "../services/firm/batch-vat.service";
+import { resolveBulkPeriod, zBulkPeriod } from "../services/firm/bulk.service";
 import { recordAudit } from "../services/audit.service";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import {
@@ -75,6 +79,8 @@ const periodSchema = z.object({
 const batchCompanyIdsSchema = z.object({
   companyIds: z.array(z.string().guid()).min(1).max(500),
 });
+
+const batchVatSchema = batchCompanyIdsSchema.extend({ period: zBulkPeriod.optional() });
 
 const assignStaffSchema = z.object({
   userId: z.string().guid(),
@@ -425,87 +431,26 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
   router.post(
     "/batch/vat-calculate",
     requireFirmPermission("firm.bulk.run"),
+    strictBody(batchVatSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { id: userId } = req.user!;
-      const { companyIds } = batchCompanyIdsSchema.parse(req.body);
+      const { companyIds, period } = parsedBody<z.output<typeof batchVatSchema>>(req);
       const scope = await resolveBatchScope(req, res, companyIds);
       if (!scope) return;
       const { allowed: allowedCompanyIds, rejected: rejectedCompanyIds } = scope;
       if (!(await requireFirmCompanyMfa(req.user!, res, allowedCompanyIds))) return;
 
-      const now = new Date();
-      const quarter = Math.floor(now.getMonth() / 3);
-      const periodStart = new Date(now.getFullYear(), quarter * 3, 1);
-      const periodEnd = new Date(now.getFullYear(), quarter * 3 + 3, 1);
+      const clientCompanies = allowedCompanyIds.length
+        ? await db.select().from(companies).where(inArray(companies.id, allowedCompanyIds))
+        : [];
 
-      // Per-client VAT computation (output VAT − input VAT) for the active quarter.
-      const salesRows = (await db
-        .select({
-          companyId: invoices.companyId,
-          subtotal: sum(invoices.subtotal),
-          vat: sum(invoices.vatAmount),
-        })
-        .from(invoices)
-        .where(
-          and(
-            inArray(invoices.companyId, allowedCompanyIds),
-            eq(invoices.status, "paid"),
-            gte(invoices.createdAt, periodStart),
-            lt(invoices.createdAt, periodEnd)
-          )
-        )
-        .groupBy(invoices.companyId)) as Array<{
-        companyId: string;
-        subtotal: string | null;
-        vat: string | null;
-      }>;
-      const salesMap = new Map(salesRows.map((r) => [r.companyId, r]));
-
-      const purchasesRows = (await db
-        .select({
-          companyId: receipts.companyId,
-          amount: sum(receipts.amount),
-          vat: sum(receipts.vatAmount),
-        })
-        .from(receipts)
-        .where(
-          and(
-            inArray(receipts.companyId, allowedCompanyIds),
-            eq(receipts.posted, true),
-            gte(receipts.createdAt, periodStart),
-            lt(receipts.createdAt, periodEnd)
-          )
-        )
-        .groupBy(receipts.companyId)) as Array<{
-        companyId: string;
-        amount: string | null;
-        vat: string | null;
-      }>;
-      const purchasesMap = new Map(purchasesRows.map((r) => [r.companyId, r]));
-
-      const companyMeta = (await db
-        .select({ id: companies.id, name: companies.name, trn: companies.trnVatNumber })
-        .from(companies)
-        .where(inArray(companies.id, allowedCompanyIds))) as Array<{
-        id: string;
-        name: string;
-        trn: string | null;
-      }>;
-
-      const results = companyMeta.map((c) => {
-        const sales = salesMap.get(c.id);
-        const purchases = purchasesMap.get(c.id);
-        const outputVat = Number(sales?.vat ?? 0);
-        const inputVat = Number(purchases?.vat ?? 0);
-        return {
-          companyId: c.id,
-          companyName: c.name,
-          trn: c.trn,
-          outputVat,
-          inputVat,
-          netPayable: Math.max(0, outputVat - inputVat),
-        };
-      });
+      // Every figure comes from computeVat201 for each client's own VAT period (or the requested
+      // one). Box 14 stays signed; an engine failure leaves the figures null, never 0.
+      const requested = period ? resolveBulkPeriod(period) : undefined;
+      const results = await computeBatchVatRows(
+        clientCompanies,
+        requested ? { period: { from: requested.start, to: requested.end } } : {}
+      );
 
       logger.info({ firmId: userId, count: results.length }, "Phase 6 batch VAT calc completed");
       await recordAudit({
@@ -517,12 +462,12 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
           allowedCompanyIds,
           rejectedCompanyIds,
           resultCount: results.length,
-          periodStart,
-          periodEnd,
+          leftOutCount: results.filter((r) => r.netPayable === null).length,
+          period: requested ? { from: requested.start, to: requested.end } : "own-vat-period",
         },
       });
       res.json({
-        period: { start: periodStart, end: periodEnd },
+        period: requested ? { from: requested.start, to: requested.end } : null,
         results,
         rejectedCompanyIds,
       });

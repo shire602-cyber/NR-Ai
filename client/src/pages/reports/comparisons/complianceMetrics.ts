@@ -728,5 +728,15 @@ export function complianceComparisonMetrics({
       personas: ["accountant"],
       tab: "ledger",
     }),
-  ];
+  ].filter(
+    // Withheld (mixed-currency) fallback totals: drop the four total-based consolidated rows.
+    (metric) => !consolidatedMetricSource.withheld || !withheldConsolidatedMetricIds.has(metric.id)
+  );
 }
+
+const withheldConsolidatedMetricIds = new Set([
+  "consolidated-revenue",
+  "consolidated-expenses",
+  "consolidated-net-profit",
+  "consolidated-margin",
+]);

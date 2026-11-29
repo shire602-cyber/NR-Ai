@@ -373,6 +373,8 @@ export const EXPORT_AR: Record<string, string> = {
   "Receipt spend captured": "إنفاق الإيصالات الملتقط",
   "Remaining depreciable base": "الوعاء المتبقي القابل للإهلاك",
   "Review items": "بنود المراجعة",
+  "Mixed currencies": "عملات متعددة",
+  Totals: "الإجماليات",
   "SIF generated runs": "مسيرات أُنشئ لها ملف SIF",
   "Sales (Excl. VAT)": "المبيعات (بدون الضريبة)",
   "Setup review items": "بنود مراجعة الإعداد",

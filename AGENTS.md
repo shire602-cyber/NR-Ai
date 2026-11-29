@@ -74,7 +74,7 @@ The owner does not merge, push or release. Every agent finishes its own commits 
   exceeds 1,500 lines.
 - `migrations/` Drizzle migrations (`migrations/meta/` is generated; never edit by hand).
 - `tests/` Vitest unit tests (`tests/unit`), DB-backed tests (`tests/db`) and smoke/E2E scripts.
-- `docs/release/DEPLOY-RUNBOOK.md` deploy runbook: backup, migration 0089-0136 rehearsal, env,
+- `docs/release/DEPLOY-RUNBOOK.md` deploy runbook: backup, migration 0089-0167 rehearsal, env,
   smoke, rollback.
 - `docs/` engineering notes. Do not edit `dist/` or `node_modules/`; `.claude/` and `.claire/`
   worktrees are excluded from Vitest/ESLint and are not a source of truth.
@@ -189,6 +189,8 @@ Detail: [docs/testing-runtime.md](docs/testing-runtime.md).
   banking, FX rules.
 - [docs/dev-commands.md](docs/dev-commands.md): QA fixtures, benchmark audit, audit generators.
 - [docs/database-migrations.md](docs/database-migrations.md), [docs/testing-runtime.md](docs/testing-runtime.md).
+- [docs/migration-factory.md](docs/migration-factory.md): customer migration batches (CSV schema, signed controls,
+  draft/approve/post/reverse, tie-out, capacity actuals); `server/services/migration-factory/`.
 - [docs/release/SELF-HOSTING.md](docs/release/SELF-HOSTING.md): on-prem production (compose prod profile, TLS, backups, monitoring).
 - [docs/release/MIGRATION-REHEARSAL.md](docs/release/MIGRATION-REHEARSAL.md) (scripted rehearsal in
   `docs/release/rehearsal/`), [docs/release/PLATFORM-OWNER.md](docs/release/PLATFORM-OWNER.md)
