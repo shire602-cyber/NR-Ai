@@ -1005,5 +1005,7 @@
   "reportCenter.balanceReportsFileName": "تقارير الأرصدة",
   "reportCenter.ledgerCap.notice": "يغطي هذا العرض أحدث {count} قيد يومية فقط. لا تشمل الإجماليات وعدد القيود ونشاط الحسابات أدناه القيود الأقدم.",
   "reportCenter.ledgerCap.export": "استخدم التصدير إلى Excel أو تنزيل دفتر الأستاذ العام للحصول على دفتر الأستاذ الكامل.",
-  "reportCenter.ledgerCap.kpi": "أحدث {count} قيد فقط"
+  "reportCenter.ledgerCap.kpi": "أحدث {count} قيد فقط",
+  "reportCenter.basisCaptionDocuments": "الأساس: حالة المستندات (الفواتير والمشتريات والرواتب وسجلات الأصول) وليس إجمالي دفتر الأستاذ المرحّل.",
+  "reportCenter.basisCaptionSnapshot": "الأساس: لقطة حالية أو تقدير وليس رقمًا تاريخيًا من دفتر الأستاذ المرحّل."
 }

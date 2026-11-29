@@ -30,6 +30,7 @@ import { format } from "date-fns";
 import { formatCurrency, formatInteger } from "@/lib/format";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 import { StatementDownloads } from "../StatementParts";
 import { AgingTiesToGl } from "@/components/reports/TiesToGlBadge";
@@ -501,6 +502,7 @@ export default function BalancesTab() {
       </div>
 
       <Card className={reportSectionClass(["inventory-valuation"])}>
+        <ReportBasisCaption reportId="inventory-valuation" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
@@ -642,6 +644,7 @@ export default function BalancesTab() {
       </Card>
 
       <Card className={reportSectionClass(["inventory-movement"])}>
+        <ReportBasisCaption reportId="inventory-movement" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
@@ -812,6 +815,7 @@ export default function BalancesTab() {
       </Card>
 
       <Card className={reportSectionClass(["depreciation-schedule"])}>
+        <ReportBasisCaption reportId="depreciation-schedule" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
@@ -945,6 +949,7 @@ export default function BalancesTab() {
       </Card>
 
       <Card className={reportSectionClass(["fixed-asset-register"])}>
+        <ReportBasisCaption reportId="fixed-asset-register" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>

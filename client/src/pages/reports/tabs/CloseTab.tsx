@@ -33,6 +33,7 @@ import {
 import { format } from "date-fns";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 
 export default function CloseTab() {
@@ -125,6 +126,7 @@ export default function CloseTab() {
       </div>
 
       <Card className={reportSectionClass(["month-end-close-status"])}>
+        <ReportBasisCaption reportId="month-end-close-status" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
@@ -201,6 +203,7 @@ export default function CloseTab() {
         </CardContent>
       </Card>
       <Card className={reportSectionClass(["audit-trail"])}>
+        <ReportBasisCaption reportId="audit-trail" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
@@ -387,6 +390,7 @@ export default function CloseTab() {
         </CardContent>
       </Card>
       <Card className={reportSectionClass(["consolidated-statements"])}>
+        <ReportBasisCaption reportId="consolidated-statements" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
