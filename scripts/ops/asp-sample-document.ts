@@ -9,6 +9,12 @@ export const SAMPLE_TRN_RE = /^1\d{12}03$/;
 export interface SampleDocumentOptions {
   sellerTrn?: string;
   buyerTrn?: string;
+  /**
+   * Seller Peppol participant id (10-digit TIN). Defaults to ASP_DRYRUN_SELLER_TIN, then to the
+   * first 10 digits of the seller TRN. A-Cube sandbox legal entities can have a TIN that is NOT
+   * derived from their TRN, so set it from the dashboard's Legal entities page.
+   */
+  sellerTin?: string;
   /** A credit note (381) that references `original`, instead of a standard invoice. */
   creditNoteFor?: { number: string; date: string };
   /** Number prefix, default DRYRUN (credit notes use `<prefix>-CN`). */
@@ -20,6 +26,7 @@ export async function buildSampleDocument(opts: SampleDocumentOptions = {}) {
     await import("../../tests/fixtures/pint-ae/fixtures");
   const { generateEInvoiceXML, validateForEInvoicing } =
     await import("../../server/services/einvoice.service");
+  const { isUaeTin, tinFromTrn } = await import("../../server/services/einvoice/pint-ae-codes");
   const { summariseValidation, validateEInvoiceXml } =
     await import("../../server/services/einvoice/validate");
   const sellerTrn =
@@ -36,6 +43,11 @@ export async function buildSampleDocument(opts: SampleDocumentOptions = {}) {
       throw new Error(`${name} must be a 15-digit UAE TRN (starts with 1, ends with 03)`);
     }
   }
+  const sellerTin =
+    opts.sellerTin?.trim() || process.env.ASP_DRYRUN_SELLER_TIN?.trim() || tinFromTrn(sellerTrn);
+  if (!isUaeTin(sellerTin)) {
+    throw new Error("ASP_DRYRUN_SELLER_TIN must be a 10-digit UAE TIN (starts with 1)");
+  }
   const credit = opts.creditNoteFor;
   const f = PINT_AE_FIXTURES.find((x) => x.name === (credit ? "credit note" : "standard"))!;
   const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
@@ -49,8 +61,8 @@ export async function buildSampleDocument(opts: SampleDocumentOptions = {}) {
     dueDate: credit ? null : new Date(`${due}T00:00:00Z`),
     customerTrn: buyerTrn,
   };
-  const company = { ...fixtureCompany, trnVatNumber: sellerTrn };
-  // EndpointIDs are derived from the TRNs (scheme 0235 + 10-digit TIN), as in production.
+  const company = { ...fixtureCompany, trnVatNumber: sellerTrn, peppolParticipantId: sellerTin };
+  // The seller EndpointID is the TIN above; the buyer's is derived from its TRN (scheme 0235).
   const customer = { ...uaeBuyer, trn: buyerTrn, endpointId: null, endpointScheme: null };
   const options = {
     ...f.opts,

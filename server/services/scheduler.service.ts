@@ -27,6 +27,7 @@ import { generateInvoicePDF } from "./pdf-invoice.service";
 import { resolveEmailLanguage } from "./email-layout";
 import { buildReminderEmail, sendEmail, sendInvoiceEmail } from "./email.service";
 import { registerOutboxJob, type OutgoingAttachment } from "../outbox";
+import { registerGrowthTaskJob } from "./growth/task-generator";
 import { registerEventOutboxJob } from "../platform/event-outbox";
 import { recoverStaleBatches } from "./migration-factory";
 import { registerObjectDeletionJob } from "./object-deletion-queue";
@@ -595,6 +596,8 @@ function registerBuiltInJobs() {
       },
     });
   }
+  // C3: growth acquisition task generator (internal tasks only; off unless GROWTH_TASKS_JOB_ENABLED=true).
+  registerGrowthTaskJob();
   registerNotificationEngine();
   // STEP4: trial-ending / trial-ended reminders to company owners (outbox, idempotent).
   if (!already.has("billing.trialReminders")) {

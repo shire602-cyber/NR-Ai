@@ -768,6 +768,50 @@ describe("Accounting audit — VAT 201", () => {
     }
   );
 
+  it("does not count a fully recovered legacy claim again when manually reversed", async () => {
+    const t = await vatTenant();
+    const { invoiceId, claimId } = await claimedInvoice(t);
+    const companyId = t.company.id;
+    const bank = await accountByCode(t, "1020");
+    const payment = await t.as.post(`/api/companies/${companyId}/invoices/${invoiceId}/payments`, {
+      amount: 1050,
+      date: "2026-10-05",
+      paymentAccountId: bank.id,
+    });
+    expect(payment.status, payment.text).toBe(201);
+    expect(payment.body.badDebtReliefReversal).toMatchObject({ remainingVatFils: 0 });
+
+    // A legacy claim can still be open even though the recovery journals cover all its VAT.
+    await h.sql(
+      `UPDATE bad_debt_relief_claims
+          SET status = 'claimed', reversed_at = NULL, reversal_entry_id = NULL
+        WHERE id = $1`,
+      [claimId]
+    );
+    const reversal = await t.as.post(
+      `/api/companies/${companyId}/vat/bad-debt-relief/${claimId}/reverse`,
+      { date: "2026-10-06", reason: "Close the fully recovered legacy claim" }
+    );
+    expect(reversal.status, reversal.text).toBe(200);
+    expect(
+      await h.sql("SELECT status, reversal_entry_id FROM bad_debt_relief_claims WHERE id = $1", [
+        claimId,
+      ])
+    ).toEqual([{ status: "reversed", reversal_entry_id: null }]);
+    const boxAdj = (await vatBoxes(t, "2026-10-01", "2026-12-31")).box1bDubaiAdj;
+    expect(boxAdj).toBe(50);
+
+    // The relief screen uses the same recovery test, so its add-back equals Box 1's.
+    const listed = await t.as.get(`/api/companies/${companyId}/vat/bad-debt-relief`);
+    expect(listed.status, listed.text).toBe(200);
+    const row = listed.body.find((r: { id: string }) => r.id === claimId);
+    const listedAddBack = (row.reversalReturns as Array<{ addBack: number }>).reduce(
+      (sum, r) => sum + Math.round(r.addBack * 100),
+      0
+    );
+    expect(listedAddBack).toBe(Math.round(boxAdj * 100));
+  });
+
   it("reopens a fully recovered claim when its AED 105 receipt is reversed and restores VAT on repayment", async () => {
     const t = await vatTenant();
     const { invoiceId, claimId } = await claimedInvoice(t);
