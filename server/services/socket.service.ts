@@ -3,7 +3,10 @@ import type { Server as HttpServer } from "http";
 import type { Request } from "express";
 import { getEnv, isProduction } from "../config/env";
 import { storage } from "../storage";
+import jwt from "jsonwebtoken";
 import { authenticateAccessToken } from "../middleware/auth";
+import { resolveAllowedOrigins } from "../middleware/security";
+import { registerSocketServer, sessionRoom, userRoom } from "./socket-revocation";
 import { getAccessTokenFromRequest } from "./auth-cookies.service";
 import { createLogger } from "../config/logger";
 import type { InsertNotification, Notification } from "../../shared/schema";
@@ -13,37 +16,8 @@ const log = createLogger("socket");
 
 let io: SocketServer | null = null;
 
-function buildAllowedOrigins(): string[] {
-  const env = getEnv();
-  const origins: string[] = [];
-
-  if (env.FRONTEND_URL) origins.push(env.FRONTEND_URL);
-
-  const extra = process.env.CORS_ORIGIN;
-  if (extra)
-    origins.push(
-      ...extra
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-    );
-
-  if (!isProduction()) {
-    origins.push(
-      "http://localhost:5173",
-      "http://localhost:5000",
-      "http://localhost:3000",
-      "http://127.0.0.1:5173",
-      "http://127.0.0.1:5000",
-      "http://127.0.0.1:3000"
-    );
-  }
-
-  return origins;
-}
-
 export function initSocketServer(httpServer: HttpServer): SocketServer {
-  const allowedOrigins = buildAllowedOrigins();
+  const allowedOrigins = resolveAllowedOrigins(getEnv(), isProduction());
 
   io = new SocketServer(httpServer, {
     cors: {
@@ -63,34 +37,65 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
     // Same credential order as HTTP (httpOnly cookie, then Bearer), plus the
     // explicit handshake auth token for non-browser clients.
     const authToken = (socket.handshake.auth as Record<string, unknown> | undefined)?.token;
-    const rawToken =
-      getAccessTokenFromRequest(socket.request as Request) ||
-      (typeof authToken === "string" && authToken ? authToken : null) ||
-      socket.handshake.headers.authorization?.replace(/^Bearer /, "") ||
-      null;
+    let rawToken: string | null;
+    try {
+      // A malformed cookie (bad percent-encoding) makes the cookie parser throw.
+      rawToken =
+        getAccessTokenFromRequest(socket.request as Request) ||
+        (typeof authToken === "string" && authToken ? authToken : null) ||
+        socket.handshake.headers.authorization?.replace(/^Bearer /, "") ||
+        null;
+    } catch {
+      return next(new Error("Invalid token"));
+    }
 
     if (!rawToken) {
       return next(new Error("Authentication required"));
     }
 
-    const result = await authenticateAccessToken(rawToken);
-    if ("code" in result) {
-      return next(new Error(result.code === "USER_NOT_FOUND" ? "User not found" : "Invalid token"));
+    try {
+      const result = await authenticateAccessToken(rawToken);
+      if ("code" in result) {
+        return next(
+          new Error(result.code === "USER_NOT_FOUND" ? "User not found" : "Invalid token")
+        );
+      }
+      socket.data.userId = result.user.id;
+      socket.data.sessionId = result.sessionId;
+      // authenticateAccessToken has verified the signature; read exp only.
+      const exp = (jwt.decode(rawToken) as { exp?: number } | null)?.exp;
+      socket.data.expiresAtMs = typeof exp === "number" ? exp * 1000 : null;
+      next();
+    } catch (error) {
+      log.error({ error }, "Socket authentication failed");
+      next(new Error("Invalid token"));
     }
-    socket.data.userId = result.user.id;
-    next();
   });
 
   io.on("connection", (socket) => {
     const userId = socket.data.userId as string;
-    socket.join(`user:${userId}`);
+    const sessionId = socket.data.sessionId as string | null | undefined;
+    socket.join(userRoom(userId));
+    if (sessionId) socket.join(sessionRoom(sessionId));
     log.debug({ userId }, "WebSocket client connected");
 
+    // The credential was accepted at the handshake only; end the socket when
+    // the access token it used expires (the client reconnects with a fresh one).
+    let expiryTimer: NodeJS.Timeout | null = null;
+    const expiresAtMs = socket.data.expiresAtMs as number | null | undefined;
+    if (expiresAtMs) {
+      const delay = Math.min(Math.max(expiresAtMs - Date.now(), 0), 2_147_483_647);
+      expiryTimer = setTimeout(() => socket.disconnect(true), delay);
+      expiryTimer.unref();
+    }
+
     socket.on("disconnect", () => {
+      if (expiryTimer) clearTimeout(expiryTimer);
       log.debug({ userId }, "WebSocket client disconnected");
     });
   });
 
+  registerSocketServer(io);
   log.info("Socket.io server initialized");
   return io;
 }

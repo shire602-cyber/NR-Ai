@@ -11,6 +11,7 @@ import {
   users,
 } from "../../shared/schema";
 import { createLogger } from "../config/logger";
+import { disconnectSessionSockets, disconnectUserSockets } from "./socket-revocation";
 
 const log = createLogger("auth-tokens");
 
@@ -225,6 +226,7 @@ export async function revokeRefreshSession(
     .set({ revokedAt: now, ...(opts.reuse ? { reuseDetectedAt: now } : {}) })
     .where(and(where, isNull(refreshSessions.revokedAt)))
     .returning({ id: refreshSessions.id });
+  if (rows.length > 0) disconnectSessionSockets(sessionId);
   return rows.length > 0;
 }
 
@@ -234,6 +236,7 @@ export async function revokeAllRefreshSessions(userId: string): Promise<number> 
     .set({ revokedAt: new Date() })
     .where(and(eq(refreshSessions.userId, userId), isNull(refreshSessions.revokedAt)))
     .returning({ id: refreshSessions.id });
+  disconnectUserSockets(userId);
   return rows.length;
 }
 
@@ -271,5 +274,6 @@ export async function revokeAllUserTokens(userId: string): Promise<number> {
     .where(eq(users.id, userId))
     .returning({ tokenVersion: users.tokenVersion });
   await revokeAllRefreshSessions(userId);
+  disconnectUserSockets(userId);
   return row?.tokenVersion ?? 0;
 }
