@@ -190,4 +190,87 @@ describe("T-026 AI GL posting guard rails", () => {
     );
     expect(forRaced).toHaveLength(1);
   });
+
+  it("[T-049] accept racing autopilot posts the item once, whichever wins the claim", async () => {
+    const t = await h.createTenant({ name: "AiGlRace" });
+    const item = await queueItem(t, { confidence: 0.95, amount: 75 });
+    const [auto, acc] = await Promise.all([
+      autoPost(t),
+      t.as.post(`${base(t)}/ai-gl/queue/${item.id}/accept`, {}),
+    ]);
+    const forItem = await h.sql<{ id: string; idempotency_key: string }>(
+      `SELECT id, idempotency_key FROM journal_entries
+        WHERE company_id = $1 AND source = 'ai_gl' AND source_id = $2`,
+      [t.company.id, item.id]
+    );
+    expect(forItem).toHaveLength(1);
+    expect(forItem[0].idempotency_key).toBe(`ai-gl:${item.id}`);
+    expect(auto.errors).toEqual([]);
+    // The loser is told the item was already processed (or autopilot found nothing to claim).
+    if (acc.status !== 200) expect(acc.body.code).toBe("QUEUE_ITEM_NOT_PENDING");
+    expect(["accepted", "auto_posted"]).toContain((await queueRow(item.id)).status);
+  });
+
+  it("[T-049] autopilot on an item that is no longer pending posts nothing", async () => {
+    const t = await h.createTenant({ name: "AiGlNotPending" });
+    const item = await queueItem(t, { confidence: 0.95 });
+    const rej = await t.as.post(`${base(t)}/ai-gl/queue/${item.id}/reject`, {});
+    expect(rej.status, rej.text).toBe(200);
+    expect(await autoPost(t)).toEqual({ posted: 0, errors: [] });
+    expect(await entryCount(t)).toBe(0);
+    expect((await queueRow(item.id)).status).toBe("rejected");
+  });
+
+  it("[T-049] correct and reject refuse an item whose draft was already posted", async () => {
+    const t = await h.createTenant({ name: "AiGlPostedDraft" });
+    const item = await queueItem(t, { confidence: 0.95 });
+    expect(await autoPost(t)).toEqual({ posted: 1, errors: [] });
+    const { journal_entry_id: entryId } = await queueRow(item.id);
+    // Someone posts the draft from the journal screen.
+    await h.sql(`UPDATE journal_entries SET status = 'posted' WHERE id = $1`, [entryId]);
+
+    const other = (await accountByCode(t, "5100")).id;
+    const correct = await t.as.post(`${base(t)}/ai-gl/queue/${item.id}/correct`, {
+      accountId: other,
+    });
+    expect(correct.status, correct.text).toBe(400);
+    expect(correct.body.code).toBe("QUEUE_ITEM_NOT_PENDING");
+    const reject = await t.as.post(`${base(t)}/ai-gl/queue/${item.id}/reject`, {});
+    expect(reject.status, reject.text).toBe(400);
+    expect(reject.body.code).toBe("QUEUE_ITEM_NOT_PENDING");
+
+    expect(await entryCount(t)).toBe(1);
+    expect(await queueRow(item.id)).toEqual({ status: "auto_posted", journal_entry_id: entryId });
+  });
+
+  it("[T-049] a bank-linked item raced by accept and autopilot makes one entry and one match", async () => {
+    const t = await h.createTenant({ name: "AiGlBankRace" });
+    const item = await queueItem(t, { confidence: 0.95, amount: 60 });
+    const gl = await accountByCode(t, "1020");
+    const [bank] = await h.sql<{ id: string }>(
+      `INSERT INTO bank_accounts (company_id, name_en, bank_name, currency, gl_account_id)
+       VALUES ($1, 'Race bank', 'Other', 'AED', $2) RETURNING id`,
+      [t.company.id, gl.id]
+    );
+    const [line] = await h.sql<{ id: string }>(
+      `INSERT INTO bank_transactions
+         (company_id, bank_statement_account_id, bank_account_id, transaction_date, description, amount)
+       VALUES ($1, $2, $3, '2026-10-05', 'T-049 OFFICE RENT', -60) RETURNING id`,
+      [t.company.id, bank.id, gl.id]
+    );
+    await h.sql(`UPDATE ai_gl_queue SET bank_transaction_id = $1 WHERE id = $2`, [
+      line.id,
+      item.id,
+    ]);
+    await Promise.all([autoPost(t), t.as.post(`${base(t)}/ai-gl/queue/${item.id}/accept`, {})]);
+    // Bank-linked entries carry the bank match source, so count through the matches.
+
+    const matches = await h.sql(
+      `SELECT id, journal_entry_id FROM bank_transaction_matches WHERE company_id = $1 AND bank_transaction_id = $2`,
+      [t.company.id, line.id]
+    );
+    expect(matches).toHaveLength(1);
+    expect(new Set(matches.map((m) => m.journal_entry_id)).size).toBe(1);
+    expect(matches.every((m) => m.journal_entry_id)).toBe(true);
+  });
 });
