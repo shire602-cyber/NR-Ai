@@ -275,7 +275,7 @@ async function main() {
 
   for (const route of ROUTES) {
     try {
-      await page.goto(`${BASE}${route}`, { timeout: 45000 });
+      await page.goto(`${BASE}${gotoPath(route)}`, { timeout: 45000 });
     } catch (error) {
       report.failures.push({ route, rule: "navigation", error: String(error).slice(0, 160) });
       console.log(`${route.padEnd(22)} navigation failed`);
@@ -315,6 +315,13 @@ async function main() {
 }
 
 /** Count the English lines on the current page and record them under `route`. */
+// Bare marketing URLs (bareMarketingRedirect in client/src/components/marketing/phase/routes.ts)
+// redirect to /en/..., which is LTR by design; crawl the /ar/ form but keep the route label.
+const BARE_MARKETING_ROUTES = new Set(["/pricing"]);
+function gotoPath(route) {
+  return PUBLIC_ONLY && BARE_MARKETING_ROUTES.has(route) ? `/ar${route}` : route;
+}
+
 async function measure(page, route, report) {
   {
     // Visible text nodes in their source case (innerText would apply CSS text-transform and

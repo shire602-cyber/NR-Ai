@@ -11,6 +11,11 @@ import {
   users,
 } from "../../shared/schema";
 import { createLogger } from "../config/logger";
+import {
+  disconnectSessionSockets,
+  disconnectTokenSockets,
+  disconnectUserSockets,
+} from "./socket-revocation";
 
 const log = createLogger("auth-tokens");
 
@@ -44,6 +49,7 @@ export async function blacklistToken(token: string): Promise<void> {
   const tokenHash = hashToken(token);
   const expiresAt = getTokenExpiry(token);
   await db.insert(tokenBlacklist).values({ tokenHash, expiresAt }).onConflictDoNothing();
+  disconnectTokenSockets(tokenHash);
 }
 
 export async function isTokenBlacklisted(token: string): Promise<boolean> {
@@ -225,6 +231,7 @@ export async function revokeRefreshSession(
     .set({ revokedAt: now, ...(opts.reuse ? { reuseDetectedAt: now } : {}) })
     .where(and(where, isNull(refreshSessions.revokedAt)))
     .returning({ id: refreshSessions.id });
+  if (rows.length > 0) disconnectSessionSockets(sessionId);
   return rows.length > 0;
 }
 
@@ -234,6 +241,7 @@ export async function revokeAllRefreshSessions(userId: string): Promise<number> 
     .set({ revokedAt: new Date() })
     .where(and(eq(refreshSessions.userId, userId), isNull(refreshSessions.revokedAt)))
     .returning({ id: refreshSessions.id });
+  disconnectUserSockets(userId);
   return rows.length;
 }
 
@@ -270,6 +278,6 @@ export async function revokeAllUserTokens(userId: string): Promise<number> {
     .set({ tokenVersion: sql`${users.tokenVersion} + 1` })
     .where(eq(users.id, userId))
     .returning({ tokenVersion: users.tokenVersion });
-  await revokeAllRefreshSessions(userId);
+  await revokeAllRefreshSessions(userId); // also disconnects user:<id>
   return row?.tokenVersion ?? 0;
 }

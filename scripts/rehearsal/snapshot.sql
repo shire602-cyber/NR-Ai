@@ -64,7 +64,7 @@ WITH fixture AS (
     FROM vendor_bills b JOIN fixture f USING (company_id)
   ) row
   UNION ALL SELECT 'bill_lines', id, to_jsonb(row) FROM (
-    SELECT l.id, l.bill_id, l.description, l.quantity, l.unit_price, l.vat_rate, l.amount, l.account_id
+    SELECT l.id, l.bill_id, l.description, trim_scale(l.quantity) AS quantity, l.unit_price, l.vat_rate, l.amount, l.account_id
     FROM bill_line_items l JOIN vendor_bills b ON b.id = l.bill_id JOIN fixture f ON b.company_id = f.company_id
   ) row
   UNION ALL SELECT 'bill_payments', id, to_jsonb(row) FROM (

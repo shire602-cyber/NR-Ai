@@ -10,6 +10,7 @@
  * TODO(C1 slice 2): a confirmation email must go through the durable outbox (server/outbox) and
  * only after an opt-in gate (`isSuppressed` + stored consent). Nothing is enqueued or sent here.
  */
+import { enquiryReference } from "../../shared/enquiry-reference";
 import type { Express, Request, Response } from "express";
 import { randomUUID } from "node:crypto";
 import { buildLimiter, clientIp } from "../middleware/rateLimit";
@@ -96,7 +97,7 @@ export function registerPublicEnquiryRoutes(app: Express): void {
       });
       res.status(201).json({
         received: true,
-        reference: `ENQ-${result.touchId.replace(/-/g, "").slice(0, 10).toUpperCase()}`,
+        reference: enquiryReference(result.touchId),
       });
     })
   );

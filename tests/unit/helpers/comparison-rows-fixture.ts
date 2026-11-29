@@ -53,6 +53,8 @@ export function buildComparisonRowsFixture(
       previousNetProfit: 40,
       previousRevenue: 130,
       reviewCount: 2,
+      totalsTranslated: true,
+      currency: "AED",
     },
     serverGroupConsolidation: null,
     activityLogs: [],
