@@ -66,13 +66,12 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
       // authenticateAccessToken has verified the signature; read exp only.
       const exp = (jwt.decode(rawToken) as { exp?: number } | null)?.exp;
       socket.data.expiresAtMs = typeof exp === "number" ? exp * 1000 : null;
-      // Join the revoke rooms before the final re-check: a revoke that lands
-      // after the first check either disconnects these rooms or fails the re-check.
+      // Join the revoke rooms now. The re-check runs in the "connection" handler: during
+      // io.use the socket is not yet in nsp.sockets, so disconnectSockets would skip it.
       socket.join(userRoom(result.user.id));
       if (result.sessionId) socket.join(sessionRoom(result.sessionId));
       socket.join(tokenRoom(hashToken(rawToken)));
-      const again = await authenticateAccessToken(rawToken);
-      if ("code" in again) return next(new Error("Invalid token"));
+      socket.data.accessToken = rawToken; // server-side only, for the re-check
       next();
     } catch (error) {
       log.error({ error }, "Socket authentication failed");
@@ -80,8 +79,18 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
     }
   });
 
-  io.on("connection", (socket) => {
+  io.on("connection", async (socket) => {
     const userId = socket.data.userId as string;
+    // The socket is registered and in its revoke rooms, so a revoke from here on
+    // disconnects it. Re-check once to catch one that landed during the handshake.
+    try {
+      const again = await authenticateAccessToken(socket.data.accessToken as string);
+      if ("code" in again) return void socket.disconnect(true);
+    } catch (error) {
+      log.error({ error }, "Socket re-check failed");
+      return void socket.disconnect(true);
+    }
+    delete socket.data.accessToken;
     log.debug({ userId }, "WebSocket client connected");
 
     // The credential was accepted at the handshake only; end the socket when
