@@ -21,10 +21,13 @@ import {
   resolveBulkTargets,
   vatGroupMembership,
   groupCoverageForPeriod,
+  representativePeriodScope,
+  type RepPeriodScope,
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
 import { listAccessibleClientIds } from "../services/firm/scope";
+import type { VerifiedVatGroup } from "../ledger/vat-group-scope";
 import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
@@ -399,6 +402,12 @@ router.post(
     const now = new Date();
     const requested = scope.period ? resolveBulkPeriod(scope.period) : null;
     const groupMembers = await vatGroupMembership(clientCompanies.map((c) => c.id));
+    // The representative's row aggregates its group (computeVat201 includeGroup), which reads the
+    // member ledgers even outside targetIds; only that aggregate is returned, the same one the
+    // representative's own VAT return shows under recorded member authority. Membership for a
+    // period is decided once per representative and period (representativePeriodScope): the group
+    // frozen on its closed return(s), or today's group while the period is open, on both the
+    // representative's figure and the members' exclusion.
     // A group return is filed on the company that owns it (read from the return the filing-scope
     // seam attributed, not from today's membership): name it only when the firm may see that
     // company (tenancy) and the caller passes its own MFA requirement, which the handler applied
@@ -420,6 +429,24 @@ router.post(
           return c?.name;
         })();
         nameLookups.set(id, lookup);
+      }
+      return lookup;
+    };
+    const targetSet = new Set(clientCompanies.map((c) => c.id));
+    const scopeLookups = new Map<string, Promise<RepPeriodScope>>();
+    const repScopeFor = (repId: string, p: { from: string; to: string }) => {
+      const key = `${repId}|${p.from}|${p.to}`;
+      let lookup = scopeLookups.get(key);
+      if (!lookup) {
+        lookup = (async (): Promise<RepPeriodScope> => {
+          // A representative outside the targets is read only for this decision, and only when
+          // the caller may see it (tenancy + MFA, as for the name); otherwise members stay out.
+          if (!targetSet.has(repId) && (await visibleName(repId)) === undefined) {
+            return { kind: "uncertain" };
+          }
+          return representativePeriodScope(repId, p);
+        })();
+        scopeLookups.set(key, lookup);
       }
       return lookup;
     };
@@ -496,13 +523,36 @@ router.post(
           filedByGroup =
             visible && lowest ? lowest : { companyId: null, companyName: null, status: null };
         }
+        // One scope rule per representative and period decides the representative's group
+        // figure and which members are kept out.
+        const isRep = membership?.representativeId === company.id;
+        const scope: RepPeriodScope = membership
+          ? await repScopeFor(membership.representativeId, p)
+          : { kind: "open" };
+        let vatGroupMember = membership !== undefined;
+        let asRepresentative = false;
+        let filingVatGroup: VerifiedVatGroup | null | undefined;
+        if (scope.kind === "open") {
+          asRepresentative = isRep;
+        } else if (scope.kind === "frozen") {
+          const inScope = scope.group?.memberIds.includes(company.id.toLowerCase()) ?? false;
+          // A company the frozen scope does not list (it filed on its own, or joined later) is
+          // counted standalone; a representative that filed standalone is its own row.
+          vatGroupMember = inScope;
+          if (isRep && inScope) {
+            asRepresentative = true;
+            filingVatGroup = scope.group;
+          }
+        }
+        // A row another group's return carries, or only partly carries, is never the group row.
+        if (covering || partial) asRepresentative = false;
         return buildVatQueueRow(company, {
           requested,
           now,
           periodStatus: await returnStatusFor(company.id, p),
-          vatGroupMember: membership !== undefined,
-          // The representative's row is the group's return, counted once in the totals.
-          groupRepresentative: membership?.representativeId === company.id,
+          vatGroupMember,
+          groupRepresentative: asRepresentative,
+          filingVatGroup,
           partialGroupCoverage: partial,
           filedByGroup,
           onError: (err) =>

@@ -17,7 +17,7 @@
  */
 import ExcelJS from "exceljs";
 import { zipSync, strToU8 } from "fflate";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lt } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db";
 import { DomainError } from "../../errors";
@@ -25,7 +25,16 @@ import { postJournal } from "../../ledger";
 import { trialBalance } from "../../reporting";
 import { toFils, tryToFils } from "../../../shared/money";
 import { csvQuotedCell } from "../../../shared/csv";
-import { accounts, companies, vatGroupMembers, vatGroups } from "../../../shared/schema";
+import {
+  accounts,
+  companies,
+  vatGroupMembers,
+  vatGroups,
+  vatReturns,
+} from "../../../shared/schema";
+import { resolveFilingVatGroup, UNVERIFIED_VAT_GROUP } from "../../ledger/vat-group-scope";
+import type { VerifiedVatGroup } from "../../ledger/vat-group-scope";
+import { activeVatReturnFilter, effectiveVatFilingStatus } from "../../tax/vat-filing-filter";
 import { computeVat201 } from "../../tax/vat-engine";
 import { attributeDatesToReturnsDetailed } from "../../tax/vat-return-attribution";
 import { filsToAed } from "../../tax/vat-boxes";
@@ -587,6 +596,8 @@ export async function buildVatQueueRow(
     vatGroupMember?: boolean;
     /** The company is the representative of a VAT group: compute the group's return (includeGroup). */
     groupRepresentative?: boolean;
+    /** With groupRepresentative: the group as frozen on the representative's closed return(s). */
+    filingVatGroup?: VerifiedVatGroup | null;
     partialGroupCoverage?: boolean;
     filedByGroup?: VatQueueFiledByGroup | null;
     now?: Date;
@@ -617,14 +628,20 @@ export async function buildVatQueueRow(
   };
   try {
     // One client's engine failure must not fail the whole queue: it is flagged incomplete.
-    const vat = await (opts.compute ?? computeVat201)({
-      companyId: company.id,
-      from: p.from,
-      to: p.to,
-      allowIncomplete: true,
-      // The representative's row is the group's return; every other row is standalone.
-      includeGroup: opts.groupRepresentative === true,
-    });
+    const asGroup = opts.groupRepresentative === true;
+    const vat = await (opts.compute ?? computeVat201)(
+      {
+        companyId: company.id,
+        from: p.from,
+        to: p.to,
+        allowIncomplete: true,
+        // The representative's row is the group's return; every other row is standalone.
+        includeGroup: asGroup,
+      },
+      undefined,
+      // A closed period is computed with the group frozen on its return, not today's members.
+      asGroup ? opts.filingVatGroup : undefined
+    );
     // Only a group the engine really aggregated (member authority recorded) is counted as the
     // group return; a legacy group it computed standalone stays a kept-out member row.
     row.groupRepresentative = opts.groupRepresentative === true && !!vat.group;
@@ -674,6 +691,64 @@ export async function vatGroupMembership(
     .where(inArray(vatGroups.representativeCompanyId, companyIds));
   for (const r of reps) out.set(r.id, { representativeId: r.id });
   return out;
+}
+
+/**
+ * How a VAT group's membership is decided for one representative and period (T-085), so the
+ * representative's figure and the members' exclusion use ONE scope rule:
+ *  - "open": the representative has no closed return in the period; today's group applies on both
+ *    sides (drafts are generated from current members).
+ *  - "frozen": its closed return(s) tile the period exactly and carry one verified scope (a group,
+ *    or null when it filed standalone); that frozen scope applies on both sides, not today's members.
+ *  - "uncertain": the returns do not line up with the period, mix open and closed, carry different
+ *    scopes or an unverifiable one; the representative is left out of the totals and members stay out.
+ */
+export type RepPeriodScope =
+  | { kind: "open" }
+  | { kind: "uncertain" }
+  | { kind: "frozen"; group: VerifiedVatGroup | null };
+
+const CLOSED_FILING_STATUSES = new Set(["submitted", "filed", "paid", "accepted"]);
+
+export async function representativePeriodScope(
+  representativeId: string,
+  p: { from: string; to: string }
+): Promise<RepPeriodScope> {
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+  const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
+  const rows = await db
+    .select({ vatReturn: vatReturns, status: effectiveVatFilingStatus })
+    .from(vatReturns)
+    .where(
+      and(
+        eq(vatReturns.companyId, representativeId),
+        activeVatReturnFilter,
+        lt(vatReturns.periodStart, nextDay(p.to)),
+        gte(vatReturns.periodEnd, dayStart(p.from))
+      )
+    )
+    .orderBy(asc(vatReturns.periodStart));
+  if (!rows.some((r) => CLOSED_FILING_STATUSES.has(r.status))) return { kind: "open" };
+  if (!rows.every((r) => CLOSED_FILING_STATUSES.has(r.status))) return { kind: "uncertain" };
+  // The closed returns must tile the requested period exactly, day after day.
+  let cursor = p.from;
+  for (const r of rows) {
+    if (day(r.vatReturn.periodStart) !== cursor) return { kind: "uncertain" };
+    cursor = day(nextDay(day(r.vatReturn.periodEnd)));
+  }
+  if (cursor !== day(nextDay(p.to))) return { kind: "uncertain" };
+  let scope: VerifiedVatGroup | null | undefined;
+  let scopeKey: string | undefined;
+  for (const r of rows) {
+    const g = await resolveFilingVatGroup(db, r.vatReturn, null);
+    if (g === UNVERIFIED_VAT_GROUP) return { kind: "uncertain" };
+    const key = g ? `${g.groupId}|${g.memberIds.join(",")}` : "none";
+    if (scopeKey !== undefined && key !== scopeKey) return { kind: "uncertain" };
+    scopeKey = key;
+    scope = g;
+  }
+  return { kind: "frozen", group: scope ?? null };
 }
 
 export interface GroupReturnCoverage {
