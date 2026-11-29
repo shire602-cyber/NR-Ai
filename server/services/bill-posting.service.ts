@@ -20,7 +20,7 @@
 
 import { isBillWideReverseCharge, isLegacyBill } from "@shared/bill-line-edit";
 import { journalLine, journalMemo } from "@shared/journal-memo";
-import { sql, type SQL } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import { storage } from "../storage";
 import { ACCOUNT_CODES } from "../constants";
 import { createLogger } from "../config/logger";
@@ -39,7 +39,7 @@ import {
   type PostJournalLineInput,
 } from "../ledger";
 import type { Account } from "../../shared/schema";
-import { vendorBills } from "../../shared/schema";
+import { accounts as accountsTable, vendorBills } from "../../shared/schema";
 import {
   afterBillPosted,
   lockDocumentProducts,
@@ -337,15 +337,25 @@ export const ACCOUNT_SPECS: Record<string, AccountSpec> = {
 const usable = (a: Account | undefined): a is Account =>
   !!a && a.isActive !== false && a.isArchived !== true;
 
+/** Chart of accounts, read on the caller's transaction when given (never the pool then). */
+export async function loadCompanyAccounts(companyId: string, tx?: LedgerTx): Promise<Account[]> {
+  if (!tx) return storage.getAccountsByCompanyId(companyId);
+  return tx.select().from(accountsTable).where(eq(accountsTable.companyId, companyId));
+}
+
 /** Find an active account by code, creating the standard one when the chart lacks it. */
-export async function ensureAccountByCode(companyId: string, code: string): Promise<Account> {
-  const accounts = await storage.getAccountsByCompanyId(companyId);
+export async function ensureAccountByCode(
+  companyId: string,
+  code: string,
+  tx?: LedgerTx
+): Promise<Account> {
+  const accounts = await loadCompanyAccounts(companyId, tx);
   const found = accounts.find((a) => a.code === code && usable(a));
   if (found) return found;
   const spec = ACCOUNT_SPECS[code];
   if (!spec)
     throw new DomainError("ACCOUNT_NOT_FOUND", 422, { code }, `Account ${code} is missing`);
-  const created = await storage.createAccount({
+  const values = {
     companyId,
     code: spec.code,
     nameEn: spec.nameEn,
@@ -356,12 +366,14 @@ export async function ensureAccountByCode(companyId: string, code: string): Prom
     isVatAccount: false,
     vatType: null,
     isSystemAccount: false,
-  } as Parameters<typeof storage.createAccount>[0]);
+  } as Parameters<typeof storage.createAccount>[0];
+  if (!tx) return storage.createAccount(values);
+  const [created] = await tx.insert(accountsTable).values(values).returning();
   return created;
 }
 
-export async function requireApAccount(companyId: string): Promise<Account> {
-  const accounts = await storage.getAccountsByCompanyId(companyId);
+export async function requireApAccount(companyId: string, tx?: LedgerTx): Promise<Account> {
+  const accounts = await loadCompanyAccounts(companyId, tx);
   const ap = accounts.find((a) => a.code === ACCOUNT_CODES.AP && a.type === "liability");
   if (!usable(ap)) {
     throw new DomainError(
