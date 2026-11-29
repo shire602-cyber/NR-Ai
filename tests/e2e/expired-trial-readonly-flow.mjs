@@ -39,7 +39,9 @@ try {
   const [company] = await api("GET", "/api/companies");
   const companyId = company.id;
   await db.query(
-    "UPDATE companies SET onboarding_completed = true, trn_vat_number = '100123456700003', emirate = 'dubai' WHERE id = $1",
+    // created_at is moved back so earlier VAT periods apply to the books (a brand-new company
+    // has none: server/services/vat-applicability.ts).
+    "UPDATE companies SET onboarding_completed = true, trn_vat_number = '100123456700003', emirate = 'dubai', created_at = now() - interval '400 days' WHERE id = $1",
     [companyId]
   );
   const {
