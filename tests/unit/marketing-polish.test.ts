@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { planPrice } from "../../shared/plans";
 import { brandNodes, stripBrandMarks } from "../../client/src/components/marketing/phase/home/text";
 import { isLocaleSwitch } from "../../client/src/components/marketing/phase/routes";
 import { marketingMetadata } from "../../client/src/components/marketing/phase/route-content";
@@ -39,7 +40,9 @@ describe("home metadata", () => {
   it.each(["/en", "/ar"])("%s mentions e-invoicing on every plan and AED pricing", (base) => {
     const meta = marketingMetadata(base);
     expect(meta?.title).toBeTruthy();
-    expect(meta?.description).toMatch(base === "/ar" ? /49/ : /AED 49/);
+    expect(meta?.description).toMatch(
+      new RegExp(base === "/ar" ? String(planPrice("starter", "monthly")) : `AED ${planPrice("starter", "monthly")}`)
+    );
     expect(meta?.description).toMatch(base === "/ar" ? /فوترة إلكترونية/ : /e-invoicing/i);
   });
 });

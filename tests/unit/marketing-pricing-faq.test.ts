@@ -6,7 +6,7 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { PLAN_DEFINITIONS, TRIAL_LIMITS } from "../../shared/plans";
+import { PLAN_DEFINITIONS, TRIAL_LIMITS, planPrice } from "../../shared/plans";
 import { isEnglishLine } from "../e2e/lib/latin-text.mjs";
 import enMarketingBase from "../../client/src/locales/en/marketing.json";
 import arMarketingBase from "../../client/src/locales/ar/marketing.json";
@@ -316,18 +316,26 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
     const yearly = page.querySelector('[data-testid="billing-cycle-yearly"]') as HTMLElement;
     expect(monthly).not.toBeNull();
     expect(yearly).not.toBeNull();
-    expect(prices()).toEqual(["49", "129", "299"]);
+    const monthlyFigures = (["starter", "professional", "enterprise"] as const).map((id) =>
+      String(planPrice(id, "monthly"))
+    );
+    const yearlyFigures = (["starter", "professional", "enterprise"] as const).map((id) =>
+      String(planPrice(id, "yearly"))
+    );
+    // The first three cards are the self-serve plans; Practice has no figure and Managed is "from".
+    const plansPrices = () => prices().slice(0, 3);
+    expect(plansPrices()).toEqual(monthlyFigures);
     expect(hrefs().every((href) => href && !/cycle=yearly/.test(href))).toBe(true);
 
     await act(async () => yearly.click());
-    expect(prices()).toEqual(["468", "1188", "2988"]);
+    expect(plansPrices()).toEqual(yearlyFigures);
     expect(
       hrefs().map((href) => /plan=(starter|professional|enterprise)/.test(href ?? ""))
     ).toEqual([true, true, true]);
     expect(hrefs().every((href) => /cycle=yearly/.test(href ?? ""))).toBe(true);
 
     await act(async () => monthly.click());
-    expect(prices()).toEqual(["49", "129", "299"]);
+    expect(plansPrices()).toEqual(monthlyFigures);
   });
 
   it("links the full plan comparison to #plan-matrix on the current page in the current language", async () => {

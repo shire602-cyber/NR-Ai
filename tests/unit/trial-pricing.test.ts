@@ -200,7 +200,7 @@ describe("/pricing", () => {
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-testid=billing-cycle-yearly]")!.click();
     });
-    expect(planPrice("starter", "yearly")).toBe(468);
+    expect(planPrice("starter", "yearly")).toBe(680);
     expect(planPrice("starter", "yearly")).toBeLessThan(planPrice("starter", "monthly") * 12);
     expect(price()).toContain(String(planPrice("starter", "yearly")));
     expect(price()).toContain("per year");
@@ -395,8 +395,8 @@ describe("/subscription", () => {
  * shared/plans.ts that was not approved fails here. Every surface reads the one plan module.
  */
 describe("owner-approved prices on every surface (en and ar)", () => {
-  const MONTHLY = { starter: "49", professional: "129", enterprise: "299" } as const;
-  const YEARLY = { starter: "468", professional: "1,188", enterprise: "2,988" } as const;
+  const MONTHLY = { starter: "55", professional: "95", enterprise: "165" } as const;
+  const YEARLY = { starter: "680", professional: "950", enterprise: "1,950" } as const;
   const IDS = ["starter", "professional", "enterprise"] as const;
   const figure = (id: string) =>
     container.querySelector(`[data-testid=card-plan-${id}] .mk-tier__price strong`)?.textContent;
@@ -404,15 +404,18 @@ describe("owner-approved prices on every surface (en and ar)", () => {
   it("the shared module, the server catalogue and the server gates agree", async () => {
     const { PLAN_MONTHLY_PRICES, publicPlanCatalog } = await import("../../shared/plans");
     const { getAllPlanDefinitions } = await import("../../server/middleware/featureGate");
-    expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 49, professional: 129, enterprise: 299 });
+    expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 55, professional: 95, enterprise: 165 });
     expect(getAllPlanDefinitions()).toEqual(publicPlanCatalog());
     expect(getAllPlanDefinitions().plans.map((p) => [p.id, p.pricing])).toEqual([
-      ["starter", { monthly: 49, yearly: 468, currency: "AED" }],
-      ["professional", { monthly: 129, yearly: 1188, currency: "AED" }],
-      ["enterprise", { monthly: 299, yearly: 2988, currency: "AED" }],
+      ["starter", { monthly: 55, yearly: 680, currency: "AED" }],
+      ["professional", { monthly: 95, yearly: 950, currency: "AED" }],
+      ["enterprise", { monthly: 165, yearly: 1950, currency: "AED" }],
+      ["practice", null],
+      ["managed", { monthly: 499, yearly: null, currency: "AED" }],
+      ["einvoice", { monthly: null, yearly: 990, currency: "AED" }],
     ]);
     const { PLAN_YEARLY_PRICES } = await import("../../shared/plans");
-    expect(PLAN_YEARLY_PRICES).toEqual({ starter: 468, professional: 1188, enterprise: 2988 });
+    expect(PLAN_YEARLY_PRICES).toEqual({ starter: 680, professional: 950, enterprise: 1950 });
     for (const id of IDS) {
       expect(PLAN_YEARLY_PRICES[id]).toBeLessThan(PLAN_MONTHLY_PRICES[id] * 12);
       expect(planPrice(id, "monthly")).toBe(Number(MONTHLY[id]));
@@ -421,7 +424,7 @@ describe("owner-approved prices on every surface (en and ar)", () => {
   });
 
   it.each(["en", "ar"] as const)(
-    "/pricing shows 49 / 129 / 299 and 468 / 1,188 / 2,988 (%s)",
+    "/pricing shows 55 / 95 / 165 and 680 / 950 / 1,950 (%s)",
     async (loc) => {
       const { useI18n } = await import("../../client/src/lib/i18n");
       act(() => useI18n.getState().setLocale(loc));
@@ -431,7 +434,7 @@ describe("owner-approved prices on every surface (en and ar)", () => {
         container.querySelector<HTMLButtonElement>("[data-testid=billing-cycle-yearly]")!.click();
       });
       for (const id of IDS) expect(figure(id)).toBe(YEARLY[id]);
-      expect(text()).not.toMatch(/\b(49|149|299|1,490|2,990)\b/);
+      expect(text()).not.toMatch(/\b(49|129|299|468|1,188|2,988)\b/);
     }
   );
 

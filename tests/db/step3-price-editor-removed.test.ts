@@ -47,12 +47,11 @@ describe("STEP3 price editor removed", () => {
     expect(rows).toEqual([]);
   });
 
-  it("STEP3 GET /api/billing/plans still serves 49/129/299 and 468/1188/2988 AED from the plan module", async () => {
+  it("STEP3 GET /api/billing/plans serves the plan module's AED prices", async () => {
     const r = await h.anon.get("/api/billing/plans");
     expect(r.status, r.text).toBe(200);
     expect(r.body).toEqual(JSON.parse(JSON.stringify(publicPlanCatalog())));
     expect(r.body.currency).toBe("AED");
-    expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 49, professional: 129, enterprise: 299 });
     expect(prices(r.body)).toEqual({
       starter: [planPrice("starter", "monthly"), planPrice("starter", "yearly")],
       professional: [planPrice("professional", "monthly"), planPrice("professional", "yearly")],
@@ -61,11 +60,6 @@ describe("STEP3 price editor removed", () => {
     for (const id of ["starter", "professional", "enterprise"] as const) {
       expect(PLAN_YEARLY_PRICES[id]).toBeLessThan(PLAN_MONTHLY_PRICES[id] * 12);
     }
-    expect(prices(r.body)).toEqual({
-      starter: [49, 468],
-      professional: [129, 1188],
-      enterprise: [299, 2988],
-    });
   });
 
   it("STEP3 PUT /api/admin/companies/:id/plan still works for an admin, with an audit row", async () => {
@@ -92,7 +86,7 @@ describe("STEP3 price editor removed", () => {
     });
     expect(put.status, put.text).toBe(200);
     const r = await h.anon.get("/api/billing/plans");
-    expect(prices(r.body).starter).toEqual([49, 468]);
+    expect(prices(r.body).starter).toEqual([planPrice("starter", "monthly"), planPrice("starter", "yearly")]);
   });
 
   it("STEP3 /api/admin/users returns each user's own live company count", async () => {

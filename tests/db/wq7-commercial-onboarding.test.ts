@@ -63,21 +63,23 @@ describe("WQ7 public plans", () => {
   it("[WQ7-plans] /api/billing/plans serves the owner-approved prices from the shared module", async () => {
     const r = await h.anon.get("/api/billing/plans");
     expect(r.status).toBe(200);
-    const { publicPlanCatalog } = await import("../../shared/plans");
+    const { publicPlanCatalog, planPrice } = await import("../../shared/plans");
     expect(r.body).toEqual(JSON.parse(JSON.stringify(publicPlanCatalog())));
     expect(r.body.currency).toBe("AED");
     expect(r.body.cycles).toEqual(["monthly", "yearly"]);
     expect(r.body.trial).toEqual({ days: 14, planId: "enterprise", cardRequired: false });
     const prices = Object.fromEntries(
-      r.body.plans.map((p: { id: string; pricing: { monthly: number; yearly: number } }) => [
-        p.id,
-        [p.pricing.monthly, p.pricing.yearly],
-      ])
+      r.body.plans
+        .filter((p: { checkout: boolean; cycles: string[] }) => p.checkout && p.cycles.length === 2)
+        .map((p: { id: string; pricing: { monthly: number; yearly: number } }) => [
+          p.id,
+          [p.pricing.monthly, p.pricing.yearly],
+        ])
     );
     expect(prices).toEqual({
-      starter: [49, 468],
-      professional: [129, 1188],
-      enterprise: [299, 2988],
+      starter: [planPrice("starter", "monthly"), planPrice("starter", "yearly")],
+      professional: [planPrice("professional", "monthly"), planPrice("professional", "yearly")],
+      enterprise: [planPrice("enterprise", "monthly"), planPrice("enterprise", "yearly")],
     });
     for (const p of r.body.plans) expect(p.limits.maxUsers).toBe(-1);
     expect(JSON.stringify(r.body)).not.toMatch(/quarter|"free"/i);

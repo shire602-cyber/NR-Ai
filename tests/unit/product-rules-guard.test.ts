@@ -10,7 +10,13 @@ import { SignupPlanStep } from "../../client/src/components/auth/SignupPlanStep"
 import { formatMoneyText } from "../../client/src/lib/format-money";
 import { loadNamespaces, t, useI18n } from "../../client/src/lib/i18n";
 import { BANK_RECONCILIATION_COPY } from "../../shared/bank-reconciliation-copy";
-import { PAID_PLAN_IDS, PLAN_CURRENCY, TOP_PLAN_ID, planPrice } from "../../shared/plans";
+import {
+  PAID_PLAN_IDS,
+  PLAN_CURRENCY,
+  PLAN_MONTHLY_PRICES,
+  TOP_PLAN_ID,
+  planPrice,
+} from "../../shared/plans";
 import { TRIAL_DAYS } from "../../shared/trial";
 import { findBankFeedMention } from "../e2e/lib/bank-feed-claims.mjs";
 
@@ -543,7 +549,7 @@ function matches(copy: Copy[], violates: (value: string, entry: Copy) => boolean
     .map(({ file, location, value }) => `${file}:${location} ${value.trim()}`);
 }
 
-const monthlyPrices = { starter: 49, professional: 129, enterprise: 299 } as const;
+const monthlyPrices = PLAN_MONTHLY_PRICES;
 const planIds = Object.keys(monthlyPrices) as (keyof typeof monthlyPrices)[];
 const wording = {
   en: {
