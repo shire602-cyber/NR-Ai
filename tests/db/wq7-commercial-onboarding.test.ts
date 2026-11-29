@@ -2,8 +2,8 @@
  * WQ7: commercial truth, plan gates, automations, numbering, onboarding progress and approvals,
  * against the real app and a fresh database.
  *
- *   WQ7-plans       GET /api/billing/plans is the shared plan module (59 / 119 / 229 a month,
- *                   590 / 1,190 / 2,290 a year, no quarterly, 14-day trial of the top plan)
+ *   WQ7-plans       GET /api/billing/plans is the shared plan module (49 / 129 / 299 a month,
+ *                   468 / 1,188 / 2,988 a year, no quarterly, 14-day trial of the top plan)
  *   WQ7-gate-*      one test per gate: trial open, module read-only outside the plan, read-only
  *                   after the trial (nothing deleted), monthly usage limit, unlimited users,
  *                   the NR admin plan path
@@ -17,11 +17,12 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
+import { dubaiIso, dubaiToday } from "../helpers/dates";
 
 const h = useHarness();
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => dubaiToday();
 const year = () => new Date().getUTCFullYear();
-const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000).toISOString().slice(0, 10);
+const daysAgo = (n: number) => dubaiIso(new Date(Date.now() - n * 86400_000));
 
 function setEnforcement(v: "true" | "false" | undefined) {
   if (v === undefined) delete process.env.BILLING_ENFORCEMENT;
@@ -74,9 +75,9 @@ describe("WQ7 public plans", () => {
       ])
     );
     expect(prices).toEqual({
-      starter: [59, 590],
-      professional: [119, 1190],
-      enterprise: [229, 2290],
+      starter: [49, 468],
+      professional: [129, 1188],
+      enterprise: [299, 2988],
     });
     for (const p of r.body.plans) expect(p.limits.maxUsers).toBe(-1);
     expect(JSON.stringify(r.body)).not.toMatch(/quarter|"free"/i);

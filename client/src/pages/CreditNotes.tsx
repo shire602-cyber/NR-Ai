@@ -8,6 +8,7 @@ import { useState, useEffect } from "react";
 import { Switch } from "@/components/ui/switch";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
 import { format } from "date-fns";
@@ -153,7 +154,7 @@ export default function CreditNotes() {
       invoiceId: "",
       customerName: "",
       customerTrn: "",
-      date: new Date(),
+      date: uaeTodayAsLocalDate(),
       reason: "",
       restock: true,
       lines: [{ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 }],
@@ -233,7 +234,7 @@ export default function CreditNotes() {
       invoiceId: "",
       customerName: "",
       customerTrn: "",
-      date: new Date(),
+      date: uaeTodayAsLocalDate(),
       reason: "",
       restock: true,
       lines: [{ description: "", quantity: 1, unitPrice: 0, vatRate: 0.05 }],
@@ -275,7 +276,7 @@ export default function CreditNotes() {
         invoiceId: inv.id,
         customerName: inv.customerName ?? "",
         customerTrn: inv.customerTrn ?? "",
-        date: new Date(),
+        date: uaeTodayAsLocalDate(),
         reason: "",
         restock: true,
         lines: (inv.lines ?? []).map(

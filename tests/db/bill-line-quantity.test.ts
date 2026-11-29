@@ -4,7 +4,7 @@ import { useHarness } from "./harness";
 
 const h = useHarness();
 const migration = readFileSync(
-  new URL("../../migrations/0160_widen_bill_line_quantity.sql", import.meta.url),
+  new URL("../../migrations/0167_widen_bill_line_quantity.sql", import.meta.url),
   "utf8"
 );
 const legacyTables = `
@@ -34,7 +34,7 @@ const bill = {
 };
 
 describe("Four-decimal bill quantities", () => {
-  it("applies migration 0160 twice and preserves values and the quantity default", async () => {
+  it("applies migration 0167 twice and preserves values and the quantity default", async () => {
     // Temporary tables shadow the migrated tables for this statement only.
     await h.sql(`DO $test$
       DECLARE
@@ -188,7 +188,7 @@ describe("Four-decimal bill quantities", () => {
     });
     expect(po.status, po.text).toBe(201);
 
-    // Put the only stored PO line into the legacy real type, then apply 0160 on the live test tables.
+    // Put the only stored PO line into the legacy real type, then apply 0167 on the live test tables.
     await h.sql(`
       ALTER TABLE purchase_order_lines ALTER COLUMN quantity TYPE real;
       ${migration}

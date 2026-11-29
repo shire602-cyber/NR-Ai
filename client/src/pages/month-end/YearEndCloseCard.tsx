@@ -12,6 +12,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiFieldErrors, type FieldMessages } from "@/lib/api-field-errors";
 import { errorHeading } from "@/lib/error-heading";
 import { lastEndedFiscalYear } from "@/lib/fiscal-year";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { formatMessage, loadNamespaces, useTranslation, type Locale } from "@/lib/i18n";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { YearEndFailure } from "@/pages/month-end/YearEndFailure";
@@ -45,7 +46,8 @@ export default function YearEndCloseCard({
   // E2 (J3-r2): the default is the company's last ended fiscal year (31 Oct for Nov-Oct), not
   // 31 Dec of last year; a date the user picks wins.
   const [fiscalYearEndPicked, setFiscalYearEnd] = useState<string | null>(null);
-  const fiscalYearEnd = fiscalYearEndPicked ?? lastEndedFiscalYear(fyStartMonth, new Date()).end;
+  const fiscalYearEnd =
+    fiscalYearEndPicked ?? lastEndedFiscalYear(fyStartMonth, uaeTodayAsLocalDate()).end;
   const [hardClose, setHardClose] = useState(false);
   const [yearEndOverride, setYearEndOverride] = useState(false);
   const [yearEndReason, setYearEndReason] = useState("");

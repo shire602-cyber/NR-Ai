@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * X6b / WQ7: the free trial (TRIAL_DAYS of the top plan, no card), the pricing page (monthly /
- * yearly = 10 × monthly, Most popular, comparison grid), the subscription page (trial status,
+ * explicit yearly prices (below 12 × monthly), Most popular, comparison grid), the subscription page (trial status,
  * Contact us while checkout is not configured, viewer cannot upgrade, limits from the server) and
  * the trial banner (locked once the trial ends). Renders the real pages and reads back
  * what a visitor sees; replaces the old source-text check of advertised limits.
@@ -190,7 +190,7 @@ describe("/pricing", () => {
     expect(text()).toContain("Most popular");
   });
 
-  it("switches monthly and yearly prices on the plan cards (yearly = 10 × monthly, no quarterly)", async () => {
+  it("switches monthly and yearly prices on the plan cards (explicit yearly price, cheaper than 12 months, no quarterly)", async () => {
     await renderPricing();
     const price = () =>
       container.querySelector("[data-testid=card-plan-starter] .mk-tier__price")?.textContent ?? "";
@@ -200,11 +200,12 @@ describe("/pricing", () => {
     await act(async () => {
       container.querySelector<HTMLButtonElement>("[data-testid=billing-cycle-yearly]")!.click();
     });
-    expect(planPrice("starter", "yearly")).toBe(planPrice("starter", "monthly") * 10);
+    expect(planPrice("starter", "yearly")).toBe(468);
+    expect(planPrice("starter", "yearly")).toBeLessThan(planPrice("starter", "monthly") * 12);
     expect(price()).toContain(String(planPrice("starter", "yearly")));
     expect(price()).toContain("per year");
-    expect(container.querySelector("[data-testid=card-plan-starter]")?.textContent).toContain(
-      "two months free"
+    expect(container.querySelector("[data-testid=card-plan-starter]")?.textContent).toMatch(
+      /Saves AED \W*120\W* a year/
     );
   });
 
@@ -394,8 +395,8 @@ describe("/subscription", () => {
  * shared/plans.ts that was not approved fails here. Every surface reads the one plan module.
  */
 describe("owner-approved prices on every surface (en and ar)", () => {
-  const MONTHLY = { starter: "59", professional: "119", enterprise: "229" } as const;
-  const YEARLY = { starter: "590", professional: "1,190", enterprise: "2,290" } as const;
+  const MONTHLY = { starter: "49", professional: "129", enterprise: "299" } as const;
+  const YEARLY = { starter: "468", professional: "1,188", enterprise: "2,988" } as const;
   const IDS = ["starter", "professional", "enterprise"] as const;
   const figure = (id: string) =>
     container.querySelector(`[data-testid=card-plan-${id}] .mk-tier__price strong`)?.textContent;
@@ -403,21 +404,24 @@ describe("owner-approved prices on every surface (en and ar)", () => {
   it("the shared module, the server catalogue and the server gates agree", async () => {
     const { PLAN_MONTHLY_PRICES, publicPlanCatalog } = await import("../../shared/plans");
     const { getAllPlanDefinitions } = await import("../../server/middleware/featureGate");
-    expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 59, professional: 119, enterprise: 229 });
+    expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 49, professional: 129, enterprise: 299 });
     expect(getAllPlanDefinitions()).toEqual(publicPlanCatalog());
     expect(getAllPlanDefinitions().plans.map((p) => [p.id, p.pricing])).toEqual([
-      ["starter", { monthly: 59, yearly: 590, currency: "AED" }],
-      ["professional", { monthly: 119, yearly: 1190, currency: "AED" }],
-      ["enterprise", { monthly: 229, yearly: 2290, currency: "AED" }],
+      ["starter", { monthly: 49, yearly: 468, currency: "AED" }],
+      ["professional", { monthly: 129, yearly: 1188, currency: "AED" }],
+      ["enterprise", { monthly: 299, yearly: 2988, currency: "AED" }],
     ]);
+    const { PLAN_YEARLY_PRICES } = await import("../../shared/plans");
+    expect(PLAN_YEARLY_PRICES).toEqual({ starter: 468, professional: 1188, enterprise: 2988 });
     for (const id of IDS) {
+      expect(PLAN_YEARLY_PRICES[id]).toBeLessThan(PLAN_MONTHLY_PRICES[id] * 12);
       expect(planPrice(id, "monthly")).toBe(Number(MONTHLY[id]));
       expect(planPrice(id, "yearly")).toBe(Number(YEARLY[id].replace(",", "")));
     }
   });
 
   it.each(["en", "ar"] as const)(
-    "/pricing shows 59 / 119 / 229 and 590 / 1,190 / 2,290 (%s)",
+    "/pricing shows 49 / 129 / 299 and 468 / 1,188 / 2,988 (%s)",
     async (loc) => {
       const { useI18n } = await import("../../client/src/lib/i18n");
       act(() => useI18n.getState().setLocale(loc));

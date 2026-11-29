@@ -316,18 +316,18 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
     const yearly = page.querySelector('[data-testid="billing-cycle-yearly"]') as HTMLElement;
     expect(monthly).not.toBeNull();
     expect(yearly).not.toBeNull();
-    expect(prices()).toEqual(["59", "119", "229"]);
+    expect(prices()).toEqual(["49", "129", "299"]);
     expect(hrefs().every((href) => href && !/cycle=yearly/.test(href))).toBe(true);
 
     await act(async () => yearly.click());
-    expect(prices()).toEqual(["590", "1190", "2290"]);
+    expect(prices()).toEqual(["468", "1188", "2988"]);
     expect(
       hrefs().map((href) => /plan=(starter|professional|enterprise)/.test(href ?? ""))
     ).toEqual([true, true, true]);
     expect(hrefs().every((href) => /cycle=yearly/.test(href ?? ""))).toBe(true);
 
     await act(async () => monthly.click());
-    expect(prices()).toEqual(["59", "119", "229"]);
+    expect(prices()).toEqual(["49", "129", "299"]);
   });
 
   it("links the full plan comparison to #plan-matrix on the current page in the current language", async () => {

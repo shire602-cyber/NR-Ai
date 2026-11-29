@@ -1,5 +1,5 @@
 /**
- * STEP4: the plan chosen at sign-up (59 / 119 / 229 AED, 14-day Enterprise trial, no card).
+ * STEP4: the plan chosen at sign-up (49 / 129 / 299 AED, 14-day Enterprise trial, no card).
  *
  *   STEP4-register-each-plan  register with each plan x cycle: choice stored, trial end frozen
  *   STEP4-deep-link / invalid-plan / existing-email / no-plan  the register contract
@@ -12,6 +12,7 @@ import { planPrice, PAID_PLAN_IDS, type BillingCycle, type PaidPlanId } from "..
 import { useHarness, type Tenant } from "./harness";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { dubaiToday } from "../helpers/dates";
 
 const oauthNext: { path: string } = { path: "/dashboard" };
 const profiles: Array<Record<string, unknown>> = [];
@@ -36,7 +37,7 @@ vi.mock("../../server/services/oauth.service", async (importOriginal) => {
 });
 
 const h = useHarness();
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => dubaiToday();
 
 function setEnforcement(v: "true" | "false" | undefined) {
   if (v === undefined) delete process.env.BILLING_ENFORCEMENT;
@@ -137,7 +138,7 @@ describe("STEP4 register with a plan", () => {
         billingCycle: cycle,
         price: planPrice(plan as PaidPlanId, cycle),
       });
-      expect([59, 119, 229, 590, 1190, 2290].includes(sub.body.entitlement.chosenPlan.price)).toBe(
+      expect([49, 129, 299, 468, 1188, 2988].includes(sub.body.entitlement.chosenPlan.price)).toBe(
         true
       );
 
@@ -281,7 +282,7 @@ describe("STEP4 change the choice and request activation", () => {
       planId: "starter",
       billingCycle: "yearly",
       source: "settings",
-      price: 590,
+      price: 468,
     });
     const audits = await h.sql(
       `SELECT details FROM audit_logs WHERE company_id = $1 AND action = 'billing.plan_chosen' ORDER BY created_at`,
@@ -671,7 +672,7 @@ describe("STEP4 finisher: the plan emails, the admin queue and the day key", () 
     const mails = await mailText(t!.company.id, "plan-active:%");
     expect(mails).toHaveLength(1);
     expect(mails[0].to_address).toBe(t!.email.toLowerCase());
-    expect(mails[0].text_body).toContain("Your Professional plan (AED 1,190 a year) is now active");
+    expect(mails[0].text_body).toContain("Your Professional plan (AED 1,188 a year) is now active");
     expect(mails[0].text_body).toContain("تم تفعيل الخطة الاحترافية");
     expect(mails[0].subject).toContain("Your Professional plan is active");
     // The brand stays a proper noun in the Arabic half too, not the word "accountant".

@@ -4,7 +4,7 @@ import { Segmented } from "@/components/marketing/Segmented";
 import {
   COMPARE_GROUPS,
   PLANS,
-  YEARLY_FREE,
+  YEARLY_SAVE_PERCENT,
   planNameKey,
   type BillingCycle,
   type Cell,
@@ -725,7 +725,7 @@ export default function Subscription() {
                 {t["pages.subscriptionChooseAPlan"]}
               </h2>
               <p className="text-small text-muted-foreground">
-                {formatMessage(t["marketing.prYearlyNote"], { months: YEARLY_FREE })}
+                {formatMessage(t["marketing.prYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
               </p>
             </div>
             <Segmented

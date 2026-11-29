@@ -39,7 +39,7 @@ describe("home metadata", () => {
   it.each(["/en", "/ar"])("%s mentions e-invoicing on every plan and AED pricing", (base) => {
     const meta = marketingMetadata(base);
     expect(meta?.title).toBeTruthy();
-    expect(meta?.description).toMatch(base === "/ar" ? /59/ : /AED 59/);
+    expect(meta?.description).toMatch(base === "/ar" ? /49/ : /AED 49/);
     expect(meta?.description).toMatch(base === "/ar" ? /فوترة إلكترونية/ : /e-invoicing/i);
   });
 });

@@ -1,4 +1,5 @@
 import { DatePicker } from "@/components/ui/date-picker";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { localizeJournalLine, localizeJournalMemo } from "@/lib/journal-memo";
 import { T } from "@/components/layout/T";
 import {
@@ -209,7 +210,7 @@ export default function Journal() {
     resolver: zodResolver(journalSchema),
     defaultValues: {
       companyId: selectedCompanyId || "",
-      date: new Date(),
+      date: uaeTodayAsLocalDate(),
       memo: "",
       lines: [blankGridLine(), blankGridLine()],
     },
@@ -241,7 +242,7 @@ export default function Journal() {
       setEditingEntry(null);
       form.reset({
         companyId: selectedCompanyId,
-        date: new Date(),
+        date: uaeTodayAsLocalDate(),
         memo: "",
         lines: [blankGridLine(), blankGridLine()],
       });
@@ -268,7 +269,7 @@ export default function Journal() {
       setEditingEntry(null);
       form.reset({
         companyId: selectedCompanyId,
-        date: new Date(),
+        date: uaeTodayAsLocalDate(),
         memo: "",
         lines: [blankGridLine(), blankGridLine()],
       });
@@ -290,8 +291,8 @@ export default function Journal() {
         res?.code === "APPROVAL_REQUIRED"
           ? { title: t["journal.sentForApproval"], description: t["journal.sentForApprovalBody"] }
           : {
-              title: "Entry posted",
-              description: "Journal entry has been posted and is now immutable.",
+              title: t["journal.postedToast"],
+              description: t["journal.postedToastBody"],
             }
       );
     },
@@ -487,7 +488,7 @@ export default function Journal() {
     setEditingEntry(null);
     form.reset({
       companyId: selectedCompanyId,
-      date: new Date(),
+      date: uaeTodayAsLocalDate(),
       memo: "",
       lines: [blankGridLine(), blankGridLine()],
     });

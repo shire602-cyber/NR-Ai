@@ -116,6 +116,7 @@ interface CompanyFacts {
   booksStart: IsoDate;
 }
 
+import { resolveNrClientVatPeriodStartMonth } from "./firm-clients.service";
 // E1: one rule for "does this period belong to the books", shared with the VAT Periods tab.
 import {
   isFiledReturnStatus,
@@ -127,7 +128,7 @@ export { obligationsApplyFrom };
 async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null> {
   const r = await pool.query(
     `SELECT c.id, c.name, c.trn_vat_number, c.vat_filing_frequency, c.vat_period_start_month,
-            c.fiscal_year_start_month, c.corporate_tax_id, c.created_at
+            c.fiscal_year_start_month, c.corporate_tax_id, c.created_at, c.company_type
        FROM companies c WHERE c.id = $1`,
     [companyId]
   );
@@ -139,7 +140,12 @@ async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null>
     name: row.name,
     trnVatNumber: row.trn_vat_number ?? null,
     vatFilingFrequency: row.vat_filing_frequency ?? null,
-    vatPeriodStartMonth: Number(row.vat_period_start_month) || 1,
+    // Same stagger the filing route and the VAT workspace use (NR group month for grouped clients).
+    vatPeriodStartMonth: resolveNrClientVatPeriodStartMonth(
+      row.name,
+      Number(row.vat_period_start_month) || 1,
+      row.company_type ?? null
+    ),
     fiscalYearStartMonth: Number(row.fiscal_year_start_month) || 1,
     corporateTaxId: row.corporate_tax_id ?? null,
     createdAt: uaeToday(new Date(row.created_at)),
@@ -563,15 +569,22 @@ export async function generateObligations(
       ]
     );
   }
-  // Rows generated earlier for this year from settings that changed (e.g. a
-  // new licence expiry) no longer apply.
+  // Rows generated earlier for this year from settings that changed (e.g. a new licence expiry or
+  // a changed VAT stagger) no longer apply. Untouched ones are deleted. A row a user has acted on
+  // (marked not applicable, completed, or linked to a document requirement) is kept as history:
+  // its note lives only in audit_logs. Dismissed and completed rows are inert in every live read
+  // (never overdue, upcoming, next-open, counted or reminded), so they stay out of the way at
+  // any date. Only manual rows carry a requirement link, so that clause never keeps an open
+  // generated row.
   const keys = specs.map((s) => s.key);
   const removed = await pool.query(
     `DELETE FROM compliance_calendar
       WHERE company_id = $1 AND source = 'generated'
         AND EXTRACT(YEAR FROM event_date) = $2
         AND NOT (obligation_key = ANY($3::text[]))
-        AND obligation_type = ANY($4::text[])`,
+        AND obligation_type = ANY($4::text[])
+        AND status NOT IN ('dismissed', 'completed')
+        AND linked_requirement_id IS NULL`,
     [companyId, year, keys, REMOVABLE_TYPES]
   );
   return { year, generated: specs.length, removed: removed.rowCount ?? 0 };

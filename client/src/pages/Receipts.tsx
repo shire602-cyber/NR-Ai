@@ -1,4 +1,5 @@
 import { DatePicker } from "@/components/ui/date-picker";
+import { uaeToday } from "@shared/uae-date";
 import {
   useState,
   useCallback,
@@ -392,6 +393,9 @@ const OCR_REVIEW_ISSUE_LABELS: Record<string, string> = {
   CURRENCY_INVALID: "pageLabels.receiptIssueCurrency",
   TRN_INVALID: "pageLabels.receiptIssueTrn",
   VAT_RATE_UNUSUAL: "pageLabels.receiptIssueVat",
+  VAT_DERIVED: "pageLabels.receiptIssueVatDerived",
+  VAT_NO_TRN: "pageLabels.receiptIssueVatNoTrn",
+  NON_VAT_FEE: "pageLabels.receiptIssueNonVatFee",
 };
 
 function receiptReviewNotes(data: ExtractedData, locale: string, t: Record<string, string>) {
@@ -494,7 +498,7 @@ function CompanyReceipts({
     resolver: zodResolver(receiptSchema),
     defaultValues: {
       merchant: "",
-      date: new Date().toISOString().split("T")[0],
+      date: uaeToday(),
       amount: 0,
       vatAmount: null,
       category: "",
@@ -1019,7 +1023,7 @@ function CompanyReceipts({
     if (!origin) return;
     manualExpenseForm.reset({
       merchant: "",
-      date: new Date().toISOString().slice(0, 10),
+      date: uaeToday(),
       amount: 0,
       vatAmount: null,
       category: "",
@@ -1129,7 +1133,7 @@ function CompanyReceipts({
           const result = await response.json();
           parsed = {
             merchant: result.merchant || UNKNOWN_RECEIPT_MERCHANT,
-            date: result.date || new Date().toISOString().split("T")[0],
+            date: result.date || uaeToday(),
             invoiceNumber: result.invoiceNumber || null,
             subtotal: result.subtotal || result.amount || 0,
             vatPercentage: result.vatPercentage ?? 5,
@@ -1475,7 +1479,7 @@ function CompanyReceipts({
           const receiptData = {
             captureId: receipt.id,
             merchant: receipt.data.merchant?.trim() || UNKNOWN_RECEIPT_MERCHANT,
-            date: receipt.data!.date || new Date().toISOString().split("T")[0],
+            date: receipt.data!.date || uaeToday(),
             amount: net / 100,
             vatAmount: vat / 100,
             invoiceNumber: receipt.data.invoiceNumber?.trim() || null,
@@ -1755,7 +1759,7 @@ function CompanyReceipts({
 
     setIsOcrExporting(true);
     try {
-      await downloadOcrExcel(rows, { assertActive: () => assertDraftCompany(companyId) });
+      await downloadOcrExcel(rows, { locale, assertActive: () => assertDraftCompany(companyId) });
       toast({
         title: tr("Excel ready", "ملف Excel جاهز"),
         description: tr(
@@ -1792,6 +1796,7 @@ function CompanyReceipts({
     try {
       await downloadReceiptsExcel(companyId, {
         ids: filteredReceipts.map((r: any) => r.id),
+        locale,
         assertActive: () => assertDraftCompany(companyId),
       });
       toast({

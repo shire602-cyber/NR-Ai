@@ -146,6 +146,7 @@ const BankReconciliation = lazyWithReload(() => import("@/pages/BankReconciliati
 const BankAccounts = lazyWithReload(() => import("@/pages/BankAccounts"));
 const EvidenceCenter = lazyWithReload(() => import("@/pages/EvidenceCenter"));
 const VATFiling = lazyWithReload(() => import("@/pages/VATFiling"));
+const VatBadDebtRelief = lazyWithReload(() => import("@/pages/VatBadDebtRelief"));
 const VATAutopilot = lazyWithReload(() => import("@/pages/VATAutopilot"));
 const CorporateTax = lazyWithReload(() => import("@/pages/CorporateTax"));
 const TeamManagement = lazyWithReload(() => import("@/pages/TeamManagement"));
@@ -240,6 +241,8 @@ function FirmContextBanner() {
 
   return (
     <div
+      role="region"
+      aria-label={t["shell.managing"]}
       className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-brand-50 px-3 py-2 dark:bg-brand-950/60 md:px-6"
       data-testid="firm-context-banner"
     >
@@ -799,6 +802,7 @@ function Router() {
             <Route path="/evidence-center" component={EvidenceCenter} />
             <Route path="/vat-filing" component={VATFiling} />
             <Route path="/vat-autopilot" component={VATAutopilot} />
+            <Route path="/vat-bad-debt-relief" component={VatBadDebtRelief} />
             <Route path="/corporate-tax" component={CorporateTax} />
             <Route path="/team" component={TeamManagement} />
             <Route path="/history" component={History} />

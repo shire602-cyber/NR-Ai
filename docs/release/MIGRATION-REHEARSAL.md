@@ -203,6 +203,13 @@ skipping" or "already exists, skipping" (idempotent DDL guards) are omitted.
 | `repair-misposted-payments.ts --json` | 0                            | `[]`                                                                   |
 | `find-header-posting-accounts.sql`    | pre: **error**; post: 0 rows | see finding 4                                                          |
 
+`rehearse.sh` runs the five scripts above with `--fail-on-findings`: each exits 1 when it reports at least one
+actionable finding (default runs, for other callers, still exit 0 with findings; 2 is bad usage), so step 2c
+fails on findings and not only on crashes. For `find-inverted-rates.mjs`, rows 0094 already handled
+(`rewritten`, quarantined `legacy_unscoped`) are informational and do not fail the gate. A failing gate logs
+`<name>_findings_file=` with the path of the findings file; the finder's stderr summary is beside it as
+`<file>.err`.
+
 ### Idempotency
 
 - A second `npm run db:migrate` on the migrated snapshot exited 0. The ledger stayed at 123 rows.
@@ -262,12 +269,10 @@ on the migrated schema. Treat it as unverified. The data-preserving rollback is 
 
 ## Re-run on the real snapshot
 
-From the repo root on the release branch, with a restored production dump in a scratch database
-(never production):
+Build the candidate with `npm run build` and follow the disposable-cluster setup in
+[the deploy runbook](DEPLOY-RUNBOOK.md#2e-scripted-rehearsal-and-the-2026-11-18-record).
+Supply the custom-format archive via `SNAPSHOT_FILE`. The driver verifies the loopback
+cluster against `REHEARSAL_CLUSTER_ID` and creates the target databases for that run.
 
-```bash
-PGURL=postgres://user:pass@host:5432 SNAPSHOT_DB=rehearsal OUT=./rehearsal-out bash docs/release/rehearsal/rehearse.sh
-```
-
-It writes `steps.log`, `pre-counts.txt`, `post-counts.txt`, `per-file.json`, the QA script
-outputs, `rerun.txt` and the schema diff to `OUT`. Do not commit the outputs or the dump.
+It writes `steps.log`, the migration, restore and boot logs, the QA findings and the schema
+diff to `OUT`. A failed gate returns a nonzero exit. Do not commit the outputs or the dump.

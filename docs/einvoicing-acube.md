@@ -17,17 +17,17 @@ company configuration check shows `not_configured` when the local credential bun
 
 ## Adapter (`server/services/einvoice/providers/acube.ts`)
 
-| Need                 | Implementation                                                                                                                                                                                       |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Auth                 | `POST common.api.acubeapi.com/login {email,password,environment}` → JWT (24 h); cached, refreshed 1 h before `exp`; a 401 triggers one fresh login and one retry; credentials are never logged       |
+| Need                 | Implementation                                                                                                                                                                                                                                                                            |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auth                 | `POST common.api.acubeapi.com/login {email,password,environment}` → JWT (24 h); cached, refreshed 1 h before `exp`; a 401 triggers one fresh login and one retry; credentials are never logged                                                                                            |
 | Submit               | Raw XML with `Content-Type: application/xml`. Invoices use `ACUBE_INVOICE_SUBMIT_PATH` (default `/invoices`). Credit note codes 81, 261 and 381 use `ACUBE_CREDIT_NOTE_SUBMIT_PATH` (default `/credit-notes`). The response `uuid` identifies the document for status and source lookups. |
-| Errors               | 422 `violations[]` → rejection reasons (field = `propertyPath`, rule = `code`); 400/404 → rejected; 5xx/408/429/transport → retryable                                                                |
-| Status               | `GET /{invoices\|credit-notes}/{id}` distinguishes Peppol handover, recipient receipt and the final Message Level Status (MLS) decision. |
-| FTA reporting        | Required reports remain pending. `GET /{kind}/{id}/tdd` documents retrieval of the tax-data file. Confirmation requires a separate FTA acknowledgment. |
-| Inbound              | Page through both incoming collections, then fetch `/{kind}/{id}/source` using the document's collection and preserve the original UTF-8 XML before importing a draft bill. |
-| Legal entities       | `POST /legal-entities {tin}` reserves the TIN. The response `uuid` identifies the entity in `GET /legal-entities/{uuid}`.                                                                                |
-| Webhook destinations | Page through `GET /event-destinations`. Create missing event targets with `POST /event-destinations`. Update authentication for a matching target with `PUT /event-destinations/{uuid}`. |
-| Cancel               | none: `capabilities.cancel = false`; a sent invoice is corrected with a credit note                                                                                                                  |
+| Errors               | 422 `violations[]` → rejection reasons (field = `propertyPath`, rule = `code`); 400/404 → rejected; 5xx/408/429/transport → retryable                                                                                                                                                     |
+| Status               | `GET /{invoices\|credit-notes}/{id}` distinguishes Peppol handover, recipient receipt and the final Message Level Status (MLS) decision.                                                                                                                                                  |
+| FTA reporting        | Required reports remain pending. `GET /{kind}/{id}/tdd` documents retrieval of the tax-data file. Confirmation requires a separate FTA acknowledgment.                                                                                                                                    |
+| Inbound              | Page through both incoming collections, then fetch `/{kind}/{id}/source` using the document's collection and preserve the original UTF-8 XML before importing a draft bill.                                                                                                               |
+| Legal entities       | `POST /legal-entities {tin}` reserves the TIN. The response `uuid` identifies the entity in `GET /legal-entities/{uuid}`.                                                                                                                                                                 |
+| Webhook destinations | Page through `GET /event-destinations`. Create missing event targets with `POST /event-destinations`. Update authentication for a matching target with `PUT /event-destinations/{uuid}`.                                                                                                  |
+| Cancel               | none: `capabilities.cancel = false`; a sent invoice is corrected with a credit note                                                                                                                                                                                                       |
 
 ## Two-track status
 
@@ -104,13 +104,26 @@ copy is changed. The UI labels the dates with their source and points to mof.gov
 
 ## To verify against the live A-Cube sandbox
 
+How to run it, in plain language: [einvoicing-acube-sandbox-runbook.md](einvoicing-acube-sandbox-runbook.md)
+(`npm run test:acube-sandbox`). The adapter is also covered against a local stand-in HTTP server
+(`tests/fixtures/pint-ae/asp/acube/mock-server.ts`), which proves our side only: one POST per document,
+lost-reply reconciliation, and the 422/400/404/429/503/401 paths.
+
+Set `ASP_DRYRUN_SELLER_TRN` to the sandbox legal entity's TRN and `ASP_DRYRUN_SELLER_TIN` to its TIN
+(both shown on the A-Cube dashboard's Legal entities page). The TIN is the seller EndpointID; it is
+not always the first 10 digits of the TRN (TRN 135174495481203 has TIN 1651315159). Without
+`ASP_DRYRUN_SELLER_TIN` the TRN-derived TIN is used, and A-Cube answers `Legal entity with TIN "..."
+not found` when they differ. The sandbox showed the legal-entity status as `Active`.
+
 1. Confirm that `POST /invoices` and `POST /credit-notes` select the legal entity from the supplier
    EndpointID and accept our PINT AE fixtures. [A-Cube UAE OpenAPI](https://docs.acubeapi.com/openapi/gov-ae-api.json)
-2. Real 422 body and status words; whether a re-post with the same UUID is refused.
+2. Real 422 body and status words; whether a re-post with the same UUID is refused (no idempotency
+   header, duplicate-POST, 401/409/429/5xx or rate-limit behaviour is documented: ask A-Cube).
 3. The separate FTA acknowledgment and rejection events for the reporting track.
-4. Webhook event names actually delivered (`document.*` vs `invoice.outbound` etc.), the
+4. Which webhook authentication A-Cube really sends: the documented shared token, the RFC 9421 signature,
+   or both (we verify both). Webhook event names actually delivered (`document.*` vs `invoice.outbound` etc.), the
    delivery-error payload, retry re-signing, the public-key format, and `@target-uri` behind our
    proxy (set `ACUBE_WEBHOOK_BASE_URL`).
-5. Legal-entity status casing (`RESERVED` vs `Active`), reservation expiry, and the sandbox
+5. Legal-entity status casing (the sandbox showed `Active`; `RESERVED` still unconfirmed), reservation expiry, and the sandbox
    "Simulate onboarding" flow end to end.
 6. Re-record `tests/fixtures/pint-ae/asp/acube/*.json` from those exchanges.

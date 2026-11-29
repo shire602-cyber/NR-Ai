@@ -8,6 +8,10 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
+import { frequencyOf, nextVatDeadline } from "../tax/vat-periods";
+import { resolveNrClientVatPeriodStartMonth } from "../services/firm-clients.service";
+import { isVatFilingRecorded } from "../../shared/vat-filing-status";
+import { todayDubai } from "../../shared/accounting-date";
 import { receivableOpenSql } from "../reporting/settlement";
 import {
   createReminderSettingBody,
@@ -202,31 +206,50 @@ export function registerReminderRoutes(app: Express) {
 
       // VAT Return deadlines (based on filing frequency)
       if (company?.trnVatNumber) {
-        const filingFrequency = company.vatFilingFrequency || "Quarterly";
-        const nextDeadline = new Date();
-
-        if (filingFrequency === "Monthly") {
-          nextDeadline.setMonth(nextDeadline.getMonth() + 1);
-          nextDeadline.setDate(28); // Due by 28th of next month
-        } else if (filingFrequency === "Quarterly") {
-          const currentQuarter = Math.floor(today.getMonth() / 3);
-          nextDeadline.setMonth((currentQuarter + 1) * 3 + 1); // Month after quarter end
-          nextDeadline.setDate(28);
-        }
+        // The server files monthly or quarterly only; "Annually" and unset file quarterly.
+        const filingFrequency = frequencyOf(company.vatFilingFrequency);
+        const todayIso = todayDubai();
+        const startMonth = resolveNrClientVatPeriodStartMonth(
+          company.name,
+          company.vatPeriodStartMonth,
+          company.companyType
+        );
+        // A period whose return is already filed (same check as the VAT workspace and the
+        // calendar) is not the next deadline, even while its due date is still ahead.
+        const { rows: vatReturnRows } = await pool.query(
+          `SELECT (period_end::date)::text AS period_end, status, fta_reference_number
+             FROM vat_returns
+            WHERE company_id = $1 AND period_end::date < $2::date
+              AND period_end::date >= $2::date - 120`,
+          [companyId, todayIso]
+        );
+        const filedEnds = new Set(
+          (
+            vatReturnRows as Array<{
+              period_end: string;
+              status: string;
+              fta_reference_number: string | null;
+            }>
+          )
+            .filter((r) => isVatFilingRecorded(r.status, r.fta_reference_number))
+            .map((r) => r.period_end)
+        );
+        const next = nextVatDeadline(todayIso, filingFrequency, startMonth, (end) =>
+          filedEnds.has(end)
+        );
+        const nextDeadline = new Date(`${next.dueDate}T00:00:00.000Z`);
+        const vatDays = Math.round(
+          (nextDeadline.getTime() - new Date(`${todayIso}T00:00:00.000Z`).getTime()) / 86_400_000
+        );
 
         deadlines.push({
           id: "vat-return",
           type: "vat_return",
           title: "VAT Return Due",
-          description: `Submit VAT return for ${filingFrequency.toLowerCase()} period`,
+          description: `Submit VAT return for ${filingFrequency} period`,
           dueDate: nextDeadline.toISOString(),
-          daysRemaining: Math.ceil(
-            (nextDeadline.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)
-          ),
-          priority:
-            Math.ceil((nextDeadline.getTime() - today.getTime()) / (1000 * 60 * 60 * 24)) <= 7
-              ? "high"
-              : "normal",
+          daysRemaining: vatDays,
+          priority: vatDays <= 7 ? "high" : "normal",
           actionUrl: "/reports",
         });
       }
