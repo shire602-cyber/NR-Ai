@@ -1,4 +1,5 @@
 import { T } from "@/components/layout/T";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import {
   buildDraftBody,
   isEmptyCalculation,
@@ -321,13 +322,13 @@ export default function CorporateTax() {
   // Calculator state: defaults to the company's fiscal year (X4/J3), not 1 Jan - 31 Dec.
   const fyStartMonth = (company as { fiscalYearStartMonth?: number } | null | undefined)
     ?.fiscalYearStartMonth;
-  const defaultFy = fiscalYearContaining(fyStartMonth);
+  const defaultFy = fiscalYearContaining(fyStartMonth, uaeTodayAsLocalDate());
   const [periodStart, setPeriodStart] = useState(defaultFy.start);
   const [periodEnd, setPeriodEnd] = useState(defaultFy.end);
   const periodTouched = useRef(false);
   useEffect(() => {
     if (periodTouched.current) return;
-    const fy = fiscalYearContaining(fyStartMonth);
+    const fy = fiscalYearContaining(fyStartMonth, uaeTodayAsLocalDate());
     setPeriodStart(fy.start);
     setPeriodEnd(fy.end);
   }, [fyStartMonth]);

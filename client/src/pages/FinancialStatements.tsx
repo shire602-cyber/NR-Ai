@@ -1,4 +1,5 @@
 import { operatingExpenseLinesOf } from "./financialStatementsLayout";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { uaeToday } from "@shared/uae-date";
 import { T } from "@/components/layout/T";
 import { PageHeader } from "@/components/ui/page-header";
@@ -179,7 +180,7 @@ function financialStatementTabFromSearch(search: string): FinancialStatementTab 
 
 // E2 (J3-r2): the default range starts on the company's fiscal-year start, not 1 January.
 function getDefaultDateRange(fyStartMonth?: number | null) {
-  return fiscalYearToDate(fyStartMonth);
+  return fiscalYearToDate(fyStartMonth, uaeTodayAsLocalDate());
 }
 
 function prepareCashFlowExport(data: CashFlowData): ExportData[] {

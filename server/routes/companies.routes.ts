@@ -352,7 +352,7 @@ export function registerCompanyRoutes(app: Express) {
         return res.status(404).json({ message: "Company not found", code: "COMPANY_NOT_FOUND" });
       }
 
-      res.json(company);
+      res.json(withNrClientVatGroup(company));
     })
   );
 
