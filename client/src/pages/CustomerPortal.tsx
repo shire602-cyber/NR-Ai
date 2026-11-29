@@ -36,6 +36,7 @@ import { useDocumentTitle, useLinkLocale } from "@/lib/customer-link";
 import { apiUrl } from "@/lib/api";
 import { DateText } from "@/components/documents/DateText";
 import { formatDate } from "@/lib/format-date";
+import { overdueDaysFor } from "@/lib/invoice-overdue";
 import { customerEInvoiceLabel, type CustomerEInvoiceOutcome } from "@/lib/einvoice-outcome";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 
@@ -166,9 +167,7 @@ function overdueKey(days: number): string {
 }
 
 function daysOverdue(dueDate: string | null): number {
-  if (!dueDate) return 0;
-  const due = new Date(dueDate.length === 10 ? `${dueDate}T00:00:00` : dueDate);
-  return Math.max(0, Math.floor((Date.now() - due.getTime()) / 86_400_000));
+  return dueDate ? overdueDaysFor(dueDate) : 0;
 }
 
 function readSession(): string | null {
