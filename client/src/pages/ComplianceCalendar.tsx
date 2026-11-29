@@ -17,7 +17,6 @@ import {
   isSameDay,
   addMonths,
   subMonths,
-  isToday,
   isBefore,
   differenceInDays,
 } from "date-fns";
@@ -184,7 +183,7 @@ export default function ComplianceCalendar() {
   const selectedDateEvents = selectedDate ? getEventsForDate(selectedDate) : [];
 
   const upcomingEvents = useMemo(() => {
-    const now = new Date();
+    const now = uaeTodayAsLocalDate();
     return allEvents
       .filter((e) => !isBefore(e.date, now) && differenceInDays(e.date, now) <= 30)
       .sort((a, b) => a.date.getTime() - b.date.getTime())
@@ -192,7 +191,7 @@ export default function ComplianceCalendar() {
   }, [allEvents]);
 
   const overdueEvents = useMemo(() => {
-    const now = new Date();
+    const now = uaeTodayAsLocalDate();
     return allEvents
       .filter((e) => isBefore(e.date, now) && e.status !== "completed")
       .sort((a, b) => b.date.getTime() - a.date.getTime());
@@ -319,8 +318,8 @@ export default function ComplianceCalendar() {
               {/* Sweep: already on this month, "Today" has nothing to do. */}
               <Button
                 variant="outline"
-                onClick={() => setCurrentDate(new Date())}
-                disabled={isSameMonth(currentDate, new Date())}
+                onClick={() => setCurrentDate(uaeTodayAsLocalDate())}
+                disabled={isSameMonth(currentDate, uaeTodayAsLocalDate())}
               >
                 {t["complianceCalendar.today"]}
               </Button>
@@ -358,7 +357,7 @@ export default function ComplianceCalendar() {
                   const events = getEventsForDate(day);
                   const _hasEvents = events.length > 0;
                   const hasOverdue = events.some(
-                    (e) => e.status !== "completed" && isBefore(e.date, new Date())
+                    (e) => e.status !== "completed" && isBefore(e.date, uaeTodayAsLocalDate())
                   );
                   const isSelected = selectedDate && isSameDay(day, selectedDate);
 
@@ -370,12 +369,14 @@ export default function ComplianceCalendar() {
                       aria-pressed={Boolean(isSelected)}
                       className={`relative flex h-24 min-w-0 flex-col items-stretch rounded-md border p-1 text-start transition-colors hover-elevate ${
                         !isSameMonth(day, currentDate) ? "opacity-50" : ""
-                      } ${isToday(day) ? "border-primary bg-primary/5" : ""} ${
+                      } ${isSameDay(day, uaeTodayAsLocalDate()) ? "border-primary bg-primary/5" : ""} ${
                         isSelected ? "ring-2 ring-primary" : ""
                       }`}
                       onClick={() => setSelectedDate(day)}
                     >
-                      <span className={`text-sm font-medium ${isToday(day) ? "text-primary" : ""}`}>
+                      <span
+                        className={`text-sm font-medium ${isSameDay(day, uaeTodayAsLocalDate()) ? "text-primary" : ""}`}
+                      >
                         {format(day, "d")}
                       </span>
                       <span className="mt-1 space-y-0.5 overflow-hidden">
@@ -506,7 +507,7 @@ export default function ComplianceCalendar() {
                     <div className="space-y-3">
                       {upcomingEvents.map((event) => {
                         const Icon = CATEGORY_ICONS[event.category] || Clock;
-                        const daysLeft = differenceInDays(event.date, new Date());
+                        const daysLeft = differenceInDays(event.date, uaeTodayAsLocalDate());
                         return (
                           <div
                             key={event.id}
@@ -561,7 +562,7 @@ export default function ComplianceCalendar() {
                           <span className="text-sm font-medium truncate">{event.title}</span>
                           <StatusBadge tone="danger" className="shrink-0 text-xs">
                             {formatMessage(t["complianceCalendar.daysAgo"], {
-                              count: Math.abs(differenceInDays(event.date, new Date())),
+                              count: Math.abs(differenceInDays(event.date, uaeTodayAsLocalDate())),
                             })}
                           </StatusBadge>
                         </div>

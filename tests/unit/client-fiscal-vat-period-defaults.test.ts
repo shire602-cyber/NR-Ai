@@ -10,7 +10,8 @@ import {
   uaeTodayAsLocalDate,
   uaeVatPeriodBounds,
 } from "../../client/src/lib/uae-calendar";
-import { periodContaining } from "../../server/tax/vat-periods";
+import { defaultVatPeriod } from "../../client/src/lib/vat-period";
+import { frequencyOf, periodContaining } from "../../server/tax/vat-periods";
 
 // 20:30Z on 31 March is 00:30 on 1 April in Dubai (UTC+4); holds in any process TZ.
 const INSTANT = new Date("2026-03-31T20:30:00Z");
@@ -120,6 +121,48 @@ describe("uaeVatPeriodBounds", () => {
       expect(iso(uaeVatPeriodBounds(2, "Quarterly"))).toEqual(["2026-02-01", "2026-04-30"]);
       expect(iso(uaeVatPeriodBounds(4, "Quarterly"))).toEqual(["2026-04-01", "2026-06-30"]);
       expect(iso(uaeVatPeriodBounds(1, "Monthly"))).toEqual(["2026-04-01", "2026-04-30"]);
+    });
+  });
+});
+
+describe("server cross-check across frequencies", () => {
+  it("matches the server for monthly, quarterly, annual and unset frequency", () => {
+    for (const freq of ["Monthly", "monthly", "Quarterly", "Annually", null, ""]) {
+      for (let startMonth = 1; startMonth <= 12; startMonth++) {
+        for (let m = 1; m <= 12; m++) {
+          for (const d of ["01", "15", "28"]) {
+            const day = `2026-${String(m).padStart(2, "0")}-${d}`;
+            const server = periodContaining(day, frequencyOf(freq), startMonth);
+            expect(iso(uaeVatPeriodBounds(startMonth, freq, day))).toEqual([
+              server.from,
+              server.to,
+            ]);
+          }
+        }
+      }
+    }
+  });
+});
+
+describe("VAT filing default period wiring (defaultVatPeriod)", () => {
+  it("staggered start 2 quarterly company at the Dubai/UTC boundary", () => {
+    at(() => {
+      const p = defaultVatPeriod({ vatPeriodStartMonth: 2, vatFilingFrequency: "Quarterly" });
+      expect([p.startIso, p.endIso]).toEqual(["2026-02-01", "2026-04-30"]);
+    });
+    const p = defaultVatPeriod(
+      { vatPeriodStartMonth: 2, vatFilingFrequency: "Quarterly" },
+      "2026-12-05"
+    );
+    expect([p.startIso, p.endIso]).toEqual(["2026-11-01", "2027-01-31"]);
+  });
+
+  it("monthly company gets the month; a missing company gets calendar quarters", () => {
+    at(() => {
+      const p = defaultVatPeriod({ vatPeriodStartMonth: 2, vatFilingFrequency: "Monthly" });
+      expect([p.startIso, p.endIso]).toEqual(["2026-04-01", "2026-04-30"]);
+      const none = defaultVatPeriod(undefined);
+      expect([none.startIso, none.endIso]).toEqual(["2026-04-01", "2026-06-30"]);
     });
   });
 });
