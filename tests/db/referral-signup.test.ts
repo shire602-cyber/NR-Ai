@@ -209,3 +209,110 @@ describe("T-029 referral hardening", () => {
     expect(await codeCount(ref.code)).toBe(1);
   });
 });
+
+// T-029 retry 2: a referral only pays out if it predates the company's first paid invoice.
+describe("T-029 referral payout bounds", () => {
+  const paidInvoice = (companyId: string, stripeId: string, paidAt: string) =>
+    h.sql(
+      `INSERT INTO billing_documents (company_id, kind, number, stripe_invoice_id, status, paid_at, total_fils)
+       VALUES ($1, 'invoice', $2, $3, 'paid', $4::timestamp, 1000)`,
+      [companyId, `MUH-T029-${uniq()}`, stripeId, paidAt]
+    );
+  const track = (as: ApiClient, code: string) => as.post(`/api/referral/track-signup`, { code });
+  const credits = () => h.sql(`SELECT 1 FROM billing_credits`);
+
+  async function customerWithCode() {
+    const t = await h.createTenant({ emailVerified: true });
+    const code = (await t.as.get(`/api/referral/my-code`)).body.code as string;
+    return { t, code };
+  }
+
+  it("two existing paying customers posting each other's codes earn no credit at renewal", async () => {
+    const { recordReferralConversion } = await import("../../server/services/stripe.service");
+    const a = await customerWithCode();
+    const b = await customerWithCode();
+    await paidInvoice(a.t.company.id, `in_a1_${uniq()}`, "2020-01-01 00:00:00");
+    await paidInvoice(b.t.company.id, `in_b1_${uniq()}`, "2020-01-01 00:00:00");
+    expect((await track(a.t.as, b.code)).status).toBe(200);
+    expect((await track(b.t.as, a.code)).status).toBe(200);
+    const inA = `in_a2_${uniq()}`;
+    const inB = `in_b2_${uniq()}`;
+    await paidInvoice(a.t.company.id, inA, "2021-01-01 00:00:00");
+    await paidInvoice(b.t.company.id, inB, "2021-01-01 00:00:00");
+    expect(await recordReferralConversion(a.t.company.id, { stripeInvoiceId: inA })).toBeNull();
+    expect(await recordReferralConversion(b.t.company.id, { stripeInvoiceId: inB })).toBeNull();
+    expect(await credits()).toHaveLength(0);
+  });
+
+  it("a genuine signup whose first paid invoice follows the referral is rewarded once only", async () => {
+    const { recordReferralConversion } = await import("../../server/services/stripe.service");
+    const ref = await customerWithCode();
+    const referee = await h.createTenant({ emailVerified: true });
+    expect((await track(referee.as, ref.code)).status).toBe(200);
+    const first = `in_first_${uniq()}`;
+    await paidInvoice(referee.company.id, first, "2099-01-01 00:00:00");
+    const res = await recordReferralConversion(referee.company.id, { stripeInvoiceId: first });
+    expect(res?.credits).toBeGreaterThan(0);
+    const n = (await credits()).length;
+    const second = `in_second_${uniq()}`;
+    await paidInvoice(referee.company.id, second, "2099-02-01 00:00:00");
+    expect(
+      await recordReferralConversion(referee.company.id, { stripeInvoiceId: second })
+    ).toBeNull();
+    expect(await credits()).toHaveLength(n);
+  });
+
+  it("a legacy email-only row loses to a referee_id row, and unverified -> rewarded bumps total_referrals", async () => {
+    const { recordReferralConversion } = await import("../../server/services/stripe.service");
+    const legacy = await customerWithCode();
+    const real = await customerWithCode();
+    const referee = await h.createTenant({ emailVerified: true });
+    const [legacyCode] = await h.sql(`SELECT id FROM referral_codes WHERE code = $1`, [
+      legacy.code,
+    ]);
+    const [realCode] = await h.sql(`SELECT id FROM referral_codes WHERE code = $1`, [real.code]);
+    // Older email-only row (referee_id NULL), then the caller-bound row.
+    await h.sql(
+      `INSERT INTO referrals (referral_code_id, referrer_id, referee_email, status, created_at)
+       VALUES ($1, $2, $3, 'pending', now() - interval '1 day')`,
+      [legacyCode.id, legacy.t.user.id, referee.email.toLowerCase()]
+    );
+    await h.sql(
+      `INSERT INTO referrals (referral_code_id, referrer_id, referee_id, referee_email, status)
+       VALUES ($1, $2, $3, $4, 'unverified')`,
+      [realCode.id, real.t.user.id, referee.user.id, referee.email.toLowerCase()]
+    );
+    const inv = `in_pick_${uniq()}`;
+    await paidInvoice(referee.company.id, inv, "2099-01-01 00:00:00");
+    const res = await recordReferralConversion(referee.company.id, { stripeInvoiceId: inv });
+    expect(res).not.toBeNull();
+    const rewarded = await h.sql(`SELECT referrer_id FROM referrals WHERE status = 'rewarded'`);
+    expect(rewarded.map((r) => r.referrer_id)).toEqual([real.t.user.id]);
+    const [c] = await h.sql(
+      `SELECT total_referrals, successful_referrals FROM referral_codes WHERE id = $1`,
+      [realCode.id]
+    );
+    expect(Number(c.total_referrals)).toBe(1);
+    expect(Number(c.successful_referrals)).toBe(1);
+  });
+
+  it("an OAuth login that proves the mailbox activates a waiting referral", async () => {
+    const ref = await customerWithCode();
+    const referee = await h.createTenant({ emailVerified: false });
+    expect((await track(referee.as, ref.code)).status).toBe(200);
+    expect(await h.sql(`SELECT 1 FROM referrals WHERE status = 'unverified'`)).toHaveLength(1);
+    const { markOAuthLogin } = await import("../../server/services/oauth.service");
+    const profile = {
+      provider: "google",
+      issuer: "https://accounts.google.com",
+      name: "Referee",
+      subject: `sub-${uniq()}`,
+      email: referee.email,
+      emailVerified: true,
+      claims: {},
+    };
+    // Shape follows OAuthIdentityProfile; a type mismatch here is a test bug, not a product one.
+    await markOAuthLogin(referee.user.id, profile as never);
+    expect(await h.sql(`SELECT 1 FROM referrals WHERE status = 'pending'`)).toHaveLength(1);
+  });
+});

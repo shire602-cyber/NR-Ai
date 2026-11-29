@@ -930,6 +930,7 @@ async function handlePaymentFailed(invoice: Stripe.Invoice): Promise<void> {
 
 interface PendingReferral {
   id: string;
+  status: string;
   referral_code_id: string;
   referrer_id: string;
   referee_reward_amount: string | null;
@@ -937,9 +938,17 @@ interface PendingReferral {
   referee_reward_type: string | null;
 }
 
-async function pendingReferralForCompany(companyId: string): Promise<PendingReferral | null> {
+/**
+ * T-029: a referral is rewardable only if it was recorded before the company's first paid
+ * subscription invoice (`currentInvoiceId` is the invoice being processed and does not count
+ * as earlier). An existing paying customer who posts a code later therefore earns nothing.
+ */
+async function pendingReferralForCompany(
+  companyId: string,
+  currentInvoiceId: string | null = null
+): Promise<PendingReferral | null> {
   const { rows } = await pq<PendingReferral>(
-    `SELECT r.id, r.referral_code_id, r.referrer_id, r.referee_reward_amount, r.referrer_reward_amount,
+    `SELECT r.id, r.status, r.referral_code_id, r.referrer_id, r.referee_reward_amount, r.referrer_reward_amount,
             rc.referee_reward_type
        FROM referrals r
        JOIN referral_codes rc ON rc.id = r.referral_code_id
@@ -947,11 +956,17 @@ async function pendingReferralForCompany(companyId: string): Promise<PendingRefe
        JOIN users u ON u.id = cu.user_id
       WHERE (r.status IN ('pending', 'signed_up', 'qualified')
              OR (r.status = 'unverified' AND u.email_verified = true))
-        AND (r.referee_id = u.id OR lower(r.referee_email) = lower(u.email))
+        AND (r.referee_id = u.id
+             OR (r.referee_id IS NULL AND lower(r.referee_email) = lower(u.email)))
         AND r.referrer_id <> u.id
         AND (r.expires_at IS NULL OR r.expires_at > now())
-      ORDER BY r.created_at ASC LIMIT 1`,
-    [companyId]
+        AND NOT EXISTS (
+          SELECT 1 FROM billing_documents bd
+           WHERE bd.company_id = $1 AND bd.kind = 'invoice' AND bd.status = 'paid'
+             AND bd.paid_at <= r.created_at
+             AND ($2::text IS NULL OR bd.stripe_invoice_id IS DISTINCT FROM $2::text))
+      ORDER BY (r.referee_id = u.id) DESC, r.created_at ASC LIMIT 1`,
+    [companyId, currentInvoiceId]
   );
   return rows[0] ?? null;
 }
@@ -983,7 +998,7 @@ export async function recordReferralConversion(
   companyId: string,
   opts: { stripeInvoiceId?: string | null } = {}
 ): Promise<{ referralId: string; credits: number } | null> {
-  const referral = await pendingReferralForCompany(companyId);
+  const referral = await pendingReferralForCompany(companyId, opts.stripeInvoiceId ?? null);
   if (!referral) return null;
   const stripeClient = getStripe();
   const { rows: owner } = await pq<{ user_id: string }>(
@@ -1069,11 +1084,13 @@ export async function recordReferralConversion(
       WHERE id = $1`,
     [referral.id, owner[0]?.user_id ?? null]
   );
+  // An `unverified` row was never counted in total_referrals; count it now so successful <= total.
   await pq(
     `UPDATE referral_codes SET successful_referrals = successful_referrals + 1,
+            total_referrals = total_referrals + $3,
             total_rewards_earned = total_rewards_earned + $2
       WHERE id = $1`,
-    [referral.referral_code_id, referrerFils / 100]
+    [referral.referral_code_id, referrerFils / 100, referral.status === "unverified" ? 1 : 0]
   );
   return { referralId: referral.id, credits };
 }
