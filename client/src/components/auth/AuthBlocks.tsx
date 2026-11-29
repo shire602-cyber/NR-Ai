@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
+import { ArrowLeft, type LucideIcon } from "lucide-react";
+import { Link } from "wouter";
 import { Alert } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
 
@@ -11,12 +12,25 @@ import { cn } from "@/lib/utils";
 
 export function AuthHeader({ title, description }: { title: ReactNode; description?: ReactNode }) {
   return (
-    <header className="mb-8">
+    <header className="mb-6 sm:mb-8">
       <h1 className="text-h1 text-foreground text-balance">{title}</h1>
       {description ? (
         <p className="mt-2 text-small text-muted-foreground text-pretty">{description}</p>
       ) : null}
     </header>
+  );
+}
+
+export function AuthBackToSignIn({ children }: { children: ReactNode }) {
+  return (
+    <Link
+      href="/login"
+      className="-ms-2 mb-3 inline-flex min-h-11 items-center gap-2 rounded-md px-2 text-small font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:mb-5"
+      data-testid="button-back-login"
+    >
+      <ArrowLeft className="mk-flip h-4 w-4 shrink-0" aria-hidden="true" />
+      {children}
+    </Link>
   );
 }
 
@@ -33,7 +47,7 @@ export function AuthAlert({
   testId?: string;
 }) {
   return (
-    <Alert tone={tone} title={title} className="mb-6" data-testid={testId}>
+    <Alert tone={tone} title={title} className="mb-6 [overflow-wrap:anywhere]" data-testid={testId}>
       {children}
     </Alert>
   );
@@ -78,9 +92,9 @@ export function AuthState({
 
 /** "Don't have an account? Create account" under the form. */
 export function AuthSwitch({ children }: { children: ReactNode }) {
-  return <p className="mt-8 text-small text-muted-foreground">{children}</p>;
+  return <p className="mt-6 text-small text-muted-foreground sm:mt-8">{children}</p>;
 }
 
 /** Shared sizes: 44 px inputs and buttons in the auth column (spec 3.2). */
 export const AUTH_INPUT = "h-11";
-export const AUTH_BUTTON = "h-11 w-full";
+export const AUTH_BUTTON = "h-auto min-h-11 w-full whitespace-normal text-center";

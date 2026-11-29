@@ -17,12 +17,12 @@ import {
 import { apiUrl } from "@/lib/api";
 import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
 import { TurnstileWidget } from "@/components/security/TurnstileWidget";
-import { ArrowLeft } from "lucide-react";
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import {
   AUTH_BUTTON,
   AUTH_INPUT,
   AuthAlert,
+  AuthBackToSignIn,
   AuthHeader,
   AuthSwitch,
 } from "@/components/auth/AuthBlocks";
@@ -81,14 +81,9 @@ export default function ForgotPassword() {
 
   return (
     <AuthLayout variant="forgot">
-      <Link
-        href="/login"
-        className="mb-6 inline-flex min-h-11 items-center gap-2 text-small font-medium text-muted-foreground hover:text-foreground md:min-h-0"
-        data-testid="button-back-login"
-      >
-        <ArrowLeft className="h-4 w-4 rtl:-scale-x-100" aria-hidden="true" />
+      <AuthBackToSignIn>
         <T k="pages.backToSignIn" />
-      </Link>
+      </AuthBackToSignIn>
       <AuthHeader
         title={<T k="pageLabels.forgotPassword" />}
         description={t["marketing.forgotDescription"]}
@@ -120,7 +115,7 @@ export default function ForgotPassword() {
         </div>
       ) : (
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5" noValidate>
+          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5" aria-busy={isLoading} noValidate>
             <FormField
               control={form.control}
               name="email"

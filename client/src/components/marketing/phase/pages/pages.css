@@ -80,7 +80,10 @@
   overflow-x: auto;
   border: 1px solid var(--mz-line);
   border-radius: var(--mz-radius);
-  background: #fffdf8;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overscroll-behavior-inline: contain;
+  background: var(--mz-paper);
 }
 .phase-site .mz-page-table {
   inline-size: 100%;
@@ -228,12 +231,14 @@
   padding: 14px 16px;
   border-radius: 12px;
   background: #f3f8f5;
-  border: 1px dashed var(--mz-line-light);
+  border: 1px solid var(--mz-line-light);
+  font-variant-numeric: tabular-nums;
 }
 .phase-site .mz-page-preview > div {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 2px 12px;
   font-size: 15px;
 }
 .phase-site .mz-page-preview dt {

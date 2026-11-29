@@ -25,6 +25,7 @@ import {
   SidebarMenuSub,
   SidebarMenuSubButton,
   SidebarMenuSubItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import { useTranslation, useI18n } from "@/lib/i18n";
@@ -65,10 +66,18 @@ const CLIENT_PORTAL_DOCUMENT_ITEMS: ClientPortalItem[] = [
 const CLIENT_PORTAL_COMPLIANCE_ITEMS: ClientPortalItem[] = [
   { titleKey: "vatFiling", icon: ClipboardList, url: "/vat-filing" },
   { titleKey: "corporateTax", icon: FileStack, url: "/corporate-tax" },
-  { titleKey: "complianceCalendar", icon: CalendarDays, url: "/compliance-calendar" },
+  {
+    titleKey: "complianceCalendar",
+    icon: CalendarDays,
+    url: "/compliance-calendar",
+  },
   { titleKey: "taxReturnArchive", icon: FileStack, url: "/tax-return-archive" },
   // The task centre became the calendar's List view (WP-D); /task-center only redirects.
-  { titleKey: "taskCenter", icon: ListTodo, url: "/compliance-calendar?view=list" },
+  {
+    titleKey: "taskCenter",
+    icon: ListTodo,
+    url: "/compliance-calendar?view=list",
+  },
 ];
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -79,6 +88,7 @@ const SIDEBAR_LS_KEY = "sidebar-expanded-group";
 
 export function AppSidebar() {
   const [location, setLocation] = useLocation();
+  const { setOpenMobile } = useSidebar();
   const { t, locale } = useTranslation();
   // WQ7: modules outside the plan stay in the menu (never hidden) with a lock.
   const { enforcement, canWrite, isReadOnly } = useSubscription();
@@ -152,6 +162,8 @@ export function AppSidebar() {
     setLocale(locale === "en" ? "ar" : "en");
   };
 
+  const closeMobileNav = () => setOpenMobile(false);
+
   // ── Renderers ──────────────────────────────────────────────────────────────
 
   const renderNavGroup = (group: NavGroup) => {
@@ -165,15 +177,17 @@ export function AppSidebar() {
     if (groupUrl) {
       return (
         <SidebarMenuItem key={group.key}>
-          <SidebarMenuButton
-            isActive={hasActive}
-            onClick={() => setLocation(groupUrl)}
-            data-testid={`group-${group.key}`}
-          >
-            <Icon className="w-4 h-4" />
-            <span className="min-w-0 truncate" title={groupTitle}>
-              {groupTitle}
-            </span>
+          <SidebarMenuButton isActive={hasActive} asChild data-testid={`group-${group.key}`}>
+            <Link
+              href={groupUrl}
+              aria-current={hasActive ? "page" : undefined}
+              onClick={closeMobileNav}
+            >
+              <Icon className="w-4 h-4" aria-hidden />
+              <span className="min-w-0 truncate" title={groupTitle}>
+                {groupTitle}
+              </span>
+            </Link>
           </SidebarMenuButton>
         </SidebarMenuItem>
       );
@@ -183,6 +197,7 @@ export function AppSidebar() {
       <SidebarMenuItem key={group.key}>
         <SidebarMenuButton
           onClick={() => toggleGroup(group.key)}
+          aria-expanded={isExpanded}
           className={cn(
             hasActive && "font-medium text-sidebar-accent-foreground [&>svg]:text-sidebar-primary"
           )}
@@ -225,7 +240,12 @@ export function AppSidebar() {
                         )}
                         data-testid={`link-${item.testId ?? item.titleKey}`}
                       >
-                        <Link href={item.url} title={label}>
+                        <Link
+                          href={item.url}
+                          title={label}
+                          aria-current={isActive ? "page" : undefined}
+                          onClick={closeMobileNav}
+                        >
                           <span className="min-w-0 flex-1 overflow-hidden">
                             <span className="block truncate">{label}</span>
                             {description ? (
@@ -262,13 +282,15 @@ export function AppSidebar() {
     const label = (t as Record<string, string>)[item.titleKey] ?? item.titleKey;
     return (
       <SidebarMenuItem key={item.url}>
-        <SidebarMenuButton
-          isActive={isActive}
-          onClick={() => setLocation(item.url)}
-          data-testid={`link-${item.titleKey}`}
-        >
-          <Icon className="w-4 h-4" />
-          <span>{label}</span>
+        <SidebarMenuButton isActive={isActive} asChild data-testid={`link-${item.titleKey}`}>
+          <Link
+            href={item.url}
+            aria-current={isActive ? "page" : undefined}
+            onClick={closeMobileNav}
+          >
+            <Icon className="w-4 h-4" aria-hidden />
+            <span title={label}>{label}</span>
+          </Link>
         </SidebarMenuButton>
       </SidebarMenuItem>
     );
@@ -281,7 +303,7 @@ export function AppSidebar() {
       <div className="shell-slide-in">
         {/* Spec 3.5: logo + wordmark only (no tagline); the company switcher sits directly
             under it for every user type. */}
-        <SidebarHeader className="space-y-5 px-4 pb-4 pt-6">
+        <SidebarHeader className="space-y-3 px-4 pb-3 pt-4 lg:space-y-5 lg:pb-4 lg:pt-6">
           <div className="flex items-center gap-3 px-1">
             <BrandMark size="md" />
             <ProductWordmark
@@ -293,52 +315,70 @@ export function AppSidebar() {
         </SidebarHeader>
       </div>
 
-      <SidebarContent ref={scrollRef} className="px-2.5" style={scrollFade}>
+      <SidebarContent
+        ref={scrollRef}
+        role="navigation"
+        aria-label={t["components.sidebarTitle"]}
+        className="overscroll-contain px-2.5"
+        style={scrollFade}
+      >
         {/* ── Client portal — simplified flat view ── */}
         {userType === "client" && (
           <>
-            <div className="px-3 pb-2.5 pt-7 text-caption font-medium text-sidebar-muted">
+            <div className="px-3 pb-2 pt-4 text-caption font-medium text-sidebar-muted">
               {t["shell.sidebarWorkspace"]}
             </div>
             <SidebarMenu className="px-1.5">
               <SidebarMenuItem>
                 <SidebarMenuButton
                   isActive={location === "/dashboard"}
-                  onClick={() => setLocation("/dashboard")}
+                  asChild
                   data-testid="link-dashboard"
                 >
-                  <LayoutDashboard className="w-4 h-4" />
-                  <span>{t.dashboard}</span>
+                  <Link
+                    href="/dashboard"
+                    aria-current={location === "/dashboard" ? "page" : undefined}
+                    onClick={closeMobileNav}
+                  >
+                    <LayoutDashboard className="w-4 h-4" aria-hidden />
+                    <span>{t.dashboard}</span>
+                  </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
 
-            <div className="px-3 pb-2.5 pt-7 text-caption font-medium text-sidebar-muted">
+            <div className="px-3 pb-2 pt-4 text-caption font-medium text-sidebar-muted">
               {t["shell.sidebarDocuments"]}
             </div>
             <SidebarMenu className="px-1.5">
               {CLIENT_PORTAL_DOCUMENT_ITEMS.map(renderClientPortalItem)}
             </SidebarMenu>
 
-            <div className="px-3 pb-2.5 pt-7 text-caption font-medium text-sidebar-muted">
+            <div className="px-3 pb-2 pt-4 text-caption font-medium text-sidebar-muted">
               {t.compliance ?? "Compliance"}
             </div>
             <SidebarMenu className="px-1.5">
               {CLIENT_PORTAL_COMPLIANCE_ITEMS.map(renderClientPortalItem)}
             </SidebarMenu>
 
-            <div className="px-3 pb-2.5 pt-7 text-caption font-medium text-sidebar-muted">
+            <div className="px-3 pb-2 pt-4 text-caption font-medium text-sidebar-muted">
               {t["shell.sidebarInsights"]}
             </div>
             <SidebarMenu className="px-1.5">
               <SidebarMenuItem>
                 <SidebarMenuButton
                   isActive={location === "/reports"}
-                  onClick={() => setLocation("/reports")}
+                  asChild
                   data-testid="link-reports"
                 >
-                  <BarChart3 className="w-4 h-4" />
-                  <span>{t.reports}</span>
+                  <Link
+                    href="/reports"
+                    aria-current={location === "/reports" ? "page" : undefined}
+                    onClick={closeMobileNav}
+                  >
+                    <BarChart3 className="w-4 h-4" aria-hidden />
+                    <span>{t.reports}</span>
+                  </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
@@ -350,23 +390,29 @@ export function AppSidebar() {
             userType must never strand the owner with an empty sidebar. */}
         {userType !== "client" && (
           <>
-            <div className="px-3 pb-2.5 pt-7 text-caption font-medium text-sidebar-muted">
+            <div className="px-3 pb-2 pt-4 text-caption font-medium text-sidebar-muted">
               {t["shell.sidebarOverview"]}
             </div>
             <SidebarMenu className="px-1.5">
               <SidebarMenuItem>
                 <SidebarMenuButton
                   isActive={location === "/dashboard"}
-                  onClick={() => setLocation("/dashboard")}
+                  asChild
                   data-testid="link-dashboard"
                 >
-                  <LayoutDashboard className="w-4 h-4" />
-                  <span>{t.dashboard}</span>
+                  <Link
+                    href="/dashboard"
+                    aria-current={location === "/dashboard" ? "page" : undefined}
+                    onClick={closeMobileNav}
+                  >
+                    <LayoutDashboard className="w-4 h-4" aria-hidden />
+                    <span>{t.dashboard}</span>
+                  </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
 
-            <div className="px-3 pb-2.5 pt-7 text-caption font-medium text-sidebar-muted">
+            <div className="px-3 pb-2 pt-4 text-caption font-medium text-sidebar-muted">
               {t["shell.sidebarOperations"]}
             </div>
             <SidebarMenu className="gap-1.5 px-1.5 pb-6">
@@ -376,7 +422,7 @@ export function AppSidebar() {
         )}
       </SidebarContent>
 
-      <SidebarFooter className="space-y-1 border-t border-sidebar-border px-3.5 py-4">
+      <SidebarFooter className="space-y-1 border-t border-sidebar-border px-3.5 py-2 lg:py-4">
         <button
           type="button"
           onClick={toggleLanguage}

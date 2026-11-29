@@ -48,7 +48,7 @@ export function AccountMenu() {
         <Button
           variant="ghost"
           size="icon"
-          className="ms-1 rounded-full"
+          className="size-11 shrink-0 rounded-full md:ms-1 md:size-10"
           data-testid="button-profile"
           aria-label={tt["shell.accountMenu"]}
           title={tt["shell.accountMenu"]}
@@ -61,7 +61,11 @@ export function AccountMenu() {
           </span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-60" data-testid="menu-account">
+      <DropdownMenuContent
+        align="end"
+        className="w-64 max-w-[var(--radix-dropdown-menu-content-available-width)]"
+        data-testid="menu-account"
+      >
         <DropdownMenuItem asChild>
           <Link href="/settings/company" data-testid="menu-account-profile">
             <Building2 aria-hidden />
@@ -100,7 +104,10 @@ export function AccountMenu() {
             <MessageSquare aria-hidden />
             <span className="flex min-w-0 flex-col">
               <span>{tt["shell.accountTalkToAccountant"]}</span>
-              <span className="text-caption text-muted-foreground" dir="ltr">
+              <span
+                className="text-start text-caption text-muted-foreground [overflow-wrap:anywhere]"
+                dir="ltr"
+              >
                 {SUPPORT_EMAIL}
               </span>
             </span>

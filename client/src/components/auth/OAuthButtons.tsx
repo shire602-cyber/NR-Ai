@@ -83,7 +83,7 @@ export function OAuthButtons({ nextPath }: { nextPath?: string } = {}) {
           </span>
         </div>
       </div>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-2">
         {providers.map((provider) => {
           const Icon = PROVIDER_ICONS[provider.id];
           return (
@@ -91,7 +91,7 @@ export function OAuthButtons({ nextPath }: { nextPath?: string } = {}) {
               key={provider.id}
               type="button"
               variant="outline"
-              className="h-11 w-full gap-2"
+              className="h-auto min-h-11 w-full gap-2 whitespace-normal text-center"
               disabled={pendingProvider !== null}
               onClick={() => startOAuth(provider.id)}
               data-testid={`button-oauth-${provider.id}`}

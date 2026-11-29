@@ -1,5 +1,15 @@
 import { Link } from "wouter";
-import { ArrowRight, CheckCircle2, Download, Receipt, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  Building2,
+  Calculator,
+  CheckCircle2,
+  Download,
+  FileText,
+  Landmark,
+  Receipt,
+  Sparkles,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -141,43 +151,54 @@ export default function DemoWorkspace() {
         </div>
       </header>
       <section className="mk-container mk-inner-section">
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 lg:grid-cols-4">
           {[
-            { key: "marketing.demoKpiReceivables", amount: 16275 },
-            { key: "marketing.demoKpiBankMatched", percent: 89 },
-            { key: "marketing.demoKpiVat", amount: 11100 },
-            { key: "marketing.demoKpiCt", amount: 7425 },
-          ].map(({ key, amount, percent }) => (
-            <StatCard
-              key={key}
-              label={t[key]}
-              value={
-                amount !== undefined ? (
-                  <Money amount={amount} />
-                ) : (
-                  <span className="money">{`${percent}%`}</span>
-                )
-              }
-            />
+            { key: "marketing.demoKpiReceivables", amount: 16275, icon: FileText },
+            { key: "marketing.demoKpiBankMatched", percent: 89, icon: Landmark },
+            { key: "marketing.demoKpiVat", amount: 11100, icon: Receipt },
+            { key: "marketing.demoKpiCt", amount: 7425, icon: Calculator },
+          ].map(({ key, amount, percent, icon: Icon }) => (
+            <div key={key} className="relative min-w-0 rounded-xl border bg-card shadow-sm">
+              <Icon
+                className="pointer-events-none absolute end-4 top-4 z-10 size-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <StatCard
+                className="border-0 bg-transparent shadow-none"
+                label={<span className="block whitespace-normal pe-5">{t[key]}</span>}
+                value={
+                  amount !== undefined ? (
+                    <Money amount={amount} />
+                  ) : (
+                    <span className="money">{`${percent}%`}</span>
+                  )
+                }
+              />
+            </div>
           ))}
         </div>
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-          <section className="rounded-xl border bg-card">
-            <div className="border-b p-4 sm:p-5">
+        <div className="mt-6 grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_280px]">
+          <section className="min-w-0 overflow-hidden rounded-2xl border bg-card shadow-sm">
+            <div className="border-b bg-surface-sunken p-4 sm:px-6 sm:py-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <p className="text-sm font-semibold" translate="no">
-                    {sampleCompany.name}
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    <span className="tabular-nums">
-                      {formatMessage(t["marketing.demoTrn"], {
-                        trn: sampleCompany.trn,
-                        period: sampleCompany.period,
-                      })}
-                    </span>
-                  </p>
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="grid size-10 shrink-0 place-items-center rounded-xl border bg-card text-primary">
+                    <Building2 className="size-5" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-base font-semibold" translate="no">
+                      {sampleCompany.name}
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      <span className="tabular-nums">
+                        {formatMessage(t["marketing.demoTrn"], {
+                          trn: sampleCompany.trn,
+                          period: sampleCompany.period,
+                        })}
+                      </span>
+                    </p>
+                  </div>
                 </div>
                 <Badge variant="outline" className="w-fit">
                   <T k="pageLabels.demoData" />
@@ -186,7 +207,7 @@ export default function DemoWorkspace() {
             </div>
 
             <Tabs defaultValue="invoices" className="p-4 sm:p-5">
-              <TabsList className="grid h-auto w-full grid-cols-2 gap-1 sm:grid-cols-4">
+              <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-xl p-1 sm:grid-cols-4 [&_[role=tab]]:min-h-11 [&_[role=tab]]:whitespace-normal [&_[role=tab]]:rounded-lg">
                 <TabsTrigger value="invoices">
                   <T k="pages.invoices" />
                 </TabsTrigger>
@@ -198,9 +219,9 @@ export default function DemoWorkspace() {
               </TabsList>
 
               <TabsContent value="invoices" className="mt-5 space-y-4">
-                <div className="hidden overflow-x-auto rounded-lg border md:block">
+                <div className="hidden overflow-x-auto rounded-xl border lg:block">
                   <Table>
-                    <TableHeader>
+                    <TableHeader className="bg-surface-sunken">
                       <TableRow>
                         <TableHead>
                           <T k="invoices.publicInvoice" />
@@ -223,7 +244,7 @@ export default function DemoWorkspace() {
                     <TableBody>
                       {invoices.map((invoice) => (
                         <TableRow key={invoice.number}>
-                          <TableCell className="whitespace-nowrap tabular-nums" dir="ltr">
+                          <TableCell className="whitespace-nowrap font-medium tabular-nums" dir="ltr" translate="no">
                             {invoice.number}
                           </TableCell>
                           <TableCell translate="no">{invoice.customer}</TableCell>
@@ -242,16 +263,16 @@ export default function DemoWorkspace() {
                     </TableBody>
                   </Table>
                 </div>
-                <div className="grid gap-3 md:hidden">
+                <div className="grid gap-3 lg:hidden">
                   {invoices.map((invoice) => (
                     <div key={invoice.number} className="rounded-lg border p-4">
                       <div className="flex items-start justify-between gap-3">
-                        <p className="min-w-0 truncate text-sm font-medium" translate="no">
+                        <p className="min-w-0 break-words text-sm font-medium" translate="no">
                           {invoice.customer}
                         </p>
                         <Money amount={invoice.total} className="text-sm font-semibold" />
                       </div>
-                      <div className="mt-2 flex items-center justify-between gap-3">
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                         <p className="text-xs text-muted-foreground">
                           <span dir="ltr" className="tabular-nums">
                             {invoice.number}
@@ -263,32 +284,39 @@ export default function DemoWorkspace() {
                           {statusLabel(invoice.status)}
                         </StatusBadge>
                       </div>
+                      <dl className="mt-3 flex items-center justify-between gap-3 border-t pt-2 text-xs">
+                        <dt className="text-muted-foreground">{t["marketing.demoColVat"]}</dt>
+                        <dd>
+                          <Money amount={invoice.vat} />
+                        </dd>
+                      </dl>
                     </div>
                   ))}
                 </div>
               </TabsContent>
 
               <TabsContent value="banking" className="mt-5 space-y-4">
-                <div className="rounded-lg border bg-warning-subtle p-4 text-warning-subtle-foreground">
+                <div className="rounded-lg border bg-surface-sunken p-4">
                   <div className="flex items-center gap-2">
                     <Sparkles className="h-4 w-4" aria-hidden="true" />
                     <p className="text-sm font-medium">
                       <T k="pageLabels.bankCsvStatementImport" />
                     </p>
                   </div>
-                  <p className="mt-1 text-sm">{t["marketing.bankBody"]}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">{t["marketing.bankBody"]}</p>
                 </div>
                 <div className="divide-hairline rounded-lg border">
                   {bankLines.map((line) => (
                     <div key={`${line.date}-${line.description}`} className="p-4">
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <div className="min-w-0">
-                          <p className="truncate font-medium" translate="no" dir="ltr">
+                          <p className="break-words font-medium" translate="no">
                             {line.description}
                           </p>
                           <p className="text-xs text-muted-foreground">
                             {formatDate(line.date, locale)}
-                            {" · "}
+                          </p>
+                          <p className="mt-1 text-sm">
                             {formatMessage(t["marketing.demoSuggestedMatch"], {
                               match: matchLabel(line.match),
                             })}
@@ -296,15 +324,16 @@ export default function DemoWorkspace() {
                         </div>
                         <Money amount={line.amount} tone="auto" className="font-semibold" />
                       </div>
-                      <div className="mt-3 flex items-center gap-3">
+                      <div className="mt-3 rounded-lg bg-surface-sunken px-3 py-2">
+                        <div className="mb-2 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                          <span>{t["marketing.demoConfidence"]}</span>
+                          <span className="money tabular-nums">{`${line.confidence}%`}</span>
+                        </div>
                         <Progress
                           value={line.confidence}
                           className="h-1.5"
                           aria-label={t["marketing.demoConfidence"]}
                         />
-                        <span className="money w-10 text-end text-xs text-muted-foreground">
-                          {`${line.confidence}%`}
-                        </span>
                       </div>
                     </div>
                   ))}
@@ -316,18 +345,32 @@ export default function DemoWorkspace() {
                   {vatRows.map((row) => (
                     <div
                       key={row.box}
-                      className="grid items-center gap-2 p-4 sm:grid-cols-[88px_minmax(0,1fr)_140px_140px]"
+                      className={`grid grid-cols-2 items-start gap-3 p-4 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)] ${row.amount === null ? "bg-surface-sunken" : ""}`}
                     >
-                      <Badge variant="outline" className="w-fit">
+                      <Badge variant="outline" className="col-start-1 row-start-1 w-fit">
                         {formatMessage(t["marketing.demoBox"], { box: row.box })}
                       </Badge>
-                      <p className="text-sm font-medium">{t[row.key]}</p>
-                      <p className="text-sm sm:text-end">
-                        {row.amount === null ? "" : <Money amount={row.amount} />}
+                      <p className="col-span-2 col-start-1 row-start-2 text-sm font-medium sm:col-span-1 sm:col-start-2 sm:row-start-1">
+                        {t[row.key]}
                       </p>
-                      <p className="text-sm font-semibold sm:text-end">
-                        <Money amount={row.vat} />
-                      </p>
+                      {row.amount !== null && (
+                        <dl className="col-start-1 row-start-3 text-sm sm:col-start-3 sm:row-start-1 sm:text-end">
+                          <dt className="text-xs text-muted-foreground">
+                            {locale === "ar" ? "المبلغ قبل الضريبة" : "Amount before VAT"}
+                          </dt>
+                          <dd className="mt-1">
+                            <Money amount={row.amount} />
+                          </dd>
+                        </dl>
+                      )}
+                      <dl className="col-start-2 row-start-3 text-end text-sm sm:col-start-4 sm:row-start-1">
+                        <dt className="text-xs text-muted-foreground">
+                          {t["marketing.demoColVat"]}
+                        </dt>
+                        <dd className="mt-1 font-semibold">
+                          <Money amount={row.vat} />
+                        </dd>
+                      </dl>
                     </div>
                   ))}
                 </div>
@@ -338,7 +381,7 @@ export default function DemoWorkspace() {
               </TabsContent>
 
               <TabsContent value="ct" className="mt-5">
-                <div className="grid gap-4 sm:grid-cols-3">
+                <div className="grid gap-3 md:grid-cols-3">
                   {[
                     ["marketing.demoCtRevenue", 612000],
                     ["marketing.demoCtExpenses", 154500],
@@ -346,7 +389,7 @@ export default function DemoWorkspace() {
                   ].map(([key, amount]) => (
                     <div key={key} className="rounded-lg border p-4">
                       <p className="text-small text-muted-foreground">{t[key as string]}</p>
-                      <p className="mt-1 text-h2 font-semibold">
+                      <p className="mt-1 text-lg font-semibold tabular-nums">
                         <Money amount={amount as number} />
                       </p>
                     </div>
@@ -362,28 +405,30 @@ export default function DemoWorkspace() {
             </Tabs>
           </section>
 
-          <aside className="space-y-4">
-            <Card>
+          <aside className="grid min-w-0 gap-4 md:grid-cols-2 xl:grid-cols-1">
+            <Card className="rounded-2xl shadow-sm">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <CheckCircle2 className="h-5 w-5 text-success" aria-hidden="true" />
                   <T k="pageLabels.launchChecklist" />
                 </CardTitle>
               </CardHeader>
-              <CardContent className="space-y-3">
-                {CHECKLIST.map((n) => (
-                  <div key={n} className="flex items-start gap-2 text-sm">
-                    <CheckCircle2
-                      className="mt-0.5 h-4 w-4 shrink-0 text-success"
-                      aria-hidden="true"
-                    />
-                    <span>{t[`marketing.demoCheck${n}`]}</span>
-                  </div>
-                ))}
+              <CardContent>
+                <ul className="divide-y">
+                  {CHECKLIST.map((n) => (
+                    <li key={n} className="flex items-start gap-3 py-3 text-sm first:pt-0 last:pb-0">
+                      <CheckCircle2
+                        className="mt-0.5 h-4 w-4 shrink-0 text-success"
+                        aria-hidden="true"
+                      />
+                      <span>{t[`marketing.demoCheck${n}`]}</span>
+                    </li>
+                  ))}
+                </ul>
               </CardContent>
             </Card>
 
-            <div className="mk-demo-cta rounded-xl p-5">
+            <div className="mk-demo-cta rounded-2xl p-5 shadow-sm">
               <Receipt className="h-6 w-6" aria-hidden="true" />
               <p className="mt-4 font-semibold">
                 <T k="pageLabels.wantYourOwnBooksInThisShape" />

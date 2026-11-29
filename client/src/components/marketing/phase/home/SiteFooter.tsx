@@ -86,7 +86,7 @@ export function SiteFooter({
 
   return (
     <footer id="footer" data-testid="section-footer" className="phase-footer mz-foot">
-      <div className="mz-foot-wrap">
+      <div className="phase-wrap mz-foot-wrap">
         <div className="mz-foot-brand">
           <Link className="phase-brand" href={base} translate="no">
             <BrandMark size="sm" />

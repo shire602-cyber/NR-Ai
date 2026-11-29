@@ -45,12 +45,36 @@ import { useAppSurface } from "@/lib/motion/surface";
 const PortalMotion = lazy(() => import("@/components/layout/PortalMotion"));
 
 const NAV_ITEMS = [
-  { labelKey: "shell.portalDashboard", href: "/client-portal/dashboard", icon: LayoutDashboard },
-  { labelKey: "shell.portalInvoices", href: "/client-portal/invoices", icon: FileText },
-  { labelKey: "shell.portalDocuments", href: "/client-portal/documents", icon: FolderOpen },
-  { labelKey: "shell.portalStatements", href: "/client-portal/statements", icon: BarChart2 },
-  { labelKey: "shell.portalMessages", href: "/client-portal/messages", icon: MessageSquare },
-  { labelKey: "portal.account.nav", href: "/client-portal/account", icon: UserRound },
+  {
+    labelKey: "shell.portalDashboard",
+    href: "/client-portal/dashboard",
+    icon: LayoutDashboard,
+  },
+  {
+    labelKey: "shell.portalInvoices",
+    href: "/client-portal/invoices",
+    icon: FileText,
+  },
+  {
+    labelKey: "shell.portalDocuments",
+    href: "/client-portal/documents",
+    icon: FolderOpen,
+  },
+  {
+    labelKey: "shell.portalStatements",
+    href: "/client-portal/statements",
+    icon: BarChart2,
+  },
+  {
+    labelKey: "shell.portalMessages",
+    href: "/client-portal/messages",
+    icon: MessageSquare,
+  },
+  {
+    labelKey: "portal.account.nav",
+    href: "/client-portal/account",
+    icon: UserRound,
+  },
 ];
 
 interface PortalAccountRow {
@@ -184,7 +208,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-canvas flex h-screen w-full bg-background supports-[height:100dvh]:h-dvh">
       {/* Sidebar (desktop) */}
-      <aside className="hidden w-60 flex-shrink-0 flex-col border-e border-border bg-sidebar/80 md:flex lg:w-64">
+      <aside className="hidden w-52 shrink-0 flex-col border-e border-border bg-sidebar/80 md:flex lg:w-64">
         {/* Company header */}
         <div className="border-b border-border px-5 py-6">
           <div className="flex items-center gap-3">
@@ -209,7 +233,10 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
         {removed ? (
           <div className="flex-1" />
         ) : (
-          <nav className="flex-1 space-y-1.5 px-3.5 py-6" aria-label={t["portal.doc.clientPortal"]}>
+          <nav
+            className="min-h-0 flex-1 space-y-1.5 overflow-y-auto overscroll-contain px-3.5 py-4"
+            aria-label={t["portal.doc.clientPortal"]}
+          >
             {NAV_ITEMS.map(({ labelKey, href, icon: Icon }) => {
               const label = t[labelKey];
               const active = location === href || location.startsWith(href + "/");
@@ -257,122 +284,124 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
       {/* Main content */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top bar */}
-        <header className="surface-glass relative z-10 flex h-header shrink-0 items-center justify-between gap-4 px-4 md:px-gutter">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="md:hidden">{companyMark}</div>
-            {/* Not a heading: each page's PageHeader owns the single h1. */}
-            <p className="truncate text-h3 text-foreground">
-              {/* On phones the supplier name shows once: here, or in the switcher when there are several. */}
-              <span
-                className={`truncate ${accounts.length > 1 ? "hidden" : "block md:hidden"}`}
-                dir="auto"
-                translate={company?.name ? "no" : undefined}
-                title={company?.name}
-              >
-                {companyName}
-              </span>
-              {!removed && <span className="hidden md:inline">{title}</span>}
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-3">
-            <Suspense fallback={null}>
-              <PortalMotion />
-            </Suspense>
-            {/* While access is removed the brand already reads "Client portal": show it once. */}
-            {!removed && (
-              <span className="hidden max-w-[280px] truncate text-caption text-muted-foreground sm:inline">
-                {company?.firmName ? (
-                  <>
-                    <bdi translate="no">{company.firmName}</bdi> · {t["portal.doc.clientPortal"]}
-                  </>
-                ) : (
-                  t["portal.doc.clientPortal"]
-                )}
-              </span>
-            )}
-            {company && accounts.length > 1 && (
+        <header className="surface-glass relative z-10 shrink-0">
+          <div className="mx-auto flex min-h-header w-full max-w-[var(--content-max)] items-center justify-between gap-2 px-[var(--page-gutter)]">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="md:hidden">{companyMark}</div>
+              {/* Not a heading: each page's PageHeader owns the single h1. */}
+              <p className="truncate text-h3 text-foreground">
+                {/* On phones the supplier name shows once: here, or in the switcher when there are several. */}
+                <span
+                  className={`truncate ${accounts.length > 1 ? "hidden" : "block md:hidden"}`}
+                  dir="auto"
+                  translate={company?.name ? "no" : undefined}
+                  title={company?.name}
+                >
+                  {companyName}
+                </span>
+                {!removed && <span className="hidden md:inline">{title}</span>}
+              </p>
+            </div>
+            <div className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-2">
+              <Suspense fallback={null}>
+                <PortalMotion />
+              </Suspense>
+              {/* While access is removed the brand already reads "Client portal": show it once. */}
+              {!removed && (
+                <span className="hidden max-w-48 truncate text-caption text-muted-foreground lg:inline xl:max-w-64">
+                  {company?.firmName ? (
+                    <>
+                      <bdi translate="no">{company.firmName}</bdi> · {t["portal.doc.clientPortal"]}
+                    </>
+                  ) : (
+                    t["portal.doc.clientPortal"]
+                  )}
+                </span>
+              )}
+              {company && accounts.length > 1 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="min-h-11 max-w-[clamp(6rem,42vw,12rem)] gap-1.5 md:min-h-9"
+                      // WCAG 2.5.3: the accessible name contains the visible supplier name.
+                      aria-label={`${company.name}, ${t["portal.switcher.label"]}`}
+                      data-testid="portal-supplier-switcher"
+                    >
+                      <span
+                        className="min-w-0 truncate"
+                        dir="auto"
+                        translate="no"
+                        title={company.name}
+                      >
+                        {company.name}
+                      </span>
+                      <ChevronsUpDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-60 max-w-[calc(100vw-2rem)]">
+                    <DropdownMenuLabel>{t["portal.switcher.title"]}</DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    {accounts.map((a) => (
+                      <DropdownMenuItem key={a.id} onSelect={() => switchSupplier(a.id)}>
+                        <span
+                          className="min-w-0 flex-1 truncate"
+                          dir="auto"
+                          translate="no"
+                          title={a.company.name}
+                        >
+                          {a.company.name}
+                        </span>
+                        {a.id === selection && <Check className="h-4 w-4" aria-hidden />}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
-                    variant="outline"
-                    size="sm"
-                    className="max-w-[clamp(6rem,32vw,10rem)] gap-1.5"
-                    // WCAG 2.5.3: the accessible name contains the visible supplier name.
-                    aria-label={`${company.name}, ${t["portal.switcher.label"]}`}
-                    data-testid="portal-supplier-switcher"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-11 shrink-0 text-muted-foreground md:size-9"
+                    aria-label={t["portal.doc.account"]}
+                    data-testid="portal-account-menu"
                   >
-                    <span
-                      className="min-w-0 truncate"
-                      dir="auto"
-                      translate="no"
-                      title={company.name}
-                    >
-                      {company.name}
-                    </span>
-                    <ChevronsUpDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <UserRound aria-hidden />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-60 max-w-[calc(100vw-2rem)]">
-                  <DropdownMenuLabel>{t["portal.switcher.title"]}</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  {accounts.map((a) => (
-                    <DropdownMenuItem key={a.id} onSelect={() => switchSupplier(a.id)}>
-                      <span
-                        className="min-w-0 flex-1 truncate"
+                <DropdownMenuContent align="end" className="w-56 max-w-[calc(100vw-2rem)]">
+                  {customerName && (
+                    <>
+                      <DropdownMenuLabel
+                        className="truncate font-medium"
                         dir="auto"
                         translate="no"
-                        title={a.company.name}
+                        title={customerName}
                       >
-                        {a.company.name}
-                      </span>
-                      {a.id === selection && <Check className="h-4 w-4" aria-hidden />}
-                    </DropdownMenuItem>
-                  ))}
+                        {customerName}
+                      </DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
+                  <DropdownMenuItem onSelect={() => navigate("/client-portal/account")}>
+                    <UserRound className="h-4 w-4" aria-hidden />
+                    {t["portal.account.nav"]}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setLocale(locale === "en" ? "ar" : "en")}>
+                    <Languages className="h-4 w-4" aria-hidden />
+                    <span lang={locale === "en" ? "ar" : "en"}>
+                      {locale === "en" ? "العربية" : "English"}
+                    </span>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={handleLogout} data-testid="portal-sign-out">
+                    <LogOut className="h-4 w-4" aria-hidden />
+                    {t["portal.doc.signOut"]}
+                  </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
-            )}
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground"
-                  aria-label={t["portal.doc.account"]}
-                  data-testid="portal-account-menu"
-                >
-                  <UserRound aria-hidden />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56 max-w-[calc(100vw-2rem)]">
-                {customerName && (
-                  <>
-                    <DropdownMenuLabel
-                      className="truncate font-medium"
-                      dir="auto"
-                      translate="no"
-                      title={customerName}
-                    >
-                      {customerName}
-                    </DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                  </>
-                )}
-                <DropdownMenuItem onSelect={() => navigate("/client-portal/account")}>
-                  <UserRound className="h-4 w-4" aria-hidden />
-                  {t["portal.account.nav"]}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => setLocale(locale === "en" ? "ar" : "en")}>
-                  <Languages className="h-4 w-4" aria-hidden />
-                  <span lang={locale === "en" ? "ar" : "en"}>
-                    {locale === "en" ? "العربية" : "English"}
-                  </span>
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={handleLogout} data-testid="portal-sign-out">
-                  <LogOut className="h-4 w-4" aria-hidden />
-                  {t["portal.doc.signOut"]}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            </div>
           </div>
         </header>
 
@@ -380,7 +409,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
         {!removed && (
           <nav
             ref={mobileNav}
-            className={`flex min-w-0 shrink-0 snap-x snap-proximity gap-1.5 overflow-x-auto border-b border-border bg-background/70 px-3 py-2 [scrollbar-width:none] md:hidden`}
+            className="flex min-w-0 shrink-0 snap-x snap-proximity gap-1.5 overflow-x-auto overscroll-x-contain border-b border-border bg-background/70 px-[var(--page-gutter)] py-2 [scroll-padding-inline:var(--page-gutter)] [scrollbar-width:none] md:hidden"
             aria-label={t["portal.doc.clientPortal"]}
             style={mobileNavFade}
           >
@@ -404,7 +433,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
           </nav>
         )}
 
-        <main className="flex-1 overflow-auto">
+        <main className="min-h-0 min-w-0 flex-1 overflow-auto">
           <div className="page-container">
             {removed ? (
               <div className="mx-auto max-w-md py-16" data-testid="portal-access-removed">
