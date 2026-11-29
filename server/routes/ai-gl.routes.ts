@@ -49,7 +49,7 @@ export function registerAIGLRoutes(app: Express) {
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       let query = `
@@ -106,7 +106,7 @@ export function registerAIGLRoutes(app: Express) {
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       const result = await processUserFeedback(id, "accept", userId, undefined, companyId);
@@ -137,7 +137,7 @@ export function registerAIGLRoutes(app: Express) {
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       const result = await processUserFeedback(id, "reject", userId, undefined, companyId);
@@ -177,7 +177,7 @@ export function registerAIGLRoutes(app: Express) {
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       const result = await processUserFeedback(id, "correct", userId, accountId, companyId);
@@ -210,7 +210,7 @@ export function registerAIGLRoutes(app: Express) {
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       log.info({ companyId, userId }, "Manual AI GL scan triggered");
@@ -254,7 +254,7 @@ export function registerAIGLRoutes(app: Express) {
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
       if (!hasAccess) {
-        return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+        return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
       const stats = await getAIGLStats(companyId);

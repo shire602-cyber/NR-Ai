@@ -581,6 +581,9 @@ export function computeOperationsComparisonFigures({
     comparisonPreviousProfitLoss?.totalRevenue ?? 0,
     comparisonPreviousProfitLoss?.totalExpenses ?? 0
   );
+  // Mixed-currency fallback totals are withheld; the consolidated rows are then left out.
+  const consolidatedTotalsWithheld =
+    !serverGroupConsolidation && consolidatedStatementsReport.totalsTranslated === false;
   const consolidatedMetricSource = serverGroupConsolidation
     ? {
         label: "Consolidated",
@@ -593,17 +596,19 @@ export function computeOperationsComparisonFigures({
         previousNetProfit: serverGroupConsolidation.previousNetProfit,
         reviewCount:
           consolidatedStatementsReport.reviewCount + serverGroupConsolidation.warningCount,
+        withheld: false,
       }
     : {
         label: "Roll-up",
-        currency: "AED",
-        currentRevenue: consolidatedStatementsReport.currentComparisonRevenue,
-        previousRevenue: consolidatedStatementsReport.previousRevenue,
-        currentExpenses: consolidatedStatementsReport.currentComparisonExpenses,
-        previousExpenses: consolidatedStatementsReport.previousExpenses,
-        currentNetProfit: consolidatedStatementsReport.currentComparisonNetProfit,
-        previousNetProfit: consolidatedStatementsReport.previousNetProfit,
+        currency: consolidatedStatementsReport.currency,
+        currentRevenue: consolidatedStatementsReport.currentComparisonRevenue ?? 0,
+        previousRevenue: consolidatedStatementsReport.previousRevenue ?? 0,
+        currentExpenses: consolidatedStatementsReport.currentComparisonExpenses ?? 0,
+        previousExpenses: consolidatedStatementsReport.previousExpenses ?? 0,
+        currentNetProfit: consolidatedStatementsReport.currentComparisonNetProfit ?? 0,
+        previousNetProfit: consolidatedStatementsReport.previousNetProfit ?? 0,
         reviewCount: consolidatedStatementsReport.reviewCount,
+        withheld: consolidatedTotalsWithheld,
       };
   const currentConsolidatedMargin = ratioPercent(
     consolidatedMetricSource.currentNetProfit,

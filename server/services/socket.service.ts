@@ -1,8 +1,10 @@
 import { Server as SocketServer } from "socket.io";
 import type { Server as HttpServer } from "http";
-import jwt from "jsonwebtoken";
+import type { Request } from "express";
 import { getEnv, isProduction } from "../config/env";
 import { storage } from "../storage";
+import { authenticateAccessToken } from "../middleware/auth";
+import { getAccessTokenFromRequest } from "./auth-cookies.service";
 import { createLogger } from "../config/logger";
 import type { InsertNotification, Notification } from "../../shared/schema";
 import { withNotificationCopy } from "../../shared/server-copy";
@@ -58,25 +60,25 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
   });
 
   io.use(async (socket, next) => {
+    // Same credential order as HTTP (httpOnly cookie, then Bearer), plus the
+    // explicit handshake auth token for non-browser clients.
+    const authToken = (socket.handshake.auth as Record<string, unknown> | undefined)?.token;
     const rawToken =
-      (socket.handshake.auth as Record<string, string>).token ||
-      socket.handshake.headers.authorization?.replace("Bearer ", "");
+      getAccessTokenFromRequest(socket.request as Request) ||
+      (typeof authToken === "string" && authToken ? authToken : null) ||
+      socket.handshake.headers.authorization?.replace(/^Bearer /, "") ||
+      null;
 
     if (!rawToken) {
       return next(new Error("Authentication required"));
     }
 
-    try {
-      const decoded = jwt.verify(rawToken, getEnv().JWT_SECRET) as { userId: string };
-      const user = await storage.getUser(decoded.userId);
-      if (!user) {
-        return next(new Error("User not found"));
-      }
-      socket.data.userId = user.id;
-      next();
-    } catch {
-      next(new Error("Invalid token"));
+    const result = await authenticateAccessToken(rawToken);
+    if ("code" in result) {
+      return next(new Error(result.code === "USER_NOT_FOUND" ? "User not found" : "Invalid token"));
     }
+    socket.data.userId = result.user.id;
+    next();
   });
 
   io.on("connection", (socket) => {
