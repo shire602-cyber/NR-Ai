@@ -19,9 +19,15 @@ export function registerSocketServer(server: DisconnectableServer | null): void 
 
 export const userRoom = (userId: string) => `user:${userId}`;
 export const sessionRoom = (sessionId: string) => `session:${sessionId}`;
+/** Keyed on the access token hash (tokens carry no jti), so a logout without a sid still reaches the socket. */
+export const tokenRoom = (tokenHash: string) => `token:${tokenHash}`;
 
 export function disconnectUserSockets(userId: string): void {
   target?.in(userRoom(userId)).disconnectSockets(true);
+}
+
+export function disconnectTokenSockets(tokenHash: string): void {
+  target?.in(tokenRoom(tokenHash)).disconnectSockets(true);
 }
 
 export function disconnectSessionSockets(sessionId: string): void {

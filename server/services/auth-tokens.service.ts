@@ -11,7 +11,11 @@ import {
   users,
 } from "../../shared/schema";
 import { createLogger } from "../config/logger";
-import { disconnectSessionSockets, disconnectUserSockets } from "./socket-revocation";
+import {
+  disconnectSessionSockets,
+  disconnectTokenSockets,
+  disconnectUserSockets,
+} from "./socket-revocation";
 
 const log = createLogger("auth-tokens");
 
@@ -45,6 +49,7 @@ export async function blacklistToken(token: string): Promise<void> {
   const tokenHash = hashToken(token);
   const expiresAt = getTokenExpiry(token);
   await db.insert(tokenBlacklist).values({ tokenHash, expiresAt }).onConflictDoNothing();
+  disconnectTokenSockets(tokenHash);
 }
 
 export async function isTokenBlacklisted(token: string): Promise<boolean> {
@@ -273,7 +278,6 @@ export async function revokeAllUserTokens(userId: string): Promise<number> {
     .set({ tokenVersion: sql`${users.tokenVersion} + 1` })
     .where(eq(users.id, userId))
     .returning({ tokenVersion: users.tokenVersion });
-  await revokeAllRefreshSessions(userId);
-  disconnectUserSockets(userId);
+  await revokeAllRefreshSessions(userId); // also disconnects user:<id>
   return row?.tokenVersion ?? 0;
 }

@@ -70,8 +70,23 @@ export function useNotifications(): UseNotificationsReturn {
 
       socketRef.current = socket;
 
-      socket.on("connect", () => setIsConnected(true));
-      socket.on("disconnect", () => setIsConnected(false));
+      // socket.io-client never reconnects after a server-side disconnect (token expiry,
+      // password change). Retry once; the handshake re-validates the cookie, so a revoked
+      // client gets connect_error and stops. The flag resets only after a good connect.
+      let retried = false;
+      socket.on("connect", () => {
+        retried = false;
+        setIsConnected(true);
+      });
+      socket.on("disconnect", (reason) => {
+        setIsConnected(false);
+        if (reason === "io server disconnect" && !retried && !cancelled) {
+          retried = true;
+          setTimeout(() => {
+            if (!cancelled) socket.connect();
+          }, 1000);
+        }
+      });
 
       socket.on("notification:new", (notification: AppNotification) => {
         setNotifications((prev) => [notification, ...prev]);

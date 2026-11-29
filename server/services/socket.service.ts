@@ -6,7 +6,8 @@ import { storage } from "../storage";
 import jwt from "jsonwebtoken";
 import { authenticateAccessToken } from "../middleware/auth";
 import { resolveAllowedOrigins } from "../middleware/security";
-import { registerSocketServer, sessionRoom, userRoom } from "./socket-revocation";
+import { registerSocketServer, sessionRoom, tokenRoom, userRoom } from "./socket-revocation";
+import { hashToken } from "./auth-tokens.service";
 import { getAccessTokenFromRequest } from "./auth-cookies.service";
 import { createLogger } from "../config/logger";
 import type { InsertNotification, Notification } from "../../shared/schema";
@@ -65,6 +66,13 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
       // authenticateAccessToken has verified the signature; read exp only.
       const exp = (jwt.decode(rawToken) as { exp?: number } | null)?.exp;
       socket.data.expiresAtMs = typeof exp === "number" ? exp * 1000 : null;
+      // Join the revoke rooms before the final re-check: a revoke that lands
+      // after the first check either disconnects these rooms or fails the re-check.
+      socket.join(userRoom(result.user.id));
+      if (result.sessionId) socket.join(sessionRoom(result.sessionId));
+      socket.join(tokenRoom(hashToken(rawToken)));
+      const again = await authenticateAccessToken(rawToken);
+      if ("code" in again) return next(new Error("Invalid token"));
       next();
     } catch (error) {
       log.error({ error }, "Socket authentication failed");
@@ -74,13 +82,11 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
 
   io.on("connection", (socket) => {
     const userId = socket.data.userId as string;
-    const sessionId = socket.data.sessionId as string | null | undefined;
-    socket.join(userRoom(userId));
-    if (sessionId) socket.join(sessionRoom(sessionId));
     log.debug({ userId }, "WebSocket client connected");
 
     // The credential was accepted at the handshake only; end the socket when
-    // the access token it used expires (the client reconnects with a fresh one).
+    // the access token it used expires. socket.io-client does not reconnect after a
+    // server-side disconnect; useNotifications calls connect() once to pick up a fresh cookie.
     let expiryTimer: NodeJS.Timeout | null = null;
     const expiresAtMs = socket.data.expiresAtMs as number | null | undefined;
     if (expiresAtMs) {

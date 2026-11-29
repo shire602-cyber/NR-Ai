@@ -163,6 +163,21 @@ describe("T-078 socket hardening", () => {
     const { revokeRefreshSession } = await import("../../server/services/auth-tokens.service");
     await revokeRefreshSession(sid, { userId: t.user.id });
     expect(await gone).toBe("io server disconnect");
+    expect((await attempt({ cookie: await cookieFor(t.token) })).ok).toBe(false);
+  });
+
+  it("disconnects a socket whose token has no sid when the token is blacklisted", async () => {
+    const t = await h.createTenant();
+    const noSid = jwt.sign({ userId: t.user.id, type: "access", tv: 0 }, process.env.JWT_SECRET!, {
+      expiresIn: 600,
+    });
+    const r = await attempt({ token: noSid });
+    expect(r.ok).toBe(true);
+    const gone = new Promise<string>((resolve) => r.socket.on("disconnect", resolve));
+    const { blacklistToken } = await import("../../server/services/auth-tokens.service");
+    await blacklistToken(noSid);
+    expect(await gone).toBe("io server disconnect");
+    expect((await attempt({ token: noSid })).ok).toBe(false);
   });
 
   it("disconnects every socket of a user on a tokenVersion bump", async () => {
@@ -175,6 +190,8 @@ describe("T-078 socket hardening", () => {
     const { revokeAllUserTokens } = await import("../../server/services/auth-tokens.service");
     await revokeAllUserTokens(t.user.id);
     expect(await both).toEqual(["io server disconnect", "io server disconnect"]);
+    expect((await attempt({ cookie: await cookieFor(t.token) })).ok).toBe(false);
+    expect((await attempt({ token: t.token })).ok).toBe(false);
   });
 
   it("disconnects a socket when its access token expires", async () => {
