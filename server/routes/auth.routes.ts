@@ -80,6 +80,7 @@ import {
   signupPlanFields,
   type SignupPlanChoice,
 } from "../../shared/validators/plans";
+import { recordSignupReferral } from "../services/referral-signup";
 import { freezeTrialEnd, recordPlanChoice } from "../services/billing/plan-choice";
 import { getCapability } from "../../shared/capabilities";
 import type { User } from "../../shared/schema";
@@ -439,6 +440,8 @@ const registerBodySchema = z.object({
   locale: z.enum(["en", "ar"]).optional(),
   /** Cloudflare Turnstile token; required only when TURNSTILE_SECRET_KEY is set. */
   captchaToken: z.string().max(4096).optional(),
+  /** T-028: `?ref=` code carried from the register page; validated server-side, never trusted. */
+  referralCode: z.string().trim().max(64).optional(),
   /** STEP4: plan chosen on the sign-up plan step (recorded for after the trial, never a gate). */
   ...signupPlanFields,
 });
@@ -623,7 +626,8 @@ export function registerAuthRoutes(app: Express): void {
     "/auth/register",
     strictBody(registerBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const { captchaToken, plan, billingCycle, planSource, ...body } = req.body as RegisterBody;
+      const { captchaToken, plan, billingCycle, planSource, referralCode, ...body } =
+        req.body as RegisterBody;
       const captcha = await verifyCaptcha(captchaToken, clientIp(req));
       if (!captcha.ok) return captchaFailure(res, captcha.reason);
       // Checked before the account lookup so the answer never depends on the email.
@@ -695,6 +699,8 @@ export function registerAuthRoutes(app: Express): void {
           { userId: user.id, req }
         );
       }
+
+      await recordSignupReferral(referralCode, { id: user.id, email: user.email });
 
       const mail = await sendVerificationEmail({ id: user.id, email: user.email, name: user.name });
       await auditSecurityEvent(req, "auth.register", user.id, {
