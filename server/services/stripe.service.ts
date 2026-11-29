@@ -794,7 +794,10 @@ export async function recordPaidSubscriptionInvoice(invoice: {
       WHERE company_id = $1`,
     [sub.company_id]
   );
-  await recordReferralConversion(sub.company_id, { stripeInvoiceId: invoice.id });
+  // A zero-total invoice (trial start) is not a paid conversion.
+  if (invoice.total > 0) {
+    await recordReferralConversion(sub.company_id, { stripeInvoiceId: invoice.id });
+  }
   return { companyId: sub.company_id, invoiceNumber };
 }
 
@@ -963,9 +966,9 @@ async function pendingReferralForCompany(
         AND NOT EXISTS (
           SELECT 1 FROM billing_documents bd
            WHERE bd.company_id = $1 AND bd.kind = 'invoice' AND bd.status = 'paid'
-             AND bd.paid_at <= r.created_at
+             AND COALESCE(bd.paid_at, bd.issued_at) <= r.created_at
              AND ($2::text IS NULL OR bd.stripe_invoice_id IS DISTINCT FROM $2::text))
-      ORDER BY (r.referee_id = u.id) DESC, r.created_at ASC LIMIT 1`,
+      ORDER BY (r.referee_id IS NOT NULL) DESC, r.created_at ASC LIMIT 1`,
     [companyId, currentInvoiceId]
   );
   return rows[0] ?? null;

@@ -219,7 +219,10 @@ describe("T-029 referral payout bounds", () => {
       [companyId, `MUH-T029-${uniq()}`, stripeId, paidAt]
     );
   const track = (as: ApiClient, code: string) => as.post(`/api/referral/track-signup`, { code });
-  const credits = () => h.sql(`SELECT 1 FROM billing_credits`);
+  const creditsFor = (referralId: string) =>
+    h.sql(`SELECT 1 FROM billing_credits WHERE referral_id = $1`, [referralId]);
+  const referralOf = async (refereeId: string) =>
+    (await h.sql(`SELECT id FROM referrals WHERE referee_id = $1`, [refereeId]))[0].id as string;
 
   async function customerWithCode() {
     const t = await h.createTenant({ emailVerified: true });
@@ -241,7 +244,13 @@ describe("T-029 referral payout bounds", () => {
     await paidInvoice(b.t.company.id, inB, "2021-01-01 00:00:00");
     expect(await recordReferralConversion(a.t.company.id, { stripeInvoiceId: inA })).toBeNull();
     expect(await recordReferralConversion(b.t.company.id, { stripeInvoiceId: inB })).toBeNull();
-    expect(await credits()).toHaveLength(0);
+    for (const t of [a.t, b.t]) {
+      const [r] = await h.sql(`SELECT id, status FROM referrals WHERE referee_id = $1`, [
+        t.user.id,
+      ]);
+      expect(r.status).not.toBe("rewarded");
+      expect(await creditsFor(r.id)).toHaveLength(0);
+    }
   });
 
   it("a genuine signup whose first paid invoice follows the referral is rewarded once only", async () => {
@@ -253,13 +262,14 @@ describe("T-029 referral payout bounds", () => {
     await paidInvoice(referee.company.id, first, "2099-01-01 00:00:00");
     const res = await recordReferralConversion(referee.company.id, { stripeInvoiceId: first });
     expect(res?.credits).toBeGreaterThan(0);
-    const n = (await credits()).length;
+    const rid = await referralOf(referee.user.id);
+    const n = (await creditsFor(rid)).length;
     const second = `in_second_${uniq()}`;
     await paidInvoice(referee.company.id, second, "2099-02-01 00:00:00");
     expect(
       await recordReferralConversion(referee.company.id, { stripeInvoiceId: second })
     ).toBeNull();
-    expect(await credits()).toHaveLength(n);
+    expect(await creditsFor(rid)).toHaveLength(n);
   });
 
   it("a legacy email-only row loses to a referee_id row, and unverified -> rewarded bumps total_referrals", async () => {
@@ -286,7 +296,10 @@ describe("T-029 referral payout bounds", () => {
     await paidInvoice(referee.company.id, inv, "2099-01-01 00:00:00");
     const res = await recordReferralConversion(referee.company.id, { stripeInvoiceId: inv });
     expect(res).not.toBeNull();
-    const rewarded = await h.sql(`SELECT referrer_id FROM referrals WHERE status = 'rewarded'`);
+    const rewarded = await h.sql(
+      `SELECT referrer_id FROM referrals WHERE status = 'rewarded' AND lower(referee_email) = $1`,
+      [referee.email.toLowerCase()]
+    );
     expect(rewarded.map((r) => r.referrer_id)).toEqual([real.t.user.id]);
     const [c] = await h.sql(
       `SELECT total_referrals, successful_referrals FROM referral_codes WHERE id = $1`,
@@ -300,7 +313,12 @@ describe("T-029 referral payout bounds", () => {
     const ref = await customerWithCode();
     const referee = await h.createTenant({ emailVerified: false });
     expect((await track(referee.as, ref.code)).status).toBe(200);
-    expect(await h.sql(`SELECT 1 FROM referrals WHERE status = 'unverified'`)).toHaveLength(1);
+    const own = (status: string) =>
+      h.sql(`SELECT 1 FROM referrals WHERE status = $1 AND referee_id = $2`, [
+        status,
+        referee.user.id,
+      ]);
+    expect(await own("unverified")).toHaveLength(1);
     const { markOAuthLogin } = await import("../../server/services/oauth.service");
     const profile = {
       provider: "google",
@@ -313,6 +331,37 @@ describe("T-029 referral payout bounds", () => {
     };
     // Shape follows OAuthIdentityProfile; a type mismatch here is a test bug, not a product one.
     await markOAuthLogin(referee.user.id, profile as never);
-    expect(await h.sql(`SELECT 1 FROM referrals WHERE status = 'pending'`)).toHaveLength(1);
+    expect(await own("pending")).toHaveLength(1);
+  });
+
+  it("a zero-total paid invoice (trial start) pays no referral credit", async () => {
+    const { recordPaidSubscriptionInvoice } = await import("../../server/services/stripe.service");
+    const ref = await customerWithCode();
+    const referee = await h.createTenant({ emailVerified: true });
+    expect((await track(referee.as, ref.code)).status).toBe(200);
+    const customer = `cus_${uniq()}`;
+    const upd = await h.sql(
+      `UPDATE subscriptions SET stripe_customer_id = $2 WHERE company_id = $1 RETURNING id`,
+      [referee.company.id, customer]
+    );
+    if (upd.length === 0) {
+      await h.sql(
+        `INSERT INTO subscriptions (company_id, plan_id, plan_name, current_period_start,
+            current_period_end, stripe_customer_id)
+         VALUES ($1, 'starter', 'Starter', now(), now() + interval '30 days', $2)`,
+        [referee.company.id, customer]
+      );
+    }
+    const rid = await referralOf(referee.user.id);
+    await recordPaidSubscriptionInvoice({
+      id: `in_zero_${uniq()}`,
+      customer,
+      total: 0,
+      currency: "aed",
+    });
+    expect(await creditsFor(rid)).toHaveLength(0);
+    expect((await h.sql(`SELECT status FROM referrals WHERE id = $1`, [rid]))[0].status).not.toBe(
+      "rewarded"
+    );
   });
 });
