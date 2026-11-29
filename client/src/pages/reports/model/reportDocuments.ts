@@ -400,8 +400,14 @@ export function buildDepreciationScheduleReport(
 export function buildConsolidatedStatementsReport(
   sources: ConsolidatedCompanyStatementSource[],
   periodLabel: string,
-  currency = "AED"
+  defaultCurrency = "AED"
 ): ConsolidatedStatementsReport {
+  // One shared base currency is used as is (two USD companies sum in USD); different currencies
+  // are never added (the client has no tenant-scoped FX), so the totals are withheld.
+  const distinctCurrencies = new Set(
+    sources.filter((source) => !source.error).map((source) => source.baseCurrency)
+  );
+  const currency = distinctCurrencies.size === 1 ? [...distinctCurrencies][0] : defaultCurrency;
   const rows = sources
     .map((source) => {
       const revenue = roundReportAmount(source.profitLoss?.totalRevenue ?? 0);
@@ -430,7 +436,7 @@ export function buildConsolidatedStatementsReport(
       const equity = roundReportAmount(source.balanceSheet?.totalEquity ?? 0);
       const balanceDifference = roundReportAmount(assets - liabilities - equity);
       const isBalanced = Math.abs(balanceDifference) < 0.01;
-      const isMultiCurrency = source.baseCurrency !== currency;
+      const isMultiCurrency = distinctCurrencies.size > 1 && source.baseCurrency !== currency;
       const reviewReasons: string[] = [];
       let status: ConsolidatedStatementStatus = "included";
 
@@ -440,7 +446,9 @@ export function buildConsolidatedStatementsReport(
       } else {
         if (!isBalanced) {
           status = "unbalanced";
-          reviewReasons.push(`${currency} ${balanceDifference.toFixed(2)} balance difference.`);
+          reviewReasons.push(
+            `${source.baseCurrency} ${balanceDifference.toFixed(2)} balance difference.`
+          );
         }
         if (isMultiCurrency) {
           if (status === "included") status = "multi_currency";
@@ -485,7 +493,10 @@ export function buildConsolidatedStatementsReport(
   const loadedRows = rows.filter((row) => row.status !== "failed");
   const failedEntityCount = rows.length - loadedRows.length;
   const unbalancedEntityCount = loadedRows.filter((row) => !row.isBalanced).length;
-  const multiCurrencyEntityCount = loadedRows.filter((row) => row.baseCurrency !== currency).length;
+  const multiCurrencyEntityCount =
+    distinctCurrencies.size > 1
+      ? loadedRows.filter((row) => row.baseCurrency !== currency).length
+      : 0;
   const singleEntityOnly = rows.length === 1;
   const reviewCount =
     failedEntityCount +
@@ -495,9 +506,11 @@ export function buildConsolidatedStatementsReport(
 
   // Client fallback has no FX translation (rates are tenant-scoped, server-side only), so mixed
   // currencies are never added together; the per-entity rows stay and the totals are withheld.
-  const totalsTranslated = multiCurrencyEntityCount === 0;
-  const sumRows = (pick: (row: (typeof loadedRows)[number]) => number) =>
-    totalsTranslated ? roundReportAmount(loadedRows.reduce((sum, row) => sum + pick(row), 0)) : 0;
+  const totalsTranslated = distinctCurrencies.size <= 1;
+  const sumRows = (pick: (row: (typeof loadedRows)[number]) => number): number | null =>
+    totalsTranslated
+      ? roundReportAmount(loadedRows.reduce((sum, row) => sum + pick(row), 0))
+      : null;
   const totalRevenue = sumRows((row) => row.revenue);
   const totalExpenses = sumRows((row) => row.expenses);
   const netProfit = sumRows((row) => row.netProfit);
@@ -510,7 +523,10 @@ export function buildConsolidatedStatementsReport(
   const totalAssets = sumRows((row) => row.assets);
   const totalLiabilities = sumRows((row) => row.liabilities);
   const totalEquity = sumRows((row) => row.equity);
-  const balanceDifference = roundReportAmount(totalAssets - totalLiabilities - totalEquity);
+  const balanceDifference =
+    totalAssets === null || totalLiabilities === null || totalEquity === null
+      ? null
+      : roundReportAmount(totalAssets - totalLiabilities - totalEquity);
 
   return {
     periodLabel,
