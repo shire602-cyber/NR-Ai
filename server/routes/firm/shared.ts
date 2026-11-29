@@ -14,6 +14,7 @@ import {
   normalizeClientServices,
 } from "@shared/client-services";
 import type { Request, Response } from "express";
+import { calendarDateKey, uaeToday } from "@shared/uae-date";
 import {
   type VatCohort,
   vatCohortFromPeriodStart,
@@ -240,11 +241,12 @@ export type BookkeeperQueueItem = {
   blockers: string[];
 };
 
+/** Whole Dubai calendar days from Dubai today to a stored due date's business day (due today = 0). */
 export function daysUntil(date: Date | string | null | undefined, now: Date): number | null {
   if (!date) return null;
-  const d = new Date(date);
-  if (Number.isNaN(d.getTime())) return null;
-  return Math.ceil((d.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+  const day = calendarDateKey(date);
+  if (day === "") return null;
+  return Math.round((Date.parse(day) - Date.parse(uaeToday(now))) / 86_400_000);
 }
 
 export function daysSince(date: Date | string | null | undefined, now: Date): number | null {
