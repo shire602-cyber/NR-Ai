@@ -13488,5 +13488,49 @@
       "issues": []
     },
     "note": "round 3 review: split tender summing to Net Total + VAT with Change 0.00"
+  },
+  {
+    "id": "r4-000",
+    "lines": ["TRN 100111222300003", "Net Total 100", "VAT 5", "Tip 10", "Card 115", "Change 0.00"],
+    "expected": {
+      "subtotal": 95,
+      "vat": 5,
+      "total": 100,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "T-023 review: Net Total with a Change line, tip on card, Change 0.00: flagged"
+  },
+  {
+    "id": "r4-001",
+    "lines": ["TRN 100111222300003", "Net Total 100.00", "VAT 5.00", "Cash 104.75", "Change 0.00"],
+    "expected": {
+      "subtotal": 95,
+      "vat": 5,
+      "total": 100,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "T-023 review: Net Total with a Change line, cash rounded down to 25 fils, Change 0.00: flagged"
+  },
+  {
+    "id": "r4-002",
+    "lines": ["TRN 100111222300003", "Net Total 100.10", "VAT 5.01", "Cash 110", "Change 5.00"],
+    "expected": {
+      "subtotal": 95.09,
+      "vat": 5.01,
+      "total": 100.1,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "T-023 review: Net Total with a Change line, cash above Net Total + VAT with a Change line: flagged"
+  },
+  {
+    "id": "r4-003",
+    "lines": ["TRN 100111222300003", "Net Total 100", "VAT 5", "Rounding -0.25", "Cash 110", "Change 5.25"],
+    "expected": {
+      "subtotal": 95,
+      "vat": 5,
+      "total": 100,
+      "issues": ["AMOUNT_MISMATCH"]
+    },
+    "note": "T-023 review: Net Total with a Change line, rounding line, cash and Change 5.25: flagged"
   }
 ]

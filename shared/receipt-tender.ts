@@ -159,13 +159,13 @@ export function vatImplausibleForTotalFils(vatFils: number, totalFils: number): 
 }
 
 /**
- * True when, with no Change line, a tender-labelled or bare amount is strictly above the Net Total
+ * True when a tender-labelled amount (or, with no Change line, a bare amount) is strictly above the Net Total
  * but not Net Total + VAT: cash rounding down, or a tip, delivery or service charge. The Net Total
  * cannot then be trusted as the VAT-inclusive total, so the receipt goes to review.
  */
 export function amountOffNetTotalFils(lines: string[], netFils: number, vatFils: number): boolean {
-  if (hasChangeLine(lines)) return false;
-  return [...readPaidCandidatesFils(lines), ...readBareAmountCandidatesFils(lines)].some(
-    (p) => p > netFils && p !== netFils + vatFils
-  );
+  const candidates = hasChangeLine(lines)
+    ? readPaidCandidatesFils(lines)
+    : [...readPaidCandidatesFils(lines), ...readBareAmountCandidatesFils(lines)];
+  return candidates.some((p) => p > netFils && p !== netFils + vatFils);
 }
