@@ -48,9 +48,9 @@ export async function recordSignupReferral(
       referrerRewardAmount: referralCode.referrerRewardValue,
       refereeRewardAmount: referralCode.refereeRewardValue,
     });
-    await storage.updateReferralCode(referralCode.id, {
-      totalReferrals: (referralCode.totalReferrals || 0) + 1,
-    });
+    await pq(`UPDATE referral_codes SET total_referrals = total_referrals + 1 WHERE id = $1`, [
+      referralCode.id,
+    ]);
     await storage
       .createNotification({
         userId: referralCode.userId,

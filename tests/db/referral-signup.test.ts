@@ -3,8 +3,9 @@
  * with the referee email taken from the new account. Self-referral, unknown codes and a code
  * sent in the body for another email never block registration.
  */
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { recordSignupReferral } from "../../server/services/referral-signup";
 import { useHarness } from "./harness";
 
 const h = useHarness();
@@ -41,7 +42,7 @@ describe("T-028 referral capture at registration", () => {
     const rows = await referralsFor(email);
     expect(rows).toHaveLength(1);
     expect(rows[0].status).toBe("pending");
-    expect(rows[0].referee_email).toBe(email);
+    expect(rows[0].referee_email).toBe(email.toLowerCase());
     expect(rows[0].referrer_id).toBe(ref.id);
     expect(Number(rows[0].referee_reward_amount)).toBe(20);
     const [code] = await h.sql(`SELECT total_referrals FROM referral_codes WHERE code = $1`, [
@@ -68,19 +69,18 @@ describe("T-028 referral capture at registration", () => {
   });
 
   it("self-referral creates no referral", async () => {
-    const email = `selfref-${uniq()}@example.test`;
-    expect((await register(email)).status).toBe(200);
-    const [u] = await h.sql(`SELECT id FROM users WHERE email = $1`, [email]);
-    const code = `REF-SELF-${uniq().toUpperCase()}`;
-    await h.sql(
-      `INSERT INTO referral_codes (user_id, code, is_active, referrer_reward_type, referrer_reward_value,
-          referee_reward_type, referee_reward_value) VALUES ($1, $2, true, 'credit', 50, 'discount', 20)`,
-      [u.id, code]
-    );
-    // Same person registering again with their own code: the existing account is refused
-    // generically and nothing is recorded.
-    expect((await register(email, { referralCode: code })).status).toBe(200);
-    expect(await referralsFor(email)).toHaveLength(0);
+    const ref = await makeReferrer();
+    // (a) the referrer's own id/email with their own code.
+    expect(await recordSignupReferral(ref.code, { id: ref.id, email: ref.email })).toBeNull();
+    // (b) a different user id carrying the referrer's email in different case.
+    expect(
+      await recordSignupReferral(ref.code, { id: randomUUID(), email: ref.email.toUpperCase() })
+    ).toBeNull();
+    expect(await referralsFor(ref.email)).toHaveLength(0);
+    const [code] = await h.sql(`SELECT total_referrals FROM referral_codes WHERE code = $1`, [
+      ref.code,
+    ]);
+    expect(Number(code.total_referrals)).toBe(0);
   });
 
   it("an existing account cannot be attached to a referral by re-registering", async () => {
