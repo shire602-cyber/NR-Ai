@@ -63,6 +63,8 @@
     "e2e:arabic-runtime": "node tests/e2e/arabic-runtime-crawl.mjs",
     "e2e:arabic-public": "cross-env ARABIC_PUBLIC=true node tests/e2e/arabic-runtime-crawl.mjs",
     "e2e:a11y": "node tests/e2e/a11y-crawl.mjs",
+    "e2e:arabic-rtl": "node tests/e2e/arabic-rtl-polish.mjs",
+    "e2e:expired-trial": "node tests/e2e/expired-trial-readonly-flow.mjs",
     "e2e:sweep": "node tests/e2e/broken-path-sweep.mjs",
     "e2e:books-pages": "node tests/e2e/books-pages-flow.mjs",
     "e2e:customer-links": "node tests/e2e/customer-links-flow.mjs",

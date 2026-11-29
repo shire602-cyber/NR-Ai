@@ -248,9 +248,29 @@ jobs:
       - name: Accessibility crawl (axe, serious and critical)
         run: npm run e2e:a11y
 
+      - name: Arabic RTL polish crawl (desktop and phone)
+        run: npm run e2e:arabic-rtl
+
+      # The expired-trial lock only exists with billing enforcement on, and the server above runs
+      # NODE_ENV=development (fail open). Start a second server on its own port with the flag set,
+      # against the same database, and point the script at it.
+      - name: Expired trial read-only flow
+        env:
+          BILLING_ENFORCEMENT: "true"
+        run: |
+          PORT=5002 npm run dev > /tmp/server-billing.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5002/health/ready > /dev/null; then break; fi
+            sleep 2
+          done
+          curl -sf http://127.0.0.1:5002/health/ready > /dev/null || { tail -50 /tmp/server-billing.log; exit 1; }
+          BASE_URL=http://127.0.0.1:5002 npm run e2e:expired-trial
+
       - name: Server log on failure
         if: failure()
-        run: tail -100 /tmp/server.log || true
+        run: |
+          tail -100 /tmp/server.log || true
+          tail -100 /tmp/server-billing.log || true
 
       - name: Upload failure screenshots
         if: failure()
