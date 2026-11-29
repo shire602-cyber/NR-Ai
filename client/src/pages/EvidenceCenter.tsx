@@ -955,8 +955,10 @@ export default function EvidenceCenter() {
                       {ev(line.label, line.copy?.label)}
                       {line.workpaperPeriod ? (
                         <div className="text-xs text-muted-foreground">
+                          {t["evidenceCenter.table.workpaperPeriod"]}:{" "}
                           <bdi>
-                            {line.workpaperPeriod.start} - {line.workpaperPeriod.end}
+                            {formatDate(line.workpaperPeriod.start)} -{" "}
+                            {formatDate(line.workpaperPeriod.end)}
                           </bdi>
                         </div>
                       ) : null}

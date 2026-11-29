@@ -73,6 +73,7 @@
   "evidenceCenter.table.date": "التاريخ",
   "evidenceCenter.table.vat": "ضريبة القيمة المضافة",
   "evidenceCenter.table.open": "فتح",
+  "evidenceCenter.table.workpaperPeriod": "فترة ورقة العمل",
   "evidenceCenter.pack.sheets": "{count} أوراق",
   "evidenceCenter.pack.proofLines": "{count} أسطر إثبات",
   "evidenceCenter.pack.linkedFiles": "{count} ملفات مصدر مرتبطة",
