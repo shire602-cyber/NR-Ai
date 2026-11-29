@@ -23,18 +23,26 @@ git -C C:/Users/arahm/Projects/NR-Ai worktree add C:/Users/arahm/muhasib-wt/<bra
 ```
 
 For node_modules: if `package-lock.json` in the worktree is identical to the one in
-`C:/Users/arahm/Projects/NR-Ai`, link it (`cmd //c mklink /J node_modules C:\Users\arahm\Projects\NR-Ai\node_modules`
-from the worktree); otherwise run `npm ci` in the worktree. To continue an existing PR branch,
+`C:/Users/arahm/Projects/NR-Ai`, link it with PowerShell
+(`New-Item -ItemType Junction -Path <worktree>\node_modules -Target C:\Users\arahm\Projects\NR-Ai\node_modules`;
+`mklink` from Git Bash fails); otherwise run `npm ci` in the worktree. To continue an existing PR branch,
 add the worktree from `origin/<branch>` without `-b`, then merge `origin/claude/eloquent-maxwell-kjxxjc`
 into it (merge, never rebase or force-push a branch you did not create).
 
 Before writing code, prove the problem still exists on the base branch (run the failing case or
 grep for the fix and its test). If it is already fixed, stop and report that; build nothing.
 
+Never use `git stash`: the stash stack is shared by every worktree, so another builder can pop
+your changes. To compare with the base, use `git show <base>:<file>` or `git diff <base> -- <file>`.
+Work only inside your own worktree with absolute paths, and stage files by explicit path.
+
 ## Checks, commit, PR
 
-- Run the checks the brief names (at least the focused tests for what you touched; `npm run check`
-  and `npm run lint` before any commit). Never skip, disable or weaken a test to get green.
+- Run the fast checks locally: the focused unit tests for what you touched, `npx eslint <changed files>`
+  and `npx prettier --check <changed files>`. Several builders share this machine, so do NOT run
+  `npm run test:db`, the full `npm run check` or e2e crawls locally unless the brief says the machine
+  is quiet: push and let CI (real Postgres, full typecheck, e2e) run them, and say in the PR body
+  which checks were left to CI. Never skip, disable or weaken a test to get green.
 - Format only the files you changed (`npx prettier --write <files>`).
 - Commit with a clear message ending in `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
 - Push only the branch the brief names, then open a PR with `gh pr create --base claude/eloquent-maxwell-kjxxjc` (unless the brief names another base) (title = ticket

@@ -29,6 +29,9 @@ context small: read reports and diffs, not whole files.
 - **Never more than `max_agents` (10) agents running at once**, counting PMs, builders and
   reviewers. Track them in `## Running`. Before starting any agent, count; if at the limit, wait
   for one to finish. Always start agents in the background.
+- **At most `max_builders` (6) builders at once** within the 10: builders share one machine, and more
+  than that pegs the CPU so DB tests time out. PMs and reviewers are light and fill the rest. Builders
+  leave DB tests, full `npm run check` and e2e to CI; CI must be green before any merge.
 - Each department may have several builders at once, but two tickets that touch the same files
   never run at the same time, and migration tickets never run in parallel with each other.
 - Feature PRs target the integration branch `claude/eloquent-maxwell-kjxxjc`; only release PRs
@@ -115,14 +118,14 @@ checks that prove it (focused suite from AGENTS.md "Testing", plus `npm run chec
 
 ```
 Ticket <id> (<department>, <priority>): <title>
-Branch: <agent/<id>-<slug>, new from origin/main | existing PR branch <name>, PR #<n>>
+Branch: <agent/<id>-<slug>, new from origin/claude/eloquent-maxwell-kjxxjc | existing PR branch <name>, PR #<n>>
 Goal: <one or two sentences>
 Files: <list>
 Rules that apply: <AGENTS.md hard rules by name>
 Done when: <observable result + the exact commands that must pass>
 Fix note: <only on a retry: exactly what review or CI said>
 Team lessons that apply: <the relevant LEARNINGS.md lines, copied in>
-Then: commit, push the branch, open (or update) the PR to main, and report as builder.md says.
+Then: commit, push the branch, open (or update) the PR to claude/eloquent-maxwell-kjxxjc, and report as builder.md says.
 ```
 
 ## Starting the loop
