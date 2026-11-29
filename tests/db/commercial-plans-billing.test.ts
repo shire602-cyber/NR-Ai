@@ -292,7 +292,7 @@ describe("W5-B feature gates", () => {
 describe("W5-B billing", () => {
   it("[R19-11] the referral reward is recorded when the referred customer's first invoice is paid", async () => {
     const referrer = await h.createTenant({ name: "Referrer" });
-    const referee = await h.createTenant({ name: "Referee" });
+    const referee = await h.createTenant({ name: "Referee", emailVerified: true });
     const code = await referrer.as.get(`/api/referral/my-code`);
     expect(code.status).toBe(200);
     const track = await referrer.as.post(`/api/referral/track-signup`, {

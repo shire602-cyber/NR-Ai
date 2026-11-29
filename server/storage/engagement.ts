@@ -41,7 +41,7 @@ import {
   type UserOnboarding,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import { InsightStorage } from "./insights";
 import { customerVisibleNotification } from "./notification-visibility";
 
@@ -305,6 +305,91 @@ export class EngagementStorage extends InsightStorage {
   async updateReferral(id: string, data: Partial<InsertReferral>): Promise<Referral> {
     const [referral] = await db.update(referrals).set(data).where(eq(referrals.id, id)).returning();
     return referral;
+  }
+
+  /**
+   * T-029: record a referral for one referee email exactly once. A per-email advisory lock
+   * serialises concurrent calls; a repeat (same email, or the same referee account) returns the
+   * existing row with `created: false` and touches no counter. An unverified referee is stored as
+   * `unverified` (not counted, not credited); a verified one is `pending` and counted now.
+   */
+  async recordReferralSignup(input: {
+    referralCodeId: string;
+    referrerId: string;
+    refereeId?: string | null;
+    refereeEmail: string;
+    signupSource: string;
+    referrerRewardAmount: number | null;
+    refereeRewardAmount: number | null;
+    emailVerified: boolean;
+  }): Promise<{ referral: Referral; created: boolean }> {
+    const email = input.refereeEmail.trim().toLowerCase();
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-signup:${email}`}))`);
+      const [existing] = await tx
+        .select()
+        .from(referrals)
+        .where(
+          input.refereeId
+            ? or(
+                sql`lower(${referrals.refereeEmail}) = ${email}`,
+                eq(referrals.refereeId, input.refereeId)
+              )
+            : sql`lower(${referrals.refereeEmail}) = ${email}`
+        )
+        .limit(1);
+      if (existing) return { referral: existing, created: false };
+      const [referral] = await tx
+        .insert(referrals)
+        .values({
+          referralCodeId: input.referralCodeId,
+          referrerId: input.referrerId,
+          refereeId: input.refereeId ?? null,
+          refereeEmail: email,
+          status: input.emailVerified ? "pending" : "unverified",
+          signupSource: input.signupSource,
+          referrerRewardStatus: "pending",
+          refereeRewardStatus: "pending",
+          referrerRewardAmount: input.referrerRewardAmount,
+          refereeRewardAmount: input.refereeRewardAmount,
+        })
+        .returning();
+      if (input.emailVerified) {
+        await tx
+          .update(referralCodes)
+          .set({ totalReferrals: sql`coalesce(${referralCodes.totalReferrals}, 0) + 1` })
+          .where(eq(referralCodes.id, input.referralCodeId));
+      }
+      return { referral, created: true };
+    });
+  }
+
+  /**
+   * T-029: the referee's email is now verified. Moves their `unverified` referrals to `pending`
+   * and counts them. The status guard makes this idempotent: a second call finds nothing.
+   */
+  async activateVerifiedReferrals(user: { id: string; email: string }): Promise<Referral[]> {
+    const email = user.email.trim().toLowerCase();
+    return db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-signup:${email}`}))`);
+      const activated = await tx
+        .update(referrals)
+        .set({ status: "pending", refereeId: user.id })
+        .where(
+          and(
+            eq(referrals.status, "unverified"),
+            or(sql`lower(${referrals.refereeEmail}) = ${email}`, eq(referrals.refereeId, user.id))
+          )
+        )
+        .returning();
+      for (const r of activated) {
+        await tx
+          .update(referralCodes)
+          .set({ totalReferrals: sql`coalesce(${referralCodes.totalReferrals}, 0) + 1` })
+          .where(eq(referralCodes.id, r.referralCodeId));
+      }
+      return activated;
+    });
   }
 
   // User Feedback

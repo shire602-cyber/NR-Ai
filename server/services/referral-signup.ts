@@ -6,13 +6,47 @@ import { pq } from "./connectors/pq";
 const log = createLogger("referral-signup");
 
 /**
+ * The referee's email is now verified (T-029): activate their pending referrals (count them and
+ * notify the referrer). Idempotent; never throws, so verification can never fail because of it.
+ */
+export async function activateReferralsOnVerification(user: {
+  id: string;
+  email: string;
+}): Promise<number> {
+  try {
+    const activated = await storage.activateVerifiedReferrals(user);
+    for (const referral of activated) await notifyReferrer(referral.referrerId);
+    return activated.length;
+  } catch (err) {
+    log.warn({ err }, "referral activation after email verification failed");
+    return 0;
+  }
+}
+
+/** Tell the referrer a referred account signed up (verified). Best effort. */
+export async function notifyReferrer(referrerId: string): Promise<void> {
+  await storage
+    .createNotification({
+      userId: referrerId,
+      type: "referral",
+      ...notificationCopy(
+        "notification.referralSignup.title",
+        "notification.referralSignup.message"
+      ),
+      priority: "normal",
+      actionUrl: "/notifications",
+    })
+    .catch(() => undefined);
+}
+
+/**
  * T-028: record a `pending` referral when a new account registers with `?ref=CODE`.
  *
  * The referee email comes from the account just created, never from the request. Unknown,
  * inactive or expired codes, self-referral and a repeat for the same account are skipped
  * quietly; this never throws, so a bad code can never fail registration. Reward amounts are
  * copied from the code exactly as `/api/referral/track-signup` does; crediting stays in
- * `recordReferralConversion`.
+ * `recordReferralConversion`. T-029: the referral is `unverified` until the email is verified.
  */
 export async function recordSignupReferral(
   rawCode: string | undefined,
@@ -30,39 +64,19 @@ export async function recordSignupReferral(
     ]);
     if (referrer.rows[0]?.email?.toLowerCase() === user.email.toLowerCase()) return null;
 
-    const existing = await pq(
-      `SELECT 1 FROM referrals WHERE lower(referee_email) = lower($1) OR referee_id = $2 LIMIT 1`,
-      [user.email, user.id]
-    );
-    if (existing.rows.length > 0) return null;
-
-    const referral = await storage.createReferral({
+    // A brand-new account has not verified its email yet, so the row is stored as
+    // `unverified` (not counted, no notification) until `activateReferralsOnVerification`.
+    const { referral, created } = await storage.recordReferralSignup({
       referralCodeId: referralCode.id,
       referrerId: referralCode.userId,
       refereeId: user.id,
       refereeEmail: user.email,
-      status: "pending",
       signupSource: "link",
-      referrerRewardStatus: "pending",
-      refereeRewardStatus: "pending",
-      referrerRewardAmount: referralCode.referrerRewardValue,
-      refereeRewardAmount: referralCode.refereeRewardValue,
+      referrerRewardAmount: referralCode.referrerRewardValue ?? null,
+      refereeRewardAmount: referralCode.refereeRewardValue ?? null,
+      emailVerified: false,
     });
-    await pq(`UPDATE referral_codes SET total_referrals = total_referrals + 1 WHERE id = $1`, [
-      referralCode.id,
-    ]);
-    await storage
-      .createNotification({
-        userId: referralCode.userId,
-        type: "referral",
-        ...notificationCopy(
-          "notification.referralSignup.title",
-          "notification.referralSignup.message"
-        ),
-        priority: "normal",
-        actionUrl: "/notifications",
-      })
-      .catch(() => undefined);
+    if (!created) return null;
     return { referralId: referral.id };
   } catch (err) {
     log.warn({ err }, "referral capture at signup failed; registration continues");

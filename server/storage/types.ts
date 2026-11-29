@@ -636,6 +636,17 @@ export interface IStorage {
   getReferralsByReferrerId(referrerId: string): Promise<Referral[]>;
   createReferral(referral: InsertReferral): Promise<Referral>;
   updateReferral(id: string, data: Partial<InsertReferral>): Promise<Referral>;
+  recordReferralSignup(input: {
+    referralCodeId: string;
+    referrerId: string;
+    refereeId?: string | null;
+    refereeEmail: string;
+    signupSource: string;
+    referrerRewardAmount: number | null;
+    refereeRewardAmount: number | null;
+    emailVerified: boolean;
+  }): Promise<{ referral: Referral; created: boolean }>;
+  activateVerifiedReferrals(user: { id: string; email: string }): Promise<Referral[]>;
 
   // User Feedback
   createUserFeedback(feedback: InsertUserFeedback): Promise<UserFeedback>;
