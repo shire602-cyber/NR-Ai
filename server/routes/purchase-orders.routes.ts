@@ -165,11 +165,14 @@ function quantityRemaining(total: string, used: string) {
 async function allocatePoNumber(tx: LedgerTx, companyId: string): Promise<string> {
   for (let attempt = 0; attempt < 100; attempt++) {
     const n = await nextDocNumber(tx, companyId, "purchase_order", async () => {
-      const c = await pool.query(
+      // Same connection as the ledger tx: a second pool connection self-deadlocks when the
+      // pool holds one connection (PGlite harness, DB_POOL_MAX=1).
+      const c = await txRows<{ n: number }>(
+        tx,
         `SELECT COUNT(*)::int AS n FROM purchase_orders WHERE company_id = $1`,
         [companyId]
       );
-      return Number(c.rows[0]?.n ?? 0) + 1;
+      return Number(c[0]?.n ?? 0) + 1;
     });
     const number = `PO-${String(n).padStart(4, "0")}`;
     const clash = await txRows(
