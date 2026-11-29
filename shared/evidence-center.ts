@@ -52,6 +52,8 @@ export interface EvidenceProofLine {
   proofStatus: "ready" | "needs_review" | "missing";
   documentStatus: "attached" | "source_text" | "missing" | "generated" | "needs_review";
   documentLabel: string;
+  /** VAT workpaper rows only: the workpaper's own period when it is not the engine's VAT period. */
+  workpaperPeriod?: { start: string; end: string };
   documentPreview: string;
   documentHref?: string;
   attachmentCount: number;

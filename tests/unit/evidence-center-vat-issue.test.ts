@@ -13,7 +13,11 @@ vi.mock("../../server/tax/vat-engine", () => ({
   loadVatCompany: vi.fn(),
 }));
 
-import { engineVat201, workpaperForPeriod } from "../../server/services/evidence-center.service";
+import {
+  engineVat201,
+  proofWorkpaperFor,
+  workpaperForPeriod,
+} from "../../server/services/evidence-center.service";
 
 describe("evidence center engineVat201 issue code", () => {
   beforeEach(() => {
@@ -66,5 +70,32 @@ describe("workpaperForPeriod", () => {
     expect(
       workpaperForPeriod([wp("a", "2026-07-01", "2026-09-30")], "2026-10-01", "2026-12-31")
     ).toBeNull();
+  });
+});
+
+describe("proofWorkpaperFor", () => {
+  const wp = (id: string, from: string, to: string) => ({
+    id,
+    periodStart: new Date(`${from}T00:00:00.000Z`),
+    periodEnd: new Date(`${to}T00:00:00.000Z`),
+  });
+
+  it("falls back to the newest workpaper (not exact) when none matches the period", () => {
+    const r = proofWorkpaperFor(
+      [wp("prev", "2026-10-01", "2026-12-31")],
+      "2027-01-01",
+      "2027-03-31"
+    );
+    expect(r.workpaper?.id).toBe("prev");
+    expect(r.exact).toBe(false);
+  });
+
+  it("is exact when the period matches and null when there are none", () => {
+    const list = [wp("cur", "2027-01-01", "2027-03-31"), wp("prev", "2026-10-01", "2026-12-31")];
+    expect(proofWorkpaperFor(list, "2027-01-01", "2027-03-31")).toMatchObject({ exact: true });
+    expect(proofWorkpaperFor([], "2027-01-01", "2027-03-31")).toEqual({
+      workpaper: null,
+      exact: false,
+    });
   });
 });

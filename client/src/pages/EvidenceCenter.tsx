@@ -128,12 +128,10 @@ function vatIssueMessage(t: Record<string, string>, code: string | null): string
       return t["evidenceCenter.vatIssue.NO_EXCHANGE_RATE"];
     case "COMPANY_EMIRATE_MISSING":
       return t["evidenceCenter.vatIssue.COMPANY_EMIRATE_MISSING"];
-    case "INVALID_TRN":
-      return t["evidenceCenter.vatIssue.INVALID_TRN"];
-    case "NO_TRN":
-      return t["evidenceCenter.vatIssue.NO_TRN"];
-    case "INPUT_VAT_NO_SUPPLIER_TRN":
-      return t["evidenceCenter.vatIssue.INPUT_VAT_NO_SUPPLIER_TRN"];
+    case "EMIRATE_REQUIRED":
+      return t["evidenceCenter.vatIssue.EMIRATE_REQUIRED"];
+    case "PERIOD_NOT_ALIGNED":
+      return t["evidenceCenter.vatIssue.PERIOD_NOT_ALIGNED"];
     default:
       return t["evidenceCenter.vatIssue.fallback"];
   }
@@ -237,7 +235,7 @@ export default function EvidenceCenter() {
             ? "-"
             : formatCurrency(data.totals.refundExposure, "AED", locale),
         detail:
-          data.totals.refundExposure === null && data.totals.vatIssueCode
+          data.totals.refundExposure === null
             ? vatIssueMessage(t, data.totals.vatIssueCode)
             : t["evidenceCenter.metric.refundDetail"],
       },
@@ -955,6 +953,13 @@ export default function EvidenceCenter() {
                   <TableRow key={line.id}>
                     <TableCell className="whitespace-nowrap">
                       {ev(line.label, line.copy?.label)}
+                      {line.workpaperPeriod ? (
+                        <div className="text-xs text-muted-foreground">
+                          <bdi>
+                            {line.workpaperPeriod.start} - {line.workpaperPeriod.end}
+                          </bdi>
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">{formatDate(line.date)}</TableCell>
                     <TableCell className="min-w-[10rem]">{line.party || "-"}</TableCell>

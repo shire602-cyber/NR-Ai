@@ -126,10 +126,24 @@ export async function engineVat201(
     return { vat201, issueCode: null };
   } catch (err) {
     if (err instanceof DomainError && err.httpStatus === 422) {
-      return { vat201: null, issueCode: err.code || "VAT_ENGINE_BLOCKED" };
+      return { vat201: null, issueCode: err.code || null };
     }
     throw err;
   }
+}
+
+/**
+ * The workpaper whose rows back the proof lines: the one for exactly the engine period when it
+ * exists, else the newest workpaper (`exact` false), else null when the company has none.
+ */
+export function proofWorkpaperFor<T extends { periodStart: unknown; periodEnd: unknown }>(
+  workpapers: T[],
+  from: string,
+  to: string
+): { workpaper: T | null; exact: boolean } {
+  const match = workpaperForPeriod(workpapers, from, to);
+  if (match) return { workpaper: match, exact: true };
+  return { workpaper: workpapers[0] ?? null, exact: false };
 }
 
 /**
@@ -540,13 +554,13 @@ async function collectEvidenceBundleSources(
   const documentsById = new Map(
     (documents as AnyRecord[]).map((document) => [document.id, document])
   );
-  const latestVatWorkpaper = workpaperForPeriod(
+  const { workpaper: proofVatWorkpaper } = proofWorkpaperFor(
     vatWorkpapers,
     center.period.vatStart.slice(0, 10),
     center.period.vatEnd.slice(0, 10)
   );
-  const vatWorkpaperDetail = latestVatWorkpaper
-    ? await getVatWorkpaperDetail(latestVatWorkpaper.id).catch(() => null)
+  const vatWorkpaperDetail = proofVatWorkpaper
+    ? await getVatWorkpaperDetail(proofVatWorkpaper.id).catch(() => null)
     : null;
   const vatRowsById = new Map(
     ((vatWorkpaperDetail?.rows ?? []) as AnyRecord[]).map((row) => [row.id, row])
@@ -922,9 +936,24 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   const vatWorkpapers = await listVatWorkpapers([companyId], companyId, {
     clientOnly: false,
   }).catch(() => []);
-  const latestVatWorkpaper = workpaperForPeriod(vatWorkpapers, quarter.from, quarter.to);
-  const vatWorkpaperDetail = latestVatWorkpaper
-    ? await getVatWorkpaperDetail(latestVatWorkpaper.id).catch(() => null)
+  // Timeline, score and the no-workpaper issue follow the newest workpaper (the one being filed,
+  // even on the first day of the next period). The proof rows come from the workpaper for the
+  // engine period when there is one, else the newest, with its own period labelled on each row.
+  const latestVatWorkpaper = vatWorkpapers[0] ?? null;
+  const { workpaper: proofVatWorkpaper, exact: proofIsEnginePeriod } = proofWorkpaperFor(
+    vatWorkpapers,
+    quarter.from,
+    quarter.to
+  );
+  const workpaperPeriod =
+    proofVatWorkpaper && !proofIsEnginePeriod
+      ? {
+          start: isoDate(proofVatWorkpaper.periodStart)?.slice(0, 10) ?? "",
+          end: isoDate(proofVatWorkpaper.periodEnd)?.slice(0, 10) ?? "",
+        }
+      : undefined;
+  const vatWorkpaperDetail = proofVatWorkpaper
+    ? await getVatWorkpaperDetail(proofVatWorkpaper.id).catch(() => null)
     : null;
   const vatRows = vatWorkpaperDetail?.rows ?? [];
   const approvedVatRows = vatRows.filter((row: AnyRecord) => row.status === "approved");
@@ -1265,6 +1294,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
         documentHref: row.sourceDocumentId ? "/document-vault" : "/vat-filing",
         attachmentCount: row.sourceDocumentId ? 1 : 0,
         href: "/vat-filing",
+        workpaperPeriod,
       })
     ),
     ...inputVatRows.slice(0, 8).map(
@@ -1291,6 +1321,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
         documentHref: row.sourceDocumentId ? "/document-vault" : "/vat-filing",
         attachmentCount: row.sourceDocumentId ? 1 : 0,
         href: "/vat-filing",
+        workpaperPeriod,
       })
     ),
     ...periodInvoices.slice(0, 6).map(
