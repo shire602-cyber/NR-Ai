@@ -191,6 +191,8 @@ async function checkHomeAlignment(locale) {
       const header = rect(".phase-header-inner");
       const hero = rect(".mz-hero > .phase-wrap");
       const footer = rect(".mz-foot-wrap");
+      const tabStrip = document.querySelector(".mz-tour-tabs");
+      const tabBounds = tabStrip.getBoundingClientRect();
       const copy = rect(".mz-hero-copy");
       const visual = rect(".mz-hero-visual");
       return {
@@ -200,6 +202,11 @@ async function checkHomeAlignment(locale) {
           Math.abs(footer.left - hero.left),
           Math.abs(footer.right - hero.right)
         ),
+        footerGrid: getComputedStyle(document.querySelector(".mz-foot-wrap")).display === "grid",
+        tourFits: [...tabStrip.querySelectorAll('[role="tab"]')].every((tab) => {
+          const bounds = tab.getBoundingClientRect();
+          return bounds.left >= tabBounds.left - 1 && bounds.right <= tabBounds.right + 1;
+        }),
         reflows: document.documentElement.scrollWidth <= window.innerWidth,
         stacked: visual.top >= copy.bottom - 1,
         sideBySide: visual.left >= copy.right - 1 || visual.right <= copy.left + 1,
@@ -208,6 +215,8 @@ async function checkHomeAlignment(locale) {
     const label = `${locale} homepage at ${width}px`;
     assert.ok(layout.gutterDelta <= 1, `${label} gutters differ by ${layout.gutterDelta}px`);
     assert.ok(layout.reflows, `${label} overflows`);
+    assert.ok(layout.footerGrid, `${label} footer lost its grid`);
+    assert.ok(layout.tourFits, `${label} tour actions extend outside the tab strip`);
     assert.ok(width >= 1200 ? layout.sideBySide : layout.stacked, `${label} hero layout`);
     if (screenshotDir && [390, 768, 1440].includes(width)) {
       await page.screenshot({

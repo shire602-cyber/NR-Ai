@@ -583,7 +583,6 @@ a.phase-card:hover,
   background: #fff;
   padding-block: 25px;
 }
-.phase-footer .phase-wrap,
 .phase-footer nav {
   display: flex;
   align-items: center;

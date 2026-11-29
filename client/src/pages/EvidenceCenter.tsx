@@ -352,7 +352,7 @@ export default function EvidenceCenter() {
   if (isLoadingCompany || isLoading) {
     return (
       <div className="space-y-6 p-6">
-        <Skeleton className="h-10 w-72" />
+        <Skeleton className="h-10 w-full max-w-72" />
         <div className="grid gap-3 md:grid-cols-4">
           {[1, 2, 3, 4].map((item) => (
             <Skeleton key={item} className="h-24" />

@@ -63,7 +63,7 @@ export function AccountMenu() {
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="w-64 max-w-[var(--radix-dropdown-menu-content-available-width)]"
+        className="w-64"
         data-testid="menu-account"
       >
         <DropdownMenuItem asChild>
