@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { PageHeader } from "@/components/ui/page-header";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { Badge } from "@/components/ui/badge";
@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/table";
 import { formatDate } from "@/lib/format-date";
 import { useTranslation } from "@/lib/i18n";
-import { enquiryReference } from "@/pages/admin/enquiry-reference";
+import { enquiryReference } from "@shared/enquiry-reference";
 
 // Response shapes of GET /api/internal/growth/prospects and /tasks (platform admin only; the API
 // enforces access). Declared here so no value is imported from @shared/schema.
@@ -74,6 +74,75 @@ const TASK_STATUSES = [
   "dead",
 ];
 
+const PAGE_SIZE = 50;
+
+/** Pages through a list endpoint with offset; returns de-duplicated rows and the server total. */
+function usePagedList<T extends { id: string }>(
+  path: string,
+  params: URLSearchParams,
+  pages: number,
+  field: "prospects" | "tasks"
+) {
+  const results = useQueries({
+    queries: Array.from({ length: pages }, (_, i) => {
+      const qs = new URLSearchParams(params);
+      qs.set("limit", String(PAGE_SIZE));
+      qs.set("offset", String(i * PAGE_SIZE));
+      return { queryKey: [`${path}?${qs}`] };
+    }),
+  });
+  const seen = new Set<string>();
+  const rows: T[] = [];
+  for (const r of results) {
+    const d = r.data as Record<string, T[]> | undefined;
+    for (const row of d?.[field] ?? []) {
+      if (!seen.has(row.id)) {
+        seen.add(row.id);
+        rows.push(row);
+      }
+    }
+  }
+  const first = results[0];
+  const total = (first?.data as { total?: number } | undefined)?.total ?? rows.length;
+  return {
+    rows,
+    total,
+    isLoading: first.isLoading,
+    isError: first.isError,
+    error: first.error,
+    refetch: () => void first.refetch(),
+    loadingMore: results.slice(1).some((r) => r.isLoading),
+  };
+}
+
+function ListFooter({
+  shown,
+  total,
+  loading,
+  onMore,
+}: {
+  shown: number;
+  total: number;
+  loading: boolean;
+  onMore: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div className="flex items-center gap-3" data-testid="list-footer">
+      <span className="text-caption">
+        {t["growthAdmin.showing"]
+          .replace("{shown}", String(shown))
+          .replace("{total}", String(total))}
+      </span>
+      {shown < total && (
+        <Button variant="outline" size="sm" disabled={loading} onClick={onMore}>
+          {t["growthAdmin.loadMore"]}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function ProspectDetailRow({ id }: { id: string }) {
   const { t } = useTranslation();
   const { data, isLoading, isError } = useQuery<ProspectDetail>({
@@ -104,15 +173,12 @@ function ProspectsPanel() {
   const [source, setSource] = useState("");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
+  const [pages, setPages] = useState(1);
   const qs = new URLSearchParams();
   if (stage) qs.set("stage", stage);
   if (source) qs.set("source", source);
   if (search.trim()) qs.set("q", search.trim());
-  const url = `/api/internal/growth/prospects${qs.size ? `?${qs}` : ""}`;
-  const { data, isLoading, isError, error, refetch } = useQuery<{
-    total: number;
-    prospects: ProspectRow[];
-  }>({ queryKey: [url] });
+  const list = usePagedList<ProspectRow>("/api/internal/growth/prospects", qs, pages, "prospects");
   const select = "h-9 rounded-md border bg-background px-2";
   return (
     <div className="grid gap-4">
@@ -121,14 +187,20 @@ function ProspectsPanel() {
           type="search"
           className="max-w-64"
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPages(1);
+          }}
           placeholder={t["growthAdmin.search"]}
           aria-label={t["growthAdmin.search"]}
         />
         <select
           className={select}
           value={stage}
-          onChange={(e) => setStage(e.target.value)}
+          onChange={(e) => {
+            setStage(e.target.value);
+            setPages(1);
+          }}
           aria-label={t["growthAdmin.col.stage"]}
           data-testid="filter-stage"
         >
@@ -142,7 +214,10 @@ function ProspectsPanel() {
         <select
           className={select}
           value={source}
-          onChange={(e) => setSource(e.target.value)}
+          onChange={(e) => {
+            setSource(e.target.value);
+            setPages(1);
+          }}
           aria-label={t["growthAdmin.col.source"]}
           data-testid="filter-source"
         >
@@ -154,11 +229,11 @@ function ProspectsPanel() {
           ))}
         </select>
       </div>
-      {isError ? (
-        <LoadErrorState error={error} onRetry={() => void refetch()} />
-      ) : isLoading ? (
+      {list.isError ? (
+        <LoadErrorState error={list.error} onRetry={list.refetch} />
+      ) : list.isLoading ? (
         <Skeleton className="h-32 w-full" />
-      ) : !data?.prospects.length ? (
+      ) : !list.rows.length ? (
         <p data-testid="prospects-empty">{t["growthAdmin.noProspects"]}</p>
       ) : (
         <Table>
@@ -173,7 +248,7 @@ function ProspectsPanel() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {data.prospects.map((p) => (
+            {list.rows.map((p) => (
               <Fragment key={p.id}>
                 <TableRow data-testid={`prospect-row-${p.id}`}>
                   <TableCell>
@@ -215,6 +290,14 @@ function ProspectsPanel() {
           </TableBody>
         </Table>
       )}
+      {!list.isError && !list.isLoading && list.rows.length > 0 && (
+        <ListFooter
+          shown={list.rows.length}
+          total={list.total}
+          loading={list.loadingMore}
+          onMore={() => setPages((n) => n + 1)}
+        />
+      )}
     </div>
   );
 }
@@ -222,16 +305,19 @@ function ProspectsPanel() {
 function TasksPanel() {
   const { t, locale } = useTranslation();
   const [status, setStatus] = useState("");
-  const url = `/api/internal/growth/tasks${status ? `?status=${status}` : ""}`;
-  const { data, isLoading, isError, error, refetch } = useQuery<{ tasks: TaskRow[] }>({
-    queryKey: [url],
-  });
+  const [pages, setPages] = useState(1);
+  const qs = new URLSearchParams();
+  if (status) qs.set("status", status);
+  const list = usePagedList<TaskRow>("/api/internal/growth/tasks", qs, pages, "tasks");
   return (
     <div className="grid gap-4">
       <select
         className="h-9 w-fit rounded-md border bg-background px-2"
         value={status}
-        onChange={(e) => setStatus(e.target.value)}
+        onChange={(e) => {
+          setStatus(e.target.value);
+          setPages(1);
+        }}
         aria-label={t["growthAdmin.col.status"]}
         data-testid="filter-task-status"
       >
@@ -242,11 +328,11 @@ function TasksPanel() {
           </option>
         ))}
       </select>
-      {isError ? (
-        <LoadErrorState error={error} onRetry={() => void refetch()} />
-      ) : isLoading ? (
+      {list.isError ? (
+        <LoadErrorState error={list.error} onRetry={list.refetch} />
+      ) : list.isLoading ? (
         <Skeleton className="h-32 w-full" />
-      ) : !data?.tasks.length ? (
+      ) : !list.rows.length ? (
         <p data-testid="tasks-empty">{t["growthAdmin.noTasks"]}</p>
       ) : (
         <Table>
@@ -260,19 +346,27 @@ function TasksPanel() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {data.tasks.map((k) => (
+            {list.rows.map((k) => (
               <TableRow key={k.id} data-testid={`task-row-${k.id}`}>
                 <TableCell>{t[`growthAdmin.taskKind.${k.kind}`] ?? k.kind}</TableCell>
                 <TableCell>{k.prospectName ?? k.companyName ?? "-"}</TableCell>
                 <TableCell>{t[`growthAdmin.taskStatus.${k.status}`] ?? k.status}</TableCell>
                 <TableCell>{formatDate(k.dueAt, locale)}</TableCell>
-                <TableCell>
+                <TableCell className="max-w-48 truncate" title={k.lastError ?? undefined}>
                   {k.lastError ? (t[`growthAdmin.blocked.${k.lastError}`] ?? k.lastError) : "-"}
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
+      )}
+      {!list.isError && !list.isLoading && list.rows.length > 0 && (
+        <ListFooter
+          shown={list.rows.length}
+          total={list.total}
+          loading={list.loadingMore}
+          onMore={() => setPages((n) => n + 1)}
+        />
       )}
     </div>
   );
@@ -284,7 +378,7 @@ export default function GrowthProspects() {
   return (
     <div className="grid gap-6">
       <PageHeader
-        eyebrow="Admin"
+        eyebrow={t["pages.eyebrowAdmin"]}
         title={t["growthAdmin.title"]}
         description={t["growthAdmin.description"]}
       />

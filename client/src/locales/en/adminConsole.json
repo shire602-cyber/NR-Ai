@@ -724,6 +724,8 @@
   "growthAdmin.allSources": "All sources",
   "growthAdmin.allStatuses": "All statuses",
   "growthAdmin.noProspects": "No prospects match.",
+  "growthAdmin.showing": "Showing {shown} of {total}",
+  "growthAdmin.loadMore": "Load more",
   "growthAdmin.noTasks": "No tasks match.",
   "growthAdmin.suppressed": "Suppressed",
   "growthAdmin.details": "Details",

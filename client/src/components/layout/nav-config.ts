@@ -39,6 +39,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   Sparkles,
+  Target,
   TrendingUp,
   Truck,
   Upload,
@@ -376,7 +377,7 @@ export const ADMIN_GROUP: NavGroup = {
     {
       titleKey: "shell.nav.adminGrowth",
       url: "/admin/growth",
-      icon: Users,
+      icon: Target,
       testId: "adminGrowth",
     },
   ],

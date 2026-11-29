@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isAdminOnlyRoute } from "../../client/src/lib/route-config";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
 import {
   byTestId,
@@ -12,7 +13,8 @@ import {
   unmountPage,
 } from "./helpers/form-harness";
 import GrowthProspects from "../../client/src/pages/admin/GrowthProspects";
-import { enquiryReference } from "../../client/src/pages/admin/enquiry-reference";
+import { enquiryReference } from "../../shared/enquiry-reference";
+import arPages from "../../client/src/locales/ar/pages.json";
 import en from "../../client/src/locales/en/adminConsole.json";
 import ar from "../../client/src/locales/ar/adminConsole.json";
 
@@ -51,6 +53,10 @@ describe("admin growth prospects and tasks screen", () => {
     const keys = Object.keys(en).filter((k) => k.startsWith("growthAdmin."));
     expect(keys.length).toBeGreaterThan(30);
     for (const k of keys) expect((ar as Record<string, string>)[k]).toBeTruthy();
+  });
+
+  it("keeps the growth screen NR-admin only", () => {
+    expect(isAdminOnlyRoute("/admin/growth")).toBe(true);
   });
 
   it("derives the same ENQ reference the public form shows", () => {
@@ -103,6 +109,45 @@ describe("admin growth prospects and tasks screen", () => {
       expect(byTestId("prospects-empty")!.textContent).toBe(catalog["growthAdmin.noProspects"]);
     });
   }
+
+  it("shows the Arabic admin eyebrow, not a hard-coded English one", async () => {
+    await loadLocale("ar");
+    useI18n.getState().setLocale("ar");
+    setFixtures({ "/api/internal/growth/prospects": { total: 0, prospects: [] } });
+    await renderPage(GrowthProspects);
+    await flushUntil(() => !!byTestId("prospects-empty"));
+    expect(document.body.textContent).toContain(arPages["pages.eyebrowAdmin"]);
+    expect(arPages["pages.eyebrowAdmin"]).not.toBe("Admin");
+    expect(document.body.textContent).not.toContain("Admin");
+  });
+
+  it("shows Showing N of total and loads the next page when total exceeds rows", async () => {
+    await loadLocale("en");
+    useI18n.getState().setLocale("en");
+    setFixtures({
+      "/api/internal/growth/prospects": { total: 120, prospects: [prospect] },
+      "/api/internal/growth/prospects?limit=50&offset=50": {
+        total: 120,
+        prospects: [{ ...prospect, id: "p2", legalName: "Second Page LLC" }],
+      },
+      "/api/internal/growth/tasks": { total: 75, tasks: [task] },
+    });
+    await renderPage(GrowthProspects);
+    await flushUntil(() => !!byTestId("prospect-row-p1"));
+    expect(byTestId("list-footer")!.textContent).toContain("Showing 1 of 120");
+    const more = [...byTestId("list-footer")!.querySelectorAll("button")][0];
+    expect(more.textContent).toBe(en["growthAdmin.loadMore"]);
+    await click(more);
+    await flushUntil(() => !!byTestId("prospect-row-p2"));
+    expect(byTestId("list-footer")!.textContent).toContain("Showing 2 of 120");
+
+    const tasksTab = [...document.querySelectorAll('[role="tab"]')][1];
+    await act(async () => {
+      tasksTab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 }));
+    });
+    await flushUntil(() => !!byTestId("task-row-t1"));
+    expect(byTestId("list-footer")!.textContent).toContain("Showing 1 of 75");
+  });
 
   it("shows a load error instead of rows when the API fails", async () => {
     await loadLocale("en");

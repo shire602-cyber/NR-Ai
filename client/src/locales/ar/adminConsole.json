@@ -724,6 +724,8 @@
   "growthAdmin.allSources": "كل المصادر",
   "growthAdmin.allStatuses": "كل الحالات",
   "growthAdmin.noProspects": "لا يوجد عملاء محتملون مطابقون.",
+  "growthAdmin.showing": "عرض {shown} من {total}",
+  "growthAdmin.loadMore": "عرض المزيد",
   "growthAdmin.noTasks": "لا توجد مهام مطابقة.",
   "growthAdmin.suppressed": "موقوف",
   "growthAdmin.details": "التفاصيل",
