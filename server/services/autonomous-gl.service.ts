@@ -501,7 +501,7 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
       // and it moves to 'posted'.
       await pool.query(
         `UPDATE ai_gl_queue
-         SET journal_entry_id = $1, status = 'auto_posted'
+         SET journal_entry_id = $1, status = 'auto_posted', claimed_at = NULL
          WHERE id = $2 AND company_id = $3 AND status = 'processing'`,
         [journalEntryId, item.id, companyId]
       );
@@ -549,7 +549,7 @@ async function claimQueueItem(
   fromStatuses: string[]
 ): Promise<AIGLQueueItem | null> {
   const { rows } = await pool.query(
-    `UPDATE ai_gl_queue SET status = 'processing'
+    `UPDATE ai_gl_queue SET status = 'processing', claimed_at = now()
      WHERE id = $1 AND company_id = $2 AND status = ANY($3::text[])
      RETURNING *`,
     [id, companyId, fromStatuses]
@@ -566,13 +566,71 @@ async function releaseQueueItem(id: string, companyId: string): Promise<void> {
   try {
     await pool.query(
       `UPDATE ai_gl_queue
-       SET status = CASE WHEN journal_entry_id IS NOT NULL THEN 'auto_posted' ELSE 'pending_review' END
+       SET status = CASE WHEN journal_entry_id IS NOT NULL THEN 'auto_posted' ELSE 'pending_review' END,
+           claimed_at = NULL
        WHERE id = $1 AND company_id = $2 AND status = 'processing'`,
       [id, companyId]
     );
   } catch (err) {
     log.error({ err, queueItemId: id }, "Failed to release AI GL queue claim");
   }
+}
+
+/** How long a claim may sit in 'processing' before the sweeper treats its worker as dead. */
+export const AI_GL_CLAIM_TIMEOUT_MINUTES = 15;
+
+/**
+ * Give back claims whose worker died (T-067). A row stays 'processing' for ever if the process
+ * stops between claimQueueItem and its final UPDATE; this resets it by the same rule as
+ * releaseQueueItem ('auto_posted' when an entry is linked, else 'pending_review') so the normal
+ * paths (autopilot, accept, correct, reject) pick it up again. It only touches ai_gl_queue: it never
+ * creates, posts or discards a journal entry. A draft the dead worker already committed is adopted
+ * by the normal path (findLiveQueueEntry), not here.
+ *
+ * Rows claimed before the claimed_at column existed have NULL there and no updated_at to judge them
+ * by (the table has only created_at), so they are first stamped with now() and become stale one
+ * timeout later. Concurrency: the candidate rows are locked with SKIP LOCKED and the update repeats
+ * the status and claimed_at check, so two sweeps release a row once and a row re-claimed meanwhile is
+ * left alone.
+ */
+export async function releaseStaleQueueClaims(
+  timeoutMinutes: number = AI_GL_CLAIM_TIMEOUT_MINUTES
+): Promise<{ adopted: number; released: number }> {
+  const adopted = await pool.query(
+    `UPDATE ai_gl_queue SET claimed_at = now() WHERE status = 'processing' AND claimed_at IS NULL`
+  );
+  const { rows } = await pool.query(
+    `WITH stale AS (
+       SELECT id, claimed_at FROM ai_gl_queue
+        WHERE status = 'processing' AND claimed_at < now() - make_interval(mins => $1::int)
+        FOR UPDATE SKIP LOCKED
+     )
+     UPDATE ai_gl_queue q
+        SET status = CASE WHEN q.journal_entry_id IS NOT NULL THEN 'auto_posted' ELSE 'pending_review' END,
+            claimed_at = NULL
+       FROM stale
+      WHERE q.id = stale.id AND q.status = 'processing' AND q.claimed_at = stale.claimed_at
+      RETURNING q.id, q.company_id, q.status, stale.claimed_at AS stale_claimed_at`,
+    [timeoutMinutes]
+  );
+  for (const row of rows) {
+    log.warn(
+      { queueItemId: row.id, companyId: row.company_id, restoredStatus: row.status },
+      "Released stale AI GL queue claim"
+    );
+    await recordAudit({
+      companyId: row.company_id,
+      action: "ai_gl_claim_released",
+      entityType: "ai_gl_queue",
+      entityId: row.id,
+      extra: {
+        restoredStatus: row.status,
+        claimedAt: row.stale_claimed_at,
+        timeoutMinutes,
+      },
+    }).catch((err) => log.error({ err, queueItemId: row.id }, "Failed to audit claim release"));
+  }
+  return { adopted: adopted.rowCount ?? 0, released: rows.length };
 }
 
 /** A draft or a posted entry that has not been reversed (alias `e` = journal_entries). */
@@ -1016,7 +1074,7 @@ async function applyClaimedFeedback(
 
     await pool.query(
       `UPDATE ai_gl_queue
-       SET status = 'accepted', journal_entry_id = $1, reviewed_by = $2, reviewed_at = now()
+       SET status = 'accepted', claimed_at = NULL, journal_entry_id = $1, reviewed_by = $2, reviewed_at = now()
        WHERE id = $3 AND company_id = $4 AND status = 'processing'`,
       [journalEntryId, userId, queueId, companyId]
     );
@@ -1064,7 +1122,7 @@ async function applyClaimedFeedback(
     await discardQueueDraft(item.company_id, item, userId);
     await pool.query(
       `UPDATE ai_gl_queue
-       SET status = 'rejected', journal_entry_id = NULL, reviewed_by = $1, reviewed_at = now()
+       SET status = 'rejected', claimed_at = NULL, journal_entry_id = NULL, reviewed_by = $1, reviewed_at = now()
        WHERE id = $2 AND company_id = $3 AND status = 'processing'`,
       [userId, queueId, companyId]
     );
@@ -1120,7 +1178,7 @@ async function applyClaimedFeedback(
 
     await pool.query(
       `UPDATE ai_gl_queue
-       SET status = 'corrected', user_selected_account_id = $1,
+       SET status = 'corrected', claimed_at = NULL, user_selected_account_id = $1,
            journal_entry_id = $2, reviewed_by = $3, reviewed_at = now()
        WHERE id = $4 AND company_id = $5 AND status = 'processing'`,
       [userAccountId, journalEntryId, userId, queueId, companyId]

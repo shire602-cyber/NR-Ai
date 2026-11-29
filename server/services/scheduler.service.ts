@@ -547,6 +547,16 @@ function registerBuiltInJobs() {
       },
     },
     {
+      // Every 5 minutes: give back AI GL queue claims whose worker died (T-067). Queue rows only.
+      name: "gl.releaseStaleClaims",
+      cron: "*/5 * * * *",
+      run: async () => {
+        const { releaseStaleQueueClaims } = await import("../services/autonomous-gl.service");
+        const r = await releaseStaleQueueClaims();
+        if (r.released || r.adopted) log.info(r, "AI GL stale claims swept");
+      },
+    },
+    {
       // Daily at 06:00 UTC: generate recurring invoices that are due
       name: "invoices.recurringGeneration",
       cron: "0 6 * * *",
