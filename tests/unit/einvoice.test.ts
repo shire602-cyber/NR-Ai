@@ -187,7 +187,7 @@ describe("T-020: F01 line-summed tax subtotals in PINT AE output", () => {
 
   it("foreign currency: the AED tax total is the line-summed document VAT converted once, half-up", () => {
     const two = [std(0.1), std(0.1)] as any[];
-    // USD VAT 0.02 x 3.6725 = 0.0735 AED -> 0.07 (converting each 0.01 line first would give 0.08)
+    // USD VAT 0.02 x 3.6725 = 0.07345 AED -> 0.07 (converting each 0.01 line first would give 0.08)
     const inv = makeInvoice({
       currency: "USD",
       exchangeRate: 3.6725,
@@ -199,6 +199,9 @@ describe("T-020: F01 line-summed tax subtotals in PINT AE output", () => {
     const { xml } = generateEInvoiceXML(inv, two, company);
     expect(xml).toContain('<cbc:TaxAmount currencyID="USD">0.02</cbc:TaxAmount>');
     expect(xml).toContain('<cbc:TaxAmount currencyID="AED">0.07</cbc:TaxAmount>');
+    // Known mismatch, pinned so it stays visible: each line's AED VAT is converted line by line
+    // (0.01 x 3.6725 = 0.036725 -> 0.04), so the lines sum to 0.08 against the 0.07 document total.
+    expect(xml.match(/<cbc:TaxAmount currencyID="AED">0\.04<\/cbc:TaxAmount>/g)).toHaveLength(2);
   });
 });
 
