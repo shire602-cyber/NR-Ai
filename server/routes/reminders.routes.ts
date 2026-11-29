@@ -10,6 +10,7 @@ import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
 import { frequencyOf, nextVatDeadline } from "../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "../services/firm-clients.service";
+import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { todayDubai } from "../../shared/accounting-date";
 import { receivableOpenSql } from "../reporting/settlement";
 import {
@@ -213,7 +214,29 @@ export function registerReminderRoutes(app: Express) {
           company.vatPeriodStartMonth,
           company.companyType
         );
-        const next = nextVatDeadline(todayIso, filingFrequency, startMonth);
+        // A period whose return is already filed (same check as the VAT workspace and the
+        // calendar) is not the next deadline, even while its due date is still ahead.
+        const { rows: vatReturnRows } = await pool.query(
+          `SELECT (period_end::date)::text AS period_end, status, fta_reference_number
+             FROM vat_returns
+            WHERE company_id = $1 AND period_end::date < $2::date
+              AND period_end::date >= $2::date - 120`,
+          [companyId, todayIso]
+        );
+        const filedEnds = new Set(
+          (
+            vatReturnRows as Array<{
+              period_end: string;
+              status: string;
+              fta_reference_number: string | null;
+            }>
+          )
+            .filter((r) => isVatFilingRecorded(r.status, r.fta_reference_number))
+            .map((r) => r.period_end)
+        );
+        const next = nextVatDeadline(todayIso, filingFrequency, startMonth, (end) =>
+          filedEnds.has(end)
+        );
         const nextDeadline = new Date(`${next.dueDate}T00:00:00.000Z`);
         const vatDays = Math.round(
           (nextDeadline.getTime() - new Date(`${todayIso}T00:00:00.000Z`).getTime()) / 86_400_000
