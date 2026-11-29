@@ -310,18 +310,25 @@ export default function FirmCommandCenter() {
   const batchVat = useMutation({
     mutationFn: (companyIds: string[]) =>
       apiRequest("POST", "/api/firm/command-center/batch/vat-calculate", { companyIds }),
-    onSuccess: (data: { results?: Array<{ netPayable: number | null }> }) => {
-      // A client whose VAT could not be computed (null) is left out of the count, never shown as 0.
+    onSuccess: (data: { results?: Array<{ netPayable: number | null; complete: boolean }> }) => {
+      // null = the engine failed (left out); complete === false = computed but needs review.
       const results = data.results ?? [];
-      const computed = results.filter((r) => r.netPayable !== null).length;
-      const leftOut = results.length - computed;
+      const leftOut = results.filter((r) => r.netPayable === null).length;
+      const incomplete = results.filter((r) => r.netPayable !== null && !r.complete).length;
+      const calculated = results.length - leftOut - incomplete;
       toast({
         title: translateNow("toasts.batchVatCalcComplete"),
-        description:
-          formatMessage(translateNow("toasts.clientsCalculated"), { count: computed }) +
-          (leftOut > 0
-            ? " " + formatMessage(translateNow("toasts.clientsLeftOut"), { count: leftOut })
-            : ""),
+        description: [
+          formatMessage(translateNow("toasts.clientsCalculated"), { count: calculated }),
+          incomplete > 0
+            ? formatMessage(translateNow("toasts.clientsVatIncomplete"), { count: incomplete })
+            : "",
+          leftOut > 0
+            ? formatMessage(translateNow("toasts.clientsLeftOut"), { count: leftOut })
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
       });
       setSelectedClients(new Set());
     },

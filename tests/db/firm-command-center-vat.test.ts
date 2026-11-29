@@ -2,7 +2,10 @@
  * T-059: the firm command-center batch VAT calc reads computeVat201 for each client's own VAT
  * period (boxes 12/13/14, box 14 signed) instead of summing paid-invoice headers by createdAt.
  */
-import { describe, expect, it } from "vitest";
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import express from "express";
+import { describe, expect, it, vi } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -107,5 +110,68 @@ describe("T-059 command-center batch VAT uses computeVat201", () => {
     const row = (await rowsFor([id])).get(id)!;
     expect(row.netPayable).toBe(engine.boxes.box14PayableTax);
     expect(row.outputVat).toBe(50);
+  });
+
+  it("serves POST /batch/vat-calculate with per-row period and the requested top-level period", async () => {
+    const owner = await h.createTenant({ name: "CC Vat Http Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "CC Vat Http");
+    await issueInvoice(owner, id, 1000);
+    await postReceipt(owner, id, 400, 20);
+
+    // The routes are NR-gated in production; mount them with a real firm context like the MFA test.
+    const { resolveFirmContext } = await import("../../server/services/firm/scope");
+    const context = await resolveFirmContext(owner.user);
+    const { registerFirmCommandCenterRoutes } =
+      await import("../../server/routes/firm-command-center.routes");
+    const rbac = await import("../../server/middleware/rbac");
+    const app = express();
+    app.use(express.json());
+    const gate = vi.spyOn(rbac, "requireFirmAdmin").mockReturnValueOnce((_req, res, next) => {
+      res.locals.firmContext = context;
+      next();
+    });
+    try {
+      registerFirmCommandCenterRoutes(app);
+    } finally {
+      gate.mockRestore();
+    }
+    const server = app.listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const { port } = server.address() as AddressInfo;
+      const post = async (body: unknown) => {
+        const r = await fetch(
+          `http://127.0.0.1:${port}/api/firm/command-center/batch/vat-calculate`,
+          {
+            method: "POST",
+            headers: { Authorization: `Bearer ${owner.token}`, "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }
+        );
+        return { status: r.status, body: await r.json() };
+      };
+
+      const own = await post({ companyIds: [id] });
+      expect(own.status).toBe(200);
+      expect(own.body.period).toBeNull();
+      expect(own.body.results).toHaveLength(1);
+      // Each client's own last ended VAT period (ISO dates), not the calendar quarter.
+      expect(own.body.results[0].period.from).toMatch(/^d{4}-d{2}-d{2}$/);
+      expect(own.body.results[0].period.to).toMatch(/^d{4}-d{2}-d{2}$/);
+
+      const q2 = await post({ companyIds: [id], period: "Q2 2026" });
+      expect(q2.status).toBe(200);
+      expect(q2.body.period).toEqual(PERIOD);
+      expect(q2.body.results[0]).toMatchObject({
+        companyId: id,
+        period: PERIOD,
+        outputVat: 50,
+        inputVat: 20,
+        netPayable: 30,
+        complete: true,
+      });
+    } finally {
+      server.close();
+    }
   });
 });
