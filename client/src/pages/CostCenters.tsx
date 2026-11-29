@@ -1,6 +1,10 @@
 import { T } from "@/components/layout/T";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState } from "react";
+import { DatePicker } from "@/components/ui/date-picker";
+import { Label } from "@/components/ui/label";
+import { fiscalYearToDate } from "@/lib/fiscal-year";
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import {
   Plus,
@@ -119,7 +123,7 @@ function costCenterLoader<T>() {
 export default function CostCenters() {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
-  const { companyId, isLoading: isLoadingCompany } = useDefaultCompany();
+  const { companyId, company, isLoading: isLoadingCompany } = useDefaultCompany();
   const { canAccess, getRequiredTier } = useSubscription();
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -127,6 +131,11 @@ export default function CostCenters() {
   const [editingCostCenter, setEditingCostCenter] = useState<CostCenter | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCostCenterId, setSelectedCostCenterId] = useState<string | null>(null);
+  // The P&L covers a chosen period; it opens on the company's current financial year to date.
+  const fyStartMonth = (company as { fiscalYearStartMonth?: number } | null | undefined)
+    ?.fiscalYearStartMonth;
+  const [period, setPeriod] = useState(() => fiscalYearToDate(fyStartMonth, uaeTodayAsLocalDate()));
+  const periodValid = !!period.startDate && !!period.endDate && period.startDate <= period.endDate;
 
   // ─── Queries ───────────────────────────────────────────
 
@@ -137,9 +146,11 @@ export default function CostCenters() {
   });
 
   const profitabilityQuery = useQuery<CostCenterProfitabilityReport>({
-    queryKey: [`/api/companies/${companyId}/cost-centers/profitability`],
+    queryKey: [
+      `/api/companies/${companyId}/cost-centers/profitability?startDate=${period.startDate}&endDate=${period.endDate}`,
+    ],
     queryFn: costCenterLoader<CostCenterProfitabilityReport>(),
-    enabled: !!companyId,
+    enabled: !!companyId && periodValid,
   });
 
   const reportQuery = useQuery<CostCenterReport>({
@@ -164,9 +175,13 @@ export default function CostCenters() {
   // on-page table and its export) are both stale. Cancel first: invalidating alone reuses a
   // still-running load, whose pre-write response would then stand in for the fresh one.
   const reloadCostCenterData = async () => {
+    const profitabilityPrefix = `/api/companies/${companyId}/cost-centers/profitability`;
     const filters = [
       { queryKey: [`/api/companies/${companyId}/cost-centers`], exact: true },
-      { queryKey: [`/api/companies/${companyId}/cost-centers/profitability`], exact: true },
+      {
+        predicate: (q: { queryKey: readonly unknown[] }) =>
+          typeof q.queryKey[0] === "string" && q.queryKey[0].startsWith(profitabilityPrefix),
+      },
     ];
     await Promise.all(filters.map((f) => queryClient.cancelQueries(f)));
     await Promise.all(filters.map((f) => queryClient.invalidateQueries(f)));
@@ -270,8 +285,8 @@ export default function CostCenters() {
 
     try {
       await exportToExcel(
-        [prepareCostCenterProfitabilityForExport(profitabilityReport)],
-        `cost_center_pnl_${new Date().toISOString().slice(0, 10)}`
+        [prepareCostCenterProfitabilityForExport(profitabilityReport, period)],
+        `cost_center_pnl_${period.startDate}_to_${period.endDate}`
       );
       toast({
         title: translateNow("toasts.reportExported2"),
@@ -394,6 +409,12 @@ export default function CostCenters() {
             <div className="min-w-0">
               <h2 id="cc-pl-title" className="text-h2 text-foreground">
                 <T k="pageLabels.costCenterPAndL" />
+                <span className="ms-2 text-body font-normal text-muted-foreground">
+                  {formatMessage(t["costCenters.ccPeriodRange"], {
+                    start: period.startDate,
+                    end: period.endDate,
+                  })}
+                </span>
               </h2>
               <p className="mt-1 text-small text-muted-foreground">
                 {formatMessage(t["costCenters.costCenterPlBasis"], {
@@ -404,6 +425,28 @@ export default function CostCenters() {
             <Badge variant="neutral">
               <T k="pageLabels.accrualBasis" />
             </Badge>
+          </div>
+          <div className="flex flex-wrap items-end gap-3" data-testid="cost-center-pl-period">
+            <div className="space-y-2">
+              <Label>
+                <T k="pages.startDate" />
+              </Label>
+              <DatePicker
+                value={period.startDate}
+                max={period.endDate}
+                onChange={(startDate) => setPeriod((p) => ({ ...p, startDate }))}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>
+                <T k="pages.endDate" />
+              </Label>
+              <DatePicker
+                value={period.endDate}
+                min={period.startDate}
+                onChange={(endDate) => setPeriod((p) => ({ ...p, endDate }))}
+              />
+            </div>
           </div>
           {(profitabilityTotals || profitabilityState === "pending") && (
             <div className="mobile-keep-cols grid grid-cols-2 gap-4 lg:grid-cols-4">

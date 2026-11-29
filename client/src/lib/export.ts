@@ -393,7 +393,10 @@ export function prepareProfitLossForExport(profitLoss: any): ExportData {
   };
 }
 
-export function prepareCostCenterProfitabilityForExport(report: any): ExportData {
+export function prepareCostCenterProfitabilityForExport(
+  report: any,
+  period?: { startDate: string; endDate: string }
+): ExportData {
   const rows =
     (Array.isArray(report?.costCenters) ? report.costCenters : []).map((row: any) => ({
       code: row.code || "",
@@ -405,6 +408,19 @@ export function prepareCostCenterProfitabilityForExport(report: any): ExportData
       lineCount: row.lineCount ?? 0,
     })) ?? [];
   const totals = report?.totals ?? {};
+
+  // The period is the title of the sheet: the first row, so a printed export says what it covers.
+  if (period) {
+    rows.unshift({
+      code: "",
+      costCenter: `Period: ${period.startDate} to ${period.endDate}`,
+      status: "",
+      totalIncome: "",
+      totalExpenses: "",
+      netIncome: "",
+      lineCount: "",
+    });
+  }
 
   rows.push({
     code: "",
