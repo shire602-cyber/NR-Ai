@@ -3,8 +3,8 @@ import { and, count, desc, eq, gte, inArray, lt, lte, max, ne, sql, sum } from "
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
-import { calendarDateKey, isDueDayPast, uaeToday } from "../../shared/uae-date";
-import { uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
+import { isDueDayPast } from "../../shared/uae-date";
+import { daysUntil, uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../reporting";
 import {
   anomalyAlerts,
@@ -241,14 +241,6 @@ function asNumber(value: unknown): number {
   if (value === null || value === undefined) return 0;
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
-}
-
-/** Whole Dubai calendar days from today (Dubai) to a stored due date's business day. */
-export function daysUntil(date: Date | string | null | undefined, now: Date): number | null {
-  if (!date) return null;
-  const day = calendarDateKey(date);
-  if (day === "") return null;
-  return Math.round((Date.parse(day) - Date.parse(uaeToday(now))) / 86_400_000);
 }
 
 function daysSince(date: Date | string | null | undefined, now: Date): number | null {
@@ -1823,3 +1815,6 @@ export async function buildFirmReviewQueue(
     })
     .slice(0, 200);
 }
+
+// One shared implementation (server/utils/date.ts); re-exported for existing importers.
+export { daysUntil };

@@ -14,7 +14,7 @@ import {
   normalizeClientServices,
 } from "@shared/client-services";
 import type { Request, Response } from "express";
-import { calendarDateKey, uaeToday } from "@shared/uae-date";
+import { daysUntil } from "../../utils/date";
 import {
   type VatCohort,
   vatCohortFromPeriodStart,
@@ -240,14 +240,6 @@ export type BookkeeperQueueItem = {
   action: string;
   blockers: string[];
 };
-
-/** Whole Dubai calendar days from Dubai today to a stored due date's business day (due today = 0). */
-export function daysUntil(date: Date | string | null | undefined, now: Date): number | null {
-  if (!date) return null;
-  const day = calendarDateKey(date);
-  if (day === "") return null;
-  return Math.round((Date.parse(day) - Date.parse(uaeToday(now))) / 86_400_000);
-}
 
 export function daysSince(date: Date | string | null | undefined, now: Date): number | null {
   if (!date) return null;
@@ -712,3 +704,6 @@ export const firmClientsImportBody = z
   })
   .strict();
 export type FirmClientsImportBody = z.output<typeof firmClientsImportBody>;
+
+// One shared implementation (server/utils/date.ts); re-exported for the firm route modules.
+export { daysUntil };
