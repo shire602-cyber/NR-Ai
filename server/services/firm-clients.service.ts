@@ -75,12 +75,7 @@ const VALID_EMIRATES = new Set([
 
 const VALID_VAT_FILING = new Set(["monthly", "quarterly", "annually"]);
 
-export type VatCohortKey =
-  | "jan_apr_jul_oct"
-  | "feb_may_aug_nov"
-  | "mar_jun_sep_dec"
-  | "monthly"
-  | "annual";
+export type VatCohortKey = "jan_apr_jul_oct" | "feb_may_aug_nov" | "mar_jun_sep_dec" | "monthly";
 
 export type NrClientVatGroupKey = "group_1" | "group_2" | "group_3";
 
@@ -385,7 +380,9 @@ export function vatCohortFromPeriodStart(
   periodStartMonth: number | string | null | undefined,
   filingFrequency: string | null | undefined = "quarterly"
 ): VatCohort {
-  const frequency = (filingFrequency || "quarterly").toLowerCase();
+  // The server's own frequency rule (`frequencyOf`): anything but monthly files quarterly, so an
+  // "Annually" company is shown in its quarterly cohort, matching the period it is asked to file.
+  const frequency = frequencyOf(filingFrequency);
   const startMonth = normaliseMonth(periodStartMonth);
 
   if (frequency === "monthly") {
@@ -393,16 +390,6 @@ export function vatCohortFromPeriodStart(
     return {
       key: "monthly",
       label: "Monthly",
-      closeMonths,
-      closeMonthLabels: closeMonths.map(monthName),
-    };
-  }
-
-  if (frequency === "annually") {
-    const closeMonths = [normaliseMonth(startMonth + 11)];
-    return {
-      key: "annual",
-      label: `${monthName(closeMonths[0])} annual`,
       closeMonths,
       closeMonthLabels: closeMonths.map(monthName),
     };
