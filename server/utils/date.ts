@@ -4,6 +4,8 @@
 // calendar day, so report period filters bucket transactions by the UAE day
 // the user actually transacted in.
 
+import { calendarDateKey, uaeToday } from "../../shared/uae-date";
+
 const UAE_OFFSET_MS = 4 * 60 * 60 * 1000;
 
 /**
@@ -116,4 +118,12 @@ export function uaeOverdueCutoff(now: Date = new Date()): Date {
 export function uaeUpcomingWindowEnd(now: Date = new Date(), days: number = 30): Date {
   const start = uaeOverdueCutoff(now).getTime();
   return new Date(start + (days + 1) * 24 * 60 * 60 * 1000);
+}
+
+/** Whole Dubai calendar days from Dubai today to a stored due date's business day (due today = 0). */
+export function daysUntil(date: Date | string | null | undefined, now: Date): number | null {
+  if (!date) return null;
+  const day = calendarDateKey(date);
+  if (day === "") return null;
+  return Math.round((Date.parse(day) - Date.parse(uaeToday(now))) / 86_400_000);
 }
