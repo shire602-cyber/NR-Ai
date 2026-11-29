@@ -498,5 +498,6 @@
   "forms.serverErrors.NO_PLAN_CHOSEN": "Choose a plan first.",
   "forms.serverErrors.CHECKOUT_AVAILABLE": "Online checkout is available: activate your plan there.",
   "forms.serverErrors.INVOICE_LIMIT_REACHED": "You have used all the invoices your plan allows this month. Upgrade your plan or wait for next month to create more.",
-  "forms.serverErrors.EINVOICE_ON_HOLD": "Your e-invoicing needs attention. Our team will contact you."
+  "forms.serverErrors.EINVOICE_ON_HOLD": "Your e-invoicing needs attention. Our team will contact you.",
+  "forms.serverErrors.NOT_EINVOICE_PACKAGE": "This company is not on the E-invoicing package."
 }

@@ -498,5 +498,6 @@
   "forms.serverErrors.NO_PLAN_CHOSEN": "اختر خطة أولًا.",
   "forms.serverErrors.CHECKOUT_AVAILABLE": "الدفع عبر الإنترنت متاح: فعّل خطتك من هناك.",
   "forms.serverErrors.INVOICE_LIMIT_REACHED": "استخدمت كل الفواتير التي تسمح بها خطتك هذا الشهر. رقِّ خطتك أو انتظر الشهر القادم لإنشاء المزيد.",
-  "forms.serverErrors.EINVOICE_ON_HOLD": "تحتاج الفوترة الإلكترونية لديك إلى مراجعة. سيتواصل معك فريقنا."
+  "forms.serverErrors.EINVOICE_ON_HOLD": "تحتاج الفوترة الإلكترونية لديك إلى مراجعة. سيتواصل معك فريقنا.",
+  "forms.serverErrors.NOT_EINVOICE_PACKAGE": "هذه الشركة ليست على باقة الفوترة الإلكترونية."
 }
