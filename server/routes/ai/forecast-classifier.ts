@@ -98,7 +98,10 @@ export const handlePostAiClassificationFeedback = async (req: Request, res: Resp
     }
     const hasAccess = await storage.hasCompanyAccess(userId, existing.companyId);
     if (!hasAccess) {
-      return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
+      // Same body as a missing classification: no row-existence oracle.
+      return res
+        .status(404)
+        .json({ code: "CLASSIFICATION_NOT_FOUND", message: "Classification not found" });
     }
 
     // Cross-tenant guard: a feedback submission for our own classification id

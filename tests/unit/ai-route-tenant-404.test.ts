@@ -1,5 +1,6 @@
-// T-052: an AI route handed another tenant's company id answers 404 COMPANY_NOT_FOUND (never
-// 403) and never reaches the model or the service behind it.
+// T-052: HANDLER-LEVEL ONLY. The central companyRolePolicy answers a non-member naming a company
+// with 403 COMPANY_ACCESS_DENIED before these handlers run (see tests/db/t052-ai-tenant-404.test.ts);
+// this test mounts the routes without it to pin the handlers' own 404 for RBAC-bypass callers.
 import { describe, expect, it, vi } from "vitest";
 import express from "express";
 

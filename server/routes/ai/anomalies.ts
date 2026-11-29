@@ -247,7 +247,7 @@ export const handlePostAnomalyAlertsResolve = async (req: Request, res: Response
 
     const hasAccess = await storage.hasCompanyAccess(userId, alert.companyId);
     if (!hasAccess) {
-      return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
+      return res.status(404).json({ code: "ALERT_NOT_FOUND", message: "Alert not found" });
     }
 
     const resolvedAlert = await storage.resolveAnomalyAlert(id, userId, note);
