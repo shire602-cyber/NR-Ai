@@ -150,8 +150,8 @@ export const PAID_PLANS: readonly PaidPlan[] = PLANS.filter((p): p is PaidPlan =
 );
 
 /** Catalog keys per plan: name and one-line audience. */
-export const planNameKey = (id: PlanId) => `marketing.prPlan_${id}`;
-export const planAudienceKey = (id: PlanId) => `marketing.prAudience_${id}`;
+export const planNameKey = (id: PlanId | "einvoice") => `marketing.prPlan_${id}`;
+export const planAudienceKey = (id: PlanId | "einvoice") => `marketing.prAudience_${id}`;
 
 /** Price for the billing period: a month's, or a year's (its own explicit price). Paid plans only. */
 export function planPrice(plan: PaidPlan, cycle: BillingCycle): number {
