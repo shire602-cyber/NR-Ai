@@ -94,11 +94,13 @@ export const EINVOICE_CORE_ROW_MODULES = ["invoices", "credit-notes", "products"
 
 /**
  * The E-invoicing package is e-invoicing only, so it is DEFAULT-DENY on the server for reads and
- * writes: a request that resolves to a company is refused (403 TIER_LOCKED) unless its path (under
- * /api, "*" one segment, "**" the rest) is listed here. Allowed: e-invoicing itself, the
- * customers, suppliers, items and sales documents it needs (with the exchange rates a
- * foreign-currency invoice uses), and what any account needs (company settings, onboarding,
- * billing, team). Routes with no company (auth, notifications, ...) are not plan-gated.
+ * writes. A request is allowed only when its path (under /api; "*" one segment, "**" the rest; a
+ * leading "GET " limits a pattern to reads) is in EINVOICE_PACKAGE_ALLOWED_PATHS, none of its
+ * segments is a report-like word (EINVOICE_PACKAGE_DENIED_SEGMENTS) and it matches no explicit
+ * denial (EINVOICE_PACKAGE_DENIED_PATHS, checked first). Allowed: e-invoicing itself, the
+ * customers, suppliers, items and sales documents it needs, the exchange-rate lookups a
+ * foreign-currency invoice uses, the read-only lists the invoice screens fill their pickers from,
+ * and what any account needs (company settings, onboarding, billing, team).
  */
 export const EINVOICE_PACKAGE_ALLOWED_PATHS: readonly string[] = [
   "companies/*",
@@ -109,15 +111,97 @@ export const EINVOICE_PACKAGE_ALLOWED_PATHS: readonly string[] = [
   "companies/*/team/**",
   "companies/*/einvoicing/**",
   "companies/*/einvoice/**",
-  "companies/*/exchange-rates/**",
+  // Exchange rates: list, create, delete, lookup, convert, feed status. NOT revalue.
+  "companies/*/exchange-rates",
+  "companies/*/exchange-rates/*",
   ...EINVOICE_CORE_COMPANY_MODULES.map((m) => `companies/*/${m}/**`),
+  // Read-only pickers of the invoice screens (chart-of-accounts list for line accounts, tax
+  // rates, numbering, invoice templates).
+  "GET companies/*/accounts",
+  "GET companies/*/tax-rates",
+  "GET companies/*/numbering",
+  "GET companies/*/invoice-templates",
   "invoices/**",
   "credit-notes/**",
   "debit-notes/**",
   "products/**",
   "customer-contacts/**",
   "vendors/**",
-  "exchange-rates/**",
+];
+
+/** Sub-routes of an allowed module that are accounting, not e-invoicing (checked before the allow-list). */
+export const EINVOICE_PACKAGE_DENIED_PATHS: readonly string[] = [
+  "companies/*/exchange-rates/revalue/**",
+  "companies/*/onboarding/coa-template",
+  "companies/*/vendors/aging",
+  "companies/*/vendors/backfill",
+  "companies/*/vendors/*/statement",
+  "companies/*/invoices/*/payments",
+  "companies/*/invoices/*/payment-links",
+  "companies/*/invoices/*/write-off/**",
+  "companies/*/invoices/*/send-reminder",
+  "companies/*/customer-contacts/*/portal-access",
+  "companies/*/customer-contacts/*/portal-invitations",
+  "products/*/movements",
+  "products/*/write-down",
+  "products/*/write-down-reversal",
+];
+
+/** A path segment with any of these words is a report, ageing, statement or export: refused. */
+export const EINVOICE_PACKAGE_DENIED_SEGMENTS: readonly string[] = [
+  "aging",
+  "ageing",
+  "statement",
+  "statements",
+  "report",
+  "reports",
+  "export",
+  "exports",
+  "revalue",
+  "trial-balance",
+  "general-ledger",
+  "profit-loss",
+  "balance-sheet",
+  "cash-flow",
+  "financial-statements",
+  "consolidated-statements",
+];
+
+/**
+ * First path segments of routes that belong to no company (sign-in, notifications, public
+ * pages, the company list, provider callbacks, platform and firm consoles that have their own
+ * callers). Any OTHER route that names no company is refused for a caller whose every company is
+ * on the E-invoicing package (fail closed).
+ */
+export const EINVOICE_PACKAGE_NON_TENANT_SEGMENTS: readonly string[] = [
+  "auth",
+  "notifications",
+  "notification-preferences",
+  "csrf-token",
+  "version",
+  "public",
+  "waitlist",
+  "marketing",
+  "help-tips",
+  "news",
+  "regulatory-news",
+  "feedback",
+  "client-errors",
+  "push",
+  "team-invitations",
+  "billing",
+  "admin",
+  "firm",
+  "portal",
+  "client-portal",
+  "portal-invitations",
+  "webhooks",
+  "referral",
+  "companies",
+  "exchange-rates",
+  "onboarding",
+  "v1",
+  "csp-report",
 ];
 
 export type CoreGatedModule =

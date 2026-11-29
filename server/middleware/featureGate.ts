@@ -29,6 +29,9 @@ import {
   EINVOICE_CORE_COMPANY_MODULES,
   EINVOICE_CORE_ROW_MODULES,
   EINVOICE_PACKAGE_ALLOWED_PATHS,
+  EINVOICE_PACKAGE_DENIED_PATHS,
+  EINVOICE_PACKAGE_DENIED_SEGMENTS,
+  EINVOICE_PACKAGE_NON_TENANT_SEGMENTS,
 } from "../../shared/plan-gates";
 
 const log = createLogger("feature-gate");
@@ -675,25 +678,132 @@ export async function reserveUsage(
   return rows.length > 0;
 }
 
-async function gateCompany(req: Request): Promise<string | null> {
-  const { resolveRequestCompany } = await import("./companyRolePolicy");
-  const path = req.originalUrl?.split("?")[0] || req.path;
-  return resolveRequestCompany(req, path.startsWith("/api/") ? path.slice(4) : path);
+// The gates run in sequence on one request: resolve the company, the caller and the entitlement
+// once and share the answers (keyed on the request object, so nothing leaks between requests).
+interface GateMemo {
+  company?: Promise<string | null>;
+  caller?: Promise<Express.User | null>;
+  entitlements?: Map<string, Promise<CompanyEntitlement | null>>;
+  onlyPackage?: Promise<boolean>;
+}
+const gateMemos = new WeakMap<Request, GateMemo>();
+function memoOf(req: Request): GateMemo {
+  let m = gateMemos.get(req);
+  if (!m) {
+    m = {};
+    gateMemos.set(req, m);
+  }
+  return m;
+}
+
+/** Company rows the central role policy does not resolve (a group belongs to its parent company). */
+async function resolveGroupCompany(segs: string[]): Promise<string | null> {
+  if (segs[0] !== "company-groups" || !segs[1] || !UUID_RE.test(segs[1])) return null;
+  const { pq } = await import("../services/connectors/pq");
+  const { rows } = await pq<{ company_id: string }>(
+    `SELECT parent_company_id AS company_id FROM company_groups WHERE id = $1`,
+    [segs[1]]
+  );
+  return rows[0]?.company_id ?? null;
+}
+
+function gateCompany(req: Request): Promise<string | null> {
+  const memo = memoOf(req);
+  memo.company ??= (async () => {
+    const { resolveRequestCompany } = await import("./companyRolePolicy");
+    const path = req.originalUrl?.split("?")[0] || req.path;
+    const rel = path.startsWith("/api/") ? path.slice(4) : path;
+    return (
+      (await resolveRequestCompany(req, rel)) ??
+      (await resolveGroupCompany(rel.split("/").filter(Boolean)))
+    );
+  })();
+  return memo.company;
+}
+
+function gateCaller(req: Request): Promise<Express.User | null> {
+  const memo = memoOf(req);
+  memo.caller ??= (async () => {
+    if (req.user) return req.user;
+    const { authenticateRequest } = await import("./auth");
+    const auth = await authenticateRequest(req);
+    return auth && !("code" in auth) ? auth.user : null;
+  })();
+  return memo.caller;
 }
 
 /** Platform admins and NR firm staff are not metered or gated against a tenant's plan. */
 async function isExemptCaller(req: Request): Promise<boolean> {
-  if (req.user) return req.user.isAdmin === true || !!req.user.firmRole;
-  const { authenticateRequest } = await import("./auth");
-  const auth = await authenticateRequest(req);
-  const user = auth && !("code" in auth) ? auth.user : null;
+  const user = await gateCaller(req);
   return user?.isAdmin === true || !!user?.firmRole;
 }
 
+function entitlementOnce(req: Request, companyId: string): Promise<CompanyEntitlement | null> {
+  const memo = memoOf(req);
+  memo.entitlements ??= new Map();
+  let p = memo.entitlements.get(companyId);
+  if (!p) {
+    p = companyEntitlement(companyId);
+    memo.entitlements.set(companyId, p);
+  }
+  return p;
+}
+
+/**
+ * Is this company an E-invoicing package company? Its stored plan is "einvoice", or the package
+ * lapsed (cancelled or expired: the stored plan fell back to the no-plan marker) and its
+ * subscription-year anchor still exists. A lapsed package keeps its package gating: expiry never
+ * reopens the accounting reads.
+ */
+async function isPackageCompany(req: Request, companyId: string): Promise<boolean> {
+  const ent = await entitlementOnce(req, companyId);
+  if (!ent) return false;
+  if (ent.storedPlanId === EINVOICE_PLAN_ID) return true;
+  if (ent.storedPlanId !== NO_PLAN_ID) return false;
+  const { pq } = await import("../services/connectors/pq");
+  const { rows } = await pq(
+    `SELECT 1 FROM usage_counters WHERE company_id = $1 AND period = 'einv-anchor' LIMIT 1`,
+    [companyId]
+  );
+  return rows.length > 0;
+}
+
+/** Is every company of the caller an E-invoicing package company (and has the caller one)? */
+function callerOnlyOnPackage(req: Request): Promise<boolean> {
+  const memo = memoOf(req);
+  memo.onlyPackage ??= (async () => {
+    const user = await gateCaller(req);
+    if (!user) return false;
+    const { pq } = await import("../services/connectors/pq");
+    const { rows } = await pq<{ total: number; pkg: number }>(
+      `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE s.plan_id = 'einvoice'
+                 OR (COALESCE(s.plan_id, 'free') = 'free' AND EXISTS (
+                      SELECT 1 FROM usage_counters u
+                       WHERE u.company_id = cu.company_id AND u.period = 'einv-anchor')))::int AS pkg
+         FROM company_users cu
+         LEFT JOIN LATERAL (
+           SELECT plan_id FROM subscriptions WHERE company_id = cu.company_id
+            ORDER BY created_at DESC LIMIT 1
+         ) s ON true
+        WHERE cu.user_id = $1`,
+      [user.id]
+    );
+    return (rows[0]?.total ?? 0) > 0 && rows[0].total === rows[0].pkg;
+  })();
+  return memo.onlyPackage;
+}
+
 /** May a company on the E-invoicing package use this route? (default-deny; reads and writes) */
-export function einvoicePackageAllows(path: string): boolean {
+export function einvoicePackageAllows(path: string, method = "GET"): boolean {
   const segs = apiSegments(path);
-  return EINVOICE_PACKAGE_ALLOWED_PATHS.some((p) => gatePathMatches(p, segs));
+  if (segs.some((seg) => EINVOICE_PACKAGE_DENIED_SEGMENTS.includes(seg.toLowerCase())))
+    return false;
+  if (EINVOICE_PACKAGE_DENIED_PATHS.some((p) => gatePathMatches(p, segs))) return false;
+  const read = READS.has(method.toUpperCase());
+  return EINVOICE_PACKAGE_ALLOWED_PATHS.some((p) =>
+    p.startsWith("GET ") ? read && gatePathMatches(p.slice(4), segs) : gatePathMatches(p, segs)
+  );
 }
 
 function refuseOutsideEInvoicePackage(res: Response): void {
@@ -720,11 +830,23 @@ export async function planFeaturePolicy(
   try {
     if (!billingEnforced()) return next();
     const fullPath = req.originalUrl || req.path;
-    if (req.method !== "OPTIONS" && !einvoicePackageAllows(fullPath)) {
+    if (req.method !== "OPTIONS" && !einvoicePackageAllows(fullPath, req.method)) {
       const owner = await gateCompany(req);
-      if (owner && !(await isExemptCaller(req))) {
-        const pkg = await companyEntitlement(owner);
-        if (pkg && pkg.state === "active" && pkg.storedPlanId === EINVOICE_PLAN_ID) {
+      if (owner) {
+        if (!(await isExemptCaller(req)) && (await isPackageCompany(req, owner))) {
+          return refuseOutsideEInvoicePackage(res);
+        }
+      } else {
+        // FAIL CLOSED: a route that names no company is refused for a caller whose every
+        // company is on the package, unless it is a known company-less route (sign-in,
+        // notifications, public pages ...). Callers with any other company are unaffected.
+        const first = apiSegments(fullPath)[0];
+        if (
+          first &&
+          !EINVOICE_PACKAGE_NON_TENANT_SEGMENTS.includes(first) &&
+          !(await isExemptCaller(req)) &&
+          (await callerOnlyOnPackage(req))
+        ) {
           return refuseOutsideEInvoicePackage(res);
         }
       }
@@ -734,7 +856,7 @@ export async function planFeaturePolicy(
     const companyId = await gateCompany(req);
     if (!companyId) return next(); // the route answers 400/401/404 itself
     if (await isExemptCaller(req)) return next();
-    const ent = await companyEntitlement(companyId);
+    const ent = await entitlementOnce(req, companyId);
     if (ent === null || ent.features[feature]) return next();
     refuseFeature(res, ent, feature);
   } catch (err) {
@@ -785,7 +907,7 @@ export async function usageLimitPolicy(
     // AI credits are a cost cap and stay enforced whenever cost caps are on.
     const limitsOn = billingEnforced() || (metric === "ai_calls" && costCapsEnforced());
     const ent =
-      limitsOn && !(await isExemptCaller(req)) ? await companyEntitlement(companyId) : null;
+      limitsOn && !(await isExemptCaller(req)) ? await entitlementOnce(req, companyId) : null;
     const limit = ent ? ent.limits[METRIC_LIMIT_KEY[metric]] : UNLIMITED;
 
     if (metric === "team_members") {
