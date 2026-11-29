@@ -107,6 +107,26 @@ describe("A1 Starter invoice allowance (200 a month)", () => {
     expect(bare.status).toBe(402);
   });
 
+  it("a stale idempotency claim (its invoice was deleted) never replays; the key then works again", async () => {
+    const t = await starterTenant();
+    const key = "stale-claim-key-00001";
+    const first = await t.as.post(`${base(t)}/invoices`, draft("Stale one"), {
+      headers: { "Idempotency-Key": key },
+    });
+    expect(first.status, first.text).toBe(200);
+    expect((await t.as.delete(`/api/invoices/${first.body.id}`)).status).toBe(200);
+    const again = await t.as.post(`${base(t)}/invoices`, draft("Stale two"), {
+      headers: { "Idempotency-Key": key },
+    });
+    expect(again.status, again.text).toBe(200);
+    expect(again.body.id).not.toBe(first.body.id);
+    expect(again.headers.get("idempotent-replay")).toBeNull();
+    const replay = await t.as.post(`${base(t)}/invoices`, draft("Stale two"), {
+      headers: { "Idempotency-Key": key },
+    });
+    expect(replay.body.id).toBe(again.body.id);
+  });
+
   it("two concurrent creates at the last slot give exactly one 200 and one 402", async (ctx) => {
     ctx.skip(!h.concurrencySupported);
     const t = await starterTenant();

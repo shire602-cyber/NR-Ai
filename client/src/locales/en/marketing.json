@@ -681,7 +681,7 @@
   "marketing.pricingBodyTrial": "Every new company gets 14 days of Enterprise free, no card required. Unlimited users on every plan.",
   "marketing.prFaqTrialTopA": "Yes. Every new company gets a free 14-day Enterprise trial with no card required. The trial includes unlimited users, up to {companies} companies, {credits} AI credits per month and {storageGb} GB of storage.",
   "marketing.prFaqAfterReadOnlyA": "When your trial ends, your workspace becomes read-only until you activate a paid plan. You can still view and export your books.",
-  "marketing.prFaqBillingYearlyA": "In AED, monthly or yearly. Paying yearly costs less than twelve monthly payments, and each plan shows its saving. Prices exclude 5% UAE VAT, which is added to the invoice, and every payment comes with a tax invoice.",
+  "marketing.prFaqBillingYearlyA": "In AED, monthly or yearly. On Professional and Enterprise, paying yearly costs less than twelve monthly payments and the card shows the saving; every plan shows its yearly total. Prices exclude 5% UAE VAT, which is added to the invoice, and every payment comes with a tax invoice.",
   "marketing.prValGb": "{n} GB",
   "marketing.prStarterB1u": "1 company, unlimited users",
   "marketing.prProB1u": "3 companies, unlimited users",

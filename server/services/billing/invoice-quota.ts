@@ -89,10 +89,15 @@ export function idempotencyKeyOf(header: unknown): string | undefined {
 }
 
 async function findClaim(tx: Tx, companyId: string, key: string): Promise<string | null> {
+  // Only claims whose invoice still exists (a deleted draft leaves a stale claim that must not
+  // replay), newest first so the answer is deterministic.
   const { rows } = await tx.execute<{ metric: string }>(sql`
-    SELECT metric FROM usage_counters
-     WHERE company_id = ${companyId} AND period = ${IDEM_PERIOD}
-       AND metric LIKE ${`${IDEM_PREFIX}${keyDigest(key)}:%`}
+    SELECT u.metric FROM usage_counters u
+      JOIN invoices i ON i.company_id = u.company_id
+       AND i.id::text = substring(u.metric FROM '[^:]+$')
+     WHERE u.company_id = ${companyId} AND u.period = ${IDEM_PERIOD}
+       AND u.metric LIKE ${`${IDEM_PREFIX}${keyDigest(key)}:%`}
+     ORDER BY u.updated_at DESC, u.metric
      LIMIT 1`);
   const metric = rows[0]?.metric;
   return metric ? metric.slice(metric.lastIndexOf(":") + 1) : null;
