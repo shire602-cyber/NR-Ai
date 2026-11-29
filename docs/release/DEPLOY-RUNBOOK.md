@@ -12,6 +12,35 @@ The first production deploy applies 78 journal entries (0089 through 0166) that 
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
 
+## Launch go/no-go
+
+Tick every item before the first production launch. Any unticked item is a no-go. Owner means the repository
+owner; Platform means whoever runs the Railway project. Sections 1 to 9 below hold the detail.
+
+Ready to verify (Platform unless stated):
+
+- [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
+- [ ] Migration rehearsal (0089 through 0166) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`).
+- [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, `COMPLYANCE_*`, Stripe, email) are unset: section 9.
+- [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
+- [ ] Liveness and readiness answer: `curl -s https://<host>/health/live` and `curl -s https://<host>/health`.
+- [ ] `/api/version` commit equals the merged SHA: `curl -s https://<host>/api/version`.
+- [ ] Post-deploy smoke passes and the site loads in a browser: [section 5](#5-post-deploy-checks).
+- [ ] Rollback understood, with the backup kept until sign-off: [section 7](#7-rollback).
+- [ ] External uptime check on `/health/live` and `/api/version` with alerts: [SELF-HOSTING.md section 7](SELF-HOSTING.md#7-monitoring-and-logs) (the check applies to Railway too).
+
+Open owner items (no-go until done; each is outside the code):
+
+- [ ] Owner: branch protection on `main` with the required CI checks. Verify: repository Settings > Branches shows the rule.
+- [ ] Owner: an error-tracking provider connected. `server/services/monitoring.ts` is a stub (the Sentry forward is commented out). Verify: a test error reaches the provider.
+- [ ] Owner and Platform: staging redeployed to current `main` with smoke credentials. Verify: staging `/api/version` equals the `main` SHA and `npm run smoke:prod:routes` passes ([section 5](#5-post-deploy-checks); last record: [STAGING-VERIFY-2026-11-26.md](STAGING-VERIFY-2026-11-26.md)).
+- [ ] Owner: ASP sandbox credentials received and a first live dry run done. Verify: the sandbox run log in [asp-sandbox-runbook.md](asp-sandbox-runbook.md) has an entry per ASP.
+- [ ] Owner: the Peppol scheme for buyers without a TRN confirmed with each ASP ([asp-sandbox-runbook.md](asp-sandbox-runbook.md), checklist item "Buyer without a TRN").
+- [ ] Owner: the live OCR and AI provider key set (`OPENAI_API_KEY`, see `.env.example`). Verify: an AI/OCR request succeeds on staging with the live key.
+
+Release state and remaining defects: [RELEASE-REGISTER-2026-11-25.md](RELEASE-REGISTER-2026-11-25.md).
+
 ## 1. Pre-deploy: verified backup
 
 1. Confirm Railway Postgres snapshots are enabled; note the retention window.
