@@ -748,6 +748,9 @@ export async function representativePeriodScope(
     scopeKey = key;
     scope = g;
   }
+  // Like every other reader of a frozen scope, a group without recorded member authority is never
+  // aggregated: the engine would otherwise read members who never authorised the group.
+  if (scope && scope.memberAuthority !== "settings.company") return { kind: "uncertain" };
   return { kind: "frozen", group: scope ?? null };
 }
 

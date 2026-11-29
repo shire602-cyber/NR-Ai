@@ -939,6 +939,60 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     });
   });
 
+  it("T-085: a closed group return without recorded member authority is never aggregated", async () => {
+    const owner = await h.createTenant({ name: "VatQ NoAuth Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ NoAuth Rep");
+    const a = await firmClient(owner, "VatQ NoAuth A");
+    const groupId = await makeGroup(owner, rep, [a]);
+    await issueInvoice(owner, rep, { unitPrice: 1000, vatRate: 5 }); // 50
+    await issueInvoice(owner, a, { unitPrice: 2000, vatRate: 5 }); // 100
+    await groupReturn(owner, rep, groupId, [rep, a], FROM, TO, "filed");
+    // A legacy snapshot: the frozen scope exists but nobody recorded member authority.
+    await h.sql(
+      `UPDATE vat_returns SET reconciliation_snapshot = reconciliation_snapshot #- '{filingVatGroup,memberAuthority}'
+        WHERE company_id = $1`,
+      [rep]
+    );
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [rep, a],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    const byId = new Map((q.body as Array<Record<string, any>>).map((r) => [r.companyId, r]));
+    // The representative stays standalone (its own 50, not 150) and is not the group row.
+    expect(byId.get(rep)!.groupRepresentative).toBe(false);
+    expect(byId.get(rep)!.vatPayable).toBe(50);
+    expect(summariseVatQueue(q.body)).toEqual({
+      totalVatPayable: 0,
+      totalVatRefund: 0,
+      leftOut: 0,
+      groupExcluded: 2,
+    });
+  });
+
+  it("T-085: an open-period legacy group (no audit authority) keeps both rows out of the totals", async () => {
+    const owner = await h.createTenant({ name: "VatQ OpenLegacy Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ OpenLegacy Rep");
+    const a = await firmClient(owner, "VatQ OpenLegacy A");
+    await makeGroup(owner, rep, [a]);
+    await issueInvoice(owner, rep, { unitPrice: 1000, vatRate: 5 });
+    await issueInvoice(owner, a, { unitPrice: 2000, vatRate: 5 });
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [rep, a],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    expect(
+      (q.body as Array<{ groupRepresentative: boolean }>).some((r) => r.groupRepresentative)
+    ).toBe(false);
+    expect(summariseVatQueue(q.body)).toEqual({
+      totalVatPayable: 0,
+      totalVatRefund: 0,
+      leftOut: 0,
+      groupExcluded: 2,
+    });
+  });
+
   it("T-085: a representative whose closed returns do not tile the period is left out with its members", async () => {
     const owner = await h.createTenant({ name: "VatQ Uncertain Firm", firmRole: "firm_owner" });
     const rep = await firmClient(owner, "VatQ Uncertain Rep");
