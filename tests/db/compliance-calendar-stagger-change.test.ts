@@ -1,10 +1,11 @@
 /**
  * Follow-up to #283: when the VAT stagger changes (a company becomes a grouped NR client, or the
  * user edits the start month), regeneration removes only untouched stale rows. A row the user
- * marked not applicable or completed, or that already sent reminders, is kept as history, with its
- * status untouched, but is no longer a live obligation (calendar, upcoming, reminders, forecast,
- * firm overdue counts) until the stagger produces its key again. Also: /api/deadlines skips a
- * period whose return is already filed.
+ * marked not applicable or completed is kept as history, with its status untouched, but is no
+ * longer a live obligation (calendar, upcoming, reminders, forecast, firm overdue counts) until the
+ * stagger produces its key again. A row nobody acted on is deleted, even one that already sent a
+ * reminder (a fresh row replaces it on flip back). Also: /api/deadlines skips a period whose
+ * return is already filed.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { freezeTime, useHarness, type Tenant } from "./harness";
@@ -196,7 +197,9 @@ describe("stagger flip back and the year rollover", () => {
       await import("../../server/services/compliance-obligations.service");
     const kept = ["vat:2026-03-31", "vat:2026-06-30"];
     const all = await listCalendar(t.company.id, { from: "2026-01-01", to: "2027-12-31" });
-    for (const r of all.filter((x) => kept.includes(String(x.obligationKey)))) {
+    const keptRows = all.filter((x) => kept.includes(String(x.obligationKey)));
+    expect(keptRows).toHaveLength(2);
+    for (const r of keptRows) {
       expect(["dismissed", "completed"]).toContain(r.status);
     }
     const up = await listUpcoming(t.company.id, { days: 366 });
@@ -210,6 +213,12 @@ describe("stagger flip back and the year rollover", () => {
       [t.company.id]
     );
     const before = await firmRisk(t);
+    // The kept rows add nothing to the firm risk: removing them leaves it unchanged.
+    await h.sql(
+      `DELETE FROM compliance_calendar WHERE company_id = $1 AND obligation_key = ANY($2)`,
+      [t.company.id, kept]
+    );
+    expect(await firmRisk(t)).toBe(before);
     await h.sql(
       `INSERT INTO compliance_calendar (company_id, event_type, description, event_date, source)
        VALUES ($1, 'other', 'Manual overdue item', '2026-12-15', 'manual')`,
