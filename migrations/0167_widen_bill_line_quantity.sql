@@ -1,4 +1,4 @@
--- 0167_widen_bill_line_quantity (bill, purchase order and goods receipt quantity precision).
+-- 0167_widen_bill_line_quantity W1-A (bill, purchase order and goods receipt quantity precision).
 -- Idempotent: widen quantities to four decimal places.
 -- Type changes take ACCESS EXCLUSIVE locks and rewrite each changed table once.
 -- Fail fast instead of queueing behind a long transaction; safe to re-run.
