@@ -133,6 +133,17 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   `POST /api/firms/apply` answers 403 `FIRM_SIGNUP_CLOSED` unless `FIRM_SELF_SIGNUP=true` is set for
   a supervised onboarding (tests that onboard a second firm set it explicitly; platform admins still
   approve each application). Firm users get `firm_role` from platform staff, never from `/register`.
+- Practice package (B1, `docs/release/B1-PRACTICE-AUDIT.md`): external practices stay refused on
+  `/api/firm/*` (403 `NR_FIRM_ONLY`) until the owner sets `FIRM_EXTERNAL_PRACTICES=true`. Their reach is
+  only clients that accepted their `firm_client_links` row and is re-read on every request
+  (`linkInForceSql`, `firmGrantOutOfForce`): status, `starts_at`/`ends_at`, `access_level` (caps the staff
+  company role). A person can be on several rosters (`firm_members` is unique per firm and user) and only
+  joins a further one by accepting `firm_member_invitations`; `X-Firm-Id` picks the roster. External staff
+  below firm owner reach a client only after the client owner approves them
+  (`firm_staff_access_requests`); `firm_staff_assignments.firm_id` plus a DB trigger tie each assignment to
+  a rostered person and an active link. A queued `report_delivery` mail is re-authorised against the user
+  who queued it when it is sent. Practice is sold by quote (`practice_quote_requests`, no price anywhere);
+  acceptance creates `practice_commercial_engagements` and grants no access to any company.
 - Free trial (owner decision): every new company gets a `TRIAL_DAYS` (14) free trial of all
   features, no card required (`shared/trial.ts`, with the end behaviour constant). The trial start
   is the company's subscription row `created_at` (existing companies count from their row), and
