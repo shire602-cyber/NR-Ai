@@ -227,6 +227,8 @@ describe("S5 backup manifest + snapshot (unit)", () => {
       "growth_plan_capacity",
       "growth_entity_channels",
       "growth_month_snapshots",
+      "growth_tasks",
+      "growth_task_events",
     ]) {
       expect(s.exclusionReason(table), table).toMatch(/platform-internal/);
     }

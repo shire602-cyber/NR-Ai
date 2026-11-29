@@ -47,6 +47,10 @@ export interface EntityTimeline {
   state: EntityState;
   /** Evidence of the first (the only "new") activation, null while the entity never activated. */
   firstActivation: FirstActivation | null;
+  /** Earliest payment still live (not refunded, not consumed by a loss or reversal); null if none. */
+  livePaymentAt: Date | null;
+  /** Earliest first_eligible_action; null while there is none. */
+  firstActionAt: Date | null;
 }
 
 const TYPE_RANK: Record<string, number> = {
@@ -170,7 +174,14 @@ export function reduceEntityTimeline(events: TimelineEvent[]): EntityTimeline {
       }
     }
   }
-  return { transitions, state, firstActivation };
+  let livePaymentAt: Date | null = null;
+  for (const p of live.values()) {
+    if (!livePaymentAt || p.occurredAt.getTime() < livePaymentAt.getTime()) {
+      livePaymentAt = p.occurredAt;
+    }
+  }
+  const firstActionAt = (firstAction as TimelineEvent | null)?.occurredAt ?? null;
+  return { transitions, state, firstActivation, livePaymentAt, firstActionAt };
 }
 
 export interface RollForwardLine {
