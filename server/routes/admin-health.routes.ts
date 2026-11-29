@@ -19,6 +19,7 @@ import { ssoStatus } from "./auth.routes";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../../shared/schema";
 import { errorMessage } from "../errors";
+import { isDueDayPast } from "../../shared/uae-date";
 
 const logger = createLogger("admin-health-routes");
 
@@ -167,8 +168,8 @@ export function registerAdminHealthRoutes(app: Express): void {
             // Count overdue compliance tasks
             const overdueTasks = complianceTasksList.filter((task) => {
               if (task.status === "completed" || task.status === "cancelled") return false;
-              const dueDate = task.dueDate ? new Date(task.dueDate) : null;
-              return dueDate && dueDate < now;
+              // Due dates are Dubai day-boundary instants: overdue only after the due day.
+              return isDueDayPast(task.dueDate, now);
             });
 
             const totalOverdue = overdueInvoices.length + overdueTasks.length;
