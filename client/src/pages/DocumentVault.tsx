@@ -4,7 +4,7 @@ import { OnDemandDialogStatus } from "@/components/team/onDemandDialog";
 import { useOnDemandDialog } from "@/components/team/useOnDemandDialog";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { differenceInDays } from "date-fns";
+import { daysUntilUae } from "@/lib/uae-calendar";
 import { formatDate, parseCalendarDate } from "@/lib/format-date";
 import { Alert } from "@/components/ui/alert";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -296,7 +296,7 @@ export default function DocumentVault() {
 
   const getExpiryStatus = (expiryDate: string | null) => {
     if (!expiryDate) return null;
-    const days = differenceInDays(parseCalendarDate(expiryDate), new Date());
+    const days = daysUntilUae(parseCalendarDate(expiryDate));
     if (days < 0) return { status: "expired", color: "destructive", days: Math.abs(days) };
     if (days <= 30) return { status: "expiring_soon", color: "warning", days };
     return { status: "valid", color: "default", days };
@@ -320,14 +320,14 @@ export default function DocumentVault() {
   const expiringDocs =
     documents?.filter((doc) => {
       if (!doc.expiryDate || doc.isArchived) return false;
-      const days = differenceInDays(parseCalendarDate(doc.expiryDate), new Date());
+      const days = daysUntilUae(parseCalendarDate(doc.expiryDate));
       return days >= 0 && days <= 30;
     }) || [];
 
   const expiredDocs =
     documents?.filter((doc) => {
       if (!doc.expiryDate || doc.isArchived) return false;
-      return differenceInDays(parseCalendarDate(doc.expiryDate), new Date()) < 0;
+      return daysUntilUae(parseCalendarDate(doc.expiryDate)) < 0;
     }) || [];
 
   if (isLoadingCompany || isLoading) {

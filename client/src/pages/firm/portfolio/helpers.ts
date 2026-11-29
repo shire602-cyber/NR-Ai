@@ -1,5 +1,7 @@
 // ClientPortfolio module (W5-D split of ClientPortfolio.tsx; no behaviour change).
 import { formatAedText } from "@/lib/format";
+import { overdueDaysFor } from "@/lib/invoice-overdue";
+import { taskDaysLeft } from "@/lib/task-status";
 import { Calendar, Calculator, CheckCircle2, TrendingUp } from "lucide-react";
 import {
   DEFAULT_CLIENT_SERVICE_CODES,
@@ -265,8 +267,7 @@ export function clientNeedsAttention(c: ClientWithStats): boolean {
   // is used as the AR proxy (slightly broader than server's overdue-only count).
   if (c.outstandingAr > 0) return true;
   if (c.vatStatus && !c.vatStatus.filingRecorded) {
-    const due = new Date(c.vatStatus.dueDate);
-    if (due < new Date()) return true;
+    if (overdueDaysFor(c.vatStatus.dueDate) > 0) return true;
   }
   return false;
 }
@@ -274,8 +275,6 @@ export function clientNeedsAttention(c: ClientWithStats): boolean {
 export function vatDueSoon(c: ClientWithStats): boolean {
   if (!c.vatStatus) return false;
   if (c.vatStatus.filingRecorded) return false;
-  const due = new Date(c.vatStatus.dueDate);
-  const now = new Date();
-  const days = (due.getTime() - now.getTime()) / (1000 * 60 * 60 * 24);
+  const days = taskDaysLeft(c.vatStatus.dueDate);
   return days >= 0 && days <= 30;
 }
