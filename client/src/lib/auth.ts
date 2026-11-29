@@ -102,7 +102,34 @@ export async function refreshSession(): Promise<boolean> {
   if (!hasAuthHint()) return false;
   if (refreshInFlight) return refreshInFlight;
 
-  refreshInFlight = (async () => {
+  // Rotation has reuse detection and no grace window: two tabs presenting the same refresh token
+  // revoke the whole session. A Web Lock serialises the refresh across tabs; the tab that waits
+  // probes first, and if another tab already rotated the cookies it skips the POST.
+  refreshInFlight = (
+    typeof navigator !== "undefined" && navigator.locks
+      ? navigator.locks.request("auth-refresh", async () => {
+          if (await sessionIsFresh()) return true;
+          return postRefresh();
+        })
+      : postRefresh()
+  ).finally(() => {
+    refreshInFlight = null;
+  });
+
+  return refreshInFlight;
+}
+
+async function sessionIsFresh(): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl("/api/auth/me"), { credentials: "include" });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function postRefresh(): Promise<boolean> {
+  {
     let headers = await withCsrfHeader("POST", {});
     const res = await fetch(apiUrl("/api/auth/refresh"), {
       method: "POST",
@@ -120,11 +147,7 @@ export async function refreshSession(): Promise<boolean> {
       return retry.ok;
     }
     return res.ok;
-  })().finally(() => {
-    refreshInFlight = null;
-  });
-
-  return refreshInFlight;
+  }
 }
 
 export async function fetchCurrentUser(): Promise<any | null> {
