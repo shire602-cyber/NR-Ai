@@ -65,6 +65,7 @@ import { has, provide } from "../platform/service-registry";
 import { normaliseEmirate, toBaseFils } from "./vat-boxes";
 import { loadVatCompany, returnAdjustmentDelta, type ReturnAdjustmentKind } from "./vat-engine";
 import { appliedReceiptAmountSql, salesTaxPointSql } from "./sales-tax-point";
+import { BAD_DEBT_RECOVERY_IN_LEDGER_SQL } from "./bad-debt-recovery-sql";
 import { assertAlignedPeriod } from "./vat-periods";
 import { attributeDatesToReturns, type ReturnAttribution } from "./vat-return-attribution";
 
@@ -462,11 +463,8 @@ export async function listBadDebtReliefClaimsDetailed(companyId: string) {
             c.journal_entry_id, c.reversal_entry_id, c.reversed_at::text AS reversed_at,
             c.reversal_reason, c.notes, c.created_by, c.created_at, c.updated_at,
             i.number AS invoice_number, i.customer_name,
-            -- same test as collectBadDebtRelief: a ledger entry (not reversed_at) carries the add-back
-            (split_part(last.idempotency_key, ':', 3) = 'recover'
-              OR (last.reversed_entry_id = c.journal_entry_id AND EXISTS (
-                SELECT 1 FROM journal_lines jl WHERE jl.entry_id = last.id AND jl.system_vat
-              ))) AS recovery_in_ledger
+            -- same test as collectBadDebtRelief (one shared fragment): a ledger entry (not reversed_at) carries the add-back
+            ${BAD_DEBT_RECOVERY_IN_LEDGER_SQL} AS recovery_in_ledger
        FROM bad_debt_relief_claims c
        -- LEFT: list the claim even if its invoice row is gone; the add-back query below uses the engine's INNER JOIN
        LEFT JOIN invoices i ON i.id = c.invoice_id AND i.company_id = c.company_id
