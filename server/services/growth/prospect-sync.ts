@@ -9,6 +9,7 @@ import { growthSyncCursors, growthSyncFailures } from "../../../shared/schema";
 import { PROSPECT_SOURCES, type ProspectSource } from "../../../shared/validators/growth-prospects";
 import { DomainError } from "../../errors";
 import { createLogger } from "../../config/logger";
+import { listJobs, registerJob } from "../../platform/job-registry";
 import { ingestTouch, type IngestInput, type IngestOutcome } from "./prospects";
 import { SYNC_MAX_ATTEMPTS, normalizeTrn } from "./prospect-match";
 
@@ -277,7 +278,14 @@ export async function runSync(opts: {
 }
 
 /** Automatic retries of events whose backoff has elapsed (capped attempts, then dead). */
-export async function retryDueFailures(adapterName: string, now: Date = new Date()) {
+/** Most failed events one scheduled retry tick processes (across all adapters). */
+export const PROSPECT_RETRY_BATCH = 50;
+
+export async function retryDueFailures(
+  adapterName: string,
+  now: Date = new Date(),
+  limit: number = PROSPECT_RETRY_BATCH
+) {
   const adapter = getSyncAdapter(adapterName);
   if (!adapter) throw new DomainError("GROWTH_ADAPTER_UNKNOWN", 404, undefined, "Unknown adapter");
   const due = rowsFromResult<{ id: string }>(
