@@ -7,6 +7,7 @@ import { storage } from "../storage";
 import { db } from "../db";
 import {
   accounts,
+  bankTransactionMatches,
   companyUsers,
   journalAttachments,
   journalEntries,
@@ -38,6 +39,7 @@ import {
 } from "../../shared/validators/journal";
 import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
+import { unmatchTransaction } from "../services/bank-reconciliation.service";
 import { toFils } from "../../shared/money";
 import {
   deleteDraft,
@@ -304,9 +306,9 @@ export function registerJournalRoutes(app: Express) {
       });
       const adjustmentReason = control.length ? (body.controlAdjustment?.reason ?? null) : null;
       const requested = body.status ?? "draft";
-      const accountingDate =
-        (await assertPeriodNotLocked(companyId, body.date, { storesBusinessDate: true })) ??
-        { date: new Date(body.date) };
+      const accountingDate = (await assertPeriodNotLocked(companyId, body.date, {
+        storesBusinessDate: true,
+      })) ?? { date: new Date(body.date) };
       const entryDate = accountingDate.date;
       const input = {
         companyId,
@@ -502,9 +504,9 @@ export function registerJournalRoutes(app: Express) {
         req,
         controlAdjustment: reason ? { reason, role } : null,
       };
-      const accountingDate =
-        (await assertPeriodNotLocked(entry.companyId, body.date, { storesBusinessDate: true })) ??
-        { date: new Date(body.date) };
+      const accountingDate = (await assertPeriodNotLocked(entry.companyId, body.date, {
+        storesBusinessDate: true,
+      })) ?? { date: new Date(body.date) };
       const entryDate = accountingDate.date;
       let result = await updateDraftEntry(
         entry.id,
@@ -680,14 +682,39 @@ export function registerJournalRoutes(app: Express) {
         entry as { createdAt: Date | string; retentionExpiresAt?: Date | string | null },
         "Journal entry"
       );
-      // WP6: drafts are deleted only through the ledger kernel (audited,
-      // draft-guarded inside the ledger transaction).
-      const deleted = await deleteDraft(entry.id, {
-        actorId: userId,
-        companyId: entry.companyId,
-        req,
-      });
-      if (!deleted) throw new DomainError("ENTRY_NOT_DRAFT", 409);
+      // T-079: a draft that backs a pending bank match (AI autopilot) is released through the
+      // bank seam. unmatchTransaction deletes the draft (deleteDraft) and reverses the match in
+      // one ledger transaction, so no pending allocation is left to block applyMatch.
+      const pendingMatches = await db
+        .select({ bankTransactionId: bankTransactionMatches.bankTransactionId })
+        .from(bankTransactionMatches)
+        .where(
+          and(
+            eq(bankTransactionMatches.companyId, entry.companyId),
+            eq(bankTransactionMatches.journalEntryId, entry.id),
+            eq(bankTransactionMatches.status, "pending")
+          )
+        );
+      const bankTxnIds = [...new Set(pendingMatches.map((m) => m.bankTransactionId))];
+      for (const transactionId of bankTxnIds) {
+        await unmatchTransaction({
+          companyId: entry.companyId,
+          transactionId,
+          actorId: userId,
+          reason: "Draft entry deleted",
+          req,
+        });
+      }
+      if (bankTxnIds.length === 0) {
+        // WP6: drafts are deleted only through the ledger kernel (audited,
+        // draft-guarded inside the ledger transaction).
+        const deleted = await deleteDraft(entry.id, {
+          actorId: userId,
+          companyId: entry.companyId,
+          req,
+        });
+        if (!deleted) throw new DomainError("ENTRY_NOT_DRAFT", 409);
+      }
       await recordAudit({
         userId,
         companyId: entry.companyId,
