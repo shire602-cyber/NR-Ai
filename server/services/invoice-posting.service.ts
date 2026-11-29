@@ -1061,15 +1061,59 @@ function legsForBucket(
   bucket: RevenueBucket,
   usable: (leg: OriginalLeg) => boolean
 ): OriginalLeg[] {
+  return tiersForBucket(legs, bucket, usable).flat();
+}
+
+/**
+ * The same legs as `legsForBucket`, grouped by tier in draw order. CN-SPILL: a named bucket has
+ * one tier (its account, no spill). An unnamed bucket draws on the primary tier first and spills
+ * to the next tier (altRoles, then sharedRoles) only once the earlier tier is exhausted. The tiers
+ * hold disjoint legs, and the supply-type caps in `creditTaxBalances` still bound the total a
+ * bucket may take, so a standard credit never consumes zero-rated, exempt or out-of-scope revenue.
+ */
+function tiersForBucket(
+  legs: OriginalLeg[],
+  bucket: RevenueBucket,
+  usable: (leg: OriginalLeg) => boolean
+): OriginalLeg[][] {
   const role = bucket.role;
   // CN-ACCT: a credit line that names an account draws on that account's leg only; it never
   // falls back to another leg, so a mismatch is refused rather than credited to the wrong account.
-  if (bucket.accountId) return legs.filter((l) => l.accountId === bucket.accountId && usable(l));
-  const primary = legs.filter((l) => l.role === role && usable(l));
-  if (primary.length) return primary;
-  const alt = legs.filter((l) => legCarriesRole(l, role) && usable(l));
-  if (alt.length) return alt;
-  return legs.filter((l) => l.sharedRoles?.includes(role) && usable(l));
+  if (bucket.accountId) {
+    const named = legs.filter((l) => l.accountId === bucket.accountId && usable(l));
+    return named.length ? [named] : [];
+  }
+  return [
+    legs.filter((l) => l.role === role && usable(l)),
+    legs.filter((l) => l.role !== role && legCarriesRole(l, role) && usable(l)),
+    legs.filter(
+      (l) =>
+        l.role !== role && !legCarriesRole(l, role) && l.sharedRoles?.includes(role) && usable(l)
+    ),
+  ].filter((tier) => tier.length > 0);
+}
+
+/**
+ * Split `amount` over the tiers in order: each tier takes up to its capacity (sum of `capacity`),
+ * shared pro rata inside the tier, and the rest spills to the next tier. Returns one amount per
+ * leg in the flattened tier order. Amounts beyond the total capacity are put on the last tier
+ * so the caller's capacity check sees the shortfall.
+ */
+function fillTiers(
+  tiers: OriginalLeg[][],
+  amount: number,
+  capacity: (leg: OriginalLeg) => number
+): number[] {
+  const parts: number[] = [];
+  let left = amount;
+  tiers.forEach((tier, t) => {
+    const weights = tier.map((l) => Math.max(0, capacity(l)));
+    const cap = sumFils(weights);
+    const take = t === tiers.length - 1 ? left : Math.min(left, cap);
+    parts.push(...allocate(take, weights));
+    left -= take;
+  });
+  return parts;
 }
 
 async function originalLegs(
@@ -1242,7 +1286,8 @@ async function postCreditNoteInTx(args: {
       const { role, netFils: docFils, costCenterId } = bucket;
       const usable = (leg: OriginalLeg) =>
         unit(leg) > 0 && (costCenterId === null || leg.costCenterId === costCenterId);
-      const legsFor = legsForBucket(sim, bucket, usable);
+      const tiers = tiersForBucket(sim, bucket, usable);
+      const legsFor = tiers.flat();
       if (!legsFor.length) {
         throw new DomainError(
           "CREDIT_LINE_NOT_ON_INVOICE",
@@ -1260,10 +1305,7 @@ async function postCreditNoteInTx(args: {
           "Credit amount exceeds the remaining creditable revenue on the invoice."
         );
       }
-      const parts = allocate(
-        docFils,
-        legsFor.map((l) => Math.max(0, unit(l)))
-      );
+      const parts = fillTiers(tiers, docFils, unit);
       legsFor.forEach((leg, i) => {
         if (foreign) leg.remainingForeign -= parts[i];
         else leg.remainingBase -= parts[i];
@@ -1281,7 +1323,8 @@ async function postCreditNoteInTx(args: {
     const usable = (leg: OriginalLeg) =>
       (leg.remainingBase > 0 || (foreign && leg.remainingForeign > 0)) &&
       (costCenterId === null || leg.costCenterId === costCenterId);
-    const roleLegs = legsForBucket(revenueLegs, bucket, usable);
+    const tiers = tiersForBucket(revenueLegs, bucket, usable);
+    const roleLegs = tiers.flat();
     if (!roleLegs.length) {
       throw new DomainError(
         "CREDIT_LINE_NOT_ON_INVOICE",
@@ -1304,11 +1347,12 @@ async function postCreditNoteInTx(args: {
     }
     if (mode === "remaining") continue;
 
-    const weights = roleLegs.map((l) =>
-      Math.max(0, base === 0 ? l.remainingForeign : l.remainingBase)
+    const baseParts = fillTiers(tiers, base, (l) =>
+      base === 0 ? l.remainingForeign : l.remainingBase
     );
-    const baseParts = allocate(base, weights);
-    const docParts = allocate(docFils, weights);
+    const docParts = fillTiers(tiers, docFils, (l) =>
+      foreign ? l.remainingForeign : l.remainingBase
+    );
     roleLegs.forEach((leg, i) => {
       if (baseParts[i] > 0 || (foreign && docParts[i] > 0)) {
         debits.push({ leg, base: baseParts[i], foreign: docParts[i] });
