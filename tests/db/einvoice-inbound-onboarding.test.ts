@@ -720,7 +720,7 @@ describe("e-invoice inbox recovers incomplete purchases", () => {
         vatAmount: 45,
         total: 945,
       },
-      [{ ...f.lines[1], quantity: 1.125 }],
+      [{ ...f.lines[1], quantity: 1.12345 }],
       fixtureCompany,
       f.customer,
       f.opts
