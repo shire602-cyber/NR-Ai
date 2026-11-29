@@ -84,7 +84,22 @@ try {
       localStorage.setItem("muhasib_active_company_id", id);
     }, companyId);
     const page = await context.newPage();
+    // A freshly started dev server compiles the app on the first page load (CI starts a second
+    // server for this script), so allow far more than Playwright's 30 s default.
+    page.setDefaultTimeout(180_000);
+    const browserLog = [];
+    page.on("console", (message) => browserLog.push(`${message.type()}: ${message.text()}`));
+    page.on("pageerror", (error) => browserLog.push(`pageerror: ${error.message}`));
     await page.goto(new URL("/login", base).href);
+    await page
+      .getByTestId("input-email")
+      .waitFor({ timeout: 180_000 })
+      .catch(async (error) => {
+        // Leave evidence in the CI log: where the page ended up and what it printed.
+        console.error(`Login form missing at ${page.url()}\n${browserLog.slice(-20).join("\n")}`);
+        console.error((await page.locator("body").innerText()).slice(0, 800));
+        throw error;
+      });
     await page.getByTestId("input-email").fill(email);
     await page.getByTestId("input-password").fill(FAKE_PASSWORD);
     await page.getByTestId("button-login").click();
