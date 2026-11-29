@@ -13,6 +13,15 @@ export function uaeTodayAsLocalDate(now: Date = new Date()): Date {
   return new Date(y, m - 1, d);
 }
 
+/**
+ * The Dubai day plus `days` calendar days, as a local-calendar Date (document due / expiry /
+ * delivery defaults). Calendar arithmetic, not milliseconds, so DST shifts cannot move the day.
+ */
+export function uaeTodayPlusDays(days: number, now: Date = new Date()): Date {
+  const base = uaeTodayAsLocalDate(now);
+  return new Date(base.getFullYear(), base.getMonth(), base.getDate() + days);
+}
+
 /** Local-calendar `YYYY-MM-DD` of a Date made by `parseCalendarDate` / `uaeTodayAsLocalDate`. */
 export function localDayKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
