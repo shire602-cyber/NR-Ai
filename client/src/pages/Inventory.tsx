@@ -1,3 +1,4 @@
+import { uaeToday } from "@shared/uae-date";
 import { T } from "@/components/layout/T";
 import {
   FormActions,
@@ -1525,7 +1526,7 @@ function InventoryAccountingTabs({
   const [count, setCount] = useState({
     productId: "",
     countedQty: 0,
-    countDate: new Date().toISOString().slice(0, 10),
+    countDate: uaeToday(),
   });
   const createCount = useMutation({
     mutationFn: () =>

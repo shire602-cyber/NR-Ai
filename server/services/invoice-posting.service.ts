@@ -60,6 +60,7 @@ import {
   type SupplyType,
 } from "../../shared/vat-classification";
 import { defaultChartOfAccounts } from "../defaultChartOfAccounts";
+import { recordFirstActionSafe } from "./growth/activation-ledger";
 import { allocateInvoiceNumber, type InvoiceDocType } from "./invoice-numbering.service";
 import {
   computeSalesDocument,
@@ -742,9 +743,24 @@ export async function issueInvoice(
   userId: string,
   target: "sent" | "posted" = "sent"
 ): Promise<{ invoice: Invoice; posted: boolean; alreadyIssued: boolean }> {
-  return withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, (tx) =>
+  const result = await withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, (tx) =>
     issueLocked(tx, invoiceId, companyId, userId, target)
   );
+  // C2 growth ledger: the first issued real invoice is first-eligible-action evidence. Recorded
+  // after the issue transaction commits so growth can never roll back or fail an issue. The key is
+  // per company, so only the first issued invoice ever creates the event. Non-production companies
+  // never activate (the ledger checks growth_company_classifications). Imported opening invoices do
+  // not pass through here. Cash-sale issue (issueInvoiceInTx) is hooked in its committing route.
+  if (!result.alreadyIssued && result.invoice.invoiceType !== "credit_note") {
+    await recordFirstActionSafe({
+      companyId,
+      source: "invoice_issued",
+      sourceRef: invoiceId,
+      occurredAt: result.invoice.issuedAt ?? new Date(),
+      actor: userId,
+    });
+  }
+  return result;
 }
 
 /**
@@ -926,6 +942,17 @@ export interface OriginalLeg {
   costCenterId: string | null;
   kind: "ar" | "vat" | "revenue";
   role: RevenueAccountRole | null;
+  /**
+   * Other roles this leg also carries. A standard-rated line whose income account is a reserved
+   * split account (for example 4060) posts there although its VAT treatment is standard, so a
+   * credit for that line must match the leg the invoice actually posted, not the VAT rate's role.
+   */
+  altRoles?: RevenueAccountRole[];
+  /**
+   * Roles the leg may carry when the invoice also has real lines of the account's own role, so
+   * the leg is shared. Used only when no leg matches by role or altRoles.
+   */
+  sharedRoles?: RevenueAccountRole[];
   /** Remaining creditable base fils on this leg (original minus prior credits). */
   remainingBase: number;
   remainingForeign: number;
@@ -957,9 +984,11 @@ export function creditBucketBaseAmounts(
         bucket.costCenterId === null
           ? Number.POSITIVE_INFINITY
           : sumFils(
-              legs
-                .filter((l) => l.role === role && l.costCenterId === bucket.costCenterId)
-                .map((l) => Math.max(0, l.remainingBase))
+              legsForBucket(
+                legs,
+                bucket,
+                (l) => l.costCenterId === bucket.costCenterId && l.remainingBase > 0
+              ).map((l) => Math.max(0, l.remainingBase))
             );
       return {
         bucket,
@@ -1002,6 +1031,104 @@ export function creditBucketBaseAmounts(
     for (const { bucket, base } of parts) rounded.set(bucket, base);
   }
   return rounded;
+}
+
+/**
+ * Revenue role of a posted revenue account code: the reserved split accounts map to their
+ * role, every other income account (4010/4020 or a line's linked account) is standard sales.
+ * Shared by the credit-note reversal and the VAT engine's posted-net read.
+ */
+export function revenueRoleForCode(code: string): RevenueAccountRole {
+  if (code === REVENUE_ACCOUNT_CODES.zero_rated_sales) return "zero_rated_sales";
+  if (code === REVENUE_ACCOUNT_CODES.exempt_sales) return "exempt_sales";
+  if (code === REVENUE_ACCOUNT_CODES.out_of_scope_revenue) return "out_of_scope_revenue";
+  return "standard_sales";
+}
+
+/** A credit bucket of `role` may draw on `leg` when the leg carries that role. */
+function legCarriesRole(leg: OriginalLeg, role: RevenueAccountRole): boolean {
+  return leg.role === role || (leg.altRoles?.includes(role) ?? false);
+}
+
+/**
+ * Legs a credit bucket may draw on. A line that names its income account matches that account's
+ * leg first; otherwise legs whose own role is the bucket's role, then legs that merely carry the
+ * role (altRoles), then shared legs. This keeps a credit for the default-account line off a
+ * sibling line posted to a reserved split account such as 4060, and the reverse.
+ */
+function legsForBucket(
+  legs: OriginalLeg[],
+  bucket: RevenueBucket,
+  usable: (leg: OriginalLeg) => boolean
+): OriginalLeg[] {
+  return tiersForBucket(legs, bucket, usable).flat();
+}
+
+/**
+ * The same legs as `legsForBucket`, grouped by tier in draw order. CN-SPILL: a named bucket has
+ * one tier (its account, no spill). An unnamed bucket draws on the primary tier first and spills
+ * to the next tier (altRoles, then sharedRoles) only once the earlier tier is exhausted. The tiers
+ * hold disjoint legs, and the supply-type caps in `creditTaxBalances` still bound the total a
+ * bucket may take, so a standard credit never consumes zero-rated, exempt or out-of-scope revenue.
+ */
+function tiersForBucket(
+  legs: OriginalLeg[],
+  bucket: RevenueBucket,
+  usable: (leg: OriginalLeg) => boolean
+): OriginalLeg[][] {
+  const role = bucket.role;
+  // CN-ACCT: a credit line that names an account draws on that account's leg only; it never
+  // falls back to another leg, so a mismatch is refused rather than credited to the wrong account.
+  if (bucket.accountId) {
+    const named = legs.filter((l) => l.accountId === bucket.accountId && usable(l));
+    return named.length ? [named] : [];
+  }
+  const own = [
+    legs.filter((l) => l.role === role && usable(l)),
+    legs.filter((l) => l.role !== role && legCarriesRole(l, role) && usable(l)),
+  ].filter((tier) => tier.length > 0);
+  // A shared leg also holds revenue of its own role (for example zero-rated sales on 4060), and the
+  // supply-type caps are per invoice, not per leg or cost centre. So a shared leg is only the
+  // fallback when no earlier tier exists (the pre-spill rule); a bucket never spills into it.
+  if (own.length) return own;
+  const shared = legs.filter((l) => l.sharedRoles?.includes(role) && usable(l));
+  return shared.length ? [shared] : [];
+}
+
+/**
+ * Split `amount` over the tiers in order: each tier takes up to its capacity (sum of `capacity`),
+ * shared pro rata inside the tier, and the rest spills to the next tier. Returns one amount per
+ * leg in the flattened tier order. Amounts beyond the total capacity are put on the last tier
+ * so the caller's capacity check sees the shortfall.
+ */
+function fillTiers(
+  tiers: OriginalLeg[][],
+  amount: number,
+  capacity: (leg: OriginalLeg) => number
+): number[] {
+  const weights = tiers.map((tier) => tier.map((l) => Math.max(0, capacity(l))));
+  const caps = weights.map((w) => sumFils(w));
+  // Any shortfall lands on the last tier that has capacity, so the caller's capacity check sees it.
+  let overflowTier = caps.length - 1;
+  for (let t = caps.length - 1; t >= 0; t--) {
+    if (caps[t] > 0) {
+      overflowTier = t;
+      break;
+    }
+  }
+  const parts: number[] = [];
+  let left = amount;
+  tiers.forEach((tier, t) => {
+    const take = t === overflowTier ? left : Math.min(left, caps[t]);
+    if (take <= 0) {
+      parts.push(...tier.map(() => 0));
+      return;
+    }
+    // Never call allocate with all-zero weights.
+    parts.push(...allocate(take, caps[t] > 0 ? weights[t] : tier.map(() => 1)));
+    left -= take;
+  });
+  return parts;
 }
 
 async function originalLegs(
@@ -1050,11 +1177,19 @@ async function originalLegs(
   const key = (a: string | null, c: string | null) => `${a}|${c ?? ""}`;
   const priorMap = new Map(priorRows.map((r) => [key(r.account_id, r.cost_center_id), r]));
   const f = (v: string | null | undefined) => toFils(v ?? "0", { rounding: "halfUp" });
-  const codeRole: Record<string, RevenueAccountRole> = {
-    [REVENUE_ACCOUNT_CODES.zero_rated_sales]: "zero_rated_sales",
-    [REVENUE_ACCOUNT_CODES.exempt_sales]: "exempt_sales",
-    [REVENUE_ACCOUNT_CODES.out_of_scope_revenue]: "out_of_scope_revenue",
-  };
+  // Only a standard-rated line can be posted to another role's account (the override in
+  // revenueBuckets), so when the invoice has standard-rated lines, a reserved-account leg may also
+  // be the leg a standard credit line belongs to.
+  const originalLines = await tx
+    .select()
+    .from(invoiceLines)
+    .where(eq(invoiceLines.invoiceId, original.id));
+  const classRoles = new Set(
+    totalsForStoredDocument(original, originalLines).lines.map(
+      (l) => l.classification.revenueAccountRole
+    )
+  );
+  const hasStandardLines = classRoles.has("standard_sales");
   return rows.map((r) => {
     const p = priorMap.get(key(r.account_id, r.cost_center_id));
     const isAr = r.account_id === acc.ar;
@@ -1070,7 +1205,23 @@ async function originalLegs(
       accountId: String(r.account_id),
       costCenterId: r.cost_center_id ?? null,
       kind: isAr ? "ar" : isVat ? "vat" : "revenue",
-      role: isAr || isVat ? null : (codeRole[String(r.code)] ?? "standard_sales"),
+      role: isAr || isVat ? null : revenueRoleForCode(String(r.code)),
+      altRoles:
+        !isAr &&
+        !isVat &&
+        hasStandardLines &&
+        revenueRoleForCode(String(r.code)) !== "standard_sales" &&
+        !classRoles.has(revenueRoleForCode(String(r.code)))
+          ? ["standard_sales"]
+          : undefined,
+      sharedRoles:
+        !isAr &&
+        !isVat &&
+        hasStandardLines &&
+        revenueRoleForCode(String(r.code)) !== "standard_sales" &&
+        classRoles.has(revenueRoleForCode(String(r.code)))
+          ? ["standard_sales"]
+          : undefined,
       remainingBase,
       remainingForeign,
     };
@@ -1129,9 +1280,54 @@ async function postCreditNoteInTx(args: {
   type Debit = { leg: OriginalLeg; base: number; foreign: number };
   const debits: Debit[] = [];
   // Reserve named centres first and validate them even when mirroring the final balance.
+  // Named centres first, then buckets that name an income account, so an unnamed bucket cannot
+  // use up a named account's leg and make the result depend on line order.
   const buckets = revenueBuckets(totals, args.lines).sort(
-    (a, b) => Number(b.costCenterId !== null) - Number(a.costCenterId !== null)
+    (a, b) =>
+      Number(b.costCenterId !== null) - Number(a.costCenterId !== null) ||
+      Number(b.accountId !== null) - Number(a.accountId !== null)
   );
+  // CN-ACCT: a final credit (remaining mode) mirrors every posted leg, so the split the lines
+  // state is not what gets posted. When any line names an account, first replay the split as a
+  // lines-mode allocation on copies of the legs (same tiers, named buckets first, every bucket
+  // including unnamed ones) and refuse with the same 409/422 if it would not fit. After that
+  // passes, each named account's mirrored amount is at least its stored named total (an unnamed
+  // line may spill into the same account), and the mirror also clears the fil-level residue
+  // (rounding or FX). Capacity is checked in
+  // document currency for a foreign invoice (exact), or in base for an AED one.
+  if (mode === "remaining" && buckets.some((b) => b.accountId)) {
+    const sim = revenueLegs.map((l) => ({ ...l }));
+    const unit = (l: OriginalLeg) => (foreign ? l.remainingForeign : l.remainingBase);
+    for (const bucket of buckets) {
+      const { role, netFils: docFils, costCenterId } = bucket;
+      const usable = (leg: OriginalLeg) =>
+        unit(leg) > 0 && (costCenterId === null || leg.costCenterId === costCenterId);
+      const tiers = tiersForBucket(sim, bucket, usable);
+      const legsFor = tiers.flat();
+      if (!legsFor.length) {
+        throw new DomainError(
+          "CREDIT_LINE_NOT_ON_INVOICE",
+          422,
+          { role, costCenterId },
+          `The invoice has no ${role.replace(/_/g, " ")} revenue left to credit at the requested cost centre.`
+        );
+      }
+      const available = sumFils(legsFor.map(unit));
+      if (docFils > available) {
+        throw new DomainError(
+          "CREDIT_EXCEEDS_REMAINING",
+          409,
+          { role, requested: fromFils(docFils), remaining: fromFils(available) },
+          "Credit amount exceeds the remaining creditable revenue on the invoice."
+        );
+      }
+      const parts = fillTiers(tiers, docFils, unit);
+      legsFor.forEach((leg, i) => {
+        if (foreign) leg.remainingForeign -= parts[i];
+        else leg.remainingBase -= parts[i];
+      });
+    }
+  }
   const baseAmounts = mode === "lines" ? creditBucketBaseAmounts(buckets, revenueLegs, rate) : null;
   for (const bucket of buckets) {
     const { role, netFils: docFils, costCenterId } = bucket;
@@ -1140,12 +1336,11 @@ async function postCreditNoteInTx(args: {
     // A final reversal mirrors the posted base amounts, including FX rounding residuals.
     // A centre whose base is already consumed can still owe document currency.
     const useForeignBalance = foreign && (mode === "remaining" || base === 0);
-    const roleLegs = revenueLegs.filter(
-      (leg) =>
-        leg.role === role &&
-        (leg.remainingBase > 0 || (foreign && leg.remainingForeign > 0)) &&
-        (costCenterId === null || leg.costCenterId === costCenterId)
-    );
+    const usable = (leg: OriginalLeg) =>
+      (leg.remainingBase > 0 || (foreign && leg.remainingForeign > 0)) &&
+      (costCenterId === null || leg.costCenterId === costCenterId);
+    const tiers = tiersForBucket(revenueLegs, bucket, usable);
+    const roleLegs = tiers.flat();
     if (!roleLegs.length) {
       throw new DomainError(
         "CREDIT_LINE_NOT_ON_INVOICE",
@@ -1166,13 +1361,26 @@ async function postCreditNoteInTx(args: {
         "Credit amount exceeds the remaining creditable revenue on the invoice."
       );
     }
+    // CN-SPILL: on a foreign invoice the document-currency amount must fit the bucket's legs too.
+    if (foreign && mode !== "remaining") {
+      const docRemaining = sumFils(roleLegs.map((leg) => Math.max(0, leg.remainingForeign)));
+      if (docFils > docRemaining) {
+        throw new DomainError(
+          "CREDIT_EXCEEDS_REMAINING",
+          409,
+          { role, requested: fromFils(docFils), remaining: fromFils(docRemaining) },
+          "Credit amount exceeds the remaining creditable revenue on the invoice."
+        );
+      }
+    }
     if (mode === "remaining") continue;
 
-    const weights = roleLegs.map((l) =>
-      Math.max(0, base === 0 ? l.remainingForeign : l.remainingBase)
+    const baseParts = fillTiers(tiers, base, (l) =>
+      base === 0 ? l.remainingForeign : l.remainingBase
     );
-    const baseParts = allocate(base, weights);
-    const docParts = allocate(docFils, weights);
+    const docParts = fillTiers(tiers, docFils, (l) =>
+      foreign ? l.remainingForeign : l.remainingBase
+    );
     roleLegs.forEach((leg, i) => {
       if (baseParts[i] > 0 || (foreign && docParts[i] > 0)) {
         debits.push({ leg, base: baseParts[i], foreign: docParts[i] });
@@ -1316,6 +1524,16 @@ export interface CreditNoteLineInput {
   discountValue?: number | null;
   productId?: string | null;
   costCenterId?: string | null;
+  /**
+   * CN-ACCT: the income account of the invoice line being credited (a standard-rated line the
+   * GL override or a service default posted to a non-default account). It must be an income
+   * account of this company that the original invoice posted to. Only standard-rated lines honour
+   * it when posting (invoices also ignore it when posting on other supply types, but store it;
+   * aligning the stored value is a follow-up); it is validated for any line but stored as null
+   * on zero-rated, exempt and out-of-scope credit lines. A credit with no lines (the full remaining balance) mirrors the posted
+   * legs and leaves the stored account null by design.
+   */
+  revenueAccountId?: string | null;
   marginScheme?: boolean | null;
   /** Margin-scheme purchase cost (major units, document currency). */
   marginPurchaseCost?: number | null;
@@ -1369,6 +1587,39 @@ function assertCreditable(original: Invoice) {
  */
 export function creditNoteDate(date?: string | null): Date {
   return new Date(`${date || todayDubai()}T00:00:00.000Z`);
+}
+
+/**
+ * CN-ACCT: a credit line's income account must belong to the company (another tenant's account
+ * is a 404) and be an income account. Whether the invoice posted to it is checked when the
+ * credit is posted (CREDIT_LINE_NOT_ON_INVOICE), so an archived account the invoice used stays valid.
+ */
+async function assertCreditRevenueAccounts(
+  tx: LedgerTx,
+  companyId: string,
+  lines: Array<{ revenueAccountId?: string | null }>
+) {
+  const ids = [...new Set(lines.map((l) => l.revenueAccountId).filter(Boolean) as string[])];
+  if (!ids.length) return;
+  const rows: Array<{ id: string; type: string }> = await tx
+    .select({ id: accounts.id, type: accounts.type })
+    .from(accounts)
+    .where(and(eq(accounts.companyId, companyId), inArray(accounts.id, ids)));
+  const byId = new Map(rows.map((r) => [r.id, r.type]));
+  for (const id of ids) {
+    const type = byId.get(id);
+    if (type === undefined) {
+      throw new DomainError("ACCOUNT_NOT_FOUND", 404, { revenueAccountId: id });
+    }
+    if (type !== "income") {
+      throw new DomainError(
+        "REVENUE_ACCOUNT_INVALID",
+        422,
+        { fields: { revenueAccountId: ["Choose an income account"] } },
+        "Choose an income account for the line"
+      );
+    }
+  }
 }
 
 /** Insert a credit-note document (status draft) with its lines. */
@@ -1460,6 +1711,7 @@ export async function insertCreditNoteDocument(
       };
     }
   }
+  await assertCreditRevenueAccounts(tx, args.companyId, docLines);
   const date = creditNoteDate(args.date);
   const number = await allocateInvoiceNumber(args.companyId, "credit_note", date, tx);
   const rate = invoiceRate(original, await loadBaseCurrency(args.companyId, tx));
@@ -1508,6 +1760,12 @@ export async function insertCreditNoteDocument(
       netAmount: totals.lines[i] ? -Number(fromFils(totals.lines[i].netFils)) : null,
       productId: l.productId ?? null,
       costCenterId: l.costCenterId ?? null,
+      // Only a standard-rated line posts to a named account (see revenueBuckets), so any other
+      // line stores null and the credit note never shows an account it did not post to.
+      revenueAccountId:
+        totals.lines[i]?.classification.revenueAccountRole === "standard_sales"
+          ? (l.revenueAccountId ?? null)
+          : null,
       marginScheme: l.marginScheme ?? false,
       marginPurchaseCost: l.marginScheme ? (l.marginPurchaseCost ?? null) : null,
     });

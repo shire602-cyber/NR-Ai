@@ -1,0 +1,20 @@
+{
+  "_note": "Record of the Railway dashboard settings for the NR-Ai service. Railway does NOT read this file; the dashboard is the source of truth. Keep both in sync. See docs/release/DEPLOY-RUNBOOK.md, 'Railway service settings'.",
+  "service": "NR-Ai",
+  "shared": {
+    "builder": "DOCKERFILE",
+    "dockerfilePath": "Dockerfile",
+    "runtime": "V2",
+    "numReplicas": 1,
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 10,
+    "healthcheckPath": "/health/live",
+    "healthcheckTimeout": 300,
+    "preDeployCommand": "node dist/migrate.js",
+    "startCommand": "node --enable-source-maps dist/index.js"
+  },
+  "environments": {
+    "production": { "sleepApplication": false },
+    "staging": { "sleepApplication": true }
+  }
+}

@@ -4,9 +4,10 @@
  * plans.ts re-exports from here), the in-app subscription page, the server gates
  * (server/middleware/featureGate.ts), GET /api/billing/plans and the Stripe price-id map.
  *
- * Owner decisions (2026-11-18):
- *   - three paid plans, no free plan; unlimited users on every plan;
- *   - billed monthly or yearly; yearly = 10 × monthly (two months free); no quarterly;
+ * Owner decisions (2026-11-18, prices revised 2026-11-28):
+ *   - three paid plans; unlimited users on every plan (a Free plan is pending a separate owner
+ *     decision and is NOT part of this module);
+ *   - billed monthly or yearly, each with its own explicit price (yearly is not a formula); no quarterly;
  *   - a 14-day free trial of the top plan, no card (shared/trial.ts); then choose a plan;
  *   - plan limits are enforced: a module the plan does not include is read-only (its data stays
  *     readable, nothing is deleted); after the trial without an active paid plan the workspace is locked.
@@ -26,9 +27,6 @@ export const TOP_PLAN_ID: PaidPlanId = "enterprise";
 
 export type BillingCycle = "monthly" | "yearly";
 export const BILLING_CYCLES: readonly BillingCycle[] = ["monthly", "yearly"];
-/** Months charged for a year paid up front (two months free). */
-export const YEARLY_MONTHS_CHARGED = 10;
-
 export const PLAN_CURRENCY = "AED";
 
 /**
@@ -113,15 +111,18 @@ export interface PlanDefinition {
 }
 
 /**
- * THE PRICES (AED per month, VAT included): the one line to change when the owner approves new
- * prices. Every surface reads it: /pricing, the landing strip, Settings › Billing, GET
- * /api/billing/plans and the Stripe amounts (tests/unit/wq7-stripe-plan-map.test.ts, tests/unit/trial-pricing.test.ts and
- * tests/db/step3-price-editor-removed.test.ts). Yearly is
- * always 10 × monthly. Owner-approved 2026-11-18: 59 / 119 / 229 monthly, 590 / 1,190 / 2,290
- * yearly.
+ * THE PRICES (AED, VAT included): the one place to change when the owner approves new prices.
+ * Every surface reads it: /pricing, the landing strip, Settings › Billing, GET /api/billing/plans
+ * and the Stripe amounts (tests/unit/wq7-stripe-plan-map.test.ts, tests/unit/trial-pricing.test.ts
+ * and tests/db/step3-price-editor-removed.test.ts). Owner-approved 2026-11-28 (year-one brief):
+ * 49 / 129 / 299 monthly and 468 / 1,188 / 2,988 yearly (12 × 39 / 99 / 249). Yearly is stored
+ * explicitly, never derived from the monthly price. A Free plan is pending a separate owner
+ * decision.
  */
 // prettier-ignore
-export const PLAN_MONTHLY_PRICES: Record<PaidPlanId, number> = { starter: 59, professional: 119, enterprise: 229 };
+export const PLAN_MONTHLY_PRICES: Record<PaidPlanId, number> = { starter: 49, professional: 129, enterprise: 299 };
+// prettier-ignore
+export const PLAN_YEARLY_PRICES: Record<PaidPlanId, number> = { starter: 468, professional: 1188, enterprise: 2988 };
 
 export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
   {
@@ -220,14 +221,23 @@ const NO_FEATURES = Object.fromEntries(PLAN_FEATURES.map((f) => [f, false])) as 
   boolean
 >;
 
-/** Price per billing period in AED: the month's price, or the year's (10 × monthly). */
+/** Price per billing period in AED: the month's price, or the year's explicit price. */
 export function planPrice(id: PaidPlanId, cycle: BillingCycle): number {
-  const monthly = planDefinition(id).monthlyPrice;
-  return cycle === "yearly" ? monthly * YEARLY_MONTHS_CHARGED : monthly;
+  return cycle === "yearly" ? PLAN_YEARLY_PRICES[id] : planDefinition(id).monthlyPrice;
 }
 
-/** Whole months free for a year paid up front (2). */
-export const YEARLY_FREE_MONTHS = 12 - YEARLY_MONTHS_CHARGED;
+/** AED saved by paying a year up front against twelve monthly payments. */
+export function yearlySavingAed(id: PaidPlanId): number {
+  return planPrice(id, "monthly") * 12 - planPrice(id, "yearly");
+}
+
+/** Whole-percent yearly saving against twelve monthly payments (rounded down, so never overstated). */
+export function yearlySavingPercent(id: PaidPlanId): number {
+  return Math.floor((yearlySavingAed(id) / (planPrice(id, "monthly") * 12)) * 100);
+}
+
+/** The largest yearly saving across plans, for copy that does not name one plan ("up to N%"). */
+export const MAX_YEARLY_SAVING_PERCENT = Math.max(...PAID_PLAN_IDS.map(yearlySavingPercent));
 
 // ── Entitlement: what a company may do right now ─────────────────────────────────────────────
 
@@ -314,7 +324,6 @@ export function publicPlanCatalog() {
   return {
     currency: PLAN_CURRENCY,
     cycles: BILLING_CYCLES,
-    yearlyMonthsCharged: YEARLY_MONTHS_CHARGED,
     trial: { days: TRIAL_DAYS, planId: TOP_PLAN_ID, cardRequired: false },
     plans: PLAN_DEFINITIONS.map((p) => ({
       id: p.id,

@@ -7,7 +7,7 @@ import { PlanChoiceList } from "@/components/billing/PlanChoiceList";
 import { AUTH_BUTTON } from "./AuthBlocks";
 import {
   BILLING_CYCLES,
-  YEARLY_FREE,
+  YEARLY_SAVE_PERCENT,
   type BillingCycle,
   type PlanId,
 } from "@/components/marketing/plans";
@@ -100,7 +100,7 @@ export const SignupPlanStep = forwardRef<HTMLHeadingElement, SignupPlanStepProps
             }))}
           />
           <p className="mt-2 text-caption text-muted-foreground">
-            {formatMessage(t["marketing.signupYearlyNote"], { months: YEARLY_FREE })}
+            {formatMessage(t["marketing.signupYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
           </p>
         </div>
 

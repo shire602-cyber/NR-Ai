@@ -693,7 +693,7 @@ describe.each(["en", "ar"] as const)("sign-up plan step (%s)", (locale) => {
           .map((id) => document.getElementById(id)?.textContent ?? "")
           .join(" ")
       );
-      expect(described).toMatch(new RegExp(`${[59, 119, 229][i]}`));
+      expect(described).toMatch(new RegExp(`${[49, 129, 299][i]}`));
       expect(described.length).toBeGreaterThan(nameEl.textContent!.length);
       if (plan.featured) expect(radio.getAttribute("aria-describedby")).toContain("-pop-");
     });
@@ -952,37 +952,33 @@ describe("read-only forms follow what the server gates", () => {
     expect(disabled("f-input")).toBe(false);
   });
 
-  it(
-    "every locked page maps to a rule the server enforces (shared gate lists)",
-    async () => {
-      const { CORE_ROUTE_MODULES } = await import("../../shared/plan-gates");
-      const { PLAN_ROUTE_FEATURES } = await import("../../client/src/lib/plan-routes");
-      const { featureForRequest } = await import("../../server/middleware/featureGate");
-      const id = "11111111-1111-4111-8111-111111111111";
-      for (const [prefix, module] of CORE_ROUTE_MODULES) {
-        const viaCompany = featureForRequest("POST", `/api/companies/${id}/${module}`);
-        const viaRow = featureForRequest("PUT", `/api/${module}/${id}`);
-        expect(viaCompany ?? viaRow, `${prefix} -> ${module}`).not.toBeNull();
-      }
-      const samples: Record<string, string> = {
-        payroll: `companies/${id}/payroll/x`,
-        fixedAssets: `companies/${id}/fixed-assets`,
-        budgets: `companies/${id}/budget-plans`,
-        monthEnd: `companies/${id}/month-end/x`,
-        costCenters: `companies/${id}/cost-centers`,
-        purchaseOrders: `companies/${id}/purchase-orders`,
-        expenseClaims: `companies/${id}/expense-claims`,
-        corporateTax: `companies/${id}/corporate-tax/x`,
-        apiAccess: `companies/${id}/api-keys`,
-        recurringInvoices: `companies/${id}/recurring-invoices`,
-        aiAssistant: "ai/chat",
-      };
-      for (const [prefix, feature] of PLAN_ROUTE_FEATURES) {
-        expect(featureForRequest("POST", `/api/${samples[feature]}`), prefix).toBe(feature);
-      }
-    },
-    30000 // dynamic-import chain may take up to ~10 s on cold transforms; 30 s is the ceiling
-  );
+  it("every locked page maps to a rule the server enforces (shared gate lists)", async () => {
+    const { CORE_ROUTE_MODULES } = await import("../../shared/plan-gates");
+    const { PLAN_ROUTE_FEATURES } = await import("../../client/src/lib/plan-routes");
+    const { featureForRequest } = await import("../../server/middleware/featureGate");
+    const id = "11111111-1111-4111-8111-111111111111";
+    for (const [prefix, module] of CORE_ROUTE_MODULES) {
+      const viaCompany = featureForRequest("POST", `/api/companies/${id}/${module}`);
+      const viaRow = featureForRequest("PUT", `/api/${module}/${id}`);
+      expect(viaCompany ?? viaRow, `${prefix} -> ${module}`).not.toBeNull();
+    }
+    const samples: Record<string, string> = {
+      payroll: `companies/${id}/payroll/x`,
+      fixedAssets: `companies/${id}/fixed-assets`,
+      budgets: `companies/${id}/budget-plans`,
+      monthEnd: `companies/${id}/month-end/x`,
+      costCenters: `companies/${id}/cost-centers`,
+      purchaseOrders: `companies/${id}/purchase-orders`,
+      expenseClaims: `companies/${id}/expense-claims`,
+      corporateTax: `companies/${id}/corporate-tax/x`,
+      apiAccess: `companies/${id}/api-keys`,
+      recurringInvoices: `companies/${id}/recurring-invoices`,
+      aiAssistant: "ai/chat",
+    };
+    for (const [prefix, feature] of PLAN_ROUTE_FEATURES) {
+      expect(featureForRequest("POST", `/api/${samples[feature]}`), prefix).toBe(feature);
+    }
+  }, 30000); // dynamic-import chain may take up to ~10 s on cold transforms; 30 s is the ceiling
 });
 
 describe("ended + no choice says choose AND activate", () => {

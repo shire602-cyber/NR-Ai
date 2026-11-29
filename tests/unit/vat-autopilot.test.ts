@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { assertAlignedPeriod, frequencyOf } from "../../server/tax/vat-periods";
+import { uaeToday } from "../../shared/uae-date";
 import {
   round2,
   computeDueDate,
@@ -105,10 +107,9 @@ describe("detectPeriod", () => {
     expect(period.dueDate.toISOString()).toBe("2026-04-28T00:00:00.000Z");
   });
 
-  it("keeps the last instant of a period inside that period", () => {
-    // 2026-03-31T23:59:59.999Z is the very last millisecond of Q1; an invoice
-    // dated then must still land in the Jan-Mar bucket.
-    const ref = new Date("2026-03-31T23:59:59.999Z");
+  it("keeps the last Dubai instant of a period inside that period", () => {
+    // 2026-03-31T19:59:59.999Z is 23:59:59.999 Dubai on 31 Mar, the last millisecond of Q1.
+    const ref = new Date("2026-03-31T19:59:59.999Z");
     const period = detectPeriod("quarterly", 1, ref);
     expect(period.start.toISOString()).toBe("2026-01-01T00:00:00.000Z");
     expect(period.end.toISOString()).toBe("2026-03-31T23:59:59.999Z");
@@ -809,5 +810,87 @@ describe("applyAdjustments security", () => {
       rawAdj("box1bDubaiVat", Number.NEGATIVE_INFINITY),
     ]);
     expect(JSON.stringify(result)).toBe(before);
+  });
+});
+
+// ─── Dubai day (follow-up to #281) ──────────────────────────────────────────
+
+const day = (d: Date) => d.toISOString().slice(0, 10);
+
+describe("detectPeriod / detectFilingPeriod use the Dubai day", () => {
+  const dubaiFirstApril = new Date("2026-03-31T21:00:00Z"); // 1 Apr 01:00 Dubai
+  const dubaiLastMarch = new Date("2026-03-31T10:00:00Z"); // 31 Mar 14:00 Dubai
+
+  it("quarterly calendar company: Q2 is current and Q1 is to file from 00:00 Dubai on 1 Apr", () => {
+    const current = detectPeriod("quarterly", 1, dubaiFirstApril);
+    expect([day(current.start), day(current.end)]).toEqual(["2026-04-01", "2026-06-30"]);
+    const filing = detectFilingPeriod("quarterly", 1, dubaiFirstApril);
+    expect([day(filing.start), day(filing.end), day(filing.dueDate)]).toEqual([
+      "2026-01-01",
+      "2026-03-31",
+      "2026-04-28",
+    ]);
+  });
+
+  it("the same company at 14:00 Dubai on 31 Mar is still in Q1", () => {
+    const current = detectPeriod("quarterly", 1, dubaiLastMarch);
+    expect([day(current.start), day(current.end)]).toEqual(["2026-01-01", "2026-03-31"]);
+    const filing = detectFilingPeriod("quarterly", 1, dubaiLastMarch);
+    expect([day(filing.start), day(filing.end)]).toEqual(["2025-10-01", "2025-12-31"]);
+  });
+
+  it("staggered start month 2: Feb-Apr rolls to May-Jul at Dubai midnight on 1 May", () => {
+    const before = new Date("2026-04-30T10:00:00Z");
+    const after = new Date("2026-04-30T20:30:00Z"); // 1 May 00:30 Dubai
+    expect(day(detectPeriod("quarterly", 2, before).end)).toBe("2026-04-30");
+    const current = detectPeriod("quarterly", 2, after);
+    expect([day(current.start), day(current.end)]).toEqual(["2026-05-01", "2026-07-31"]);
+    const filing = detectFilingPeriod("quarterly", 2, after);
+    expect([day(filing.start), day(filing.end)]).toEqual(["2026-02-01", "2026-04-30"]);
+  });
+
+  it("monthly filer: the new month starts at Dubai midnight, across the year end too", () => {
+    const month = detectPeriod("monthly", 1, new Date("2026-04-30T21:00:00Z")); // 1 May Dubai
+    expect([day(month.start), day(month.end)]).toEqual(["2026-05-01", "2026-05-31"]);
+    const filing = detectFilingPeriod("monthly", 1, new Date("2025-12-31T20:00:00Z")); // 1 Jan Dubai
+    expect([day(filing.start), day(filing.end)]).toEqual(["2025-12-01", "2025-12-31"]);
+  });
+
+  it("listRecentPeriods steps back by whole periods without repeating or skipping one", () => {
+    const list = listRecentPeriods("quarterly", 1, 4, dubaiFirstApril);
+    expect(list.map((p) => day(p.start))).toEqual([
+      "2026-01-01",
+      "2025-10-01",
+      "2025-07-01",
+      "2025-04-01",
+    ]);
+  });
+
+  it("every detected period is one the server accepts for a return (assertAlignedPeriod)", () => {
+    const instants = [
+      "2026-03-31T10:00:00Z",
+      "2026-03-31T21:00:00Z",
+      "2026-04-30T20:30:00Z",
+      "2025-12-31T20:00:00Z",
+    ].map((v) => new Date(v));
+    for (const freq of ["quarterly", "monthly"] as const) {
+      for (const startMonth of [1, 2, 3]) {
+        for (const at of instants) {
+          for (const p of [
+            detectPeriod(freq, startMonth, at),
+            detectFilingPeriod(freq, startMonth, at),
+          ]) {
+            const aligned = assertAlignedPeriod({
+              from: day(p.start),
+              to: day(p.end),
+              frequency: frequencyOf(freq),
+              startMonth,
+            });
+            expect(aligned.dueDate).toBe(day(p.dueDate));
+          }
+        }
+      }
+    }
+    expect(uaeToday(dubaiFirstApril)).toBe("2026-04-01");
   });
 });

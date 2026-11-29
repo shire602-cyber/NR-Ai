@@ -684,5 +684,12 @@
   "activityLog.action.portal.account_revoke": "إزالة الوصول إلى بوابة العملاء",
   "activityLog.entity.customer_portal_invitation": "دعوة بوابة العملاء",
   "activityLog.entity.customer_portal_account": "وصول بوابة العملاء",
-  "activityLog.action.team.firm_access_review": "مراجعة صلاحية وصول المكتب"
+  "activityLog.action.team.firm_access_review": "مراجعة صلاحية وصول المكتب",
+  "activityLog.entity.recurring_invoice": "فاتورة دورية",
+  "activityLog.action.recurring_invoice.catch_up_drafts": "إنشاء مسودات فواتير للفترات الدورية الفائتة",
+  "activityLog.action.growth.company_classification": "حُدد تصنيف الشركة",
+  "activityLog.action.growth.correction": "سُجل تصحيح في سجل النمو",
+  "activityLog.action.growth.offline_payment": "سُجلت دفعة خارج المنصة",
+  "activityLog.action.growth.practice_agreement_payment": "سُجلت دفعة اتفاقية المكتب",
+  "activityLog.entity.practice_agreement": "اتفاقية المكتب"
 }

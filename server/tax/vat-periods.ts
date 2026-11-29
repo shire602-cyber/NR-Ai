@@ -102,3 +102,19 @@ export function assertAlignedPeriod(input: {
   }
   return { from, to, dueDate: vatDueDate(to), frequency: input.frequency };
 }
+
+/**
+ * The VAT return deadline to show next for `today` (a Dubai calendar date): the due date of the
+ * period that just ended while it is still on or ahead of today, else the open period's due date.
+ */
+export function nextVatDeadline(
+  today: string,
+  frequency: VatFrequency,
+  startMonth: number
+): { periodStart: string; periodEnd: string; dueDate: string } {
+  const open = periodContaining(today, frequency, startMonth);
+  const prev = periodContaining(addDaysIso(open.from, -1), frequency, startMonth);
+  const prevDue = vatDueDate(prev.to);
+  const p = prevDue >= today ? prev : open;
+  return { periodStart: p.from, periodEnd: p.to, dueDate: vatDueDate(p.to) };
+}

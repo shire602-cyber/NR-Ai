@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { renderServerCopy } from "../../shared/server-copy";
 
 import { db } from "../db";
+import { uaeOverdueCutoff } from "../utils/date";
 import {
   bankTransactions,
   companies,
@@ -91,7 +92,7 @@ export async function buildGrowthCandidates(companyIds: string[]): Promise<Growt
         companyId: invoices.companyId,
         invoiceCount: sql<string>`count(*)`,
         openAr: sql<string>`coalesce(sum(case when ${invoices.status} in ('sent','partial') then ${invoices.total} else 0 end), 0)`,
-        overdueCount: sql<string>`count(*) filter (where ${invoices.status} in ('sent','partial') and ${invoices.dueDate} < now())`,
+        overdueCount: sql<string>`count(*) filter (where ${invoices.status} in ('sent','partial') and ${invoices.dueDate} < ${uaeOverdueCutoff()})`,
       })
       .from(invoices)
       .where(inArray(invoices.companyId, companyIds))

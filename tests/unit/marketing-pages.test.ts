@@ -7,6 +7,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PLAN_MONTHLY_PRICES, planPrice } from "../../shared/plans";
 import enMarketingBase from "../../client/src/locales/en/marketing.json";
 import arMarketingBase from "../../client/src/locales/ar/marketing.json";
 import { COMPARISON_ROWS } from "../../client/src/components/marketing/phase/home/comparison";
@@ -176,9 +177,11 @@ describe.each(["en", "ar"] as const)("compare pages (%s)", (locale) => {
     expect(foot.textContent).toMatch(
       locale === "ar" ? /24 نوفمبر 2026.*5%/ : /24 Nov 2026.*5% UAE VAT/
     );
-    expect(
-      top.querySelector('tr[data-row="top"] td[data-column="muhasib"]')?.textContent
-    ).toContain("229");
+    const muhasibTop = top.querySelector(
+      'tr[data-row="top"] td[data-column="muhasib"]'
+    )?.textContent;
+    expect(muhasibTop).toContain(String(PLAN_MONTHLY_PRICES.enterprise));
+    expect(muhasibTop).toContain(String(planPrice("enterprise", "yearly") / 12));
     expect(container.querySelectorAll("h1")).toHaveLength(1);
     // The existing editorial content stays below the table.
     expect(container.querySelector("[data-editorial-content]")).not.toBeNull();

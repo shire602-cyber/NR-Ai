@@ -69,6 +69,7 @@
   "firmOps.selectClient": "Select {name}",
   "firmOps.healthDeadlineVat": "VAT return",
   "firmOps.healthDaysOverdue": "{n}d overdue",
+  "firmOps.healthDueToday": "Due today",
   "firmOps.healthDueInDays": "Due in {n}d",
   "firmOps.healthInDays": "In {n}d",
   "firmOps.healthOverdueCount": "{n} overdue",
