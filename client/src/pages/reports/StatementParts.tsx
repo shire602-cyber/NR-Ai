@@ -26,6 +26,7 @@ import {
   statementLang,
 } from "./model/statementDownloads";
 import type { ReportDataBasis } from "@/lib/reportCatalog";
+import { dataBasisHintKey } from "./dataBasisHint";
 
 export interface PlSectionLine {
   accountId?: string;
@@ -327,17 +328,10 @@ export function StatementDownloads({
 /** "Indicator" badge for reports and metrics that are not posted-ledger figures. */
 export function DataBasisBadge({ basis }: { basis: ReportDataBasis | undefined }) {
   const { t } = useTranslation();
-  if (!basis || basis === "ledger") return null;
+  const hintKey = dataBasisHintKey(basis);
+  if (!hintKey) return null;
   return (
-    <Badge
-      variant="neutral"
-      data-testid="data-basis-indicator"
-      title={
-        basis === "documents"
-          ? t["reportCenter.indicatorDocumentsHint"]
-          : t["reportCenter.indicatorSnapshotHint"]
-      }
-    >
+    <Badge variant="neutral" data-testid="data-basis-indicator" title={t[hintKey]}>
       <T k="reportCenter.indicator" />
     </Badge>
   );

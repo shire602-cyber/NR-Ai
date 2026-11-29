@@ -1,5 +1,6 @@
 import { formatAedText } from "@/lib/format";
 import { localizeFirmText } from "@shared/server-copy";
+import { summariseVatQueue } from "@shared/vat-queue-totals";
 import { T } from "@/components/layout/T";
 import { useTranslation, translateNow, formatMessage } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
@@ -88,6 +89,9 @@ interface VatQueueEntry {
   companyName: string;
   trn: string;
   period: string;
+  periodFrom?: string;
+  periodTo?: string;
+  vatGroupMember?: boolean;
   totalSales: number | null;
   totalPurchases: number | null;
   vatPayable: number | null;
@@ -447,16 +451,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
     }
   };
 
-  // Per-client positions are never netted: payable and refunds are separate totals, and a client
-  // whose figure could not be computed (null) is left out and counted.
-  let totalVatPayable = 0;
-  let totalVatRefund = 0;
-  let leftOut = 0;
-  for (const e of queue) {
-    if (e.vatPayable === null) leftOut += 1;
-    else if (e.vatPayable > 0) totalVatPayable += e.vatPayable;
-    else if (e.vatPayable < 0) totalVatRefund += -e.vatPayable;
-  }
+  const { totalVatPayable, totalVatRefund, leftOut, groupExcluded } = summariseVatQueue(queue);
 
   return (
     <div className="space-y-6">
@@ -468,6 +463,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
           <p className="text-sm text-muted-foreground mt-1">
             {t["bulkOperations.reviewVatPeriodDataAcross"]}
           </p>
+          <p className="text-xs text-muted-foreground mt-1">{t["pages.vatQueuePeriodHint"]}</p>
         </div>
         <Button onClick={prepareAll} disabled={isLoading}>
           {isLoading ? (
@@ -499,6 +495,13 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                 {totalVatRefund > 0 && (
                   <p className="text-xs text-muted-foreground mt-1">
                     {t["pages.vatQueueRefundTotal"]}: {formatAed(totalVatRefund)}
+                  </p>
+                )}
+                {groupExcluded > 0 && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {formatMessage(translateNow("pages.vatQueueGroupExcluded"), {
+                      count: groupExcluded,
+                    })}
                   </p>
                 )}
                 {leftOut > 0 && (
@@ -554,7 +557,19 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                         <TableCell className="text-muted-foreground tabular-nums text-sm">
                           {entry.trn}
                         </TableCell>
-                        <TableCell>{entry.period}</TableCell>
+                        <TableCell>
+                          {entry.period}
+                          {entry.periodFrom && entry.periodTo && (
+                            <div className="text-xs text-muted-foreground tabular-nums" dir="ltr">
+                              {entry.periodFrom} - {entry.periodTo}
+                            </div>
+                          )}
+                          {entry.vatGroupMember && (
+                            <div className="text-xs font-medium text-warning">
+                              {t["pages.vatQueueGroupMember"]}
+                            </div>
+                          )}
+                        </TableCell>
                         <TableCell data-numeric>
                           {entry.totalSales === null ? "-" : formatAed(entry.totalSales)}
                         </TableCell>

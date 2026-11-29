@@ -57,6 +57,7 @@ import {
   computeBillTotals,
   currentBillApCreditFils,
   ensureAccountByCode,
+  loadCompanyAccounts,
   filsOf,
   isForeign,
   isoDateOf,
@@ -1526,11 +1527,14 @@ export async function createDebitNote(args: {
   tx?: LedgerTx;
 }) {
   const { companyId, input } = args;
+  // Inside a caller's transaction (inbound credit note conversion) every read below runs on that
+  // transaction: a pool read would wait on the connection the caller holds (T-077).
+  const readTx = args.tx;
   let vendorName = input.vendor_name ?? null;
   let vendorId = input.vendor_id ?? null;
   let billVat: DebitNoteBillVat | null = null;
   if (input.bill_id) {
-    const b = await pool.query(
+    const b = await ledgerQueryable(readTx).query(
       `SELECT vendor_id, vendor_name, currency, exchange_rate, vat_amount,
               COALESCE(reverse_charge, false) AS reverse_charge, COALESCE(is_import, false) AS is_import,
               COALESCE(recoverable_vat_percent, 100) AS recoverable_pct, recoverable_vat_base,
@@ -1565,7 +1569,7 @@ export async function createDebitNote(args: {
         "Ask your accountant to record this correction. The bill includes both supplier VAT and reverse charge. Contact support if you need help."
       );
     }
-    const billBase = await loadBaseCurrency(companyId);
+    const billBase = await loadBaseCurrency(companyId, readTx);
     const billVatBase = toBase(
       filsOf(br.vat_amount),
       rateTextOf(br as BillRow, billBase),
@@ -1586,22 +1590,27 @@ export async function createDebitNote(args: {
               : mulRate(billVatBase, String(pct / 100)),
     };
   }
-  const vendor = await resolveVendor(companyId, { vendor_id: vendorId, vendor_name: vendorName });
+  const vendor = await resolveVendor(
+    companyId,
+    { vendor_id: vendorId, vendor_name: vendorName },
+    readTx
+  );
   if (!vendor?.vendorName)
     throw new DomainError("VENDOR_REQUIRED", 400, undefined, "Vendor is required");
-  const companyBase = await loadBaseCurrency(companyId);
+  const companyBase = await loadBaseCurrency(companyId, readTx);
   const currency = documentCurrency(input.currency, companyBase);
   const foreign = isForeignCurrency(currency, companyBase);
   const rate = await resolveDocRate(
     companyId,
     currency,
     input.note_date,
-    input.exchange_rate ?? null
+    input.exchange_rate ?? null,
+    readTx
   );
-  const ap = await requireApAccount(companyId);
-  const accounts = await storage.getAccountsByCompanyId(companyId);
+  const ap = await requireApAccount(companyId, readTx);
+  const accounts = await loadCompanyAccounts(companyId, readTx);
   const inputVat = accounts.find((a) => a.isVatAccount && a.vatType === "input" && usable(a));
-  const general = await ensureAccountByCode(companyId, ACCOUNT_CODES.GENERAL_EXPENSE);
+  const general = await ensureAccountByCode(companyId, ACCOUNT_CODES.GENERAL_EXPENSE, readTx);
   const lineCalcs = input.lines.map((l) => {
     const vat = l.vat_rate === 0 ? 0 : mulRate(l.amount, "0.05");
     if (l.account_id && !usable(accounts.find((a) => a.id === l.account_id))) {
@@ -1612,7 +1621,8 @@ export async function createDebitNote(args: {
   // C1 (RM1): a debit-note line credits the expense / asset it reverses, never a control account.
   await assertChosenAccountsNotControl(
     companyId,
-    input.lines.map((l, i) => ({ field: `lines[${i}].account_id`, accountId: l.account_id }))
+    input.lines.map((l, i) => ({ field: `lines[${i}].account_id`, accountId: l.account_id })),
+    { tx: readTx }
   );
   const subtotal = sumFils(lineCalcs.map((l) => l.amount));
   const vatPlan = planDebitNoteVat(
@@ -1634,7 +1644,19 @@ export async function createDebitNote(args: {
   if (vatPlan.recoverableFils > 0 && !inputVat) throw new DomainError("VAT_ACCOUNTS_MISSING", 422);
   if (vatPlan.treatment === "reverse_charge" && vatFils > 0 && !outputVat)
     throw new DomainError("VAT_ACCOUNTS_MISSING", 422);
-  await assertRefsOwned(pool, companyId, { product: input.lines.map((l) => l.product_id ?? null) });
+  await assertRefsOwned(
+    readTx
+      ? {
+          query: async (text: string, params: unknown[]) => ({
+            rows: (await ledgerQueryable(readTx).query(text, params)).rows.map((row) => ({
+              id: String(row.id),
+            })),
+          }),
+        }
+      : pool,
+    companyId,
+    { product: input.lines.map((l) => l.product_id ?? null) }
+  );
   return withLedgerTx(async (tx) => {
     const number =
       input.debit_note_number ??
