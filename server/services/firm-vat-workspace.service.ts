@@ -16,6 +16,7 @@ import {
   findReturnForPeriod,
   lockVatReturnScope,
   reconciliationSnapshot,
+  validateReturnPeriod,
   vatReturnColumns,
 } from "../tax/vat-returns.service";
 import {
@@ -1822,15 +1823,30 @@ function assertWorkpaperReadyForReturn(workpaper: VatWorkpaper) {
 }
 
 export async function generateVatReturnFromWorkpaper(workpaperId: string, actorUserId: string) {
-  const { companyId, generatedVatReturnId: linkedId } = await getWorkpaperOrThrow(workpaperId);
+  const { companyId } = await getWorkpaperOrThrow(workpaperId);
   return withLedgerTx(async (tx) => {
     await lockVatGroupMembership(tx, companyId);
-    const [linkedBefore] = linkedId
+    // Cheap refusals first, as generateVatReturn does: status, editable linked return, then the
+    // period (TRN, alignment with the company's stagger, period ended) before any scope lock.
+    const pre = await getWorkpaperOrThrow(workpaperId, tx);
+    assertWorkpaperReadyForReturn(pre);
+    const [linkedBefore] = pre.generatedVatReturnId
       ? await tx
           .select()
           .from(vatReturns)
-          .where(and(eq(vatReturns.id, linkedId), eq(vatReturns.companyId, companyId)))
+          .where(
+            and(eq(vatReturns.id, pre.generatedVatReturnId), eq(vatReturns.companyId, companyId))
+          )
       : [];
+    assertReturnIsEditable(linkedBefore);
+    const period = await validateReturnPeriod(
+      {
+        companyId,
+        periodStart: isoDay(parseDate(pre.periodStart) as Date),
+        periodEnd: isoDay(parseDate(pre.periodEnd) as Date),
+      },
+      tx
+    );
     // Same lock order as generateVatReturn: every VAT lock, sorted, before any period policy lock.
     const scope = await lockVatReturnScope(tx, companyId, linkedBefore);
     assertVerifiedVatGroup(scope);
@@ -1856,8 +1872,7 @@ export async function generateVatReturnFromWorkpaper(workpaperId: string, actorU
       assertReturnIsEditable(linked);
       if (!linked) throw new DomainError("VAT_RETURN_NOT_FOUND", 404);
     }
-    const from = isoDay(parseDate(current.periodStart) as Date);
-    const to = isoDay(parseDate(current.periodEnd) as Date);
+    const { from, to } = period;
     const existing = await findReturnForPeriod(
       tx,
       companyId,
@@ -1880,9 +1895,9 @@ export async function generateVatReturnFromWorkpaper(workpaperId: string, actorU
     const computation = await computeVat201({ companyId, from, to }, tx, group);
     const vatReturnPayload = {
       companyId,
-      periodStart: current.periodStart,
-      periodEnd: current.periodEnd,
-      dueDate: current.dueDate,
+      periodStart: new Date(`${from}T00:00:00.000Z`),
+      periodEnd: new Date(`${to}T23:59:59.999Z`),
+      dueDate: new Date(`${period.dueDate}T00:00:00.000Z`),
       status: "pending_review",
       vatStagger: computation.company.frequency,
       ...vatReturnColumns(computation.boxes),

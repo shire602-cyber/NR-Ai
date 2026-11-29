@@ -155,6 +155,41 @@ describe("T-090 workpaper return comes from the VAT engine", () => {
     expect(Number(stored.box14_payable_tax)).toBe(50);
   });
 
+  it.each([
+    {
+      name: "a period not aligned with the company's stagger",
+      columns: { vat_period_start_month: 2 },
+      period: { periodStart: FROM, periodEnd: TO },
+      code: "PERIOD_NOT_ALIGNED",
+    },
+    {
+      name: "a period that has not ended yet",
+      columns: {},
+      period: { periodStart: "2099-01-01", periodEnd: "2099-03-31" },
+      code: "PERIOD_IN_FUTURE",
+    },
+  ])("[422] $name writes no return", async ({ columns, period, code }) => {
+    const t = await h.createTenant({
+      companyColumns: {
+        trn_vat_number: TRN,
+        emirate: "dubai",
+        vat_filing_frequency: "Quarterly",
+        vat_period_start_month: 1,
+        ...columns,
+      },
+    });
+    const wp = await t.as.post(`/api/companies/${t.company.id}/vat-workpapers`, period);
+    expect(wp.status, wp.text).toBe(201);
+    const base = `/api/companies/${t.company.id}/vat-workpapers/${wp.body.id}`;
+    await prepare(t, base);
+
+    const gen = await t.as.post(`${base}/generate-return`, {});
+    expect(gen.status, gen.text).toBe(422);
+    expect(gen.body.code).toBe(code);
+    const returns = await h.sql(`SELECT id FROM vat_returns WHERE company_id = $1`, [t.company.id]);
+    expect(returns).toHaveLength(0);
+  });
+
   it("another company's workpaper is a 404 and creates nothing", async () => {
     const { workpaperId } = await vatTenant();
     const other = await h.createSecondTenant();

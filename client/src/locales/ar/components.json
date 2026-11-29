@@ -114,7 +114,7 @@
   "components.vwNetVat": "صافي ضريبة القيمة المضافة",
   "components.vwWorkpaperBox14": "المربع 14 في ورقة العمل",
   "components.vwEngineBox14": "المربع 14 من المحرك (إقرار ضريبة القيمة المضافة 201)",
-  "components.vwEngineCompanyOnly": "هذه الشركة فقط",
+  "components.vwEngineCompanyOnly": "هذه الشركة فقط؛ ويغطي الإقرار الناتج مجموعة ضريبة القيمة المضافة",
   "components.vwBox14Differs": "يختلف المربع 14 في ورقة العمل عن محرك إقرار ضريبة القيمة المضافة 201 بمقدار",
   "components.vwOutputAmount": "مبلغ المخرجات",
   "components.vwPasteFromExcel": "لصق من Excel",

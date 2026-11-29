@@ -265,7 +265,7 @@ export interface GenerateResult {
   computation: VatComputation;
 }
 
-async function validateReturnPeriod(
+export async function validateReturnPeriod(
   input: {
     companyId: string;
     periodStart: unknown;

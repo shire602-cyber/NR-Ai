@@ -114,7 +114,7 @@
   "components.vwNetVat": "Net VAT",
   "components.vwWorkpaperBox14": "Workpaper Box 14",
   "components.vwEngineBox14": "Engine Box 14 (VAT 201)",
-  "components.vwEngineCompanyOnly": "this company only",
+  "components.vwEngineCompanyOnly": "this company only; the generated return covers the VAT group",
   "components.vwBox14Differs": "The workpaper Box 14 differs from the VAT 201 engine by",
   "components.vwOutputAmount": "Output amount",
   "components.vwPasteFromExcel": "Paste from Excel",
