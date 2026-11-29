@@ -86,7 +86,7 @@ describe("T-091 firm VAT workpaper tenancy", () => {
       ["POST", `${w}/import-file`, { fileName: "a.xlsx", fileDataBase64: "AAAA" }],
       ["POST", `${w}/rows/bulk-status`, { to: "approved" }],
       ["POST", `${w}/generate-return`, {}],
-      ["POST", `${w}/status`, { status: "prepared" }],
+      ["PATCH", `${w}/status`, { status: "prepared" }],
     ] as const) {
       const r = await owner.as.request(method, path, body);
       expect(r.status, `${method} ${path}: ${r.text}`).toBe(404);
