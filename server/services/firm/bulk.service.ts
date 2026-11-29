@@ -33,6 +33,7 @@ import {
   vatReturns,
 } from "../../../shared/schema";
 import { resolveFilingVatGroup, UNVERIFIED_VAT_GROUP } from "../../ledger/vat-group-scope";
+import { listVatClosures } from "../../ledger/vat-lock";
 import type { VerifiedVatGroup } from "../../ledger/vat-group-scope";
 import { activeVatReturnFilter, effectiveVatFilingStatus } from "../../tax/vat-filing-filter";
 import { computeVat201 } from "../../tax/vat-engine";
@@ -527,6 +528,13 @@ export interface VatQueueRow {
    */
   partialGroupCoverage: boolean;
   /**
+   * T-098: a company's own closed return and an authorised group return whose frozen scope lists
+   * it cover the same days. Its figure (and the group representative's) would count the same
+   * supplies twice, and counting only one side would silently choose one, so both rows carry the
+   * VAT_DOUBLE_FILING issue and stay out of the totals until the contradictory filing is resolved.
+   */
+  doubleFiling: boolean;
+  /**
    * Set when the filing-scope seam attributes this member's period to a VAT group return: the
    * representative's name and the status of that return.
    * The member's row is never counted again in money totals.
@@ -599,6 +607,7 @@ export async function buildVatQueueRow(
     /** With groupRepresentative: the group as frozen on the representative's closed return(s). */
     filingVatGroup?: VerifiedVatGroup | null;
     partialGroupCoverage?: boolean;
+    doubleFiling?: boolean;
     filedByGroup?: VatQueueFiledByGroup | null;
     now?: Date;
     compute?: Vat201Computer;
@@ -617,6 +626,7 @@ export async function buildVatQueueRow(
     vatGroupMember: opts.vatGroupMember ?? false,
     groupRepresentative: false,
     partialGroupCoverage: opts.partialGroupCoverage ?? false,
+    doubleFiling: opts.doubleFiling ?? false,
     filedByGroup: opts.filedByGroup ?? null,
     totalSales: null,
     totalPurchases: null,
@@ -663,6 +673,7 @@ export async function buildVatQueueRow(
     opts.onError?.(err);
     row.issues = ["VAT_COMPUTE_FAILED"];
   }
+  if (row.doubleFiling) row.issues = [...row.issues, VAT_DOUBLE_FILING];
   return row;
 }
 
@@ -708,6 +719,9 @@ export type RepPeriodScope =
   | { kind: "uncertain" }
   | { kind: "frozen"; group: VerifiedVatGroup | null };
 
+/** Issue code on both rows of a contradictory double filing (T-098). */
+export const VAT_DOUBLE_FILING = "VAT_DOUBLE_FILING";
+
 const CLOSED_FILING_STATUSES = new Set(["submitted", "filed", "paid", "accepted"]);
 
 export async function representativePeriodScope(
@@ -743,15 +757,42 @@ export async function representativePeriodScope(
   for (const r of rows) {
     const g = await resolveFilingVatGroup(db, r.vatReturn, null);
     if (g === UNVERIFIED_VAT_GROUP) return { kind: "uncertain" };
-    const key = g ? `${g.groupId}|${g.memberIds.join(",")}` : "none";
+    // Like every other reader of a frozen scope, a group without recorded member authority is
+    // never aggregated: the engine would otherwise read members who never authorised the group.
+    // Checked on EVERY return (T-098), so an earlier return without authority cannot hide behind
+    // a later one that has it.
+    if (g && g.memberAuthority !== "settings.company") return { kind: "uncertain" };
+    const key = g ? `${g.groupId}|${g.memberAuthority}|${g.memberIds.join(",")}` : "none";
     if (scopeKey !== undefined && key !== scopeKey) return { kind: "uncertain" };
     scopeKey = key;
     scope = g;
   }
-  // Like every other reader of a frozen scope, a group without recorded member authority is never
-  // aggregated: the engine would otherwise read members who never authorised the group.
-  if (scope && scope.memberAuthority !== "settings.company") return { kind: "uncertain" };
   return { kind: "frozen", group: scope ?? null };
+}
+
+/**
+ * T-098: the owners (lower-case company ids) of authorised VAT group returns that cover some of
+ * the same days as the company's OWN closed return in the period. Read from `listVatClosures` (the
+ * posting lock's evidence: a group closure is listed only when its frozen scope lists the company
+ * under recorded member authority). `attributeDatesToReturnsDetailed` cannot show this: the
+ * company's own return wins a day, hiding the group return that also carries it. An empty set
+ * means no contradiction.
+ */
+export async function doubleFilingGroupOwners(
+  companyId: string,
+  p: { from: string; to: string }
+): Promise<Set<string>> {
+  const { closures } = await listVatClosures(db, companyId, p.from, p.to);
+  const own = closures.filter((c) => c.ownReturn);
+  const owners = new Set<string>();
+  if (own.length === 0) return owners;
+  for (const g of closures) {
+    if (g.ownReturn) continue;
+    if (own.some((o) => o.periodStart <= g.periodEnd && g.periodStart <= o.periodEnd)) {
+      owners.add(g.companyId.toLowerCase());
+    }
+  }
+  return owners;
 }
 
 export interface GroupReturnCoverage {

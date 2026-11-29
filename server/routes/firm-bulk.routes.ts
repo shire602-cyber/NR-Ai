@@ -20,6 +20,7 @@ import {
   resolveBulkPeriod,
   resolveBulkTargets,
   vatGroupMembership,
+  doubleFilingGroupOwners,
   groupCoverageForPeriod,
   representativePeriodScope,
   type RepPeriodScope,
@@ -450,6 +451,18 @@ router.post(
       }
       return lookup;
     };
+    // One closure read per company and period (T-098), shared by the member's own row and the
+    // representative's check of that member.
+    const ownerLookups = new Map<string, Promise<Set<string>>>();
+    const groupOwnersFor = (companyId: string, p: { from: string; to: string }) => {
+      const key = `${companyId.toLowerCase()}|${p.from}|${p.to}`;
+      let lookup = ownerLookups.get(key);
+      if (!lookup) {
+        lookup = doubleFilingGroupOwners(companyId, p);
+        ownerLookups.set(key, lookup);
+      }
+      return lookup;
+    };
     const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
     const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
     // The return for exactly this period (none = "not started").
@@ -546,6 +559,22 @@ router.post(
         }
         // A row another group's return carries, or only partly carries, is never the group row.
         if (covering || partial) asRepresentative = false;
+        // T-098: a contradictory double filing (the company's own closed return AND an authorised
+        // group return listing it, same days) flags this row. The representative's row is flagged
+        // when a member its frozen scope lists is in that state; a member read outside the targets
+        // goes through the same tenancy + MFA gate as the names.
+        let doubleFiling = (await groupOwnersFor(company.id, p)).size > 0;
+        if (!doubleFiling && asRepresentative && scope.kind === "frozen" && scope.group) {
+          const repKey = company.id.toLowerCase();
+          for (const memberId of scope.group.memberIds) {
+            if (memberId === repKey) continue;
+            if (!targetSet.has(memberId) && (await visibleName(memberId)) === undefined) continue;
+            if ((await groupOwnersFor(memberId, p)).has(repKey)) {
+              doubleFiling = true;
+              break;
+            }
+          }
+        }
         return buildVatQueueRow(company, {
           requested,
           now,
@@ -554,6 +583,7 @@ router.post(
           groupRepresentative: asRepresentative,
           filingVatGroup,
           partialGroupCoverage: partial,
+          doubleFiling,
           filedByGroup,
           onError: (err) =>
             log.error(

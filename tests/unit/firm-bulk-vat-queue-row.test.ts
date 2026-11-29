@@ -213,6 +213,34 @@ describe("group row never carries filed-by-group or partial flags (T-085)", () =
   });
 });
 
+describe("contradictory double filing (T-098)", () => {
+  it("flags the row with VAT_DOUBLE_FILING and keeps it out of the totals, group row included", async () => {
+    const row = await buildVatQueueRow(company, {
+      requested: null,
+      now: NOW,
+      compute: fakeEngine({
+        box8TotalAmount: 0,
+        box3ReverseChargeAmount: 0,
+        box6ImportsAmount: 0,
+        box7ImportsAdjAmount: 0,
+        box2TouristRefundAmount: 0,
+        box11TotalAmount: 0,
+        box14PayableTax: 0,
+      }),
+      doubleFiling: true,
+    });
+    expect(row.doubleFiling).toBe(true);
+    expect(row.issues).toContain("VAT_DOUBLE_FILING");
+    expect(
+      summariseVatQueue([
+        { vatPayable: 70, doubleFiling: true },
+        { vatPayable: 350, vatGroupMember: true, groupRepresentative: true, doubleFiling: true },
+        { vatPayable: 20 },
+      ])
+    ).toEqual({ totalVatPayable: 20, totalVatRefund: 0, leftOut: 0, groupExcluded: 2 });
+  });
+});
+
 describe("VatQueueStatusCell", () => {
   async function render(
     locale: "en" | "ar",
