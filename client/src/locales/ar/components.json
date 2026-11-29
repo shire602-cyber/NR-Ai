@@ -674,6 +674,7 @@
   "components.srv.evidence.workflow.refundPack.description": "يُعدّ حزمة دعم جاهزة للاسترداد من صفوف ضريبة المدخلات والمرفقات وفجوات الأدلة.",
   "components.srv.evidence.workflow.refundPack.metric": "{amount} د.إ تعرّض للاسترداد",
   "components.srv.evidence.workflow.refundPack.noExposure": "لا يوجد تعرّض للاسترداد",
+  "components.srv.evidence.workflow.refundPack.notComputed": "غير محسوب: لا توجد أرقام ضريبة قيمة مضافة لهذه الفترة",
   "components.srv.evidence.workflow.refundPack.bullet.inputRows": "{count} صف/صفوف معتمدة لضريبة المدخلات",
   "components.srv.evidence.workflow.refundPack.bullet.gaps": "{count} فجوة/فجوات في أدلة الاسترداد",
   "components.srv.evidence.workflow.refundPack.bullet.certs": "{count} مستند/مستندات شهادة ضريبية في الخزنة",
