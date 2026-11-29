@@ -1532,17 +1532,24 @@ export function prepareConsolidatedStatementsForExport(report: any): ExportData[
         { metric: "Unbalanced entities", value: report?.unbalancedEntityCount ?? 0 },
         { metric: "Multi-currency entities", value: report?.multiCurrencyEntityCount ?? 0 },
         { metric: "Review items", value: report?.reviewCount ?? 0 },
-        { metric: "Revenue (AED)", value: formatExportAmount(report?.totalRevenue) },
-        { metric: "Expenses (AED)", value: formatExportAmount(report?.totalExpenses) },
-        { metric: "Net profit (AED)", value: formatExportAmount(report?.netProfit) },
-        { metric: "Prior net profit (AED)", value: formatExportAmount(report?.previousNetProfit) },
-        { metric: "Assets (AED)", value: formatExportAmount(report?.totalAssets) },
-        { metric: "Liabilities (AED)", value: formatExportAmount(report?.totalLiabilities) },
-        { metric: "Equity (AED)", value: formatExportAmount(report?.totalEquity) },
-        {
-          metric: "Balance difference (AED)",
-          value: formatExportAmount(report?.balanceDifference),
-        },
+        ...(report?.totalsTranslated === false
+          ? [{ metric: "Totals", value: report?.totalsNotice ?? "" }]
+          : [
+              { metric: "Revenue (AED)", value: formatExportAmount(report?.totalRevenue) },
+              { metric: "Expenses (AED)", value: formatExportAmount(report?.totalExpenses) },
+              { metric: "Net profit (AED)", value: formatExportAmount(report?.netProfit) },
+              {
+                metric: "Prior net profit (AED)",
+                value: formatExportAmount(report?.previousNetProfit),
+              },
+              { metric: "Assets (AED)", value: formatExportAmount(report?.totalAssets) },
+              { metric: "Liabilities (AED)", value: formatExportAmount(report?.totalLiabilities) },
+              { metric: "Equity (AED)", value: formatExportAmount(report?.totalEquity) },
+              {
+                metric: "Balance difference (AED)",
+                value: formatExportAmount(report?.balanceDifference),
+              },
+            ]),
         { metric: "Eliminations applied", value: report?.eliminationsApplied ?? 0 },
         { metric: "Status", value: report?.statusLabel ?? "" },
       ],
