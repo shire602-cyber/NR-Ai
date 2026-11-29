@@ -15,9 +15,14 @@ import { useHarness } from "./harness";
 const h = useHarness();
 const ID = "00000000-0000-4000-8000-000000000001";
 
-type PlanRow = { id: string; pricing: { monthly: number; yearly: number } };
+type PlanRow = { id: string; pricing: { monthly: number; yearly: number } | null };
+// The three self-serve plans (monthly and yearly price); Practice, Managed and E-invoicing differ.
 const prices = (body: { plans: PlanRow[] }) =>
-  Object.fromEntries(body.plans.map((p) => [p.id, [p.pricing.monthly, p.pricing.yearly]]));
+  Object.fromEntries(
+    body.plans
+      .filter((p) => ["starter", "professional", "enterprise"].includes(p.id))
+      .map((p) => [p.id, [p.pricing!.monthly, p.pricing!.yearly]])
+  );
 
 describe("STEP3 price editor removed", () => {
   it("STEP3 GET/POST /api/admin/plans and PUT/DELETE /api/admin/plans/:id are 404 ROUTE_NOT_FOUND", async () => {
