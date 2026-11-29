@@ -23,6 +23,7 @@ import {
   users,
   type GrowthProspect,
 } from "../../../shared/schema";
+import { parseEnquiryReference } from "../../../shared/enquiry-reference";
 import { uaeToday } from "../../../shared/uae-date";
 import {
   DERIVED_PROSPECT_STAGES,
@@ -1039,8 +1040,11 @@ export async function listProspects(q: ProspectListQuery) {
   }
   if (q.q) {
     const needle = normalizeLegalName(q.q);
+    // ENQ reference (touch id prefix) and contact email are matched here but never returned.
+    const enqPrefix = parseEnquiryReference(q.q);
+    const emailN = normalizeEmail(q.q);
     conds.push(
-      sql`(p.legal_name_normalized LIKE ${"%" + needle.replace(/[%_\\]/g, "") + "%"} OR p.legal_name ILIKE ${"%" + q.q.replace(/[%_\\]/g, "") + "%"})`
+      sql`(p.legal_name_normalized LIKE ${"%" + needle.replace(/[%_\\]/g, "") + "%"} OR p.legal_name ILIKE ${"%" + q.q.replace(/[%_\\]/g, "") + "%"} OR EXISTS (SELECT 1 FROM growth_prospect_touches t WHERE t.prospect_id = p.id AND t.source = 'inbound_form' AND ${enqPrefix}::text IS NOT NULL AND left(replace(t.id::text, '-', ''), 10) = ${enqPrefix}::text) OR EXISTS (SELECT 1 FROM growth_prospect_contacts c WHERE c.prospect_id = p.id AND ${emailN}::text IS NOT NULL AND c.email_normalized = ${emailN}::text))`
     );
   }
   const where = sql.join(conds, sql` AND `);
