@@ -6,7 +6,7 @@
  * a group return's frozen scope covers (filedByGroup set, also for a company that has since left
  * the group) is kept out the same way, and so is a row only partly covered by a group return
  * (partialGroupCoverage: its standalone figure would count the covered months twice); both count
- * under groupExcluded. A row whose figure could not be computed (null) is never summed and is
+ * under groupExcluded; so do both rows of a contradictory double filing (doubleFiling, T-098). A row whose figure could not be computed (null) is never summed and is
  * always counted under leftOut.
  */
 export interface VatQueueTotalsRow {
@@ -16,6 +16,11 @@ export interface VatQueueTotalsRow {
   groupRepresentative?: boolean;
   /** Only part of the period is carried by a group return: kept out. */
   partialGroupCoverage?: boolean;
+  /**
+   * T-098: the company's own closed return and an authorised group return cover the same days.
+   * Both rows of the contradiction are kept out (counting one side would pick it silently).
+   */
+  doubleFiling?: boolean;
   /** Set when a group return carries this row's period (T-087). */
   filedByGroup?: object | null;
 }
@@ -37,6 +42,7 @@ export function summariseVatQueue(rows: readonly VatQueueTotalsRow[]): VatQueueT
     else if (
       e.filedByGroup ||
       e.partialGroupCoverage ||
+      e.doubleFiling ||
       (e.vatGroupMember && !e.groupRepresentative)
     ) {
       groupExcluded += 1;

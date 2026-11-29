@@ -94,6 +94,7 @@ interface VatQueueEntry {
   vatGroupMember?: boolean;
   groupRepresentative?: boolean;
   partialGroupCoverage?: boolean;
+  doubleFiling?: boolean;
   filedByGroup?: {
     companyId: string | null;
     companyName: string | null;
@@ -608,6 +609,11 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                               {entry.groupRepresentative
                                 ? t["pages.vatQueueGroupRepresentative"]
                                 : t["pages.vatQueueGroupMember"]}
+                            </div>
+                          )}
+                          {entry.doubleFiling && (
+                            <div className="text-xs font-medium text-destructive">
+                              {t["pages.vatQueueDoubleFiling"]}
                             </div>
                           )}
                           {entry.partialGroupCoverage && (
