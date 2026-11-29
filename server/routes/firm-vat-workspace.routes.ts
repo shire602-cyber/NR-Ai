@@ -5,8 +5,13 @@ import crypto from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 
-import { AppError, ValidationError } from "../errors";
+import { AppError, NotFoundError, ValidationError } from "../errors";
 import { storage } from "../storage";
+import { db } from "../db";
+import { eq } from "drizzle-orm";
+import { vatWorkpapers } from "@shared/schema";
+import { denyClientAccess } from "./firm/shared";
+import { isFirmClient } from "../services/firm/scope";
 import { authMiddleware } from "../middleware/auth";
 import { firmContextOf, requireFirmAdmin } from "../middleware/rbac";
 import { canPrepareFirmWorkpaper, canReviewFirmWorkpaper } from "../../shared/access";
@@ -184,20 +189,32 @@ async function requireCompanyAccess(
 ): Promise<boolean> {
   const accessible = await accessibleClientIdsFor(req);
   if (!accessible.includes(companyId)) {
-    res.status(403).json({ message: "Access denied to this client" });
+    // Own-firm client the caller is not assigned: 403. Anything else: 404 (shared rule).
+    await denyClientAccess(res, companyId);
     return false;
   }
   return true;
 }
 
 async function requireWorkpaperAccess(req: Request, res: Response, workpaperId: string) {
-  const detail = await getVatWorkpaperDetail(workpaperId);
+  // Load only the owning company first, so a foreign workpaper's rows are never read.
+  const [owner] = await db
+    .select({ companyId: vatWorkpapers.companyId })
+    .from(vatWorkpapers)
+    .where(eq(vatWorkpapers.id, workpaperId))
+    .limit(1);
+  if (!owner) throw new NotFoundError("VAT workpaper");
   const accessible = await accessibleClientIdsFor(req);
-  if (!accessible.includes(detail.workpaper.companyId)) {
-    res.status(403).json({ message: "Access denied to this VAT workpaper" });
-    return null;
+  if (!accessible.includes(owner.companyId)) {
+    // Own-firm client the caller is not assigned: 403 (RBAC). Another tenant's row: the
+    // same 404 as a missing id.
+    if (await isFirmClient(firmContextOf(res), owner.companyId)) {
+      res.status(403).json({ message: "Access denied to this client" });
+      return null;
+    }
+    throw new NotFoundError("VAT workpaper");
   }
-  return detail;
+  return getVatWorkpaperDetail(workpaperId);
 }
 
 export type WorkpaperSide = "prepare" | "review" | null;
