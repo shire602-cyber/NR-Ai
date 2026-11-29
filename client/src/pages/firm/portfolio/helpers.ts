@@ -14,6 +14,7 @@ import type {
   ClientWithStats,
 } from "./types";
 import { calendarDayKey, parseCalendarDate } from "@/lib/format-date";
+import { uaeToday } from "@shared/uae-date";
 
 export function formatAed(amount: number) {
   return formatAedText(amount);
@@ -60,9 +61,9 @@ export function inputDate(date: string | null | undefined) {
   return calendarDayKey(date);
 }
 
-/** Today as a yyyy-MM-dd string for pre-filling date inputs (local time). */
-export function todayInput() {
-  return calendarDayKey(new Date());
+/** Today's Dubai day as a yyyy-MM-dd string for pre-filling date inputs. */
+export function todayInput(now: Date = new Date()) {
+  return uaeToday(now);
 }
 
 export function copyText(value: unknown) {

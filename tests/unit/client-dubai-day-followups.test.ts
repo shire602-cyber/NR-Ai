@@ -7,7 +7,11 @@ import {
   daysUntilUae,
   uaeQuarterBounds,
   uaeTodayAsLocalDate,
+  uaeTodayPlusDays,
 } from "../../client/src/lib/uae-calendar";
+import { todayInput } from "../../client/src/pages/firm/portfolio/helpers";
+import { localIsoToday, lastEndedMonth } from "../../client/src/lib/depreciation-period";
+import { lastEndedFiscalYear } from "../../client/src/lib/fiscal-year";
 import { uaeToday } from "../../shared/uae-date";
 
 // 20:30Z on 31 March is 00:30 on 1 April in Dubai (UTC+4). The process TZ is whatever the runner
@@ -74,5 +78,47 @@ describe(`Dubai-day follow-ups (process TZ: ${PROCESS_TZ})`, () => {
     expect(uaeMonthBounds("2028-02-10")).toEqual({ start: "2028-02-01", end: "2028-02-29" });
     expect(uaeMonthBounds("2027-02-10")).toEqual({ start: "2027-02-01", end: "2027-02-28" });
     expect(uaeMonthBounds("2026-12-15")).toEqual({ start: "2026-12-01", end: "2026-12-31" });
+  });
+});
+
+describe(`Dubai-day document defaults (process TZ: ${PROCESS_TZ})`, () => {
+  it("quote expiry is the Dubai document date plus 30 calendar days", () => {
+    at(() => {
+      expect(format(uaeTodayPlusDays(30), "yyyy-MM-dd")).toBe("2026-05-01");
+    });
+  });
+
+  it("PO expected delivery is the Dubai document date plus 14 calendar days", () => {
+    at(() => {
+      expect(format(uaeTodayPlusDays(14), "yyyy-MM-dd")).toBe("2026-04-15");
+    });
+  });
+
+  it("adds calendar days across a month and year end without millisecond drift", () => {
+    expect(format(uaeTodayPlusDays(30, new Date("2026-12-15T10:00:00Z")), "yyyy-MM-dd")).toBe(
+      "2027-01-14"
+    );
+  });
+
+  it("the firm VAT workspace document date is the Dubai day", () => {
+    at(() => {
+      expect(todayInput()).toBe("2026-04-01");
+    });
+  });
+
+  it("the depreciation default is the Dubai day and the last ended month follows it", () => {
+    at(() => {
+      expect(localIsoToday()).toBe("2026-04-01");
+      expect(lastEndedMonth()).toEqual({ year: 2026, month: 3 });
+    });
+  });
+
+  it("year-end close uses the Dubai day to pick the last ended fiscal year", () => {
+    at(() => {
+      // April-March company: on the Dubai 1 April the year ending 31 March 2026 has ended.
+      expect(lastEndedFiscalYear(4, uaeTodayAsLocalDate()).end).toBe("2026-03-31");
+      // The UTC day (31 March) would still be inside the year that ends 31 March 2026.
+      expect(lastEndedFiscalYear(4, new Date(2026, 2, 31)).end).toBe("2025-03-31");
+    });
   });
 });

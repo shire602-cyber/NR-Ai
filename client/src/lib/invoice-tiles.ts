@@ -28,7 +28,7 @@ export function computeInvoiceTiles(all: InvoiceListItem[], today: Date | string
   );
   const overdue = open.filter((inv) =>
     typeof today === "string"
-      ? Boolean(inv.dueDate) && overdueDaysFor(inv.dueDate as unknown as string, today) > 0
+      ? Boolean(inv.dueDate) && overdueDaysFor(inv.dueDate!, today) > 0
       : inv.dueDate && new Date(inv.dueDate) < today
   );
   // Credited invoices (settled by credit notes, nothing received) are not "paid" revenue cash.
