@@ -91,6 +91,8 @@ export function initSocketServer(httpServer: HttpServer): SocketServer {
       return void socket.disconnect(true);
     }
     delete socket.data.accessToken;
+    // Disconnected while the re-check was pending: do not create an orphaned timer.
+    if (!socket.connected) return;
     log.debug({ userId }, "WebSocket client connected");
 
     // The credential was accepted at the handshake only; end the socket when

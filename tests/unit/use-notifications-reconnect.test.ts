@@ -41,8 +41,7 @@ beforeEach(async () => {
     vi.fn(async () => ({ ok: false }))
   );
   connect.mockClear();
-  refreshSession.mockReset();
-  refreshSession.mockResolvedValue(true);
+  refreshSession.mockClear();
   root = createRoot(document.createElement("div"));
   await act(async () => {
     root.render(createElement(Probe));
@@ -85,18 +84,10 @@ describe("useNotifications reconnect", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it("does not reconnect when the session refresh fails", async () => {
-    refreshSession.mockResolvedValue(false);
+  it("never refreshes the session on reconnect", async () => {
     act(() => handlers.disconnect("io server disconnect"));
     await tick();
-    expect(refreshSession).toHaveBeenCalledTimes(1);
-    expect(connect).not.toHaveBeenCalled();
-  });
-
-  it("refreshes the session before it reconnects", async () => {
-    act(() => handlers.disconnect("io server disconnect"));
-    await tick();
-    expect(refreshSession).toHaveBeenCalledTimes(1);
     expect(connect).toHaveBeenCalledTimes(1);
+    expect(refreshSession).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { Socket } from "socket.io-client";
-import { getAuthHeaders, refreshSession } from "@/lib/auth";
+import { getAuthHeaders } from "@/lib/auth";
 import { API_BASE_URL, apiUrl } from "@/lib/api";
 import { useCurrentUser } from "./useCurrentUser";
 
@@ -82,17 +82,10 @@ export function useNotifications(): UseNotificationsReturn {
         setIsConnected(false);
         if (reason === "io server disconnect" && !retried && !cancelled) {
           retried = true;
-          // The access cookie expires with the token, so refresh before reconnecting.
+          // No session refresh here: rotation has reuse detection and there is no cross-tab
+          // lock, so every tab refreshing at once would log the user out everywhere.
           setTimeout(() => {
-            void (async () => {
-              let ok = false;
-              try {
-                ok = await refreshSession();
-              } catch {
-                // network error: stay disconnected
-              }
-              if (ok && !cancelled) socket.connect();
-            })();
+            if (!cancelled) socket.connect();
           }, 1000);
         }
       });
