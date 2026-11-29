@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { normalizeClientServices, type ClientServiceCode } from "@shared/client-services";
+import { isDueDayPast } from "@shared/uae-date";
 
 /**
  * Firm-managed-client domain helpers.
@@ -489,7 +490,9 @@ export function nextCorporateTaxFilingWindow(
     dueDate: addUtcMonths(previousPeriodEnd, 9),
   };
 
-  return previousWindow.dueDate >= now ? previousWindow : activeWindow;
+  // Due through the whole Dubai due day: the previous period's return is still the next
+  // filing until that day is before Dubai today.
+  return isDueDayPast(previousWindow.dueDate, now) ? activeWindow : previousWindow;
 }
 
 /**
