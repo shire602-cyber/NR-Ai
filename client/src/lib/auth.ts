@@ -102,12 +102,59 @@ export async function refreshSession(): Promise<boolean> {
   if (!hasAuthHint()) return false;
   if (refreshInFlight) return refreshInFlight;
 
-  refreshInFlight = (async () => {
+  // Rotation has reuse detection and no grace window: two tabs presenting the same refresh token
+  // revoke the whole session. A Web Lock serialises the refresh across tabs; the tab that waits
+  // probes first, and if another tab already rotated the cookies it skips the POST.
+  refreshInFlight = runRefresh().finally(() => {
+    refreshInFlight = null;
+  });
+
+  return refreshInFlight;
+}
+
+const REFRESH_TIMEOUT_MS = 10_000;
+
+async function runRefresh(): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.locks) return postRefresh();
+  let ran = false;
+  try {
+    return await navigator.locks.request("auth-refresh", async () => {
+      ran = true;
+      try {
+        if (await sessionIsFresh()) return true;
+        return await postRefresh();
+      } catch {
+        // A stalled or aborted request must release the lock; the session stays as it was.
+        return false;
+      }
+    });
+  } catch (err) {
+    // The lock itself was refused (e.g. SecurityError in a restricted context): per-tab refresh.
+    if (ran) throw err;
+    return postRefresh();
+  }
+}
+
+async function sessionIsFresh(): Promise<boolean> {
+  try {
+    const res = await fetch(apiUrl("/api/auth/me"), {
+      credentials: "include",
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function postRefresh(): Promise<boolean> {
+  {
     let headers = await withCsrfHeader("POST", {});
     const res = await fetch(apiUrl("/api/auth/refresh"), {
       method: "POST",
       credentials: "include",
       headers,
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
     });
     if (res.status === 403) {
       clearCsrfToken();
@@ -116,15 +163,12 @@ export async function refreshSession(): Promise<boolean> {
         method: "POST",
         credentials: "include",
         headers,
+        signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
       });
       return retry.ok;
     }
     return res.ok;
-  })().finally(() => {
-    refreshInFlight = null;
-  });
-
-  return refreshInFlight;
+  }
 }
 
 export async function fetchCurrentUser(): Promise<any | null> {
