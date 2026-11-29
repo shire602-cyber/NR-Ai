@@ -20,6 +20,7 @@ import {
   deleteVatWorkpaperRow,
   generateVatReturnFromWorkpaper,
   getVatWorkpaperDetail,
+  withEngineBox14,
   listVatWorkpapers,
   postVatWorkpaperRowToLedger,
   pullVatWorkpaperRowsFromBooks,
@@ -250,7 +251,7 @@ export function registerVATRoutes(app: Express) {
         parsed.data.workpaperId
       );
       if (!result) return;
-      res.json(result.detail);
+      res.json(await withEngineBox14(result.detail));
     })
   );
 
