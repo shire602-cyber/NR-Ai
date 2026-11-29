@@ -89,6 +89,58 @@ describe("enquiry form Turnstile", () => {
     const post = fetchMock.mock.calls.find((c) => c[0] === "/api/public/enquiries")!;
     expect(JSON.parse((post[1] as RequestInit).body as string).captchaToken).toBe("tok-xyz");
   });
+
+  it.each([
+    ["en", "We couldn’t verify that you are human"],
+    ["ar", "تعذّر التحقق من أنك لست روبوتًا"],
+  ] as const)(
+    "shows the %s captcha message after CAPTCHA_FAILED and remounts the widget",
+    async (loc, text) => {
+      cfg.live = true;
+      const renders: number[] = [];
+      (window as { turnstile?: unknown }).turnstile = {
+        render: (_el: unknown, o: { callback: (t: string) => void }) => {
+          renders.push(1);
+          o.callback("tok-" + renders.length);
+          return "w" + renders.length;
+        },
+        remove: () => undefined,
+      };
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          url === "/api/csrf-token"
+            ? Response.json({ csrfToken: "c" })
+            : Response.json({ code: "CAPTCHA_FAILED" }, { status: 400 })
+        )
+      );
+      node = document.createElement("div");
+      document.body.appendChild(node);
+      root = createRoot(node);
+      const tr = (t: [string, string]) => (loc === "ar" ? t[1] : t[0]);
+      await act(async () => {
+        root!.render(createElement(EnquiryForm, { tr, locale: loc }));
+      });
+      await act(async () => {});
+      expect(renders.length).toBe(1);
+      const set = (name: string, value: string) => {
+        node!.querySelector<HTMLInputElement>(`[name="${name}"]`)!.value = value;
+      };
+      set("companyName", "Acme Trading LLC");
+      set("contactName", "Sara Ali");
+      set("email", "sara@acme.test");
+      node!.querySelector<HTMLInputElement>('[name="consent"]')!.checked = true;
+      await act(async () => {
+        node!
+          .querySelector("form")!
+          .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      await act(async () => {});
+      const alert = node!.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain(text);
+      expect(renders.length).toBe(2);
+    }
+  );
 });
 
 describe("submitEnquiry captcha handling", () => {
