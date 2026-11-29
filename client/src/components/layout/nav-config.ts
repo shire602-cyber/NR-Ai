@@ -373,6 +373,12 @@ export const ADMIN_GROUP: NavGroup = {
       icon: History,
       testId: "activityLogs",
     },
+    {
+      titleKey: "shell.nav.adminGrowth",
+      url: "/admin/growth",
+      icon: Users,
+      testId: "adminGrowth",
+    },
   ],
 };
 
