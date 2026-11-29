@@ -56,6 +56,7 @@ interface EvidenceBundleManifestEntry {
   documentNumber: string | null;
   party: string | null;
   date: string | null;
+  workpaperPeriod: { start: string; end: string } | null;
   status: string;
   evidenceStatus: EvidenceProofLine["documentStatus"];
   sourceFile: string | null;
@@ -427,6 +428,7 @@ function manifestEntry(
     documentNumber: line.documentNumber ?? null,
     party: line.party ?? null,
     date: line.date?.slice(0, 10) ?? null,
+    workpaperPeriod: line.workpaperPeriod ?? null,
     status: line.status,
     evidenceStatus: line.documentStatus,
     sourceFile: input.sourceFile,
@@ -1989,10 +1991,14 @@ export async function buildEvidenceRefundPackWorkbook(
       { header: "Amount", key: "amount", width: 18, money: true },
       { header: "VAT", key: "vatAmount", width: 18, money: true },
       { header: "Preview", key: "documentPreview", width: 64 },
+      { header: "Workpaper period", key: "workpaperPeriodLabel", width: 26 },
     ],
     center.proofDrilldowns.map((line) => ({
       ...line,
       date: line.date?.slice(0, 10) ?? "",
+      workpaperPeriodLabel: line.workpaperPeriod
+        ? `${line.workpaperPeriod.start} - ${line.workpaperPeriod.end}`
+        : "",
       vatAmount: line.vatAmount ?? 0,
     }))
   );
