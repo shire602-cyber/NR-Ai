@@ -9,6 +9,10 @@
  *   fixtures in tests/fixtures/pint-ae/asp/acube/ can be re-recorded.
  * - ASP_DRYRUN_SELLER_TRN must be the TRN of the legal entity linked in the sandbox, otherwise
  *   A-Cube answers 404 (legal entity) and the suite reports that as the failure.
+ * - ASP_DRYRUN_SELLER_TIN (optional) is that legal entity's TIN, shown on the A-Cube dashboard's
+ *   Legal entities page. Sandbox TINs are not always the first 10 digits of the TRN (for example
+ *   TRN 135174495481203 has TIN 1651315159); without it the TRN-derived TIN is used and A-Cube
+ *   answers `Legal entity with TIN "..." not found` when they differ.
  */
 import { beforeAll, describe, expect, it } from "vitest";
 import {
