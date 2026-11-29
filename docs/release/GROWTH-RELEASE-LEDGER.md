@@ -199,7 +199,7 @@ Not pushed, no PR. Nothing is sent: no email, WhatsApp or campaign; no live conn
 ## Known gaps (C1)
 
 - No public enquiry page, no ops screen, no live connectors (ABC CRM, FunnelLoop): only the contract, the
-  CSV adapter and the failed-event queue exist. `retryDueFailures` is not registered as a scheduled job.
+  CSV adapter and the failed-event queue exist. `retryDueFailures` runs as the scheduled job `growth.prospectSyncRetry` (every 5 minutes, batch cap 50, overlap-guarded).
 - "First-arriving touch is primary" means first processed, not earliest `received_at`: a back-dated CSV
   import of old ABC data arriving after a live form touch becomes the assist.
 - Fuzzy matching loads up to 400 candidates sharing a name token; fine for thousands of prospects, not for a
