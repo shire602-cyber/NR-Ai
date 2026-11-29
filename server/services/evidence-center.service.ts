@@ -5,7 +5,7 @@ import path from "node:path";
 import PDFDocument from "pdfkit";
 
 import { storage } from "../storage";
-import { isDueDayPast } from "../../shared/uae-date";
+import { calendarDateKey, isDueDayPast } from "../../shared/uae-date";
 import { pool } from "../db";
 import { getCloseChecklist } from "./month-end.service";
 import { buildCtReturnWorkbook } from "./ct-workpaper-export.service";
@@ -1180,7 +1180,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
         title: ec("evidence.issue.overdueTask.title", { title: String(task.title) }),
         detail: isoDate(task.dueDate)
           ? ec("evidence.issue.overdueTask.detail", {
-              date: String(isoDate(task.dueDate)).slice(0, 10),
+              date: calendarDateKey(task.dueDate as string | Date),
             })
           : ec("evidence.issue.overdueTaskNoDate.detail"),
         href: "/compliance-calendar",

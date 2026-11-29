@@ -3,6 +3,8 @@ import { and, count, desc, eq, gte, inArray, lt, lte, max, ne, sql, sum } from "
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
+import { isDueDayPast } from "../../shared/uae-date";
+import { uaeOverdueCutoff } from "../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../reporting";
 import {
   anomalyAlerts,
@@ -469,8 +471,8 @@ export async function buildFirmValueOps(
       companyId: invoices.companyId,
       revenue90d: sql<string>`sum(case when ${invoices.status} = 'paid' and ${invoices.date} >= ${ninetyDaysAgo} then ${invoices.total} else 0 end)`,
       openAr: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') then ${invoices.total} else 0 end)`,
-      overdueAr: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${now} then ${invoices.total} else 0 end)`,
-      overdueCount: sql<string>`count(*) filter (where ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${now})`,
+      overdueAr: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${uaeOverdueCutoff(now)} then ${invoices.total} else 0 end)`,
+      overdueCount: sql<string>`count(*) filter (where ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${uaeOverdueCutoff(now)})`,
       invoiceCount90d: sql<string>`count(*) filter (where ${invoices.date} >= ${ninetyDaysAgo})`,
       lastInvoiceAt: max(invoices.createdAt),
     })
@@ -531,7 +533,7 @@ export async function buildFirmValueOps(
       companyId: documentRequirements.companyId,
       missing: sql<string>`count(*) filter (where ${documentRequirements.status} in ('pending', 'requested', 'overdue'))`,
       // Received/waived requirements are closed even when their due date passed.
-      overdue: sql<string>`count(*) filter (where ${documentRequirements.status} = 'overdue' or (${documentRequirements.dueDate} < ${now} and ${documentRequirements.status} in ('pending', 'requested')))`,
+      overdue: sql<string>`count(*) filter (where ${documentRequirements.status} = 'overdue' or (${documentRequirements.dueDate} < ${uaeOverdueCutoff(now)} and ${documentRequirements.status} in ('pending', 'requested')))`,
     })
     .from(documentRequirements)
     .where(inArray(documentRequirements.companyId, companyIds))
@@ -569,7 +571,7 @@ export async function buildFirmValueOps(
     .select({
       companyId: complianceTasks.companyId,
       openTasks: sql<string>`count(*) filter (where ${complianceTasks.status} in ('pending', 'in_progress', 'overdue'))`,
-      overdueTasks: sql<string>`count(*) filter (where ${complianceTasks.status} = 'overdue' or (${complianceTasks.dueDate} < ${now} and coalesce(${complianceTasks.status}, 'pending') in ('pending', 'in_progress')))`,
+      overdueTasks: sql<string>`count(*) filter (where ${complianceTasks.status} = 'overdue' or (${complianceTasks.dueDate} < ${uaeOverdueCutoff(now)} and coalesce(${complianceTasks.status}, 'pending') in ('pending', 'in_progress')))`,
     })
     .from(complianceTasks)
     .where(inArray(complianceTasks.companyId, companyIds))
@@ -586,7 +588,7 @@ export async function buildFirmValueOps(
       companyId: complianceCalendar.companyId,
       upcoming: sql<string>`count(*) filter (where ${complianceCalendar.status} = 'upcoming' and ${complianceCalendar.eventDate} <= ${new Date(now.getTime() + 30 * 86_400_000)})`,
       // W4-A carry-over: completed / dismissed obligations are never overdue.
-      overdue: sql<string>`count(*) filter (where ${complianceCalendar.status} = 'overdue' or (${complianceCalendar.eventDate} < ${now} and ${complianceCalendar.status} = 'upcoming'))`,
+      overdue: sql<string>`count(*) filter (where ${complianceCalendar.status} = 'overdue' or (${complianceCalendar.eventDate} < ${uaeOverdueCutoff(now)} and ${complianceCalendar.status} = 'upcoming'))`,
     })
     .from(complianceCalendar)
     .where(inArray(complianceCalendar.companyId, companyIds))
@@ -1444,7 +1446,7 @@ export async function buildClientCfoPack(
     db
       .select({
         openAr: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') then ${invoices.total} else 0 end)`,
-        overdueAr: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${now} then ${invoices.total} else 0 end)`,
+        overdueAr: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${uaeOverdueCutoff(now)} then ${invoices.total} else 0 end)`,
       })
       .from(invoices)
       .where(eq(invoices.companyId, companyId)),
@@ -1767,7 +1769,7 @@ export async function buildFirmReviewQueue(
   }
 
   for (const row of documentRows) {
-    const overdue = row.status === "overdue" || row.dueDate < now;
+    const overdue = row.status === "overdue" || isDueDayPast(row.dueDate, now);
     items.push({
       id: `document:${row.id}`,
       actionKey: `review:document_request:${row.id}`,

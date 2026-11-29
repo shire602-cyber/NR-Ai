@@ -95,3 +95,14 @@ export function uaeDayOfWeek(date: Date): number {
   const shifted = new Date(date.getTime() + UAE_OFFSET_MS);
   return shifted.getUTCDay();
 }
+
+/**
+ * Overdue cutoff for business due dates: the UTC instant at which Dubai `today` starts
+ * (20:00Z the day before). A stored due date is overdue when it is strictly before this
+ * instant, i.e. when its Dubai calendar day is before the Dubai day of `now` (the same rule as
+ * `isDueDayPast` and the aging buckets in server/reporting/aging.ts). Comparing a due date to
+ * `now` instead counts it overdue from 04:00 Dubai on its due day.
+ */
+export function uaeOverdueCutoff(now: Date = new Date()): Date {
+  return uaeDayStart(new Date(now.getTime() + UAE_OFFSET_MS).toISOString().slice(0, 10));
+}
