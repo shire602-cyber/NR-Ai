@@ -412,3 +412,86 @@ for (const rate of [3.6725, 3.67301]) {
     expect(await residue(t)).toEqual({});
   });
 }
+
+// ── T-047: documented limitation, multi-leg mixed credit note ──────────────
+//
+// `ownTypeReserves` rebuilds the own-type reserve per leg from stored lines. When a mixed credit
+// note has an own-type line with no cost centre on an invoice that carries that type on several
+// cost-centre legs, the no-centre amount is split over the legs and the reserve of one leg can stay
+// overstated. Only the cost-centre split inside one account can drift (a later credit may be
+// accepted on a leg with less left, or a standard credit refused at A); the account, the VAT leg
+// and the per-supply-type totals stay right. This test pins what must hold regardless. It does not
+// assert the drifting split as correct: a future fix for T-047 should tighten the per-centre
+// expectations below consciously.
+it("CN-SHARED (T-047 limitation): a mixed no-centre credit on a multi-leg invoice never lands on another account and the final credit clears", async () => {
+  const t = await newTenant();
+  const c = await centres(t);
+  const a4060 = (await accountByCode(t, "4060")).id;
+  const id = await issue(t, [
+    stdLine(100, { revenueAccountId: a4060, costCenterId: c.A }),
+    zeroLine(100, { costCenterId: c.A }),
+    zeroLine(100, { costCenterId: c.B }),
+    exemptLine(50, { costCenterId: c.B }),
+  ]);
+  const before = await vat201(t);
+  expect(Number(before.box1bDubaiVat)).toBe(5);
+
+  const entries: string[] = [];
+  // CN1: no-centre zero-rated 100 plus a standard 10 (the shape that triggers the limitation).
+  const cn1 = await t.as.post(creditUrl(t, id), { date, lines: [zeroLine(100), stdLine(10)] });
+  expect(cn1.status, cn1.text).toBe(201);
+  entries.push(cn1.body.journalEntryId);
+  // CN2: zero-rated 100 at A. Accepted today although only 50 zero-rated is left there (current
+  // behaviour, T-047); the account still has exactly 100 zero-rated left, so it is not over-credited.
+  const cn2 = await t.as.post(creditUrl(t, id), {
+    date,
+    lines: [zeroLine(100, { costCenterId: c.A })],
+  });
+  expect(cn2.status, cn2.text).toBe(201);
+  entries.push(cn2.body.journalEntryId);
+  // The standard credit at A may be refused or accepted depending on the drift; not asserted.
+
+  // Final credit with no lines: must return 201 and clear everything that is left.
+  const rest = await t.as.post(creditUrl(t, id), { date });
+  expect(rest.status, rest.text).toBe(201);
+  entries.push(rest.body.journalEntryId);
+
+  // (a) per account and per cost centre: only the invoice's own accounts and centres are debited.
+  const total: Record<string, number> = {};
+  for (const e of entries) {
+    for (const [k, v] of Object.entries(await legsCc(e, c.name))) total[k] = (total[k] ?? 0) + v;
+  }
+  expect(Object.keys(total).every((k) => /^(4060|4070)@(A|B)$/.test(k))).toBe(true);
+  // Per account the credits add up to exactly the invoice: 4060 = 100 + 100 + 100, 4070 = 50.
+  const sumOf = (code: string) =>
+    Object.entries(total)
+      .filter(([k]) => k.startsWith(`${code}@`))
+      .reduce((a, [, v]) => a + v, 0);
+  expect(sumOf("4060")).toBe(30000);
+  expect(sumOf("4070")).toBe(5000);
+  // The exempt share sits on one leg only and is never touched by the zero-rated or standard credits.
+  expect(total["4070@B"]).toBe(5000);
+  for (const e of [cn1.body.journalEntryId, cn2.body.journalEntryId]) {
+    expect(Object.keys(await legsCc(e, c.name)).some((k) => k.startsWith("4070"))).toBe(false);
+  }
+  expect(await residue(t)).toEqual({});
+
+  // (c) the VAT leg and the VAT 201 boxes are unaffected by the split.
+  expect((await legs(cn1.body.journalEntryId))["2020"]).toBe(0.5);
+  expect((await legs(cn2.body.journalEntryId))["2020"]).toBeUndefined();
+  const restLegs = await legs(rest.body.journalEntryId);
+  expect(restLegs["2020"]).toBe(4.5);
+  const end = await vat201(t);
+  expect(Number(end.box1bDubaiVat)).toBe(0);
+  expect(Number(end.box1bDubaiAmount)).toBe(0);
+  expect(Number(end.box4ZeroRatedAmount)).toBe(0);
+});
+
+async function vat201(t: Tenant) {
+  const res = await t.as.post(`${base(t)}/vat-returns/generate`, {
+    periodStart: "2026-01-01",
+    periodEnd: "2026-03-31",
+  });
+  expect(res.status, res.text).toBe(201);
+  return res.body;
+}
