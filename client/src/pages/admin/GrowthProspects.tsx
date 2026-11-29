@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, Suspense, lazy, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { PageHeader } from "@/components/ui/page-header";
 import { LoadErrorState } from "@/components/ui/load-error-state";
@@ -18,7 +18,9 @@ import {
 import { formatDate } from "@/lib/format-date";
 import { useTranslation } from "@/lib/i18n";
 import { enquiryReference } from "@shared/enquiry-reference";
-import GrowthDashboard from "./GrowthDashboard";
+
+// Loaded only when the dashboard tab opens, so the prospects screen chunk stays small.
+const GrowthDashboard = lazy(() => import("./GrowthDashboard"));
 
 // Response shapes of GET /api/internal/growth/prospects and /tasks (platform admin only; the API
 // enforces access). Declared here so no value is imported from @shared/schema.
@@ -396,7 +398,9 @@ export default function GrowthProspects() {
           <TasksPanel />
         </TabsContent>
         <TabsContent value="dashboard">
-          <GrowthDashboard />
+          <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+            <GrowthDashboard />
+          </Suspense>
         </TabsContent>
       </Tabs>
     </div>
