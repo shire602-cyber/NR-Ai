@@ -240,3 +240,175 @@ for (const rate of [3.6725, 3.67301]) {
     expect(await residue(t)).toEqual({});
   });
 }
+
+// ── cost centres: order independence and exact base ────────────────────────
+
+const oosLine = (price: number, extra: Record<string, unknown> = {}) => ({
+  description: "Out of scope",
+  quantity: 1,
+  unitPrice: price,
+  vatRate: 0,
+  vatSupplyType: "out_of_scope",
+  ...extra,
+});
+
+async function centres(t: Tenant): Promise<{ A: string; B: string; name: Map<string, string> }> {
+  const ids: string[] = [];
+  for (const code of ["CA", "CB"]) {
+    const cc = await t.as.post(`${base(t)}/cost-centers`, { code, name: code });
+    expect(cc.status, cc.text).toBeLessThan(300);
+    ids.push(cc.body.id as string);
+  }
+  return {
+    A: ids[0],
+    B: ids[1],
+    name: new Map([
+      [ids[0], "A"],
+      [ids[1], "B"],
+    ]),
+  };
+}
+
+/** Debits of a credit's entry by account code and cost centre, in fils (base). */
+async function legsCc(entryId: string, name: Map<string, string>): Promise<Record<string, number>> {
+  const rows = await h.sql<{ code: string; cc: string | null; net: number }>(
+    `SELECT a.code, jl.cost_center_id AS cc, SUM(jl.debit - jl.credit)::float8 AS net
+       FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
+      WHERE jl.entry_id = $1::uuid AND a.code LIKE '4%' GROUP BY a.code, jl.cost_center_id`,
+    [entryId]
+  );
+  return Object.fromEntries(
+    rows.map((r) => [`${r.code}@${r.cc ? name.get(r.cc) : "-"}`, Math.round(r.net * 100)])
+  );
+}
+
+/** Issue std 100 on 4060 at A, zero-rated at A and at B; post one note in the given line order. */
+async function ccOrderCase(
+  zrA: number,
+  zrB: number,
+  lines: (c: { A: string; B: string }) => Array<Record<string, unknown>>,
+  currency = "AED",
+  rate?: number,
+  stdPrice = 100
+) {
+  const t = await newTenant();
+  const c = await centres(t);
+  const a4060 = (await accountByCode(t, "4060")).id;
+  const id = await issue(
+    t,
+    [
+      stdLine(stdPrice, { revenueAccountId: a4060, costCenterId: c.A }),
+      zeroLine(zrA, { costCenterId: c.A }),
+      zeroLine(zrB, { costCenterId: c.B }),
+    ],
+    currency,
+    rate
+  );
+  return { t, c, id };
+}
+
+for (const [zr, std] of [
+  [60, 100],
+  [110, 99],
+]) {
+  it(`CN-SHARED (order, cost centres): [zero-rated ${zr}, standard ${std}] with no centre posts the same in either order`, async () => {
+    const out: Array<Record<string, number>> = [];
+    for (const zrFirst of [true, false]) {
+      const { t, c, id } = await ccOrderCase(10, 100, () => []);
+      const lines = [zeroLine(zr), stdLine(std)];
+      const cn = await t.as.post(creditUrl(t, id), {
+        date,
+        lines: zrFirst ? lines : [...lines].reverse(),
+      });
+      expect(cn.status, cn.text).toBe(201);
+      out.push(await legsCc(cn.body.journalEntryId, c.name));
+      const rest = await t.as.post(creditUrl(t, id), { date });
+      expect(rest.status, rest.text).toBe(201);
+      expect(await residue(t)).toEqual({});
+    }
+    expect(out[0]).toEqual(out[1]);
+  });
+}
+
+it("CN-SHARED (order, cost centres): the split over centres is identical in either order", async () => {
+  const out: Array<Record<string, number>> = [];
+  for (const zrFirst of [true, false]) {
+    const { t, c, id } = await ccOrderCase(100, 100, () => []);
+    const lines = [zeroLine(100), stdLine(100)];
+    const cn = await t.as.post(creditUrl(t, id), {
+      date,
+      lines: zrFirst ? lines : [...lines].reverse(),
+    });
+    expect(cn.status, cn.text).toBe(201);
+    out.push(await legsCc(cn.body.journalEntryId, c.name));
+  }
+  expect(out[0]).toEqual(out[1]);
+  // The standard share (100) stays at centre A; the zero-rated 100 follows its own capacity.
+  expect(out[0]["4060@A"]).toBe(15000);
+  expect(out[0]["4060@B"]).toBe(5000);
+});
+
+it("CN-SHARED (order, USD 0.2723): a no-centre zero-rated line never takes the standard-only leg", async () => {
+  const out: Array<Record<string, number>> = [];
+  for (const zrFirst of [true, false]) {
+    const t = await newTenant();
+    const c = await centres(t);
+    const a4060 = (await accountByCode(t, "4060")).id;
+    const id = await issue(
+      t,
+      [
+        oosLine(754.54, { costCenterId: c.B }),
+        zeroLine(426.85),
+        stdLine(231.25, { revenueAccountId: a4060, costCenterId: c.B }),
+      ],
+      "USD",
+      0.2723
+    );
+    const lines = [zeroLine(426.85), stdLine(231.25)];
+    const cn = await t.as.post(creditUrl(t, id), {
+      date,
+      lines: zrFirst ? lines : [...lines].reverse(),
+    });
+    expect(cn.status, cn.text).toBe(201);
+    out.push(await legsCc(cn.body.journalEntryId, c.name));
+    const rest = await t.as.post(creditUrl(t, id), { date });
+    expect(rest.status, rest.text).toBe(201);
+    expect(await residue(t)).toEqual({});
+  }
+  expect(out[0]).toEqual(out[1]);
+  expect(out[0]["4030@B"]).toBeUndefined();
+});
+
+for (const rate of [3.6725, 3.67301]) {
+  it(`CN-SHARED (USD ${rate}, cost centres): a two-centre zero-rated credit, then a full standard credit at the centre that got the rounding fil`, async () => {
+    const t = await newTenant();
+    const c = await centres(t);
+    const a4060 = (await accountByCode(t, "4060")).id;
+    const id = await issue(
+      t,
+      [
+        stdLine(100, { revenueAccountId: a4060, costCenterId: c.A }),
+        zeroLine(1, { costCenterId: c.A }),
+        zeroLine(1, { costCenterId: c.B }),
+      ],
+      "USD",
+      rate
+    );
+    const zr = await t.as.post(creditUrl(t, id), {
+      date,
+      lines: [zeroLine(0.02, { costCenterId: c.A }), zeroLine(0.02, { costCenterId: c.B })],
+    });
+    expect(zr.status, zr.text).toBe(201);
+    const std = await t.as.post(creditUrl(t, id), {
+      date,
+      lines: [stdLine(100, { costCenterId: c.A })],
+    });
+    expect(std.status, std.text).toBe(201);
+    const posted = await legs(std.body.journalEntryId);
+    expect(Object.keys(posted).sort()).toEqual(["1040", "2020", "4060"]);
+    expect(Math.round(Object.values(posted).reduce((a, b) => a + b, 0) * 100)).toBe(0);
+    const unnamed = await t.as.post(creditUrl(t, id), { date });
+    expect(unnamed.status, unnamed.text).toBe(201);
+    expect(await residue(t)).toEqual({});
+  });
+}

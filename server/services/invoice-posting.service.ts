@@ -957,37 +957,46 @@ export interface OriginalLeg {
   remainingBase: number;
   remainingForeign: number;
   /**
-   * CN-SHARED: on a shared leg (a reserved account that holds its own supply type as well as
-   * standard-rated lines), the part of the remainder still owed to the leg's own supply type
-   * (original revenue of that type on the leg, net of earlier credits of that type). A standard
-   * credit that falls back to the leg may only draw on `remaining - reserved`. Base fils, and
-   * document-currency fils for a foreign invoice.
+   * CN-SHARED: true on a reserved-account leg of an invoice that also has standard-rated lines.
+   * Such a leg may hold standard and its own supply type, and each type has its own capacity (see
+   * `legAvailable`), so a bucket only draws revenue of its own type and the result does not depend
+   * on the order of the credit lines.
+   */
+  splits?: boolean;
+  /**
+   * CN-SHARED: on a splitting leg, what is still left of the leg's own supply type (original
+   * revenue of that type on the leg, less earlier credits of that type). The standard share of
+   * the leg is `remaining - reserved`. Base fils, and document-currency fils for a foreign invoice.
    */
   reservedBase?: number;
   reservedForeign?: number;
 }
 
 /**
- * What `bucket` may still draw on `leg`, in base or document-currency fils. A bucket of the leg's
- * own role, or one that names the account, may use the whole remainder; any other unnamed bucket
- * reaching the leg through the shared fallback gets the remainder less the leg's own-type reserve.
+ * What `bucket` may still draw on `leg`, in base or document-currency fils. On a splitting leg each
+ * supply type has its own capacity: a bucket of the leg's own role gets the own-type share left
+ * (`reserved`, at most the remainder), and any other unnamed bucket (the standard fallback) gets the
+ * remainder less that share. A bucket that names the account, and every other leg, may use the
+ * whole remainder. Capacities of different types do not depend on each other, so the split of a
+ * credit note over the legs is the same whatever order its lines are in.
  */
-/**
- * CN-SHARED: a bucket of the leg's own role that draws on the leg uses up that much of the leg's
- * own-type reserve, so a standard bucket later in the same credit note still sees its own share
- * (the posting does not depend on line order).
- */
-function spendReserve(leg: OriginalLeg, bucket: RevenueBucket, base: number, foreign: number) {
-  if (bucket.accountId !== null || leg.role !== bucket.role) return;
-  if (leg.reservedBase) leg.reservedBase -= Math.min(base, leg.reservedBase);
-  if (leg.reservedForeign) leg.reservedForeign -= Math.min(foreign, leg.reservedForeign);
-}
-
 function legAvailable(leg: OriginalLeg, bucket: RevenueBucket, unit: "base" | "foreign"): number {
   const remaining = unit === "base" ? leg.remainingBase : leg.remainingForeign;
-  if (bucket.accountId !== null || leg.role === bucket.role) return remaining;
+  if (!leg.splits || bucket.accountId !== null) return remaining;
   const reserved = (unit === "base" ? leg.reservedBase : leg.reservedForeign) ?? 0;
-  return reserved > 0 ? Math.max(0, remaining - reserved) : remaining;
+  return leg.role === bucket.role
+    ? Math.min(remaining, reserved)
+    : Math.max(0, remaining - reserved);
+}
+
+/**
+ * CN-SHARED: a bucket of the leg's own role that draws on a splitting leg uses up that much of the
+ * leg's own-type share; standard draws leave it alone (they only take `remaining - reserved`).
+ */
+function spendReserve(leg: OriginalLeg, bucket: RevenueBucket, base: number, foreign: number) {
+  if (!leg.splits || bucket.accountId !== null || leg.role !== bucket.role) return;
+  if (leg.reservedBase) leg.reservedBase = Math.max(0, leg.reservedBase - base);
+  if (leg.reservedForeign) leg.reservedForeign = Math.max(0, leg.reservedForeign - foreign);
 }
 
 /**
@@ -1170,7 +1179,8 @@ async function originalLegs(
   tx: LedgerTx,
   original: Invoice,
   acc: { ar: string; vat: string | null },
-  rate: string
+  rate: string,
+  foreign: boolean
 ): Promise<OriginalLeg[]> {
   // Original revenue entry(ies) of the invoice (non-reversal, still posted).
   const res = await tx.execute(sql`
@@ -1227,7 +1237,7 @@ async function originalLegs(
   );
   const hasStandardLines = classRoles.has("standard_sales");
   const reserves = hasStandardLines
-    ? await ownTypeReserves(tx, original, originalLines, rows, rate)
+    ? await ownTypeReserves(tx, original, originalLines, rows, rate, foreign)
     : new Map<string, { base: number; foreign: number }>();
   return rows.map((r) => {
     const p = priorMap.get(key(r.account_id, r.cost_center_id));
@@ -1263,29 +1273,42 @@ async function originalLegs(
           : undefined,
       remainingBase,
       remainingForeign,
-      reservedBase: reserves.get(key(r.account_id, r.cost_center_id))?.base,
-      reservedForeign: reserves.get(key(r.account_id, r.cost_center_id))?.foreign,
+      splits:
+        !isAr &&
+        !isVat &&
+        hasStandardLines &&
+        revenueRoleForCode(String(r.code)) !== "standard_sales"
+          ? true
+          : undefined,
+      reservedBase: reserves.get(key(r.account_id, r.cost_center_id))?.base ?? 0,
+      reservedForeign: reserves.get(key(r.account_id, r.cost_center_id))?.foreign ?? 0,
     };
   });
 }
 
 /**
- * CN-SHARED: for each reserved-account leg that holds its own supply type (for example zero-rated
- * sales on 4060) alongside standard-rated lines, how much of the leg is still that type's. That is
- * the original revenue of the type posted to the leg (line classification x account x cost centre,
- * the same buckets the invoice posted) less earlier credits of the type. A non-standard credit line
- * only ever draws on legs of its own role, so earlier consumption comes from the stored credit-note
- * lines. A credit line without a cost centre may have been spread over several legs of the role; the
- * reserve then takes the smallest consumption that is certain, so the reserve is never understated.
- * Document currency is exact; base uses the posting rule (`toBase` per bucket) for the original and
- * `toBase` of the consumed document amount for the credits.
+ * CN-SHARED: for each reserved-account leg of an invoice that also has standard-rated lines, how
+ * much of the leg is still its own supply type's (zero-rated on 4060, exempt on 4070, ...): the
+ * original revenue of the type posted to the leg (line classification x account x cost centre, the
+ * same buckets the invoice posted) less what earlier credits of the type took from it.
+ *
+ * What earlier credits took is read from their posted journal lines on the leg (exact, base and
+ * document currency) when the credit note has no standard-rated line, because then every debit on
+ * the type's accounts is the type's. A credit note that mixes standard and own-type lines cannot be
+ * split from the journal alone, so it is rebuilt from its stored lines: the role total converted
+ * once (as posting does) and placed on the leg of the line's cost centre. That is exact when the role
+ * has a single leg. With several legs, a credit line without a cost centre may have been spread over
+ * them, so only the smallest consumption that is certain is counted (the reserve is never
+ * understated, so a standard credit is never refused for it, but it can be refused late, at the
+ * final-credit stage, only by a few fils or in the documented no-cost-centre case).
  */
 async function ownTypeReserves(
   tx: LedgerTx,
   original: Invoice,
   originalLines: InvoiceLine[],
   legRows: Array<Record<string, string | null>>,
-  rate: string
+  rate: string,
+  foreign: boolean
 ): Promise<Map<string, { base: number; foreign: number }>> {
   const out = new Map<string, { base: number; foreign: number }>();
   const key = (a: string | null, c: string | null) => `${a}|${c ?? ""}`;
@@ -1297,25 +1320,41 @@ async function ownTypeReserves(
     .map((r) => ({ r, role: revenueRoleForCode(String(r.code)) }))
     .filter(({ role }) => role !== "standard_sales");
   if (!originalBuckets.length || !roleLegs.length) return out;
+  const roleByAccount = new Map(roleLegs.map(({ r, role }) => [String(r.account_id), role]));
 
-  // Net document fils credited so far per non-standard role, by cost centre and with no centre,
-  // and the base each earlier credit converted them to (one `toBase` per credit and role, as the
-  // credit posted, so rounding matches the ledger rather than the converted total).
-  type Spent = { net: number; base: number };
-  type Credited = { byCc: Map<string, Spent>; noCc: Spent };
-  const newCredited = (): Credited => ({ byCc: new Map(), noCc: { net: 0, base: 0 } });
-  const credited = new Map<string, Credited>();
-  const priorIds = await tx.execute(sql`
-    SELECT DISTINCT cn.id
+  // Debits the earlier credit notes of this invoice posted on the own-type accounts, per credit note.
+  const accountIds = [...roleByAccount.keys()];
+  const posted = await tx.execute(sql`
+    SELECT cn.id AS cn_id, jl.account_id, jl.cost_center_id,
+           SUM(jl.debit - jl.credit)::text AS base,
+           SUM(COALESCE(jl.foreign_debit, 0) - COALESCE(jl.foreign_credit, 0))::text AS fbase
       FROM journal_lines jl
       JOIN journal_entries je ON je.id = jl.entry_id
       JOIN invoices cn ON cn.id = je.source_id
      WHERE je.company_id = ${original.companyId} AND je.source = 'invoice'
        AND cn.original_invoice_id = ${original.id} AND cn.invoice_type = 'credit_note'
-       AND je.status = 'posted' AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL`);
-  const ids = (((priorIds as { rows?: unknown[] }).rows ?? priorIds) as Array<{ id: string }>).map(
-    (r) => r.id
-  );
+       AND je.status = 'posted' AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL
+       AND jl.account_id IN (${sql.join(
+         accountIds.map((id) => sql`${id}`),
+         sql`, `
+       )})
+     GROUP BY cn.id, jl.account_id, jl.cost_center_id`);
+  const postedRows = ((posted as { rows?: unknown[] }).rows ?? posted) as Array<
+    Record<string, string | null>
+  >;
+  const ids = [...new Set(postedRows.map((r) => String(r.cn_id)))];
+
+  type Spent = { net: number; base: number };
+  const add = (m: Map<string, Spent>, k: string, net: number, base: number) => {
+    const cur = m.get(k) ?? { net: 0, base: 0 };
+    cur.net += net;
+    cur.base += base;
+    m.set(k, cur);
+  };
+  // Exact consumption per leg, and rebuilt consumption per role by cost centre / with no centre.
+  const exact = new Map<string, Spent>();
+  const rebuiltCc = new Map<string, Map<string, Spent>>();
+  const rebuiltNoCc = new Map<string, Spent>();
   if (ids.length) {
     const docs: Invoice[] = await tx.select().from(invoices).where(inArray(invoices.id, ids));
     const allLines: InvoiceLine[] = await tx
@@ -1325,6 +1364,23 @@ async function ownTypeReserves(
     for (const doc of docs) {
       const lines = allLines.filter((l) => l.invoiceId === doc.id);
       const totals = totalsForStoredDocument(doc, lines);
+      const mine = postedRows.filter((r) => String(r.cn_id) === doc.id);
+      const hasStandard = totals.lines.some(
+        (l) => l.classification.revenueAccountRole === "standard_sales"
+      );
+      if (!hasStandard) {
+        for (const r of mine) {
+          const base = toFils(r.base ?? "0", { rounding: "halfUp" });
+          add(
+            exact,
+            key(r.account_id, r.cost_center_id),
+            foreign ? toFils(r.fbase ?? "0", { rounding: "halfUp" }) : base,
+            base
+          );
+        }
+        continue;
+      }
+      // Mixed credit note: rebuild the own-type roles from its stored lines.
       const parts = new Map<string, Map<string, number>>();
       totals.lines.forEach((line, i) => {
         const role = line.classification.revenueAccountRole;
@@ -1338,47 +1394,55 @@ async function ownTypeReserves(
         parts.set(role, roleParts);
       });
       for (const [role, roleParts] of parts) {
-        const entry = credited.get(role) ?? newCredited();
-        // One cost-centre group: the credit converted the role total once. Several: per group.
         const total = sumFils([...roleParts.values()]);
-        for (const [cc, net] of roleParts) {
-          const base = roleParts.size === 1 ? toBase(total, rate) : toBase(net, rate);
-          const spent = cc ? (entry.byCc.get(cc) ?? { net: 0, base: 0 }) : entry.noCc;
-          spent.net += net;
-          spent.base += base;
-          if (cc) entry.byCc.set(cc, spent);
+        const totalBase = toBase(total, rate);
+        const legsOfRole = roleLegs.filter((l) => l.role === role);
+        if (legsOfRole.length === 1) {
+          const r = legsOfRole[0].r;
+          add(exact, key(r.account_id, r.cost_center_id), total, totalBase);
+          continue;
         }
-        credited.set(role, entry);
+        for (const [cc, net] of roleParts) {
+          const base = total > 0 ? Math.round((totalBase * net) / total) : 0;
+          if (cc) {
+            const m = rebuiltCc.get(role) ?? new Map<string, Spent>();
+            add(m, cc, net, base);
+            rebuiltCc.set(role, m);
+          } else add(rebuiltNoCc, role, net, base);
+        }
       }
     }
   }
 
   for (const role of new Set(roleLegs.map((l) => l.role))) {
     const sameRole = roleLegs.filter((l) => l.role === role);
-    const prior = credited.get(role) ?? newCredited();
+    const ccSpent = rebuiltCc.get(role) ?? new Map<string, Spent>();
+    const noCc = rebuiltNoCc.get(role) ?? { net: 0, base: 0 };
     const perLeg = sameRole.map(({ r }) => {
       const cc = r.cost_center_id ?? null;
       const mine = originalBuckets.filter((b) => b.role === role && b.costCenterId === cc);
       const orig = sumFils(mine.map((b) => b.netFils));
       const origBase = sumFils(mine.map((b) => toBase(b.netFils, rate)));
-      const spentCc = cc ? prior.byCc.get(cc) : undefined;
-      const definite = spentCc ? Math.min(orig, spentCc.net) : 0;
+      const ex = exact.get(key(r.account_id, r.cost_center_id)) ?? { net: 0, base: 0 };
+      const room = Math.max(0, orig - ex.net);
+      const spentCc = cc ? ccSpent.get(cc) : undefined;
+      const definite = spentCc ? Math.min(room, spentCc.net) : 0;
       const definiteBase =
         spentCc && spentCc.net > 0 ? Math.round((spentCc.base * definite) / spentCc.net) : 0;
-      return { r, orig, origBase, definite, definiteBase };
+      return { r, orig, origBase, ex, room, definite, definiteBase };
     });
     for (const leg of perLeg) {
       if (leg.orig <= 0) continue;
       const others = sumFils(
-        perLeg.filter((o) => o !== leg).map((o) => Math.max(0, o.orig - o.definite))
+        perLeg.filter((o) => o !== leg).map((o) => Math.max(0, o.room - o.definite))
       );
-      const consumedNoCc = Math.min(leg.orig - leg.definite, Math.max(0, prior.noCc.net - others));
-      const consumed = leg.definite + consumedNoCc;
-      const consumedNoCcBase =
-        prior.noCc.net > 0 ? Math.round((prior.noCc.base * consumedNoCc) / prior.noCc.net) : 0;
+      const consumedNoCc = Math.min(leg.room - leg.definite, Math.max(0, noCc.net - others));
+      const noCcBase = noCc.net > 0 ? Math.round((noCc.base * consumedNoCc) / noCc.net) : 0;
+      const consumed = leg.ex.net + leg.definite + consumedNoCc;
+      const consumedBase = leg.ex.base + leg.definiteBase + noCcBase;
       out.set(key(leg.r.account_id, leg.r.cost_center_id), {
-        base: Math.max(0, leg.origBase - leg.definiteBase - consumedNoCcBase),
-        foreign: leg.orig - consumed,
+        base: Math.max(0, leg.origBase - consumedBase),
+        foreign: Math.max(0, leg.orig - consumed),
       });
     }
   }
@@ -1430,7 +1494,13 @@ async function postCreditNoteInTx(args: {
         eq(accounts.isVatAccount, true)
       )
     );
-  const legs = await originalLegs(tx, original, { ar: arId, vat: vatRow?.id ?? null }, rate);
+  const legs = await originalLegs(
+    tx,
+    original,
+    { ar: arId, vat: vatRow?.id ?? null },
+    rate,
+    foreign
+  );
   const revenueLegs = legs.filter((l) => l.kind === "revenue");
   const vatLeg = legs.find((l) => l.kind === "vat");
 
