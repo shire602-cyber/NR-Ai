@@ -3,7 +3,9 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
+import pg from "pg";
 import { fileURLToPath } from "node:url";
+import { readPortalInviteMail } from "./portal-invite-mail.mjs";
 import { apiClient, PASSWORD } from "./sweep-personas.mjs";
 import { dubaiIso } from "../../helpers/dates.mjs";
 
@@ -80,30 +82,39 @@ export async function makeFixtures(base, cache) {
     frequency: "monthly",
     lines: [{ description: "خدمات شهرية", quantity: 1, unitPrice: 150, vatRate: 0.05 }],
   });
-  const invite = async (email) => {
-    const { inviteUrl } = await checked(
+  // An inviter must have a verified email; a fresh synthetic owner is verified straight in the
+  // disposable database. The raw invitation token exists only in a delivered email, so the
+  // mailbox helper mints one for the invitation (same as auth-portal-flow.mjs).
+  assert.ok(process.env.DATABASE_URL, "DATABASE_URL is required to verify the fixture owner");
+  const verifyDb = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await verifyDb.connect();
+  try {
+    await verifyDb.query("UPDATE users SET email_verified = true WHERE email = $1", [owner]);
+  } finally {
+    await verifyDb.end();
+  }
+  const invite = async (email, name) => {
+    const { invitation } = await checked(
       token,
       "POST",
       `${root}/customer-contacts/${contact.id}/portal-invitations`,
-      { email, language: "ar" }
+      { email, name, language: "ar" }
     );
-    const inviteToken = new URLSearchParams(new URL(inviteUrl).hash.slice(1)).get("t");
-    assert.ok(inviteToken, "Missing portal invitation token");
-    return inviteToken;
+    return (await readPortalInviteMail(invitation.id)).token;
   };
-  const inviteToken = await invite(portal);
-  const accept = await apiClient(base)(
-    "",
-    "POST",
-    `/api/portal-invitations/${inviteToken}/accept`,
-    {
-      name: "ليلى أحمد",
-      password: PASSWORD,
-      acceptTerms: true,
-    }
+  const inviteToken = await invite(portal, "ليلى أحمد");
+  const accept = await apiClient(base)("", "POST", "/api/portal-invitations/accept", {
+    token: inviteToken,
+    email: portal,
+    name: "ليلى أحمد",
+    password: PASSWORD,
+    acceptTerms: true,
+  });
+  assert.ok(
+    accept.status < 300,
+    `Portal invitation acceptance returned ${accept.status} ${JSON.stringify(accept.body)}`
   );
-  assert.ok(accept.status < 300, `Portal invitation acceptance returned ${accept.status}`);
-  const pendingInvite = await invite(`rtl-pending+${run}@example.test`);
+  const pendingInvite = await invite(`rtl-pending+${run}@example.test`, "عميل مدعو");
   const partners = await checked(token, "GET", `${root}/einvoicing/partner`);
   await checked(token, "PUT", `${root}/einvoicing/partner`, { partner: partners.partners[0].id });
   const approver = await checked(token, "POST", `${root}/einvoicing/approver-links`, {
@@ -132,7 +143,7 @@ export async function makeFixtures(base, cache) {
     shareToken: share.token,
     publicPortalToken: publicPortal.token ?? publicPortal.url?.split("/portal/")[1],
     pendingInvite,
-    approverToken: new URL(approver.url).pathname.split("/").at(-1),
+    approverToken: new URL(approver.url, base).pathname.split("/").at(-1),
   };
   await writeFile(cache, JSON.stringify(fixtureData, null, 2), { mode: 0o600 });
   return fixtureData;

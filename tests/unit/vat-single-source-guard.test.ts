@@ -148,10 +148,7 @@ const ALLOWED: Record<string, Allowance> = {
 };
 
 /** Real violations. Fix each one and delete the entry; never add to this list without a reason. */
-const KNOWN_FINDINGS: Record<string, string> = {
-  "server/services/vat-autopilot.service.ts":
-    "T-088: the autopilot recomputes box14PayableTax as box12 - box13 on its working boxes instead of reading the engine's Box 14.",
-};
+const KNOWN_FINDINGS: Record<string, string> = {};
 
 describe("VAT single source guard (T-060)", () => {
   const found = scanServer();

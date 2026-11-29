@@ -7,6 +7,8 @@
  * - The VAT proof rows come from the workpaper for the engine period when there is one; otherwise
  *   from the newest workpaper, with its own period labelled on each row.
  */
+import ExcelJS from "exceljs";
+import { unzipSync } from "fflate";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { freezeTime, useHarness, type Tenant } from "./harness";
 
@@ -76,6 +78,28 @@ describe("T-089 evidence center workpaper selection", () => {
     const line = c.proofDrilldowns.find((l) => l.id === `vat-output:${prev.rowId}`);
     expect(line, "previous-period row is still evidence").toBeTruthy();
     expect(line?.workpaperPeriod).toEqual({ start: "2026-10-01", end: "2026-12-31" });
+  });
+
+  it("T-097: the workbook Proof Index and the bundle manifest carry the workpaper period", async () => {
+    const t = await vatTenant();
+    await workpaperWithApprovedSale(t, "2026-10-01", "2026-12-31", "2026-11-10", "INV-PREV");
+    const c = await center(t);
+    const svc = await import("../../server/services/evidence-center.service");
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load((await svc.buildEvidenceRefundPackWorkbook(c)) as never);
+    const sheet = workbook.getWorksheet("Proof Index")!;
+    const headers = (sheet.getRow(1).values as unknown[]).map(String);
+    const col = headers.indexOf("Workpaper period");
+    expect(col, "Workpaper period column").toBeGreaterThan(0);
+    expect(sheet.getRow(2).getCell(col).text).toBe("2026-10-01 - 2026-12-31");
+
+    const files = unzipSync(new Uint8Array(await svc.buildEvidenceRefundPackZip(c)));
+    const manifest = JSON.parse(Buffer.from(files["manifest.json"]).toString("utf8"));
+    const entry = manifest.sourceEvidence.find(
+      (e: { workpaperPeriod: unknown }) => e.workpaperPeriod
+    );
+    expect(entry?.workpaperPeriod).toEqual({ start: "2026-10-01", end: "2026-12-31" });
   });
 
   it("no workpaper at all raises vat:no-workpaper", async () => {

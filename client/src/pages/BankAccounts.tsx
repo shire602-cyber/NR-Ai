@@ -98,6 +98,14 @@ const EMPTY_FORM = {
   openingBalanceDate: "",
 };
 
+// Statement file formats shown as their standard Latin code. Bank-specific CSV layouts
+// ("emiratesnbd", "generic") are all CSV files, so they read "CSV" rather than a long ID.
+const IMPORT_FORMAT_CODES = new Set(["mt940", "camt053", "ofx", "qif", "csv"]);
+function importFormatLabel(format?: string | null): string {
+  const key = (format ?? "").toLowerCase();
+  return IMPORT_FORMAT_CODES.has(key) ? key.toUpperCase() : "CSV";
+}
+
 export default function BankAccounts() {
   const { t, locale } = useTranslation();
   const tr = (k: string) => t[k] ?? k;
@@ -431,7 +439,7 @@ export default function BankAccounts() {
                       <bdi>{b.fileName}</bdi>
                     ) : (
                       formatMessage(t["banking.imports.sourceImport"], {
-                        format: (b.format || b.source || "CSV").toUpperCase(),
+                        format: importFormatLabel(b.format || b.source),
                       })
                     )}
                     {b.continuityWarning && (

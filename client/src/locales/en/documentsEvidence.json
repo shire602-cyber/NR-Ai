@@ -73,6 +73,7 @@
   "evidenceCenter.table.date": "Date",
   "evidenceCenter.table.vat": "VAT",
   "evidenceCenter.table.open": "Open",
+  "evidenceCenter.table.workpaperPeriod": "Workpaper period",
   "evidenceCenter.pack.sheets": "{count} sheets",
   "evidenceCenter.pack.proofLines": "{count} proof lines",
   "evidenceCenter.pack.linkedFiles": "{count} linked source files",
