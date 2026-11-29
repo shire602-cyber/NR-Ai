@@ -40,6 +40,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { ReportBasisCaption } from "@/pages/reports/ReportBasisCaption";
 import { formatMessage, useTranslation } from "@/lib/i18n";
+import { localizeFxWarning } from "@/lib/fx-warning-text";
 import { pegRatePrefill } from "@/lib/document-currency";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
@@ -194,50 +195,6 @@ const yesterdayIso = () => {
   d.setUTCDate(d.getUTCDate() - 1);
   return d.toISOString().slice(0, 10);
 };
-
-/**
- * G9: the FX service words its warnings in English. Known shapes are re-worded in Arabic from
- * the catalog (pairs and dates stay as they are); anything else is shown unchanged.
- */
-function localizeFxWarning(warning: string, locale: string, t: Catalog): string {
-  if (locale !== "ar") return warning;
-  const fallback = /^No (\w+) rate for ([A-Z]{3})\/([A-Z]{3}); the spot rate was used\.$/.exec(
-    warning
-  );
-  if (fallback) {
-    const kind =
-      fallback[1] === "closing" || fallback[1] === "average"
-        ? groupLabel(t, "rt", fallback[1])
-        : fallback[1];
-    return formatMessage(t["exchangeRates.warnFallback"], {
-      kind,
-      from: fallback[2],
-      to: fallback[3],
-    });
-  }
-  const missing = /^No ([A-Z]{3})→([A-Z]{3}) exchange rate on or before (\S+)$/.exec(warning);
-  if (missing) {
-    return formatMessage(t["exchangeRates.warnMissing"], {
-      from: missing[1],
-      to: missing[2],
-      date: missing[3],
-    });
-  }
-  const stale =
-    /^Rate ([A-Z]{3})\/([A-Z]{3}) is (\d+) days old \(dated (\S+)\); the proximity limit is (\d+) days\.$/.exec(
-      warning
-    );
-  if (stale) {
-    return formatMessage(t["exchangeRates.warnStale"], {
-      from: stale[1],
-      to: stale[2],
-      age: stale[3],
-      date: stale[4],
-      limit: stale[5],
-    });
-  }
-  return warning;
-}
 
 export default function ExchangeRates() {
   const { locale, t } = useTranslation();
@@ -1142,7 +1099,7 @@ export default function ExchangeRates() {
               {convertResult.stale && convertResult.warning && (
                 <p className="mt-1 flex items-center gap-2 text-sm text-warning">
                   <AlertTriangle className="h-4 w-4" />
-                  {convertResult.warning}
+                  {localizeFxWarning(convertResult.warning, locale, t)}
                 </p>
               )}
             </div>
