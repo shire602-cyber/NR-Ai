@@ -1083,14 +1083,16 @@ function tiersForBucket(
     const named = legs.filter((l) => l.accountId === bucket.accountId && usable(l));
     return named.length ? [named] : [];
   }
-  return [
+  const own = [
     legs.filter((l) => l.role === role && usable(l)),
     legs.filter((l) => l.role !== role && legCarriesRole(l, role) && usable(l)),
-    legs.filter(
-      (l) =>
-        l.role !== role && !legCarriesRole(l, role) && l.sharedRoles?.includes(role) && usable(l)
-    ),
   ].filter((tier) => tier.length > 0);
+  // A shared leg also holds revenue of its own role (for example zero-rated sales on 4060), and the
+  // supply-type caps are per invoice, not per leg or cost centre. So a shared leg is only the
+  // fallback when no earlier tier exists (the pre-spill rule); a bucket never spills into it.
+  if (own.length) return own;
+  const shared = legs.filter((l) => l.sharedRoles?.includes(role) && usable(l));
+  return shared.length ? [shared] : [];
 }
 
 /**
@@ -1104,13 +1106,26 @@ function fillTiers(
   amount: number,
   capacity: (leg: OriginalLeg) => number
 ): number[] {
+  const weights = tiers.map((tier) => tier.map((l) => Math.max(0, capacity(l))));
+  const caps = weights.map((w) => sumFils(w));
+  // Any shortfall lands on the last tier that has capacity, so the caller's capacity check sees it.
+  let overflowTier = caps.length - 1;
+  for (let t = caps.length - 1; t >= 0; t--) {
+    if (caps[t] > 0) {
+      overflowTier = t;
+      break;
+    }
+  }
   const parts: number[] = [];
   let left = amount;
   tiers.forEach((tier, t) => {
-    const weights = tier.map((l) => Math.max(0, capacity(l)));
-    const cap = sumFils(weights);
-    const take = t === tiers.length - 1 ? left : Math.min(left, cap);
-    parts.push(...allocate(take, weights));
+    const take = t === overflowTier ? left : Math.min(left, caps[t]);
+    if (take <= 0) {
+      parts.push(...tier.map(() => 0));
+      return;
+    }
+    // Never call allocate with all-zero weights.
+    parts.push(...allocate(take, caps[t] > 0 ? weights[t] : tier.map(() => 1)));
     left -= take;
   });
   return parts;
@@ -1276,8 +1291,9 @@ async function postCreditNoteInTx(args: {
   // state is not what gets posted. When any line names an account, first replay the split as a
   // lines-mode allocation on copies of the legs (same tiers, named buckets first, every bucket
   // including unnamed ones) and refuse with the same 409/422 if it would not fit. After that
-  // passes, each named account's mirrored amount equals its stored named total, and only the
-  // fil-level residue that the mirror clears (rounding or FX) differs. Capacity is checked in
+  // passes, each named account's mirrored amount is at least its stored named total (an unnamed
+  // line may spill into the same account), and the mirror also clears the fil-level residue
+  // (rounding or FX). Capacity is checked in
   // document currency for a foreign invoice (exact), or in base for an AED one.
   if (mode === "remaining" && buckets.some((b) => b.accountId)) {
     const sim = revenueLegs.map((l) => ({ ...l }));
@@ -1344,6 +1360,18 @@ async function postCreditNoteInTx(args: {
         { role, requested: fromFils(requested), remaining: fromFils(remaining) },
         "Credit amount exceeds the remaining creditable revenue on the invoice."
       );
+    }
+    // CN-SPILL: on a foreign invoice the document-currency amount must fit the bucket's legs too.
+    if (foreign && mode !== "remaining") {
+      const docRemaining = sumFils(roleLegs.map((leg) => Math.max(0, leg.remainingForeign)));
+      if (docFils > docRemaining) {
+        throw new DomainError(
+          "CREDIT_EXCEEDS_REMAINING",
+          409,
+          { role, requested: fromFils(docFils), remaining: fromFils(docRemaining) },
+          "Credit amount exceeds the remaining creditable revenue on the invoice."
+        );
+      }
     }
     if (mode === "remaining") continue;
 

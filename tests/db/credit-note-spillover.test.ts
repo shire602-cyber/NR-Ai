@@ -157,6 +157,7 @@ it("CN-SPILL (USD 3.6725): the spill balances to the fil with no FX line, then a
     "4060",
   ]);
   for (const code of ["4020", "4060", "2020", "1040"]) expect(await glNet(t, code)).toBe(0);
+  expect(await residue(t)).toEqual({});
 });
 
 it("CN-SPILL (USD odd cents): a spill with rounding residue still balances and zeroes at the end", async () => {
@@ -174,6 +175,7 @@ it("CN-SPILL (USD odd cents): a spill with rounding residue still balances and z
   const rest = await t.as.post(creditUrl(t, id), { date });
   expect(rest.status, rest.text).toBe(201);
   for (const code of ["4020", "4060", "2020", "1040"]) expect(await glNet(t, code)).toBe(0);
+  expect(await residue(t)).toEqual({});
 });
 
 it("CN-SPILL: a credit naming 4020 that exceeds 4020's remainder is refused, with no spill to 4060", async () => {
@@ -285,4 +287,80 @@ it("CN-SPILL: the final credit (lines-mode dry run) accepts a named plus a spill
     expect(cn.status, cn.text).toBe(201);
     for (const code of ["4020", "4060", "2020", "1040"]) expect(await glNet(t, code)).toBe(0);
   }
+});
+
+/** Per-account base and foreign nets over all posted entries; every value must be zero. */
+async function residue(t: Tenant): Promise<Record<string, [number, number]>> {
+  const rows = await h.sql<{ code: string; net: number; fnet: number }>(
+    `SELECT a.code, SUM(jl.debit - jl.credit)::float8 AS net,
+            SUM(COALESCE(jl.foreign_debit, 0) - COALESCE(jl.foreign_credit, 0))::float8 AS fnet
+       FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
+       JOIN journal_entries je ON je.id = jl.entry_id
+      WHERE je.company_id = $1 AND je.status = 'posted' GROUP BY a.code`,
+    [t.company.id]
+  );
+  return Object.fromEntries(
+    rows
+      .map((r) => [r.code, [Math.round(r.net * 100), Math.round(r.fnet * 100)]] as const)
+      .filter(([, v]) => v[0] !== 0 || v[1] !== 0)
+  );
+}
+
+it("CN-SPILL: a standard credit at a cost centre never spills into zero-rated revenue at that centre", async () => {
+  const t = await newTenant();
+  const mk = async (code: string) => {
+    const cc = await t.as.post(`${base(t)}/cost-centers`, { code, name: code });
+    expect(cc.status, cc.text).toBeLessThan(300);
+    return cc.body.id as string;
+  };
+  const cc1 = await mk("CC1");
+  const cc2 = await mk("CC2");
+  const id = await issue(t, [
+    stdLine(1000, { costCenterId: cc1 }),
+    stdLine(100, { costCenterId: cc2 }),
+    zeroLine(400, { costCenterId: cc2 }),
+  ]);
+  const bad = await t.as.post(creditUrl(t, id), {
+    date,
+    lines: [stdLine(500, { costCenterId: cc2 })],
+  });
+  expect(bad.status, bad.text).toBe(409);
+  const std = await t.as.post(creditUrl(t, id), {
+    date,
+    lines: [stdLine(100, { costCenterId: cc2 })],
+  });
+  expect(std.status, std.text).toBe(201);
+  expect((await legs(std.body.journalEntryId))["4060"]).toBeUndefined();
+  // The zero-rated export can still be credited on its own afterwards.
+  const zr = await t.as.post(creditUrl(t, id), {
+    date,
+    lines: [zeroLine(400, { costCenterId: cc2 })],
+  });
+  expect(zr.status, zr.text).toBe(201);
+  expect(await legs(zr.body.journalEntryId)).toEqual({ "4060": 400, "1040": -400 });
+  const rest = await t.as.post(creditUrl(t, id), { date });
+  expect(rest.status, rest.text).toBe(201);
+  expect(await residue(t)).toEqual({});
+});
+
+it("CN-SPILL (USD): base residue on a leg with no USD left does not break a later spill", async () => {
+  const t = await newTenant();
+  const { id, a4060 } = await issueMixed(t, 0.1, 60.07, "USD", 3.6725);
+  for (let i = 0; i < 2; i++) {
+    const c = await t.as.post(creditUrl(t, id), { date, lines: [stdLine(0.05)] });
+    expect(c.status, c.text).toBe(201);
+  }
+  const spill = await t.as.post(creditUrl(t, id), { date, lines: [stdLine(1)] });
+  expect(spill.status, spill.text).toBe(201);
+  const posted = await legs(spill.body.journalEntryId);
+  expect(Object.keys(posted).sort()).toEqual(expect.not.arrayContaining(["7010", "7020"]));
+  expect(Math.round(Object.values(posted).reduce((a, b) => a + b, 0) * 100)).toBe(0);
+  const named = await t.as.post(creditUrl(t, id), {
+    date,
+    lines: [stdLine(1, { revenueAccountId: a4060 })],
+  });
+  expect(named.status, named.text).toBe(201);
+  const rest = await t.as.post(creditUrl(t, id), { date });
+  expect(rest.status, rest.text).toBe(201);
+  expect(await residue(t)).toEqual({});
 });
