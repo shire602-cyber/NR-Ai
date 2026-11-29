@@ -227,7 +227,7 @@ describe("A1 E-invoicing package: inbound is never dropped", () => {
   });
 
   it("under the cap a duplicate delivery counts once", async () => {
-    const buyerTrn = "100555666700004";
+    const buyerTrn = "100555666700003";
     const t = await packageTenant({ companyColumns: { trn_vat_number: buyerTrn } });
     const xml = await inboundXml(buyerTrn, "A1-IN-DUP-1");
     const { processInboundEInvoice } = await import("../../server/services/einvoice/inbound");
