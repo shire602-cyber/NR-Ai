@@ -754,7 +754,10 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
       expect(q.status, q.text).toBe(200);
       expect(q.body[0].filedByGroup).toBeNull();
       expect(q.body[0].status).toBe("filed");
-      expect(summariseVatQueue(q.body).totalVatPayable).toBe(50);
+      // T-098: this is a contradictory double filing (own return AND a group return listing it),
+      // so the row keeps showing its own return but is flagged and kept out of the totals.
+      expect(q.body[0].doubleFiling).toBe(true);
+      expect(summariseVatQueue(q.body).totalVatPayable).toBe(0);
     }
   });
 
@@ -863,7 +866,100 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
     });
     expect(q.status, q.text).toBe(200);
     expect(q.body[1].filedByGroup).not.toBeNull();
-    expect(closureCalls.n).toBe(ids.length);
+    // Two reads per row (the attribution and the T-098 double-filing check, cached per company and
+    // period), still independent of the three returns.
+    expect(closureCalls.n).toBe(2 * ids.length);
+  });
+
+  it("T-098: a former member with its own closed return AND a group return listing it is flagged on both rows and kept out of the totals", async () => {
+    const owner = await h.createTenant({ name: "VatQ Double Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ Double Rep");
+    const a = await firmClient(owner, "VatQ Double A");
+    const other = await firmClient(owner, "VatQ Double Other");
+    const groupId = await makeGroup(owner, rep, [a]);
+    await issueInvoice(owner, rep, { unitPrice: 1000, vatRate: 5 }); // 50
+    await issueInvoice(owner, a, { unitPrice: 2000, vatRate: 5 }); // 100
+    await issueInvoice(owner, other, { unitPrice: 4000, vatRate: 5 }); // 200, unrelated
+    await groupReturn(owner, rep, groupId, [rep, a], FROM, TO, "filed");
+    // A leaves the group, then files Q2 on its own as well: the same days are filed twice.
+    await h.sql("DELETE FROM vat_group_members WHERE group_id = $1 AND company_id = $2", [
+      groupId,
+      a,
+    ]);
+    await groupReturn(owner, a, null, null, FROM, TO, "filed");
+
+    const baseline = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [other],
+      period: "Q2 2026",
+    });
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [rep, a, other],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    const byId = new Map((q.body as Array<Record<string, any>>).map((r) => [r.companyId, r]));
+    expect(byId.get(rep)!.doubleFiling).toBe(true);
+    expect(byId.get(rep)!.issues).toContain("VAT_DOUBLE_FILING");
+    expect(byId.get(a)!.doubleFiling).toBe(true);
+    expect(byId.get(a)!.issues).toContain("VAT_DOUBLE_FILING");
+    expect(byId.get(other)!.doubleFiling).toBe(false);
+    // Both sides are out; the unrelated client's 200 is the whole total, as without them.
+    expect(summariseVatQueue(q.body)).toEqual({
+      totalVatPayable: 200,
+      totalVatRefund: 0,
+      leftOut: 0,
+      groupExcluded: 2,
+    });
+    expect(summariseVatQueue(q.body).totalVatPayable).toBe(
+      summariseVatQueue(baseline.body).totalVatPayable
+    );
+    // Seen from the representative alone (the member outside the targets, still visible to the firm).
+    const repOnly = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [rep],
+      period: "Q2 2026",
+    });
+    expect(repOnly.body[0].doubleFiling).toBe(true);
+    expect(summariseVatQueue(repOnly.body).totalVatPayable).toBe(0);
+  });
+
+  it("T-098: an earlier return without member authority makes the representative's tiling uncertain", async () => {
+    const owner = await h.createTenant({ name: "VatQ MixedAuth Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "VatQ MixedAuth Rep");
+    const a = await firmClient(owner, "VatQ MixedAuth A");
+    const groupId = await makeGroup(owner, rep, [a]);
+    await issueInvoice(owner, rep, { unitPrice: 1000, vatRate: 5 }); // 50
+    await issueInvoice(owner, a, { unitPrice: 2000, vatRate: 5 }); // 100
+    const early = await groupReturn(
+      owner,
+      rep,
+      groupId,
+      [rep, a],
+      "2026-04-01",
+      "2026-05-31",
+      "filed"
+    );
+    await groupReturn(owner, rep, groupId, [rep, a], "2026-06-01", TO, "filed");
+    // The earlier return is a legacy one: same group and members, but no recorded authority.
+    await h.sql(
+      `UPDATE vat_returns SET reconciliation_snapshot = reconciliation_snapshot #- '{filingVatGroup,memberAuthority}'
+        WHERE id = $1`,
+      [early]
+    );
+    const q = await owner.as.post("/api/firm/bulk/vat-queue", {
+      companyIds: [rep, a],
+      period: "Q2 2026",
+    });
+    expect(q.status, q.text).toBe(200);
+    const byId = new Map((q.body as Array<Record<string, any>>).map((r) => [r.companyId, r]));
+    // Not aggregated as the group (that would read member A without authority): the standalone 50.
+    expect(byId.get(rep)!.groupRepresentative).toBe(false);
+    expect(byId.get(rep)!.vatPayable).toBe(50);
+    expect(summariseVatQueue(q.body)).toEqual({
+      totalVatPayable: 0,
+      totalVatRefund: 0,
+      leftOut: 0,
+      groupExcluded: 2,
+    });
   });
 
   it("T-085 A: a member left after filing is still in the representative's filed group figure, once", async () => {
