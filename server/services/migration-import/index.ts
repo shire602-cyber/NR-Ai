@@ -44,7 +44,8 @@ import { resolve } from "../../platform/service-registry";
 import type { FxGetRate } from "../fx";
 import { DomainError } from "../../errors";
 import { reserveIssuedNumbers } from "../invoice-numbering.service";
-import { postJournal, withLedgerTx, type PostJournalLineInput } from "../../ledger";
+import { postJournal, withLedgerTx, type LedgerTx, type PostJournalLineInput } from "../../ledger";
+import { lockIdempotencyKey } from "../../ledger/numbering";
 import { controlAccountsAmong, type ControlLedger } from "../../ledger/control-accounts";
 import { emitDomainEvent } from "../../platform/domain-events";
 import { txRows } from "../bill-posting.service";
@@ -1041,7 +1042,8 @@ export async function validateImport(companyId: string, jobId: string): Promise<
           ).rows
         : (
             await pq<{ n: string }>(
-              `SELECT COALESCE(origin_ref, bill_number) AS n FROM vendor_bills WHERE company_id = $1`,
+              `SELECT COALESCE(origin_ref, bill_number) AS n FROM vendor_bills
+               WHERE company_id = $1 AND NOT (status = 'void' AND origin = 'import')`,
               [companyId]
             )
           ).rows;
@@ -1116,10 +1118,20 @@ export async function validateImport(companyId: string, jobId: string): Promise<
 
 // ─── Commit ──────────────────────────────────────────────────────────────────
 
+/**
+ * Called inside the transaction that creates each open document, so the caller can record who
+ * owns it atomically with the document (B3: the migration batch marks its row posted there).
+ */
+export type OpenDocumentHook = (
+  tx: LedgerTx,
+  doc: { kind: "invoice" | "bill"; number: string; id: string; jobId: string }
+) => Promise<void>;
+
 export async function commitImport(
   companyId: string,
   jobId: string,
-  userId: string
+  userId: string,
+  opts: { onDocument?: OpenDocumentHook } = {}
 ): Promise<ImportJobView> {
   // Re-validate against the current books; refuse when anything is wrong now.
   const validated = await validateImport(companyId, jobId);
@@ -1164,10 +1176,26 @@ export async function commitImport(
         result = await commitItems(companyId, rows);
         break;
       case "open_invoices":
-        result = await commitOpenInvoices(companyId, cutOver!, rows, userId, job.source_system);
+        result = await commitOpenInvoices(
+          companyId,
+          cutOver!,
+          rows,
+          userId,
+          job.source_system,
+          job.id,
+          opts.onDocument
+        );
         break;
       case "open_bills":
-        result = await commitOpenBills(companyId, cutOver!, rows, userId, job.source_system);
+        result = await commitOpenBills(
+          companyId,
+          cutOver!,
+          rows,
+          userId,
+          job.source_system,
+          job.id,
+          opts.onDocument
+        );
         break;
     }
     const { rows: done } = await pq<JobRow>(
@@ -1325,16 +1353,21 @@ async function commitTrialBalance(
         : { accountId: obe.id, creditFils: -amount, description }
     );
   }
-  // One opening journal per company. When the earlier one was reversed (a migration batch
-  // reversal), the next import posts under its own key instead of replaying the reversed entry.
+  // One opening journal per company. When earlier ones were reversed (a migration batch
+  // reversal) the next import posts under a key derived from how many were reversed, chosen inside
+  // the transaction under the base key's lock so two concurrent commits collide on the same key.
   const baseKey = `import:opening-balance:${companyId}`;
-  const { rows: priorKey } = await pq<{ reversed: boolean }>(
-    `SELECT reversed_by_entry_id IS NOT NULL AS reversed FROM journal_entries
-      WHERE company_id = $1 AND idempotency_key = $2`,
-    [companyId, baseKey]
-  );
-  const idempotencyKey = priorKey[0]?.reversed ? `${baseKey}:${job.id}` : baseKey;
   return withLedgerTx(async (tx) => {
+    await lockIdempotencyKey(tx, companyId, baseKey);
+    const [reversedCount] = await txRows<{ n: string }>(
+      tx,
+      `SELECT COUNT(*)::text AS n FROM journal_entries
+        WHERE company_id = $1 AND reversed_by_entry_id IS NOT NULL
+          AND (idempotency_key = $2 OR idempotency_key LIKE $3)`,
+      [companyId, baseKey, `${baseKey}:r%`]
+    );
+    const reversed = Number(reversedCount?.n ?? 0);
+    const idempotencyKey = reversed > 0 ? `${baseKey}:r${reversed}` : baseKey;
     const { entry, lines: posted } = await postJournal(
       {
         companyId,
@@ -1476,7 +1509,9 @@ async function commitOpenInvoices(
   cutOver: string,
   rows: Array<Record<string, unknown>>,
   userId: string,
-  system: string
+  system: string,
+  jobId: string,
+  onDocument?: OpenDocumentHook
 ) {
   const { control, obe } = await controlAccounts(companyId, "receivable");
   let created = 0;
@@ -1546,6 +1581,12 @@ async function commitOpenInvoices(
         },
         { actorId: userId, tx }
       );
+      await onDocument?.(tx, {
+        kind: "invoice",
+        number: String(r.number),
+        id: inv.id,
+        jobId,
+      });
     });
     created++;
     totalFils += dueBase;
@@ -1594,7 +1635,9 @@ async function commitOpenBills(
   cutOver: string,
   rows: Array<Record<string, unknown>>,
   userId: string,
-  system: string
+  system: string,
+  jobId: string,
+  onDocument?: OpenDocumentHook
 ) {
   const { control, obe } = await controlAccounts(companyId, "payable");
   let created = 0;
@@ -1665,6 +1708,12 @@ async function commitOpenBills(
         },
         { actorId: userId, tx }
       );
+      await onDocument?.(tx, {
+        kind: "bill",
+        number: String(r.number),
+        id: bill.id,
+        jobId,
+      });
     });
     created++;
     totalFils += dueBase;

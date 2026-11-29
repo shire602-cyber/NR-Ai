@@ -28,6 +28,7 @@ import { resolveEmailLanguage } from "./email-layout";
 import { buildReminderEmail, sendEmail, sendInvoiceEmail } from "./email.service";
 import { registerOutboxJob, type OutgoingAttachment } from "../outbox";
 import { registerEventOutboxJob } from "../platform/event-outbox";
+import { recoverStaleBatches } from "./migration-factory";
 import { registerObjectDeletionJob } from "./object-deletion-queue";
 import { registerNotificationEngine } from "./notification-engine.service";
 import { sendTrialReminders } from "./billing/plan-choice";
@@ -582,6 +583,18 @@ function registerBuiltInJobs() {
   registerOutboxJob();
   // F8: durable domain-event dispatcher.
   registerEventOutboxJob();
+  // B3: a migration batch left in posting/reversing by a restart is recovered (stale claim).
+  if (!already.has("migration.recoverStaleBatches")) {
+    registerJob({
+      name: "migration.recoverStaleBatches",
+      cron: "*/10 * * * *",
+      description: "Unwind or finish migration batches whose posting or reversal stalled",
+      run: async () => {
+        const r = await recoverStaleBatches();
+        if (r.recovered || r.failed) log.info(r, "Stale migration batches swept");
+      },
+    });
+  }
   registerNotificationEngine();
   // STEP4: trial-ending / trial-ended reminders to company owners (outbox, idempotent).
   if (!already.has("billing.trialReminders")) {

@@ -58,6 +58,7 @@ import {
   approveBatch,
   batchView,
   completeBatch,
+  recoverBatch,
   createBatch,
   createDraft,
   deleteTemplate,
@@ -350,6 +351,20 @@ export function registerMigrationFactoryRoutes(app: Express) {
           batchId: batchId(req),
           userId: req.user!.id,
           reason: b.reason,
+        })
+      );
+    })
+  );
+
+  app.post(
+    `${base}/:batchId/recover`,
+    ...write,
+    asyncHandler(async (req: Request, res: Response) => {
+      res.json(
+        await recoverBatch({
+          companyId: req.params.companyId,
+          batchId: batchId(req),
+          userId: req.user!.id,
         })
       );
     })

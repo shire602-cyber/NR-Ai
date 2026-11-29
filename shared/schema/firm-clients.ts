@@ -588,12 +588,20 @@ export const migrationBatches = pgTable(
     reversedAt: timestamp("reversed_at"),
     reverseReason: text("reverse_reason"),
     lastErrorCode: text("last_error_code"),
+    // When the batch entered posting/reversing: a stale claim (restart mid-post) can be recovered.
+    claimedAt: timestamp("claimed_at"),
+    // Posting attempts so far; each attempt posts its stock under its own idempotency key.
+    attempt: integer("attempt").notNull().default(0),
     createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
   (table) => ({
     companyStatusIdx: index("idx_migration_batches_company").on(table.companyId, table.status),
+    // One batch per company may be posting or reversing at a time (the per-company claim).
+    activeUnique: uniqueIndex("uq_migration_batches_active")
+      .on(table.companyId)
+      .where(sql`status IN ('posting', 'reversing')`),
     completedIdx: index("idx_migration_batches_completed").on(table.completedAt),
   })
 );

@@ -9,6 +9,8 @@ export {
   computeTieOut,
   migrationCapacityActuals,
   postBatch,
+  recoverBatch,
+  recoverStaleBatches,
   reverseBatch,
   type TieOutCheck,
   type TieOutResult,

@@ -15,7 +15,7 @@ import {
   type MigrationBatchRow,
   type MigrationMappingTemplate,
 } from "@shared/schema";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import type { LedgerTx } from "../ledger/types";
 import { scopedGet } from "../tenancy";
@@ -72,6 +72,44 @@ export class MigrationFactoryStorage extends FirmStorage {
       .where(and(...conditions))
       .returning();
     return row as MigrationBatch | undefined;
+  }
+
+  /**
+   * Take over a posting or reversing batch whose claim has had no heartbeat since `cutoff`
+   * (restart mid-run). Compare-and-set: two recoverers cannot both win; a live claim returns
+   * undefined.
+   */
+  async reclaimStaleMigrationBatch(
+    companyId: string,
+    batchId: string,
+    cutoff: Date
+  ): Promise<MigrationBatch | undefined> {
+    const [row] = await db
+      .update(migrationBatches)
+      .set({ claimedAt: new Date(), updatedAt: new Date() })
+      .where(
+        and(
+          eq(migrationBatches.id, batchId),
+          eq(migrationBatches.companyId, companyId),
+          inArray(migrationBatches.status, ["posting", "reversing"]),
+          or(isNull(migrationBatches.claimedAt), lte(migrationBatches.claimedAt, cutoff))
+        )
+      )
+      .returning();
+    return row as MigrationBatch | undefined;
+  }
+
+  /** Every batch (all companies) stuck in posting or reversing since before `cutoff`. */
+  async listStaleMigrationBatches(cutoff: Date): Promise<MigrationBatch[]> {
+    return db
+      .select()
+      .from(migrationBatches)
+      .where(
+        and(
+          inArray(migrationBatches.status, ["posting", "reversing"]),
+          or(isNull(migrationBatches.claimedAt), lte(migrationBatches.claimedAt, cutoff))
+        )
+      );
   }
 
   async getMigrationBatchFiles(

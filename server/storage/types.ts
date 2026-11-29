@@ -989,6 +989,12 @@ export interface IStorage {
     patch: Partial<MigrationBatch>,
     tx?: LedgerTx
   ): Promise<MigrationBatch | undefined>;
+  reclaimStaleMigrationBatch(
+    companyId: string,
+    batchId: string,
+    cutoff: Date
+  ): Promise<MigrationBatch | undefined>;
+  listStaleMigrationBatches(cutoff: Date): Promise<MigrationBatch[]>;
   getMigrationBatchFiles(
     companyId: string,
     batchId: string,

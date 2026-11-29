@@ -331,6 +331,7 @@ export function normaliseRows(
         row.errors.push({
           code: "DUPLICATE_KEY",
           message: "This row repeats an earlier row of the same file",
+          stage: "parse",
         });
       }
       seen.add(row.naturalKey);

@@ -35,7 +35,14 @@ CREATE TABLE IF NOT EXISTS migration_batches (
   created_at timestamp NOT NULL DEFAULT now(),
   updated_at timestamp NOT NULL DEFAULT now()
 );
+-- claimed_at: when the batch entered posting/reversing (a stale claim can be recovered);
+-- attempt: counts posting attempts so each attempt posts its stock under its own key.
+ALTER TABLE migration_batches ADD COLUMN IF NOT EXISTS claimed_at timestamp;
+ALTER TABLE migration_batches ADD COLUMN IF NOT EXISTS attempt integer NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_migration_batches_company ON migration_batches (company_id, status);
+-- One batch per company may post or reverse at a time.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_migration_batches_active
+  ON migration_batches (company_id) WHERE status IN ('posting', 'reversing');
 CREATE INDEX IF NOT EXISTS idx_migration_batches_completed ON migration_batches (completed_at);
 CREATE TABLE IF NOT EXISTS migration_batch_files (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

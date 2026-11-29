@@ -84,7 +84,8 @@ export async function loadRefContext(
       q
     ),
     pq<{ n: string }>(
-      `SELECT lower(trim(COALESCE(origin_ref, bill_number))) AS n FROM vendor_bills WHERE company_id = $1`,
+      `SELECT lower(trim(COALESCE(origin_ref, bill_number))) AS n FROM vendor_bills
+        WHERE company_id = $1 AND NOT (status = 'void' AND origin = 'import')`,
       [companyId],
       q
     ),

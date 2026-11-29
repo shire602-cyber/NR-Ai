@@ -158,6 +158,10 @@ sign-off.
    implementation owner**.
 8. **Reverse** (`POST .../reverse`, reason required) from `posted`.
 
+The implementation owner must be a member of the company or firm staff assigned to it (or a firm
+role that sees every client); any other user id, existing or not, is answered with the same 404
+(`MIGRATION_OWNER_NOT_FOUND`).
+
 ## Posting
 
 Order: opening stock, open invoices, open bills, opening trial balance, payments. Each step goes
@@ -176,12 +180,30 @@ lines move to Opening Balance Equity (3040) because the open documents and the o
 carry them, so 3040 nets to zero once every document is in. The batch checks the trial balance's
 control lines against those documents before approval (`tb_*_vs_documents`).
 
+**Atomic ownership.** Stock rows, open invoice and bill rows and payment rows are marked `posted` in
+the same transaction as the write, so a failure part-way (document 5 of 10) leaves every committed
+document owned by the batch. The trial balance journal is found through the batch's import jobs
+(their file name carries the batch id). One batch per company may be `posting` or `reversing` at a
+time (partial unique index `uq_migration_batches_active`, claim `MIGRATION_ANOTHER_BATCH_ACTIVE`).
+Stock is posted under a key per row and attempt (`inventory:opening:<product>:<row>:<attempt>`), so
+a re-post after an unwind posts afresh.
+
+**Stuck batches.** The claim time (`claimed_at`) is refreshed after every step. A batch left in
+`posting` or `reversing` by a restart is recovered after `MIGRATION_CLAIM_TIMEOUT_MS` (default 15
+minutes) by `POST .../recover` or by the `migration.recoverStaleBatches` job (every 10 minutes): a
+stalled posting is unwound back to `approved` (`MIGRATION_POST_INTERRUPTED`), a stalled reversal is
+finished. A live claim is refused (`MIGRATION_CLAIM_NOT_STALE`).
+
 If a step fails, everything the batch already posted is undone and the batch returns to `approved`
 with `lastErrorCode`. Reversal does the same unwind: payments (`invoices.reversePayment`), the trial
 balance journal and the document journals through `reverseBySource` (invoices through `voidInvoice`,
 bills through the bill reversal), the opening stock through `inventory.onOpeningStockReversed`. A
-product the batch created stays (inactive stock is zero). Stock that has moved since is refused
-(`OPENING_STOCK_MOVED`).
+product the batch created stays (inactive stock is zero). Before the first reversal a reversal checks
+every blocker: payments recorded on the imported invoices or bills, stock that has moved since, and
+a locked period on the cut-over date. Any blocker refuses the whole reversal with
+`MIGRATION_UNWIND_BLOCKED` (the blockers named) and nothing is reversed. A voided imported invoice
+is renamed `<number> [reversed <id>]` (the company's invoice numbers are unique even when void), so
+a reversed batch can be redone under the real numbers.
 
 ## Tie-out
 
@@ -190,8 +212,12 @@ After posting, the batch compares the books with the signed controls and stores 
 - opening trial balance (`server/reporting` `trialBalance`, as of the cut-over): debit and credit totals,
   and each file account's balance;
 - A/R and A/P aging as of the cut-over (`agedReceivables`, `agedPayables`, the settlement rule);
-- stock value on the products;
-- today's open A/R equals the signed A/R less the payments recorded after the cut-over.
+- stock value of the batch's own opening movements;
+- the batch's own invoices, open as of the cut-over or its last payment, equal the signed A/R less
+  the payments recorded after the cut-over.
+
+Nothing depends on today's books, so later normal activity (new invoices, stock sales) never blocks
+sign-off.
 
 `POST .../complete` re-runs it and refuses sign-off unless every check passes.
 
@@ -216,6 +242,12 @@ evidence (`GET .../files/:type/evidence`, `reports.read`).
 `migration_mapping_templates` hold the company's own books data and the evidence behind its opening
 position, so they are **in** company backups (unlike `import_jobs`, which is staging). The import jobs
 a batch posts through are staging and stay excluded.
+
+Limitation: after a restore the batch tables come back as of the backup while `import_jobs` stays as
+it is now. A batch can then show `approved` while its jobs show `committed` (or the reverse). The
+jobs are only a link for finding the trial balance journal and for opening-state checks; a restored
+batch is reposted or reversed from its own rows, not from the jobs. Re-run validation on a restored
+batch before posting it.
 
 ## Onboarding checklist (EN and AR)
 

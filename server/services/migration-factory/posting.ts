@@ -21,9 +21,11 @@
  * the payment, invoice and stock seams) and frees the import keys.
  */
 import { eq } from "drizzle-orm";
-import { todayDubai } from "@shared/accounting-date";
 import { DomainError } from "../../errors";
 import { withLedgerTx, reverseBySource, type LedgerTx } from "../../ledger";
+import { findPgError } from "../../ledger/tx";
+import { assertPeriodNotLocked } from "../period-lock.service";
+import { receivableOpenBaseFilsSql, receivableStatusSql } from "../../reporting/settlement";
 import { transitionRow } from "../../ledger/state-machines";
 import { resolve } from "../../platform/service-registry";
 import { agedPayables, agedReceivables, trialBalance } from "../../reporting";
@@ -38,12 +40,17 @@ import type {
   ReverseInvoicePaymentService,
 } from "../invoice-payment.service";
 import { voidInvoice } from "../invoice-posting.service";
-import { commitImport, previewImport, type ImportKind } from "../migration-import";
+import {
+  commitImport,
+  previewImport,
+  type ImportKind,
+  type OpenDocumentHook,
+} from "../migration-import";
 import { pq } from "../connectors/pq";
 import { defaultPaymentAccountId } from "../payment-accounts.service";
 import { effectiveAccountCode } from "./context";
 import { importKeyOf } from "./csv";
-import { batchView, loadBatch, log, refreshBatch } from "./service";
+import { assertOwnerEligible, batchView, loadBatch, log, refreshBatch } from "./service";
 import type { SignedControls } from "./controls";
 
 type OpeningStockFn = (
@@ -87,12 +94,74 @@ interface PostedRef {
 
 const refOf = (r: MigrationBatchRow): PostedRef => (r.postedRef ?? {}) as PostedRef;
 
-async function markPosted(batch: MigrationBatch, row: MigrationBatchRow, ref: PostedRef) {
-  await storage.updateMigrationBatchRow(batch.companyId, batch.id, row.id, {
-    status: "posted",
-    postedRef: ref as unknown as Record<string, unknown>,
-    postedAt: new Date(),
-  });
+/**
+ * Record what a row created. Called inside the transaction that wrote it (stock, documents,
+ * payments), so a row is `posted` exactly when its write is committed and nothing is orphaned.
+ */
+async function markPosted(
+  batch: MigrationBatch,
+  row: MigrationBatchRow,
+  ref: PostedRef,
+  tx?: LedgerTx
+) {
+  await storage.updateMigrationBatchRow(
+    batch.companyId,
+    batch.id,
+    row.id,
+    {
+      status: "posted",
+      postedRef: ref as unknown as Record<string, unknown>,
+      postedAt: new Date(),
+    },
+    tx
+  );
+}
+
+/** How long a posting or reversing claim may sit without a heartbeat before it is stale. */
+export const claimTimeoutMs = () => {
+  const n = Number(process.env.MIGRATION_CLAIM_TIMEOUT_MS);
+  return Number.isFinite(n) && n >= 0 && process.env.MIGRATION_CLAIM_TIMEOUT_MS ? n : 15 * 60_000;
+};
+
+/** The import jobs of a batch carry its id in their file name (a durable link for unwinding). */
+const jobFileName = (batchId: string) => `migration-batch-${batchId}`;
+
+/** Leave posting/reversing: the claim time is cleared with the status change. */
+const release = (
+  companyId: string,
+  batchId: string,
+  from: readonly string[],
+  patch: Partial<MigrationBatch>
+) => storage.updateMigrationBatchIf(companyId, batchId, from, { claimedAt: null, ...patch });
+
+/** Refresh the claim between steps so a live long posting is never taken for a stale one. */
+const heartbeat = (batch: MigrationBatch, status: "posting" | "reversing") =>
+  storage.updateMigrationBatchIf(batch.companyId, batch.id, [status], { claimedAt: new Date() });
+
+/**
+ * Take the per-company claim (a partial unique index allows one posting or reversing batch per
+ * company): another active batch is refused with MIGRATION_ANOTHER_BATCH_ACTIVE.
+ */
+async function claim(
+  companyId: string,
+  batchId: string,
+  from: readonly string[],
+  to: "posting" | "reversing",
+  patch: Partial<MigrationBatch> = {}
+): Promise<MigrationBatch | undefined> {
+  try {
+    return await storage.updateMigrationBatchIf(companyId, batchId, from, {
+      ...patch,
+      status: to,
+      claimedAt: new Date(),
+    });
+  } catch (err) {
+    const pg = findPgError(err, "23505");
+    if (pg && String(pg.constraint || pg.detail || "").includes("uq_migration_batches_active")) {
+      throw new DomainError("MIGRATION_ANOTHER_BATCH_ACTIVE", 409);
+    }
+    throw err;
+  }
 }
 
 // ─── Posting ─────────────────────────────────────────────────────────────────
@@ -103,7 +172,8 @@ async function runImport(
   userId: string,
   kind: ImportKind,
   csv: string,
-  step: MigrationFileType
+  step: MigrationFileType,
+  onDocument?: OpenDocumentHook
 ): Promise<string> {
   const cutOver = String(batch.cutOverDate).slice(0, 10);
   try {
@@ -113,11 +183,11 @@ async function runImport(
       kind,
       sourceSystem: "generic",
       csv,
-      fileName: `migration-batch-${batch.id}`,
+      fileName: jobFileName(batch.id),
       cutOverDate: cutOver,
       arApMode: kind === "trial_balance" ? "documents" : null,
     });
-    await commitImport(batch.companyId, job.id, userId);
+    await commitImport(batch.companyId, job.id, userId, { onDocument });
     return job.id;
   } catch (err) {
     const e = err as {
@@ -161,8 +231,11 @@ async function postStock(batch: MigrationBatch, userId: string, rows: MigrationB
       productId = p.id;
       created = true;
     }
-    const r = await withLedgerTx((tx) =>
-      onOpening(tx, {
+    // The key is per attempt: the kernel replays a voided entry for a reused key, so stock posted
+    // again after an unwind would otherwise sit on hand with no 1070 posting. The row is marked in
+    // the same transaction as the movement.
+    await withLedgerTx(async (tx) => {
+      const r = await onOpening(tx, {
         companyId: batch.companyId,
         productId: productId!,
         quantity: Number(d.quantity),
@@ -170,14 +243,19 @@ async function postStock(batch: MigrationBatch, userId: string, rows: MigrationB
         date: cutOver,
         actorId: userId,
         sourceId: batch.id,
-        idempotencyKey: `inventory:opening:${productId}:${batch.id}`,
-      })
-    );
-    await markPosted(batch, row, {
-      productId: productId!,
-      productCreated: created,
-      movementId: r.movementId,
-      journalEntryId: r.journalEntryId,
+        idempotencyKey: `inventory:opening:${productId}:${row.id}:${batch.attempt}`,
+      });
+      await markPosted(
+        batch,
+        row,
+        {
+          productId: productId!,
+          productCreated: created,
+          movementId: r.movementId,
+          journalEntryId: r.journalEntryId,
+        },
+        tx
+      );
     });
   }
 }
@@ -199,19 +277,42 @@ async function postInvoices(batch: MigrationBatch, userId: string, rows: Migrati
       ];
     })
   );
-  const jobId = await runImport(batch, userId, "open_invoices", csv, "open_invoices");
-  const numbers = rows.map((r) => String((r.data as Record<string, unknown>).invoiceNumber));
-  const { rows: created } = await pq<{ id: string; number: string }>(
-    `SELECT id, number FROM invoices WHERE company_id = $1 AND number = ANY($2::text[])
-        AND notes LIKE 'Opening balance imported from%'`,
-    [batch.companyId, numbers]
-  );
-  const byNumber = new Map(created.map((c) => [lower(c.number), c.id]));
-  for (const row of rows) {
-    const id = byNumber.get(lower((row.data as Record<string, unknown>).invoiceNumber));
-    if (!id) throw new DomainError("MIGRATION_POST_FAILED", 500, { step: "open_invoices" });
-    await markPosted(batch, row, { importJobId: jobId, invoiceId: id });
-  }
+  await runDocumentImport(batch, userId, "open_invoices", csv, rows, "invoice");
+}
+
+/**
+ * Import open documents. Each document is committed in its own transaction and its row is marked
+ * posted in that same transaction, so a failure part-way leaves every committed document owned
+ * (and unwindable) by the batch.
+ */
+async function runDocumentImport(
+  batch: MigrationBatch,
+  userId: string,
+  kind: "open_invoices" | "open_bills",
+  csv: string,
+  rows: MigrationBatchRow[],
+  docKind: "invoice" | "bill"
+) {
+  const field = docKind === "invoice" ? "invoiceNumber" : "billNumber";
+  const byNumber = new Map(rows.map((r) => [lower((r.data as Record<string, unknown>)[field]), r]));
+  const marked = new Set<string>();
+  const onDocument: OpenDocumentHook = async (tx, doc) => {
+    const row = byNumber.get(lower(doc.number));
+    if (!row) return;
+    await markPosted(
+      batch,
+      row,
+      {
+        importJobId: doc.jobId,
+        ...(docKind === "invoice" ? { invoiceId: doc.id } : { billId: doc.id }),
+      },
+      tx
+    );
+    marked.add(row.id);
+  };
+  await runImport(batch, userId, kind, csv, kind, onDocument);
+  if (marked.size !== rows.length)
+    throw new DomainError("MIGRATION_POST_FAILED", 500, { step: kind });
 }
 
 async function postBills(batch: MigrationBatch, userId: string, rows: MigrationBatchRow[]) {
@@ -231,19 +332,7 @@ async function postBills(batch: MigrationBatch, userId: string, rows: MigrationB
       ];
     })
   );
-  const jobId = await runImport(batch, userId, "open_bills", csv, "open_bills");
-  const numbers = rows.map((r) => String((r.data as Record<string, unknown>).billNumber));
-  const { rows: created } = await pq<{ id: string; n: string }>(
-    `SELECT id, COALESCE(origin_ref, bill_number) AS n FROM vendor_bills
-      WHERE company_id = $1 AND origin = 'import' AND COALESCE(origin_ref, bill_number) = ANY($2::text[])`,
-    [batch.companyId, numbers]
-  );
-  const byNumber = new Map(created.map((c) => [lower(c.n), c.id]));
-  for (const row of rows) {
-    const id = byNumber.get(lower((row.data as Record<string, unknown>).billNumber));
-    if (!id) throw new DomainError("MIGRATION_POST_FAILED", 500, { step: "open_bills" });
-    await markPosted(batch, row, { importJobId: jobId, billId: id });
-  }
+  await runDocumentImport(batch, userId, "open_bills", csv, rows, "bill");
 }
 
 async function postTrialBalance(batch: MigrationBatch, userId: string, rows: MigrationBatchRow[]) {
@@ -296,22 +385,31 @@ async function postPayments(batch: MigrationBatch, userId: string, rows: Migrati
       accountId = a[0]?.id ?? null;
     } else accountId = await defaultPaymentAccountId(batch.companyId);
     if (!accountId) throw new DomainError("MIGRATION_NO_PAYMENT_ACCOUNT", 422);
-    const result = await record({
-      invoiceId,
-      companyId: batch.companyId,
-      amount: Number(fromFils(Number(d.amountFils))),
-      date: new Date(`${date}T00:00:00.000Z`),
-      method: "bank_transfer",
-      reference: (d.reference as string | null) ?? null,
-      notes: "Payment received after the migration cut-over",
-      paymentAccountId: accountId,
-      createdBy: userId,
-      actorUserId: userId,
-    });
-    await markPosted(batch, row, {
-      invoiceId,
-      paymentId: result.payment.id,
-      journalEntryId: (result as { journalEntryId?: string }).journalEntryId ?? null,
+    // The payment and the row's mark commit together.
+    await withLedgerTx(async (tx) => {
+      const result = await record({
+        invoiceId,
+        companyId: batch.companyId,
+        amount: Number(fromFils(Number(d.amountFils))),
+        date: new Date(`${date}T00:00:00.000Z`),
+        method: "bank_transfer",
+        reference: (d.reference as string | null) ?? null,
+        notes: "Payment received after the migration cut-over",
+        paymentAccountId: accountId!,
+        createdBy: userId,
+        actorUserId: userId,
+        tx,
+      });
+      await markPosted(
+        batch,
+        row,
+        {
+          invoiceId,
+          paymentId: result.payment.id,
+          journalEntryId: (result as { journalEntryId?: string }).journalEntryId ?? null,
+        },
+        tx
+      );
     });
   }
 }
@@ -322,16 +420,17 @@ export async function postBatch(input: { companyId: string; batchId: string; use
   if (found.status !== "approved") {
     throw new DomainError("MIGRATION_INVALID_STATE", 409, { status: found.status });
   }
-  // Compare-and-set: only one poster wins; a second request sees 409.
-  const batch = await storage.updateMigrationBatchIf(companyId, batchId, ["approved"], {
-    status: "posting",
+  // Compare-and-set claim: only one poster wins (a second request sees 409), and only one batch
+  // per company may post or reverse at a time (partial unique index).
+  const batch = await claim(companyId, batchId, ["approved"], "posting", {
+    attempt: found.attempt + 1,
   });
   if (!batch) throw new DomainError("MIGRATION_INVALID_STATE", 409);
   try {
     // The books may have changed since approval: re-check every row before the first write.
     const state = await refreshBatch(batch);
     if (state.unresolved > 0 || state.discrepancies.length > 0) {
-      await storage.updateMigrationBatchIf(companyId, batchId, ["posting"], {
+      await release(companyId, batchId, ["posting"], {
         status: "mapping",
         approvedBy: null,
         approvedAt: null,
@@ -348,32 +447,18 @@ export async function postBatch(input: { companyId: string; batchId: string; use
       trial_balance: (rows) => postTrialBalance(batch, userId, rows),
       invoice_payments: (rows) => postPayments(batch, userId, rows),
     };
-    for (const type of MIGRATION_POST_ORDER) await steps[type](rowsOf(type));
+    for (const type of MIGRATION_POST_ORDER) {
+      await steps[type](rowsOf(type));
+      await heartbeat(batch, "posting");
+    }
   } catch (err) {
     if (err instanceof DomainError && err.code === "MIGRATION_UNRESOLVED_ROWS") throw err;
-    const code = (err as { code?: string }).code ?? "UNKNOWN";
-    log.error({ batchId, companyId, code }, "Batch posting failed; unwinding");
-    try {
-      await unwind(batch, userId, "Migration batch posting failed");
-      await storage.updateMigrationBatchIf(companyId, batchId, ["posting"], {
-        status: "approved",
-        lastErrorCode: code,
-      });
-    } catch (unwindErr) {
-      log.error(
-        { batchId, companyId, code: (unwindErr as { code?: string }).code },
-        "Batch unwind failed; reverse the batch to finish"
-      );
-      await storage.updateMigrationBatchIf(companyId, batchId, ["posting"], {
-        status: "posted",
-        lastErrorCode: "MIGRATION_UNWIND_FAILED",
-      });
-    }
+    await failPosting(batch, userId, (err as { code?: string }).code ?? "UNKNOWN");
     throw err;
   }
   const after = (await loadBatch(companyId, batchId)) as MigrationBatch;
   const tieOut = await computeTieOut(after);
-  await storage.updateMigrationBatchIf(companyId, batchId, ["posting"], {
+  await release(companyId, batchId, ["posting"], {
     status: "posted",
     postedBy: userId,
     postedAt: new Date(),
@@ -390,6 +475,29 @@ export async function postBatch(input: { companyId: string; batchId: string; use
     after: { tieOutOk: tieOut.ok },
   });
   return batchView(companyId, batchId);
+}
+
+/**
+ * A posting that failed or stalled: unwind everything the batch owns, then return it to
+ * `approved` with the cause. When the unwind itself fails the batch is `posted` with
+ * MIGRATION_UNWIND_FAILED, so a reversal finishes the job.
+ */
+async function failPosting(batch: MigrationBatch, userId: string, code: string) {
+  const { companyId, id: batchId } = batch;
+  log.error({ batchId, companyId, code }, "Batch posting failed; unwinding");
+  try {
+    await unwind(batch, userId, "Migration batch posting failed", "valid");
+    await release(companyId, batchId, ["posting"], { status: "approved", lastErrorCode: code });
+  } catch (unwindErr) {
+    log.error(
+      { batchId, companyId, code: (unwindErr as { code?: string }).code },
+      "Batch unwind failed; reverse the batch to finish"
+    );
+    await release(companyId, batchId, ["posting"], {
+      status: "posted",
+      lastErrorCode: "MIGRATION_UNWIND_FAILED",
+    });
+  }
 }
 
 // ─── Tie-out ─────────────────────────────────────────────────────────────────
@@ -422,12 +530,45 @@ const check = (code: string, expected: number, actual: number, account?: string)
   ...(account ? { account } : {}),
 });
 
+/** Open base-currency fils of the batch's invoices as of the cut-over or its last payment date. */
+async function batchInvoiceOpenFils(
+  batch: MigrationBatch,
+  rows: ReadonlyArray<{ fileType: string; status: string; data: Record<string, unknown> }>
+): Promise<number> {
+  const cutOver = String(batch.cutOverDate).slice(0, 10);
+  let asOf = cutOver;
+  for (const r of rows) {
+    if (r.fileType !== "invoice_payments" || (r.status !== "posted" && r.status !== "valid"))
+      continue;
+    const d = String(r.data.paymentDate ?? "");
+    if (d > asOf) asOf = d;
+  }
+  const { rows: found } = await pq<{ f: string }>(
+    `SELECT COALESCE(SUM(${receivableOpenBaseFilsSql("i", { asOf: "$3::date" })}), 0)::text AS f
+       FROM invoices i
+      WHERE i.company_id = $1 AND i.id = ANY($2::uuid[]) AND ${receivableStatusSql("i")}`,
+    [batch.companyId, await batchInvoiceIds(batch), asOf]
+  );
+  return Number(found[0]?.f ?? 0);
+}
+
+async function batchInvoiceIds(batch: MigrationBatch): Promise<string[]> {
+  const posted = await storage.getMigrationBatchRows(batch.companyId, batch.id, {
+    status: "posted",
+  });
+  return posted
+    .filter((r) => r.fileType === "open_invoices")
+    .map((r) => refOf(r).invoiceId)
+    .filter((id): id is string => !!id);
+}
+
 /**
  * Compare the books after posting with the signed controls: the opening trial balance (server/
  * reporting, as of the cut-over) and both aging schedules (settlement rule, as of the cut-over)
  * must equal the signed figures; each file account must carry its balance; the stock valuation
- * must equal the signed stock value; and today's open A/R must be the signed A/R less the payments
- * recorded after the cut-over.
+ * must equal the signed stock value (the batch's own movements); and the batch's own invoices,
+ * open as of its last payment, must be the signed A/R less the payments recorded after the
+ * cut-over. Nothing here depends on today's books, so later activity never blocks sign-off.
  */
 export async function computeTieOut(batch: MigrationBatch): Promise<TieOutResult> {
   const companyId = batch.companyId;
@@ -471,12 +612,14 @@ export async function computeTieOut(batch: MigrationBatch): Promise<TieOutResult
   if ((t.counts.open_invoices ?? 0) > 0 || signed?.arFils) {
     const ar = await agedReceivables({ companyId, asOf });
     checks.push(check("ar_aging", want(signed?.arFils, t.arFils), toFilsRound(ar.totals.total)));
-    const today = await agedReceivables({ companyId, asOf: todayDubai() });
+    // The batch's own invoices, settled up to its last payment date: later normal activity (new
+    // invoices, later receipts) cannot change this figure.
+    const own = await batchInvoiceOpenFils(batch, state.rows);
     checks.push(
       check(
         "ar_open_after_payments",
         want(signed?.arFils, t.arFils) - t.paymentsAfterCutOverFils,
-        toFilsRound(today.totals.total)
+        own
       )
     );
   }
@@ -485,11 +628,13 @@ export async function computeTieOut(batch: MigrationBatch): Promise<TieOutResult
     checks.push(check("ap_aging", want(signed?.apFils, t.apFils), toFilsRound(ap.totals.total)));
   }
   if ((t.counts.opening_stock ?? 0) > 0 || signed?.stockValueFils) {
+    // The batch's own opening movements, not the whole stock valuation of today.
     const { rows } = await pq<{ f: string }>(
-      `SELECT COALESCE(SUM(ROUND(COALESCE(stock_value, 0) * 100)), 0)::bigint::text AS f
-         FROM products WHERE company_id = $1 AND product_type = 'inventory'
-          AND track_inventory IS NOT FALSE`,
-      [companyId]
+      `SELECT COALESCE(SUM(ROUND(COALESCE(total_cost, 0) * 100)), 0)::bigint::text AS f
+         FROM inventory_movements
+        WHERE company_id = $1 AND source_type = 'opening' AND source_id = $2
+          AND reversed_by_movement_id IS NULL AND reverses_movement_id IS NULL`,
+      [companyId, batch.id]
     );
     checks.push(
       check("stock_value", want(signed?.stockValueFils, t.stockValueFils), Number(rows[0]?.f ?? 0))
@@ -500,14 +645,95 @@ export async function computeTieOut(batch: MigrationBatch): Promise<TieOutResult
 
 // ─── Reversal ────────────────────────────────────────────────────────────────
 
-/** Undo everything the batch posted, newest first. Rows return to `reversed` as they are undone. */
-async function unwind(batch: MigrationBatch, userId: string, reason: string) {
+interface UnwindBlocker {
+  reason: "invoice_payments" | "bill_payments" | "stock_moved" | "period_locked";
+  count?: number;
+}
+
+/**
+ * Everything that would make a reversal fail half way, found before the first reversal: payments
+ * recorded on the imported invoices or bills (other than the batch's own), stock that has moved
+ * since it was opened, and a locked period on the cut-over date. Nothing is changed here.
+ */
+async function findUnwindBlockers(batch: MigrationBatch): Promise<UnwindBlocker[]> {
+  const { companyId, id: batchId } = batch;
+  const posted = await storage.getMigrationBatchRows(companyId, batchId, { status: "posted" });
+  const blockers: UnwindBlocker[] = [];
+  const ofType = (t: MigrationFileType) => posted.filter((r) => r.fileType === t);
+  const idsOf = (t: MigrationFileType, pick: (ref: PostedRef) => string | undefined) =>
+    ofType(t)
+      .map((r) => pick(refOf(r)))
+      .filter((id): id is string => !!id);
+  const invoiceIds = idsOf("open_invoices", (r) => r.invoiceId);
+  const ownPayments = idsOf("invoice_payments", (r) => r.paymentId);
+  if (invoiceIds.length) {
+    const { rows } = await pq<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM invoice_payments
+        WHERE company_id = $1 AND invoice_id = ANY($2::uuid[]) AND NOT (id = ANY($3::uuid[]))`,
+      [companyId, invoiceIds, ownPayments]
+    );
+    const n = Number(rows[0]?.n ?? 0);
+    if (n > 0) blockers.push({ reason: "invoice_payments", count: n });
+  }
+  const billIds = idsOf("open_bills", (r) => r.billId);
+  if (billIds.length) {
+    const { rows } = await pq<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM bill_payments WHERE bill_id = ANY($1::uuid[])`,
+      [billIds]
+    );
+    const n = Number(rows[0]?.n ?? 0);
+    if (n > 0) blockers.push({ reason: "bill_payments", count: n });
+  }
+  const productIds = idsOf("opening_stock", (r) => r.productId);
+  if (productIds.length) {
+    const { rows } = await pq<{ n: string }>(
+      `SELECT COUNT(DISTINCT product_id)::text AS n FROM inventory_movements
+        WHERE company_id = $1 AND product_id = ANY($2::uuid[])
+          AND reversed_by_movement_id IS NULL AND reverses_movement_id IS NULL
+          AND NOT (COALESCE(source_type, '') = 'opening' AND source_id = $3)`,
+      [companyId, productIds, batchId]
+    );
+    const n = Number(rows[0]?.n ?? 0);
+    if (n > 0) blockers.push({ reason: "stock_moved", count: n });
+  }
+  if (posted.some((r) => r.fileType !== "invoice_payments")) {
+    try {
+      await assertPeriodNotLocked(
+        companyId,
+        new Date(`${String(batch.cutOverDate).slice(0, 10)}T00:00:00.000Z`)
+      );
+    } catch {
+      blockers.push({ reason: "period_locked" });
+    }
+  }
+  return blockers;
+}
+
+/**
+ * Undo everything the batch owns, newest first. What it owns is found without trusting a final
+ * status: rows are marked inside the transaction that wrote them, and the trial balance journals
+ * are found through the batch's import jobs. Rows return to `reversed` as they are undone.
+ */
+async function unwind(
+  batch: MigrationBatch,
+  userId: string,
+  reason: string,
+  rowsBecome: "reversed" | "valid" = "reversed"
+) {
   const { companyId, id: batchId } = batch;
   const posted = await storage.getMigrationBatchRows(companyId, batchId, { status: "posted" });
   const ofType = (t: MigrationFileType) => posted.filter((r) => r.fileType === t);
+  // A reversal ends the rows (`reversed`, their keys are free again); an unwound failed posting
+  // returns them to `valid` so the same approved batch can post again.
   const done = async (r: MigrationBatchRow) =>
-    storage.updateMigrationBatchRow(companyId, batchId, r.id, { status: "reversed" });
-  const jobs = new Set<string>();
+    storage.updateMigrationBatchRow(
+      companyId,
+      batchId,
+      r.id,
+      rowsBecome === "valid"
+        ? { status: "valid", postedRef: null, postedAt: null }
+        : { status: "reversed" }
+    );
 
   // Payments (not the evidence-only ones) first: an invoice with payments cannot be voided.
   const reversePayment = resolve<ReverseInvoicePaymentService>("invoices.reversePayment");
@@ -518,12 +744,18 @@ async function unwind(batch: MigrationBatch, userId: string, reason: string) {
     }
     await done(r);
   }
-  // The trial balance journal (one per import job).
-  const tbJobs = new Set(
-    ofType("trial_balance")
-      .map((r) => refOf(r).importJobId!)
-      .filter(Boolean)
+  // The trial balance journals (one per import job of the batch), whether or not their rows were
+  // marked before a failure.
+  const { rows: tbJobRows } = await pq<{ id: string }>(
+    `SELECT id FROM import_jobs WHERE company_id = $1 AND kind = 'trial_balance' AND file_name = $2`,
+    [companyId, jobFileName(batchId)]
   );
+  const tbJobs = new Set([
+    ...tbJobRows.map((j) => j.id),
+    ...ofType("trial_balance")
+      .map((r) => refOf(r).importJobId!)
+      .filter(Boolean),
+  ]);
   for (const jobId of tbJobs) {
     await withLedgerTx((tx) =>
       reverseBySource(
@@ -534,7 +766,6 @@ async function unwind(batch: MigrationBatch, userId: string, reason: string) {
         { actorId: userId, tx }
       )
     );
-    jobs.add(jobId);
   }
   for (const r of ofType("trial_balance")) await done(r);
   // Bills, then invoices.
@@ -574,13 +805,20 @@ async function unwind(batch: MigrationBatch, userId: string, reason: string) {
         if (!row) throw new DomainError("BILL_STATE_CHANGED", 409);
       });
     }
-    if (ref.importJobId) jobs.add(ref.importJobId);
     await done(r);
   }
   for (const r of ofType("open_invoices").reverse()) {
     const ref = refOf(r);
-    if (ref.invoiceId) await voidInvoice(ref.invoiceId, companyId, userId, "void", reason);
-    if (ref.importJobId) jobs.add(ref.importJobId);
+    if (ref.invoiceId) {
+      await voidInvoice(ref.invoiceId, companyId, userId, "void", reason);
+      // A voided invoice keeps its number (unique per company); free it so the real number can be
+      // imported again. The original number stays readable inside the new one.
+      await pq(
+        `UPDATE invoices SET number = number || ' [reversed ' || left(id::text, 8) || ']'
+          WHERE id = $1 AND company_id = $2 AND status = 'void' AND number NOT LIKE '% [reversed %]'`,
+        [ref.invoiceId, companyId]
+      );
+    }
     await done(r);
   }
   // Stock last: the opening stock of the whole batch comes back in one transaction.
@@ -593,12 +831,11 @@ async function unwind(batch: MigrationBatch, userId: string, reason: string) {
     for (const r of stock) await done(r);
   }
   // The import jobs no longer describe the books: a later import may open them afresh.
-  if (jobs.size) {
-    await pq(
-      `UPDATE import_jobs SET status = 'reversed' WHERE company_id = $1 AND id = ANY($2::uuid[])`,
-      [companyId, [...jobs]]
-    );
-  }
+  await pq(
+    `UPDATE import_jobs SET status = 'reversed'
+      WHERE company_id = $1 AND file_name = $2 AND status IN ('committed', 'committing')`,
+    [companyId, jobFileName(batchId)]
+  );
 }
 
 export async function reverseBatch(input: {
@@ -613,22 +850,26 @@ export async function reverseBatch(input: {
   if (found.status !== "posted" || found.completedAt) {
     throw new DomainError("MIGRATION_INVALID_STATE", 409, { status: found.status });
   }
-  const batch = await storage.updateMigrationBatchIf(companyId, batchId, ["posted"], {
-    status: "reversing",
-  });
+  // Every blocker is found before the first reversal: refuse whole, change nothing.
+  const blockers = await findUnwindBlockers(found);
+  if (blockers.length) throw new DomainError("MIGRATION_UNWIND_BLOCKED", 409, { blockers });
+  const batch = await claim(companyId, batchId, ["posted"], "reversing");
   if (!batch) throw new DomainError("MIGRATION_INVALID_STATE", 409);
+  await finishReversal(batch, userId, reason);
+  return batchView(companyId, batchId);
+}
+
+async function finishReversal(batch: MigrationBatch, userId: string, reason: string) {
+  const { companyId, id: batchId } = batch;
   try {
     await unwind(batch, userId, reason);
   } catch (err) {
     const code = (err as { code?: string }).code ?? "UNKNOWN";
     log.error({ batchId, companyId, code }, "Batch reversal failed");
-    await storage.updateMigrationBatchIf(companyId, batchId, ["reversing"], {
-      status: "posted",
-      lastErrorCode: code,
-    });
+    await release(companyId, batchId, ["reversing"], { status: "posted", lastErrorCode: code });
     throw err;
   }
-  await storage.updateMigrationBatchIf(companyId, batchId, ["reversing"], {
+  await release(companyId, batchId, ["reversing"], {
     status: "reversed",
     reversedBy: userId,
     reversedAt: new Date(),
@@ -645,7 +886,62 @@ export async function reverseBatch(input: {
     entityId: batchId,
     after: { reason },
   });
+}
+
+/**
+ * Recover a batch stuck in `posting` or `reversing` (a restart or crash mid-run): once its claim
+ * has had no heartbeat for MIGRATION_CLAIM_TIMEOUT_MS, a stalled posting is unwound back to
+ * `approved` and a stalled reversal is finished. A live claim is refused.
+ */
+export async function recoverBatch(input: { companyId: string; batchId: string; userId: string }) {
+  const { companyId, batchId, userId } = input;
+  const found = await loadBatch(companyId, batchId);
+  if (found.status !== "posting" && found.status !== "reversing") {
+    throw new DomainError("MIGRATION_INVALID_STATE", 409, { status: found.status });
+  }
+  const cutoff = new Date(Date.now() - claimTimeoutMs());
+  const batch = await storage.reclaimStaleMigrationBatch(companyId, batchId, cutoff);
+  if (!batch) throw new DomainError("MIGRATION_CLAIM_NOT_STALE", 409);
+  log.warn({ batchId, companyId, status: batch.status }, "Recovering a stalled batch");
+  if (batch.status === "posting") {
+    await failPosting(batch, userId, "MIGRATION_POST_INTERRUPTED");
+  } else {
+    await finishReversal(batch, userId, batch.reverseReason ?? "Recovered a stalled reversal");
+  }
+  await recordAudit({
+    userId,
+    companyId,
+    action: "migration_batch.recovered",
+    entityType: "migration_batch",
+    entityId: batchId,
+    after: { from: found.status },
+  });
   return batchView(companyId, batchId);
+}
+
+/** Job sweep: recover every stale posting or reversing batch (one failure never stops it). */
+export async function recoverStaleBatches(): Promise<{ recovered: number; failed: number }> {
+  const stale = await storage.listStaleMigrationBatches(new Date(Date.now() - claimTimeoutMs()));
+  let recovered = 0;
+  let failed = 0;
+  for (const b of stale) {
+    const actor = b.approvedBy ?? b.postedBy ?? b.createdBy;
+    if (!actor) {
+      failed++;
+      continue;
+    }
+    try {
+      await recoverBatch({ companyId: b.companyId, batchId: b.id, userId: actor });
+      recovered++;
+    } catch (err) {
+      failed++;
+      log.error(
+        { batchId: b.id, companyId: b.companyId, code: (err as { code?: string }).code },
+        "Stale batch recovery failed"
+      );
+    }
+  }
+  return { recovered, failed };
 }
 
 // ─── Sign-off and capacity ───────────────────────────────────────────────────
@@ -674,8 +970,7 @@ export async function completeBatch(input: {
   }
   const owner = input.implementationOwnerUserId ?? batch.implementationOwnerUserId;
   if (!owner) throw new DomainError("MIGRATION_OWNER_REQUIRED", 422);
-  const { rows } = await pq<{ id: string }>(`SELECT id FROM users WHERE id = $1`, [owner]);
-  if (!rows[0]) throw new DomainError("MIGRATION_OWNER_NOT_FOUND", 404);
+  await assertOwnerEligible(batch.companyId, owner);
   const done = await storage.updateMigrationBatchIf(batch.companyId, batch.id, ["posted"], {
     actualHours: input.actualHours.toFixed(2),
     waitHours: input.waitHours.toFixed(2),

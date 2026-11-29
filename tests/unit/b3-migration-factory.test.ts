@@ -174,6 +174,8 @@ describe("row validation", () => {
     );
     expect(rows[0].errors).toEqual([]);
     expect(rows[1].errors.map((e) => e.code)).toEqual(["DUPLICATE_KEY"]);
+    // A parse-stage error survives the context re-derivation: the repeated row stays unresolved.
+    expect(rows[1].errors[0].stage).toBe("parse");
   });
 
   it("payments: the natural key includes invoice, date, amount and reference", () => {

@@ -9,6 +9,7 @@ import { todayDubai } from "@shared/accounting-date";
 import { db } from "../../db";
 import { createLogger } from "../../config/logger";
 import { DomainError } from "../../errors";
+import { firmRoleSeesAllClients } from "../../../shared/access";
 import { storage } from "../../storage";
 import { recordAudit } from "../audit.service";
 import {
@@ -316,9 +317,25 @@ export interface CreateBatchInput {
   implementationOwnerUserId?: string | null;
 }
 
-export async function assertUserExists(userId: string): Promise<void> {
-  const { rows } = await pq<{ id: string }>(`SELECT id FROM users WHERE id = $1`, [userId]);
-  if (!rows[0]) throw new DomainError("MIGRATION_OWNER_NOT_FOUND", 404);
+/**
+ * The implementation owner must belong to this company's side of the migration: a company member
+ * or the firm staff assigned to it (or a firm role that sees every client). Anyone else, and a
+ * user id that does not exist, get the same 404, so another tenant's user id is never confirmed.
+ */
+export async function assertOwnerEligible(companyId: string, userId: string): Promise<void> {
+  const { rows } = await pq<{ firm_role: string | null; member: boolean; assigned: boolean }>(
+    `SELECT u.firm_role,
+            EXISTS (SELECT 1 FROM company_users cu
+                     WHERE cu.company_id = $2 AND cu.user_id = u.id) AS member,
+            EXISTS (SELECT 1 FROM firm_staff_assignments fa
+                     WHERE fa.company_id = $2 AND fa.user_id = u.id) AS assigned
+       FROM users u WHERE u.id = $1`,
+    [userId, companyId]
+  );
+  const u = rows[0];
+  if (!u || !(u.member || u.assigned || firmRoleSeesAllClients(u.firm_role))) {
+    throw new DomainError("MIGRATION_OWNER_NOT_FOUND", 404);
+  }
 }
 
 export async function createBatch(input: CreateBatchInput) {
@@ -328,7 +345,9 @@ export async function createBatch(input: CreateBatchInput) {
   if (input.cutOverDate > todayDubai()) {
     throw new DomainError("MIGRATION_CUT_OVER_IN_FUTURE", 422);
   }
-  if (input.implementationOwnerUserId) await assertUserExists(input.implementationOwnerUserId);
+  if (input.implementationOwnerUserId) {
+    await assertOwnerEligible(input.companyId, input.implementationOwnerUserId);
+  }
   const batch = await storage.createMigrationBatch({
     companyId: input.companyId,
     scope: input.scope,
