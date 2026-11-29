@@ -143,7 +143,7 @@ export async function makeFixtures(base, cache) {
     shareToken: share.token,
     publicPortalToken: publicPortal.token ?? publicPortal.url?.split("/portal/")[1],
     pendingInvite,
-    approverToken: new URL(approver.url).pathname.split("/").at(-1),
+    approverToken: new URL(approver.url, base).pathname.split("/").at(-1),
   };
   await writeFile(cache, JSON.stringify(fixtureData, null, 2), { mode: 0o600 });
   return fixtureData;
