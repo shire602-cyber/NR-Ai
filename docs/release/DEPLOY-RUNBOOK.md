@@ -1,12 +1,15 @@
-# Deploy runbook: branch `claude/eloquent-maxwell-kjxxjc` (migrations 0089 through 0159)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0166)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
 For the Vercel production deployment, follow the [Vercel and UAE PostgreSQL runbook](vercel-uae-production-config.md).
 
-Owner-run. The first deploy of this branch applies 72 journal entries (0089 through 0159) that rewrite some production data
-(users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Do not
-merge or deploy until sections 1 to 3 are complete and signed off. Doc-derived or external items
+Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
+release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
+head on the integration branch is 0166 (`0166_c3_growth_tasks`, 166 journal entries in total; number 0163 is unused).
+The first production deploy applies 78 journal entries (0089 through 0166) that rewrite some production data
+(users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
+deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
 
 ## 1. Pre-deploy: verified backup
@@ -212,6 +215,44 @@ together. A legacy match to an already-paid invoice may carry no payment or jour
 The unmatch service checks the current receivable balance before clearing that link. The
 migration finding still records the missing pointers for operator review.
 [Legacy invoice payment evidence](../migration-rehearsal.md#legacy-invoice-payment-evidence)
+
+#### VAT return uniqueness drift (0160) and growth tables (0161-0166)
+
+These migrations are idempotent. They were added after the rehearsal record in
+[MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md) and have not been rehearsed against a production snapshot; a
+separate ticket covers that.
+
+- `0160_vat_returns_drop_unique_drift` drops any UNIQUE index or constraint on `public.vat_returns` other than the
+  primary key (an out-of-repo one, for example from an old `db:push`, makes every amendment fail with 23505), emits a
+  `NOTICE` per drop, and creates `idx_vat_returns_company_period` on `(company_id, period_start)` if missing. No-op on
+  a clean database.
+- `0161_c2_growth_activation_ledger` creates `growth_entity_events` (append-only, enforced by an update-blocking
+  trigger), `growth_baseline_entities` and `growth_entity_activations`, with their unique and lookup indexes. New
+  tables only; no existing data is touched.
+- `0162_c2_growth_classification_and_lifecycle` creates `growth_company_classifications` (value check on
+  `production`, `staff_demo`, `sandbox`, `internal_test`) and adds `amount_fils` and `reason` to
+  `growth_entity_events` plus `status`, `status_changed_at` and `status_reason` to `growth_entity_activations`.
+  Additive only.
+- `0164_c4_growth_founder_dashboard` creates the C4 tables `growth_plan_versions`, `growth_plan_targets`,
+  `growth_plan_capacity`, `growth_entity_channels` and `growth_month_snapshots`, with update/delete-blocking
+  immutability triggers on the plan and snapshot tables. New tables only.
+- `0165_c1_growth_prospect_capture` creates the C1 prospect pipeline tables (`growth_prospects`, contacts, touches,
+  append-only stage history, dedupe reviews, append-only `growth_suppressions`, sync cursors and failures) with their
+  guard triggers. New tables only.
+- `0166_c3_growth_tasks` creates `growth_tasks` and the append-only `growth_task_events`. New tables only.
+
+After migrating, confirm there is no stray unique index on `vat_returns` (expect only the primary key) and that the
+growth objects exist (expect the `growth_*` tables from 0161 to 0166 and the `growth_entity_events_append_only` trigger):
+
+```sql
+SELECT indexname FROM pg_indexes
+ WHERE schemaname = 'public' AND tablename = 'vat_returns' AND indexdef LIKE 'CREATE UNIQUE%';
+
+SELECT table_name FROM information_schema.tables
+ WHERE table_schema = 'public' AND table_name LIKE 'growth\_%';
+
+SELECT tgname FROM pg_trigger WHERE tgname = 'growth_entity_events_append_only';
+```
 
 #### Skipped `uq_employees_*` unique indexes (0118)
 
@@ -432,7 +473,7 @@ without a CAPTCHA.
 Migration `0117_e2_einvoice_complyance.sql` (journal idx 116) adds the nullable column
 `einvoice_legal_entities.provider_details jsonb`. It is additive and idempotent (`IF NOT EXISTS`);
 safe to re-run, no data rewrite, no lock beyond a brief catalog change. Rehearse it with the rest of
-0089 through 0159 in journal order, then run it a second time to confirm it is a no-op.
+0089 through 0166 in journal order, then run it a second time to confirm it is a no-op. Do the same for 0160 to 0166 (see section 2d): each uses `IF NOT EXISTS`, `DROP ... IF EXISTS` or `CREATE OR REPLACE`, so a second run changes nothing (0160 drops only unique indexes that are not the primary key, and none remain after the first run).
 
 One provider is active at a time, selected by `EINVOICE_PROVIDER` (unset = e-invoicing off; a
 provider that is selected but not fully configured stays hidden/"Not connected"):
