@@ -258,7 +258,9 @@ WhatsApp or SMS is enqueued anywhere in this slice.
   "sending authorized" flag exists in the codebase, and provider API keys mean capable, not authorized);
   (2) `QUIET_HOURS` in Dubai time, default 21:00-08:00 plus all of Saturday and Sunday
   (`GROWTH_QUIET_HOURS`, `GROWTH_QUIET_WEEKENDS`); (3) `DUPLICATE_DISPATCH` per task and channel from a
-  `dispatched` event; (4) `RECIPIENT_SUPPRESSED` via C1 `isSuppressed`. Blocked attempts write
+  `dispatched` event; (4) `RECIPIENT_SUPPRESSED` via C1 `isSuppressed`; (5) `DAILY_CAP_REACHED` via `GROWTH_DAILY_SEND_CAP` (default 0, per Dubai day, global
+  across the platform and all channels, checked last; the cap is soft (check-then-act), so the future sending
+  slice must serialize the count with the `dispatched` insert). Blocked attempts write
   `dispatch_blocked`. Nothing is enqueued.
 - Admin API `/api/internal/growth/tasks` (auth + admin): list (owner, kind, status, due=today|overdue),
   detail with events, assign, start, complete (outcome and note required), cancel (reason required), run.

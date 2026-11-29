@@ -12,7 +12,7 @@
 //      Sunday (UAE weekend). Configurable: GROWTH_QUIET_HOURS="HH:MM-HH:MM", GROWTH_QUIET_WEEKENDS.
 //   3. DUPLICATE_DISPATCH      this business key was already dispatched on this channel.
 //   4. RECIPIENT_SUPPRESSED    C1 isSuppressed() for the recipient (the single suppression gate).
-//   5. DAILY_CAP_REACHED       operator send cap per Dubai calendar day across all channels, env
+//   5. DAILY_CAP_REACHED       operator send cap per Dubai calendar day, counted globally across the platform and all channels, env
 //      GROWTH_DAILY_SEND_CAP, default 0 = nothing goes out until an operator raises it (malformed or
 //      negative values also mean 0). Counts `dispatched` events since Dubai midnight. A capped task is
 //      only blocked (stays pending, a `dispatch_blocked` event records the reason); it is never failed.
