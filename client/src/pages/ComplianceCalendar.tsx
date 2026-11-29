@@ -1,3 +1,4 @@
+import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import { PageHeader } from "@/components/ui/page-header";
 import { dateFnsOptions } from "@/lib/date-locale";
 import { displayObligationTitle, formatDate, parseCalendarDate } from "@/lib/format-date";
@@ -100,7 +101,7 @@ export default function ComplianceCalendar() {
   const view = new URLSearchParams(search).get("view") === "list" ? "list" : "calendar";
   const { t, locale } = useTranslation();
   const { companyId, isLoading: isLoadingCompany } = useDefaultCompany();
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const [currentDate, setCurrentDate] = useState(() => uaeTodayAsLocalDate());
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
 
   // The only observers of both sources: the List view gets the data as props.

@@ -49,3 +49,31 @@ export function uaeQuarterBounds(today: string = uaeToday()): { start: Date; end
     end: new Date(year, quarterStartMonth + 3, 0),
   };
 }
+
+/**
+ * The VAT tax period holding the given Dubai day, as local Dates (same rule as the server's
+ * `periodContaining` in server/tax/vat-periods.ts): a calendar month for monthly filers,
+ * otherwise a three-month quarter anchored on the company's `vatPeriodStartMonth` (1-12; a
+ * missing or invalid value means 1, the calendar quarters). Annual or unset frequencies fall
+ * back to quarterly, as the server does.
+ */
+export function uaeVatPeriodBounds(
+  startMonth: number | null | undefined,
+  frequency: string | null | undefined,
+  today: string = uaeToday()
+): { start: Date; end: Date } {
+  const year = Number(today.slice(0, 4));
+  const month0 = Number(today.slice(5, 7)) - 1;
+  if (String(frequency || "").toLowerCase() === "monthly") {
+    return { start: new Date(year, month0, 1), end: new Date(year, month0 + 1, 0) };
+  }
+  const anchor =
+    Number.isInteger(startMonth) && startMonth! >= 1 && startMonth! <= 12 ? startMonth! - 1 : 0;
+  const since = (((month0 - anchor) % 12) + 12) % 12;
+  const qStart0 = anchor + Math.floor(since / 3) * 3; // may exceed 11: the quarter wraps the year
+  const startAbs = qStart0 > month0 ? qStart0 - 12 : qStart0; // relative to `year`
+  return {
+    start: new Date(year, startAbs, 1),
+    end: new Date(year, startAbs + 3, 0),
+  };
+}

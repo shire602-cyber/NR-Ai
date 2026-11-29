@@ -4,7 +4,7 @@ import { DatePicker } from "@/components/ui/date-picker";
 import { lazy, Suspense, useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { format, addDays } from "date-fns";
-import { daysUntilUae, uaeQuarterBounds } from "@/lib/uae-calendar";
+import { daysUntilUae, uaeVatPeriodBounds } from "@/lib/uae-calendar";
 import { dateFnsOptions } from "@/lib/date-locale";
 import { Link, useLocation, useSearch } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -402,7 +402,11 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
     [vatReturns]
   );
 
-  const currentQuarter = useMemo(() => uaeQuarterBounds(), []);
+  // The company's own VAT tax period (stagger and filing frequency), not the calendar quarter.
+  const currentQuarter = useMemo(
+    () => uaeVatPeriodBounds(company?.vatPeriodStartMonth, company?.vatFilingFrequency),
+    [company?.vatPeriodStartMonth, company?.vatFilingFrequency]
+  );
   const canGenerateVatReturn = Boolean(company?.trnVatNumber);
   const hasVatReturns = (vatReturns?.length ?? 0) > 0;
 
