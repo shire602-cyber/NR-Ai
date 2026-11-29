@@ -16,8 +16,9 @@ import { uaeTodayAsLocalDate } from "../../client/src/lib/uae-calendar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+let companyNow: { fiscalYearStartMonth: number } | null = null;
 vi.mock("../../client/src/hooks/useDefaultCompany", () => ({
-  useDefaultCompany: () => ({ companyId: "c1", company: null, isLoading: false }),
+  useDefaultCompany: () => ({ companyId: "c1", company: companyNow, isLoading: false }),
 }));
 vi.mock("../../client/src/hooks/useSubscription", () => ({
   useSubscription: () => ({ canAccess: () => true, getRequiredTier: () => "professional" }),
@@ -51,6 +52,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  companyNow = null;
   requested = [];
   vi.stubGlobal("fetch", async (input: string) => {
     requested.push(String(input));
@@ -121,6 +123,22 @@ describe("cost center P&L period", () => {
     // A different period is a different cache entry, never the all-time one.
     expect(keys[0]).toMatch(/\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}$/);
     expect(keys[0]).not.toBe(`${REGISTER}/profitability`);
+  });
+
+  it("follows the company fiscal year when the company loads after the first render", async () => {
+    await render();
+    companyNow = { fiscalYearStartMonth: 4 };
+    requested = [];
+    await act(async () => {
+      root.render(createElement(QueryClientProvider, { client }, createElement(CostCenters)));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const april = fiscalYearToDate(4, uaeTodayAsLocalDate());
+    expect(april.startDate.slice(5)).toBe("04-01");
+    expect(requested.find((u) => u.includes("/profitability"))).toContain(
+      `startDate=${april.startDate}&endDate=${april.endDate}`
+    );
+    expect(heading()).toContain(april.startDate);
   });
 
   it("puts the period in the Excel export as the first row", () => {

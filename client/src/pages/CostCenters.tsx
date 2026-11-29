@@ -134,7 +134,9 @@ export default function CostCenters() {
   // The P&L covers a chosen period; it opens on the company's current financial year to date.
   const fyStartMonth = (company as { fiscalYearStartMonth?: number } | null | undefined)
     ?.fiscalYearStartMonth;
-  const [period, setPeriod] = useState(() => fiscalYearToDate(fyStartMonth, uaeTodayAsLocalDate()));
+  const [override, setOverride] = useState<{ startDate: string; endDate: string } | null>(null);
+  const defaultPeriod = fiscalYearToDate(fyStartMonth, uaeTodayAsLocalDate());
+  const period = override ?? defaultPeriod;
   const periodValid = !!period.startDate && !!period.endDate && period.startDate <= period.endDate;
 
   // ─── Queries ───────────────────────────────────────────
@@ -434,7 +436,7 @@ export default function CostCenters() {
               <DatePicker
                 value={period.startDate}
                 max={period.endDate}
-                onChange={(startDate) => setPeriod((p) => ({ ...p, startDate }))}
+                onChange={(startDate) => setOverride({ ...period, startDate })}
               />
             </div>
             <div className="space-y-2">
@@ -444,7 +446,7 @@ export default function CostCenters() {
               <DatePicker
                 value={period.endDate}
                 min={period.startDate}
-                onChange={(endDate) => setPeriod((p) => ({ ...p, endDate }))}
+                onChange={(endDate) => setOverride({ ...period, endDate })}
               />
             </div>
           </div>
