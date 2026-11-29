@@ -1,6 +1,10 @@
 import { useEffect } from "react";
 import { useLocation } from "wouter";
-import { featureForRoute, routeWritesAreGated } from "@/lib/plan-routes";
+import {
+  accountingFeatureForRoute,
+  featureForRoute,
+  routeWritesAreGated,
+} from "@/lib/plan-routes";
 import { useSubscription } from "@/hooks/useSubscription";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 
@@ -68,7 +72,7 @@ export function ReadOnlyForms() {
   const [location] = useLocation();
   const { enforcement, entitlement, isReadOnly, canWrite } = useSubscription();
   const { data: user } = useCurrentUser();
-  const feature = featureForRoute(location);
+  const feature = featureForRoute(location) ?? accountingFeatureForRoute(location);
   // The server never gates platform admins and NR firm staff (featureGate isExemptCaller), and
   // only gates the modules in shared/plan-gates.ts and PLAN_ROUTE_FEATURES: lock exactly those.
   const exemptCaller = user?.isAdmin === true || !!user?.firmRole;

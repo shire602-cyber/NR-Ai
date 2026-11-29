@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useHarness } from "./harness";
 import type { OutgoingEmail } from "../../server/outbox";
+import { planPrice } from "../../shared/plans";
 
 const h = useHarness();
 const STRONG = "Verify9Strong!x";
@@ -63,19 +64,23 @@ describe("A1 the sign-up plan choice survives email verification", () => {
     expect(verified.body.chosenPlan).toMatchObject({
       planId: "starter",
       billingCycle: "yearly",
-      price: 468,
+      price: planPrice("starter", "yearly"),
       source: "pricing_link",
     });
   });
 
   it.each([
-    ["starter", "monthly", 49],
-    ["professional", "yearly", 1188],
-    ["enterprise", "yearly", 2988],
-  ] as const)("%s %s verifies with price %i", async (plan, cycle, price) => {
+    ["starter", "monthly"],
+    ["professional", "yearly"],
+    ["enterprise", "yearly"],
+  ] as const)("%s %s verifies with its price from the plan module", async (plan, cycle) => {
     const { email } = await register({ plan, billingCycle: cycle });
     const verified = await h.anon.post("/api/auth/verify-email", { token: tokenFor(email) });
-    expect(verified.body.chosenPlan).toMatchObject({ planId: plan, billingCycle: cycle, price });
+    expect(verified.body.chosenPlan).toMatchObject({
+      planId: plan,
+      billingCycle: cycle,
+      price: planPrice(plan, cycle),
+    });
   });
 
   it("an account with no stored choice verifies with chosenPlan null (no invented default)", async () => {
@@ -99,8 +104,8 @@ describe("A1 the sign-up plan choice survives email verification", () => {
 });
 
 describe("A1 no URL, query parameter or practice purchase expands access", () => {
-  it("registering with plan=practice, free or enterprise-in-a-URL grants nothing and practice is refused", async () => {
-    for (const plan of ["practice", "free", "none"]) {
+  it("registering with plan=practice, managed, einvoice or free grants nothing and is refused", async () => {
+    for (const plan of ["practice", "managed", "einvoice", "free", "none"]) {
       const { reg } = await register({ plan, billingCycle: "yearly" });
       expect(reg.status, `${plan} ${reg.text}`).toBe(400);
     }
@@ -121,7 +126,8 @@ describe("A1 no URL, query parameter or practice purchase expands access", () =>
     });
     expect(chosen.status, chosen.text).toBe(200);
     const sub = await t.as.get(`${base}/billing/subscription`);
-    expect(sub.body.entitlement).toMatchObject({ state: "free", planId: "free" });
+    // No Free plan: past the trial and unpaid the company stays read-only whatever it chose.
+    expect(sub.body.entitlement).toMatchObject({ state: "expired", planId: null });
     expect(sub.body.entitlement.features.payroll).toBe(false);
     expect(sub.body.entitlement.features.apiAccess).toBe(false);
 
@@ -140,9 +146,9 @@ describe("A1 no URL, query parameter or practice purchase expands access", () =>
     expect(row.plan_id).toBe("free");
   });
 
-  it("checkout refuses Practice and Free; only the three paid plans reach Stripe", async () => {
+  it("checkout refuses Practice, Managed and Free; only the three plans and the yearly E-invoicing package reach Stripe", async () => {
     const t = await h.createTenant();
-    for (const planId of ["practice", "free"]) {
+    for (const planId of ["practice", "managed", "free"]) {
       const r = await t.as.post(`/api/companies/${t.company.id}/billing/checkout`, {
         planId,
         billingCycle: "yearly",
@@ -153,21 +159,33 @@ describe("A1 no URL, query parameter or practice purchase expands access", () =>
     }
   });
 
-  it("only an NR admin can assign Practice, and it adds no role, company or firm access", async () => {
+  it("the E-invoicing package is never sold monthly", async () => {
+    const t = await h.createTenant();
+    const r = await t.as.post(`/api/companies/${t.company.id}/billing/checkout`, {
+      planId: "einvoice",
+      billingCycle: "monthly",
+    });
+    expect([400, 503], r.text).toContain(r.status);
+    expect(r.body.url).toBeUndefined();
+  });
+
+  it.each(["practice", "managed"] as const)(
+    "only an NR admin can assign %s, and it adds no role, company or firm access",
+    async (planId) => {
     const owner = await h.createTenant();
     const stranger = await h.createTenant();
     const refused = await owner.as.put(`/api/admin/companies/${owner.company.id}/plan`, {
-      planId: "practice",
+      planId,
     });
     expect([401, 403], refused.text).toContain(refused.status);
 
     const admin = await h.createTenant({ isAdmin: true });
     const before = await h.sql<{ n: string }>(`SELECT count(*) AS n FROM company_users`);
     const ok = await admin.as.put(`/api/admin/companies/${owner.company.id}/plan`, {
-      planId: "practice",
+      planId,
     });
     expect(ok.status, ok.text).toBe(200);
-    expect(ok.body).toMatchObject({ state: "active", planId: "practice" });
+    expect(ok.body).toMatchObject({ state: "active", planId });
     const after = await h.sql<{ n: string }>(`SELECT count(*) AS n FROM company_users`);
     expect(after[0].n).toBe(before[0].n);
     // The purchaser's company is entitled; nobody else gained a thing.
@@ -177,5 +195,6 @@ describe("A1 no URL, query parameter or practice purchase expands access", () =>
       stranger.user.id,
     ]);
     expect(roles.every((r: { role: string }) => r.role === "owner")).toBe(true);
-  });
+    }
+  );
 });
