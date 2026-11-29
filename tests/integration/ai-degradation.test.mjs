@@ -146,6 +146,7 @@ async function main() {
   ];
   for (const [m, p, body] of more) {
     const r = await api(m, p, { token, body });
+    // 503 is the intended degraded answer (provider unavailable) and is allowed on purpose.
     ok(`AI route ${label(m, p)} never returns 500`, r.s < 500 || r.s === 503, {
       status: r.s,
       code: r.j?.code,
@@ -155,14 +156,15 @@ async function main() {
   }
 
   // Drift guard: any route newly registered in ai.routes.ts must be added to this test.
+  // Reads the route file as text because the live app does not expose its registered routes;
+  // a new AI route must not ship without a degradation check.
   const src = readFileSync(new URL("../../server/routes/ai.routes.ts", import.meta.url), "utf8");
   const registered = [];
   for (const mt of src.matchAll(/app\.(get|post|patch|put|delete)\(\s*(\[[^\]]*\]|"[^"]*")/g)) {
     for (const path of mt[2].match(/"[^"]*"/g))
       registered.push(`${mt[1].toUpperCase()} ${path.slice(1, -1)}`);
   }
-  const norm = (r) => r.replace(/:companyId|:id/g, (x) => x);
-  const missing = registered.filter((r) => !covered.has(norm(r)));
+  const missing = registered.filter((r) => !covered.has(r));
   ok(
     `degradation test covers all ${registered.length} routes in ai.routes.ts`,
     registered.length > 20 && missing.length === 0,
