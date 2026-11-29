@@ -691,5 +691,19 @@
   "activityLog.action.growth.correction": "سُجل تصحيح في سجل النمو",
   "activityLog.action.growth.offline_payment": "سُجلت دفعة خارج المنصة",
   "activityLog.action.growth.practice_agreement_payment": "سُجلت دفعة اتفاقية المكتب",
-  "activityLog.entity.practice_agreement": "اتفاقية المكتب"
+  "activityLog.entity.practice_agreement": "اتفاقية المكتب",
+  "activityLog.action.migration_batch.created": "بدء عملية ترحيل",
+  "activityLog.action.migration_batch.file_uploaded": "رفع ملف الترحيل",
+  "activityLog.action.migration_batch.row_resolved": "معالجة صف في الترحيل",
+  "activityLog.action.migration_batch.controls_signed": "توقيع إجماليات الرقابة للترحيل",
+  "activityLog.action.migration_batch.draft_created": "إنشاء مسودة الترحيل",
+  "activityLog.action.migration_batch.draft_discarded": "تجاهل مسودة الترحيل",
+  "activityLog.action.migration_batch.approved": "اعتماد الترحيل",
+  "activityLog.action.migration_batch.posted": "ترحيل البيانات إلى الدفاتر",
+  "activityLog.action.migration_batch.reversed": "عكس الترحيل",
+  "activityLog.action.migration_batch.completed": "الاعتماد النهائي للترحيل",
+  "activityLog.action.migration_mapping_template.saved": "حفظ قالب ربط الأعمدة",
+  "activityLog.action.migration_mapping_template.deleted": "حذف قالب ربط الأعمدة",
+  "activityLog.entity.migration_batch": "ترحيل البيانات",
+  "activityLog.entity.migration_mapping_template": "قالب ربط الأعمدة"
 }

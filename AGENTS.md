@@ -189,6 +189,8 @@ Detail: [docs/testing-runtime.md](docs/testing-runtime.md).
   banking, FX rules.
 - [docs/dev-commands.md](docs/dev-commands.md): QA fixtures, benchmark audit, audit generators.
 - [docs/database-migrations.md](docs/database-migrations.md), [docs/testing-runtime.md](docs/testing-runtime.md).
+- [docs/migration-factory.md](docs/migration-factory.md): customer migration batches (CSV schema, signed controls,
+  draft/approve/post/reverse, tie-out, capacity actuals); `server/services/migration-factory/`.
 - [docs/release/SELF-HOSTING.md](docs/release/SELF-HOSTING.md): on-prem production (compose prod profile, TLS, backups, monitoring).
 - [docs/release/MIGRATION-REHEARSAL.md](docs/release/MIGRATION-REHEARSAL.md) (scripted rehearsal in
   `docs/release/rehearsal/`), [docs/release/PLATFORM-OWNER.md](docs/release/PLATFORM-OWNER.md)

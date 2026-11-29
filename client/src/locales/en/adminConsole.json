@@ -691,5 +691,19 @@
   "activityLog.action.growth.correction": "Recorded growth correction",
   "activityLog.action.growth.offline_payment": "Recorded offline payment",
   "activityLog.action.growth.practice_agreement_payment": "Recorded practice agreement payment",
-  "activityLog.entity.practice_agreement": "Practice agreement"
+  "activityLog.entity.practice_agreement": "Practice agreement",
+  "activityLog.action.migration_batch.created": "Migration started",
+  "activityLog.action.migration_batch.file_uploaded": "Migration file uploaded",
+  "activityLog.action.migration_batch.row_resolved": "Migration row resolved",
+  "activityLog.action.migration_batch.controls_signed": "Migration control totals signed",
+  "activityLog.action.migration_batch.draft_created": "Migration draft created",
+  "activityLog.action.migration_batch.draft_discarded": "Migration draft discarded",
+  "activityLog.action.migration_batch.approved": "Migration approved",
+  "activityLog.action.migration_batch.posted": "Migration posted",
+  "activityLog.action.migration_batch.reversed": "Migration reversed",
+  "activityLog.action.migration_batch.completed": "Migration signed off",
+  "activityLog.action.migration_mapping_template.saved": "Mapping template saved",
+  "activityLog.action.migration_mapping_template.deleted": "Mapping template deleted",
+  "activityLog.entity.migration_batch": "Data migration",
+  "activityLog.entity.migration_mapping_template": "Mapping template"
 }

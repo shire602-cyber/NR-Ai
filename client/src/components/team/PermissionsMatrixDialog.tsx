@@ -38,6 +38,7 @@ const PERMISSION_LABELS: Record<Permission, Bilingual> = {
   "backups.manage": { en: "Backups and restore", ar: "النسخ الاحتياطي والاستعادة" },
   "period.lock": { en: "Lock periods", ar: "إقفال الفترات" },
   "period.unlock": { en: "Unlock periods", ar: "فتح الفترات المقفلة" },
+  "migration.approve": { en: "Approve data migrations", ar: "اعتماد ترحيل البيانات" },
 };
 
 /** Role-by-permission matrix; loaded on demand the first time the dialog is opened. */

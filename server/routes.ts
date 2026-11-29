@@ -16,6 +16,7 @@ import { planFeaturePolicy, storageLimitPolicy, usageLimitPolicy } from "./middl
 import { trialAccessPolicy } from "./middleware/trialAccessPolicy";
 import { registerPublicApiRoutes } from "./routes/public-api.routes";
 import { registerImportRoutes } from "./routes/import.routes";
+import { registerMigrationFactoryRoutes } from "./routes/migration-factory.routes";
 
 // ─── Route modules ──────────────────────────────────────────
 import { registerAuthRoutes } from "./routes/auth.routes";
@@ -226,6 +227,7 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   registerOnboardingRoutes(app);
   registerBackupRoutes(app);
   registerImportRoutes(app);
+  registerMigrationFactoryRoutes(app);
   registerReferralRoutes(app);
   registerFeedbackRoutes(app);
   registerMarketingRoutes(app);

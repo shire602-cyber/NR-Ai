@@ -1325,6 +1325,15 @@ async function commitTrialBalance(
         : { accountId: obe.id, creditFils: -amount, description }
     );
   }
+  // One opening journal per company. When the earlier one was reversed (a migration batch
+  // reversal), the next import posts under its own key instead of replaying the reversed entry.
+  const baseKey = `import:opening-balance:${companyId}`;
+  const { rows: priorKey } = await pq<{ reversed: boolean }>(
+    `SELECT reversed_by_entry_id IS NOT NULL AS reversed FROM journal_entries
+      WHERE company_id = $1 AND idempotency_key = $2`,
+    [companyId, baseKey]
+  );
+  const idempotencyKey = priorKey[0]?.reversed ? `${baseKey}:${job.id}` : baseKey;
   return withLedgerTx(async (tx) => {
     const { entry, lines: posted } = await postJournal(
       {
@@ -1335,7 +1344,7 @@ async function commitTrialBalance(
           : journalMemo("openingBalances", { system: job.source_system })),
         source: "opening_balance",
         sourceId: job.id,
-        idempotencyKey: `import:opening-balance:${companyId}`,
+        idempotencyKey,
         status: "posted",
         kind: "opening",
         lines,
