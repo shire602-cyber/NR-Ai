@@ -1131,7 +1131,11 @@ export async function commitImport(
   companyId: string,
   jobId: string,
   userId: string,
-  opts: { onDocument?: OpenDocumentHook } = {}
+  opts: {
+    onDocument?: OpenDocumentHook;
+    /** Run first inside the opening-balance journal's transaction (B3 fences its claim there). */
+    beforeOpeningWrite?: (tx: LedgerTx) => Promise<void>;
+  } = {}
 ): Promise<ImportJobView> {
   // Re-validate against the current books; refuse when anything is wrong now.
   const validated = await validateImport(companyId, jobId);
@@ -1161,7 +1165,7 @@ export async function commitImport(
         result = await commitAccounts(companyId, rows);
         break;
       case "trial_balance": {
-        const r = await commitTrialBalance(companyId, job, rows, userId);
+        const r = await commitTrialBalance(companyId, job, rows, userId, opts.beforeOpeningWrite);
         journalEntryId = r.entryId;
         result = r;
         break;
@@ -1242,7 +1246,8 @@ async function commitTrialBalance(
   companyId: string,
   job: JobRow,
   rows: Array<Record<string, unknown>>,
-  userId: string
+  userId: string,
+  beforeWrite?: (tx: LedgerTx) => Promise<void>
 ) {
   const mode = job.ar_ap_mode ?? "balance";
   const inventoryIds = await inventoryAccountIds(companyId);
@@ -1358,6 +1363,7 @@ async function commitTrialBalance(
   // the transaction under the base key's lock so two concurrent commits collide on the same key.
   const baseKey = `import:opening-balance:${companyId}`;
   return withLedgerTx(async (tx) => {
+    await beforeWrite?.(tx);
     await lockIdempotencyKey(tx, companyId, baseKey);
     const [reversedCount] = await txRows<{ n: string }>(
       tx,

@@ -7,7 +7,7 @@
  * Kept apart from part 2 because a connection churned by injected errors makes PGlite (the
  * fallback database) refuse a named prepared statement the reporting reads re-prepare.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 import { dubaiToday } from "../helpers/dates";
 
@@ -285,6 +285,69 @@ describe("B3 hardening: stuck batches", () => {
     const swept = await recoverStaleBatches();
     expect(swept.recovered).toBeGreaterThanOrEqual(1);
     expect((await t.as.get(`${mig(t)}/${id}`)).body.status).toBe("approved");
+    await expectPrePostBooks(t);
+  }, 600_000);
+});
+
+describe("B3 hardening: claim fencing", () => {
+  it("a poster whose claim was reclaimed mid-post aborts without writing further; recovery leaves nothing orphaned", async () => {
+    const t = await h.createTenant({ name: "B3HardFence" });
+    const f = sampleFiles((await bankGl(t)).code);
+    await t.as.post(`${base(t)}/customer-contacts`, { name: f.names.customer });
+    const id = await approvedBatch(t, f);
+
+    // Between the invoice step and the payment step a recovery run takes the claim over (it
+    // bumps the attempt, the fencing token). The poster must notice before its next write.
+    const { storage } = await import("../../server/storage");
+    const original = storage.getPostedMigrationKeys.bind(storage);
+    let reclaimed = false;
+    const spy = vi.spyOn(storage, "getPostedMigrationKeys").mockImplementation(async (...args) => {
+      const out = await original(...args);
+      if (!reclaimed) {
+        const live = await h.sql(
+          `SELECT 1 FROM invoices WHERE company_id = $1 AND status <> 'void'`,
+          [t.company.id]
+        );
+        if (live.length) {
+          reclaimed = true;
+          await h.sql(`UPDATE migration_batches SET attempt = attempt + 1 WHERE id = $1`, [id]);
+        }
+      }
+      return out;
+    });
+    let lost;
+    try {
+      lost = await t.as.post(`${mig(t)}/${id}/post`);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(reclaimed).toBe(true);
+    expect(lost.status, lost.text).toBe(409);
+    expect(lost.body.code).toBe("MIGRATION_CLAIM_LOST");
+    // The poster wrote no payment, did not release the batch and did not audit it as posted.
+    const pays = await h.sql(`SELECT 1 FROM invoice_payments WHERE company_id = $1`, [
+      t.company.id,
+    ]);
+    expect(pays).toHaveLength(0);
+    const row = await h.sql<{ status: string }>(
+      `SELECT status FROM migration_batches WHERE id = $1`,
+      [id]
+    );
+    expect(row[0].status).toBe("posting");
+    const audited = await h.sql(
+      `SELECT 1 FROM audit_logs WHERE action = 'migration_batch.posted' AND resource_id = $1`,
+      [id]
+    );
+    expect(audited).toHaveLength(0);
+
+    // The recoverer owns the batch: it unwinds everything the poster committed.
+    await h.sql(
+      `UPDATE migration_batches SET claimed_at = now() - interval '2 hours' WHERE id = $1`,
+      [id]
+    );
+    const rec = await t.as.post(`${mig(t)}/${id}/recover`);
+    expect(rec.status, rec.text).toBe(200);
+    expect(rec.body.status).toBe("approved");
     await expectPrePostBooks(t);
   }, 600_000);
 });

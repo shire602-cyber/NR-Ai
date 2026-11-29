@@ -1130,6 +1130,8 @@
   "serverErrors.MIGRATION_CONTROL_TOTAL_MISMATCH": "Correct the file or the signed control totals. The computed totals differ from the signed controls.",
   "serverErrors.MIGRATION_OWNER_APPROVAL_REQUIRED": "Ask the company owner to approve. Only the owner can approve a migration.",
   "serverErrors.MIGRATION_APPROVER_IS_FIRM_STAFF": "Firm staff cannot approve a client's migration. Ask the client's own owner to approve.",
+  "serverErrors.MIGRATION_CLAIM_LOST": "This posting was taken over by a recovery run and stopped. Check the batch status and post again if needed.",
+  "serverErrors.IMPORT_FILE_NAME_RESERVED": "This file name is reserved for migration batches. Rename the file and try again.",
   "serverErrors.MIGRATION_ROW_NOT_FOUND": "Refresh the row list. This row is not in the migration.",
   "serverErrors.MIGRATION_ROW_NOT_UNRESOLVED": "Refresh the row list. This row cannot be changed this way.",
   "serverErrors.MIGRATION_RESOLUTION_INVALID": "Choose one of the offered actions. This one does not fit the problem with the row.",

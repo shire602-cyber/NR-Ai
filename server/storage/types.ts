@@ -987,7 +987,8 @@ export interface IStorage {
     batchId: string,
     fromStatuses: readonly string[] | null,
     patch: Partial<MigrationBatch>,
-    tx?: LedgerTx
+    tx?: LedgerTx,
+    attempt?: number
   ): Promise<MigrationBatch | undefined>;
   reclaimStaleMigrationBatch(
     companyId: string,

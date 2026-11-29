@@ -1130,6 +1130,8 @@
   "serverErrors.MIGRATION_CONTROL_TOTAL_MISMATCH": "صحّح الملف أو إجماليات الرقابة الموقّعة، فالإجماليات المحسوبة تختلف عنها.",
   "serverErrors.MIGRATION_OWNER_APPROVAL_REQUIRED": "اطلب من مالك الشركة الاعتماد، فالمالك وحده يستطيع اعتماد الترحيل.",
   "serverErrors.MIGRATION_APPROVER_IS_FIRM_STAFF": "لا يستطيع موظفو المكتب اعتماد ترحيل بيانات العميل. اطلب من مالك الشركة لدى العميل الاعتماد.",
+  "serverErrors.MIGRATION_CLAIM_LOST": "تم إيقاف هذا الترحيل لأن عملية استرداد تولّت الدفعة. تحقق من حالة الدفعة وأعد الترحيل عند الحاجة.",
+  "serverErrors.IMPORT_FILE_NAME_RESERVED": "اسم الملف هذا محجوز لدفعات الترحيل. غيّر اسم الملف وحاول مرة أخرى.",
   "serverErrors.MIGRATION_ROW_NOT_FOUND": "حدّث قائمة الصفوف، فهذا الصف غير موجود في الترحيل.",
   "serverErrors.MIGRATION_ROW_NOT_UNRESOLVED": "حدّث قائمة الصفوف، فلا يمكن تغيير هذا الصف بهذه الطريقة.",
   "serverErrors.MIGRATION_RESOLUTION_INVALID": "اختر أحد الإجراءات المعروضة، فهذا الإجراء لا يناسب مشكلة الصف.",

@@ -59,12 +59,16 @@ export class MigrationFactoryStorage extends FirmStorage {
     batchId: string,
     fromStatuses: readonly string[] | null,
     patch: Partial<MigrationBatch>,
-    tx: LedgerTx = db
+    tx: LedgerTx = db,
+    attempt?: number
   ): Promise<MigrationBatch | undefined> {
     const conditions = [
       eq(migrationBatches.id, batchId),
       eq(migrationBatches.companyId, companyId),
     ];
+    // The claim's fencing token: a reclaim bumps `attempt`, so a poster that lost its claim
+    // matches no row here.
+    if (attempt !== undefined) conditions.push(eq(migrationBatches.attempt, attempt));
     if (fromStatuses) conditions.push(inArray(migrationBatches.status, [...fromStatuses]));
     const [row] = await tx
       .update(migrationBatches)
@@ -86,7 +90,11 @@ export class MigrationFactoryStorage extends FirmStorage {
   ): Promise<MigrationBatch | undefined> {
     const [row] = await db
       .update(migrationBatches)
-      .set({ claimedAt: new Date(), updatedAt: new Date() })
+      .set({
+        claimedAt: new Date(),
+        updatedAt: new Date(),
+        attempt: sql`${migrationBatches.attempt} + 1`,
+      })
       .where(
         and(
           eq(migrationBatches.id, batchId),

@@ -4,7 +4,7 @@
  * eligibility. Part 1 (failure injection and recovery) is
  * b3-migration-factory-failures.test.ts.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 import { dubaiToday } from "../helpers/dates";
 
@@ -251,6 +251,70 @@ describe("B3 hardening: reversal", () => {
     expect(live).toHaveLength(2);
   }, 600_000);
 
+  it("is refused whole when an imported invoice has a credit note", async () => {
+    const t = await h.createTenant({ name: "B3HardCredit" });
+    const f = sampleFiles((await bankGl(t)).code);
+    await t.as.post(`${base(t)}/customer-contacts`, { name: f.names.customer });
+    const id = await approvedBatch(t, f);
+    await postOk(t, id);
+    const [inv] = await h.sql<{ id: string }>(
+      `SELECT id FROM invoices WHERE company_id = $1 AND number = 'INV-1001'`,
+      [t.company.id]
+    );
+    const [je] = await h.sql<{ id: string }>(
+      `SELECT id FROM journal_entries WHERE company_id = $1 LIMIT 1`,
+      [t.company.id]
+    );
+    await h.sql(
+      `INSERT INTO credit_notes (company_id, number, customer_name, invoice_id, date, total, status, journal_entry_id)
+       VALUES ($1, 'CN-B3-1', 'Gulf Retail LLC', $2, now(), 100, 'issued', $3)`,
+      [t.company.id, inv.id, je.id]
+    );
+    const before = await netByCode(t);
+    const refused = await t.as.post(`${mig(t)}/${id}/reverse`, { reason: "Wrong file" });
+    expect(refused.status, refused.text).toBe(409);
+    expect(refused.body.code).toBe("MIGRATION_UNWIND_BLOCKED");
+    expect(JSON.stringify(refused.body)).toContain("invoice_credits");
+    expect(await netByCode(t)).toEqual(before);
+    expect((await t.as.get(`${mig(t)}/${id}`)).body.status).toBe("posted");
+    const live = await h.sql(`SELECT 1 FROM invoices WHERE company_id = $1 AND status <> 'void'`, [
+      t.company.id,
+    ]);
+    expect(live).toHaveLength(2);
+  }, 600_000);
+
+  it("is refused for stock that moved since the batch and for a lock on any date it posts on", async () => {
+    const t = await h.createTenant({ name: "B3HardStockLock" });
+    const f = sampleFiles((await bankGl(t)).code);
+    await t.as.post(`${base(t)}/customer-contacts`, { name: f.names.customer });
+    const id = await approvedBatch(t, f);
+    await postOk(t, id);
+    const before = await netByCode(t);
+    // A lock earlier than the cut-over still covers the invoice and bill dates the unwind posts on.
+    await h.sql(
+      `INSERT INTO month_end_close (company_id, period_end, status, lock_type, lock_scope)
+       VALUES ($1, $2, 'locked', 'hard', 'through')`,
+      [t.company.id, addDays(INVOICE_DATE, 1)]
+    );
+    const locked = await t.as.post(`${mig(t)}/${id}/reverse`, { reason: "Wrong file" });
+    expect(locked.status, locked.text).toBe(409);
+    expect(JSON.stringify(locked.body)).toContain("period_locked");
+    await h.sql(`DELETE FROM month_end_close WHERE company_id = $1`, [t.company.id]);
+
+    const [p] = await h.sql<{ id: string }>(`SELECT id FROM products WHERE company_id = $1`, [
+      t.company.id,
+    ]);
+    await h.sql(
+      `INSERT INTO inventory_movements (product_id, company_id, type, quantity) VALUES ($1, $2, 'adjustment', -1)`,
+      [p.id, t.company.id]
+    );
+    const moved = await t.as.post(`${mig(t)}/${id}/reverse`, { reason: "Wrong file" });
+    expect(moved.status, moved.text).toBe(409);
+    expect(JSON.stringify(moved.body)).toContain("stock_moved");
+    expect(await netByCode(t)).toEqual(before);
+    expect((await t.as.get(`${mig(t)}/${id}`)).body.status).toBe("posted");
+  }, 600_000);
+
   it("a reversed batch can be redone under the real invoice and bill numbers", async () => {
     const t = await h.createTenant({ name: "B3HardRedo" });
     const f = sampleFiles((await bankGl(t)).code);
@@ -300,6 +364,52 @@ describe("B3 hardening: sign-off and owner", () => {
     const done = await t.as.post(`${mig(t)}/${id}/complete`, { actualHours: 3, waitHours: 1 });
     expect(done.status, done.text).toBe(200);
     expect(done.body.tieOut.ok, JSON.stringify(done.body.tieOut)).toBe(true);
+  }, 600_000);
+
+  it("a non-batch receipt dated before the last batch payment does not fail sign-off", async () => {
+    const t = await h.createTenant({ name: "B3HardReceipt" });
+    const bank = await bankGl(t);
+    const f = sampleFiles(bank.code);
+    await t.as.post(`${base(t)}/customer-contacts`, { name: f.names.customer });
+    const id = await approvedBatch(t, f);
+    await postOk(t, id);
+    const [inv] = await h.sql<{ id: string }>(
+      `SELECT id FROM invoices WHERE company_id = $1 AND number = 'INV-1001'`,
+      [t.company.id]
+    );
+    // The batch's last payment is dated cut-over + 30; this ordinary receipt is dated earlier.
+    const pay = await t.as.post(`${base(t)}/invoices/${inv.id}/payments`, {
+      amount: 100,
+      date: addDays(CUT_OVER, 5),
+      method: "bank_transfer",
+      paymentAccountId: bank.id,
+    });
+    expect(pay.status, pay.text).toBeLessThan(300);
+    const done = await t.as.post(`${mig(t)}/${id}/complete`, { actualHours: 3, waitHours: 1 });
+    expect(done.status, done.text).toBe(200);
+    expect(done.body.tieOut.ok, JSON.stringify(done.body.tieOut)).toBe(true);
+  }, 600_000);
+
+  it("the public import route refuses the batch file-name prefix; the claim timeout has a floor", async () => {
+    const t = await h.createTenant({ name: "B3HardReserved" });
+    const r = await t.as.post(`${base(t)}/imports/preview`, {
+      kind: "customers",
+      sourceSystem: "generic",
+      csv: "name\nAcme",
+      fileName: "migration-batch-00000000-0000-4000-8000-000000000000",
+    });
+    expect(r.status, r.text).toBe(422);
+    expect(r.body.code).toBe("IMPORT_FILE_NAME_RESERVED");
+
+    const { claimTimeoutMs } = await import("../../server/services/migration-factory/posting");
+    vi.stubEnv("MIGRATION_CLAIM_TIMEOUT_MS", "1000");
+    try {
+      expect(claimTimeoutMs()).toBe(1000); // NODE_ENV=test may go below the floor
+      vi.stubEnv("NODE_ENV", "production");
+      expect(claimTimeoutMs()).toBe(60_000);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   }, 600_000);
 
   it("the implementation owner must belong to the company or be assigned to it, with 404-style answers", async () => {

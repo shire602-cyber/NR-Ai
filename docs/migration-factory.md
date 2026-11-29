@@ -269,3 +269,29 @@ controls, validate, draft, approve, post, tie_out, signoff. Copy is in
 - UI (the checklist and rows are API only).
 - Control accounts other than A/R, A/P and inventory (VAT, payroll, GRNI) in a trial balance are
   refused when posting by the existing import validator; the batch then unwinds.
+
+## Claim fencing, unwind guards and known gaps
+
+- **Claim fencing.** A posting holds a claim on the batch (`status = posting`, `claimed_at`, and the
+  `attempt` counter as fencing token). Every write transaction (each stock row, each imported
+  document, the opening-balance journal, each payment) first runs a heartbeat `UPDATE` that matches
+  only `status = posting` and the poster's `attempt`; a recovery reclaim bumps `attempt`, so a poster
+  that lost its claim fails with `MIGRATION_CLAIM_LOST` (409), writes nothing further and does not
+  unwind (the recoverer owns the batch). The final release to `posted` is fenced the same way, and
+  `posted` is audited only when it succeeds. `MIGRATION_CLAIM_TIMEOUT_MS` is floored at 60 s outside
+  `NODE_ENV=test`.
+- **Tie-out errors.** If the tie-out cannot be computed after every step succeeded, the batch is
+  `posted` with `lastErrorCode` set and an empty failing tie-out; sign-off recomputes it.
+- **Unwind guards** mirror the void paths: invoice payments, credit notes and applied credits (the
+  settlement rule), an e-invoice submission in flight, an asset-disposal invoice, bill payments and
+  a non-voidable bill status, stock moved since the batch, and a locked period on any date the unwind
+  posts on (cut-over, invoice, bill and payment dates). Only `PERIOD_LOCKED` counts as a lock.
+- **Import job link.** Import jobs are linked to a batch by the file name `migration-batch-<id>`;
+  the public import route refuses that prefix (`IMPORT_FILE_NAME_RESERVED`).
+- **Known gap: opening gratuity.** The opening trial-balance commit also books the employees'
+  opening end-of-service provision (`syncOpeningGratuity`, source `opening_balance`, source id the
+  company id). A batch reversal does not reverse it. It cannot be unwound safely through the kernel
+  today: the entries are keyed by the company, so a source-wide reversal would also undo gratuity
+  booked from the employee form, and a voided entry would be replayed for the same idempotency key
+  when the batch is posted again. It needs its own reversal seam in payroll; until then, review
+  2036 against the employee records after a reversal.
