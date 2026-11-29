@@ -13,9 +13,13 @@
  *  - Outstanding amount = total - paidAmount. We compute paidAmount from the
  *    invoice_payments rows passed in, not from any cached field, so partial
  *    payments are reflected immediately.
- *  - "Days overdue" uses calendar days (UTC midnight) so we don't get the
- *    classic "47.9 days" off-by-one when the server runs at 00:30 UAE time.
+ *  - "Days overdue" and the frequency throttle use Dubai calendar days (a due date is a business
+ *    day, `calendarDateKey`; a send time is a real instant, `uaeToday`) so we don't get the
+ *    classic "47.9 days" off-by-one when the server runs at 00:30 UAE time, and a due day is
+ *    not overdue until the Dubai day after it.
  */
+
+import { calendarDateKey, uaeToday } from "../../shared/uae-date";
 
 export type ChaseLevel = 1 | 2 | 3 | 4;
 export type ChaseLanguage = "en" | "ar";
@@ -85,11 +89,29 @@ const CHASEABLE_INVOICE_STATUSES = new Set(["sent", "posted", "partial"]);
 
 // ─── Aging ───────────────────────────────────────────────────────────────────
 
-/** UTC-midnight days between two dates. Negative result = future. */
-export function daysBetween(from: Date, to: Date): number {
-  const a = Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate());
-  const b = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
-  return Math.floor((b - a) / 86_400_000);
+function dayNumber(isoDay: string): number {
+  return Date.parse(`${isoDay}T00:00:00Z`) / 86_400_000;
+}
+
+/**
+ * Whole Dubai calendar days from the business date `due` to the instant `now` (negative =
+ * future). A due date stored at UTC midnight or at 20:00Z the day before is the same Dubai
+ * day (`calendarDateKey`), the rule the aging buckets and `overdueDaysFor` use. Returns 0 for
+ * an invalid date.
+ */
+export function daysBetween(due: Date, now: Date): number {
+  return daysBetweenKeys(calendarDateKey(due), uaeToday(now));
+}
+
+/** Whole Dubai calendar days from one real instant (a send or payment time) to another. */
+export function instantDaysBetween(from: Date, to: Date): number {
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return 0;
+  return daysBetweenKeys(uaeToday(from), uaeToday(to));
+}
+
+function daysBetweenKeys(fromDay: string, toDay: string): number {
+  if (!fromDay || !toDay) return 0;
+  return Math.round(dayNumber(toDay) - dayNumber(fromDay));
 }
 
 export function calculateDaysOverdue(
@@ -213,7 +235,7 @@ export function isFrequencyEligible(
   if (!lastChasedAt) return true;
   const last = typeof lastChasedAt === "string" ? new Date(lastChasedAt) : lastChasedAt;
   if (Number.isNaN(last.getTime())) return true;
-  const elapsed = daysBetween(last, now);
+  const elapsed = instantDaysBetween(last, now);
   return elapsed >= Math.max(0, frequencyDays);
 }
 
@@ -238,8 +260,8 @@ export function contextForInvoice(
 ): RenderContext {
   const inv = row.invoice;
   const customerName = contact?.name?.trim() || inv.customerName || "Customer";
-  const due = inv.dueDate ? new Date(inv.dueDate) : null;
-  const dueStr = due && !Number.isNaN(due.getTime()) ? due.toISOString().slice(0, 10) : "—";
+  // The business day as written (a due date stored at 20:00Z the day before reads as its Dubai day).
+  const dueStr = (inv.dueDate && calendarDateKey(inv.dueDate)) || "—";
   return {
     customerName,
     invoiceNumber: inv.number,
@@ -388,7 +410,7 @@ export function computeEffectiveness(chases: EffectivenessChase[]): Effectivenes
     paidAfterChase += 1;
     const sent = typeof c.sentAt === "string" ? new Date(c.sentAt) : c.sentAt;
     const paid = typeof c.paidAt === "string" ? new Date(c.paidAt) : c.paidAt;
-    const days = daysBetween(sent, paid);
+    const days = instantDaysBetween(sent, paid);
     if (days >= 0) {
       daysSum += days;
       daysCount += 1;

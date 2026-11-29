@@ -88,8 +88,7 @@ describe("QUOTE-DUBAI-DAY: quote expiry on the Dubai day", () => {
 describe("QUOTE-DUBAI-DAY: value-ops upcoming window", () => {
   it("includes Dubai today + 30 days and excludes the day after, whichever way it is stored", async () => {
     const t = await h.createTenant({ emailVerified: true });
-    const { upcomingCalendarPredicate } =
-      await import("../../server/services/firm-value-ops.service");
+    const { uaeOverdueCutoff, uaeUpcomingWindowEnd } = await import("../../server/utils/date");
     const { complianceCalendar } = await import("../../shared/schema");
     const { db } = await import("../../server/db");
     const { and, eq, sql } = await import("drizzle-orm");
@@ -113,7 +112,7 @@ describe("QUOTE-DUBAI-DAY: value-ops upcoming window", () => {
       .where(
         and(
           eq(complianceCalendar.companyId, t.company.id),
-          sql`${upcomingCalendarPredicate(new Date(MID_DAY_DUBAI))}`
+          sql`${complianceCalendar.status} = 'upcoming' and ${complianceCalendar.eventDate} >= ${uaeOverdueCutoff(new Date(MID_DAY_DUBAI))} and ${complianceCalendar.eventDate} < ${uaeUpcomingWindowEnd(new Date(MID_DAY_DUBAI), 30)}`
         )
       );
     expect(rows.map((r: { description: string }) => r.description).sort()).toEqual([

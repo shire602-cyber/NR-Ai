@@ -37,6 +37,7 @@ import { apiUrl } from "@/lib/api";
 import { DateText } from "@/components/documents/DateText";
 import { formatDate } from "@/lib/format-date";
 import { overdueDaysFor } from "@/lib/invoice-overdue";
+import { isQuoteExpired } from "@/lib/quote-expiry";
 import { customerEInvoiceLabel, type CustomerEInvoiceOutcome } from "@/lib/einvoice-outcome";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 
@@ -93,6 +94,7 @@ interface PortalQuote {
   id: string;
   number: string;
   date: string;
+  expiryDate?: string | null;
   currency: string;
   total: number;
   status: string;
@@ -802,7 +804,7 @@ function PortalHome({ token }: { token: string | null }) {
                   />
                 ) : (
                   <>
-                    {quotes.some((q) => q.status === "sent") && (
+                    {quotes.some((q) => q.status === "sent" && !isQuoteExpired(q.expiryDate)) && (
                       <div className="max-w-sm space-y-1.5">
                         <Label htmlFor="signer">
                           <T k="portal.doc.signer" />
@@ -830,7 +832,7 @@ function PortalHome({ token }: { token: string | null }) {
                               <DateText value={q.date} locale={locale} />
                             </p>
                           </div>
-                          {q.status === "sent" ? (
+                          {q.status === "sent" && !isQuoteExpired(q.expiryDate) ? (
                             <div className="flex gap-2">
                               <Button
                                 size="sm"
@@ -856,7 +858,11 @@ function PortalHome({ token }: { token: string | null }) {
                                   : "neutral"
                               }
                             >
-                              <T k={`portal.quoteStatus.${q.status}`} />
+                              <T
+                                k={`portal.quoteStatus.${
+                                  q.status === "sent" ? "expired" : q.status
+                                }`}
+                              />
                             </StatusBadge>
                           )}
                         </li>

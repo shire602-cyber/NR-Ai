@@ -8,7 +8,7 @@
 
 import { and, asc, desc, eq, gte, lte, ne, sql } from "drizzle-orm";
 import { db } from "../db";
-import { calendarDateKey } from "@shared/uae-date";
+import { calendarDateKey, uaeToday } from "@shared/uae-date";
 import {
   documentRequirements,
   documentChases,
@@ -49,14 +49,27 @@ const ESCALATION_THRESHOLDS: Array<{ daysOverdue: number; level: ChaseLevel }> =
  * counted a due day overdue from 04:00 Dubai.
  */
 export function daysBetween(a: Date, b: Date): number {
-  const start = Date.parse(calendarDateKey(a));
-  const end = Date.parse(calendarDateKey(b));
+  return dayKeyDiff(calendarDateKey(a), calendarDateKey(b));
+}
+
+/**
+ * Same, for real instants (a send time, "now"): the Dubai day of the instant (`uaeToday`), not
+ * `calendarDateKey`, which would read an instant at 23:59:59Z as the UTC day.
+ */
+function instantDaysBetween(a: Date, b: Date): number {
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return 0;
+  return dayKeyDiff(uaeToday(a), uaeToday(b));
+}
+
+function dayKeyDiff(fromDay: string, toDay: string): number {
+  const start = Date.parse(fromDay);
+  const end = Date.parse(toDay);
   if (Number.isNaN(start) || Number.isNaN(end)) return 0;
   return Math.round((end - start) / MS_PER_DAY);
 }
 
 export function daysUntil(target: Date | string, now: Date = new Date()): number {
-  return daysBetween(now, new Date(target));
+  return dayKeyDiff(uaeToday(now), calendarDateKey(new Date(target)));
 }
 
 // Detect missing documents from a set of required + uploaded items.
@@ -84,7 +97,7 @@ export function detectMissingDocuments(
   for (const r of requirements) {
     if (r.status === "received" || r.status === "waived" || r.receivedAt) continue;
     const due = new Date(r.dueDate);
-    const overdueDays = daysBetween(due, now);
+    const overdueDays = dayKeyDiff(calendarDateKey(due), uaeToday(now));
     out.push({
       id: r.id,
       documentType: r.documentType,
@@ -163,7 +176,7 @@ export function shouldChaseNow(
   if (dueOffsets.length === 0) return false;
   if (!lastChase) return true;
   // Don't re-send within 24h of the last chase regardless of offset.
-  const sinceLast = daysBetween(new Date(lastChase.sentAt), now);
+  const sinceLast = instantDaysBetween(new Date(lastChase.sentAt), now);
   return sinceLast >= 1;
 }
 

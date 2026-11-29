@@ -88,6 +88,7 @@
   "portal.quoteStatus.declined": "مرفوض",
   "portal.quoteStatus.converted": "تمت فوترته",
   "portal.quoteStatus.sent": "بانتظار ردكم",
+  "portal.quoteStatus.expired": "منتهي الصلاحية",
   "portal.quotes": "عروض الأسعار",
   "portal.reference": "المرجع",
   "portal.requiresExternal": "المزود غير مُعد",
