@@ -240,8 +240,12 @@ describe("T-002 scheduled report delivery tick", () => {
     );
     expect(attachments.map((a) => a.filename.split(".").pop()).sort()).toEqual(["pdf", "xlsx"]);
     expect(attachments.every((a) => a.size_bytes > 1000)).toBe(true);
-    // The scan covers every tenant in the shared DB; count only this tenant's sends.
-    const mine = send.mock.calls.filter(([m]) => JSON.stringify(m).includes(t.email.toLowerCase()));
+    // The scan covers every tenant in the shared DB, and the same address also receives other
+    // mail (account/notification rows drained on the same tick); count only this run's report
+    // row, identified by its outbox id.
+    const mine = send.mock.calls.filter(
+      ([m]) => (m as { outboxId?: string }).outboxId === outbox[0].id
+    );
     expect(mine).toHaveLength(1);
   });
 
