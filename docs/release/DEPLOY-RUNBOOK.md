@@ -448,10 +448,12 @@ guards the record and fails if a root `railway.json` or `railway.toml` reappears
 | Replicas            | 1                                         | 1                      | Settings > Deploy  |
 | Pre-deploy command  | `node dist/migrate.js`                    | `node dist/migrate.js` | Settings > Deploy  |
 | Start command       | `node --enable-source-maps dist/index.js` | same                   | Settings > Deploy  |
-| Healthcheck path    | `/health/live`                            | `/health/live`         | Settings > Deploy  |
+| Healthcheck path    | `/health/ready`                           | `/health/ready`         | Settings > Deploy  |
 | Healthcheck timeout | 300 s                                     | 300 s                  | Settings > Deploy  |
 | Restart policy      | On Failure, 10 retries                    | On Failure, 10 retries | Settings > Deploy  |
 | Serverless (sleep)  | Off                                       | On                     | Settings > Deploy  |
+
+The healthcheck path is `/health/ready` because it pings the database: a deploy whose database is unreachable never takes traffic. `/health/live` stays the liveness probe for external monitoring.
 
 ### One-time cutover from railway.json (2026-11)
 
