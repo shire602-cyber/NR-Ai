@@ -120,16 +120,14 @@ describe("T-026 AI GL posting guard rails", () => {
 
     for (const action of ["accept", "reject"] as const) {
       const r = await b.as.post(`${base(b)}/ai-gl/queue/${item.id}/${action}`, {});
-      // QUEUE_ITEM_NOT_FOUND (autonomous-gl.service.ts:740); the route maps it to 400
-      // (ai-gl.routes.ts:108), never a 2xx and never a 403 that would confirm the row exists.
-      expect(r.status, r.text).not.toBe(403);
-      expect(r.status, r.text).toBeGreaterThanOrEqual(400);
+      // Another tenant's row is a 404 (QUEUE_ITEM_NOT_FOUND), never a 2xx or a 403.
+      expect(r.status, r.text).toBe(404);
       expect(r.body.code).toBe("QUEUE_ITEM_NOT_FOUND");
     }
     const correct = await b.as.post(`${base(b)}/ai-gl/queue/${item.id}/correct`, {
       accountId: (await accountByCode(b, "5000")).id,
     });
-    expect(correct.status, correct.text).toBeGreaterThanOrEqual(400);
+    expect(correct.status, correct.text).toBe(404);
     expect(correct.body.code).toBe("QUEUE_ITEM_NOT_FOUND");
 
     expect(await queueRow(item.id)).toEqual(before);

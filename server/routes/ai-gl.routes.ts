@@ -21,6 +21,12 @@ import { describeCategorisationReason } from "../../shared/server-copy";
 
 const log = createLogger("ai-gl-routes");
 
+// Another company's queue item is indistinguishable from a missing one: 404, never 400/403.
+// processUserFeedback already loads the item scoped to the caller's company.
+function feedbackFailureStatus(code: string | undefined): number {
+  return code === "QUEUE_ITEM_NOT_FOUND" ? 404 : 400;
+}
+
 export function registerAIGLRoutes(app: Express) {
   const aiLimiter = buildLimiter("ai-gl-routes", limiterProfiles.ai);
 
@@ -105,7 +111,9 @@ export function registerAIGLRoutes(app: Express) {
 
       const result = await processUserFeedback(id, "accept", userId, undefined, companyId);
       if (!result.success) {
-        return res.status(400).json({ code: result.code, message: result.message });
+        return res
+          .status(feedbackFailureStatus(result.code))
+          .json({ code: result.code, message: result.message });
       }
 
       res.json({ message: result.message });
@@ -134,7 +142,9 @@ export function registerAIGLRoutes(app: Express) {
 
       const result = await processUserFeedback(id, "reject", userId, undefined, companyId);
       if (!result.success) {
-        return res.status(400).json({ code: result.code, message: result.message });
+        return res
+          .status(feedbackFailureStatus(result.code))
+          .json({ code: result.code, message: result.message });
       }
 
       res.json({ message: result.message });
@@ -172,7 +182,9 @@ export function registerAIGLRoutes(app: Express) {
 
       const result = await processUserFeedback(id, "correct", userId, accountId, companyId);
       if (!result.success) {
-        return res.status(400).json({ code: result.code, message: result.message });
+        return res
+          .status(feedbackFailureStatus(result.code))
+          .json({ code: result.code, message: result.message });
       }
 
       res.json({ message: result.message });
