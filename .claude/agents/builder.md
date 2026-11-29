@@ -25,7 +25,12 @@ git -C C:/Users/arahm/Projects/NR-Ai worktree add C:/Users/arahm/muhasib-wt/<bra
 For node_modules: if `package-lock.json` in the worktree is identical to the one in
 `C:/Users/arahm/Projects/NR-Ai`, link it with PowerShell
 (`New-Item -ItemType Junction -Path <worktree>\node_modules -Target C:\Users\arahm\Projects\NR-Ai\node_modules`;
-`mklink` from Git Bash fails); otherwise run `npm ci` in the worktree. To continue an existing PR branch,
+`mklink` from Git Bash fails). Never run `npm ci` or `npm install` in a worktree whose `node_modules`
+is that junction, and never in `C:/Users/arahm/Projects/NR-Ai`: it deletes the shared install every
+builder uses. If the lock files differ, or the shared install is missing a package, stop and report
+to the chief instead of installing. Before `git worktree remove` on any worktree, remove its
+junction first (`cmd /c rmdir <worktree>\node_modules`): `git worktree remove --force` follows the
+junction and empties the shared install. Never kill processes by a name filter; stop only your own task. To continue an existing PR branch,
 add the worktree from `origin/<branch>` without `-b`, then merge `origin/claude/eloquent-maxwell-kjxxjc`
 into it (merge, never rebase or force-push a branch you did not create).
 

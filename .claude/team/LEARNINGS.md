@@ -8,8 +8,11 @@ practical, non-obvious things that rules don't say.
 ## Build and checks
 
 - 2026-11-29: node_modules junction: PowerShell `New-Item -ItemType Junction -Path <wt>\node_modules -Target C:\Users\arahm\Projects\NR-Ai\node_modules`; `mklink /J` from Git Bash fails.
+- 2026-11-29: `git worktree remove --force` on a worktree whose node_modules is a junction empties the shared install; `cmd /c rmdir <wt>\node_modules` first. `npx tsc` printing "not the tsc command" means typescript is missing, not a clean typecheck.
+- 2026-11-29: Never run npm ci over the node_modules junction or in the owner checkout, and never kill processes by a name filter (kill only your own task id); if the shared install looks broken, stop and tell the chief. Check node_modules/.bin and vitest exist before relying on the junction.
 - 2026-11-29: GitHub API often 504s/TLS-times-out; `gh pr create`/push may have succeeded anyway, so check `gh pr list --head <branch>` before retrying.
 - 2026-11-29: `git push` can take >2 min (pre-push hook); run it in the background and verify with `git ls-remote`. If `git worktree add -b` leaves only a branch, run `git worktree add <path> <branch>`.
+- 2026-11-29: server/app.ts (not server/index.ts) owns /api/version (VERCEL_GIT_COMMIT_SHA first) and /health/live, /health/ready (/readyz), /health. Railway settings are not in the repo.
 - 2026-11-29: Prettier reflows the big tables in docs/release/*.md; insert text there without running prettier on the file.
 - 2026-11-29: `npm run check` needs ~6 GB of heap (it sets `--max-old-space-size=6144`); don't run
   several in parallel worktrees on a small machine.
@@ -20,6 +23,7 @@ practical, non-obvious things that rules don't say.
   target `origin/claude/eloquent-maxwell-kjxxjc`, never the owner's local checkout (500+ commits behind).
 - 2026-11-29: PRs merge with merge commits (`gh pr merge --merge`). CI checks: Typecheck/Lint/Unit/
   Audit/Build/Bundle, DB harness, Browser E2E crawl, Boot gate, Self-hosting gate, GitGuardian.
+- 2026-11-29: To read or run scripts against the integration branch without a worktree: `git archive <ref> <paths> | tar -x -C <scratchpad>`. Frontend static checks are clean; audit onboarding fields against CompanySettings for data the wizard never collects.
 - 2026-11-29: In Git Bash, `git show <ref>:.github/...` fails on path conversion; use
   `git grep -n <pat> <ref> -- .github/workflows/ci.yml` or read the file in a worktree.
 
@@ -37,12 +41,14 @@ practical, non-obvious things that rules don't say.
 - 2026-11-29: reportCatalog `dataBasis` values are pinned in tests/unit/report-page-split.test.ts; correcting one means editing that pin.
 - 2026-11-29: form-harness query mocks record apiRequest calls only, not useQuery fetches; to test paging, key a fixture by the full URL (`?limit=50&offset=50`) and assert on rendered rows.
 - 2026-11-29: `gh pr create --body` with a multi-line PowerShell here-string containing quotes breaks; use `--body-file`.
+- 2026-11-29: The PGlite harness sets DB_POOL_MAX=1, so `pool.query` inside withLedgerTx self-deadlocks (10s connect timeout -> 500); use txRows(tx, ...) in tx code; a helper that takes tx must do every read through it (also pool starvation on real Postgres). When a storage precision widens, move fixtures so they still discriminate (non-zero VAT, still reaching the service check). A route DB test needs at least one real HTTP call, not only the service.
 - 2026-11-29: Run DB tests with `npm run test:db -- <files>` (config is tests/db/vitest.config.ts); PGlite takes about 110s for 2 files.
 - 2026-11-29: Query keys are often one URL string with the query string, so exact-key invalidation misses period variants; use a prefix predicate. Under load use `vitest --pool=threads` if forks time out. Switch locale in jsdom with `useI18n.getState().setLocale("ar")` inside act.
 - 2026-11-29: `prettier --check` can flag every file (e.g. phase.css) in a worktree because of CRLF; compare with the base or use `--end-of-line auto` before reformatting.
 - 2026-11-29: `createUser` lower-cases emails; assert stored emails against the lower-cased value.
 - 2026-11-29: A guard behind an early return (e.g. register with an existing email) is never reached through the route; test it by calling the service directly.
 - 2026-11-29: The local DB harness silently falls back to PGlite when Postgres refuses; tests then skip or crawl. A cold `receipt-ocr-routes` run can hit the 5s timeout; rerun with `--testTimeout=30000` before calling it a failure.
+- 2026-11-29: Run `npx tsc --noEmit` and vitest one after the other; together on a loaded machine the vitest worker pool times out.
 - 2026-11-29: `npm run check` prints nothing on success; redirect to a file and echo the exit code.
 - 2026-11-29: Avoid `python -` heredocs in shell commands on this Windows machine; they hang or
   break on quoting. Use the Write/Edit tools or node instead.
@@ -96,6 +102,8 @@ practical, non-obvious things that rules don't say.
 - 2026-11-29: A withheld money figure must be null/absent, never 0; trace every consumer (comparison rows, automation queue, exports, workspace pack) and relabel every header when rows change currency.
 - 2026-11-29: Read docs/release/GROWTH-RELEASE-LEDGER.md "Known gaps" before planning growth tickets. When auditing money rules, grep `sum(invoices.vatAmount)` across server/routes, not only server/tax; firm bulk tests pin status codes, not figures.
 - 2026-11-29: companyRolePolicy answers first on any route that names a companyId (403 named, 404 row id); a handler-level tenancy change is invisible to customers there. Tenancy tickets need a tests/db case on the real app. Arabic copy writes tanween as fathatan + alif (أولًا, not أولاً); tests/unit/step4-plan-states.test.ts enforces it. A useState initialiser that reads async data (company settings) freezes the fallback: use `override ?? computed(data)`.
+- 2026-11-29: companyRolePolicy skips the membership check for isAdmin and NRA firm roles (and in RBAC report/off), so handler hasCompanyAccess checks are the real gate for them; never call them unreachable or delete them.
+- 2026-11-29: server/services/socket.service.ts has its own JWT path; when auth changes, grep `jwt.verify` outside server/middleware/auth.ts. New operator signals go in the authenticated /health detail, never the anonymous body or readiness.
 - 2026-11-29: A status-code change must grep all of tests/db and tests/unit for the route path; older sweep tests (W1A-*, R20-*) pin the same behaviour.
 - 2026-11-29: A new customer-reachable error code needs en/ar copy in serverErrors.json (tests/unit/server-error-copy.test.ts [G3]); put it in the brief. Derive rounding tolerances (VAT x 21 is within 10 fils) instead of letting builders pick a round number.
 - 2026-11-29: Check both sides before sizing a gap (T-004 said the query takes no period; the server did, the client did not pass it). A basis caption is only as true as the catalog `dataBasis`: check it against the endpoint. Grep locale catalogs for a near-duplicate key before adding copy. `allowServerOwned: ["companyId"]` only lets the field through: confirm the handler checks access itself.
@@ -109,6 +117,7 @@ practical, non-obvious things that rules don't say.
 - 2026-11-29: Growth env vars (GROWTH_*) are documented in `.env.example` and docs/release/GROWTH-RELEASE-LEDGER.md; a ticket adding one must update both.
 - 2026-11-29: A builder reusing a branch whose PR already merged leaves commits in no open PR, and the old PR shows stale green CI. Before briefing "finish PR #n", check `gh pr view <n> --json state,headRefOid`.
 - 2026-11-29: AI GL queue routes return 400 (not 404) for another tenant's item; check the real status before asserting the tenancy rule in a test.
+- 2026-11-29: A flag like "verified" comes from the acting account or a server event, never from an email the caller typed; an idempotent "return existing row" must check the caller owns it. users.email_verified is set in verify-email, markOAuthLogin and portal-invite accept; derive from the column rather than hooking one path.
 - 2026-11-29: Referral conversion matches by `lower(referee_email)`; any path writing a referral for an unverified email is a reward-attribution vector.
 - 2026-11-29: Round 1 wasted 6 of 12 tickets on bugs already fixed: the codex audit PRs (#80-#88)
   and the launch/phase PRs were "failing" when written but fixed later (e.g. commit fbcb9e3c fixed
@@ -121,7 +130,7 @@ practical, non-obvious things that rules don't say.
 - 2026-11-29: Before adopting an old PR, check its `baseRefName` and whether the base already has
   its test file names; four "open" PRs had merged under other numbers.
 - 2026-11-29: An e2e script with no package.json or CI reference is not a gate; check ci.yml.
-- 2026-11-29: An idempotency-key hit is not proof of identity: an adopt path must find the item's live entry by source/source_id (every key generation, e.g. ai-gl:<id>:replaces:<draft>) and compare status and account; inject the failure after every ledger commit, not only the first.
+- 2026-11-29: An idempotency-key hit is not proof of identity: an adopt path must find the item's live entry by source/source_id (every key generation, e.g. ai-gl:<id>:replaces:<draft>) and compare status and account; inject the failure after every ledger commit, not only the first. Reversal entries share source/source_id; filter entry_kind = 'reversal'.
 - 2026-11-29: A merged PR number does not prove its last commits are on the base (pushed after merge); check `git merge-base --is-ancestor <commit> origin/<base>` before building on it.
-- 2026-11-29: A figure that could not be computed is null and shown as "-", never 0, and stays out of totals; type it `number | null` first so the compiler finds every use. VAT box 8/11 amounts include reverse charge and imports, so they are not sales/purchases; do arithmetic on `boxesFils`, `boxes` is display-only.
+- 2026-11-29: A figure that could not be computed is null and shown as "-", never 0, and stays out of totals (grep `?? 0` aggregates too); Reports 'amount at risk' sums assume AED, so a non-AED item carries no amount; type it `number | null` first so the compiler finds every use. VAT box 8/11 amounts include reverse charge and imports, so they are not sales/purchases; do arithmetic on `boxesFils`, `boxes` is display-only.
 - 2026-11-29: A new App.tsx route goes in shared/spa-paths.ts, tests/e2e/launch-routes.mjs (route group or skip list), client/src/lib/route-config.ts and the nav config. Arabic values need Arabic script even for brand names (transliterate).
