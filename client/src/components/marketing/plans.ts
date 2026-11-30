@@ -8,13 +8,13 @@
  */
 import {
   BILLING_CYCLES as SHARED_CYCLES,
-  EINVOICE_YEARLY_PRICE,
-  MANAGED_FROM_MONTHLY_PRICE,
+  einvoiceYearlyPrice,
+  managedFromMonthlyPrice,
   MANAGED_PLAN_ID,
   PLAN_DEFINITIONS,
   PRACTICE_PLAN_ID,
   UNLIMITED,
-  MAX_YEARLY_SAVING_PERCENT,
+  maxYearlySavingPercent,
   isPaidPlanId,
   yearlySavingAed,
   packageLimits,
@@ -108,7 +108,10 @@ export const PLANS: readonly Plan[] = [
   ...PLAN_DEFINITIONS.map(
     (p): Plan => ({
       id: p.id,
-      monthlyPrice: p.monthlyPrice,
+      // Live price (admin Pricing panel): read on use, never captured at import.
+      get monthlyPrice() {
+        return p.monthlyPrice;
+      },
       featured: p.featured,
       cta: p.cta,
       ...COPY[p.id],
@@ -117,7 +120,9 @@ export const PLANS: readonly Plan[] = [
   { id: PRACTICE_PLAN_ID, monthlyPrice: null, cta: "quote", ...COPY[PRACTICE_PLAN_ID] },
   {
     id: MANAGED_PLAN_ID,
-    monthlyPrice: MANAGED_FROM_MONTHLY_PRICE,
+    get monthlyPrice() {
+      return managedFromMonthlyPrice();
+    },
     priceFrom: true,
     cta: "quote",
     ...COPY[MANAGED_PLAN_ID],
@@ -131,15 +136,17 @@ export const PLANS: readonly Plan[] = [
  */
 export const EINVOICE_PACKAGE = {
   id: "einvoice" as const,
-  yearlyPrice: EINVOICE_YEARLY_PRICE,
+  get yearlyPrice() {
+    return einvoiceYearlyPrice();
+  },
   bulletKeys: [
     "marketing.prEinvoiceB1",
     "marketing.prEinvoiceB2",
     "marketing.prEinvoiceB3",
     "marketing.prEinvoiceB4",
     "marketing.prEinvoiceB5",
-  ],
-} as const;
+  ] as const,
+};
 
 /** A package with a published price and an online checkout. */
 export type PaidPlan = Plan & { id: PaidPlanId; monthlyPrice: number };
@@ -164,7 +171,7 @@ export function planPrice(plan: PaidPlan, cycle: BillingCycle): number {
  */
 export function displayPrice(plan: Plan, cycle: BillingCycle): number | null {
   if (plan.id === PRACTICE_PLAN_ID) return null;
-  if (plan.id === MANAGED_PLAN_ID) return MANAGED_FROM_MONTHLY_PRICE;
+  if (plan.id === MANAGED_PLAN_ID) return managedFromMonthlyPrice();
   return sharedPlanPrice(plan.id as PaidPlanId, cycle);
 }
 
@@ -179,7 +186,7 @@ export function yearlySaving(plan: PaidPlan): number {
 }
 
 /** Largest whole-percent saving when paying yearly, for the "save up to N%" note. */
-export const YEARLY_SAVE_PERCENT = MAX_YEARLY_SAVING_PERCENT;
+export const yearlySavePercent = (): number => maxYearlySavingPercent();
 
 // ── Comparison table ─────────────────────────────────────────────────────────────────────────
 

@@ -1,6 +1,5 @@
 import {
   BILLING_CYCLES,
-  CHECKOUT_PLAN_IDS,
   EINVOICE_LIMITS,
   EINVOICE_PLAN_ID,
   NO_PLAN_LIMITS,
@@ -21,6 +20,7 @@ import { recordEntityLostSafe, recordPaymentRefundedSafe } from "./growth/paymen
 import { pq } from "./connectors/pq";
 import { DomainError, errorMessage } from "../errors";
 import { enqueueEmail } from "../outbox";
+import { PLAN_PRICE_MAP, planForStripePrice, stripePriceIdFor } from "./billing/plan-prices";
 
 const log = createLogger("stripe");
 
@@ -52,25 +52,26 @@ export function checkoutCycles(planId: string): readonly BillingCycle[] {
 }
 
 /**
- * Stripe price ids per package and cycle (shared/plans.ts ids and cycles), from
- * STRIPE_PRICE_<PLAN>_<CYCLE> (test-mode ids until the owner creates live prices). The Stripe
- * prices must carry shared/plans.ts amounts: planPrice() for the three plans and
- * EINVOICE_YEARLY_PRICE for STRIPE_PRICE_EINVOICE_YEARLY (all AED, excluding VAT).
+ * Stripe price ids per package and cycle. The current ids come from the admin Pricing panel
+ * (plan_prices, via server/services/billing/plan-prices.ts, which also keeps every historical id
+ * for webhook mapping). PLAN_PRICE_MAP is only the environment default, STRIPE_PRICE_<PLAN>_<CYCLE>,
+ * used while a plan and cycle has no plan_prices row.
  */
-export const PLAN_PRICE_MAP: Record<
-  string,
-  Record<string, string | undefined>
-> = Object.fromEntries(
-  CHECKOUT_PLAN_IDS.map((id) => [
-    id,
-    Object.fromEntries(
-      checkoutCycles(id).map((cycle) => [
-        cycle,
-        process.env[`STRIPE_PRICE_${id.toUpperCase()}_${cycle.toUpperCase()}`],
-      ])
-    ),
-  ])
-);
+export { PLAN_PRICE_MAP };
+
+/** Refuse checkout for a plan and cycle whose current price has no Stripe price id. */
+async function requireStripePriceId(planId: string, billingCycle: BillingCycle): Promise<string> {
+  const priceId = await stripePriceIdFor(planId, billingCycle);
+  if (!priceId || !isCheckoutPlanId(planId) || !checkoutCycles(planId).includes(billingCycle)) {
+    throw new DomainError(
+      "PLAN_PRICE_NO_STRIPE_ID",
+      422,
+      { planId, billingCycle },
+      `No Stripe price is set for ${planId} (${billingCycle}); an administrator must add it in Admin > Pricing.`
+    );
+  }
+  return priceId;
+}
 
 interface PlanLimits {
   maxUsers: number;
@@ -103,16 +104,6 @@ const PLAN_LIMITS: Record<string, PlanLimits> = {
   [EINVOICE_PLAN_ID]: storedLimits(EINVOICE_LIMITS),
   ...Object.fromEntries(PLAN_DEFINITIONS.map((p) => [p.id, storedLimits(p.limits)])),
 };
-
-function planForStripePrice(priceId: string | undefined) {
-  if (!priceId) return;
-  for (const planId of CHECKOUT_PLAN_IDS) {
-    const billingCycle = checkoutCycles(planId).find(
-      (cycle) => PLAN_PRICE_MAP[planId][cycle] === priceId
-    );
-    if (billingCycle) return { planId, billingCycle };
-  }
-}
 
 function subscriptionPlanChangeFields(planId: string, billingCycle: BillingCycle) {
   const limits = PLAN_LIMITS[planId] || PLAN_LIMITS.free;
@@ -222,8 +213,7 @@ export async function createCheckoutSession(
   const stripeClient = getStripe();
   if (!stripeClient) throw new Error("Stripe not configured");
 
-  const priceId = PLAN_PRICE_MAP[planId]?.[billingCycle];
-  if (!priceId) throw new Error(`No Stripe price configured for ${planId} ${billingCycle}`);
+  const priceId = await requireStripePriceId(planId, billingCycle);
 
   // Get or create Stripe customer
   let subscription = await storage.getSubscription(companyId);
@@ -325,8 +315,7 @@ export async function changeSubscriptionPlan(
   const billingCycle = (change.billingCycle ?? subscription.billingCycle ?? "monthly") as
     | "monthly"
     | "yearly";
-  const priceId = PLAN_PRICE_MAP[planId]?.[billingCycle];
-  if (!priceId) throw new DomainError("NO_PRICE_FOR_PLAN", 422, { planId, billingCycle });
+  const priceId = await requireStripePriceId(planId, billingCycle);
   const seats = change.seats ?? (perSeat() ? await billableSeats(companyId) : 1);
   const stripeSubscriptionId = subscription.stripeSubscriptionId;
   const sub = await stripeClient.subscriptions.retrieve(stripeSubscriptionId);
@@ -537,7 +526,7 @@ async function reconcileStripeCheckout(
       }
       const item = current.items?.data?.[0];
       // Checkout metadata can still describe the old price after a portal plan change.
-      const billedPlan = planForStripePrice(item?.price?.id);
+      const billedPlan = await planForStripePrice(item?.price?.id);
       const planId = billedPlan?.planId ?? (current.metadata?.planId || checkoutMetadata?.planId);
       const billingCycle =
         billedPlan?.billingCycle ??
@@ -660,7 +649,7 @@ async function reconcileLinkedStripeSubscription(
       return { result: undefined };
     }
     const item = current.items.data[0];
-    const plan = planForStripePrice(item?.price?.id);
+    const plan = await planForStripePrice(item?.price?.id);
     const seats = item?.quantity ?? locked.seatCount ?? 1;
     return {
       result: {

@@ -13,8 +13,8 @@ import {
   BILLING_CYCLES,
   CHECKOUT_PLAN_IDS,
   EINVOICE_PLAN_ID,
-  EINVOICE_YEARLY_PRICE,
-  MANAGED_FROM_MONTHLY_PRICE,
+  einvoiceYearlyPrice,
+  managedFromMonthlyPrice,
   PAID_PLAN_IDS,
   PLAN_IDS,
   PLAN_MONTHLY_PRICES,
@@ -55,11 +55,11 @@ describe("A1 the packages and their prices (owner decisions)", () => {
     ]);
   });
 
-  it("matches the owner's figures: AED excluding VAT, annual an explicit total", () => {
+  it("starts from the owner's default figures (tests/setup.ts primes the defaults): AED excluding VAT, annual an explicit total", () => {
     expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 55, professional: 95, enterprise: 165 });
     expect(PLAN_YEARLY_PRICES).toEqual({ starter: 680, professional: 950, enterprise: 1950 });
-    expect(EINVOICE_YEARLY_PRICE).toBe(990);
-    expect(MANAGED_FROM_MONTHLY_PRICE).toBe(499);
+    expect(einvoiceYearlyPrice()).toBe(990);
+    expect(managedFromMonthlyPrice()).toBe(499);
     // Professional and Enterprise are cheaper yearly. Starter as specified (680 a year against
     // 12 x 55 = 660) is NOT: the card states the annual total and claims no saving. Flagged to the
     // owner in the audit doc; pinned here so a change is deliberate.

@@ -29,7 +29,7 @@ import {
   COMPARE_GROUPS,
   EVERY_PLAN,
   PLANS,
-  YEARLY_SAVE_PERCENT,
+  yearlySavePercent,
   planNameKey,
   displayCycle,
   displayPrice,
@@ -283,7 +283,7 @@ export default function Pricing() {
               options={BILLING_CYCLES.map((c) => ({ value: c, label: t[CYCLE_LABEL[c]] }))}
             />
             <p className="mk-caption">
-              {formatMessage(t["marketing.prYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
+              {formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })}
             </p>
           </div>
         </div>

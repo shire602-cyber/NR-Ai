@@ -1157,5 +1157,14 @@
   "serverErrors.INVALID_PLAN_CELL": "Correct the plan month, channel or amount that is not valid, then save it again.",
   "serverErrors.ORIGINAL_BUDGET_FROZEN": "Save changes as a new revised forecast. The original budget is frozen and cannot be edited.",
   "serverErrors.PLAN_NOT_FOUND": "Create or seed a growth plan first. No plan version exists yet.",
-  "serverErrors.RANGE_TOO_LARGE": "Choose a shorter range. The dashboard covers at most 60 months at a time."
+  "serverErrors.RANGE_TOO_LARGE": "Choose a shorter range. The dashboard covers at most 60 months at a time.",
+  "serverErrors.PLAN_PRICE_NO_STRIPE_ID": "This plan cannot be bought online yet: no Stripe price is set for it. Contact us.",
+  "serverErrors.PLAN_PRICE_STRIPE_MISMATCH": "The Stripe price does not match the amount, currency or billing period entered.",
+  "serverErrors.PLAN_PRICE_STRIPE_NOT_FOUND": "Stripe could not find that price id.",
+  "serverErrors.PLAN_PRICE_INVALID_AMOUNT": "Enter an amount above zero with at most two decimals.",
+  "serverErrors.PLAN_PRICE_INVALID_CYCLE": "This plan has no price for that billing period.",
+  "serverErrors.PLAN_PRICE_STRIPE_ID_REQUIRED": "A Stripe price id is required for this plan.",
+  "serverErrors.PLAN_PRICE_STRIPE_ID_NOT_ALLOWED": "This plan is display only and has no Stripe price.",
+  "serverErrors.PLAN_PRICE_PAST_EFFECTIVE_DATE": "The effective date cannot be in the past.",
+  "serverErrors.PLAN_PRICE_UNKNOWN_SLOT": "That plan and billing period has no price."
 }

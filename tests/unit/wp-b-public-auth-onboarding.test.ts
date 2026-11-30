@@ -58,7 +58,7 @@ const text = () => (container.textContent ?? "").replace(/\s+/g, " ");
 
 describe("[WP-B] plan data", () => {
   it("reads yearly prices from the shared plan module (never hard-coded)", async () => {
-    const { PLANS, COMPARE_GROUPS, planPrice, yearlySaving, YEARLY_SAVE_PERCENT } =
+    const { PLANS, COMPARE_GROUPS, planPrice, yearlySaving, yearlySavePercent } =
       await import("../../client/src/components/marketing/plans");
     const shared = await import("../../shared/plans");
     // The first three cards are the self-serve plans; Practice and Managed follow.
@@ -70,7 +70,7 @@ describe("[WP-B] plan data", () => {
         shared.PLAN_MONTHLY_PRICES[plan.id] * 12 - shared.PLAN_YEARLY_PRICES[plan.id]
       );
     }
-    expect(YEARLY_SAVE_PERCENT).toBe(shared.MAX_YEARLY_SAVING_PERCENT);
+    expect(yearlySavePercent()).toBe(shared.maxYearlySavingPercent());
     // Spec 3.1: at most six bullets per plan, at most 24 comparison rows.
     for (const plan of PLANS) expect(plan.bulletKeys.length).toBeLessThanOrEqual(6);
     expect(COMPARE_GROUPS.flatMap((g) => g.rows).length).toBeLessThanOrEqual(24);

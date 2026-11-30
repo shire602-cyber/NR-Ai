@@ -5,7 +5,7 @@ import {
   COMPARE_GROUPS,
   PAID_PLANS,
   PLANS,
-  YEARLY_SAVE_PERCENT,
+  yearlySavePercent,
   planNameKey,
   type BillingCycle,
   type Cell,
@@ -727,7 +727,7 @@ export default function Subscription() {
                 {t["pages.subscriptionChooseAPlan"]}
               </h2>
               <p className="text-small text-muted-foreground">
-                {formatMessage(t["marketing.prYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
+                {formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })}
               </p>
             </div>
             <Segmented

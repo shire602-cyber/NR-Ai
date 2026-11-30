@@ -23,6 +23,7 @@
  * "free" (NO_PLAN_ID): it means "trial, then no plan", never a Free plan with its own limits.
  */
 import { TRIAL_DAYS, trialEndDate } from "./trial";
+import { getPriceBook } from "./plan-prices";
 
 export const PAID_PLAN_IDS = ["starter", "professional", "enterprise"] as const;
 export type PaidPlanId = (typeof PAID_PLAN_IDS)[number];
@@ -142,7 +143,7 @@ export const UNLIMITED = -1;
 export interface PlanDefinition {
   id: PaidPlanId;
   /** Price per month in AED when billed monthly (VAT included). */
-  monthlyPrice: number;
+  readonly monthlyPrice: number;
   featured?: boolean;
   /** "trial" opens a workspace (/register); "contact" writes to us. */
   cta: "trial" | "contact";
@@ -150,22 +151,43 @@ export interface PlanDefinition {
 }
 
 /**
- * THE PRICES (AED, VAT included): the one place to change when the owner approves new prices.
- * Every surface reads it: /pricing, the landing strip, Settings › Billing, GET /api/billing/plans
- * and the Stripe amounts (tests/unit/wq7-stripe-plan-map.test.ts, tests/unit/trial-pricing.test.ts
- * and tests/db/step3-price-editor-removed.test.ts). Owner-approved 2026-11-28 (year-one brief):
- * 55 / 95 / 165 monthly and 680 / 950 / 1,950 yearly. Prices are AED EXCLUDING VAT. Yearly is
- * stored explicitly, never derived from the monthly price. There is no Free plan (owner decision).
+ * PRICES are not in this file. Owner decision (A1, reverses STEP3): platform admins set plan
+ * prices in the admin Pricing panel (`plan_prices` table, append-only, audited). The server reads
+ * them through server/services/billing/plan-prices.ts; the browser reads them from
+ * GET /api/billing/plans. This module only reads the live price book (shared/plan-prices.ts);
+ * the defaults for an empty table are in shared/plan-price-defaults.ts (server and tests only).
+ * Prices are AED EXCLUDING VAT. Yearly is stored explicitly, never derived from the monthly price.
+ * There is no Free plan (owner decision).
  */
-// prettier-ignore
-export const PLAN_MONTHLY_PRICES: Record<PaidPlanId, number> = { starter: 55, professional: 95, enterprise: 165 };
-// prettier-ignore
-export const PLAN_YEARLY_PRICES: Record<PaidPlanId, number> = { starter: 680, professional: 950, enterprise: 1950 };
+export const PLAN_MONTHLY_PRICES: Readonly<Record<PaidPlanId, number>> = {
+  get starter() {
+    return getPriceBook().starter.monthly;
+  },
+  get professional() {
+    return getPriceBook().professional.monthly;
+  },
+  get enterprise() {
+    return getPriceBook().enterprise.monthly;
+  },
+};
+export const PLAN_YEARLY_PRICES: Readonly<Record<PaidPlanId, number>> = {
+  get starter() {
+    return getPriceBook().starter.yearly;
+  },
+  get professional() {
+    return getPriceBook().professional.yearly;
+  },
+  get enterprise() {
+    return getPriceBook().enterprise.yearly;
+  },
+};
 
 export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
   {
     id: "starter",
-    monthlyPrice: PLAN_MONTHLY_PRICES.starter,
+    get monthlyPrice() {
+      return PLAN_MONTHLY_PRICES.starter;
+    },
     cta: "trial",
     limits: {
       maxUsers: UNLIMITED,
@@ -178,7 +200,9 @@ export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
   },
   {
     id: "professional",
-    monthlyPrice: PLAN_MONTHLY_PRICES.professional,
+    get monthlyPrice() {
+      return PLAN_MONTHLY_PRICES.professional;
+    },
     featured: true,
     cta: "trial",
     limits: {
@@ -192,7 +216,9 @@ export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
   },
   {
     id: "enterprise",
-    monthlyPrice: PLAN_MONTHLY_PRICES.enterprise,
+    get monthlyPrice() {
+      return PLAN_MONTHLY_PRICES.enterprise;
+    },
     cta: "contact",
     limits: {
       maxUsers: UNLIMITED,
@@ -218,10 +244,14 @@ export const PRACTICE_LIMITS: PlanLimits = {
 // ── The E-invoicing package ──────────────────────────────────────────────────────────────────
 
 /** Managed: AED per month, excluding VAT, "from" (the final price is quoted per company). */
-export const MANAGED_FROM_MONTHLY_PRICE = 499;
+export function managedFromMonthlyPrice(): number {
+  return getPriceBook().managedFromMonthly;
+}
 
-/** AED per company per year, excluding VAT. Annual only: there is no monthly price. */
-export const EINVOICE_YEARLY_PRICE = 990;
+/** E-invoicing: AED per company per year, excluding VAT. Annual only: there is no monthly price. */
+export function einvoiceYearlyPrice(): number {
+  return getPriceBook().einvoiceYearly;
+}
 /**
  * Limits of the package. The document allowance is the real limit; the rest are cost caps: one
  * company, no AI credits and no receipts (it has no bookkeeping), and storage for the archived
@@ -316,7 +346,7 @@ const NO_FEATURES = Object.fromEntries(PLAN_FEATURES.map((f) => [f, false])) as 
 
 /** Price per billing period in AED: the month's price, or the year's explicit price. */
 export function planPrice(id: PaidPlanId, cycle: BillingCycle): number {
-  return cycle === "yearly" ? PLAN_YEARLY_PRICES[id] : planDefinition(id).monthlyPrice;
+  return cycle === "yearly" ? PLAN_YEARLY_PRICES[id] : PLAN_MONTHLY_PRICES[id];
 }
 
 /** AED saved by paying a year up front against twelve monthly payments. */
@@ -330,7 +360,9 @@ export function yearlySavingPercent(id: PaidPlanId): number {
 }
 
 /** The largest yearly saving across plans, for copy that does not name one plan ("up to N%"). */
-export const MAX_YEARLY_SAVING_PERCENT = Math.max(...PAID_PLAN_IDS.map(yearlySavingPercent));
+export function maxYearlySavingPercent(): number {
+  return Math.max(...PAID_PLAN_IDS.map(yearlySavingPercent));
+}
 
 // ── Entitlement: what a company may do right now ─────────────────────────────────────────────
 
@@ -466,7 +498,7 @@ export function publicPlanCatalog() {
         checkout: false,
         cycles: [] as readonly BillingCycle[],
         pricing: {
-          monthly: MANAGED_FROM_MONTHLY_PRICE as number | null,
+          monthly: managedFromMonthlyPrice() as number | null,
           yearly: null as number | null,
           currency: PLAN_CURRENCY,
         },
@@ -480,7 +512,7 @@ export function publicPlanCatalog() {
         quote: false,
         checkout: true,
         cycles: ["yearly"] as readonly BillingCycle[],
-        pricing: { monthly: null, yearly: EINVOICE_YEARLY_PRICE, currency: PLAN_CURRENCY },
+        pricing: { monthly: null, yearly: einvoiceYearlyPrice(), currency: PLAN_CURRENCY },
         priceFrom: false,
         features: planFeatures(EINVOICE_PLAN_ID),
         limits: { ...EINVOICE_LIMITS },

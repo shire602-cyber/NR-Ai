@@ -67,3 +67,9 @@ if (!root.CSS) {
 } else if (typeof root.CSS.escape !== "function") {
   root.CSS.escape = cssEscape;
 }
+
+// Plan prices are data (admin Pricing panel); tests that read them without a database start from
+// the documented defaults (shared/plan-price-defaults.ts, server and tests only).
+import { setPriceBook } from "../shared/plan-prices";
+import { defaultPriceBook } from "../shared/plan-price-defaults";
+setPriceBook(defaultPriceBook());

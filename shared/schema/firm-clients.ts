@@ -372,6 +372,40 @@ export const insertSubscriptionSchema = createInsertSchema(subscriptions).omit({
 export type InsertSubscription = z.infer<typeof insertSubscriptionSchema>;
 export type Subscription = typeof subscriptions.$inferSelect;
 
+// A1 (0168): admin-controlled plan prices. Append-only (a DB trigger rejects UPDATE and DELETE):
+// the current price of a plan and cycle is the latest row with effective_from <= now. Platform
+// data, not tenant data (no company_id). Amounts are integer fils (AED). Read only through
+// server/services/billing/plan-prices.ts.
+export const planPrices = pgTable(
+  "plan_prices",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    planId: text("plan_id").notNull(), // starter | professional | enterprise | managed | einvoice
+    billingCycle: text("billing_cycle").notNull(), // monthly | yearly
+    amountFils: bigint("amount_fils", { mode: "number" }).notNull(),
+    currency: text("currency").notNull().default("AED"),
+    stripePriceId: text("stripe_price_id"),
+    stripeVerified: boolean("stripe_verified").notNull().default(false),
+    effectiveFrom: timestamp("effective_from").defaultNow().notNull(),
+    createdBy: uuid("created_by"),
+    createdByEmail: text("created_by_email"),
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    currentIdx: index("idx_plan_prices_current").on(
+      table.planId,
+      table.billingCycle,
+      table.effectiveFrom,
+      table.createdAt
+    ),
+  })
+);
+
+export type PlanPriceRow = typeof planPrices.$inferSelect;
+
 // W5-B (0106, R19-04): monthly usage meter (period "YYYY-MM").
 export const usageCounters = pgTable(
   "usage_counters",

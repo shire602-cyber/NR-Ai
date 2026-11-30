@@ -136,7 +136,11 @@ reversePayment` (service registry) and `bank-reconciliation.service.ts` (`applyM
   Nothing is transmitted to the FTA/EmaraTax/ASP without an explicit configured boundary.
 - WhatsApp and document chasing are NR firm-management-only (`/firm/document-chasing`); they must
   not appear in public or customer SaaS UI.
-- Plan prices live only in `shared/plans.ts`; there is no DB-editable price table (STEP3).
+- Plan prices are set in the admin Pricing panel (`plan_prices` table, append-only, audited);
+  `shared/plan-price-defaults.ts` holds defaults only (server and tests, never the client); read
+  prices only via `server/services/billing/plan-prices.ts` (browser: `GET /api/billing/plans`). No
+  price literal in `shared/plans.ts` or client code. Existing subscribers keep their Stripe price;
+  webhooks map old and current Stripe price ids. See [docs/plan-pricing.md](docs/plan-pricing.md).
 - Cookie/session state-changing requests need `X-CSRF-Token` from `/api/csrf-token`; Bearer is
   exempt. `TRUST_PROXY_HOPS` sets Express trust proxy (`true` is refused).
 

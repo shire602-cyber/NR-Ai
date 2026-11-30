@@ -324,5 +324,6 @@
   "paidStatus": "مدفوع",
   "installApp": "تثبيت التطبيق",
   "offlineMessage": "أنت غير متصل بالإنترنت حاليًا",
-  "shell.reconnecting": "جارٍ إعادة الاتصال…"
+  "shell.reconnecting": "جارٍ إعادة الاتصال…",
+  "shell.nav.adminPricing": "الأسعار"
 }

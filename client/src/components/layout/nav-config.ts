@@ -41,6 +41,7 @@ import {
   Sparkles,
   TrendingUp,
   Truck,
+  Tag,
   Upload,
   UserCog,
   Users,
@@ -366,6 +367,12 @@ export const ADMIN_GROUP: NavGroup = {
       url: "/admin/import",
       icon: Upload,
       testId: "clientImport",
+    },
+    {
+      titleKey: "shell.nav.adminPricing",
+      url: "/admin/pricing",
+      icon: Tag,
+      testId: "adminPricing",
     },
     {
       titleKey: "shell.nav.adminActivity",

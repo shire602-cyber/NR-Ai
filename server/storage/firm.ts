@@ -14,6 +14,7 @@ import {
   ftaEmails,
   invoices,
   paymentChases,
+  planPrices,
   serviceInvoiceLines,
   serviceInvoices,
   subscriptions,
@@ -40,6 +41,7 @@ import {
   type InsertServiceInvoiceLine,
   type InsertSubscription,
   type PaymentChase,
+  type PlanPriceRow,
   type ServiceInvoice,
   type ServiceInvoiceLine,
   type Subscription,
@@ -290,6 +292,23 @@ export class FirmStorage extends ComplianceStorage {
   async updateFtaEmail(id: string, data: Partial<InsertFtaEmail>): Promise<FtaEmail> {
     const [email] = await db.update(ftaEmails).set(data).where(eq(ftaEmails.id, id)).returning();
     return email;
+  }
+
+  // A1: plan prices (append-only; see server/services/billing/plan-prices.ts, the only reader).
+  async listPlanPrices(): Promise<PlanPriceRow[]> {
+    return db
+      .select()
+      .from(planPrices)
+      .orderBy(desc(planPrices.effectiveFrom), desc(planPrices.createdAt));
+  }
+
+  /** Append one price row; pass the transaction when an audit row must commit with it. */
+  async insertPlanPrice(
+    values: typeof planPrices.$inferInsert,
+    executor: Pick<typeof db, "insert"> = db
+  ): Promise<PlanPriceRow> {
+    const [row] = await executor.insert(planPrices).values(values).returning();
+    return row;
   }
 
   // Customer Subscriptions

@@ -22,6 +22,8 @@ import {
 import { TRIAL_DAYS, UPGRADE_CONTACT_EMAIL } from "../../../shared/trial";
 import { createLogger } from "../../config/logger";
 
+import { ensurePriceBook } from "./plan-prices";
+
 const log = createLogger("plan-choice");
 
 export interface PlanChoice {
@@ -228,6 +230,7 @@ export async function requestActivation(
   req?: Request,
   now: Date = new Date()
 ): Promise<ActivationResult> {
+  await ensurePriceBook();
   const choice = await readChoice(companyId);
   if (!choice) throw new Error("NO_PLAN_CHOSEN");
   const { rows } = await pq<{ at: Date }>(
@@ -329,6 +332,7 @@ export async function onPlanActivated(
   planId: PaidPlanId,
   billingCycle: BillingCycle | null
 ): Promise<{ queued: number }> {
+  await ensurePriceBook();
   await pq(
     `UPDATE subscriptions SET plan_activation_requested_at = NULL, updated_at = now()
       WHERE id = ${LATEST} AND plan_activation_requested_at IS NOT NULL`,
@@ -469,6 +473,8 @@ export interface ReminderSummary {
  * blocked_no_provider.
  */
 export async function sendTrialReminders(now: Date = new Date()): Promise<ReminderSummary> {
+  // Reminder emails quote the current plan price (background job: no request refreshed the book).
+  await ensurePriceBook();
   const { rows } = await pq<{
     company_id: string;
     company_name: string;

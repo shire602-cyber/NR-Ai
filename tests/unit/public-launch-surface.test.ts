@@ -468,14 +468,16 @@ describe("Public SaaS launch surface", () => {
     }
   });
 
-  it("keeps pricing in shared/plans.ts (AED, excl. VAT) and e-invoicing on every plan", () => {
-    // Prices are canonical in shared/plans.ts (read by Pricing and Subscription pages).
+  it("reads pricing from the live price book (AED, excl. VAT) and keeps e-invoicing on every plan", () => {
+    // A1: prices are set in the admin Pricing panel (plan_prices); shared/plans.ts holds none.
+    // The owner-approved defaults (55 / 95 / 165 monthly) live in shared/plan-price-defaults.ts.
     const plansSource = readRepoFile("shared/plans.ts");
-
-    // Monthly prices must match owner-approved schedule.
-    expect(plansSource).toContain("starter: 55");
-    expect(plansSource).toContain("professional: 95");
-    expect(plansSource).toContain("enterprise: 165");
+    expect(plansSource).toContain("getPriceBook()");
+    expect(plansSource).not.toContain("starter: 55");
+    const defaultsSource = readRepoFile("shared/plan-price-defaults.ts");
+    expect(defaultsSource).toContain("monthly: 55");
+    expect(defaultsSource).toContain("monthly: 95");
+    expect(defaultsSource).toContain("monthly: 165");
 
     // E-invoicing must be on every plan (EVERY_PLAN in marketing plans catalog).
     const marketingPlansSource = readRepoFile("client/src/components/marketing/plans.ts");

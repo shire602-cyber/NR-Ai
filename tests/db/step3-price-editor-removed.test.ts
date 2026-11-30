@@ -1,7 +1,13 @@
 /**
  * STEP3: the unused admin price editor is gone. The /api/admin/plans routes are 404, the
- * subscription_plans / user_subscriptions tables are dropped, plan prices still come only from
- * shared/plans.ts, and the NR admin set-plan route (what the company dialog uses) keeps working.
+ * subscription_plans / user_subscriptions tables are dropped, and the NR admin set-plan route
+ * (what the company dialog uses) keeps working.
+ *
+ * A1 (owner decision, reverses the STEP3 "prices only in shared/plans.ts" rule): prices are now
+ * set in the admin Pricing panel (plan_prices, append-only, audited; tests/db/a1-plan-prices*.test.ts)
+ * and read only through server/services/billing/plan-prices.ts. What stays true here: the legacy
+ * editor and its tables are gone, and an admin SETTING named like a price changes no price. With
+ * no plan_prices row the catalog serves the built-in defaults.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -52,7 +58,7 @@ describe("STEP3 price editor removed", () => {
     expect(rows).toEqual([]);
   });
 
-  it("STEP3 GET /api/billing/plans serves the plan module's AED prices", async () => {
+  it("STEP3 GET /api/billing/plans serves the AED prices (the defaults while plan_prices is empty)", async () => {
     const r = await h.anon.get("/api/billing/plans");
     expect(r.status, r.text).toBe(200);
     expect(r.body).toEqual(JSON.parse(JSON.stringify(publicPlanCatalog())));

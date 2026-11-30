@@ -32,7 +32,7 @@ export function Hero({ base, locale }: SectionProps) {
   // the server renders from), so a cold visit never swaps the server-rendered heading for an empty
   // one while the lazy marketing chunks load.
   const copy = (key: Parameters<typeof metaText>[1]) =>
-    metaText(locale, key, { price: starterPrice });
+    metaText(locale, key, { price: starterPrice() });
   return (
     <section id="hero" data-testid="section-hero" className="mz-band mz-band--dark mz-hero">
       <div className="mz-hero-aurora" aria-hidden="true">

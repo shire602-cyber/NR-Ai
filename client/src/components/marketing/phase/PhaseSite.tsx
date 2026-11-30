@@ -170,7 +170,7 @@ export default function PhaseSite() {
   );
   const lead = tr(
     home
-      ? homeLead
+      ? homeLead()
       : hub
         ? hubLead
         : plans

@@ -118,6 +118,7 @@ import type {
   ReminderSetting,
   ServiceInvoice,
   ServiceInvoiceLine,
+  PlanPriceRow,
   Subscription,
   TaxReturnArchive,
   TransactionClassification,
@@ -128,6 +129,7 @@ import type {
   Waitlist,
   WhatsappConfig,
   WhatsappMessage,
+  planPrices,
 } from "@shared/schema";
 import type { AppDatabase, db } from "../db";
 import type { FirmContext } from "../services/firm/scope";
@@ -813,6 +815,13 @@ export interface IStorage {
   getFtaEmails(companyId: string): Promise<FtaEmail[]>;
   createFtaEmail(email: InsertFtaEmail): Promise<FtaEmail>;
   updateFtaEmail(id: string, data: Partial<InsertFtaEmail>): Promise<FtaEmail>;
+
+  // A1: plan prices (append-only)
+  listPlanPrices(): Promise<PlanPriceRow[]>;
+  insertPlanPrice(
+    values: typeof planPrices.$inferInsert,
+    executor?: Pick<typeof db, "insert">
+  ): Promise<PlanPriceRow>;
 
   // Customer Subscriptions
   getSubscription(companyId: string): Promise<Subscription | undefined>;

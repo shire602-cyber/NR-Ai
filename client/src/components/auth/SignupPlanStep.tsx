@@ -5,11 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/marketing/Segmented";
 import { PlanChoiceList } from "@/components/billing/PlanChoiceList";
 import { AUTH_BUTTON } from "./AuthBlocks";
-import {
-  BILLING_CYCLES,
-  YEARLY_SAVE_PERCENT,
-  type BillingCycle,
-} from "@/components/marketing/plans";
+import { BILLING_CYCLES, yearlySavePercent, type BillingCycle } from "@/components/marketing/plans";
 import { formatDate } from "@/lib/format-date";
 import { formatAmountDigits, formatMoneyText } from "@/lib/format-money";
 import { formatMessage, useTranslation } from "@/lib/i18n";
@@ -99,7 +95,7 @@ export const SignupPlanStep = forwardRef<HTMLHeadingElement, SignupPlanStepProps
             }))}
           />
           <p className="mt-2 text-caption text-muted-foreground">
-            {formatMessage(t["marketing.signupYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
+            {formatMessage(t["marketing.signupYearlyNote"], { percent: yearlySavePercent() })}
           </p>
         </div>
 

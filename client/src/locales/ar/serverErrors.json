@@ -1157,5 +1157,14 @@
   "serverErrors.INVALID_PLAN_CELL": "صحّح الشهر أو القناة أو المبلغ غير الصالح في الخطة ثم احفظها مرة أخرى.",
   "serverErrors.ORIGINAL_BUDGET_FROZEN": "احفظ التغييرات كتوقع منقّح جديد. الميزانية الأصلية مجمّدة ولا يمكن تعديلها.",
   "serverErrors.PLAN_NOT_FOUND": "أنشئ خطة نمو أو أضف بياناتها الأولية أولًا. لا توجد نسخة خطة بعد.",
-  "serverErrors.RANGE_TOO_LARGE": "اختر نطاقًا أقصر. تغطي لوحة المتابعة 60 شهرًا كحد أقصى في المرة الواحدة."
+  "serverErrors.RANGE_TOO_LARGE": "اختر نطاقًا أقصر. تغطي لوحة المتابعة 60 شهرًا كحد أقصى في المرة الواحدة.",
+  "serverErrors.PLAN_PRICE_NO_STRIPE_ID": "لا يمكن شراء هذه الخطة عبر الإنترنت بعد: لم يُحدد لها سعر في Stripe. تواصل معنا.",
+  "serverErrors.PLAN_PRICE_STRIPE_MISMATCH": "سعر Stripe لا يطابق المبلغ أو العملة أو مدة الفوترة المُدخلة.",
+  "serverErrors.PLAN_PRICE_STRIPE_NOT_FOUND": "لم يعثر Stripe على معرّف السعر هذا.",
+  "serverErrors.PLAN_PRICE_INVALID_AMOUNT": "أدخل مبلغًا أكبر من صفر بحد أقصى خانتين عشريتين.",
+  "serverErrors.PLAN_PRICE_INVALID_CYCLE": "لا يوجد سعر لهذه الخطة لمدة الفوترة هذه.",
+  "serverErrors.PLAN_PRICE_STRIPE_ID_REQUIRED": "معرّف سعر Stripe مطلوب لهذه الخطة.",
+  "serverErrors.PLAN_PRICE_STRIPE_ID_NOT_ALLOWED": "هذه الخطة للعرض فقط وليس لها سعر في Stripe.",
+  "serverErrors.PLAN_PRICE_PAST_EFFECTIVE_DATE": "لا يمكن أن يكون تاريخ السريان في الماضي.",
+  "serverErrors.PLAN_PRICE_UNKNOWN_SLOT": "لا يوجد سعر لهذه الخطة ومدة الفوترة."
 }
