@@ -36,10 +36,10 @@ describe("vendor and plan names inside Arabic sentences", () => {
 });
 
 describe("home metadata", () => {
-  it.each(["/en", "/ar"])("%s mentions e-invoicing on every plan and AED pricing", (base) => {
+  it.each(["/en", "/ar"])("%s describes AI-assisted capture and VAT workpapers", (base) => {
     const meta = marketingMetadata(base);
     expect(meta?.title).toBeTruthy();
-    expect(meta?.description).toMatch(base === "/ar" ? /49/ : /AED 49/);
-    expect(meta?.description).toMatch(base === "/ar" ? /فوترة إلكترونية/ : /e-invoicing/i);
+    expect(meta?.description).toMatch(base === "/ar" ? /الذكاء الاصطناعي/ : /receipts with AI/);
+    expect(meta?.description).toContain("VAT 201");
   });
 });

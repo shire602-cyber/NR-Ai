@@ -37,10 +37,7 @@ const editorialHeadings = {
   "/trust": ["Trust and security", "الثقة والأمان"],
 };
 const localizedHeadings = {
-  "": [
-    "Your books. Your VAT. Your e-invoices. Done.",
-    "دفاترك. ضريبتك. فواتيرك الإلكترونية. كلها منجزة.",
-  ],
+  "": ["From daily receipts to reviewed books.", "من الإيصالات اليومية إلى دفاتر مُراجعة."],
   "/product": [
     "Your books, invoices and VAT in one place",
     "دفاترك وفواتيرك وضريبة القيمة المضافة في مكان واحد",
@@ -195,6 +192,8 @@ async function checkHomeAlignment(locale) {
       const tabBounds = tabStrip.getBoundingClientRect();
       const copy = rect(".mz-hero-copy");
       const visual = rect(".mz-hero-visual");
+      const trial = rect('[data-testid="button-hero-start"]');
+      const sample = rect('.mz-hero a[href="/demo"]');
       return {
         gutterDelta: Math.max(
           Math.abs(header.left - hero.left),
@@ -208,6 +207,7 @@ async function checkHomeAlignment(locale) {
           return bounds.left >= tabBounds.left - 1 && bounds.right <= tabBounds.right + 1;
         }),
         reflows: document.documentElement.scrollWidth <= window.innerWidth,
+        primaryActionsBottom: Math.max(trial.bottom, sample.bottom) + window.scrollY,
         stacked: visual.top >= copy.bottom - 1,
         sideBySide: visual.left >= copy.right - 1 || visual.right <= copy.left + 1,
       };
@@ -215,6 +215,12 @@ async function checkHomeAlignment(locale) {
     const label = `${locale} homepage at ${width}px`;
     assert.ok(layout.gutterDelta <= 1, `${label} gutters differ by ${layout.gutterDelta}px`);
     assert.ok(layout.reflows, `${label} overflows`);
+    if (width === 320) {
+      assert.ok(
+        layout.primaryActionsBottom <= 640,
+        `${label} hides a primary action below the fold`
+      );
+    }
     assert.ok(layout.footerGrid, `${label} footer lost its grid`);
     assert.ok(layout.tourFits, `${label} tour actions extend outside the tab strip`);
     assert.ok(width >= 1200 ? layout.sideBySide : layout.stacked, `${label} hero layout`);

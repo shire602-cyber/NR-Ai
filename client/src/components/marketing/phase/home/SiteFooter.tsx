@@ -19,7 +19,13 @@ interface FooterLink {
   label: string;
 }
 
-function Column({ title, links }: { title: string; links: readonly FooterLink[] }) {
+function Column({
+  title,
+  links,
+}: {
+  title: string;
+  links: readonly FooterLink[];
+}) {
   return (
     <div className="mz-foot-col">
       <p className="mz-foot-title">{title}</p>
@@ -50,7 +56,8 @@ export function SiteFooter({
   // Same page under the other locale prefix (the header toggle does the same).
   const samePage = path.slice(base.length).replace(/^\/$/, "");
 
-  const label = (key: MarketingKey, vars?: Record<string, string>) => text(key, vars);
+  const label = (key: MarketingKey, vars?: Record<string, string>) =>
+    text(key, vars);
   const productLinks: FooterLink[] = [
     { href: `${base}/uae-e-invoicing`, label: label("hxFootEinvoicing") },
     ...features
@@ -63,13 +70,25 @@ export function SiteFooter({
   ];
   const toolLinks: FooterLink[] = [
     { href: `${base}/tools`, label: label("hxFootToolsAll") },
-    ...tools.map((tool) => ({ href: `${base}/tools/${tool.slug}`, label: tr(tool.title) })),
-    { href: `${base}/tools/invoice-template`, label: label("hxFootInvoiceTemplate") },
+    ...tools.map((tool) => ({
+      href: `${base}/tools/${tool.slug}`,
+      label: tr(tool.title),
+    })),
+    {
+      href: `${base}/tools/invoice-template`,
+      label: label("hxFootInvoiceTemplate"),
+    },
   ];
   const compareLinks: FooterLink[] = [
     { href: `${base}/compare`, label: label("hxFootCompareAll") },
-    { href: `${base}/compare/wafeq`, label: label("hxFootCompareWafeq", { brand }) },
-    { href: `${base}/compare/zoho`, label: label("hxFootCompareZoho", { brand }) },
+    {
+      href: `${base}/compare/wafeq`,
+      label: label("hxFootCompareWafeq", { brand }),
+    },
+    {
+      href: `${base}/compare/zoho`,
+      label: label("hxFootCompareZoho", { brand }),
+    },
   ];
   const companyLinks: FooterLink[] = [
     { href: `${base}/about`, label: label("hxFootAbout") },
@@ -85,7 +104,11 @@ export function SiteFooter({
   ];
 
   return (
-    <footer id="footer" data-testid="section-footer" className="phase-footer mz-foot">
+    <footer
+      id="footer"
+      data-testid="section-footer"
+      className="phase-footer mz-foot"
+    >
       <div className="phase-wrap mz-foot-wrap">
         <div className="mz-foot-brand">
           <Link className="phase-brand" href={base} translate="no">
@@ -95,11 +118,19 @@ export function SiteFooter({
           <p>{text("footerTagline")}</p>
           <p className="mz-foot-contact">
             <span>{text("hxFootSupport")}</span>
-            <a href={`mailto:${supportEmail}`} dir="ltr" data-testid="link-foot-support">
+            <a
+              href={`mailto:${supportEmail}`}
+              dir="ltr"
+              data-testid="link-foot-support"
+            >
               {supportEmail}
             </a>
             {SHOW_WHATSAPP && (
-              <a href={WHATSAPP_HREF} rel="noopener noreferrer" data-testid="link-foot-whatsapp">
+              <a
+                href={WHATSAPP_HREF}
+                rel="noopener noreferrer"
+                data-testid="link-foot-whatsapp"
+              >
                 {text("hxFootWhatsapp")}
               </a>
             )}
@@ -136,6 +167,9 @@ export function SiteFooter({
           <Column title={text("hxFootLegal")} links={legalLinks} />
         </nav>
       </div>
+      <p className="phase-wrap mz-foot-meta">
+        © {new Date().getFullYear()} <bdi>{brand}</bdi>
+      </p>
     </footer>
   );
 }

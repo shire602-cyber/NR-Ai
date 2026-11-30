@@ -12,7 +12,7 @@ const Card = React.forwardRef<HTMLDivElement, CardProps>(
     <div
       ref={ref}
       className={cn(
-        "shadcn-card relative rounded-xl border bg-card border-card-border text-card-foreground",
+        "shadcn-card relative min-w-0 rounded-xl border bg-card border-card-border text-card-foreground",
         "shadow-card-soft transition-[box-shadow,border-color,transform] duration-base ease-standard",
         interactive &&
           "card-interactive cursor-pointer hover:border-border-strong hover:shadow-card-hover focus-within:border-border-strong",

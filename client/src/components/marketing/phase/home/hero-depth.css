@@ -68,55 +68,6 @@
   }
 }
 
-/* Eyebrow: a glass pill with the one live dot. */
-.phase-site .mz-band .mz-hero-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  margin-block-end: clamp(18px, 2.2vw, 26px);
-  padding-block: 7px;
-  padding-inline: 12px 16px;
-  border: 1px solid rgb(255 255 255 / 0.16);
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgb(255 255 255 / 0.1), rgb(255 255 255 / 0.04));
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.14),
-    0 10px 30px -14px rgb(0 0 0 / 0.6);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
-  color: #e6f3ec;
-}
-.phase-site .mz-hero-eyebrow::before {
-  content: "";
-  flex: none;
-  inline-size: 8px;
-  block-size: 8px;
-  border-radius: 50%;
-  background: var(--mz-mint);
-  box-shadow: 0 0 0 4px rgb(93 242 180 / 0.2);
-  animation: mz-pulse 2.4s ease-in-out infinite;
-}
-
-/* Copy settles in once. The h1 keeps full opacity (it is the server-rendered LCP element). */
-.phase-site .mz-hero-copy > :not(h1) {
-  animation: mz-hero-rise 0.8s var(--mz-ease) both;
-}
-.phase-site .mz-hero-copy > .mz-lead {
-  animation-delay: 0.08s;
-}
-.phase-site .mz-hero-copy > .mz-hero-cta {
-  animation-delay: 0.16s;
-}
-@keyframes mz-hero-rise {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-}
-
 /* Stage in 3D: a resting tilt on wide screens, pointer tilt on top of it. */
 .phase-site .mz-hero-visual {
   perspective: 1800px;
@@ -132,10 +83,89 @@
 
 @media (prefers-reduced-motion: reduce) {
   .phase-site .mz-hero-aurora,
-  .phase-site .mz-hero-aurora i,
-  .phase-site .mz-hero-copy > *,
-  .phase-site .mz-hero-eyebrow::before {
+  .phase-site .mz-hero-aurora i {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* Keep the proposition and both primary routes ahead of the illustrative workspace. */
+.phase-site .mz-band.mz-hero {
+  padding-block: clamp(32px, 5.75vw, 88px) clamp(28px, 4.5vw, 66px);
+  background: linear-gradient(125deg, #102d27, #113b32);
+}
+
+.phase-site .mz-hero .mz-hero-eyebrow {
+  margin-block-end: 14px;
+  color: #e1f4ae;
+  font-size: 0.78rem;
+  font-weight: 660;
+}
+
+.phase-site .mz-hero .mz-display {
+  max-inline-size: 16ch;
+  font-size: clamp(2.35rem, 5.6vw, 4.65rem);
+  line-height: 1.04;
+}
+
+.phase-site[lang="ar"] .mz-hero .mz-display {
+  max-inline-size: 17ch;
+  font-size: clamp(1.95rem, 4.8vw, 4.05rem);
+  line-height: 1.28;
+}
+
+.phase-site .mz-hero .mz-lead {
+  max-inline-size: 50ch;
+  margin-block-start: 14px;
+  color: #dfebe3;
+  font-size: clamp(0.95rem, 1.45vw, 1.16rem);
+  line-height: 1.6;
+}
+
+.phase-site .mz-hero .mz-hero-cta {
+  gap: 8px;
+  margin-block-start: 20px;
+}
+
+.phase-site .mz-band.mz-hero .phase-primary {
+  border-color: #e1f4ae;
+  background: #e1f4ae;
+  color: #193625;
+}
+
+.phase-site .mz-band.mz-hero .phase-primary:hover {
+  border-color: #efffce;
+  background: #efffce;
+}
+
+.phase-site .mz-hero-followup {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin-block-start: 2px;
+  color: #dce9df;
+}
+
+.phase-site .mz-hero-followup .phase-textlink {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 44px;
+  font-size: 0.8rem;
+}
+
+.phase-site .mz-hero-followup small {
+  font-size: 0.75rem;
+}
+
+@media (max-width: 599px) {
+  .phase-site .mz-hero .mz-hero-cta .phase-button {
+    min-block-size: 44px;
+    padding-inline: 13px;
+    font-size: 0.83rem;
+  }
+
+  .phase-site .mz-hero .mz-hero-visual {
+    margin-block-start: 20px;
   }
 }

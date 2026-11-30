@@ -39,6 +39,7 @@ import { PortalAccountScope } from "@/lib/portal-scope";
 import { useActiveIntoView, useEdgeFade } from "@/components/ui/use-scroll-fade";
 import { bidiIsolate } from "@/lib/customer-link";
 import { formatMessage, useI18n, useTranslation } from "@/lib/i18n";
+import { SkipLink } from "@/components/SkipLink";
 import { useAppSurface } from "@/lib/motion/surface";
 
 // The pause control and the pointer-depth loader arrive after first paint, in their own chunk.
@@ -173,7 +174,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
     <img
       src={company.logoUrl}
       alt={t["shell.logoAlt"]}
-      className="h-9 w-9 shrink-0 rounded-lg object-cover"
+      className="h-9 w-9 shrink-0 rounded-lg bg-card object-contain p-0.5"
     />
   ) : (
     <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
@@ -183,6 +184,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="app-canvas flex h-screen w-full bg-background supports-[height:100dvh]:h-dvh">
+      <SkipLink />
       {/* Sidebar (desktop) */}
       <aside className="hidden w-60 flex-shrink-0 flex-col border-e border-border bg-sidebar/80 md:flex lg:w-64">
         {/* Company header */}
@@ -409,7 +411,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
           </nav>
         )}
 
-        <main className="min-h-0 min-w-0 flex-1 overflow-auto">
+        <main id="main-content" tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-auto focus:outline-none">
           <div className="page-container">
             {removed ? (
               <div className="mx-auto max-w-md py-16" data-testid="portal-access-removed">

@@ -69,42 +69,6 @@
     line-height: 1;
   }
 
-  /* More sheet overlay */
-  .mobile-nav-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 45;
-    background: hsl(var(--neutral-950) / 0.45);
-    -webkit-backdrop-filter: blur(2px);
-    backdrop-filter: blur(2px);
-  }
-
-  /* More sheet */
-  .mobile-nav-more-sheet {
-    position: fixed;
-    bottom: calc(3.75rem + env(safe-area-inset-bottom, 0px));
-    inset-inline: 0;
-    z-index: 46;
-    background: hsl(var(--card));
-    border-top: 1px solid hsl(var(--border));
-    border-start-start-radius: 1.25rem;
-    border-start-end-radius: 1.25rem;
-    box-shadow: var(--shadow-xl);
-    padding: 0.625rem 1rem 1rem;
-    max-height: 70vh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .mobile-nav-more-handle {
-    width: 2.25rem;
-    height: 0.25rem;
-    background: hsl(var(--border-strong));
-    border-radius: 999px;
-    margin: 0 auto 0.875rem;
-  }
-
   .mobile-nav-more-heading {
     font-size: 0.75rem;
     line-height: 1rem;
@@ -246,14 +210,14 @@
 
 @media (max-width: 767px) {
   .table-wrapper,
-  :where(div, section)[class*="table"] {
+  .ui-table-scroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     max-width: 100%;
   }
 
   /* Tables designed to fit a phone (compact dashboard lists) opt out with .mobile-fit. */
-  table:not(.mobile-fit, .responsive-table, .row-cards) {
+  :where(.table-wrapper, .overflow-x-auto, .overflow-auto) > table:not(.mobile-fit, .responsive-table, .row-cards) {
     min-width: 600px;
   }
 
@@ -373,13 +337,6 @@
   .grid-cols-2:not(.mobile-keep-cols),
   .grid-cols-3:not(.mobile-keep-cols) {
     grid-template-columns: 1fr !important;
-  }
-
-  /* Full-width modals on mobile (sized dialogs, D5b, are sheets and size themselves) */
-  [role="dialog"]:not([data-size]) {
-    width: calc(100vw - 2rem) !important;
-    max-width: 100% !important;
-    max-height: calc(100vh - 2rem) !important;
   }
 
   /* Input fields slightly larger on mobile */
@@ -515,8 +472,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mobile-nav-tab,
-  .mobile-nav-more-sheet,
-  .mobile-nav-overlay,
   [data-sidebar="sidebar"] {
     transition: none !important;
     animation: none !important;
@@ -530,9 +485,6 @@
     background: hsl(var(--background) / 0.98);
   }
 
-  .mobile-nav-more-sheet {
-    background: hsl(var(--background));
-  }
 }
 
 /* ─── Row-card tables (D3) ───────────────────────────────────────────────── */

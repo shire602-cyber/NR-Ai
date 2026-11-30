@@ -10,6 +10,7 @@ import { metaText, type MetaKey } from "./meta-text";
 import { demoTitle, featurePath, trialSignupPath } from "./route-content";
 import type { SiteLocale } from "./routes";
 import type { Translate } from "./shared";
+import "./site-header.css";
 
 type Item = { href: string; title: string };
 
@@ -25,10 +26,16 @@ export interface SiteHeaderProps {
 }
 
 /** The one public header: the homepage, every /en and /ar page and the legacy public pages. */
-export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) {
+export function SiteHeader({
+  base,
+  path,
+  tr,
+  onSwitchLocale,
+}: SiteHeaderProps) {
   const [open, setOpen] = useState<string>();
   const dialog = useRef<HTMLDialogElement>(null);
   const navigation = useRef<HTMLElement>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const other = base === "/ar" ? "en" : "ar";
   const languagePath = path.slice(base.length).replace(/^\/$/, "");
   const locale = base === "/ar" ? "ar" : "en";
@@ -39,20 +46,29 @@ export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) 
       title: nav("hxNavProduct"),
       items: [
         { title: nav("hxNavProductOverview"), href: `${base}/product` },
-        ...features.map((f) => ({ title: tr(f.title), href: base + featurePath(f.slug) })),
+        ...features.map((f) => ({
+          title: tr(f.title),
+          href: base + featurePath(f.slug),
+        })),
       ],
     },
     {
       id: "solutions",
       title: nav("hxNavSolutions"),
-      items: audiences.map((a) => ({ title: tr(a.title), href: `${base}/solutions/${a.slug}` })),
+      items: audiences.map((a) => ({
+        title: tr(a.title),
+        href: `${base}/solutions/${a.slug}`,
+      })),
     },
     {
       id: "tools",
       title: nav("hxNavTools"),
       items: [
         { title: nav("hxNavAllTools"), href: `${base}/tools` },
-        ...tools.map((tool) => ({ title: tr(tool.title), href: `${base}/tools/${tool.slug}` })),
+        ...tools.map((tool) => ({
+          title: tr(tool.title),
+          href: `${base}/tools/${tool.slug}`,
+        })),
         {
           title: nav("hxNavSampleInvoice"),
           href: `${base}/tools/invoice-template`,
@@ -63,13 +79,22 @@ export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) 
       id: "resources",
       title: nav("hxNavResources"),
       items: [
-        { title: tr(editorialPages["/resources"].title), href: `${base}/resources` },
+        {
+          title: tr(editorialPages["/resources"].title),
+          href: `${base}/resources`,
+        },
         {
           title: nav("hxNavEinvoicingGuide"),
           href: base + featurePath("e-invoicing"),
         },
-        { title: tr(editorialPages["/compare"].title), href: `${base}/compare` },
-        { title: tr(editorialPages["/migration-guides"].title), href: `${base}/migration-guides` },
+        {
+          title: tr(editorialPages["/compare"].title),
+          href: `${base}/compare`,
+        },
+        {
+          title: tr(editorialPages["/migration-guides"].title),
+          href: `${base}/migration-guides`,
+        },
         { title: tr(editorialPages["/trust"].title), href: `${base}/trust` },
         { title: nav("hxNavHelp"), href: "/help" },
         { title: nav("hxNavSampleWorkspace"), href: "/demo" },
@@ -79,12 +104,25 @@ export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) 
   useEffect(() => {
     if (!open) return;
     const close = (event: PointerEvent) => {
-      if (!navigation.current?.contains(event.target as Node)) setOpen(undefined);
+      if (!navigation.current?.contains(event.target as Node))
+        setOpen(undefined);
     };
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
   }, [open]);
 
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const desktop = window.matchMedia("(min-width: 1191px)");
+    const closeDrawer = () => {
+      if (desktop.matches && dialog.current?.open) dialog.current.close();
+    };
+    desktop.addEventListener?.("change", closeDrawer);
+    return () => desktop.removeEventListener?.("change", closeDrawer);
+  }, []);
+
+  const current = (href: string) =>
+    path.replace(/\/$/, "") === href ? "page" : undefined;
   const signIn = <Link href="/login">{nav("hxNavSignIn")}</Link>;
   const toggleLabel = other === "ar" ? "العربية" : "EN · English";
   const toggle = onSwitchLocale ? (
@@ -99,7 +137,14 @@ export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) 
       {other === "ar" ? "العربية" : "EN"}
     </button>
   ) : (
-    <Link href={`/${other}${languagePath}`} lang={other} hrefLang={other} aria-label={toggleLabel}>
+    <Link
+      className="phase-lang"
+      href={`/${other}${languagePath}`}
+      lang={other}
+      hrefLang={other}
+      aria-label={toggleLabel}
+      data-testid="button-language-toggle"
+    >
       {other === "ar" ? "العربية" : "EN"}
     </Link>
   );
@@ -116,7 +161,12 @@ export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) 
   function group(g: (typeof groups)[number], mobile: boolean) {
     const id = `phase-${mobile ? "drawer" : "nav"}-${g.id}`;
     const links = g.items.map((item) => (
-      <Link key={item.href} href={item.href}>
+      <Link
+        key={item.href}
+        href={item.href}
+        aria-current={current(item.href)}
+        onClick={() => setOpen(undefined)}
+      >
         {item.title}
       </Link>
     ));
@@ -134,6 +184,7 @@ export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) 
         <button
           type="button"
           aria-expanded={open === g.id}
+          data-active={g.items.some((item) => current(item.href)) || undefined}
           aria-controls={id}
           onClick={() => setOpen(open === g.id ? undefined : g.id)}
         >
@@ -150,8 +201,16 @@ export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) 
       </div>
     );
   }
-  const services = <Link href={`${base}/services`}>{nav("hxNavServices")}</Link>;
-  const plans = <Link href={`${base}/pricing`}>{nav("hxNavPricing")}</Link>;
+  const services = (
+    <Link href={`${base}/services`} aria-current={current(`${base}/services`)}>
+      {nav("hxNavServices")}
+    </Link>
+  );
+  const plans = (
+    <Link href={`${base}/pricing`} aria-current={current(`${base}/pricing`)}>
+      {nav("hxNavPricing")}
+    </Link>
+  );
   return (
     <header className="phase-header">
       <div className="phase-wrap phase-header-inner">
@@ -169,7 +228,9 @@ export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) 
           onKeyDown={(event) => {
             if (event.key === "Escape" && open) {
               navigation.current
-                ?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')
+                ?.querySelector<HTMLButtonElement>(
+                  'button[aria-expanded="true"]',
+                )
                 ?.focus();
               setOpen(undefined);
             }
@@ -190,8 +251,13 @@ export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) 
             className="phase-menu-toggle"
             type="button"
             aria-haspopup="dialog"
+            aria-controls="phase-nav-drawer"
+            aria-expanded={drawerOpen}
             aria-label={nav("hxNavOpen")}
-            onClick={() => dialog.current?.showModal()}
+            onClick={() => {
+              dialog.current?.showModal();
+              setDrawerOpen(dialog.current?.open ?? false);
+            }}
           >
             <Menu aria-hidden="true" />
           </button>
@@ -199,10 +265,22 @@ export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) 
       </div>
       <dialog
         ref={dialog}
+        id="phase-nav-drawer"
         className="phase-drawer"
+        onClose={() => setDrawerOpen(false)}
         aria-labelledby="phase-drawer-title"
-        onClick={(e) => {
-          if (e.target === e.currentTarget) dialog.current?.close();
+        onClick={(event) => {
+          if (event.target !== event.currentTarget) return;
+          const drawer = event.currentTarget;
+          const bounds = drawer.getBoundingClientRect();
+          if (
+            event.clientX < bounds.left ||
+            event.clientX >= bounds.right ||
+            event.clientY < bounds.top ||
+            event.clientY >= bounds.bottom
+          ) {
+            drawer.close();
+          }
         }}
       >
         <div className="phase-drawer-inner">

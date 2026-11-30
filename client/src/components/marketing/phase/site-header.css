@@ -1,0 +1,116 @@
+.phase-site .phase-header {
+  background: #f7f8f4;
+  border-block-end-color: #dce6df;
+  box-shadow: 0 4px 20px -15px rgb(20 36 30 / 0.3);
+}
+
+.phase-site .phase-header-inner {
+  gap: clamp(10px, 1.5vw, 24px);
+}
+
+.phase-site .phase-brand {
+  gap: 10px;
+  letter-spacing: -0.035em;
+}
+
+.phase-site[dir="rtl"] .phase-brand {
+  letter-spacing: 0;
+}
+
+.phase-site .phase-desktop > a {
+  display: inline-flex;
+  min-block-size: 44px;
+  align-items: center;
+}
+
+.phase-site .phase-desktop :is([aria-current="page"], [data-active="true"]) {
+  color: var(--phase-green);
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+
+.phase-site .phase-header .phase-lang {
+  min-inline-size: 44px;
+  padding-inline: 9px;
+  border: 1px solid #dce6df;
+  border-radius: 8px;
+}
+
+.phase-site .phase-menu-toggle,
+.phase-site .phase-drawer-head button {
+  border: 1px solid #dce6df;
+  border-radius: 8px;
+}
+
+.phase-site
+  .phase-header
+  :is(.phase-lang, .phase-menu-toggle, .phase-drawer-head button):hover {
+  background: #e7f0e9;
+}
+
+.phase-site .phase-popover {
+  inline-size: max-content;
+  max-inline-size: min(560px, calc(100vw - 64px));
+  max-block-size: calc(100dvh - 100px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.phase-site .phase-popover[data-wide="true"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.phase-site .phase-popover a:focus-visible {
+  outline-offset: -2px;
+}
+
+.phase-site .phase-menu button[aria-expanded="true"] svg,
+.phase-site .phase-drawer details[open] summary svg {
+  rotate: 180deg;
+}
+
+.phase-site .phase-drawer {
+  background: #f7f8f4;
+  border: 0;
+  border-inline-start: 1px solid #dce6df;
+  box-shadow: var(--mz-shadow-3);
+  overscroll-behavior: contain;
+}
+
+.phase-site .phase-drawer-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: #f7f8f4;
+  padding-block: 10px;
+  border-block-end: 1px solid #dce6df;
+}
+
+.phase-site .phase-drawer-inner {
+  padding-block-start: 0;
+}
+
+.phase-site .phase-drawer nav {
+  padding-block-start: 6px;
+}
+
+.phase-site .phase-drawer nav > a:not(.phase-button),
+.phase-site .phase-drawer summary {
+  font-weight: 600;
+}
+
+.phase-site .phase-drawer nav > a.phase-button {
+  justify-content: center;
+}
+
+.phase-site .phase-drawer nav [aria-current="page"] {
+  color: var(--phase-green);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+@media (max-width: 420px) {
+  .phase-site .phase-header-inner {
+    min-block-size: 60px;
+  }
+}
