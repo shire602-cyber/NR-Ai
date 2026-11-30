@@ -885,7 +885,7 @@ export async function amendCtReturn(
     // An expected domain failure (locked period, missing tag account) is only logged; anything
     // else is a bug or an outage and goes to error reporting too.
     if (!(err instanceof DomainError)) {
-      captureException(err, { code: "CT_AMEND_RECOMPUTE_FAILED" });
+      captureException(err, { route: "corporate-tax.amend-recompute" });
     }
     console.error(
       "[corporate-tax] amendment recompute failed",

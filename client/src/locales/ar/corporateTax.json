@@ -9,7 +9,7 @@
   "corporateTax.amendDefaultReason": "تعديل تم فتحه من صفحة ضريبة الشركات",
   "corporateTax.amendmentCreated": "تم إنشاء التعديل كمسودة جديدة؛ الإقرار المقدَّم لم يتغير",
   "corporateTax.amendmentLabel": "تعديل",
-  "corporateTax.amendmentRecomputePending": "تعذّرت إعادة احتساب المسودة الجديدة حالياً. افتحها وأعد الاحتساب قبل التقديم.",
+  "corporateTax.amendmentRecomputePending": "تعذّرت إعادة احتساب المسودة الجديدة حاليًا. افتحها وأعد الاحتساب قبل التقديم.",
   "corporateTax.connectedPerson": "شخص مرتبط",
   "corporateTax.dueBy": "الموعد النهائي",
   "corporateTax.einvoicingBand": "فئة الإيرادات للفوترة الإلكترونية",
