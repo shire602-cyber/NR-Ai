@@ -456,13 +456,14 @@ export function registerVATRoutes(app: Express) {
         {
           notes: body.notes,
           reason: body.reason,
-          // T-134: signing off (reviewed, filed, locked) or withdrawing a review is tax work.
-          // Judged on the real from/to under the row lock; the other moves keep documents.write.
+          // T-134: allowlist. Only draft <-> prepared (aliases already normalised) keeps
+          // documents.write; every other move, and any state added later, is tax sign-off work.
+          // Judged on the real from/to under the row lock.
           authorize: async (from, to) => {
-            if (to === "reviewed" || to === "filed" || to === "locked" || from === "reviewed") {
-              if (!canSignOff) {
-                throw new DomainError("PERMISSION_DENIED", 403, { permission: "tax.submit" });
-              }
+            const preparerMove =
+              (from === "draft" && to === "prepared") || (from === "prepared" && to === "draft");
+            if (!preparerMove && !canSignOff) {
+              throw new DomainError("PERMISSION_DENIED", 403, { permission: "tax.submit" });
             }
           },
         },

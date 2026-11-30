@@ -1699,16 +1699,19 @@ export async function updateVatWorkpaperStatus(
   data: {
     notes?: string | null;
     reason?: string | null;
-    /** T-134: called under the row lock with the real from/to, before any other refusal. */
-    authorize?: (from: VatWorkpaperStatus, to: VatWorkpaperStatus) => Promise<void>;
-  } = {},
+    /**
+     * T-134: required so no caller can skip it. Called under the row lock with the real from/to,
+     * before any other refusal; pass an explicit no-op only where another check already gates it.
+     */
+    authorize: (from: VatWorkpaperStatus, to: VatWorkpaperStatus) => Promise<void>;
+  },
   req?: Request
 ) {
   return withLockedWorkpaper(workpaperId, async (tx, workpaper) => {
     const from = normalizeWorkpaperStatus(workpaper.status);
     const to = normalizeWorkpaperStatus(requested);
     if (from === to) return workpaper;
-    if (data.authorize) await data.authorize(from, to);
+    await data.authorize(from, to);
     if (!vatWorkpaperMachine.can(from, to)) {
       throw new DomainError(
         "INVALID_TRANSITION",

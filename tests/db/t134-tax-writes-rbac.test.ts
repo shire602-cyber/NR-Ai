@@ -225,3 +225,46 @@ describe("T-134(3) tax return archive", () => {
     expect(missing.status).toBe(404);
   });
 });
+
+describe("T-134(4) generating a VAT return needs tax.submit", () => {
+  async function prepared(t: Tenant): Promise<string> {
+    const wp = await t.as.post(`/api/companies/${t.company.id}/vat-workpapers`, {
+      periodStart: "2026-07-01",
+      periodEnd: "2026-09-30",
+    });
+    expect(wp.status, wp.text).toBe(201);
+    await h.sql(`UPDATE vat_workpapers SET status = 'prepared' WHERE id = $1`, [wp.body.id]);
+    return wp.body.id;
+  }
+  const period = { periodStart: "2026-07-01", periodEnd: "2026-09-30" };
+
+  it("[T-134] employee and bookkeeper get 403 on generate-return and vat-returns/generate", async () => {
+    const t = await h.createTenant({ name: "GenDeny" });
+    const id = await prepared(t);
+    for (const role of WEAK_ROLES) {
+      const m = await addMember(t, role, `Gen${role}`);
+      deniedCentral(
+        await m.as.post(`/api/companies/${t.company.id}/vat-workpapers/${id}/generate-return`, {})
+      );
+      deniedCentral(await m.as.post(`/api/companies/${t.company.id}/vat-returns/generate`, period));
+    }
+    const rows = await h.sql(`SELECT 1 FROM vat_returns WHERE company_id = $1`, [t.company.id]);
+    expect(rows).toHaveLength(0);
+  });
+
+  it("[T-134] accountant passes the permission guard on both generate routes", async () => {
+    const t = await h.createTenant({ name: "GenOk" });
+    const id = await prepared(t);
+    const accountant = await addMember(t, "accountant", "GenAcct");
+    const a = await accountant.as.post(
+      `/api/companies/${t.company.id}/vat-workpapers/${id}/generate-return`,
+      {}
+    );
+    expect(a.status, a.text).not.toBe(403);
+    const b = await accountant.as.post(
+      `/api/companies/${t.company.id}/vat-returns/generate`,
+      period
+    );
+    expect(b.status, b.text).not.toBe(403);
+  });
+});
