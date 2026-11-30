@@ -54,6 +54,21 @@ Bodies are strict: unknown keys or server-owned keys (`companyId`, `status`, `nu
 `400 VALIDATION_ERROR` with `fields`. Money is decimal AED (`"1234.50"` or a number with at most two
 decimals). Writes are attributed to the user who created the key.
 
+## Voided payments (`GET /payments`, `GET /api/companies/:companyId/invoices/:invoiceId/payments`)
+
+A payment voided on the same day as its journal is deleted. One voided on another day (its period
+is locked, or the void was given a date) is kept and offset by a second, negative row, so as-of
+balances tie to the ledger on every date:
+
+- the kept original carries `"voided": true` (the field is absent otherwise);
+- the offsetting row has `method: "payment_reversal"`, a negative `amount`, `date` = the date of the
+  GL reversal, and `reversesPaymentId` = the original's `id` (also in `reference`);
+- `payment_reversal` is reserved: it cannot be sent as a `method` on write.
+
+Both fields are additive and derived from existing columns (no schema change). Sum `amount` over
+the rows to net them; to list only live receipts, drop rows with `voided: true` and rows with
+`method: "payment_reversal"`.
+
 ## Errors
 
 `{ "message": "...", "code": "SOME_CODE", "details"?: {...} }` — see the error table in

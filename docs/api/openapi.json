@@ -445,7 +445,7 @@
         ],
         "responses": {
           "200": {
-            "description": "{ data: Payment[], limit, offset }"
+            "description": "{ data: Payment[], limit, offset }. A payment voided on another day than its own is kept (voided: true) and offset by a negative row with method payment_reversal and reversesPaymentId; sum amounts to net them."
           },
           "400": {
             "description": "VALIDATION_ERROR (unknown keys are rejected)"
