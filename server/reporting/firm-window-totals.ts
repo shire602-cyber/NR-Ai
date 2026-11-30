@@ -16,7 +16,7 @@ export interface CompanyWindowTotal {
   fils: number;
   /**
    * Documents in a currency other than the base with no resolved booking rate (stored rate 1,
-   * base amount 0). Their face value is not a base amount, so the total is unknown when > 0.
+   * no rate source). Their face value is not a base amount, so the total is unknown when > 0.
    */
   unresolvedCount: number;
 }
@@ -55,7 +55,7 @@ export async function receiptTotalsByCompany(
               "r"
             )}), 0)::text AS total_fils,
             COUNT(*) FILTER (WHERE COALESCE(r.currency, co.base_currency) <> co.base_currency
-                               AND COALESCE(r.base_currency_amount, 0) = 0
+                               AND r.exchange_rate_source IS NULL
                                AND COALESCE(NULLIF(r.exchange_rate, 0), 1) = 1
                                AND COALESCE(r.amount, 0) + COALESCE(r.vat_amount, 0) <> 0)::text AS unresolved_count
        FROM receipts r

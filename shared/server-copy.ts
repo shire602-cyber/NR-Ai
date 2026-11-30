@@ -631,7 +631,7 @@ export const VALUE_OPS_TEMPLATES: readonly CopyTemplate[] = [
   ),
   T(
     "valueOps.cfo.expensesUnknown",
-    "Expenses for the month cannot be stated in AED: this client has no exchange rate to AED."
+    "Expenses for the month cannot be stated in AED: this client has no exchange rate to AED, or has foreign-currency receipts with no rate."
   ),
   T(
     "valueOps.cfo.netUnknown",
