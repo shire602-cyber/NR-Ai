@@ -34,13 +34,14 @@ import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, or, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
+import { eq, and, or, inArray, count, max, gte, lt, sql } from "drizzle-orm";
+import { aed, ledgerBalanceCheckByCompany } from "../reporting";
 import {
   activeVatReturnFilter,
   effectiveVatFilingStatus,
   vatFilingVersionOrder,
 } from "../tax/vat-filing-filter";
-import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
+import { companies, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
 import { isUaeVatRateFraction } from "../../shared/vat-classification";
@@ -57,6 +58,9 @@ import { todayIso } from "../ledger/normalize";
 import { todayDubai } from "@shared/accounting-date";
 
 const router = Router();
+
+/** Effective return statuses that count as "VAT prepared" for the bulk period-close check. */
+const VAT_PREPARED_STATUSES = ["pending_review", "ready", "submitted", "filed", "paid", "accepted"];
 router.use(authMiddleware);
 // Multi-firm (R15-12): every bulk endpoint is scoped to the caller's firm.
 router.use(requireFirmAccess());
@@ -705,7 +709,8 @@ router.post(
   strictBody(bulkScopeSchema),
   asyncHandler(async (req: Request, res: Response) => {
     const scope = parsedBody<z.output<typeof bulkScopeSchema>>(req);
-    const period = resolveBulkPeriod(scope.period).label;
+    const resolved = resolveBulkPeriod(scope.period);
+    const period = resolved.label;
     const companyIds = await resolveBulkTargets(firmContextOf(res), scope.companyIds);
     if (companyIds.length === 0) return res.json([]);
 
@@ -714,15 +719,31 @@ router.post(
       .from(companies)
       .where(inArray(companies.id, companyIds));
 
+    // T-115: every check is scoped to the period being closed ([first day, day after last day)).
+    const dayMs = 86_400_000;
+    const periodFrom = new Date(`${resolved.start}T00:00:00.000Z`);
+    const lastDay = new Date(`${resolved.end}T00:00:00.000Z`);
+    const periodTo = new Date(lastDay.getTime() + dayMs);
+    // The ledger must balance (reporting seam); a company with no posted entries is balanced.
+    const ledgerChecks = await ledgerBalanceCheckByCompany(targetCompanies.map((c) => c.id));
+
     const statuses = await Promise.all(
       targetCompanies.map(async (company: { id: string; name: string }) => {
         const issues: string[] = [];
 
-        // Check unposted receipts
+        // Unposted receipts dated in the period (an undated receipt counts by upload time).
+        const receiptDate = sql`coalesce(${receipts.date}, ${receipts.createdAt})`;
         const [unpostedReceipts] = await db
           .select({ cnt: count() })
           .from(receipts)
-          .where(and(eq(receipts.companyId, company.id), eq(receipts.posted, false)));
+          .where(
+            and(
+              eq(receipts.companyId, company.id),
+              eq(receipts.posted, false),
+              gte(receiptDate, periodFrom),
+              lt(receiptDate, periodTo)
+            )
+          );
         const allReceiptsPosted = Number(unpostedReceipts?.cnt ?? 0) === 0;
         if (!allReceiptsPosted) issues.push(`${unpostedReceipts?.cnt} unposted receipt(s)`);
 
@@ -733,36 +754,39 @@ router.post(
           .where(
             and(
               eq(bankTransactions.companyId, company.id),
-              eq(bankTransactions.isReconciled, false)
+              eq(bankTransactions.isReconciled, false),
+              gte(bankTransactions.transactionDate, periodFrom),
+              lt(bankTransactions.transactionDate, periodTo)
             )
           );
         const bankRecDone = Number(unreconciledTx?.cnt ?? 0) === 0;
         if (!bankRecDone) issues.push(`${unreconciledTx?.cnt} unreconciled transaction(s)`);
 
-        // Check VAT return prepared
-        const [latestVat] = await db
-          .select({ status: vatReturns.status })
+        // VAT: an active return for exactly this period (as the VAT queue looks it up). A draft is
+        // not prepared and a voided/cancelled return is no filing.
+        const [vatRow] = await db
+          .select({ status: effectiveVatFilingStatus })
           .from(vatReturns)
-          .where(eq(vatReturns.companyId, company.id))
-          .orderBy(desc(vatReturns.periodEnd))
+          .where(
+            and(
+              eq(vatReturns.companyId, company.id),
+              gte(vatReturns.periodStart, periodFrom),
+              lt(vatReturns.periodStart, new Date(periodFrom.getTime() + dayMs)),
+              gte(vatReturns.periodEnd, lastDay),
+              lt(vatReturns.periodEnd, periodTo),
+              activeVatReturnFilter
+            )
+          )
+          .orderBy(...vatFilingVersionOrder)
           .limit(1);
-        const vatStatus = latestVat?.status ?? "none";
-        const vatPrepared = vatStatus !== "none" && vatStatus !== "draft";
+        const vatPrepared = !!vatRow && VAT_PREPARED_STATUSES.includes(vatRow.status);
         if (!vatPrepared) issues.push("VAT return not prepared");
 
-        // Trial balance: check invoices and receipts are balanced (simplified check)
-        const [invoiceSum] = await db
-          .select({ total: sum(invoices.total) })
-          .from(invoices)
-          .where(eq(invoices.companyId, company.id));
-        const [receiptSum] = await db
-          .select({ total: sum(receipts.amount) })
-          .from(receipts)
-          .where(eq(receipts.companyId, company.id));
-        const hasActivity =
-          Number(invoiceSum?.total ?? 0) > 0 || Number(receiptSum?.total ?? 0) > 0;
-        const trialBalanceOk = hasActivity;
-        if (!hasActivity) issues.push("No financial activity found");
+        const ledger = ledgerChecks.get(company.id);
+        const trialBalanceOk = (ledger?.differenceFils ?? 0) === 0;
+        if (!trialBalanceOk) {
+          issues.push(`Trial balance out of balance by ${aed(ledger?.differenceFils ?? 0)} AED`);
+        }
 
         return {
           companyId: company.id,
