@@ -26,6 +26,7 @@ import {
 } from "../tax/vat-recovery";
 import { recoverableShare } from "../tax/vat-boxes";
 import { SUPPLY_TYPES } from "../../shared/validators/primitives";
+import type { ReceiptLineInput } from "../../shared/validators/receipts";
 import { documentCurrency, loadBaseCurrency, withLedgerTx } from "../ledger";
 import type { LedgerTx } from "../ledger/types";
 import { has, resolve } from "../platform/service-registry";
@@ -111,6 +112,25 @@ function assertAccountUsable(account: Account | undefined, kind: "expense" | "pa
     );
   }
   return account;
+}
+
+/** Estimate the payment credit using the same per-leg rounding as receipt posting. */
+export function baseCurrencyAmountOf(
+  amount: number,
+  vat: number,
+  rate: number,
+  lines?: ReceiptLineInput[] | null,
+  reverseCharge = false
+): number {
+  const items = lines?.length ? lines : [{ amount, vatAmount: vat }];
+  return filsToNumber(
+    sumFils(
+      items.flatMap((line) => [
+        mulRate(toFils(line.amount), rate),
+        reverseCharge ? 0 : mulRate(toFils(line.vatAmount ?? 0), rate),
+      ])
+    )
+  );
 }
 
 /** Manual quotes, including parity, override the stored spot rate for this document. */

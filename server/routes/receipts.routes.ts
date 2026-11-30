@@ -11,7 +11,7 @@ import { validate } from "../middleware/validate";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
-import { filsToNumber, mulRate, sumFils, toFils } from "../../shared/money";
+import { filsToNumber, sumFils, toFils } from "../../shared/money";
 import {
   createReceiptBody,
   receiptReviewDecisionBody,
@@ -32,6 +32,7 @@ import {
   postReceipt,
   reviseReceipt,
   resolveReceiptRate,
+  baseCurrencyAmountOf,
 } from "../services/receipt-posting.service";
 import { zSupplyType } from "../../shared/validators/primitives";
 import { type Receipt, receipts as receiptsTable } from "../../shared/schema";
@@ -92,25 +93,6 @@ async function findReceiptForUser(userId: string, receiptId: string): Promise<Re
   if (!receipt) return undefined;
   const hasAccess = await storage.hasCompanyAccess(userId, receipt.companyId);
   return hasAccess ? receipt : undefined;
-}
-
-/** Estimate the payment credit using the same per-leg rounding as receipt posting. */
-function baseCurrencyAmountOf(
-  amount: number,
-  vat: number,
-  rate: number,
-  lines?: ReceiptLineInput[] | null,
-  reverseCharge = false
-): number {
-  const items = lines?.length ? lines : [{ amount, vatAmount: vat }];
-  return filsToNumber(
-    sumFils(
-      items.flatMap((line) => [
-        mulRate(toFils(line.amount), rate),
-        reverseCharge ? 0 : mulRate(toFils(line.vatAmount ?? 0), rate),
-      ])
-    )
-  );
 }
 
 /** Accounts referenced by a receipt write must belong to the receipt's company. */

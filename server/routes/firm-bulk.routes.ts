@@ -47,8 +47,7 @@ import {
 } from "../tax/vat-filing-filter";
 import { companies, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
-import { resolveReceiptRate } from "../services/receipt-posting.service";
-import { filsToNumber, mulRate, sumFils, toFils } from "../../shared/money";
+import { baseCurrencyAmountOf, resolveReceiptRate } from "../services/receipt-posting.service";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
 import { isUaeVatRateFraction } from "../../shared/vat-classification";
 import { createLogger } from "../config/logger";
@@ -393,12 +392,7 @@ router.post(
                 baseCurrencyAmount:
                   quoted.rate === null
                     ? 0
-                    : filsToNumber(
-                        sumFils([
-                          mulRate(toFils(extracted.amount), exchangeRate),
-                          mulRate(toFils(extracted.vatAmount), exchangeRate),
-                        ])
-                      ),
+                    : baseCurrencyAmountOf(extracted.amount, extracted.vatAmount, exchangeRate),
                 category: extracted.category,
                 posted: false,
                 uploadedBy: userId,
