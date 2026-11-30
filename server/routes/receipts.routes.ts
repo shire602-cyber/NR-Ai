@@ -32,8 +32,8 @@ import {
   postReceipt,
   reviseReceipt,
   resolveReceiptRate,
-  baseCurrencyAmountOf,
 } from "../services/receipt-posting.service";
+import { baseCurrencyAmountOf } from "../../shared/receipt-base-amount";
 import { zSupplyType } from "../../shared/validators/primitives";
 import { type Receipt, receipts as receiptsTable } from "../../shared/schema";
 import { and, eq } from "drizzle-orm";

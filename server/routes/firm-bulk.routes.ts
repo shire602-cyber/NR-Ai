@@ -47,7 +47,8 @@ import {
 } from "../tax/vat-filing-filter";
 import { companies, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
-import { baseCurrencyAmountOf, resolveReceiptRate } from "../services/receipt-posting.service";
+import { resolveReceiptRate } from "../services/receipt-posting.service";
+import { baseCurrencyAmountOf } from "../../shared/receipt-base-amount";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
 import { isUaeVatRateFraction } from "../../shared/vat-classification";
 import { createLogger } from "../config/logger";
