@@ -17,6 +17,7 @@ import {
   generateAlertsForClient,
   rankClients,
   calculatePeriodComparison,
+  currentPeriodRange,
   previousPeriodRange,
   computeStaffWorkload,
   scopeBatchToAccessible,
@@ -504,12 +505,39 @@ describe("calculatePeriodComparison", () => {
     expect(c.deltas.revenuePct).toBe(6.2);
   });
 
-  it("previousPeriodRange returns a range of equal length immediately preceding", () => {
-    const r = previousPeriodRange(range);
-    const lenCurrent = range.end.getTime() - range.start.getTime();
-    const lenPrev = r.end.getTime() - r.start.getTime();
-    expect(lenPrev).toBe(lenCurrent);
-    expect(r.end.getTime()).toBe(range.start.getTime());
+  it("previousPeriodRange is the previous calendar month, not an equal number of days", () => {
+    // April (30 days) is preceded by March (31 days): an equal-length window would start on 1 Mar
+    // minus a day, drifting off the month boundary.
+    const r = previousPeriodRange({
+      start: new Date("2026-03-31T20:00:00Z"), // 1 Apr 00:00 UAE
+      end: new Date("2026-04-30T20:00:00Z"), // 1 May 00:00 UAE
+    });
+    expect(r.start.toISOString()).toBe("2026-02-28T20:00:00.000Z"); // 1 Mar 00:00 UAE
+    expect(r.end.toISOString()).toBe("2026-03-31T20:00:00.000Z");
+  });
+
+  it("current and previous month use the UAE date at a UAE/UTC boundary", () => {
+    // 21:00Z on 30 Nov is 01:00 on 1 Dec in the UAE: the current month is December.
+    const now = new Date("2026-11-30T21:00:00Z");
+    const cur = currentPeriodRange("month", now);
+    expect(cur.start.toISOString()).toBe("2026-11-30T20:00:00.000Z"); // 1 Dec 00:00 UAE
+    expect(cur.end.toISOString()).toBe("2026-12-31T20:00:00.000Z"); // 1 Jan 00:00 UAE
+    const prev = previousPeriodRange(cur);
+    expect(prev.start.toISOString()).toBe("2026-10-31T20:00:00.000Z"); // 1 Nov 00:00 UAE
+    expect(prev.end.toISOString()).toBe(cur.start.toISOString());
+    // Just before the boundary it is still November.
+    expect(currentPeriodRange("month", new Date("2026-11-30T19:59:00Z")).start.toISOString()).toBe(
+      "2026-10-31T20:00:00.000Z"
+    );
+  });
+
+  it("a January month is preceded by December, and a quarter by the previous quarter", () => {
+    const jan = previousPeriodRange(currentPeriodRange("month", new Date("2027-01-10T08:00:00Z")));
+    expect(jan.start.toISOString()).toBe("2026-11-30T20:00:00.000Z"); // 1 Dec 00:00 UAE
+    const q = currentPeriodRange("quarter", new Date("2026-11-30T21:00:00Z"));
+    expect(q.start.toISOString()).toBe("2026-09-30T20:00:00.000Z"); // 1 Oct 00:00 UAE
+    expect(q.end.toISOString()).toBe("2026-12-31T20:00:00.000Z");
+    expect(previousPeriodRange(q).start.toISOString()).toBe("2026-06-30T20:00:00.000Z");
   });
 });
 

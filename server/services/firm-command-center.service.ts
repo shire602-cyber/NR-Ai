@@ -30,7 +30,14 @@ import {
   sql,
   sum,
 } from "drizzle-orm";
-import { addDays } from "../reporting/dates";
+import {
+  addDays,
+  addMonths,
+  monthEnd,
+  monthStart,
+  uaeDayStart,
+  uaeToday,
+} from "../reporting/dates";
 import { NON_RECEIVABLE_INVOICE_STATUSES } from "../reporting/settlement";
 import {
   firmReceivablesAed,
@@ -493,14 +500,39 @@ export function calculatePeriodComparison(
   };
 }
 
-/** Build prev-period range matching the length of currentRange (immediately preceding). */
+/**
+ * The current UAE calendar month or quarter as UAE-midnight instants (`end` exclusive). Built from
+ * the UAE date, never server-local time, so a UTC server agrees with the GL on month boundaries.
+ */
+export function currentPeriodRange(
+  granularity: "month" | "quarter",
+  now: Date = new Date()
+): { start: Date; end: Date } {
+  const today = uaeToday(now);
+  const firstMonth =
+    granularity === "month"
+      ? monthStart(today)
+      : `${today.slice(0, 4)}-${String(Math.floor((Number(today.slice(5, 7)) - 1) / 3) * 3 + 1).padStart(2, "0")}-01`;
+  const lastDay = monthEnd(addMonths(firstMonth, granularity === "month" ? 0 : 2));
+  return { start: uaeDayStart(firstMonth), end: uaeDayStart(addDays(lastDay, 1)) };
+}
+
+/**
+ * The period immediately before `currentRange`, by calendar months: the previous calendar month for
+ * a month, the previous quarter for a quarter (not an equal number of days, which drifts off the
+ * month boundary).
+ */
 export function previousPeriodRange(currentRange: { start: Date; end: Date }): {
   start: Date;
   end: Date;
 } {
-  const lenMs = currentRange.end.getTime() - currentRange.start.getTime();
+  const startIso = uaeToday(currentRange.start);
+  const endIso = uaeToday(currentRange.end);
+  const months =
+    (Number(endIso.slice(0, 4)) - Number(startIso.slice(0, 4))) * 12 +
+    (Number(endIso.slice(5, 7)) - Number(startIso.slice(5, 7)));
   return {
-    start: new Date(currentRange.start.getTime() - lenMs),
+    start: uaeDayStart(addMonths(startIso, -months)),
     end: new Date(currentRange.start.getTime()),
   };
 }
@@ -765,13 +797,6 @@ export async function buildDashboardSummary(
 
 // ─── DB-backed: period comparison ─────────────────────────────────────────────
 
-/** The calendar date of a server-local boundary `Date` (the period ranges are built from local midnights). */
-function localIsoDate(d: Date): string {
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${mm}-${dd}`;
-}
-
 export async function fetchPeriodMetric(
   companyIds: string[],
   range: { start: Date; end: Date }
@@ -784,8 +809,8 @@ export async function fetchPeriodMetric(
   // `range.end` is exclusive, so the inclusive last day is the day before it.
   const [revenue, recCount, invCount] = await Promise.all([
     firmRevenueAed(companyIds, {
-      from: localIsoDate(range.start),
-      to: addDays(localIsoDate(range.end), -1),
+      from: uaeToday(range.start),
+      to: addDays(uaeToday(range.end), -1),
     }).then(sumRevenue),
     db
       .select({ cnt: count() })

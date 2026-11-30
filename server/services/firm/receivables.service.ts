@@ -102,6 +102,8 @@ export function sumReceivables(map: Map<string, CompanyReceivablesAed>) {
  * entries excluded; `revenueByCompany`) for the journal-date range, converted with the company's
  * own `fx.convert` rates. A company whose base currency has no rate to AED gets null (unknown,
  * never 0 and never a foreign amount); a company with no revenue postings is absent (0).
+ * Note: a period's revenue is converted at the latest rate (`fx.convert`), not each posting's own
+ * booking rate, so a past period restates when rates move. Deliberate; do not change here.
  */
 export async function firmRevenueAed(
   companyIds: string[],
@@ -128,7 +130,7 @@ async function windowTotalsAed(
   return out;
 }
 
-/** Receipt expenses (amount plus VAT) per company inside a date window, in AED; null = no rate. */
+/** Receipt expenses (ex-VAT, like revenue) per company inside a date window, in AED; null = no rate. */
 export async function firmWindowExpensesAed(
   companyIds: string[],
   window: TotalsWindow

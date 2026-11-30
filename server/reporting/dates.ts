@@ -60,6 +60,11 @@ export function monthEnd(iso: IsoDate): IsoDate {
   return fmt(y, m + 1, 0);
 }
 
+/** The instant a UAE calendar day begins (00:00 at UTC+4), for timestamp window bounds. */
+export function uaeDayStart(iso: IsoDate): Date {
+  return new Date(`${iso}T00:00:00+04:00`);
+}
+
 export function daysBetween(fromIso: IsoDate, toIso: IsoDate): number {
   return Math.round(
     (Date.parse(toIso + "T00:00:00Z") - Date.parse(fromIso + "T00:00:00Z")) / 86400_000
