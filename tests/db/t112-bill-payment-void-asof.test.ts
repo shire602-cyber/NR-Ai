@@ -496,3 +496,89 @@ describe("T-158 AED-only prepayment application with archived FX accounts", () =
     await activeApplication(billId, "prepayment");
   });
 });
+
+/**
+ * T-163: a foreign-currency prepayment application with an exchange difference resolves the FX
+ * accounts inside the application's transaction (created on a chart without them; an archived one
+ * fails the whole application with 422 and nothing is written).
+ */
+describe("T-163 foreign prepayment application with an exchange difference", () => {
+  // Bill USD 1,000 @ 3.6725 = AED 3,672.50; prepayment USD 1,000 @ 3.70 = AED 3,700.00:
+  // applying it in full is a 27.50 FX loss (Dr 5140 2,750 fils).
+  async function setup(t: Tenant, tag: string) {
+    const billId = await approvedBill(t, `T163-${tag}`, {
+      currency: "USD",
+      exchange_rate: "3.6725",
+    });
+    const pre = await t.as.post(`/api/companies/${t.company.id}/vendor-prepayments`, {
+      vendor_name: "Void Vendor LLC",
+      payment_date: daysAgo(50),
+      amount: 1000,
+      currency: "USD",
+      exchange_rate: "3.7",
+    });
+    expect(pre.status, pre.text).toBe(201);
+    const apply = () =>
+      t.as.post(`/api/companies/${t.company.id}/vendor-prepayments/${pre.body.id}/apply`, {
+        bill_id: billId,
+        amount: 1000,
+        date: daysAgo(40),
+      });
+    return { billId, apply };
+  }
+
+  async function countJe(t: Tenant): Promise<number> {
+    const [r] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM journal_entries WHERE company_id = $1`,
+      [t.company.id]
+    );
+    return Number(r.n);
+  }
+
+  it("on a chart without 4090/5140 the application creates the account and posts a balanced FX line", async () => {
+    const t = await h.createTenant();
+    const { billId, apply } = await setup(t, "NEW");
+    await h.sql(`DELETE FROM accounts WHERE company_id = $1 AND code IN ('4090', '5140')`, [
+      t.company.id,
+    ]);
+    const r = await apply();
+    expect(r.status, r.text).toBe(200);
+    await activeApplication(billId, "prepayment");
+    const [n] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM accounts WHERE company_id = $1 AND code IN ('4090', '5140')`,
+      [t.company.id]
+    );
+    expect(Number(n.n)).toBe(2);
+    expect(await netFils(t, "5140")).toBe(2750);
+    expect(await netFils(t, "4090")).toBe(0);
+    // Every posted entry balances (A/P 3,672.50 + FX loss 27.50 = advances 3,700.00).
+    const [bal] = await h.sql<{ d: string; c: string }>(
+      `SELECT SUM(ROUND(jl.debit * 100))::bigint AS d, SUM(ROUND(jl.credit * 100))::bigint AS c
+         FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+        WHERE je.company_id = $1 AND je.status = 'posted'`,
+      [t.company.id]
+    );
+    expect(bal.d).toBe(bal.c);
+  });
+
+  it("with 5140 archived the application fails with 422 and rolls back completely", async () => {
+    const t = await h.createTenant();
+    const { billId, apply } = await setup(t, "ARCH");
+    await h.sql(
+      `UPDATE accounts SET is_archived = true, is_active = false
+        WHERE company_id = $1 AND code = '5140'`,
+      [t.company.id]
+    );
+    const before = await countJe(t);
+    const r = await apply();
+    expect(r.status, r.text).toBe(422);
+    expect(r.body.code).toBe("ACCOUNT_INACTIVE");
+    const [n] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM bill_payments WHERE bill_id = $1 AND kind = 'prepayment'`,
+      [billId]
+    );
+    expect(Number(n.n)).toBe(0);
+    expect(await countJe(t)).toBe(before);
+    expect(await netFils(t, "5140")).toBe(0);
+  });
+});

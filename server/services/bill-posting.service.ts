@@ -383,6 +383,9 @@ export async function ensureAccountByCode(
     } catch (err) {
       if (!findPgError(err, "23505")) throw err;
       const again = (await storage.getAccountsByCompanyId(companyId)).find((a) => a.code === code);
+      if (!again) {
+        throw new DomainError("ACCOUNT_NOT_FOUND", 422, { code }, `Account ${code} is missing`);
+      }
       if (!usable(again)) {
         throw new DomainError("ACCOUNT_INACTIVE", 422, { code }, `Account ${code} is inactive`);
       }
