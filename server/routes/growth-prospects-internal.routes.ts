@@ -63,7 +63,11 @@ import {
   previewProspectCsv,
   reconcileProspectCsv,
 } from "../services/growth/prospect-csv";
-import { listSyncFailures, replayFailure } from "../services/growth/prospect-sync";
+import {
+  listSyncFailures,
+  registerProspectRetryJob,
+  replayFailure,
+} from "../services/growth/prospect-sync";
 
 const idParam = z.string().uuid();
 
@@ -86,6 +90,7 @@ const failureQuerySchema = z.object({ status: z.enum(["pending", "resolved", "de
 const reviewQuerySchema = z.object({ status: z.enum(["open", "all"]).optional() });
 
 export function registerGrowthProspectInternalRoutes(app: Express): void {
+  registerProspectRetryJob();
   const router = Router();
   router.use("/internal/growth/prospects", authMiddleware, adminMiddleware);
   router.use("/internal/growth/review-queue", authMiddleware, adminMiddleware);

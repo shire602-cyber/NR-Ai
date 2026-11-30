@@ -6,6 +6,9 @@
  *   inventory.lockSalesProducts(tx, {companyId, lines}) / inventory.lockDocumentProducts(tx,
  *     {companyId, sourceType, sourceId}): product locks in id order, called before a document
  *     posts or reverses its own journal (lock order: products, then the journal-number lock)
+ *   inventory.onOpeningStock(tx, {companyId, productId, quantity, unitCostFils, date, actorId,
+ *     sourceId?, idempotencyKey?}) / inventory.onOpeningStockReversed(tx, {companyId, sourceId,
+ *     actorId}): opening stock and its reversal (B3 migration batches)
  *   inventory.onInvoiceIssued(tx, {invoice, lines, userId})
  *   inventory.onInvoiceVoided(tx, {companyId, invoiceId, number, userId})
  *   inventory.onCreditNoteIssued(tx, {original, creditNote, lines, userId})
@@ -19,6 +22,7 @@ import { pool } from "../../db";
 import { emitDomainEventInTx } from "../../platform/event-outbox";
 import { listJobs, registerJob } from "../../platform/job-registry";
 import { has, provide } from "../../platform/service-registry";
+import { recordOpeningStock, reverseOpeningStock } from "./manual";
 import {
   lockDocumentProducts,
   lockSalesDocumentProducts,
@@ -60,6 +64,9 @@ export function registerInventoryServices(): void {
     provide("inventory.lockSalesProducts", lockSalesDocumentProducts);
   if (!has("inventory.lockDocumentProducts"))
     provide("inventory.lockDocumentProducts", lockDocumentProducts);
+  if (!has("inventory.onOpeningStock")) provide("inventory.onOpeningStock", recordOpeningStock);
+  if (!has("inventory.onOpeningStockReversed"))
+    provide("inventory.onOpeningStockReversed", reverseOpeningStock);
   if (!has("inventory.onInvoiceIssued")) provide("inventory.onInvoiceIssued", onInvoiceIssued);
   if (!has("inventory.onInvoiceVoided")) provide("inventory.onInvoiceVoided", onInvoiceVoided);
   if (!has("inventory.onCreditNoteIssued"))

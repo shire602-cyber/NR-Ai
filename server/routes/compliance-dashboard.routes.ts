@@ -133,7 +133,9 @@ export async function computeAuditReadiness(
   );
 
   // 2. VAT return status per period (obligations already due).
-  const vatDue = rows.filter((r) => r.obligationType === "vat_return" && r.dueDate <= today);
+  const vatDue = rows.filter(
+    (r) => r.obligationType === "vat_return" && r.dueDate <= today && r.status !== "dismissed"
+  );
   const vatFiled = vatDue.filter((r) => r.status === "completed").length;
   checks.push(
     check(
@@ -222,7 +224,8 @@ export async function computeAuditReadiness(
 
   // 5. Corporate tax return status (returns already due).
   const ctDue = rows.filter(
-    (r) => r.obligationType === "corporate_tax_return" && r.dueDate <= today
+    (r) =>
+      r.obligationType === "corporate_tax_return" && r.dueDate <= today && r.status !== "dismissed"
   );
   const ctFiled = ctDue.filter((r) => r.status === "completed").length;
   checks.push(

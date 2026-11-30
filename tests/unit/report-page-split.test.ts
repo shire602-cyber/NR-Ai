@@ -171,7 +171,7 @@ describe("data basis (R12-13, R12-15, R20-10)", () => {
     }
     expect(reportCatalogDataBasis("invoice-status")).toBe("documents");
     expect(reportCatalogDataBasis("cash-flow-forecast")).toBe("snapshot_proxy");
-    expect(reportCatalogDataBasis("consolidated-statements")).toBe("snapshot_proxy");
+    expect(reportCatalogDataBasis("consolidated-statements")).toBe("ledger");
   });
 
   it("[R12-15] comparison metrics carry a basis and the API exposes it with consistent counts", () => {

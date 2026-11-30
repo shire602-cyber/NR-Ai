@@ -13,7 +13,7 @@ export function TurnstileWidget({
   onToken: (token: string | null) => void;
   onRequired?: (required: boolean) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const ref = useRef<HTMLDivElement | null>(null);
   const [siteKey, setSiteKey] = useState<string | null>(null);
 
@@ -39,15 +39,20 @@ export function TurnstileWidget({
         if (!ref.current || !window.turnstile) return;
         widgetId = window.turnstile.render(ref.current, {
           sitekey: siteKey,
+          language: locale,
           callback: (token) => onToken(token),
           "expired-callback": () => onToken(null),
         });
       })
       .catch(() => onToken(null));
     return () => {
-      if (widgetId && window.turnstile?.remove) window.turnstile.remove(widgetId);
+      if (widgetId && window.turnstile?.remove) {
+        window.turnstile.remove(widgetId);
+        // The removed widget's token is no longer valid; the new widget must issue a fresh one.
+        onToken(null);
+      }
     };
-  }, [siteKey, onToken]);
+  }, [siteKey, onToken, locale]);
 
   if (!siteKey) return null;
   return <div ref={ref} aria-label={t["security.captchaLabel"]} data-testid="captcha-widget" />;

@@ -232,6 +232,9 @@ export interface ConsolidatedStatementsReport {
   periodLabel: string;
   currency: string;
   consolidationBasis: string;
+  /** False when entities use different base currencies: the totals are withheld (null), not summed. */
+  totalsTranslated: boolean;
+  totalsNotice: string;
   rows: ConsolidatedStatementEntityRow[];
   entityCount: number;
   loadedEntityCount: number;
@@ -240,19 +243,19 @@ export interface ConsolidatedStatementsReport {
   multiCurrencyEntityCount: number;
   reviewCount: number;
   singleEntityOnly: boolean;
-  totalRevenue: number;
-  totalExpenses: number;
-  netProfit: number;
-  currentComparisonRevenue: number;
-  previousRevenue: number;
-  currentComparisonExpenses: number;
-  previousExpenses: number;
-  currentComparisonNetProfit: number;
-  previousNetProfit: number;
-  totalAssets: number;
-  totalLiabilities: number;
-  totalEquity: number;
-  balanceDifference: number;
+  totalRevenue: number | null;
+  totalExpenses: number | null;
+  netProfit: number | null;
+  currentComparisonRevenue: number | null;
+  previousRevenue: number | null;
+  currentComparisonExpenses: number | null;
+  previousExpenses: number | null;
+  currentComparisonNetProfit: number | null;
+  previousNetProfit: number | null;
+  totalAssets: number | null;
+  totalLiabilities: number | null;
+  totalEquity: number | null;
+  balanceDifference: number | null;
   eliminationsApplied: number;
   statusLabel: string;
 }

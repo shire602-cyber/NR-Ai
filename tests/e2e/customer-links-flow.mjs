@@ -33,6 +33,7 @@ import path from "node:path";
 import { chromium, devices } from "playwright-core";
 import pg from "pg";
 import { classifyLines } from "./lib/latin-text.mjs";
+import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { dubaiIso } from "../helpers/dates.mjs";
 
 const BASE = (process.env.BASE_URL || "http://localhost:5000").replace(/\/$/, "");
@@ -241,9 +242,10 @@ async function openPage(browser, viewport, url, opts) {
   let jsBytes = 0;
   page.on("console", (m) => m.type() === "error" && errors.push(m.text().slice(0, 240)));
   page.on("pageerror", (e) => errors.push(`pageerror ${String(e).slice(0, 240)}`));
-  page.on("requestfailed", (r) =>
-    badApi.push(`${r.url().replace(BASE, "")} ${r.failure()?.errorText}`)
-  );
+  page.on("requestfailed", (r) => {
+    if (isIgnorableRequestFailure(r.failure()?.errorText)) return;
+    badApi.push(`${r.url().replace(BASE, "")} ${r.failure()?.errorText}`);
+  });
   page.on("response", async (r) => {
     const u = r.url().replace(BASE, "");
     requests.push(u);
