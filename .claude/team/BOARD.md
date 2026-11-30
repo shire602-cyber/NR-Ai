@@ -32,6 +32,9 @@ needs the owner waits; everything else keeps moving.
 
 ## Needs owner
 
+- N-20 | T-067 migration 0169 (ai_gl_queue.claimed_at) needs an entry in migrations/meta/_journal.json; the builder's hand edit was denied by the permission check and AGENTS.md says never hand-edit it. Options: (a) owner allows the journal entry (builder adds it on commit fac790ac in C:/Users/arahm/muhasib-wt/T-067-stale-ai-gl-claims), (b) builder regenerates via `drizzle-kit generate --custom --name ai_gl_queue_claimed_at` and moves the SQL in, (c) owner adds it. Chief will not do it on the builder's behalf. The same answer is needed for T-099 (index on vat_returns.vat_group_id, wanted before release to main).
+- N-19 | T-029 referrals: customers who paid before billing_documents existed (migration 0106) have no prior-invoice row, so they could still collect one referral credit at their next renewal. Accept, or also exclude companies whose subscription checkout completed before the referral? (default if no answer: accept, low exposure)
+
 
 - N-14 (platform): is Redis (Upstash or Railway Redis) provisioned for production, and is FRONTEND_URL set to the final public domain on Railway? T-061 makes production refuse to boot without them, so both must be set before the next release deploys. Also: is a healthcheck path (/health/ready) set on the Railway service? Without one a failed boot may not keep the previous release serving.
 - N-16 (firm/growth): referrals now count only after the new user verifies their email, and verification mail is only sent when Resend or SMTP is configured. Is an email provider configured for production? If not, no referral would ever count or pay. Recommended: yes, configure the provider before launch (it is also needed for password reset); otherwise say whether referrals should count without verification when no provider exists. (Platform PM adds: is the sending domain in RESEND_FROM verified with SPF and DKIM?)
@@ -58,12 +61,73 @@ needs the owner waits; everything else keeps moving.
 
 <!-- agent id | kind | department | ticket | started -->
 
-- a0300783 | builder | firm | T-029 retry 1 (caller-only referee, verified from users.email_verified, uniform response) | 2026-11-29
-- a1d6517e | reviewer | reporting | T-055 #328 re-review (retry 2, fc1ca101) | 2026-11-29
-- (new) | builder | frontend | T-073 (onboarding VAT stagger) | 2026-11-29
-- (new) | builder | platform | T-071 (socket auth) | 2026-11-29
+
+
+
+
+
+
+
 
 ## Backlog
+
+- T-107 | done (#382 merged) | P3 | platform | tests/migration-rehearsal.test.mjs captures the driver's stdout, so CI logs show only TAP pass/fail: print the driver output (per-file apply lines, replay and tracked-rerun timings) on success too, so a CI run can serve as per-migration rehearsal evidence. files: tests/migration-rehearsal.test.mjs. done when: CI DB-harness log shows the driver lines; check, lint. | 2026-11-30
+
+- T-106 | done (#379 merged) | frontend | #370 after T-103: one 32px 'م Muhasib.ai' brand link per page is still flagged (was two), probably the footer brand (SiteFooter .phase-brand; T-103 scoped its rule to .phase-header). Find the flagged element with the e2e's exact measurement, give it a >=44px hit area on phones without visual change. files: client/src/components/marketing/phase/home/footer.css (or phase.css/unified.css). done when: probe shows 0 brand links under 44px on the 7 signed-out screens at phone sizes, en+ar; check, lint; CI green. | 2026-11-30
+
+- T-104 | done (#377 merged) | platform | The boot gate's einvoice-infrastructure-flow failed on navigation-aborted /api/firm/command-center/* requests (net::ERR_ABORTED) on #376. Apply T-101's isIgnorableRequestFailure (tests/e2e/lib/request-failure.mjs) to the requestfailed handlers of the remaining flow scripts: books-pages, broken-path-sweep, customer-experience-pass, customer-launch-crawl, customer-links, einvoice-client, einvoice-infrastructure (not auth-portal or firm-tools: #370 owns them). HTTP 4xx/5xx reporting unchanged. done when: npm test request-failure, lint, prettier; CI green. | 2026-11-30
+
+- T-105 | done (#378 merged) | platform | Boot-gate perf budget flakes on short endpoints (bills/aging p95 108-110 vs 101 on baseline 67; accounts 175 vs 152) on a CSS-only PR (#376), twice. Before failing, re-measure only the over-budget endpoints once and fail only if the re-measure is still over; do not raise the tolerance or baseline. files: scripts/perf-budget.mjs (+ a unit test of the decision helper). done when: unit test, npm run check, lint; CI boot gate green. | 2026-11-30
+
+- T-103 | done (#376 merged) | frontend | Public header brand link ('م Muhasib.ai') is a 32px tap target on phone viewports (auth-portal e2e requires 44px) on login, forgot, reset, pricing and other signed-out screens, en and ar. Make the link's hit area >= 44px tall on phones (padding/min-block-size, logical props) without changing the visual size or header height. files: client/src/components/marketing/phase/SiteHeader*, phase.css. done when: auth-portal tap-target checks pass in CI (#370); public-launch-surface suite green; npm run check, lint. | 2026-11-30
+
+- T-102 | done (#375 merged; also covers the Retry button node (1.35, inside the same role=alert) seen on #370) | frontend | Accessibility: firm-tools e2e on a production build (#370) finds axe color-contrast (serious) on the invoice list's failing-API state, desktop en+ar; find the element and fix with design tokens to 4.5:1 | invoice list page/error component, theme tokens, test | - | a11y |
+
+- T-101 | done (#373 merged) | platform | Deflake the Arabic RTL polish crawl (added to CI by #351): it fails on request-failed net::ERR_ABORTED for in-flight API calls cut off by navigation (seen on #369: phone /invoices/:id/edit -> /api/companies/<id>/invoices, phone /client-portal/dashboard -> /api/client-portal/accounts). Ignore ERR_ABORTED (navigation/abort) in the request-failed check, keep real failures (4xx/5xx, connection refused); unit-test the classifier if it is a pure function | tests/e2e/arabic-rtl* and tests/e2e/lib | - | tests |
+
+- T-100 | done (#374 merged) | tax | Bulk VAT queue follow-ups from Fable on #372: share one listVatClosures read per company+period between groupCoverageForPeriod and doubleFilingGroupOwners (about 1,000 reads at the 500-client cap today); comment the known limit that a conflicting member the caller may not see is skipped (tenancy); add no-false-positive asserts (doubleFiling false) to the Split test and for a group return without member authority; fix the groupExcluded footer copy (en/ar) now that a flagged representative counts there, or count double filings separately | server/services/firm/bulk.service.ts, server/routes/firm-bulk.routes.ts, BulkOperations.tsx, locales, tests/db/firm-bulk-vat-queue.test.ts | T-098 | tax, high-risk |
+
+- T-099 | blocked (migration; same journal question as N-20) | ledger | Index vat_returns(vat_group_id) WHERE vat_group_id IS NOT NULL (CREATE INDEX IF NOT EXISTS, idempotent): after #371 the posting-lock candidate read filters on vat_group_id, which has no index, so every VAT-affecting posting seq-scans vat_returns once per group (from Fable on #371); land before release to main; with it: fix the vat-lock.ts residue comment (closed legacy amendments, not drafts) and assert vatReturnId in the ordinary-representative 409 test (tests/db/vat-group-rep-change.test.ts) | migrations, shared/schema | T-092 | migration, ledger, high-risk |
+
+- T-098 | done (#372 merged) | tax | Bulk VAT queue contradictory double filing, from Fable on #364: a former member with its own closed return AND a group return (with authority) whose frozen scope lists it for the same period is counted standalone and also inside the representative's frozen figure; detect it (own closure + authorised group closure on the same day in listVatClosures), flag both rows with an issue code (en/ar), keep both out of totals until resolved; DB test; also from Fable round 3: put memberAuthority in the frozen-scope equality key (or check per return); also from Fable round 3: put memberAuthority in the frozen-scope equality key (or check per return) | server/services/firm/bulk.service.ts, server/routes/firm-bulk.routes.ts, tests/db/firm-bulk-vat-queue.test.ts | T-085 | tax, high-risk |
+
+- T-097 | done (#366 merged) | tax | Evidence Center workpaper period, from Fable on #363: proof rows from an older workpaper show bare ISO dates; prefix with an en/ar 'Workpaper period' caption using formatDate (EvidenceCenter.tsx ~956), and add a 'Workpaper period' column to the workbook Proof sheet, PDF and bundle manifest built from center.proofDrilldowns (evidence-center.service.ts ~541, ~1993) | evidence-center.service.ts, EvidenceCenter.tsx, documentsEvidence locales, tests | T-089 | tax |
+
+- T-096 | done (#365 merged) | platform | Deflake tests/unit/query-read-states.test.ts 'EmailIntake: reloads on request when the completeness import keeps failing' (toContain on undefined under load; failed #344 and #359) | tests/unit/query-read-states.test.ts | - | tests |
+
+- T-094 | done (#361 merged) | frontend | RTL crawl (#351): /bank-accounts Arabic shows literal {format} (banking.imports.sourceImport not interpolated); /journal/:id validateDOMNesting (Badge div inside PageHeader p) | banking caller, PageHeader, JournalEntryDetail.tsx, tests | - | i18n |
+
+- T-093 | done (#362 merged) | frontend | RTL crawl (#351): audit action company.einvoicing_appointment_scope has no label (English on /settings/security, /history, audit-trail report); /exchange-rates combined no-closing-rate + stale warning is server English (structured warning codes) | adminConsole/exchangeRates locales, ExchangeRates.tsx, fx/rates.ts (warning shape only), tests | - | i18n, FX (no rate logic) |
+
+- T-092 | done (#371 merged) | tax | VAT group representative changed in place hides the old representative's past group returns: loadClosureCandidates (server/ledger/vat-lock.ts) reads returns only from the group's CURRENT representative_company_id, so attribution (and possibly the posting lock) stops seeing them; read group returns by vat_returns.vat_group_id instead, with a DB test for a rep change in place; check the posting-lock effect | server/ledger/vat-lock.ts, server/tax/vat-return-attribution.ts, tests/db | T-087 | tax, ledger lock, high-risk |
+
+- T-090 | done (#369 merged) | tax | Generate-return-from-workpaper stores the workpaper's own Box 14 sum in vat_returns (computeWorkpaperReturn, firm-vat-workspace.service.ts ~1873/1889 -> box14PayableTax, box9NetTax) instead of computeVat201; workpaper Box 12/13 also omit the engine's Adj columns (box8TotalAdj/box11TotalAdj) and mirror import VAT into 13. Make the generated return take its boxes from computeVat201 for the period (workpaper stays a reconciliation view), or refuse generation while box14Difference != 0; label the engine figure 'this company only' for a VAT group representative; add a DB test for the 422->null path | server/services/firm-vat-workspace.service.ts, VatWorkpaperPanel/VatWorkspace, tests/db | T-086 | tax, high-risk |
+
+- T-091 | done (#368 merged) | firm | Tenancy: firm-vat-workspace.routes.ts requireWorkpaperAccess (~:187, :197) returns 403 for a client outside the firm; AGENTS.md says another tenant's row is a 404, never a 403; switch to 404 and add a route-matrix/DB case | server/routes/firm-vat-workspace.routes.ts, tests/db | - | tenancy, high-risk |
+
+- T-089 | done (#363 merged) | tax | Evidence Center follow-ups from Fable on #354: show the engine's issue code with the null VAT metric (en/ar copy per code, e.g. EMIRATE_MISSING, NO_EXCHANGE_RATE); relabel workbook rows to Total outputs (Box 8) / Total inputs (Box 11) and drop 'from approved rows'; select the workpaper for the VAT period (or label its period on proof rows); fix the engineBox14Fils doc comment (NO_EXCHANGE_RATE is a 422 -> null) | server/services/evidence-center.service.ts, locales, tests | T-083 | tax, high-risk |
+
+- T-088 | done (#367 merged) | tax | vat-autopilot.service.ts recomputes box14PayableTax = box12 - box13 on its working boxes (two places, surfaced by the T-083 guard); take Box 14 from computeVat201 or justify and narrow; remove its KNOWN_FINDINGS entry | server/services/vat-autopilot.service.ts, tests | T-083 | tax, high-risk |
+
+- T-087 | done (#360 merged) | tax | Bulk VAT queue group attribution from the filed return (from Fable on #355): run attributeDatesToReturns for every row (not only current members) and take the representative from the attributed return (extend the seam to expose the return's company id), also: attribute every return overlapping the period (middle gaps), VatStatusBadge "ready" label; so companies that left the group or became representative show 'filed by group' for covered past periods and are not summed into totals | server/tax/vat-return-attribution.ts, server/routes/firm-bulk.routes.ts, tests/db/firm-bulk-vat-queue.test.ts | T-080 | tax, high-risk |
+
+- T-086 | done (#357 merged) | tax | Workpaper totals derive Box 14 outside the engine: calculateVatWorkpaperTotals (server/services/firm-vat-workspace.service.ts:271-353) sums approved rows in float AED and sets box14 = box12 - box13; reconcile with computeVat201 (show engine Box 14 next to the workpaper sum, flag differences) and move to integer fils; remove its KNOWN_FINDINGS entry | firm-vat-workspace.service.ts, tests | T-083 | tax, high-risk |
+
+- T-085 | done (#364 merged) | tax | Count a VAT group's return once in the bulk VAT queue totals: compute the representative's row with computeVat201 includeGroup:true and include it in payable/refund totals (members stay filed-by-group, never counted); also from Fable on #360: a partially covered period for a former member (some months group, rest own) sums the full standalone figure - count it as partial/excluded; and cut the per-row attribution cost (call listVatClosures once per row and walk in memory; ~2,000 extra queries at the 500-client cap); today all group rows are left out of totals (from #355) | server/services/firm/bulk.service.ts, shared/vat-queue-totals.ts, tests/db/firm-bulk-vat-queue.test.ts | T-080 | tax, high-risk |
+
+- T-084 | ready (needs PM/chief decision first) | ledger | From Fable on #350: DELETE /api/journal/:id refuses every draft younger than 5 years (retention guard, journal.routes.ts ~681), so Journal.tsx:352 can never delete a fresh draft; decide whether drafts (no ledger effect) are exempt from retention and confirm how the UI discards AI drafts (AI queue reject -> discardQueueDraft already unmatches); DB test | server/routes/journal.routes.ts, retention service, client/src/pages/Journal.tsx, tests/db | T-079 | ledger, high-risk |
+
+- T-083 | done (#354 merged) | tax | VAT figures outside the engine, from the T-060 guard: evidence-center.service.ts ~1313 vatNetPayable/refundExposure fall back to output-minus-input when box14PayableTax is absent (show null/'-' instead, never derive); dashboard-stats.service.ts netPayable = output - input from VAT account balances and cashflow-forecast vatNet: decide engine (computeVat201 for the open period) vs labelled 'ledger VAT balance'; then drop the KNOWN_FINDINGS / allowlist entries in tests/unit/vat-single-source-guard.test.ts | server/services/evidence-center.service.ts, dashboard-stats.service.ts, cashflow-forecast.service.ts, tests | T-060 | tax, high-risk |
+
+- T-082 | done (#352 merged) | frontend | Cross-tab-safe session refresh: refresh rotation has reuse detection and no grace window, and client/src/lib/auth.ts refreshInFlight is per tab, so two tabs refreshing together revoke the session (false token_reuse_detected). Add navigator.locks 'auth-refresh' + probe /api/auth/me before POST /refresh (or a short server grace window for the just-replaced token); then let useNotifications refresh after a connect_error so sockets survive the 24h expiry | client/src/lib/auth.ts, client/src/hooks/useNotifications.ts, server/routes/auth.routes.ts (if grace window), tests | T-078 | auth, high-risk |
+
+- T-081 | done (#353 merged) | platform | One membership rule: txCompanyRole in approval-rules.service.ts (from #339) duplicates storage.getUserRole (server/storage/companies.ts:148, the RBAC choke point); give getUserRole/getCompanyRole an optional tx and call it, delete the copy; add a DB denial case under DB_POOL_MAX=1 (SAME_ACTOR_APPROVAL with two members, APPROVAL_RULE_DENIED for a short role) | server/services/approval-rules.service.ts, server/storage/companies.ts, server/storage/types.ts, tests/db | T-077 | RBAC, high-risk |
+
+- T-080 | done (#355 merged) | tax | Bulk VAT queue follow-ups from Fable on #344: VAT group member rows show 'not started' although the group return is filed on the representative - show the representative's status for that period or a 'filed by group' state; fix the intra-group test comment (or set customer TRN to member B); count a failed member under leftOut too | server/routes/firm-bulk.routes.ts, shared/vat-queue-totals.ts, BulkOperations.tsx, tests/db/firm-bulk-vat-queue.test.ts | T-068 | tax, high-risk |
+
+- T-079 | done (#350 merged) | ledger | DELETE /api/journal/:id on a bank-linked pending AI draft nulls the match FK but leaves the bank_transaction_matches row pending (applyMatch then 409 MATCH_PENDING_REVIEW until unmatched on Banking): have the draft-delete route unmatch via bank-reconciliation unmatchTransaction, or refuse with a clear code; DB test | server/routes/journal.routes.ts (~685), tests/db | T-070 | ledger, bank seam, high-risk |
+
+- T-078 | done (#345 merged) | platform | Socket hardening follow-ups from #336: foreign-Origin DB test (CSWSH, SameSite=None), try/catch around cookie decode in io.use, use resolveAllowedOrigins, disconnectSockets on logout/revoke/tokenVersion bump + timer at exp | depends_on T-071 | files server/services/socket.service.ts, server/routes/auth*, tests/db/socket-auth.test.ts | high-risk (auth) |
 
 <!-- id | status | priority | title | files | depends_on | branch | PR. Briefs come from the PM reports; the chief writes the full builder brief at dispatch. -->
 
@@ -94,56 +158,56 @@ needs the owner waits; everything else keeps moving.
 - T-002 | done (#291 merged) | P1 | DB test for scheduled report delivery end to end | tests/db/report-delivery-outbox.test.ts | - | agent/T-002-report-delivery-e2e-test
 - T-003 | done: no-op (A/P aging already shares StatementDownloads, header export and as-of control with A/R) | P2 | Period, basis and export shell for A/P aging | reportCatalog.ts, A/P aging view, report header, en/ar | -
 - T-004 | split -> T-051 (cost-centre P&L period, P1) and T-053 (FX page basis caption, P2 after T-005) | P2 | Report shell for FX exposure and Cost Center P&L | reportCatalog.ts, report header, en/ar | T-003
-- T-005 | ci (retry 1: reuses indicator hints via dataBasisHintKey, consolidated-statements uncaptioned, unknown id renders nothing; #311) | P2 | Basis captions for snapshot and proxy reports | reportCatalog.ts, reports tabs, ar-catalog overlay | -
+- T-005 | done (#311 merged) | P2 | Basis captions for snapshot and proxy reports | reportCatalog.ts, reports tabs, ar-catalog overlay | -
 - rejected: "Verify Reporting launch gates" (main CI already runs them, all green).
 - note for next audit: proforma PDF, CSV links on report screens, customer credit balances on A/R ageing.
 
 ### firm
 
 - T-028 | done (#292 merged) | P0 | Capture referral code at signup and record the referral | signup handler, referrals routes/storage, register page, tests/db | -
-- T-029 | in_progress (retry 1: Fable changes_needed - track-signup trusted a caller-typed email (credit theft, enumeration, pre-claim), activation missed OAuth/portal verification; chief design: caller-only referee, active derived from users.email_verified; #331) | P0 | Harden referral track-signup (crypto codes, idempotent per code+email, rate limit) | referrals.routes.ts, storage/engagement.ts, tests/db | T-028
+- T-029 | done (#331 merged) | P0 | Harden referral track-signup (crypto codes, idempotent per code+email, rate limit) | referrals.routes.ts, storage/engagement.ts, tests/db | T-028
 - T-030 | done (#295 merged) | P0 | Public enquiry form on the marketing site | marketing Forms/EnquiryForm, en/ar marketing catalogs, tests/unit | -
-- T-031 | ci (retry 2 pushed 3d0a637b: /admin/growth in spa-paths + launch-routes, ar brand names transliterated; chief reviewed; #310) | P1 | NR admin prospects and tasks screen over /api/internal/growth | client/src/pages/admin, adminConsole en/ar, tests/unit | T-030
-- T-050 | ready (start after #310 merges: needs its shared/enquiry-reference.ts) | P2 | Find growth prospects by contact email or ENQ reference (q in listProspects matches ENQ prefix via inbound_form touch id and growth_prospect_contacts.email_normalized; no email in list response) | server/services/growth/prospects.ts, shared/enquiry-reference.ts, tests/db/growth-prospects-search.test.ts | T-031 | tenancy
-- T-051 | ci (retry 1: default period follows company fiscal year after load, tested at month 4; export Period row stays English like TOTAL; #319) | P1 | Cost Center profitability period filter (server already takes from/to; client passes none) | client/src/pages/CostCenters.tsx, locale, tests | - | -
+- T-031 | done (#310 merged) | P1 | NR admin prospects and tasks screen over /api/internal/growth | client/src/pages/admin, adminConsole en/ar, tests/unit | T-030
+- T-050 | done (#348 merged) | P2 | Find growth prospects by contact email or ENQ reference (q in listProspects matches ENQ prefix via inbound_form touch id and growth_prospect_contacts.email_normalized; no email in list response) | server/services/growth/prospects.ts, shared/enquiry-reference.ts, tests/db/growth-prospects-search.test.ts | T-031 | tenancy
+- T-051 | done (#319 merged) | P1 | Cost Center profitability period filter (server already takes from/to; client passes none) | client/src/pages/CostCenters.tsx, locale, tests | - | -
 - T-052 | done (#318 merged) | P2 | AI handlers return 404 (not 403 COMPANY_ACCESS_DENIED) for another tenant company id in body: forecast-classifier.ts autopilot + classifier-config, assistant.ts /api/ask | server/routes/ai/*.ts, tests | T-027 | tenancy, high-risk
-- T-053 | ready | P2 | Basis caption on /exchange-rates for fx-gains-losses via ReportBasisCaption | client/src/pages/ExchangeRates.tsx, test | T-005 | -
+- T-053 | done (#356 merged) | P2 | Basis caption on /exchange-rates for fx-gains-losses via ReportBasisCaption | client/src/pages/ExchangeRates.tsx, test | T-005 | -
 - T-054 | done (#315 merged 13:57Z by the repo account before CI finished) | P2 | consolidated-statements dataBasis snapshot_proxy -> ledger (reads server/reporting P&L and BS) + report-page-split pin | reportCatalog.ts, tests/unit/report-page-split.test.ts | - | -
-- T-055 | fable_review (retry 2 pushed fc1ca101: non-AED roll-up has no amount, Mixed currencies row, stronger card tests; no tsc ever ran, CI only; #328) | P2 | Consolidated statements client fallback (no company group) sums entity base-currency figures with no FX; convert via the server FX path or refuse mixed currencies instead of only flagging "FX review" | client/src/pages/reports/model/reportDocuments.ts (~L400), tests/unit | T-054 | FX, high-risk
-- T-056 | ci (Fable approved; handler checks are the real gate for admin/NRA firm bypass callers, PR body being corrected; #330) | P2 | ai-gl.routes.ts returns 403 COMPANY_ACCESS_DENIED at lines ~46,103,132,170,201,245; return 404 COMPANY_NOT_FOUND like server/routes/ai/ | server/routes/ai-gl.routes.ts, tests | T-048, T-049 | tenancy, high-risk
-- T-057 | ready (start after #328 merges: same client/src/lib/export.ts) | P3 | Cost-centre Excel export sheet is English-only (sheet name, headers, TOTAL, Period row); localise via existing keys | client/src/lib/export.ts, tests | T-051 | -
-- T-058 | ci (Fable approved 904ac54b; merge when 6/6 green; #325) | P0 | Firm bulk VAT queue (/api/firm/bulk/vat-queue) sums invoice/receipt header VAT with max(0); compute from computeVat201 box 14 signed, refunds negative | server/routes/firm-bulk.routes.ts, BulkOperations.tsx, tests/db/firm-bulk-vat-queue.test.ts | - | tax, high-risk
-- T-068 | ready | P2 | Bulk VAT queue uses calendar quarters: resolve each company's VAT period (currentVatPeriodForCompany, firm-clients.service.ts:415) when period omitted, return per-row from/to, mark VAT-group members; also from Fable on #325: compute totalSales from vat.boxesFils and convert once with filsToAed; move the row mapper into bulk.service.ts with the engine injectable and test the null/VAT_COMPUTE_FAILED path; add a reverse-charge purchase to the fixture | server/routes/firm-bulk.routes.ts, server/services/firm/bulk.service.ts, BulkOperations.tsx, tests/db/firm-bulk-vat-queue.test.ts, docs/api/firm-bulk.md | T-058 | tax, high-risk
-- T-069 | ci (chief reviewed: 3-line filter + unit test that fails on base; no tax-engine code, no Fable; #327) | P1 | Compliance dashboard: vatDue (~line 136) and ctDue (~224) must also exclude status === "dismissed", or kept 'not applicable' rows lower the audit-readiness score from 1 Jan (round-3 must-fix on #284, review 6102172959; #304 did not include it) | server/routes/compliance-dashboard.routes.ts, tests | - | tax
-- T-070 | ready (after #326 merges) | P2 | AI GL adopt follow-ups from Fable on #326: entryHasAccount must compare the item side only (non-bank debit>0; bank-linked exclude the bank GL line); after createJournalEntryForQueueItem refuse a non-live (reversed) entry, or key from the latest non-live entry as :replaces:<id>, so a reversed/unmatched entry cannot be replayed or loop on IDEMPOTENCY_KEY_REUSED; reject UPDATE sets journal_entry_id NULL and restore the test assert; add bank-linked failed-corrected and failed-accepted cases | server/services/autonomous-gl.service.ts, tests/db/ai-gl-posting-guards.test.ts | T-066 | ledger, high-risk
-- T-071 | in_progress | P1 | Sockets: cookie sessions never connect (socket.service.ts:55-72 reads only auth.token/Authorization; client sends cookie), and the socket check skips type=access, blacklist, tokenVersion, isSessionActive so a refresh/old token can read user:<id> notifications | server/services/socket.service.ts, server/middleware/auth.ts helper, tests/db/socket-auth.test.ts | - | auth, high-risk
-- T-072 | ci (pushed with no local checks, node_modules down; chief reads diff after CI; #334) | P1 | Email provider status: log error at production boot when no Resend/SMTP; add emailProvider and blocked_no_provider count to authenticated /health detail | server/index.ts, server/routes/admin-health.routes.ts, tests/unit/admin-health-email.test.ts | - | platform
-- T-073 | in_progress | P1 | Onboarding never asks the VAT stagger: vatPeriodStartMonth defaults to 1 (shared/schema/companies.ts:117), so Feb/Mar-stagger filers get January-aligned VAT periods (VATFiling defaultVatPeriod, compliance calendar); add the Select from CompanySettings.tsx:1000-1025 with existing keys | client/src/pages/onboarding/CustomerOnboarding.tsx, tests/unit | - | i18n, tax correctness
-- T-074 | ready | P2 | PWA: push icon paths 404 (push-notification.service.ts:77-78, sw.js:122-123 use /icons/*; only /icon-192.png exists), action titles English-only, sw.js has no message handler (CLEAR_CACHE ignored, logout never clears cache), offline.html unused (offline fallback shows manifest JSON); bump CACHE_NAME | client/public/sw.js, server/services/push-notification.service.ts, tests/unit/service-worker-behaviour.test.ts | - | i18n
-- T-075 | ready (after T-016, T-017: same ci.yml) | P2 | Wire e2e:customer-links, e2e:sweep, e2e:books-pages, e2e:einvoice-client, e2e:dialog-retry into the CI e2e job (scripts exist, CI never runs them); fix real client-only failures or document a skip with reason | .github/workflows/ci.yml, package.json, docs/testing-runtime.md | T-016, T-017 | -
-- T-076 | ready (after #333 merges) | P2 | 0167 follow-ups from Fable on #333: audit-purchase-vat PATCH test no longer reaches the service check INVALID_BILL_QUANTITY (add quantity 100000000 on a changed line -> 400 INVALID_BILL_QUANTITY); template fixture yields VAT 0.00 so it no longer proves recorded VAT is kept (use unit_price 100000 x 0.00004 -> amount 4.00, VAT 0.20); INVALID_BILL_QUANTITY copy in en/ar serverErrors.json still says two decimal places (now four) | tests/db/audit-purchase-vat.test.ts, client/src/locales/{en,ar}/serverErrors.json | T-065 | i18n
-- T-077 | ready | P2 | Debit-note create (server/services/bill-payment.service.ts:1533, :1589) accepts tx but reads the bill via pool.query and calls resolveVendor without tx: second connection inside a transaction (pool starvation under load on real Postgres, PGlite deadlock, cannot see own writes); pass tx / ledgerQueryable(tx) through | server/services/bill-payment.service.ts, tests/db | - | ledger, high-risk
-- T-059 | ci (Fable approved 64086553; small follow-ups being added: HTTP route test, incomplete rows in toast, PR body; #332) | P0 | Command-center batch VAT (/batch/vat-calculate) sums paid invoices by createdAt quarter with floor 0; use computeVat201 boxes 12/13/14 for the company VAT period | server/routes/firm-command-center.routes.ts, tests/db/firm-command-center-batch-vat.test.ts | T-058 | tax, high-risk
-- T-060 | ready | P1 | Guard test: no VAT sums outside server/tax feed a payable/vat figure (allowlist firm-value-ops, bookkeeper-dashboard) | tests/unit/vat-single-source-guard.test.ts | T-058, T-059 | tax
-- T-061 | ci (chief reviewed: prod-only exit on missing FRONTEND_URL/Redis, partial Upstash config caught, CI envs set, 5 unit cases; merge to integration when green; release to main gated on N-14; #324) | P0 | Fail production boot when FRONTEND_URL or Redis is missing (blank app / first-use throttle crash otherwise; /health/live checks neither) | server/config/env.ts, tests/unit/env.test.ts, ci.yml boot-gate env | - | -
-- T-062 | ready | P1 | Run CI on pushes to the integration branch (on.push.branches lacks claude/eloquent-maxwell-kjxxjc, so merged state is never tested) | .github/workflows/ci.yml | T-061, T-015 (same file) | -
+- T-055 | done (#328 merged) | P2 | Consolidated statements client fallback (no company group) sums entity base-currency figures with no FX; convert via the server FX path or refuse mixed currencies instead of only flagging "FX review" | client/src/pages/reports/model/reportDocuments.ts (~L400), tests/unit | T-054 | FX, high-risk
+- T-056 | done (#330 merged) | P2 | ai-gl.routes.ts returns 403 COMPANY_ACCESS_DENIED at lines ~46,103,132,170,201,245; return 404 COMPANY_NOT_FOUND like server/routes/ai/ | server/routes/ai-gl.routes.ts, tests | T-048, T-049 | tenancy, high-risk
+- T-057 | done (no change: exportToExcel already localises the sheet via localizeExportSheets/export-ar.ts; covered by report-export-language all-sheets test; there is no Period row) | P3 | Cost-centre Excel export sheet is English-only (sheet name, headers, TOTAL, Period row); localise via existing keys | client/src/lib/export.ts, tests | T-051 | -
+- T-058 | done (#325 merged) | P0 | Firm bulk VAT queue (/api/firm/bulk/vat-queue) sums invoice/receipt header VAT with max(0); compute from computeVat201 box 14 signed, refunds negative | server/routes/firm-bulk.routes.ts, BulkOperations.tsx, tests/db/firm-bulk-vat-queue.test.ts | - | tax, high-risk
+- T-068 | done (#344 merged) | P2 | Bulk VAT queue uses calendar quarters: resolve each company's VAT period (currentVatPeriodForCompany, firm-clients.service.ts:415) when period omitted, return per-row from/to, mark VAT-group members; also from Fable on #325: compute totalSales from vat.boxesFils and convert once with filsToAed; move the row mapper into bulk.service.ts with the engine injectable and test the null/VAT_COMPUTE_FAILED path; add a reverse-charge purchase to the fixture | server/routes/firm-bulk.routes.ts, server/services/firm/bulk.service.ts, BulkOperations.tsx, tests/db/firm-bulk-vat-queue.test.ts, docs/api/firm-bulk.md | T-058 | tax, high-risk
+- T-069 | done (#327 merged) | P1 | Compliance dashboard: vatDue (~line 136) and ctDue (~224) must also exclude status === "dismissed", or kept 'not applicable' rows lower the audit-readiness score from 1 Jan (round-3 must-fix on #284, review 6102172959; #304 did not include it) | server/routes/compliance-dashboard.routes.ts, tests | - | tax
+- T-070 | done (#343 merged) | P2 | AI GL adopt follow-ups from Fable on #326: entryHasAccount must compare the item side only (non-bank debit>0; bank-linked exclude the bank GL line); after createJournalEntryForQueueItem refuse a non-live (reversed) entry, or key from the latest non-live entry as :replaces:<id>, so a reversed/unmatched entry cannot be replayed or loop on IDEMPOTENCY_KEY_REUSED; reject UPDATE sets journal_entry_id NULL and restore the test assert; add bank-linked failed-corrected and failed-accepted cases | server/services/autonomous-gl.service.ts, tests/db/ai-gl-posting-guards.test.ts | T-066 | ledger, high-risk
+- T-071 | done (#336 merged) | P1 | Sockets: cookie sessions never connect (socket.service.ts:55-72 reads only auth.token/Authorization; client sends cookie), and the socket check skips type=access, blacklist, tokenVersion, isSessionActive so a refresh/old token can read user:<id> notifications | server/services/socket.service.ts, server/middleware/auth.ts helper, tests/db/socket-auth.test.ts | - | auth, high-risk
+- T-072 | done (#334 merged) | P1 | Email provider status: log error at production boot when no Resend/SMTP; add emailProvider and blocked_no_provider count to authenticated /health detail | server/index.ts, server/routes/admin-health.routes.ts, tests/unit/admin-health-email.test.ts | - | platform
+- T-073 | done (#335 merged) | P1 | Onboarding never asks the VAT stagger: vatPeriodStartMonth defaults to 1 (shared/schema/companies.ts:117), so Feb/Mar-stagger filers get January-aligned VAT periods (VATFiling defaultVatPeriod, compliance calendar); add the Select from CompanySettings.tsx:1000-1025 with existing keys | client/src/pages/onboarding/CustomerOnboarding.tsx, tests/unit | - | i18n, tax correctness
+- T-074 | done (#342 merged) | P2 | PWA: push icon paths 404 (push-notification.service.ts:77-78, sw.js:122-123 use /icons/*; only /icon-192.png exists), action titles English-only, sw.js has no message handler (CLEAR_CACHE ignored, logout never clears cache), offline.html unused (offline fallback shows manifest JSON); bump CACHE_NAME | client/public/sw.js, server/services/push-notification.service.ts, tests/unit/service-worker-behaviour.test.ts | - | i18n
+- T-075 | done (#380 merged) | P2 | Wire e2e:customer-links, e2e:sweep, e2e:books-pages, e2e:einvoice-client, e2e:dialog-retry into the CI e2e job (scripts exist, CI never runs them); fix real client-only failures or document a skip with reason | .github/workflows/ci.yml, package.json, docs/testing-runtime.md | T-016, T-017 | -
+- T-076 | done (#341 merged) | P2 | 0167 follow-ups from Fable on #333: audit-purchase-vat PATCH test no longer reaches the service check INVALID_BILL_QUANTITY (add quantity 100000000 on a changed line -> 400 INVALID_BILL_QUANTITY); template fixture yields VAT 0.00 so it no longer proves recorded VAT is kept (use unit_price 100000 x 0.00004 -> amount 4.00, VAT 0.20); INVALID_BILL_QUANTITY copy in en/ar serverErrors.json still says two decimal places (now four) | tests/db/audit-purchase-vat.test.ts, client/src/locales/{en,ar}/serverErrors.json | T-065 | i18n
+- T-077 | done (#339 merged) | P2 | Debit-note create (server/services/bill-payment.service.ts:1533, :1589) accepts tx but reads the bill via pool.query and calls resolveVendor without tx: second connection inside a transaction (pool starvation under load on real Postgres, PGlite deadlock, cannot see own writes); pass tx / ledgerQueryable(tx) through | server/services/bill-payment.service.ts, tests/db | - | ledger, high-risk
+- T-059 | done (#332 merged) | P0 | Command-center batch VAT (/batch/vat-calculate) sums paid invoices by createdAt quarter with floor 0; use computeVat201 boxes 12/13/14 for the company VAT period | server/routes/firm-command-center.routes.ts, tests/db/firm-command-center-batch-vat.test.ts | T-058 | tax, high-risk
+- T-060 | done (#347 merged) | P1 | Guard test: no VAT sums outside server/tax feed a payable/vat figure (allowlist firm-value-ops, bookkeeper-dashboard) | tests/unit/vat-single-source-guard.test.ts | T-058, T-059 | tax
+- T-061 | done (#324 merged into integration; release to main still gated on N-14) | P0 | Fail production boot when FRONTEND_URL or Redis is missing (blank app / first-use throttle crash otherwise; /health/live checks neither) | server/config/env.ts, tests/unit/env.test.ts, ci.yml boot-gate env | - | -
+- T-062 | done (#346 merged) | P1 | Run CI on pushes to the integration branch (on.push.branches lacks claude/eloquent-maxwell-kjxxjc, so merged state is never tested) | .github/workflows/ci.yml | T-061, T-015 (same file) | -
 - T-063 | done (#322 merged) | P1 | Document TOKEN_ENCRYPTION_KEY, STORAGE_STRICT, AUTH_PUBLIC_URL, TURNSTILE_*, COMMIT_SHA in .env.example; mark FRONTEND_URL and Redis required in production | .env.example | - | -
-- T-064 | ci (chief reviewed: +28/-6 docs, healthcheck /health/ready in table and go/no-go, rollback claim conditional; merge after #324; #329) | P1 | Runbook fixes: /api/version is in server/app.ts and reads VERCEL_ first; missing FRONTEND_URL/Redis now stops boot; add /health/ready to post-deploy checks | docs/release/DEPLOY-RUNBOOK.md | T-061 | -
-- T-065 | ci (Fable approved; merge when real-Postgres DB harness green, then every other PR merges the base and reruns; minors -> T-076, T-077; #333) | P0 | Integration DB harness red after #203 (0167): migrations.test header tag, audit-purchase-vat x2 (bill qty precision), einvoice-inbound qty archive, plus W1A-01 PO create 500 | PO create path | - | ledger, high-risk
-- T-066 | ci (Fable approved be244552 if real-Postgres DB harness is green; minors -> T-070; #326) | P1 | Fix-forward #320: findQueueEntryId also looks up bank_transaction_matches.idempotency_key ai-gl:<item>; bank-linked failure-injection tests | autonomous-gl.service.ts, tests/db/ai-gl-posting-guards.test.ts | T-049 | ledger, high-risk
-- T-067 | ready | P2 | Recover stale AI GL processing claims: nullable claimed_at (migration), sweeper resolves via findQueueEntryId, never creates/posts; runbook manual reset SQL meanwhile | migrations, autonomous-gl.service.ts, job registry, tests/db | T-066 | ledger, migration, high-risk
-- T-032 | ready | P1 | Founder growth dashboard over the C4 API | client/src/pages/admin, adminConsole en/ar, tests/unit | T-031
+- T-064 | done (#329 merged) | P1 | Runbook fixes: /api/version is in server/app.ts and reads VERCEL_ first; missing FRONTEND_URL/Redis now stops boot; add /health/ready to post-deploy checks | docs/release/DEPLOY-RUNBOOK.md | T-061 | -
+- T-065 | done (#333 merged ed2ad957) | P0 | Integration DB harness red after #203 (0167): migrations.test header tag, audit-purchase-vat x2 (bill qty precision), einvoice-inbound qty archive, plus W1A-01 PO create 500 | PO create path | - | ledger, high-risk
+- T-066 | done (#326 merged) | P1 | Fix-forward #320: findQueueEntryId also looks up bank_transaction_matches.idempotency_key ai-gl:<item>; bank-linked failure-injection tests | autonomous-gl.service.ts, tests/db/ai-gl-posting-guards.test.ts | T-049 | ledger, high-risk
+- T-067 | blocked (N-20: journal entry for 0169 needs owner; work on local commit fac790ac, not pushed) | P2 | Recover stale AI GL processing claims: nullable claimed_at (migration), sweeper resolves via findQueueEntryId, never creates/posts; runbook manual reset SQL meanwhile | migrations, autonomous-gl.service.ts, job registry, tests/db | T-066 | ledger, migration, high-risk
+- T-032 | done (#349 merged) | P1 | Founder growth dashboard over the C4 API | client/src/pages/admin, adminConsole en/ar, tests/unit | T-031
 - T-033 | done (#300 merged) | P1 | Register the prospect retry job with a batch cap and overlap guard | growth/prospect-sync.ts, job registry, tests/db | -
-- T-034 | ci (retry 2: DAILY_CAP_REACHED en/ar copy added; #303) | P1 | Operator send cap (default 0) on the growth dispatch gate | growth/task-dispatch.ts, validators, tests/unit | -
-- T-042 | ci (chief reviewed redo: shared TurnstileWidget, token only when present, CAPTCHA_FAILED outcome, en/ar copy; #309) | P2 | Enquiry form: render Turnstile and send captchaToken when TURNSTILE_SECRET_KEY is set (verifyCaptcha fails closed) | EnquiryForm.tsx, enquiry-submit.ts, tests/unit | T-030
+- T-034 | done (#303 merged) | P1 | Operator send cap (default 0) on the growth dispatch gate | growth/task-dispatch.ts, validators, tests/unit | -
+- T-042 | done (#309 merged) | P2 | Enquiry form: render Turnstile and send captchaToken when TURNSTILE_SECRET_KEY is set (verifyCaptcha fails closed) | EnquiryForm.tsx, enquiry-submit.ts, tests/unit | T-030
 - T-043 | done (#308 merged) | P2 | Check /en/contact and /ar/contact layout: EnquiryForm is a third child of the two-column phase-split grid | LaunchPages.tsx | T-030
-- T-046 | ready | P2 | Referral follow-ups from Fable on #292: referral row and counter bump in one transaction; cap referrer notifications per code per day; carry referralCode through OAuth sign-up | referral-signup.ts, RegisterForm/OAuth flow, tests | T-028
+- T-046 | done (#359 merged) | P2 | Referral follow-ups from Fable on #292: referral row and counter bump in one transaction; cap referrer notifications per code per day; carry referralCode through OAuth sign-up | referral-signup.ts, RegisterForm/OAuth flow, tests | T-028
 - T-035 | blocked: premises false (no demo marker exists, classification is manual by design per GROWTH-RELEASE-LEDGER; entity_lost already emitted on Stripe subscription deleted; other loss paths have no emit point) -> owner N-13 | P2 | Auto-classify demo companies; emit entity_lost on loss paths | growth/activation-ledger.ts, activation-timeline.ts, tests/db | - | high-risk (money)
 
 ### ai
 
 - T-023 | done (#264 merged) | P1 | Finish #264: flag Net Total receipts that have a Change line (one-function fix + 4 corpus rows) | receipt-tender.ts or receipt-ocr-parser.ts, corpus.json, tests/unit | - | loop2/receipt-net-total-corpus | #264
-- T-024 | ci (PM accepted, corpus passes; #313) | P2 | Flag tender above Net Total on zero-VAT receipts; guard the 21 x VAT split-tender rule | receipt-tender.ts, receipt-ocr-parser.ts, corpus.json | T-023
+- T-024 | done (#313 merged) | P2 | Flag tender above Net Total on zero-VAT receipts; guard the 21 x VAT split-tender rule | receipt-tender.ts, receipt-ocr-parser.ts, corpus.json | T-023
 - T-025 | done (#299 merged) | P1 | Extend the AI degradation test to every AI route (no 500 without a key) | tests/integration/ai-degradation.test.mjs | -
 - T-026 | done (#301 merged) | P1 | DB test for autonomous GL posting guard rails (confidence, period lock, tenancy, idempotent) | tests/db/ai-gl-posting-guards.test.ts | - | high-risk
 - T-041 | done (#307 merged) | P2 | Receipt Change-line follow-ups from T-023 review: unreadable Change amount falls back to raw tenders (false-positive path); reword the parser review note that says "and no Change line is printed" | receipt-tender.ts, receipt-ocr-parser.ts, corpus.json | T-023
@@ -155,14 +219,14 @@ needs the owner waits; everything else keeps moving.
 
 - T-014 | done (#294 merged) | P0 | Run the Arabic runtime and public crawls in CI | ci.yml, docs/testing-runtime.md, locale catalogs | - | fix: public crawl fails only on /pricing (bareMarketingRedirect sends it to /en, ltr); in tests/e2e/arabic-runtime-crawl.mjs PUBLIC_ONLY crawl /ar/pricing instead (do not edit launch-routes.mjs, broken-path-sweep shares it); runtime step already green
 - T-015 | done (#316 merged outside the loop before CI) | P1 | npm scripts and CI steps for the axe a11y crawl (+ fixes) | package.json, ci.yml, tests/e2e/a11y-crawl.mjs, client/src | T-014
-- T-016 | ready (start after #324 merges: same ci.yml) | P1 | Wire the RTL-polish and expired-trial e2e scripts into CI | package.json, ci.yml, two e2e scripts | T-015
-- T-017 | ready | P1 | Wire auth-portal and firm-tools e2e into CI | ci.yml, package.json | T-016
+- T-016 | done (#351 merged) | P1 | Wire the RTL-polish and expired-trial e2e scripts into CI | package.json, ci.yml, two e2e scripts | T-015
+- T-017 | done (#370 merged) | P1 | Wire auth-portal and firm-tools e2e into CI | ci.yml, package.json | T-016
 
 ### platform
 
 - T-018 | done (#290 merged) | P1 | Refresh the deploy runbook and AGENTS.md to the real migration head (0166 on integration) | DEPLOY-RUNBOOK.md, AGENTS.md | - | agent/T-018-runbook-migration-head | #290 | chief reviewed the docs diff: accept
-- T-036 | ready (replan: no Docker/Postgres on this machine; CI DB harness job runs `npm run test:migration-rehearsal` on Postgres 16, so record the rehearsal from the log of the first green DB-harness run whose base includes 0167, citing the run URL) | P1 | Rerun the migration rehearsal through the head and record it (stop if no Postgres/Docker) | docs/release/rehearsal, MIGRATION-REHEARSAL.md | T-018 | migration
-- T-037 | ci (chief reviewed: test-only, source-inspection comment present; #314) | P2 | Unit guard: runbook migration range equals the journal head | tests/unit, DEPLOY-RUNBOOK.md | T-018
+- T-036 | done (#381 merged; CI whole-journal rehearsal through 0168 recorded; owner snapshot rehearsal still required) | P1 | Rerun the migration rehearsal through the head and record it (stop if no Postgres/Docker) | docs/release/rehearsal, MIGRATION-REHEARSAL.md | T-018 | migration
+- T-037 | done (#314 merged) | P2 | Unit guard: runbook migration range equals the journal head | tests/unit, DEPLOY-RUNBOOK.md | T-018
 - T-038 | done (#298 merged) | P1 | Launch go/no-go checklist at the top of the runbook | DEPLOY-RUNBOOK.md | T-018
 - T-039 | blocked on N-03 | P1 | Production smoke against current staging | docs/release (new dated record)
 
@@ -275,3 +339,136 @@ needs the owner waits; everything else keeps moving.
 - 2026-11-29 19:0x: Shared node_modules found nearly empty (vitest/typescript/eslint missing) before our builders installed; several worktree `npm ci` runs followed and T-073's builder force-killed other npm ci processes with a broad filter (incl. another session's migration-factory worktree). An install started 19:04:55 is restoring the shared folder; builders T-029, T-055, T-071, T-072, T-073 paused until it completes. builder.md now forbids npm ci over the junction or in the owner checkout.
 - 2026-11-29: T-072 opened #334 (no local checks) -> ci.
 - 2026-11-29: node_modules root cause: T-055's builder ran `git worktree remove --force` on a base worktree whose node_modules was a junction, emptying the shared install; it is being restored by robocopy from accountant-mc-polish (same lock hash). builder.md updated. T-055 retry 2 -> Fable.
+- 2026-11-29: #333 CI red on two jobs -> T-065 builder diagnosing. #328 needs one fix commit (indent-parsing test). T-029 retry pushed -> Fable. T-073 opened #335 -> ci. T-071 opened #336 -> Fable.
+- 2026-11-29: Fable #331 retry 1 changes_needed (cross-claim payout by existing customers) -> retry 2 dispatched. Fable approved #336 -> ci; T-078 created for minors.
+- 2026-11-29: #333 diagnosis: DB tests all green; rehearsal step failed on 0167 scale change (fixed d495becc); coverage job hit a radix toast flake. Worktree cleanup list written to reports/worktrees-cleanup.md for the owner.
+- 2026-11-29: T-055 fix commit chief-reviewed -> ci. T-029 retry 2 -> Fable. Told the A-Cube session the base red is 0167, fixed by #333.
+- 2026-11-29: Fable #331 retry 2 changes_needed (NULL-first ordering, whole-table test counts) -> one extra fix commit; N-19 opened.
+- 2026-11-29: T-029 cbd13817 chief-reviewed -> ci. Owner approved removing the 174 merged, unchanged worktrees; guarded script running.
+- 2026-11-29: #333 rehearsal fix 2 (1dcc1427) in CI. #331 CI: referral tests green, only base 0167 failures + EmailIntake flake (query-read-states.test.ts, also seen on #314).
+- 2026-11-29: merged #333 (T-065): integration DB harness fixed (0167 tests, header, rehearsal x2). Updated 14 waiting PRs from base via gh pr update-branch; merge each when 6/6 green. Told growth session (#338).
+- 2026-11-29: Worktree cleanup (owner approved): 120 of 174 merged clean worktrees removed, 54 skipped as touched <3h; shared install intact. T-076 opened #341 -> ci.
+- 2026-11-29: merged #325 (T-058), #326 (T-066), #327 (T-069), #330 (T-056), all 6/6 green after the base fix. Dispatched T-068 and T-070.
+- 2026-11-29: T-070 opened #343 -> Fable.
+- 2026-11-29: Fable #343 changes_needed (unmatched draft key reuse; builder's own T-070 test fails) -> retry 1.
+- 2026-11-29: T-068 opened #344 -> Fable.
+- 2026-11-29: Fable #344 changes_needed -> T-068 retry 1 with chief decisions (exclude group members from totals, keep last-ended period, per-period status).
+- 2026-11-29: merged #328 (T-055), #331 (T-029), #334 (T-072), #335 (T-073), #336 (T-071). Fixes dispatched for #332, #310, #324, #339.
+- 2026-11-29: Fable approved #343 (T-070) retry 1 -> ci; follow-up T-079 (journal draft delete leaves pending bank match).
+- 2026-11-29: #332 regex and #310 bundle baseline fixes pushed.
+- 2026-11-29: merged #341 (T-076), #342 (T-074). #343 needs error copy. Fable #345 changes_needed -> T-078 retry 1. Machine CPU at 100%: local tsc unusable, leave to CI.
+- 2026-11-29: T-068 retry 1 -> Fable. Bill approve uses pool inside withLedgerTx (approval-rules companyMemberCount) - passed to T-077 builder as the likely #339 cause.
+- 2026-11-29: Fable approved #344 retry 1 -> ci; follow-up T-080 (group member status).
+- 2026-11-29: T-077: confirmed bill-approve pool-in-tx (approval-rules) as the #339 cause; fixed in #339 -> Fable delta review.
+- 2026-11-29: Fable #345 retry 1 changes_needed (reconnect after expiry has no cookie; handshake-time disconnect skipped) -> retry 2.
+- 2026-11-29: Fable approved #339 approval-rules delta -> ci; follow-up T-081 (single membership rule + denial test).
+- 2026-11-29: Fable #345 retry 2 changes_needed (all tabs refresh at once -> reuse detection logs user out) -> final commit = option b; T-082 created for cross-tab refresh.
+- 2026-11-29: merged #324 (T-061), #310 (T-031), #332 (T-059), #329 (T-064). T-062, T-050, T-060, T-032 unblocked.
+- 2026-11-29: Dispatched T-062, T-060, T-050 (CPU-heavy machine: kept to 3).
+- 2026-11-29: T-060 opened #347 (VAT single-source guard) -> ci; follow-up T-083 for the evidence-center fallback and dashboard/cashflow net VAT.
+- 2026-11-29: T-050 opened #348 -> chief reviewed -> ci.
+- 2026-11-29: Dispatched T-079, T-032, T-057, T-053. Held: T-082 until #345 merges (useNotifications), T-081 until #339 (approval-rules), T-083 until #347 (guard test), T-016 until #346 (ci.yml). #344 unit job failed only on the EmailIntake flake; rerun.
+- 2026-11-29: T-057 closed with no change (premise false). T-053 back to ready, waits for #311 (T-005).
+- 2026-11-29: T-032 opened #349 -> chief reviewed -> ci. Gap noted: no period-windowed enquiry endpoint (not built).
+- 2026-11-29: T-079 opened #350 -> Fable.
+- 2026-11-29: Fable approved #350; one fix commit sent to builder (confirm race). New T-084 (draft retention reachability).
+- 2026-11-29: T-079 fix commit 025f1acf reviewed -> ci.
+- 2026-11-29: Merged #339 #343 #344 #345 #346 #347 #348 #350 (all 6/6). #311 updated with base (old red run predates #333). #349 red on API coverage -> fix. Dispatched T-081 T-082 T-083 T-080 T-016 (6 builders).
+- 2026-11-29: T-032 fix e8677e5b pushed -> ci.
+- 2026-11-29: T-082 opened #352 -> Fable.
+- 2026-11-29: Fable approved #352; one fix commit sent (timeouts under the lock, catch).
+- 2026-11-29: T-081 opened #353 -> Fable (user_type NOT NULL, so no semantic change).
+- 2026-11-29: T-083 opened #354 -> Fable.
+- 2026-11-29: T-082 fix eea6cf62 reviewed -> ci. Fable approved #353 -> ci.
+- 2026-11-29: T-080 opened #355 -> Fable. New T-085 (count group return once).
+- 2026-11-29: Fable changes_needed on #354 (workpaper box14 is not engine; cashflow attributes ledger balance to draft return) -> retry 1. New T-086.
+- 2026-11-29: Fable changes_needed on #355 (today's membership vs frozen scope; stagger; MFA bypass) -> retry 1.
+- 2026-11-29: T-080 retry 1 pushed -> Fable re-review.
+- 2026-11-29: Fable changes_needed on #355 retry 1 (raw status vs amended) -> retry 2 (last). New T-087.
+- 2026-11-29: T-083 retry 1 pushed -> Fable re-review. New T-088 (vat-autopilot box14).
+- 2026-11-29: Fable changes_needed on #354 retry 1 (calendar quarter vs stagger; workpaper siblings) -> retry 2 (last).
+- 2026-11-29: T-080 retry 2 pushed -> Fable final review.
+- 2026-11-29: Fable approved #355 (retry 2) -> ci; minors folded into T-087.
+- 2026-11-29: T-083 retry 2 pushed -> Fable final review.
+- 2026-11-29: Fable approved #354 (retry 2) -> ci. New T-089 (evidence-center follow-ups).
+- 2026-11-29: Merged #311 (T-005) and #353 (T-081). #349 bundle budget and #352 query-client-abort test sent back as CI fixes. Dispatched T-053, T-086. Held T-088 (guard file), T-085/T-087 (#355 files), T-089 (#354 files).
+- 2026-11-29: T-082 CI fix 2afc0749 -> ci.
+- 2026-11-29: T-053 opened #356 -> chief reviewed -> ci.
+- 2026-11-29: T-032 lazy-load fix 941b1297 -> ci.
+- 2026-11-29: T-086 opened #357 -> Fable.
+- 2026-11-29: Fable approved #357 -> ci. New T-090 (generated return uses workpaper Box 14), T-091 (firm workpaper 403 -> 404).
+- 2026-11-29: Merged #349 #352 #355 #356. #354 CI red (route test mock, golden file) -> CI fix sent.
+- 2026-11-29: Dispatched T-087, T-046, T-067. Held T-085 (after T-087), T-090/T-091 (after #357), T-089 (after #354), T-088 (after T-086), T-017 (after T-016).
+- 2026-11-29: T-083 CI fixes e5e8489f -> ci (golden diff verified: key rename only).
+- 2026-11-29: T-067 blocked: builder's _journal.json edit denied by the permission check; chief declined to do it instead -> N-20.
+- 2026-11-29: T-046 opened #359 -> Fable (auth/OAuth).
+- 2026-11-29: T-087 opened #360 -> Fable. New T-092 (rep change in place).
+- 2026-11-29: Fable approved #359; one fix commit sent.
+- 2026-11-29: Fable approved #360; one fix commit sent; perf and partial-period totals folded into T-085.
+- 2026-11-29: T-046 fix 660cd609 -> ci.
+- 2026-11-29: T-087 fix 112626bd -> ci.
+- 2026-11-30: Merged #354 (T-083). #359 unit job hit the EmailIntake flake again -> rerun + T-096. T-016 #351: trial e2e green, RTL crawl red on app bugs -> T-093, T-094. Dispatched #357 merge-order step, T-089, T-093, T-094, T-096. Held T-017 (after #351), T-090/T-091/T-088 (after #357), T-085/T-092 (after #360).
+- 2026-11-30: T-094 PR #361 reviewed (bank import label formatMessage, PageHeader node description in div); merge when green.
+- 2026-11-30: #357 base merged and guard moved to ALLOWED (76fe9ad2); merge when green.
+- 2026-11-30: T-093 PR #362 reviewed; merge when green; then update-branch #351.
+- 2026-11-30: Merged #360 (T-087). Dispatched T-085; T-092 held until T-085 merges (attribution file).
+- 2026-11-30: T-089 PR #363 opened; Fable review started.
+- 2026-11-30: Fable changes_needed on #363 (period rollover hides the workpaper being filed); sent back as fix 1.
+- 2026-11-30: Merged #359 (T-046). T-089 fix 0395e034 back with Fable for re-review.
+- 2026-11-30: Fable approved #363 fix; minors -> T-097.
+- 2026-11-30: T-085 PR #364 opened; Fable review started.
+- 2026-11-30: T-096 PR #365 reviewed (lazy import race + 5s timeout under load); merge when green.
+- 2026-11-30: Fable changes_needed on #364 (closed-period scope mismatch when membership changes); sent back as fix 1.
+- 2026-11-30: Merged #361 (T-094) and #362 (T-093); updated #351 onto the new base.
+- 2026-11-30: T-085 fix cbf8e296 back with Fable for re-review.
+- 2026-11-30: Fable changes_needed on #364 round 2 (frozen scope bypasses member-authority gate); sent back as fix 2 (last). Double-filing case -> T-098.
+- 2026-11-30: Merged #357 (T-086) and #363 (T-089). Fable approved #364 (T-085) round 2. #351 down to one /bank-accounts English line. Dispatched T-090, T-091, T-088, T-097 and the #351 fix.
+- 2026-11-30: T-097 PR #366 reviewed (caption + Proof Index column + manifest field); merge when green.
+- 2026-11-30: T-088 PR #367 reviewed: dead box14 recompute deleted (git grep: no callers); guard KNOWN_FINDINGS now empty; merge when green.
+- 2026-11-30: Merged #365 (T-096).
+- 2026-11-30: T-091 PR #368 opened; Fable review started.
+- 2026-11-30: T-090 PR #369 opened; Fable review started.
+- 2026-11-30: Merged #351 (T-016: RTL polish + expired-trial e2e in CI; last fix mapped unknown import format ids to CSV). Dispatched T-017.
+- 2026-11-30: Fable changes_needed on #368 (unassigned own-firm staff must stay 403); sent back as fix 1.
+- 2026-11-30: Fable changes_needed on #369 (workpaper path skips validateReturnPeriod: misaligned/future periods become engine-stamped returns); sent back as fix 1.
+- 2026-11-30: Merged #364 (T-085). Fable approved #368 (T-091); one-line test verb fix (POST->PATCH status) before merge. Dispatched T-092 and T-098.
+- 2026-11-30: T-091 verb fix ed7c571e (PATCH status) reviewed; merge when green.
+- 2026-11-30: T-090 fix 22f1c931 back with Fable for re-review.
+- 2026-11-30: Fable approved #369 (T-090) fix 1; merge on green real-Postgres job.
+- 2026-11-30: T-017 PR #370: run 1 portal step failed on a stale seed (fixed); builder continuing until CI result.
+- 2026-11-30: T-017 builder handed back twice before CI finished; chief will read the #370 e2e result directly.
+- 2026-11-30: T-092 PR #371 opened; Fable review started.
+- 2026-11-30: T-098 PR #372 opened; Fable review started.
+- 2026-11-30: Merged #366 (T-097).
+- 2026-11-30: Fable changes_needed on #371 (repoint to an existing member still posts into a filed period); sent back as fix 1. Index on vat_returns.vat_group_id -> T-099 (migration, blocked like T-067 on N-20).
+- 2026-11-30: Fable approved #372 (T-098); minors -> T-100.
+- 2026-11-30: Merged #367 (T-088). #369 e2e failed on RTL crawl request-failed net::ERR_ABORTED (navigation aborts) -> rerun + T-101.
+- 2026-11-30: T-092 fix 0447a6e1 back with Fable for re-review.
+- 2026-11-30: Fable approved #371 (T-092) fix 1; merge on green real-Postgres job.
+- 2026-11-30: T-017 #370 moved the auth-portal and firm-tools steps to a production server; awaiting CI.
+- 2026-11-30: Merged #373 (T-101: RTL crawl ignores navigation-aborted requests, /api/ included).
+- 2026-11-30: Merged #368 (T-091) and #372 (T-098). #369 and #371 failed only on the ERR_ABORTED crawl flake; updated onto the base with #373. T-100 unblocked.
+- 2026-11-30: T-017 #370: prod server works; auth-portal fixed for __Host- CSRF cookies over http (unverified); firm-tools found a real color-contrast bug -> T-102; #370 updated onto #373.
+- 2026-11-30: T-100 PR #374 opened; Fable review started.
+- 2026-11-30: Fable approved #374 (T-100); only minor: closureRead is trusted (not reachable today).
+- 2026-11-30: T-102 PR #375: contrast failure was axe scanning the error state mid rise-in fade (4.35), not tokens; fix exempts [role=alert] from stagger-in.
+- 2026-11-30: T-017 builder handed back: #370 head 57226c62 fixes stale pricing path and benign ERR_ABORTED; real findings: header brand link 32px tap target (T-103) and invoice list contrast (T-102, #375).
+- 2026-11-30: Merged #369 (T-090), #371 (T-092), #374 (T-100), #375 (T-102) on 6/6 green; updated #370 onto the base.
+- 2026-11-30: Dispatched T-103 (header brand tap target).
+- 2026-11-30: #370 rerun with T-102: firm-tools now clean (no color-contrast); only the 42 header tap-target failures remain (T-103 #376).
+- 2026-11-30: #376 boot gate perf budget failed on 2 attempts (CSS-only diff); updated branch. If it recurs on other PRs, ticket the perf-budget noise margin.
+- 2026-11-30: Boot gate on #376: attempt 3 passed perf but hit ERR_ABORTED in einvoice-infrastructure-flow -> T-104; perf-budget noise -> T-105. Rerun attempt 4 started.
+- 2026-11-30: Merged #376 (T-103) on attempt 4 (6/6). Updated #370 onto the base; expect auth-portal tap targets to pass.
+- 2026-11-30: Merged #377 (T-104): all flow scripts use isIgnorableRequestFailure.
+- 2026-11-30: Merged #378 (T-105): perf budget re-measures over-budget endpoints once before failing.
+- 2026-11-30: #370 rerun: firm-tools clean; auth-portal still 42 tap-target fails, now 1 brand link per page (T-103 fixed the header one) -> T-106.
+- 2026-11-30: Merged #379 (T-106: footer brand 44px hit area). Updated #370.
+- 2026-11-30: Merged #370 (T-017): auth-portal and firm-tools e2e now run in CI against a production server, 6/6 green.
+- 2026-11-30: Updated #303 #309 #314 #319 onto the base for fresh CI (old DB-harness reds were base failures). #313 conflicts -> builder resolving. Dispatched T-075. #358 (claude/acube-exchange, not a team ticket) left alone: Typecheck red.
+- 2026-11-30: Merged #303 (T-034), #309 (T-042), #319 (T-051) after fresh 6/6 runs. #314 guard fails correctly (journal head 0168) -> T-037 retry.
+- 2026-11-30: Merged #313 (T-024) after conflict merge (corpus.json: kept both sides), 6/6.
+- 2026-11-30: Merged #314 (T-037): runbook head guard; head 0168, 0168 not yet rehearsed (owner rehearsal).
+- 2026-11-30: Dispatched T-036 (docs only).
+- 2026-11-30: Merged #381 (T-036).
+- 2026-11-30: Merged #382 (T-107): CI DB-harness log now shows per-migration rehearsal lines (0168 13 ms, 80 files).
+- 2026-11-30: Merged #380 (T-075): new parallel CI jobs e2e-flows (customer links, books pages, e-invoice client, dialog retry; 24 min) and e2e-sweep (trial+owner English slice; 10 min); full sweep matrix stays local pre-release. 8/8 green.
