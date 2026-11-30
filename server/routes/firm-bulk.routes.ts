@@ -841,7 +841,9 @@ router.post(
         // member authority, never today's membership) is accepted only when the firm may see the
         // company that owns that return. Only a company that files no VAT return (explicitly
         // "Non-registered", see isVatRegistered) and is no group member is "not_applicable", as is
-        // a window with no VAT period ending in it. A group member that is not registered still
+        // a window with no VAT period ending in it; a non-registered non-member with only its own
+        // prepared return is still "not_applicable" (the UI shows a tick for "prepared"; a visible
+        // group return that carries its period does show "prepared"). A group member that is not registered still
         // runs the group coverage check: nothing prepared for it blocks.
         const registered = isVatRegistered(company);
         const member = groupMembers.has(company.id);
@@ -872,6 +874,8 @@ router.post(
           let blocked = false;
           let uncovered = false;
           let evidence = false;
+          let hiddenCarrier = false;
+          let groupEvidence = false;
           for (const vp of periods) {
             const win = { from: vp.start, to: vp.end };
             if (prepared(await returnStatusForPeriod(company.id, win))) {
@@ -885,26 +889,37 @@ router.post(
             );
             if (!registered && !member && !partial && !covering) continue;
             let byGroup = !!covering && covering.length > 0;
+            let hidden = false;
             for (const r of covering ?? []) {
-              if (
-                !(await mayUseReturnOf(r.companyId)) ||
-                !prepared(await returnStatusForPeriod(r.companyId, r, r.returnId))
-              ) {
+              if (!(await mayUseReturnOf(r.companyId))) {
+                byGroup = false;
+                hidden = true;
+                break;
+              }
+              if (!prepared(await returnStatusForPeriod(r.companyId, r, r.returnId))) {
                 byGroup = false;
                 break;
               }
             }
             if (!byGroup) {
               blocked = true;
+              hiddenCarrier = hidden;
               uncovered = !covering || covering.length === 0;
               break;
             }
             evidence = true;
+            groupEvidence = true;
           }
-          return { blocked, uncovered, evidence };
+          return { blocked, uncovered, evidence, hiddenCarrier, groupEvidence };
         };
         let vat = repHidden
-          ? { blocked: true, uncovered: false, evidence: false }
+          ? {
+              blocked: true,
+              uncovered: false,
+              evidence: false,
+              hiddenCarrier: true,
+              groupEvidence: false,
+            }
           : await evaluate(rep ?? company);
         // Heuristic for a member that joined mid-period: when nothing group-carries the company
         // on the representative's periods, its own periods and own returns decide, and only a
@@ -918,11 +933,17 @@ router.post(
         const vatBlocked = vat.blocked;
         const vatState: "prepared" | "not_prepared" | "not_applicable" = vatBlocked
           ? "not_prepared"
-          : vat.evidence
+          : vat.evidence && (registered || member || vat.groupEvidence)
             ? "prepared"
             : "not_applicable";
         const vatPrepared = vatState === "prepared";
-        if (vatBlocked) issues.push("VAT return not prepared");
+        if (vatBlocked) {
+          issues.push(
+            vat.hiddenCarrier
+              ? "VAT period carried by a group return you cannot access"
+              : "VAT return not prepared"
+          );
+        }
 
         const ledger = ledgerChecks.get(company.id);
         const trialBalanceOk = (ledger?.differenceFils ?? 0) === 0;

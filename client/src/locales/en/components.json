@@ -370,6 +370,7 @@
   "components.srv.firm.bulk.ocrInvalidImage": "The image format is invalid or unsupported.",
   "components.srv.firm.bulk.unreconciledTransactions": "{n} unreconciled transaction(s)",
   "components.srv.firm.bulk.vatNotPrepared": "VAT return not prepared",
+  "components.srv.firm.bulk.vatGroupHidden": "VAT period carried by a group return you cannot access",
   "components.srv.firm.bulk.trialBalanceOff": "Trial balance out of balance by {amount} AED",
   "components.srv.firm.action.clearVatBlockers": "Clear VAT filing blockers",
   "components.srv.firm.action.prepareCtFiling": "Prepare corporate tax filing",
