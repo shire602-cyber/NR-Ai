@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
+import { TurnstileWidget } from "@/components/security/TurnstileWidget";
 import { supportEmail } from "@shared/marketing-brand";
 import type { Bilingual, SiteLocale } from "./content";
 import { submitEnquiry, validateEnquiry, type EnquiryOutcome } from "./enquiry-submit";
@@ -10,6 +11,13 @@ export function EnquiryForm({ tr, locale }: { tr: Translate; locale: SiteLocale 
   const [invalid, setInvalid] = useState<string[]>([]);
   const [reference, setReference] = useState<string>();
   const requestId = useRef<string>();
+  // Turnstile tokens are single use: keep the latest one and remount the widget after a failure.
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaKey, setCaptchaKey] = useState(0);
+  const resetCaptcha = () => {
+    setCaptchaToken(null);
+    setCaptchaKey((k) => k + 1);
+  };
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (status === "sending" || status === "success") return;
@@ -25,6 +33,7 @@ export function EnquiryForm({ tr, locale }: { tr: Translate; locale: SiteLocale 
     const bad = validateEnquiry(fields);
     setInvalid(bad);
     if (bad.length) {
+      resetCaptcha();
       setStatus("validation");
       return;
     }
@@ -34,7 +43,9 @@ export function EnquiryForm({ tr, locale }: { tr: Translate; locale: SiteLocale 
       requestId: requestId.current,
       language: locale,
       honeypot: text("website"),
+      captchaToken,
     });
+    if (outcome.kind !== "success") resetCaptcha();
     if (outcome.kind === "validation") setInvalid(outcome.fields);
     if (outcome.kind === "success") setReference(outcome.reference);
     setStatus(outcome.kind);
@@ -105,6 +116,7 @@ export function EnquiryForm({ tr, locale }: { tr: Translate; locale: SiteLocale 
               <input name="website" tabIndex={-1} autoComplete="off" />
             </label>
           </div>
+          <TurnstileWidget key={captchaKey} onToken={setCaptchaToken} />
           <button type="submit" className="phase-button phase-primary">
             {status === "sending"
               ? tr(["Sending…", "جارٍ الإرسال…"])
@@ -127,6 +139,14 @@ export function EnquiryForm({ tr, locale }: { tr: Translate; locale: SiteLocale 
             {tr([
               "Check your company name, contact name and email, and tick the consent box.",
               "تحقّق من اسم الشركة واسم المسؤول والبريد الإلكتروني، ثم أكّد الموافقة.",
+            ])}
+          </p>
+        )}
+        {status === "captcha" && (
+          <p role="alert">
+            {tr([
+              "We couldn’t verify that you are human. Please complete the check and send again.",
+              "تعذّر التحقق من أنك لست روبوتًا. أكمل التحقق ثم أعد الإرسال.",
             ])}
           </p>
         )}

@@ -3,11 +3,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const hoisted = vi.hoisted(() => ({
   priorEvents: [] as Array<{ id: string; detail: unknown }>,
   suppressed: false,
+  sentToday: 0,
 }));
 
 vi.mock("../../server/db", () => ({
   db: {
-    select: () => ({ from: () => ({ where: () => Promise.resolve(hoisted.priorEvents) }) }),
+    select: (cols?: Record<string, unknown>) => ({
+      from: () => ({
+        where: () =>
+          Promise.resolve(cols && "n" in cols ? [{ n: hoisted.sentToday }] : hoisted.priorEvents),
+      }),
+    }),
   },
 }));
 vi.mock("../../server/services/growth/prospect-suppression", () => ({
@@ -23,12 +29,16 @@ import {
 const task = { id: "t1", businessKey: "lifecycle:setup_24h:c1" };
 // Wednesday 2027-03-10 11:00 Dubai: outside quiet hours.
 const OPEN_HOURS = new Date("2027-03-10T11:00:00+04:00");
-const authorized = readDispatchConfig({ GROWTH_SENDING_AUTHORIZED_CHANNELS: "email,whatsapp" });
+const authorized = readDispatchConfig({
+  GROWTH_SENDING_AUTHORIZED_CHANNELS: "email,whatsapp",
+  GROWTH_DAILY_SEND_CAP: "100",
+});
 const recipient = { email: "x@example.com" };
 
 beforeEach(() => {
   hoisted.priorEvents = [];
   hoisted.suppressed = false;
+  hoisted.sentToday = 0;
 });
 
 describe("[C3] dispatch gate configuration", () => {
@@ -128,5 +138,50 @@ describe("[C3] canDispatch blocks", () => {
     expect(
       await canDispatch(task, "email", { now: OPEN_HOURS, config: authorized, recipient })
     ).toMatchObject({ code: "DUPLICATE_DISPATCH" });
+  });
+});
+
+describe("[T-034] operator daily send cap", () => {
+  it("defaults to 0 and treats malformed or negative values as 0", () => {
+    expect(readDispatchConfig({}).dailySendCap).toBe(0);
+    for (const v of ["-5", "abc", "1.5", "", " "]) {
+      expect(readDispatchConfig({ GROWTH_DAILY_SEND_CAP: v }).dailySendCap).toBe(0);
+    }
+    expect(readDispatchConfig({ GROWTH_DAILY_SEND_CAP: " 25 " }).dailySendCap).toBe(25);
+  });
+
+  it("cap 0 blocks an otherwise fully allowed send, with a clear reason", async () => {
+    const cfg = readDispatchConfig({ GROWTH_SENDING_AUTHORIZED_CHANNELS: "email" });
+    const d = await canDispatch(task, "email", { now: OPEN_HOURS, config: cfg, recipient });
+    expect(d).toMatchObject({ allowed: false, code: "DAILY_CAP_REACHED" });
+    expect(d.allowed === false && d.reason).toMatch(/cap is 0/);
+  });
+
+  it("cap N allows while under N and holds the rest once N have gone out today", async () => {
+    const cfg = readDispatchConfig({
+      GROWTH_SENDING_AUTHORIZED_CHANNELS: "email",
+      GROWTH_DAILY_SEND_CAP: "3",
+    });
+    for (const sent of [0, 1, 2]) {
+      hoisted.sentToday = sent;
+      expect(await canDispatch(task, "email", { now: OPEN_HOURS, config: cfg })).toEqual({
+        allowed: true,
+      });
+    }
+    for (const sent of [3, 4]) {
+      hoisted.sentToday = sent;
+      expect(await canDispatch(task, "email", { now: OPEN_HOURS, config: cfg })).toMatchObject({
+        allowed: false,
+        code: "DAILY_CAP_REACHED",
+      });
+    }
+  });
+
+  it("earlier gate failures still win over the cap", async () => {
+    const cfg = readDispatchConfig({ GROWTH_SENDING_AUTHORIZED_CHANNELS: "email" });
+    const night = new Date("2027-03-10T23:00:00+04:00");
+    expect(await canDispatch(task, "email", { now: night, config: cfg })).toMatchObject({
+      code: "QUIET_HOURS",
+    });
   });
 });
