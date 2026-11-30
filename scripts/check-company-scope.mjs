@@ -3,8 +3,12 @@
 // is gated by requirePermission alone.
 //
 // requirePermission and the global company policy let platform admins and every NR firm role
-// through with no company check (companyRolePolicy.bypassesCompanyRoles), so such a route can
-// read or write a company the caller has no access to (T-113, T-130). A route is accepted when its
+// through with no company check (companyRolePolicy.bypassesCompanyRoles), so a route with no
+// scope check could read or write a company the caller cannot reach (T-113, T-130). The baselined
+// routes are NOT known holes: each goes through a file-local helper that calls
+// storage.hasCompanyAccess. They are simply not scoped by the shared guard, so a foreign company
+// answers 403 instead of the 404 of requireCompanyScope; burn them down by switching to it.
+// A route is accepted when its
 // registration (up to the next route registration, handler body included) names one of
 // hasCompanyAccess, requireReportCompanyScope, requireCompanyScope (and its FromQuery / FromBody
 // forms) or requireScopedCompanyPermission.
@@ -50,7 +54,7 @@ const code = runGuard({
   defaultRoot: root,
   defaultBaseline: join(root, "scripts", "guard-baselines", "company-scope.json"),
   description:
-    "T-131 ratchet: company-scoped routes gated by requirePermission alone. Burn down to empty; regenerate with `node scripts/check-company-scope.mjs --update` only after fixing offenders.",
+    "T-131 ratchet: company routes gated by requirePermission alone, not scoped by the shared guard (they check access in a file-local helper and answer 403, not 404). Burn down by switching to requireCompanyScope. Burn down to empty; regenerate with `node scripts/check-company-scope.mjs --update` only after fixing offenders.",
   scanCfg: { dirs: ["server"], patterns: COMPANY_SCOPE_PATTERNS },
 });
 process.exit(code);

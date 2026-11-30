@@ -8,9 +8,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { useHarness, type Tenant } from "./harness";
+import { generateSync } from "otplib";
+import { freezeTime, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
+let restoreTime: (() => void) | null = null;
 
 type Call = {
   label: string;
@@ -367,5 +369,36 @@ describe("T-131 the MFA policy lock-out guard covers assigned firm staff with no
       requireMfa: "none",
     });
     expect(off.status, off.text).toBe(200);
+
+    // Positive case: once the assigned staff member has MFA enabled, the lock-out guard passes.
+    // Real enrolment and step-up (the policy change also needs a fresh MFA step-up).
+    const base = Date.now();
+    const totp = (secret: string, steps: number) => {
+      restoreTime?.();
+      const at = base + steps * 30_000;
+      restoreTime = freezeTime(at);
+      return generateSync({ secret, epoch: Math.floor(at / 1000) });
+    };
+    let on: Awaited<ReturnType<typeof assigned.as.put>>;
+    try {
+      const start = await assigned.as.post("/api/auth/mfa/enroll", {});
+      expect(start.status, start.text).toBe(200);
+      const secret = start.body.secret as string;
+      const confirm = await assigned.as.post("/api/auth/mfa/enroll/confirm", {
+        code: totp(secret, 0),
+      });
+      expect(confirm.status, confirm.text).toBe(200);
+      const stepUp = await assigned.as.post("/api/auth/mfa/step-up", { code: totp(secret, 1) });
+      expect(stepUp.status, stepUp.text).toBe(200);
+      const fresh = h.client(stepUp.body.token);
+      on = await fresh.put(`/api/companies/${clientId}/security/policy`, {
+        requireMfa: "all",
+      });
+    } finally {
+      restoreTime?.();
+      restoreTime = null;
+    }
+    expect(on.status, on.text).toBe(200);
+    expect(on.body.requireMfa).toBe("all");
   });
 });

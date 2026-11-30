@@ -30,6 +30,9 @@ function paths(companyId: string, runId: string, artifactId: string) {
     // T-131: these two had an inline 403 for a bypass user on a foreign company.
     `${c}/reports/balance-summaries`,
     `${c}/report-delivery/subscriptions`,
+    `${c}/report-delivery/runs`,
+    `${c}/report-delivery/scheduler-health`,
+    `${c}/report-delivery/preferences`,
     `${c}/report-delivery/runs/${runId}/artifacts`,
     `${c}/report-delivery/runs/${runId}/artifacts/${artifactId}`,
   ];

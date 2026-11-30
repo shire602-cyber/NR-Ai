@@ -277,7 +277,9 @@ export function registerAuditRoutes(app: Express): void {
       // Lock-out guard: whoever turns the policy on must already be covered by MFA.
       const membership = await storage.getUserRole(companyId, userId);
       // Assigned NR firm staff reach the company with no company_users row (requireCompanyScope
-      // lets them in); they act with admin authority, so the policy covers them like an admin.
+      // lets them in). Enforcement covers non-member firm staff only under policy "all"
+      // (firmMfaRequirement); this guard is deliberately stricter and treats them as admins, so
+      // they also need MFA before turning on "owners_admins".
       const actorRole = membership ? normalizeCompanyRole(membership.role) : "admin";
       if (policyCoversRole(requireMfa, actorRole)) {
         const { rows } = await sql<{ mfa_enabled: boolean }>(
