@@ -59,24 +59,21 @@ describe("T-144 a foreign company answers 404 in the in-route guards", () => {
     }
   );
 
-  it("firm staff without an assignment on a client of their own firm get 403, not 404", async () => {
-    const owner: Tenant = await h.createTenant();
-    const staff: Tenant = await h.createSecondTenant();
-    const client: Tenant = await h.createTenant({ name: "FirmClient" });
-    const [firm] = await h.sql<{ id: string }>(
-      "INSERT INTO firms (name, slug, status) VALUES ($1, $2, 'active') RETURNING id",
-      ["T-144 firm", `t144-${owner.company.id}`]
-    );
-    await h.sql(
-      "INSERT INTO firm_members (firm_id, user_id, role) VALUES ($1, $2, 'firm_owner'), ($1, $3, 'reviewer')",
-      [firm.id, owner.user.id, staff.user.id]
-    );
-    await h.sql(
-      "INSERT INTO firm_client_links (firm_id, company_id, status) VALUES ($1, $2, 'active')",
-      [firm.id, client.company.id]
-    );
+  it("unassigned NR firm staff on an NR client get the in-route 403, a foreign company 404", async () => {
+    // firm_admin bypasses the central policy, so the in-route guard (assertScopedCompanyPermission
+    // via requireScopedCompanyPermission) decides. The central deny would send details.permissions.
+    const client: Tenant = await h.createTenant({ companyColumns: { company_type: "client" } });
+    const staff: Tenant = await h.createSecondTenant({ firmRole: "firm_admin" });
     const r = await staff.as.get(`/api/companies/${client.company.id}/team/invitations`);
     expect(r.status, r.text).toBe(403);
+    expect(r.body.code).toBe("COMPANY_ACCESS_DENIED");
+    expect(r.body.details.permission).toBe("team.manage");
+    expect(r.body.details.permissions).toBeUndefined();
+
+    const foreign: Tenant = await h.createTenant({ name: "Outsider" });
+    const o = await staff.as.get(`/api/companies/${foreign.company.id}/team/invitations`);
+    expect(o.status, o.text).toBe(404);
+    expect(o.body.message).toBe("Company not found");
   });
 
   it("a member without the role permission keeps 403 (team.manage)", async () => {

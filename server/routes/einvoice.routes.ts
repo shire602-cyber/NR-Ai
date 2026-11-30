@@ -176,6 +176,7 @@ async function loadInvoiceAndCompany(
   const invoice = await findInvoiceForUser(userOf(req), req.params.id);
   if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
   try {
+    // NOT_FOUND mapping below is defence in depth: findInvoiceForUser already checks hasCompanyAccess.
     await assertScopedCompanyPermission(req.user, invoice.companyId, "reports.read");
   } catch (err) {
     if (
