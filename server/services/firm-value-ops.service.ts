@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, lt, lte, max, ne, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, lt, lte, max, sql, sum } from "drizzle-orm";
 
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
@@ -6,7 +6,11 @@ import { db } from "../db";
 import { isDueDayPast } from "../../shared/uae-date";
 import { daysUntil, uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../reporting";
-import { firmReceivablesAed } from "./firm/receivables.service";
+import {
+  firmReceivablesAed,
+  firmWindowExpensesAed,
+  firmWindowRevenueAed,
+} from "./firm/receivables.service";
 import {
   anomalyAlerts,
   bankTransactions,
@@ -52,9 +56,11 @@ export interface ValueOpsClient {
     migrationReadiness: number;
   };
   money: {
-    revenue90d: number;
-    expenses90d: number;
-    net90d: number;
+    /** AED, converted per client with fx.convert; null when the books have no rate to AED. */
+    revenue90d: number | null;
+    expenses90d: number | null;
+    /** Null when revenue or expenses is unknown. */
+    net90d: number | null;
     /** AED from the settlement rule; null when the books have no rate to AED (unknown, never 0). */
     overdueAr: number | null;
     openAr: number | null;
@@ -147,7 +153,10 @@ export interface ValueOpsClientBrief {
   priority: Priority;
   headline: string;
   whyNow: string;
+  /** AED; partial (overdue A/R left out) when arUnknown. */
   commercialImpactAed: number;
+  /** True when this client's overdue A/R has no rate to AED, so commercialImpactAed is partial. */
+  arUnknown: boolean;
   dueInDays: number | null;
   ownerRole: string;
   recommendedActions: string[];
@@ -195,9 +204,10 @@ export interface ClientCfoPack {
   };
   period: { start: Date; end: Date };
   metrics: {
-    revenue: number;
-    expenses: number;
-    net: number;
+    /** AED; null when the client's books have no rate to AED (net is null if either is). */
+    revenue: number | null;
+    expenses: number | null;
+    net: number | null;
     /** AED; null when the client's books have no rate to AED. */
     openAr: number | null;
     overdueAr: number | null;
@@ -313,6 +323,20 @@ function sumKnownAed(values: Array<number | null>): number {
   return cents / 100;
 }
 
+/** a - b in AED, exact to the fil (both are 2 dp values). */
+function subtractAed(a: number, b: number): number {
+  return (Math.round(a * 100) - Math.round(b * 100)) / 100;
+}
+
+/**
+ * A client has CFO-pack activity when it has revenue or expenses in the window. An unknown
+ * (null) figure is a non-zero amount with no rate to AED, so it counts as activity.
+ */
+function hasCfoActivity(client: ValueOpsClient): boolean {
+  const { revenue90d, expenses90d } = client.money;
+  return revenue90d === null || expenses90d === null || revenue90d > 0 || expenses90d > 0;
+}
+
 /** Unknown overdue A/R is not zero risk: every signal treats it at one severity, "medium". */
 function overdueArUnknown(client: ValueOpsClient): boolean {
   return client.money.overdueAr === null;
@@ -358,6 +382,7 @@ function briefPriority(client: ValueOpsClient): Priority {
   return "low";
 }
 
+/** Partial when the client's overdue A/R is unknown (see `arUnknown` on the brief). */
 function clientImpactAed(client: ValueOpsClient): number {
   return Math.round(
     knownAed(client.money.overdueAr) +
@@ -490,16 +515,12 @@ export async function buildFirmValueOps(
 
   type InvoiceAggRow = {
     companyId: string;
-    revenue90d: string | null;
-    overdueCount: string | null;
     invoiceCount90d: string | null;
     lastInvoiceAt: Date | null;
   };
   const invoiceRows = (await db
     .select({
       companyId: invoices.companyId,
-      revenue90d: sql<string>`sum(case when ${invoices.status} = 'paid' and ${invoices.date} >= ${ninetyDaysAgo} then ${invoices.total} else 0 end)`,
-      overdueCount: sql<string>`count(*) filter (where ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${uaeOverdueCutoff(now)})`,
       invoiceCount90d: sql<string>`count(*) filter (where ${invoices.date} >= ${ninetyDaysAgo})`,
       lastInvoiceAt: max(invoices.createdAt),
     })
@@ -507,12 +528,18 @@ export async function buildFirmValueOps(
     .where(inArray(invoices.companyId, companyIds))
     .groupBy(invoices.companyId)) as InvoiceAggRow[];
   const invoiceMap = new Map(invoiceRows.map((r) => [r.companyId, r]));
-  // Open and overdue A/R in AED come from the settlement rule, never from raw invoices.total.
+  // Open and overdue A/R (amounts and invoice counts) in AED come from the settlement rule,
+  // never from raw invoices.total or raw invoice status.
   const arMap = await firmReceivablesAed(companyIds);
+  // 90-day revenue (paid = fully settled) and expenses in AED, converted per client with
+  // fx.convert; null = no rate to AED, an absent entry = nothing in the window (0).
+  const [revenueMap, expenseMap] = await Promise.all([
+    firmWindowRevenueAed(companyIds, { from: ninetyDaysAgo }, "paid"),
+    firmWindowExpensesAed(companyIds, { from: ninetyDaysAgo }),
+  ]);
 
   type ReceiptAggRow = {
     companyId: string;
-    expenses90d: string | null;
     unposted: string | null;
     autoPosted: string | null;
     receiptCount90d: string | null;
@@ -521,7 +548,6 @@ export async function buildFirmValueOps(
   const receiptRows = (await db
     .select({
       companyId: receipts.companyId,
-      expenses90d: sql<string>`sum(case when ${receipts.createdAt} >= ${ninetyDaysAgo} then coalesce(${receipts.amount}, 0) + coalesce(${receipts.vatAmount}, 0) else 0 end)`,
       unposted: sql<string>`count(*) filter (where ${receipts.posted} = false)`,
       autoPosted: sql<string>`count(*) filter (where ${receipts.autoPosted} = true and ${receipts.createdAt} >= ${ninetyDaysAgo})`,
       receiptCount90d: sql<string>`count(*) filter (where ${receipts.createdAt} >= ${ninetyDaysAgo})`,
@@ -743,13 +769,18 @@ export async function buildFirmValueOps(
     const serviceAr = serviceArMap.get(company.id);
     const comm = commMap.get(company.id);
 
-    const revenue90d = asNumber(invoice?.revenue90d);
-    const expenses90d = asNumber(receipt?.expenses90d);
-    // A missing entry is 0 (no invoices); a present null is unknown (no rate to AED).
+    // A missing entry is 0 (nothing in the window); a present null is unknown (no rate to AED).
+    const revenueEntry = revenueMap.get(company.id);
+    const expenseEntry = expenseMap.get(company.id);
+    const revenue90d = revenueEntry === undefined ? 0 : revenueEntry;
+    const expenses90d = expenseEntry === undefined ? 0 : expenseEntry;
+    const net90d =
+      revenue90d === null || expenses90d === null ? null : subtractAed(revenue90d, expenses90d);
     const ar = arMap.get(company.id);
     const openAr = ar ? ar.open : 0;
     const overdueAr = ar ? ar.overdue : 0;
-    const overdueInvoiceCount = asNumber(invoice?.overdueCount);
+    // Overdue invoices by the settlement rule (open balance, due date or invoice date + 30).
+    const overdueInvoiceCount = ar ? ar.overdueCount : 0;
     const unpostedReceipts = asNumber(receipt?.unposted);
     const missingDocuments = asNumber(req?.missing);
     const overdueDocuments = asNumber(req?.overdue);
@@ -847,7 +878,7 @@ export async function buildFirmValueOps(
       money: {
         revenue90d,
         expenses90d,
-        net90d: revenue90d - expenses90d,
+        net90d,
         overdueAr,
         openAr,
         vatPayable: asNumber(vat?.payableTax),
@@ -992,8 +1023,8 @@ export async function buildFirmValueOps(
   );
   const cfoTop = topClientBy(
     clients,
-    (c) => c.money.revenue90d > 0 || c.money.expenses90d > 0,
-    (c) => c.money.revenue90d + c.money.expenses90d
+    hasCfoActivity,
+    (c) => knownAed(c.money.revenue90d) + knownAed(c.money.expenses90d)
   );
   const migrationTop = topClientBy(
     clients,
@@ -1094,10 +1125,13 @@ export async function buildFirmValueOps(
     {
       lane: "monthly_cfo_pack",
       title: "Monthly CFO packs",
-      valueMetric: `${clients.filter((c) => c.money.revenue90d > 0 || c.money.expenses90d > 0).length} pack-ready`,
-      count: clients.filter((c) => c.money.revenue90d > 0 || c.money.expenses90d > 0).length,
-      impactAed: clients.reduce((sumAed, c) => sumAed + Math.max(c.money.net90d, 0), 0),
-      unknownCount: 0,
+      valueMetric: `${clients.filter(hasCfoActivity).length} pack-ready`,
+      count: clients.filter(hasCfoActivity).length,
+      // Partial: a client whose net is unknown (no rate to AED) is counted, not summed.
+      impactAed: sumKnownAed(
+        clients.map((c) => (c.money.net90d === null ? null : Math.max(c.money.net90d, 0)))
+      ),
+      unknownCount: clients.filter((c) => c.money.net90d === null).length,
       topClient: cfoTop?.companyName ?? null,
     },
     {
@@ -1186,6 +1220,7 @@ export async function buildFirmActionBrief(
         headline: clientBriefHeadline(client),
         whyNow: clientWhyNow(client),
         commercialImpactAed,
+        arUnknown: overdueArUnknown(client),
         dueInDays,
         ownerRole,
         recommendedActions: clientRecommendedActions(client, reviewItems),
@@ -1473,30 +1508,10 @@ export async function buildClientCfoPack(
   const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const end = new Date(now.getFullYear(), now.getMonth(), 1);
 
-  const [revenueRow, expenseRow, arRow, vatRow] = await Promise.all([
-    db
-      .select({ total: sum(invoices.total) })
-      .from(invoices)
-      .where(
-        and(
-          eq(invoices.companyId, companyId),
-          ne(invoices.status, "void"),
-          gte(invoices.date, start),
-          lt(invoices.date, end)
-        )
-      ),
-    db
-      .select({
-        total: sql<string>`sum(coalesce(${receipts.amount}, 0) + coalesce(${receipts.vatAmount}, 0))`,
-      })
-      .from(receipts)
-      .where(
-        and(
-          eq(receipts.companyId, companyId),
-          gte(receipts.createdAt, start),
-          lt(receipts.createdAt, end)
-        )
-      ),
+  const [revenueMap, expenseMap, arRow, vatRow] = await Promise.all([
+    // Billed (non-void) invoices and receipts in the month, converted to AED with fx.convert.
+    firmWindowRevenueAed([companyId], { from: start, to: end }, "billed"),
+    firmWindowExpensesAed([companyId], { from: start, to: end }),
     firmReceivablesAed([companyId]),
     db
       .select({
@@ -1511,9 +1526,12 @@ export async function buildClientCfoPack(
       .limit(1),
   ]);
 
-  const revenue = asNumber(revenueRow[0]?.total);
-  const expenses = asNumber(expenseRow[0]?.total);
-  const net = revenue - expenses;
+  // Absent = nothing in the month (0); null = unknown, no rate to AED (never the raw total).
+  const revenueEntry = revenueMap.get(companyId);
+  const expenseEntry = expenseMap.get(companyId);
+  const revenue = revenueEntry === undefined ? 0 : revenueEntry;
+  const expenses = expenseEntry === undefined ? 0 : expenseEntry;
+  const net = revenue === null || expenses === null ? null : subtractAed(revenue, expenses);
   // Settlement-rule A/R in AED; null when this client's books have no rate to AED.
   const ar = arRow.get(companyId);
   const openAr = ar ? ar.open : 0;
@@ -1521,8 +1539,14 @@ export async function buildClientCfoPack(
   const vatPayable = asNumber(vatRow[0]?.payableTax);
 
   const narrative = [
-    `Revenue for the month was AED ${revenue.toLocaleString("en-AE")}.`,
-    `Expenses were AED ${expenses.toLocaleString("en-AE")}, leaving AED ${net.toLocaleString("en-AE")} net before owner adjustments.`,
+    revenue === null
+      ? "Revenue for the month cannot be stated in AED: this client has no exchange rate to AED."
+      : `Revenue for the month was AED ${revenue.toLocaleString("en-AE")}.`,
+    expenses === null
+      ? "Expenses for the month cannot be stated in AED: this client has no exchange rate to AED."
+      : net === null
+        ? `Expenses were AED ${expenses.toLocaleString("en-AE")}; net cannot be stated because revenue has no exchange rate to AED.`
+        : `Expenses were AED ${expenses.toLocaleString("en-AE")}, leaving AED ${net.toLocaleString("en-AE")} net before owner adjustments.`,
     openAr === null || overdueAr === null
       ? "Open receivables cannot be stated in AED: this client has no exchange rate to AED."
       : `Open receivables stand at AED ${openAr.toLocaleString("en-AE")}, with AED ${overdueAr.toLocaleString("en-AE")} overdue.`,
@@ -1539,6 +1563,9 @@ export async function buildClientCfoPack(
         : []),
     ...(vatRow[0] && !isVatFilingRecorded(vatRow[0].status, vatRow[0].ftaReferenceNumber)
       ? [`Review VAT return due ${vatRow[0].dueDate.toISOString().slice(0, 10)}.`]
+      : []),
+    ...(revenue === null || expenses === null
+      ? ["Add an exchange rate to AED for this client so revenue and expenses can be stated."]
       : []),
     ...(revenue === 0 && expenses === 0
       ? ["Request missing bank statements or source documents for the month."]
