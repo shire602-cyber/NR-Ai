@@ -6,10 +6,11 @@ import { db } from "../db";
 import { isDueDayPast } from "../../shared/uae-date";
 import { daysUntil, uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../reporting";
+import { monthEnd, uaeToday } from "../reporting/dates";
 import {
   firmReceivablesAed,
+  firmRevenueAed,
   firmWindowExpensesAed,
-  firmWindowRevenueAed,
 } from "./firm/receivables.service";
 import {
   anomalyAlerts,
@@ -531,10 +532,11 @@ export async function buildFirmValueOps(
   // Open and overdue A/R (amounts and invoice counts) in AED come from the settlement rule,
   // never from raw invoices.total or raw invoice status.
   const arMap = await firmReceivablesAed(companyIds);
-  // 90-day revenue (paid = fully settled) and expenses in AED, converted per client with
-  // fx.convert; null = no rate to AED, an absent entry = nothing in the window (0).
+  // 90-day revenue (GL, ex-VAT, net of credit notes: the one firm revenue definition, T-137) and
+  // expenses in AED, converted per client with fx.convert; null = no rate to AED, an absent entry
+  // = nothing in the window (0).
   const [revenueMap, expenseMap] = await Promise.all([
-    firmWindowRevenueAed(companyIds, { from: ninetyDaysAgo }, "paid"),
+    firmRevenueAed(companyIds, { from: uaeToday(ninetyDaysAgo), to: uaeToday(now) }),
     firmWindowExpensesAed(companyIds, { from: ninetyDaysAgo }),
   ]);
 
@@ -1507,10 +1509,12 @@ export async function buildClientCfoPack(
 
   const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const end = new Date(now.getFullYear(), now.getMonth(), 1);
+  const monthStartIso = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-01`;
 
   const [revenueMap, expenseMap, arRow, vatRow] = await Promise.all([
-    // Billed (non-void) invoices and receipts in the month, converted to AED with fx.convert.
-    firmWindowRevenueAed([companyId], { from: start, to: end }, "billed"),
+    // GL revenue (ex-VAT, net of credit notes, drafts excluded) for the month and receipts,
+    // converted to AED with fx.convert. `monthStartIso` is the local first day of `start`.
+    firmRevenueAed([companyId], { from: monthStartIso, to: monthEnd(monthStartIso) }),
     firmWindowExpensesAed([companyId], { from: start, to: end }),
     firmReceivablesAed([companyId]),
     db

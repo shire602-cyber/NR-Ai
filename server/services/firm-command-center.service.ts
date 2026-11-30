@@ -30,6 +30,7 @@ import {
   sql,
   sum,
 } from "drizzle-orm";
+import { addDays } from "../reporting/dates";
 import { NON_RECEIVABLE_INVOICE_STATUSES } from "../reporting/settlement";
 import {
   firmReceivablesAed,
@@ -107,7 +108,8 @@ export interface FirmDashboardSummary {
   totalClients: number;
   activeClients: number;
   /** Paid revenue in AED; clients with no rate to AED are left out and counted below. */
-  totalRevenue: number;
+  /** Revenue (GL, ex-VAT, net of credit notes) in AED; null when no client's figure is known. */
+  totalRevenue: number | null;
   /** Clients left out of totalRevenue because their revenue has no rate to AED. */
   unknownRevenueCount: number;
   totalOutstandingAr: number;
@@ -121,11 +123,20 @@ export interface FirmDashboardSummary {
   averageHealthScore: number;
 }
 
+export interface PeriodComparisonSide {
+  start: Date;
+  end: Date;
+  revenue: number | null;
+  revenueUnknownCount: number;
+  receipts: number;
+  invoices: number;
+}
+
 export interface PeriodComparison {
-  current: { start: Date; end: Date; revenue: number; receipts: number; invoices: number };
-  previous: { start: Date; end: Date; revenue: number; receipts: number; invoices: number };
+  current: PeriodComparisonSide;
+  previous: PeriodComparisonSide;
   deltas: {
-    revenuePct: number;
+    revenuePct: number | null;
     receiptsPct: number;
     invoicesPct: number;
   };
@@ -433,7 +444,10 @@ export function rankClients<T extends RankableClient>(
 // ─── Pure logic: period comparison ────────────────────────────────────────────
 
 export interface PeriodMetric {
-  revenue: number;
+  /** GL revenue in AED; null when no client's figure is known (never 0 for unknown). */
+  revenue: number | null;
+  /** Clients left out of `revenue` because their revenue has no rate to AED (absent = 0). */
+  revenueUnknownCount?: number;
   receipts: number;
   invoices: number;
 }
@@ -454,6 +468,7 @@ export function calculatePeriodComparison(
       start: currentRange.start,
       end: currentRange.end,
       revenue: current.revenue,
+      revenueUnknownCount: current.revenueUnknownCount ?? 0,
       receipts: current.receipts,
       invoices: current.invoices,
     },
@@ -461,11 +476,16 @@ export function calculatePeriodComparison(
       start: previousRange.start,
       end: previousRange.end,
       revenue: previous.revenue,
+      revenueUnknownCount: previous.revenueUnknownCount ?? 0,
       receipts: previous.receipts,
       invoices: previous.invoices,
     },
     deltas: {
-      revenuePct: pct(current.revenue, previous.revenue),
+      // Unknown on either side: no percentage (never a divide by zero or a made-up 0).
+      revenuePct:
+        current.revenue === null || previous.revenue === null
+          ? null
+          : pct(current.revenue, previous.revenue),
       receiptsPct: pct(current.receipts, previous.receipts),
       invoicesPct: pct(current.invoices, previous.invoices),
     },
@@ -744,24 +764,28 @@ export async function buildDashboardSummary(
 
 // ─── DB-backed: period comparison ─────────────────────────────────────────────
 
+/** The calendar date of a server-local boundary `Date` (the period ranges are built from local midnights). */
+function localIsoDate(d: Date): string {
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
 export async function fetchPeriodMetric(
   companyIds: string[],
   range: { start: Date; end: Date }
 ): Promise<PeriodMetric> {
-  if (companyIds.length === 0) return { revenue: 0, receipts: 0, invoices: 0 };
+  if (companyIds.length === 0) {
+    return { revenue: 0, revenueUnknownCount: 0, receipts: 0, invoices: 0 };
+  }
 
+  // Revenue is the same GL figure as the client table (journal date, ex-VAT, AED per client).
+  // `range.end` is exclusive, so the inclusive last day is the day before it.
   const [revenue, recCount, invCount] = await Promise.all([
-    db
-      .select({ total: sum(invoices.total) })
-      .from(invoices)
-      .where(
-        and(
-          inArray(invoices.companyId, companyIds),
-          eq(invoices.status, "paid"),
-          gte(invoices.createdAt, range.start),
-          lt(invoices.createdAt, range.end)
-        )
-      ),
+    firmRevenueAed(companyIds, {
+      from: localIsoDate(range.start),
+      to: addDays(localIsoDate(range.end), -1),
+    }).then(sumRevenue),
     db
       .select({ cnt: count() })
       .from(receipts)
@@ -787,7 +811,8 @@ export async function fetchPeriodMetric(
   ]);
 
   return {
-    revenue: Number(revenue[0]?.total ?? 0),
+    revenue: revenue.total,
+    revenueUnknownCount: revenue.unknownCount,
     receipts: Number(recCount[0]?.cnt ?? 0),
     invoices: Number(invCount[0]?.cnt ?? 0),
   };

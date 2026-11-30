@@ -214,11 +214,12 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
 
       const ranked = snapshots.map((s) => {
         const health = snapshotToHealthScore(s);
+        // A missing entry is 0 (no revenue postings); a present null is unknown.
+        const revenue = revenueMap.get(s.companyId);
         return {
           ...health,
           healthScore: health.score,
-          // A missing entry is 0 (no paid invoices); a present null is unknown.
-          revenue: revenueMap.has(s.companyId) ? revenueMap.get(s.companyId)! : 0,
+          revenue: revenue === undefined ? 0 : revenue,
           overdueBalance: s.overdueBalance,
           einvoicing: einvoicing.get(s.companyId) ?? null,
           // Compliance score = 100 - (vatOverdue penalty + missingDocs penalty).

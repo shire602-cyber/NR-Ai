@@ -1,13 +1,15 @@
 /**
- * T-138: firm value-ops money figures are AED. Revenue and expenses (90 days and the CFO pack)
- * are converted per client with fx.convert (null without a rate, never the raw base-currency
- * total labelled AED); the overdue invoice count comes from the settlement rule; every brief
- * says when its A/R impact is partial (`arUnknown`).
+ * T-138 / T-137: firm value-ops money figures are AED. Revenue (the one firm definition: GL
+ * revenue, ex-VAT, net of credit notes, journal date; `firmRevenueAed`) and expenses (90 days and
+ * the CFO pack) are converted per client with fx.convert (null without a rate, never the raw
+ * base-currency total labelled AED); the overdue invoice count comes from the settlement rule;
+ * every brief says when its A/R impact is partial (`arUnknown`). The 90-day lane and the CFO pack
+ * use the same revenue seam, so they reconcile.
  *
- * Fixture (all dated last month): each client has one paid invoice P (1,050 incl. VAT) and one
- * overdue unpaid invoice O (420 incl. VAT); the AED client also has a fully credited invoice B
- * (420) whose raw status stays 'sent'. Receipts: 100 + 5 VAT each. USD client: 1 USD = 3.6725
- * AED. JPY client: no rate to AED.
+ * Fixture (all dated last month unless noted): each client has one paid invoice P (1,000 + 5%
+ * VAT) and one overdue unpaid invoice O (400 + VAT); the AED client also has invoice N (200, 45
+ * days ago) and a fully credited invoice B (400, credit note issued last month; nets to 0).
+ * Receipts: 100 + 5 VAT each. USD client: 1 USD = 3.6725 AED. JPY client: no rate to AED.
  */
 import { expect, it } from "vitest";
 import { useHarness, type Tenant } from "./harness";
@@ -115,15 +117,16 @@ it("90-day revenue and expenses are AED: converted for a USD client, null withou
   expect(vo.status, vo.text).toBe(200);
   const row = (id: string) => (vo.body.clients as Row[]).find((c) => c.companyId === id)!;
 
-  // 'paid' = fully settled, so P (1,050) and the fully credited B (420) both count.
-  expect(row(aed).money.revenue90d).toBeCloseTo(1470, 2);
+  // GL revenue ex-VAT: P 1,000 + O 400 + N 200 + B 400 - credit note 400 = 1,600 (VAT excluded,
+  // the credited invoice nets to 0, unpaid invoices count as invoiced revenue).
+  expect(row(aed).money.revenue90d).toBeCloseTo(1600, 2);
   expect(row(aed).money.expenses90d).toBeCloseTo(105, 2);
-  expect(row(aed).money.net90d).toBeCloseTo(1365, 2);
+  expect(row(aed).money.net90d).toBeCloseTo(1495, 2);
 
-  // 1,050 USD paid x 3.6725, not the raw 1,050 labelled AED.
-  expect(row(usd).money.revenue90d).toBeCloseTo(3856.13, 1);
+  // (P 1,000 + O 400) USD x 3.6725, not the raw figure labelled AED.
+  expect(row(usd).money.revenue90d).toBeCloseTo(5141.5, 1);
   expect(row(usd).money.expenses90d).toBeCloseTo(385.61, 1);
-  expect(row(usd).money.net90d).toBeCloseTo(3470.52, 1);
+  expect(row(usd).money.net90d).toBeCloseTo(4755.89, 1);
 
   // No rate to AED: unknown (null), never 0 and never the raw JPY figure.
   expect(row(jpy).money.revenue90d).toBeNull();
@@ -134,7 +137,7 @@ it("90-day revenue and expenses are AED: converted for a USD client, null withou
   const lane = vo.body.opportunities.find((o: { lane: string }) => o.lane === "monthly_cfo_pack");
   expect(lane.count).toBe(3);
   expect(lane.unknownCount).toBe(1);
-  expect(lane.impactAed).toBeCloseTo(1365 + 3470.52, 1);
+  expect(lane.impactAed).toBeCloseTo(1495 + 4755.89, 1);
 });
 
 it("overdue invoice count follows the settlement rule, not raw invoice status", async () => {
@@ -176,10 +179,11 @@ it("the CFO pack converts a USD client to AED and states unknown for the JPY cli
   const { owner, usd, jpy } = await setup();
   const u = await owner.as.get(`/api/firm/value-ops/clients/${usd}/cfo-pack`);
   expect(u.status, u.text).toBe(200);
-  // Last month: P 1,050 + O 420 = 1,470 USD x 3.6725; receipts 105 USD x 3.6725.
-  expect(u.body.metrics.revenue).toBeCloseTo(5398.58, 1);
+  // Last month, ex-VAT: P 1,000 + O 400 = 1,400 USD x 3.6725; receipts 105 USD x 3.6725. The
+  // same revenue as the 90-day lane figure for this client (it has nothing older).
+  expect(u.body.metrics.revenue).toBeCloseTo(5141.5, 1);
   expect(u.body.metrics.expenses).toBeCloseTo(385.61, 1);
-  expect(u.body.metrics.net).toBeCloseTo(5012.97, 1);
+  expect(u.body.metrics.net).toBeCloseTo(4755.89, 1);
   expect(u.body.narrative[0]).not.toContain("1,470");
 
   const j = await owner.as.get(`/api/firm/value-ops/clients/${jpy}/cfo-pack`);
@@ -211,4 +215,21 @@ it("a JPY growth opportunity is exactly medium", async () => {
   ).find((o) => o.companyId === jpy && o.opportunityType === "service_ar");
   expect(j, "JPY service_ar opportunity").toBeTruthy();
   expect(j!.priority).toBe("medium");
+});
+
+it("T-137: the 90-day revenue window ends today, so a post-dated journal is not counted", async () => {
+  const { owner, aed } = await setup();
+  const id = await sentInvoice(owner, aed, 700);
+  // The API refuses a far-future invoice date, so post-date the journal entry itself.
+  const moved = await h.sql(
+    `UPDATE journal_entries SET date = now() + interval '40 days'
+      WHERE company_id = $1 AND source_id = $2 RETURNING id`,
+    [aed, id]
+  );
+  expect(moved.length).toBeGreaterThan(0);
+  const vo = await owner.as.get("/api/firm/value-ops");
+  expect(vo.status, vo.text).toBe(200);
+  const row = (vo.body.clients as Row[]).find((c) => c.companyId === aed)!;
+  // Still the 1,600 of the fixture: the 700 invoice is dated in the future.
+  expect(row.money.revenue90d).toBeCloseTo(1600, 2);
 });

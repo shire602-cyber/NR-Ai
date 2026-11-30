@@ -1,9 +1,9 @@
 /**
- * Dated revenue and expense totals per client company, in each company's base currency (integer
+ * Dated receipt (expense) totals per client company, in each company's base currency (integer
  * fils). The firm value-ops screens convert these to AED with `fx.convert`
- * (`firmWindowRevenueAed` / `firmWindowExpensesAed`), so a foreign-base client is never summed as
- * if it were AED. Each document is taken at its own booking rate (`documentAmountBaseFilsSql`),
- * the same rule `firm-receivables.ts` uses for paid revenue; this file adds the date window.
+ * (`firmWindowExpensesAed`), so a foreign-base client is never summed as if it were AED. Each
+ * document is taken at its own booking rate (`documentAmountBaseFilsSql`). Revenue is not here:
+ * the one firm revenue definition is `revenueByCompany` in `firm-receivables.ts` (T-137).
  */
 import { pool } from "../db";
 import type { Queryable } from "./ledger-query";
@@ -33,37 +33,6 @@ function toMap(rows: Array<Record<string, string>>): Map<string, CompanyWindowTo
     });
   }
   return out;
-}
-
-/**
- * Invoice totals dated inside `window`. `paid` counts only fully settled invoices (status
- * 'paid', not cash received); `billed` counts every invoice that is not void. Credit-note
- * documents are left out of `paid` revenue (as in `paidRevenueByCompany`) and netted in `billed`.
- */
-export async function invoiceTotalsByCompany(
-  companyIds: string[],
-  window: TotalsWindow,
-  basis: "paid" | "billed",
-  q: Queryable = pool
-): Promise<Map<string, CompanyWindowTotal>> {
-  if (companyIds.length === 0) return new Map();
-  const statusSql =
-    basis === "paid"
-      ? `i.status = 'paid' AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'`
-      : `i.status <> 'void'`;
-  const { rows } = await q.query(
-    `SELECT i.company_id, co.base_currency,
-            COALESCE(SUM(${documentAmountBaseFilsSql("i.total", "i")}), 0)::text AS total_fils
-       FROM invoices i
-       JOIN companies co ON co.id = i.company_id
-      WHERE i.company_id = ANY($1::uuid[])
-        AND ${statusSql}
-        AND i.date >= $2::timestamp
-        AND ($3::timestamp IS NULL OR i.date < $3::timestamp)
-      GROUP BY i.company_id, co.base_currency`,
-    [companyIds, window.from.toISOString(), window.to ? window.to.toISOString() : null]
-  );
-  return toMap(rows as Array<Record<string, string>>);
 }
 
 /** Receipt totals (amount plus VAT) created inside `window`. */
