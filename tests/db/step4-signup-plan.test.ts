@@ -1,5 +1,5 @@
 /**
- * STEP4: the plan chosen at sign-up (49 / 129 / 299 AED, 14-day Enterprise trial, no card).
+ * STEP4: the plan chosen at sign-up (55 / 95 / 165 AED, 14-day Enterprise trial, no card).
  *
  *   STEP4-register-each-plan  register with each plan x cycle: choice stored, trial end frozen
  *   STEP4-deep-link / invalid-plan / existing-email / no-plan  the register contract

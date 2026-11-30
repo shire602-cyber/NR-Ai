@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * STEP4: the plan step of sign-up (49 / 129 / 299 AED, 14-day Enterprise trial, no card). Renders
+ * STEP4: the plan step of sign-up (55 / 95 / 165 AED, 14-day Enterprise trial, no card). Renders
  * the real /register page in English and Arabic: the plan cards and prices, the default plan, the
  * trial date, keyboard selection, the deep link from /pricing, Change / Back, the payload sent to
  * POST /api/auth/register, the OAuth hand-off, invites, the /pricing CTAs, the trial banner and
