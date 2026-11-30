@@ -531,6 +531,11 @@ export function previousPeriodRange(currentRange: { start: Date; end: Date }): {
   const months =
     (Number(endIso.slice(0, 4)) - Number(startIso.slice(0, 4))) * 12 +
     (Number(endIso.slice(5, 7)) - Number(startIso.slice(5, 7)));
+  if (!Number.isInteger(months) || months < 1) {
+    throw new Error(
+      `previousPeriodRange needs a range of at least one calendar month (got ${months}: ${startIso} to ${endIso})`
+    );
+  }
   return {
     start: uaeDayStart(addMonths(startIso, -months)),
     end: new Date(currentRange.start.getTime()),

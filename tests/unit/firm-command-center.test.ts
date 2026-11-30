@@ -539,6 +539,19 @@ describe("calculatePeriodComparison", () => {
     expect(q.end.toISOString()).toBe("2026-12-31T20:00:00.000Z");
     expect(previousPeriodRange(q).start.toISOString()).toBe("2026-06-30T20:00:00.000Z");
   });
+
+  it("previousPeriodRange throws a clear error for a range shorter than one month", () => {
+    const sameMonth = {
+      start: new Date("2026-03-31T20:00:00Z"), // 1 Apr 00:00 UAE
+      end: new Date("2026-04-10T20:00:00Z"), // 11 Apr 00:00 UAE
+    };
+    expect(() => previousPeriodRange(sameMonth)).toThrow(/at least one calendar month/);
+    const inverted = {
+      start: new Date("2026-04-30T20:00:00Z"),
+      end: new Date("2026-03-31T20:00:00Z"),
+    };
+    expect(() => previousPeriodRange(inverted)).toThrow(/at least one calendar month/);
+  });
 });
 
 // ─── Staff workload ──────────────────────────────────────────────────────────
