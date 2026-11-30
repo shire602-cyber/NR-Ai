@@ -520,7 +520,7 @@ async function notifyNrAdmins(
       type: "system",
       ...notificationCopy(titleKey, messageKey, withCompany),
       priority: "high",
-      actionUrl: `/admin/companies/${companyId}`,
+      actionUrl: `/firm/clients/${companyId}`,
     } as Parameters<typeof createAndEmitNotification>[0]);
   }
 }

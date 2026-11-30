@@ -83,8 +83,10 @@ describe("/pricing Enterprise mailto", () => {
     expect(en.length).toBeGreaterThan(0);
     for (const m of en) {
       expect(m.address).toBe(UPGRADE_CONTACT_EMAIL);
-      expect(m.subject).toBe("Muhasib.ai Enterprise");
+      expect(m.subject).toMatch(/^Muhasib.ai [A-Za-z+ -]+$/);
     }
+    // A1: the quote-only cards (Practice, Managed) mail beside Enterprise; Enterprise is still there.
+    expect(en.map((m) => m.subject)).toContain("Muhasib.ai Enterprise");
     act(() => root.unmount());
     root = createRoot(container);
     const { useI18n } = await import("../../client/src/lib/i18n");
@@ -94,8 +96,8 @@ describe("/pricing Enterprise mailto", () => {
     expect(ar.length).toBeGreaterThan(0);
     for (const m of ar) {
       expect(m.address).toBe(UPGRADE_CONTACT_EMAIL);
-      expect(m.subject).toBe("باقة المؤسسات من Muhasib.ai");
-      expect(m.subject).not.toMatch(/Enterprise/);
+      expect(m.subject).not.toMatch(/Enterprise|Practice|Finance Team|E-invoicing/);
     }
+    expect(ar.map((m) => m.subject)).toContain("باقة المؤسسات من Muhasib.ai");
   });
 });
