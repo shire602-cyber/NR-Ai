@@ -166,7 +166,7 @@ export async function requireFirmCompanyMfa(
   exec?: Pick<AppDatabase, "execute">
 ): Promise<boolean> {
   if (user.isAdmin === true || companyIds.length === 0) return true;
-  const requirement = await firmMfaRequirement(companyIds, user.id, exec);
+  const requirement = await firmMfaRequirement(companyIds, user, exec);
   if (!requirement) return true;
   sendMfaEnrollmentRequired(res, requirement);
   return false;
@@ -174,10 +174,7 @@ export async function requireFirmCompanyMfa(
 
 async function companyMfaRequirement(req: Request, user: Express.User) {
   if (segs(req.path)[0]?.toLowerCase() === "firm") {
-    return firmMfaRequirement(
-      await firmMfaTargetCompanies(req, user, { preDispatch: true }),
-      user.id
-    );
+    return firmMfaRequirement(await firmMfaTargetCompanies(req, user, { preDispatch: true }), user);
   }
   const companyId = await resolveRequestCompany(req, req.path);
   if (!companyId) return undefined;

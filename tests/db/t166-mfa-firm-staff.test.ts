@@ -84,14 +84,28 @@ describe("T-166 owners_admins policy covers non-member NR firm staff", () => {
       keepRow: true,
     });
     await setCompanyMfaPolicy(companyId, "owners_admins", owner.user.id);
-    for (const role of ["preparer", "reviewer", "viewer"]) {
+    // Firm route: not blocked by MFA; each role gets its own RBAC outcome (viewer is read-only).
+    const expected = { preparer: 201, reviewer: 201, viewer: 403 } as const;
+    for (const role of ["preparer", "reviewer", "viewer"] as const) {
       await h.sql("UPDATE users SET firm_role = $2 WHERE id = $1", [actor.user.id, role]);
       const read = await actor.as.get(`/api/companies/${companyId}/accounts`);
       expect(read.body?.code, `${role}: ${read.text}`).not.toBe("MFA_ENROLLMENT_REQUIRED");
+      const firmRoute = await actor.as.post("/api/firm/time-entries/start", { companyId });
+      expect(firmRoute.body?.code, `${role}: ${firmRoute.text}`).not.toBe(
+        "MFA_ENROLLMENT_REQUIRED"
+      );
+      expect(firmRoute.status, `${role}: ${firmRoute.text}`).toBe(expected[role]);
+      if (role === "viewer") expect(firmRoute.body?.code, firmRoute.text).toBe("FIRM_READ_ONLY");
+      await h.sql("DELETE FROM firm_time_entries WHERE user_id = $1", [actor.user.id]);
     }
     const stranger = await h.createTenant({ name: "T166 Unassigned", firmRole: "firm_admin" });
     const other = await stranger.as.get(`/api/companies/${companyId}/accounts`);
     expect(other.body?.code, other.text).not.toBe("MFA_ENROLLMENT_REQUIRED");
+    const otherFirm = await stranger.as.post("/api/firm/time-entries/start", { companyId });
+    expect(otherFirm.body?.code, otherFirm.text).not.toBe("MFA_ENROLLMENT_REQUIRED");
+    // Unassigned: the client is not theirs, so it is a 404 (tenancy), not an MFA block.
+    expect(otherFirm.status, otherFirm.text).toBe(404);
+    expect(otherFirm.body?.code, otherFirm.text).toBe("CLIENT_NOT_FOUND");
   });
 
   it("blocks the firm_owner without MFA the same way", async () => {
