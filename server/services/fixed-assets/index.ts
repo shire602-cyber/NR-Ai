@@ -112,7 +112,7 @@ export async function categoryCostAccountId(
          LIMIT 1`
   );
   const id = rows[0]?.id ?? null;
-  if (!id || (await isHeaderAccount(companyId, id))) return null;
+  if (!id || (await isHeaderAccount(companyId, id, tx as unknown as typeof db))) return null;
   return id;
 }
 
@@ -203,8 +203,9 @@ export function calcInput(a: AssetRow): AssetCalcInput {
  */
 async function defaultDisposalCashAccount(tx: LedgerTx, companyId: string): Promise<string> {
   const cashId = await ensureAccountByCode(tx, companyId, FA_CODES.CASH);
-  if (!(await isHeaderAccount(companyId, cashId))) return cashId;
-  return (await defaultPaymentAccountId(companyId, { method: "cash" })) ?? cashId;
+  const executor = tx as unknown as typeof db;
+  if (!(await isHeaderAccount(companyId, cashId, executor))) return cashId;
+  return (await defaultPaymentAccountId(companyId, { method: "cash" }, executor)) ?? cashId;
 }
 
 export async function assetAccounts(tx: LedgerTx, a: AssetRow) {
