@@ -37,6 +37,8 @@ import { db } from "../db";
 import { eq, and, or, inArray, count, max, gte, lt, sql } from "drizzle-orm";
 import { aed, ledgerBalanceCheckByCompany, localDateSql } from "../reporting";
 import { vatPeriods } from "../services/firm/workflow.service";
+import { isVatRegistered } from "../../shared/vat-registration";
+import { loadVatGroupForRepresentative } from "../ledger/vat-group-scope";
 import { resolveNrClientVatPeriodStartMonth } from "../services/firm-clients.service";
 import {
   activeVatReturnFilter,
@@ -752,6 +754,48 @@ router.post(
     const closuresFor = createVatClosureReader();
     const prepared = (status: string | undefined) =>
       status !== undefined && VAT_PREPARED_STATUSES.includes(status);
+    // A current group member is filed on its representative's stagger, but only when the group
+    // has recorded member authority and lists the company. The representative may sit outside the
+    // targets, so only its stagger settings are read, on demand.
+    const groupMembers = await vatGroupMembership(targetCompanies.map((c) => c.id));
+    type StaggerSource = {
+      name: string;
+      vatFilingFrequency: string | null;
+      vatPeriodStartMonth: number | null;
+      companyType: string | null;
+    };
+    const staggerLookups = new Map<string, Promise<StaggerSource | undefined>>();
+    const staggerOwner = (id: string) => {
+      let lookup = staggerLookups.get(id);
+      if (!lookup) {
+        lookup = (async () =>
+          (
+            await db
+              .select({
+                name: companies.name,
+                vatFilingFrequency: companies.vatFilingFrequency,
+                vatPeriodStartMonth: companies.vatPeriodStartMonth,
+                companyType: companies.companyType,
+              })
+              .from(companies)
+              .where(eq(companies.id, id))
+          )[0])();
+        staggerLookups.set(id, lookup);
+      }
+      return lookup;
+    };
+    const authorizedGroupLookups = new Map<string, Promise<string[] | null>>();
+    const authorizedMembersOf = (repId: string) => {
+      let lookup = authorizedGroupLookups.get(repId);
+      if (!lookup) {
+        lookup = (async () => {
+          const g = await loadVatGroupForRepresentative(repId);
+          return g && g.memberAuthority === "settings.company" ? g.memberIds : null;
+        })();
+        authorizedGroupLookups.set(repId, lookup);
+      }
+      return lookup;
+    };
 
     const statuses = await Promise.all(
       targetCompanies.map(async (company) => {
@@ -789,49 +833,96 @@ router.post(
         const bankRecDone = Number(unreconciledTx?.cnt ?? 0) === 0;
         if (!bankRecDone) issues.push(`${unreconciledTx?.cnt} unreconciled transaction(s)`);
 
-        // VAT: the company's OWN filing periods (its stagger and frequency, as the filing uses)
-        // that end inside the closing period each need an active prepared return. A company with
-        // no VAT registration (no TRN) files no VAT return, so the check is skipped and counts as
-        // prepared with no issue. A period carried by a VAT group return (read from the frozen
-        // filing scope under recorded member authority, never today's membership) is accepted
-        // only when the firm may see the company that owns that return.
-        const vatPeriodsDue = company.trnVatNumber?.trim()
-          ? vatPeriods(
-              company.vatFilingFrequency,
-              resolveNrClientVatPeriodStartMonth(
-                company.name,
-                company.vatPeriodStartMonth,
-                company.companyType ?? "client"
-              ),
-              resolved.start,
-              resolved.end
-            )
-          : [];
-        let vatPrepared = true;
-        for (const vp of vatPeriodsDue) {
-          const win = { from: vp.start, to: vp.end };
-          if (prepared(await returnStatusForPeriod(company.id, win))) continue;
-          const { covering } = await groupCoverageForPeriod(
-            company.id,
-            win,
-            await closuresFor(company.id, win)
-          );
-          let byGroup = !!covering && covering.length > 0;
-          for (const r of covering ?? []) {
-            if (
-              !(await mayUseReturnOf(r.companyId)) ||
-              !prepared(await returnStatusForPeriod(r.companyId, r, r.returnId))
-            ) {
-              byGroup = false;
-              break;
-            }
-          }
-          if (!byGroup) {
-            vatPrepared = false;
-            break;
+        // VAT: the filing periods (stagger and frequency, as the filing uses) that end inside the
+        // closing period each need an active prepared return. A current member of an authorised
+        // VAT group is filed by the representative, so its periods follow the representative's
+        // stagger (a member that joined mid-period falls back to its own stagger and returns). A
+        // period carried by a VAT group return (read from the frozen filing scope under recorded
+        // member authority, never today's membership) is accepted only when the firm may see the
+        // company that owns that return. Only a company that files no VAT return (explicitly
+        // "Non-registered", see isVatRegistered) and is no group member is "not_applicable", as is
+        // a window with no VAT period ending in it. A group member that is not registered still
+        // runs the group coverage check: nothing prepared for it blocks.
+        const registered = isVatRegistered(company);
+        const member = groupMembers.has(company.id);
+        const repId = groupMembers.get(company.id)?.representativeId;
+        let rep: StaggerSource | undefined;
+        let repHidden = false;
+        if (repId && repId !== company.id) {
+          const memberIds = await authorizedMembersOf(repId);
+          if (memberIds?.includes(company.id.toLowerCase())) {
+            if (await mayUseReturnOf(repId)) rep = await staggerOwner(repId);
+            else repHidden = true;
           }
         }
-        if (!vatPrepared) issues.push("VAT return not prepared");
+        const evaluate = async (stagger: StaggerSource) => {
+          // Always computed: a non-registered company that is not a current member is skipped
+          // below only when nothing carries the period, so a former member whose period sits in a
+          // group return the firm cannot use still blocks.
+          const periods = vatPeriods(
+            stagger.vatFilingFrequency,
+            resolveNrClientVatPeriodStartMonth(
+              stagger.name,
+              stagger.vatPeriodStartMonth,
+              stagger.companyType ?? "client"
+            ),
+            resolved.start,
+            resolved.end
+          );
+          let blocked = false;
+          let uncovered = false;
+          let evidence = false;
+          for (const vp of periods) {
+            const win = { from: vp.start, to: vp.end };
+            if (prepared(await returnStatusForPeriod(company.id, win))) {
+              evidence = true;
+              continue;
+            }
+            const { covering, partial } = await groupCoverageForPeriod(
+              company.id,
+              win,
+              await closuresFor(company.id, win)
+            );
+            if (!registered && !member && !partial && !covering) continue;
+            let byGroup = !!covering && covering.length > 0;
+            for (const r of covering ?? []) {
+              if (
+                !(await mayUseReturnOf(r.companyId)) ||
+                !prepared(await returnStatusForPeriod(r.companyId, r, r.returnId))
+              ) {
+                byGroup = false;
+                break;
+              }
+            }
+            if (!byGroup) {
+              blocked = true;
+              uncovered = !covering || covering.length === 0;
+              break;
+            }
+            evidence = true;
+          }
+          return { blocked, uncovered, evidence };
+        };
+        let vat = repHidden
+          ? { blocked: true, uncovered: false, evidence: false }
+          : await evaluate(rep ?? company);
+        // Heuristic for a member that joined mid-period: when nothing group-carries the company
+        // on the representative's periods, its own periods and own returns decide, and only a
+        // pass that found a prepared return replaces the block. There is no join-date check, so
+        // "joined mid-period" cannot be told from "the group return is not started yet": an own
+        // pass with no period in the window, or nothing prepared, leaves the company blocked.
+        if (rep && vat.blocked && vat.uncovered) {
+          const own = await evaluate(company);
+          if (!own.blocked && own.evidence) vat = own;
+        }
+        const vatBlocked = vat.blocked;
+        const vatState: "prepared" | "not_prepared" | "not_applicable" = vatBlocked
+          ? "not_prepared"
+          : vat.evidence
+            ? "prepared"
+            : "not_applicable";
+        const vatPrepared = vatState === "prepared";
+        if (vatBlocked) issues.push("VAT return not prepared");
 
         const ledger = ledgerChecks.get(company.id);
         const trialBalanceOk = (ledger?.differenceFils ?? 0) === 0;
@@ -850,6 +941,7 @@ router.post(
             bankRecDone,
             allReceiptsPosted,
             vatPrepared,
+            vatState,
           },
           issues,
           readyToClose: issues.length === 0,
