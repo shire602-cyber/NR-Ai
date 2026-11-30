@@ -103,7 +103,7 @@ describe.each(["en", "ar"] as const)("corporate tax draft-copy hint (%s)", (loca
   });
 
   it("shows for a draft row with no computedAt", async () => {
-    await renderWith({ status: "draft", computedAt: null });
+    await renderWith({ status: "draft", computedAt: null, amendsReturnId: "orig-1" });
     const text = translateNow("corporateTax.draftCopiedHint");
     expect(text).not.toBe("corporateTax.draftCopiedHint");
     await vi.waitFor(() => expect(hint()?.textContent).toBe(text));
@@ -111,7 +111,16 @@ describe.each(["en", "ar"] as const)("corporate tax draft-copy hint (%s)", (loca
   });
 
   it("hides once computedAt is set", async () => {
-    await renderWith({ status: "draft", computedAt: "2026-11-27T00:00:00.000Z" });
+    await renderWith({
+      status: "draft",
+      computedAt: "2026-11-27T00:00:00.000Z",
+      amendsReturnId: "orig-1",
+    });
+    expect(hint()).toBeNull();
+  });
+
+  it("hides for an original draft that is not an amendment", async () => {
+    await renderWith({ status: "draft", computedAt: null, amendsReturnId: null });
     expect(hint()).toBeNull();
   });
 

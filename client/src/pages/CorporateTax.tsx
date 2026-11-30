@@ -1303,14 +1303,16 @@ export default function CorporateTax() {
                         <TableCell>
                           <div className="flex flex-col gap-1">
                             {statusBadge(taxReturn.status)}
-                            {taxReturn.status === "draft" && taxReturn.computedAt == null && (
-                              <span
-                                className="text-xs text-muted-foreground"
-                                data-testid={`text-ct-draft-copied-${taxReturn.id}`}
-                              >
-                                {t["corporateTax.draftCopiedHint"]}
-                              </span>
-                            )}
+                            {taxReturn.status === "draft" &&
+                              taxReturn.computedAt == null &&
+                              taxReturn.amendsReturnId != null && (
+                                <span
+                                  className="text-xs text-muted-foreground"
+                                  data-testid={`text-ct-draft-copied-${taxReturn.id}`}
+                                >
+                                  {t["corporateTax.draftCopiedHint"]}
+                                </span>
+                              )}
                             {taxReturn.filingDeadline && (
                               <span className="text-xs text-muted-foreground">
                                 {t["corporateTax.dueBy"]}{" "}
