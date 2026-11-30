@@ -235,7 +235,18 @@ jobs:
         run: node tests/e2e/excel-export-feedback.mjs
 
       - name: Bilingual marketing route and accessibility crawl
+        env:
+          DESIGN_SCREENSHOT_DIR: ${{ runner.temp }}/marketing-layout
         run: npm run e2e:marketing
+
+      - name: Upload bilingual marketing previews
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: marketing-layout
+          path: ${{ runner.temp }}/marketing-layout
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Bilingual firm website crawl
         run: |

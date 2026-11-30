@@ -83,7 +83,10 @@ function MatrixCell({
 }
 
 /** Plans by feature, from the real entitlements. */
-export function FeatureMatrix({ locale }: Pick<LegacySectionProps, "locale">) {
+export function FeatureMatrix({
+  locale,
+  cycle = "monthly",
+}: Pick<LegacySectionProps, "locale"> & { cycle?: BillingCycle }) {
   const text = useMarketingText(locale);
   return (
     <section
@@ -115,8 +118,8 @@ export function FeatureMatrix({ locale }: Pick<LegacySectionProps, "locale">) {
                   >
                     {text(keyOf(planNameKey(plan.id)))}
                     <small>
-                      {text("prPerMonthShort", {
-                        amount: formatMoneyText(planPrice(plan, "monthly"), "AED", locale, {
+                      {text(cycle === "yearly" ? "prPerYearShort" : "prPerMonthShort", {
+                        amount: formatMoneyText(planPrice(plan, cycle), "AED", locale, {
                           fractionDigits: 0,
                         }),
                       })}
@@ -128,7 +131,7 @@ export function FeatureMatrix({ locale }: Pick<LegacySectionProps, "locale">) {
             {MATRIX_GROUPS.map((group) => (
               <tbody key={group.key}>
                 <tr className="mz-price-group">
-                  <th scope="colgroup" colSpan={PLANS.length + 1}>
+                  <th scope="rowgroup" colSpan={PLANS.length + 1}>
                     {text(keyOf(group.key))}
                   </th>
                 </tr>
@@ -216,7 +219,7 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
           </p>
         </div>
       </section>
-      <FeatureMatrix locale={locale} />
+      <FeatureMatrix locale={locale} cycle={cycle} />
       <SwitchStrip base={base} locale={locale} />
       <Faq base={base} locale={locale} tr={tr} />
     </div>

@@ -1,4 +1,4 @@
-import { and, count, desc, eq, gte, inArray, lt, lte, max, ne, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, lt, lte, max, sql, sum } from "drizzle-orm";
 
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
@@ -6,6 +6,12 @@ import { db } from "../db";
 import { isDueDayPast } from "../../shared/uae-date";
 import { daysUntil, uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../reporting";
+import { monthEnd, uaeToday } from "../reporting/dates";
+import {
+  firmReceivablesAed,
+  firmRevenueAed,
+  firmWindowExpensesAed,
+} from "./firm/receivables.service";
 import {
   anomalyAlerts,
   bankTransactions,
@@ -51,11 +57,14 @@ export interface ValueOpsClient {
     migrationReadiness: number;
   };
   money: {
-    revenue90d: number;
-    expenses90d: number;
-    net90d: number;
-    overdueAr: number;
-    openAr: number;
+    /** AED, converted per client with fx.convert; null when the books have no rate to AED. */
+    revenue90d: number | null;
+    expenses90d: number | null;
+    /** Null when revenue or expenses is unknown. */
+    net90d: number | null;
+    /** AED from the settlement rule; null when the books have no rate to AED (unknown, never 0). */
+    overdueAr: number | null;
+    openAr: number | null;
     vatPayable: number;
     nraMonthlyFee: number;
     nraServiceAr: number;
@@ -87,7 +96,10 @@ export interface ValueOpsOpportunity {
   title: string;
   valueMetric: string;
   count: number;
+  /** AED; partial when unknownCount > 0. */
   impactAed: number;
+  /** Clients left out of impactAed because their A/R has no rate to AED. */
+  unknownCount: number;
   topClient: string | null;
 }
 
@@ -100,14 +112,18 @@ export interface ValueOpsAction {
   companyName: string;
   title: string;
   detail: string;
-  impactAed: number;
+  /** Null when the amount is unknown (no rate to AED). */
+  impactAed: number | null;
   href: string;
 }
 
 export interface ValueOpsDashboard {
   summary: {
     totalClients: number;
+    /** Overdue client A/R in AED; partial when unknownArCount > 0. */
     cashAtRisk: number;
+    /** Clients left out of cashAtRisk because their A/R has no rate to AED. */
+    unknownArCount: number;
     penaltyRiskClients: number;
     auditPacksReady: number;
     closeReadyClients: number;
@@ -138,7 +154,10 @@ export interface ValueOpsClientBrief {
   priority: Priority;
   headline: string;
   whyNow: string;
+  /** AED; partial (overdue A/R left out) when arUnknown. */
   commercialImpactAed: number;
+  /** True when this client's overdue A/R has no rate to AED, so commercialImpactAed is partial. */
+  arUnknown: boolean;
   dueInDays: number | null;
   ownerRole: string;
   recommendedActions: string[];
@@ -186,11 +205,13 @@ export interface ClientCfoPack {
   };
   period: { start: Date; end: Date };
   metrics: {
-    revenue: number;
-    expenses: number;
-    net: number;
-    openAr: number;
-    overdueAr: number;
+    /** AED; null when the client's books have no rate to AED (net is null if either is). */
+    revenue: number | null;
+    expenses: number | null;
+    net: number | null;
+    /** AED; null when the client's books have no rate to AED. */
+    openAr: number | null;
+    overdueAr: number | null;
     vatPayable: number;
   };
   narrative: string[];
@@ -291,13 +312,48 @@ function topClientBy(
   return clients.filter(predicate).sort((a, b) => score(b) - score(a))[0] ?? null;
 }
 
+/** A known AED amount; unknown stays out of sums (callers report the unknown count). */
+function knownAed(value: number | null): number {
+  return value === null ? 0 : value;
+}
+
+/** Sum of known AED amounts in cents (matches sumReceivables); unknown entries are skipped. */
+function sumKnownAed(values: Array<number | null>): number {
+  let cents = 0;
+  for (const v of values) if (v !== null) cents += Math.round(v * 100);
+  return cents / 100;
+}
+
+/** a - b in AED, exact to the fil (both are 2 dp values). */
+function subtractAed(a: number, b: number): number {
+  return (Math.round(a * 100) - Math.round(b * 100)) / 100;
+}
+
+/**
+ * A client has CFO-pack activity when it has revenue or expenses in the window. An unknown
+ * (null) figure is a non-zero amount with no rate to AED, so it counts as activity.
+ */
+function hasCfoActivity(client: ValueOpsClient): boolean {
+  const { revenue90d, expenses90d } = client.money;
+  return revenue90d === null || expenses90d === null || revenue90d > 0 || expenses90d > 0;
+}
+
+/** Unknown overdue A/R is not zero risk: every signal treats it at one severity, "medium". */
+function overdueArUnknown(client: ValueOpsClient): boolean {
+  return client.money.overdueAr === null;
+}
+
+function hasOverdueAr(client: ValueOpsClient): boolean {
+  return client.money.overdueAr === null || client.money.overdueAr > 0;
+}
+
 function formatAedBrief(value: number): string {
   return `AED ${Math.round(value || 0).toLocaleString("en-AE")}`;
 }
 
 function briefPriority(client: ValueOpsClient): Priority {
   const exposure =
-    client.money.overdueAr +
+    knownAed(client.money.overdueAr) +
     client.money.nraServiceAr +
     Math.max(client.money.vatPayable, 0) +
     client.workload.reviewerQueueItems * 1_500 +
@@ -320,15 +376,17 @@ function briefPriority(client: ValueOpsClient): Priority {
   if (
     client.scores.complianceRisk >= 35 ||
     exposure >= 5_000 ||
-    client.workload.reviewerQueueItems > 0
+    client.workload.reviewerQueueItems > 0 ||
+    overdueArUnknown(client)
   )
     return "medium";
   return "low";
 }
 
+/** Partial when the client's overdue A/R is unknown (see `arUnknown` on the brief). */
 function clientImpactAed(client: ValueOpsClient): number {
   return Math.round(
-    client.money.overdueAr +
+    knownAed(client.money.overdueAr) +
       client.money.nraServiceAr +
       Math.max(client.money.vatPayable, 0) +
       client.workload.reviewerQueueItems * 1_500 +
@@ -337,6 +395,8 @@ function clientImpactAed(client: ValueOpsClient): number {
 }
 
 function clientBriefHeadline(client: ValueOpsClient): string {
+  if (client.money.overdueAr === null)
+    return "Recover overdue receivables (amount unknown: no exchange rate to AED)";
   if (client.money.overdueAr > 0)
     return `Recover ${formatAedBrief(client.money.overdueAr)} overdue from client customers`;
   if (client.money.nraServiceAr > 0)
@@ -357,7 +417,8 @@ function clientWhyNow(client: ValueOpsClient): string {
     else if (client.status.daysToVatDue <= 14)
       signals.push(`VAT due in ${client.status.daysToVatDue} days`);
   }
-  if (client.money.overdueAr > 0)
+  if (client.money.overdueAr === null) signals.push("overdue AR (amount unknown, no AED rate)");
+  else if (client.money.overdueAr > 0)
     signals.push(`${formatAedBrief(client.money.overdueAr)} overdue AR`);
   if (client.money.nraServiceAr > 0)
     signals.push(`${formatAedBrief(client.money.nraServiceAr)} NRA service AR`);
@@ -373,7 +434,9 @@ function clientRecommendedActions(client: ValueOpsClient, reviewItems: FirmRevie
   const actions: string[] = [];
   const topReview = reviewItems[0];
   if (topReview) actions.push(topReview.suggestedAction);
-  if (client.money.overdueAr > 0)
+  if (client.money.overdueAr === null)
+    actions.push("Send collections follow-up for overdue AR (amount unknown: no exchange rate).");
+  else if (client.money.overdueAr > 0)
     actions.push(
       `Send collections follow-up for ${formatAedBrief(client.money.overdueAr)} overdue AR.`
     );
@@ -411,6 +474,7 @@ export async function buildFirmValueOps(
       summary: {
         totalClients: 0,
         cashAtRisk: 0,
+        unknownArCount: 0,
         penaltyRiskClients: 0,
         auditPacksReady: 0,
         closeReadyClients: 0,
@@ -452,20 +516,12 @@ export async function buildFirmValueOps(
 
   type InvoiceAggRow = {
     companyId: string;
-    revenue90d: string | null;
-    openAr: string | null;
-    overdueAr: string | null;
-    overdueCount: string | null;
     invoiceCount90d: string | null;
     lastInvoiceAt: Date | null;
   };
   const invoiceRows = (await db
     .select({
       companyId: invoices.companyId,
-      revenue90d: sql<string>`sum(case when ${invoices.status} = 'paid' and ${invoices.date} >= ${ninetyDaysAgo} then ${invoices.total} else 0 end)`,
-      openAr: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') then ${invoices.total} else 0 end)`,
-      overdueAr: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${uaeOverdueCutoff(now)} then ${invoices.total} else 0 end)`,
-      overdueCount: sql<string>`count(*) filter (where ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${uaeOverdueCutoff(now)})`,
       invoiceCount90d: sql<string>`count(*) filter (where ${invoices.date} >= ${ninetyDaysAgo})`,
       lastInvoiceAt: max(invoices.createdAt),
     })
@@ -473,10 +529,19 @@ export async function buildFirmValueOps(
     .where(inArray(invoices.companyId, companyIds))
     .groupBy(invoices.companyId)) as InvoiceAggRow[];
   const invoiceMap = new Map(invoiceRows.map((r) => [r.companyId, r]));
+  // Open and overdue A/R (amounts and invoice counts) in AED come from the settlement rule,
+  // never from raw invoices.total or raw invoice status.
+  const arMap = await firmReceivablesAed(companyIds);
+  // 90-day revenue (GL, ex-VAT, net of credit notes: the one firm revenue definition, T-137) and
+  // expenses in AED, converted per client with fx.convert; null = no rate to AED, an absent entry
+  // = nothing in the window (0).
+  const [revenueMap, expenseMap] = await Promise.all([
+    firmRevenueAed(companyIds, { from: uaeToday(ninetyDaysAgo) }),
+    firmWindowExpensesAed(companyIds, { from: ninetyDaysAgo }),
+  ]);
 
   type ReceiptAggRow = {
     companyId: string;
-    expenses90d: string | null;
     unposted: string | null;
     autoPosted: string | null;
     receiptCount90d: string | null;
@@ -485,7 +550,6 @@ export async function buildFirmValueOps(
   const receiptRows = (await db
     .select({
       companyId: receipts.companyId,
-      expenses90d: sql<string>`sum(case when ${receipts.createdAt} >= ${ninetyDaysAgo} then coalesce(${receipts.amount}, 0) + coalesce(${receipts.vatAmount}, 0) else 0 end)`,
       unposted: sql<string>`count(*) filter (where ${receipts.posted} = false)`,
       autoPosted: sql<string>`count(*) filter (where ${receipts.autoPosted} = true and ${receipts.createdAt} >= ${ninetyDaysAgo})`,
       receiptCount90d: sql<string>`count(*) filter (where ${receipts.createdAt} >= ${ninetyDaysAgo})`,
@@ -707,11 +771,18 @@ export async function buildFirmValueOps(
     const serviceAr = serviceArMap.get(company.id);
     const comm = commMap.get(company.id);
 
-    const revenue90d = asNumber(invoice?.revenue90d);
-    const expenses90d = asNumber(receipt?.expenses90d);
-    const openAr = asNumber(invoice?.openAr);
-    const overdueAr = asNumber(invoice?.overdueAr);
-    const overdueInvoiceCount = asNumber(invoice?.overdueCount);
+    // A missing entry is 0 (nothing in the window); a present null is unknown (no rate to AED).
+    const revenueEntry = revenueMap.get(company.id);
+    const expenseEntry = expenseMap.get(company.id);
+    const revenue90d = revenueEntry === undefined ? 0 : revenueEntry;
+    const expenses90d = expenseEntry === undefined ? 0 : expenseEntry;
+    const net90d =
+      revenue90d === null || expenses90d === null ? null : subtractAed(revenue90d, expenses90d);
+    const ar = arMap.get(company.id);
+    const openAr = ar ? ar.open : 0;
+    const overdueAr = ar ? ar.overdue : 0;
+    // Overdue invoices by the settlement rule (open balance, due date or invoice date + 30).
+    const overdueInvoiceCount = ar ? ar.overdueCount : 0;
     const unpostedReceipts = asNumber(receipt?.unposted);
     const missingDocuments = asNumber(req?.missing);
     const overdueDocuments = asNumber(req?.overdue);
@@ -809,7 +880,7 @@ export async function buildFirmValueOps(
       money: {
         revenue90d,
         expenses90d,
-        net90d: revenue90d - expenses90d,
+        net90d,
         overdueAr,
         openAr,
         vatPayable: asNumber(vat?.payableTax),
@@ -855,22 +926,24 @@ export async function buildFirmValueOps(
         href: `/firm/clients/${client.companyId}`,
       });
     }
-    if (client.money.overdueAr > 0) {
+    if (client.money.overdueAr === null || client.money.overdueAr > 0) {
+      const overdueAr = client.money.overdueAr;
       actions.push({
         id: `${client.companyId}:cash`,
         actionKey: `value_ops:cash_recovery:${client.companyId}`,
         lane: "cash_recovery",
+        // Unknown (no rate to AED) is "medium": the lowest known severity, never zero risk.
         priority:
-          client.money.overdueAr >= 100_000
+          overdueAr !== null && overdueAr >= 100_000
             ? "critical"
-            : client.money.overdueAr >= 25_000
+            : overdueAr !== null && overdueAr >= 25_000
               ? "high"
               : "medium",
         companyId: client.companyId,
         companyName: client.companyName,
         title: "Recover overdue receivables",
         detail: `${client.workload.whatsappQueueItems} collection or document messages ready`,
-        impactAed: client.money.overdueAr,
+        impactAed: overdueAr,
         href: `/firm/clients/${client.companyId}`,
       });
     }
@@ -908,7 +981,10 @@ export async function buildFirmValueOps(
   const actions = actionCandidates
     .sort((a, b) => {
       const priorityRank: Record<Priority, number> = { critical: 4, high: 3, medium: 2, low: 1 };
-      return priorityRank[b.priority] - priorityRank[a.priority] || b.impactAed - a.impactAed;
+      return (
+        priorityRank[b.priority] - priorityRank[a.priority] ||
+        knownAed(b.impactAed) - knownAed(a.impactAed)
+      );
     })
     .slice(0, 12);
 
@@ -919,8 +995,8 @@ export async function buildFirmValueOps(
   );
   const cashTop = topClientBy(
     clients,
-    (c) => c.money.overdueAr > 0,
-    (c) => c.money.overdueAr
+    (c) => c.money.overdueAr === null || c.money.overdueAr > 0,
+    (c) => knownAed(c.money.overdueAr)
   );
   const closeTop = topClientBy(
     clients,
@@ -949,8 +1025,8 @@ export async function buildFirmValueOps(
   );
   const cfoTop = topClientBy(
     clients,
-    (c) => c.money.revenue90d > 0 || c.money.expenses90d > 0,
-    (c) => c.money.revenue90d + c.money.expenses90d
+    hasCfoActivity,
+    (c) => knownAed(c.money.revenue90d) + knownAed(c.money.expenses90d)
   );
   const migrationTop = topClientBy(
     clients,
@@ -973,6 +1049,7 @@ export async function buildFirmValueOps(
         (sumAed, c) => sumAed + (c.scores.auditDefense < 80 ? c.money.vatPayable : 0),
         0
       ),
+      unknownCount: 0,
       topClient: auditTop?.companyName ?? null,
     },
     {
@@ -981,6 +1058,7 @@ export async function buildFirmValueOps(
       valueMetric: `${clients.filter((c) => c.scores.closeReadiness >= 80).length} close-ready`,
       count: clients.filter((c) => c.scores.closeReadiness < 80).length,
       impactAed: 0,
+      unknownCount: 0,
       topClient: closeTop?.companyName ?? null,
     },
     {
@@ -992,14 +1070,16 @@ export async function buildFirmValueOps(
         (sumAed, c) => sumAed + (c.scores.penaltyRisk >= 35 ? c.money.vatPayable : 0),
         0
       ),
+      unknownCount: 0,
       topClient: penaltyTop?.companyName ?? null,
     },
     {
       lane: "cash_recovery",
       title: "AR cash recovery workflow",
-      valueMetric: `${clients.reduce((sumCount, c) => sumCount + (c.money.overdueAr > 0 ? 1 : 0), 0)} clients`,
-      count: clients.filter((c) => c.money.overdueAr > 0).length,
-      impactAed: clients.reduce((sumAed, c) => sumAed + c.money.overdueAr, 0),
+      valueMetric: `${clients.filter(hasOverdueAr).length} clients`,
+      count: clients.filter(hasOverdueAr).length,
+      impactAed: sumKnownAed(clients.map((c) => c.money.overdueAr)),
+      unknownCount: clients.filter(overdueArUnknown).length,
       topClient: cashTop?.companyName ?? null,
     },
     {
@@ -1008,6 +1088,7 @@ export async function buildFirmValueOps(
       valueMetric: `${clients.filter((c) => c.money.nraMonthlyFee > 0).length} priced clients`,
       count: clients.filter((c) => c.money.nraMonthlyFee === 0 || c.money.nraServiceAr > 0).length,
       impactAed: clients.reduce((sumAed, c) => sumAed + c.money.nraServiceAr, 0),
+      unknownCount: 0,
       topClient: profitTop?.companyName ?? null,
     },
     {
@@ -1019,6 +1100,7 @@ export async function buildFirmValueOps(
         (sumAed, c) => sumAed + (c.scores.complianceRisk >= 45 ? c.money.vatPayable : 0),
         0
       ),
+      unknownCount: 0,
       topClient: riskTop?.companyName ?? null,
     },
     {
@@ -1027,6 +1109,7 @@ export async function buildFirmValueOps(
       valueMetric: `${clients.reduce((sumCount, c) => sumCount + c.workload.reviewerQueueItems, 0)} review items`,
       count: clients.filter((c) => c.workload.reviewerQueueItems > 0).length,
       impactAed: 0,
+      unknownCount: 0,
       topClient: reviewTop?.companyName ?? null,
     },
     {
@@ -1034,18 +1117,23 @@ export async function buildFirmValueOps(
       title: "Owner WhatsApp cockpit",
       valueMetric: `${clients.reduce((sumCount, c) => sumCount + c.workload.whatsappQueueItems, 0)} messages ready`,
       count: clients.filter((c) => c.workload.whatsappQueueItems > 0).length,
-      impactAed: clients.reduce(
-        (sumAed, c) => sumAed + (c.workload.whatsappQueueItems > 0 ? c.money.overdueAr : 0),
-        0
+      impactAed: sumKnownAed(
+        clients.map((c) => (c.workload.whatsappQueueItems > 0 ? c.money.overdueAr : 0))
       ),
+      unknownCount: clients.filter((c) => c.workload.whatsappQueueItems > 0 && overdueArUnknown(c))
+        .length,
       topClient: whatsappTop?.companyName ?? null,
     },
     {
       lane: "monthly_cfo_pack",
       title: "Monthly CFO packs",
-      valueMetric: `${clients.filter((c) => c.money.revenue90d > 0 || c.money.expenses90d > 0).length} pack-ready`,
-      count: clients.filter((c) => c.money.revenue90d > 0 || c.money.expenses90d > 0).length,
-      impactAed: clients.reduce((sumAed, c) => sumAed + Math.max(c.money.net90d, 0), 0),
+      valueMetric: `${clients.filter(hasCfoActivity).length} pack-ready`,
+      count: clients.filter(hasCfoActivity).length,
+      // Partial: a client whose net is unknown (no rate to AED) is counted, not summed.
+      impactAed: sumKnownAed(
+        clients.map((c) => (c.money.net90d === null ? null : Math.max(c.money.net90d, 0)))
+      ),
+      unknownCount: clients.filter((c) => c.money.net90d === null).length,
       topClient: cfoTop?.companyName ?? null,
     },
     {
@@ -1057,6 +1145,7 @@ export async function buildFirmValueOps(
         (sumAed, c) => sumAed + (c.scores.migrationReadiness < 75 ? c.money.nraMonthlyFee : 0),
         0
       ),
+      unknownCount: 0,
       topClient: migrationTop?.companyName ?? null,
     },
   ];
@@ -1064,7 +1153,9 @@ export async function buildFirmValueOps(
   return {
     summary: {
       totalClients: clients.length,
-      cashAtRisk: clients.reduce((sumAed, c) => sumAed + c.money.overdueAr, 0),
+      cashAtRisk: sumKnownAed(clients.map((c) => c.money.overdueAr)),
+      unknownArCount: clients.filter((c) => c.money.overdueAr === null || c.money.openAr === null)
+        .length,
       penaltyRiskClients: clients.filter((c) => c.scores.penaltyRisk >= 35).length,
       auditPacksReady: clients.filter((c) => c.scores.auditDefense >= 80).length,
       closeReadyClients: clients.filter((c) => c.scores.closeReadiness >= 80).length,
@@ -1102,6 +1193,12 @@ export async function buildFirmActionBrief(
     reviewByCompany.set(item.companyId, current);
   }
 
+  // A partial A/R total says so: clients with no rate to AED are left out of the figure.
+  const unknownArNote =
+    dashboard.summary.unknownArCount > 0
+      ? ` (excluding ${dashboard.summary.unknownArCount} clients with no exchange rate)`
+      : "";
+
   const clientBriefs = dashboard.clients
     .map((client) => {
       const reviewItems = reviewByCompany.get(client.companyId) ?? [];
@@ -1109,7 +1206,7 @@ export async function buildFirmActionBrief(
       const priority = briefPriority(client);
       const commercialImpactAed = clientImpactAed(client);
       const ownerRole =
-        client.money.nraServiceAr > 0 || client.money.overdueAr > 0
+        client.money.nraServiceAr > 0 || hasOverdueAr(client)
           ? "Client success"
           : client.workload.reviewerQueueItems > 0
             ? "Reviewer"
@@ -1125,6 +1222,7 @@ export async function buildFirmActionBrief(
         headline: clientBriefHeadline(client),
         whyNow: clientWhyNow(client),
         commercialImpactAed,
+        arUnknown: overdueArUnknown(client),
         dueInDays,
         ownerRole,
         recommendedActions: clientRecommendedActions(client, reviewItems),
@@ -1148,9 +1246,11 @@ export async function buildFirmActionBrief(
           ? "critical"
           : dashboard.summary.cashAtRisk > 0
             ? "high"
-            : "low",
+            : dashboard.summary.unknownArCount > 0
+              ? "medium"
+              : "low",
       title: "Recover client cash",
-      metric: formatAedBrief(dashboard.summary.cashAtRisk),
+      metric: `${formatAedBrief(dashboard.summary.cashAtRisk)}${unknownArNote}`,
       detail: "Prioritize clients with overdue AR and ready communication queues.",
       href: "/firm/value-ops",
     },
@@ -1218,7 +1318,7 @@ export async function buildFirmActionBrief(
 
   const topClient = clientBriefs[0];
   const summary = [
-    `${formatAedBrief(dashboard.summary.cashAtRisk + dashboard.summary.nraServiceAr)} is exposed across client AR and NRA service AR.`,
+    `${formatAedBrief(dashboard.summary.cashAtRisk + dashboard.summary.nraServiceAr)} is exposed across client AR and NRA service AR${unknownArNote}.`,
     `${dashboard.summary.reviewerQueueItems} AI review items and ${dashboard.summary.penaltyRiskClients} penalty-risk clients need attention.`,
     topClient
       ? `Next best move: ${topClient.companyName} — ${topClient.headline}.`
@@ -1409,38 +1509,14 @@ export async function buildClientCfoPack(
 
   const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const end = new Date(now.getFullYear(), now.getMonth(), 1);
+  const monthStartIso = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, "0")}-01`;
 
-  const [revenueRow, expenseRow, arRow, vatRow] = await Promise.all([
-    db
-      .select({ total: sum(invoices.total) })
-      .from(invoices)
-      .where(
-        and(
-          eq(invoices.companyId, companyId),
-          ne(invoices.status, "void"),
-          gte(invoices.date, start),
-          lt(invoices.date, end)
-        )
-      ),
-    db
-      .select({
-        total: sql<string>`sum(coalesce(${receipts.amount}, 0) + coalesce(${receipts.vatAmount}, 0))`,
-      })
-      .from(receipts)
-      .where(
-        and(
-          eq(receipts.companyId, companyId),
-          gte(receipts.createdAt, start),
-          lt(receipts.createdAt, end)
-        )
-      ),
-    db
-      .select({
-        openAr: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') then ${invoices.total} else 0 end)`,
-        overdueAr: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${uaeOverdueCutoff(now)} then ${invoices.total} else 0 end)`,
-      })
-      .from(invoices)
-      .where(eq(invoices.companyId, companyId)),
+  const [revenueMap, expenseMap, arRow, vatRow] = await Promise.all([
+    // GL revenue (ex-VAT, net of credit notes, drafts excluded) for the month and receipts,
+    // converted to AED with fx.convert. `monthStartIso` is the local first day of `start`.
+    firmRevenueAed([companyId], { from: monthStartIso, to: monthEnd(monthStartIso) }),
+    firmWindowExpensesAed([companyId], { from: start, to: end }),
+    firmReceivablesAed([companyId]),
     db
       .select({
         payableTax: vatReturns.box14PayableTax,
@@ -1454,28 +1530,46 @@ export async function buildClientCfoPack(
       .limit(1),
   ]);
 
-  const revenue = asNumber(revenueRow[0]?.total);
-  const expenses = asNumber(expenseRow[0]?.total);
-  const net = revenue - expenses;
-  const openAr = asNumber(arRow[0]?.openAr);
-  const overdueAr = asNumber(arRow[0]?.overdueAr);
+  // Absent = nothing in the month (0); null = unknown, no rate to AED (never the raw total).
+  const revenueEntry = revenueMap.get(companyId);
+  const expenseEntry = expenseMap.get(companyId);
+  const revenue = revenueEntry === undefined ? 0 : revenueEntry;
+  const expenses = expenseEntry === undefined ? 0 : expenseEntry;
+  const net = revenue === null || expenses === null ? null : subtractAed(revenue, expenses);
+  // Settlement-rule A/R in AED; null when this client's books have no rate to AED.
+  const ar = arRow.get(companyId);
+  const openAr = ar ? ar.open : 0;
+  const overdueAr = ar ? ar.overdue : 0;
   const vatPayable = asNumber(vatRow[0]?.payableTax);
 
   const narrative = [
-    `Revenue for the month was AED ${revenue.toLocaleString("en-AE")}.`,
-    `Expenses were AED ${expenses.toLocaleString("en-AE")}, leaving AED ${net.toLocaleString("en-AE")} net before owner adjustments.`,
-    `Open receivables stand at AED ${openAr.toLocaleString("en-AE")}, with AED ${overdueAr.toLocaleString("en-AE")} overdue.`,
+    revenue === null
+      ? "Revenue for the month cannot be stated in AED: this client has no exchange rate to AED."
+      : `Revenue for the month was AED ${revenue.toLocaleString("en-AE")}.`,
+    expenses === null
+      ? "Expenses for the month cannot be stated in AED: this client has no exchange rate to AED."
+      : net === null
+        ? `Expenses were AED ${expenses.toLocaleString("en-AE")}; net cannot be stated because revenue has no exchange rate to AED.`
+        : `Expenses were AED ${expenses.toLocaleString("en-AE")}, leaving AED ${net.toLocaleString("en-AE")} net before owner adjustments.`,
+    openAr === null || overdueAr === null
+      ? "Open receivables cannot be stated in AED: this client has no exchange rate to AED."
+      : `Open receivables stand at AED ${openAr.toLocaleString("en-AE")}, with AED ${overdueAr.toLocaleString("en-AE")} overdue.`,
     vatRow[0]
       ? `Latest VAT return is ${vatRow[0].status} with AED ${vatPayable.toLocaleString("en-AE")} payable.`
       : "No VAT return is currently available for this client.",
   ];
 
   const nextActions = [
-    ...(overdueAr > 0
-      ? [`Prioritize collections on AED ${overdueAr.toLocaleString("en-AE")} overdue AR.`]
-      : []),
+    ...(overdueAr === null
+      ? ["Prioritize collections on overdue AR (amount unknown: no exchange rate to AED)."]
+      : overdueAr > 0
+        ? [`Prioritize collections on AED ${overdueAr.toLocaleString("en-AE")} overdue AR.`]
+        : []),
     ...(vatRow[0] && !isVatFilingRecorded(vatRow[0].status, vatRow[0].ftaReferenceNumber)
       ? [`Review VAT return due ${vatRow[0].dueDate.toISOString().slice(0, 10)}.`]
+      : []),
+    ...(revenue === null || expenses === null
+      ? ["Add an exchange rate to AED for this client so revenue and expenses can be stated."]
       : []),
     ...(revenue === 0 && expenses === 0
       ? ["Request missing bank statements or source documents for the month."]

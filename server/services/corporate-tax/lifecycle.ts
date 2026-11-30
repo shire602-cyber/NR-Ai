@@ -24,6 +24,7 @@
  *   under/over-provision (IAS 8.36 change in estimate).
  */
 import { journalLine, journalMemo } from "@shared/journal-memo";
+import { sql } from "drizzle-orm";
 import type { Request } from "express";
 import { pool } from "../../db";
 import { DomainError } from "../../errors";
@@ -33,6 +34,7 @@ import {
   postJournal,
   reverseBySource,
   reverseEntry,
+  withLedgerTx,
 } from "../../ledger";
 import { recordAudit } from "../audit.service";
 import { storage } from "../../storage";
@@ -252,12 +254,7 @@ async function ctProvisionAccounts(companyId: string) {
 /** Dr/Cr lines moving `fils` (signed: + more tax) between tax expense and CT payable. */
 type ProvisionKind = "UnderProvision" | "OverProvision" | "Accrual";
 
-function provisionLines(
-  expenseId: string,
-  payableId: string,
-  fils: number,
-  kind: ProvisionKind
-) {
+function provisionLines(expenseId: string, payableId: string, fils: number, kind: ProvisionKind) {
   const expense = journalLine(`ctExpense${kind}`);
   const payable = journalLine(`ctPayable${kind}`);
   return fils >= 0
@@ -453,6 +450,16 @@ export async function transitionCtReturn(
       break;
     }
     case "reviewed": {
+      // filed -> reviewed exists in the machine only for unfileCtReturn (reverses the provision,
+      // clears the filing reference, audits a reason). The generic route must not reach it.
+      if (ctReturn.status !== "computed") {
+        throw new DomainError(
+          "CT_RETURN_USE_UNFILE",
+          409,
+          { status: ctReturn.status },
+          "A filed return cannot be moved to reviewed here. Use unfile (mark not filed) with a reason."
+        );
+      }
       const single = await companyHasSingleMember(ctReturn.companyId);
       assertDifferentActor(ctReturn.preparedBy, userId, { allowSingleOwner: single });
       updated = await updateIfStatus(ctReturn.id, ctReturn.companyId, from, {
@@ -509,20 +516,40 @@ export async function transitionCtReturn(
       break;
     }
     case "void": {
-      updated = await updateIfStatus(ctReturn.id, ctReturn.companyId, from, { status: input.to });
-      // A voided return no longer supports its year-end accrual (A4).
-      if (ctReturn.accrualEntryId) {
-        try {
-          const rev = await reverseEntry(
-            ctReturn.accrualEntryId,
-            { reason: "Corporate tax return voided" },
-            { actorId: userId, req, companyId: ctReturn.companyId }
+      // A voided return no longer supports its year-end accrual (A4). The status change and the
+      // reversal are one transaction: a failed reversal (locked period) leaves the return as it was.
+      await withLedgerTx(async (tx) => {
+        const res = await tx.execute(
+          sql`UPDATE corporate_tax_returns SET status = 'void', updated_at = now()
+               WHERE id = ${ctReturn.id} AND company_id = ${ctReturn.companyId}
+                 AND status = ${ctReturn.status}
+                 AND accrual_entry_id IS NOT DISTINCT FROM ${ctReturn.accrualEntryId ?? null}::uuid
+               RETURNING id`
+        );
+        const hit = Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? []);
+        if (hit.length === 0) {
+          throw new DomainError(
+            "CT_RETURN_CONFLICT",
+            409,
+            undefined,
+            "The return changed; reload it"
           );
-          extra.accrualReversalEntryId = rev.reversal.id;
-        } catch (err) {
-          if ((err as { code?: string }).code !== "ALREADY_REVERSED") throw err;
         }
-      }
+        if (ctReturn.accrualEntryId) {
+          try {
+            const rev = await reverseEntry(
+              ctReturn.accrualEntryId,
+              { reason: "Corporate tax return voided" },
+              { actorId: userId, req, companyId: ctReturn.companyId, tx }
+            );
+            extra.accrualReversalEntryId = rev.reversal.id;
+          } catch (err) {
+            // Thrown by the app-level check before any SQL, so the transaction stays usable.
+            if ((err as { code?: string }).code !== "ALREADY_REVERSED") throw err;
+          }
+        }
+      });
+      updated = (await storage.getCorporateTaxReturn(ctReturn.id))!;
       break;
     }
     default:

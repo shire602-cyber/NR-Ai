@@ -47,14 +47,14 @@ const LOCALIZED_HOMEPAGES = {
   "/en": {
     lang: "en",
     dir: "ltr",
-    title: "Your books. Your VAT. Your e-invoices. Done.",
+    title: "From daily receipts to reviewed books.",
     includedEinvoicing: "Included on every plan. No separate e-invoicing subscription from us.",
     accreditedProvider: "E-invoices are exchanged through an accredited service provider",
   },
   "/ar": {
     lang: "ar",
     dir: "rtl",
-    title: "دفاترك. ضريبتك. فواتيرك الإلكترونية. كلها منجزة.",
+    title: "من الإيصالات اليومية إلى دفاتر مُراجعة.",
     includedEinvoicing: "مشمولة في كل باقة، ولا نفرض اشتراكًا منفصلًا للفوترة الإلكترونية.",
     accreditedProvider: "تُتبادل الفواتير الإلكترونية عبر مزوّد خدمة معتمد",
   },

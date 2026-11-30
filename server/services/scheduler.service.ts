@@ -29,6 +29,7 @@ import { buildReminderEmail, sendEmail, sendInvoiceEmail } from "./email.service
 import { registerOutboxJob, type OutgoingAttachment } from "../outbox";
 import { registerGrowthTaskJob } from "./growth/task-generator";
 import { registerEventOutboxJob } from "../platform/event-outbox";
+import { registerLinkExpiryJob } from "./firm/link-expiry";
 import { recoverStaleBatches } from "./migration-factory";
 import { registerObjectDeletionJob } from "./object-deletion-queue";
 import { registerNotificationEngine } from "./notification-engine.service";
@@ -584,6 +585,8 @@ function registerBuiltInJobs() {
   registerOutboxJob();
   // F8: durable domain-event dispatcher.
   registerEventOutboxJob();
+  // B1: practice links past their end date are ended like a revoke.
+  registerLinkExpiryJob();
   // B3: a migration batch left in posting/reversing by a restart is recovered (stale claim).
   if (!already.has("migration.recoverStaleBatches")) {
     registerJob({

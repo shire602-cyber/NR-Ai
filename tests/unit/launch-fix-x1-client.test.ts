@@ -167,6 +167,13 @@ describe("X1 J4: onboarding targets the active company", () => {
 
 describe("X1 J2: logout and language reachable at phone width", () => {
   it("the More sheet carries a language switch and a logout in English and Arabic", async () => {
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      media: query,
+      matches: query === "(max-width: 767px)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
     const { queryClient } = await import("../../client/src/lib/queryClient");
     const { MobileNav } = await import("../../client/src/components/MobileNav");
     const { useI18n } = await import("../../client/src/lib/i18n");
@@ -175,20 +182,26 @@ describe("X1 J2: logout and language reachable at phone width", () => {
         createElement(QueryClientProvider, { client: queryClient }, createElement(MobileNav))
       );
     });
-    const more = Array.from(container.querySelectorAll<HTMLButtonElement>(".mobile-nav-tab")).at(
-      -1
+    const more = container.querySelector<HTMLButtonElement>(
+      '.mobile-nav-tab[aria-haspopup="dialog"]'
     )!;
+    expect(more).toBeTruthy();
+    more.focus();
     await act(async () => more.click());
-    expect(container.querySelector("[data-testid=mobile-logout]")?.textContent).toBeTruthy();
-    const lang = container.querySelector<HTMLButtonElement>(
-      "[data-testid=mobile-language-toggle]"
-    )!;
+    const sheet = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(sheet).toBeTruthy();
+    expect(more.getAttribute("aria-expanded")).toBe("true");
+    expect(sheet.querySelector("[data-testid=mobile-logout]")?.textContent).toBeTruthy();
+    const lang = sheet.querySelector<HTMLButtonElement>("[data-testid=mobile-language-toggle]")!;
     expect(lang.textContent).toContain("العربية");
     await act(async () => lang.click());
     expect(useI18n.getState().locale).toBe("ar");
-    expect(container.querySelector("[data-testid=mobile-language-toggle]")?.textContent).toContain(
-      "English"
-    );
+    expect(lang.textContent).toContain("English");
+    await act(async () => {
+      sheet.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(more.getAttribute("aria-expanded")).toBe("false");
     act(() => useI18n.getState().setLocale("en"));
   });
 });

@@ -283,6 +283,7 @@ describe("F10 firm revenue-opportunity copy", () => {
   const cases: Array<[string, Record<string, string | number>]> = [
     ["firm.growth.serviceAr.title", {}],
     ["firm.growth.serviceAr.reason", { client: "Al Noor Trading LLC", n: 2, amount: "8,400" }],
+    ["firm.growth.serviceAr.reasonUnknown", { client: "Al Noor Trading LLC", n: 2 }],
     ["firm.growth.cleanup.title", {}],
     ["firm.growth.cleanup.reason", { n: 7 }],
     ["firm.growth.cfoPack.title", {}],

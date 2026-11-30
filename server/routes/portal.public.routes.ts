@@ -18,6 +18,7 @@
  * Identity is the contact id carried by the token. Only issued documents (sent, posted,
  * partial, paid) are ever listed or downloadable; drafts, void and cancelled are 404.
  */
+import { membershipInForceRaw } from "../services/firm/link-window";
 import type { Express, Request, RequestHandler, Response } from "express";
 import { and, eq, inArray } from "drizzle-orm";
 import { storage } from "../storage";
@@ -667,7 +668,7 @@ export function registerPortalPublicRoutes(app: Express) {
       if (!ctx) return;
       const { meta, file } = await readValidatedUpload(req);
       const actor = await pool.query(
-        `SELECT user_id FROM company_users WHERE company_id = $1
+        `SELECT user_id FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}
           ORDER BY (role = 'owner') DESC, created_at ASC LIMIT 1`,
         [ctx.companyId]
       );

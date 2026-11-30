@@ -100,6 +100,11 @@ const ALLOWED: Record<string, Allowance> = {
       "Evidence-pack counts and gross spend (output/input VAT 'represented'); the payable it shows is the stored vat_returns.payableTax.",
     hits: [/^aggregate: /],
   },
+  "server/reporting/firm-window-totals.ts": {
+    reason:
+      "T-138: gross receipt expense (amount + VAT) per client for the value-ops CFO figures, converted to AED by the caller; not a VAT-due figure.",
+    hits: [/^aggregate: /],
+  },
   "server/services/evidence-center.service.ts": {
     reason:
       "T-083: only the gross purchase-evidence spend (receipt amount + VAT) is an allowed aggregate. Net VAT payable and refund exposure come from computeVat201 (Box 14, fils) and are null when the engine cannot compute the period. The refund line is max(0, -Box 14), read from the engine figure.",
@@ -120,6 +125,11 @@ const ALLOWED: Record<string, Allowance> = {
   "server/services/document-totals.service.ts": {
     reason:
       "Computes an invoice/bill/receipt document's own header VAT from its lines; the engine reads these documents, not the reverse.",
+    hits: [/^aggregate: /],
+  },
+  "server/reporting/sales-by-product.ts": {
+    reason:
+      "T-121: Sales by Product/Service shows per-product line VAT whose per-document total is forced to the stored invoice header VAT; it is a sales-analysis column, not a VAT-due figure (Box figures come from computeVat201).",
     hits: [/^aggregate: /],
   },
   "server/services/receipt-posting.service.ts": {

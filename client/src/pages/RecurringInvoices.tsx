@@ -485,6 +485,7 @@ export default function RecurringInvoices() {
   const recurringEditor = (
     <EditorShell
       testId="dialog-recurring-form"
+      className="max-md:[&>.sticky]:bottom-[var(--mobile-nav-height)]"
       backHref="/recurring-invoices"
       backLabel={t["invoices.editor.backRecurring"]}
       eyebrow={t["pages.contactsEyebrow"]}
@@ -769,7 +770,7 @@ export default function RecurringInvoices() {
                   index={index}
                   onRemove={() => remove(index)}
                   canRemove={fields.length > 1}
-                  gridClassName="sm:grid-cols-[6rem_8rem_7rem_minmax(0,1fr)]"
+                  gridClassName="sm:grid-cols-2 lg:grid-cols-[6rem_8rem_7rem_minmax(0,1fr)]"
                   main={
                     <FormField
                       control={form.control}
@@ -842,16 +843,18 @@ export default function RecurringInvoices() {
                       </FormItem>
                     )}
                   />
-                  <LineAmount label={t["forms.col.amount"]}>
-                    <Money
-                      amount={
-                        Number(watchedLines[index]?.quantity || 0) *
-                        Number(watchedLines[index]?.unitPrice || 0) *
-                        (1 + Number(watchedLines[index]?.vatRate || 0))
-                      }
-                      currency={watchedCurrency || "AED"}
-                    />
-                  </LineAmount>
+                  <div className="col-span-2 lg:col-span-1">
+                    <LineAmount label={t["forms.col.amount"]}>
+                      <Money
+                        amount={
+                          Number(watchedLines[index]?.quantity || 0) *
+                          Number(watchedLines[index]?.unitPrice || 0) *
+                          (1 + Number(watchedLines[index]?.vatRate || 0))
+                        }
+                        currency={watchedCurrency || "AED"}
+                      />
+                    </LineAmount>
+                  </div>
                 </LineItem>
               ))}
             </LineItemList>

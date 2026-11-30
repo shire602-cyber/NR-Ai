@@ -25,6 +25,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { authMiddleware } from "../middleware/auth";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -154,6 +155,7 @@ export function registerConsolidationRoutes(app: Express): void {
   app.post(
     "/api/companies/:companyId/company-groups",
     authMiddleware,
+    requireCompanyScope,
     requirePermission("settings.company"),
     strictBody(createGroupBody),
     asyncHandler(async (req: Request, res: Response) => {

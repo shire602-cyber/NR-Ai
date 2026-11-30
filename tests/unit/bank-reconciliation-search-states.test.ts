@@ -722,10 +722,10 @@ describe("bank reconciliation match and unmatch cache writes", () => {
     client.removeQueries({ queryKey: TRANSACTIONS_KEY, exact: true });
     let respond!: (response: Response) => void;
     matchReply = () => new Promise<Response>((resolve) => (respond = resolve));
-    const card = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] p')).find((p) =>
-      p.textContent?.includes("INV-1042")
+    const matchButton = document.querySelector<HTMLButtonElement>(
+      '[role="dialog"] button[aria-label*="INV-1042"]'
     )!;
-    await act(async () => card.click());
+    await act(async () => matchButton.click());
     await flush();
     expect(client.getQueryData(TRANSACTIONS_KEY)).toBeUndefined();
     expect(client.getQueryData(PREFIX)).toBeUndefined();
@@ -879,13 +879,12 @@ describe("bank reconciliation match and unmatch cache writes", () => {
     transactionsReply = () => new Promise<Response>(() => {});
     let respond!: (response: Response) => void;
     matchReply = () => new Promise<Response>((resolve) => (respond = resolve));
-    const card = () =>
-      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] p')).find((p) =>
-        p.textContent?.includes("INV-1042")
-      )!;
+    const matchButton = document.querySelector<HTMLButtonElement>(
+      '[role="dialog"] button[aria-label*="INV-1042"]'
+    )!;
     await act(async () => {
-      card().click();
-      card().click();
+      matchButton.click();
+      matchButton.click();
     });
     await flush();
     expect(writes()).toEqual(["POST /t-1/match"]);

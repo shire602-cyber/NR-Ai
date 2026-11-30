@@ -18,6 +18,7 @@ import { parsedBody } from "../http/parsed-body";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
 import { zDate, zText, zUuid } from "../../shared/validators/primitives";
@@ -55,7 +56,12 @@ function jobId(req: Request): string {
 }
 
 export function registerImportRoutes(app: Express) {
-  const guard = [authMiddleware, requireCustomer, requirePermission("ledger.post")];
+  const guard = [
+    authMiddleware,
+    requireCustomer,
+    requireCompanyScope,
+    requirePermission("ledger.post"),
+  ];
 
   app.get(
     "/api/companies/:companyId/imports",

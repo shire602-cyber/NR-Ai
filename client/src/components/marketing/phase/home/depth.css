@@ -108,7 +108,7 @@
   }
 }
 
-/* ---------- Showcase and firms windows: resting 3D angle that squares up on hover ---------- */
+/* ---------- Showcase and firms windows: stable product frames ---------- */
 .phase-site .mz-show-window {
   box-shadow:
     inset 0 1px 0 #fff,
@@ -120,42 +120,6 @@
     0 0 0 1px rgb(93 242 180 / 0.08),
     var(--mz-shadow-dark),
     0 0 110px -30px rgb(93 242 180 / 0.24);
-}
-@media (min-width: 900px) and (hover: hover) {
-  .phase-site .mz-show-window,
-  .phase-site .mz-firm-window {
-    --mz-lean: -1;
-    transform: perspective(1500px) rotateY(calc(var(--mz-lean) * 6deg)) rotateX(2deg);
-    transform-origin: center;
-    transition:
-      transform 0.7s var(--mz-ease),
-      box-shadow 0.7s var(--mz-ease);
-    will-change: transform;
-  }
-  .phase-site .mz-show-row[data-flip="true"] .mz-show-window {
-    --mz-lean: 1;
-  }
-  .phase-site[dir="rtl"] :is(.mz-show-window, .mz-firm-window) {
-    --mz-lean: 1;
-  }
-  .phase-site[dir="rtl"] .mz-show-row[data-flip="true"] .mz-show-window {
-    --mz-lean: -1;
-  }
-  .phase-site .mz-show-row:hover .mz-show-window,
-  .phase-site .mz-show-row:focus-within .mz-show-window,
-  .phase-site .mz-firm-grid:hover .mz-firm-window,
-  .phase-site .mz-firm-grid:focus-within .mz-firm-window {
-    transform: perspective(1500px) rotateY(0deg) rotateX(0deg);
-  }
-}
-.phase-site .mz-show-bullets li {
-  transition: translate 0.3s var(--mz-ease);
-}
-.phase-site .mz-show-bullets li:hover {
-  translate: 4px 0;
-}
-.phase-site[dir="rtl"] .mz-show-bullets li:hover {
-  translate: -4px 0;
 }
 .phase-site .mz-firm-feature > svg {
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16);
