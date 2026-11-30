@@ -876,7 +876,11 @@ export async function amendCtReturn(
       .return;
     return { original: created.amendedOriginal, amendment };
   } catch (err) {
-    // The amend is committed; do not answer 500 for a failed recompute of the new draft.
+    // T-160: only an expected domain failure (e.g. a locked period, a missing tag account) is
+    // tolerated: the amend is committed, so answer with recomputePending and let the user
+    // recompute the draft. Anything else is a bug or an outage and must reach the error handler
+    // and monitoring, not be turned into a success.
+    if (!(err instanceof DomainError)) throw err;
     console.error("[corporate-tax] amendment recompute failed", created.amendmentId, err);
     return { original: created.amendedOriginal, amendment: draft, recomputePending: true };
   }

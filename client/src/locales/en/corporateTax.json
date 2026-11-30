@@ -9,6 +9,7 @@
   "corporateTax.amendDefaultReason": "Amendment opened from the corporate tax page",
   "corporateTax.amendmentCreated": "Amendment created as a new draft; the filed return is unchanged",
   "corporateTax.amendmentLabel": "Amendment",
+  "corporateTax.amendmentRecomputePending": "The new draft could not be recalculated yet. Open it and recompute before you file.",
   "corporateTax.connectedPerson": "Connected person",
   "corporateTax.dueBy": "Due by",
   "corporateTax.einvoicingBand": "E-invoicing revenue band",
