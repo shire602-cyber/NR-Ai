@@ -1,7 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { planPrice } from "../../shared/plans";
 import { brandNodes, stripBrandMarks } from "../../client/src/components/marketing/phase/home/text";
 import { isLocaleSwitch } from "../../client/src/components/marketing/phase/routes";
 import { marketingMetadata } from "../../client/src/components/marketing/phase/route-content";
@@ -37,16 +36,10 @@ describe("vendor and plan names inside Arabic sentences", () => {
 });
 
 describe("home metadata", () => {
-  it.each(["/en", "/ar"])("%s mentions e-invoicing on every plan and AED pricing", (base) => {
+  it.each(["/en", "/ar"])("%s describes AI-assisted capture and VAT workpapers", (base) => {
     const meta = marketingMetadata(base);
     expect(meta?.title).toBeTruthy();
-    expect(meta?.description).toMatch(
-      new RegExp(
-        base === "/ar"
-          ? String(planPrice("starter", "monthly"))
-          : `AED ${planPrice("starter", "monthly")}`
-      )
-    );
-    expect(meta?.description).toMatch(base === "/ar" ? /فوترة إلكترونية/ : /e-invoicing/i);
+    expect(meta?.description).toMatch(base === "/ar" ? /الذكاء الاصطناعي/ : /receipts with AI/);
+    expect(meta?.description).toContain("VAT 201");
   });
 });

@@ -143,7 +143,7 @@ function FeatureMatrixView({
             {MATRIX_GROUPS.map((group) => (
               <tbody key={group.key}>
                 <tr className="mz-price-group">
-                  <th scope="colgroup" colSpan={PLANS.length + 1}>
+                  <th scope="rowgroup" colSpan={PLANS.length + 1}>
                     {text(keyOf(group.key))}
                   </th>
                 </tr>

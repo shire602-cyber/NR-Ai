@@ -657,6 +657,7 @@ async function autoPostJournalEntry(input: AutoPostInput): Promise<string> {
     description: string;
     lineKey?: string;
     lineParams?: Record<string, string>;
+    systemVat?: boolean;
   }> = [];
   if (vatInputAccount && vat > 0) {
     lines.push({ accountId: expenseAccountId, debit: net, credit: 0, description: merchantLabel });
@@ -665,6 +666,9 @@ async function autoPostJournalEntry(input: AutoPostInput): Promise<string> {
       debit: vat,
       credit: 0,
       ...journalLine("autopilotInputVat", { merchant: merchantLabel }),
+      // The VAT derived here sits on the input-VAT control account; the kernel's control-account
+      // gate lets it through only when flagged (as receipt-posting.service does).
+      systemVat: true,
     });
     lines.push({
       accountId: paymentAccountId,

@@ -113,6 +113,7 @@ import {
   peekNextInvoiceNumber,
 } from "../services/invoice-numbering.service";
 import { removeDraftInvoice } from "../services/invoice-draft-delete.service";
+import { markPaymentReversals } from "../services/payment-reversal-markers";
 import { assertRetentionExpired } from "../services/retention.service";
 import { getRate } from "../services/fx";
 import { documentCurrency, loadBaseCurrency, withLedgerTx, type LedgerTx } from "../ledger";
@@ -991,7 +992,7 @@ export function registerInvoiceRoutes(app: Express) {
       const invoice = await storage.getInvoice(invoiceId, companyId);
       if (!invoice)
         return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
-      res.json(await storage.getInvoicePaymentsByInvoiceId(invoiceId));
+      res.json(markPaymentReversals(await storage.getInvoicePaymentsByInvoiceId(invoiceId)));
     })
   );
 

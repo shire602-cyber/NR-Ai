@@ -34,20 +34,19 @@ describe("useMarketingText", () => {
   });
 
   it.each([
-    ["en", "Your books. Your VAT. Your e-invoices. Done."],
-    ["ar", "دفاترك. ضريبتك. فواتيرك الإلكترونية. كلها منجزة."],
+    ["en", "From daily receipts to reviewed books."],
+    ["ar", "من الإيصالات اليومية إلى دفاتر مُراجعة."],
   ] as const)("reads the URL-forced %s locale", async (locale, title) => {
     const { useMarketingText } =
       await import("../../client/src/components/marketing/phase/home/text");
     function Probe() {
       const text = useMarketingText(locale);
-      return createElement("p", null, `${text("hxHeroTitle")}|${text("hxHeroSub", { price: 59 })}`);
+      return createElement("p", null, `${text("hxHeroTitle")}|${text("hxHeroSub")}`);
     }
     await act(async () => root.render(createElement(Probe)));
     const [heading, sub] = (container.textContent ?? "").split("|");
     expect(heading).toBe(title);
-    expect(sub).toContain("59");
-    expect(sub).not.toContain("{price}");
+    expect(sub).toContain("VAT 201");
   });
 });
 

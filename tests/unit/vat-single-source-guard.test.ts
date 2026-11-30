@@ -122,6 +122,11 @@ const ALLOWED: Record<string, Allowance> = {
       "Computes an invoice/bill/receipt document's own header VAT from its lines; the engine reads these documents, not the reverse.",
     hits: [/^aggregate: /],
   },
+  "server/reporting/sales-by-product.ts": {
+    reason:
+      "T-121: Sales by Product/Service shows per-product line VAT whose per-document total is forced to the stored invoice header VAT; it is a sales-analysis column, not a VAT-due figure (Box figures come from computeVat201).",
+    hits: [/^aggregate: /],
+  },
   "server/services/receipt-posting.service.ts": {
     reason:
       "Validates that a receipt's VAT components add up to its header VAT before posting; no payable figure.",

@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -522,10 +522,10 @@ export default function FirmHealth() {
           ) : (
             <div className="space-y-2">
               {deadlines.map((dl, idx) => (
-                <div
+                <Link
                   key={`${dl.companyId}-${dl.type}-${idx}`}
-                  className="flex items-center justify-between p-3 rounded-lg border hover:bg-muted/40 cursor-pointer transition-colors"
-                  onClick={() => navigate(`/firm/clients/${dl.companyId}`)}
+                  className="flex items-center justify-between p-3 rounded-lg border hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+                  href={`/firm/clients/${dl.companyId}`}
                 >
                   <div className="flex items-center gap-3">
                     <TrafficDot status={dl.status} />
@@ -542,7 +542,7 @@ export default function FirmHealth() {
                     </span>
                     <DeadlineBadge status={dl.status} daysTilDue={dl.daysTilDue} />
                   </div>
-                </div>
+                </Link>
               ))}
             </div>
           )}

@@ -10,11 +10,8 @@ export const trialSignupPath = "/register?step=account";
 // the marketingMeta catalog (locales/{en,ar}/marketingMeta.json), the same file the client store
 // loads, so the server-rendered text cannot drift from the page.
 export const homeTitle: Bilingual = metaPair("hxHeroTitle");
-// The price in the lead is the live Starter monthly price (admin Pricing panel): read on each call.
-export const homeLead = (): Bilingual => {
-  const price = starterPrice();
-  return price === null ? metaPair("hxHeroSubNoPrice") : metaPair("hxHeroSub", { price });
-};
+// The hero lead carries no price, so it reads the same whether or not the price book has loaded.
+export const homeLead = (): Bilingual => metaPair("hxHeroSub");
 
 export const demoTitle: Bilingual = metaPair("hxMetaDemoTitle");
 export const demoLead: Bilingual = metaPair("hxMetaDemoLead");

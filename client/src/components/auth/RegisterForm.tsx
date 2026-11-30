@@ -190,7 +190,7 @@ export function RegisterForm({
           className="mb-6 flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-border bg-card px-4 py-2"
           data-testid="signup-plan-summary"
         >
-          <p className="min-w-0 text-small">
+          <p className="min-w-0 flex-1 basis-48 text-small">
             <span className="block text-caption text-muted-foreground">
               {t["marketing.signupPlanAfterTrial"]}
             </span>
@@ -222,7 +222,7 @@ export function RegisterForm({
             type="button"
             variant="ghost"
             size="sm"
-            className="min-h-11 flex-none"
+            className="min-h-11 max-w-full flex-none whitespace-normal"
             onClick={onChangePlan}
             data-testid="button-change-plan"
           >
@@ -356,7 +356,7 @@ export function RegisterForm({
         {t.alreadyHaveAccount}{" "}
         <Link
           href="/login"
-          className="inline-flex min-h-11 items-center font-medium text-accent hover:underline md:min-h-0"
+          className="inline-flex min-h-11 items-center font-medium text-accent hover:underline"
           data-testid="link-login"
         >
           {t["marketing.authSignIn"]}

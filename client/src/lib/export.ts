@@ -949,7 +949,7 @@ export function prepareInvoiceStatusForExport(report: any): ExportData[] {
         { header: "Average Unit (AED)", key: "averageUnitPriceAed", width: 20 },
         { header: "Supply Types", key: "supplyTypes", width: 28 },
       ],
-      rows:
+      rows: (
         report?.productServiceRows?.map((row: any) => ({
           productService: row.productService,
           invoiceCount: row.invoiceCount,
@@ -959,7 +959,18 @@ export function prepareInvoiceStatusForExport(report: any): ExportData[] {
           vatAed: formatExportAmount(row.vatAed),
           averageUnitPriceAed: formatExportAmount(row.averageUnitPriceAed),
           supplyTypes: Array.isArray(row.supplyTypes) ? row.supplyTypes.join(", ") : "",
-        })) ?? [],
+        })) ?? []
+      ).concat(
+        // The report leaves out foreign documents with no exchange rate: say so, with the count.
+        report?.productServiceTotals?.unconvertedDocumentCount > 0
+          ? [
+              {
+                productService: "Partial: documents without an exchange rate are excluded",
+                invoiceCount: report.productServiceTotals.unconvertedDocumentCount,
+              } as any,
+            ]
+          : []
+      ),
     },
     {
       sheetName: "Reminder Routing",

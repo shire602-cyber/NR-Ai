@@ -178,11 +178,11 @@ export function LoginForm({ onSuccess, notice }: LoginFormProps) {
             name="password"
             render={({ field }) => (
               <FormItem>
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <FormLabel>{t.password}</FormLabel>
                   <Link
                     href="/forgot-password"
-                    className="inline-flex min-h-11 items-center text-small font-medium text-accent hover:underline md:min-h-0"
+                    className="inline-flex min-h-11 items-center text-small font-medium text-accent hover:underline"
                     data-testid="link-forgot-password"
                   >
                     {t["components.authForgotPassword"]}
@@ -230,7 +230,7 @@ export function LoginForm({ onSuccess, notice }: LoginFormProps) {
         {t.dontHaveAccount}{" "}
         <Link
           href="/register"
-          className="inline-flex min-h-11 items-center font-medium text-accent hover:underline md:min-h-0"
+          className="inline-flex min-h-11 items-center font-medium text-accent hover:underline"
           data-testid="link-register"
         >
           {t["marketing.authCreateAccount"]}

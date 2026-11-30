@@ -884,7 +884,12 @@ export default function Subscription() {
             <CardDescription>{t["pages.subscriptionCompareHelp"]}</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="overflow-x-auto">
+            <div
+              role="region"
+              aria-label={t["pageLabels.featureComparison"]}
+              tabIndex={0}
+              className="max-w-full overflow-x-auto rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+            >
               <table className="w-full text-sm" data-testid="subscription-compare">
                 <thead>
                   <tr className="border-b">
@@ -986,8 +991,8 @@ function BillingDocuments({ companyId }: { companyId: string }) {
         ) : (
           data.map((d) => (
             <div key={d.id} className="flex flex-wrap justify-between gap-2 border-b pb-2">
-              <span>
-                {d.kind === "invoice" ? c.invoice : c.receipt} · {d.number}
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {d.kind === "invoice" ? c.invoice : c.receipt} · <bdi>{d.number}</bdi>
               </span>
               <span className="text-muted-foreground">
                 {c.vat} {money(d.vatFils, d.currency)} · {c.total} {money(d.totalFils, d.currency)}

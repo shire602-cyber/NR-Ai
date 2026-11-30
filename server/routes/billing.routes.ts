@@ -25,6 +25,7 @@ import {
   isStripeConfigured,
 } from "../services/stripe.service";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { strictBody } from "../http/strict-body";
 import { pq } from "../services/connectors/pq";
 import { z } from "zod";
@@ -416,6 +417,7 @@ export function registerBillingRoutes(app: Express) {
     "/api/companies/:companyId/billing/chosen-plan",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("billing.manage"),
     strictBody(chosenPlanBody),
     asyncHandler(async (req: Request, res: Response) => {
@@ -435,6 +437,7 @@ export function registerBillingRoutes(app: Express) {
     "/api/companies/:companyId/billing/activation-request",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("billing.manage"),
     strictBody(activationRequestBody),
     asyncHandler(async (req: Request, res: Response) => {
@@ -468,6 +471,7 @@ export function registerBillingRoutes(app: Express) {
     "/api/companies/:companyId/billing/documents",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("billing.manage"),
     asyncHandler(async (req: Request, res: Response) => {
       const { rows } = await pq(
@@ -488,6 +492,7 @@ export function registerBillingRoutes(app: Express) {
     "/api/companies/:companyId/billing/credits",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("billing.manage"),
     asyncHandler(async (req: Request, res: Response) => {
       const { rows } = await pq(
@@ -513,6 +518,7 @@ export function registerBillingRoutes(app: Express) {
     "/api/companies/:companyId/billing/change-plan",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("billing.manage"),
     strictBody(changePlanBody),
     asyncHandler(async (req: Request, res: Response) => {

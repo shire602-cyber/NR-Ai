@@ -280,17 +280,21 @@ export default function StaffManagement() {
             return (
               <Card key={member.id} className="overflow-hidden">
                 {/* Staff row */}
-                <div
-                  className="flex items-center justify-between p-4 cursor-pointer hover:bg-muted/30 transition-colors"
-                  onClick={() => toggleExpand(member.id)}
-                >
+                <div className="relative flex items-center justify-between p-4 hover:bg-muted/30 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring transition-colors">
                   <div className="flex items-center gap-4">
                     <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center font-semibold text-primary">
                       {member.name.charAt(0).toUpperCase()}
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
-                        <p className="font-medium">{member.name}</p>
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          onClick={() => toggleExpand(member.id)}
+                          className="text-start font-medium after:absolute after:inset-0"
+                        >
+                          {member.name}
+                        </button>
                         <Shield className="w-3.5 h-3.5 text-primary" />
                         <Badge variant="secondary" data-testid={`firm-role-${member.id}`}>
                           <T k={FIRM_ROLE_KEYS[member.firmRole] ?? "firm.firmRole"} />

@@ -80,7 +80,7 @@ function MfaChallenge({
     <div data-testid="mfa-challenge">
       <AuthHeader title={t["security.loginMfaTitle"]} description={t["security.loginMfaHelp"]} />
       {error && <AuthAlert tone="danger">{error}</AuthAlert>}
-      <form onSubmit={submit} className="space-y-5">
+      <form onSubmit={submit} className="space-y-5" aria-busy={busy}>
         <div className="space-y-2">
           <Label htmlFor="mfa-code">{t["security.mfaCode"]}</Label>
           <Input
@@ -97,7 +97,7 @@ function MfaChallenge({
         <Button type="submit" className={AUTH_BUTTON} disabled={busy || code.trim().length < 6}>
           {t["security.verify"]}
         </Button>
-        <Button type="button" variant="ghost" className="w-full" onClick={onBack}>
+        <Button type="button" variant="ghost" className={AUTH_BUTTON} onClick={onBack}>
           {t["security.loginMfaBack"]}
         </Button>
       </form>
@@ -138,7 +138,7 @@ function MicrosoftMailboxChallenge({ onBack }: { onBack: () => void }) {
         description={t["security.loginMicrosoftMailboxHelp"]}
       />
       {error && <AuthAlert tone="danger">{error}</AuthAlert>}
-      <form onSubmit={submit} className="space-y-5">
+      <form onSubmit={submit} className="space-y-5" aria-busy={busy}>
         <div className="space-y-2">
           <Label htmlFor="microsoft-mailbox-code">{t["security.loginMicrosoftMailboxCode"]}</Label>
           <Input
@@ -157,7 +157,7 @@ function MicrosoftMailboxChallenge({ onBack }: { onBack: () => void }) {
         <Button type="submit" className={AUTH_BUTTON} disabled={busy || code.length !== 8}>
           {t["security.verify"]}
         </Button>
-        <Button type="button" variant="ghost" className="w-full" onClick={onBack}>
+        <Button type="button" variant="ghost" className={AUTH_BUTTON} onClick={onBack}>
           {t["security.loginMfaBack"]}
         </Button>
       </form>
