@@ -555,9 +555,12 @@ export function registerBillPayRoutes(app: Express) {
              FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at`,
           [bill.id]
         );
-        const plan = await planBillJournal(updated, lines, {
-          vendorDefaultAccountId: vendorDefault,
-        });
+        const plan = await planBillJournal(
+          updated,
+          lines,
+          { vendorDefaultAccountId: vendorDefault },
+          tx
+        );
         const posted = await postBillJournal(tx, updated, plan, actor.id);
         return {
           reversalIds: reversals.map((r) => r.reversal.id),

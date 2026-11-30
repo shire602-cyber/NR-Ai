@@ -523,7 +523,8 @@ async function resolveLineAccount(
   companyId: string,
   line: BillLineRow,
   category: string | null,
-  vendorDefaultAccountId: string | null
+  vendorDefaultAccountId: string | null,
+  tx?: LedgerTx
 ): Promise<string> {
   if (line.account_id) {
     const explicit = accounts.find((a) => a.id === line.account_id);
@@ -539,7 +540,7 @@ async function resolveLineAccount(
     const v = accounts.find((a) => a.id === vendorDefaultAccountId);
     if (usable(v)) return v.id;
   }
-  return (await ensureAccountByCode(companyId, GENERAL_EXPENSE_CODE)).id;
+  return (await ensureAccountByCode(companyId, GENERAL_EXPENSE_CODE, tx)).id;
 }
 
 export interface BillJournalPlan {
@@ -566,12 +567,14 @@ export interface BillJournalPlan {
 export async function planBillJournal(
   bill: BillRow,
   lineItems: BillLineRow[],
-  opts: { vendorDefaultAccountId?: string | null } = {}
+  opts: { vendorDefaultAccountId?: string | null } = {},
+  /** Pass the caller's ledger tx so every read goes through it (never a second pool connection). */
+  tx?: LedgerTx
 ): Promise<BillJournalPlan> {
   const companyId = bill.company_id;
-  const ap = await requireApAccount(companyId);
-  const accounts = await storage.getAccountsByCompanyId(companyId);
-  const baseCurrency = await loadBaseCurrency(companyId);
+  const ap = await requireApAccount(companyId, tx);
+  const accounts = await loadCompanyAccounts(companyId, tx);
+  const baseCurrency = await loadBaseCurrency(companyId, tx);
   const foreign = isForeign(bill, baseCurrency);
   const rate = rateTextOf(bill, baseCurrency);
   const currency = documentCurrency(bill.currency, baseCurrency);
@@ -582,7 +585,7 @@ export async function planBillJournal(
   const vatDoc = filsOf(bill.vat_amount);
   const whtDoc = filsOf(bill.withholding_amount);
   const netBase = nets.map((n) => toBase(n, rate, foreign));
-  const vatRegistered = await companyIsVatRegistered(companyId);
+  const vatRegistered = await companyIsVatRegistered(companyId, tx);
   // E3 (J2-r3): a company that is not VAT registered does not self-account reverse-charge VAT
   // (it is not charged at all) and cannot recover the VAT a supplier charged: that VAT is part
   // of the line's cost, nothing goes to Input VAT 1050.
@@ -615,7 +618,8 @@ export async function planBillJournal(
         companyId,
         item,
         bill.category ?? null,
-        opts.vendorDefaultAccountId ?? null
+        opts.vendorDefaultAccountId ?? null,
+        tx
       )
     );
   }
@@ -633,7 +637,7 @@ export async function planBillJournal(
   } else {
     // R05-28: at the default 100%, the vat-recovery category rules (entertainment, personal-use
     // vehicles, company rules) block input VAT per line; the blocked part joins the line's cost.
-    const rules = await loadRecoveryRules(companyId);
+    const rules = await loadRecoveryRules(companyId, tx);
     const lineVat = lineItems.map((l) => filsOf(l.vat_amount));
     const weights = lineVat.some((v) => v > 0)
       ? lineVat
@@ -724,7 +728,7 @@ export async function planBillJournal(
   }
   const whtBase = toBase(whtDoc, rate, foreign);
   if (whtBase > 0) {
-    const wht = await ensureAccountByCode(companyId, WITHHOLDING_PAYABLE_CODE);
+    const wht = await ensureAccountByCode(companyId, WITHHOLDING_PAYABLE_CODE, tx);
     lines.push({
       accountId: wht.id,
       creditFils: whtBase,

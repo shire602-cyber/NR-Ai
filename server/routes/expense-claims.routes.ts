@@ -296,11 +296,14 @@ async function insertItems(tx: LedgerTx, claimId: string, items: PreparedItem[])
 async function allocateClaimNumber(tx: LedgerTx, companyId: string): Promise<string> {
   for (let attempt = 0; attempt < 100; attempt++) {
     const n = await nextDocNumber(tx, companyId, "expense_claim", async () => {
-      const c = await pool.query(
+      // Read through the ledger tx: a pool read here would take a second connection while the
+      // tx holds the first (hangs ~11s and 500s when the pool has one connection).
+      const c = await txRows<{ n: number }>(
+        tx,
         `SELECT COUNT(*)::int AS n FROM expense_claims WHERE company_id = $1`,
         [companyId]
       );
-      return Number(c.rows[0]?.n ?? 0) + 1;
+      return Number(c[0]?.n ?? 0) + 1;
     });
     const number = `EXP-${String(n).padStart(4, "0")}`;
     const clash = await txRows(
@@ -521,7 +524,7 @@ export function registerExpenseClaimRoutes(app: Express) {
             body.title,
             body.description ?? null,
             fromFils(total),
-            await loadBaseCurrency(companyId),
+            await loadBaseCurrency(companyId, tx),
           ]
         );
         await insertItems(tx, rows[0].id, items);
