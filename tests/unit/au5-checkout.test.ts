@@ -13,7 +13,10 @@ vi.mock("stripe", () => ({
 vi.mock("../../server/config/env", () => ({
   getEnv: () => ({ STRIPE_SECRET_KEY: "unused-by-provider-double" }),
 }));
-vi.mock("../../server/storage", () => ({ storage: { getSubscription } }));
+// An empty plan_prices table: the defaults and the environment Stripe ids apply.
+vi.mock("../../server/storage", () => ({
+  storage: { getSubscription, listPlanPrices: async () => [] },
+}));
 vi.mock("../../server/outbox", () => ({ enqueueEmail: vi.fn() }));
 vi.mock("../../server/services/connectors/pq", () => ({ pq: vi.fn() }));
 
