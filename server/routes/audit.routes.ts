@@ -10,7 +10,8 @@
  *   GET  /api/admin/audit-log/verify                  platform admins: the "global" chain
  *
  * Company routes need `settings.company` (owners and admins). The central policy table
- * already refuses non-members (403) before these handlers run.
+ * already refuses non-members (403) before these handlers run; requireCompanyScope answers 404 for
+ * platform admins and NR firm staff who have no access to the company (T-130).
  */
 import { todayDubai } from "@shared/accounting-date";
 import type { Express, Request, Response } from "express";
@@ -19,6 +20,7 @@ import { z } from "zod";
 import { adminMiddleware, authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { strictBody } from "../http/strict-body";
 import { listJobs, registerJob } from "../platform/job-registry";
 import { storage } from "../storage";
@@ -132,6 +134,7 @@ export function registerAuditRoutes(app: Express): void {
   router.get(
     "/companies/:companyId/audit-log",
     authMiddleware,
+    requireCompanyScope,
     requirePermission("settings.company"),
     asyncHandler(async (req: Request, res: Response) => {
       const parsed = listQuerySchema.safeParse(req.query);
@@ -169,6 +172,7 @@ export function registerAuditRoutes(app: Express): void {
   router.get(
     "/companies/:companyId/audit-log/verify",
     authMiddleware,
+    requireCompanyScope,
     requirePermission("settings.company"),
     asyncHandler(async (req: Request, res: Response) => {
       res.json(await verifyAuditChain(req.params.companyId));
@@ -178,6 +182,7 @@ export function registerAuditRoutes(app: Express): void {
   router.get(
     "/companies/:companyId/audit-log/export",
     authMiddleware,
+    requireCompanyScope,
     requirePermission("settings.company"),
     asyncHandler(async (req: Request, res: Response) => {
       const parsed = exportQuerySchema.safeParse(req.query);
@@ -221,6 +226,7 @@ export function registerAuditRoutes(app: Express): void {
   router.get(
     "/companies/:companyId/security/policy",
     authMiddleware,
+    requireCompanyScope,
     requirePermission("settings.company"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
@@ -259,6 +265,7 @@ export function registerAuditRoutes(app: Express): void {
   router.put(
     "/companies/:companyId/security/policy",
     authMiddleware,
+    requireCompanyScope,
     requirePermission("settings.company"),
     strictBody(policyBodySchema),
     asyncHandler(async (req: Request, res: Response) => {

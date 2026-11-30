@@ -6,6 +6,7 @@ import { authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { z } from "zod";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { strictBody } from "../http/strict-body";
 import { pq } from "../services/connectors/pq";
 import { COA_TEMPLATES, validateTrnFormat } from "../services/migration-import/coa-templates";
@@ -241,6 +242,7 @@ export function registerOnboardingRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/onboarding/coa-template",
     authMiddleware,
+    requireCompanyScope,
     requirePermission("settings.company"),
     strictBody(coaTemplateBody),
     asyncHandler(async (req: Request, res: Response) => {
@@ -283,6 +285,7 @@ export function registerOnboardingRoutes(app: Express) {
   app.put(
     "/api/companies/:companyId/onboarding/progress",
     authMiddleware,
+    requireCompanyScope,
     requirePermission("settings.company"),
     strictBody(onboardingProgressBody),
     asyncHandler(async (req: Request, res: Response) => {

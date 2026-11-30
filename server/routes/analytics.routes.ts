@@ -11,6 +11,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { db, pool } from "../db";
 import { ecommerceIntegrations, ecommerceTransactions } from "../../shared/schema";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScopeFromQuery } from "../middleware/companyScope";
 import { connectIntegration, syncIntegration } from "../services/ecommerce";
 import {
   companyQuery,
@@ -517,6 +518,7 @@ function registerEcommerceRoutes(app: Express) {
   app.get(
     "/api/integrations/ecommerce",
     authMiddleware,
+    requireCompanyScopeFromQuery,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = companyQuery.parse(req.query);
@@ -533,6 +535,7 @@ function registerEcommerceRoutes(app: Express) {
   app.get(
     "/api/integrations/ecommerce/transactions",
     authMiddleware,
+    requireCompanyScopeFromQuery,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = companyQuery.parse(req.query);
