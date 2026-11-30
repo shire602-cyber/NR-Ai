@@ -270,6 +270,7 @@
   "serverErrors.ELIMINATION_UNBALANCED": "The elimination entry is not balanced. Debits must equal credits.",
   "serverErrors.EMAIL_ALREADY_REGISTERED": "An account already exists for this email. Sign in instead.",
   "serverErrors.EMAIL_NOT_SENT": "The email could not be sent. Check the address and try again.",
+  "serverErrors.EMAIL_SOURCE_CONFLICT": "This sender address is already linked to a different client. Remove that link first, or use another address.",
   "serverErrors.EMAIL_VERIFICATION_REQUIRED": "Verify your email address to issue documents or invite people. We sent you a link.",
   "serverErrors.EMIRATE_MISSING": "Approved standard-rated rows need an emirate before a return can be generated.",
   "serverErrors.EMIRATE_NOT_SET": "Set your company's emirate in company settings before generating a VAT return.",

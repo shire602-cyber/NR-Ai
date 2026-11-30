@@ -270,6 +270,7 @@
   "serverErrors.ELIMINATION_UNBALANCED": "قيد الحذف غير متوازن. يجب أن يتساوى المدين مع الدائن.",
   "serverErrors.EMAIL_ALREADY_REGISTERED": "يوجد حساب بهذا البريد الإلكتروني بالفعل. سجّل الدخول بدلًا من ذلك.",
   "serverErrors.EMAIL_NOT_SENT": "تعذّر إرسال البريد الإلكتروني. تحقق من العنوان وحاول مرة أخرى.",
+  "serverErrors.EMAIL_SOURCE_CONFLICT": "عنوان المرسل هذا مرتبط بالفعل بعميل آخر. أزل هذا الربط أولًا أو استخدم عنوانًا آخر.",
   "serverErrors.EMAIL_VERIFICATION_REQUIRED": "تحقق من بريدك الإلكتروني لإصدار المستندات أو دعوة الآخرين. أرسلنا إليك رابطًا.",
   "serverErrors.EMIRATE_MISSING": "تحتاج الصفوف المعتمدة بالنسبة الأساسية إلى إمارة قبل إنشاء الإقرار.",
   "serverErrors.EMIRATE_NOT_SET": "حدّد إمارة شركتك في إعدادات الشركة قبل إنشاء إقرار ضريبة القيمة المضافة.",

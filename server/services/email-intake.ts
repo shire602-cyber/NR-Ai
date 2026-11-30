@@ -64,14 +64,23 @@ export function extractSenderAddress(fromHeader: string): string {
  * Route a sender to a linked company. Only `active` sources match; unknown or
  * paused senders return null (caller logs + ignores — never auto-creates a link,
  * so a stranger can't poison a ledger).
+ *
+ * T-119: when the sender maps to more than one distinct company (legacy rows written by
+ * different staff) the result is "ambiguous": the caller must not route the message to either.
  */
+export const AMBIGUOUS_SENDER = "ambiguous" as const;
+
 export function matchSenderToCompany(
   fromHeader: string,
   sources: EmailSourceRef[]
-): EmailSourceRef | null {
+): EmailSourceRef | typeof AMBIGUOUS_SENDER | null {
   const sender = extractSenderAddress(fromHeader);
   if (!sender) return null;
-  return sources.find((s) => s.status === "active" && s.senderEmail === sender) ?? null;
+  const hits = sources.filter(
+    (s) => s.status === "active" && normalizeEmail(s.senderEmail) === sender
+  );
+  if (new Set(hits.map((s) => s.companyId)).size > 1) return AMBIGUOUS_SENDER;
+  return hits[0] ?? null;
 }
 
 export interface SenderGateResult {

@@ -12,6 +12,12 @@ import { createLogger } from "../config/logger";
 import { recordAudit } from "../services/audit.service";
 import { resolveAccessibleClientIds } from "../services/firm-command-center.service";
 import { normalizeEmail } from "../services/email-intake";
+import { resolveFirmContext } from "../services/firm/scope";
+import {
+  EMAIL_SOURCE_CONFLICT,
+  findSameClientEmailSource,
+  hasConflictingEmailSource,
+} from "../services/email-intake-mapping.service";
 import {
   isEmailIntakeEnabled,
   isEmailIntakeConfigured,
@@ -42,6 +48,14 @@ const createSourceBody = z.object({
   label: z.string().max(120).optional(),
   requireDkimPass: z.boolean().optional(),
 });
+
+/** 409 body: deliberately does not say which client the sender is already linked to. */
+function emailSourceConflict() {
+  return {
+    message: "This sender address is already linked to a different client.",
+    code: EMAIL_SOURCE_CONFLICT,
+  };
+}
 
 /** Email-to-task (S4): turn an ingested client email into a practice task. */
 const emailTaskBody = z
@@ -192,6 +206,22 @@ export function registerEmailIntakeRoutes(app: Express) {
       const allowed = await storage.hasCompanyAccess(user.id, companyId, user.firmRole);
       if (!allowed) return denyClientAccess(res, companyId);
 
+      // T-119: one sender maps to one client across every staff member of the firm.
+      const ctx = await resolveFirmContext({
+        id: user.id,
+        firmRole: user.firmRole ?? null,
+        isAdmin: user.isAdmin,
+      });
+      if (!ctx)
+        return res
+          .status(403)
+          .json({ message: "Firm access required", code: "FIRM_ACCESS_REQUIRED" });
+      if (await hasConflictingEmailSource(ctx, { senderEmail, companyId })) {
+        return res.status(409).json(emailSourceConflict());
+      }
+      const existing = await findSameClientEmailSource(user.id, { senderEmail, companyId });
+      if (existing) return res.status(200).json(existing);
+
       const created = await storage.createClientEmailSource({
         companyId,
         firmId: user.id,
@@ -224,6 +254,29 @@ export function registerEmailIntakeRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const firmId = req.user!.id as string;
       const patch = parsedBody<z.output<typeof updateSourceBody>>(req);
+      if (patch.status === "active") {
+        // T-119: reactivating must not recreate a sender that maps to two clients.
+        const own = (await storage.listClientEmailSourcesByFirm(firmId)).find(
+          (s) => s.id === req.params.id
+        );
+        if (!own)
+          return res.status(404).json({ message: "Source not found", code: "SOURCE_NOT_FOUND" });
+        const ctx = await resolveFirmContext({
+          id: firmId,
+          firmRole: req.user!.firmRole ?? null,
+          isAdmin: req.user!.isAdmin,
+        });
+        if (
+          ctx &&
+          (await hasConflictingEmailSource(ctx, {
+            senderEmail: own.senderEmail,
+            companyId: own.companyId,
+            activeOnly: true,
+          }))
+        ) {
+          return res.status(409).json(emailSourceConflict());
+        }
+      }
       const updated = await storage.updateClientEmailSource(req.params.id, firmId, patch);
       if (!updated)
         return res.status(404).json({ message: "Source not found", code: "SOURCE_NOT_FOUND" });

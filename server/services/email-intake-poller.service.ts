@@ -12,7 +12,9 @@ import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { getEmailIntakeSource, isEmailIntakeEnabled } from "./email-intake-provider";
 import {
+  AMBIGUOUS_SENDER,
   evaluateSenderGate,
+  extractSenderAddress,
   matchSenderToCompany,
   normalizeInboundMessage,
   type EmailSourceRef,
@@ -114,7 +116,18 @@ export async function ingestRawMessages(args: {
   const hashCache = new Map<string, Set<string>>();
 
   for (const msg of args.raw) {
-    const matched = matchSenderToCompany(msg.fromHeader, refs);
+    const found = matchSenderToCompany(msg.fromHeader, refs);
+    if (found === AMBIGUOUS_SENDER) {
+      // T-119: the sender is linked to more than one client; routing to either could put the
+      // mail in the wrong company's books. Leave it unrouted until a human removes one mapping.
+      summary.messagesIgnored++;
+      log.warn(
+        { providerMessageId: msg.providerMessageId, from: extractSenderAddress(msg.fromHeader) },
+        "intake message not routed: sender is mapped to more than one client"
+      );
+      continue;
+    }
+    const matched = found;
     const gate = evaluateSenderGate({ source: matched, dkimPass: msg.dkimPass });
     if (!gate.ingest || !matched) {
       summary.messagesIgnored++;
