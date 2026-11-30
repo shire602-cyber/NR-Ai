@@ -489,8 +489,21 @@ describe("D1 public site", () => {
     for (const claim of UNSUPPORTED_CLAIMS) {
       expect(text, String(claim)).not.toMatch(claim);
     }
-    // WQ7: three paid plans, no Free plan card (the trial is of the top plan).
-    expect(container.querySelectorAll('[data-testid^="card-plan-"]').length).toBe(3);
+    // WQ7: no Free plan card (the trial is of the top plan). A1 adds the Practice, Managed and
+    // E-invoicing cards beside the three tier plans.
+    const cards = [...container.querySelectorAll('[data-testid^="card-plan-"]')].map((n) =>
+      n.getAttribute("data-testid")
+    );
+    expect(cards).not.toContain("card-plan-free");
+    expect(cards).toEqual(
+      expect.arrayContaining([
+        "card-plan-starter",
+        "card-plan-professional",
+        "card-plan-enterprise",
+        "card-plan-einvoice",
+      ])
+    );
+    expect(cards).toHaveLength(6);
     expect(container.querySelector('[data-testid="button-plan-enterprise"]')?.tagName).toBe("A");
   });
 

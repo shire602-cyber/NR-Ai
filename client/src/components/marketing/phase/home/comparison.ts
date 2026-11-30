@@ -1,5 +1,4 @@
 import { PLAN_MONTHLY_PRICES, planPrice, type PaidPlanId } from "@shared/plans";
-import { vatBreakdown } from "../vat-calculator";
 import {
   COMPETITOR_PRICES,
   WAFEQ_ENTRY,
@@ -47,22 +46,18 @@ const zoho = (cell: ComparisonCell = {}): ComparisonCell => ({
 });
 const yes: ComparisonCell = { key: "hxCmpYes" };
 
-function includingVat(aed: number): number {
-  return vatBreakdown(aed * 100, "add", "standard").gross / 100;
-}
-
 /**
  * Muhasib's price cell: the monthly price and the annual-billing price per month, both from
- * shared/plans.ts (which holds prices EXCLUDING VAT) with 5% UAE VAT added here, so the cell is
- * like-for-like with the competitors' VAT-inclusive figures and the footnote. Per month =
+ * shared/plans.ts. Every price in the table is shown EXCLUDING VAT (vendors publish list prices
+ * excluding VAT and shared/plans.ts holds them that way), as the footnote says. Per month =
  * yearly / 12, rounded to whole fils (two decimals).
  */
 export function muhasibPriceCell(plan: PaidPlanId): ComparisonCell {
   return {
     key: "hxCmpPriceYearly",
     vars: {
-      monthly: includingVat(PLAN_MONTHLY_PRICES[plan]),
-      yearly: Math.round((includingVat(planPrice(plan, "yearly")) / 12) * 100) / 100,
+      monthly: PLAN_MONTHLY_PRICES[plan],
+      yearly: Math.round((planPrice(plan, "yearly") / 12) * 100) / 100,
     },
   };
 }
@@ -83,11 +78,11 @@ export const COMPARISON_ROWS: readonly ComparisonRow[] = [
       wafeq: wafeq({
         key: "hxCmpPriceYearly",
         vars: {
-          monthly: includingVat(WAFEQ_ENTRY.monthly),
-          yearly: includingVat(WAFEQ_ENTRY.yearly),
+          monthly: WAFEQ_ENTRY.monthly,
+          yearly: WAFEQ_ENTRY.yearly,
         },
       }),
-      zoho: zoho({ key: "hxCmpZohoEntry", vars: { price: includingVat(ZOHO_ENTRY_PAID.annual) } }),
+      zoho: zoho({ key: "hxCmpZohoEntry", vars: { price: ZOHO_ENTRY_PAID.annual } }),
     },
   },
   {
@@ -97,9 +92,9 @@ export const COMPARISON_ROWS: readonly ComparisonRow[] = [
       muhasib: muhasibPriceCell("enterprise"),
       wafeq: wafeq({
         key: "hxCmpPriceYearly",
-        vars: { monthly: includingVat(WAFEQ_TOP.monthly), yearly: includingVat(WAFEQ_TOP.yearly) },
+        vars: { monthly: WAFEQ_TOP.monthly, yearly: WAFEQ_TOP.yearly },
       }),
-      zoho: zoho({ key: "hxCmpZohoTop", vars: { price: includingVat(ZOHO_TOP.annual) } }),
+      zoho: zoho({ key: "hxCmpZohoTop", vars: { price: ZOHO_TOP.annual } }),
     },
   },
   {

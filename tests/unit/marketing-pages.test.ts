@@ -210,11 +210,16 @@ describe.each(["en", "ar"] as const)("comparison placement (%s)", (locale) => {
     expect(container.querySelector('[data-testid="section-compare"]')).toBeNull();
     expect(container.querySelector('[data-testid="compare-footnote"]')).toBeNull();
     expect(container.querySelector("[data-column]")).toBeNull();
-    // The table's competitor prices (VAT included) are nowhere in the homepage text.
+    // The table's competitor prices (excl. VAT) are nowhere in the homepage text.
     for (const row of COMPARISON_ROWS.filter((r) => r.id === "entry" || r.id === "top")) {
       for (const column of ["wafeq", "zoho"] as const) {
         for (const price of Object.values(row.cells[column].vars ?? {})) {
-          expect(container.textContent, `${column} ${price}`).not.toContain(`${price} `);
+          // Whole-AED prices (60, 69) collide with unrelated homepage numbers; the table itself
+          // (data-column cells, footnote) is asserted absent above.
+          if (price < 100) continue;
+          expect(container.textContent, `${column} ${price}`).not.toContain(
+            locale === "ar" ? `${price} درهم` : `AED ${price}`
+          );
         }
       }
     }
