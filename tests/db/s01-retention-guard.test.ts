@@ -6,7 +6,8 @@
 //
 // Three cases:
 //   1. DELETE /api/invoices/:id on an issued invoice → 409 RETENTION_NOT_EXPIRED
-//   2. DELETE /api/journal/:id on a recent draft journal entry → 409 RETENTION_NOT_EXPIRED
+//   2. DELETE /api/journal/:id: a recent never-posted draft deletes (T-084); a draft that carries
+//      posting history is still 409 RETENTION_NOT_EXPIRED
 //   3. DELETE /api/invoices/:id on a never-issued draft → 200 and the draft is removed
 import { expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
@@ -46,31 +47,38 @@ it("DELETE issued invoice returns 409 RETENTION_NOT_EXPIRED", async () => {
   expect(get.body.id).toBe(invoiceId);
 });
 
-it("DELETE draft journal entry returns 409 RETENTION_NOT_EXPIRED (recent draft protected)", async () => {
+it("DELETE journal draft: never-posted deletes; one with posting history stays retention-protected", async () => {
   const t = await h.createTenant();
 
   // accountByCode resolves from the harness-seeded chart of accounts.
   const cashAcc = await accountByCode(t, "1010");
   const revenueAcc = await accountByCode(t, "4010");
+  const create = async () => {
+    const entry = await t.as.post(`${base(t)}/journal`, {
+      date: today,
+      description: "Retention test entry",
+      lines: [
+        { accountId: cashAcc.id, debit: 1000, credit: 0, description: "Dr Cash" },
+        { accountId: revenueAcc.id, debit: 0, credit: 1000, description: "Cr Revenue" },
+      ],
+    });
+    expect(entry.status, entry.text).toBe(200);
+    return entry.body.id as string;
+  };
 
-  const entry = await t.as.post(`${base(t)}/journal`, {
-    date: today,
-    description: "Retention test entry",
-    lines: [
-      { accountId: cashAcc.id, debit: 1000, credit: 0, description: "Dr Cash" },
-      { accountId: revenueAcc.id, debit: 0, credit: 1000, description: "Cr Revenue" },
-    ],
-  });
-  expect(entry.status, entry.text).toBe(200);
-  const entryId = entry.body.id as string;
+  // T-084: a recent draft that was never posted has no ledger effect, so retention does not apply.
+  const freshId = await create();
+  const ok = await t.as.delete(`/api/journal/${freshId}`);
+  expect(ok.status, ok.text).toBe(200);
+  expect((await t.as.get(`/api/journal/${freshId}`)).status).toBe(404);
 
-  const r = await t.as.delete(`/api/journal/${entryId}`);
+  // A draft that carries posting history keeps the retention guard.
+  const historyId = await create();
+  await h.sql(`UPDATE journal_entries SET posted_at = now() WHERE id = $1`, [historyId]);
+  const r = await t.as.delete(`/api/journal/${historyId}`);
   expect(r.status).toBe(409);
   expect(r.body.code).toBe("RETENTION_NOT_EXPIRED");
-
-  // The entry must still exist.
-  const get = await t.as.get(`/api/journal/${entryId}`);
-  expect(get.status).toBe(200);
+  expect((await t.as.get(`/api/journal/${historyId}`)).status).toBe(200);
 });
 
 it("DELETE draft invoice (never issued) succeeds — no retention block on drafts", async () => {
