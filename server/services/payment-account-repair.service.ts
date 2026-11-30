@@ -21,6 +21,7 @@ import { fromFils, toFils } from "../../shared/money";
 import { resolve } from "../platform/service-registry";
 import { primaryBankGlAccountId } from "./payment-accounts.service";
 import { assertPeriodNotLocked } from "./period-lock.service";
+import { liveReceiptSql } from "../reporting/settlement";
 import { registerBillServices } from "./bill-payment.service";
 import { registerInvoicePaymentService } from "./invoice-payment.service";
 
@@ -88,7 +89,7 @@ export async function findMispostedPayments(
        FROM invoice_payments ip
        JOIN accounts a ON a.id = ip.payment_account_id
       WHERE ($1::uuid IS NULL OR ip.company_id = $1::uuid)
-        AND ${WRONG_ACCOUNT_SQL("a")}
+        AND ${WRONG_ACCOUNT_SQL("a")} AND ${liveReceiptSql("ip")}
       ORDER BY ip.company_id, ip.date`,
     [companyId ?? null]
   );

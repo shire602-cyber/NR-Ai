@@ -63,6 +63,7 @@ import {
   refreshSettlementStatus,
   toBase,
 } from "./invoice-posting.service";
+import { PAYMENT_REVERSAL_METHOD } from "../reporting/settlement";
 import { isTerminal } from "./invoice-state-machine";
 import {
   CUSTOMER_DEPOSIT_SOURCE,
@@ -506,6 +507,24 @@ export async function reverseInvoicePayment(
       throw reversalReviewRequired();
     }
     if (!payment) return { reversed: false, invoice: null };
+    // T-122: a negative reversal row is not a receipt, and a receipt that already has one is voided.
+    if (payment.method === PAYMENT_REVERSAL_METHOD) return { reversed: false, invoice: null };
+    const [alreadyVoided] = await tx
+      .select({ id: invoicePayments.id })
+      .from(invoicePayments)
+      .where(
+        and(
+          eq(invoicePayments.invoiceId, payment.invoiceId),
+          eq(invoicePayments.companyId, input.companyId),
+          eq(invoicePayments.method, PAYMENT_REVERSAL_METHOD),
+          eq(invoicePayments.reference, payment.id)
+        )
+      )
+      .limit(1);
+    if (alreadyVoided) {
+      if (expected) throw reversalReviewRequired();
+      return { reversed: false, invoice: null };
+    }
     // A write-off is never deleted: undoing it records a dated reinstatement (history is kept).
     if (payment.method === WRITE_OFF_METHOD) {
       if (expected) throw reversalReviewRequired();
@@ -691,8 +710,9 @@ export async function reverseInvoicePayment(
         });
       }
     }
+    let reversalEntry: { id: string; date: Date } | undefined;
     if (journalToReverse) {
-      await reverseEntry(
+      const kernel = await reverseEntry(
         journalToReverse.id,
         {
           reason: input.reason,
@@ -702,6 +722,7 @@ export async function reverseInvoicePayment(
         },
         { actorId: input.actorId, tx, companyId: input.companyId }
       );
+      reversalEntry = { id: kernel.reversal.id, date: new Date(kernel.reversal.date) };
     }
     if (overpaymentCredits.length) {
       await tx
@@ -714,7 +735,27 @@ export async function reverseInvoicePayment(
           )
         );
     }
-    await tx.delete(invoicePayments).where(eq(invoicePayments.id, payment.id));
+    if (reversalEntry && uaeToday(reversalEntry.date) !== uaeToday(payment.date)) {
+      // T-122: the GL reversal landed on another day than the payment (its period is locked, or
+      // the caller chose a date). Keep the payment and add a negative row dated like the GL
+      // reversal, so as-of settlement and aging tie to GL 1040 on every date; the settlement rule
+      // sums invoice_payments up to the as-of date. Same day: nothing to tell apart, so delete.
+      await tx.insert(invoicePayments).values({
+        invoiceId: payment.invoiceId,
+        companyId: input.companyId,
+        amount: -Number(payment.amount),
+        date: reversalEntry.date,
+        method: PAYMENT_REVERSAL_METHOD,
+        reference: payment.id,
+        notes: input.reason,
+        paymentAccountId: null,
+        exchangeRate: null,
+        journalEntryId: reversalEntry.id,
+        createdBy: input.actorId,
+      });
+    } else {
+      await tx.delete(invoicePayments).where(eq(invoicePayments.id, payment.id));
+    }
     const updated = await refreshSettlementStatus(tx, invoice.id);
     return { reversed: true, invoice: (updated as Invoice) ?? null };
   }, input.tx);
