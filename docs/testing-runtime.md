@@ -71,7 +71,11 @@ BASE_URL=http://localhost:<port> CORS_ORIGIN=http://localhost:<port> node dist/i
   `SWEEP_REUSE=true` reuses the seeded personas; narrow with `SWEEP_PERSONAS`, `SWEEP_LANGS`,
   `SWEEP_ROUTES`, `SWEEP_CLICKS=false`, `SWEEP_MOBILE=false`, `SWEEP_PALETTE=false` (header of
   `tests/e2e/broken-path-sweep.mjs`). A full run takes 2-3 hours on 4 CPUs; run it under the
-  heavy-step lock.
+  heavy-step lock. CI (`e2e` job) runs only a time-boxed slice: the `trial` and `owner` personas,
+  English, no click pass, no discovery, no phone width, no palette (25-minute step cap); the full
+  matrix stays a local pre-release run. The CI job also runs `e2e:customer-links`,
+  `e2e:books-pages` (android and desktop viewports only), `e2e:einvoice-client` on the port-5003
+  production server and `e2e:dialog-retry` on the dev server.
 - Customer links: `BASE_URL=http://localhost:<port> DATABASE_URL=<app db> npm run e2e:customer-links`
   (`tests/e2e/customer-links-flow.mjs`; local production build with FRONTEND_URL = BASE_URL, no e-mail
   provider, restart the app between runs). Sends invoice, reminder, quote, statement and EmaraTax
