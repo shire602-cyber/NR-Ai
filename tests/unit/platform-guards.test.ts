@@ -248,27 +248,18 @@ await pool.query("SELECT * FROM journal_entries WHERE id = $1", [id]);
   });
 });
 
-describe("T-131 check-company-scope", () => {
-  it("passes on the current tree against the committed baseline", () => {
-    const r = runScript("check-company-scope.mjs");
-    expect(r.out).toContain("OK");
-    expect(r.code).toBe(0);
-  });
+describe("T-131 / T-165 check-company-scope", () => {
+  type ScopeResult = {
+    ok: boolean;
+    regressions: { file: string; pattern: string; now: number; baseline: number }[];
+    improvements: unknown[];
+  };
 
-  it("fails a company route gated by requirePermission alone, accepts scoped ones", () => {
-    const { root, baselinePath } = fixture({
-      "server/routes/open.routes.ts": `
-app.get("/api/companies/:companyId/secret", authMiddleware, requirePermission("reports.read"), async (req, res) => {
-  res.json(await load(req.params.companyId));
-});`,
-      "server/routes/scoped.routes.ts": `
-app.get("/api/companies/:companyId/a", authMiddleware, requireReportCompanyScope, requirePermission("reports.read"), h);
-app.get("/api/companies/:companyId/b", authMiddleware, requireScopedCompanyPermission("reports.read"), h);
-app.get("/api/companies/:companyId/c", authMiddleware, requirePermission("reports.read"), async (req, res) => {
-  if (!(await storage.hasCompanyAccess(req.user.id, req.params.companyId))) return res.sendStatus(404);
-});
-app.get("/api/other/:id", authMiddleware, requirePermission("reports.read"), h);`,
-    });
+  function runScope(
+    files: Record<string, string>,
+    baseline?: object
+  ): ScopeResult & { code: number | null } {
+    const { root, baselinePath } = fixture(files, baseline);
     const r = runScript("check-company-scope.mjs", [
       "--root",
       root,
@@ -276,15 +267,196 @@ app.get("/api/other/:id", authMiddleware, requirePermission("reports.read"), h);
       baselinePath,
       "--json",
     ]);
-    expect(r.code).toBe(1);
-    const result = JSON.parse(r.out.trim().split("\n").pop() as string);
-    expect(result.regressions).toEqual([
+    return {
+      ...(JSON.parse(r.out.trim().split("\n").pop() as string) as ScopeResult),
+      code: r.code,
+    };
+  }
+
+  const flagged = (res: ScopeResult) => res.regressions.map((r) => `${r.file} ${r.pattern}`);
+
+  it("passes on the current tree against the committed baseline", () => {
+    const r = runScript("check-company-scope.mjs");
+    expect(r.out).toContain("OK");
+    expect(r.code).toBe(0);
+  });
+
+  it("flags a company route with no scope check, with or without requirePermission", () => {
+    const res = runScope({
+      "server/routes/open.routes.ts": `
+app.get("/api/companies/:companyId/secret", authMiddleware, requirePermission("reports.read"), async (req, res) => {
+  res.json(await load(req.params.companyId));
+});
+app.get("/api/companies/:companyId/bare", authMiddleware, async (req, res) => {
+  res.json(await load(req.params.companyId));
+});
+router.patch("/companies/:id", authMiddleware, async (req, res) => res.json(1));
+app.get("/api/other/:id", authMiddleware, requirePermission("reports.read"), h);`,
+    });
+    expect(res.code).toBe(1);
+    expect(flagged(res).sort()).toEqual([
+      "server/routes/open.routes.ts GET /api/companies/:companyId/bare",
+      "server/routes/open.routes.ts GET /api/companies/:companyId/secret",
+      "server/routes/open.routes.ts PATCH /companies/:id",
+    ]);
+  });
+
+  it("accepts every shared scope check", () => {
+    const res = runScope({
+      "server/routes/shared.routes.ts": `
+app.get("/api/companies/:companyId/a", authMiddleware, requireReportCompanyScope, h);
+app.get("/api/companies/:companyId/b", authMiddleware, requireScopedCompanyPermission("reports.read"), h);
+app.get("/api/companies/:companyId/c", authMiddleware, requireCompanyScope, h);
+app.get("/api/companies/:companyId/d", authMiddleware, requireCompanyScopeFromQuery, h);
+app.get("/api/companies/:companyId/e", authMiddleware, requireCompanyAccess("params"), h);
+app.get("/api/companies/:companyId/f", authMiddleware, async (req, res) => {
+  if (!(await storage.hasCompanyAccess(req.user.id, req.params.companyId))) return res.sendStatus(404);
+});
+app.get("/api/companies/:companyId/g", authMiddleware, async (req, res) => {
+  await assertCompanyReachable(req.user, req.params.companyId);
+});
+app.get("/api/companies/:companyId/h", authMiddleware, async (req, res) => {
+  await assertReportAccess(req, req.params.companyId);
+});
+app.get("/api/companies/:companyId/i", authMiddleware, async (req, res) => {
+  await assertPayrollAccess(req, req.params.companyId);
+});
+app.get("/api/companies/:companyId/j", authMiddleware, async (req, res) => {
+  await assertDirectCompanyPermission(req.user, req.params.companyId, "reports.read");
+});
+app.get("/firm/clients/:companyId/k", authMiddleware, async (req, res) => {
+  const ids = await accessibleClientIdsFor(req);
+  if (!ids.includes(req.params.companyId)) return denyClientAccess(res, req.params.companyId);
+});`,
+    });
+    expect(res.regressions).toEqual([]);
+    expect(res.code).toBe(0);
+  });
+
+  it("accepts a file-local helper only when its body checks membership", () => {
+    const res = runScope({
+      "server/routes/local-ok.routes.ts": `
+async function assertAccess(req, companyId) {
+  if (!(await storage.hasCompanyAccess(req.user.id, companyId))) throw new DomainError("X", 403);
+}
+async function requireCloseRole(req, companyId) {
+  await assertAccess(req, companyId);
+}
+const companyAccess = requireCompanyAccess("params");
+app.get("/api/companies/:companyId/a", authMiddleware, asyncHandler(async (req, res) => {
+  await assertAccess(req, req.params.companyId);
+}));
+app.post("/api/companies/:companyId/b", authMiddleware, asyncHandler(async (req, res) => {
+  await requireCloseRole(req, req.params.companyId);
+}));
+app.get("/api/companies/:companyId/c", authMiddleware, companyAccess, h);`,
+      // Same helper names, but the body never checks membership: every route stays flagged.
+      "server/routes/local-fake.routes.ts": `
+async function assertAccess(req, companyId) {
+  return companyId;
+}
+async function assertCompanyPermission(req, companyId, permission) {
+  if (req.user.isAdmin) return;
+  const role = await getCompanyRole(req.user.id, companyId);
+  if (!role) throw new DomainError("X", 403);
+}
+app.get("/api/companies/:companyId/a", authMiddleware, asyncHandler(async (req, res) => {
+  await assertAccess(req, req.params.companyId);
+}));
+app.get("/api/companies/:companyId/b", authMiddleware, asyncHandler(async (req, res) => {
+  await assertCompanyPermission(req, req.params.companyId, "reports.read");
+}));`,
+    });
+    expect(flagged(res).sort()).toEqual([
+      "server/routes/local-fake.routes.ts GET /api/companies/:companyId/a",
+      "server/routes/local-fake.routes.ts GET /api/companies/:companyId/b",
+    ]);
+  });
+
+  it("follows a named handler or middleware list to its scope check", () => {
+    const res = runScope({
+      "server/routes/handlers.routes.ts": `
+const updateContact = asyncHandler(async (req, res) => {
+  if (!(await storage.hasCompanyAccess(req.user.id, req.params.companyId))) return res.sendStatus(404);
+});
+const guard = [
+  authMiddleware,
+  requireCompanyScope,
+];
+const unchecked = asyncHandler(async (req, res) => {
+  res.json(await load(req.params.companyId));
+});
+app.put("/api/companies/:companyId/contacts/:id", authMiddleware, updateContact);
+app.get("/api/companies/:companyId/imports", ...guard, h);
+app.get("/api/companies/:companyId/open", authMiddleware, unchecked);`,
+      "server/routes/ai/bank.ts": `
+export const handleBank = async (req, res) => {
+  if (!(await storage.hasCompanyAccess(req.user.id, req.params.companyId))) return res.sendStatus(404);
+};`,
+      "server/routes/ai.routes.ts": `
+import { handleBank } from "./ai/bank";
+app.get("/api/companies/:companyId/bank", authMiddleware, asyncHandler(handleBank));`,
+    });
+    expect(flagged(res)).toEqual([
+      "server/routes/handlers.routes.ts GET /api/companies/:companyId/open",
+    ]);
+  });
+
+  it("ignores a route that only appears inside a doc comment", () => {
+    const res = runScope({
+      "server/tenancy/example.ts": `
+/**
+ * Example:
+ *   router.delete("/api/companies/:companyId/things/:id", h);
+ */
+export const x = 1;`,
+    });
+    expect(res.regressions).toEqual([]);
+  });
+
+  it("counts per route: fixing one route and adding another does not net to zero", () => {
+    const baseline = {
+      files: {
+        "server/routes/swap.routes.ts": { "GET /api/companies/:companyId/old": 1 },
+      },
+    };
+    // The old route is fixed (scoped) and a new unscoped route appears: one fewer, one more.
+    const res = runScope(
       {
-        file: "server/routes/open.routes.ts",
-        pattern: "permission-only-company-route",
+        "server/routes/swap.routes.ts": `
+app.get("/api/companies/:companyId/old", authMiddleware, requireCompanyScope, h);
+app.get("/api/companies/:companyId/new", authMiddleware, h);`,
+      },
+      baseline
+    );
+    expect(res.code).toBe(1);
+    expect(res.regressions).toEqual([
+      {
+        file: "server/routes/swap.routes.ts",
+        pattern: "GET /api/companies/:companyId/new",
         now: 1,
         baseline: 0,
       },
     ]);
+    expect(res.improvements).toHaveLength(1);
+  });
+
+  it("passes a baselined route and reports a fixed one as an improvement", () => {
+    const baseline = {
+      files: {
+        "server/routes/kept.routes.ts": { "GET /api/companies/:companyId/kept": 1 },
+        "server/routes/fixed.routes.ts": { "GET /api/companies/:companyId/fixed": 1 },
+      },
+    };
+    const res = runScope(
+      {
+        "server/routes/kept.routes.ts": `app.get("/api/companies/:companyId/kept", authMiddleware, h);`,
+        "server/routes/fixed.routes.ts": `app.get("/api/companies/:companyId/fixed", authMiddleware, requireCompanyScope, h);`,
+      },
+      baseline
+    );
+    expect(res.code).toBe(0);
+    expect(res.regressions).toEqual([]);
+    expect(res.improvements).toHaveLength(1);
   });
 });
