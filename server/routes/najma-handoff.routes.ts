@@ -17,6 +17,7 @@ import { authMiddleware } from "../middleware/auth";
 import { getAccessibleCompanyIds, requireNraAccess } from "../middleware/rbac";
 import { NRA_FIRM_ROLES } from "../../shared/access";
 import { unlinkedCustomerCondition } from "../services/firm/scope";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -66,6 +67,7 @@ export function registerNajmaHandoffRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/najma-handoff",
     authMiddleware,
+    requireCompanyScope,
     strictBody(handoffBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
@@ -107,6 +109,7 @@ export function registerNajmaHandoffRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/najma-handoff",
     authMiddleware,
+    requireCompanyScope,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const rows = await db
