@@ -38,6 +38,7 @@ import {
   type LedgerTx,
 } from "../../ledger";
 import { recordAudit } from "../audit.service";
+import { captureException } from "../monitoring";
 import { storage } from "../../storage";
 import { assertDifferentActor, companyHasSingleMember } from "../../middleware/companyRolePolicy";
 import { corporateTaxReturns, type CorporateTaxReturn } from "../../../shared/schema";
@@ -868,16 +869,29 @@ export async function amendCtReturn(
       { reason, amendsReturnId: original.id },
       tx
     );
-    return { amendedOriginal, amendmentId };
+    return { amendedOriginal, amendmentId, draft };
   });
-  const draft = (await storage.getCorporateTaxReturn(created.amendmentId))!;
+  // The draft row comes from the transaction above: no pool read after the commit, so nothing
+  // outside the try below can fail once the amend is committed.
+  const { draft } = created;
   try {
     const amendment = (await recomputeAndSave(draft, userId, {}, req, "amendment_recompute"))
       .return;
     return { original: created.amendedOriginal, amendment };
   } catch (err) {
-    // The amend is committed; do not answer 500 for a failed recompute of the new draft.
-    console.error("[corporate-tax] amendment recompute failed", created.amendmentId, err);
+    // T-160: the amend is committed (a retry would get 409), so a failed recompute of the new
+    // draft never turns the response into an error: answer with recomputePending and let the user
+    // recompute. The try covers only this post-commit step; anything thrown earlier propagates.
+    // An expected domain failure (locked period, missing tag account) is only logged; anything
+    // else is a bug or an outage and goes to error reporting too.
+    if (!(err instanceof DomainError)) {
+      captureException(err, { route: "corporate-tax.amend-recompute" });
+    }
+    console.error(
+      "[corporate-tax] amendment recompute failed",
+      { amendmentId: created.amendmentId, companyId: original.companyId },
+      err
+    );
     return { original: created.amendedOriginal, amendment: draft, recomputePending: true };
   }
 }

@@ -527,9 +527,15 @@ export default function CorporateTax() {
       apiRequest("POST", `/api/corporate-tax/returns/${id}/amend`, {
         reason: t["corporateTax.amendDefaultReason"],
       }),
-    onSuccess: () => {
+    onSuccess: (data?: { recomputePending?: boolean }) => {
       refreshReturns();
-      toast({ title: t["corporateTax.amendmentCreated"] });
+      // T-160: the amendment is saved but recalculating its new draft failed; say so.
+      toast({
+        title: t["corporateTax.amendmentCreated"],
+        ...(data?.recomputePending
+          ? { description: t["corporateTax.amendmentRecomputePending"] }
+          : {}),
+      });
     },
     onError: (error: Error) =>
       toast({
