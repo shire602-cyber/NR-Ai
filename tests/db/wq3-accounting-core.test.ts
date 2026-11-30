@@ -697,6 +697,7 @@ describe("WQ3 9.13: tax rates", () => {
     ]);
     const other = await tenant("WQ3RatesOther");
     const denied = await other.as.get(`${base(t)}/tax-rates`);
-    expect(denied.status).toBe(403);
+    // A separate tenant is a stranger to this company: 404 (T-156).
+    expect(denied.status).toBe(404);
   });
 });

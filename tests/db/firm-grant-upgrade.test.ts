@@ -166,6 +166,7 @@ it("recovers pre-provenance grants for downgrade and offboarding without adoptin
     expect(await grant(user)).toBeUndefined();
   }
   expect(await membership(original)).toBeUndefined();
-  expect((await original.as.get(`/api/companies/${companyId}/accounts`)).status).toBe(403);
+  // Offboarded: no membership and no firm membership left, so a stranger: 404 (T-156).
+  expect((await original.as.get(`/api/companies/${companyId}/accounts`)).status).toBe(404);
   expect(await Promise.all(preserved.slice(0, -1).map(membership))).toEqual(kept.slice(0, -1));
 });

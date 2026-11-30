@@ -317,11 +317,12 @@ describe("W4-D statements of account", () => {
       [mail.body.id]
     );
     expect(att[0].content_type).toBe("application/pdf");
-    // Other tenants cannot read it.
+    // Other tenants cannot read it: a stranger to the company (a staff-app tenant, not a portal
+    // user) gets 404 from the central policy (T-156).
     const other = await h.createSecondTenant({ emailVerified: true });
     expect(
       (await other.as.get(`/api/companies/${t.company.id}/customer-statements/${cid}`)).status
-    ).toBe(403);
+    ).toBe(404);
   });
 
   it("[R11-15] supplier statement: bills less payments, closing balance and aging", async () => {

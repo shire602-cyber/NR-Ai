@@ -3,7 +3,7 @@
  * reach, which tells a stranger the company exists. Tenancy rule: another tenant's row is a 404,
  * never a 403. Each guard now answers 404 "Company not found", byte-identical to a missing company.
  * This applies only to actors who get past the central role policy without a membership (platform
- * admins and NR firm staff); ordinary non-members are decided by the central policy until T-156.
+ * admins and NR firm staff); ordinary non-members are decided by the central policy (T-156: also 404).
  * A member who lacks the role permission keeps 403.
  *
  * Guards covered: assertCompanyAccess (bill-pay, vendors), assertReportAccess (cashflow),
@@ -80,5 +80,56 @@ describe("T-144 a foreign company answers 404 in the in-route guards", () => {
     const viewer = await h.createTenant({ role: "viewer" });
     const r = await viewer.as.get(`/api/companies/${viewer.company.id}/team/invitations`);
     expect(r.status, r.text).toBe(403);
+  });
+
+  describe("T-156 central policy: non-member of a named company", () => {
+    const paths = (companyId: string) => [
+      `/api/companies/${companyId}/team/invitations`, // companyRolePolicy
+      `/api/companies/${companyId}/invoices`, // companyRolePolicy (default rule)
+    ];
+
+    it("a stranger gets the same 404 body as a missing company, not the central deny", async () => {
+      const a: Tenant = await h.createTenant({ name: "T156A" });
+      const b: Tenant = await h.createSecondTenant({ name: "T156B" });
+      for (const path of paths(a.company.id)) {
+        const missingPath = path.replace(a.company.id, randomUUID());
+        const foreign = await b.as.get(path);
+        const missing = await b.as.get(missingPath);
+        expect(foreign.status, `${path}: ${foreign.text}`).toBe(404);
+        expect(foreign.body.message).toBe("Company not found");
+        expect(foreign.body.details?.permissions).toBeUndefined();
+        const { requestId: _f, ...foreignBody } = foreign.body;
+        const { requestId: _m, ...missingBody } = missing.body;
+        expect(foreignBody).toEqual(missingBody);
+      }
+      // requirePermission (route-level guard) answers the same way.
+      const write = await b.as.post(`/api/companies/${a.company.id}/team/invitations`, {
+        email: "x@example.test",
+        role: "viewer",
+      });
+      expect(write.status, write.text).toBe(404);
+      expect(write.body.message).toBe("Company not found");
+    });
+
+    it("staff of the firm that has the company as a client keep 403 without a membership", async () => {
+      const owner: Tenant = await h.createTenant({ name: "T156Owner" });
+      const staff: Tenant = await h.createSecondTenant({ name: "T156Staff" });
+      const [firm] = await h.sql<{ id: string }>(
+        "INSERT INTO firms (name, slug, status) VALUES ('T156 Firm', $1, 'active') RETURNING id",
+        [`t156-${randomUUID()}`]
+      );
+      await h.sql("INSERT INTO firm_members (firm_id, user_id, role) VALUES ($1, $2, 'reviewer')", [
+        firm.id,
+        staff.user.id,
+      ]);
+      await h.sql(
+        "INSERT INTO firm_client_links (firm_id, company_id, status) VALUES ($1, $2, 'active')",
+        [firm.id, owner.company.id]
+      );
+      const r = await staff.as.get(`/api/companies/${owner.company.id}/team/invitations`);
+      expect(r.status, r.text).toBe(403);
+      expect(r.body.code).toBe("COMPANY_ACCESS_DENIED");
+      expect(r.body.details.permissions).toBeDefined();
+    });
   });
 });

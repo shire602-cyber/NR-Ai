@@ -12,7 +12,7 @@ import Decimal from "decimal.js";
 import { eq } from "drizzle-orm";
 import { pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
-import { requirePermission } from "../middleware/companyRolePolicy";
+import { assertCompanyReachable, requirePermission } from "../middleware/companyRolePolicy";
 import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
@@ -144,9 +144,7 @@ function withReceiptRefs(companyId: string, rows: Array<Record<string, unknown>>
 }
 
 async function assertCompanyAccess(req: Request, companyId: string) {
-  if (!(await storage.hasCompanyAccess(req.user!.id, companyId))) {
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-  }
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 interface PreparedItem {

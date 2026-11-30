@@ -959,8 +959,9 @@ describe("W5-D firm practice management", () => {
     );
     expect((await b.as.get(`/api/companies/${client.company.id}/accounts`)).status).toBe(200);
     // Another firm member cannot be told about this link via the client's API.
+    // (stranger is a separate tenant with no link to this company: 404, T-156)
     expect((await stranger.as.get(`/api/companies/${client.company.id}/firm-links`)).status).toBe(
-      403
+      404
     );
 
     const revoke = await client.as.post(
@@ -1633,7 +1634,8 @@ describe("W5-D firm practice management", () => {
     const rev = await b.as.post(`/api/firm/requests/${reqId}/review`, { decision: "accept" });
     expect(rev.body.request.status).toBe("accepted");
     const other = await h.createTenant({ name: "OtherClient" });
-    expect((await other.as.get(`/api/companies/${cid}/firm-requests`)).status).toBe(403);
+    // An unrelated tenant is a stranger to this company: 404 (T-156).
+    expect((await other.as.get(`/api/companies/${cid}/firm-requests`)).status).toBe(404);
   });
 
   it("[R15-16] rejects ambiguous journal client names until the CSV supplies a company UUID", async () => {

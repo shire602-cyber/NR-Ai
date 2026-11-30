@@ -307,9 +307,9 @@ it("T-121: a platform admin or unassigned firm_admin without access gets 404, li
     expect(missing.status, missing.text).toBe(404);
     expect({ ...foreign.body, requestId: 0 }).toEqual({ ...missing.body, requestId: 0 });
   }
-  // A plain member of another company is stopped earlier by the central RBAC policy.
+  // A plain member of another company is stopped earlier by the central RBAC policy: the same 404.
   const stranger = await h.createTenant({ name: "T121Stranger" });
-  expect((await stranger.as.get(path(owner.company.id))).status).toBe(403);
+  expect((await stranger.as.get(path(owner.company.id))).status).toBe(404);
 });
 
 async function centre(t: Tenant, code: string): Promise<string> {

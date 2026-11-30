@@ -104,12 +104,13 @@ describe("T-113 report output routes are scoped to the caller's company access",
           expect(r.text).not.toContain(client.id);
         }
       }
-      // A regular non-member is refused by the global company policy (403, the same for a
-      // missing company) before these routes run; never 200.
+      // A regular non-member is answered 404 "Company not found" by the global company policy
+      // (T-156, same as a missing company) before these routes run; never 200.
       for (const p of real) {
         const r = await stranger.as.get(p);
-        expect(r.status, `stranger ${p}`).toBe(403);
-        expect(r.body.code).toBe("COMPANY_ACCESS_DENIED");
+        expect(r.status, `stranger ${p}`).toBe(404);
+        expect(r.body.message).toBe("Company not found");
+        expect(r.body.details?.permissions).toBeUndefined();
       }
       // A missing company answers identically to a foreign one.
       const missingPaths = paths(randomUUID(), runId, art.id);

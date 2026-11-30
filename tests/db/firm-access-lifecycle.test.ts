@@ -94,7 +94,8 @@ it.skipIf(process.env.HARNESS_MODE !== "postgres")(
       [companyId, staff.user.id]
     );
     expect(remaining).toEqual({ assignment: false, grant: false, membership: false });
-    expect((await staff.as.get(`/api/companies/${companyId}/accounts`)).status).toBe(403);
+    // The client revoked the link, so the staff member has no firm link left: a stranger, 404 (T-156).
+    expect((await staff.as.get(`/api/companies/${companyId}/accounts`)).status).toBe(404);
   }
 );
 

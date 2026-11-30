@@ -14,6 +14,7 @@ import { journalLine, journalMemo } from "@shared/journal-memo";
 import { type Express, type Request, type Response } from "express";
 import { and, eq, inArray } from "drizzle-orm";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
+import { assertCompanyReachable } from "../middleware/companyRolePolicy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -61,9 +62,7 @@ export const BANK_CHARGES_CODE = "5110";
 export const CASH_CUSTOMER_NAME = "Cash customer";
 
 async function assertCompanyAccess(req: Request, companyId: string): Promise<void> {
-  if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-  }
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 async function bankChargesAccountId(companyId: string, tx: LedgerTx): Promise<string> {

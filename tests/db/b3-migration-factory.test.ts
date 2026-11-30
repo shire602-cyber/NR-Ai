@@ -647,8 +647,9 @@ describe("B3 migration factory: tenancy, scope and mapping templates", () => {
       expect(r.status, `${method} ${url}`).toBe(404);
       expect(r.body.code).toBe("MIGRATION_BATCH_NOT_FOUND");
     }
-    // Naming A's company is refused outright for a non-member.
-    expect((await b.as.get(`${mig(a)}/${batch.id}`)).status).toBe(403);
+    // Naming A's company: B is a stranger (no membership, no firm link), so the central policy
+    // answers 404 "Company not found" (T-156), not a 403 that would reveal the company exists.
+    expect((await b.as.get(`${mig(a)}/${batch.id}`)).status).toBe(404);
     expect((await b.as.get(`${base(b)}/migrations`)).body).toEqual([]);
     expect((await b.as.get(`${base(b)}/migration-templates`)).body).toEqual([]);
     const mine = await a.as.get(`${base(a)}/migration-templates`);
