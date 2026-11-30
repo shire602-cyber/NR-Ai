@@ -15,11 +15,6 @@ import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { hasReadData, queryReadState, type QueryReadState } from "@/lib/queryReadState";
 import { classifyLoadError } from "@/lib/loadError";
 
-/** Offline and server failures can be fixed by a retry; forbidden and not-found cannot. */
-function isRetryableLoadError(error: unknown): boolean {
-  const kind = classifyLoadError(error);
-  return kind === "offline" || kind === "server";
-}
 import {
   FileText,
   Upload,
@@ -31,6 +26,12 @@ import {
   FileArchive,
   ListChecks,
 } from "lucide-react";
+
+/** Offline and server failures can be fixed by a retry; forbidden and not-found cannot. */
+function isRetryableLoadError(error: unknown): boolean {
+  const kind = classifyLoadError(error);
+  return kind === "offline" || kind === "server";
+}
 
 export default function ClientDashboard() {
   const { t, locale } = useTranslation();
@@ -132,7 +133,7 @@ export default function ClientDashboard() {
     state === "pending" ? (
       <Skeleton className="h-8 w-16" />
     ) : (
-      <div className="text-2xl font-bold" data-testid={testId}>
+      <div className="text-kpi font-semibold tabular-nums" data-testid={testId}>
         {hasReadData(state) ? value : "—"}
       </div>
     );
@@ -143,8 +144,11 @@ export default function ClientDashboard() {
     }
     if (companyListState === "loading" || companyListState === "waiting") {
       return (
-        <div className="max-w-5xl mx-auto space-y-4" data-testid="client-dashboard-loading">
-          <Skeleton className="h-8 w-64" />
+        <div
+          className="mx-auto w-full min-w-0 max-w-6xl space-y-stack"
+          data-testid="client-dashboard-loading"
+        >
+          <Skeleton className="h-8 w-64 max-w-full" />
           <Skeleton className="h-32 w-full" />
         </div>
       );
@@ -157,7 +161,7 @@ export default function ClientDashboard() {
   }
 
   return (
-    <div className="space-y-8 max-w-5xl mx-auto">
+    <div className="mx-auto w-full min-w-0 max-w-6xl space-y-section">
       {failedReads.length > 0 && (
         <LoadErrorState
           compact
@@ -176,51 +180,47 @@ export default function ClientDashboard() {
         />
       )}
 
-      {/* Header */}
-      <div className="relative overflow-hidden rounded-2xl p-8 border border-primary/10">
-        <div className="relative z-10">
-          <h1 className="text-3xl md:text-4xl font-bold mb-2">
-            <T k="pageLabels.welcomeBack" />
-            <span className="text-primary">{userName}</span>
-          </h1>
-          <p className="text-muted-foreground text-lg">
-            {t["clientDashboard.yourMuhasibAiClientPortal"]}
-          </p>
-        </div>
-      </div>
+      <header className="min-w-0 rounded-2xl border border-border bg-card px-card py-6 shadow-card-soft lg:py-8">
+        <h1 className="text-h2 text-foreground [overflow-wrap:anywhere] md:text-h1">
+          <T k="pageLabels.welcomeBack" /> <bdi>{userName}</bdi>
+        </h1>
+        <p className="mt-2 max-w-2xl text-body text-muted-foreground">
+          {t["clientDashboard.yourMuhasibAiClientPortal"]}
+        </p>
+      </header>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 gap-stack sm:grid-cols-2 xl:grid-cols-4">
         {/* My Documents */}
-        <Card className="hover:shadow-md transition-shadow">
+        <Card className="min-w-0">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 gap-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               <T k="pageLabels.myDocuments" />
             </CardTitle>
-            <div className="w-9 h-9 rounded-lg bg-info-subtle flex items-center justify-center">
-              <Upload className="w-4 h-4 text-info " />
+            <div className="w-9 h-9 shrink-0 rounded-lg bg-info-subtle flex items-center justify-center">
+              <Upload className="w-4 h-4 text-info" />
             </div>
           </CardHeader>
           <CardContent>
             {figure(documentsState, documents.length, "client-documents-count")}
             <p className="text-xs text-muted-foreground mt-1">{t["dashboard.clientDocsInVault"]}</p>
-            <Link href="/document-vault">
-              <Button variant="ghost" size="sm" className="px-0 mt-2 text-primary gap-1">
+            <Button asChild variant="ghost" size="sm" className="mt-2 gap-1 px-0 text-primary">
+              <Link href="/document-vault">
                 <T k="pageLabels.viewAll" />
-                <ArrowRight className="w-3 h-3" />
-              </Button>
-            </Link>
+                <ArrowRight className="w-3 h-3 rtl:rotate-180" />
+              </Link>
+            </Button>
           </CardContent>
         </Card>
 
         {/* Compliance Status */}
-        <Card className="hover:shadow-md transition-shadow">
+        <Card className="min-w-0">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 gap-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               <T k="pageLabels.complianceStatus" />
             </CardTitle>
-            <div className="w-9 h-9 rounded-lg bg-success-subtle flex items-center justify-center">
-              <ShieldCheck className="w-4 h-4 text-success " />
+            <div className="w-9 h-9 shrink-0 rounded-lg bg-success-subtle flex items-center justify-center">
+              <ShieldCheck className="w-4 h-4 text-success" />
             </div>
           </CardHeader>
           <CardContent>
@@ -234,7 +234,9 @@ export default function ClientDashboard() {
                   {nextDeadline.title || t["dashboard.clientUpcomingDeadline"]}
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {formatMessage(t["dashboard.clientDueInDays"], { count: daysUntilDeadline ?? 0 })}
+                  {formatMessage(t["dashboard.clientDueInDays"], {
+                    count: daysUntilDeadline ?? 0,
+                  })}
                 </p>
               </>
             ) : (
@@ -251,13 +253,13 @@ export default function ClientDashboard() {
         </Card>
 
         {/* Pending Tasks */}
-        <Card className="hover:shadow-md transition-shadow">
+        <Card className="min-w-0">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 gap-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               <T k="pageLabels.pendingTasks" />
             </CardTitle>
-            <div className="w-9 h-9 rounded-lg bg-warning-subtle flex items-center justify-center">
-              <ListTodo className="w-4 h-4 text-warning " />
+            <div className="w-9 h-9 shrink-0 rounded-lg bg-warning-subtle flex items-center justify-center">
+              <ListTodo className="w-4 h-4 text-warning" />
             </div>
           </CardHeader>
           <CardContent>
@@ -265,23 +267,23 @@ export default function ClientDashboard() {
             <p className="text-xs text-muted-foreground mt-1">
               {t["dashboard.clientTasksIncomplete"]}
             </p>
-            <Link href="/compliance-calendar">
-              <Button variant="ghost" size="sm" className="px-0 mt-2 text-primary gap-1">
+            <Button asChild variant="ghost" size="sm" className="mt-2 gap-1 px-0 text-primary">
+              <Link href="/compliance-calendar">
                 <T k="pageLabels.viewTasks" />
-                <ArrowRight className="w-3 h-3" />
-              </Button>
-            </Link>
+                <ArrowRight className="w-3 h-3 rtl:rotate-180" />
+              </Link>
+            </Button>
           </CardContent>
         </Card>
 
         {/* Recent Activity */}
-        <Card className="hover:shadow-md transition-shadow">
+        <Card className="min-w-0">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 gap-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               <T k="pages.recentActivity" />
             </CardTitle>
-            <div className="w-9 h-9 rounded-lg bg-chart-5/10 flex items-center justify-center">
-              <Activity className="w-4 h-4 text-chart-5 " />
+            <div className="w-9 h-9 shrink-0 rounded-lg bg-chart-5/10 flex items-center justify-center">
+              <Activity className="w-4 h-4 text-chart-5" />
             </div>
           </CardHeader>
           <CardContent>
@@ -295,54 +297,47 @@ export default function ClientDashboard() {
 
       {/* Quick Actions */}
       <div>
-        <h2 className="text-xl font-semibold mb-4">
+        <h2 className="mb-4 text-h3 text-foreground">
           <T k="pageLabels.quickActions" />
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <Link href="/document-vault">
-            <Button
-              variant="outline"
-              className="w-full h-auto py-6 flex flex-col gap-3 hover:border-primary hover:bg-primary/5 transition-colors"
+        <div className="grid grid-cols-1 gap-stack sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            {
+              href: "/document-vault",
+              icon: Upload,
+              label: t["pages.uploadDocument"],
+            },
+            {
+              href: "/reports",
+              icon: BarChart3,
+              label: t["onboarding.step.reports.action"],
+            },
+            {
+              href: "/tax-return-archive",
+              icon: FileArchive,
+              label: t["pageLabels.viewTaxReturns"],
+            },
+            {
+              href: "/task-center",
+              icon: ListChecks,
+              label: t["pageLabels.openTaskCenter"],
+            },
+          ].map(({ href, icon: Icon, label }) => (
+            <Link
+              key={href}
+              href={href}
+              className="group flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card p-4 text-small font-medium text-foreground transition-colors hover:border-border-strong hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Upload className="w-7 h-7 text-info" />
-              <span className="font-medium">
-                <T k="pages.uploadDocument" />
+              <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-secondary text-foreground">
+                <Icon className="size-4" aria-hidden />
               </span>
-            </Button>
-          </Link>
-          <Link href="/reports">
-            <Button
-              variant="outline"
-              className="w-full h-auto py-6 flex flex-col gap-3 hover:border-primary hover:bg-primary/5 transition-colors"
-            >
-              <BarChart3 className="w-7 h-7 text-success" />
-              <span className="font-medium">
-                <T k="onboarding.step.reports.action" />
-              </span>
-            </Button>
-          </Link>
-          <Link href="/tax-return-archive">
-            <Button
-              variant="outline"
-              className="w-full h-auto py-6 flex flex-col gap-3 hover:border-primary hover:bg-primary/5 transition-colors"
-            >
-              <FileArchive className="w-7 h-7 text-chart-5" />
-              <span className="font-medium">
-                <T k="pageLabels.viewTaxReturns" />
-              </span>
-            </Button>
-          </Link>
-          <Link href="/task-center">
-            <Button
-              variant="outline"
-              className="w-full h-auto py-6 flex flex-col gap-3 hover:border-primary hover:bg-primary/5 transition-colors"
-            >
-              <ListChecks className="w-7 h-7 text-success" />
-              <span className="font-medium">
-                <T k="pageLabels.openTaskCenter" />
-              </span>
-            </Button>
-          </Link>
+              <span className="min-w-0">{label}</span>
+              <ArrowRight
+                className="ms-auto size-4 shrink-0 text-muted-foreground rtl:rotate-180"
+                aria-hidden
+              />
+            </Link>
+          ))}
         </div>
       </div>
 
@@ -368,13 +363,15 @@ export default function ClientDashboard() {
               {recentUpdates.map((update: any) => (
                 <div
                   key={update.id}
-                  className="flex items-center gap-3 p-3 rounded-lg border bg-muted/30"
+                  className="flex items-center gap-3 border-b border-border py-3 last:border-0"
                 >
                   <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
                     <FileText className="w-4 h-4 text-primary" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">{update.description}</p>
+                    <p className="text-sm font-medium [overflow-wrap:anywhere]">
+                      {update.description}
+                    </p>
                     {update.date && (
                       <p className="text-xs text-muted-foreground">
                         {formatDate(update.date, locale)}

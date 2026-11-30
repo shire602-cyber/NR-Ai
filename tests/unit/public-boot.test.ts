@@ -156,7 +156,7 @@ describe("D1b PublicApp", () => {
     await act(async () => root.render(createElement(PublicApp)));
     await settle();
     expect(container.querySelector("h1")?.textContent).toBe(
-      "Your books. Your VAT. Your e-invoices. Done."
+      "From daily receipts to reviewed books."
     );
     expect(appLoads).not.toHaveBeenCalled();
     expect(container.querySelector('[data-testid="full-app"]')).toBeNull();

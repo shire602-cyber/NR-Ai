@@ -84,9 +84,9 @@ export function AuthLayout({ children, variant }: AuthLayoutProps) {
           <p className="mk-auth__panel-foot">{t["components.legalPoweredBy"]}</p>
         </aside>
 
-        <div className="mk-auth__form">
+        <div className="mk-auth__form min-w-0">
           <main id="main-content" className="mk-auth__body" tabIndex={-1}>
-            <div className="mk-auth__inner">{children}</div>
+            <div className="mk-auth__inner min-w-0 [overflow-wrap:anywhere]">{children}</div>
           </main>
           <aside className="mk-auth__foot" aria-label={t["marketing.authFooterLabel"]}>
             {t["marketing.authFooter"]}
