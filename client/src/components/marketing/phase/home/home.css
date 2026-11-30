@@ -27,7 +27,7 @@
 .phase-site .mz-band {
   position: relative;
   isolation: isolate;
-  padding-block: clamp(64px, 9vw, 136px);
+  padding-block: clamp(52px, 6.5vw, 96px);
   background: var(--mz-bg);
   color: var(--mz-fg);
   scroll-margin-block-start: 86px;
@@ -398,35 +398,37 @@
 .phase-site .mz-hero-cta {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: start;
   gap: 12px 18px;
   margin-block-start: 30px;
-}
-.phase-site .mz-hero-primary {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
-}
-.phase-site .mz-hero-primary small {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--mz-fg-muted);
 }
 .phase-site .mz-hero-visual {
   margin: clamp(36px, 5vw, 64px) 0 0;
   max-inline-size: 1120px;
   margin-inline: auto;
 }
-.phase-site .mz-hero-visual .phase-shot {
-  border: 1px solid var(--mz-line-dark);
-  border-radius: 20px;
-  box-shadow: 0 30px 80px rgb(0 0 0 / 0.5);
+/* Keep the live workspace alongside the proposition when the stage has room for its ledger. */
+@media (min-width: 1200px) {
+  .phase-site .mz-hero > .phase-wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    align-items: center;
+    gap: clamp(32px, 4vw, 64px);
+  }
+
+  .phase-site .mz-hero .mz-display {
+    font-size: clamp(48px, 4.3vw, 68px);
+  }
+
+  .phase-site .mz-hero-visual {
+    margin: 0;
+    min-inline-size: 0;
+  }
 }
-.phase-site .mz-hero-visual figcaption {
-  margin-block-start: 10px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--mz-fg-muted);
+
+.phase-site .mz-hero-cta .phase-textlink {
+  align-self: start;
+  min-block-size: 44px;
 }
 
 /* ---------- Final CTA ---------- */

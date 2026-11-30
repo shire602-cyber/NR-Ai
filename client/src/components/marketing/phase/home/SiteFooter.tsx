@@ -63,13 +63,25 @@ export function SiteFooter({
   ];
   const toolLinks: FooterLink[] = [
     { href: `${base}/tools`, label: label("hxFootToolsAll") },
-    ...tools.map((tool) => ({ href: `${base}/tools/${tool.slug}`, label: tr(tool.title) })),
-    { href: `${base}/tools/invoice-template`, label: label("hxFootInvoiceTemplate") },
+    ...tools.map((tool) => ({
+      href: `${base}/tools/${tool.slug}`,
+      label: tr(tool.title),
+    })),
+    {
+      href: `${base}/tools/invoice-template`,
+      label: label("hxFootInvoiceTemplate"),
+    },
   ];
   const compareLinks: FooterLink[] = [
     { href: `${base}/compare`, label: label("hxFootCompareAll") },
-    { href: `${base}/compare/wafeq`, label: label("hxFootCompareWafeq", { brand }) },
-    { href: `${base}/compare/zoho`, label: label("hxFootCompareZoho", { brand }) },
+    {
+      href: `${base}/compare/wafeq`,
+      label: label("hxFootCompareWafeq", { brand }),
+    },
+    {
+      href: `${base}/compare/zoho`,
+      label: label("hxFootCompareZoho", { brand }),
+    },
   ];
   const companyLinks: FooterLink[] = [
     { href: `${base}/about`, label: label("hxFootAbout") },
@@ -86,7 +98,7 @@ export function SiteFooter({
 
   return (
     <footer id="footer" data-testid="section-footer" className="phase-footer mz-foot">
-      <div className="mz-foot-wrap">
+      <div className="phase-wrap mz-foot-wrap">
         <div className="mz-foot-brand">
           <Link className="phase-brand" href={base} translate="no">
             <BrandMark size="sm" />
@@ -136,6 +148,9 @@ export function SiteFooter({
           <Column title={text("hxFootLegal")} links={legalLinks} />
         </nav>
       </div>
+      <p className="phase-wrap mz-foot-meta">
+        © {new Date().getFullYear()} <bdi>{brand}</bdi>
+      </p>
     </footer>
   );
 }

@@ -46,7 +46,7 @@ const DIALOG_SIZE_CLASS: Record<DialogSize, string> = {
   xl: "sm:max-w-6xl",
 };
 const LEGACY_PANEL =
-  "left-[50%] top-[50%] grid w-[calc(100%-2rem)] max-w-[30rem] max-h-[calc(100dvh-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-xl border p-6 data-[state=closed]:zoom-out-[0.98] data-[state=open]:zoom-in-[0.98]";
+  "left-[50%] top-[50%] grid grid-cols-[minmax(0,1fr)] w-[calc(100%-2rem)] max-w-[30rem] max-h-[calc(100dvh-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-xl border p-[clamp(1rem,4vw,1.5rem)] data-[state=closed]:zoom-out-[0.98] data-[state=open]:zoom-in-[0.98]";
 /**
  * Sized dialogs: the footer sticks to the bottom edge of the scrolling panel. A sticky box is
  * kept inside the scrollport minus the panel's padding, so `bottom-0` lifted the footer by the
@@ -88,7 +88,7 @@ const DialogContent = React.forwardRef<
     >
       {children}
       <DialogPrimitive.Close className="absolute end-3 top-3 flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground ring-offset-background transition-colors duration-fast hover:bg-secondary hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none data-[state=open]:bg-secondary data-[state=open]:text-muted-foreground sm:h-8 sm:w-8">
-        <X className="h-4 w-4" />
+        <X className="h-4 w-4" aria-hidden="true" />
         <span className="sr-only">
           <T k="components.close" />
         </span>
@@ -99,14 +99,14 @@ const DialogContent = React.forwardRef<
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
 const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn("flex flex-col gap-1.5 pe-8 text-start", className)} {...props} />
+  <div className={cn("flex flex-col gap-1.5 pe-10 text-start", className)} {...props} />
 );
 DialogHeader.displayName = "DialogHeader";
 
 const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
     data-dialog-footer=""
-    className={cn("flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end", className)}
+    className={cn("flex flex-col gap-2 pt-2 sm:flex-row sm:flex-wrap sm:justify-end", className)}
     {...props}
   />
 );
@@ -118,7 +118,7 @@ const DialogTitle = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Title
     ref={ref}
-    className={cn("text-h2 font-semibold text-foreground", className)}
+    className={cn("text-h2 font-semibold text-foreground [overflow-wrap:anywhere]", className)}
     {...props}
   />
 ));

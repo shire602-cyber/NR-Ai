@@ -1516,16 +1516,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                     return (
                       <div
                         key={`${s.matchedType}-${s.matchedId}`}
-                        className="rounded-lg border bg-card p-3 cursor-pointer hover:border-primary/50 hover:bg-primary/5 transition-colors"
-                        onClick={() => {
-                          const id = selectedTransaction?.id;
-                          if (!id) return;
-                          startMatch({
-                            transactionId: id,
-                            matchedId: s.matchedId,
-                            matchedType: s.matchedType,
-                          });
-                        }}
+                        className="relative rounded-lg focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring border bg-card p-3 cursor-pointer hover:border-primary/50 hover:bg-primary/5 transition-colors"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-2 min-w-0">
@@ -1568,9 +1559,23 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                           </p>
                         )}
                         <div className="mt-2 flex justify-end">
-                          <Badge variant="outline" className="text-xs">
+                          <button
+                            type="button"
+                            aria-label={`${t["pageLabels.clickToMatch"]} · ${s.matchedDescription || s.matchedId} · ${s.matchedAmount != null ? formatCurrency(s.matchedAmount) : "—"}`}
+                            disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
+                            className="rounded-md border px-2 py-1 text-xs after:absolute after:inset-0 after:rounded-lg"
+                            onClick={() => {
+                              const id = selectedTransaction?.id;
+                              if (!id) return;
+                              startMatch({
+                                transactionId: id,
+                                matchedId: s.matchedId,
+                                matchedType: s.matchedType,
+                              });
+                            }}
+                          >
                             <T k="pageLabels.clickToMatch" />
-                          </Badge>
+                          </button>
                         </div>
                       </div>
                     );

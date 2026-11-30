@@ -23,12 +23,12 @@ export function Home({ base, locale, tr }: LegacySectionProps) {
       <AnnouncementBar {...section} />
       <Hero {...section} />
       <TrustChips {...section} />
-      <DeadlineFinder {...section} />
       <ProductTour {...section} />
-      <SavingsCalculator {...section} />
-      <SwitchStrip {...section} />
       <Showcase {...section} />
       <FirmsBand {...section} />
+      <DeadlineFinder {...section} />
+      <SavingsCalculator {...section} />
+      <SwitchStrip {...section} />
       <TrustSecurity {...section} />
       <Migration {...section} />
       <PricingSection {...section} tr={tr} />
