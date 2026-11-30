@@ -95,6 +95,9 @@ interface VatWorkpaperDetail {
   company: { id: string; name: string; trnVatNumber: string | null } | null;
   rows: VatWorkpaperRow[];
   totals: Record<string, number>;
+  engineBox14PayableTax?: number | null;
+  box14Difference?: number | null;
+  engineCompanyOnly?: boolean;
 }
 
 interface VatWorkpaperPanelProps {
@@ -502,6 +505,10 @@ export default function VatWorkpaperPanel({
   const outputVat = Number(totals.box8TotalVat ?? 0);
   const inputVat = Number(totals.box13RecoverableTax ?? totals.box11TotalVat ?? 0);
   const payableVat = Number(totals.box14PayableTax ?? 0);
+  // T-086: the workpaper's Box 14 is its own sum; the VAT 201 engine figure is shown beside it.
+  const engineBox14 = detail?.engineBox14PayableTax ?? null;
+  const box14Difference = detail?.box14Difference ?? null;
+  const box14Differs = box14Difference !== null && box14Difference !== 0;
   const outputAmount = Number(totals.box8TotalAmount ?? 0);
   const inputAmount = Number(totals.box11TotalAmount ?? 0);
 
@@ -723,6 +730,23 @@ export default function VatWorkpaperPanel({
               <T k="components.vwOutputShort" /> <Money amount={outputVat} /> ·{" "}
               <T k="components.vwInputShort" /> <Money amount={inputVat} />
             </p>
+            <p className="text-xs text-muted-foreground" data-testid="vat-workpaper-box14-compare">
+              <T k="components.vwWorkpaperBox14" />: <Money amount={payableVat} /> ·{" "}
+              <T k="components.vwEngineBox14" />:{" "}
+              {engineBox14 === null ? "-" : <Money amount={engineBox14} />}
+              {detail?.engineCompanyOnly && (
+                <>
+                  {" "}
+                  (<T k="components.vwEngineCompanyOnly" />)
+                </>
+              )}
+            </p>
+            {box14Differs && (
+              <p className="text-xs text-destructive" data-testid="vat-workpaper-box14-diff">
+                <T k="components.vwBox14Differs" />{" "}
+                <Money amount={Math.abs(box14Difference ?? 0)} />
+              </p>
+            )}
           </div>
         </div>
 

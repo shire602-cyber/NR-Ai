@@ -1444,6 +1444,14 @@ html[data-surface="app"].dark {
     animation-delay: 300ms;
   }
 
+  /* A load-error state (ErrorState, role="alert") is not page content rising in: it appears when
+     a query fails, usually while the entrance above is still running, and a half-faded message
+     reads as low contrast to a scanner (axe color-contrast 4.35 measured at 520 ms in). Show it
+     at full strength at once. */
+  .stagger-in > [role="alert"] {
+    animation: none;
+  }
+
   /* Slow drift for decorative orbs. */
   .drift {
     animation: drift 14s ease-in-out infinite alternate;

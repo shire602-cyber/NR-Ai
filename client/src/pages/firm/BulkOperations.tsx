@@ -92,6 +92,14 @@ interface VatQueueEntry {
   periodFrom?: string;
   periodTo?: string;
   vatGroupMember?: boolean;
+  groupRepresentative?: boolean;
+  partialGroupCoverage?: boolean;
+  doubleFiling?: boolean;
+  filedByGroup?: {
+    companyId: string | null;
+    companyName: string | null;
+    status: string | null;
+  } | null;
   totalSales: number | null;
   totalPurchases: number | null;
   vatPayable: number | null;
@@ -146,6 +154,10 @@ function VatStatusBadge({ status }: { status: string }) {
       label: t["firmOps.bulkVatPendingReview"],
       cls: "bg-info-subtle text-info border-info/30",
     },
+    ready: {
+      label: t["firmOps.bulkVatReady"],
+      cls: "bg-info-subtle text-info border-info/30",
+    },
     submitted: {
       label: t["firmOps.bulkVatSubmitted"],
       cls: "bg-warning-subtle text-warning border-warning/30",
@@ -161,6 +173,34 @@ function VatStatusBadge({ status }: { status: string }) {
   };
   const { label, cls } = map[status] ?? map.draft;
   return <Badge className={cls}>{label}</Badge>;
+}
+
+/**
+ * Status of a VAT queue row. A VAT group member whose group return is filed on the representative
+ * shows "filed by group" with the representative's name and its status for the same period (never
+ * the member's own "not started").
+ */
+export function VatQueueStatusCell({
+  entry,
+}: {
+  entry: Pick<VatQueueEntry, "status" | "filedByGroup">;
+}) {
+  const { t } = useTranslation();
+  const group = entry.filedByGroup;
+  if (!group) return <VatStatusBadge status={entry.status} />;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Badge className="bg-info-subtle text-info border-info/30">
+        {t["pages.vatQueueFiledByGroup"]}
+      </Badge>
+      {group.companyName !== null && (
+        <span className="text-xs text-muted-foreground">
+          {formatMessage(t["pages.vatQueueFiledByGroupOn"], { name: group.companyName })}
+        </span>
+      )}
+      {group.status !== null && <VatStatusBadge status={group.status} />}
+    </div>
+  );
 }
 
 function CheckItem({ ok, label }: { ok: boolean; label: string }) {
@@ -566,7 +606,19 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                           )}
                           {entry.vatGroupMember && (
                             <div className="text-xs font-medium text-warning">
-                              {t["pages.vatQueueGroupMember"]}
+                              {entry.groupRepresentative
+                                ? t["pages.vatQueueGroupRepresentative"]
+                                : t["pages.vatQueueGroupMember"]}
+                            </div>
+                          )}
+                          {entry.doubleFiling && (
+                            <div className="text-xs font-medium text-destructive">
+                              {t["pages.vatQueueDoubleFiling"]}
+                            </div>
+                          )}
+                          {entry.partialGroupCoverage && (
+                            <div className="text-xs font-medium text-warning">
+                              {t["pages.vatQueuePartialGroup"]}
                             </div>
                           )}
                         </TableCell>
@@ -600,7 +652,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                           )}
                         </TableCell>
                         <TableCell>
-                          <VatStatusBadge status={entry.status} />
+                          <VatQueueStatusCell entry={entry} />
                         </TableCell>
                       </TableRow>
                     ))}

@@ -238,6 +238,7 @@
   "firmOps.confirmAction": "تأكيد: {action}",
   "firmOps.bulkVatDraft": "مسودة",
   "firmOps.bulkVatPendingReview": "بانتظار المراجعة",
+  "firmOps.bulkVatReady": "جاهز للتقديم",
   "firmOps.bulkVatSubmitted": "مُقدَّم",
   "firmOps.bulkVatFiled": "تم تقديم الإقرار",
   "firmOps.bulkVatNotStarted": "لم يبدأ",

@@ -267,6 +267,56 @@ on the migrated schema. Treat it as unverified. The data-preserving rollback is 
 7. 0090 flagged the seeded defects exactly: 3 unbalanced entries and 1 duplicate reversal. They are
    findings, not repairs.
 
+## CI rehearsal through the current head (0168)
+
+Recorded 2026-11-30 from CI evidence only. Nothing in this section was run on a workstation or on a
+production snapshot.
+
+| Item   | Value                                                                                                                                                                                                |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Run    | [46337610482](https://github.com/shire602-cyber/NR-Ai/actions/runs/46337610482) (`ci.yml`, push to `claude/eloquent-maxwell-kjxxjc`)                                                                 |
+| Job    | 141582476004, "DB harness · route matrix · concurrency · soak (real Postgres 16)", conclusion `success`                                                                                              |
+| Commit | `ad97291a3dc8e6d2e86fa13038acee5fd59c8984` (the job's `head_sha`); it contains `migrations/0168_b3_migration_factory.sql`, and 0168 is the last entry in `migrations/meta/_journal.json` at that sha |
+| Step   | "Migration rehearsal (disposable Postgres 16)", `npm run test:migration-rehearsal` (`node --test tests/migration-rehearsal.test.mjs`), 2026-11-30 02:13:06Z to 02:13:52Z                             |
+
+What the job log shows for that step (TAP output):
+
+```
+> node --test tests/migration-rehearsal.test.mjs
+ok 1 - rejects a database argument before provisioning PostgreSQL        (duration_ms: 269.187)
+ok 2 - rehearses the journal and rollback entirely on disposable PostgreSQL  (duration_ms: 44853.183594)
+# tests 2
+# pass 2
+# fail 0
+```
+
+The log prints only the TAP result. The driver's own stdout (per-file apply lines, "Ordered SQL
+replay N files N ms", "Tracked rerun historical_upgrade N ms") is captured by the test and is not
+echoed, so this record has no per-migration timings or per-file results. Read nothing into it
+beyond the two passing subtests and their durations.
+
+What a pass means: test 2 fails unless the driver (`scripts/rehearsal/run.mjs`) exits 0 and its
+stdout matches every assertion in `tests/migration-rehearsal.test.mjs`. The driver reads
+`migrations/meta/_journal.json` from the checked-out sha, so at `ad97291a` the clean ledger it
+applies "in journal order" runs through 0168. The assertions cover, among others: clean ledger
+against file hashes, backup restore, the 0097 tenant guards, ordered SQL replay and a tracked rerun
+(a second pass over an already migrated database), transaction rollback at 0134, rollback restore,
+seeded preservation and backfills, and base-to-head upgrade paths. The same job also ran
+`npm run test:db` (274 files, 2379 passed, 1 expected fail, 1 skipped).
+
+What it does not cover:
+
+- It runs on a fresh CI Postgres 16 service with synthetic seed data. It is **not** a restored
+  production snapshot, so it cannot show how the migrations behave on real row shapes, volumes (for
+  example the `audit_logs` size that governs 0109) or lock times.
+- It does not measure production timings and does not replace the verified backup and restore in
+  DEPLOY-RUNBOOK.md section 1.
+- The log has no per-migration evidence for 0168 beyond the whole-journal pass.
+
+**The owner's snapshot rehearsal (DEPLOY-RUNBOOK.md section 2) is still required.** This record does
+not tick that checklist item; the first production migrate stays unrehearsed until `rehearse.sh`
+has run on a restored production dump (see below).
+
 ## Re-run on the real snapshot
 
 Build the candidate with `npm run build` and follow the disposable-cluster setup in

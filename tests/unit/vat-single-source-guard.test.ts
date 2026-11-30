@@ -25,7 +25,7 @@ const AGGREGATE_VAT = new RegExp(
   String.raw`(?:\bsum\s*\(|\.reduce\s*\(|\bsumFils\s*\()[^;]{0,160}?${VAT_COLUMN}`,
   "gi"
 );
-const PAYABLE_NAME = String.raw`\b(?:netPayable|net_payable|vatNet\w*|netVat\w*|net_vat\w*|vatPayable|vat_payable|vatDue)\b`;
+const PAYABLE_NAME = String.raw`\b(?:netPayable|net_payable|vatNet\w*|netVat\w*|net_vat\w*|vatPayable|vat_payable|vatDue|box14\w*|payableTax)\b`;
 const PAYABLE_COMPUTED = new RegExp(
   String.raw`${PAYABLE_NAME}\s*(?:[-+]=|[:=]\s*[^;\n]*?(?:\s-\s|Math\.max|\.reduce\(|\bsum\())`,
   "i"
@@ -72,41 +72,83 @@ function scanServer(): Map<string, string[]> {
   return found;
 }
 
-/** Legitimate matches: the figure is not a VAT payable / VAT due. File plus reason. */
-const ALLOWED: Record<string, string> = {
-  "server/services/bill-posting.service.ts":
-    "Sums a bill's line VAT to build the posting legs and the vendor payable (subtotal only); no VAT-due figure.",
-  "server/services/invoice-posting.service.ts":
-    "Sums an invoice's line VAT (and a credit note's against its original) to build posting legs; no VAT-due figure.",
-  "server/services/debit-note-vat.ts":
-    "Splits one debit note's own line VAT into recoverable and non-recoverable shares; a document split, not a return.",
-  "server/services/firm-value-ops.service.ts":
-    "Evidence-pack counts and gross spend (output/input VAT 'represented'); the payable it shows is the stored vat_returns.payableTax.",
-  "server/routes/analytics.routes.ts":
-    "Gross spend per category (amount + VAT) for the analytics chart; not a VAT figure.",
-  "server/services/customer-deposits.service.ts":
-    "Sums VAT already reversed on one customer credit's allocations to split a deposit; ledger-side deposit accounting.",
-  "server/services/document-totals.service.ts":
-    "Computes an invoice/bill/receipt document's own header VAT from its lines; the engine reads these documents, not the reverse.",
-  "server/services/receipt-posting.service.ts":
-    "Validates that a receipt's VAT components add up to its header VAT before posting; no payable figure.",
-  "server/routes/receipts.routes.ts":
-    "Receipt header totals from the receipt's own lines on save; no payable figure.",
-  "server/services/pdf-receipt.service.ts":
-    "Footer totals of the exported receipts list (subtotal, VAT, amount); a list total, not a VAT due.",
-  "server/services/vat-workpaper-export.service.ts":
-    "Totals row of the workpaper export over approved rows, the same rows that feed the engine; not the Box 14 figure.",
-  "server/services/dashboard-stats.service.ts":
-    "Ledger widget: nets the VAT control-account balances (source 'ledger'); a balance read, not the VAT 201 return. PM to decide whether it should read the engine.",
-  "server/services/cashflow-forecast.service.ts":
-    "Cash forecast item from the current VAT account balance in the ledger; a balance read, not a return figure.",
+type Allowance = { reason: string; hits: RegExp[] };
+
+/**
+ * Legitimate matches: the figure is not a VAT payable / VAT due. Each file gives a reason and the
+ * hit patterns it may match; a scanner hit in that file matching none of them fails the test, so
+ * a payable computation cannot hide in a file that is allowed for an unrelated aggregate.
+ */
+const ALLOWED: Record<string, Allowance> = {
+  "server/services/bill-posting.service.ts": {
+    reason:
+      "Sums a bill's line VAT to build the posting legs and the vendor payable (subtotal only); no VAT-due figure.",
+    hits: [/^aggregate: /],
+  },
+  "server/services/invoice-posting.service.ts": {
+    reason:
+      "Sums an invoice's line VAT (and a credit note's against its original) to build posting legs; no VAT-due figure.",
+    hits: [/^aggregate: /],
+  },
+  "server/services/debit-note-vat.ts": {
+    reason:
+      "Splits one debit note's own line VAT into recoverable and non-recoverable shares; a document split, not a return.",
+    hits: [/^aggregate: /],
+  },
+  "server/services/firm-value-ops.service.ts": {
+    reason:
+      "Evidence-pack counts and gross spend (output/input VAT 'represented'); the payable it shows is the stored vat_returns.payableTax.",
+    hits: [/^aggregate: /],
+  },
+  "server/services/evidence-center.service.ts": {
+    reason:
+      "T-083: only the gross purchase-evidence spend (receipt amount + VAT) is an allowed aggregate. Net VAT payable and refund exposure come from computeVat201 (Box 14, fils) and are null when the engine cannot compute the period. The refund line is max(0, -Box 14), read from the engine figure.",
+    hits: [
+      /^aggregate: \.reduce\( \(sum: number, receipt: AnyRecord\)/,
+      /^payable: box14Fils === null \? null : Math\.max\(0, toMoney\(-box14Fils \/ 100\)\);$/,
+    ],
+  },
+  "server/routes/analytics.routes.ts": {
+    reason: "Gross spend per category (amount + VAT) for the analytics chart; not a VAT figure.",
+    hits: [/^aggregate: /],
+  },
+  "server/services/customer-deposits.service.ts": {
+    reason:
+      "Sums VAT already reversed on one customer credit's allocations to split a deposit; ledger-side deposit accounting.",
+    hits: [/^aggregate: /],
+  },
+  "server/services/document-totals.service.ts": {
+    reason:
+      "Computes an invoice/bill/receipt document's own header VAT from its lines; the engine reads these documents, not the reverse.",
+    hits: [/^aggregate: /],
+  },
+  "server/services/receipt-posting.service.ts": {
+    reason:
+      "Validates that a receipt's VAT components add up to its header VAT before posting; no payable figure.",
+    hits: [/^aggregate: /],
+  },
+  "server/routes/receipts.routes.ts": {
+    reason: "Receipt header totals from the receipt's own lines on save; no payable figure.",
+    hits: [/^aggregate: /],
+  },
+  "server/services/pdf-receipt.service.ts": {
+    reason:
+      "Footer totals of the exported receipts list (subtotal, VAT, amount); a list total, not a VAT due.",
+    hits: [/^aggregate: /],
+  },
+  "server/services/vat-workpaper-export.service.ts": {
+    reason:
+      "Totals row of the workpaper export over approved rows, the same rows that feed the engine; not the Box 14 figure.",
+    hits: [/^aggregate: /],
+  },
+  "server/services/firm-vat-workspace.service.ts": {
+    reason: "reconciliation sum shown beside the engine figure",
+    hits: [/^payable: box14Difference: filsToNumber\(workpaperFils - engineFils\),$/],
+  },
 };
 
-/** Real violations found by T-060. Fix each one and delete the entry; never add to this list. */
-const KNOWN_FINDINGS: Record<string, string> = {
-  "server/services/evidence-center.service.ts":
-    "FINDING: vatNetPayable falls back to vatOutputVat - vatInputVat when the engine's box14PayableTax is absent, and refundExposure re-derives a refund from output/input. Read the engine figure only (pm-tax).",
-};
+/** Real violations. Fix each one and delete the entry; never add to this list without a reason. */
+const KNOWN_FINDINGS: Record<string, string> = {};
 
 describe("VAT single source guard (T-060)", () => {
   const found = scanServer();
@@ -120,6 +162,16 @@ describe("VAT single source guard (T-060)", () => {
       "VAT 201 comes only from computeVat201 (server/tax/vat-engine.ts). Read the engine, or " +
         "add the file to ALLOWED with a reason if it is not a payable or VAT-due figure."
     ).toEqual([]);
+  });
+
+  it("allowed files match only their allowed hit patterns", () => {
+    const stray: string[] = [];
+    for (const [file, allowance] of Object.entries(ALLOWED)) {
+      for (const hit of found.get(file) ?? []) {
+        if (!allowance.hits.some((re) => re.test(hit))) stray.push(`${file}\n    ${hit}`);
+      }
+    }
+    expect(stray, "these hits are not covered by the file's allowed patterns").toEqual([]);
   });
 
   it("has no stale entries in ALLOWED or KNOWN_FINDINGS", () => {

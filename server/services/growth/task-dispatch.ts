@@ -12,14 +12,15 @@
 //      Sunday (UAE weekend). Configurable: GROWTH_QUIET_HOURS="HH:MM-HH:MM", GROWTH_QUIET_WEEKENDS.
 //   3. DUPLICATE_DISPATCH      this business key was already dispatched on this channel.
 //   4. RECIPIENT_SUPPRESSED    C1 isSuppressed() for the recipient (the single suppression gate).
-//   5. Operator outbound limits: none exist in the codebase today (searched server/ and shared/ for
-//      outbound/daily-cap/send-limit settings: only the outbox retry/dead-letter policy and the public
-//      enquiry rate limit exist, neither is an operator send cap). Gap: documented, not invented.
+//   5. DAILY_CAP_REACHED       operator send cap per Dubai calendar day, counted globally across the platform and all channels, env
+//      GROWTH_DAILY_SEND_CAP, default 0 = nothing goes out until an operator raises it (malformed or
+//      negative values also mean 0). Counts `dispatched` events since Dubai midnight. A capped task is
+//      only blocked (stays pending, a `dispatch_blocked` event records the reason); it is never failed.
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { db } from "../../db";
 import { growthTaskEvents, growthTasks, type GrowthTask } from "../../../shared/schema";
-import { dubaiParts, isUaeWeekend } from "./dubai-time";
+import { dubaiDayRange, dubaiParts, isUaeWeekend } from "./dubai-time";
 import { isSuppressed, type ContactRef } from "./prospect-suppression";
 
 export const DISPATCH_CHANNELS = ["email", "whatsapp", "sms"] as const;
@@ -29,7 +30,8 @@ export type DispatchBlockCode =
   | "SENDING_NOT_AUTHORIZED"
   | "QUIET_HOURS"
   | "DUPLICATE_DISPATCH"
-  | "RECIPIENT_SUPPRESSED";
+  | "RECIPIENT_SUPPRESSED"
+  | "DAILY_CAP_REACHED";
 
 export type DispatchDecision =
   | { allowed: true }
@@ -41,6 +43,8 @@ export interface DispatchConfig {
   quietStartMin: number;
   quietEndMin: number;
   quietWeekends: boolean;
+  /** Max dispatches per Dubai calendar day, all channels. 0 (default) blocks every send. */
+  dailySendCap: number;
 }
 
 export const DEFAULT_QUIET_START = "21:00";
@@ -49,6 +53,12 @@ export const DEFAULT_QUIET_END = "08:00";
 function parseHm(v: string): number | null {
   const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(v.trim());
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+}
+
+/** A non-negative integer, otherwise 0 (the safe default: nothing goes out). */
+export function parseSendCap(v: string | undefined): number {
+  const t = (v ?? "").trim();
+  return /^\d{1,9}$/.test(t) ? Number(t) : 0;
 }
 
 /** Reads the env; any malformed value falls back to the safe default (nothing authorized, quiet). */
@@ -73,6 +83,7 @@ export function readDispatchConfig(
     quietStartMin: start as number,
     quietEndMin: end as number,
     quietWeekends: (env.GROWTH_QUIET_WEEKENDS ?? "true").toLowerCase() !== "false",
+    dailySendCap: parseSendCap(env.GROWTH_DAILY_SEND_CAP),
   };
 }
 
@@ -129,7 +140,32 @@ export async function canDispatch(
       reason: "The recipient opted out or is suppressed.",
     };
   }
+  const cap = cfg.dailySendCap;
+  if (cap <= 0) return capBlock(cap);
+  const { start, end } = dubaiDayRange(now);
+  const [row] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(growthTaskEvents)
+    .where(
+      and(
+        eq(growthTaskEvents.eventType, "dispatched"),
+        gte(growthTaskEvents.occurredAt, start),
+        lt(growthTaskEvents.occurredAt, end)
+      )
+    );
+  if ((row?.n ?? 0) >= cap) return capBlock(cap);
   return { allowed: true };
+}
+
+function capBlock(cap: number): DispatchDecision {
+  return {
+    allowed: false,
+    code: "DAILY_CAP_REACHED",
+    reason:
+      cap <= 0
+        ? "Daily send cap is 0; an operator must raise GROWTH_DAILY_SEND_CAP before anything is sent. Task stays pending."
+        : `Daily send cap of ${cap} reached; task stays pending until the next Dubai day or a higher cap.`,
+  };
 }
 
 /**

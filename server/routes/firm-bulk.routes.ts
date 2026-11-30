@@ -19,14 +19,27 @@ import {
   prepareJournalImport,
   resolveBulkPeriod,
   resolveBulkTargets,
-  vatGroupMemberIds,
+  vatGroupMembership,
+  createVatClosureReader,
+  doubleFilingGroupOwners,
+  groupCoverageForPeriod,
+  representativePeriodScope,
+  type RepPeriodScope,
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
+import { listAccessibleClientIds } from "../services/firm/scope";
+import type { VerifiedVatGroup } from "../ledger/vat-group-scope";
+import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
+import { eq, and, or, inArray, count, sum, max, desc, gte, lt } from "drizzle-orm";
+import {
+  activeVatReturnFilter,
+  effectiveVatFilingStatus,
+  vatFilingVersionOrder,
+} from "../tax/vat-filing-filter";
 import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
@@ -345,6 +358,14 @@ router.post(
 
 const VAT_QUEUE_CONCURRENCY = 5;
 
+/** How far a return has progressed, to pick the less advanced of two. */
+function statusRank(status: string): number {
+  if (["filed", "paid", "accepted"].includes(status)) return 3;
+  if (status === "submitted") return 2;
+  if (["pending_review", "ready"].includes(status)) return 1;
+  return 0;
+}
+
 /** Maps `items` with at most `limit` workers in flight, keeping input order. */
 async function mapWithConcurrency<T, R>(
   items: readonly T[],
@@ -382,35 +403,199 @@ router.post(
     // for its own current VAT period (T-068); a requested period applies to every company.
     const now = new Date();
     const requested = scope.period ? resolveBulkPeriod(scope.period) : null;
-    const groupMembers = await vatGroupMemberIds(clientCompanies.map((c) => c.id));
+    const groupMembers = await vatGroupMembership(clientCompanies.map((c) => c.id));
+    // The representative's row aggregates its group (computeVat201 includeGroup), which reads the
+    // member ledgers even outside targetIds; only that aggregate is returned, the same one the
+    // representative's own VAT return shows under recorded member authority. Membership for a
+    // period is decided once per representative and period (representativePeriodScope): the group
+    // frozen on its closed return(s), or today's group while the period is open, on both the
+    // representative's figure and the members' exclusion.
+    // A group return is filed on the company that owns it (read from the return the filing-scope
+    // seam attributed, not from today's membership): name it only when the firm may see that
+    // company (tenancy) and the caller passes its own MFA requirement, which the handler applied
+    // to the targets above but not to this company read outside them.
+    const accessible = new Set(await listAccessibleClientIds(firmContextOf(res)));
+    const nameLookups = new Map<string, Promise<string | undefined>>();
+    const visibleName = (id: string) => {
+      let lookup = nameLookups.get(id);
+      if (!lookup) {
+        lookup = (async () => {
+          if (!accessible.has(id)) return undefined;
+          if (req.user!.isAdmin !== true && (await firmMfaRequirement([id], req.user!.id))) {
+            return undefined;
+          }
+          const [c] = await db
+            .select({ name: companies.name })
+            .from(companies)
+            .where(eq(companies.id, id));
+          return c?.name;
+        })();
+        nameLookups.set(id, lookup);
+      }
+      return lookup;
+    };
+    const targetSet = new Set(clientCompanies.map((c) => c.id));
+    const scopeLookups = new Map<string, Promise<RepPeriodScope>>();
+    const repScopeFor = (repId: string, p: { from: string; to: string }) => {
+      const key = `${repId}|${p.from}|${p.to}`;
+      let lookup = scopeLookups.get(key);
+      if (!lookup) {
+        lookup = (async (): Promise<RepPeriodScope> => {
+          // A representative outside the targets is read only for this decision, and only when
+          // the caller may see it (tenancy + MFA, as for the name); otherwise members stay out.
+          if (!targetSet.has(repId) && (await visibleName(repId)) === undefined) {
+            return { kind: "uncertain" };
+          }
+          return representativePeriodScope(repId, p);
+        })();
+        scopeLookups.set(key, lookup);
+      }
+      return lookup;
+    };
+    // One closure read per company and period (T-100), shared by the coverage attribution and the
+    // double-filing check; the owners are cached too (T-098), so the member's own row and the
+    // representative's check of that member share them.
+    const closuresFor = createVatClosureReader();
+    const ownerLookups = new Map<string, Promise<Set<string>>>();
+    const groupOwnersFor = (companyId: string, p: { from: string; to: string }) => {
+      const key = `${companyId.toLowerCase()}|${p.from}|${p.to}`;
+      let lookup = ownerLookups.get(key);
+      if (!lookup) {
+        lookup = (async () =>
+          doubleFilingGroupOwners(companyId, p, await closuresFor(companyId, p)))();
+        ownerLookups.set(key, lookup);
+      }
+      return lookup;
+    };
+    const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+    const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
+    // The return for exactly this period (none = "not started").
+    // With `returnId` only that return's chain counts (the attributed return or its amendment),
+    // so another active return of the same company and period cannot lend its status.
+    const returnStatusFor = async (
+      companyId: string,
+      p: { from: string; to: string },
+      returnId?: string
+    ) => {
+      const [r] = await db
+        .select({ status: effectiveVatFilingStatus })
+        .from(vatReturns)
+        .where(
+          and(
+            eq(vatReturns.companyId, companyId),
+            gte(vatReturns.periodStart, dayStart(p.from)),
+            lt(vatReturns.periodStart, nextDay(p.from)),
+            gte(vatReturns.periodEnd, dayStart(p.to)),
+            lt(vatReturns.periodEnd, nextDay(p.to)),
+            // An open amendment must not turn the filed return into "Draft"/"amended": the
+            // predecessor stands for the filing until the amendment is filed (as firm/shared.ts).
+            activeVatReturnFilter,
+            returnId
+              ? or(eq(vatReturns.id, returnId), eq(vatReturns.amendsReturnId, returnId))
+              : undefined
+          )
+        )
+        .orderBy(...vatFilingVersionOrder)
+        .limit(1);
+      return r?.status;
+    };
 
     const queue = await mapWithConcurrency(
       clientCompanies,
       VAT_QUEUE_CONCURRENCY,
       async (company) => {
-        // The return for exactly this row's period (resolved first); none = "not started".
         const p = resolveVatQueuePeriod(company, requested, now);
-        const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
-        const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
-        const [periodVat] = await db
-          .select({ status: vatReturns.status })
-          .from(vatReturns)
-          .where(
-            and(
-              eq(vatReturns.companyId, company.id),
-              gte(vatReturns.periodStart, dayStart(p.from)),
-              lt(vatReturns.periodStart, nextDay(p.from)),
-              gte(vatReturns.periodEnd, dayStart(p.to)),
-              lt(vatReturns.periodEnd, nextDay(p.to))
-            )
-          )
-          .orderBy(desc(vatReturns.createdAt))
-          .limit(1);
+        const membership = groupMembers.get(company.id);
+        // "Filed by group" for every row (also a company that has left the group or is now a
+        // representative) when the filing-scope seam (the posting lock's evidence: a return whose
+        // frozen group scope lists this company, drafts only under member authority) attributes
+        // the WHOLE period to group returns. The attributed return's company, name and effective
+        // status are shown; one the caller may not see yields the nameless state. A period with a
+        // middle gap (no group return for part of it) is not filed by group, not a partial claim:
+        // showing the least advanced status would read as a complete group filing.
+        let filedByGroup: {
+          companyId: string | null;
+          companyName: string | null;
+          status: string | null;
+        } | null = null;
+        // One attribution read per row (T-085); also says whether the period is only partly
+        // carried by a group return, which keeps its standalone figure out of the totals.
+        const { covering, partial } = await groupCoverageForPeriod(
+          company.id,
+          p,
+          await closuresFor(company.id, p)
+        );
+        if (covering) {
+          // With several returns the least advanced one is shown.
+          let lowest: { companyId: string; companyName: string; status: string } | null = null;
+          let visible = true;
+          for (const r of covering) {
+            const name = await visibleName(r.companyId);
+            const status =
+              name === undefined ? undefined : await returnStatusFor(r.companyId, r, r.returnId);
+            if (name === undefined || status === undefined) {
+              visible = false;
+              break;
+            }
+            if (!lowest || statusRank(status) < statusRank(lowest.status)) {
+              lowest = { companyId: r.companyId, companyName: name, status };
+            }
+          }
+          filedByGroup =
+            visible && lowest ? lowest : { companyId: null, companyName: null, status: null };
+        }
+        // One scope rule per representative and period decides the representative's group
+        // figure and which members are kept out.
+        const isRep = membership?.representativeId === company.id;
+        const scope: RepPeriodScope = membership
+          ? await repScopeFor(membership.representativeId, p)
+          : { kind: "open" };
+        let vatGroupMember = membership !== undefined;
+        let asRepresentative = false;
+        let filingVatGroup: VerifiedVatGroup | null | undefined;
+        if (scope.kind === "open") {
+          asRepresentative = isRep;
+        } else if (scope.kind === "frozen") {
+          const inScope = scope.group?.memberIds.includes(company.id.toLowerCase()) ?? false;
+          // A company the frozen scope does not list (it filed on its own, or joined later) is
+          // counted standalone; a representative that filed standalone is its own row.
+          vatGroupMember = inScope;
+          if (isRep && inScope) {
+            asRepresentative = true;
+            filingVatGroup = scope.group;
+          }
+        }
+        // A row another group's return carries, or only partly carries, is never the group row.
+        if (covering || partial) asRepresentative = false;
+        // T-098: a contradictory double filing (the company's own closed return AND an authorised
+        // group return listing it, same days) flags this row. The representative's row is flagged
+        // when a member its frozen scope lists is in that state; a member read outside the targets
+        // goes through the same tenancy + MFA gate as the names.
+        let doubleFiling = (await groupOwnersFor(company.id, p)).size > 0;
+        if (!doubleFiling && asRepresentative && scope.kind === "frozen" && scope.group) {
+          const repKey = company.id.toLowerCase();
+          for (const memberId of scope.group.memberIds) {
+            if (memberId === repKey) continue;
+            // Known limit (T-100): a conflicting member the caller may not see (tenancy or MFA) is
+            // skipped, so the contradiction is silent for that caller. Deliberate: flagging it
+            // would reveal that the hidden company has filed its own return.
+            if (!targetSet.has(memberId) && (await visibleName(memberId)) === undefined) continue;
+            if ((await groupOwnersFor(memberId, p)).has(repKey)) {
+              doubleFiling = true;
+              break;
+            }
+          }
+        }
         return buildVatQueueRow(company, {
           requested,
           now,
-          periodStatus: periodVat?.status,
-          vatGroupMember: groupMembers.has(company.id),
+          periodStatus: await returnStatusFor(company.id, p),
+          vatGroupMember,
+          groupRepresentative: asRepresentative,
+          filingVatGroup,
+          partialGroupCoverage: partial,
+          doubleFiling,
+          filedByGroup,
           onError: (err) =>
             log.error(
               { companyId: company.id, err: errorMessage(err) },
