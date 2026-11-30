@@ -629,9 +629,17 @@ export const VALUE_OPS_TEMPLATES: readonly CopyTemplate[] = [
     "valueOps.cfo.receivables",
     "Open receivables stand at AED {open}, with AED {overdue} overdue."
   ),
+  T(
+    "valueOps.cfo.receivablesUnknown",
+    "Open receivables cannot be stated in AED: this client has no exchange rate to AED."
+  ),
   T("valueOps.cfo.vat", "Latest VAT return is {status} with AED {amount} payable."),
   T("valueOps.cfo.noVat", "No VAT return is currently available for this client."),
   T("valueOps.cfo.collect", "Prioritize collections on AED {amount} overdue AR."),
+  T(
+    "valueOps.cfo.collectUnknown",
+    "Prioritize collections on overdue AR (amount unknown: no exchange rate to AED)."
+  ),
   T("valueOps.cfo.reviewVat", "Review VAT return due {date}."),
   T(
     "valueOps.cfo.requestDocs",
@@ -868,6 +876,10 @@ export const FIRM_TEMPLATES: readonly CopyTemplate[] = [
   T(
     "firm.growth.serviceAr.reason",
     "{client} has {n} overdue invoice(s) and AED {amount} open AR."
+  ),
+  T(
+    "firm.growth.serviceAr.reasonUnknown",
+    "{client} has {n} overdue invoice(s); the open AR amount is unknown (no exchange rate to AED)."
   ),
   T("firm.growth.cleanup.title", "Bill cleanup work"),
   T(
