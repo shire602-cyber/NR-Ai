@@ -147,6 +147,8 @@ export async function auditCtReturn(
 /**
  * Conditional update: only applies while the row is still in one of `from`.
  * Returns the updated row or throws 409 when it lost a race / wrong state.
+ * With `tx` the caller must have scoped the row already: the pre-check is skipped, so a missing id
+ * or another company's id also answers 409 CT_RETURN_CONFLICT (not 404).
  */
 export async function updateIfStatus(
   id: string,
@@ -331,7 +333,7 @@ async function postProvisionTrueUp(
   const { expense, payable } = plan.accounts;
   const periodEnd = uaeIsoDate(ctReturn.taxPeriodEnd);
   const date = plan.periodLocked ? plan.filedOn : periodEnd;
-  const refile = await refileCount(tx, ctReturn);
+  const idempotencyKey = await provisionKey(tx, ctReturn, "trueup");
   const what: ProvisionKind = delta > 0 ? "UnderProvision" : "OverProvision";
   const result = await postJournal(
     {
@@ -343,7 +345,7 @@ async function postProvisionTrueUp(
       }),
       source: CT_PROVISION_SOURCE,
       sourceId: ctReturn.id,
-      idempotencyKey: `ct-return:${ctReturn.id}:trueup${refile > 0 ? `:refile-${refile}` : ""}`,
+      idempotencyKey,
       status: "posted",
       lines: provisionLines(expense.id, payable.id, delta, what),
     },
@@ -360,18 +362,30 @@ interface FilingProvisionPlan {
 }
 
 /**
- * How many provisions this return has had reversed (unfile / amend). Derived inside the filing
- * transaction from journal rows, so it cannot drift from an audit row that failed to write
- * (T-148): the next posting always gets a key no earlier entry used.
+ * Idempotency key for this filing's provision (or true-up), chosen inside the filing transaction
+ * (T-148). It starts from the number of provisions this return has had reversed and moves up
+ * until no journal entry of the company holds the key: postJournal replays any entry holding a
+ * key, live or reversed, so a key an earlier scheme used must never be handed out again.
  */
-async function refileCount(tx: LedgerTx, ctReturn: CorporateTaxReturn): Promise<number> {
+async function provisionKey(
+  tx: LedgerTx,
+  ctReturn: CorporateTaxReturn,
+  kind: "provision" | "trueup"
+): Promise<string> {
   const res = await tx.execute(
     sql`SELECT count(*)::int AS n FROM journal_entries
          WHERE company_id = ${ctReturn.companyId} AND source = ${CT_PROVISION_SOURCE}
            AND source_id = ${ctReturn.id} AND entry_kind <> 'reversal'
            AND reversed_by_entry_id IS NOT NULL`
   );
-  return Number(execRows(res)[0]?.n ?? 0);
+  for (let n = Number(execRows(res)[0]?.n ?? 0); ; n++) {
+    const key = `ct-return:${ctReturn.id}:${kind}${n > 0 ? `:refile-${n}` : ""}`;
+    const taken = await tx.execute(
+      sql`SELECT 1 FROM journal_entries
+           WHERE company_id = ${ctReturn.companyId} AND idempotency_key = ${key} LIMIT 1`
+    );
+    if (execRows(taken).length === 0) return key;
+  }
 }
 
 /**
@@ -497,7 +511,7 @@ async function postProvision(
   const { expense, payable } = plan.accounts;
   const periodEnd = uaeIsoDate(ctReturn.taxPeriodEnd);
   // A return marked not filed had its provision reversed; re-filing posts a fresh one.
-  const refile = await refileCount(tx, ctReturn);
+  const idempotencyKey = await provisionKey(tx, ctReturn, "provision");
   const result = await postJournal(
     {
       companyId: ctReturn.companyId,
@@ -508,7 +522,7 @@ async function postProvision(
       }),
       source: CT_PROVISION_SOURCE,
       sourceId: ctReturn.id,
-      idempotencyKey: `ct-return:${ctReturn.id}:provision${refile > 0 ? `:refile-${refile}` : ""}`,
+      idempotencyKey,
       status: "posted",
       lines: [
         { accountId: expense.id, debitFils: fils, ...journalLine("ctExpense") },
@@ -617,6 +631,20 @@ export async function transitionCtReturn(
           },
           tx
         );
+        // The plan and hasAccrual come from the loaded row: an accrue or recompute that landed
+        // since (they keep the status) makes them stale, so refuse before posting (as T-142).
+        if (
+          (row.accrualEntryId ?? null) !== (ctReturn.accrualEntryId ?? null) ||
+          toFilsAed(row.accruedTax) !== toFilsAed(ctReturn.accruedTax) ||
+          toFilsAed(row.taxPayable) !== toFilsAed(ctReturn.taxPayable)
+        ) {
+          throw new DomainError(
+            "CT_RETURN_CONFLICT",
+            409,
+            undefined,
+            "The return changed; reload it"
+          );
+        }
         if (plan) {
           const entryId = hasAccrual
             ? await postProvisionTrueUp(row, userId, plan, req, tx)
@@ -765,7 +793,11 @@ export async function amendCtReturn(
   userId: string,
   reason: string,
   req?: Request
-): Promise<{ original: CorporateTaxReturn; amendment: CorporateTaxReturn }> {
+): Promise<{
+  original: CorporateTaxReturn;
+  amendment: CorporateTaxReturn;
+  recomputePending?: boolean;
+}> {
   assertTransition(ctReturnMachine, original.status, "amended");
   // T-148: the claim on the original, the copy, the reversal and both audit rows are one
   // transaction. The claim goes first (row lock, 409 for a stale caller). The recompute of the new
@@ -839,6 +871,13 @@ export async function amendCtReturn(
     return { amendedOriginal, amendmentId };
   });
   const draft = (await storage.getCorporateTaxReturn(created.amendmentId))!;
-  const amendment = (await recomputeAndSave(draft, userId, {}, req, "amendment_recompute")).return;
-  return { original: created.amendedOriginal, amendment };
+  try {
+    const amendment = (await recomputeAndSave(draft, userId, {}, req, "amendment_recompute"))
+      .return;
+    return { original: created.amendedOriginal, amendment };
+  } catch (err) {
+    // The amend is committed; do not answer 500 for a failed recompute of the new draft.
+    console.error("[corporate-tax] amendment recompute failed", created.amendmentId, err);
+    return { original: created.amendedOriginal, amendment: draft, recomputePending: true };
+  }
 }

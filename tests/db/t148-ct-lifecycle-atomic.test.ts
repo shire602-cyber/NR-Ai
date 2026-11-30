@@ -178,6 +178,44 @@ describe("T-148 corporate-tax lifecycle atomicity", () => {
     }
   });
 
+  it("[T-148] a key held by a reversed entry is never replayed: the filing posts a live provision", async () => {
+    const { t, id, base } = await setup("T148Taken");
+    const first = await file(t, base, "FTA-T148-K1");
+    expect((await t.as.post(`${base}/unfile`, { reason: "first" })).status).toBe(200);
+    // Under the old audit-count scheme the next key could already be held by a reversed entry.
+    const takenKey = `ct-return:${id}:provision:refile-1`;
+    await h.sql(`UPDATE journal_entries SET idempotency_key = $2 WHERE id = $1`, [first, takenKey]);
+
+    const second = await file(t, base, "FTA-T148-K2");
+    expect(second).not.toBe(first);
+    expect((await entryState(second)).reversed_by_entry_id).toBeNull();
+    const filed = await row(id);
+    expect(filed.provision_entry_id).toBe(second);
+    const tax = Math.round(Number(filed.tax_payable) * 100) / 100;
+    expect(await payableBalance(t.company.id, second)).toBeCloseTo(tax, 2);
+  });
+
+  it("[T-148] filing with a row loaded before an accrue gives 409 and posts nothing", async () => {
+    const { t, id, base } = await setup("T148StaleAccrue");
+    const { storage } = await import("../../server/storage");
+    const loaded = (await storage.getCorporateTaxReturn(id))!;
+    // accrue keeps the status (reviewed), so only the accrual columns tell the loaded row is stale.
+    expect((await t.as.post(`${base}/accrue`, {})).status).toBe(200);
+    const journalBefore = await journalState(t.company.id, id);
+
+    const { transitionCtReturn } = await import("../../server/services/corporate-tax/lifecycle");
+    await expect(
+      transitionCtReturn(
+        loaded,
+        { to: "filed", filingReference: "FTA-T148-ACC", postProvision: true },
+        t.user.id
+      )
+    ).rejects.toMatchObject({ code: "CT_RETURN_CONFLICT", statusCode: 409 });
+    expect((await row(id)).status).toBe("reviewed");
+    expect((await row(id)).provision_entry_id).toBeNull();
+    expect(await journalState(t.company.id, id)).toEqual(journalBefore);
+  });
+
   it("[T-148] a stale unfile gives 409 and reverses nothing", async () => {
     const { t, id, base } = await setup("T148StaleUnfile");
     const provisionId = await file(t, base, "FTA-T148-S1");
