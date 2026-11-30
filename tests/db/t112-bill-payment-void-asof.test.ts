@@ -4,13 +4,18 @@
  * when it is locked). Before the fix the row was always dated now(), so as-of A/P aging counted the
  * payment but not its reversal while GL 2010 had both, and aging disagreed with the GL.
  */
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
 import { dubaiIso } from "../helpers/dates";
 
 const h = useHarness();
-const daysAgo = (n: number) => dubaiIso(new Date(Date.now() - n * 86_400_000));
-const today = () => dubaiIso(new Date());
+// One clock reading per test, so a run that crosses Dubai midnight cannot see two different days.
+let nowMs = Date.now();
+beforeEach(() => {
+  nowMs = Date.now();
+});
+const daysAgo = (n: number) => dubaiIso(new Date(nowMs - n * 86_400_000));
+const today = () => dubaiIso(new Date(nowMs));
 
 /** GL 2010 credit balance (AED) over posted entries dated on or before `asOf`. */
 async function gl2010(t: Tenant, asOf: string): Promise<number> {
@@ -196,6 +201,18 @@ async function lockThrough(t: Tenant, date: string) {
   await lockPeriod(t.company.id, date, t.user.id, { lockType: "hard" });
 }
 
+/** Net debit minus credit (fils) of the company's posted lines on `code`. */
+async function netFils(t: Tenant, code: string): Promise<number> {
+  const [r] = await h.sql<{ n: string }>(
+    `SELECT COALESCE(SUM(ROUND(jl.debit * 100) - ROUND(jl.credit * 100)), 0)::bigint AS n
+       FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+       JOIN accounts a ON a.id = jl.account_id
+      WHERE je.company_id = $1 AND je.status = 'posted' AND a.code = $2`,
+    [t.company.id, code]
+  );
+  return Number(r.n);
+}
+
 describe("T-123 vendor prepayment application void as-of consistency", () => {
   for (const locked of [false, true]) {
     it(`${locked ? "locked" : "open"} period: aging ties to GL 2010 before the application, between it and the void, and today`, async () => {
@@ -262,7 +279,8 @@ describe("T-123 vendor credit (debit note) application void as-of consistency", 
     it(`foreign-currency credit with a bill_credit_fx journal, ${locked ? "locked" : "open"} period: aging less unapplied credits ties to GL 2010 at every as-of`, async () => {
       const t = await h.createTenant();
       // Bill USD 1,000 @ 3.6725 = AED 3,672.50; note USD 600 @ 3.70 = AED 2,220.
-      // Applying USD 400: bill side 1,469.00 vs note side 1,480.00 -> AED 11.00 FX gain journal.
+      // Applying USD 400: bill side 1,469.00 vs note side 1,480.00 -> AED 11.00 FX loss journal
+      // (Dr FX loss 5140 / Cr A/P 2010).
       const billId = await approvedBill(t, `T123-FX-${locked ? "LOCK" : "OPEN"}`, {
         currency: "USD",
         exchange_rate: "3.6725",
@@ -283,6 +301,17 @@ describe("T-123 vendor credit (debit note) application void as-of consistency", 
       if (locked) await lockThrough(t, daysAgo(35));
       await voidApplication(t, billId, paymentId);
       expect(await reversalRowDate(billId, paymentId)).toBe(locked ? today() : daysAgo(40));
+      // The void's own journal carries the same date as the row, and the FX legs net to zero.
+      const [voidJe] = await h.sql<{ d: string }>(
+        `SELECT to_char(date, 'YYYY-MM-DD') AS d FROM journal_entries
+          WHERE company_id = $1 AND source = 'bill_payment_void' AND source_id = $2
+            AND entry_kind = 'reversal'`,
+        [t.company.id, paymentId]
+      );
+      expect(voidJe.d).toBe(locked ? today() : daysAgo(40));
+      for (const code of ["4090", "5140"]) {
+        expect(await netFils(t, code), `account ${code} nets to zero after the void`).toBe(0);
+      }
 
       // After the note, before its application: bill open USD 1,000, note unapplied USD 600.
       expect(await expectApTie(t, daysAgo(42))).toMatchObject({ gl: 1452.5, unapplied: 2220 });
@@ -324,6 +353,9 @@ describe("T-123 vendor credit (debit note) application void as-of consistency", 
       [t.company.id, paymentId]
     );
     expect(Number(post.n)).toBe(0);
+    for (const code of ["4090", "5140"]) {
+      expect(await netFils(t, code), `account ${code} stays at zero`).toBe(0);
+    }
     expect(await reversalRowDate(billId, paymentId)).toBe(today());
 
     // The application is still counted before today; today it is netted out.
@@ -338,5 +370,75 @@ describe("T-123 vendor credit (debit note) application void as-of consistency", 
       unapplied: 200,
     });
     expect(await expectApTie(t, today())).toMatchObject({ gl: 400, aging: 1000, unapplied: 600 });
+  });
+});
+
+/**
+ * T-150: the in-transaction creation of the FX accounts (4090 / 5140) while applying a foreign
+ * currency debit note. accounts is UNIQUE (company_id, code): a plain INSERT made the loser of a
+ * race roll back with 23505, and an archived 5140 collided the same way instead of saying so.
+ */
+describe("T-150 FX account creation while applying a debit note", () => {
+  async function fxBillAndNote(t: Tenant, tag: string) {
+    const billId = await approvedBill(t, `T150-${tag}`, {
+      currency: "USD",
+      exchange_rate: "3.6725",
+    });
+    const dn = await t.as.post(`/api/companies/${t.company.id}/debit-notes`, {
+      bill_id: billId,
+      note_date: daysAgo(45),
+      reason: "Service credit",
+      currency: "USD",
+      exchange_rate: "3.7",
+      lines: [{ description: "Credit", amount: 600, vat_rate: 0 }],
+    });
+    expect(dn.status, dn.text).toBe(201);
+    return { billId, noteId: dn.body.id as string };
+  }
+
+  const apply = (t: Tenant, noteId: string, billId: string) =>
+    t.as.post(`/api/companies/${t.company.id}/debit-notes/${noteId}/apply`, {
+      bill_id: billId,
+      amount: 400,
+      date: daysAgo(40),
+    });
+
+  it("an archived 5140 fails the application with 422 ACCOUNT_INACTIVE, not 500", async () => {
+    const t = await h.createTenant();
+    const { billId, noteId } = await fxBillAndNote(t, "ARCH");
+    await h.sql(
+      `UPDATE accounts SET is_archived = true, is_active = false
+        WHERE company_id = $1 AND code = '5140'`,
+      [t.company.id]
+    );
+    const r = await apply(t, noteId, billId);
+    expect(r.status, r.text).toBe(422);
+    expect(r.body.code).toBe("ACCOUNT_INACTIVE");
+    const [n] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM bill_payments WHERE bill_id = $1 AND kind = 'vendor_credit'`,
+      [billId]
+    );
+    expect(Number(n.n)).toBe(0);
+  });
+
+  it("two concurrent applications on a chart without 4090/5140 both succeed", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    const t = await h.createTenant();
+    const a = await fxBillAndNote(t, "RACE-A");
+    const b = await fxBillAndNote(t, "RACE-B");
+    await h.sql(`DELETE FROM accounts WHERE company_id = $1 AND code IN ('4090', '5140')`, [
+      t.company.id,
+    ]);
+    const [ra, rb] = await Promise.all([
+      apply(t, a.noteId, a.billId),
+      apply(t, b.noteId, b.billId),
+    ]);
+    expect(ra.status, ra.text).toBe(200);
+    expect(rb.status, rb.text).toBe(200);
+    const [n] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM accounts WHERE company_id = $1 AND code IN ('4090', '5140')`,
+      [t.company.id]
+    );
+    expect(Number(n.n)).toBe(2);
   });
 });
