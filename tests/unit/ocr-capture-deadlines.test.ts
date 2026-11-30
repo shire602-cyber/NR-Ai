@@ -40,6 +40,16 @@ vi.mock("../../server/services/ocr-provider-clients", async (importOriginal) => 
     openai: { chat: { completions: { create: openaiCreate } } },
   }),
 }));
+// The bulk path now resolves the company's FX rate (a DB read); the deadline tests have no DB.
+vi.mock("../../server/services/receipt-posting.service", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../server/services/receipt-posting.service")>()),
+  resolveReceiptRate: async () => ({
+    receiptCurrency: "AED",
+    baseCurrency: "AED",
+    rate: 1,
+    source: null,
+  }),
+}));
 vi.mock("../../server/services/ai/usage-meter", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../server/services/ai/usage-meter")>()),
   assertAiQuota: vi.fn(),

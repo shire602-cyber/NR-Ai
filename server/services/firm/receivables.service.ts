@@ -31,7 +31,8 @@ export interface CompanyReceivablesAed {
 
 async function toAedFils(
   r: { companyId: string; baseCurrency: string },
-  fils: number
+  fils: number,
+  warned: Set<string> = new Set()
 ): Promise<number | null> {
   if (fils === 0 || r.baseCurrency === "AED") return fils;
   try {
@@ -45,7 +46,10 @@ async function toAedFils(
       (err.code !== "NO_EXCHANGE_RATE" && err.code !== "INVALID_CURRENCY")
     )
       throw err;
-    if (err.code === "INVALID_CURRENCY") {
+    if (err.code === "INVALID_CURRENCY" && !warned.has(r.companyId)) {
+      // Once per company per set: a caller that passes one `warned` set to several figures in a
+      // request gets one warning per company; each function otherwise uses its own set.
+      warned.add(r.companyId);
       // One legacy client with a bad currency code must not break the whole firm list.
       logger.warn(
         { companyId: r.companyId, baseCurrency: r.baseCurrency },
@@ -58,14 +62,15 @@ async function toAedFils(
 }
 
 export async function firmReceivablesAed(
-  companyIds: string[]
+  companyIds: string[],
+  warned: Set<string> = new Set()
 ): Promise<Map<string, CompanyReceivablesAed>> {
   const raw = await receivablesByCompany(companyIds);
   const out = new Map<string, CompanyReceivablesAed>();
   for (const r of raw.values()) {
     const [open, overdue] = await Promise.all([
-      toAedFils(r, r.openFils),
-      toAedFils(r, r.overdueFils),
+      toAedFils(r, r.openFils, warned),
+      toAedFils(r, r.overdueFils, warned),
     ]);
     out.set(r.companyId, {
       companyId: r.companyId,
@@ -107,12 +112,13 @@ export function sumReceivables(map: Map<string, CompanyReceivablesAed>) {
  */
 export async function firmRevenueAed(
   companyIds: string[],
-  range: RevenueRange = {}
+  range: RevenueRange = {},
+  warned: Set<string> = new Set()
 ): Promise<Map<string, number | null>> {
   const raw = await revenueByCompany(companyIds, range);
   const out = new Map<string, number | null>();
   for (const r of raw.values()) {
-    const fils = await toAedFils(r, r.revenueFils);
+    const fils = await toAedFils(r, r.revenueFils, warned);
     out.set(r.companyId, fils === null ? null : fils / 100);
   }
   return out;
@@ -122,9 +128,10 @@ async function windowTotalsAed(
   raw: Map<string, CompanyWindowTotal>
 ): Promise<Map<string, number | null>> {
   const out = new Map<string, number | null>();
+  const warned = new Set<string>();
   for (const r of raw.values()) {
     // A foreign receipt with no booking rate is stored at rate 1: unknown, never its face value.
-    const fils = r.unresolvedCount > 0 ? null : await toAedFils(r, r.fils);
+    const fils = r.unresolvedCount > 0 ? null : await toAedFils(r, r.fils, warned);
     out.set(r.companyId, fils === null ? null : fils / 100);
   }
   return out;
