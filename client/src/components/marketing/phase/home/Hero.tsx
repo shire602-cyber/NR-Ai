@@ -32,11 +32,7 @@ export function Hero({ base, locale }: SectionProps) {
   // one while the lazy marketing chunks load.
   const copy = (key: Parameters<typeof metaText>[1]) => metaText(locale, key);
   return (
-    <section
-      id="hero"
-      data-testid="section-hero"
-      className="mz-band mz-band--dark mz-hero"
-    >
+    <section id="hero" data-testid="section-hero" className="mz-band mz-band--dark mz-hero">
       <div className="mz-hero-aurora" aria-hidden="true">
         <i />
         <i />

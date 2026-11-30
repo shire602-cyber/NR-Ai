@@ -33,14 +33,22 @@ CardHeader.displayName = "CardHeader";
 
 const CardTitle = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn("text-h3 font-semibold text-foreground [overflow-wrap:anywhere]", className)} {...props} />
+    <div
+      ref={ref}
+      className={cn("text-h3 font-semibold text-foreground [overflow-wrap:anywhere]", className)}
+      {...props}
+    />
   )
 );
 CardTitle.displayName = "CardTitle";
 
 const CardDescription = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
   ({ className, ...props }, ref) => (
-    <div ref={ref} className={cn("text-small text-muted-foreground [overflow-wrap:anywhere]", className)} {...props} />
+    <div
+      ref={ref}
+      className={cn("text-small text-muted-foreground [overflow-wrap:anywhere]", className)}
+      {...props}
+    />
   )
 );
 CardDescription.displayName = "CardDescription";

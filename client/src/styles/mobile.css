@@ -217,7 +217,8 @@
   }
 
   /* Tables designed to fit a phone (compact dashboard lists) opt out with .mobile-fit. */
-  :where(.table-wrapper, .overflow-x-auto, .overflow-auto) > table:not(.mobile-fit, .responsive-table, .row-cards) {
+  :where(.table-wrapper, .overflow-x-auto, .overflow-auto)
+    > table:not(.mobile-fit, .responsive-table, .row-cards) {
     min-width: 600px;
   }
 
@@ -484,7 +485,6 @@
   .mobile-nav {
     background: hsl(var(--background) / 0.98);
   }
-
 }
 
 /* ─── Row-card tables (D3) ───────────────────────────────────────────────── */

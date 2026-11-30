@@ -26,12 +26,7 @@ export interface SiteHeaderProps {
 }
 
 /** The one public header: the homepage, every /en and /ar page and the legacy public pages. */
-export function SiteHeader({
-  base,
-  path,
-  tr,
-  onSwitchLocale,
-}: SiteHeaderProps) {
+export function SiteHeader({ base, path, tr, onSwitchLocale }: SiteHeaderProps) {
   const [open, setOpen] = useState<string>();
   const dialog = useRef<HTMLDialogElement>(null);
   const navigation = useRef<HTMLElement>(null);
@@ -104,8 +99,7 @@ export function SiteHeader({
   useEffect(() => {
     if (!open) return;
     const close = (event: PointerEvent) => {
-      if (!navigation.current?.contains(event.target as Node))
-        setOpen(undefined);
+      if (!navigation.current?.contains(event.target as Node)) setOpen(undefined);
     };
     document.addEventListener("pointerdown", close);
     return () => document.removeEventListener("pointerdown", close);
@@ -121,8 +115,7 @@ export function SiteHeader({
     return () => desktop.removeEventListener?.("change", closeDrawer);
   }, []);
 
-  const current = (href: string) =>
-    path.replace(/\/$/, "") === href ? "page" : undefined;
+  const current = (href: string) => (path.replace(/\/$/, "") === href ? "page" : undefined);
   const signIn = <Link href="/login">{nav("hxNavSignIn")}</Link>;
   const toggleLabel = other === "ar" ? "العربية" : "EN · English";
   const toggle = onSwitchLocale ? (
@@ -228,9 +221,7 @@ export function SiteHeader({
           onKeyDown={(event) => {
             if (event.key === "Escape" && open) {
               navigation.current
-                ?.querySelector<HTMLButtonElement>(
-                  'button[aria-expanded="true"]',
-                )
+                ?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')
                 ?.focus();
               setOpen(undefined);
             }

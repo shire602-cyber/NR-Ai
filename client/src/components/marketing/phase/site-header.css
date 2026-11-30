@@ -42,9 +42,7 @@
   border-radius: 8px;
 }
 
-.phase-site
-  .phase-header
-  :is(.phase-lang, .phase-menu-toggle, .phase-drawer-head button):hover {
+.phase-site .phase-header :is(.phase-lang, .phase-menu-toggle, .phase-drawer-head button):hover {
   background: #e7f0e9;
 }
 

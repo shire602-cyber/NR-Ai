@@ -341,10 +341,7 @@ function ProtectedLayout({
       <div className="app-canvas flex h-screen w-full min-w-0 bg-background supports-[height:100dvh]:h-dvh">
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
-          <header
-            role="banner"
-            className="surface-glass sticky top-0 z-20 shrink-0"
-          >
+          <header role="banner" className="surface-glass sticky top-0 z-20 shrink-0">
             <div className="mx-auto flex min-h-header w-full max-w-[var(--content-max)] items-center justify-between gap-1 px-[var(--page-gutter)] sm:gap-4">
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 {/* Desktop: sidebar toggle. Mobile (CTO 8): brand mark + company name button
@@ -404,7 +401,11 @@ function ProtectedLayout({
           {trialNotice}
           <PlanLockBanner />
           <ReadOnlyForms />
-          <main id="main-content" tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-auto focus:outline-none">
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className="min-h-0 min-w-0 flex-1 overflow-auto focus:outline-none"
+          >
             <div className="page-container">
               <RouteGuard>
                 {/* Content fades in + 4 px once per route change: CSS only (`page-enter`, which

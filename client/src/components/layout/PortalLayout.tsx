@@ -411,7 +411,11 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
           </nav>
         )}
 
-        <main id="main-content" tabIndex={-1} className="min-h-0 min-w-0 flex-1 overflow-auto focus:outline-none">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="min-h-0 min-w-0 flex-1 overflow-auto focus:outline-none"
+        >
           <div className="page-container">
             {removed ? (
               <div className="mx-auto max-w-md py-16" data-testid="portal-access-removed">
