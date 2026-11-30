@@ -2858,7 +2858,7 @@ describe("report discoverability", () => {
     expect(exportSource).toContain("Sales by Product Service");
     expect(reportsSource).toContain("sales-product-service");
     expect(reportsRouteSource).toContain("/api/companies/:id/reports/sales-product-service");
-    expect(reportsRouteSource).toContain("inArray(invoiceLines.invoiceId, invoiceIds)");
+    expect(reportsRouteSource).toContain("salesByProductService(companyId");
     expect(reportsSource).toContain("monthEndCloseStatus");
     expect(reportsSource).toContain("Month-end close status");
     expect(reportsSource).toContain("/month-end/checklist");

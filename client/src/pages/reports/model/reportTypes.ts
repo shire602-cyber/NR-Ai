@@ -452,6 +452,8 @@ export interface CustomerRevenueRow {
 
 export interface ProductServiceSalesRow {
   productService: string;
+  /** True for the row holding credits that match no product line. */
+  unallocated?: boolean;
   invoiceCount: number;
   lineCount: number;
   quantity: number;
@@ -474,6 +476,9 @@ export interface SalesProductServiceReport {
     amountAed: number;
     vatAed: number;
     topProductServiceShare: number;
+    creditNoteCount?: number;
+    /** Foreign documents left out of the report because they have no usable exchange rate. */
+    unconvertedDocumentCount?: number;
   };
   rows: ProductServiceSalesRow[];
 }

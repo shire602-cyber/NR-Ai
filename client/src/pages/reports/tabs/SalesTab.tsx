@@ -136,8 +136,14 @@ export default function SalesTab() {
 
       <SecondaryQueryError error={secondaryLoadErrors.agingReport} testId="sales-tab-aging-error" />
       <SecondaryQueryError error={secondaryLoadErrors.invoices} testId="sales-tab-invoices-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.salesProductServiceReport} testId="sales-tab-product-service-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.overdueReport} testId="sales-tab-overdue-error" />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.salesProductServiceReport}
+        testId="sales-tab-product-service-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.overdueReport}
+        testId="sales-tab-overdue-error"
+      />
 
       <Card className={reportSectionClass(["ar-aging"])}>
         <CardHeader>
@@ -284,6 +290,13 @@ export default function SalesTab() {
           </div>
         </CardHeader>
         <CardContent>
+          {(invoiceStatusReport.productServiceTotals?.unconvertedDocumentCount ?? 0) > 0 ? (
+            <p className="mb-3 text-sm text-warning" role="status">
+              {formatMessage(t["reportCenter.text.unconvertedDocuments"], {
+                count: invoiceStatusReport.productServiceTotals?.unconvertedDocumentCount ?? 0,
+              })}
+            </p>
+          ) : null}
           {salesProductServiceLoading ? (
             <Skeleton className="h-64" />
           ) : productServiceSalesRows.length ? (
@@ -316,9 +329,11 @@ export default function SalesTab() {
                     <TableRow key={row.productService}>
                       <TableCell>
                         <div className="font-medium">
-                          {row.productService.startsWith("[Credit] ")
-                            ? `${t["reportCenter.text.creditLinePrefix"]} ${row.productService.slice(9)}`
-                            : row.productService}
+                          {row.unallocated
+                            ? t["reportCenter.text.unallocatedCredits"]
+                            : row.productService.startsWith("[Credit] ")
+                              ? `${t["reportCenter.text.creditLinePrefix"]} ${row.productService.slice(9)}`
+                              : row.productService}
                         </div>
                         <div className="text-xs text-muted-foreground">
                           {formatMessage(t["reportCenter.text.linesCount"], {
