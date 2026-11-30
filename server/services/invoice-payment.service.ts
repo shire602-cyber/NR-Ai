@@ -487,6 +487,8 @@ async function assertLegacyPaymentLink(
  * period, explicit date) keep it and add a negative 'payment_reversal' row dated like the GL
  * reversal (T-122), and recompute the settlement status through the invoice state machine.
  * Idempotent: an already-removed or already-reversed payment is a no-op. Registered as "invoices.reversePayment".
+ * `reversalDate` is the day of the GL reversal that cancelled the payment (new or already
+ * existing), returned whether the row was kept or deleted (same-day); absent when there is none.
  */
 export async function reverseInvoicePayment(
   input: ReverseInvoicePaymentInput
@@ -731,7 +733,7 @@ export async function reverseInvoicePayment(
         // The GL reversal already exists and cannot move, so an explicit input.date is ignored
         // here (the settlement reversal row already ignored it). The relief recovery is undone on
         // the later of that day and each recovery's own date, so both stay in one VAT period when
-        // they can; where that day is locked or filed the kernel's undated rule applies.
+        // they can; where that day is filed or locked, an open day is used instead.
         const existingReversalDate = alreadyReversed
           ? uaeToday(alreadyReversed.reversal.date)
           : undefined;

@@ -899,18 +899,17 @@ async function legacyRecoveryForReceipt(
   return row.id === paymentId ? { date: row.date, vatFils: Number(row.vat_fils) } : null;
 }
 
-/** Floor-based reversal date for one recovery; undefined means the kernel's undated rule. */
-async function floorReversalDate(
-  tx: LedgerTx,
-  companyId: string,
-  floor: string | undefined,
-  recoveryDate: string
-) {
-  if (!floor) return undefined;
-  const date = floor > recoveryDate ? floor : recoveryDate;
-  if (await getEffectiveLock(companyId, date, tx)) return undefined;
-  if (await findFiledVatPeriod(tx, companyId, date)) return undefined;
-  return date;
+/**
+ * A concrete open day for undoing a recovery whose receipt's GL reversal already exists: the later
+ * of the GL reversal day (`floor`) and the entry's own date, moved past any filed VAT period
+ * (`openRecoveryDate`; an unverified group counts as filed and is refused there), and, when that
+ * day is in a locked period, today (the kernel's undated rule for locks, which it does not
+ * apply to filed periods).
+ */
+async function openReversalDay(tx: LedgerTx, companyId: string, floor: string, ownDate: string) {
+  const open = await openRecoveryDate(tx, companyId, floor > ownDate ? floor : ownDate);
+  if (!(await getEffectiveLock(companyId, open, tx))) return open;
+  return openRecoveryDate(tx, companyId, uaeToday(new Date()));
 }
 
 /** Undo and reconcile VAT in the transaction that removes the receipt. */
@@ -923,8 +922,9 @@ export async function undoReliefRecoveryOnPayment(input: {
   date?: string | null;
   /**
    * Day of a GL reversal that already exists (undated void). Each recovery is undone on the later
-   * of this day and its own date, unless that day is locked or filed (then the kernel's undated
-   * rule applies, as when no floor is given).
+   * of this day and its own date, moved to an open day when that is filed or locked
+   * (`openReversalDay`); reconcile postings use the same resolved day. Without it the kernel's
+   * undated rule applies.
    */
   reversalFloorDate?: string;
   paymentReversalDate: string;
@@ -987,8 +987,9 @@ export async function undoReliefRecoveryOnPayment(input: {
     if (legacy) {
       const date =
         input.date ??
-        (await floorReversalDate(tx, companyId, input.reversalFloorDate, legacy.date)) ??
-        legacy.date;
+        (input.reversalFloorDate
+          ? await openReversalDay(tx, companyId, input.reversalFloorDate, legacy.date)
+          : legacy.date);
       if (date < legacy.date) {
         throw new DomainError("REVERSAL_BEFORE_ORIGINAL", 422, { date, originalDate: legacy.date });
       }
@@ -1011,7 +1012,9 @@ export async function undoReliefRecoveryOnPayment(input: {
         {
           date:
             input.date ??
-            (await floorReversalDate(tx, companyId, input.reversalFloorDate, recovery.date)),
+            (input.reversalFloorDate
+              ? await openReversalDay(tx, companyId, input.reversalFloorDate, recovery.date)
+              : undefined),
           reason: input.reason,
           source: BAD_DEBT_SOURCE,
           sourceId: claim.id,
@@ -1037,7 +1040,9 @@ export async function undoReliefRecoveryOnPayment(input: {
     } else {
       await reconcileReceiptRecoveries(tx, claim, {
         paymentId,
-        reversalDate: input.paymentReversalDate,
+        reversalDate: input.reversalFloorDate
+          ? await openReversalDay(tx, companyId, input.reversalFloorDate, input.reversalFloorDate)
+          : input.paymentReversalDate,
         actorId,
       });
     }
