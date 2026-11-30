@@ -54,12 +54,26 @@ function uaeDate(d: Date): IsoDate {
   return new Date(d.getTime() + 4 * 3600_000).toISOString().slice(0, 10);
 }
 
+/**
+ * A receipt whose exchange rate never resolved: a foreign-currency receipt with no rate source
+ * and the default rate 1. Its `base_currency_amount` is 0, which is "unknown", not zero. Same
+ * rule as `receiptTotalsByCompany` (server/reporting/firm-window-totals.ts); `r` is the receipts
+ * alias and `co` the companies alias. A base-currency receipt with a NULL source is NOT one.
+ */
+export const UNCONVERTED_RECEIPT_SQL = `(COALESCE(r.currency, co.base_currency) <> co.base_currency
+       AND r.exchange_rate_source IS NULL
+       AND COALESCE(NULLIF(r.exchange_rate, 0), 1) = 1
+       AND COALESCE(r.amount, 0) + COALESCE(r.vat_amount, 0) <> 0)`;
+
+// Unposted value sums converted receipts only; `unconverted` counts the unposted receipts left
+// out of it, so the two figures describe the same set of rows.
 const SQL_RECEIPTS = `
   SELECT COUNT(*)::int AS n,
-         COUNT(*) FILTER (WHERE posted)::int AS posted,
-         COALESCE(SUM(base_currency_amount) FILTER (WHERE NOT posted),0)::float8 AS unposted_value
-    FROM receipts
-   WHERE company_id = $1 AND date >= $2::date AND date < ($3::date + 1)`;
+         COUNT(*) FILTER (WHERE r.posted)::int AS posted,
+         COALESCE(SUM(r.base_currency_amount) FILTER (WHERE NOT r.posted AND NOT ${UNCONVERTED_RECEIPT_SQL}),0)::float8 AS unposted_value,
+         COUNT(*) FILTER (WHERE NOT r.posted AND ${UNCONVERTED_RECEIPT_SQL})::int AS unconverted
+    FROM receipts r JOIN companies co ON co.id = r.company_id
+   WHERE r.company_id = $1 AND r.date >= $2::date AND r.date < ($3::date + 1)`;
 
 export async function buildGroundedContext(
   companyId: string,
@@ -121,7 +135,18 @@ export async function buildGroundedContext(
     const rcFrom = `Receipts ${period.start} to ${period.end}`;
     add("Receipts captured (fiscal year to date)", Number(rc.n), "count", rcFrom);
     add("Receipts posted (fiscal year to date)", Number(rc.posted), "count", rcFrom);
-    add("Unposted receipt value (AED)", Number(rc.unposted_value), "AED", rcFrom);
+    const unconverted = Number(rc.unconverted ?? 0);
+    add(
+      unconverted > 0
+        ? "Unposted receipt value (AED, converted receipts only)"
+        : "Unposted receipt value (AED)",
+      Number(rc.unposted_value),
+      "AED",
+      rcFrom
+    );
+    if (unconverted > 0) {
+      add("Receipts not converted (no exchange rate)", unconverted, "count", rcFrom);
+    }
   }
 
   const hasLedgerFigures = figures.some((f) => /^(Revenue|Expenses|Net profit)/.test(f.label));
