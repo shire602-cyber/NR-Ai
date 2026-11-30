@@ -5,6 +5,7 @@
  */
 import { resolve } from "../../platform/service-registry";
 import { receivablesByCompany, type CompanyReceivables } from "../../reporting/firm-receivables";
+import { DomainError } from "../../errors";
 import type { FxConvert } from "../fx";
 
 export interface CompanyReceivablesAed {
@@ -21,7 +22,9 @@ async function toAedFils(r: CompanyReceivables, fils: number): Promise<number | 
   try {
     const c = await resolve<FxConvert>("fx.convert")(r.companyId, fils, r.baseCurrency, "AED");
     return c.convertedFils;
-  } catch {
+  } catch (err) {
+    // Only a missing rate makes the figure unknown; any other failure is a real error.
+    if (!(err instanceof DomainError) || err.code !== "NO_EXCHANGE_RATE") throw err;
     // No rate for this company: the AED figure is unknown (null), not 0 and not a foreign amount.
     return null;
   }
@@ -48,13 +51,18 @@ export async function firmReceivablesAed(
   return out;
 }
 
+/**
+ * Firm total in AED. A company with an unknown AED figure stays out of the total and is counted
+ * in `unknownCount`, so a screen can say the total is partial.
+ */
 export function sumReceivables(map: Map<string, CompanyReceivablesAed>) {
   let open = 0;
   let overdue = 0;
+  let unknownCount = 0;
   for (const r of map.values()) {
-    // A company with an unknown AED figure stays out of the total.
+    if (r.open === null || r.overdue === null) unknownCount += 1;
     if (r.open !== null) open += Math.round(r.open * 100);
     if (r.overdue !== null) overdue += Math.round(r.overdue * 100);
   }
-  return { open: open / 100, overdue: overdue / 100 };
+  return { open: open / 100, overdue: overdue / 100, unknownCount };
 }

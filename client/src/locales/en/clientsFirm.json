@@ -133,5 +133,7 @@
   "customerContacts.revokeAccess": "Revoke access",
   "customerContacts.revokeAccessConfirm": "Revoke every portal link for this contact? Existing links stop working immediately.",
   "customerContacts.accessRevoked": "Portal access revoked",
-  "customerContacts.accessRevokeFailed": "Could not revoke portal access"
+  "customerContacts.accessRevokeFailed": "Could not revoke portal access",
+  "firmAr.partialNote": "Excludes {count} clients with no exchange rate",
+  "firmAr.unknownNote": "Amount unknown: no exchange rate to AED"
 }

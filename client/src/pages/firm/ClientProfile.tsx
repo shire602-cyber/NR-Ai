@@ -70,7 +70,7 @@ interface AssignedStaff {
 interface ClientStats {
   invoiceCount: number;
   invoiceTotal: number;
-  outstandingAr: number;
+  outstandingAr: number | null;
   lastReceiptDate: string | null;
   lastBankActivityDate: string | null;
   vatStatus: {
@@ -101,7 +101,8 @@ interface StaffMember {
 
 type ClientEditData = Partial<Company> & { serviceScope?: ClientServiceCode[] };
 
-function formatAed(amount: number) {
+function formatAed(amount: number | null) {
+  if (amount === null) return "—";
   return formatAedText(amount);
 }
 
@@ -399,6 +400,11 @@ export default function ClientProfile() {
                   <T k="pages.outstandingAr" />
                 </p>
                 <p className="text-xl font-bold mt-0.5">{formatAed(stats.outstandingAr)}</p>
+                {stats.outstandingAr === null && (
+                  <p className="text-xs text-muted-foreground">
+                    <T k="firmAr.unknownNote" />
+                  </p>
+                )}
               </CardContent>
             </Card>
             <Card>
