@@ -717,20 +717,7 @@ async function denyNonMember(
   deny(res, "COMPANY_ACCESS_DENIED", details);
 }
 
-/**
- * In-route membership check for handlers that still guard themselves (bill-pay, vendors, reports,
- * requireCompanyAccess). One rule for every actor, bypass roles included: a company the caller
- * cannot reach is a 404 "Company not found", byte-identical to a missing one, never a 403. Unlike
- * the central policy's denyNonMember, a firm link does not earn a 403 here: these guards have no
- * permission to report, so the tenancy rule applies.
- */
-export async function assertCompanyReachable(
-  user: ScopedCompanyActor,
-  companyId: string
-): Promise<void> {
-  if (await storage.hasCompanyAccess(user.id, companyId, user.firmRole)) return;
-  throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
-}
+export { assertCompanyReachable } from "./company-reachable";
 
 // ─── Central middleware ──────────────────────────────────────────────────
 

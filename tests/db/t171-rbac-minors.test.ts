@@ -5,7 +5,7 @@
  *     central policy pass, so the route's own check decides).
  *  2. isFirmClientOf checks every active firm membership, not only the oldest.
  *  3. In-route guards use one rule for bypass actors: unreachable company is a 404, never a 403
- *     (bill-pay, vendors, expense claims via assertCompanyReachable).
+ *     (invoices, sales receipts, expense claims via assertCompanyReachable).
  *  5. requireCompanyAccess answers 404 for a stranger in every RBAC_ENFORCE mode.
  */
 import { randomUUID } from "node:crypto";
@@ -92,12 +92,44 @@ describe("T-171 item 2: a firm link through any active membership counts", () =>
     const o = await staff.as.get(`/api/companies/${other.company.id}/team/invitations`);
     expect(o.status, o.text).toBe(404);
   });
+
+  it.each([
+    ["a suspended firm", "UPDATE firms SET status = 'suspended' WHERE id = $1"],
+    [
+      "a revoked link",
+      "UPDATE firm_client_links SET status = 'revoked' WHERE firm_id = $1 AND status = 'active'",
+    ],
+  ])("%s does not count: the staff member still gets 404", async (_label, sqlText) => {
+    const owner: Tenant = await h.createTenant({ name: "T171-2n-Owner" });
+    const staff: Tenant = await h.createSecondTenant({ name: "T171-2n-Staff" });
+    const oldFirm = await makeFirm("T171 Neg Old");
+    const newFirm = await makeFirm("T171 Neg New");
+    await h.sql(
+      "INSERT INTO firm_members (firm_id, user_id, role, created_at) VALUES ($1, $2, 'reviewer', now() - interval '2 days')",
+      [oldFirm, staff.user.id]
+    );
+    await h.sql("INSERT INTO firm_members (firm_id, user_id, role) VALUES ($1, $2, 'reviewer')", [
+      newFirm,
+      staff.user.id,
+    ]);
+    await h.sql(
+      "INSERT INTO firm_client_links (firm_id, company_id, status) VALUES ($1, $2, 'active')",
+      [newFirm, owner.company.id]
+    );
+    await h.sql(sqlText, [newFirm]);
+    const r = await staff.as.get(`/api/companies/${owner.company.id}/team/invitations`);
+    expect(r.status, r.text).toBe(404);
+    expect(r.body.message).toBe("Company not found");
+  });
 });
 
 describe("T-171 item 3: in-route guards answer 404 to a bypass actor who cannot reach the company", () => {
   const PATHS: Array<[string, (c: string) => string]> = [
-    ["bill-pay list", (c) => `/api/companies/${c}/bills`],
-    ["vendors list", (c) => `/api/companies/${c}/vendors`],
+    ["invoices list (assertCompanyReachable)", (c) => `/api/companies/${c}/invoices`],
+    [
+      "sales receipts open invoices (assertCompanyReachable)",
+      (c) => `/api/companies/${c}/receive-payments/open-invoices`,
+    ],
     ["expense claims list (assertCompanyReachable)", (c) => `/api/companies/${c}/expense-claims`],
   ];
 

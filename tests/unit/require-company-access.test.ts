@@ -71,14 +71,16 @@ describe("requireCompanyAccess", () => {
     expect(next).not.toHaveBeenCalled();
   });
 
-  it("returns 403 when user lacks access to the company", async () => {
+  it("passes a 404 NOT_FOUND DomainError to next() when user lacks access", async () => {
     hasCompanyAccess.mockResolvedValue(false);
     const res = mockRes();
     const next = vi.fn() as NextFunction;
     await requireCompanyAccess()(mockReq({ body: { companyId: "co-9" } }), res, next);
-    expect(hasCompanyAccess).toHaveBeenCalledWith("user-1", "co-9");
-    expect(res.status).toHaveBeenCalledWith(403);
-    expect(next).not.toHaveBeenCalled();
+    expect(hasCompanyAccess).toHaveBeenCalledWith("user-1", "co-9", null);
+    expect(res.status).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledTimes(1);
+    const err = vi.mocked(next).mock.calls[0][0] as unknown as Record<string, unknown>;
+    expect(err).toMatchObject({ statusCode: 404, code: "NOT_FOUND", message: "Company not found" });
   });
 
   it("calls next() when user has access", async () => {
@@ -99,7 +101,7 @@ describe("requireCompanyAccess", () => {
       res,
       next
     );
-    expect(hasCompanyAccess).toHaveBeenCalledWith("user-1", "co-params");
+    expect(hasCompanyAccess).toHaveBeenCalledWith("user-1", "co-params", null);
   });
 
   it('reads from body when source="body"', async () => {
@@ -111,7 +113,7 @@ describe("requireCompanyAccess", () => {
       res,
       next
     );
-    expect(hasCompanyAccess).toHaveBeenCalledWith("user-1", "co-body");
+    expect(hasCompanyAccess).toHaveBeenCalledWith("user-1", "co-body", null);
   });
 
   it('reads from query when source="query"', async () => {
@@ -119,7 +121,7 @@ describe("requireCompanyAccess", () => {
     const res = mockRes();
     const next = vi.fn() as NextFunction;
     await requireCompanyAccess("query")(mockReq({ query: { companyId: "co-query" } }), res, next);
-    expect(hasCompanyAccess).toHaveBeenCalledWith("user-1", "co-query");
+    expect(hasCompanyAccess).toHaveBeenCalledWith("user-1", "co-query", null);
   });
 
   it("rejects non-string companyId (defensive)", async () => {

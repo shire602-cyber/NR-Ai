@@ -3,7 +3,8 @@ import type { Subscription } from "@shared/schema";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "crypto";
 import { storage } from "../storage";
-import { assertCompanyReachable } from "./companyRolePolicy";
+import { assertCompanyReachable } from "./company-reachable";
+import { DomainError } from "../errors";
 import { getEnv } from "../config/env";
 import { createLogger } from "../config/logger";
 import { getAccessTokenFromRequest } from "../services/auth-cookies.service";
@@ -364,10 +365,12 @@ export function requireCompanyAccess(paramSource?: "params" | "body" | "query") 
     try {
       await assertCompanyReachable(req.user, candidate);
     } catch (err) {
-      log.warn(
-        { userId: req.user.id, companyId: candidate, path: req.path },
-        "requireCompanyAccess denied"
-      );
+      if (err instanceof DomainError && err.code === "NOT_FOUND") {
+        log.warn(
+          { userId: req.user.id, companyId: candidate, path: req.path },
+          "requireCompanyAccess denied"
+        );
+      }
       next(err);
       return;
     }
