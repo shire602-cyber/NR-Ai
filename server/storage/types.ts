@@ -1,7 +1,16 @@
 // Storage interface (IStorage) and the argument/result types it uses.
 // Part of server/storage.ts (split per domain, R20-09); import from "./storage".
 
+import type { LedgerTx } from "../ledger/types";
 import type {
+  MigrationBatch,
+  MigrationBatchFile,
+  MigrationBatchRow,
+  MigrationMappingTemplate,
+  migrationBatchFiles,
+  migrationBatchRows,
+  migrationBatches,
+  migrationMappingTemplates,
   Account,
   ActivityLog,
   AdminSetting,
@@ -257,7 +266,11 @@ export interface IStorage {
 
   // Company Users
   createCompanyUser(companyUser: InsertCompanyUser): Promise<CompanyUser>;
-  getUserRole(companyId: string, userId: string): Promise<CompanyUser | undefined>;
+  getUserRole(
+    companyId: string,
+    userId: string,
+    tx?: Pick<AppDatabase, "select">
+  ): Promise<CompanyUser | undefined>;
   resolveCompanyActorUserId(companyId: string): Promise<string | null>;
   getCompanyUsersByCompanyId(companyId: string): Promise<CompanyUser[]>;
   getReportAutomationPreferences(
@@ -636,6 +649,20 @@ export interface IStorage {
   getReferralsByReferrerId(referrerId: string): Promise<Referral[]>;
   createReferral(referral: InsertReferral): Promise<Referral>;
   updateReferral(id: string, data: Partial<InsertReferral>): Promise<Referral>;
+  recordReferralSignup(input: {
+    referralCodeId: string;
+    referrerId: string;
+    refereeId: string;
+    signupSource: string;
+    referrerRewardAmount: number | null;
+    refereeRewardAmount: number | null;
+  }): Promise<{ referral: Referral; created: boolean } | null>;
+  activateVerifiedReferrals(user: { id: string }): Promise<Referral[]>;
+  createCappedReferralNotification(
+    notification: InsertNotification,
+    dayStart: Date,
+    dailyCap: number
+  ): Promise<boolean>;
 
   // User Feedback
   createUserFeedback(feedback: InsertUserFeedback): Promise<UserFeedback>;
@@ -964,6 +991,117 @@ export interface IStorage {
 
   getChaseConfig(companyId: string): Promise<ChaseConfig | undefined>;
   upsertChaseConfig(companyId: string, data: Partial<InsertChaseConfig>): Promise<ChaseConfig>;
+
+  // B3 migration factory (server/storage/migration-factory.ts)
+  createMigrationBatch(values: MigrationBatchInsert, tx?: LedgerTx): Promise<MigrationBatch>;
+  getMigrationBatch(
+    companyId: string,
+    batchId: string,
+    tx?: LedgerTx
+  ): Promise<MigrationBatch | undefined>;
+  listMigrationBatches(companyId: string): Promise<MigrationBatch[]>;
+  updateMigrationBatchIf(
+    companyId: string,
+    batchId: string,
+    fromStatuses: readonly string[] | null,
+    patch: Partial<MigrationBatch>,
+    tx?: LedgerTx,
+    attempt?: number
+  ): Promise<MigrationBatch | undefined>;
+  reclaimStaleMigrationBatch(
+    companyId: string,
+    batchId: string,
+    cutoff: Date
+  ): Promise<MigrationBatch | undefined>;
+  listStaleMigrationBatches(cutoff: Date): Promise<MigrationBatch[]>;
+  getMigrationBatchFiles(
+    companyId: string,
+    batchId: string,
+    opts?: { withContent?: boolean }
+  ): Promise<MigrationBatchFile[]>;
+  upsertMigrationBatchFile(
+    values: typeof migrationBatchFiles.$inferInsert,
+    tx?: LedgerTx
+  ): Promise<MigrationBatchFile>;
+  replaceMigrationBatchRows(
+    companyId: string,
+    batchId: string,
+    fileType: string,
+    rows: MigrationBatchRowInsert[],
+    tx?: LedgerTx
+  ): Promise<void>;
+  getMigrationBatchRows(
+    companyId: string,
+    batchId: string,
+    filter?: MigrationBatchRowFilter,
+    tx?: LedgerTx
+  ): Promise<MigrationBatchRow[]>;
+  getMigrationBatchRow(
+    companyId: string,
+    batchId: string,
+    rowId: string,
+    tx?: LedgerTx
+  ): Promise<MigrationBatchRow | undefined>;
+  updateMigrationBatchRow(
+    companyId: string,
+    batchId: string,
+    rowId: string,
+    patch: Partial<MigrationBatchRow>,
+    tx?: LedgerTx
+  ): Promise<MigrationBatchRow | undefined>;
+  countMigrationBatchRows(
+    companyId: string,
+    batchId: string
+  ): Promise<Array<{ fileType: string; status: string; count: number }>>;
+  getPostedMigrationKeys(
+    companyId: string,
+    keys: readonly string[],
+    tx?: LedgerTx
+  ): Promise<Map<string, { batchId: string; rowId: string; postedRef: unknown }>>;
+  listMigrationMappingTemplates(
+    companyId: string,
+    sourceName?: string
+  ): Promise<MigrationMappingTemplate[]>;
+  upsertMigrationMappingTemplate(
+    values: typeof migrationMappingTemplates.$inferInsert
+  ): Promise<MigrationMappingTemplate>;
+  deleteMigrationMappingTemplate(companyId: string, templateId: string): Promise<boolean>;
+  migrationCapacityActuals(range: MigrationCapacityRange): Promise<MigrationCapacityActuals>;
+}
+
+export type MigrationBatchInsert = typeof migrationBatches.$inferInsert;
+export type MigrationBatchRowInsert = typeof migrationBatchRows.$inferInsert;
+
+export interface MigrationBatchRowFilter {
+  fileType?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}
+
+/** Range for the capacity read: [from, to) on completion (and creation) time. */
+export interface MigrationCapacityRange {
+  from: Date;
+  to: Date;
+  /** Omit for the whole platform (the founder dashboard); set for one company. */
+  companyId?: string;
+}
+
+export interface MigrationCapacityActuals {
+  from: Date;
+  to: Date;
+  createdBatches: number;
+  completedBatches: number;
+  totalEstimatedHours: number;
+  totalActualHours: number;
+  totalWaitHours: number;
+  byOwner: Array<{
+    ownerUserId: string | null;
+    batches: number;
+    estimatedHours: number;
+    actualHours: number;
+    waitHours: number;
+  }>;
 }
 
 /** W5-E: filter for audit-log reads. */

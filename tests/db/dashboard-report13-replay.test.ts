@@ -130,7 +130,7 @@ describe("dashboard stats basis", () => {
     const vatLine = bs.body.liabilities.find((l: any) => l.accountCode === "2020");
     expect(vatLine.amount).toBe(350);
     expect(stats.body.vat.outputVat).toBe(vatLine.amount);
-    expect(stats.body.vat.netPayable).toBe(350);
+    expect(stats.body.vat.vatAccountBalance).toBe(350);
   });
 
   it("R13-37 stats are aggregated in SQL (no journal-line loader is used)", async () => {

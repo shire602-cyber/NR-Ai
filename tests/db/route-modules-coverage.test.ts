@@ -44,10 +44,9 @@ describe("ai-gl.routes [R20-14]", () => {
     expect(queue.status, queue.text).toBe(200);
     const missing = await customer.as.post(
       `${base}/queue/00000000-0000-4000-8000-000000000000/correct`,
-      {}
+      { accountId: "00000000-0000-4000-8000-000000000001" }
     );
-    expect(missing.status).toBeGreaterThanOrEqual(400);
-    expect(missing.status).toBeLessThan(500);
+    expect(missing.status, missing.text).toBe(404);
   });
 });
 

@@ -938,6 +938,17 @@ export async function approveRun(
     }
     const label = periodLabel(run);
     const lines = buildAccrualLines(items, accounts, label);
+    // Decide on what actually posts: a run whose items yield no accrual lines (no gross, net,
+    // pension, deductions or gratuity) would fail the ledger with TOO_FEW_LINES. Refuse it
+    // clearly, before anything is posted; the run stays "calculated".
+    if (lines.length === 0) {
+      throw new DomainError(
+        "PAYROLL_RUN_ZERO_PAY",
+        422,
+        undefined,
+        "Cannot approve a payroll run where every employee has zero pay"
+      );
+    }
     const { start, end } = periodBounds(run.period_month, run.period_year);
     // L6: no future-dated payroll journals (final settlements refuse them too). A run approved
     // inside its month accrues today (the same month); a later approval accrues at period end;

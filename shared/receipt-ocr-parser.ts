@@ -617,7 +617,7 @@ export function parseReceiptOcrText(
         resolvedFils === netFils &&
         amountOffNetTotalFils(lines, netFils, vatFils)
       ) {
-        tenderReviewNote = `A tender or amount line is larger than Net Total ${(netFils / 100).toFixed(2)} + VAT ${readVatAmount.toFixed(2)} and no Change line is printed (a tip, delivery or service charge, rounding or a gift or loyalty card?). The Net Total was used; check the total against the receipt.`;
+        tenderReviewNote = `A tender or amount line is larger than Net Total ${(netFils / 100).toFixed(2)} + VAT ${readVatAmount.toFixed(2)} and no readable Change line explains it (a tip, delivery or service charge, rounding or a gift or loyalty card?). The Net Total was used; check the total against the receipt.`;
       }
       // An explicit zero-VAT receipt with a tender above the Net Total and no Change line: the
       // tender is not the total, and the change given is not printed to confirm it.

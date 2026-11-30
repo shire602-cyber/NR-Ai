@@ -6,6 +6,7 @@ import * as oidc from "openid-client";
 import { db, rowsFromResult } from "../db";
 import { getEnv, isProduction } from "../config/env";
 import { authIdentities, oauthLoginStates, users } from "../../shared/schema";
+import { activateReferralsOnVerification, isPlausibleReferralCode } from "./referral-signup";
 import { BANK_STATEMENT_ENTRY, isRetiredBankReturnPath } from "../../shared/bank-statement-routes";
 
 export type OAuthProviderId = "google" | "microsoft";
@@ -233,6 +234,36 @@ export function extractOAuthSignupLocale(nextPath: string): {
   const locale = url.searchParams.get(SIGNUP_LOCALE_PARAM) === "ar" ? "ar" : "en";
   url.searchParams.delete(SIGNUP_LOCALE_PARAM);
   return { locale, nextPath: `${url.pathname}${url.search}${url.hash}` };
+}
+
+const SIGNUP_REFERRAL_PARAM = "signup_ref";
+
+/**
+ * T-046: carry the sign-up referral code through the stored OAuth state (it lives in next_path,
+ * like the plan and language). A code that is not plausible is dropped here; the callback still
+ * validates it against the database exactly as the password sign-up does.
+ */
+export function withOAuthSignupReferral(nextPathInput: unknown, referralCode: unknown): string {
+  const next = sanitizeOAuthNextPath(nextPathInput);
+  const code = typeof referralCode === "string" ? referralCode.trim() : "";
+  if (!isPlausibleReferralCode(code)) return next;
+  const url = new URL(next, "https://muhasib.local");
+  url.searchParams.set(SIGNUP_REFERRAL_PARAM, code);
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
+/** Split the carried referral code off next_path; the returned path is what the user sees. */
+export function extractOAuthSignupReferral(nextPath: string): {
+  referralCode: string | undefined;
+  nextPath: string;
+} {
+  const url = new URL(sanitizeOAuthNextPath(nextPath), "https://muhasib.local");
+  const raw = url.searchParams.get(SIGNUP_REFERRAL_PARAM)?.trim();
+  url.searchParams.delete(SIGNUP_REFERRAL_PARAM);
+  return {
+    referralCode: isPlausibleReferralCode(raw) ? raw : undefined,
+    nextPath: `${url.pathname}${url.search}${url.hash}`,
+  };
 }
 
 function requestBaseUrl(req: Request): string {
@@ -514,6 +545,13 @@ export async function linkAuthIdentity(
 }
 
 export async function markOAuthLogin(userId: string, profile: OAuthIdentityProfile) {
+  const marked = await markOAuthLoginTx(userId, profile);
+  // T-029: the mailbox proof may have just verified the email; count a waiting referral.
+  if (marked.emailVerified) await activateReferralsOnVerification({ id: userId });
+  return marked;
+}
+
+async function markOAuthLoginTx(userId: string, profile: OAuthIdentityProfile) {
   const now = new Date();
   const mailbox = microsoftMailboxMatch(profile);
   return db.transaction(async (tx) => {

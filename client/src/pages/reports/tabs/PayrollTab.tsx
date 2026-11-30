@@ -24,6 +24,7 @@ import {
 } from "../shared";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useReportsPageContext } from "../context";
+import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 
 export default function PayrollTab() {
@@ -102,6 +103,7 @@ export default function PayrollTab() {
       </div>
 
       <Card className={reportSectionClass(["payroll-summary"])}>
+        <ReportBasisCaption reportId="payroll-summary" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
@@ -236,6 +238,7 @@ export default function PayrollTab() {
       </Card>
 
       <Card className={reportSectionClass(["wps-sif-summary"])}>
+        <ReportBasisCaption reportId="wps-sif-summary" />
         <CardHeader>
           <CardTitle>
             <T k="reportCenter.tabs.wpsReadiness" />

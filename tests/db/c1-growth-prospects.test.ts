@@ -865,6 +865,69 @@ describe("[C1] failed sync queue", () => {
     expect(final).toMatchObject({ attempts: 5, status: "dead", next_attempt_at: null });
     expect(backoffSeconds(11)).toBe(3600);
   });
+
+  // Growth prospects are NR-internal and global (no company_id on the sync queue), so there is no
+  // tenant data to scope here; the job touches only growth_sync_failures rows.
+  it("[T-033] the scheduled retry job caps its batch and skips an overlapping tick", async () => {
+    const svc = await syncSvc();
+    const { runJob, getJobStatus, listJobs } = await import("../../server/platform/job-registry");
+    expect(svc.PROSPECT_RETRY_BATCH).toBe(50);
+    svc.registerProspectRetryJob();
+    svc.registerProspectRetryJob(); // idempotent
+    expect(listJobs().filter((j) => j.name === "growth.prospectSyncRetry")).toHaveLength(1);
+
+    const state = { broken: true };
+    svc.registerSyncAdapter({
+      name: "cap_test",
+      map: (rec) => {
+        if (state.broken) throw new svc.SyncMappingError("GROWTH_DATE_INVALID", "bad");
+        return svc.mapProspectPayload(rec.source, rec.externalId, {
+          legal_name: "Cap Co LLC",
+          jurisdiction: "Dubai",
+        });
+      },
+    });
+    const adapter = svc.getSyncAdapter("cap_test")!;
+    const records = [1, 2, 3].map((i) => ({
+      source: "funnelloop" as const,
+      externalId: `CAP-${i}`,
+      payload: {},
+    }));
+    await svc.runSync({ adapter, scope: "cap", records });
+    const pending = async () =>
+      Number(
+        (
+          await h.sql(
+            `SELECT count(*)::int AS n FROM growth_sync_failures WHERE adapter = 'cap_test' AND status = 'pending'`
+          )
+        )[0].n
+      );
+    expect(await pending()).toBe(3);
+
+    // Batch cap: with a limit of 2, only two of the three due events are touched.
+    const far = new Date(Date.now() + 10 * 3_600_000);
+    const capped = await svc.retryDueFailures("cap_test", far, 2);
+    expect(capped.processed).toBe(2);
+    const attempts = await h.sql(
+      `SELECT attempts FROM growth_sync_failures WHERE adapter = 'cap_test'`
+    );
+    expect(attempts.map((r: any) => r.attempts).sort()).toEqual([1, 2, 2]);
+    // The shared cap is spent across adapters too.
+    const all = await svc.retryAllDueFailures(far, 1);
+    expect(all.processed).toBe(1);
+
+    // Overlap: a second tick started while the first is in flight is a no-op.
+    await h.sql(
+      `UPDATE growth_sync_failures SET next_attempt_at = now() - interval '1 minute' WHERE adapter = 'cap_test' AND status = 'pending'`
+    );
+    state.broken = false;
+    const first = runJob("growth.prospectSyncRetry");
+    const second = runJob("growth.prospectSyncRetry");
+    expect(await second).toBe("skipped_overlap");
+    expect(await first).toBe("ok");
+    expect(getJobStatus("growth.prospectSyncRetry")?.running).toBe(false);
+    expect(await pending()).toBe(0);
+  });
 });
 
 describe("[C1] internal API access", () => {

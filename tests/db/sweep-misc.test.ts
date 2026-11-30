@@ -394,9 +394,11 @@ describe("W2-D wave-1 findings", () => {
     );
     const before = await snapshotRow(h.sql, "ai_gl_queue", id);
     const reject = await b.as.post(`/api/companies/${b.company.id}/ai-gl/queue/${id}/reject`, {});
-    expect(reject.status).toBe(400);
+    expect(reject.status).toBe(404);
+    expect(reject.body.code).toBe("QUEUE_ITEM_NOT_FOUND");
     const accept = await b.as.post(`/api/companies/${b.company.id}/ai-gl/queue/${id}/accept`, {});
-    expect(accept.status).toBe(400);
+    expect(accept.status).toBe(404);
+    expect(accept.body.code).toBe("QUEUE_ITEM_NOT_FOUND");
     expect(await snapshotRow(h.sql, "ai_gl_queue", id)).toBe(before);
     const own = await a.as.post(`/api/companies/${a.company.id}/ai-gl/queue/${id}/reject`, {});
     expect(own.status).toBe(200);

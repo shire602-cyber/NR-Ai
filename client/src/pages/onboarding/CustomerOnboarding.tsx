@@ -176,6 +176,10 @@ function Wizard({
   const [vatPeriod, setVatPeriod] = useState<"Quarterly" | "Monthly">(
     company?.vatFilingFrequency === "Monthly" ? "Monthly" : "Quarterly"
   );
+  // First VAT quarter start (1/2/3 = the FTA stagger); asked only of quarterly VAT filers.
+  const [vatStagger, setVatStagger] = useState<number>(
+    [1, 2, 3].includes(company?.vatPeriodStartMonth ?? 0) ? (company?.vatPeriodStartMonth ?? 1) : 1
+  );
   const [errors, setErrors] = useState<{ name?: string; trn?: string; vat?: string }>({});
   // 1.2: the industry seeds the chart of accounts (POST /companies/:id/onboarding/coa-template).
   const [industry, setIndustry] = useState<string>(progress?.industry ?? "general");
@@ -226,6 +230,7 @@ function Wizard({
       // A blank answer never clears a TRN the company already has (X4/J3).
       trnVatNumber: vat === "yes" ? trnDigits : (company?.trnVatNumber ?? ""),
       vatFilingFrequency: vat === "yes" ? vatPeriod : "",
+      ...(vat === "yes" && vatPeriod === "Quarterly" ? { vatPeriodStartMonth: vatStagger } : {}),
       taxRegistrationType: vat === "yes" ? "Standard" : vat ? "Non-registered" : "",
     });
     setSaving(true);
@@ -466,46 +471,71 @@ function Wizard({
             />
           </Field>
           {vat === "yes" ? (
-            <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_11rem]">
-              <Field
-                label={t["onboarding.v3Trn"]}
-                htmlFor="express-trn"
-                help={trnLive ?? t["onboarding.v3TrnHelp"]}
-                error={errors.trn}
-              >
-                <Input
-                  id="express-trn"
-                  className="h-10 text-start tabular-nums"
-                  dir="ltr"
-                  inputMode="numeric"
-                  autoComplete="off"
-                  maxLength={15}
-                  placeholder="100XXXXXXXXXXX3"
-                  value={trn}
-                  onChange={(e) => {
-                    setTrn(e.target.value.replace(/[^0-9]/g, ""));
-                    setErrors((x) => ({ ...x, trn: undefined }));
-                  }}
-                  aria-invalid={!!errors.trn}
-                  aria-describedby="express-trn-help"
-                  disabled={saving}
-                  data-testid="express-trn"
-                />
-              </Field>
-              <Field label={t["onboarding.v3VatPeriod"]} help={t["onboarding.v3VatPeriodHelp"]}>
-                <Segmented
-                  value={vatPeriod}
-                  onChange={setVatPeriod}
-                  label={t["onboarding.v3VatPeriod"]}
-                  testId="express-vat-period"
-                  disabled={saving}
-                  options={[
-                    { value: "Quarterly", label: t["onboarding.v3Quarterly"] },
-                    { value: "Monthly", label: t["onboarding.v3Monthly"] },
-                  ]}
-                />
-              </Field>
-            </div>
+            <>
+              <div className="grid gap-6 sm:grid-cols-[minmax(0,1fr)_11rem]">
+                <Field
+                  label={t["onboarding.v3Trn"]}
+                  htmlFor="express-trn"
+                  help={trnLive ?? t["onboarding.v3TrnHelp"]}
+                  error={errors.trn}
+                >
+                  <Input
+                    id="express-trn"
+                    className="h-10 text-start tabular-nums"
+                    dir="ltr"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    maxLength={15}
+                    placeholder="100XXXXXXXXXXX3"
+                    value={trn}
+                    onChange={(e) => {
+                      setTrn(e.target.value.replace(/[^0-9]/g, ""));
+                      setErrors((x) => ({ ...x, trn: undefined }));
+                    }}
+                    aria-invalid={!!errors.trn}
+                    aria-describedby="express-trn-help"
+                    disabled={saving}
+                    data-testid="express-trn"
+                  />
+                </Field>
+                <Field label={t["onboarding.v3VatPeriod"]} help={t["onboarding.v3VatPeriodHelp"]}>
+                  <Segmented
+                    value={vatPeriod}
+                    onChange={setVatPeriod}
+                    label={t["onboarding.v3VatPeriod"]}
+                    testId="express-vat-period"
+                    disabled={saving}
+                    options={[
+                      { value: "Quarterly", label: t["onboarding.v3Quarterly"] },
+                      { value: "Monthly", label: t["onboarding.v3Monthly"] },
+                    ]}
+                  />
+                </Field>
+              </div>
+              {vatPeriod === "Quarterly" ? (
+                <Field
+                  label={t["onboarding.vatStaggerLabel"]}
+                  help={t["onboarding.vatStaggerHint"]}
+                >
+                  <Select
+                    value={String(vatStagger)}
+                    onValueChange={(v) => setVatStagger(Number(v))}
+                    disabled={saving}
+                  >
+                    <SelectTrigger className="h-10" data-testid="express-vat-stagger">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {[1, 2, 3].map((m) => (
+                        <SelectItem key={m} value={String(m)}>
+                          {t[`onboarding.vatStagger${["Jan", "Feb", "Mar"][m - 1]}`]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </Field>
+              ) : null}
+            </>
           ) : null}
         </StepForm>
       </OnboardingShell>

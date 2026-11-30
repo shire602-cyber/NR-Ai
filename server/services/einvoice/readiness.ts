@@ -13,7 +13,12 @@
  */
 import { and, eq } from "drizzle-orm";
 import { db } from "../../db";
-import { customerContacts, products, type Company } from "../../../shared/schema";
+import {
+  customerContacts,
+  einvoiceBuyerEndpoints,
+  products,
+  type Company,
+} from "../../../shared/schema";
 import { validateForEInvoicing } from "../einvoice.service";
 import { getLegalEntity } from "./legal-entities";
 import { companyProviderHealth } from "./providers/company-provider";
@@ -23,6 +28,7 @@ export type ReadinessKey =
   | "scope"
   | "supplier_identity"
   | "customer_details"
+  | "buyer_endpoint"
   | "product_codes"
   | "provider";
 
@@ -38,6 +44,8 @@ export interface ReadinessItem {
   /** The PINT AE rule ids behind this check, for the fix hint. */
   rules: string[];
   fixHref: string;
+  /** Warning only: shown with its count but excluded from done/total. */
+  advisory?: boolean;
 }
 
 export interface EInvoiceReadiness {
@@ -130,6 +138,22 @@ function contactIssues(
   return [...new Set(found)];
 }
 
+/**
+ * Active customer contacts the ASP would refuse at submit (EINVOICE_BUYER_ENDPOINT_MISSING,
+ * IBT-049): no TRN on the contact and no Peppol participant id recorded for it. Readiness
+ * warning only; it does not change what is sent or pick a scheme for B2C/foreign buyers.
+ */
+export function contactsMissingBuyerEndpoint<
+  T extends { id: string; trnNumber: string | null; isCustomer?: boolean | null },
+>(contacts: T[], endpoints: Array<{ contactId: string; participantId: string | null }>): T[] {
+  const withEndpoint = new Set(
+    endpoints.filter((e) => !!e.participantId?.trim()).map((e) => e.contactId)
+  );
+  return contacts.filter(
+    (x) => x.isCustomer !== false && !x.trnNumber?.trim() && !withEndpoint.has(x.id)
+  );
+}
+
 export async function computeEInvoiceReadiness(
   company: Company,
   now = new Date()
@@ -157,6 +181,14 @@ export async function computeEInvoiceReadiness(
     .where(and(eq(customerContacts.companyId, company.id), eq(customerContacts.isActive, true)));
   const b2b = contacts.filter((x) => !!x.trnNumber?.trim());
   const badContacts = b2b.filter((x) => contactIssues(company, x).length > 0);
+
+  // 3b. Customers with neither a TRN nor a Peppol endpoint cannot be e-invoiced (IBT-049).
+  const endpointRows = await db
+    .select()
+    .from(einvoiceBuyerEndpoints)
+    .where(eq(einvoiceBuyerEndpoints.companyId, company.id));
+  const customers = contacts.filter((x) => x.isCustomer !== false);
+  const noEndpoint = contactsMissingBuyerEndpoint(contacts, endpointRows);
 
   // 4. Product codes: reverse-charge goods need a GTIN (ibr-174-ae); other goods should carry an item code (SKU or GTIN) so buyers can match lines.
   const prods = await db
@@ -208,6 +240,16 @@ export async function computeEInvoiceReadiness(
       fixHref: "/contacts",
     },
     {
+      key: "buyer_endpoint",
+      status: noEndpoint.length === 0 ? "done" : "todo",
+      count: noEndpoint.length,
+      total: customers.length,
+      samples: noEndpoint.slice(0, MAX_SAMPLES).map((x) => x.name),
+      rules: ["ibt-049"],
+      fixHref: "/contacts",
+      advisory: true,
+    },
+    {
       key: "product_codes",
       status: badProducts.length === 0 ? "done" : "todo",
       count: badProducts.length,
@@ -245,7 +287,8 @@ export async function computeEInvoiceReadiness(
       reason,
     },
     items,
-    done: items.filter((i) => i.status === "done").length,
-    total: items.length,
+    // Advisory items warn but never block "set up" (a walk-in customer is normal).
+    done: items.filter((i) => !i.advisory && i.status === "done").length,
+    total: items.filter((i) => !i.advisory).length,
   };
 }
