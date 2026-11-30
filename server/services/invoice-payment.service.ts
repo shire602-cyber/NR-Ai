@@ -158,7 +158,9 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
   let invoice = await loadInvoice();
   if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
   if (
-    [WRITE_OFF_METHOD, WRITE_OFF_REINSTATEMENT_METHOD].includes((input.method ?? "").toLowerCase())
+    [WRITE_OFF_METHOD, WRITE_OFF_REINSTATEMENT_METHOD, PAYMENT_REVERSAL_METHOD].includes(
+      (input.method ?? "").toLowerCase()
+    )
   ) {
     throw new DomainError(
       "PAYMENT_METHOD_RESERVED",
@@ -477,9 +479,11 @@ async function assertLegacyPaymentLink(
 
 /**
  * Undo one invoice payment: reverse its own journal entry through the kernel (by entry id — the
- * payment journal's source id is the invoice, so reverseBySource would hit every payment), delete
- * the payment row and recompute the settlement status through the invoice state machine.
- * Idempotent: an already-removed payment is a no-op. Registered as "invoices.reversePayment".
+ * payment journal's source id is the invoice, so reverseBySource would hit every payment), then
+ * settle the row: delete it when the GL reversal lands on the payment's own day, otherwise (locked
+ * period, explicit date) keep it and add a negative 'payment_reversal' row dated like the GL
+ * reversal (T-122), and recompute the settlement status through the invoice state machine.
+ * Idempotent: an already-removed or already-reversed payment is a no-op. Registered as "invoices.reversePayment".
  */
 export async function reverseInvoicePayment(
   input: ReverseInvoicePaymentInput
@@ -735,7 +739,13 @@ export async function reverseInvoicePayment(
           )
         );
     }
-    if (reversalEntry && uaeToday(reversalEntry.date) !== uaeToday(payment.date)) {
+    // Compare with the day the GL carried the payment (its journal), not the row's own date:
+    // legacy or imported rows can differ.
+    if (
+      reversalEntry &&
+      journalToReverse &&
+      uaeToday(reversalEntry.date) !== uaeToday(journalToReverse.date)
+    ) {
       // T-122: the GL reversal landed on another day than the payment (its period is locked, or
       // the caller chose a date). Keep the payment and add a negative row dated like the GL
       // reversal, so as-of settlement and aging tie to GL 1040 on every date; the settlement rule

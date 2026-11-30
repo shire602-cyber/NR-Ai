@@ -409,6 +409,13 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   or historical cash position comparison. The Dashboard `monthlyBurnRate`/`cashRunway` (months) come
   from `getDashboardStats` in `server/services/dashboard-stats.service.ts`: average expenses of the
   last three completed UAE months from the posted ledger, divided into the GL cash/bank balance.
+- Voiding an invoice payment (`invoices.reversePayment`, T-122): when the GL reversal lands on the
+  day of the payment's journal the `invoice_payments` row is deleted; otherwise (locked period or an
+  explicit date) the row is kept and a negative `method = 'payment_reversal'` row (reference = the
+  payment id, dated like the GL reversal) offsets it, so as-of aging ties to GL 1040. `payment_reversal`
+  is a reserved method (`recordInvoicePayment` refuses it). Sums over `invoice_payments` need no
+  change; every reader that asks "does a receipt exist" (VAT tax point, relief recovery, repair
+  finders) must filter with `liveReceiptSql` from `server/reporting/settlement.ts`.
 - "What is still owed" has ONE rule, `server/reporting/settlement.ts` (D5c), matching what posts
   to A/R 1040 / A/P 2010: invoice open = max(0, total − invoice_payments − issued credit-note
   invoices on it − applied customer credits − posted legacy `credit_notes` never consolidated into

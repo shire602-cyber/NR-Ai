@@ -75,6 +75,13 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   `bank_transaction_matches`) and `unmatchTransaction` (reverses exactly what the match created:
   kernel reversal, payment reversal through the seams above, draft removal via `deleteDraft`).
   Verify with `tests/db/banking-reconciliation.test.ts`.
+- Voiding an invoice payment (`invoices.reversePayment`, T-122): when the GL reversal lands on the
+  day of the payment's journal the `invoice_payments` row is deleted; otherwise (locked period or an
+  explicit date) the row is kept and a negative `method = 'payment_reversal'` row (reference = the
+  payment id, dated like the GL reversal) offsets it, so as-of aging ties to GL 1040. `payment_reversal`
+  is a reserved method (`recordInvoicePayment` refuses it). Sums over `invoice_payments` need no
+  change; every reader that asks "does a receipt exist" (VAT tax point, relief recovery, repair
+  finders) must filter with `liveReceiptSql` from `server/reporting/settlement.ts`.
 - Payroll lives in `server/services/payroll/` (`runs.ts` state machine calculate → approve → pay
   with kernel accrual/payment entries and unapprove/unpay reversals, `settlement.ts` final
   settlement, `wps.ts` + `server/services/wps-sif.service.ts` SIF generation/pre-validation,
