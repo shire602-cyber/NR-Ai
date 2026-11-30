@@ -20,6 +20,15 @@ import { createJournalEntryCompat } from "../ledger/legacy";
 import { previewEntryNumber } from "../ledger/numbering";
 import { ReportDeliveryStorage } from "./report-delivery";
 
+/**
+ * One bind parameter for a whole list: a Postgres array literal, compared with `= ANY($n::type[])`.
+ * Drizzle's `inArray` binds each element separately and Postgres allows at most 65,535 binds.
+ * Elements are integers or uuids and the value is a bound parameter, never spliced into the SQL.
+ */
+function pgArrayLiteral(values: Array<string | number>): string {
+  return `{${values.join(",")}}`;
+}
+
 export class LedgerStorage extends ReportDeliveryStorage {
   // Accounts
   async getAccount(id: string, companyId: string): Promise<Account | undefined> {
@@ -365,32 +374,6 @@ export class LedgerStorage extends ReportDeliveryStorage {
     return await q;
   }
 
-  async getPostedJournalEntriesWithLines(
-    companyId: string
-  ): Promise<Array<{ entry: JournalEntry; lines: JournalLine[] }>> {
-    // Single JOIN replaces an N+1 (one query per entry to fetch lines).
-    const rows = await db
-      .select({
-        entry: journalEntries,
-        line: journalLines,
-      })
-      .from(journalEntries)
-      .leftJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
-      .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.status, "posted")));
-
-    const byId = new Map<string, { entry: JournalEntry; lines: JournalLine[] }>();
-    for (const row of rows) {
-      const entryId = row.entry.id;
-      let bucket = byId.get(entryId);
-      if (!bucket) {
-        bucket = { entry: row.entry, lines: [] };
-        byId.set(entryId, bucket);
-      }
-      if (row.line) bucket.lines.push(row.line);
-    }
-    return Array.from(byId.values());
-  }
-
   /**
    * T-120: bounded candidate pool for bank auto-reconcile. One row per (posted, live entry,
    * account) whose net on one of `accountIds` is non-zero, has an absolute value in
@@ -421,7 +404,7 @@ export class LedgerStorage extends ReportDeliveryStorage {
           eq(journalEntries.status, "posted"),
           isNull(journalEntries.reversedByEntryId),
           ne(journalEntries.entryKind, "reversal"),
-          inArray(journalLines.accountId, accountIds),
+          sql`${journalLines.accountId} = ANY(${pgArrayLiteral(accountIds)}::uuid[])`,
           sql`NOT EXISTS (SELECT 1 FROM bank_transaction_matches m
                 WHERE m.company_id = ${companyId} AND m.journal_entry_id = ${journalEntries.id}
                   AND m.status IN ('active', 'pending'))`
@@ -434,7 +417,10 @@ export class LedgerStorage extends ReportDeliveryStorage {
         journalEntries.memo,
         journalEntries.entryNumber
       )
-      .having(and(sql`${net} <> 0`, inArray(sql<number>`ABS(${net})::bigint`, absFils)));
+      .having(
+        and(sql`${net} <> 0`, sql`ABS(${net})::bigint = ANY(${pgArrayLiteral(absFils)}::bigint[])`)
+      )
+      .orderBy(journalEntries.date, journalEntries.id, journalLines.accountId);
     return rows.map((r) => ({
       entryId: r.entryId,
       accountId: r.accountId,

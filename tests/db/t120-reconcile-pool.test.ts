@@ -3,7 +3,7 @@
  * bounded in SQL to unmatched, live entries on the statement line's bank GL account whose net
  * equals a statement amount; the proposed matches are unchanged.
  */
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { accountByCode, postJournalEntry, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -92,13 +92,9 @@ describe("T-120 auto-reconcile candidate pool", () => {
     const t2 = await h.createTenant({ name: "Pool 2" });
     expect(await storage.getBankCashCandidateEntries(t2.company.id, [mainGl], [50000])).toEqual([]);
 
-    // The service never loads the whole ledger.
-    const loadAll = vi.spyOn(storage as any, "getPostedJournalEntriesWithLines");
     const { autoReconcileTransactions } =
       await import("../../server/services/auto-reconcile.service");
     const result = await autoReconcileTransactions(t.company.id);
-    expect(loadAll).not.toHaveBeenCalled();
-    loadAll.mockRestore();
 
     const byDesc = new Map(result.matches.map((m) => [m.bankDescription, m]));
     expect(byDesc.get("CUSTOMER RECEIPT")).toMatchObject({

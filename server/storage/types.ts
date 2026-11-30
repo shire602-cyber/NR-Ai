@@ -415,9 +415,6 @@ export interface IStorage {
     companyId: string,
     opts?: { limit?: number; offset?: number; before?: { date: Date; id: string } }
   ): Promise<JournalEntry[]>;
-  getPostedJournalEntriesWithLines(
-    companyId: string
-  ): Promise<Array<{ entry: JournalEntry; lines: JournalLine[] }>>;
   getBankCashCandidateEntries(
     companyId: string,
     accountIds: string[],
