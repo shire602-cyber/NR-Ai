@@ -57,7 +57,7 @@ import {
   formatProviderFailures,
   summarizeOcrProviderError,
 } from "../services/ocr-provider-clients";
-import { AppError, errorMessage } from "../errors";
+import { AppError, DomainError, errorMessage } from "../errors";
 import { zPositiveFils } from "../../shared/validators/invoices";
 import { createInvoiceDraft } from "./invoices.routes";
 import { todayIso } from "../ledger/normalize";
@@ -359,8 +359,22 @@ router.post(
           const receiptDate = extracted.date ? new Date(extracted.date) : new Date();
           // Resolve the company's own rate (fx.getRate via resolveReceiptRate). No rate: store base
           // 0 with a NULL source so the receipt reads as "rate never resolved", never its face value.
+          // A currency text that is not an ISO code (OCR "DIR", "DHS") must not lose the capture:
+          // store it as given, unresolved (rate 1, base 0, NULL source).
           const quoted = await waitForStep(
-            resolveReceiptRate(item.companyId, extracted.currency, receiptDate, null, db, true)
+            resolveReceiptRate(
+              item.companyId,
+              extracted.currency,
+              receiptDate,
+              null,
+              db,
+              true
+            ).catch((err: unknown) => {
+              if (err instanceof DomainError && err.code === "INVALID_CURRENCY") {
+                return { rate: null, source: null };
+              }
+              throw err;
+            })
           );
           const exchangeRate = quoted.rate ?? 1;
           // The unique capture ID makes this safe to retry even if COMMIT outlives the deadline.

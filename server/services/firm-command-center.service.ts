@@ -752,14 +752,16 @@ export async function buildDashboardSummary(
   }
 
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  // One invalid-currency warning per company across the revenue and A/R figures of this request.
+  const warnedCurrency = new Set<string>();
 
   const [companyRows, revenueRow, arRow, vatRow, monthReceipts, monthInvoices] = await Promise.all([
     db
       .select({ id: companies.id, isActive: companies.isActive })
       .from(companies)
       .where(inArray(companies.id, companyIds)),
-    firmRevenueAed(companyIds),
-    firmReceivablesAed(companyIds),
+    firmRevenueAed(companyIds, {}, warnedCurrency),
+    firmReceivablesAed(companyIds, warnedCurrency),
     db
       .select({ liability: sum(vatReturns.box14PayableTax) })
       .from(vatReturns)

@@ -129,6 +129,18 @@ it("T-168: bulk OCR stores the company's own rate for a foreign receipt, and bas
   expect(Number(unresolved.exchange_rate)).toBe(1);
   expect(Number(unresolved.base_currency_amount)).toBe(0);
 
+  // A non-ISO currency text from OCR ("DIR") is still saved, as unresolved, text kept as given.
+  const dir = await bulkOcr(owner, client, "data:image/png;base64,CgsM", {
+    merchant: "Shop",
+    subtotal: 30,
+    vatAmount: 1.5,
+    currency: "DIR",
+  });
+  expect(dir.currency).toBe("DIR");
+  expect(dir.exchange_rate_source).toBeNull();
+  expect(Number(dir.exchange_rate)).toBe(1);
+  expect(Number(dir.base_currency_amount)).toBe(0);
+
   // A base-currency receipt keeps rate 1 and its face amount.
   const local = await bulkOcr(owner, client, "data:image/png;base64,BwgJ", {
     merchant: "Shop",

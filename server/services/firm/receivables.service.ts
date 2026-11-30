@@ -47,7 +47,8 @@ async function toAedFils(
     )
       throw err;
     if (err.code === "INVALID_CURRENCY" && !warned.has(r.companyId)) {
-      // Once per company per request (open, overdue and revenue share one set), not per figure.
+      // Once per company per set: a caller that passes one `warned` set to several figures in a
+      // request gets one warning per company; each function otherwise uses its own set.
       warned.add(r.companyId);
       // One legacy client with a bad currency code must not break the whole firm list.
       logger.warn(
@@ -61,11 +62,11 @@ async function toAedFils(
 }
 
 export async function firmReceivablesAed(
-  companyIds: string[]
+  companyIds: string[],
+  warned: Set<string> = new Set()
 ): Promise<Map<string, CompanyReceivablesAed>> {
   const raw = await receivablesByCompany(companyIds);
   const out = new Map<string, CompanyReceivablesAed>();
-  const warned = new Set<string>();
   for (const r of raw.values()) {
     const [open, overdue] = await Promise.all([
       toAedFils(r, r.openFils, warned),
@@ -111,11 +112,11 @@ export function sumReceivables(map: Map<string, CompanyReceivablesAed>) {
  */
 export async function firmRevenueAed(
   companyIds: string[],
-  range: RevenueRange = {}
+  range: RevenueRange = {},
+  warned: Set<string> = new Set()
 ): Promise<Map<string, number | null>> {
   const raw = await revenueByCompany(companyIds, range);
   const out = new Map<string, number | null>();
-  const warned = new Set<string>();
   for (const r of raw.values()) {
     const fils = await toAedFils(r, r.revenueFils, warned);
     out.set(r.companyId, fils === null ? null : fils / 100);
