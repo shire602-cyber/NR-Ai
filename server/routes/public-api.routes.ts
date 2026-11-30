@@ -362,8 +362,14 @@ export function registerPublicApiRoutes(app: Express) {
       const { rows: reversals } = data.length
         ? await pq<{ reference: string }>(
             `SELECT reference FROM invoice_payments
-              WHERE method = $1 AND reference = ANY($2::text[])`,
-            [PAYMENT_REVERSAL_METHOD, data.map((p) => p.id)]
+              WHERE company_id = $3 AND invoice_id = ANY($4::uuid[])
+                AND method = $1 AND reference = ANY($2::text[])`,
+            [
+              PAYMENT_REVERSAL_METHOD,
+              data.map((p) => p.id),
+              companyOf(req),
+              [...new Set(data.map((p) => p.invoiceId))],
+            ]
           )
         : { rows: [] };
       res.json({

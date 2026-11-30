@@ -112,7 +112,8 @@ describe("T-124 invoice payment void follow-ups", () => {
     expect(await paymentRows(invoiceId)).toHaveLength(2);
   });
 
-  it("e: the same-day check uses the journal day, not invoice_payments.date", async () => {
+  // The two (e) tests below pin behaviour T-122 already shipped; they pass on the base too.
+  it("e (pin of T-122): the same-day check uses the journal day, not invoice_payments.date", async () => {
     const t = await h.createTenant();
     const { invoiceId, paymentId } = await paidInvoice(t);
     // A legacy/imported row whose own date differs from its journal's (journal is 40 days ago).
@@ -128,7 +129,7 @@ describe("T-124 invoice payment void follow-ups", () => {
     expect(rows.find((r) => r.method === "payment_reversal")!.d).toBe(daysAgo(10));
   });
 
-  it("e: a payment with no journal link is voided by deleting its row (nothing in the GL)", async () => {
+  it("e (pin of T-122): a payment with no journal link is voided by deleting its row (nothing in the GL)", async () => {
     const t = await h.createTenant();
     const { invoiceId, paymentId } = await paidInvoice(t);
     await h.sql(`UPDATE invoice_payments SET journal_entry_id = NULL WHERE id = $1`, [paymentId]);
@@ -213,5 +214,87 @@ describe("T-124 invoice payment void follow-ups", () => {
       method: "payment_reversal",
       reversesPaymentId: paymentId,
     });
+  });
+
+  it("c: another company's reversal row with the same reference never marks this payment", async () => {
+    const t = await h.createTenant();
+    const other = await h.createSecondTenant();
+    const { paymentId } = await paidInvoice(t);
+    const { invoiceId: otherInvoice } = await paidInvoice(other);
+    await h.sql(
+      `INSERT INTO invoice_payments (invoice_id, company_id, amount, date, method, reference, created_by)
+       VALUES ($1, $2, -1050, now(), 'payment_reversal', $3, $4)`,
+      [otherInvoice, other.company.id, paymentId, other.user.id]
+    );
+    const k = await t.as.post(`/api/companies/${t.company.id}/api-keys`, {
+      name: "T124x",
+      scopes: ["read:payments"],
+    });
+    expect(k.status, k.text).toBe(201);
+    const r = await h.anon.get(`/api/v1/payments`, {
+      token: null,
+      headers: { Authorization: `ApiKey ${k.body.key}` },
+    });
+    expect(r.status, r.text).toBe(200);
+    const row = (r.body.data as Array<Record<string, unknown>>).find((p) => p.id === paymentId)!;
+    expect(row.voided).toBeUndefined();
+  });
+
+  async function reverseElsewhere(t: Tenant, paymentId: string, date: string) {
+    const [pay] = await h.sql<{ journal_entry_id: string }>(
+      `SELECT journal_entry_id FROM invoice_payments WHERE id = $1`,
+      [paymentId]
+    );
+    const { reverseEntry } = await import("../../server/ledger");
+    const kernel = await reverseEntry(
+      pay.journal_entry_id,
+      { date, reason: "Reversed elsewhere" },
+      { actorId: t.user.id, companyId: t.company.id }
+    );
+    return { original: pay.journal_entry_id, reversal: kernel.reversal.id };
+  }
+
+  it("d: already reversed on the payment's own day deletes the row (same day nets to zero)", async () => {
+    const t = await h.createTenant();
+    const { invoiceId, paymentId } = await paidInvoice(t);
+    await reverseElsewhere(t, paymentId, daysAgo(40));
+    expect((await voidPayment(t, paymentId)).reversed).toBe(true);
+    expect(await paymentRows(invoiceId)).toHaveLength(0);
+  });
+
+  it("d: already reversed with an expectedAllocation is refused for review", async () => {
+    const t = await h.createTenant();
+    const { invoiceId, paymentId } = await paidInvoice(t);
+    const { original } = await reverseElsewhere(t, paymentId, today());
+    const { reverseInvoicePayment } = await import("../../server/services/invoice-payment.service");
+    await expect(
+      reverseInvoicePayment({
+        companyId: t.company.id,
+        paymentId,
+        actorId: t.user.id,
+        reason: "Unmatch",
+        expectedAllocation: {
+          matchId: "00000000-0000-0000-0000-000000000001",
+          bankTransactionId: "00000000-0000-0000-0000-000000000002",
+          invoiceId,
+          journalEntryId: original,
+        },
+      })
+    ).rejects.toMatchObject({ code: "PAYMENT_REVERSAL_REVIEW_REQUIRED" });
+    expect(await paymentRows(invoiceId)).toHaveLength(1);
+  });
+
+  it("d: an existing reversal entry that was itself reversed is refused for review", async () => {
+    const t = await h.createTenant();
+    const { invoiceId, paymentId } = await paidInvoice(t);
+    const { original, reversal } = await reverseElsewhere(t, paymentId, today());
+    await h.sql(`UPDATE journal_entries SET reversed_by_entry_id = $2 WHERE id = $1`, [
+      reversal,
+      original,
+    ]);
+    await expect(voidPayment(t, paymentId)).rejects.toMatchObject({
+      code: "PAYMENT_REVERSAL_REVIEW_REQUIRED",
+    });
+    expect(await paymentRows(invoiceId)).toHaveLength(1);
   });
 });

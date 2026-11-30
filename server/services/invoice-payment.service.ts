@@ -663,17 +663,24 @@ export async function reverseInvoicePayment(
         // T-124: the GL already carries the reversal (bank unmatch, repair). The settlement row
         // must be dated like that entry, or as-of aging between the two dates disagrees with GL 1040.
         const [existing] = await tx
-          .select({ id: journalEntries.id, date: journalEntries.date })
+          .select({
+            id: journalEntries.id,
+            date: journalEntries.date,
+            status: journalEntries.status,
+            reversedBy: journalEntries.reversedByEntryId,
+          })
           .from(journalEntries)
           .where(
             and(eq(journalEntries.id, je.reversedBy), eq(journalEntries.companyId, input.companyId))
           );
-        if (existing) {
-          alreadyReversed = {
-            originalDate: je.date,
-            reversal: { id: existing.id, date: new Date(existing.date) },
-          };
+        // The existing reversal must itself stand; otherwise the books need a human look.
+        if (!existing || existing.status !== "posted" || existing.reversedBy) {
+          throw reversalReviewRequired();
         }
+        alreadyReversed = {
+          originalDate: je.date,
+          reversal: { id: existing.id, date: new Date(existing.date) },
+        };
       }
     }
     // F07: an overpayment parked its excess in a customer credit (2055). Reversing the receipt
@@ -717,6 +724,9 @@ export async function reverseInvoicePayment(
           });
           paymentReversalDate = uaeToday(resolvedDate);
           if (resolvedDate.getTime() !== originalDate.getTime()) postingDate = resolvedDate;
+        } else if (!input.date && alreadyReversed) {
+          // Relief recovery lands in the same VAT period as the settlement reversal row.
+          paymentReversalDate = uaeToday(alreadyReversed.reversal.date);
         }
         await resolve<typeof undoReliefRecoveryOnPayment>("vat.undoReliefRecoveryOnPayment")({
           companyId: input.companyId,
