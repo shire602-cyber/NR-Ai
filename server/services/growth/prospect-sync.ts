@@ -9,6 +9,7 @@ import { growthSyncCursors, growthSyncFailures } from "../../../shared/schema";
 import { PROSPECT_SOURCES, type ProspectSource } from "../../../shared/validators/growth-prospects";
 import { DomainError } from "../../errors";
 import { createLogger } from "../../config/logger";
+import { listJobs, registerJob } from "../../platform/job-registry";
 import { ingestTouch, type IngestInput, type IngestOutcome } from "./prospects";
 import { SYNC_MAX_ATTEMPTS, normalizeTrn } from "./prospect-match";
 
@@ -277,7 +278,14 @@ export async function runSync(opts: {
 }
 
 /** Automatic retries of events whose backoff has elapsed (capped attempts, then dead). */
-export async function retryDueFailures(adapterName: string, now: Date = new Date()) {
+/** Most failed events one scheduled retry tick processes (across all adapters). */
+export const PROSPECT_RETRY_BATCH = 50;
+
+export async function retryDueFailures(
+  adapterName: string,
+  now: Date = new Date(),
+  limit: number = PROSPECT_RETRY_BATCH
+) {
   const adapter = getSyncAdapter(adapterName);
   if (!adapter) throw new DomainError("GROWTH_ADAPTER_UNKNOWN", 404, undefined, "Unknown adapter");
   const due = rowsFromResult<{ id: string }>(
@@ -286,7 +294,7 @@ export async function retryDueFailures(adapterName: string, now: Date = new Date
       WHERE adapter = ${adapterName} AND status = 'pending'
         AND next_attempt_at IS NOT NULL AND next_attempt_at <= ${now}
         AND attempts < ${SYNC_MAX_ATTEMPTS}
-      ORDER BY next_attempt_at LIMIT 100`)
+      ORDER BY next_attempt_at LIMIT ${limit}`)
   );
   const stats = emptyStats();
   for (const { id } of due) {
@@ -303,6 +311,37 @@ export async function retryDueFailures(adapterName: string, now: Date = new Date
     tally(stats, r, record);
   }
   return stats;
+}
+
+/** One scheduled tick: retry due failures for every registered adapter, within one shared batch cap. */
+export async function retryAllDueFailures(
+  now: Date = new Date(),
+  limit: number = PROSPECT_RETRY_BATCH
+): Promise<{ processed: number }> {
+  let remaining = limit;
+  let processed = 0;
+  for (const name of adapters.keys()) {
+    if (remaining <= 0) break;
+    const stats = await retryDueFailures(name, now, remaining);
+    const n = stats.processed;
+    processed += n;
+    remaining -= n;
+  }
+  return { processed };
+}
+
+/** Register the prospect retry job once (the registry skips overlapping ticks). */
+export function registerProspectRetryJob(): void {
+  if (listJobs().some((j) => j.name === "growth.prospectSyncRetry")) return;
+  registerJob({
+    name: "growth.prospectSyncRetry",
+    cron: "*/5 * * * *",
+    description: "Retry failed growth prospect sync events whose backoff has elapsed",
+    run: async () => {
+      const { processed } = await retryAllDueFailures();
+      if (processed > 0) log.info({ processed }, "growth prospect sync retry tick");
+    },
+  });
 }
 
 export async function listSyncFailures(status?: "pending" | "resolved" | "dead") {

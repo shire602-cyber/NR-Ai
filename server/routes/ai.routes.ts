@@ -14,6 +14,10 @@ import { getEnv } from "../config/env";
 import { strictBody } from "../http/strict-body";
 import {
   aiReconcileBody,
+  askBody,
+  autopilotProcessBody,
+  classificationFeedbackBody,
+  classifierConfigPatchBody,
   batchCategorizeBody,
   cfoAdviceBody,
   detectAnomaliesBody,
@@ -248,6 +252,7 @@ export function registerAIRoutes(app: Express, deps: AIRouteDeps = {}) {
   app.post(
     "/api/ai/classification-feedback",
     authMiddleware,
+    strictBody(classificationFeedbackBody),
     asyncHandler(handlePostAiClassificationFeedback)
   );
 
@@ -257,6 +262,7 @@ export function registerAIRoutes(app: Express, deps: AIRouteDeps = {}) {
     authMiddleware,
     aiLimiter,
     requireCustomer,
+    strictBody(autopilotProcessBody, { allowServerOwned: ["companyId"] }),
     asyncHandler(handlePostAiAutopilotProcess)
   );
 
@@ -280,6 +286,7 @@ export function registerAIRoutes(app: Express, deps: AIRouteDeps = {}) {
     "/api/ai/classifier-config",
     authMiddleware,
     requireCustomer,
+    strictBody(classifierConfigPatchBody, { allowServerOwned: ["companyId"] }),
     asyncHandler(handlePatchAiClassifierConfig)
   );
 
@@ -308,6 +315,7 @@ export function registerAIRoutes(app: Express, deps: AIRouteDeps = {}) {
     ["/api/ask", "/api/ai/chat"],
     authMiddleware,
     aiLimiter,
+    strictBody(askBody, { allowServerOwned: ["companyId"] }),
     asyncHandler(handlePostAsk({ getAI, openai }))
   );
 

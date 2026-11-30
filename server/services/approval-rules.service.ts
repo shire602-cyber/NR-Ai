@@ -26,6 +26,7 @@ import { isNraFirmRole } from "../../shared/access";
 import { fromFils, toFils } from "../../shared/money";
 import { txRows } from "./bill-posting.service";
 import type { LedgerTx } from "../ledger";
+import { ledgerQueryable } from "../ledger/tx";
 import { recordAudit } from "./audit.service";
 
 export const APPROVAL_DOCUMENT_TYPES = [
@@ -100,15 +101,19 @@ export async function assertCompanyPermission(
   return role;
 }
 
-export async function companyMemberCount(companyId: string): Promise<number> {
-  const r = await pool.query(`SELECT COUNT(*)::int AS n FROM company_users WHERE company_id = $1`, [
-    companyId,
-  ]);
+export async function companyMemberCount(companyId: string, tx?: LedgerTx): Promise<number> {
+  const r = await ledgerQueryable(tx).query(
+    `SELECT COUNT(*)::int AS n FROM company_users WHERE company_id = $1`,
+    [companyId]
+  );
   return Number(r.rows[0]?.n ?? 0);
 }
 
-export async function allowsSingleMemberSelfApproval(companyId: string): Promise<boolean> {
-  const r = await pool.query(
+export async function allowsSingleMemberSelfApproval(
+  companyId: string,
+  tx?: LedgerTx
+): Promise<boolean> {
+  const r = await ledgerQueryable(tx).query(
     `SELECT allow_single_member_self_approval AS allow FROM approval_settings WHERE company_id = $1`,
     [companyId]
   );
@@ -122,24 +127,26 @@ export async function allowsSingleMemberSelfApproval(companyId: string): Promise
 export async function assertMakerChecker(
   companyId: string,
   makerId: string | null | undefined,
-  checkerId: string
+  checkerId: string,
+  tx?: LedgerTx
 ): Promise<void> {
   if (!makerId || makerId !== checkerId) return;
-  const single = (await companyMemberCount(companyId)) <= 1;
-  const allow = single && (await allowsSingleMemberSelfApproval(companyId));
+  const single = (await companyMemberCount(companyId, tx)) <= 1;
+  const allow = single && (await allowsSingleMemberSelfApproval(companyId, tx));
   assertDifferentActor(makerId, checkerId, { allowSingleOwner: allow });
 }
 
 export async function listRules(
   companyId: string,
-  documentType?: string
+  documentType?: string,
+  tx?: LedgerTx
 ): Promise<ApprovalRuleRow[]> {
-  const r = await pool.query(
+  const r = await ledgerQueryable(tx).query(
     `SELECT * FROM approval_rules WHERE company_id = $1 AND ($2::text IS NULL OR document_type = $2)
       ORDER BY document_type, step_order, min_amount`,
     [companyId, documentType ?? null]
   );
-  return r.rows;
+  return r.rows as ApprovalRuleRow[];
 }
 
 function ruleApplies(rule: ApprovalRuleRow, amountFils: number): boolean {
@@ -183,10 +190,13 @@ export async function evaluateApproval(
   }
 ): Promise<ApprovalEvaluation> {
   const { companyId, documentType, documentId, amountFils, actor } = args;
-  await assertMakerChecker(companyId, args.makerId, actor.id);
-  const role = bypasses(actor) ? null : (actor.role ?? (await getCompanyRole(actor.id, companyId)));
+  // Every read runs on the caller's transaction (a pool read waits on the connection it holds).
+  await assertMakerChecker(companyId, args.makerId, actor.id, tx);
+  const role = bypasses(actor)
+    ? null
+    : (actor.role ?? (await getCompanyRole(actor.id, companyId, tx)));
 
-  const rules = (await listRules(companyId, documentType)).filter((r) =>
+  const rules = (await listRules(companyId, documentType, tx)).filter((r) =>
     ruleApplies(r, amountFils)
   );
   if (rules.length === 0) {

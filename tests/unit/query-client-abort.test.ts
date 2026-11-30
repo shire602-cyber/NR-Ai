@@ -22,16 +22,19 @@ describe("default query function abort handling", () => {
 
   it("passes the query signal to the request and to the retry after a refresh", async () => {
     const signals: Array<AbortSignal | null | undefined> = [];
+    const { signal } = new AbortController();
+    const querySignal = signal;
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       if (url.includes("/api/csrf-token")) return json({ csrfToken: "t" });
       if (url.includes("/api/auth/refresh")) {
-        expect(init?.signal).toBeUndefined();
+        // The shared cross-tab refresh has its own timeout signal, never the query's.
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
+        expect(init?.signal).not.toBe(querySignal);
         return json({});
       }
       signals.push(init?.signal);
       return signals.length === 1 ? json({}, 401) : json({ ok: true });
     });
-    const { signal } = new AbortController();
 
     await expect(run(signal)).resolves.toEqual({ ok: true });
     expect(signals).toEqual([signal, signal]);

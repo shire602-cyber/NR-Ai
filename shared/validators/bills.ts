@@ -41,11 +41,14 @@ export const zFxRate = z.union([z.number(), z.string()]).transform((v, ctx) => {
   return s;
 });
 
-const zPositiveQuantity = zQuantity.refine((n) => n > 0, "Quantity must be greater than zero");
+export const zPositiveQuantity = zQuantity.refine(
+  (n) => n > 0,
+  "Quantity must be greater than zero"
+);
 
 const zStoredBillQuantity = zPositiveQuantity.refine(
   hasStoredBillQuantityPrecision,
-  "Enter a quantity greater than zero with up to two decimal places"
+  "Enter a quantity greater than zero with up to four decimal places"
 );
 
 export const billLineSchema = z

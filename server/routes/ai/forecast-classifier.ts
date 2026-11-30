@@ -26,67 +26,18 @@ import {
 import { storage } from "../../storage";
 import { z } from "zod";
 import { forecastCashflowBody } from "./shared";
-
-// Transaction Classification Feedback (for ML learning)
-const classificationFeedbackSchema = z.object({
-  classificationId: z.string().guid(),
-  wasAccepted: z.boolean(),
-  // null clears the column; undefined leaves it untouched.
-  userSelectedAccountId: z.string().guid().nullable().optional(),
-});
+import {
+  autopilotProcessBody,
+  classificationFeedbackBody,
+  classifierConfigPatchBody,
+} from "./bodies";
 
 // ===========================================
 // Phase 2: Receipt Autopilot endpoints
 // ===========================================
 
-// Hard caps protect the receipts table from oversized payloads and keep auto-
-// post side effects bounded; they also prevent setting accuracyThreshold low
-// enough to disable the OpenAI fallback / failsafe entirely.
-//
-// `imagePath` is intentionally NOT accepted from the client. The server
-// derives a sanitized path itself by writing `imageData` (base64) through
-// saveReceiptImage(); accepting a client-supplied filesystem path would
-// allow path traversal — a forged value like "../../../etc/passwd" would
-// round-trip through resolveImagePath() in the receipts image-serve route
-// and disclose arbitrary server-readable files to anyone with access to
-// their own company.
-const autopilotProcessSchema = z.object({
-  companyId: z.string().guid(),
-  ocr: z.object({
-    merchant: z.string().min(1).max(200),
-    amount: z.number().finite().nonnegative().optional().default(0),
-    vatAmount: z.number().finite().nonnegative().optional().default(0),
-    total: z.number().finite().nonnegative(),
-    currency: z.string().min(1).max(8).optional().default("AED"),
-    date: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
-    lineItems: z
-      .array(z.object({ description: z.string().max(500).optional() }).passthrough())
-      .max(200)
-      .optional()
-      .default([]),
-    rawText: z.string().max(50_000).nullable().optional(),
-    imageData: z.string().nullable().optional(),
-  }),
-});
-
 const companyIdQuerySchema = z.object({
   companyId: z.string().guid(),
-});
-
-const classifierConfigPatchSchema = z.object({
-  companyId: z.string().guid(),
-  mode: z.enum(["hybrid", "openai_only"]).optional(),
-  // Floor at 0.5 so a user cannot effectively disable the OpenAI fallback or
-  // the auto-failsafe by setting an unreachable threshold. Cap at 0.99 so
-  // the failsafe condition `internalAccuracy < threshold` stays satisfiable.
-  accuracyThreshold: z.number().min(0.5).max(0.99).optional(),
-  autopilotEnabled: z.boolean().optional(),
-  // Auto-posting mutates the books — stricter 0.8 floor than the general
-  // classification threshold.
-  autopostThreshold: z.number().min(0.8).max(0.99).optional(),
 });
 
 /** POST /api/ai/forecast-cashflow */
@@ -94,7 +45,7 @@ export const handlePostAiForecastCashflow = async (req: Request, res: Response) 
   const body = parsedBody<z.infer<typeof forecastCashflowBody>>(req);
   const userId = req.user!.id;
   if (!(await storage.hasCompanyAccess(userId, body.companyId))) {
-    return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
   }
   const months = body.forecastMonths ?? (body.days ? Math.max(1, Math.ceil(body.days / 30)) : 3);
   const result = await regenerateStoredForecast(body.companyId, { months });
@@ -132,16 +83,8 @@ export const handleGetCompaniesForecasts = async (req: Request, res: Response) =
 export const handlePostAiClassificationFeedback = async (req: Request, res: Response) => {
   try {
     const userId = req.user!.id;
-    const parsed = classificationFeedbackSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({
-        code: "VALIDATION_ERROR",
-        message: "Invalid request body",
-        fields: parsed.error.flatten().fieldErrors,
-        errors: parsed.error.flatten(),
-      });
-    }
-    const { classificationId, wasAccepted, userSelectedAccountId } = parsed.data;
+    const body = parsedBody<z.infer<typeof classificationFeedbackBody>>(req);
+    const { classificationId, wasAccepted, userSelectedAccountId } = body;
 
     // Verify the classification belongs to a company the caller can access
     // BEFORE mutating it. Without this read-then-check, a malicious user
@@ -155,7 +98,10 @@ export const handlePostAiClassificationFeedback = async (req: Request, res: Resp
     }
     const hasAccess = await storage.hasCompanyAccess(userId, existing.companyId);
     if (!hasAccess) {
-      return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+      // Same body as a missing classification: no row-existence oracle.
+      return res
+        .status(404)
+        .json({ code: "CLASSIFICATION_NOT_FOUND", message: "Classification not found" });
     }
 
     // Cross-tenant guard: a feedback submission for our own classification id
@@ -197,19 +143,11 @@ export const handlePostAiClassificationFeedback = async (req: Request, res: Resp
 /** POST /api/ai/autopilot/process */
 export const handlePostAiAutopilotProcess = async (req: Request, res: Response) => {
   const userId = req.user!.id;
-  const parsed = autopilotProcessSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({
-      code: "VALIDATION_ERROR",
-      message: "Invalid request body",
-      fields: parsed.error.flatten().fieldErrors,
-      errors: parsed.error.flatten(),
-    });
-  }
-  const { companyId, ocr } = parsed.data;
+  const body = parsedBody<z.infer<typeof autopilotProcessBody>>(req);
+  const { companyId, ocr } = body;
   const hasAccess = await storage.hasCompanyAccess(userId, companyId);
   if (!hasAccess)
-    return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
 
   // Persist any submitted image bytes through the sanitizing helper so the
   // DB only ever sees a server-generated relative path under uploads/receipts.
@@ -270,7 +208,7 @@ export const handleGetAiClassifierStats = async (req: Request, res: Response) =>
   const { companyId } = parsed.data;
   const hasAccess = await storage.hasCompanyAccess(userId, companyId);
   if (!hasAccess)
-    return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
   const stats = await getModelStats(companyId);
   res.json(stats);
 };
@@ -287,7 +225,7 @@ export const handleGetAiClassifierConfig = async (req: Request, res: Response) =
   const { companyId } = parsed.data;
   const hasAccess = await storage.hasCompanyAccess(userId, companyId);
   if (!hasAccess)
-    return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
   const config = await getClassifierConfig(companyId);
   res.json(config);
 };
@@ -295,19 +233,11 @@ export const handleGetAiClassifierConfig = async (req: Request, res: Response) =
 /** PATCH /api/ai/classifier-config */
 export const handlePatchAiClassifierConfig = async (req: Request, res: Response) => {
   const userId = req.user!.id;
-  const parsed = classifierConfigPatchSchema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({
-      code: "VALIDATION_ERROR",
-      message: "Invalid request body",
-      fields: parsed.error.flatten().fieldErrors,
-      errors: parsed.error.flatten(),
-    });
-  }
-  const { companyId, mode, accuracyThreshold, autopilotEnabled, autopostThreshold } = parsed.data;
+  const body = parsedBody<z.infer<typeof classifierConfigPatchBody>>(req);
+  const { companyId, mode, accuracyThreshold, autopilotEnabled, autopostThreshold } = body;
   const hasAccess = await storage.hasCompanyAccess(userId, companyId);
   if (!hasAccess)
-    return res.status(403).json({ code: "COMPANY_ACCESS_DENIED", message: "Access denied" });
+    return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
   const patch: Partial<{
     mode: "hybrid" | "openai_only";
     accuracyThreshold: number;

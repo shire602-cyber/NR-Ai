@@ -345,8 +345,13 @@ export function useReportsAutomationQueue({
             ? `${consolidatedStatementsReport.reviewCount} entity, balance, or FX checks need review before pack delivery.`
             : `${consolidatedStatementsReport.loadedEntityCount} entities rolled up with no eliminations applied.`,
         count: consolidatedStatementsReport.reviewCount,
-        amount: Math.abs(consolidatedStatementsReport.netProfit),
-        currency: "AED",
+        // Every "amount at risk" reducer sums item.amount as AED, so a non-AED roll-up has no amount.
+        amount:
+          consolidatedStatementsReport.netProfit === null ||
+          consolidatedStatementsReport.currency !== "AED"
+            ? undefined
+            : Math.abs(consolidatedStatementsReport.netProfit),
+        currency: consolidatedStatementsReport.currency,
         personas: ["accountant"],
         icon: FileSpreadsheet,
         actionLabel: "Open roll-up",
@@ -374,6 +379,7 @@ export function useReportsAutomationQueue({
     consolidatedStatementsReport.loadedEntityCount,
     consolidatedStatementsReport.netProfit,
     consolidatedStatementsReport.reviewCount,
+    consolidatedStatementsReport.currency,
     corporateTaxEstimate?.taxPayable,
     depreciationScheduleReport.periodDepreciationAed,
     depreciationScheduleReport.readyToPostCount,

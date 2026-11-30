@@ -53,6 +53,11 @@ const humanise = (value: string) => {
  * "Compliance obligation completed"). Falls back to the humanised code.
  */
 export function activityActionLabel(t: Translations, action: string): string {
+  return resolveActivityAction(t, action) ?? humanise(action);
+}
+
+/** The catalogued label for an action code, or undefined when only the humanised code exists. */
+function resolveActivityAction(t: Translations, action: string): string | undefined {
   const exact = t[`activityLog.action.${action}`];
   if (exact) return exact;
   for (const sep of [".", "_"]) {
@@ -67,7 +72,7 @@ export function activityActionLabel(t: Translations, action: string): string {
       at = action.lastIndexOf(sep, at - 1);
     }
   }
-  return humanise(action);
+  return undefined;
 }
 
 /** Label for an entity / resource type; falls back to the humanised type. */
@@ -100,7 +105,13 @@ export function activityDescription(
       .trim();
   }
   const entity = log.entityType ?? log.resourceType ?? "";
-  const action = activityActionLabel(t, log.action);
+  const resolved = resolveActivityAction(t, log.action);
+  // An uncatalogued code must not show its humanised English beside the Arabic entity label
+  // ("Company einvoicing x · شركة"); the entity label stands alone.
+  const action = resolved ?? (entity ? activityEntityLabel(t, entity) : humanise(log.action));
+  if (!resolved && entity) {
+    return includeId && log.entityId ? `${action} · ${log.entityId}` : action;
+  }
   if (!includeId) {
     // A sentence, not a record: a catalogued action reads as its label alone (as in English),
     // otherwise "<action> · <entity>" with the entity only when it adds something.

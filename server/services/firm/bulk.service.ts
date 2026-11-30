@@ -17,7 +17,7 @@
  */
 import ExcelJS from "exceljs";
 import { zipSync, strToU8 } from "fflate";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lt } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db";
 import { DomainError } from "../../errors";
@@ -25,7 +25,24 @@ import { postJournal } from "../../ledger";
 import { trialBalance } from "../../reporting";
 import { toFils, tryToFils } from "../../../shared/money";
 import { csvQuotedCell } from "../../../shared/csv";
-import { accounts, companies } from "../../../shared/schema";
+import {
+  accounts,
+  companies,
+  vatGroupMembers,
+  vatGroups,
+  vatReturns,
+} from "../../../shared/schema";
+import { resolveFilingVatGroup, UNVERIFIED_VAT_GROUP } from "../../ledger/vat-group-scope";
+import { listVatClosures } from "../../ledger/vat-lock";
+import type { VerifiedVatGroup } from "../../ledger/vat-group-scope";
+import { activeVatReturnFilter, effectiveVatFilingStatus } from "../../tax/vat-filing-filter";
+import { computeVat201 } from "../../tax/vat-engine";
+import { attributeDatesToReturnsDetailed } from "../../tax/vat-return-attribution";
+import { filsToAed } from "../../tax/vat-boxes";
+import {
+  currentVatPeriodForCompany,
+  resolveNrClientVatPeriodStartMonth,
+} from "../firm-clients.service";
 import { zUuid } from "../../../shared/validators/primitives";
 import { accessibleClientCondition, listAccessibleClientIds, type FirmContext } from "./scope";
 
@@ -465,6 +482,407 @@ export async function importJournalsAcrossClients(
     entries: results,
     rowErrors,
   };
+}
+
+// ─── VAT filing queue (T-068) ────────────────────────────────────────────────
+
+export type Vat201Computer = typeof computeVat201;
+
+export interface VatQueueCompany {
+  id: string;
+  name: string;
+  trnVatNumber: string | null;
+  vatPeriodStartMonth: number | null;
+  vatFilingFrequency: string | null;
+  companyType?: string | null;
+}
+
+/** Nameless (all null) when the caller may not see the representative. */
+export interface VatQueueFiledByGroup {
+  companyId: string | null;
+  companyName: string | null;
+  status: string | null;
+}
+
+export interface VatQueueRow {
+  companyId: string;
+  companyName: string;
+  trn: string;
+  period: string;
+  periodFrom: string;
+  periodTo: string;
+  /** "requested" = the caller's period; "company" = the company's own current VAT period. */
+  periodSource: "requested" | "company";
+  /** True when the company is a member of a VAT group (the figure is its standalone position). */
+  vatGroupMember: boolean;
+  /**
+   * True on the representative's row when the engine computed it as the whole VAT group
+   * (includeGroup): that figure is the group's return and is counted once in the totals, while
+   * the members' rows are never counted.
+   */
+  groupRepresentative: boolean;
+  /**
+   * True when only some days of the period are carried by a group return (a former member's
+   * period split between the group's filing and its own). The row shows the full standalone
+   * figure, which would double count the covered months, so it is kept out of the totals.
+   */
+  partialGroupCoverage: boolean;
+  /**
+   * T-098: a company's own closed return and an authorised group return whose frozen scope lists
+   * it cover the same days. Its figure (and the group representative's) would count the same
+   * supplies twice, and counting only one side would silently choose one, so both rows carry the
+   * VAT_DOUBLE_FILING issue and stay out of the totals until the contradictory filing is resolved.
+   */
+  doubleFiling: boolean;
+  /**
+   * Set when the filing-scope seam attributes this member's period to a VAT group return: the
+   * representative's name and the status of that return.
+   * The member's row is never counted again in money totals.
+   */
+  filedByGroup: VatQueueFiledByGroup | null;
+  // null = the engine could not compute it: never shown as 0 and never summed.
+  totalSales: number | null;
+  totalPurchases: number | null;
+  vatPayable: number | null;
+  status: string;
+  complete: boolean;
+  issues: string[];
+}
+
+function isoDay(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+/** Label for a company's own period: calendar month or quarter; "" for a staggered period (the UI shows the dates). */
+function companyPeriodLabel(from: string, to: string): string {
+  const [fy, fm] = from.split("-").map(Number);
+  const [ty, tm] = to.split("-").map(Number);
+  if (fy === ty && fm === tm) return `${fy}-${String(fm).padStart(2, "0")}`;
+  if (fy === ty && (fm - 1) % 3 === 0 && tm === fm + 2) return `Q${(fm - 1) / 3 + 1} ${fy}`;
+  return "";
+}
+
+/**
+ * The period a VAT queue row covers: the requested period for every company, or (none given) the
+ * company's own current VAT period (its start month and filing frequency, as the filing uses).
+ */
+export function resolveVatQueuePeriod(
+  company: VatQueueCompany,
+  requested: ResolvedPeriod | null,
+  now: Date = new Date()
+): { label: string; from: string; to: string; source: "requested" | "company" } {
+  if (requested) {
+    return {
+      label: requested.label,
+      from: requested.start,
+      to: requested.end,
+      source: "requested",
+    };
+  }
+  const startMonth = resolveNrClientVatPeriodStartMonth(
+    company.name,
+    company.vatPeriodStartMonth,
+    company.companyType ?? "client"
+  );
+  const window = currentVatPeriodForCompany(now, startMonth, company.vatFilingFrequency);
+  const from = isoDay(window.periodStart);
+  const to = isoDay(window.periodEnd);
+  return { label: companyPeriodLabel(from, to), from, to, source: "company" };
+}
+
+/**
+ * One VAT queue row. Figures come only from the VAT 201 engine (`compute` is injectable for
+ * tests), read from integer-fils boxes and converted to AED once. An engine failure yields null
+ * figures and the VAT_COMPUTE_FAILED issue, never 0.
+ */
+export async function buildVatQueueRow(
+  company: VatQueueCompany,
+  opts: {
+    requested: ResolvedPeriod | null;
+    /** Status of the return whose period equals the row's period; null/undefined = none. */
+    periodStatus?: string | null;
+    vatGroupMember?: boolean;
+    /** The company is the representative of a VAT group: compute the group's return (includeGroup). */
+    groupRepresentative?: boolean;
+    /** With groupRepresentative: the group as frozen on the representative's closed return(s). */
+    filingVatGroup?: VerifiedVatGroup | null;
+    partialGroupCoverage?: boolean;
+    doubleFiling?: boolean;
+    filedByGroup?: VatQueueFiledByGroup | null;
+    now?: Date;
+    compute?: Vat201Computer;
+    onError?: (err: unknown) => void;
+  }
+): Promise<VatQueueRow> {
+  const p = resolveVatQueuePeriod(company, opts.requested, opts.now);
+  const row: VatQueueRow = {
+    companyId: company.id,
+    companyName: company.name,
+    trn: company.trnVatNumber ?? "N/A",
+    period: p.label,
+    periodFrom: p.from,
+    periodTo: p.to,
+    periodSource: p.source,
+    vatGroupMember: opts.vatGroupMember ?? false,
+    groupRepresentative: false,
+    partialGroupCoverage: opts.partialGroupCoverage ?? false,
+    doubleFiling: opts.doubleFiling ?? false,
+    filedByGroup: opts.filedByGroup ?? null,
+    totalSales: null,
+    totalPurchases: null,
+    vatPayable: null,
+    // "none" = no VAT return exists for exactly this period (not started).
+    status: opts.periodStatus ?? "none",
+    complete: false,
+    issues: [],
+  };
+  try {
+    // One client's engine failure must not fail the whole queue: it is flagged incomplete.
+    const asGroup = opts.groupRepresentative === true;
+    const vat = await (opts.compute ?? computeVat201)(
+      {
+        companyId: company.id,
+        from: p.from,
+        to: p.to,
+        allowIncomplete: true,
+        // The representative's row is the group's return; every other row is standalone.
+        includeGroup: asGroup,
+      },
+      undefined,
+      // A closed period is computed with the group frozen on its return, not today's members.
+      asGroup ? opts.filingVatGroup : undefined
+    );
+    // Only a group the engine really aggregated (member authority recorded) is counted as the
+    // group return; a legacy group it computed standalone stays a kept-out member row.
+    row.groupRepresentative = opts.groupRepresentative === true && !!vat.group;
+    // Sales = supplies made (box 8 less the tourist-refund, reverse-charge and import boxes 2, 3, 6, 7; box 2 is stored negative), summed in
+    // fils and converted once; purchases = box 11 (local expenses plus reverse-charge purchases); payable = signed box 14 (a refund is negative).
+    const b = vat.boxesFils;
+    row.totalSales = filsToAed(
+      b.box8TotalAmount -
+        b.box2TouristRefundAmount -
+        b.box3ReverseChargeAmount -
+        b.box6ImportsAmount -
+        b.box7ImportsAdjAmount
+    );
+    row.totalPurchases = filsToAed(b.box11TotalAmount);
+    row.vatPayable = filsToAed(b.box14PayableTax);
+    row.complete = vat.complete;
+    row.issues = vat.issues.map((i) => i.code);
+  } catch (err) {
+    opts.onError?.(err);
+    row.issues = ["VAT_COMPUTE_FAILED"];
+  }
+  if (row.doubleFiling) row.issues = [...row.issues, VAT_DOUBLE_FILING];
+  return row;
+}
+
+/**
+ * The VAT group each of these companies belongs to, keyed by company id. `representativeId` is the
+ * group's representative member (the company the group return is filed on); a representative maps
+ * to itself.
+ */
+export async function vatGroupMembership(
+  companyIds: string[]
+): Promise<Map<string, { representativeId: string }>> {
+  if (companyIds.length === 0) return new Map();
+  const rows = await db
+    .select({
+      companyId: vatGroupMembers.companyId,
+      representativeId: vatGroups.representativeCompanyId,
+    })
+    .from(vatGroupMembers)
+    .innerJoin(vatGroups, eq(vatGroups.id, vatGroupMembers.groupId))
+    .where(inArray(vatGroupMembers.companyId, companyIds));
+  const out = new Map(rows.map((r) => [r.companyId, { representativeId: r.representativeId }]));
+  // A representative is always in its own group, listed as a member or not.
+  const reps = await db
+    .select({ id: vatGroups.representativeCompanyId })
+    .from(vatGroups)
+    .where(inArray(vatGroups.representativeCompanyId, companyIds));
+  for (const r of reps) out.set(r.id, { representativeId: r.id });
+  return out;
+}
+
+/**
+ * How a VAT group's membership is decided for one representative and period (T-085), so the
+ * representative's figure and the members' exclusion use ONE scope rule:
+ *  - "open": the representative has no closed return in the period; today's group applies on both
+ *    sides (drafts are generated from current members).
+ *  - "frozen": its closed return(s) tile the period exactly and carry one verified scope (a group,
+ *    or null when it filed standalone); that frozen scope applies on both sides, not today's members.
+ *  - "uncertain": the returns do not line up with the period, mix open and closed, carry different
+ *    scopes or an unverifiable one; the representative is left out of the totals and members stay out.
+ */
+export type RepPeriodScope =
+  | { kind: "open" }
+  | { kind: "uncertain" }
+  | { kind: "frozen"; group: VerifiedVatGroup | null };
+
+/** Issue code on both rows of a contradictory double filing (T-098). */
+export const VAT_DOUBLE_FILING = "VAT_DOUBLE_FILING";
+
+const CLOSED_FILING_STATUSES = new Set(["submitted", "filed", "paid", "accepted"]);
+
+export async function representativePeriodScope(
+  representativeId: string,
+  p: { from: string; to: string }
+): Promise<RepPeriodScope> {
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+  const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
+  const rows = await db
+    .select({ vatReturn: vatReturns, status: effectiveVatFilingStatus })
+    .from(vatReturns)
+    .where(
+      and(
+        eq(vatReturns.companyId, representativeId),
+        activeVatReturnFilter,
+        lt(vatReturns.periodStart, nextDay(p.to)),
+        gte(vatReturns.periodEnd, dayStart(p.from))
+      )
+    )
+    .orderBy(asc(vatReturns.periodStart));
+  if (!rows.some((r) => CLOSED_FILING_STATUSES.has(r.status))) return { kind: "open" };
+  if (!rows.every((r) => CLOSED_FILING_STATUSES.has(r.status))) return { kind: "uncertain" };
+  // The closed returns must tile the requested period exactly, day after day.
+  let cursor = p.from;
+  for (const r of rows) {
+    if (day(r.vatReturn.periodStart) !== cursor) return { kind: "uncertain" };
+    cursor = day(nextDay(day(r.vatReturn.periodEnd)));
+  }
+  if (cursor !== day(nextDay(p.to))) return { kind: "uncertain" };
+  let scope: VerifiedVatGroup | null | undefined;
+  let scopeKey: string | undefined;
+  for (const r of rows) {
+    const g = await resolveFilingVatGroup(db, r.vatReturn, null);
+    if (g === UNVERIFIED_VAT_GROUP) return { kind: "uncertain" };
+    // Like every other reader of a frozen scope, a group without recorded member authority is
+    // never aggregated: the engine would otherwise read members who never authorised the group.
+    // Checked on EVERY return (T-098), so an earlier return without authority cannot hide behind
+    // a later one that has it.
+    if (g && g.memberAuthority !== "settings.company") return { kind: "uncertain" };
+    const key = g ? `${g.groupId}|${g.memberAuthority}|${g.memberIds.join(",")}` : "none";
+    if (scopeKey !== undefined && key !== scopeKey) return { kind: "uncertain" };
+    scopeKey = key;
+    scope = g;
+  }
+  return { kind: "frozen", group: scope ?? null };
+}
+
+export type VatClosureRead = Awaited<ReturnType<typeof listVatClosures>>;
+
+/**
+ * T-100: one `listVatClosures` read per company and period, shared by `groupCoverageForPeriod` and
+ * `doubleFilingGroupOwners` (create one per request). Concurrent callers share the same promise.
+ */
+export function createVatClosureReader() {
+  const reads = new Map<string, Promise<VatClosureRead>>();
+  return (companyId: string, p: { from: string; to: string }): Promise<VatClosureRead> => {
+    const key = `${companyId.toLowerCase()}|${p.from}|${p.to}`;
+    let read = reads.get(key);
+    if (!read) {
+      read = listVatClosures(db, companyId, p.from, p.to);
+      reads.set(key, read);
+    }
+    return read;
+  };
+}
+
+/**
+ * T-098: the owners (lower-case company ids) of authorised VAT group returns that cover some of
+ * the same days as the company's OWN closed return in the period. Read from `listVatClosures` (the
+ * posting lock's evidence: a group closure is listed only when its frozen scope lists the company
+ * under recorded member authority). `attributeDatesToReturnsDetailed` cannot show this: the
+ * company's own return wins a day, hiding the group return that also carries it. An empty set
+ * means no contradiction.
+ */
+export async function doubleFilingGroupOwners(
+  companyId: string,
+  p: { from: string; to: string },
+  closureRead?: VatClosureRead
+): Promise<Set<string>> {
+  const { closures } = closureRead ?? (await listVatClosures(db, companyId, p.from, p.to));
+  const own = closures.filter((c) => c.ownReturn);
+  const owners = new Set<string>();
+  if (own.length === 0) return owners;
+  for (const g of closures) {
+    if (g.ownReturn) continue;
+    if (own.some((o) => o.periodStart <= g.periodEnd && g.periodStart <= o.periodEnd)) {
+      owners.add(g.companyId.toLowerCase());
+    }
+  }
+  return owners;
+}
+
+export interface GroupReturnCoverage {
+  /**
+   * The group returns that together carry the WHOLE period (each distinct return's owner company
+   * and exact period); null unless every day of the period is carried by a verified group return.
+   */
+  covering: Array<{ returnId: string; companyId: string; from: string; to: string }> | null;
+  /** Some, but not all, days of the period are carried by a verified group return. */
+  partial: boolean;
+}
+
+const MAX_COVERAGE_DAYS = 800;
+
+/**
+ * T-087 / T-085: how a company's period is carried by VAT group returns, read from the filing
+ * scope seam (never from today's membership), so a company that has left the group, or became a
+ * representative, is still attributed for a past period a group return's frozen scope covers.
+ * Every day of the period is attributed in ONE `attributeDatesToReturnsDetailed` call (one
+ * `listVatClosures` read plus one draft read for the row, whatever the number of returns) and
+ * walked in memory. `covering` is set only when every day is carried by a group return (not the
+ * company's own, not unverifiable), so a middle gap (April and June group returns, nothing for
+ * May) is not "filed by group"; that same gap, a former member's period split between the group
+ * and its own filing, is `partial`.
+ */
+export async function groupCoverageForPeriod(
+  companyId: string,
+  p: { from: string; to: string },
+  closureRead?: VatClosureRead
+): Promise<GroupReturnCoverage> {
+  const days: string[] = [];
+  const end = new Date(`${p.to}T00:00:00.000Z`);
+  for (
+    let d = new Date(`${p.from}T00:00:00.000Z`);
+    d <= end && days.length <= MAX_COVERAGE_DAYS;
+    d.setUTCDate(d.getUTCDate() + 1)
+  ) {
+    days.push(d.toISOString().slice(0, 10));
+  }
+  // An unreadable or oversized period makes no group claim at all.
+  if (days.length === 0 || days.length > MAX_COVERAGE_DAYS) {
+    return { covering: null, partial: false };
+  }
+  const attributed = await attributeDatesToReturnsDetailed(companyId, days, closureRead);
+  const found = new Map<
+    string,
+    { returnId: string; companyId: string; from: string; to: string }
+  >();
+  let groupDays = 0;
+  for (const day of days) {
+    const a = attributed.get(day);
+    if (
+      !a ||
+      a.source !== "group" ||
+      a.status === "unverified" ||
+      !a.returnCompanyId ||
+      !a.returnId
+    ) {
+      continue;
+    }
+    groupDays += 1;
+    found.set(`${a.returnCompanyId}|${a.from}|${a.to}`, {
+      returnId: a.returnId,
+      companyId: a.returnCompanyId,
+      from: a.from,
+      to: a.to,
+    });
+  }
+  if (groupDays === days.length) return { covering: [...found.values()], partial: false };
+  return { covering: null, partial: groupDays > 0 };
 }
 
 // ─── Cross-client report pack ────────────────────────────────────────────────
