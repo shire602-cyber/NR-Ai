@@ -1,3 +1,4 @@
+import { Link } from "wouter";
 import { T } from "@/components/layout/T";
 import { useTranslation, translateNow } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
@@ -327,6 +328,10 @@ export default function UserInvitations() {
         description={t["portal.inviteSubtitle"]}
         actions={
           <>
+            {/* Client import left the sidebar (7-item group cap); it is reached from here. */}
+            <Button variant="outline" asChild data-testid="link-client-import">
+              <Link href="/admin/import">{t["shell.nav.adminImport"]}</Link>
+            </Button>
             <Button ref={inviteTrigger} onClick={openInviteDialog} data-testid="button-send-invite">
               <Mail className="w-4 h-4 me-2" />
               <T k="pageLabels.sendInvitation" />

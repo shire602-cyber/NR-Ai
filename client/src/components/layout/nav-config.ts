@@ -43,7 +43,6 @@ import {
   TrendingUp,
   Truck,
   Tag,
-  Upload,
   UserCog,
   Users,
   Wallet,
@@ -334,6 +333,8 @@ export const NRA_GROUP: NavGroup = {
   ],
 };
 
+// WP-A: the group is capped at 7 items. Client import (/admin/import) stays routed and is reached from the
+// Invitations page, like the other pages that left the sidebar.
 export const ADMIN_GROUP: NavGroup = {
   key: "admin",
   titleKey: "shell.nav.admin",
@@ -362,12 +363,6 @@ export const ADMIN_GROUP: NavGroup = {
       url: "/admin/documents",
       icon: FolderOpen,
       testId: "clientDocuments",
-    },
-    {
-      titleKey: "shell.nav.adminImport",
-      url: "/admin/import",
-      icon: Upload,
-      testId: "clientImport",
     },
     {
       titleKey: "shell.nav.adminPricing",
