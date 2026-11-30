@@ -41,7 +41,11 @@ function toMap(rows: Array<Record<string, string>>): Map<string, CompanyWindowTo
   return out;
 }
 
-/** Receipt totals (amount plus VAT) created inside `window`. */
+/**
+ * Receipt totals created inside `window`, ex-VAT (`amount` only), the same basis as firm revenue
+ * (GL revenue excludes VAT) so revenue minus expenses is like for like. The unresolved-FX check
+ * still looks at amount plus VAT: any non-zero document in a foreign currency without a rate counts.
+ */
 export async function receiptTotalsByCompany(
   companyIds: string[],
   window: TotalsWindow,
@@ -50,10 +54,7 @@ export async function receiptTotalsByCompany(
   if (companyIds.length === 0) return new Map();
   const { rows } = await q.query(
     `SELECT r.company_id, co.base_currency,
-            COALESCE(SUM(${documentAmountBaseFilsSql(
-              "COALESCE(r.amount, 0) + COALESCE(r.vat_amount, 0)",
-              "r"
-            )}), 0)::text AS total_fils,
+            COALESCE(SUM(${documentAmountBaseFilsSql("COALESCE(r.amount, 0)", "r")}), 0)::text AS total_fils,
             COUNT(*) FILTER (WHERE COALESCE(r.currency, co.base_currency) <> co.base_currency
                                AND r.exchange_rate_source IS NULL
                                AND COALESCE(NULLIF(r.exchange_rate, 0), 1) = 1

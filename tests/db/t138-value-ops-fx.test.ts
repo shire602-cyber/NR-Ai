@@ -125,13 +125,13 @@ it("90-day revenue and expenses are AED: converted for a USD client, null withou
   // GL revenue ex-VAT: P 1,000 + O 400 + N 200 + B 400 - credit note 400 = 1,600 (VAT excluded,
   // the credited invoice nets to 0, unpaid invoices count as invoiced revenue).
   expect(row(aed).money.revenue90d).toBeCloseTo(1600, 2);
-  expect(row(aed).money.expenses90d).toBeCloseTo(105, 2);
-  expect(row(aed).money.net90d).toBeCloseTo(1495, 2);
+  expect(row(aed).money.expenses90d).toBeCloseTo(100, 2);
+  expect(row(aed).money.net90d).toBeCloseTo(1500, 2);
 
   // (P 1,000 + O 400) USD x 3.6725, not the raw figure labelled AED.
   expect(row(usd).money.revenue90d).toBeCloseTo(5141.5, 1);
-  expect(row(usd).money.expenses90d).toBeCloseTo(385.61, 1);
-  expect(row(usd).money.net90d).toBeCloseTo(4755.89, 1);
+  expect(row(usd).money.expenses90d).toBeCloseTo(367.25, 1);
+  expect(row(usd).money.net90d).toBeCloseTo(4774.25, 1);
 
   // No rate to AED: unknown (null), never 0 and never the raw JPY figure.
   expect(row(jpy).money.revenue90d).toBeNull();
@@ -142,7 +142,7 @@ it("90-day revenue and expenses are AED: converted for a USD client, null withou
   const lane = vo.body.opportunities.find((o: { lane: string }) => o.lane === "monthly_cfo_pack");
   expect(lane.count).toBe(3);
   expect(lane.unknownCount).toBe(1);
-  expect(lane.impactAed).toBeCloseTo(1495 + 4755.89, 1);
+  expect(lane.impactAed).toBeCloseTo(1500 + 4774.25, 1);
 });
 
 it("overdue invoice count follows the settlement rule, not raw invoice status", async () => {
@@ -184,11 +184,11 @@ it("the CFO pack converts a USD client to AED and states unknown for the JPY cli
   const { owner, usd, jpy } = await setup();
   const u = await owner.as.get(`/api/firm/value-ops/clients/${usd}/cfo-pack`);
   expect(u.status, u.text).toBe(200);
-  // Last month, ex-VAT: P 1,000 + O 400 = 1,400 USD x 3.6725; receipts 105 USD x 3.6725. The
+  // Last month, ex-VAT: P 1,000 + O 400 = 1,400 USD x 3.6725; receipts 100 USD (ex-VAT) x 3.6725. The
   // same revenue as the 90-day lane figure for this client (it has nothing older).
   expect(u.body.metrics.revenue).toBeCloseTo(5141.5, 1);
-  expect(u.body.metrics.expenses).toBeCloseTo(385.61, 1);
-  expect(u.body.metrics.net).toBeCloseTo(4755.89, 1);
+  expect(u.body.metrics.expenses).toBeCloseTo(367.25, 1);
+  expect(u.body.metrics.net).toBeCloseTo(4774.25, 1);
   expect(u.body.narrative[0]).not.toContain("1,470");
 
   const j = await owner.as.get(`/api/firm/value-ops/clients/${jpy}/cfo-pack`);
@@ -263,13 +263,13 @@ it("T-145: an unrated foreign receipt (bulk OCR shape) makes expenses unknown, n
     const lane = vo.body.opportunities.find((o: { lane: string }) => o.lane === "monthly_cfo_pack");
     expect(lane.unknownCount).toBe(2);
     // Only the USD client is known: the AED client is excluded, not counted at face value.
-    expect(lane.impactAed).toBeCloseTo(4755.89, 1);
+    expect(lane.impactAed).toBeCloseTo(4774.25, 1);
   } finally {
     await h.sql(`DELETE FROM receipts WHERE id = $1`, [id]);
   }
   const after = await owner.as.get("/api/firm/value-ops");
   const back = (after.body.clients as Row[]).find((c) => c.companyId === aed)!;
-  expect(back.money.expenses90d).toBeCloseTo(105, 2);
+  expect(back.money.expenses90d).toBeCloseTo(100, 2);
 });
 
 it("T-145: a foreign receipt with a manual rate of 1 stays resolved", async () => {
@@ -278,7 +278,7 @@ it("T-145: a foreign receipt with a manual rate of 1 stays resolved", async () =
   try {
     const vo = await owner.as.get("/api/firm/value-ops");
     const row = (vo.body.clients as Row[]).find((c) => c.companyId === aed)!;
-    expect(row.money.expenses90d).toBeCloseTo(5105, 2);
+    expect(row.money.expenses90d).toBeCloseTo(5100, 2);
   } finally {
     await h.sql(`DELETE FROM receipts WHERE id = $1`, [id]);
   }

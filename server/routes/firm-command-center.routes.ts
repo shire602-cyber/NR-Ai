@@ -37,6 +37,7 @@ import {
   buildFirmDashboard,
   calculateHealthScore,
   calculatePeriodComparison,
+  currentPeriodRange,
   fetchPeriodMetric,
   fetchStaffWorkload,
   findFirmAlertCompany,
@@ -93,20 +94,6 @@ const assignStaffSchema = z.object({
 // Postgres and surface as 500s with 22P02. Validate at the edge to return 400.
 const uuidParamSchema = z.object({ id: z.string().guid() });
 const companyIdParamSchema = z.object({ companyId: z.string().guid() });
-
-// ─── Range helpers ────────────────────────────────────────────────────────────
-
-function currentPeriodRange(granularity: "month" | "quarter", now: Date = new Date()) {
-  if (granularity === "month") {
-    const start = new Date(now.getFullYear(), now.getMonth(), 1);
-    const end = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    return { start, end };
-  }
-  const quarter = Math.floor(now.getMonth() / 3);
-  const start = new Date(now.getFullYear(), quarter * 3, 1);
-  const end = new Date(now.getFullYear(), quarter * 3 + 3, 1);
-  return { start, end };
-}
 
 // ─── Local helpers ────────────────────────────────────────────────────────────
 
