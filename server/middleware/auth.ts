@@ -3,6 +3,7 @@ import type { Subscription } from "@shared/schema";
 import jwt from "jsonwebtoken";
 import { randomUUID } from "crypto";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "./companyRolePolicy";
 import { getEnv } from "../config/env";
 import { createLogger } from "../config/logger";
 import { getAccessTokenFromRequest } from "../services/auth-cookies.service";
@@ -358,15 +359,16 @@ export function requireCompanyAccess(paramSource?: "params" | "body" | "query") 
       return;
     }
 
-    const allowed = await storage.hasCompanyAccess(req.user.id, candidate);
-    if (!allowed) {
+    // Tenancy rule: a company the caller cannot reach is a 404, never a 403, and this holds in
+    // every RBAC_ENFORCE mode because the check is in the route, not the central policy.
+    try {
+      await assertCompanyReachable(req.user, candidate);
+    } catch (err) {
       log.warn(
         { userId: req.user.id, companyId: candidate, path: req.path },
         "requireCompanyAccess denied"
       );
-      res
-        .status(403)
-        .json({ message: "Access denied to this company", code: "COMPANY_ACCESS_DENIED" });
+      next(err);
       return;
     }
 

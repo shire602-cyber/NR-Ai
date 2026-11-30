@@ -1,13 +1,6 @@
-import {
-  externalPracticesEnabled,
-  firmGrantCeiling,
-  firmGrantOutOfForce,
-} from "../services/firm/link-window";
-import { capCompanyRoleAtLevel } from "../../shared/access";
+import { externalPracticesEnabled } from "../services/firm/link-window";
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { db } from "../db";
-import { eq, and, sql } from "drizzle-orm";
-import { companyUsers } from "../../shared/schema";
 import {
   canAccessNraCenter,
   firmRoleCanWrite,
@@ -18,7 +11,6 @@ import {
 } from "../../shared/access";
 import {
   NR_FIRM_ID,
-  canAccessFirmClient,
   listAccessibleClientIds,
   requestedFirmIdFromRequest,
   resolveFirmContext,
@@ -30,70 +22,6 @@ export type { NraFirmRole as FirmRole } from "../../shared/access";
 export type { FirmContext } from "../services/firm/scope";
 
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
-
-/**
- * Require the requesting user to have one of the given roles in the active
- * company (identified by req.params.companyId or req.body.companyId).
- *
- * Platform admins pass; firm staff pass only for a client of their own firm
- * that they may access. Must be used AFTER authMiddleware.
- */
-export function requireRole(...roles: string[]) {
-  return async function (req: Request, res: Response, next: NextFunction): Promise<void> {
-    if (!req.user) {
-      res.status(401).json({ message: "Authentication required", code: "AUTH_REQUIRED" });
-      return;
-    }
-
-    const companyId = req.params.companyId ?? req.body?.companyId;
-    if (req.user.isAdmin === true) {
-      next();
-      return;
-    }
-    if (!companyId) {
-      res.status(400).json({ message: "Company context required", code: "COMPANY_REQUIRED" });
-      return;
-    }
-
-    if (hasFullNraScope(req.user)) {
-      const ctx = await resolveFirmContext(req.user);
-      if (ctx && (await canAccessFirmClient(ctx, companyId))) {
-        next();
-        return;
-      }
-    }
-
-    const [membership] = await db
-      .select({ role: companyUsers.role, ceiling: firmGrantCeiling() })
-      .from(companyUsers)
-      .where(
-        and(
-          eq(companyUsers.companyId, companyId),
-          eq(companyUsers.userId, req.user.id),
-          sql`not ${firmGrantOutOfForce()}`
-        )
-      )
-      .limit(1);
-    if (membership) membership.role = capCompanyRoleAtLevel(membership.role, membership.ceiling);
-
-    if (!membership) {
-      res
-        .status(403)
-        .json({ message: "Not a member of this company", code: "COMPANY_ACCESS_DENIED" });
-      return;
-    }
-
-    if (!roles.includes(membership.role)) {
-      res.status(403).json({
-        message: `Role '${membership.role}' is not authorized. Required: ${roles.join(", ")}`,
-        code: "PERMISSION_DENIED",
-      });
-      return;
-    }
-
-    next();
-  };
-}
 
 /**
  * NR-only gate: platform admins and NR firm staff (users.firm_role, any firm
