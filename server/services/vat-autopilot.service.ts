@@ -462,111 +462,6 @@ export function applyPartialExemption(
 }
 
 /**
- * Roll the per-component figures up into the full VAT 201 box layout.
- * The company's registered emirate determines which Box 1[a-g] row receives
- * the standard-rated sales — exports/zero-rated and exempt have their own
- * boxes regardless of emirate.
- */
-export function buildVat201Boxes(
-  components: {
-    standardRatedAmount: number;
-    standardRatedVat: number;
-    zeroRatedAmount: number;
-    exemptAmount: number;
-    reverseChargeAmount: number;
-    reverseChargeVat: number;
-    reverseChargeVatRecoverable: number;
-    totalExpenses: number;
-    inputVatRecoverable: number;
-  },
-  emirate: string
-): Vat201BoxValues {
-  const boxes: Vat201BoxValues = {
-    box1aAbuDhabiAmount: 0,
-    box1aAbuDhabiVat: 0,
-    box1bDubaiAmount: 0,
-    box1bDubaiVat: 0,
-    box1cSharjahAmount: 0,
-    box1cSharjahVat: 0,
-    box1dAjmanAmount: 0,
-    box1dAjmanVat: 0,
-    box1eUmmAlQuwainAmount: 0,
-    box1eUmmAlQuwainVat: 0,
-    box1fRasAlKhaimahAmount: 0,
-    box1fRasAlKhaimahVat: 0,
-    box1gFujairahAmount: 0,
-    box1gFujairahVat: 0,
-    box3ReverseChargeAmount: round2(components.reverseChargeAmount),
-    box3ReverseChargeVat: round2(components.reverseChargeVat),
-    box4ZeroRatedAmount: round2(components.zeroRatedAmount),
-    box5ExemptAmount: round2(components.exemptAmount),
-    box8TotalAmount: 0,
-    box8TotalVat: 0,
-    box9ExpensesAmount: round2(components.totalExpenses),
-    box9ExpensesVat: round2(components.inputVatRecoverable),
-    box10ReverseChargeAmount: round2(components.reverseChargeAmount),
-    box10ReverseChargeVat: round2(components.reverseChargeVatRecoverable),
-    box11TotalAmount: 0,
-    box11TotalVat: 0,
-    box12TotalDueTax: 0,
-    box13RecoverableTax: 0,
-    box14PayableTax: 0,
-  };
-
-  const stdAmt = round2(components.standardRatedAmount);
-  const stdVat = round2(components.standardRatedVat);
-  switch (emirate) {
-    case "abu_dhabi":
-      boxes.box1aAbuDhabiAmount = stdAmt;
-      boxes.box1aAbuDhabiVat = stdVat;
-      break;
-    case "sharjah":
-      boxes.box1cSharjahAmount = stdAmt;
-      boxes.box1cSharjahVat = stdVat;
-      break;
-    case "ajman":
-      boxes.box1dAjmanAmount = stdAmt;
-      boxes.box1dAjmanVat = stdVat;
-      break;
-    case "umm_al_quwain":
-      boxes.box1eUmmAlQuwainAmount = stdAmt;
-      boxes.box1eUmmAlQuwainVat = stdVat;
-      break;
-    case "ras_al_khaimah":
-      boxes.box1fRasAlKhaimahAmount = stdAmt;
-      boxes.box1fRasAlKhaimahVat = stdVat;
-      break;
-    case "fujairah":
-      boxes.box1gFujairahAmount = stdAmt;
-      boxes.box1gFujairahVat = stdVat;
-      break;
-    case "dubai":
-      boxes.box1bDubaiAmount = stdAmt;
-      boxes.box1bDubaiVat = stdVat;
-      break;
-    default:
-      // R07-02 / R07-09: never guess the emirate.
-      if (stdAmt !== 0 || stdVat !== 0) {
-        throw new DomainError("EMIRATE_MISSING", 422, { emirate }, "Unknown or missing emirate");
-      }
-  }
-
-  // Box 8 totals output side; Box 11 totals input side; Boxes 12-14 net it out.
-  boxes.box8TotalAmount = round2(
-    stdAmt + components.zeroRatedAmount + components.exemptAmount + components.reverseChargeAmount
-  );
-  boxes.box8TotalVat = round2(stdVat + components.reverseChargeVat);
-  boxes.box11TotalAmount = round2(components.totalExpenses + components.reverseChargeAmount);
-  boxes.box11TotalVat = round2(
-    components.inputVatRecoverable + components.reverseChargeVatRecoverable
-  );
-  boxes.box12TotalDueTax = boxes.box8TotalVat;
-  boxes.box13RecoverableTax = boxes.box11TotalVat;
-  boxes.box14PayableTax = round2(boxes.box12TotalDueTax - boxes.box13RecoverableTax);
-  return boxes;
-}
-
-/**
  * Cross-check calculated VAT against ledger balances. The ledger is the source
  * of truth: if calculated output VAT differs from the credit balance on output
  * VAT accounts (or input VAT differs from the debit balance on input VAT
@@ -594,10 +489,7 @@ export function reconcile(
   };
 }
 
-/**
- * Apply a list of saved adjustments on top of an auto-calculated boxes object.
- * Returns a new boxes object — pure.
- */
+/** A manual adjustment saved on an open period (audit trail; not applied to any figure here). */
 export interface SavedAdjustment {
   id: string;
   box: keyof Vat201BoxValues;
@@ -609,10 +501,9 @@ export interface SavedAdjustment {
 
 /**
  * Allow-list of valid VAT 201 box keys. Used both by the routes layer (to
- * validate user-supplied adjustments target an actual box) and by
- * `applyAdjustments` to reject inherited Object.prototype keys
- * (`__proto__`, `constructor`, `toString`...) that would otherwise pass a
- * naive `if (adj.box in next)` check.
+ * validate user-supplied adjustments target an actual box). A strict list
+ * also rejects inherited Object.prototype keys (`__proto__`, `constructor`,
+ * `toString`...) that would pass a naive `box in obj` check.
  */
 export const VAT201_BOX_KEYS: ReadonlyArray<keyof Vat201BoxValues> = [
   "box1aAbuDhabiAmount",
@@ -650,50 +541,6 @@ const VAT201_BOX_KEY_SET: ReadonlySet<string> = new Set(VAT201_BOX_KEYS);
 
 export function isValidVat201BoxKey(value: unknown): value is keyof Vat201BoxValues {
   return typeof value === "string" && VAT201_BOX_KEY_SET.has(value);
-}
-
-export function applyAdjustments(
-  boxes: Vat201BoxValues,
-  adjustments: SavedAdjustment[]
-): Vat201BoxValues {
-  const next: Vat201BoxValues = { ...boxes };
-  for (const adj of adjustments) {
-    // Strict allow-list — `box in next` would also match inherited prototype
-    // keys (`__proto__`, `constructor`, `toString`...) which historic data may
-    // contain if it bypassed the route validation.
-    if (!isValidVat201BoxKey(adj.box)) continue;
-    if (!Number.isFinite(adj.amount)) continue;
-    next[adj.box] = round2((next[adj.box] ?? 0) + adj.amount);
-  }
-  // Re-derive totals after adjustment so Box 8/11/12/13/14 stay consistent.
-  next.box8TotalVat = round2(
-    next.box1aAbuDhabiVat +
-      next.box1bDubaiVat +
-      next.box1cSharjahVat +
-      next.box1dAjmanVat +
-      next.box1eUmmAlQuwainVat +
-      next.box1fRasAlKhaimahVat +
-      next.box1gFujairahVat +
-      next.box3ReverseChargeVat
-  );
-  next.box8TotalAmount = round2(
-    next.box1aAbuDhabiAmount +
-      next.box1bDubaiAmount +
-      next.box1cSharjahAmount +
-      next.box1dAjmanAmount +
-      next.box1eUmmAlQuwainAmount +
-      next.box1fRasAlKhaimahAmount +
-      next.box1gFujairahAmount +
-      next.box4ZeroRatedAmount +
-      next.box5ExemptAmount +
-      next.box3ReverseChargeAmount
-  );
-  next.box11TotalAmount = round2(next.box9ExpensesAmount + next.box10ReverseChargeAmount);
-  next.box11TotalVat = round2(next.box9ExpensesVat + next.box10ReverseChargeVat);
-  next.box12TotalDueTax = next.box8TotalVat;
-  next.box13RecoverableTax = next.box11TotalVat;
-  next.box14PayableTax = round2(next.box12TotalDueTax - next.box13RecoverableTax);
-  return next;
 }
 
 // ─── DB orchestration ────────────────────────────────────────────────────────

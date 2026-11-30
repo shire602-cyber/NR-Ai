@@ -106,6 +106,7 @@ const AnalyticsHub = lazyWithReload(() => import("@/pages/AnalyticsHub"));
 const UserInvitations = lazyWithReload(() => import("@/pages/UserInvitations"));
 const ActivityLogs = lazyWithReload(() => import("@/pages/ActivityLogs"));
 const AdminDocuments = lazyWithReload(() => import("@/pages/AdminDocuments"));
+const GrowthProspects = lazyWithReload(() => import("@/pages/admin/GrowthProspects"));
 
 const Payroll = lazyWithReload(() => import("@/pages/Payroll"));
 const FixedAssets = lazyWithReload(() => import("@/pages/FixedAssets"));
@@ -839,6 +840,7 @@ function Router() {
               {(params) => <RedirectTo to={`/firm/clients/${params.id}`} />}
             </Route>
             <Route path="/admin/documents" component={AdminDocuments} />
+            <Route path="/admin/growth" component={GrowthProspects} />
             <Route path="/admin/invitations" component={UserInvitations} />
             <Route path="/admin/import" component={ClientImport} />
             <Route path="/admin/activity-logs" component={ActivityLogs} />

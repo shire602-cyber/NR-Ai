@@ -11,11 +11,13 @@
 // Env: PERF_INVOICES (300), PERF_REQUESTS (200 per endpoint),
 // PERF_CONCURRENCY (20), PERF_BUDGET_TOLERANCE (0.5), PERF_BUDGET_SCALE (1)
 // multiplies every baseline for slower runners. --update rewrites the baseline
-// with this run's p95s (commit the result deliberately).
+// with this run's p95s (commit the result deliberately). An endpoint over budget
+// is re-measured once (same REQUESTS/CONCURRENCY) and fails only if still over.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { measureWithRemeasure } from "./perf-budget-decision.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const baselinePath = join(root, "scripts/qa/perf-baseline.json");
@@ -116,9 +118,8 @@ async function main() {
   }
 
   const baseline = JSON.parse(readFileSync(baselinePath, "utf8"));
-  const results = {};
-  let failed = 0;
-  for (const ep of ENDPOINTS) {
+  // Warm the endpoint at the same concurrency, then collect the full sample.
+  const measure = async (ep) => {
     const path = ep.replace(":cid", cid);
     const request = async () => {
       const t0 = performance.now();
@@ -127,17 +128,28 @@ async function main() {
       if (r.status >= 400) throw new Error(`${ep} -> ${r.status} ${r.text.slice(0, 160)}`);
       return ms;
     };
-    // Warm the endpoint at the same concurrency before collecting the full sample.
     // A single request would only warm one of the pooled connections.
     await pool(2 * CONCURRENCY, CONCURRENCY, request);
     const timings = await pool(REQUESTS, CONCURRENCY, request);
-    const value = Math.round(p95(timings));
-    results[ep] = value;
-    const budget = Math.round((baseline.p95Ms[ep] ?? Infinity) * SCALE * (1 + TOLERANCE));
-    const ok = value <= budget;
-    if (!ok) failed++;
+    return Math.round(p95(timings));
+  };
+  // Short endpoints are noisy on shared runners: an endpoint over budget is
+  // re-measured once and only fails if it is still over budget.
+  const { results, rows, failed } = await measureWithRemeasure({
+    endpoints: ENDPOINTS,
+    measure,
+    budgetFor: (ep) => Math.round((baseline.p95Ms[ep] ?? Infinity) * SCALE * (1 + TOLERANCE)),
+    remeasure: !update,
+  });
+  for (const row of rows) {
+    const tag = row.ok ? "ok  " : "FAIL";
+    const shown = row.second ?? row.first;
+    const retry =
+      row.second === null
+        ? ""
+        : `  (first ${row.first} ms over budget, re-measured ${row.second} ms)`;
     console.log(
-      `${ok ? "ok  " : "FAIL"} p95 ${String(value).padStart(5)} ms  budget ${budget} ms  ${ep}`
+      `${tag} p95 ${String(shown).padStart(5)} ms  budget ${row.budget} ms  ${row.ep}${retry}`
     );
   }
 
@@ -153,9 +165,9 @@ async function main() {
     console.log(`perf-budget: baseline updated -> ${baselinePath}`);
     return;
   }
-  if (failed) {
+  if (failed.length) {
     console.error(
-      `perf-budget: ${failed} endpoint(s) regressed more than ${TOLERANCE * 100}% over baseline`
+      `perf-budget: ${failed.length} endpoint(s) regressed more than ${TOLERANCE * 100}% over baseline`
     );
     process.exit(1);
   }

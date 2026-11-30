@@ -77,6 +77,10 @@
   font-weight: 700;
   flex: none;
 }
+/* 44px hit area (tap-target rule) without growing the 74px header: the row centres the link. */
+.phase-header .phase-brand {
+  min-block-size: 44px;
+}
 .phase-desktop,
 .phase-header-actions {
   gap: clamp(10px, 1.15vw, 18px);
@@ -436,6 +440,12 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: clamp(14px, 3vw, 38px);
+}
+.phase-split > .phase-form {
+  grid-column: 1 / -1;
+  inline-size: 100%;
+  max-inline-size: 680px;
+  margin-block-start: 0;
 }
 .phase-einvoice {
   background: #e7f2e9;

@@ -151,6 +151,38 @@ describe("X6d e-invoicing readiness checklist", () => {
     expect(res.body.mandate.goLiveDate).toBe("2027-07-01");
   });
 
+  it("warns about a no-TRN customer without changing done/total, and the count drops once an endpoint is recorded", async () => {
+    const t = await h.createTenant({
+      companyColumns: { ...SELLER, einvoice_scope: "b2b", einvoice_turnover_band: "standard" },
+    });
+    const base = `/api/companies/${t.company.id}`;
+    const read = async () => {
+      const res = await t.as.get(`${base}/einvoicing/readiness`);
+      expect(res.status, res.text).toBe(200);
+      const item = res.body.items.find((i: { key: string }) => i.key === "buyer_endpoint");
+      return { item, done: res.body.done, total: res.body.total };
+    };
+    const before = await read();
+    expect(before.item.count).toBe(0);
+    const contact = await t.as.post(`${base}/customer-contacts`, { name: "Walk-in Trading" });
+    expect(contact.status, contact.text).toBeLessThan(300);
+    const warned = await read();
+    expect(warned.item.advisory).toBe(true);
+    expect(warned.item.status).toBe("todo");
+    expect(warned.item.count).toBe(1);
+    expect(warned.item.samples).toContain("Walk-in Trading");
+    expect(warned.done).toBe(before.done);
+    expect(warned.total).toBe(before.total);
+    const put = await t.as.put(`${base}/einvoicing/buyer-endpoints/${contact.body.id}`, {
+      scheme: "0235",
+      participantId: "1007654321",
+    });
+    expect(put.status, put.text).toBe(200);
+    const fixed = await read();
+    expect(fixed.item.count).toBe(0);
+    expect(fixed.done).toBe(before.done);
+  });
+
   it("is tenant-scoped", async () => {
     const t = await h.createTenant();
     const other = await h.createSecondTenant();

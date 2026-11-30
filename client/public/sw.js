@@ -1,9 +1,9 @@
 // Bump this on any caching-strategy change to force old caches to be purged.
-const CACHE_NAME = "muhasib-v2";
+const CACHE_NAME = "muhasib-v3";
 
 // Only precache the offline fallback. We deliberately do NOT cache-first the
 // HTML shell — see the navigation handler below.
-const OFFLINE_URLS = ["/manifest.json"];
+const OFFLINE_URLS = ["/offline.html", "/manifest.json"];
 
 // Install: warm the cache with the offline fallback, then activate immediately.
 self.addEventListener("install", (event) => {
@@ -68,7 +68,9 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => caches.match("/").then((cached) => cached || caches.match("/manifest.json")))
+        .catch(() =>
+          caches.match(request).then((cached) => cached || caches.match("/offline.html"))
+        )
     );
     return;
   }
@@ -107,6 +109,21 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
+// Messages from the page. The client posts CLEAR_CACHE on logout (client/src/lib/pwa.ts).
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (!data || data.type !== "CLEAR_CACHE") return;
+  event.waitUntil(caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key)))));
+});
+
+// Push action labels follow the browser language (the push payload carries no user locale).
+function pushActionLabels() {
+  const lang = String((self.navigator && self.navigator.language) || "en").toLowerCase();
+  return lang.startsWith("ar")
+    ? { open: "فتح", dismiss: "تجاهل" }
+    : { open: "Open", dismiss: "Dismiss" };
+}
+
 // Push notification handler
 self.addEventListener("push", (event) => {
   if (!event.data) return;
@@ -121,16 +138,17 @@ self.addEventListener("push", (event) => {
     };
   }
 
+  const actionLabels = pushActionLabels();
   const options = {
     body: payload.body || "",
-    icon: payload.icon || "/icons/icon-192.png",
-    badge: payload.badge || "/icons/icon-72.png",
+    icon: payload.icon || "/icon-192.png",
+    badge: payload.badge || "/icon-192.png",
     tag: payload.tag || "muhasib-notification",
     data: payload.data || {},
     vibrate: [100, 50, 100],
     actions: [
-      { action: "open", title: "Open" },
-      { action: "dismiss", title: "Dismiss" },
+      { action: "open", title: actionLabels.open },
+      { action: "dismiss", title: actionLabels.dismiss },
     ],
   };
 

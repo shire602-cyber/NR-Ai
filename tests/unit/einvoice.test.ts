@@ -128,6 +128,83 @@ describe("PINT AE profile + document type", () => {
   });
 });
 
+describe("T-020: F01 line-summed tax subtotals in PINT AE output", () => {
+  const std = (unitPrice: number, quantity = 1) => ({
+    description: "Item",
+    quantity,
+    unitPrice,
+    vatRate: 0.05,
+    vatSupplyType: "standard_rated",
+  });
+  const subtotalOf = (xml: string, cat: string) => {
+    const m = xml.match(
+      new RegExp(
+        String.raw`<cac:TaxSubtotal>\s*<cbc:TaxableAmount[^>]*>([^<]+)</cbc:TaxableAmount>\s*<cbc:TaxAmount[^>]*>([^<]+)</cbc:TaxAmount>\s*<cac:TaxCategory>\s*<cbc:ID>${cat}</cbc:ID>`
+      )
+    );
+    return m ? { taxable: m[1], tax: m[2] } : null;
+  };
+
+  it("0.01 residual: two AED 0.10 lines at 5% sum line VAT (0.02)", () => {
+    const two = [std(0.1), std(0.1)] as any[];
+    const inv = makeInvoice({ subtotal: 0.2, vatAmount: 0.02, total: 0.22 });
+    expect(validateForEInvoicing(inv, two, company)).toEqual([]);
+    const { xml } = generateEInvoiceXML(inv, two, company);
+    expect(subtotalOf(xml, "S")).toEqual({ taxable: "0.20", tax: "0.02" });
+    expect(xml).toContain('<cbc:TaxInclusiveAmount currencyID="AED">0.22</cbc:TaxInclusiveAmount>');
+  });
+
+  it("0.01 residual: three AED 0.10 lines give 0.03 VAT (line-summed), where 5% of 0.30 would be 0.02", () => {
+    const three = [std(0.1), std(0.1), std(0.1)] as any[];
+    const inv = makeInvoice({ subtotal: 0.3, vatAmount: 0.03, total: 0.33 });
+    expect(validateForEInvoicing(inv, three, company)).toEqual([]);
+    const { xml } = generateEInvoiceXML(inv, three, company);
+    expect(subtotalOf(xml, "S")).toEqual({ taxable: "0.30", tax: "0.03" });
+  });
+
+  it("mixed rates: the 5% subtotal sums rounded line VAT and the 0% subtotal has zero tax", () => {
+    const mixed = [
+      std(33.33, 3),
+      {
+        description: "Export",
+        quantity: 1,
+        unitPrice: 10.01,
+        vatRate: 0,
+        vatSupplyType: "zero_rated",
+      },
+      std(0.1),
+    ] as any[];
+    // 99.99 net, VAT 4.9995 -> 5.00 ; 0.10 net, VAT 0.005 -> 0.01
+    const inv = makeInvoice({ subtotal: 110.1, vatAmount: 5.01, total: 115.11 });
+    expect(validateForEInvoicing(inv, mixed, company)).toEqual([]);
+    const { xml } = generateEInvoiceXML(inv, mixed, company);
+    expect(subtotalOf(xml, "S")).toEqual({ taxable: "100.09", tax: "5.01" });
+    expect(subtotalOf(xml, "Z")).toEqual({ taxable: "10.01", tax: "0.00" });
+    expect(xml).toContain(
+      '<cbc:TaxInclusiveAmount currencyID="AED">115.11</cbc:TaxInclusiveAmount>'
+    );
+  });
+
+  it("foreign currency: the AED tax total is the line-summed document VAT converted once, half-up", () => {
+    const two = [std(0.1), std(0.1)] as any[];
+    // USD VAT 0.02 x 3.6725 = 0.07345 AED -> 0.07 (converting each 0.01 line first would give 0.08)
+    const inv = makeInvoice({
+      currency: "USD",
+      exchangeRate: 3.6725,
+      subtotal: 0.2,
+      vatAmount: 0.02,
+      total: 0.22,
+    });
+    expect(validateForEInvoicing(inv, two, company)).toEqual([]);
+    const { xml } = generateEInvoiceXML(inv, two, company);
+    expect(xml).toContain('<cbc:TaxAmount currencyID="USD">0.02</cbc:TaxAmount>');
+    expect(xml).toContain('<cbc:TaxAmount currencyID="AED">0.07</cbc:TaxAmount>');
+    // Known mismatch, pinned so it stays visible: each line's AED VAT is converted line by line
+    // (0.01 x 3.6725 = 0.036725 -> 0.04), so the lines sum to 0.08 against the 0.07 document total.
+    expect(xml.match(/<cbc:TaxAmount currencyID="AED">0\.04<\/cbc:TaxAmount>/g)).toHaveLength(2);
+  });
+});
+
 describe("e-invoicing validation gate", () => {
   it("passes a consistent invoice", () => {
     expect(validateForEInvoicing(makeInvoice(), lines, company)).toEqual([]);

@@ -26,6 +26,7 @@ import { formatDateRange } from "@/lib/format-date";
 import { formatCurrency } from "@/lib/format";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 
 export default function ExpensesTab() {
@@ -138,6 +139,7 @@ export default function ExpensesTab() {
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <Card className={reportSectionClass(["expenses-vendor"])}>
+          <ReportBasisCaption reportId="expenses-vendor" />
           <CardHeader>
             <CardTitle>
               <T k="reportCenter.expensesByVendor" />
@@ -193,6 +195,7 @@ export default function ExpensesTab() {
         </Card>
 
         <Card className={reportSectionClass(["expenses-category"])}>
+          <ReportBasisCaption reportId="expenses-category" />
           <CardHeader>
             <CardTitle>
               <T k="reportCenter.expensesByCategory" />
@@ -255,6 +258,7 @@ export default function ExpensesTab() {
       </div>
 
       <Card className={reportSectionClass(["expense-claims"])}>
+        <ReportBasisCaption reportId="expense-claims" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
