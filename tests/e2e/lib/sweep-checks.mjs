@@ -275,6 +275,17 @@ export function pageSnapshot() {
       continue;
     if (el.classList.contains("sr-only")) continue;
     if (el.closest("[aria-hidden=true]")) continue;
+    // A <select> the public design system styles on purpose (opt-in data-ds-select, e.g. the
+    // homepage savings calculator) is fine when it has a visible label: the public site has no
+    // custom listbox, and a native select keeps keyboard, RTL and mobile pickers working. The
+    // rule still catches raw date/file inputs and any unmarked or unlabelled select.
+    if (
+      el.tagName === "SELECT" &&
+      el.hasAttribute("data-ds-select") &&
+      el.id &&
+      document.querySelector(`label[for="${CSS.escape(el.id)}"]`)
+    )
+      continue;
     native.push(
       `${el.tagName.toLowerCase()}[${el.getAttribute("type") || ""}]#${el.id || el.getAttribute("data-testid") || el.getAttribute("name") || ""}`
     );

@@ -100,7 +100,11 @@ interface DashboardSummary {
   totalClients: number;
   activeClients: number;
   totalRevenue: number;
+  /** Clients left out of totalRevenue because their revenue has no rate to AED. */
+  unknownRevenueCount: number;
   totalOutstandingAr: number;
+  /** Clients left out of totalOutstandingAr because their A/R has no rate to AED. */
+  unknownArCount: number;
   totalVatLiability: number;
   receiptsProcessedThisMonth: number;
   invoicesIssuedThisMonth: number;
@@ -115,13 +119,13 @@ interface ClientHealthRow {
   score: number;
   rating: "excellent" | "good" | "fair" | "poor" | "critical";
   healthScore: number;
-  revenue: number;
-  overdueBalance: number;
+  revenue: number | null;
+  overdueBalance: number | null;
   complianceScore: number;
   /** WQ5: e-invoicing state column. */
   einvoicing?: FirmEInvoicingValue | null;
   factors: {
-    overdueBalance: number;
+    overdueBalance: number | null;
     overdueInvoiceCount: number;
     vatOverdue: boolean;
     receiptBacklog: number;
@@ -521,6 +525,11 @@ export default function FirmCommandCenter() {
         <MetricCard
           title={t["pages.outstandingAr"]}
           value={summary ? <Money amount={summary.totalOutstandingAr} currency="AED" /> : "—"}
+          subtitle={
+            summary && summary.unknownArCount > 0
+              ? formatMessage(t["firmAr.partialNote"], { count: summary.unknownArCount })
+              : undefined
+          }
           icon={DollarSign}
         />
         <MetricCard

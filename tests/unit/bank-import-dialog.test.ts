@@ -7,7 +7,7 @@
 import { createElement, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearAuthHint, setAuthHint } from "../../client/src/lib/authHint";
 import { isEnglishLine } from "../e2e/lib/latin-text.mjs";
 import { click, pickOption } from "./helpers/form-harness";
@@ -74,6 +74,13 @@ afterEach(async () => {
   const { useI18n } = await import("../../client/src/lib/i18n");
   useI18n.getState().setLocale("en");
 });
+
+// Radix keeps a 5s auto-close timer per toast and does not clear it when the tree unmounts; its
+// handler reads `document`. A toast raised by the last test would otherwise fire after jsdom is
+// torn down (an unhandled ReferenceError that fails slow CI runs), so let the timers expire first.
+afterAll(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 5500));
+}, 15_000);
 
 async function mountPage(locale: "en" | "ar") {
   const i18n = await import("../../client/src/lib/i18n");

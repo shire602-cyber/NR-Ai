@@ -74,6 +74,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/auth";
 import { clearCsrfToken, withCsrfHeader } from "@/lib/csrf";
+import { categorizeReceiptWithAI } from "@/lib/receipt-categorize";
 import { parseReceiptOcrText, UNKNOWN_RECEIPT_MERCHANT } from "@shared/receipt-ocr-parser";
 import {
   BAND_LABELS,
@@ -1315,29 +1316,12 @@ function CompanyReceipts({
   const categorizeWithAI = async (data: ExtractedData, origin: string): Promise<string | null> => {
     if (!companyId) return null;
 
-    try {
-      const response = await fetch(apiUrl("/api/ai/categorize"), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...getAuthHeaders(),
-        },
-        body: JSON.stringify({
-          companyId: origin,
-          description: `${data.merchant || UNKNOWN_RECEIPT_MERCHANT} - ${data.total} ${data.currency}`,
-          amount: data.total,
-          currency: data.currency || "AED",
-        }),
-      });
-
-      if (response.ok) {
-        const result = await response.json();
-        return result.suggestedAccountName || result.category;
-      }
-    } catch (error) {
-      console.error("AI categorization failed:", error);
-    }
-    return null;
+    return categorizeReceiptWithAI({
+      companyId: origin,
+      description: `${data.merchant || UNKNOWN_RECEIPT_MERCHANT} - ${data.total} ${data.currency}`,
+      amount: data.total,
+      currency: data.currency || "AED",
+    });
   };
 
   const amountsFrom = (data: ExtractedData) => {

@@ -93,6 +93,48 @@ require reconciliation after the retry budget expires. The `einvoice.acubePoll` 
 in-flight documents and enqueues incoming ones every ten minutes.
 [A-Cube document pagination](https://docs.acubeapi.com/documentation/gov-ae/documents/search-for-documents)
 
+## Exchange evidence, entity lifecycle and rotation (A2 slice 1)
+
+Full inventory, status-word table and external blockers: [release/A2-ACUBE-INVENTORY.md](release/A2-ACUBE-INVENTORY.md).
+
+- `einvoice_exchange_documents` holds, per outbound revision or inbound document, the participant ids,
+  document version, partner ids, the SHA-256 of the source (the bytes are the immutable
+  `einvoice_archive` entry it points at) and four independent tracks: validation, dispatch, buyer
+  delivery, reporting. Each track has a state, the raw provider word, the provider's time and ours.
+  `einvoice_exchange_observations` is the append-only log. Only the words in
+  `exchange/status-meanings.ts` are mapped; everything else stays `unmapped`.
+- `einvoice_lifecycle_events` is the append-only per-entity lifecycle (onboarding requested, identity
+  checked, partner linked, sandbox verified, production enabled, suspended). Production dispatch is
+  refused unless `production_enabled`; a suspended entity sends nowhere. Enforcement for a company
+  with **no** lifecycle row is opt-in: `EINVOICE_LIFECYCLE_ENFORCE` (default off) keeps companies that
+  already send behaving as before (migration 0169 backfills nothing). A company that has a row is
+  always gated by its state (`suspended` refuses everywhere; production needs `production_enabled`).
+  With the flag on, the strict gate applies to everyone. Production deployments usually run on their
+  own database with no sandbox evidence, so an administrator (`team.manage`) may attest
+  `sandbox_verified` from `partner_linked` (`attestSandbox: true` on the transition, reason required,
+  audited as `einvoice.lifecycle_attested`, marked `attested` in the history); `production_enabled`
+  still needs the confirmed EmaraTax appointment. Resuming from `suspended` re-checks the evidence of
+  the state it returns to. The lifecycle table is excluded from backups, so a rebuilt company needs
+  re-attestation; with the flag off it is not blocked meanwhile.
+- Rotation: a retired webhook token (`previousWebhookToken` + `previousWebhookTokenUntil` in the
+  sealed credential bundle) and a retired pinned signature key
+  (`ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS` + `ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_UNTIL`) are accepted until
+  their instant, then refused. The instant must be strict ISO 8601 with a zone and at most 30 days
+  after the rotation start; anything else is logged once per configuration value (not per webhook)
+  as a configuration error and treated as no previous secret. The rotation start is
+  `previousWebhookTokenSince` / `ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS_SINCE` when set; otherwise it
+  is the first time the process saw that value (so it resets on restart: set the start explicitly
+  to make the cap durable).
+- Verified company-scoped callbacks retry with backoff and dead-letter after 20 failed attempts; an
+  operator lists and requeues them (`/api/companies/:companyId/einvoicing/exchange/events/...`). An
+  event whose processing lease keeps expiring (a crashing or hung worker) counts a failure each time
+  and is dead-lettered at claim time once it reaches the same budget.
+- Provider status time: the A-Cube status response is read from `updatedAt` (`acube.ts`). That field
+  name is unverified: confirm it against a real A-Cube sandbox response before relying on it. When
+  the provider time is missing on the incoming or the stored observation, a different buyer decision
+  received later applies (as the legacy track did); when both are present the strictly newer wins.
+  Exact replays are caught by the observation dedupe key either way.
+
 ## Mandate timeline shown in product
 
 From `server/services/einvoice/scope.ts` (Ministerial Decision No. 244 of 2025): revenue of AED 50

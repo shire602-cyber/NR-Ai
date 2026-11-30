@@ -52,7 +52,7 @@ import { queryReadState } from "@/lib/queryReadState";
 
 interface ClientWithStats extends Company {
   invoiceCount: number;
-  outstandingAr: number;
+  outstandingAr: number | null;
 }
 
 interface OcrFileItem {

@@ -16,11 +16,13 @@
  * `invoices.recordPayment` on the same date, amount, rate and reference against the company's
  * primary bank account GL. Nothing is deleted from the ledger.
  */
+import { membershipInForceRaw } from "./firm/link-window";
 import { pool } from "../db";
 import { fromFils, toFils } from "../../shared/money";
 import { resolve } from "../platform/service-registry";
 import { primaryBankGlAccountId } from "./payment-accounts.service";
 import { assertPeriodNotLocked } from "./period-lock.service";
+import { liveReceiptSql } from "../reporting/settlement";
 import { registerBillServices } from "./bill-payment.service";
 import { registerInvoicePaymentService } from "./invoice-payment.service";
 
@@ -88,7 +90,7 @@ export async function findMispostedPayments(
        FROM invoice_payments ip
        JOIN accounts a ON a.id = ip.payment_account_id
       WHERE ($1::uuid IS NULL OR ip.company_id = $1::uuid)
-        AND ${WRONG_ACCOUNT_SQL("a")}
+        AND ${WRONG_ACCOUNT_SQL("a")} AND ${liveReceiptSql("ip")}
       ORDER BY ip.company_id, ip.date`,
     [companyId ?? null]
   );
@@ -127,7 +129,7 @@ export interface RepairOutcome {
 
 async function ownerOf(companyId: string): Promise<string | null> {
   const r = await pool.query(
-    `SELECT user_id FROM company_users WHERE company_id = $1
+    `SELECT user_id FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}
       ORDER BY (role = 'owner') DESC, created_at ASC LIMIT 1`,
     [companyId]
   );

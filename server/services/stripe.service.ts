@@ -1,3 +1,4 @@
+import { membershipInForceRaw } from "./firm/link-window";
 import {
   BILLING_CYCLES,
   NO_PLAN_LIMITS,
@@ -117,7 +118,7 @@ function subscriptionPlanChangeFields(planId: string, billingCycle: BillingCycle
 /** Seats billed: company members (min 1). Plans priced per seat set STRIPE_PER_SEAT=true. */
 export async function billableSeats(companyId: string): Promise<number> {
   const { rows } = await pq<{ n: string }>(
-    `SELECT count(*) AS n FROM company_users WHERE company_id = $1`,
+    `SELECT count(*) AS n FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}`,
     [companyId]
   );
   return Math.max(1, Number(rows[0]?.n ?? 1));

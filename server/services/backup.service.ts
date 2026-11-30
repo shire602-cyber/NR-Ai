@@ -57,6 +57,8 @@ export const BACKUP_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   company_security_policies: "access control: company MFA requirements remain in effect",
   firm_client_links: "access control: firm links follow the current client relationship",
   firm_company_grants: "access control: firm grants follow current staff access",
+  firm_staff_access_requests:
+    "access control: client-owner approvals of practice staff must not be revived by a restore",
   invitations: "access control",
   company_invitations: "access control",
   api_keys: "credentials: a restore must never revive a revoked key",
@@ -92,6 +94,14 @@ export const BACKUP_EXCLUDED_TABLES: Readonly<Record<string, string>> = {
   einvoice_document_events: "external transmission history",
   einvoice_provider_events: "provider event processing queue and receipts",
   einvoice_legal_entities: "external provider provisioning state",
+  einvoice_lifecycle_events:
+    "append-only e-invoicing setup history (DB trigger rejects UPDATE/DELETE) tied to the external provider link; a company restore must neither rewrite nor revive it",
+  einvoice_exchange_documents:
+    "external transmission evidence (provider ids, per-track provider status); a restore must not revive stale remote state",
+  einvoice_exchange_observations:
+    "append-only provider status observation log (DB trigger); mirrors external transmission history",
+  einvoice_exchange_missed_observations:
+    "markers for provider observations that could not be recorded; external transmission evidence a restore must not revive",
   payroll_expiry_alerts: "alert emission receipts",
   email_outbox: "delivery queue (re-sending on restore would spam customers)",
   email_outbox_attachments: "delivery queue",

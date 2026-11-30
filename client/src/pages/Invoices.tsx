@@ -3425,7 +3425,9 @@ export default function Invoices() {
                         <TableCell>{formatDate(p.date, locale)}</TableCell>
                         <TableCell
                           className={
-                            p.method === "write_off" || p.method === "write_off_reinstatement"
+                            p.method === "write_off" ||
+                            p.method === "write_off_reinstatement" ||
+                            p.method === "payment_reversal"
                               ? undefined
                               : "capitalize"
                           }
@@ -3434,10 +3436,14 @@ export default function Invoices() {
                             ? t["invoices.methodWriteOff"]
                             : p.method === "write_off_reinstatement"
                               ? t["invoices.methodWriteOffReinstatement"]
-                              : p.method}
+                              : p.method === "payment_reversal"
+                                ? t["invoices.methodPaymentReversal"]
+                                : p.method}
                         </TableCell>
                         <TableCell className="text-muted-foreground">
-                          {p.method === "write_off_reinstatement" ? "—" : p.reference || "—"}
+                          {p.method === "write_off_reinstatement" || p.method === "payment_reversal"
+                            ? "—"
+                            : p.reference || "—"}
                         </TableCell>
                         <MoneyCell
                           amount={Number(p.amount)}

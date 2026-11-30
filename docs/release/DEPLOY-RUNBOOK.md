@@ -1,4 +1,4 @@
-# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0168)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0170)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
@@ -6,8 +6,8 @@ For the Vercel production deployment, follow the [Vercel and UAE PostgreSQL runb
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
-head on the integration branch is 0168 (`0168_b3_migration_factory`, 168 journal entries in total; number 0163 is unused).
-The first production deploy applies 80 journal entries (0089 through 0168) that rewrite some production data
+head on the integration branch is 0170 (`0170_b1_practice`, 170 journal entries in total; number 0163 is unused).
+The first production deploy applies 82 journal entries (0089 through 0170) that rewrite some production data
 (users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
@@ -20,7 +20,7 @@ owner; Platform means whoever runs the Railway project. Sections 1 to 9 below ho
 Ready to verify (Platform unless stated):
 
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
-- [ ] Migration rehearsal (0089 through 0168) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Migration rehearsal (0089 through 0170) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, `COMPLYANCE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
@@ -322,6 +322,16 @@ tables only, every statement uses `IF NOT EXISTS`, so it is idempotent and safe 
 Rehearsal status: not yet rehearsed on a restored snapshot (no Postgres available to the builder); the Owner rehearsal in
 section 2 must cover it.
 
+#### Practice package tables (0170)
+
+`0170_b1_practice` changes `firm_members` (indexes), `firm_client_links` (5 columns for scope, active dates and
+invitation expiry, 3 checks and a partial unique index), `firm_staff_assignments` (practice and client columns plus a
+trigger) and creates `firm_staff_access_requests`, `firm_member_invitations`, `practice_quote_requests` and
+`practice_commercial_engagements`. Every statement is guarded (`IF NOT EXISTS`, `DROP ... IF EXISTS`), so it is
+idempotent and safe to re-run; no existing data is rewritten. The feature is off by default
+(`FIRM_EXTERNAL_PRACTICES`), so the migration is inert until the flag is turned on. Rehearsal status: not yet rehearsed
+on a restored snapshot; the Owner rehearsal in section 2 must cover it.
+
 #### Skipped `uq_employees_*` unique indexes (0118)
 
 Migration `0118_x4_payroll.sql` can skip a partial unique index when it finds duplicate
@@ -562,7 +572,7 @@ without a CAPTCHA.
 Migration `0117_e2_einvoice_complyance.sql` (journal idx 116) adds the nullable column
 `einvoice_legal_entities.provider_details jsonb`. It is additive and idempotent (`IF NOT EXISTS`);
 safe to re-run, no data rewrite, no lock beyond a brief catalog change. Rehearse it with the rest of
-0089 through 0168 in journal order, then run it a second time to confirm it is a no-op. Do the same for 0160 to 0168 (see section 2d): each uses `IF NOT EXISTS`, `DROP ... IF EXISTS` or `CREATE OR REPLACE`, so a second run changes nothing (0160 drops only unique indexes that are not the primary key, and none remain after the first run).
+0089 through 0170 in journal order, then run it a second time to confirm it is a no-op. Do the same for 0160 to 0170 (see section 2d): each uses `IF NOT EXISTS`, `DROP ... IF EXISTS` or `CREATE OR REPLACE`, so a second run changes nothing (0160 drops only unique indexes that are not the primary key, and none remain after the first run).
 
 One provider is active at a time, selected by `EINVOICE_PROVIDER` (unset = e-invoicing off; a
 provider that is selected but not fully configured stays hidden/"Not connected"):

@@ -143,6 +143,17 @@ import type { FirmContext } from "../services/firm/scope";
 
 export type JournalLineInsert = Omit<InsertJournalLine, "entryId">;
 
+/** One (entry, account) cash-side candidate row for bank auto-reconcile (T-120). */
+export interface BankCashCandidateEntry {
+  entryId: string;
+  accountId: string;
+  date: Date;
+  memo: string | null;
+  entryNumber: string;
+  /** Net debit - credit on `accountId`, integer fils. */
+  netFils: number;
+}
+
 export interface PostReceiptAtomicArgs {
   exchangeRate?: number;
   exchangeRateSource?: "manual" | "lookup" | null;
@@ -407,6 +418,11 @@ export interface IStorage {
   getPostedJournalEntriesWithLines(
     companyId: string
   ): Promise<Array<{ entry: JournalEntry; lines: JournalLine[] }>>;
+  getBankCashCandidateEntries(
+    companyId: string,
+    accountIds: string[],
+    absFils: number[]
+  ): Promise<BankCashCandidateEntry[]>;
   createJournalEntry(
     entry: InsertJournalEntry & { postedAt?: Date | null; updatedAt?: Date | null },
     lines: Array<Omit<InsertJournalLine, "entryId">>

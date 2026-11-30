@@ -237,8 +237,14 @@ export default function FirmHealth() {
     } else if (sortField === "name") {
       cmp = a.companyName.localeCompare(b.companyName);
     } else if (sortField === "ar") {
-      // Unknown (null) sorts below every known balance.
-      cmp = (a.arHealth.totalOutstanding ?? -1) - (b.arHealth.totalOutstanding ?? -1);
+      // Unknown (null) sorts last in both directions.
+      const av = a.arHealth.totalOutstanding;
+      const bv = b.arHealth.totalOutstanding;
+      if (av === null || bv === null) {
+        if (av === bv) return 0;
+        return av === null ? 1 : -1;
+      }
+      cmp = av - bv;
     } else if (sortField === "vat") {
       cmp = VAT_ORDER[a.vatStatus.status] - VAT_ORDER[b.vatStatus.status];
     }

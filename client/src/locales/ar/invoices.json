@@ -192,6 +192,7 @@
   "invoices.recordPaymentDesc": "سجّل دفعة مستلمة للفاتورة {number} (الإجمالي: {total})",
   "invoices.methodWriteOff": "شطب دين معدوم",
   "invoices.methodWriteOffReinstatement": "إعادة إثبات دين معدوم مشطوب",
+  "invoices.methodPaymentReversal": "عكس دفعة",
   "invoices.methodCash": "نقدًا",
   "invoices.noCashBankAccounts": "لا توجد حسابات نقدية أو بنكية. أنشئ حسابًا في دليل الحسابات.",
   "invoices.referenceOptional": "المرجع (اختياري)",

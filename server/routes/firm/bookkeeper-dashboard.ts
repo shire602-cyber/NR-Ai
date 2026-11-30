@@ -297,7 +297,8 @@ export async function buildBookkeeperDashboard(userId: string, firmRole: string,
     const totalInvoices = Number(invoiceOps?.invoiceCount ?? 0);
     const totalReceipts = Number(receiptOps?.receiptCount ?? 0);
     const totalBankLines = Number(bankOps?.bankCount ?? 0);
-    const openAr = receivableMap.get(company.id)?.open ?? 0;
+    const companyAr = receivableMap.get(company.id);
+    const openAr = companyAr ? companyAr.open : 0;
 
     const discrepancy = aed(trialBalance?.differenceFils ?? 0);
 

@@ -362,6 +362,7 @@ export const handleGetFirmOverview = async (req: Request, res: Response) => {
       totalClients: 0,
       vatDueThisMonth: 0,
       overdueAr: 0,
+      unknownArCount: 0,
       needsAttention: 0,
       missingDocuments: 0,
     });
@@ -386,7 +387,7 @@ export const handleGetFirmOverview = async (req: Request, res: Response) => {
   const clientsWithInvoices = new Set(missingDocsRow as string[]);
   const missingDocuments = clientIds.filter((id) => !clientsWithInvoices.has(id)).length;
 
-  const overdueAr = sumReceivables(receivables).overdue;
+  const { overdue: overdueAr, unknownCount: unknownArCount } = sumReceivables(receivables);
   const vatDueThisMonth = dashboard.summary.vatDue28Days;
 
   // "Needs attention" combines overdue VAT + clients with overdue AR
@@ -414,6 +415,7 @@ export const handleGetFirmOverview = async (req: Request, res: Response) => {
     totalClients: clientIds.length,
     vatDueThisMonth,
     overdueAr,
+    unknownArCount,
     needsAttention: attention.size,
     missingDocuments,
   });

@@ -18,7 +18,8 @@ import type {
 import { calendarDayKey, parseCalendarDate } from "@/lib/format-date";
 import { uaeToday } from "@shared/uae-date";
 
-export function formatAed(amount: number) {
+export function formatAed(amount: number | null) {
+  if (amount === null) return "—";
   return formatAedText(amount);
 }
 
@@ -162,7 +163,10 @@ export function fallbackIntervention(
     reasons: (reasons.length > 0 ? reasons : ["No active intervention signals"]).slice(0, 5),
     ownerAction: client.nextBestAction,
     deadlineLabel: primaryDeadline(client).label,
-    exposureAed: Math.round(Math.max(0, client.bookkeeping.openAr)),
+    exposureAed:
+      client.bookkeeping.openAr === null
+        ? null
+        : Math.round(Math.max(0, client.bookkeeping.openAr)),
   };
 }
 
@@ -265,7 +269,8 @@ export function clientNeedsAttention(c: ClientWithStats): boolean {
   // OR the latest VAT return is past its due date and not yet filed/submitted.
   // The list endpoint doesn't expose per-invoice due dates, so outstandingAr>0
   // is used as the AR proxy (slightly broader than server's overdue-only count).
-  if (c.outstandingAr > 0) return true;
+  // An unknown amount (no rate to AED) still counts when it has open invoices.
+  if (c.outstandingAr === null ? (c.openInvoiceCount ?? 0) > 0 : c.outstandingAr > 0) return true;
   if (c.vatStatus && !c.vatStatus.filingRecorded) {
     if (overdueDaysFor(c.vatStatus.dueDate) > 0) return true;
   }

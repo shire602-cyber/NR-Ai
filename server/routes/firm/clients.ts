@@ -166,17 +166,22 @@ export const handleGetFirmClients = async (req: Request, res: Response) => {
 
   if (hasSort) {
     const dir = desc_ ? -1 : 1;
-    const value = (c: ClientRow): number | string => {
+    const value = (c: ClientRow): number | string | null => {
       if (sortKey === "name") return (c.name as string).toLowerCase();
       if (sortKey === "createdAt") return new Date(c.createdAt as string).getTime();
       const st = statsMap?.get(c.id);
-      if (sortKey === "outstandingAr") return st?.outstandingAr ?? 0;
+      // Unknown (no rate to AED) is null and sorts last in both directions.
+      if (sortKey === "outstandingAr") return st ? st.outstandingAr : 0;
       if (sortKey === "invoiceCount") return st?.invoiceCount ?? 0;
       return st?.vatStatus ? new Date(st.vatStatus.dueDate).getTime() : Number.MAX_SAFE_INTEGER;
     };
     rows.sort((a, b) => {
       const av = value(a);
       const bv = value(b);
+      if (av === null || bv === null) {
+        if (av === bv) return (a.name as string).localeCompare(b.name as string);
+        return av === null ? 1 : -1;
+      }
       const cmp = typeof av === "string" ? av.localeCompare(bv as string) : av - (bv as number);
       return cmp * dir || (a.name as string).localeCompare(b.name as string);
     });
