@@ -18,7 +18,7 @@
  */
 import { and, asc, eq, gt, gte, inArray, lte, notInArray } from "drizzle-orm";
 import { db, pool } from "../db";
-import { invoiceLines, invoices, products } from "../../shared/schema";
+import { accounts, invoiceLines, invoices, products } from "../../shared/schema";
 import type { Invoice, InvoiceLine } from "../../shared/schema";
 import { allocate, filsToNumber, mulRate, sumFils, toFils } from "../../shared/money";
 import {
@@ -33,6 +33,7 @@ import {
   type SupplyClassification,
 } from "../../shared/vat-classification";
 import { documentCurrency, loadBaseCurrency } from "../ledger/currency";
+import { revenueLineHints } from "../services/invoice-posting.service";
 
 export interface SalesByProductRow {
   productService: string;
@@ -87,12 +88,48 @@ export interface DocLine {
   vatFils: number;
   classification: SupplyClassification;
   marginFils: number | null;
+  /** Income account the line posts to ("" = the role's default), from `revenueLineHints`. */
+  accountId?: string;
+  /** `accountId` with the chart's sales account (4010) read as the default account. */
+  postedAccountId?: string;
   /** Base-currency net still uncredited (set on an original invoice's lines). */
   baseNet?: number;
 }
 
+/** Effective income account per invoice-line id (absent = the role's default account). */
+interface LineAccounts {
+  byLine: Map<string, string>;
+  postedByLine: Map<string, string>;
+}
+
+/**
+ * The account each line posts to, resolved by posting's own `revenueLineHints` (explicit active
+ * income account, else Service Revenue for service/unlinked lines, else the default).
+ */
+async function lineAccounts(companyId: string, rows: InvoiceLine[]): Promise<LineAccounts> {
+  const out: LineAccounts = { byLine: new Map(), postedByLine: new Map() };
+  if (!rows.length) return out;
+  const hints = await revenueLineHints(db, companyId, rows);
+  const [standard] = await db
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(
+      and(
+        eq(accounts.companyId, companyId),
+        eq(accounts.code, REVENUE_ACCOUNT_CODES.standard_sales)
+      )
+    );
+  rows.forEach((r, i) => {
+    const id = hints[i]?.revenueAccountId;
+    if (!id) return;
+    out.byLine.set(r.id, id);
+    if (id !== standard?.id) out.postedByLine.set(r.id, id);
+  });
+  return out;
+}
+
 /** Per-line net/VAT (document currency, magnitudes) with the header VAT put back on the line. */
-function documentLines(doc: Invoice, lines: InvoiceLine[]): DocLine[] {
+function documentLines(doc: Invoice, lines: InvoiceLine[], acct: LineAccounts): DocLine[] {
   const stored = readStoredInvoiceLineAmounts(doc, lines);
   const legacy = stored.some((s) => s === null)
     ? computeSalesDocument(
@@ -108,7 +145,11 @@ function documentLines(doc: Invoice, lines: InvoiceLine[]): DocLine[] {
     : null;
   const out: DocLine[] = lines.map((line, i) => {
     const s = stored[i];
-    if (s) return { line, ...s };
+    const account = {
+      accountId: acct.byLine.get(line.id) ?? "",
+      postedAccountId: acct.postedByLine.get(line.id) ?? "",
+    };
+    if (s) return { line, ...s, ...account };
     const l = legacy!.lines[i];
     return {
       line,
@@ -116,6 +157,7 @@ function documentLines(doc: Invoice, lines: InvoiceLine[]): DocLine[] {
       vatFils: l.vatFils,
       classification: l.classification,
       marginFils: l.marginFils,
+      ...account,
     };
   });
   const residual = Math.abs(toFils(doc.vatAmount)) - sumFils(out.map((l) => l.vatFils));
@@ -143,13 +185,30 @@ function spread(total: number, weights: number[]): number[] {
 export type PostedRevenue = Map<RevenueAccountRole, Map<string, number>>;
 
 /** Cost centre ("" = none) and income account ("" = the role's default) of a revenue bucket. */
-const bucketKey = (costCenterId: string, accountId: string) => `${costCenterId}|${accountId}`;
+export const bucketKey = (costCenterId: string, accountId: string) =>
+  `${costCenterId}|${accountId}`;
 
-/** The income account a line posts to: only standard sales can name one; "" is the default. */
+/**
+ * The income account a line posts to, as posting resolves it (`revenueLineHints`): only standard
+ * sales can name one, and "" is the role's default account (goods).
+ */
 const lineAccount = (l: DocLine) =>
-  l.classification.revenueAccountRole === "standard_sales" ? (l.line.revenueAccountId ?? "") : "";
+  l.classification.revenueAccountRole === "standard_sales" ? (l.accountId ?? "") : "";
 
+/** The bucket posting books a line in (invoice side: one journal line, one rounding). */
 const lineBucket = (l: DocLine) => bucketKey(l.line.costCenterId ?? "", lineAccount(l));
+
+/**
+ * The bucket as the ledger shows it after the fact: a line on the chart's sales account (4010) and
+ * a goods line share one account, so both read as the default account.
+ */
+const postedLineBucket = (l: DocLine) =>
+  bucketKey(
+    l.line.costCenterId ?? "",
+    l.classification.revenueAccountRole === "standard_sales"
+      ? (l.postedAccountId ?? l.accountId ?? "")
+      : ""
+  );
 
 /**
  * Spread a credit note's posted revenue base over its lines. Per revenue role, and per bucket
@@ -180,12 +239,25 @@ export function spreadPosted(lines: DocLine[], posted: PostedRevenue, net: numbe
           },
         ];
   for (const { idx, byBucket, total } of groups) {
+    // Tiers: a line takes the posted bucket of its cost centre and account, else the first posted
+    // bucket of its cost centre. If any line or bucket is left over, the role total goes by net.
+    const keys = byBucket ? [...byBucket.keys()] : [];
+    const centreOf = (key: string) => key.slice(0, key.indexOf("|"));
+    const assigned = new Map<number, string>();
+    for (const i of idx) {
+      const key = postedLineBucket(lines[i]);
+      const same = keys.includes(key)
+        ? key
+        : keys.find((k) => centreOf(k) === (lines[i].line.costCenterId ?? ""));
+      if (same !== undefined) assigned.set(i, same);
+    }
     if (
       byBucket &&
-      [...byBucket.keys()].every((key) => idx.some((i) => lineBucket(lines[i]) === key))
+      idx.every((i) => lines[i].netFils <= 0 || assigned.has(i)) &&
+      keys.every((key) => [...assigned.values()].includes(key))
     ) {
       for (const [key, fils] of byBucket) {
-        const mine = idx.filter((i) => lineBucket(lines[i]) === key);
+        const mine = idx.filter((i) => assigned.get(i) === key);
         const parts = spread(
           fils,
           mine.map((i) => lines[i].netFils)
@@ -369,6 +441,7 @@ export async function salesByProductService(
     const creditLines = lineModeIds.length
       ? await db.select().from(invoiceLines).where(inArray(invoiceLines.invoiceId, lineModeIds))
       : [];
+    const acct = await lineAccounts(companyId, [...origLines, ...creditLines]);
     const out = new Map<string, DocLine[]>();
     const foreignCreditIds = credits
       .filter((c) => c.source !== REMAINING_CREDIT_SOURCE)
@@ -378,7 +451,8 @@ export async function salesByProductService(
     for (const doc of originals) {
       const lines = documentLines(
         doc,
-        origLines.filter((l) => l.invoiceId === doc.id)
+        origLines.filter((l) => l.invoiceId === doc.id),
+        acct
       );
       const base = toBase(lines, docRate(doc, baseCurrency) ?? "1");
       lines.forEach((l, i) => (l.baseNet = base[i].net));
@@ -390,7 +464,8 @@ export async function salesByProductService(
       if (!targets) continue;
       const mine = documentLines(
         credit,
-        creditLines.filter((l) => l.invoiceId === credit.id)
+        creditLines.filter((l) => l.invoiceId === credit.id),
+        acct
       );
       const creditBase = toBase(mine, docRate(credit, baseCurrency) ?? "1", posted.get(credit.id));
       mine.forEach((c, ci) => {
@@ -439,6 +514,7 @@ export async function salesByProductService(
           docs.map((d) => d.id)
         )
       );
+    const acct = await lineAccounts(companyId, lineRows);
     const productIds = [...new Set(lineRows.map((l) => l.productId).filter(Boolean) as string[])];
     const missing = productIds.filter((id) => !productNames.has(id));
     if (missing.length) {
@@ -479,7 +555,8 @@ export async function salesByProductService(
       const sign = credit ? -1 : 1;
       const lines = documentLines(
         doc,
-        lineRows.filter((l) => l.invoiceId === doc.id)
+        lineRows.filter((l) => l.invoiceId === doc.id),
+        acct
       );
       lineCount += lines.length;
       if (credit) creditNoteCount += 1;

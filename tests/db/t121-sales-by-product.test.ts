@@ -394,6 +394,111 @@ it("T-147: a credit left out for a missing rate takes nothing off the lines a re
   expect(rows.Alpha.amountAed).toBeGreaterThan(1.8);
 });
 
+/** An inventory-type (goods) product that posts to the chart's default sales account. */
+async function goodsProduct(t: Tenant, name: string): Promise<string> {
+  const [p] = await h.sql<{ id: string }>(
+    `INSERT INTO products (company_id, name, unit_price, vat_rate, product_type, track_inventory)
+     VALUES ($1, $2, 1, 0.05, 'inventory', false) RETURNING id`,
+    [t.company.id, name]
+  );
+  return p.id;
+}
+
+it("T-147: unlinked lines on three cost centres, fully credited, each row ends at 0.00 (per-leg fils)", async () => {
+  const t = await newTenant();
+  const [a, b, c] = [await centre(t, "A"), await centre(t, "B"), await centre(t, "C")];
+  // Unlinked lines post to Service Revenue (4020), not to the line's stored (null) account.
+  // The legs post 4 + 107 + 220 fils; spreading their 331 by net would give 4 / 106 / 221.
+  const id = await issue(
+    t,
+    [
+      line("Alpha", 1, 0.01, { costCenterId: a }),
+      line("Beta", 1, 0.29, { costCenterId: b }),
+      line("Gamma", 1, 0.6, { costCenterId: c }),
+    ],
+    usd
+  );
+  let rows = byName(await report(t));
+  expect([rows.Alpha.amountAed, rows.Beta.amountAed, rows.Gamma.amountAed]).toEqual([
+    0.04, 1.07, 2.2,
+  ]);
+  await credit(t, id, [
+    line("Alpha", 1, 0.01, { costCenterId: a }),
+    line("Beta", 1, 0.29, { costCenterId: b }),
+    line("Gamma", 1, 0.6, { costCenterId: c }),
+  ]);
+  const body = await report(t);
+  rows = byName(body);
+  expect(Object.keys(rows).sort()).toEqual(["Alpha", "Beta", "Gamma"]);
+  for (const row of body.rows) expect(row.amountAed, row.productService).toBe(0);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+});
+
+it("T-147: a partial credit on two cost centres leaves each product its own leg's fils", async () => {
+  const t = await newTenant();
+  const [a, b] = [await centre(t, "A"), await centre(t, "B")];
+  const id = await issue(
+    t,
+    [
+      line("Alpha", 1, 1, { costCenterId: a }),
+      line("Beta", 1, 1, { costCenterId: b }),
+      line("Gamma", 1, 0.5, { costCenterId: b }),
+    ],
+    usd
+  );
+  await credit(t, id, [
+    line("Alpha", 1, 1, { costCenterId: a }),
+    line("Beta", 1, 0.5, { costCenterId: b }),
+  ]);
+  const body = await report(t);
+  const rows = byName(body);
+  // Legs: A 367, B 551 (Beta 367 + Gamma 184); credit: A 367, B 184 (0.50 x 3.6725).
+  expect(rows.Alpha.amountAed).toBe(0);
+  expect(rows.Beta.amountAed).toBe(1.83);
+  expect(rows.Gamma.amountAed).toBe(1.84);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+});
+
+it("T-147: a goods line and an unlinked line post to different accounts, so the total ties to GL", async () => {
+  const t = await newTenant();
+  const goods = await goodsProduct(t, "Widget");
+  await issue(t, [line("Widget", 1, 1, { productId: goods }), line("Consulting", 1, 1)], usd);
+  const body = await report(t);
+  // 4010 and 4020 each convert 1.00 x 3.6725 on their own: 3.67 + 3.67.
+  expect(Object.keys(byName(body)).sort()).toEqual(["Consulting", "Widget"]);
+  expect(body.totals.amountAed).toBe(7.34);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+});
+
+it("T-147: a goods line with no account and a line naming 4010 are both reported correctly", async () => {
+  const t = await newTenant();
+  const goods = await goodsProduct(t, "Widget");
+  const std = (await accountByCode(t, "4010")).id;
+  const id = await issue(
+    t,
+    [
+      line("Widget", 1, 1, { productId: goods }),
+      line("Named", 1, 1, { revenueAccountId: std }),
+      line("Other", 1, 1),
+    ],
+    usd
+  );
+  let body = await report(t);
+  let rows = byName(body);
+  expect(Object.keys(rows).sort()).toEqual(["Named", "Other", "Widget"]);
+  expect(rows.Widget.amountAed).toBe(3.67);
+  expect(rows.Named.amountAed).toBe(3.67);
+  expect(rows.Other.amountAed).toBe(3.67);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+  await credit(t, id, [line("Named", 1, 1, { revenueAccountId: std })]);
+  body = await report(t);
+  rows = byName(body);
+  expect(rows.Named.amountAed).toBe(0);
+  expect(rows.Widget.amountAed).toBe(3.67);
+  expect(rows.Other.amountAed).toBe(3.67);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+});
+
 it("T-147: a foreign credit of a standard-rated line the GL posted to 4060 ties to P&L", async () => {
   const t = await newTenant();
   // A 5% line whose income account is overridden to 4060: its role is standard, the ledger's is 4060.

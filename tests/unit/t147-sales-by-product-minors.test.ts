@@ -6,6 +6,7 @@ import { revenueRoleForCode as sharedRole } from "../../shared/vat-classificatio
 import { REVENUE_ACCOUNT_CODES, type RevenueAccountRole } from "../../shared/vat-classification";
 import { revenueRoleForCode as postingRole } from "../../server/services/invoice-posting.service";
 import {
+  bucketKey,
   spreadPosted,
   type DocLine,
   type PostedRevenue,
@@ -32,10 +33,9 @@ function docLine(
   extra: { accountId?: string; costCenterId?: string } = {}
 ): DocLine {
   return {
-    line: {
-      revenueAccountId: extra.accountId ?? null,
-      costCenterId: extra.costCenterId ?? null,
-    },
+    line: { revenueAccountId: null, costCenterId: extra.costCenterId ?? null },
+    accountId: extra.accountId ?? "",
+    postedAccountId: extra.accountId ?? "",
     netFils,
     vatFils: 0,
     classification: { revenueAccountRole: role },
@@ -60,8 +60,8 @@ describe("spreadPosted", () => {
         [
           "standard_sales",
           [
-            ["|A", 100],
-            ["|B", 300],
+            [bucketKey("", "A"), 100],
+            [bucketKey("", "B"), 300],
           ],
         ],
       ]),
@@ -83,15 +83,48 @@ describe("spreadPosted", () => {
         [
           "standard_sales",
           [
-            ["X|", 50],
-            ["Y|", 70],
-            ["Y|B", 90],
+            [bucketKey("X", ""), 50],
+            [bucketKey("Y", ""), 70],
+            [bucketKey("Y", "B"), 90],
           ],
         ],
       ]),
       net
     );
     expect(net).toEqual([50, 70, 90]);
+  });
+
+  it("a line whose account bucket was not posted takes its cost centre's bucket", () => {
+    // Same cost centre, but the line's account differs from the posted one: tier two (cost centre).
+    const lines = [
+      docLine("standard_sales", 100, { costCenterId: "X", accountId: "Z" }),
+      docLine("standard_sales", 100, { costCenterId: "Y" }),
+    ];
+    const net = [0, 0];
+    spreadPosted(
+      lines,
+      posted([
+        [
+          "standard_sales",
+          [
+            [bucketKey("X", ""), 60],
+            [bucketKey("Y", ""), 40],
+          ],
+        ],
+      ]),
+      net
+    );
+    expect(net).toEqual([60, 40]);
+  });
+
+  it("with an unplaceable line the role total goes over the lines by net", () => {
+    const lines = [
+      docLine("standard_sales", 100, { costCenterId: "X" }),
+      docLine("standard_sales", 300, { costCenterId: "Q" }),
+    ];
+    const net = [0, 0];
+    spreadPosted(lines, posted([["standard_sales", [[bucketKey("X", ""), 400]]]]), net);
+    expect(net).toEqual([100, 300]);
   });
 
   it("spreads a posted credit that booked no income to zero", () => {
@@ -107,7 +140,7 @@ describe("spreadPosted", () => {
       docLine("standard_sales", 300),
     ];
     const net = [0, 0];
-    spreadPosted(lines, posted([["zero_rated_sales", [["|", 400]]]]), net);
+    spreadPosted(lines, posted([["zero_rated_sales", [[bucketKey("", ""), 400]]]]), net);
     expect(net).toEqual([100, 300]);
   });
 });
