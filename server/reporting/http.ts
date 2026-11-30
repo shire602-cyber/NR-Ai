@@ -14,7 +14,7 @@ export async function assertReportAccess(req: Request, companyId: string): Promi
   const userId = req.user?.id;
   if (!userId) throw new DomainError("UNAUTHORIZED", 401);
   const ok = await storage.hasCompanyAccess(userId, companyId);
-  if (!ok) throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
+  if (!ok) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 }
 
 /** Report-output scope guard (T-113); the implementation is the shared requireCompanyScope. */

@@ -129,7 +129,7 @@ async function loadBill(req: Request) {
 
 async function assertCompanyAccess(req: Request, companyId: string) {
   const ok = await storage.hasCompanyAccess(req.user!.id, companyId);
-  if (!ok) throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+  if (!ok) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 }
 
 const todayIso = () => uaeToday();

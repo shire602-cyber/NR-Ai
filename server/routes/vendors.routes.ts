@@ -42,7 +42,7 @@ import { parseReportDate, uaeToday } from "../reporting";
 
 async function assertCompanyAccess(req: Request, companyId: string) {
   if (!(await storage.hasCompanyAccess(req.user!.id, companyId))) {
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+    throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
   }
 }
 

@@ -52,6 +52,7 @@ import {
   linkInForce,
   NR_FIRM_ID,
   resolveFirmContext,
+  isFirmClient,
 } from "../services/firm/scope";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
@@ -969,6 +970,19 @@ export async function assertScopedCompanyPermission(
     throw new DomainError("COMPANY_REQUIRED", 400);
   const failure = await scopedCompanyPermissionFailure(user, companyId, permission);
   if (!failure) return;
+  // Tenancy: a company the caller cannot reach at all is a 404, same as a missing one (never a
+  // 403). A caller who can reach it (a member, or firm staff on a linked client) but lacks the
+  // scoped authority keeps the 403.
+  if (failure.code === "COMPANY_ACCESS_DENIED") {
+    // Same rule as denyClientAccess: firm staff on a client of their own firm get 403.
+    const firm = await resolveFirmContext(user);
+    const reachable =
+      (await storage.hasCompanyAccess(user.id, companyId, user.firmRole)) ||
+      (!!firm && (await isFirmClient(firm, companyId)));
+    if (!reachable) {
+      throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
+    }
+  }
   const details = { companyId, permission, role: "role" in failure ? failure.role : null };
   throw new DomainError(failure.code, 403, details);
 }
