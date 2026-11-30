@@ -452,6 +452,8 @@ export interface CustomerRevenueRow {
 
 export interface ProductServiceSalesRow {
   productService: string;
+  /** True for the row holding credits that match no product line. */
+  unallocated?: boolean;
   invoiceCount: number;
   lineCount: number;
   quantity: number;

@@ -978,6 +978,7 @@
   "reportCenter.text.unknownAccount": "حساب غير معروف",
   "reportCenter.text.ctRate": "نسبة الضريبة المحتسبة {rate}%",
   "reportCenter.text.creditLinePrefix": "[إشعار دائن]",
+  "reportCenter.text.unallocatedCredits": "إشعارات دائنة غير موزعة",
   "reportCenter.downloadPdfArabic": "PDF (العربية)",
   "reportCenter.downloadPdfEnglish": "PDF (الإنجليزية)",
   "reportCenter.sheetsNotConnected": "خدمة Google Sheets غير متصلة. اربطها من صفحة التكاملات.",

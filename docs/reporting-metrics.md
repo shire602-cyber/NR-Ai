@@ -106,6 +106,14 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   automation/comparison/delivery/suite actions.
 - Keep Reports workspace pack exports mapped to every live report through `buildWorkspaceReportPack`
   `addSheets(...)` coverage; shared export helpers belong in `client/src/lib/export.ts`.
+- Sales by Product/Service (`server/reporting/sales-by-product.ts`, T-121) is net sales: stored line
+  `net_amount` (after line and document discounts), credit notes netted against the same product
+  (group key = product id, else description), AED converted per document revenue bucket as posted so
+  the total ties to P&L revenue, and VAT per document forced to the header `invoices.vat_amount`
+  (what `computeVat201` reads). A remaining-balance credit is allocated across the original
+  invoice's lines of the same tax treatment by uncredited net (largest remainder); one that matches
+  no line shows in an explicit `Unallocated credits` row (`unallocated: true`, label from
+  `reportCenter.text.unallocatedCredits`). Documents are read in keyset chunks of 500.
 - Revenue by Customer and Sales by Product/Service comparisons use percentage-share metrics
   (`top-customer-share`, `top-product-service-share`); keep these on `formatComparisonValue` /
   `formatComparisonExportValue` rather than currency formatting.

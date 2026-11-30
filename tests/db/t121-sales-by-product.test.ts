@@ -1,6 +1,6 @@
 // T-121 - Sales by Product/Service must report net sales: stored line net (after line and
-// document discounts), credit notes netted against the same product, and a total that ties to
-// P&L revenue for the period.
+// document discounts), credit notes netted against the same product, VAT equal to the document
+// headers (and the VAT 201), and a total that ties to P&L revenue for the period.
 import { expect, it } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 
@@ -9,18 +9,32 @@ const date = "2026-02-10";
 const base = (t: Tenant) => `/api/companies/${t.company.id}`;
 const range = "startDate=2026-02-01&endDate=2026-02-28";
 
-async function issue(t: Tenant, lines: Record<string, unknown>[], other = {}): Promise<string> {
-  const draft = await t.as.post(`${base(t)}/invoices`, {
+const newTenant = () =>
+  h.createTenant({
+    companyColumns: {
+      emirate: "dubai",
+      vat_filing_frequency: "Quarterly",
+      vat_period_start_month: 1,
+    },
+  });
+
+async function draft(t: Tenant, lines: Record<string, unknown>[], other = {}): Promise<string> {
+  const res = await t.as.post(`${base(t)}/invoices`, {
     customerName: "Acme",
     date,
     placeOfSupplyEmirate: "dubai",
     lines,
     ...other,
   });
-  expect(draft.status, draft.text).toBe(200);
-  const issued = await t.as.patch(`/api/invoices/${draft.body.id}/status`, { status: "sent" });
+  expect(res.status, res.text).toBe(200);
+  return res.body.id;
+}
+
+async function issue(t: Tenant, lines: Record<string, unknown>[], other = {}): Promise<string> {
+  const id = await draft(t, lines, other);
+  const issued = await t.as.patch(`/api/invoices/${id}/status`, { status: "sent" });
   expect(issued.status, issued.text).toBe(200);
-  return draft.body.id;
+  return id;
 }
 
 const line = (description: string, quantity: number, unitPrice: number, extra = {}) => ({
@@ -31,10 +45,43 @@ const line = (description: string, quantity: number, unitPrice: number, extra = 
   ...extra,
 });
 
+const credit = async (t: Tenant, invoiceId: string, lines?: Record<string, unknown>[]) => {
+  const res = await t.as.post(`${base(t)}/invoices/${invoiceId}/credit-note`, {
+    date,
+    ...(lines ? { lines } : {}),
+  });
+  expect(res.status, res.text).toBe(201);
+  return res.body;
+};
+
+async function report(t: Tenant) {
+  const res = await t.as.get(`${base(t)}/reports/sales-product-service?${range}`);
+  expect(res.status, res.text).toBe(200);
+  return res.body;
+}
+
+async function plRevenue(t: Tenant): Promise<number> {
+  const pl = await t.as.get(`${base(t)}/reports/profit-loss?from=2026-02-01&to=2026-02-28`);
+  expect(pl.status, pl.text).toBe(200);
+  return pl.body.sections.revenue.total;
+}
+
+const byName = (body: any) => Object.fromEntries(body.rows.map((r: any) => [r.productService, r]));
+
+/** Sum of the stored header VAT (credit notes negative) of issued documents. */
+async function headerVat(t: Tenant): Promise<number> {
+  const [r] = await h.sql<{ v: string }>(
+    `SELECT COALESCE(SUM(vat_amount), 0)::text AS v FROM invoices
+      WHERE company_id = $1 AND status NOT IN ('draft', 'void', 'cancelled')`,
+    [t.company.id]
+  );
+  return Math.round(Number(r.v) * 100) / 100;
+}
+
 async function fixture() {
-  const t = await h.createTenant();
+  const t = await newTenant();
   // A: Design 2 x 500 less a 100 line discount (net 900), Hosting 200.
-  await issue(t, [
+  const a = await issue(t, [
     line("Design", 2, 500, { discountType: "amount", discountValue: 100 }),
     line("Hosting", 1, 200),
   ]);
@@ -44,46 +91,142 @@ async function fixture() {
     discountValue: 10,
   });
   // C: a partial credit of 300 against Design on invoice A.
-  const [a] = await h.sql<{ id: string }>(
-    `SELECT i.id FROM invoices i WHERE i.company_id = $1 ORDER BY i.created_at LIMIT 1`,
-    [t.company.id]
-  );
-  const cn = await t.as.post(`${base(t)}/invoices/${a.id}/credit-note`, {
-    date,
-    lines: [line("Design", 1, 300)],
-  });
-  expect(cn.status, cn.text).toBe(201);
+  await credit(t, a, [line("Design", 1, 300)]);
   return t;
 }
 
 it("T-121: rows carry net sales per product with credits netted, no [Credit] rows", async () => {
   const t = await fixture();
-  const res = await t.as.get(`${base(t)}/reports/sales-product-service?${range}`);
-  expect(res.status, res.text).toBe(200);
-  const byName = Object.fromEntries(res.body.rows.map((r: any) => [r.productService, r]));
-  expect(res.body.rows.map((r: any) => r.productService).sort()).toEqual([
-    "Design",
-    "Hosting",
-    "Training",
-  ]);
+  const body = await report(t);
+  const rows = byName(body);
+  expect(Object.keys(rows).sort()).toEqual(["Design", "Hosting", "Training"]);
   // Design: 900 (line discount) + 900 (document discount) - 300 credit.
-  expect(byName.Design.amountAed).toBe(1500);
-  expect(byName.Design.vatAed).toBe(75);
-  expect(byName.Design.quantity).toBe(2);
-  expect(byName.Hosting.amountAed).toBe(200);
-  expect(byName.Hosting.vatAed).toBe(10);
-  expect(byName.Training.amountAed).toBe(450);
-  expect(byName.Training.vatAed).toBe(22.5);
-  expect(res.body.totals.amountAed).toBe(2150);
-  expect(res.body.totals.vatAed).toBe(107.5);
+  expect(rows.Design.amountAed).toBe(1500);
+  expect(rows.Design.vatAed).toBe(75);
+  expect(rows.Design.quantity).toBe(2);
+  expect(rows.Hosting.amountAed).toBe(200);
+  expect(rows.Training.amountAed).toBe(450);
+  expect(rows.Training.vatAed).toBe(22.5);
+  expect(body.totals.amountAed).toBe(2150);
+  expect(body.totals.vatAed).toBe(107.5);
 });
 
-it("T-121: the report total ties to P&L revenue for the same period", async () => {
+it("T-121: the report total ties to P&L revenue, and VAT to the headers and the VAT 201", async () => {
   const t = await fixture();
-  const sales = await t.as.get(`${base(t)}/reports/sales-product-service?${range}`);
-  const pl = await t.as.get(`${base(t)}/reports/profit-loss?from=2026-02-01&to=2026-02-28`);
-  expect(sales.status, sales.text).toBe(200);
-  expect(pl.status, pl.text).toBe(200);
-  expect(sales.body.totals.amountAed).toBe(pl.body.sections.revenue.total);
-  expect(sales.body.totals.amountAed).toBe(2150);
+  const body = await report(t);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+  expect(body.totals.vatAed).toBe(await headerVat(t));
+  const vat = await t.as.post(`${base(t)}/vat-returns/generate`, {
+    periodStart: "2026-01-01",
+    periodEnd: "2026-03-31",
+  });
+  expect(vat.status, vat.text).toBe(201);
+  expect(Number(vat.body.box8TotalVat)).toBe(body.totals.vatAed);
+});
+
+it("T-121: a partial credit then a remaining-balance credit nets the products, no extra row", async () => {
+  const t = await newTenant();
+  const id = await issue(t, [line("Design", 1, 600), line("Training", 1, 400)]);
+  await credit(t, id, [line("Design", 1, 100)]);
+  let body = await report(t);
+  expect(byName(body).Design.amountAed).toBe(500);
+  expect(byName(body).Training.amountAed).toBe(400);
+
+  // The remaining 900 is Design 500 + Training 400 (not the original 600/400 split).
+  await credit(t, id);
+  body = await report(t);
+  const rows = byName(body);
+  expect(Object.keys(rows).sort()).toEqual(["Design", "Training"]);
+  expect(rows.Design.amountAed).toBe(0);
+  expect(rows.Training.amountAed).toBe(0);
+  expect(body.totals.amountAed).toBe(0);
+  expect(body.totals.vatAed).toBe(await headerVat(t));
+  expect(await plRevenue(t)).toBe(0);
+});
+
+it("T-121: a remaining-balance credit with no matching product line goes to Unallocated credits", async () => {
+  const t = await newTenant();
+  const id = await issue(t, [line("Design", 1, 1000)]);
+  await credit(t, id, [line("Design", 1, 100)]);
+  await credit(t, id);
+  // Re-treat the original line so the remaining credit has no line of its tax treatment to hit.
+  await h.sql(
+    `UPDATE invoice_lines SET vat_supply_type = 'zero_rated', vat_rate = 0 WHERE invoice_id = $1`,
+    [id]
+  );
+  const body = await report(t);
+  const unallocated = body.rows.find((r: any) => r.unallocated);
+  expect(unallocated?.productService).toBe("Unallocated credits");
+  expect(unallocated.amountAed).toBe(-900);
+  expect(body.rows.some((r: any) => r.productService.startsWith("[Credit]"))).toBe(false);
+});
+
+it("T-121: a renamed product nets under its current name, with its credit lines", async () => {
+  const t = await newTenant();
+  const [p] = await h.sql<{ id: string }>(
+    `INSERT INTO products (company_id, name, unit_price, vat_rate, product_type, track_inventory)
+     VALUES ($1, 'Old name', 100, 0.05, 'service', false) RETURNING id`,
+    [t.company.id]
+  );
+  const a = await issue(t, [line("Old name", 1, 300, { productId: p.id })]);
+  await h.sql(`UPDATE products SET name = 'New name' WHERE id = $1`, [p.id]);
+  await issue(t, [line("New name", 1, 200, { productId: p.id })]);
+  await credit(t, a, [line("Old name", 1, 100, { productId: p.id })]);
+  const body = await report(t);
+  expect(body.rows.map((r: any) => r.productService)).toEqual(["New name"]);
+  expect(body.rows[0].amountAed).toBe(400);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+});
+
+it("T-121: a multi-line USD invoice and its credit note tie to P&L at the posted rate", async () => {
+  const t = await newTenant();
+  const usd = { currency: "USD", exchangeRate: 3.6725 };
+  const id = await issue(t, [line("Alpha", 1, 1), line("Beta", 1, 1)], usd);
+  expect((await report(t)).totals.amountAed).toBe(7.35);
+  expect(await plRevenue(t)).toBe(7.35);
+  await credit(t, id, [line("Beta", 1, 1)]);
+  const body = await report(t);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+});
+
+it("T-121: reverse-charge, zero-rated, exempt, margin and legacy NULL-net lines tie to the ledger", async () => {
+  const t = await newTenant();
+  await issue(t, [
+    line("Local", 1, 100),
+    line("Export", 1, 200, { vatRate: 0, vatSupplyType: "zero_rated" }),
+    line("Exempt", 1, 50, { vatRate: 0, vatSupplyType: "exempt" }),
+  ]);
+  await issue(t, [line("Gold", 1, 1000, { vatRate: 0, vatSupplyType: "reverse_charge" })], {
+    reverseCharge: true,
+    customerTrn: "100000000000013",
+  });
+  await issue(t, [line("Used car", 1, 105, { marginScheme: true, marginPurchaseCost: 84 })]);
+  const legacy = await issue(t, [
+    line("Legacy", 3, 40, { discountType: "amount", discountValue: 20 }),
+  ]);
+  await h.sql(
+    `UPDATE invoice_lines SET net_amount = NULL, document_discount_amount = NULL WHERE invoice_id = $1`,
+    [legacy]
+  );
+  const body = await report(t);
+  const rows = byName(body);
+  expect(rows.Local.vatAed).toBe(5);
+  expect(rows.Export.vatAed).toBe(0);
+  expect(rows.Exempt.vatAed).toBe(0);
+  expect(rows.Gold.vatAed).toBe(0);
+  expect(rows.Legacy.amountAed).toBe(100);
+  expect(rows.Legacy.vatAed).toBe(5);
+  expect(body.totals.vatAed).toBe(await headerVat(t));
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+});
+
+it("T-121: draft, void and cancelled invoices are not reported", async () => {
+  const t = await newTenant();
+  await issue(t, [line("Kept", 1, 100)]);
+  await draft(t, [line("Draft only", 1, 999)]);
+  const voided = await issue(t, [line("Voided", 1, 888)]);
+  await h.sql(`UPDATE invoices SET status = 'void' WHERE id = $1`, [voided]);
+  const body = await report(t);
+  expect(Object.keys(byName(body))).toEqual(["Kept"]);
+  expect(body.totals.invoiceCount).toBe(1);
 });

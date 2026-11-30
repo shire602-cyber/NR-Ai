@@ -1,22 +1,38 @@
 /**
- * Sales by Product/Service (T-121). Grouped in SQL from the stored invoice lines, never in Node:
- *  - the amount is the line's stored net_amount (after the line discount and the allocated
- *    document discount), in integer fils; a legacy line without net_amount is repriced from its
- *    quantity, price and stored discounts;
- *  - a credit note's lines carry negative net and quantity and a "[Credit] " description prefix, so
- *    they net against the same product/service instead of listing as separate rows;
- *  - VAT is the tax charged on that net at the line's rate (standard-rated lines only, none on a
- *    reverse-charge document; margin-scheme lines tax the margin);
- *  - AED comes from the rate stored on the document when it was issued, the rate the ledger posted
- *    revenue at, so the total ties to P&L revenue. The base-currency documents use 1.
- * Draft, void and cancelled documents are excluded, like the ledger.
+ * Sales by Product/Service (T-121). Net sales per product/service, tied to the ledger:
+ *  - amount = the line's stored net_amount (after line and document discounts), integer fils; a
+ *    legacy line without net_amount is repriced by computeSalesDocument (as posting does);
+ *  - VAT per document equals the header invoices.vat_amount that computeVat201 and
+ *    totalsForStoredDocument use: line VAT comes from readStoredInvoiceLineAmounts (classifySupply
+ *    rates, margin-scheme rules) and any residual lands on the ordinary standard-rated line;
+ *  - AED: each document converts per revenue bucket (supply role, cost centre, revenue account)
+ *    exactly as buildRevenueLines posts it, then spreads to lines by largest remainder, so the
+ *    total ties to P&L revenue; VAT converts once per document;
+ *  - credit notes net against the same product (group key = product id, else the description
+ *    without its "[Credit] " prefix; the label is the product's current name). A remaining-balance
+ *    credit ("Remaining balance of <no>") is allocated across the original invoice's lines of the
+ *    same tax treatment by their still-uncredited net (largest remainder); one that matches no
+ *    line goes to the explicit "Unallocated credits" row (`unallocated: true`);
+ *  - draft, void and cancelled documents are excluded, like the ledger.
+ * Documents are read in keyset chunks and only the per-product totals are kept.
  */
-import { pool } from "../db";
-import { filsToNumber } from "../../shared/money";
-import type { Queryable } from "./ledger-query";
+import { and, asc, eq, gt, gte, inArray, lte, notInArray } from "drizzle-orm";
+import { db } from "../db";
+import { invoiceLines, invoices, products } from "../../shared/schema";
+import type { Invoice, InvoiceLine } from "../../shared/schema";
+import { allocate, filsToNumber, mulRate, sumFils, toFils } from "../../shared/money";
+import {
+  computeSalesDocument,
+  readStoredInvoiceLineAmounts,
+  storedLineToTotalsInput,
+} from "../services/document-totals.service";
+import type { SupplyClassification } from "../../shared/vat-classification";
+import { documentCurrency, loadBaseCurrency } from "../ledger/currency";
 
 export interface SalesByProductRow {
   productService: string;
+  /** True for the row that holds credits matching no product line. */
+  unallocated?: boolean;
   invoiceCount: number;
   lineCount: number;
   quantity: number;
@@ -40,129 +56,332 @@ export interface SalesByProductReport {
   };
 }
 
-type SalesRow = Record<string, string | number | string[] | null>;
-
+export const UNALLOCATED_CREDITS_LABEL = "Unallocated credits";
+const UNALLOCATED_KEY = "unallocated";
+const REMAINING_CREDIT_SOURCE = "remaining_credit";
+const EXCLUDED_STATUSES = ["draft", "void", "cancelled"];
+const CHUNK = 500;
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-const LABEL_SQL = `COALESCE(NULLIF(btrim(regexp_replace(
-  CASE WHEN i.invoice_type = 'credit_note'
-       THEN regexp_replace(l.description, '^[[:space:]]*\\[Credit\\][[:space:]]*', '')
-       ELSE l.description END,
-  '[[:space:]]+', ' ', 'g')), ''), 'Unlabeled item')`;
+interface Acc {
+  label: string;
+  productId: string | null;
+  invoiceIds: Set<string>;
+  lineCount: number;
+  quantity: number;
+  netFils: number;
+  vatFils: number;
+  supplyTypes: Set<string>;
+}
+
+interface DocLine {
+  line: InvoiceLine;
+  netFils: number;
+  vatFils: number;
+  classification: SupplyClassification;
+  marginFils: number | null;
+}
+
+/** Per-line net/VAT (document currency, magnitudes) with the header VAT put back on the line. */
+function documentLines(doc: Invoice, lines: InvoiceLine[]): DocLine[] {
+  const stored = readStoredInvoiceLineAmounts(doc, lines);
+  const legacy = stored.some((s) => s === null)
+    ? computeSalesDocument(
+        lines.map((l) =>
+          storedLineToTotalsInput({
+            ...l,
+            quantity: Math.abs(Number(l.quantity)),
+            unitPrice: Math.abs(Number(l.unitPrice)),
+          })
+        ),
+        doc
+      )
+    : null;
+  const out: DocLine[] = lines.map((line, i) => {
+    const s = stored[i];
+    if (s) return { line, ...s };
+    const l = legacy!.lines[i];
+    return {
+      line,
+      netFils: l.netFils,
+      vatFils: l.vatFils,
+      classification: l.classification,
+      marginFils: l.marginFils,
+    };
+  });
+  const residual = Math.abs(toFils(doc.vatAmount)) - sumFils(out.map((l) => l.vatFils));
+  if (residual !== 0) {
+    const target =
+      out.find((l) => l.classification.chargedVatRate > 0 && l.marginFils === null) ??
+      out.find((l) => l.classification.chargedVatRate > 0);
+    if (target) target.vatFils += residual;
+  }
+  return out;
+}
+
+/** Spread `total` over `weights` (largest remainder); all-zero weights give zeros. */
+function spread(total: number, weights: number[]): number[] {
+  if (total === 0 || weights.every((w) => w === 0)) return weights.map(() => 0);
+  return allocate(total, weights);
+}
+
+/** Base-currency net and VAT per line: per revenue bucket as posted, VAT once per document. */
+function toBase(lines: DocLine[], rate: string): Array<{ net: number; vat: number }> {
+  if (rate === "1") return lines.map((l) => ({ net: l.netFils, vat: l.vatFils }));
+  const buckets = new Map<string, number[]>();
+  lines.forEach((l, i) => {
+    const role = l.classification.revenueAccountRole;
+    const account = role === "standard_sales" ? (l.line.revenueAccountId ?? "") : "";
+    const key = `${role}|${l.line.costCenterId ?? ""}|${account}`;
+    buckets.set(key, [...(buckets.get(key) ?? []), i]);
+  });
+  const net = lines.map(() => 0);
+  for (const idx of buckets.values()) {
+    const sum = sumFils(idx.map((i) => lines[i].netFils));
+    if (sum <= 0) continue;
+    const parts = spread(
+      mulRate(sum, rate),
+      idx.map((i) => lines[i].netFils)
+    );
+    idx.forEach((i, k) => (net[i] = parts[k]));
+  }
+  const totalVat = sumFils(lines.map((l) => l.vatFils));
+  const vat = spread(
+    totalVat === 0 ? 0 : mulRate(totalVat, rate),
+    lines.map((l) => l.vatFils)
+  );
+  return lines.map((_, i) => ({ net: net[i], vat: vat[i] }));
+}
+
+function normalise(description: string, credit: boolean): string {
+  let text = description;
+  if (credit) text = text.replace(/^\s*\[Credit\]\s*/, "");
+  return text.trim().replace(/\s+/g, " ") || "Unlabeled item";
+}
+
+const lineKey = (line: InvoiceLine, credit: boolean) =>
+  line.productId ? `p:${line.productId}` : `d:${normalise(line.description, credit)}`;
 
 export async function salesByProductService(
   companyId: string,
-  range: { from?: Date; to?: Date },
-  q: Queryable = pool
+  range: { from?: Date; to?: Date }
 ): Promise<SalesByProductReport> {
-  const params: unknown[] = [companyId];
-  let where = "";
-  if (range.from) {
-    params.push(range.from.toISOString());
-    where += ` AND i.date >= $${params.length}::timestamp`;
+  const baseCurrency = await loadBaseCurrency(companyId);
+  const groups = new Map<string, Acc>();
+  const productNames = new Map<string, string>();
+  let invoiceCount = 0;
+  let creditNoteCount = 0;
+  let lineCount = 0;
+
+  const acc = (key: string, label: string, productId: string | null): Acc => {
+    let a = groups.get(key);
+    if (!a) {
+      a = {
+        label,
+        productId,
+        invoiceIds: new Set(),
+        lineCount: 0,
+        quantity: 0,
+        netFils: 0,
+        vatFils: 0,
+        supplyTypes: new Set(),
+      };
+      groups.set(key, a);
+    }
+    return a;
+  };
+
+  /** Net and VAT of an original invoice's lines still uncredited by lines-mode credit notes. */
+  async function remainingTargets(originalIds: string[]) {
+    const originals = await db
+      .select()
+      .from(invoices)
+      .where(and(eq(invoices.companyId, companyId), inArray(invoices.id, originalIds)));
+    const origLines = await db
+      .select()
+      .from(invoiceLines)
+      .where(inArray(invoiceLines.invoiceId, originalIds));
+    const credits = await db
+      .select()
+      .from(invoices)
+      .where(
+        and(
+          eq(invoices.companyId, companyId),
+          eq(invoices.invoiceType, "credit_note"),
+          inArray(invoices.originalInvoiceId, originalIds),
+          notInArray(invoices.status, EXCLUDED_STATUSES)
+        )
+      );
+    const lineModeIds = credits
+      .filter((c) => c.source !== REMAINING_CREDIT_SOURCE)
+      .map((c) => c.id);
+    const creditLines = lineModeIds.length
+      ? await db.select().from(invoiceLines).where(inArray(invoiceLines.invoiceId, lineModeIds))
+      : [];
+    const out = new Map<string, DocLine[]>();
+    for (const doc of originals) {
+      const lines = origLines.filter((l) => l.invoiceId === doc.id);
+      out.set(doc.id, documentLines(doc, lines));
+    }
+    for (const credit of credits) {
+      if (credit.source === REMAINING_CREDIT_SOURCE) continue;
+      const targets = out.get(credit.originalInvoiceId ?? "");
+      if (!targets) continue;
+      const mine = documentLines(
+        credit,
+        creditLines.filter((l) => l.invoiceId === credit.id)
+      );
+      for (const c of mine) {
+        let left = c.netFils;
+        for (const t of targets) {
+          if (left <= 0) break;
+          if (lineKey(t.line, false) !== lineKey(c.line, true)) continue;
+          const take = Math.min(left, t.netFils);
+          t.netFils -= take;
+          left -= take;
+        }
+      }
+    }
+    return out;
   }
-  if (range.to) {
-    params.push(range.to.toISOString());
-    where += ` AND i.date <= $${params.length}::timestamp`;
+
+  let cursor = "";
+  for (;;) {
+    const docs: Invoice[] = await db
+      .select()
+      .from(invoices)
+      .where(
+        and(
+          eq(invoices.companyId, companyId),
+          notInArray(invoices.status, EXCLUDED_STATUSES),
+          range.from ? gte(invoices.date, range.from) : undefined,
+          range.to ? lte(invoices.date, range.to) : undefined,
+          cursor ? gt(invoices.id, cursor) : undefined
+        )
+      )
+      .orderBy(asc(invoices.id))
+      .limit(CHUNK);
+    if (!docs.length) break;
+    cursor = docs[docs.length - 1].id;
+    const lineRows = await db
+      .select()
+      .from(invoiceLines)
+      .where(
+        inArray(
+          invoiceLines.invoiceId,
+          docs.map((d) => d.id)
+        )
+      );
+    const productIds = [...new Set(lineRows.map((l) => l.productId).filter(Boolean) as string[])];
+    const missing = productIds.filter((id) => !productNames.has(id));
+    if (missing.length) {
+      const named = await db
+        .select({ id: products.id, name: products.name })
+        .from(products)
+        .where(inArray(products.id, missing));
+      for (const p of named) productNames.set(p.id, p.name);
+    }
+
+    // Remaining-balance credits need their originals' lines (also outside this period).
+    const remaining = docs.filter(
+      (d) => d.source === REMAINING_CREDIT_SOURCE && d.originalInvoiceId
+    );
+    const targets = remaining.length
+      ? await remainingTargets([...new Set(remaining.map((d) => d.originalInvoiceId as string))])
+      : new Map<string, DocLine[]>();
+
+    for (const doc of docs) {
+      const credit = doc.invoiceType === "credit_note";
+      const sign = credit ? -1 : 1;
+      const lines = documentLines(
+        doc,
+        lineRows.filter((l) => l.invoiceId === doc.id)
+      );
+      lineCount += lines.length;
+      if (credit) creditNoteCount += 1;
+      else invoiceCount += 1;
+      const currency = documentCurrency(doc.currency, baseCurrency);
+      const fx = Number(doc.exchangeRate);
+      const rate = currency === baseCurrency || !(fx > 0) ? "1" : String(doc.exchangeRate);
+      const base = toBase(lines, rate);
+      const isRemaining = doc.source === REMAINING_CREDIT_SOURCE;
+      const pool = isRemaining ? (targets.get(doc.originalInvoiceId ?? "") ?? []) : [];
+
+      lines.forEach((l, i) => {
+        const supply = l.classification.supplyType;
+        if (isRemaining) {
+          const treatment = (x: DocLine) =>
+            x.classification.supplyType === supply &&
+            (x.marginFils !== null) === (l.marginFils !== null);
+          const candidates = pool.filter(treatment);
+          const weights = candidates.map((c) => c.netFils);
+          const fallback = weights.every((w) => w === 0) ? candidates.map(() => 1) : weights;
+          if (!candidates.length) {
+            const a = acc(UNALLOCATED_KEY, UNALLOCATED_CREDITS_LABEL, null);
+            a.netFils -= base[i].net;
+            a.vatFils -= base[i].vat;
+            a.supplyTypes.add(supply);
+            return;
+          }
+          const nets = spread(base[i].net, fallback);
+          const vats = spread(base[i].vat, fallback);
+          candidates.forEach((c, k) => {
+            const key = lineKey(c.line, false);
+            const label = c.line.productId
+              ? (productNames.get(c.line.productId) ?? normalise(c.line.description, false))
+              : normalise(c.line.description, false);
+            const a = acc(key, label, c.line.productId);
+            a.netFils -= nets[k];
+            a.vatFils -= vats[k];
+            a.supplyTypes.add(supply);
+          });
+          return;
+        }
+        const key = lineKey(l.line, credit);
+        const label = l.line.productId
+          ? (productNames.get(l.line.productId) ?? normalise(l.line.description, credit))
+          : normalise(l.line.description, credit);
+        const a = acc(key, label, l.line.productId);
+        if (!credit) a.invoiceIds.add(doc.id);
+        a.lineCount += 1;
+        a.quantity += sign * Math.abs(Number(l.line.quantity) || 0);
+        a.netFils += sign * base[i].net;
+        a.vatFils += sign * base[i].vat;
+        a.supplyTypes.add(l.line.vatSupplyType ?? supply);
+      });
+    }
+    if (docs.length < CHUNK) break;
   }
 
-  // Per line, in fils (numeric): signed net, charged VAT and the AED rate of the document.
-  const result = await q.query(
-    `WITH ln AS (
-       SELECT i.id AS invoice_id,
-              (i.invoice_type = 'credit_note') AS is_credit,
-              ${LABEL_SQL} AS label,
-              l.quantity::numeric AS quantity,
-              COALESCE(l.vat_supply_type, 'standard_rated') AS supply_type,
-              CASE WHEN upper(btrim(COALESCE(NULLIF(btrim(i.currency), ''), c.base_currency, 'AED')))
-                        = upper(btrim(COALESCE(NULLIF(btrim(c.base_currency), ''), 'AED')))
-                   THEN 1::numeric
-                   WHEN i.exchange_rate > 0 THEN i.exchange_rate::numeric
-                   ELSE 1::numeric END AS fx,
-              CASE WHEN i.reverse_charge OR COALESCE(l.vat_supply_type, 'standard_rated') <> 'standard_rated'
-                   THEN 0::numeric ELSE l.vat_rate::numeric END AS vat_rate,
-              CASE WHEN i.invoice_type = 'credit_note' THEN -1 ELSE 1 END AS sign,
-              COALESCE(l.net_amount, 0)::numeric * 100 AS stored_net,
-              (l.net_amount IS NULL) AS legacy,
-              (abs(l.quantity::numeric * l.unit_price) - abs(COALESCE(l.discount_amount, 0))
-                 - abs(COALESCE(l.document_discount_amount, 0))) * 100 AS legacy_net,
-              l.margin_scheme,
-              COALESCE(l.margin_purchase_cost, 0)::numeric * 100 AS margin_cost
-         FROM invoices i
-         JOIN companies c ON c.id = i.company_id
-         JOIN invoice_lines l ON l.invoice_id = i.id
-        WHERE i.company_id = $1
-          AND i.status NOT IN ('draft', 'void', 'cancelled')${where}
-     ), net AS (
-       SELECT *,
-              CASE WHEN legacy THEN sign * legacy_net ELSE stored_net END AS net_fils
-         FROM ln
-     ), priced AS (
-       SELECT *,
-              CASE WHEN margin_scheme
-                   THEN sign * round(GREATEST(0, abs(net_fils) - margin_cost) * vat_rate)
-                   ELSE sign * round(abs(net_fils) * vat_rate) END AS vat_fils
-         FROM net
-     )
-     SELECT label,
-            COUNT(DISTINCT invoice_id) FILTER (WHERE NOT is_credit) AS invoice_count,
-            COUNT(DISTINCT invoice_id) FILTER (WHERE is_credit) AS credit_count,
-            COUNT(*) AS line_count,
-            SUM(quantity) AS quantity,
-            SUM(sign(net_fils) * round(abs(net_fils) * fx))::text AS amount_fils,
-            SUM(sign(vat_fils) * round(abs(vat_fils) * fx))::text AS vat_fils,
-            array_agg(DISTINCT supply_type ORDER BY supply_type) AS supply_types
-       FROM priced
-      GROUP BY label`,
-    params
-  );
-
-  const docs = await q.query(
-    `SELECT COUNT(DISTINCT i.id) FILTER (WHERE i.invoice_type <> 'credit_note') AS invoices,
-            COUNT(DISTINCT i.id) FILTER (WHERE i.invoice_type = 'credit_note') AS credits,
-            COUNT(l.id) AS lines
-       FROM invoices i JOIN invoice_lines l ON l.invoice_id = i.id
-      WHERE i.company_id = $1 AND i.status NOT IN ('draft', 'void', 'cancelled')${where}`,
-    params
-  );
-
-  const rows = (result.rows as unknown as SalesRow[])
-    .map((r) => {
-      const quantity = Number(r.quantity) || 0;
-      const amount = filsToNumber(Number(r.amount_fils) || 0);
+  const rows: SalesByProductRow[] = [...groups.entries()]
+    .map(([key, a]) => {
+      const amount = filsToNumber(a.netFils);
       return {
-        productService: String(r.label),
-        invoiceCount: Number(r.invoice_count) || 0,
-        lineCount: Number(r.line_count) || 0,
-        quantity: round2(quantity),
+        productService: a.label,
+        ...(key === UNALLOCATED_KEY ? { unallocated: true } : {}),
+        invoiceCount: a.invoiceIds.size,
+        lineCount: a.lineCount,
+        quantity: round2(a.quantity),
         amountAed: amount,
-        vatAed: filsToNumber(Number(r.vat_fils) || 0),
-        averageUnitPriceAed: quantity > 0 ? round2(amount / quantity) : 0,
-        supplyTypes: (r.supply_types as string[] | null) ?? [],
+        vatAed: filsToNumber(a.vatFils),
+        averageUnitPriceAed: a.quantity > 0 ? round2(amount / a.quantity) : 0,
+        supplyTypes: [...a.supplyTypes].sort(),
       };
     })
     .sort((a, b) => b.amountAed - a.amountAed || a.productService.localeCompare(b.productService));
 
-  const totalFils = (result.rows as unknown as SalesRow[]).reduce(
-    (s, r) => s + (Number(r.amount_fils) || 0),
-    0
-  );
-  const vatFils = (result.rows as unknown as SalesRow[]).reduce(
-    (s, r) => s + (Number(r.vat_fils) || 0),
-    0
-  );
+  const totalFils = sumFils([...groups.values()].map((a) => a.netFils));
   const totalAmount = filsToNumber(totalFils);
-  const d = (docs.rows as unknown as SalesRow[])[0] ?? {};
   return {
     rows,
     totals: {
       productServiceCount: rows.length,
-      invoiceCount: Number(d.invoices) || 0,
-      creditNoteCount: Number(d.credits) || 0,
-      lineCount: Number(d.lines) || 0,
+      invoiceCount,
+      creditNoteCount,
+      lineCount,
       quantity: round2(rows.reduce((s, r) => s + r.quantity, 0)),
       amountAed: totalAmount,
-      vatAed: filsToNumber(vatFils),
+      vatAed: filsToNumber(sumFils([...groups.values()].map((a) => a.vatFils))),
       topProductServiceShare:
         totalAmount > 0 && rows[0] ? round2((rows[0].amountAed / totalAmount) * 100) : 0,
     },
