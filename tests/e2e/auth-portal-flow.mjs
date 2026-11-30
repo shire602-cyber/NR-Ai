@@ -32,8 +32,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { chromium, devices, request } from "playwright-core";
+import { chromium, devices } from "playwright-core";
+import pg from "pg";
 import { classifyLines } from "./lib/latin-text.mjs";
+import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { readPortalInviteMail } from "./lib/portal-invite-mail.mjs";
 import { dubaiIso } from "../helpers/dates.mjs";
 
@@ -142,6 +144,16 @@ async function seed() {
   if (sent.status >= 300)
     throw new Error(`send failed: ${sent.status} ${JSON.stringify(sent.json)}`);
 
+  // Portal invites need a verified inviter; a disposable database has no mailbox to click.
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required to verify the inviter");
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    await db.query("UPDATE users SET email_verified = true WHERE email = $1", [owner]);
+  } finally {
+    await db.end();
+  }
+
   const member = `client+${RUN}@example.com`;
   const invited = await api(
     "POST",
@@ -155,24 +167,29 @@ async function seed() {
     );
   }
   const mail = await readPortalInviteMail(invited.json.invitation.id);
-  const guest = await request.newContext({ baseURL: BASE });
-  try {
-    const { csrfToken } = await (await guest.get("/api/csrf-token")).json();
-    const accepted = await guest.post("/api/portal-invitations/accept", {
-      headers: { "X-CSRF-Token": csrfToken },
-      data: {
-        token: mail.token,
-        email: member,
-        name: "Layla Al Hashimi",
-        password: PW,
-        acceptTerms: true,
-      },
-    });
-    if (!accepted.ok())
-      throw new Error(`Portal invitation acceptance failed: ${accepted.status()}`);
-  } finally {
-    await guest.dispose();
-  }
+  // The production server names its CSRF cookies "__Host-*" (Secure), which a Node cookie jar
+  // drops on plain http, so carry the cookies by hand.
+  const csrfRes = await fetch(BASE + "/api/csrf-token");
+  const { csrfToken } = await csrfRes.json();
+  const cookie = csrfRes.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
+  const accepted = await fetch(BASE + "/api/portal-invitations/accept", {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-CSRF-Token": csrfToken, cookie },
+    body: JSON.stringify({
+      token: mail.token,
+      email: member,
+      name: "Layla Al Hashimi",
+      password: PW,
+      acceptTerms: true,
+    }),
+  });
+  if (!accepted.ok)
+    throw new Error(
+      `Portal invitation acceptance failed: ${accepted.status} ${await accepted.text()}`
+    );
   return { member };
 }
 
@@ -222,9 +239,11 @@ async function openScreen(ctx, url, opts) {
   const requests = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text().slice(0, 200)));
   page.on("pageerror", (e) => errors.push(`pageerror ${String(e).slice(0, 200)}`));
-  page.on("requestfailed", (r) =>
-    bad.push(`${r.url().replace(BASE, "")} ${r.failure()?.errorText}`)
-  );
+  page.on("requestfailed", (r) => {
+    // A request the page cancels on navigation or unmount is not an app failure.
+    if (isIgnorableRequestFailure(r.failure()?.errorText)) return;
+    bad.push(`${r.url().replace(BASE, "")} ${r.failure()?.errorText}`);
+  });
   page.on("response", (r) => {
     const u = r.url().replace(BASE, "");
     requests.push(u);
@@ -534,7 +553,7 @@ async function signedOutScreens(browser, viewport, lang, member) {
   await noToken.page.close();
 
   // Pricing: the Enterprise mailto subject follows the language.
-  const pricing = await openScreen(ctx, "/pricing", { ...base, name: "pricing" });
+  const pricing = await openScreen(ctx, `/${lang}/pricing`, { ...base, name: "pricing" });
   const hrefs = await pricing.page.$$eval('a[href^="mailto:"]', (as) =>
     as.map((a) => a.getAttribute("href"))
   );
