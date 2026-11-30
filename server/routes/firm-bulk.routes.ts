@@ -113,7 +113,11 @@ async function hasUnpreparedReturnEndingIn(
   to: string
 ): Promise<boolean> {
   const rows = await db
-    .select({ status: effectiveVatFilingStatus })
+    .select({
+      status: effectiveVatFilingStatus,
+      start: sql<string>`${vatReturns.periodStart}::date::text`,
+      end: sql<string>`${vatReturns.periodEnd}::date::text`,
+    })
     .from(vatReturns)
     .where(
       and(
@@ -123,7 +127,14 @@ async function hasUnpreparedReturnEndingIn(
         activeVatReturnFilter
       )
     );
-  return rows.some((r) => !VAT_PREPARED_STATUSES.includes(r.status));
+  // Group by period: a period with a prepared (filed-first) return is covered even when a stray
+  // draft exists for the same dates; a period with no prepared row blocks.
+  const byPeriod = new Map<string, boolean>();
+  for (const r of rows) {
+    const key = `${r.start}|${r.end}`;
+    byPeriod.set(key, (byPeriod.get(key) ?? false) || VAT_PREPARED_STATUSES.includes(r.status));
+  }
+  return [...byPeriod.values()].some((ok) => !ok);
 }
 
 router.use(authMiddleware);

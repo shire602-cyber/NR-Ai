@@ -361,6 +361,68 @@ describe("T-129 bulk close VAT readiness", () => {
     expect(row.readyToClose).toBe(true);
   });
 
+  it("T-167: a filed return plus a stray draft for the same period stays not applicable", async () => {
+    const owner = await h.createTenant({ name: "T167 T-167: a fil Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T167 T-167: a fil");
+    await h.sql(`UPDATE companies SET tax_registration_type = 'Non-registered' WHERE id = $1`, [
+      id,
+    ]);
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, '2026-07-01', '2026-09-30', '2026-09-30', 'filed', $2)`,
+      [id, owner.user.id]
+    );
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, '2026-07-01', '2026-09-30', '2026-09-30', 'draft', $2)`,
+      [id, owner.user.id]
+    );
+    const row = await closeRow(owner, id);
+    expect(row.checks.vatState).toBe("not_applicable");
+    expect(row.issues).not.toContain("VAT return not prepared");
+    expect(row.readyToClose).toBe(true);
+  });
+
+  it("T-167: a draft ending the day before the window stays not applicable", async () => {
+    const owner = await h.createTenant({
+      name: "T167 T-167: day-before Firm",
+      firmRole: "firm_owner",
+    });
+    const id = await firmClient(owner, "T167 T-167: day-before");
+    await h.sql(`UPDATE companies SET tax_registration_type = 'Non-registered' WHERE id = $1`, [
+      id,
+    ]);
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, '2026-06-01', '2026-06-30', '2026-06-30', 'draft', $2)`,
+      [id, owner.user.id]
+    );
+    const row = await closeRow(owner, id);
+    expect(row.checks.vatState).toBe("not_applicable");
+    expect(row.issues).not.toContain("VAT return not prepared");
+    expect(row.readyToClose).toBe(true);
+  });
+
+  it("T-167: a draft ending the day after the window stays not applicable", async () => {
+    const owner = await h.createTenant({
+      name: "T167 T-167: day-after Firm",
+      firmRole: "firm_owner",
+    });
+    const id = await firmClient(owner, "T167 T-167: day-after");
+    await h.sql(`UPDATE companies SET tax_registration_type = 'Non-registered' WHERE id = $1`, [
+      id,
+    ]);
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, '2026-10-01', '2026-10-01', '2026-10-01', 'draft', $2)`,
+      [id, owner.user.id]
+    );
+    const row = await closeRow(owner, id);
+    expect(row.checks.vatState).toBe("not_applicable");
+    expect(row.issues).not.toContain("VAT return not prepared");
+    expect(row.readyToClose).toBe(true);
+  });
+
   it("a non-registered non-member with a TRN on the row and no returns stays not applicable", async () => {
     const owner = await h.createTenant({ name: "T162 NonReg NoRet Firm", firmRole: "firm_owner" });
     const id = await firmClient(owner, "T162 NonReg No Returns");
