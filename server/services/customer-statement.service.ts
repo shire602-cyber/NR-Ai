@@ -243,10 +243,11 @@ export async function buildCustomerStatement(args: {
           AND i.status IN ('sent', 'posted', 'partial', 'paid') AND ${LOCAL("i.date")} <= $3::date
        UNION ALL
        SELECT p.id, ${LOCAL("p.date")}::text, NULL, 'payment',
-              CASE WHEN p.method = 'write_off_reinstatement' THEN i.number
+              CASE WHEN p.method IN ('write_off_reinstatement', 'payment_reversal') THEN i.number
                    ELSE coalesce(p.reference, i.number) END,
               CASE WHEN p.method = 'write_off' THEN 'Bad debt written off — '
                    WHEN p.method = 'write_off_reinstatement' THEN 'Bad debt write-off reinstated — '
+                   WHEN p.method = 'payment_reversal' THEN 'Payment reversed — '
                    ELSE 'Payment — ' END
                 || i.number, upper(coalesce(i.currency, 'AED')),
               CASE WHEN p.amount < 0 THEN ROUND(-p.amount * 100)::bigint::text ELSE '0' END,
