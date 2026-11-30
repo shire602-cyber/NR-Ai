@@ -198,7 +198,8 @@ describe("W4-D document vault", () => {
     expect(latest.status).toBe(200);
     expect(latest.body).toMatchObject({ from: 7, to: 8 });
     expect((await t.as.get(diffUrl + "?from=99&to=2")).status).toBe(404);
-    expect((await other.as.get(diffUrl)).status).toBe(403);
+    // `other` is a plain second tenant (not a portal user): a stranger to the company, 404 (T-156).
+    expect((await other.as.get(diffUrl)).status).toBe(404);
   });
 });
 
