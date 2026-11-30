@@ -9,6 +9,7 @@ import { storage } from "../storage";
 import { db } from "../db";
 import {
   accounts,
+  bankTransactionMatches,
   companyUsers,
   journalAttachments,
   journalEntries,
@@ -40,6 +41,7 @@ import {
 } from "../../shared/validators/journal";
 import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
+import { unmatchTransaction } from "../services/bank-reconciliation.service";
 import { toFils } from "../../shared/money";
 import {
   deleteDraft,
@@ -688,14 +690,52 @@ export function registerJournalRoutes(app: Express) {
         entry as { createdAt: Date | string; retentionExpiresAt?: Date | string | null },
         "Journal entry"
       );
-      // WP6: drafts are deleted only through the ledger kernel (audited,
-      // draft-guarded inside the ledger transaction).
-      const deleted = await deleteDraft(entry.id, {
-        actorId: userId,
-        companyId: entry.companyId,
-        req,
-      });
-      if (!deleted) throw new DomainError("ENTRY_NOT_DRAFT", 409);
+      // T-079: a draft that backs a pending bank match (AI autopilot) is released through the
+      // bank seam. unmatchTransaction deletes the draft (deleteDraft) and reverses the match in
+      // one ledger transaction, so no pending allocation is left to block applyMatch.
+      const pendingMatches = await db
+        .select({ bankTransactionId: bankTransactionMatches.bankTransactionId })
+        .from(bankTransactionMatches)
+        .where(
+          and(
+            eq(bankTransactionMatches.companyId, entry.companyId),
+            eq(bankTransactionMatches.journalEntryId, entry.id),
+            eq(bankTransactionMatches.status, "pending")
+          )
+        );
+      const bankTxnIds = [...new Set(pendingMatches.map((m) => m.bankTransactionId))];
+      let reversedPosted = false;
+      for (const transactionId of bankTxnIds) {
+        const result = await unmatchTransaction({
+          companyId: entry.companyId,
+          transactionId,
+          actorId: userId,
+          reason: "Draft entry deleted",
+          req,
+        });
+        if (result.reversedEntryIds.length > 0) reversedPosted = true;
+      }
+      // Race: someone confirmed (posted) the draft between the draft check above and the unmatch,
+      // so the seam reversed a posted entry instead of deleting a draft. Do not report a delete
+      // or write a journal.delete audit row for that.
+      if (reversedPosted) {
+        throw new DomainError(
+          "ENTRY_NOT_DRAFT",
+          409,
+          { status: "posted" },
+          "This entry was posted before it could be deleted and has been reversed. Reverse or void entries instead of deleting them."
+        );
+      }
+      if (bankTxnIds.length === 0) {
+        // WP6: drafts are deleted only through the ledger kernel (audited,
+        // draft-guarded inside the ledger transaction).
+        const deleted = await deleteDraft(entry.id, {
+          actorId: userId,
+          companyId: entry.companyId,
+          req,
+        });
+        if (!deleted) throw new DomainError("ENTRY_NOT_DRAFT", 409);
+      }
       await recordAudit({
         userId,
         companyId: entry.companyId,

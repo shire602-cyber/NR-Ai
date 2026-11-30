@@ -111,6 +111,9 @@ both providers may stay.
 - `client/src/components/einvoice/EInvoiceStatus.tsx` shows the A-Cube recipient receipt in history.
 - `client/src/components/einvoice/einvoice-meta.ts`: the `ACUBE_*` entries of `KNOWN_ERRORS`
 - `server/services/einvoice-submit.service.ts`: the `ACUBE_*` entries of `TRANSIENT_POLL_CODES`
+- `server/services/einvoice/exchange/status-meanings.ts`: the A-Cube status words and their documented meanings (A2)
+- `server/services/einvoice/exchange/exchange-tracks.ts`: the `ACUBE_*` error codes that mark a validation refusal or an ambiguous dispatch (A2)
+- `server/services/einvoice/exchange/credential-rotation.ts`: the pinned `ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS*` rotation (A2)
 - `shared/capabilities.ts`: the `ACUBE_*` env vars and detection branch
 - `client/src/pages/Pricing.tsx`: "A-Cube / Complyance" in the e-invoicing feature line (en + ar)
 - `tests/unit/einvoice-provider-registry.test.ts`: drop the A-Cube expectations
@@ -179,6 +182,8 @@ Env to unset: `ACUBE_*`.
 - `server/services/einvoice/status-view.ts` renders Complyance receipt and acceptance separately.
 - `client/src/components/einvoice/einvoice-meta.ts`: the `COMPLYANCE_*` entries of `KNOWN_ERRORS`
 - `server/services/einvoice-submit.service.ts`: the `COMPLYANCE_*` entries of `TRANSIENT_POLL_CODES`
+- `server/services/einvoice/exchange/status-meanings.ts`: the provider name in `classifyProviderStatus` (A2)
+- `server/services/einvoice/exchange/exchange-tracks.ts`: the `COMPLYANCE_*` error codes that mark a validation refusal or an ambiguous dispatch (A2)
 - `shared/capabilities.ts`: the `COMPLYANCE_*` env vars and detection branch
 - `server/middleware/companyRolePolicy.ts`: the Complyance link rule in `POLICY_RULES`
 - `client/src/pages/Pricing.tsx`: "A-Cube / Complyance" in the e-invoicing feature line (en + ar)

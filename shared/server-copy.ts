@@ -759,7 +759,7 @@ export const FIRM_TEMPLATES: readonly CopyTemplate[] = [
   T("firm.bulk.unpostedReceipts", "{n} unposted receipt(s)"),
   T("firm.bulk.unreconciledTransactions", "{n} unreconciled transaction(s)"),
   T("firm.bulk.vatNotPrepared", "VAT return not prepared"),
-  T("firm.bulk.noActivity", "No financial activity found"),
+  T("firm.bulk.trialBalanceOff", "Trial balance out of balance by {amount} AED"),
   // Next best actions / owner actions / titles
   T("firm.action.clearVatBlockers", "Clear VAT filing blockers"),
   T("firm.action.prepareCtFiling", "Prepare corporate tax filing"),
@@ -1241,6 +1241,7 @@ export const EVIDENCE_TEMPLATES: readonly CopyTemplate[] = [
   ),
   T("evidence.workflow.refundPack.metric", "AED {amount} refund exposure"),
   T("evidence.workflow.refundPack.noExposure", "No refund exposure"),
+  T("evidence.workflow.refundPack.notComputed", "Not computed: no VAT figure for this period"),
   T("evidence.workflow.refundPack.bullet.inputRows", "{count} approved input VAT row(s)"),
   T("evidence.workflow.refundPack.bullet.gaps", "{count} refund evidence gap(s)"),
   T("evidence.workflow.refundPack.bullet.certs", "{count} tax certificate document(s) in vault"),
@@ -1539,7 +1540,8 @@ export function bankStatementUpdateFailureCopy(n: StoredNotificationText) {
     !n.eventKey?.startsWith(RETIRED_BANK_NOTIFICATION_PREFIX) &&
     n.copy?.titleKey !== "notification.bankSyncFailed.title" &&
     !isBankStatementReviewCopy(n)
-  ) return null;
+  )
+    return null;
   return {
     actionUrl: BANK_STATEMENT_ENTRY,
     title: BANK_STATEMENT_REVIEW_TITLE.en,

@@ -36,6 +36,7 @@ import { createRequire } from "node:module";
 import { chromium, devices } from "playwright-core";
 import pg from "pg";
 import { classifyLines } from "./lib/latin-text.mjs";
+import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { dubaiIso } from "../helpers/dates.mjs";
 
 const SHOT_DIR = process.env.SHOT_DIR || "";
@@ -110,6 +111,9 @@ const DATA_ALLOW = [
   "Firm Owner",
   "Firm Owner Home",
   "Desert Rose Catering",
+  // Other crawls' fixtures share the database and show in the firm's client column.
+  "E2E Client",
+  "Al Noor International Trading and Contracting Company Limited Liability",
   "FZ-LLC",
   "Audit Client",
   "Alpha",
@@ -292,9 +296,10 @@ async function openScreen(ctx, url, opts) {
   let refused = 0;
   page.on("console", (m) => m.type() === "error" && errors.push(m.text().slice(0, 200)));
   page.on("pageerror", (e) => errors.push(`pageerror ${String(e).slice(0, 200)}`));
-  page.on("requestfailed", (r) =>
-    bad.push(`${r.url().replace(BASE, "")} ${r.failure()?.errorText}`)
-  );
+  page.on("requestfailed", (r) => {
+    if (isIgnorableRequestFailure(r.failure()?.errorText)) return;
+    bad.push(`${r.url().replace(BASE, "")} ${r.failure()?.errorText}`);
+  });
   page.on(
     "framenavigated",
     (f) => f === page.mainFrame() && visited.push(new URL(f.url()).pathname)
@@ -310,6 +315,7 @@ async function openScreen(ctx, url, opts) {
   });
   page.removeAllListeners("requestfailed");
   page.on("requestfailed", (r) => {
+    if (isIgnorableRequestFailure(r.failure()?.errorText)) return;
     if (!opts.errorsOk) bad.push(`${r.url().replace(BASE, "")} ${r.failure()?.errorText}`);
   });
   if (opts.before) await opts.before(page);
@@ -1129,6 +1135,9 @@ try {
         skipAxe: true,
         noDupes: false, // a sign-in navigation, not a screen of this flow
         act: async (page) => {
+          // The portfolio pages at 25 clients and the crawls share one database, so the
+          // fixture client is not always on page 1: find it through the search box.
+          await page.getByTestId("input-client-search").fill(data.clientName);
           const btn = phone
             ? page.locator(`[data-testid=button-open-books-${data.client.id}]:visible`).first()
             : page

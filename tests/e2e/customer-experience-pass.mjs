@@ -13,6 +13,7 @@ import { chromium } from "playwright-core";
 import sharp from "sharp";
 import pg from "pg";
 import { readPortalInviteMail } from "./lib/portal-invite-mail.mjs";
+import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { apiClient, assertLocal, PASSWORD } from "./lib/sweep-personas.mjs";
 
 const base = (process.env.BASE_URL ?? "").replace(/\/$/, "");
@@ -75,7 +76,7 @@ function monitor(page) {
   });
   page.on("requestfailed", (request) => {
     const reason = request.failure()?.errorText;
-    if (reason !== "net::ERR_ABORTED")
+    if (!isIgnorableRequestFailure(reason))
       failures.push(`${reason} ${new URL(request.url()).pathname}`);
   });
   return () => {

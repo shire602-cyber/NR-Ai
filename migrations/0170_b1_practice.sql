@@ -1,4 +1,4 @@
--- 0168_b1_practice B1 Idempotent
+-- 0170_b1_practice B1 Idempotent
 -- Accounting-practice package: a person may work for several practices, client access gets scope,
 -- active dates and an invitation expiry, staff assignments name both practice and client, the
 -- client owner approves individual staff, and Practice is sold through a persisted quote request

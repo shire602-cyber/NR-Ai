@@ -16,6 +16,7 @@ import { planFeaturePolicy, storageLimitPolicy, usageLimitPolicy } from "./middl
 import { trialAccessPolicy } from "./middleware/trialAccessPolicy";
 import { registerPublicApiRoutes } from "./routes/public-api.routes";
 import { registerImportRoutes } from "./routes/import.routes";
+import { registerMigrationFactoryRoutes } from "./routes/migration-factory.routes";
 
 // ─── Route modules ──────────────────────────────────────────
 import { registerAuthRoutes } from "./routes/auth.routes";
@@ -30,6 +31,7 @@ import { registerEInvoiceComplyanceRoutes } from "./routes/einvoice-complyance.r
 import { registerEInvoiceProviderRoutes } from "./routes/einvoice-provider.routes";
 import { registerEInvoiceIdentityRoutes } from "./routes/einvoice-identity.routes";
 import { registerEInvoicePartnerRoutes } from "./routes/einvoice-partner.routes";
+import { registerEInvoiceExchangeRoutes } from "./routes/einvoice-exchange.routes";
 import { registerInvoiceShareRoutes } from "./routes/invoice-share.routes";
 import { registerSalesReceiptRoutes } from "./routes/sales-receipts.routes";
 import { registerInvoiceDocumentRoutes } from "./routes/invoice-documents.routes";
@@ -159,6 +161,7 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   registerEInvoiceComplyanceRoutes(app); // E2: Complyance onboarding + signed webhooks
   registerEInvoiceIdentityRoutes(app); // WQ5: tax identity, partner choice, approver links
   registerEInvoicePartnerRoutes(app); // S04: per-company ASP appointment gate
+  registerEInvoiceExchangeRoutes(app); // A2: exchange evidence and entity lifecycle
   registerInvoiceShareRoutes(app);
   registerSalesReceiptRoutes(app);
   registerInvoiceDocumentRoutes(app);
@@ -230,6 +233,7 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   registerOnboardingRoutes(app);
   registerBackupRoutes(app);
   registerImportRoutes(app);
+  registerMigrationFactoryRoutes(app);
   registerReferralRoutes(app);
   registerFeedbackRoutes(app);
   registerMarketingRoutes(app);

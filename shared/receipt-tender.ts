@@ -174,3 +174,24 @@ export function amountOffNetTotalFils(lines: string[], netFils: number, vatFils:
     : [...readPaidCandidatesFils(lines), ...readBareAmountCandidatesFils(lines)];
   return candidates.some((p) => p > netFils && p !== netFils + vatFils);
 }
+
+/**
+ * True when a zero-VAT receipt has a tender-labelled amount strictly above the Net Total and no
+ * Change line: the tender (cash or card handed over) may be mistaken for the total, and nothing on
+ * the receipt confirms the change given. Only tender lines count here, never bare amount lines.
+ */
+export function tenderAboveNetTotalWithoutChangeFils(lines: string[], netFils: number): boolean {
+  if (hasChangeLine(lines)) return false;
+  return readPaidCandidatesFils(lines).some((p) => p > netFils);
+}
+
+/**
+ * The "VAT x 21 = gross" split-tender rule: with a positive VAT, the one printed tender figure or
+ * sum whose 5/105 VAT matches it within rounding (VAT is rounded to the fil, so the gross can be
+ * 10.5 fils off, 11 allowed). Null when VAT is zero or no figure, or more than one, fits.
+ */
+export function tenderFittingVatFils(vatFils: number, paidCandidates: number[]): number | null {
+  if (vatFils <= 0) return null;
+  const fits = paidCandidates.filter((p) => Math.abs(p - vatFils * 21) <= 11);
+  return fits.length === 1 ? fits[0] : null;
+}

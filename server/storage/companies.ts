@@ -154,10 +154,15 @@ export class CompanyStorage extends UserStorage {
     return companyUser;
   }
 
-  async getUserRole(companyId: string, userId: string): Promise<CompanyUser | undefined> {
+  async getUserRole(
+    companyId: string,
+    userId: string,
+    tx?: Pick<AppDatabase, "select">
+  ): Promise<CompanyUser | undefined> {
     // A `client_portal` user is a customer, never a member: a stray company_users row grants
     // nothing. This is the single choke point for hasCompanyAccess and the RBAC role lookup.
-    const [row] = await db
+    // With `tx` the read runs on the caller's transaction connection (never a second pool read).
+    const [row] = await (tx ?? db)
       .select({ companyUser: companyUsers, ceiling: firmGrantCeiling() })
       .from(companyUsers)
       .innerJoin(users, eq(users.id, companyUsers.userId))

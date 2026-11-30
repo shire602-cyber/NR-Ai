@@ -556,7 +556,10 @@ async function stageReleaseSchema(database) {
     "0164_c4_growth_founder_dashboard",
     "0165_c1_growth_prospect_capture",
     "0166_c3_growth_tasks",
-    "0168_b1_practice",
+    "0167_widen_bill_line_quantity",
+    "0168_b3_migration_factory",
+    "0169_a2_acube_exchange",
+    "0170_b1_practice",
   ]) {
     psql(database, readFileSync(path.join(migrationsFolder, tag + ".sql"), "utf8"));
   }

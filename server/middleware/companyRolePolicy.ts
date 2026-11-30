@@ -147,6 +147,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/einvoicing/complyance/connect", "settings.company"),
   r("POST", "companies/*/einvoicing/complyance/sync", "settings.company"),
   r("MUT", "companies/*/einvoicing/partner/**", "settings.company"),
+  r("MUT", "companies/*/einvoicing/lifecycle/**", "settings.company"),
+  r("MUT", "companies/*/einvoicing/exchange/**", "settings.company"),
   // Appointment flow uses the /einvoice/ prefix (without the extra 'i').
   r("MUT", "companies/*/einvoice/partner/**", "settings.company"),
   r("*", "companies/*/einvoicing/approver-links/**", "settings.company"),
@@ -185,6 +187,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/najma-handoff", "reports.read"),
   r("*", "companies/*/backups/**", "backups.manage"),
   r("*", "backups/**", "backups.manage"),
+  // B3 migration factory: the customer owner approves a batch; staff who may post build it.
+  r("POST", "companies/*/migrations/*/approve", "migration.approve"),
+  r("MUT", "companies/*/migrations/**", "ledger.post"),
+  r("MUT", "companies/*/migration-templates/**", "ledger.post"),
 
   // Period lock / unlock
   r("POST", "companies/*/month-end/lock-period", "period.lock"),
@@ -195,6 +201,12 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "accounts/**", "ledger.post"),
   r("MUT", "companies/*/journal/**", "ledger.post"),
   r("MUT", "journal/**", "ledger.post"),
+  // T-110: templates post to the GL (run, and the scheduler for posted ones).
+  r("MUT", "companies/*/journal-templates/**", "ledger.post"),
+  r("MUT", "journal-templates/**", "ledger.post"),
+  // T-110: the receipt autopilot posts receipts; arming it and its thresholds is a company setting.
+  r("POST", "ai/autopilot/process", "ledger.post"),
+  r("PATCH", "ai/classifier-config", "settings.company"),
   r("POST", "invoices/*/post", "ledger.post"),
   r("PUT", "invoices/*/einvoice/buyer", "documents.write"),
   // Sending an e-invoice through an ASP is an external tax transmission.
@@ -416,6 +428,7 @@ const RESOURCES: Record<string, string> = {
   invoices: "SELECT company_id FROM invoices WHERE id = $1",
   receipts: "SELECT company_id FROM receipts WHERE id = $1",
   journal: "SELECT company_id FROM journal_entries WHERE id = $1",
+  "journal-templates": "SELECT company_id FROM journal_templates WHERE id = $1",
   products: "SELECT company_id FROM products WHERE id = $1",
   employees: "SELECT company_id FROM employees WHERE id = $1",
   "payroll-runs": "SELECT company_id FROM payroll_runs WHERE id = $1",
@@ -617,9 +630,10 @@ export async function resolveRequestCompany(req: Request, path: string): Promise
 /** The caller's normalised role in a company, or null when not a member. */
 export async function getCompanyRole(
   userId: string,
-  companyId: string
+  companyId: string,
+  tx?: Pick<AppDatabase, "select">
 ): Promise<CompanyRole | null> {
-  const membership = await storage.getUserRole(companyId, userId);
+  const membership = await storage.getUserRole(companyId, userId, tx);
   return membership ? normalizeCompanyRole(membership.role) : null;
 }
 

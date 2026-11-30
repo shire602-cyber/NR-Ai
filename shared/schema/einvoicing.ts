@@ -2,6 +2,8 @@
 // Part of the shared/schema.ts barrel (R20-09); import from "@shared/schema".
 
 import {
+  bigint,
+  boolean,
   index,
   integer,
   jsonb,
@@ -125,7 +127,12 @@ export const einvoiceProviderEvents = pgTable(
     companyId: uuid("company_id"),
     payload: jsonb("payload").notNull(),
     status: text("status").notNull().default("pending"), // pending | processing | processed | ignored | dead
+    /** Claims, including waits (it is also the optimistic claim token). */
     attempts: integer("attempts").notNull().default(0),
+    /** Real failures only (a wait for onboarding or configuration never counts); dead-letters on these. */
+    failures: integer("failures").notNull().default(0),
+    /** A legacy inbound receipt being rechecked; survives dead-lettering and requeue. */
+    legacyRecheck: boolean("legacy_recheck").notNull().default(false),
     nextAttemptAt: timestamp("next_attempt_at").defaultNow().notNull(),
     lockedUntil: timestamp("locked_until"),
     lastError: text("last_error"),
@@ -260,6 +267,8 @@ export const einvoiceInboundDocuments = pgTable(
     debitNoteId: uuid("debit_note_id"),
     archiveId: uuid("archive_id"),
     error: text("error"),
+    /** The supplier's endpoint was missing or in a TRN-equivalent form. Returned by the inbound list API; no screen renders it yet. */
+    participantFlag: text("participant_flag"),
     receivedAt: timestamp("received_at").defaultNow().notNull(),
   },
   (table) => ({
@@ -364,3 +373,198 @@ export const einvoiceAspAppointments = pgTable(
   })
 );
 export type EInvoiceAspAppointment = typeof einvoiceAspAppointments.$inferSelect;
+
+// ===========================
+// A2 (migration 0169): A-Cube exchange evidence
+// ===========================
+
+/** Per-legal-entity onboarding lifecycle (e-invoicing partner). */
+export const EINVOICE_LIFECYCLE_STATES = [
+  "onboarding_requested",
+  "identity_checked",
+  "partner_linked",
+  "sandbox_verified",
+  "production_enabled",
+  "suspended",
+] as const;
+export type EInvoiceLifecycleState = (typeof EINVOICE_LIFECYCLE_STATES)[number];
+
+/** Append-only history: the latest row for a company / provider / environment is its state. */
+export const einvoiceLifecycleEvents = pgTable(
+  "einvoice_lifecycle_events",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity().notNull(),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    environment: text("environment").notNull(),
+    fromState: text("from_state"),
+    toState: text("to_state").notNull(),
+    actorUserId: uuid("actor_user_id"),
+    actorLabel: text("actor_label"),
+    reason: text("reason").notNull(),
+    evidence: jsonb("evidence"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    seqUnique: unique("einvoice_lifecycle_seq_unique").on(table.seq),
+    entityIdx: index("idx_einvoice_lifecycle_entity").on(
+      table.companyId,
+      table.provider,
+      table.environment,
+      table.seq
+    ),
+  })
+);
+export type EInvoiceLifecycleEvent = typeof einvoiceLifecycleEvents.$inferSelect;
+
+export const EINVOICE_EXCHANGE_TRACKS = [
+  "validation",
+  "dispatch",
+  "buyer_delivery",
+  "reporting",
+] as const;
+export type EInvoiceExchangeTrack = (typeof EINVOICE_EXCHANGE_TRACKS)[number];
+
+/**
+ * One row per outbound document revision or inbound document. Identity, participant ids, partner
+ * ids and the source hash never change once set (database trigger); the source bytes live in the
+ * immutable einvoice_archive row it points at. The four tracks move independently, each with the
+ * provider's raw status word, the time the provider says it happened and the time we recorded it.
+ */
+export const einvoiceExchangeDocuments = pgTable(
+  "einvoice_exchange_documents",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    direction: text("direction").notNull(), // outbound | inbound
+    provider: text("provider").notNull(),
+    environment: text("environment").notNull(),
+    invoiceId: uuid("invoice_id"),
+    inboundDocumentId: uuid("inbound_document_id"),
+    documentNumber: text("document_number").notNull(),
+    documentType: text("document_type"),
+    documentVersion: integer("document_version").notNull().default(1),
+    /** The invoice a credit note refers to (BillingReference), when the document is a credit. */
+    referencedDocumentNumber: text("referenced_document_number"),
+    providerDocumentId: text("provider_document_id"),
+    providerLegalEntityId: text("provider_legal_entity_id"),
+    supplierParticipantId: text("supplier_participant_id"),
+    recipientParticipantId: text("recipient_participant_id"),
+    sourceSha256: text("source_sha256").notNull(),
+    sourceArchiveId: uuid("source_archive_id").references(() => einvoiceArchive.id),
+    validationState: text("validation_state").notNull().default("pending"),
+    validationRaw: text("validation_raw"),
+    validationObservedAt: timestamp("validation_observed_at"),
+    validationAt: timestamp("validation_at"),
+    dispatchState: text("dispatch_state").notNull().default("not_sent"),
+    dispatchRaw: text("dispatch_raw"),
+    dispatchObservedAt: timestamp("dispatch_observed_at"),
+    dispatchAt: timestamp("dispatch_at"),
+    buyerDeliveryState: text("buyer_delivery_state").notNull().default("pending"),
+    buyerDeliveryRaw: text("buyer_delivery_raw"),
+    buyerDeliveryObservedAt: timestamp("buyer_delivery_observed_at"),
+    buyerDeliveryAt: timestamp("buyer_delivery_at"),
+    reportingState: text("reporting_state").notNull().default("pending"),
+    reportingRaw: text("reporting_raw"),
+    reportingObservedAt: timestamp("reporting_observed_at"),
+    reportingAt: timestamp("reporting_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    outboundVersionUnique: uniqueIndex("uq_einvoice_exchange_outbound_version")
+      .on(table.companyId, table.invoiceId, table.documentVersion)
+      .where(sql`invoice_id IS NOT NULL`),
+    providerDocumentUnique: uniqueIndex("uq_einvoice_exchange_provider_document")
+      .on(table.provider, table.environment, table.direction, table.providerDocumentId)
+      .where(sql`provider_document_id IS NOT NULL`),
+    inboundDocumentUnique: uniqueIndex("uq_einvoice_exchange_inbound_document")
+      .on(table.inboundDocumentId)
+      .where(sql`inbound_document_id IS NOT NULL`),
+    companyIdx: index("idx_einvoice_exchange_company").on(
+      table.companyId,
+      table.direction,
+      table.createdAt
+    ),
+  })
+);
+export type EInvoiceExchangeDocument = typeof einvoiceExchangeDocuments.$inferSelect;
+
+/** Append-only log of every status word observed for an exchange document, in arrival order. */
+export const einvoiceExchangeObservations = pgTable(
+  "einvoice_exchange_observations",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    exchangeDocumentId: uuid("exchange_document_id")
+      .notNull()
+      .references(() => einvoiceExchangeDocuments.id, { onDelete: "cascade" }),
+    track: text("track").notNull(),
+    rawStatus: text("raw_status"),
+    state: text("state").notNull(), // the mapped state, or "unmapped"
+    meaning: text("meaning").notNull(), // partner_documented | unconfirmed | local
+    source: text("source").notNull(), // webhook | poll | local | user
+    observedAt: timestamp("observed_at"),
+    recordedAt: timestamp("recorded_at").defaultNow().notNull(),
+    /** false when an older observation arrived after a newer one: kept as evidence, not applied. */
+    applied: boolean("applied").notNull().default(true),
+    dedupeKey: text("dedupe_key").notNull(),
+    note: text("note"),
+  },
+  (table) => ({
+    dedupe: unique("einvoice_exchange_observation_dedupe").on(
+      table.exchangeDocumentId,
+      table.track,
+      table.dedupeKey
+    ),
+    documentIdx: index("idx_einvoice_exchange_observations_doc").on(
+      table.exchangeDocumentId,
+      table.recordedAt
+    ),
+  })
+);
+export type EInvoiceExchangeObservation = typeof einvoiceExchangeObservations.$inferSelect;
+
+/**
+ * A provider observation this application could not record on the exchange evidence (the write
+ * failed). Marker rows only: nothing reads them yet (no reconcile job or screen exists). An
+ * operator finds them with `reconciledAt IS NULL` and re-reads the provider by hand; a later
+ * reconcile can use the same query.
+ */
+export const einvoiceExchangeMissedObservations = pgTable(
+  "einvoice_exchange_missed_observations",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    invoiceId: uuid("invoice_id"),
+    inboundDocumentId: uuid("inbound_document_id"),
+    operation: text("operation").notNull(),
+    providerStatus: text("provider_status"),
+    observedAt: timestamp("observed_at"),
+    error: text("error"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    reconciledAt: timestamp("reconciled_at"),
+  },
+  (table) => ({
+    openIdx: index("idx_einvoice_exchange_missed_open").on(table.companyId, table.reconciledAt),
+  })
+);
+export type EInvoiceExchangeMissedObservation =
+  typeof einvoiceExchangeMissedObservations.$inferSelect;

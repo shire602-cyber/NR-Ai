@@ -59,8 +59,7 @@ exists here. The practice surface is `server/routes/firm-practice.routes.ts` (`/
 
 ## Data model decision and migration
 
-One idempotent migration, `0168_b1_practice.sql` (header `B1`), numbered on this branch's tip and to be
-re-sequenced before push because B3 and A2 also need numbers. It changes `firm_members` (indexes),
+One idempotent migration, `0170_b1_practice.sql` (header `B1`), numbered after B3 (0168) and A2 (0169). It changes `firm_members` (indexes),
 `firm_client_links` (5 columns, 3 checks, partial unique index), `firm_staff_assignments` (`firm_id`,
 trigger) and adds `firm_staff_access_requests`, `firm_member_invitations`, `practice_quote_requests`,
 `practice_commercial_engagements`. Nothing existing was renamed; `engagements` keeps meaning "a firm's
