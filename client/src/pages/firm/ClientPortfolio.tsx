@@ -467,6 +467,11 @@ export default function ClientPortfolio() {
         <StatCard
           label={<T k="pages.overdueAr" />}
           value={<Money amount={overview?.overdueAr ?? 0} currency="AED" />}
+          hint={
+            overview && (overview.unknownArCount ?? 0) > 0
+              ? formatMessage(t["firmAr.partialNote"], { count: overview.unknownArCount ?? 0 })
+              : undefined
+          }
           testId="card-overdue-ar"
         />
         <StatCard

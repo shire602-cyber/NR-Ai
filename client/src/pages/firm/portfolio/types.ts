@@ -6,8 +6,11 @@ import { type ClientServiceCode, type ClientServicePlan } from "@shared/client-s
 export interface ClientStats {
   invoiceCount: number;
   invoiceTotal: number;
-  outstandingAr: number;
-  overdueAr?: number;
+  /** AED; null when the books have no rate to AED (unknown, not 0). */
+  outstandingAr: number | null;
+  /** Open invoices on the settlement rule; known even when the AED amount is not. */
+  openInvoiceCount?: number;
+  overdueAr?: number | null;
   lastReceiptDate: string | null;
   lastBankActivityDate: string | null;
   vatStatus: {
@@ -29,6 +32,8 @@ export interface FirmOverview {
   totalClients: number;
   vatDueThisMonth: number;
   overdueAr: number;
+  /** Clients left out of overdueAr because their A/R has no rate to AED. */
+  unknownArCount?: number;
   needsAttention: number;
   missingDocuments: number;
 }
@@ -52,7 +57,7 @@ export interface BookkeeperClient {
     reasons: string[];
     ownerAction: string;
     deadlineLabel: string;
-    exposureAed: number;
+    exposureAed: number | null;
   };
   lastActivity: string | null;
   vat: {
@@ -80,7 +85,7 @@ export interface BookkeeperClient {
     closeProgress: number;
     status: BookkeeperPriority;
     blockers: string[];
-    openAr: number;
+    openAr: number | null;
     overdueInvoiceCount: number;
     missingCustomerTrnCount: number;
     unpostedReceiptCount: number;

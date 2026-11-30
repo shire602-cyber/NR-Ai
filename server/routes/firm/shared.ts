@@ -87,8 +87,10 @@ export interface ClientStats {
   invoiceCount: number;
   invoiceTotal: number;
   /** Open A/R in AED from the settlement rule (partial payments, credit notes, FX respected). */
-  outstandingAr: number;
-  overdueAr: number;
+  outstandingAr: number | null;
+  overdueAr: number | null;
+  /** Open invoices counted by the settlement rule; known even when the AED figure is not. */
+  openInvoiceCount: number;
   lastReceiptDate: Date | null;
   lastBankActivityDate: Date | null;
   vatStatus: { status: string; dueDate: Date; periodEnd: Date; filingRecorded: boolean } | null;
@@ -196,8 +198,9 @@ export async function getClientStatsBatch(companyIds: string[]): Promise<Map<str
     out.set(id, {
       invoiceCount: Number(i?.cnt ?? 0),
       invoiceTotal: Number(i?.total ?? 0),
-      outstandingAr: ar?.open ?? 0,
-      overdueAr: ar?.overdue ?? 0,
+      outstandingAr: ar ? ar.open : 0,
+      overdueAr: ar ? ar.overdue : 0,
+      openInvoiceCount: ar?.openCount ?? 0,
       lastReceiptDate: rec.get(id) ?? null,
       lastBankActivityDate: bank.get(id) ?? null,
       vatStatus: v
@@ -388,7 +391,8 @@ export function buildBookkeeperIntervention(input: {
   bookkeepingBlockers: string[];
   accountingBlockers: string[];
   closeProgress: number;
-  openAr: number;
+  /** AED; null when the books have no rate to AED (unknown, not 0). */
+  openAr: number | null;
   overdueInvoiceCount: number;
   missingCustomerTrnCount: number;
   unpostedReceiptCount: number;
@@ -451,7 +455,7 @@ export function buildBookkeeperIntervention(input: {
           ? "Corporate tax at risk"
           : input.noOperatingDocs || input.closeProgress < 50
             ? "Source-document intervention"
-            : input.openAr > 0 && input.overdueInvoiceCount > 0
+            : (input.openAr === null || input.openAr > 0) && input.overdueInvoiceCount > 0
               ? "Payment collection drag"
               : input.discrepancy > 0.01
                 ? "Accounting review required"
@@ -483,7 +487,7 @@ export function buildBookkeeperIntervention(input: {
     deadlineLabel: nearestDeadline
       ? `${nearestDeadline.label} ${dueLabel(nearestDeadline.daysTilDue)}`
       : "No deadline pressure",
-    exposureAed: Math.round(Math.max(0, input.openAr)),
+    exposureAed: input.openAr === null ? null : Math.round(Math.max(0, input.openAr)),
   };
 }
 
