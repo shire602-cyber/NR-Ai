@@ -104,7 +104,10 @@ jobs:
     name: DB harness · route matrix · concurrency · soak (real Postgres 16)
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Measured (successful runs 46399960867, 46383853471, 46357821469): 17.4, 17.0, 17.0 min,
+    # of which `npm run test:db` is ~15 min. Runs hit the old 25 min cap on slower runners
+    # (46468497474 was cancelled at 25:18), so 40 gives headroom over the slowest observed run.
+    timeout-minutes: 40
 
     services:
       postgres:
