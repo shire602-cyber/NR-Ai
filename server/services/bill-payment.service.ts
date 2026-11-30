@@ -1229,7 +1229,7 @@ export async function voidBillPayment(args: {
     if (!p) throw new DomainError("PAYMENT_NOT_FOUND", 404);
     if (p.kind === "reversal") throw new DomainError("PAYMENT_IS_REVERSAL", 409);
     if (p.status !== "active") throw new DomainError("PAYMENT_ALREADY_VOIDED", 409);
-    await reverseBySource(
+    const reversed = await reverseBySource(
       args.companyId,
       p.kind === "vendor_credit" ? "bill_credit_fx" : BILL_PAYMENT_JE_SOURCE,
       args.paymentId,
@@ -1240,12 +1240,19 @@ export async function voidBillPayment(args: {
       },
       { actorId: args.actorId, tx }
     );
+    // T-112: the settlement row carries the date the kernel gave the GL reversal (the payment's own
+    // date when its period is open, today when locked), so as-of aging ties to GL 2010. With
+    // several reversed entries the latest date wins; none (no journal) falls back to today.
+    const reversalDate = reversed.reduce<Date | null>((latest, r) => {
+      const d = new Date(r.reversal.date);
+      return latest === null || d > latest ? d : latest;
+    }, null);
     await txRows(
       tx,
       `INSERT INTO bill_payments (bill_id, payment_date, amount, payment_method, reference, notes, kind, status,
           payment_account_id, exchange_rate, ap_amount_base, cash_amount_base, fx_difference, reverses_payment_id,
           source_document_id, created_by)
-       VALUES ($1, now(), $2, $3, $4, $5, 'reversal', 'active', $6, $7, $8, $9, $10, $11, $12, $13)`,
+       VALUES ($1, COALESCE($14::timestamp, now()), $2, $3, $4, $5, 'reversal', 'active', $6, $7, $8, $9, $10, $11, $12, $13)`,
       [
         bill.id,
         fromFils(-filsOf(p.amount)),
@@ -1260,6 +1267,7 @@ export async function voidBillPayment(args: {
         args.paymentId,
         p.source_document_id,
         args.actorId,
+        reversalDate ? reversalDate.toISOString() : null,
       ]
     );
     await txRows(
