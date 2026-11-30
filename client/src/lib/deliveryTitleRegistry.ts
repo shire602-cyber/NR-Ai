@@ -1,3 +1,4 @@
+// i18n-ignore-file: lookup keys matching the English catalog titles of report delivery subscriptions, not displayed copy.
 /**
  * Report delivery subscription titles, for notification display.
  *
