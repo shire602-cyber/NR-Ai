@@ -521,6 +521,7 @@
   "serverErrors.PAYMENT_CURRENCY_MISMATCH": "عملة الدفعة لا تطابق عملة الفاتورة.",
   "serverErrors.PAYMENT_IS_REVERSAL": "هذه الدفعة عكسٌ لدفعة أخرى ولا يمكن عكسها مرة أخرى.",
   "serverErrors.PAYMENT_REVERSAL_REVIEW_REQUIRED": "راجع ارتباطات الدفعة والقيد المحاسبي قبل عكس هذه المعاملة.",
+  "serverErrors.RELIEF_UNDO_NO_OPEN_DAY": "لا يمكن عكس هذه الدفعة الآن: يجب ترحيل تسوية تخفيف ضريبة القيمة المضافة الخاصة بها اليوم، واليوم يقع ضمن إقرار ضريبي مقدَّم أو فترة مقفلة. اعكسها بعد إعادة فتح تلك الفترة أو انتهائها.",
   "serverErrors.PAYMENT_LINK_EXPIRED": "انتهت صلاحية رابط الدفع هذا. اطلب رابطًا جديدًا.",
   "serverErrors.PAYMENT_LINK_INACTIVE": "رابط الدفع هذا لم يعد نشطًا.",
   "serverErrors.PAYMENT_LINK_NOT_FOUND": "لا يوجد رابط دفع نشط لهذه الفاتورة.",

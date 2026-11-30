@@ -907,9 +907,22 @@ async function legacyRecoveryForReceipt(
  * apply to filed periods).
  */
 async function openReversalDay(tx: LedgerTx, companyId: string, floor: string, ownDate: string) {
+  const today = uaeToday(new Date());
   const open = await openRecoveryDate(tx, companyId, floor > ownDate ? floor : ownDate);
-  if (!(await getEffectiveLock(companyId, open, tx))) return open;
-  return openRecoveryDate(tx, companyId, uaeToday(new Date()));
+  if (open <= today && !(await getEffectiveLock(companyId, open, tx))) return open;
+  const fallback = await openRecoveryDate(tx, companyId, today);
+  // A VAT return filed early (covering today), a future day or a hard lock leaves no day to post
+  // on, and the kernel would refuse later with a generic error. A soft lock is returned as is: the
+  // kernel accepts it from a close-role user who gives a reason (403 PERIOD_SOFT_LOCKED otherwise).
+  if (fallback > today || (await getEffectiveLock(companyId, fallback, tx))?.lockType === "hard") {
+    throw new DomainError(
+      "RELIEF_UNDO_NO_OPEN_DAY",
+      409,
+      { date: fallback },
+      "This payment cannot be reversed yet: its VAT relief adjustment must be posted today, and today is in a filed VAT return or a locked period. Reverse it once that period is reopened or has ended."
+    );
+  }
+  return fallback;
 }
 
 /** Undo and reconcile VAT in the transaction that removes the receipt. */
