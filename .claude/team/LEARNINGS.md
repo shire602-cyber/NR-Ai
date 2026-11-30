@@ -29,7 +29,7 @@ practical, non-obvious things that rules don't say.
 
 ## Tests
 
-- 2026-11-30: E2E in CI: actions/upload-artifact skips hidden dirs (tests/e2e/.artifacts needs include-hidden-files: true); a second dev server on another port needs its origin in CORS_ORIGIN (dev allowlist is 5000/5173/3000); a fresh company has no applicable VAT period (backdate companies.created_at) and portal invites need a verified inviter. The RTL crawl's Latin allow-list (tests/e2e/lib/latin-text.mjs) takes only all-caps tokens of 2-6 letters: map raw machine ids (GENERIC, EMIRATESNBD) to a display label in the app; the flagged lines are in arabic-rtl-polish-last-run.json under untranslated.
+- 2026-11-30: E2E in CI: actions/upload-artifact skips hidden dirs (tests/e2e/.artifacts needs include-hidden-files: true); a second dev server on another port needs its origin in CORS_ORIGIN (dev allowlist is 5000/5173/3000); a fresh company has no applicable VAT period (backdate companies.created_at) and portal invites need a verified inviter. The RTL crawl's Latin allow-list (tests/e2e/lib/latin-text.mjs) takes only all-caps tokens of 2-6 letters: map raw machine ids (GENERIC, EMIRATESNBD) to a display label in the app; the flagged lines are in arabic-rtl-polish-last-run.json under untranslated. The broken-path sweep runs for hours by default: in CI narrow it (SWEEP_PERSONAS etc.) in its own job; firm client lists page at 25, so search by name.
 - 2026-11-29: With 9 builders on one machine (~25 node processes, CPU 100%), the PGlite DB harness
   `beforeAll` timed out at 300s every time. Builders run focused unit tests, eslint and prettier
   locally and leave `test:db`, full `npm run check` and e2e to CI (real Postgres).
@@ -57,8 +57,8 @@ practical, non-obvious things that rules don't say.
 
 ## Ledger and tax
 
-- 2026-11-29: Bad-debt `recovery_in_ledger` moves to one shared fragment (`server/tax/bad-debt-recovery-sql.ts`, #302); until it merges, vat-engine.ts and vat-adjustments.service.ts must change together.
-- 2026-11-29: An invoice payment reversal deletes the `invoice_payments` row but is back-dated to the payment date unless that period is locked, so as-of aging only drifts in the locked case. VAT readers (sales-tax-point.ts, vat-adjustments 'surviving' checks) treat "row exists" as "payment survives"; audit them before keeping reversed rows.
+- 2026-11-30: A per-company VAT check derives periods from vatPeriodStartMonth + vatFilingFrequency (currentVatPeriodForCompany, vatPeriods) and the frozen group scope; a calendar quarter is not a VAT period for most UAE registrants. vat_returns has no void status: superseded = status amended + amends_return_id chain, so test that chain.
+- 2026-11-30: A new reserved invoice_payments.method (write_off*, payment_reversal) must join the recordInvoicePayment reserved-method guard in the same PR (the validator accepts any text); every "does a receipt exist" reader of invoice_payments uses liveReceiptSql (settlement.ts).
 - 2026-11-29: Credit-note reserve errors on shared legs show up as cost-centre drift inside one account, which account-level residue checks miss; assert per cost centre.
 - 2026-11-29: Payroll accrual lines are pushed only for amounts > 0, so an all-zero run reaches postJournal with no lines unless guarded; guard on what buildAccrualLines returns, because gratuity accrues on full basic even with zero pay (full-month unpaid leave).
 - 2026-11-29: `docs/release/RELEASE-REGISTER-2026-11-25.md` is the best index of open tax and
@@ -75,20 +75,21 @@ practical, non-obvious things that rules don't say.
 
 - 2026-11-29: The whole referral router (incl. `/validate/:code`) is behind authMiddleware; anonymous signup flows must validate codes server-side at registration. (2026-11-30) Firm routes: 'not in listAccessibleClientIds' is not 'not your tenant'. Unassigned own-firm staff get 403, a company outside the firm 404: use denyClientAccess / isFirmClient (server/routes/firm/shared.ts). Before changing an existing 403 expectation to 404, check who the fixture's actor is.
 - 2026-11-29: With Turnstile configured, any anonymous public form must send `captchaToken`; `verifyCaptcha` fails closed.
+- 2026-11-30: Making an A/R figure nullable at the source is half the job: every `?? 0` reader (sorts, filters, alert text, labels) and every total built from it must carry null and say the total is partial.
 
 ## AI
 
 - 2026-11-29: The AI GL idempotency key is per (item, mode, account), not per item; "one entry per queue item" needs a row claim on ai_gl_queue. The kernel already enforces period locks, so a test cannot tell a service-level lock guard from the kernel check.
-- 2026-11-29: PR #264's 13k added lines are mostly the receipt corpus JSON; review
-  `shared/receipt-tender.ts` and the parser diff, not the fixture.
+- 2026-11-30: An RBAC rule on one route does not close a posting path: grep the service function's other callers (receipt upload shares the autopilot engine) and jobs that post as a stored user id. Before counting a 403 test as proof, check that the default documents.write/reports.read rule did not already deny that role on the base. requirePermission and the global policy let isAdmin and every NR firm role through with no company check: pair it with hasCompanyAccess / requireReportCompanyScope (server/reporting/http.ts).
 
 ## Frontend and i18n
 
 - 2026-11-29: Bare marketing paths (/pricing) redirect to /en/... via bareMarketingRedirect; Arabic crawls must start from /ar/... URLs.
-- 2026-11-29: A failing E2E step skips every later step in the job; a new mid-job step can hide four others.
+- 2026-11-29: A failing E2E step skips every later step in the job; a new mid-job step can hide four others. (2026-11-30) An intermittent first-load chunk failure can be data-dependent, not timing: a shell component (notification bell) lazily importing a heavy module only when some row exists. Grep `import(` in client/src/lib.
 - 2026-11-29: The marketing site has no JSON catalogs; copy is inline bilingual tuples `tr([en, ar])`.
 - 2026-11-29: The Reports `["/api/companies", id, "journal"]` query key is shared as a plain array by Journal.tsx and dashboards; change data shape only under a distinct key.
 - 2026-11-30: axe color-contrast is measured at scan time: text inside an entrance animation (`stagger-in`/`rise-in`) can fail mid-fade while its resting colours pass. Check for animation before changing tokens; repro locally with vite + Playwright `page.route` mocks (no DB).
+- 2026-11-30: Kernel dates into raw-SQL `timestamp` columns: pass toISOString() text with `::timestamp`, never a Date, and compare days with settlement's +4h localDateSql. Lock periods in DB tests with lockPeriod(..., { lockType: "hard" }) from month-end.service.
 
 ## Platform and migrations
 

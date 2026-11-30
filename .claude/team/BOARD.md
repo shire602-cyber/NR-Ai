@@ -61,15 +61,62 @@ needs the owner waits; everything else keeps moving.
 
 <!-- agent id | kind | department | ticket | started -->
 
-
-
-
-
-
-
-
+- af371987 | reviewer | ledger | T-122 Fable re-review #389 | 2026-11-30
+- a6bd7888 | builder | ai | T-119 email intake mapping | 2026-11-30
+- a1cbe5ff | builder | firm | T-125 partial A/R totals | 2026-11-30
+- abf94c9a | builder | platform | T-130 scope guards | 2026-11-30
+- ae107761 | builder | tax | T-111 tax RBAC gaps | 2026-11-30
+- a861076a | builder | frontend | T-118 CSRF on raw fetches | 2026-11-30
+- a5b9a308 | builder | reporting | T-121 sales by product discounts | 2026-11-30
+- a19b4b10 | builder | platform | T-128 retry 1 (i18n ratchet) | 2026-11-30
 
 ## Backlog
+
+- T-130 | in_progress (builder; high-risk -> Fable after) | P1 | platform | Unassigned firm_admin/platform admin reach company data through requirePermission-only routes (requirePermission passes isAdmin and NRA firm roles with no company check): audit.routes.ts:132-181 (audit-log read/verify/export, GET/PUT security/policy) and analytics.routes.ts:517-546 (GET /api/integrations/ecommerce[/transactions], companyId in query - needs a query-param variant of requireReportCompanyScope). Verify-first for consolidation.routes.ts:~157 (POST company-groups) and onboarding.routes.ts:~244,~286. Apply the T-113 scope guard (404). DB test per route: unassigned firm_admin + platform admin 404, member ok. High-risk (tenancy) -> Fable. From T-113 review.
+
+- T-131 | ready (after T-130) | P2 | platform | (1) assertReportAccess (server/reporting/http.ts:14-18, ~14 call sites) and inline 403s (reports.routes.ts:252,362; report-delivery.routes.ts:153-438) answer 403 ACCESS_DENIED for bypass users (admin/NRA) on a foreign company: make it the same 404 as requireReportCompanyScope; update tests. (2) Add a guard/ratchet (scripts/run-guards.mjs) that fails on a company-scoped route gated by requirePermission alone (no hasCompanyAccess/requireReportCompanyScope/requireScopedCompanyPermission), baseline may only move down. (3) t113 test: assert firm_owner/assigned firm_admin have no company_users row so the firm-scope branch is proven. High-risk (tenancy) -> Fable.
+
+- T-129 | ready | P3 | firm | Bulk close readiness follow-ups (Fable on #388, server/routes/firm-bulk.routes.ts:796-808): (1) no-TRN VAT group member skips the check; still run groupCoverageForPeriod and fail if a frozen group scope lists it with an unprepared return; (2) a group member's periods should use the representative's stagger (false block today); (3) return a not-applicable VAT state instead of vatPrepared true when no TRN / no period ends in the window, and show it in the UI; (4) workflow.service.ts:129 vatPeriods treats Annually as quarterly. DB tests in t115. High-risk (tax) -> Fable.
+
+- T-128 | in_progress (retry 1: i18n ratchet on the static title list) | P2 | platform | Intermittent CI failure 'firm dashboard: no report-catalog or admin chunks' (/firm-assets/reportCatalog-*.js loaded on firm dashboard; tests/e2e/firm-tools-flow.mjs:404, einvoice-client-flow.mjs:427). Seen on #385 run 1, #386, #384 (twice, cleared after base merge). Find whether the firm entry statically/preloads reportCatalog (real bundle regression on some tips) or the check races a prefetch; fix the cause, not the assertion. files: client firm entry / vite config / the two flow scripts. done when: cause shown with evidence; firm-tools flow green; check, lint.
+
+- T-125 | in_progress (builder; high-risk -> Fable after) | P2 | firm | Partial A/R totals: sumReceivables (server/services/firm/receivables.service.ts:51-60) skips null companies without a signal; return unknownCount/partial and show the overview (ClientPortfolio.tsx:469) and command-centre (FirmCommandCenter.tsx:523) tiles as partial. Carry null (shown as -) through shared.ts:199-200 (client stats, sort, filter), bookkeeper-dashboard.ts:300 (openAr; payment-collection-drag label), firm-command-center.service.ts:625/696. receivables.service.ts:24 rethrow non-NO_EXCHANGE_RATE errors. FirmHealth.tsx:241 nulls last both directions. Test overview total with one null client. High-risk (money/FX) -> Fable. From T-114 review.
+
+- T-126 | ready (start after T-111 merges: RBAC policy area) | P1 | ai | Posting paths T-110 left open: (1) receipt upload POST companies/:id/receipts calls autoPostManualReceipt (receipts.routes.ts:588, receipt-autopilot.service.ts:453) with no ledger.post check - skip auto-post when uploader lacks ledger.post (receipt saved, queued); (2) runDueJournalTemplates (server/ledger/templates.ts:132) posts as createdBy with no role/membership check - skip and record a failed automation run when creator lacks ledger.post; (3) ReceiptAutopilot.tsx:60 disable controls without settings.company. Tests in tests/db. High-risk (RBAC, ledger) -> Fable. From T-110 review.
+
+- T-127 | ready | P2 | tax | Corporate-tax lifecycle (server/services/corporate-tax/lifecycle.ts): (1) the generic /transition accepts to:"reviewed" from filed, skipping unfileCtReturn (provision not reversed, filing reference kept, no audited reason) - refuse to:reviewed unless status is computed; (2) case void updates status and calls reverseEntry outside one transaction - reverse first or wrap both in withLedgerTx. Files: lifecycle.ts, a tests/db test. High-risk (tax, ledger) -> Fable. From T-110 review.
+
+- T-124 | ready (after T-122 merges) | P2 | ledger | From Fable on #389: (a) migration-factory/posting.ts ~:802-806 reversal blocker counts a 'payment_reversal' row of an own batch payment as foreign activity, so the batch can never be reversed; exclude reversal rows whose reference is an own payment id; (b) einvoice/context.ts ~:276-288 loadCashSalePayment needs the live-receipt predicate; (c) document payment_reversal rows in docs/api for GET payments (public API + invoices route) and consider a voided marker on the kept original; (d) consider moving A/R voids to always-insert like A/P. DB tests per item. | high-risk: yes | 2026-11-30
+
+- T-122 | review (Fable re-review; #389 8/8 green, head 37824498) | P1 | ledger | From Fable on #387 (pre-existing): invoice payment reversal deletes the invoice_payments row (invoice-payment.service.ts ~:480); with the payment period locked the GL reversal is dated today while the row is gone, so A/R aging as-of between payment and void shows the invoice open while GL 1040 shows it settled. Mirror T-112: keep a dated negative/reversal row (or equivalent) so settlement ties to GL 1040 for every as-of; verify-first DB test locked + unlocked. files: server/services/invoice-payment.service.ts, server/reporting/settlement.ts if needed, tests/db. | high-risk: yes | 2026-11-30
+
+- T-123 | ready | P3 | ledger | From Fable on #387: add DB cases to t112 for prepayment-application void and vendor-credit void (bill_credit_fx, no-journal now() fallback), asserting A/P aging + unapplied credits tie to GL 2010 as-of. files: tests/db/t112-bill-payment-void-asof.test.ts. done when: test:db green. | 2026-11-30
+
+- T-110 | done (merged #386) | P1 | platform | RBAC posting gaps: (a) journal-templates missing from RESOURCES and rules, so viewer/employee can run/PATCH/DELETE/create templates that post to the GL (journal.routes.ts:912-1028, companyRolePolicy.ts:400-434); (b) POST ai/autopilot/process and PATCH ai/classifier-config lack ledger.post/settings rules (employee auto-posts receipts); (c) CT return transition to void (reverses accrual) and un-review lack ledger.post/tax.submit (corporate-tax.routes.ts:450-453). Add rules + RESOURCES; DB tests per route (403 for weak roles, 404 non-member, strong roles ok). | high-risk: yes | 2026-11-30
+
+- T-111 | in_progress (builder; high-risk -> Fable after) | P1 | tax | RBAC: e-invoice cancel at ASP needs only documents.write (einvoice.routes.ts:736-771; add tax.submit rule), and VAT adjustments POST/DELETE (vat.routes.ts:909-934) need only documents.write (add tax.submit). DB tests: employee/bookkeeper 403, provider cancel not called; accountant ok. | high-risk: yes | 2026-11-30
+
+- T-112 | done (#387 merged; Fable approved) | P1 | ledger | Bill payment void dates its bill_payments reversal row now() (bill-payment.service.ts:1248) while reverseBySource back-dates the GL reversal to the payment date when unlocked (kernel.ts:619-627): A/P aging as-of between payment and void stops tying to GL 2010. Date the row with the kernel's reversal date. Verify-first DB test (unlocked and locked). | high-risk: yes | 2026-11-30
+
+- T-113 | done (merged #384) | P1 | reporting | Unassigned NR firm_admin/platform admin read any company's statements, executive summary, changes-in-equity, share pack, FAF and delivery artifacts: routes gated only by requirePermission(reports.read), which bypasses for firm roles (companyRolePolicy.ts:612-614,729); no hasCompanyAccess/assertReportAccess (reports.routes.ts:919,944,954,965,981; report-delivery.routes.ts:535,553). Add the scoped check (404); DB test unassigned firm_admin + non-member 404, assigned 200. | high-risk: yes (tenancy) | 2026-11-30
+
+- T-114 | done (merged #385) | P1 | firm | /api/firm/health A/R sums full invoices.total of sent/partial invoices, ignoring payments, credit notes and FX (firm/health.ts:133-134, 207-211); /firm/overview already uses firmReceivablesAed. Use firmReceivablesAed; DB test ties health to overview (partial, credit-noted, USD). | high-risk: yes | 2026-11-30
+
+- T-115 | done (merged #388) | P1 | firm | Bulk period-close readiness ignores the period: VAT check reads latest return of any period with no active filter (firm-bulk.routes.ts:743-750), trialBalanceOk = 'has any invoice ever' (:753-765), receipts/bank all-time. Scope to resolved period, active return for that period, ledgerBalanceCheckByCompany; DB test 'Q2 filed, Q3 missing' -> not ready. | high-risk: yes | 2026-11-30
+
+- T-116 | done (merged #383) | P1 | frontend | Customer portal KPIs sum invoices across currencies under the first row's currency (CustomerPortal.tsx:469-471, 581-593). Show per-currency figures or withhold (null, never 0) when mixed; render test USD+AED. | 2026-11-30
+
+- T-117 | ready (start after T-125 merges: same command-center files) | P2 | firm | Command-center client ranking sums paid invoice totals across currencies as revenue (firm-command-center.routes.ts:209-214). AED via fx.convert per company, null when rate missing; DB test with USD invoice. | high-risk: yes (FX) | 2026-11-30
+
+- T-118 | in_progress (builder) | P2 | frontend | Raw cookie-session fetches without X-CSRF-Token get 403 and are swallowed: notifications read/read-all (useNotifications.ts:129-148), Receipts AI categorize (Receipts.tsx:1319). Use apiRequest/withCsrfHeader; unit tests assert header; optional guard. | 2026-11-30
+
+- T-119 | in_progress (builder; high-risk -> Fable after) | P2 | ai | Email intake: client_email_sources unique only on (firm_id=staff user, sender); two staff can map one sender to two companies and matchSenderToCompany takes the first (email-intake.ts:74) -> mail lands in the wrong client. Refuse conflicting mapping (409) or mark ambiguous/unrouted. | high-risk: yes (tenancy) | 2026-11-30
+
+- T-120 | ready | P2 | ai | Auto-reconcile loadCandidatePool loads every posted journal entry+line into Node (auto-reconcile.service.ts:229, storage/ledger.ts:367-390); violates 'never load all journal lines into Node'. Bound the candidate query in SQL (amount/date window, unmatched only). Test: result unchanged on fixture; query bounded. | high-risk: yes | 2026-11-30
+
+- T-121 | in_progress (builder) | P2 | reporting | Sales by Product/Service ignores line/document discounts and net_amount (reports.routes.ts:410-411) and lists credit notes as separate [Credit] rows; overstates sales/VAT vs P&L. Use net_amount in fils, stored VAT, net credit notes. Test: discounted line + partial credit note ties to P&L. | after T-112 (same file) | 2026-11-30
+
+- T-108 | done (merged #390) | P2 | frontend | Broken-path sweep (visitor persona, / and /en desktop) fails native-input: the homepage form renders visible native <select> (select#:r1:-software, select#:r1:-plan; run 46334549864). Replace with the design-system select used elsewhere on public pages (keyboard + RTL + en/ar labels kept), or confirm native selects are intended and update the sweep rule with a reason. files: homepage form under client/src/components/marketing/phase/home/. done when: SWEEP_PERSONAS=visitor sweep passes on / and /en, /ar; public-launch-surface; check, lint. | 2026-11-30
 
 - T-107 | done (#382 merged) | P3 | platform | tests/migration-rehearsal.test.mjs captures the driver's stdout, so CI logs show only TAP pass/fail: print the driver output (per-file apply lines, replay and tracked-rerun timings) on success too, so a CI run can serve as per-migration rehearsal evidence. files: tests/migration-rehearsal.test.mjs. done when: CI DB-harness log shows the driver lines; check, lint. | 2026-11-30
 
@@ -472,3 +519,29 @@ needs the owner waits; everything else keeps moving.
 - 2026-11-30: Merged #381 (T-036).
 - 2026-11-30: Merged #382 (T-107): CI DB-harness log now shows per-migration rehearsal lines (0168 13 ms, 80 files).
 - 2026-11-30: Merged #380 (T-075): new parallel CI jobs e2e-flows (customer links, books pages, e-invoice client, dialog retry; 24 min) and e2e-sweep (trial+owner English slice; 10 min); full sweep matrix stays local pre-release. 8/8 green.
+- 2026-11-30: T-075 builder found a real bug outside the CI slice: homepage native selects (visitor sweep) -> T-108.
+- 2026-11-30: PM audit round 6: 15 verified findings -> T-110..T-121 (RBAC policy gaps, bill void as-of date, firm_admin report access, firm health/bulk-close/command-center money, portal mixed currency, CSRF, email intake, auto-reconcile, sales by product).
+- 2026-11-30: Dispatched T-110, T-112, T-113, T-114, T-115, T-116 (6 builders). Held: T-111 (after T-110, same policy file), T-121 (after T-113, same file), T-108, T-117..T-120.
+- 2026-11-30: T-112 #387: reversal row now dated with the kernel's reversal date; Fable review started.
+- 2026-11-30: Merged #387 (T-112), Fable approved. Follow-ups: T-122 invoice-side locked-period void (pre-existing), T-123 extra void-path coverage.
+- 2026-11-30: Dispatched T-122.
+- 2026-11-30: T-115 #388 green; Fable review started. Builders exhausted the shared GitHub API limit polling CI.
+- 2026-11-30: Fable changes_needed on #388 (T-115): calendar-period VAT match breaks staggered/monthly/group filers -> retry 1.
+- 2026-11-30: T-122 #389 green: locked-period void keeps the payment row + negative payment_reversal row; Fable review started.
+- 2026-11-30: Fable changes_needed on #389 (T-122): payment_reversal method not reserved (blocking) -> retry 1. Follow-ups -> T-124.
+- 2026-11-30: T-110 #386: 6/8 new tests failed on base; Fable review started; crawl rerun (base is green, failures differ per run).
+- 2026-11-30: T-114 #385 8/8 green; Fable review started.
+- 2026-11-30: T-114 #385 Fable approve; merged. Follow-up T-125 (partial A/R flag, ?? 0 consumers).
+- 2026-11-30: T-110 #386 Fable approve; waiting on full route crawl. Follow-ups T-126 (receipt upload auto-post RBAC, template scheduler creator check, autopilot UI gating), T-127 (CT lifecycle filed->reviewed and void atomicity).
+- 2026-11-30: Dispatched T-125 and T-108. T-117 held until T-125 merges (same firm-command-center files).
+- 2026-11-30: T-115 retry 1 #388 8/8 green; Fable re-review.
+- 2026-11-30: T-113 #384 8/8 green; Fable review.
+- 2026-11-30: Opened T-128 (firm chunk crawl failure seen 4 times) and dispatched with T-118.
+- 2026-11-30: T-110 #386 merged (Fable approve, 8/8). T-111 next when a builder slot frees (6/6 busy).
+- 2026-11-30: T-116 #383 chief review ok (per-currency grouping, no summing; cards hidden when no open invoices); merged. Dispatched T-111.
+- 2026-11-30: T-115 #388 Fable approve on re-review; merged. Follow-up T-129. Dispatched T-111 after T-116 merged.
+- 2026-11-30: T-113 #384 Fable approve; merged. Follow-ups T-130 (P1 same leak: audit-log, ecommerce, verify consolidation/onboarding) and T-131 (assertReportAccess 404 + guard). T-121 unblocked.
+- 2026-11-30: T-108 #390 chief review ok; waiting CI. Dispatched T-130.
+- 2026-11-30: T-128 #392 cause found (notification bell lazily imported reportCatalog when a report-delivery notification existed); chief ok, waiting CI (GitHub API limit exhausted). Dispatched T-121.
+- 2026-11-30: T-122 retry 1 #389 8/8; Fable re-review. Dispatched T-119.
+- 2026-11-30: T-108 #390 merged (8/8). T-128 #392 failed i18n ratchet (6 English lookup titles); retry 1 sent to builder.
