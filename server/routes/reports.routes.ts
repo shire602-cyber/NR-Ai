@@ -248,8 +248,7 @@ export function registerReportRoutes(app: Express) {
       const companyId = req.params.id;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       // Overdue = Dubai due day before the Dubai day of today (the aging rule), not an instant
       // check: a document due today is not overdue until the next Dubai day. `today` comes from

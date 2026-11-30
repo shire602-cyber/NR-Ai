@@ -4,6 +4,7 @@ import { createLogger } from "../config/logger";
 import { authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { storage } from "../storage";
+import { DomainError } from "../errors";
 import { createAndEmitNotification } from "../services/socket.service";
 import { strictBody } from "../http/strict-body";
 import { requirePermission } from "../middleware/companyRolePolicy";
@@ -151,8 +152,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const query = reportDeliveryQuerySchema.parse(req.query);
       const settings = await readOptionalReportDeliveryStorage(
@@ -177,8 +177,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const query = reportDeliveryRunsQuerySchema.parse(req.query);
       if (query.subscriptionId && !getReportDeliveryPlan(query.subscriptionId)) {
@@ -212,8 +211,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const query = reportDeliverySchedulerHealthQuerySchema.parse(req.query);
       const [latestScan, recentScans] = await Promise.all([
@@ -241,8 +239,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const preferences = await readOptionalReportDeliveryStorage(
         "automation preferences",
@@ -262,8 +259,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId, persona } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
       if (!isReportDeliveryPersona(persona)) {
         return res.status(400).json({
           message: "persona must be owner, freelancer, or accountant",
@@ -291,8 +287,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId, subscriptionId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       if (!getReportDeliveryPlan(subscriptionId)) {
         return res.status(404).json({
@@ -351,8 +346,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId, subscriptionId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const body = reportDeliveryQueueSchema.parse(req.body ?? {});
       const settings = await storage.getReportDeliverySubscriptionSettings(companyId);
@@ -426,8 +420,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId, runId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const failedRun = await storage.getReportDeliveryRun(companyId, runId);
       if (!failedRun)
