@@ -138,6 +138,54 @@ describe("T-142 accrueCtReturn atomicity", () => {
     expect(await journalState(t.company.id, id)).toEqual(journalBefore);
   });
 
+  it("[T-142] a recompute committed after the load gives 409 and posts no stale accrual", async () => {
+    const { t, id } = await setup("T142Amount");
+    const loaded = await loadAfterRecompute(id);
+    const before = await row(id);
+    const journalBefore = await journalState(t.company.id, id);
+    // Another request recomputed again between the load and the accrue.
+    await h.sql(`UPDATE corporate_tax_returns SET tax_payable = tax_payable + 50 WHERE id = $1`, [
+      id,
+    ]);
+
+    const { accrueCtReturn } = await import("../../server/services/corporate-tax/lifecycle");
+    await expect(accrueCtReturn(loaded, t.user.id)).rejects.toMatchObject({
+      code: "CT_RETURN_CONFLICT",
+      statusCode: 409,
+    });
+
+    const after = await row(id);
+    expect(after.accrual_entry_id).toBe(before.accrual_entry_id);
+    expect(after.accrued_tax).toBe(before.accrued_tax);
+    expect(await journalState(t.company.id, id)).toEqual(journalBefore);
+  });
+
+  it("[T-142] two parallel accrues on the same row: one wins, one gets 409", async (ctx) => {
+    // Needs real Postgres row locks; the PGlite fallback serialises everything.
+    if (!h.concurrencySupported) ctx.skip();
+    const { t, id } = await setup("T142Parallel");
+    const loaded = await loadAfterRecompute(id);
+    const { accrueCtReturn } = await import("../../server/services/corporate-tax/lifecycle");
+
+    const results = await Promise.allSettled([
+      accrueCtReturn(loaded, t.user.id),
+      accrueCtReturn(loaded, t.user.id),
+    ]);
+    const ok = results.filter((r) => r.status === "fulfilled");
+    const bad = results.filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+    expect(ok).toHaveLength(1);
+    expect(bad).toHaveLength(1);
+    expect(bad[0].reason).toMatchObject({ code: "CT_RETURN_CONFLICT", statusCode: 409 });
+
+    const live = await h.sql<{ n: number }>(
+      `SELECT count(*)::int AS n FROM journal_entries
+        WHERE company_id = $1 AND source = 'corporate_tax_accrual' AND source_id = $2
+          AND entry_kind IS DISTINCT FROM 'reversal' AND reversed_by_entry_id IS NULL`,
+      [t.company.id, id]
+    );
+    expect(live[0].n).toBe(1);
+  });
+
   it("[T-142] a failing posting rolls back the reversal, the id update and the audit", async () => {
     const { t, id } = await setup("T142Rollback");
     const loaded = await loadAfterRecompute(id);

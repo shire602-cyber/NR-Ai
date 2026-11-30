@@ -119,6 +119,8 @@ async function audit(
 ): Promise<void> {
   await recordAudit({
     tx,
+    // In a transaction the audit row is evidence of the change: a failed insert rolls it back.
+    required: tx !== undefined,
     userId,
     companyId: after.companyId,
     action: `corporate_tax_return.${action}`,
@@ -361,8 +363,10 @@ export async function accrueCtReturn(
            WHERE id = ${ctReturn.id} AND company_id = ${ctReturn.companyId}
              AND status IN ('computed', 'reviewed')
              AND accrual_entry_id IS NOT DISTINCT FROM ${loadedAccrualId}::uuid
+             AND round(tax_payable::numeric * 100) = ${taxFils}
            RETURNING id`
     );
+    // Also a conflict when a recompute committed since the load: never post a stale amount.
     if (execRows(claim).length === 0) throw conflict();
     let reversalId: string | null = null;
     if (loadedAccrualId) {
