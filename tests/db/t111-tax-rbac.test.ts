@@ -181,7 +181,8 @@ describe("T-111(b) VAT adjustments require tax.submit", () => {
     const missing = await outsider.as.delete(
       `/api/companies/${t.company.id}/vat/adjustments/00000000-0000-4000-8000-000000000000`
     );
-    expect(foreign.status).toBe(missing.status);
+    expect(foreign.status, foreign.text).toBe(404);
+    expect(missing.status, missing.text).toBe(404);
     expect({ ...foreign.body, requestId: null }).toEqual({ ...missing.body, requestId: null });
     expect(await adjustmentCount(t)).toBe(1);
   });

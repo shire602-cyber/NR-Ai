@@ -1696,13 +1696,19 @@ export async function updateVatWorkpaperStatus(
   workpaperId: string,
   requested: string,
   actorUserId: string,
-  data: { notes?: string | null; reason?: string | null } = {},
+  data: {
+    notes?: string | null;
+    reason?: string | null;
+    /** T-134: called under the row lock with the real from/to, before any other refusal. */
+    authorize?: (from: VatWorkpaperStatus, to: VatWorkpaperStatus) => Promise<void>;
+  } = {},
   req?: Request
 ) {
   return withLockedWorkpaper(workpaperId, async (tx, workpaper) => {
     const from = normalizeWorkpaperStatus(workpaper.status);
     const to = normalizeWorkpaperStatus(requested);
     if (from === to) return workpaper;
+    if (data.authorize) await data.authorize(from, to);
     if (!vatWorkpaperMachine.can(from, to)) {
       throw new DomainError(
         "INVALID_TRANSITION",

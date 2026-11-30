@@ -175,6 +175,20 @@ async function assertCompanyPermission(req: Request, companyId: string, permissi
   }
 }
 
+async function holdsPermission(
+  req: Request,
+  companyId: string,
+  permission: Permission
+): Promise<boolean> {
+  try {
+    await assertCompanyPermission(req, companyId, permission);
+    return true;
+  } catch (err) {
+    if (err instanceof DomainError && err.statusCode === 403) return false;
+    throw err;
+  }
+}
+
 function readPeriod(q: Record<string, unknown>): { from: string; to: string } {
   const from = q.from ?? q.startDate ?? q.periodStart;
   const to = q.to ?? q.endDate ?? q.periodEnd;
@@ -432,11 +446,26 @@ export function registerVATRoutes(app: Express) {
       );
       if (!result) return;
       const body = parsedBody<Body<typeof vatWorkpaperStatusBody>>(req);
+      // Looked up before the service opens its transaction (a second pool connection inside it
+      // would starve a small pool); the check itself runs under the row lock.
+      const canSignOff = await holdsPermission(req, parsedParams.data.companyId, "tax.submit");
       const workpaper = await updateVatWorkpaperStatus(
         parsedParams.data.workpaperId,
         body.status,
         result.userId,
-        { notes: body.notes, reason: body.reason },
+        {
+          notes: body.notes,
+          reason: body.reason,
+          // T-134: signing off (reviewed, filed, locked) or withdrawing a review is tax work.
+          // Judged on the real from/to under the row lock; the other moves keep documents.write.
+          authorize: async (from, to) => {
+            if (to === "reviewed" || to === "filed" || to === "locked" || from === "reviewed") {
+              if (!canSignOff) {
+                throw new DomainError("PERMISSION_DENIED", 403, { permission: "tax.submit" });
+              }
+            }
+          },
+        },
         req
       );
       res.json(workpaper);
