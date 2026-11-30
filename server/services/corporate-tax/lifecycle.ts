@@ -457,9 +457,7 @@ export async function transitionCtReturn(
           "CT_RETURN_USE_UNFILE",
           409,
           { status: ctReturn.status },
-          ctReturn.status === "filed"
-            ? "A filed return cannot be moved to reviewed here. Use unfile (mark not filed) with a reason."
-            : `A ${ctReturn.status} return cannot be moved to reviewed`
+          "A filed return cannot be moved to reviewed here. Use unfile (mark not filed) with a reason."
         );
       }
       const single = await companyHasSingleMember(ctReturn.companyId);
@@ -525,6 +523,7 @@ export async function transitionCtReturn(
           sql`UPDATE corporate_tax_returns SET status = 'void', updated_at = now()
                WHERE id = ${ctReturn.id} AND company_id = ${ctReturn.companyId}
                  AND status = ${ctReturn.status}
+                 AND accrual_entry_id IS NOT DISTINCT FROM ${ctReturn.accrualEntryId ?? null}::uuid
                RETURNING id`
         );
         const hit = Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? []);

@@ -130,7 +130,8 @@ describe("T-127 corporate-tax lifecycle", () => {
     const { lockPeriod } = await import("../../server/services/month-end.service");
     // An undated reversal moves to today when the accrual's period is locked, so lock through
     // the end of next year: the reversal is then refused whichever date it takes.
-    await lockPeriod(t.company.id, "2026-12-31", t.user.id, { lockType: "hard" });
+    const lockThrough = `${new Date().getUTCFullYear() + 1}-12-31`;
+    await lockPeriod(t.company.id, lockThrough, t.user.id, { lockType: "hard" });
 
     const v = await t.as.post(`${base}/transition`, { to: "void" });
     expect(v.status, v.text).toBeGreaterThanOrEqual(400);
