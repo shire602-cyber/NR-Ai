@@ -325,5 +325,6 @@
   "installApp": "Install App",
   "offlineMessage": "You are currently offline",
   "shell.reconnecting": "Reconnecting…",
-  "shell.nav.adminPricing": "Pricing"
+  "shell.nav.adminPricing": "Pricing",
+  "shell.nav.adminGrowth": "Growth prospects"
 }

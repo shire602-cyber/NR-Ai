@@ -28,6 +28,7 @@ import { format } from "date-fns";
 import { formatDateRange } from "@/lib/format-date";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 import { StatementDownloads } from "../StatementParts";
 import { AgingTiesToGl } from "@/components/reports/TiesToGlBadge";
@@ -259,6 +260,7 @@ export default function SalesTab() {
       </Card>
 
       <Card className={reportSectionClass(["sales-product-service"])}>
+        <ReportBasisCaption reportId="sales-product-service" />
         <CardHeader>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
@@ -356,6 +358,7 @@ export default function SalesTab() {
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <Card className={reportSectionClass(["invoice-status"])}>
+          <ReportBasisCaption reportId="invoice-status" />
           <CardHeader>
             <CardTitle>
               <T k="reportCenter.invoiceStatus" />
@@ -407,6 +410,7 @@ export default function SalesTab() {
         </Card>
 
         <Card className={reportSectionClass(["revenue-customer"])}>
+          <ReportBasisCaption reportId="revenue-customer" />
           <CardHeader>
             <CardTitle>
               <T k="reportCenter.revenueByCustomer" />

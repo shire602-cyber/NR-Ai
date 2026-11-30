@@ -29,7 +29,13 @@ import {
   uaeToday,
   type Granularity,
 } from "../reporting";
-import { assertReportAccess, deprecate, readFormat, sendTabular } from "../reporting/http";
+import {
+  assertReportAccess,
+  requireReportCompanyScope,
+  deprecate,
+  readFormat,
+  sendTabular,
+} from "../reporting/http";
 import {
   payableOpenSql,
   payableStatusSql,
@@ -918,6 +924,7 @@ function registerReportOutputRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/reports/statements/:kind",
     authMiddleware,
+    requireReportCompanyScope,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, kind } = req.params;
@@ -943,6 +950,7 @@ function registerReportOutputRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/reports/changes-in-equity",
     authMiddleware,
+    requireReportCompanyScope,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
@@ -953,6 +961,7 @@ function registerReportOutputRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/reports/executive-summary",
     authMiddleware,
+    requireReportCompanyScope,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
@@ -964,6 +973,7 @@ function registerReportOutputRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/reports/share-pack",
     authMiddleware,
+    requireReportCompanyScope,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
@@ -980,6 +990,7 @@ function registerReportOutputRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/reports/faf",
     authMiddleware,
+    requireReportCompanyScope,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;

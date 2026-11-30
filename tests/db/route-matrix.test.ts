@@ -59,6 +59,12 @@ const PARAM_TABLES: Record<string, string> = {
   accountId: "bank_accounts",
   portalInvitationId: "customer_portal_invitations",
   portalAccountId: "customer_portal_accounts",
+  // B1: practice staff approvals and roster invitations
+  requestId: "firm_staff_access_requests",
+  memberInvitationId: "firm_member_invitations",
+  batchId: "migration_batches",
+  batchRowId: "migration_batch_rows",
+  templateId: "migration_mapping_templates",
 };
 
 const SEGMENT_TABLES: Record<string, string> = {

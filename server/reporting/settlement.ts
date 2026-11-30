@@ -33,6 +33,24 @@ export interface SettlementOptions {
 /** Gulf-local calendar date of a timestamp column (the kernel's date convention). */
 export const localDateSql = (col: string) => `((${col} + interval '4 hours')::date)`;
 
+/**
+ * T-122: a payment voided on a later day than its own (period locked, or an explicit date) stays
+ * in invoice_payments and is offset by a negative row of this method, `reference` = the payment's
+ * id, dated like the GL reversal. Sums (settlement) net them out by date; readers that ask "does
+ * a live receipt exist" use `liveReceiptSql`.
+ */
+export const PAYMENT_REVERSAL_METHOD = "payment_reversal";
+
+/**
+ * SQL predicate: invoice_payments alias `p` is a receipt that was neither voided nor is itself the
+ * negative reversal row. Write-off rows are not excluded (callers filter those by method).
+ */
+export const liveReceiptSql = (p: string) =>
+  `(${p}.method <> '${PAYMENT_REVERSAL_METHOD}' AND NOT EXISTS (
+      SELECT 1 FROM invoice_payments rv
+       WHERE rv.company_id = ${p}.company_id AND rv.invoice_id = ${p}.invoice_id
+         AND rv.method = '${PAYMENT_REVERSAL_METHOD}' AND rv.reference = ${p}.id::text))`;
+
 /** UAE date cutoff on a UTC timestamp, leaving the indexed column unmodified. */
 export const localDateOnOrBeforeSql = (col: string, date: string) =>
   `${col} < ((${date}) + interval '20 hours')`;

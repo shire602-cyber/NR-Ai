@@ -48,7 +48,7 @@ describe("matchSenderToCompany", () => {
 
   it("routes a known active sender to its company", () => {
     const m = matchSenderToCompany("Acme <billing@acme.ae>", sources);
-    expect(m?.companyId).toBe("c1");
+    expect(m).toMatchObject({ companyId: "c1" });
   });
   it("returns null for an unknown sender (never auto-creates)", () => {
     expect(matchSenderToCompany("stranger@evil.com", sources)).toBeNull();
@@ -56,6 +56,21 @@ describe("matchSenderToCompany", () => {
   it("does not match a paused source", () => {
     const paused = [source({ status: "paused" })];
     expect(matchSenderToCompany("billing@acme.ae", paused)).toBeNull();
+  });
+  it("returns ambiguous when a sender maps to two different companies (T-119)", () => {
+    const legacy = [
+      source(),
+      source({ id: "s9", companyId: "c9", senderEmail: "Billing@Acme.ae " }),
+    ];
+    expect(matchSenderToCompany("billing@acme.ae", legacy)).toBe("ambiguous");
+  });
+  it("two rows for the same company are not ambiguous", () => {
+    const dup = [source(), source({ id: "s9" })];
+    expect(matchSenderToCompany("billing@acme.ae", dup)).toMatchObject({ companyId: "c1" });
+  });
+  it("a paused row for another company does not make a sender ambiguous", () => {
+    const mixed = [source(), source({ id: "s9", companyId: "c9", status: "paused" })];
+    expect(matchSenderToCompany("billing@acme.ae", mixed)).toMatchObject({ companyId: "c1" });
   });
 });
 
@@ -111,7 +126,9 @@ describe("classifyDocKind / isProcessableAttachment", () => {
   it("accepts images and pdfs, rejects others", () => {
     expect(isProcessableAttachment({ filename: "a.pdf", mimeType: "application/pdf" })).toBe(true);
     expect(isProcessableAttachment({ filename: "a.png", mimeType: "image/png" })).toBe(true);
-    expect(isProcessableAttachment({ filename: "a.docx", mimeType: "application/msword" })).toBe(false);
+    expect(isProcessableAttachment({ filename: "a.docx", mimeType: "application/msword" })).toBe(
+      false
+    );
   });
 });
 
@@ -146,7 +163,9 @@ describe("provider seam + flags", () => {
   });
   it("feature flag is off unless EMAIL_INTAKE_ENABLED=true", () => {
     expect(isEmailIntakeEnabled({} as NodeJS.ProcessEnv)).toBe(false);
-    expect(isEmailIntakeEnabled({ EMAIL_INTAKE_ENABLED: "true" } as unknown as NodeJS.ProcessEnv)).toBe(true);
+    expect(
+      isEmailIntakeEnabled({ EMAIL_INTAKE_ENABLED: "true" } as unknown as NodeJS.ProcessEnv)
+    ).toBe(true);
   });
   it("reports unconfigured when no provider set", () => {
     expect(isEmailIntakeConfigured({} as NodeJS.ProcessEnv)).toBe(false);

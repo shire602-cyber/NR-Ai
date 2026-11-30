@@ -639,9 +639,17 @@ export const VALUE_OPS_TEMPLATES: readonly CopyTemplate[] = [
     "valueOps.cfo.receivables",
     "Open receivables stand at AED {open}, with AED {overdue} overdue."
   ),
+  T(
+    "valueOps.cfo.receivablesUnknown",
+    "Open receivables cannot be stated in AED: this client has no exchange rate to AED."
+  ),
   T("valueOps.cfo.vat", "Latest VAT return is {status} with AED {amount} payable."),
   T("valueOps.cfo.noVat", "No VAT return is currently available for this client."),
   T("valueOps.cfo.collect", "Prioritize collections on AED {amount} overdue AR."),
+  T(
+    "valueOps.cfo.collectUnknown",
+    "Prioritize collections on overdue AR (amount unknown: no exchange rate to AED)."
+  ),
   T("valueOps.cfo.reviewVat", "Review VAT return due {date}."),
   T(
     "valueOps.cfo.requestDocs",
@@ -769,7 +777,7 @@ export const FIRM_TEMPLATES: readonly CopyTemplate[] = [
   T("firm.bulk.unpostedReceipts", "{n} unposted receipt(s)"),
   T("firm.bulk.unreconciledTransactions", "{n} unreconciled transaction(s)"),
   T("firm.bulk.vatNotPrepared", "VAT return not prepared"),
-  T("firm.bulk.noActivity", "No financial activity found"),
+  T("firm.bulk.trialBalanceOff", "Trial balance out of balance by {amount} AED"),
   // Next best actions / owner actions / titles
   T("firm.action.clearVatBlockers", "Clear VAT filing blockers"),
   T("firm.action.prepareCtFiling", "Prepare corporate tax filing"),
@@ -878,6 +886,10 @@ export const FIRM_TEMPLATES: readonly CopyTemplate[] = [
   T(
     "firm.growth.serviceAr.reason",
     "{client} has {n} overdue invoice(s) and AED {amount} open AR."
+  ),
+  T(
+    "firm.growth.serviceAr.reasonUnknown",
+    "{client} has {n} overdue invoice(s); the open AR amount is unknown (no exchange rate to AED)."
   ),
   T("firm.growth.cleanup.title", "Bill cleanup work"),
   T(
@@ -1251,6 +1263,7 @@ export const EVIDENCE_TEMPLATES: readonly CopyTemplate[] = [
   ),
   T("evidence.workflow.refundPack.metric", "AED {amount} refund exposure"),
   T("evidence.workflow.refundPack.noExposure", "No refund exposure"),
+  T("evidence.workflow.refundPack.notComputed", "Not computed: no VAT figure for this period"),
   T("evidence.workflow.refundPack.bullet.inputRows", "{count} approved input VAT row(s)"),
   T("evidence.workflow.refundPack.bullet.gaps", "{count} refund evidence gap(s)"),
   T("evidence.workflow.refundPack.bullet.certs", "{count} tax certificate document(s) in vault"),

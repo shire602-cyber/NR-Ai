@@ -6,6 +6,8 @@ import {
   boolean,
   index,
   integer,
+  jsonb,
+  numeric,
   date as pgDate,
   pgTable,
   real,
@@ -372,7 +374,7 @@ export const insertSubscriptionSchema = createInsertSchema(subscriptions).omit({
 export type InsertSubscription = z.infer<typeof insertSubscriptionSchema>;
 export type Subscription = typeof subscriptions.$inferSelect;
 
-// A1 (0168): admin-controlled plan prices. Append-only (a DB trigger rejects UPDATE and DELETE):
+// A1 (0171): admin-controlled plan prices. Append-only (a DB trigger rejects UPDATE and DELETE):
 // the current price of a plan and cycle is the latest row with effective_from <= now. Platform
 // data, not tenant data (no company_id). Amounts are integer fils (AED). Read only through
 // server/services/billing/plan-prices.ts.
@@ -571,6 +573,181 @@ export const importJobs = pgTable(
   })
 );
 export type ImportJob = typeof importJobs.$inferSelect;
+
+// B3 (0167): the migration factory. A batch carries a customer's opening position (opening trial
+// balance, open invoices / bills, payments, opening stock) from the uploaded CSV files through
+// preview, signed control totals, a reversible draft, owner approval and posting (through the
+// ledger and the settlement / inventory seams). Rows and evidence belong to the company's books,
+// so these tables ARE in company backups (unlike import_jobs, which is staging).
+export const migrationBatches = pgTable(
+  "migration_batches",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    // opening_balances | balances_ar_ap | historical (historical is refused in slice 1)
+    scope: text("scope").notNull(),
+    // intake | mapping | validated | draft | approved | posting | posted | reversing | reversed
+    status: text("status").notNull().default("intake"),
+    sourceName: text("source_name").notNull().default("generic"),
+    cutOverDate: pgDate("cut_over_date", { mode: "string" }).notNull(),
+    // Capacity: estimated at intake, actuals at completion (feeds the operations dashboard).
+    estimatedHours: numeric("estimated_hours", { precision: 7, scale: 2 }),
+    implementationOwnerUserId: uuid("implementation_owner_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    actualHours: numeric("actual_hours", { precision: 7, scale: 2 }),
+    waitHours: numeric("wait_hours", { precision: 7, scale: 2 }),
+    completedAt: timestamp("completed_at"),
+    completedBy: uuid("completed_by").references(() => users.id, { onDelete: "set null" }),
+    // Signed control totals, fils: { tbDebitFils, tbCreditFils, arFils, apFils, stockValueFils,
+    // signedBy, signedOn, evidenceRef, recordedBy, recordedAt }.
+    controls: jsonb("controls"),
+    // Totals the batch computed from its own rows, and the control discrepancies found.
+    computedTotals: jsonb("computed_totals"),
+    discrepancies: jsonb("discrepancies").notNull().default([]),
+    draftPlan: jsonb("draft_plan"),
+    draftedAt: timestamp("drafted_at"),
+    draftedBy: uuid("drafted_by").references(() => users.id, { onDelete: "set null" }),
+    approvedBy: uuid("approved_by").references(() => users.id, { onDelete: "set null" }),
+    approvedAt: timestamp("approved_at"),
+    postedBy: uuid("posted_by").references(() => users.id, { onDelete: "set null" }),
+    postedAt: timestamp("posted_at"),
+    // Result of the post-posting tie-out against the signed controls.
+    tieOut: jsonb("tie_out"),
+    reversedBy: uuid("reversed_by").references(() => users.id, { onDelete: "set null" }),
+    reversedAt: timestamp("reversed_at"),
+    reverseReason: text("reverse_reason"),
+    lastErrorCode: text("last_error_code"),
+    // When the batch entered posting/reversing: a stale claim (restart mid-post) can be recovered.
+    claimedAt: timestamp("claimed_at"),
+    // Posting attempts so far; each attempt posts its stock under its own idempotency key.
+    attempt: integer("attempt").notNull().default(0),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    companyStatusIdx: index("idx_migration_batches_company").on(table.companyId, table.status),
+    // One batch per company may be posting or reversing at a time (the per-company claim).
+    activeUnique: uniqueIndex("uq_migration_batches_active")
+      .on(table.companyId)
+      .where(sql`status IN ('posting', 'reversing')`),
+    completedIdx: index("idx_migration_batches_completed").on(table.completedAt),
+  })
+);
+export type MigrationBatch = typeof migrationBatches.$inferSelect;
+
+// The uploaded source file of one type: the batch's own evidence (hash + verbatim content).
+export const migrationBatchFiles = pgTable(
+  "migration_batch_files",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    batchId: uuid("batch_id")
+      .notNull()
+      .references(() => migrationBatches.id, { onDelete: "cascade" }),
+    // trial_balance | open_invoices | open_bills | invoice_payments | opening_stock
+    fileType: text("file_type").notNull(),
+    fileName: text("file_name"),
+    contentSha256: text("content_sha256").notNull(),
+    content: text("content").notNull(),
+    byteSize: integer("byte_size").notNull().default(0),
+    rowCount: integer("row_count").notNull().default(0),
+    // Canonical field -> source header actually used, and the file-level issues found.
+    mapping: jsonb("mapping").notNull().default({}),
+    headers: jsonb("headers").notNull().default([]),
+    issues: jsonb("issues").notNull().default([]),
+    uploadedBy: uuid("uploaded_by").references(() => users.id, { onDelete: "set null" }),
+    uploadedAt: timestamp("uploaded_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    batchTypeUnique: uniqueIndex("uq_migration_batch_files_type").on(table.batchId, table.fileType),
+  })
+);
+export type MigrationBatchFile = typeof migrationBatchFiles.$inferSelect;
+
+// One data row of an uploaded file with its deterministic import key and state.
+export const migrationBatchRows = pgTable(
+  "migration_batch_rows",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    batchId: uuid("batch_id")
+      .notNull()
+      .references(() => migrationBatches.id, { onDelete: "cascade" }),
+    fileType: text("file_type").notNull(),
+    rowNo: integer("row_no").notNull(),
+    // sha256(companyId + file type + natural key): re-import of the same row is a no-op.
+    importKey: text("import_key").notNull(),
+    naturalKey: text("natural_key").notNull(),
+    // valid | unresolved | excluded | duplicate | posted | reversed
+    status: text("status").notNull().default("valid"),
+    data: jsonb("data").notNull().default({}),
+    // [{ code, field?, message }]
+    errors: jsonb("errors").notNull().default([]),
+    // { choice: 'exclude' | 'create_party' | 'map_account', ... } chosen for an unresolved row.
+    resolution: jsonb("resolution"),
+    // Ids of what posting created (invoice, bill, payment, journal entries, product, movement).
+    postedRef: jsonb("posted_ref"),
+    postedAt: timestamp("posted_at"),
+  },
+  (table) => ({
+    // A key can be posted once per company (a re-import skips it); a reversed row frees its key.
+    postedKeyUnique: uniqueIndex("uq_migration_batch_rows_posted_key")
+      .on(table.companyId, table.importKey)
+      .where(sql`status = 'posted'`),
+    batchIdx: index("idx_migration_batch_rows_batch").on(
+      table.batchId,
+      table.fileType,
+      table.rowNo
+    ),
+    companyKeyIdx: index("idx_migration_batch_rows_company_key").on(
+      table.companyId,
+      table.importKey
+    ),
+  })
+);
+export type MigrationBatchRow = typeof migrationBatchRows.$inferSelect;
+
+// Saved column-to-field mappings per source name. Company-scoped (see docs/migration-factory.md).
+export const migrationMappingTemplates = pgTable(
+  "migration_mapping_templates",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    companyId: uuid("company_id")
+      .notNull()
+      .references(() => companies.id, { onDelete: "cascade" }),
+    sourceName: text("source_name").notNull(),
+    fileType: text("file_type").notNull(),
+    // canonical field -> header in the customer's file
+    mapping: jsonb("mapping").notNull().default({}),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    sourceTypeUnique: uniqueIndex("uq_migration_mapping_templates").on(
+      table.companyId,
+      table.sourceName,
+      table.fileType
+    ),
+  })
+);
+export type MigrationMappingTemplate = typeof migrationMappingTemplates.$inferSelect;
 
 // ===========================
 // AI Conversations (Chat History)

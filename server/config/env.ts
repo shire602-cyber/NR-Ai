@@ -148,7 +148,10 @@ let _env: Env | null = null;
  * Validate and parse environment variables.
  * Call once at startup. Throws if validation fails.
  */
-export function validateEnv(): Env {
+export function validateEnv(options: { scope?: "server" | "migrate" } = {}): Env {
+  // The release-phase migration process never serves HTTP, so it only needs the schema-level
+  // variables. FRONTEND_URL and Redis are web-server boot requirements ("server" is the default).
+  const scope = options.scope ?? "server";
   const result = envSchema.safeParse(process.env);
 
   if (!result.success) {
@@ -166,6 +169,35 @@ export function validateEnv(): Env {
     process.stderr.write(
       "WARNING: TURNSTILE_SECRET_KEY is unset. Public registration and password reset are accepting requests without CAPTCHA.\n"
     );
+  }
+
+  // VERCEL=1 is treated as production by the throttle (redis-throttle.ts).
+  const isProd = result.data.NODE_ENV === "production" || process.env.VERCEL === "1";
+  if (isProd && scope === "server") {
+    const problems: string[] = [];
+    if (!process.env.FRONTEND_URL?.trim()) {
+      problems.push(
+        "  FRONTEND_URL: required in production (without it every asset request is rejected with 403 ORIGIN_NOT_ALLOWED)"
+      );
+    }
+    const hasUpstash =
+      !!process.env.UPSTASH_REDIS_REST_URL?.trim() &&
+      !!process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+    if (!hasUpstash && !process.env.REDIS_URL?.trim()) {
+      problems.push(
+        "  REDIS_URL or UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN: required in production (shared rate limiting)"
+      );
+    }
+    if (problems.length > 0) {
+      const list = problems.join(String.fromCharCode(10));
+      process.stderr.write(`\nProduction environment validation failed:\n\n${list}\n\n`);
+      process.exit(1);
+    }
+    if (!process.env.AUTH_PUBLIC_URL?.trim()) {
+      process.stderr.write(
+        "WARNING: AUTH_PUBLIC_URL is unset. Auth links (verification, password reset) may use the wrong public origin.\n"
+      );
+    }
   }
 
   _env = result.data;

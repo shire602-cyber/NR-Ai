@@ -7,6 +7,7 @@ import { storage } from "../storage";
 import { createAndEmitNotification } from "../services/socket.service";
 import { strictBody } from "../http/strict-body";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireReportCompanyScope } from "../reporting/http";
 import { isCapabilityLive } from "../../shared/capabilities";
 import { activeProviderName } from "../outbox";
 import {
@@ -534,6 +535,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/report-delivery/runs/:runId/artifacts",
     authMiddleware,
+    requireReportCompanyScope,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, runId } = req.params;
@@ -552,6 +554,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/report-delivery/runs/:runId/artifacts/:artifactId",
     authMiddleware,
+    requireReportCompanyScope,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, runId, artifactId } = req.params;

@@ -10,7 +10,7 @@ vi.mock("../../server/db", () => {
   // where() is awaitable and also supports .limit() (firm membership lookup).
   const where = () => {
     const p = Promise.resolve(mockDbSelect());
-    return Object.assign(p, { limit: () => p });
+    return Object.assign(p, { limit: () => p, orderBy: () => ({ limit: () => p }) });
   };
   const builder: any = { where, innerJoin: () => ({ where }) };
   return {

@@ -1,4 +1,4 @@
--- 0168_a1_plan_prices A1 Idempotent
+-- 0171_a1_plan_prices A1 Idempotent
 -- Admin-controlled plan prices (owner decision, reverses the STEP3 "prices only in shared/plans.ts"
 -- rule). Append-only: a price change is a new row; the current price of a plan and cycle is the
 -- latest row with effective_from <= now(). With no row, the defaults in shared/plan-price-defaults.ts

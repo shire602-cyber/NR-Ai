@@ -134,6 +134,7 @@ export const SPA_PATHS = [
   "/admin/clients/:id",
   "/admin/documents",
   "/admin/pricing",
+  "/admin/growth",
   "/admin/invitations",
   "/admin/import",
   "/admin/activity-logs",

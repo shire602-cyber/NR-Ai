@@ -7,6 +7,10 @@ import PDFDocument from "pdfkit";
 import { storage } from "../storage";
 import { calendarDateKey, isDueDayPast } from "../../shared/uae-date";
 import { pool } from "../db";
+import { DomainError } from "../errors";
+import { computeVat201, loadVatCompany } from "../tax/vat-engine";
+import { periodContaining } from "../tax/vat-periods";
+import { uaeToday } from "../../shared/uae-date";
 import { getCloseChecklist } from "./month-end.service";
 import { buildCtReturnWorkbook } from "./ct-workpaper-export.service";
 import { ctFilingDeadline } from "./corporate-tax/deadlines";
@@ -52,6 +56,7 @@ interface EvidenceBundleManifestEntry {
   documentNumber: string | null;
   party: string | null;
   date: string | null;
+  workpaperPeriod: { start: string; end: string } | null;
   status: string;
   evidenceStatus: EvidenceProofLine["documentStatus"];
   sourceFile: string | null;
@@ -89,11 +94,71 @@ function isoDay(value: Date): string {
   return value.toISOString().slice(0, 10);
 }
 
-function currentQuarter(now = new Date()) {
-  const startMonth = Math.floor(now.getUTCMonth() / 3) * 3;
-  const start = new Date(Date.UTC(now.getUTCFullYear(), startMonth, 1));
-  const end = new Date(Date.UTC(now.getUTCFullYear(), startMonth + 3, 0, 23, 59, 59, 999));
-  return { start, end };
+/** The company's own VAT tax period containing today (filing frequency and start month). */
+async function companyVatPeriod(companyId: string) {
+  const company = await loadVatCompany(companyId);
+  const { from, to } = periodContaining(uaeToday(), company.frequency, company.startMonth);
+  return {
+    from,
+    to,
+    start: new Date(`${from}T00:00:00.000Z`),
+    end: new Date(`${to}T23:59:59.999Z`),
+  };
+}
+
+type EngineVat201 = Awaited<ReturnType<typeof computeVat201>>;
+
+/**
+ * The engine's VAT 201 for one period (boxes in fils). When the engine refuses the period with
+ * a DomainError 422 (blocking issues such as EMIRATE_MISSING or NO_EXCHANGE_RATE) there is no
+ * VAT figure: `vat201` is null and `issueCode` carries the engine's code so the page can say
+ * why. Other errors (e.g. COMPANY_NOT_FOUND, a 404) propagate: they are not "no VAT figure for
+ * this period".
+ */
+export async function engineVat201(
+  companyId: string,
+  from: string,
+  to: string
+): Promise<{ vat201: EngineVat201 | null; issueCode: string | null }> {
+  try {
+    // includeGroup: false. The evidence pack covers this company's own documents; a VAT group's
+    // aggregate belongs to the group's return.
+    const vat201 = await computeVat201({ companyId, from, to, includeGroup: false });
+    return { vat201, issueCode: null };
+  } catch (err) {
+    if (err instanceof DomainError && err.httpStatus === 422) {
+      return { vat201: null, issueCode: err.code || null };
+    }
+    throw err;
+  }
+}
+
+/**
+ * The workpaper whose rows back the proof lines: the one for exactly the engine period when it
+ * exists, else the newest workpaper (`exact` false), else null when the company has none.
+ */
+export function proofWorkpaperFor<T extends { periodStart: unknown; periodEnd: unknown }>(
+  workpapers: T[],
+  from: string,
+  to: string
+): { workpaper: T | null; exact: boolean } {
+  const match = workpaperForPeriod(workpapers, from, to);
+  if (match) return { workpaper: match, exact: true };
+  return { workpaper: workpapers[0] ?? null, exact: false };
+}
+
+/**
+ * The workpaper for exactly the VAT period the engine figures use (same from/to days), newest
+ * first. Null when none exists for that period: the pack never shows another period's rows
+ * beside the engine's figures.
+ */
+export function workpaperForPeriod<T extends { periodStart: unknown; periodEnd: unknown }>(
+  workpapers: T[],
+  from: string,
+  to: string
+): T | null {
+  const day = (value: unknown) => isoDate(value)?.slice(0, 10) ?? null;
+  return workpapers.find((wp) => day(wp.periodStart) === from && day(wp.periodEnd) === to) ?? null;
 }
 
 function currentMonth(now = new Date()) {
@@ -363,6 +428,7 @@ function manifestEntry(
     documentNumber: line.documentNumber ?? null,
     party: line.party ?? null,
     date: line.date?.slice(0, 10) ?? null,
+    workpaperPeriod: line.workpaperPeriod ?? null,
     status: line.status,
     evidenceStatus: line.documentStatus,
     sourceFile: input.sourceFile,
@@ -490,9 +556,13 @@ async function collectEvidenceBundleSources(
   const documentsById = new Map(
     (documents as AnyRecord[]).map((document) => [document.id, document])
   );
-  const latestVatWorkpaper = vatWorkpapers[0] ?? null;
-  const vatWorkpaperDetail = latestVatWorkpaper
-    ? await getVatWorkpaperDetail(latestVatWorkpaper.id).catch(() => null)
+  const { workpaper: proofVatWorkpaper } = proofWorkpaperFor(
+    vatWorkpapers,
+    center.period.vatStart.slice(0, 10),
+    center.period.vatEnd.slice(0, 10)
+  );
+  const vatWorkpaperDetail = proofVatWorkpaper
+    ? await getVatWorkpaperDetail(proofVatWorkpaper.id).catch(() => null)
     : null;
   const vatRowsById = new Map(
     ((vatWorkpaperDetail?.rows ?? []) as AnyRecord[]).map((row) => [row.id, row])
@@ -810,7 +880,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   }
 
   const { ec, adopt, ref } = createEvidenceCopy();
-  const quarter = currentQuarter();
+  const quarter = await companyVatPeriod(companyId);
   const month = currentMonth();
   const [invoices, receipts, _vatReturns, ctReturns, complianceTasks] = await Promise.all([
     storage.getInvoicesByCompanyId(companyId).catch(() => []),
@@ -861,16 +931,31 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
          AND bill_date <= $3::date
        ORDER BY bill_date DESC
        LIMIT 200`,
-      [companyId, isoDay(quarter.start), isoDay(quarter.end)]
+      [companyId, quarter.from, quarter.to]
     ),
   ]);
 
   const vatWorkpapers = await listVatWorkpapers([companyId], companyId, {
     clientOnly: false,
   }).catch(() => []);
+  // Timeline, score and the no-workpaper issue follow the newest workpaper (the one being filed,
+  // even on the first day of the next period). The proof rows come from the workpaper for the
+  // engine period when there is one, else the newest, with its own period labelled on each row.
   const latestVatWorkpaper = vatWorkpapers[0] ?? null;
-  const vatWorkpaperDetail = latestVatWorkpaper
-    ? await getVatWorkpaperDetail(latestVatWorkpaper.id).catch(() => null)
+  const { workpaper: proofVatWorkpaper, exact: proofIsEnginePeriod } = proofWorkpaperFor(
+    vatWorkpapers,
+    quarter.from,
+    quarter.to
+  );
+  const workpaperPeriod =
+    proofVatWorkpaper && !proofIsEnginePeriod
+      ? {
+          start: isoDate(proofVatWorkpaper.periodStart)?.slice(0, 10) ?? "",
+          end: isoDate(proofVatWorkpaper.periodEnd)?.slice(0, 10) ?? "",
+        }
+      : undefined;
+  const vatWorkpaperDetail = proofVatWorkpaper
+    ? await getVatWorkpaperDetail(proofVatWorkpaper.id).catch(() => null)
     : null;
   const vatRows = vatWorkpaperDetail?.rows ?? [];
   const approvedVatRows = vatRows.filter((row: AnyRecord) => row.status === "approved");
@@ -881,10 +966,6 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   const outputVatRows = approvedVatRows.filter((row: AnyRecord) =>
     OUTPUT_VAT_CATEGORIES.has(row.rowCategory as string)
   );
-  const vatTotals = (vatWorkpaperDetail?.totals ??
-    latestVatWorkpaper?.totalsSnapshot ??
-    {}) as AnyRecord;
-
   const latestCtReturn = latestLiveCtReturn(ctReturns as AnyRecord[]);
 
   const closeChecklist = await getCloseChecklist(
@@ -1215,6 +1296,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
         documentHref: row.sourceDocumentId ? "/document-vault" : "/vat-filing",
         attachmentCount: row.sourceDocumentId ? 1 : 0,
         href: "/vat-filing",
+        workpaperPeriod,
       })
     ),
     ...inputVatRows.slice(0, 8).map(
@@ -1241,6 +1323,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
         documentHref: row.sourceDocumentId ? "/document-vault" : "/vat-filing",
         attachmentCount: row.sourceDocumentId ? 1 : 0,
         href: "/vat-filing",
+        workpaperPeriod,
       })
     ),
     ...periodInvoices.slice(0, 6).map(
@@ -1306,12 +1389,24 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
     }),
   ];
 
-  const vatOutputAmount = toMoney(vatTotals.box8TotalAmount);
-  const vatOutputVat = toMoney(vatTotals.box8TotalVat);
-  const vatInputAmount = toMoney(vatTotals.box11TotalAmount);
-  const vatInputVat = toMoney(vatTotals.box13RecoverableTax ?? vatTotals.box11TotalVat);
-  const vatNetPayable = toMoney(vatTotals.box14PayableTax ?? vatOutputVat - vatInputVat);
-  const refundExposure = Math.max(0, toMoney(vatInputVat - vatOutputVat));
+  // Every VAT figure in the pack summary is the engine's (computeVat201 over this company's VAT
+  // period, boxes in fils, converted to AED for display only). All are null when the engine cannot
+  // compute the period; nothing is derived from output minus input. A negative Box 14 is a refund.
+  const { vat201, issueCode: vatIssueCode } = await engineVat201(
+    companyId,
+    quarter.from,
+    quarter.to
+  );
+  const aedOrNull = (fils: number | undefined) =>
+    vat201 === null || fils === undefined ? null : toMoney(fils / 100);
+  const vatOutputAmount = aedOrNull(vat201?.boxesFils.box8TotalAmount);
+  const vatOutputVat = aedOrNull(vat201?.boxesFils.box12TotalDueTax);
+  const vatInputAmount = aedOrNull(vat201?.boxesFils.box11TotalAmount);
+  const vatInputVat = aedOrNull(vat201?.boxesFils.box13RecoverableTax);
+  const box14Fils = vat201 === null ? null : vat201.boxesFils.box14PayableTax;
+  const vatNetPayable = aedOrNull(box14Fils ?? undefined);
+  const refundExposure: number | null =
+    box14Fils === null ? null : Math.max(0, toMoney(-box14Fils / 100));
   const salesEvidenceAmount = toMoney(
     periodInvoices.reduce((sum: number, invoice: AnyRecord) => sum + toMoney(invoice.total), 0)
   );
@@ -1409,7 +1504,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
       actionLabel: firstCritical.actionLabel || ec("evidence.action.resolveNow"),
     });
   }
-  if (refundExposure > 0) {
+  if (refundExposure !== null && refundExposure > 0) {
     ownerActions.push({
       id: "refund-pack",
       priority: "now",
@@ -1457,8 +1552,8 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
   });
 
   const refundPack = buildRefundPackSummary(company.id, company.name, {
-    periodStart: isoDay(quarter.start),
-    periodEnd: isoDay(quarter.end),
+    periodStart: quarter.from,
+    periodEnd: quarter.to,
     proofLineCount: proofDrilldowns.length,
     readyAttachmentCount: proofDrilldowns.filter((line) => line.attachmentCount > 0).length,
     missingAttachmentCount: proofDrilldowns.filter(
@@ -1473,11 +1568,13 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
       title: ec("evidence.workflow.refundPack.title"),
       score: refundScore,
       metric:
-        refundExposure > 0
-          ? ec("evidence.workflow.refundPack.metric", {
-              amount: refundExposure.toLocaleString("en-AE"),
-            })
-          : ec("evidence.workflow.refundPack.noExposure"),
+        refundExposure === null
+          ? ec("evidence.workflow.refundPack.notComputed")
+          : refundExposure > 0
+            ? ec("evidence.workflow.refundPack.metric", {
+                amount: refundExposure.toLocaleString("en-AE"),
+              })
+            : ec("evidence.workflow.refundPack.noExposure"),
       description: ec("evidence.workflow.refundPack.description"),
       primaryHref: "/vat-filing",
       primaryAction: ec("evidence.action.openVatEvidence"),
@@ -1681,8 +1778,8 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
     },
     generatedAt: new Date().toISOString(),
     period: {
-      vatStart: isoDay(quarter.start),
-      vatEnd: isoDay(quarter.end),
+      vatStart: quarter.from,
+      vatEnd: quarter.to,
       monthStart: isoDay(month.start),
       monthEnd: isoDay(month.end),
     },
@@ -1694,6 +1791,7 @@ export async function buildEvidenceCenter(companyId: string): Promise<EvidenceCe
       vatInputVat,
       vatNetPayable,
       refundExposure,
+      vatIssueCode,
       salesEvidenceAmount,
       purchaseEvidenceAmount,
       corporateTaxPayable,
@@ -1813,7 +1911,7 @@ export async function buildEvidenceRefundPackWorkbook(
     ["VAT period", `${center.period.vatStart} to ${center.period.vatEnd}`],
     ["Generated", center.generatedAt],
     ["Evidence readiness", `${center.readinessScore}%`],
-    ["Refund exposure", center.totals.refundExposure],
+    ["Refund exposure", center.totals.refundExposure ?? "-"],
     [
       "Open evidence gaps",
       center.missingEvidence.filter(
@@ -1847,29 +1945,33 @@ export async function buildEvidenceRefundPackWorkbook(
     ],
     [
       {
-        metric: "Output taxable amount",
-        amount: center.totals.vatOutputAmount,
-        comment: "VAT 201 output base from approved rows.",
+        metric: "Total outputs (Box 8)",
+        amount: center.totals.vatOutputAmount ?? "-",
+        comment: "VAT 201 Box 8 from the VAT engine.",
       },
-      { metric: "Output VAT", amount: center.totals.vatOutputVat, comment: "VAT due on outputs." },
       {
-        metric: "Input taxable amount",
-        amount: center.totals.vatInputAmount,
-        comment: "VAT 201 input base from approved rows.",
+        metric: "Output VAT",
+        amount: center.totals.vatOutputVat ?? "-",
+        comment: "VAT due on outputs.",
+      },
+      {
+        metric: "Total inputs (Box 11)",
+        amount: center.totals.vatInputAmount ?? "-",
+        comment: "VAT 201 Box 11 from the VAT engine.",
       },
       {
         metric: "Recoverable input VAT",
-        amount: center.totals.vatInputVat,
+        amount: center.totals.vatInputVat ?? "-",
         comment: "Recoverable input tax before evidence gap review.",
       },
       {
         metric: "Net VAT payable",
-        amount: center.totals.vatNetPayable,
+        amount: center.totals.vatNetPayable ?? "-",
         comment: "Negative means refund exposure.",
       },
       {
         metric: "Refund exposure",
-        amount: center.totals.refundExposure,
+        amount: center.totals.refundExposure ?? "-",
         comment: "Input VAT above output VAT.",
       },
     ]
@@ -1889,10 +1991,14 @@ export async function buildEvidenceRefundPackWorkbook(
       { header: "Amount", key: "amount", width: 18, money: true },
       { header: "VAT", key: "vatAmount", width: 18, money: true },
       { header: "Preview", key: "documentPreview", width: 64 },
+      { header: "Workpaper period", key: "workpaperPeriodLabel", width: 26 },
     ],
     center.proofDrilldowns.map((line) => ({
       ...line,
       date: line.date?.slice(0, 10) ?? "",
+      workpaperPeriodLabel: line.workpaperPeriod
+        ? `${line.workpaperPeriod.start} - ${line.workpaperPeriod.end}`
+        : "",
       vatAmount: line.vatAmount ?? 0,
     }))
   );
@@ -1979,7 +2085,9 @@ export async function buildEvidenceRefundPackCoverPdf(
     doc.moveDown(0.5);
     doc.fontSize(11);
     doc.text(`Evidence readiness: ${center.readinessScore}%`);
-    doc.text(`Refund exposure: AED ${center.totals.refundExposure.toLocaleString("en-AE")}`);
+    doc.text(
+      `Refund exposure: ${center.totals.refundExposure === null ? "-" : `AED ${center.totals.refundExposure.toLocaleString("en-AE")}`}`
+    );
     doc.text(`Proof rows indexed: ${center.proofDrilldowns.length}`);
     doc.text(
       `Source files linked: ${center.proofDrilldowns.filter((line) => line.attachmentCount > 0).length}`

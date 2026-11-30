@@ -12,7 +12,7 @@ Plan prices are set in the admin Pricing panel (`plan_prices` table, append-only
 
 ## Data
 
-`plan_prices` (migration `0168_a1_plan_prices`, renumbered before it is pushed): one row per price
+`plan_prices` (migration `0171_a1_plan_prices`): one row per price
 change. Columns: plan id, billing cycle, `amount_fils` (integer fils, AED, excluding VAT), Stripe
 price id, whether it was verified against Stripe, `effective_from`, who (`created_by`,
 `created_by_email`), a required `reason`, `created_at`. A trigger rejects UPDATE and DELETE. The

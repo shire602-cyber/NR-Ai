@@ -20,6 +20,7 @@ import {
   type EInvoiceDocumentPatch,
 } from "./store";
 import type { DeliveryStatus, ReportingStatus } from "./tracks";
+import { mirrorTracksToExchange, mirrorValidationToExchange } from "./exchange/exchange-tracks";
 
 export type HistorySource = "user" | "webhook" | "poll" | "job" | "system";
 
@@ -38,6 +39,8 @@ export interface TrackMeta {
   provider?: string | null;
   providerEventId?: string | null;
   now?: Date;
+  /** The provider's own time for the status it reported (ordering evidence), when it gave one. */
+  providerObservedAt?: Date | null;
   /** Extra document-row fields written in the same upsert (legacy status, attempts ...). */
   document?: EInvoiceDocumentPatch;
   /** A resend or recovery attempt can enter the same delivery state as the preceding attempt. */
@@ -107,6 +110,24 @@ export async function applyTracks(
 
   const doc = await upsertEInvoiceDocument(companyId, invoiceId, row, conn);
   if (events.length) await conn.insert(einvoiceDocumentEvents).values(events);
+  // A2: the same change, kept beside the legacy tracks as four independent evidence tracks.
+  await mirrorTracksToExchange(
+    companyId,
+    invoiceId,
+    {
+      delivery: patch.delivery,
+      reporting: patch.reporting,
+      providerStatus: patch.providerStatus,
+      errorCode: patch.errorCode,
+    },
+    {
+      source: meta.source,
+      providerEventId: meta.providerEventId,
+      observedAt: meta.providerObservedAt ?? null,
+      now,
+    },
+    conn
+  );
   return doc;
 }
 
@@ -127,6 +148,7 @@ export async function recordValidationEvent(
     source: meta.source,
     createdAt: meta.now ?? new Date(),
   });
+  await mirrorValidationToExchange(companyId, invoiceId, valid, conn);
 }
 
 export async function listDocumentEvents(

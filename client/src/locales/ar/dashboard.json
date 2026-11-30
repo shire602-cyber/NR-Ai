@@ -66,7 +66,7 @@
   "dashboard.kpiCash": "النقد",
   "dashboard.kpiReceivables": "الذمم المدينة",
   "dashboard.kpiPayables": "الذمم الدائنة",
-  "dashboard.kpiVatPayable": "ضريبة القيمة المضافة المستحقة",
+  "dashboard.kpiVatAccountBalance": "رصيد حساب ضريبة القيمة المضافة (دفتر الأستاذ)",
   "dashboard.vsPriorPeriod": "مقارنة بالفترة السابقة",
   "dashboard.marginHint": "صافي الربح ÷ الإيرادات",
   "dashboard.cashRunwayHint": "تكفي {months} شهرًا",

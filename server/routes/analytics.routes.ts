@@ -11,6 +11,10 @@ import { and, desc, eq } from "drizzle-orm";
 import { db, pool } from "../db";
 import { ecommerceIntegrations, ecommerceTransactions } from "../../shared/schema";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import {
+  requireCompanyScopeFromBody,
+  requireCompanyScopeFromQuery,
+} from "../middleware/companyScope";
 import { connectIntegration, syncIntegration } from "../services/ecommerce";
 import {
   companyQuery,
@@ -517,6 +521,7 @@ function registerEcommerceRoutes(app: Express) {
   app.get(
     "/api/integrations/ecommerce",
     authMiddleware,
+    requireCompanyScopeFromQuery,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = companyQuery.parse(req.query);
@@ -533,6 +538,7 @@ function registerEcommerceRoutes(app: Express) {
   app.get(
     "/api/integrations/ecommerce/transactions",
     authMiddleware,
+    requireCompanyScopeFromQuery,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = companyQuery.parse(req.query);
@@ -550,8 +556,9 @@ function registerEcommerceRoutes(app: Express) {
     "/api/integrations/ecommerce/connect",
     authMiddleware,
     requireCustomer,
+    requireCompanyScopeFromBody,
     requirePermission("settings.company"),
-    // companyId names the tenant (checked by requirePermission above), not a client-owned field.
+    // companyId names the tenant (scope-checked above, role-checked by requirePermission), not a client-owned field.
     strictBody(connectBody, { allowServerOwned: ["companyId"] }),
     asyncHandler(async (req: Request, res: Response) => {
       const body = parsedBody<z.output<typeof connectBody>>(req);

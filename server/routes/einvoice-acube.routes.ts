@@ -10,7 +10,6 @@
  * Without A-Cube configured every call answers 503 EINVOICE_PROVIDER_NOT_CONFIGURED and the card
  * says so; nothing claims a connection that does not exist.
  */
-import crypto from "node:crypto";
 import express, { type Express, type Request, type Response } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
@@ -52,6 +51,10 @@ import {
   getLegalEntity,
   requireCompanyTin,
 } from "../services/einvoice/legal-entities";
+import {
+  previousPinnedSignatureKeys,
+  webhookTokenVerdict,
+} from "../services/einvoice/exchange/credential-rotation";
 import { companyProviderConfiguration } from "../services/einvoice/providers/company-provider";
 import {
   reserveAcubeCompany,
@@ -234,13 +237,6 @@ function normaliseAcubeEvent(payload: Record<string, unknown>) {
   };
 }
 
-function tokenMatches(given: string | undefined, expected: string): boolean {
-  if (!given) return false;
-  const a = Buffer.from(given, "utf8");
-  const b = Buffer.from(expected, "utf8");
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
 function webhookTokenHeaderName(): string {
   return process.env.ACUBE_WEBHOOK_TOKEN_HEADER?.trim() || "X-Acube-Token";
 }
@@ -399,7 +395,12 @@ export function registerEInvoiceAcubeRoutes(app: Express) {
 
       const token = config.webhookSecret;
       if (token) {
-        if (!tokenMatches(req.get(webhookTokenHeaderName()), token)) {
+        const tokenVerdict = webhookTokenVerdict(
+          req.get(webhookTokenHeaderName()),
+          token,
+          config.previousWebhookSecret
+        );
+        if (tokenVerdict === "refused") {
           return res
             .status(401)
             .json({ code: "EINVOICE_WEBHOOK_BAD_TOKEN", message: "Invalid webhook token" });
@@ -434,6 +435,16 @@ export function registerEInvoiceAcubeRoutes(app: Express) {
           publicKey: await getAcubePublicKey(environment, config.env, { refresh: true }),
           maxAgeSeconds,
         });
+      }
+      if (!verdict.ok && verdict.reason === "bad_signature") {
+        // A pinned key being rotated: the retired key still verifies until its grace window ends.
+        for (const publicKey of previousPinnedSignatureKeys()) {
+          const retired = verifyAcubeSignature({ raw, request, publicKey, maxAgeSeconds });
+          if (retired.ok) {
+            verdict = retired;
+            break;
+          }
+        }
       }
       if (!verdict.ok) {
         log.warn({ reason: verdict.reason }, "A-Cube webhook signature refused");

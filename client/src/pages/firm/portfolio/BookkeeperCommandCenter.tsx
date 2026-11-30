@@ -156,8 +156,17 @@ export function BookkeeperCommandCenter({
         .filter((client) => clientIntervention(client).level === "medium")
         .slice(0, 4),
       exposure: rankedClients
-        .filter((client) => clientIntervention(client).exposureAed > 0)
-        .sort((a, b) => clientIntervention(b).exposureAed - clientIntervention(a).exposureAed)
+        // Unknown exposure (no rate to AED) stays listed, after every known amount.
+        .filter((client) => {
+          const exposure = clientIntervention(client).exposureAed;
+          return exposure === null || exposure > 0;
+        })
+        .sort((a, b) => {
+          const ea = clientIntervention(a).exposureAed;
+          const eb = clientIntervention(b).exposureAed;
+          if (ea === null || eb === null) return ea === eb ? 0 : ea === null ? 1 : -1;
+          return eb - ea;
+        })
         .slice(0, 4),
     };
   }, [dashboardClients]);

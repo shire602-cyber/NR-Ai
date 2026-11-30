@@ -162,6 +162,19 @@ async function verifyAccessCredential(token: string): Promise<AuthSuccess | Auth
 }
 
 /**
+ * Verify a bare access credential (HTTP and WebSocket handshakes share this one path).
+ * Never throws: an unexpected failure is reported as AUTH_FAILED.
+ */
+export async function authenticateAccessToken(token: string): Promise<AuthSuccess | AuthFailure> {
+  try {
+    return await verifyAccessCredential(token);
+  } catch (error) {
+    log.error({ error }, "Auth middleware error");
+    return { status: 401, code: "AUTH_FAILED", message: "Authentication failed" };
+  }
+}
+
+/**
  * Authenticate the request without writing a response. Returns null when no
  * credential is presented. The result is memoised on the request so the
  * central company policy and the route's own authMiddleware share a single

@@ -2,6 +2,7 @@
 // Domain classes are chained with `extends` and composed into DatabaseStorage in
 // server/storage.ts (R20-09); import `storage` from "./storage", not these classes.
 
+import { firmGrantOutOfForce } from "../services/firm/link-window";
 import {
   apiKeys,
   companyUsers,
@@ -330,7 +331,7 @@ export class IntegrationStorage extends ContactStorage {
     const [row] = await db
       .select({ count: sql<number>`count(*)` })
       .from(companyUsers)
-      .where(eq(companyUsers.companyId, companyId));
+      .where(and(eq(companyUsers.companyId, companyId), sql`not ${firmGrantOutOfForce()}`));
     return Number(row?.count ?? 0);
   }
 

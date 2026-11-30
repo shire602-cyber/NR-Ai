@@ -31,6 +31,14 @@ test("rehearses the journal and rollback entirely on disposable PostgreSQL", () 
     },
   });
 
+  // Echo the driver's captured output (before any assertion, so failures show it too) so the CI
+  // log is usable as per-migration rehearsal evidence.
+  process.stdout.write(`\n----- rehearsal driver stdout -----\n${result.stdout ?? ""}\n`);
+  if (result.stderr) {
+    process.stdout.write(`----- rehearsal driver stderr -----\n${result.stderr}\n`);
+  }
+  process.stdout.write("----- end rehearsal driver output -----\n");
+
   assert.ifError(result.error);
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /Clean ledger \d+ files in journal order/);

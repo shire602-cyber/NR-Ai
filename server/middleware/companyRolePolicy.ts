@@ -49,6 +49,7 @@ import {
   historicDirectCompanyRole,
   recordedFirmOrigin,
   canAccessFirmClient,
+  linkInForce,
   NR_FIRM_ID,
   resolveFirmContext,
 } from "../services/firm/scope";
@@ -58,6 +59,7 @@ import { DomainError } from "../errors";
 import { RAW_WEBHOOK_PREFIXES } from "../http/body-limits";
 import { authenticateRequest } from "./auth";
 import {
+  companyRoleForLink,
   FIRM_ROLE_COMPANY_ROLE,
   firmRoleSeesAllClients,
   isFirmRole,
@@ -145,6 +147,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/einvoicing/complyance/connect", "settings.company"),
   r("POST", "companies/*/einvoicing/complyance/sync", "settings.company"),
   r("MUT", "companies/*/einvoicing/partner/**", "settings.company"),
+  r("MUT", "companies/*/einvoicing/lifecycle/**", "settings.company"),
+  r("MUT", "companies/*/einvoicing/exchange/**", "settings.company"),
   // Appointment flow uses the /einvoice/ prefix (without the extra 'i').
   r("MUT", "companies/*/einvoice/partner/**", "settings.company"),
   r("*", "companies/*/einvoicing/approver-links/**", "settings.company"),
@@ -172,12 +176,21 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // Team, billing, backups
   r("*", "companies/*/team/invitations/**", "team.manage"),
   r("MUT", "companies/*/team/**", "team.manage"),
+  // B1: the client owner decides what a practice may do. The service still requires the owner role;
+  // the rule keeps the route inside the company role policy and hides foreign companies (404).
+  r("PATCH", "companies/*/firm-links/*", "team.manage"),
+  r("*", "companies/*/firm-staff-requests/**", "team.manage"),
+  r("DELETE", "companies/*/firm-staff/*", "team.manage"),
   // Also covers STEP4 PUT .../billing/chosen-plan and POST .../billing/activation-request.
   r("MUT", "companies/*/billing/**", "billing.manage"),
   // X6d: any member who can read reports may ask the firm for help (viewers included).
   r("POST", "companies/*/najma-handoff", "reports.read"),
   r("*", "companies/*/backups/**", "backups.manage"),
   r("*", "backups/**", "backups.manage"),
+  // B3 migration factory: the customer owner approves a batch; staff who may post build it.
+  r("POST", "companies/*/migrations/*/approve", "migration.approve"),
+  r("MUT", "companies/*/migrations/**", "ledger.post"),
+  r("MUT", "companies/*/migration-templates/**", "ledger.post"),
 
   // Period lock / unlock
   r("POST", "companies/*/month-end/lock-period", "period.lock"),
@@ -188,12 +201,23 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "accounts/**", "ledger.post"),
   r("MUT", "companies/*/journal/**", "ledger.post"),
   r("MUT", "journal/**", "ledger.post"),
+  // T-110: templates post to the GL (run, and the scheduler for posted ones).
+  r("MUT", "companies/*/journal-templates/**", "ledger.post"),
+  r("MUT", "journal-templates/**", "ledger.post"),
+  // T-110: the receipt autopilot posts receipts; arming it and its thresholds is a company setting.
+  r("POST", "ai/autopilot/process", "ledger.post"),
+  r("PATCH", "ai/classifier-config", "settings.company"),
   r("POST", "invoices/*/post", "ledger.post"),
   r("PUT", "invoices/*/einvoice/buyer", "documents.write"),
   // Sending an e-invoice through an ASP is an external tax transmission.
   r("POST", "invoices/*/einvoice/submit", "tax.submit"),
   r("POST", "invoices/*/einvoice/resubmit", "tax.submit"),
   r("POST", "invoices/*/einvoice/confirm-environment", "tax.submit"),
+  // T-111: cancelling withdraws a document at the ASP, the same external tax act as submitting.
+  r("POST", "invoices/*/einvoice/cancel", "tax.submit"),
+  // T-111: return adjustments feed the VAT 201 boxes.
+  r("POST", "companies/*/vat/adjustments", "tax.submit"),
+  r("DELETE", "companies/*/vat/adjustments/*", "tax.submit"),
   r("POST", "invoices/*/einvoice/refresh-status", "reports.read"),
   // X6a: linking an e-invoice the provider already holds changes what the invoice reports to the
   // FTA (Complyance manual link after GETS-HEAD-010).
@@ -326,8 +350,19 @@ const SKIP_PREFIXES = [
   "webhooks/email-intake",
   "webhooks/stripe",
   "public/enquiries",
+  "public/practice-quotes",
   "csp-report",
 ];
+
+/** B1 client-owner practice routes: a company the caller does not belong to is a 404. */
+function isPracticeOwnerRoute(method: string, path: string): boolean {
+  const segs = splitPath(path);
+  return (
+    matchSegments(["companies", "*", "firm-staff-requests", "**"], segs) ||
+    (method === "DELETE" && matchSegments(["companies", "*", "firm-staff", "*"], segs)) ||
+    (method === "PATCH" && matchSegments(["companies", "*", "firm-links", "*"], segs))
+  );
+}
 
 function splitPath(path: string): string[] {
   // Express matches literal route segments case-insensitively.
@@ -398,6 +433,7 @@ const RESOURCES: Record<string, string> = {
   invoices: "SELECT company_id FROM invoices WHERE id = $1",
   receipts: "SELECT company_id FROM receipts WHERE id = $1",
   journal: "SELECT company_id FROM journal_entries WHERE id = $1",
+  "journal-templates": "SELECT company_id FROM journal_templates WHERE id = $1",
   products: "SELECT company_id FROM products WHERE id = $1",
   employees: "SELECT company_id FROM employees WHERE id = $1",
   "payroll-runs": "SELECT company_id FROM payroll_runs WHERE id = $1",
@@ -600,9 +636,10 @@ export async function resolveRequestCompany(req: Request, path: string): Promise
 /** The caller's normalised role in a company, or null when not a member. */
 export async function getCompanyRole(
   userId: string,
-  companyId: string
+  companyId: string,
+  tx?: Pick<AppDatabase, "select">
 ): Promise<CompanyRole | null> {
-  const membership = await storage.getUserRole(companyId, userId);
+  const membership = await storage.getUserRole(companyId, userId, tx);
   return membership ? normalizeCompanyRole(membership.role) : null;
 }
 
@@ -678,6 +715,7 @@ export async function companyRolePolicy(
     if (
       !role &&
       (resolved.source === "row" ||
+        isPracticeOwnerRoute(req.method, req.path) ||
         (req.method === "POST" &&
           matchSegments(["companies", "*", "einvoice", "partner", "**"], splitPath(req.path))))
     ) {
@@ -826,7 +864,7 @@ export async function scopedCompanyPermissionFailure(
   // Validate firm and link before locking company_users, following link revocation's lock order.
   const firmAuthority = grant
     ? conn
-        .select({ role: firmMembers.role })
+        .select({ role: firmMembers.role, accessLevel: firmClientLinks.accessLevel })
         .from(firms)
         .innerJoin(firmMembers, eq(firmMembers.firmId, firms.id))
         .innerJoin(
@@ -834,7 +872,8 @@ export async function scopedCompanyPermissionFailure(
           and(
             eq(firmClientLinks.firmId, firms.id),
             eq(firmClientLinks.companyId, companyId),
-            eq(firmClientLinks.status, "active")
+            // B1: a link outside its active dates grants nothing, whatever company_users says.
+            linkInForce()
           )
         )
         .where(
@@ -913,7 +952,7 @@ export async function scopedCompanyPermissionFailure(
       const [assigned] = await (lock ? assignment.for(lock) : assignment);
       if (!assigned) return { code: "COMPANY_ACCESS_DENIED" };
     }
-    const currentRole = FIRM_ROLE_COMPANY_ROLE[authority.role];
+    const currentRole = companyRoleForLink(authority.role, authority.accessLevel);
     if (!roleHasAnyPermission(currentRole, [permission])) {
       return { code: "PERMISSION_DENIED", role: currentRole };
     }

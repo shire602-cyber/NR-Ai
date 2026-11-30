@@ -1,6 +1,12 @@
+import {
+  externalPracticesEnabled,
+  firmGrantCeiling,
+  firmGrantOutOfForce,
+} from "../services/firm/link-window";
+import { capCompanyRoleAtLevel } from "../../shared/access";
 import type { Request, Response, NextFunction, RequestHandler } from "express";
 import { db } from "../db";
-import { eq, and } from "drizzle-orm";
+import { eq, and, sql } from "drizzle-orm";
 import { companyUsers } from "../../shared/schema";
 import {
   canAccessNraCenter,
@@ -14,7 +20,9 @@ import {
   NR_FIRM_ID,
   canAccessFirmClient,
   listAccessibleClientIds,
+  requestedFirmIdFromRequest,
   resolveFirmContext,
+  runWithFirmChoice,
   type FirmContext,
 } from "../services/firm/scope";
 
@@ -56,10 +64,17 @@ export function requireRole(...roles: string[]) {
     }
 
     const [membership] = await db
-      .select({ role: companyUsers.role })
+      .select({ role: companyUsers.role, ceiling: firmGrantCeiling() })
       .from(companyUsers)
-      .where(and(eq(companyUsers.companyId, companyId), eq(companyUsers.userId, req.user.id)))
+      .where(
+        and(
+          eq(companyUsers.companyId, companyId),
+          eq(companyUsers.userId, req.user.id),
+          sql`not ${firmGrantOutOfForce()}`
+        )
+      )
       .limit(1);
+    if (membership) membership.role = capCompanyRoleAtLevel(membership.role, membership.ceiling);
 
     if (!membership) {
       res
@@ -111,6 +126,8 @@ export function requireNraAccess() {
   };
 }
 
+export { externalPracticesEnabled };
+
 /** The firm context requireFirmAccess() resolved for this request. */
 export function firmContextOf(res: Response): FirmContext {
   const ctx = res.locals.firmContext as FirmContext | undefined;
@@ -129,8 +146,11 @@ function attachFirmContext(
     return;
   }
   // Accounting-firm management is NR-internal: staff of any other firm are refused on every
-  // /api/firm/* surface, whatever the route-level permission would have said.
-  if (!ctx.isNr) {
+  // /api/firm/* surface, whatever the route-level permission would have said. B1 (Practice
+  // package) opens the practice surface to approved external firms only when the platform owner
+  // switches FIRM_EXTERNAL_PRACTICES=true; their reach is still limited to clients that have
+  // accepted their link, and NR-only surfaces keep their own gates.
+  if (!ctx.isNr && !externalPracticesEnabled()) {
     res.status(403).json({ message: "NRA firm staff access required", code: "NR_FIRM_ONLY" });
     return;
   }
@@ -139,7 +159,7 @@ function attachFirmContext(
     return;
   }
   res.locals.firmContext = ctx;
-  next();
+  runWithFirmChoice(ctx.userId, ctx.firmId, next);
 }
 
 /**
@@ -181,7 +201,11 @@ export function requireFirmAccess(): RequestHandler {
       attachFirmContext(req, res, next, null);
       return;
     }
-    resolveFirmContext({ id: user.id, isAdmin: false, firmRole: null })
+    resolveFirmContext(
+      { id: user.id, isAdmin: false, firmRole: null },
+      db,
+      requestedFirmIdFromRequest(req)
+    )
       .then((ctx) => attachFirmContext(req, res, next, ctx))
       .catch(next);
   };

@@ -463,7 +463,7 @@ describe("P2 dashboard cash position KPI", () => {
         dpo: null,
         margin: null,
         prior: { margin: null },
-        vat: { netPayable: 0 },
+        vat: { vatAccountBalance: 0 },
         corporateTax: { estimatedLiability: 0 },
         links: {},
       },

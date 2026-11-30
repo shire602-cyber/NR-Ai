@@ -347,7 +347,10 @@ export function RegisterForm({
         </form>
       </Form>
       <div className="mt-6">
-        <OAuthButtons nextPath={plan ? oauthNextForPlan(plan) : undefined} />
+        <OAuthButtons
+          nextPath={plan ? oauthNextForPlan(plan) : undefined}
+          referralCode={readReferralCode(window.location.search)}
+        />
       </div>
       <AuthSwitch>
         {t.alreadyHaveAccount}{" "}

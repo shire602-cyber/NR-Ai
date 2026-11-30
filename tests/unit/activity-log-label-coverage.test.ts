@@ -27,6 +27,8 @@ describe("activity action label coverage", () => {
   for (const file of walk(path.resolve(__dirname, "../../server"))) {
     const text = readFileSync(file, "utf8");
     for (const m of text.matchAll(/\baction: "([A-Za-z_]+(?:\.[A-Za-z_]+)*)"/g)) codes.add(m[1]);
+    // Codes held in a module constant: `const SCOPE_ACTION = "company.x"` (T-093).
+    for (const m of text.matchAll(/\b[A-Z_]*ACTION\s*=\s*"([a-z_]+\.[a-z_.]+)"/g)) codes.add(m[1]);
     // Codes passed to local audit helpers: `audit(input, "bank.unmatch", ...)` (broken-path sweep).
     for (const m of text.matchAll(/\baudit\(\s*\w+,\s*"([a-z_]+\.[a-z_]+)"/g)) codes.add(m[1]);
   }

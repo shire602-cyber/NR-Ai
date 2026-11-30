@@ -39,6 +39,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   Sparkles,
+  Target,
   TrendingUp,
   Truck,
   Tag,
@@ -379,6 +380,12 @@ export const ADMIN_GROUP: NavGroup = {
       url: "/admin/activity-logs",
       icon: History,
       testId: "activityLogs",
+    },
+    {
+      titleKey: "shell.nav.adminGrowth",
+      url: "/admin/growth",
+      icon: Target,
+      testId: "adminGrowth",
     },
   ],
 };

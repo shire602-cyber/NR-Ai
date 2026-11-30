@@ -10,6 +10,7 @@ import {
   notifications,
   referralCodes,
   referrals,
+  users,
   regulatoryNews,
   reminderLogs,
   reminderSettings,
@@ -41,7 +42,7 @@ import {
   type UserOnboarding,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { InsightStorage } from "./insights";
 import { customerVisibleNotification } from "./notification-visibility";
 
@@ -305,6 +306,120 @@ export class EngagementStorage extends InsightStorage {
   async updateReferral(id: string, data: Partial<InsertReferral>): Promise<Referral> {
     const [referral] = await db.update(referrals).set(data).where(eq(referrals.id, id)).returning();
     return referral;
+  }
+
+  /**
+   * T-029: record a referral for one referee ACCOUNT exactly once. A per-account advisory lock
+   * serialises concurrent calls and `users.email_verified` is read under it, so there is no
+   * read-then-insert race. A repeat returns the existing row with `created: false` and touches
+   * no counter. An unverified referee is stored as `unverified` (not counted); a verified one is
+   * `pending` and counted now. Reward eligibility also derives from `users.email_verified`
+   * (stripe.service pendingReferralForCompany), so it never depends on a hook having run.
+   */
+  async recordReferralSignup(input: {
+    referralCodeId: string;
+    referrerId: string;
+    refereeId: string;
+    signupSource: string;
+    referrerRewardAmount: number | null;
+    refereeRewardAmount: number | null;
+  }): Promise<{ referral: Referral; created: boolean } | null> {
+    return db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-signup:${input.refereeId}`}))`
+      );
+      const [referee] = await tx
+        .select({ email: users.email, verified: users.emailVerified })
+        .from(users)
+        .where(eq(users.id, input.refereeId));
+      if (!referee) return null;
+      const [existing] = await tx
+        .select()
+        .from(referrals)
+        .where(eq(referrals.refereeId, input.refereeId))
+        .limit(1);
+      if (existing) return { referral: existing, created: false };
+      const verified = Boolean(referee.verified);
+      const [referral] = await tx
+        .insert(referrals)
+        .values({
+          referralCodeId: input.referralCodeId,
+          referrerId: input.referrerId,
+          refereeId: input.refereeId,
+          refereeEmail: referee.email.toLowerCase(),
+          status: verified ? "pending" : "unverified",
+          signupSource: input.signupSource,
+          referrerRewardStatus: "pending",
+          refereeRewardStatus: "pending",
+          referrerRewardAmount: input.referrerRewardAmount,
+          refereeRewardAmount: input.refereeRewardAmount,
+        })
+        .returning();
+      if (verified) {
+        await tx
+          .update(referralCodes)
+          .set({ totalReferrals: sql`coalesce(${referralCodes.totalReferrals}, 0) + 1` })
+          .where(eq(referralCodes.id, input.referralCodeId));
+      }
+      return { referral, created: true };
+    });
+  }
+
+  /**
+   * T-029: the referee's email is now verified. Moves their `unverified` referrals to `pending`
+   * and counts them. The status guard makes this idempotent: a second call finds nothing.
+   */
+  async activateVerifiedReferrals(user: { id: string }): Promise<Referral[]> {
+    return db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-signup:${user.id}`}))`
+      );
+      const activated = await tx
+        .update(referrals)
+        .set({ status: "pending" })
+        .where(and(eq(referrals.status, "unverified"), eq(referrals.refereeId, user.id)))
+        .returning();
+      for (const r of activated) {
+        await tx
+          .update(referralCodes)
+          .set({ totalReferrals: sql`coalesce(${referralCodes.totalReferrals}, 0) + 1` })
+          .where(eq(referralCodes.id, r.referralCodeId));
+      }
+      return activated;
+    });
+  }
+
+  /**
+   * T-046: notify a referrer about a referral sign-up, at most `dailyCap` per referrer (one code
+   * per user) per UAE calendar day. The count reads the durable notification rows under a
+   * per-referrer advisory lock, so it holds across restarts and instances and two concurrent
+   * sign-ups cannot both take the last slot. Returns false (no row written) over the cap.
+   * The cap counts EVERY `type = 'referral'` notification of the user, so any future
+   * notification of that type shares this cap.
+   */
+  async createCappedReferralNotification(
+    notification: InsertNotification,
+    dayStart: Date,
+    dailyCap: number
+  ): Promise<boolean> {
+    return db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-notify:${notification.userId}`}))`
+      );
+      const [{ n }] = await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.userId, notification.userId),
+            eq(notifications.type, "referral"),
+            gte(notifications.createdAt, dayStart)
+          )
+        );
+      if (Number(n) >= dailyCap) return false;
+      await tx.insert(notifications).values(notification);
+      return true;
+    });
   }
 
   // User Feedback

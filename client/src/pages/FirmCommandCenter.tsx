@@ -100,7 +100,11 @@ interface DashboardSummary {
   totalClients: number;
   activeClients: number;
   totalRevenue: number;
+  /** Clients left out of totalRevenue because their revenue has no rate to AED. */
+  unknownRevenueCount: number;
   totalOutstandingAr: number;
+  /** Clients left out of totalOutstandingAr because their A/R has no rate to AED. */
+  unknownArCount: number;
   totalVatLiability: number;
   receiptsProcessedThisMonth: number;
   invoicesIssuedThisMonth: number;
@@ -115,13 +119,13 @@ interface ClientHealthRow {
   score: number;
   rating: "excellent" | "good" | "fair" | "poor" | "critical";
   healthScore: number;
-  revenue: number;
-  overdueBalance: number;
+  revenue: number | null;
+  overdueBalance: number | null;
   complianceScore: number;
   /** WQ5: e-invoicing state column. */
   einvoicing?: FirmEInvoicingValue | null;
   factors: {
-    overdueBalance: number;
+    overdueBalance: number | null;
     overdueInvoiceCount: number;
     vatOverdue: boolean;
     receiptBacklog: number;
@@ -310,12 +314,25 @@ export default function FirmCommandCenter() {
   const batchVat = useMutation({
     mutationFn: (companyIds: string[]) =>
       apiRequest("POST", "/api/firm/command-center/batch/vat-calculate", { companyIds }),
-    onSuccess: (data: { results?: unknown[] }) => {
+    onSuccess: (data: { results?: Array<{ netPayable: number | null; complete: boolean }> }) => {
+      // null = the engine failed (left out); complete === false = computed but needs review.
+      const results = data.results ?? [];
+      const leftOut = results.filter((r) => r.netPayable === null).length;
+      const incomplete = results.filter((r) => r.netPayable !== null && !r.complete).length;
+      const calculated = results.length - leftOut - incomplete;
       toast({
         title: translateNow("toasts.batchVatCalcComplete"),
-        description: formatMessage(translateNow("toasts.clientsCalculated"), {
-          count: data.results?.length ?? 0,
-        }),
+        description: [
+          formatMessage(translateNow("toasts.clientsCalculated"), { count: calculated }),
+          incomplete > 0
+            ? formatMessage(translateNow("toasts.clientsVatIncomplete"), { count: incomplete })
+            : "",
+          leftOut > 0
+            ? formatMessage(translateNow("toasts.clientsLeftOut"), { count: leftOut })
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
       });
       setSelectedClients(new Set());
     },
@@ -508,6 +525,11 @@ export default function FirmCommandCenter() {
         <MetricCard
           title={t["pages.outstandingAr"]}
           value={summary ? <Money amount={summary.totalOutstandingAr} currency="AED" /> : "—"}
+          subtitle={
+            summary && summary.unknownArCount > 0
+              ? formatMessage(t["firmAr.partialNote"], { count: summary.unknownArCount })
+              : undefined
+          }
           icon={DollarSign}
         />
         <MetricCard

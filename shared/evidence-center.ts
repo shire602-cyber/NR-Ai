@@ -52,6 +52,8 @@ export interface EvidenceProofLine {
   proofStatus: "ready" | "needs_review" | "missing";
   documentStatus: "attached" | "source_text" | "missing" | "generated" | "needs_review";
   documentLabel: string;
+  /** VAT workpaper rows only: the workpaper's own period when it is not the engine's VAT period. */
+  workpaperPeriod?: { start: string; end: string };
   documentPreview: string;
   documentHref?: string;
   attachmentCount: number;
@@ -149,12 +151,15 @@ export interface EvidenceCenterResponse {
   };
   readinessScore: number;
   totals: {
-    vatOutputAmount: number;
-    vatOutputVat: number;
-    vatInputAmount: number;
-    vatInputVat: number;
-    vatNetPayable: number;
-    refundExposure: number;
+    vatOutputAmount: number | null;
+    vatOutputVat: number | null;
+    vatInputAmount: number | null;
+    vatInputVat: number | null;
+    /** VAT 201 Box 14 from the engine; null when the engine figure is absent. */
+    vatNetPayable: number | null;
+    refundExposure: number | null;
+    /** Engine issue code (e.g. EMIRATE_MISSING) when the VAT figures are null; null otherwise. */
+    vatIssueCode: string | null;
     salesEvidenceAmount: number;
     purchaseEvidenceAmount: number;
     corporateTaxPayable: number;

@@ -37,6 +37,7 @@ export const PERMISSIONS = [
   "backups.manage",
   "period.lock",
   "period.unlock",
+  "migration.approve",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -48,7 +49,10 @@ const ALL: readonly Permission[] = PERMISSIONS;
  */
 export const ROLE_PERMISSIONS: Record<CompanyRole, readonly Permission[]> = {
   owner: ALL,
-  admin: ALL.filter((p) => p !== "billing.manage" && p !== "company.delete"),
+  // migration.approve (B3): the customer signs off a migration batch; only the owner can.
+  admin: ALL.filter(
+    (p) => p !== "billing.manage" && p !== "company.delete" && p !== "migration.approve"
+  ),
   accountant: [
     "reports.read",
     "documents.write",

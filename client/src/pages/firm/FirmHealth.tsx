@@ -45,8 +45,9 @@ interface ClientHealth {
     status: VatStatus;
   };
   arHealth: {
-    totalOutstanding: number;
-    overdueAmount: number;
+    /** AED; null when the client's books have no rate to AED (unknown, not 0). */
+    totalOutstanding: number | null;
+    overdueAmount: number | null;
     overdueCount: number;
     status: HealthStatus;
   };
@@ -236,7 +237,14 @@ export default function FirmHealth() {
     } else if (sortField === "name") {
       cmp = a.companyName.localeCompare(b.companyName);
     } else if (sortField === "ar") {
-      cmp = a.arHealth.totalOutstanding - b.arHealth.totalOutstanding;
+      // Unknown (null) sorts last in both directions.
+      const av = a.arHealth.totalOutstanding;
+      const bv = b.arHealth.totalOutstanding;
+      if (av === null || bv === null) {
+        if (av === bv) return 0;
+        return av === null ? 1 : -1;
+      }
+      cmp = av - bv;
     } else if (sortField === "vat") {
       cmp = VAT_ORDER[a.vatStatus.status] - VAT_ORDER[b.vatStatus.status];
     }

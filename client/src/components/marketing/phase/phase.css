@@ -77,6 +77,10 @@
   font-weight: 700;
   flex: none;
 }
+/* 44px hit area (tap-target rule) without growing the 74px header: the row centres the link. */
+.phase-header .phase-brand {
+  min-block-size: 44px;
+}
 .phase-desktop,
 .phase-header-actions {
   gap: clamp(10px, 1.15vw, 18px);

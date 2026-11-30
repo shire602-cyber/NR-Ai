@@ -31,7 +31,12 @@ import {
   sum,
 } from "drizzle-orm";
 import { NON_RECEIVABLE_INVOICE_STATUSES } from "../reporting/settlement";
-import { firmReceivablesAed, sumReceivables } from "./firm/receivables.service";
+import {
+  firmReceivablesAed,
+  firmRevenueAed,
+  sumReceivables,
+  sumRevenue,
+} from "./firm/receivables.service";
 import {
   bankTransactions,
   companies,
@@ -62,8 +67,8 @@ export interface ClientHealthInputs {
   companyName: string;
   /** Number of expected onboarding documents still missing. */
   missingDocuments: number;
-  /** Outstanding AED amount across overdue invoices. */
-  overdueBalance: number;
+  /** Outstanding AED amount across overdue invoices; null when unknown (no rate to AED). */
+  overdueBalance: number | null;
   /** Number of overdue invoices. */
   overdueInvoiceCount: number;
   /** Latest VAT return status, or null if none filed yet. */
@@ -88,7 +93,7 @@ export interface ClientHealthScore {
   rating: "excellent" | "good" | "fair" | "poor" | "critical";
   factors: {
     missingDocuments: number;
-    overdueBalance: number;
+    overdueBalance: number | null;
     overdueInvoiceCount: number;
     vatOnTime: boolean;
     vatOverdue: boolean;
@@ -101,8 +106,13 @@ export interface ClientHealthScore {
 export interface FirmDashboardSummary {
   totalClients: number;
   activeClients: number;
+  /** Paid revenue in AED; clients with no rate to AED are left out and counted below. */
   totalRevenue: number;
+  /** Clients left out of totalRevenue because their revenue has no rate to AED. */
+  unknownRevenueCount: number;
   totalOutstandingAr: number;
+  /** Clients left out of totalOutstandingAr because their A/R has no rate to AED. */
+  unknownArCount: number;
   totalVatLiability: number;
   receiptsProcessedThisMonth: number;
   invoicesIssuedThisMonth: number;
@@ -136,7 +146,7 @@ export interface ClientSnapshot {
   vatStatus: ClientHealthInputs["vatStatus"];
   vatReference?: string | null;
   vatDueDate: Date | null;
-  overdueBalance: number;
+  overdueBalance: number | null;
   overdueInvoiceCount: number;
   missingDocuments: number;
   receiptBacklog: number;
@@ -182,10 +192,13 @@ export function calculateHealthScore(inputs: ClientHealthInputs): ClientHealthSc
 
   // Overdue balance: tiered. >100k = -25, >50k = -15, >10k = -8, >0 = -3.
   let balancePenalty = 0;
-  if (inputs.overdueBalance > 100_000) balancePenalty = 25;
-  else if (inputs.overdueBalance > 50_000) balancePenalty = 15;
-  else if (inputs.overdueBalance > 10_000) balancePenalty = 8;
-  else if (inputs.overdueBalance > 0) balancePenalty = 3;
+  // An unknown balance (no rate to AED) is not clean: fall back to the overdue invoice count.
+  const overdueBalance = inputs.overdueBalance;
+  if (overdueBalance === null) balancePenalty = inputs.overdueInvoiceCount > 0 ? 3 : 0;
+  else if (overdueBalance > 100_000) balancePenalty = 25;
+  else if (overdueBalance > 50_000) balancePenalty = 15;
+  else if (overdueBalance > 10_000) balancePenalty = 8;
+  else if (overdueBalance > 0) balancePenalty = 3;
   score -= balancePenalty;
 
   // An open filing has a penalty when it is overdue or due within 14 days.
@@ -326,7 +339,22 @@ export function generateAlertsForClient(
   }
 
   // 3. High overdue balance
-  if (snapshot.overdueBalance >= OVERDUE_BALANCE_THRESHOLD) {
+  if (snapshot.overdueBalance === null && snapshot.overdueInvoiceCount > 0) {
+    // No rate to AED: the amount is unknown, so say so and use the count only.
+    alerts.push({
+      companyId: snapshot.companyId,
+      alertType: "overdue_balance",
+      severity: "warning",
+      message: `${snapshot.companyName}: ${snapshot.overdueInvoiceCount} overdue invoices (amount unknown, no exchange rate to AED)`,
+      metadata: {
+        overdueBalance: null,
+        overdueInvoiceCount: snapshot.overdueInvoiceCount,
+      },
+    });
+  } else if (
+    snapshot.overdueBalance !== null &&
+    snapshot.overdueBalance >= OVERDUE_BALANCE_THRESHOLD
+  ) {
     const severity: FirmAlertSeverity = snapshot.overdueBalance >= 100_000 ? "critical" : "warning";
     alerts.push({
       companyId: snapshot.companyId,
@@ -373,8 +401,9 @@ export interface RankableClient {
   companyId: string;
   companyName: string;
   healthScore: number;
-  revenue: number;
-  overdueBalance: number;
+  /** Paid revenue in AED; null when unknown (no rate to AED). */
+  revenue: number | null;
+  overdueBalance: number | null;
   /** Lower compliance number = worse compliance (matches health.factors). */
   complianceScore: number;
 }
@@ -384,7 +413,7 @@ export function rankClients<T extends RankableClient>(
   by: ClientRankBy,
   dir: SortDir = "desc"
 ): T[] {
-  const keyFn: Record<ClientRankBy, (c: T) => number> = {
+  const keyFn: Record<ClientRankBy, (c: T) => number | null> = {
     health: (c) => c.healthScore,
     revenue: (c) => c.revenue,
     overdue: (c) => c.overdueBalance,
@@ -392,7 +421,13 @@ export function rankClients<T extends RankableClient>(
   };
   const fn = keyFn[by];
   const factor = dir === "asc" ? 1 : -1;
-  return [...clients].sort((a, b) => factor * (fn(a) - fn(b)));
+  return [...clients].sort((a, b) => {
+    const av = fn(a);
+    const bv = fn(b);
+    // Unknown figures sort last in both directions.
+    if (av === null || bv === null) return av === bv ? 0 : av === null ? 1 : -1;
+    return factor * (av - bv);
+  });
 }
 
 // ─── Pure logic: period comparison ────────────────────────────────────────────
@@ -622,7 +657,7 @@ export async function buildClientSnapshots(
       vatStatus: (vat?.status as ClientSnapshot["vatStatus"]) ?? null,
       vatReference: vat?.ftaReferenceNumber,
       vatDueDate: vat?.dueDate ?? null,
-      overdueBalance: overdue?.overdue ?? 0,
+      overdueBalance: overdue ? overdue.overdue : 0,
       overdueInvoiceCount: overdue?.overdueCount ?? 0,
       // Phase 6 doesn't yet model "missing documents" as a first-class concept;
       // we approximate by checking onboardingCompleted (Phase 5 builds the doc
@@ -646,7 +681,9 @@ export async function buildDashboardSummary(
       totalClients: 0,
       activeClients: 0,
       totalRevenue: 0,
+      unknownRevenueCount: 0,
       totalOutstandingAr: 0,
+      unknownArCount: 0,
       totalVatLiability: 0,
       receiptsProcessedThisMonth: 0,
       invoicesIssuedThisMonth: 0,
@@ -663,10 +700,7 @@ export async function buildDashboardSummary(
       .select({ id: companies.id, isActive: companies.isActive })
       .from(companies)
       .where(inArray(companies.id, companyIds)),
-    db
-      .select({ total: sum(invoices.total) })
-      .from(invoices)
-      .where(and(inArray(invoices.companyId, companyIds), eq(invoices.status, "paid"))),
+    firmRevenueAed(companyIds),
     firmReceivablesAed(companyIds),
     db
       .select({ liability: sum(vatReturns.box14PayableTax) })
@@ -689,11 +723,15 @@ export async function buildDashboardSummary(
       ),
   ]);
 
+  const arTotal = sumReceivables(arRow);
+  const revenueTotal = sumRevenue(revenueRow);
   return {
     totalClients: companyRows.length,
     activeClients: companyRows.filter((c: { isActive: boolean }) => c.isActive).length,
-    totalRevenue: Number(revenueRow[0]?.total ?? 0),
-    totalOutstandingAr: sumReceivables(arRow).open,
+    totalRevenue: revenueTotal.total,
+    unknownRevenueCount: revenueTotal.unknownCount,
+    totalOutstandingAr: arTotal.open,
+    unknownArCount: arTotal.unknownCount,
     totalVatLiability: Number(vatRow[0]?.liability ?? 0),
     receiptsProcessedThisMonth: Number(monthReceipts[0]?.cnt ?? 0),
     invoicesIssuedThisMonth: Number(monthInvoices[0]?.cnt ?? 0),
