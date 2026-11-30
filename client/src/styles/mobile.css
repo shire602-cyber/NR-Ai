@@ -69,42 +69,6 @@
     line-height: 1;
   }
 
-  /* More sheet overlay */
-  .mobile-nav-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 45;
-    background: hsl(var(--neutral-950) / 0.45);
-    -webkit-backdrop-filter: blur(2px);
-    backdrop-filter: blur(2px);
-  }
-
-  /* More sheet */
-  .mobile-nav-more-sheet {
-    position: fixed;
-    bottom: calc(3.75rem + env(safe-area-inset-bottom, 0px));
-    inset-inline: 0;
-    z-index: 46;
-    background: hsl(var(--card));
-    border-top: 1px solid hsl(var(--border));
-    border-start-start-radius: 1.25rem;
-    border-start-end-radius: 1.25rem;
-    box-shadow: var(--shadow-xl);
-    padding: 0.625rem 1rem 1rem;
-    max-height: 70vh;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .mobile-nav-more-handle {
-    width: 2.25rem;
-    height: 0.25rem;
-    background: hsl(var(--border-strong));
-    border-radius: 999px;
-    margin: 0 auto 0.875rem;
-  }
-
   .mobile-nav-more-heading {
     font-size: 0.75rem;
     line-height: 1rem;
@@ -200,7 +164,7 @@
   }
 
   /* Add bottom padding to main content so it doesn't hide behind nav */
-  main {
+  :has(> .mobile-nav) main {
     padding-bottom: calc(4.25rem + env(safe-area-inset-bottom, 0px)) !important;
   }
 }
@@ -246,14 +210,16 @@
 
 @media (max-width: 767px) {
   .table-wrapper,
+  .ui-table-scroll,
   :where(div, section)[class*="table"] {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
-    max-width: 100vw;
+    max-width: 100%;
   }
 
   /* Tables designed to fit a phone (compact dashboard lists) opt out with .mobile-fit. */
-  table:not(.mobile-fit) {
+  :where(.table-wrapper, .overflow-x-auto, .overflow-auto)
+    > table:not(.mobile-fit, .responsive-table, .row-cards) {
     min-width: 600px;
   }
 
@@ -282,7 +248,7 @@
       content: attr(data-label);
       font-weight: 600;
       color: hsl(var(--muted-foreground));
-      margin-right: 1rem;
+      margin-inline-end: 1rem;
     }
   }
 }
@@ -339,7 +305,7 @@
   }
 }
 
-/* ─── Responsive Page Headings ──────────────────────────────────��────────── */
+/* ─── Responsive Page Headings ────────────────────────────────────────────── */
 
 @media (max-width: 767px) {
   /* Scale down large page titles that don't use responsive Tailwind prefixes */
@@ -373,13 +339,6 @@
   .grid-cols-2:not(.mobile-keep-cols),
   .grid-cols-3:not(.mobile-keep-cols) {
     grid-template-columns: 1fr !important;
-  }
-
-  /* Full-width modals on mobile (sized dialogs, D5b, are sheets and size themselves) */
-  [role="dialog"]:not([data-size]) {
-    width: calc(100vw - 2rem) !important;
-    max-width: 100% !important;
-    max-height: calc(100vh - 2rem) !important;
   }
 
   /* Input fields slightly larger on mobile */
@@ -441,7 +400,7 @@
   .invoice-print td {
     padding: 0.5rem;
     border-bottom: 1px solid #e5e7eb;
-    text-align: left;
+    text-align: start;
   }
 
   .invoice-print th {
@@ -474,20 +433,6 @@
   direction: rtl;
 }
 
-/* RTL responsive table */
-@media (max-width: 480px) {
-  [dir="rtl"] .responsive-table tbody td {
-    flex-direction: row-reverse;
-  }
-
-  [dir="rtl"] .responsive-table tbody td::before {
-    margin-right: 0;
-    margin-left: 1rem;
-  }
-}
-
-/* RTL sidebar: shadcn Sheet handles directionality natively via side="right" */
-
 /* ─── Safe Area Insets (Notch/Dynamic Island) ────────────────────────────── */
 
 @supports (padding: env(safe-area-inset-top)) {
@@ -502,7 +447,6 @@
 
 @media (max-width: 767px) {
   html {
-    scroll-behavior: smooth;
     overscroll-behavior-y: contain;
   }
 
@@ -530,8 +474,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mobile-nav-tab,
-  .mobile-nav-more-sheet,
-  .mobile-nav-overlay,
   [data-sidebar="sidebar"] {
     transition: none !important;
     animation: none !important;
@@ -543,10 +485,6 @@
 @media (max-width: 767px) and (prefers-color-scheme: dark) {
   .mobile-nav {
     background: hsl(var(--background) / 0.98);
-  }
-
-  .mobile-nav-more-sheet {
-    background: hsl(var(--background));
   }
 }
 

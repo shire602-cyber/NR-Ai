@@ -41,14 +41,15 @@ export function FreeTool({
     currency: "AED",
   });
   const corporate = slug === "corporate-tax-estimator";
-  const value = Number(amount);
-  const parsedVat = parseVatAmount(amount);
-  const valid = corporate
-    ? amount.trim() !== "" && Number.isFinite(value) && Math.abs(value) <= 1_000_000_000_000
-    : parsedVat !== undefined;
-  const vat = vatBreakdown(parsedVat ?? 0, mode, taxClass);
+  const signedAmount = corporate ? amount.trim() : amount;
+  const negative = corporate && /^[-−]/.test(signedAmount);
+  const parsedAmount = parseVatAmount(corporate ? signedAmount.replace(/^[+−-]/, "") : amount);
+  const valid = parsedAmount !== undefined;
+  const amountFils = parsedAmount ?? 0;
+  const taxableIncomeFils = negative ? -amountFils : amountFils;
+  const vat = vatBreakdown(amountFils, mode, taxClass);
   const taxCents = corporate
-    ? Math.round((Math.max(0, Math.round(value * 100) - 37_500_000) * 9) / 100)
+    ? Math.round((Math.max(0, taxableIncomeFils - 37_500_000) * 9) / 100)
     : vat.vat;
 
   const money = (minor: number) => <bdi>{format.format(minor / 100)}</bdi>;
@@ -110,12 +111,9 @@ export function FreeTool({
             : ["Amount (AED)", "المبلغ (درهم)"]
         )}
         <input
-          type={corporate ? "number" : "text"}
+          type="text"
           dir="ltr"
           inputMode="decimal"
-          min={corporate ? undefined : 0}
-          max={1_000_000_000_000}
-          step="0.01"
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
         />

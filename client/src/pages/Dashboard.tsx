@@ -31,7 +31,7 @@ function CustomerDashboard() {
   return (
     // Rhythm: one section gap between sections (`--section-gap`), one stack gap inside them.
     // Sections rise in one after another on first render (`stagger-in`, index.css).
-    <div className="stagger-in space-y-section">
+    <div className="stagger-in grid min-w-0 grid-cols-[minmax(0,1fr)] gap-y-section">
       <TrialBanner />
       <DashboardHero m={m} empty={empty} />
       {m.statsError && !m.stats ? (

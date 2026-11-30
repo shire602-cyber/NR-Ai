@@ -44,20 +44,22 @@ const SECTIONS = {
 async function renderSection(name: keyof typeof SECTIONS, locale: "en" | "ar") {
   const Section = await SECTIONS[name]();
   await act(async () => root.render(createElement(Section, { base: `/${locale}`, locale })));
-  for (
-    let i = 0;
-    i < 20 && name === "Hero" && !container.querySelector('[data-testid="hero-stage"]');
-    i++
-  ) {
-    await flush();
+  if (name === "Hero") {
+    await vi.waitFor(
+      async () => {
+        await flush();
+        expect(container.querySelector('[data-testid="hero-stage"]')).not.toBeNull();
+      },
+      { timeout: 3000 }
+    );
   }
   await flush();
 }
 
 describe("Hero", () => {
   it.each([
-    ["en", "Your books. Your VAT. Your e-invoices. Done."],
-    ["ar", "دفاترك. ضريبتك. فواتيرك الإلكترونية. كلها منجزة."],
+    ["en", "From daily receipts to reviewed books."],
+    ["ar", "من الإيصالات اليومية إلى دفاتر مُراجعة."],
   ] as const)("renders the h1 and the CTAs in %s", async (locale, title) => {
     await renderSection("Hero", locale);
     expect(container.querySelector("h1")?.textContent).toBe(title);
@@ -109,8 +111,8 @@ describe("Hero", () => {
 
 describe("hero depth layer", () => {
   it.each([
-    ["en", "UAE e-invoicing included on every plan"],
-    ["ar", "الفوترة الإلكترونية في الإمارات مشمولة في كل باقة"],
+    ["en", "Accounting software for the UAE"],
+    ["ar", "برنامج محاسبة لدولة الإمارات"],
   ] as const)("shows the eyebrow from the locale file in %s", async (locale, eyebrow) => {
     await renderSection("Hero", locale);
     expect(container.querySelector(".mz-hero-eyebrow")?.textContent).toBe(eyebrow);

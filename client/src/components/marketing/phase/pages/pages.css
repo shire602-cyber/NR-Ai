@@ -3,8 +3,46 @@
  * Bands, cards, buttons and type come from home/home.css; only page-specific layout lives here.
  * Logical properties only (RTL); reduced motion is respected by Reveal and by the rules below.
  */
+.phase-site .phase-subpage {
+  min-block-size: 0;
+  padding-block: clamp(36px, 6vw, 86px);
+  background:
+    radial-gradient(ellipse at 82% 0%, rgb(11 106 74 / 0.08), transparent 64%),
+    linear-gradient(180deg, #eef3ec 0, var(--phase-paper) min(420px, 100%));
+}
+.phase-site[dir="rtl"] .phase-subpage {
+  background:
+    radial-gradient(ellipse at 18% 0%, rgb(11 106 74 / 0.08), transparent 64%),
+    linear-gradient(180deg, #eef3ec 0, var(--phase-paper) min(420px, 100%));
+}
+.phase-site .phase-subpage h1 {
+  margin-block-start: clamp(14px, 2vw, 24px);
+  max-inline-size: 24ch;
+  font-size: clamp(34px, 5vw, 66px);
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+.phase-site[dir="rtl"] .phase-subpage h1 {
+  letter-spacing: 0;
+  text-wrap: pretty;
+}
+.phase-site .phase-subpage .phase-lead {
+  max-inline-size: 64ch;
+  margin-block-start: clamp(14px, 2vw, 23px);
+  text-wrap: pretty;
+}
+.phase-site .phase-subpage .phase-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--phase-muted);
+  font-size: 14px;
+}
+.phase-site .phase-breadcrumb .phase-textlink {
+  text-underline-offset: 4px;
+}
 .phase-site .phase-subpage.mz-page-head {
-  min-height: 0;
   padding-block-end: clamp(24px, 4vw, 48px);
 }
 
@@ -80,7 +118,10 @@
   overflow-x: auto;
   border: 1px solid var(--mz-line);
   border-radius: var(--mz-radius);
-  background: #fffdf8;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overscroll-behavior-inline: contain;
+  background: var(--mz-paper);
 }
 .phase-site .mz-page-table {
   inline-size: 100%;
@@ -199,7 +240,7 @@
   gap: 18px;
   padding: 0;
   list-style: none;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 }
 .phase-site .mz-page-tool-grid > li {
   display: flex;
@@ -228,12 +269,14 @@
   padding: 14px 16px;
   border-radius: 12px;
   background: #f3f8f5;
-  border: 1px dashed var(--mz-line-light);
+  border: 1px solid var(--mz-line-light);
+  font-variant-numeric: tabular-nums;
 }
 .phase-site .mz-page-preview > div {
   display: flex;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 2px 12px;
   font-size: 15px;
 }
 .phase-site .mz-page-preview dt {
