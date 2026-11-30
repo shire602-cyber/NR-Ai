@@ -210,7 +210,8 @@
 
 @media (max-width: 767px) {
   .table-wrapper,
-  .ui-table-scroll {
+  .ui-table-scroll,
+  :where(div, section)[class*="table"] {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     max-width: 100%;

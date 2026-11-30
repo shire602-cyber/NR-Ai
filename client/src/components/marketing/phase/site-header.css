@@ -1,6 +1,6 @@
 .phase-site .phase-header {
-  background: #f7f8f4;
-  border-block-end-color: #dce6df;
+  background: var(--phase-paper);
+  border-block-end-color: var(--phase-line);
   box-shadow: 0 4px 20px -15px rgb(20 36 30 / 0.3);
 }
 
@@ -32,13 +32,13 @@
 .phase-site .phase-header .phase-lang {
   min-inline-size: 44px;
   padding-inline: 9px;
-  border: 1px solid #dce6df;
+  border: 1px solid var(--phase-line);
   border-radius: 8px;
 }
 
 .phase-site .phase-menu-toggle,
 .phase-site .phase-drawer-head button {
-  border: 1px solid #dce6df;
+  border: 1px solid var(--phase-line);
   border-radius: 8px;
 }
 
@@ -68,9 +68,9 @@
 }
 
 .phase-site .phase-drawer {
-  background: #f7f8f4;
+  background: var(--phase-paper);
   border: 0;
-  border-inline-start: 1px solid #dce6df;
+  border-inline-start: 1px solid var(--phase-line);
   box-shadow: var(--mz-shadow-3);
   overscroll-behavior: contain;
 }
@@ -79,9 +79,9 @@
   position: sticky;
   inset-block-start: 0;
   z-index: 1;
-  background: #f7f8f4;
+  background: var(--phase-paper);
   padding-block: 10px;
-  border-block-end: 1px solid #dce6df;
+  border-block-end: 1px solid var(--phase-line);
 }
 
 .phase-site .phase-drawer-inner {

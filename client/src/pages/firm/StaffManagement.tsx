@@ -280,9 +280,7 @@ export default function StaffManagement() {
             return (
               <Card key={member.id} className="overflow-hidden">
                 {/* Staff row */}
-                <div
-                  className="relative flex items-center justify-between p-4 cursor-pointer hover:bg-muted/30 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring transition-colors"
-                >
+                <div className="relative flex items-center justify-between p-4 hover:bg-muted/30 focus-within:ring-2 focus-within:ring-inset focus-within:ring-ring transition-colors">
                   <div className="flex items-center gap-4">
                     <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center font-semibold text-primary">
                       {member.name.charAt(0).toUpperCase()}

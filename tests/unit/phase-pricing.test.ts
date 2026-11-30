@@ -7,6 +7,11 @@ import {
   PricingPage,
 } from "../../client/src/components/marketing/phase/pages/PricingPage";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
+import { PAID_PLAN_IDS, planPrice } from "@shared/plans";
+
+// Prices come from shared/plans.ts only; the UI groups thousands with a comma in both locales.
+const expected = (cycle: "monthly" | "yearly") =>
+  PAID_PLAN_IDS.map((id) => planPrice(id, cycle).toLocaleString("en-US"));
 
 vi.mock("../../client/src/components/marketing/phase/home/Faq", () => ({ Faq: () => null }));
 vi.mock("../../client/src/components/marketing/phase/home/SwitchStrip", () => ({
@@ -59,9 +64,13 @@ describe.each(["en", "ar"] as const)("active pricing page (%s)", (locale) => {
     };
     const month = locale === "ar" ? "شهريًا" : "a month";
     const year = locale === "ar" ? "في السنة" : "a year";
-    await vi.waitFor(() => amounts(["49", "129", "299"], month));
-    const monthly = container.querySelector<HTMLButtonElement>('[data-testid="billing-cycle-monthly"]')!;
-    const yearly = container.querySelector<HTMLButtonElement>('[data-testid="billing-cycle-yearly"]')!;
+    await vi.waitFor(() => amounts(expected("monthly"), month));
+    const monthly = container.querySelector<HTMLButtonElement>(
+      '[data-testid="billing-cycle-monthly"]'
+    )!;
+    const yearly = container.querySelector<HTMLButtonElement>(
+      '[data-testid="billing-cycle-yearly"]'
+    )!;
 
     await act(async () => {
       monthly.focus();
@@ -73,11 +82,11 @@ describe.each(["en", "ar"] as const)("active pricing page (%s)", (locale) => {
       );
     });
     expect(yearly.getAttribute("aria-checked")).toBe("true");
-    amounts(["468", "1,188", "2,988"], year);
+    amounts(expected("yearly"), year);
 
     await act(async () => monthly.click());
     expect(monthly.getAttribute("aria-checked")).toBe("true");
-    amounts(["49", "129", "299"], month);
+    amounts(expected("monthly"), month);
 
     const scrollRegion = matrix.closest<HTMLElement>('[role="region"]')!;
     expect(scrollRegion.tabIndex).toBe(0);
@@ -89,7 +98,7 @@ describe.each(["en", "ar"] as const)("active pricing page (%s)", (locale) => {
     await loadLocale(locale);
     await act(async () => root.render(createElement(FeatureMatrix, { locale })));
     const starter = container.querySelector('[data-plan="starter"] small')?.textContent;
-    expect(starter).toContain("49");
+    expect(starter).toContain(expected("monthly")[0]);
     expect(starter).toContain(locale === "ar" ? "شهريًا" : "a month");
   });
 });
