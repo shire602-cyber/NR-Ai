@@ -44,12 +44,14 @@ const SECTIONS = {
 async function renderSection(name: keyof typeof SECTIONS, locale: "en" | "ar") {
   const Section = await SECTIONS[name]();
   await act(async () => root.render(createElement(Section, { base: `/${locale}`, locale })));
-  for (
-    let i = 0;
-    i < 20 && name === "Hero" && !container.querySelector('[data-testid="hero-stage"]');
-    i++
-  ) {
-    await flush();
+  if (name === "Hero") {
+    await vi.waitFor(
+      async () => {
+        await flush();
+        expect(container.querySelector('[data-testid="hero-stage"]')).not.toBeNull();
+      },
+      { timeout: 3000 }
+    );
   }
   await flush();
 }
