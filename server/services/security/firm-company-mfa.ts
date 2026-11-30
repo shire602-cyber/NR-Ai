@@ -31,7 +31,7 @@ export function policyCoversFirmStaff(
  */
 export async function firmMfaRequirement(
   companyIds: string[],
-  actor: { id: string; firmRole?: string | null },
+  actor: { id: string; firmRole: string | null },
   exec: Pick<AppDatabase, "execute"> = db
 ) {
   const userId = actor.id;

@@ -95,6 +95,7 @@ describe("T-166 owners_admins policy covers non-member NR firm staff", () => {
         "MFA_ENROLLMENT_REQUIRED"
       );
       expect(firmRoute.status, `${role}: ${firmRoute.text}`).toBe(expected[role]);
+      if (role === "viewer") expect(firmRoute.body?.code, firmRoute.text).toBe("FIRM_READ_ONLY");
       await h.sql("DELETE FROM firm_time_entries WHERE user_id = $1", [actor.user.id]);
     }
     const stranger = await h.createTenant({ name: "T166 Unassigned", firmRole: "firm_admin" });
@@ -104,6 +105,7 @@ describe("T-166 owners_admins policy covers non-member NR firm staff", () => {
     expect(otherFirm.body?.code, otherFirm.text).not.toBe("MFA_ENROLLMENT_REQUIRED");
     // Unassigned: the client is not theirs, so it is a 404 (tenancy), not an MFA block.
     expect(otherFirm.status, otherFirm.text).toBe(404);
+    expect(otherFirm.body?.code, otherFirm.text).toBe("CLIENT_NOT_FOUND");
   });
 
   it("blocks the firm_owner without MFA the same way", async () => {
