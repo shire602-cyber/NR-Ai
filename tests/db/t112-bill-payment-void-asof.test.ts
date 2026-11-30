@@ -70,7 +70,7 @@ async function paidBill(t: Tenant, number: string) {
 
 async function reversalDates(billId: string, paymentId: string) {
   const [row] = await h.sql<{ d: string }>(
-    `SELECT to_char(payment_date, 'YYYY-MM-DD') AS d FROM bill_payments
+    `SELECT to_char(payment_date + interval '4 hours', 'YYYY-MM-DD') AS d FROM bill_payments
       WHERE bill_id = $1 AND kind = 'reversal' AND reverses_payment_id = $2`,
     [billId, paymentId]
   );
@@ -187,9 +187,10 @@ async function voidApplication(t: Tenant, billId: string, paymentId: string) {
   expect(v.status, v.text).toBe(200);
 }
 
+// The column is a UTC wall-clock timestamp; the Dubai day is +4h (settlement's localDateSql).
 async function reversalRowDate(billId: string, paymentId: string) {
   const [row] = await h.sql<{ d: string }>(
-    `SELECT to_char(payment_date, 'YYYY-MM-DD') AS d FROM bill_payments
+    `SELECT to_char(payment_date + interval '4 hours', 'YYYY-MM-DD') AS d FROM bill_payments
       WHERE bill_id = $1 AND kind = 'reversal' AND reverses_payment_id = $2`,
     [billId, paymentId]
   );

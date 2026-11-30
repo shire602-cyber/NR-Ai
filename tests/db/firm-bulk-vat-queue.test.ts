@@ -867,7 +867,12 @@ describe("T-058 firm bulk VAT queue uses computeVat201", () => {
       period: "Q2 2026",
     });
     expect(q.status, q.text).toBe(200);
-    expect(q.body[1].filedByGroup).not.toBeNull();
+    // The route does not order rows (companies are read without ORDER BY): find the member by id.
+    const aRow = (q.body as Array<{ companyId: string; filedByGroup: unknown }>).find(
+      (r) => r.companyId === a
+    );
+    expect(aRow, "row for member A").toBeDefined();
+    expect(aRow!.filedByGroup).not.toBeNull();
     // One read per row (T-100: shared by the attribution and the T-098 double-filing check),
     // independent of the three returns.
     expect(closureCalls.n).toBe(ids.length);
