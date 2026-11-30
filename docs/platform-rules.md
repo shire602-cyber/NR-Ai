@@ -81,7 +81,13 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   payment id, dated like the GL reversal) offsets it, so as-of aging ties to GL 1040. `payment_reversal`
   is a reserved method (`recordInvoicePayment` refuses it). Sums over `invoice_payments` need no
   change; every reader that asks "does a receipt exist" (VAT tax point, relief recovery, repair
-  finders) must filter with `liveReceiptSql` from `server/reporting/settlement.ts`.
+  finders, the e-invoice cash-sale payment means, T-124) must filter with `liveReceiptSql` from
+  `server/reporting/settlement.ts`. T-124: a payment whose journal was already reversed elsewhere
+  also gets its row kept plus a reversal row dated like that existing reversal entry. The same-day
+  delete stays (payment and reversal on one day net to zero on every date) as does delete for a
+  payment with no journal (nothing in the GL). Read APIs mark `voided` / `reversesPaymentId`
+  (`server/services/payment-reversal-markers.ts`; docs/api/README.md). Migration-factory batch
+  reversal and tie-out ignore reversal rows of the batch's own payments.
 - Payroll lives in `server/services/payroll/` (`runs.ts` state machine calculate → approve → pay
   with kernel accrual/payment entries and unapprove/unpay reversals, `settlement.ts` final
   settlement, `wps.ts` + `server/services/wps-sif.service.ts` SIF generation/pre-validation,
