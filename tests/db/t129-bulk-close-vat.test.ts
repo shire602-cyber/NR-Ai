@@ -304,6 +304,34 @@ describe("T-129 bulk close VAT readiness", () => {
     expect(row.readyToClose).toBe(true);
   });
 
+  it("a non-registered non-member with its own draft return in the window is blocked", async () => {
+    const owner = await h.createTenant({ name: "T162 NonReg Draft Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T162 NonReg Draft Return");
+    await h.sql(`UPDATE companies SET tax_registration_type = 'Non-registered' WHERE id = $1`, [
+      id,
+    ]);
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, '2026-07-01', '2026-09-30', '2026-09-30', 'draft', $2)`,
+      [id, owner.user.id]
+    );
+    const row = await closeRow(owner, id);
+    expect(row.checks.vatState).toBe("not_prepared");
+    expect(row.issues).toContain("VAT return not prepared");
+    expect(row.readyToClose).toBe(false);
+  });
+
+  it("a non-registered non-member with a TRN on the row and no returns stays not applicable", async () => {
+    const owner = await h.createTenant({ name: "T162 NonReg NoRet Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T162 NonReg No Returns");
+    await h.sql(`UPDATE companies SET tax_registration_type = 'Non-registered' WHERE id = $1`, [
+      id,
+    ]);
+    const row = await closeRow(owner, id);
+    expect(row.checks.vatState).toBe("not_applicable");
+    expect(row.issues).not.toContain("VAT return not prepared");
+  });
+
   it("heuristic: with no group-carried period, a member's own prepared return decides (own stagger)", async () => {
     const owner = await h.createTenant({ name: "T129 Joined Firm", firmRole: "firm_owner" });
     const rep = await firmClient(owner, "T129 Rep Joined");

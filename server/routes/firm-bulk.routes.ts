@@ -878,7 +878,8 @@ router.post(
           let groupEvidence = false;
           for (const vp of periods) {
             const win = { from: vp.start, to: vp.end };
-            if (prepared(await returnStatusForPeriod(company.id, win))) {
+            const ownStatus = await returnStatusForPeriod(company.id, win);
+            if (prepared(ownStatus)) {
               evidence = true;
               continue;
             }
@@ -887,7 +888,13 @@ router.post(
               win,
               await closuresFor(company.id, win)
             );
-            if (!registered && !member && !partial && !covering) continue;
+            // An own active return that is not prepared (a draft) blocks whatever the registration
+            // type: a deregistered company whose final return is still a draft must not close as
+            // ready. A non-registered company with no return record, even with a TRN on the row,
+            // stays not_applicable: with nothing started there is no return to block on, and
+            // isVatRegistered deliberately keys on the registration type alone.
+            const ownUnprepared = ownStatus !== undefined;
+            if (!registered && !member && !partial && !covering && !ownUnprepared) continue;
             let byGroup = !!covering && covering.length > 0;
             let hidden = false;
             for (const r of covering ?? []) {
