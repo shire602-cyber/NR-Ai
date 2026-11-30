@@ -9,7 +9,7 @@
  * Fixture (all dated last month unless noted): each client has one paid invoice P (1,000 + 5%
  * VAT) and one overdue unpaid invoice O (400 + VAT); the AED client also has invoice N (200, 45
  * days ago) and a fully credited invoice B (400, credit note issued last month; nets to 0).
- * Receipts: 100 + 5 VAT each. USD client: 1 USD = 3.6725 AED. JPY client: no rate to AED.
+ * Receipts: 100 + 5 VAT each, in the client's own base currency. USD client: 1 USD = 3.6725 AED. JPY client: no rate to AED.
  */
 import { expect, it } from "vitest";
 import { useHarness, type Tenant } from "./harness";
@@ -75,8 +75,13 @@ async function build() {
     if (id === aed) await h.sql(`UPDATE invoices SET status = 'overdue' WHERE id = $1`, [o]);
     await h.sql(
       `INSERT INTO receipts (company_id, amount, vat_amount, currency, posted, uploaded_by, created_at)
-       VALUES ($1, 100, 5, 'AED', true, $2, $3::timestamp)`,
-      [id, owner.user.id, `${lastMonth(15)}T09:00:00Z`]
+       VALUES ($1, 100, 5, $4, true, $2, $3::timestamp)`,
+      [
+        id,
+        owner.user.id,
+        `${lastMonth(15)}T09:00:00Z`,
+        id === usd ? "USD" : id === jpy ? "JPY" : "AED",
+      ]
     );
   }
   // N: dated 45 days ago, default due date: a second overdue invoice for the AED client.
@@ -232,4 +237,27 @@ it("T-137: the 90-day revenue window ends today, so a post-dated journal is not 
   const row = (vo.body.clients as Row[]).find((c) => c.companyId === aed)!;
   // Still the 1,600 of the fixture: the 700 invoice is dated in the future.
   expect(row.money.revenue90d).toBeCloseTo(1600, 2);
+});
+
+it("T-145: a foreign receipt with no rate makes expenses unknown, not its face value", async () => {
+  const { owner, aed } = await setup();
+  // The receipt route stores rate 1 and base amount 0 when no rate was found.
+  const [r] = await h.sql(
+    `INSERT INTO receipts (company_id, amount, vat_amount, currency, exchange_rate, base_currency_amount,
+                           posted, uploaded_by, created_at)
+     VALUES ($1, 5000, 0, 'EUR', 1, 0, true, $2, $3::timestamp) RETURNING id`,
+    [aed, owner.user.id, `${lastMonth(16)}T09:00:00Z`]
+  );
+  try {
+    const vo = await owner.as.get("/api/firm/value-ops");
+    expect(vo.status, vo.text).toBe(200);
+    const row = (vo.body.clients as Row[]).find((c) => c.companyId === aed)!;
+    expect(row.money.expenses90d).toBeNull();
+    expect(row.money.net90d).toBeNull();
+  } finally {
+    await h.sql(`DELETE FROM receipts WHERE id = $1`, [r.id]);
+  }
+  const after = await owner.as.get("/api/firm/value-ops");
+  const back = (after.body.clients as Row[]).find((c) => c.companyId === aed)!;
+  expect(back.money.expenses90d).toBeCloseTo(105, 2);
 });

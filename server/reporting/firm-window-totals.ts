@@ -14,6 +14,11 @@ export interface CompanyWindowTotal {
   baseCurrency: string;
   /** Base-currency fils. */
   fils: number;
+  /**
+   * Documents in a currency other than the base with no resolved booking rate (stored rate 1,
+   * base amount 0). Their face value is not a base amount, so the total is unknown when > 0.
+   */
+  unresolvedCount: number;
 }
 
 export interface TotalsWindow {
@@ -30,6 +35,7 @@ function toMap(rows: Array<Record<string, string>>): Map<string, CompanyWindowTo
       companyId: String(r.company_id),
       baseCurrency: String(r.base_currency || "AED"),
       fils: Number(r.total_fils),
+      unresolvedCount: Number(r.unresolved_count ?? 0),
     });
   }
   return out;
@@ -47,7 +53,11 @@ export async function receiptTotalsByCompany(
             COALESCE(SUM(${documentAmountBaseFilsSql(
               "COALESCE(r.amount, 0) + COALESCE(r.vat_amount, 0)",
               "r"
-            )}), 0)::text AS total_fils
+            )}), 0)::text AS total_fils,
+            COUNT(*) FILTER (WHERE COALESCE(r.currency, co.base_currency) <> co.base_currency
+                               AND COALESCE(r.base_currency_amount, 0) = 0
+                               AND COALESCE(NULLIF(r.exchange_rate, 0), 1) = 1
+                               AND COALESCE(r.amount, 0) + COALESCE(r.vat_amount, 0) <> 0)::text AS unresolved_count
        FROM receipts r
        JOIN companies co ON co.id = r.company_id
       WHERE r.company_id = ANY($1::uuid[])
