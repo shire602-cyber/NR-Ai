@@ -466,7 +466,7 @@ router.post(
       if (!lookup) {
         lookup = (async () => {
           if (!accessible.has(id)) return undefined;
-          if (req.user!.isAdmin !== true && (await firmMfaRequirement([id], req.user!.id))) {
+          if (req.user!.isAdmin !== true && (await firmMfaRequirement([id], req.user!))) {
             return undefined;
           }
           const [c] = await db
@@ -746,7 +746,7 @@ router.post(
       if (!r) {
         r = (async () =>
           accessible.has(id) &&
-          (req.user!.isAdmin === true || !(await firmMfaRequirement([id], req.user!.id))))();
+          (req.user!.isAdmin === true || !(await firmMfaRequirement([id], req.user!))))();
         mayUse.set(id, r);
       }
       return r;
