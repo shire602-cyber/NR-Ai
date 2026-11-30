@@ -39,7 +39,9 @@ try {
   const [company] = await api("GET", "/api/companies");
   const companyId = company.id;
   await db.query(
-    "UPDATE companies SET onboarding_completed = true, trn_vat_number = '100123456700003', emirate = 'dubai' WHERE id = $1",
+    // created_at is moved back so earlier VAT periods apply to the books (a brand-new company
+    // has none: server/services/vat-applicability.ts).
+    "UPDATE companies SET onboarding_completed = true, trn_vat_number = '100123456700003', emirate = 'dubai', created_at = now() - interval '400 days' WHERE id = $1",
     [companyId]
   );
   const {
@@ -82,7 +84,25 @@ try {
       localStorage.setItem("muhasib_active_company_id", id);
     }, companyId);
     const page = await context.newPage();
+    // A freshly started dev server compiles the app on the first page load (CI starts a second
+    // server for this script), so allow far more than Playwright's 30 s default.
+    page.setDefaultTimeout(180_000);
+    const browserLog = [];
+    page.on("console", (message) => browserLog.push(`${message.type()}: ${message.text()}`));
+    page.on("pageerror", (error) => browserLog.push(`pageerror: ${error.message}`));
+    page.on("response", (response) => {
+      if (response.status() >= 400) browserLog.push(`${response.status()} ${response.url()}`);
+    });
     await page.goto(new URL("/login", base).href);
+    await page
+      .getByTestId("input-email")
+      .waitFor({ timeout: 60_000 })
+      .catch(async (error) => {
+        // Leave evidence in the CI log: where the page ended up and what it printed.
+        console.error(`Login form missing at ${page.url()}\n${browserLog.slice(-20).join("\n")}`);
+        console.error((await page.locator("body").innerText()).slice(0, 800));
+        throw error;
+      });
     await page.getByTestId("input-email").fill(email);
     await page.getByTestId("input-password").fill(FAKE_PASSWORD);
     await page.getByTestId("button-login").click();

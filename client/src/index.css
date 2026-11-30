@@ -766,12 +766,6 @@ html[data-surface="app"].dark {
     min-height: 0;
     overflow: hidden;
   }
-  .shell-fade-in {
-    animation: shell-fade-in 150ms ease-out both;
-  }
-  .shell-sheet-up {
-    animation: shell-sheet-up 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
 
   /* Hairline-divided list surface */
   .divide-hairline > * + * {
@@ -941,24 +935,6 @@ html[data-surface="app"].dark {
     to {
       grid-template-rows: 1fr;
       opacity: 1;
-    }
-  }
-
-  @keyframes shell-fade-in {
-    from {
-      opacity: 0;
-    }
-    to {
-      opacity: 1;
-    }
-  }
-
-  @keyframes shell-sheet-up {
-    from {
-      transform: translateY(100%);
-    }
-    to {
-      transform: none;
     }
   }
 
@@ -1391,6 +1367,14 @@ html[data-surface="app"].dark {
   }
   .stagger-in > *:nth-child(n + 6) {
     animation-delay: 300ms;
+  }
+
+  /* A load-error state (ErrorState, role="alert") is not page content rising in: it appears when
+     a query fails, usually while the entrance above is still running, and a half-faded message
+     reads as low contrast to a scanner (axe color-contrast 4.35 measured at 520 ms in). Show it
+     at full strength at once. */
+  .stagger-in > [role="alert"] {
+    animation: none;
   }
 
   /* Slow drift for decorative orbs. */

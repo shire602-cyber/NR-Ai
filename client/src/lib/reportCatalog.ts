@@ -2047,7 +2047,9 @@ export const reportCatalog: ReportCatalogItem[] = [
     name: "Management Roll-up",
     category: "Management",
     status: "live",
-    dataBasis: "snapshot_proxy",
+    // Posted ledger: per-entity /api/companies/:id/reports/pl and /reports/balance-sheet
+    // (server/reporting) and the group /api/company-groups/:id/consolidated-statements engine.
+    dataBasis: "ledger",
     personas: ["accountant"],
     comparison: "Multi-entity roll-up",
     automation: "Review flags",

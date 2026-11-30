@@ -569,15 +569,22 @@ export async function generateObligations(
       ]
     );
   }
-  // Rows generated earlier for this year from settings that changed (e.g. a
-  // new licence expiry) no longer apply.
+  // Rows generated earlier for this year from settings that changed (e.g. a new licence expiry or
+  // a changed VAT stagger) no longer apply. Untouched ones are deleted. A row a user has acted on
+  // (marked not applicable, completed, or linked to a document requirement) is kept as history:
+  // its note lives only in audit_logs. Dismissed and completed rows are inert in every live read
+  // (never overdue, upcoming, next-open, counted or reminded), so they stay out of the way at
+  // any date. Only manual rows carry a requirement link, so that clause never keeps an open
+  // generated row.
   const keys = specs.map((s) => s.key);
   const removed = await pool.query(
     `DELETE FROM compliance_calendar
       WHERE company_id = $1 AND source = 'generated'
         AND EXTRACT(YEAR FROM event_date) = $2
         AND NOT (obligation_key = ANY($3::text[]))
-        AND obligation_type = ANY($4::text[])`,
+        AND obligation_type = ANY($4::text[])
+        AND status NOT IN ('dismissed', 'completed')
+        AND linked_requirement_id IS NULL`,
     [companyId, year, keys, REMOVABLE_TYPES]
   );
   return { year, generated: specs.length, removed: removed.rowCount ?? 0 };

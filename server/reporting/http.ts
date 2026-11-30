@@ -3,9 +3,10 @@
  * headers for legacy aliases (R12-05) and xlsx/csv output with numeric cells
  * (R11-10).
  */
-import type { Request, Response } from "express";
+import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { storage } from "../storage";
 import { DomainError } from "../errors";
+import { zUuid } from "../../shared/validators/primitives";
 import { csvCell } from "../../shared/csv";
 import { buildGenericWorkbook, type GenericExportSheet } from "../services/excel-export.service";
 
@@ -15,6 +16,28 @@ export async function assertReportAccess(req: Request, companyId: string): Promi
   const ok = await storage.hasCompanyAccess(userId, companyId);
   if (!ok) throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
 }
+
+/**
+ * Route guard for report output that requirePermission alone leaves open (it lets platform admins
+ * and every NR firm role through). Runs before requirePermission: a company the caller cannot
+ * reach through storage.hasCompanyAccess (membership, or an NR firm_owner / assigned firm_admin)
+ * answers the same 404 as a company that does not exist (T-113).
+ */
+export const requireReportCompanyScope: RequestHandler = (
+  req: Request,
+  _res: Response,
+  next: NextFunction
+) => {
+  (async () => {
+    const userId = req.user?.id;
+    if (!userId) throw new DomainError("UNAUTHORIZED", 401);
+    const companyId = req.params.companyId;
+    const ok =
+      zUuid.safeParse(companyId).success && (await storage.hasCompanyAccess(userId, companyId));
+    if (!ok) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
+    next();
+  })().catch(next);
+};
 
 /** Mark a legacy alias as deprecated and point at the canonical route. */
 export function deprecate(res: Response, successor: string): void {

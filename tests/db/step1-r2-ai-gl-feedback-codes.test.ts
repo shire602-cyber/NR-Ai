@@ -14,7 +14,7 @@ describe("[R2] ai-gl feedback outcomes carry codes", () => {
     const base = `/api/companies/${a.company.id}/ai-gl/queue`;
 
     const missing = await a.as.post(`${base}/00000000-0000-4000-8000-000000000000/accept`, {});
-    expect(missing.status).toBe(400);
+    expect(missing.status).toBe(404);
     expect(missing.body.code).toBe("QUEUE_ITEM_NOT_FOUND");
 
     const id = await insertRow(

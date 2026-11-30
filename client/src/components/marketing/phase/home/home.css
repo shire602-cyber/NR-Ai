@@ -402,16 +402,6 @@
   gap: 12px 18px;
   margin-block-start: 30px;
 }
-.phase-site .mz-hero-primary {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
-}
-.phase-site .mz-hero-primary small {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--mz-fg-muted);
-}
 .phase-site .mz-hero-visual {
   margin: clamp(36px, 5vw, 64px) 0 0;
   max-inline-size: 1120px;

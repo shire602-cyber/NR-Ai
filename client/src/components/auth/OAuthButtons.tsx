@@ -30,7 +30,10 @@ function safeNextPath(): string {
   return "/dashboard";
 }
 
-export function OAuthButtons({ nextPath }: { nextPath?: string } = {}) {
+export function OAuthButtons({
+  nextPath,
+  referralCode,
+}: { nextPath?: string; referralCode?: string } = {}) {
   const { t, locale } = useTranslation();
   const [pendingProvider, setPendingProvider] = useState<OAuthProvider | null>(null);
   const [providers, setProviders] = useState<OAuthProviderInfo[]>([]);
@@ -64,8 +67,12 @@ export function OAuthButtons({ nextPath }: { nextPath?: string } = {}) {
   const startOAuth = (provider: OAuthProvider) => {
     setPendingProvider(provider);
     const next = encodeURIComponent(nextPath ?? safeNextPath());
+    // T-046: the sign-up referral code rides the stored OAuth state; the server validates it.
+    const ref = referralCode ? `&ref=${encodeURIComponent(referralCode)}` : "";
     window.location.assign(
-      apiUrl(`/api/auth/oauth/${provider}/start?next=${next}${locale === "ar" ? "&locale=ar" : ""}`)
+      apiUrl(
+        `/api/auth/oauth/${provider}/start?next=${next}${locale === "ar" ? "&locale=ar" : ""}${ref}`
+      )
     );
   };
 

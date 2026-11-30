@@ -113,11 +113,17 @@ export function PageHeader({
         >
           {title}
         </h1>
-        {description && (
-          <p className="mt-2 max-w-prose text-body text-muted-foreground text-pretty">
-            {description}
-          </p>
-        )}
+        {description &&
+          (typeof description === "string" || typeof description === "number" ? (
+            <p className="mt-2 max-w-prose text-body text-muted-foreground text-pretty">
+              {description}
+            </p>
+          ) : (
+            // A node may hold block content (Badge is a <div>); <p> would be invalid nesting.
+            <div className="mt-2 max-w-prose text-body text-muted-foreground text-pretty">
+              {description}
+            </div>
+          ))}
       </div>
       {hasActions && (
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">

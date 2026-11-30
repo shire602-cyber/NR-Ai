@@ -1,5 +1,6 @@
 import { formatAedText } from "@/lib/format";
 import { localizeFirmText } from "@shared/server-copy";
+import { summariseVatQueue } from "@shared/vat-queue-totals";
 import { T } from "@/components/layout/T";
 import { useTranslation, translateNow, formatMessage } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
@@ -88,10 +89,23 @@ interface VatQueueEntry {
   companyName: string;
   trn: string;
   period: string;
-  totalSales: number;
-  totalPurchases: number;
-  vatPayable: number;
+  periodFrom?: string;
+  periodTo?: string;
+  vatGroupMember?: boolean;
+  groupRepresentative?: boolean;
+  partialGroupCoverage?: boolean;
+  doubleFiling?: boolean;
+  filedByGroup?: {
+    companyId: string | null;
+    companyName: string | null;
+    status: string | null;
+  } | null;
+  totalSales: number | null;
+  totalPurchases: number | null;
+  vatPayable: number | null;
   status: string;
+  complete?: boolean;
+  issues?: string[];
 }
 
 interface BulkInvoiceResult {
@@ -140,6 +154,10 @@ function VatStatusBadge({ status }: { status: string }) {
       label: t["firmOps.bulkVatPendingReview"],
       cls: "bg-info-subtle text-info border-info/30",
     },
+    ready: {
+      label: t["firmOps.bulkVatReady"],
+      cls: "bg-info-subtle text-info border-info/30",
+    },
     submitted: {
       label: t["firmOps.bulkVatSubmitted"],
       cls: "bg-warning-subtle text-warning border-warning/30",
@@ -155,6 +173,34 @@ function VatStatusBadge({ status }: { status: string }) {
   };
   const { label, cls } = map[status] ?? map.draft;
   return <Badge className={cls}>{label}</Badge>;
+}
+
+/**
+ * Status of a VAT queue row. A VAT group member whose group return is filed on the representative
+ * shows "filed by group" with the representative's name and its status for the same period (never
+ * the member's own "not started").
+ */
+export function VatQueueStatusCell({
+  entry,
+}: {
+  entry: Pick<VatQueueEntry, "status" | "filedByGroup">;
+}) {
+  const { t } = useTranslation();
+  const group = entry.filedByGroup;
+  if (!group) return <VatStatusBadge status={entry.status} />;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Badge className="bg-info-subtle text-info border-info/30">
+        {t["pages.vatQueueFiledByGroup"]}
+      </Badge>
+      {group.companyName !== null && (
+        <span className="text-xs text-muted-foreground">
+          {formatMessage(t["pages.vatQueueFiledByGroupOn"], { name: group.companyName })}
+        </span>
+      )}
+      {group.status !== null && <VatStatusBadge status={group.status} />}
+    </div>
+  );
 }
 
 function CheckItem({ ok, label }: { ok: boolean; label: string }) {
@@ -444,7 +490,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
     }
   };
 
-  const totalVatPayable = queue.reduce((s, e) => s + e.vatPayable, 0);
+  const { totalVatPayable, totalVatRefund, leftOut, groupExcluded } = summariseVatQueue(queue);
 
   return (
     <div className="space-y-6">
@@ -456,6 +502,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
           <p className="text-sm text-muted-foreground mt-1">
             {t["bulkOperations.reviewVatPeriodDataAcross"]}
           </p>
+          <p className="text-xs text-muted-foreground mt-1">{t["pages.vatQueuePeriodHint"]}</p>
         </div>
         <Button onClick={prepareAll} disabled={isLoading}>
           {isLoading ? (
@@ -484,6 +531,23 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                   <T k="pages.totalVatPayable" />
                 </p>
                 <p className="text-2xl font-bold mt-1">{formatAed(totalVatPayable)}</p>
+                {totalVatRefund > 0 && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {t["pages.vatQueueRefundTotal"]}: {formatAed(totalVatRefund)}
+                  </p>
+                )}
+                {groupExcluded > 0 && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {formatMessage(translateNow("pages.vatQueueGroupExcluded"), {
+                      count: groupExcluded,
+                    })}
+                  </p>
+                )}
+                {leftOut > 0 && (
+                  <p className="text-xs text-destructive mt-1">
+                    {formatMessage(translateNow("pages.vatQueueLeftOut"), { count: leftOut })}
+                  </p>
+                )}
               </CardContent>
             </Card>
             <Card>
@@ -532,14 +596,62 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                         <TableCell className="text-muted-foreground tabular-nums text-sm">
                           {entry.trn}
                         </TableCell>
-                        <TableCell>{entry.period}</TableCell>
-                        <TableCell data-numeric>{formatAed(entry.totalSales)}</TableCell>
-                        <TableCell data-numeric>{formatAed(entry.totalPurchases)}</TableCell>
+                        <TableCell>
+                          {entry.period}
+                          {entry.periodFrom && entry.periodTo && (
+                            <div className="text-xs text-muted-foreground tabular-nums" dir="ltr">
+                              {entry.periodFrom} - {entry.periodTo}
+                            </div>
+                          )}
+                          {entry.vatGroupMember && (
+                            <div className="text-xs font-medium text-warning">
+                              {entry.groupRepresentative
+                                ? t["pages.vatQueueGroupRepresentative"]
+                                : t["pages.vatQueueGroupMember"]}
+                            </div>
+                          )}
+                          {entry.doubleFiling && (
+                            <div className="text-xs font-medium text-destructive">
+                              {t["pages.vatQueueDoubleFiling"]}
+                            </div>
+                          )}
+                          {entry.partialGroupCoverage && (
+                            <div className="text-xs font-medium text-warning">
+                              {t["pages.vatQueuePartialGroup"]}
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell data-numeric>
+                          {entry.totalSales === null ? "-" : formatAed(entry.totalSales)}
+                        </TableCell>
+                        <TableCell data-numeric>
+                          {entry.totalPurchases === null ? "-" : formatAed(entry.totalPurchases)}
+                        </TableCell>
                         <TableCell data-numeric className=" font-semibold">
-                          {formatAed(entry.vatPayable)}
+                          {entry.vatPayable === null ? "-" : formatAed(entry.vatPayable)}
+                          {entry.vatPayable !== null &&
+                            entry.vatPayable < 0 &&
+                            entry.complete !== false && (
+                              <div className="text-xs font-normal text-muted-foreground">
+                                {t["compliance.vatFlow.box14Refund"]}
+                              </div>
+                            )}
+                          {entry.complete === false && (
+                            <div
+                              className="text-xs font-normal text-destructive"
+                              title={(entry.issues ?? []).join(", ")}
+                            >
+                              {t["pages.vatQueueIncomplete"]}
+                              {entry.issues && entry.issues.length > 0 && (
+                                <span className="block tabular-nums">
+                                  {entry.issues.join(", ")}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell>
-                          <VatStatusBadge status={entry.status} />
+                          <VatQueueStatusCell entry={entry} />
                         </TableCell>
                       </TableRow>
                     ))}

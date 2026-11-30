@@ -8,7 +8,7 @@ import { createLogger } from "./config/logger";
 import { closePool, ensureCriticalSchema, runMigrations } from "./db";
 import { backfillPlaintextSecrets } from "./services/secret-backfill";
 
-validateEnv();
+validateEnv({ scope: "migrate" });
 
 const log = createLogger("migrate");
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
