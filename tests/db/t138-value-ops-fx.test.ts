@@ -11,16 +11,28 @@
  * days ago) and a fully credited invoice B (400, credit note issued last month; nets to 0).
  * Receipts: 100 + 5 VAT each, in the client's own base currency. USD client: 1 USD = 3.6725 AED. JPY client: no rate to AED.
  */
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { uaeToday } from "../../shared/uae-date";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 
+// The CFO pack and the value-ops lanes work on the Dubai calendar month. Freeze `Date` (timers and
+// Postgres stay real) at the first minutes of a Dubai month, when the UTC date is still the
+// previous month (the case that broke on 2026-12-01). T138_NOW overrides it to check other
+// moments (mid-month, a quarter start such as 2027-01-01T08:00:00Z).
+const NOW = new Date(process.env.T138_NOW ?? "2026-12-01T00:30:00+04:00");
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
+
+/** Day `day` of the previous Dubai calendar month. */
 const lastMonth = (day: number) => {
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, day))
-    .toISOString()
-    .slice(0, 10);
+  const [y, m] = uaeToday(NOW).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 2, day)).toISOString().slice(0, 10);
 };
 
 async function newClient(t: Tenant, name: string): Promise<string> {
@@ -85,7 +97,7 @@ async function build() {
     );
   }
   // N: dated 45 days ago, default due date: a second overdue invoice for the AED client.
-  const fortyFiveAgo = new Date(Date.now() - 45 * 86_400_000).toISOString().slice(0, 10);
+  const fortyFiveAgo = uaeToday(new Date(NOW.getTime() - 45 * 86_400_000));
   await sentInvoice(owner, aed, 200, { date: fortyFiveAgo });
   const b = await sentInvoice(owner, aed, 400);
   const cn = await owner.as.post(`/api/companies/${aed}/credit-notes`, {
@@ -100,8 +112,8 @@ async function build() {
   await h.sql(`UPDATE companies SET base_currency = 'JPY' WHERE id = $1`, [jpy]);
   await h.sql(
     `INSERT INTO exchange_rates (company_id, base_currency, target_currency, rate_type, rate, date)
-     VALUES ($1, 'USD', 'AED', 'spot', 3.6725, now() AT TIME ZONE 'UTC')`,
-    [usd]
+     VALUES ($1, 'USD', 'AED', 'spot', 3.6725, $2::timestamp)`,
+    [usd, lastMonth(1)]
   );
   return { owner, aed, usd, jpy };
 }
