@@ -668,13 +668,23 @@ export async function reverseInvoicePayment(
             date: journalEntries.date,
             status: journalEntries.status,
             reversedBy: journalEntries.reversedByEntryId,
+            entryKind: journalEntries.entryKind,
+            reversedEntryId: journalEntries.reversedEntryId,
           })
           .from(journalEntries)
           .where(
             and(eq(journalEntries.id, je.reversedBy), eq(journalEntries.companyId, input.companyId))
-          );
-        // The existing reversal must itself stand; otherwise the books need a human look.
-        if (!existing || existing.status !== "posted" || existing.reversedBy) {
+          )
+          .for("update");
+        // The existing reversal must really reverse this payment's journal and itself stand;
+        // otherwise (a corrupted link, a reversed reversal) the books need a human look.
+        if (
+          !existing ||
+          existing.status !== "posted" ||
+          existing.reversedBy ||
+          existing.entryKind !== "reversal" ||
+          existing.reversedEntryId !== payment.journalEntryId
+        ) {
           throw reversalReviewRequired();
         }
         alreadyReversed = {
@@ -715,7 +725,12 @@ export async function reverseInvoicePayment(
         id: payment.id,
       });
       if (has("vat.undoReliefRecoveryOnPayment")) {
-        let paymentReversalDate = input.date || uaeToday(payment.date);
+        // The GL reversal already exists and cannot move, so an explicit input.date cannot be
+        // honoured for it: the settlement reversal row already ignores it, and the relief recovery
+        // follows the same day (explicit date or not), keeping both in one VAT period. Refusing a
+        // different date would block a void for a date nothing else in this path honours.
+        const reliefDate = alreadyReversed ? uaeToday(alreadyReversed.reversal.date) : input.date;
+        let paymentReversalDate = reliefDate || uaeToday(payment.date);
         if (!input.date && journalToReverse) {
           const originalDate = journalToReverse.date;
           const resolvedDate = await resolveUndatedReversalDate(tx, {
@@ -724,9 +739,6 @@ export async function reverseInvoicePayment(
           });
           paymentReversalDate = uaeToday(resolvedDate);
           if (resolvedDate.getTime() !== originalDate.getTime()) postingDate = resolvedDate;
-        } else if (!input.date && alreadyReversed) {
-          // Relief recovery lands in the same VAT period as the settlement reversal row.
-          paymentReversalDate = uaeToday(alreadyReversed.reversal.date);
         }
         await resolve<typeof undoReliefRecoveryOnPayment>("vat.undoReliefRecoveryOnPayment")({
           companyId: input.companyId,
@@ -734,7 +746,7 @@ export async function reverseInvoicePayment(
           paymentId: payment.id,
           actorId: input.actorId,
           reason: input.reason,
-          date: input.date,
+          date: reliefDate,
           paymentReversalDate,
           tx,
         });
