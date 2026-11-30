@@ -180,12 +180,18 @@ async function checkEncodedPage(locale, encoded, canonical) {
 async function checkHomeAlignment(locale) {
   const screenshotDir = process.env.DESIGN_SCREENSHOT_DIR;
   if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
-  for (const width of [320, 390, 768, 1190, 1200, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
+  for (const width of [320, 390, 768, 1190, 1191, 1200, 1440]) {
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
     const layout = await page.evaluate(async () => {
       await document.fonts.ready;
       const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
       const header = rect(".phase-header-inner");
+      const controls = [
+        ...document.querySelectorAll(".phase-header-inner a, .phase-header-inner button"),
+      ]
+        .map((element) => element.getBoundingClientRect())
+        .filter((box) => box.width > 0 && box.height > 0)
+        .sort((a, b) => a.left - b.left);
       const hero = rect(".mz-hero > .phase-wrap");
       const footer = rect(".mz-foot-wrap");
       const tabStrip = document.querySelector(".mz-tour-tabs");
@@ -195,6 +201,12 @@ async function checkHomeAlignment(locale) {
       const trial = rect('[data-testid="button-hero-start"]');
       const sample = rect('.mz-hero a[href="/demo"]');
       return {
+        headerFits: controls.every(
+          (box, index) =>
+            box.left >= header.left - 1 &&
+            box.right <= header.right + 1 &&
+            (index === 0 || box.left >= controls[index - 1].right - 1)
+        ),
         gutterDelta: Math.max(
           Math.abs(header.left - hero.left),
           Math.abs(header.right - hero.right),
@@ -214,6 +226,7 @@ async function checkHomeAlignment(locale) {
     });
     const label = `${locale} homepage at ${width}px`;
     assert.ok(layout.gutterDelta <= 1, `${label} gutters differ by ${layout.gutterDelta}px`);
+    assert.ok(layout.headerFits, `${label} has overlapping or clipped navigation controls`);
     assert.ok(layout.reflows, `${label} overflows`);
     if (width === 320) {
       assert.ok(
@@ -224,7 +237,7 @@ async function checkHomeAlignment(locale) {
     assert.ok(layout.footerGrid, `${label} footer lost its grid`);
     assert.ok(layout.tourFits, `${label} tour actions extend outside the tab strip`);
     assert.ok(width >= 1200 ? layout.sideBySide : layout.stacked, `${label} hero layout`);
-    if (screenshotDir && [390, 768, 1440].includes(width)) {
+    if (screenshotDir && [320, 390, 768, 1440].includes(width)) {
       await page.screenshot({
         path: join(screenshotDir, `home-${locale}-${width}.png`),
         animations: "disabled",
