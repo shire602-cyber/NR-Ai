@@ -610,6 +610,7 @@ export async function reverseInvoicePayment(
     }
 
     let journalToReverse: { id: string; date: Date } | undefined;
+    let alreadyReversed: { originalDate: Date; reversal: { id: string; date: Date } } | undefined;
     if (payment.journalEntryId) {
       const [je] = await tx
         .select({
@@ -658,6 +659,28 @@ export async function reverseInvoicePayment(
           return { reversed: false, invoice: null };
         }
         journalToReverse = { id: payment.journalEntryId, date: je.date };
+      } else if (je.reversedBy) {
+        // T-124: the GL already carries the reversal (bank unmatch, repair). The settlement row
+        // must be dated like that entry, or as-of aging between the two dates disagrees with GL 1040.
+        const [existing] = await tx
+          .select({
+            id: journalEntries.id,
+            date: journalEntries.date,
+            status: journalEntries.status,
+            reversedBy: journalEntries.reversedByEntryId,
+          })
+          .from(journalEntries)
+          .where(
+            and(eq(journalEntries.id, je.reversedBy), eq(journalEntries.companyId, input.companyId))
+          );
+        // The existing reversal must itself stand; otherwise the books need a human look.
+        if (!existing || existing.status !== "posted" || existing.reversedBy) {
+          throw reversalReviewRequired();
+        }
+        alreadyReversed = {
+          originalDate: je.date,
+          reversal: { id: existing.id, date: new Date(existing.date) },
+        };
       }
     }
     // F07: an overpayment parked its excess in a customer credit (2055). Reversing the receipt
@@ -701,6 +724,9 @@ export async function reverseInvoicePayment(
           });
           paymentReversalDate = uaeToday(resolvedDate);
           if (resolvedDate.getTime() !== originalDate.getTime()) postingDate = resolvedDate;
+        } else if (!input.date && alreadyReversed) {
+          // Relief recovery lands in the same VAT period as the settlement reversal row.
+          paymentReversalDate = uaeToday(alreadyReversed.reversal.date);
         }
         await resolve<typeof undoReliefRecoveryOnPayment>("vat.undoReliefRecoveryOnPayment")({
           companyId: input.companyId,
@@ -741,10 +767,12 @@ export async function reverseInvoicePayment(
     }
     // Compare with the day the GL carried the payment (its journal), not the row's own date:
     // legacy or imported rows can differ.
+    const settlementReversal = reversalEntry ?? alreadyReversed?.reversal;
+    const originalJournalDate = journalToReverse?.date ?? alreadyReversed?.originalDate;
     if (
-      reversalEntry &&
-      journalToReverse &&
-      uaeToday(reversalEntry.date) !== uaeToday(journalToReverse.date)
+      settlementReversal &&
+      originalJournalDate &&
+      uaeToday(settlementReversal.date) !== uaeToday(originalJournalDate)
     ) {
       // T-122: the GL reversal landed on another day than the payment (its period is locked, or
       // the caller chose a date). Keep the payment and add a negative row dated like the GL
@@ -754,13 +782,13 @@ export async function reverseInvoicePayment(
         invoiceId: payment.invoiceId,
         companyId: input.companyId,
         amount: -Number(payment.amount),
-        date: reversalEntry.date,
+        date: settlementReversal.date,
         method: PAYMENT_REVERSAL_METHOD,
         reference: payment.id,
         notes: input.reason,
         paymentAccountId: null,
         exchangeRate: null,
-        journalEntryId: reversalEntry.id,
+        journalEntryId: settlementReversal.id,
         createdBy: input.actorId,
       });
     } else {

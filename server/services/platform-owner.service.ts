@@ -190,7 +190,10 @@ async function changePlatformOwner(
       await tx
         .insert(firmMembers)
         .values({ firmId: NR_FIRM_ID, userId: before.userId, role: "firm_owner" })
-        .onConflictDoUpdate({ target: firmMembers.userId, set: { role: "firm_owner" } });
+        .onConflictDoUpdate({
+          target: [firmMembers.firmId, firmMembers.userId],
+          set: { role: "firm_owner" },
+        });
     } else {
       if (isPlain(before)) return { ok: true, changed: false, before, after: before };
       const removesOwner =

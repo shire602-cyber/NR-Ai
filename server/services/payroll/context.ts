@@ -2,6 +2,7 @@
  * Shared payroll context: company settings (legal parameters, approval
  * policy), payroll permissions, and the payroll chart-of-accounts codes.
  */
+import { membershipInForceRaw } from "../firm/link-window";
 import type { Request } from "express";
 import { DomainError } from "../../errors";
 import { storage } from "../../storage";
@@ -99,7 +100,7 @@ export async function assertPayrollAccess(
 
 export async function companyMemberCount(companyId: string, tx?: LedgerTx): Promise<number> {
   const row = await q1<{ n: string }>(
-    `SELECT COUNT(*)::text AS n FROM company_users WHERE company_id = $1`,
+    `SELECT COUNT(*)::text AS n FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}`,
     [companyId],
     tx
   );

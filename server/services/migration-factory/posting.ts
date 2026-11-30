@@ -28,6 +28,7 @@ import { assertPeriodNotLocked } from "../period-lock.service";
 import {
   documentAmountBaseFilsSql,
   localDateSql,
+  PAYMENT_REVERSAL_METHOD,
   receivableSettlementPartsSql,
   receivableStatusSql,
 } from "../../reporting/settlement";
@@ -631,11 +632,16 @@ const check = (code: string, expected: number, actual: number, account?: string)
   ...(account ? { account } : {}),
 });
 
-/** Open base-currency fils of the batch's invoices as of the cut-over or its last payment date. */
+/**
+ * Open base-currency fils of the batch's invoices as of the cut-over or its last payment date,
+ * and the fils of the batch's own post-cut-over payments that no longer stand as of that date
+ * (deleted, or voided with a kept row plus a 'payment_reversal' row dated on or before it, T-122).
+ * A voided own receipt counts on neither side of the tie-out.
+ */
 async function batchInvoiceOpenFils(
   batch: MigrationBatch,
   rows: ReadonlyArray<{ fileType: string; status: string; data: Record<string, unknown> }>
-): Promise<number> {
+): Promise<{ openFils: number; voidedAfterCutOverFils: number }> {
   const cutOver = String(batch.cutOverDate).slice(0, 10);
   let asOf = cutOver;
   for (const r of rows) {
@@ -645,12 +651,27 @@ async function batchInvoiceOpenFils(
     if (d > asOf) asOf = d;
   }
   const invoiceIds = await batchInvoiceIds(batch);
-  const ownPayments = (
+  const ownRows = (
     await storage.getMigrationBatchRows(batch.companyId, batch.id, { status: "posted" })
   )
     .filter((r) => r.fileType === "invoice_payments")
-    .map((r) => refOf(r).paymentId)
-    .filter((id): id is string => !!id);
+    .map((r) => ({ id: refOf(r).paymentId, data: r.data as Record<string, unknown> }))
+    .filter((r): r is { id: string; data: Record<string, unknown> } => !!r.id);
+  const { rows: standing } = await pq<{ id: string }>(
+    `SELECT p.id::text AS id FROM invoice_payments p
+      WHERE p.company_id = $1 AND p.id = ANY($2::uuid[]) AND ${localDateSql("p.date")} <= $3::date
+        AND NOT EXISTS (
+          SELECT 1 FROM invoice_payments rv
+           WHERE rv.company_id = p.company_id AND rv.invoice_id = p.invoice_id
+             AND rv.method = '${PAYMENT_REVERSAL_METHOD}' AND rv.reference = p.id::text
+             AND ${localDateSql("rv.date")} <= $3::date)`,
+    [batch.companyId, ownRows.map((r) => r.id), asOf]
+  );
+  const ownPayments = standing.map((r) => r.id);
+  const standingIds = new Set(ownPayments);
+  const voidedAfterCutOverFils = ownRows
+    .filter((r) => !standingIds.has(r.id) && String(r.data.paymentDate ?? "") > cutOver)
+    .reduce((sum, r) => sum + Number(r.data.amountFils ?? 0), 0);
   // The batch's own figure: its invoices' totals less its own receipts up to `asOf`. Credit
   // notes, applied credits and ordinary receipts recorded later on a batch invoice are other
   // activity, not part of this migration, so they cannot fail the tie-out; an invoice that is no
@@ -666,7 +687,7 @@ async function batchInvoiceOpenFils(
       WHERE i.company_id = $1 AND i.id = ANY($2::uuid[]) AND ${receivableStatusSql("i")}`,
     [batch.companyId, invoiceIds, asOf, ownPayments]
   );
-  return Number(found[0]?.f ?? 0);
+  return { openFils: Number(found[0]?.f ?? 0), voidedAfterCutOverFils };
 }
 
 async function batchInvoiceIds(batch: MigrationBatch): Promise<string[]> {
@@ -735,8 +756,8 @@ export async function computeTieOut(batch: MigrationBatch): Promise<TieOutResult
     checks.push(
       check(
         "ar_open_after_payments",
-        want(signed?.arFils, t.arFils) - t.paymentsAfterCutOverFils,
-        own
+        want(signed?.arFils, t.arFils) - (t.paymentsAfterCutOverFils - own.voidedAfterCutOverFils),
+        own.openFils
       )
     );
   }
@@ -800,8 +821,9 @@ async function findUnwindBlockers(batch: MigrationBatch): Promise<UnwindBlocker[
   if (invoiceIds.length) {
     const n = await count(
       `SELECT COUNT(*)::text AS n FROM invoice_payments
-        WHERE company_id = $1 AND invoice_id = ANY($2::uuid[]) AND NOT (id = ANY($3::uuid[]))`,
-      [companyId, invoiceIds, ownPayments]
+        WHERE company_id = $1 AND invoice_id = ANY($2::uuid[]) AND NOT (id = ANY($3::uuid[]))
+          AND (method = '${PAYMENT_REVERSAL_METHOD}' AND reference = ANY($4::text[])) IS NOT TRUE`,
+      [companyId, invoiceIds, ownPayments, ownPayments]
     );
     if (n > 0) blockers.push({ reason: "invoice_payments", count: n });
     // Credit notes and applied credits, by the settlement rule voidInvoice itself uses.

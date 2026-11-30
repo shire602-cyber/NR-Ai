@@ -188,6 +188,7 @@
   "serverErrors.CT_RETURN_CONFLICT": "A corporate tax return for this period already exists.",
   "serverErrors.CT_RETURN_IMMUTABLE": "This return has been reviewed. Send it back to computed before editing.",
   "serverErrors.CT_RETURN_NOT_FILED": "This return has not been filed yet.",
+  "serverErrors.CT_RETURN_USE_UNFILE": "A filed return can only go back through \"Mark as not filed\", which asks for a reason.",
   "serverErrors.CT_RETURN_NOT_FOUND": "The corporate tax return could not be found.",
   "serverErrors.CT_RETURN_PERIOD_OVERLAP": "This period overlaps another corporate tax return. Adjust the dates.",
   "serverErrors.CT_TAX_TAG_INVALID": "The corporate tax treatment is not valid for this account.",
@@ -270,6 +271,9 @@
   "serverErrors.ELIMINATION_UNBALANCED": "The elimination entry is not balanced. Debits must equal credits.",
   "serverErrors.EMAIL_ALREADY_REGISTERED": "An account already exists for this email. Sign in instead.",
   "serverErrors.EMAIL_NOT_SENT": "The email could not be sent. Check the address and try again.",
+  "serverErrors.EMAIL_SOURCE_CONFLICT": "This sender address is already linked to a different client. Ask the colleague who added it, or a firm owner, to change it.",
+  "serverErrors.EMAIL_SOURCE_EXISTS_OTHER_STAFF": "A colleague has already linked this sender to this client.",
+  "serverErrors.EMAIL_SOURCE_PAUSED": "This sender is already linked to this client but paused. Resume the existing link instead.",
   "serverErrors.EMAIL_VERIFICATION_REQUIRED": "Verify your email address to issue documents or invite people. We sent you a link.",
   "serverErrors.EMIRATE_MISSING": "Approved standard-rated rows need an emirate before a return can be generated.",
   "serverErrors.EMIRATE_NOT_SET": "Set your company's emirate in company settings before generating a VAT return.",
@@ -1203,5 +1207,9 @@
   "serverErrors.INVALID_PLAN_CELL": "Correct the plan month, channel or amount that is not valid, then save it again.",
   "serverErrors.ORIGINAL_BUDGET_FROZEN": "Save changes as a new revised forecast. The original budget is frozen and cannot be edited.",
   "serverErrors.PLAN_NOT_FOUND": "Create or seed a growth plan first. No plan version exists yet.",
-  "serverErrors.RANGE_TOO_LARGE": "Choose a shorter range. The dashboard covers at most 60 months at a time."
+  "serverErrors.RANGE_TOO_LARGE": "Choose a shorter range. The dashboard covers at most 60 months at a time.",
+  "serverErrors.PRACTICE_QUOTE_NOT_FOUND": "This quote request was not found.",
+  "serverErrors.PRACTICE_QUOTE_STATE": "This quote request cannot take that action in its current status.",
+  "serverErrors.PRACTICE_SALES_OWNER_INVALID": "Choose an active team member as the sales owner.",
+  "serverErrors.FIRM_NOT_FOUND": "This practice was not found."
 }

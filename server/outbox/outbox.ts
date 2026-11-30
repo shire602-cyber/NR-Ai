@@ -289,6 +289,11 @@ async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
       .where(and(eq(emailOutbox.id, row.id), deliveryGuard));
     if (!current) return cancelPendingEmail(row.id);
   }
+  // B1: a delivery a person queued is re-authorised when it is sent, not when it was queued.
+  if (row.category === "report_delivery") {
+    const { isQueuedDeliveryAuthorized } = await import("../services/firm/delivery-authority");
+    if (!(await isQueuedDeliveryAuthorized(row))) return cancelPendingEmail(row.id);
+  }
   const transport = resolveTransport();
   if (!transport) {
     const [blocked] = await db

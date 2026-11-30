@@ -100,6 +100,7 @@ import { registerGrowthInternalRoutes } from "./routes/growth-internal.routes";
 import { registerGrowthProspectInternalRoutes } from "./routes/growth-prospects-internal.routes";
 import { registerGrowthTaskInternalRoutes } from "./routes/growth-tasks-internal.routes";
 import { registerPublicEnquiryRoutes } from "./routes/public-enquiries.routes";
+import { registerPracticeQuoteRoutes } from "./routes/practice-quotes.routes";
 import { registerBankStatementRoutes } from "./routes/bank-statements.routes";
 import { registerExchangeRateRoutes } from "./routes/exchange-rates.routes";
 import { registerConsolidationRoutes } from "./routes/consolidation.routes";
@@ -263,6 +264,7 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   registerGrowthProspectInternalRoutes(app);
   registerGrowthTaskInternalRoutes(app);
   registerPublicEnquiryRoutes(app);
+  registerPracticeQuoteRoutes(app);
 
   // ─── NRA Management Center ──────────────────────────────
   registerNRARoutes(app);

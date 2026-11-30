@@ -452,7 +452,7 @@ export async function startTimer(
   return db.transaction(async (tx) => {
     await lockFirmTimerUser(tx, ctx.userId);
     await lockFirmClientAccess(tx, input.companyId);
-    const current = await resolveFirmContext({ id: ctx.userId }, tx);
+    const current = await resolveFirmContext({ id: ctx.userId }, tx, ctx.firmId);
     if (
       !current ||
       current.firmId !== ctx.firmId ||
@@ -514,7 +514,7 @@ export async function stopTimer(ctx: FirmContext, entryId: string, now: Date = n
     const [entry] = await tx.select().from(firmTimeEntries).where(scope).limit(1);
     if (!entry) throw new DomainError("TIME_ENTRY_NOT_FOUND", 404);
     await lockFirmClientAccess(tx, entry.companyId);
-    const current = await resolveFirmContext({ id: ctx.userId }, tx);
+    const current = await resolveFirmContext({ id: ctx.userId }, tx, ctx.firmId);
     if (
       current?.firmId !== ctx.firmId ||
       !firmRoleHasPermission(current.role, "firm.time.track") ||

@@ -222,6 +222,7 @@ export function applySecurityMiddleware(app: Express): void {
         "X-Requested-With",
         "X-CSRF-Token",
         "X-XSRF-Token",
+        "X-Firm-Id",
         "X-Period-Lock-Reason",
         "Idempotency-Key",
       ],

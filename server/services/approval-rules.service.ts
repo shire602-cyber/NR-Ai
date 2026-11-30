@@ -11,6 +11,7 @@
  * approver from earlier steps and from the maker. Companies with a single member may self-approve
  * when `approval_settings.allow_single_member_self_approval` (default true).
  */
+import { membershipInForceRaw } from "./firm/link-window";
 import type { Request } from "express";
 import { pool } from "../db";
 import { DomainError } from "../errors";
@@ -103,7 +104,7 @@ export async function assertCompanyPermission(
 
 export async function companyMemberCount(companyId: string, tx?: LedgerTx): Promise<number> {
   const r = await ledgerQueryable(tx).query(
-    `SELECT COUNT(*)::int AS n FROM company_users WHERE company_id = $1`,
+    `SELECT COUNT(*)::int AS n FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}`,
     [companyId]
   );
   return Number(r.rows[0]?.n ?? 0);

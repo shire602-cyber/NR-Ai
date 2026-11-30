@@ -811,5 +811,21 @@
   "growthDash.activations": "Activations in the period",
   "growthDash.actual": "Actual",
   "growthDash.plan": "Plan",
-  "growthDash.net": "Net"
+  "growthDash.net": "Net",
+  "activityLog.action.firm_link_invite": "Client link invited",
+  "activityLog.action.firm_link_withdraw": "Client link invitation withdrawn",
+  "activityLog.action.firm_link_decline": "Client link declined",
+  "activityLog.action.firm_link_scope_change": "Client link scope changed",
+  "activityLog.action.firm_link_expired": "Client link expired",
+  "activityLog.action.firm_staff_removed": "Practice staff member removed",
+  "activityLog.action.firm_member_invite": "Practice member invited",
+  "activityLog.action.firm_member_invite_revoke": "Practice member invitation revoked",
+  "activityLog.action.firm_member_invite_accept": "Practice member invitation accepted",
+  "activityLog.action.practice_quote_assign": "Practice quote assigned",
+  "activityLog.action.practice_quote_terms": "Practice quote terms set",
+  "activityLog.action.practice_quote_accept": "Practice quote accepted",
+  "activityLog.action.practice_quote_decline": "Practice quote declined",
+  "activityLog.entity.firm_staff_access_request": "Practice staff access request",
+  "activityLog.entity.firm_member_invitation": "Practice member invitation",
+  "activityLog.entity.practice_quote_request": "Practice quote request"
 }

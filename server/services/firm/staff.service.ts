@@ -8,19 +8,24 @@
  * POST /firm/command-center/staff/assign, GET /firm/command-center/staff/workload)
  * goes through this module.
  */
-import { and, eq, inArray, ne, notExists, notInArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, notExists, notInArray, or } from "drizzle-orm";
+import { databaseUtcNow } from "../../config/database-time";
 import { db } from "../../db";
 import { DomainError } from "../../errors";
 import {
   companies,
   companyUsers,
+  firmClientLinks,
   firmCompanyGrants,
   firmMembers,
+  firms,
+  firmStaffAccessRequests,
   firmStaffAssignments,
   firmTimeEntries,
   users,
 } from "../../../shared/schema";
 import {
+  companyRoleForLink,
   FIRM_ROLE_COMPANY_ROLE,
   firmRoleHasPermission,
   firmRoleSeesAllClients,
@@ -32,8 +37,12 @@ import { permissionsForRole } from "../../../shared/permissions";
 import {
   accessibleClientCondition,
   accessibleClientsQuery,
+  activeLinkForCompany,
+  assertClientOwnerScoped,
   assertNoUnresolvedFirmAccess,
   canAccessFirmClient,
+  linkInForce,
+  lockClientCompany,
   grantCompanyAccess,
   isFirmClient,
   listFirmMembers,
@@ -141,20 +150,26 @@ export interface AssignStaffInput {
  * The one assignment service. Requires firm.staff.manage; the client must be
  * in the caller's firm and the staff member must hold a role in the same firm.
  */
-export async function assignStaff(
-  ctx: FirmContext,
-  input: AssignStaffInput
-): Promise<{
+export interface AssignStaffResult {
   action: "assign" | "unassign";
   companyId: string;
   staffUserId: string;
   role: string;
-}> {
+  /** pending_owner_approval: the client owner has not yet approved this person (no access exists). */
+  status: "assigned" | "pending_owner_approval";
+  requestId?: string;
+}
+
+export async function assignStaff(
+  ctx: FirmContext,
+  input: AssignStaffInput
+): Promise<AssignStaffResult> {
   if (!ctx.platformAdmin && !firmRoleHasPermission(ctx.role, "firm.staff.manage")) {
     throw new DomainError("FIRM_PERMISSION_DENIED", 403, { permission: "firm.staff.manage" });
   }
   const { staffUserId, companyId, action } = input;
   const role = input.role ?? "accountant";
+  let pending: { requestId: string } | null = null;
   await db.transaction(async (tx) => {
     await lockFirmTimerUser(tx, staffUserId);
     await lockFirmMembership(tx, ctx.firmId);
@@ -167,15 +182,73 @@ export async function assignStaff(
       .where(eq(users.id, staffUserId))
       .for("update");
     if (!staffUser) throw new DomainError("STAFF_NOT_FOUND", 404);
-    const staff = await resolveFirmContext({ id: staffUserId, ...staffUser, isAdmin: false }, tx);
+    const staff = await resolveFirmContext(
+      { id: staffUserId, ...staffUser, isAdmin: false },
+      tx,
+      ctx.firmId
+    );
     if (!staff || staff.firmId !== ctx.firmId) {
       throw new DomainError("NOT_FIRM_STAFF", 400, undefined, "User is not a firm staff member");
     }
 
     if (action === "assign") {
+      // B1: an external practice needs the client owner approval for each staff member below
+      // firm owner. Without it there is a request and no assignment, grant or membership.
+      if (!ctx.isNr && !ctx.platformAdmin && !firmRoleSeesAllClients(staff.role)) {
+        const [link] = await tx
+          .select({ id: firmClientLinks.id, staffApproval: firmClientLinks.staffApproval })
+          .from(firmClientLinks)
+          .where(
+            and(
+              eq(firmClientLinks.firmId, ctx.firmId),
+              eq(firmClientLinks.companyId, companyId),
+              eq(firmClientLinks.status, "active")
+            )
+          )
+          .limit(1);
+        const [approved] = await tx
+          .select({ userId: firmStaffAssignments.userId })
+          .from(firmStaffAssignments)
+          .where(
+            and(
+              eq(firmStaffAssignments.userId, staffUserId),
+              eq(firmStaffAssignments.companyId, companyId),
+              eq(firmStaffAssignments.firmId, ctx.firmId)
+            )
+          );
+        if (link?.staffApproval === "owner_approval" && !approved) {
+          const [created] = await tx
+            .insert(firmStaffAccessRequests)
+            .values({
+              firmId: ctx.firmId,
+              companyId,
+              linkId: link.id,
+              userId: staffUserId,
+              role,
+              requestedBy: ctx.userId,
+            })
+            .onConflictDoNothing()
+            .returning({ id: firmStaffAccessRequests.id });
+          const [open] = created
+            ? [created]
+            : await tx
+                .select({ id: firmStaffAccessRequests.id })
+                .from(firmStaffAccessRequests)
+                .where(
+                  and(
+                    eq(firmStaffAccessRequests.firmId, ctx.firmId),
+                    eq(firmStaffAccessRequests.companyId, companyId),
+                    eq(firmStaffAccessRequests.userId, staffUserId),
+                    eq(firmStaffAccessRequests.status, "requested")
+                  )
+                );
+          pending = { requestId: open.id };
+          return;
+        }
+      }
       await tx
         .insert(firmStaffAssignments)
-        .values({ userId: staffUserId, companyId, role })
+        .values({ userId: staffUserId, companyId, role, firmId: ctx.firmId })
         .onConflictDoUpdate({
           target: [firmStaffAssignments.userId, firmStaffAssignments.companyId],
           set: { role },
@@ -203,7 +276,198 @@ export async function assignStaff(
       endedAt
     );
   });
-  return { action, companyId, staffUserId, role };
+  const waiting = pending as { requestId: string } | null;
+  if (waiting) {
+    return { action, companyId, staffUserId, role, status: "pending_owner_approval", ...waiting };
+  }
+  return { action, companyId, staffUserId, role, status: "assigned" };
+}
+
+// ─── Client-owner approval of practice staff (B1) ────────────────────────────
+
+/** Open and recent staff requests for a client, visible to its owner only. */
+export async function listStaffRequestsForClient(ownerId: string, companyId: string) {
+  await assertClientOwnerScoped(ownerId, companyId, db);
+  return db
+    .select({
+      id: firmStaffAccessRequests.id,
+      firmId: firmStaffAccessRequests.firmId,
+      firmName: firms.name,
+      userId: firmStaffAccessRequests.userId,
+      staffName: users.name,
+      staffEmail: users.email,
+      role: firmStaffAccessRequests.role,
+      status: firmStaffAccessRequests.status,
+      requestedAt: firmStaffAccessRequests.requestedAt,
+      decidedAt: firmStaffAccessRequests.decidedAt,
+    })
+    .from(firmStaffAccessRequests)
+    .innerJoin(firms, eq(firms.id, firmStaffAccessRequests.firmId))
+    .innerJoin(users, eq(users.id, firmStaffAccessRequests.userId))
+    .where(eq(firmStaffAccessRequests.companyId, companyId))
+    .orderBy(desc(firmStaffAccessRequests.requestedAt))
+    .limit(200);
+}
+
+/** The firm side: pending requests for clients the caller may access. */
+export async function listStaffRequestsForFirm(ctx: FirmContext) {
+  return db
+    .select({
+      id: firmStaffAccessRequests.id,
+      companyId: firmStaffAccessRequests.companyId,
+      companyName: companies.name,
+      userId: firmStaffAccessRequests.userId,
+      role: firmStaffAccessRequests.role,
+      status: firmStaffAccessRequests.status,
+      requestedAt: firmStaffAccessRequests.requestedAt,
+    })
+    .from(firmStaffAccessRequests)
+    .innerJoin(companies, eq(companies.id, firmStaffAccessRequests.companyId))
+    .where(and(eq(firmStaffAccessRequests.firmId, ctx.firmId), accessibleClientCondition(ctx)))
+    .orderBy(desc(firmStaffAccessRequests.requestedAt))
+    .limit(200);
+}
+
+export async function decideStaffRequest(input: {
+  ownerId: string;
+  companyId: string;
+  requestId: string;
+  decision: "approve" | "reject";
+  note?: string | null;
+}): Promise<{ status: "approved" | "rejected" | "cancelled"; firmId: string; userId: string }> {
+  const [preview] = await db
+    .select({ firmId: firmStaffAccessRequests.firmId, userId: firmStaffAccessRequests.userId })
+    .from(firmStaffAccessRequests)
+    .where(
+      and(
+        eq(firmStaffAccessRequests.id, input.requestId),
+        eq(firmStaffAccessRequests.companyId, input.companyId)
+      )
+    );
+  if (!preview) throw new DomainError("STAFF_REQUEST_NOT_FOUND", 404);
+  return db.transaction(async (tx) => {
+    await lockFirmTimerUser(tx, preview.userId);
+    await lockFirmMembership(tx, preview.firmId);
+    await lockFirmClientAccess(tx, input.companyId);
+    await lockClientCompany(input.companyId, tx);
+    await assertClientOwnerScoped(input.ownerId, input.companyId, tx);
+    const [request] = await tx
+      .select()
+      .from(firmStaffAccessRequests)
+      .where(
+        and(
+          eq(firmStaffAccessRequests.id, input.requestId),
+          eq(firmStaffAccessRequests.companyId, input.companyId),
+          eq(firmStaffAccessRequests.status, "requested")
+        )
+      )
+      .for("update");
+    if (!request) throw new DomainError("STAFF_REQUEST_NOT_FOUND", 404);
+    const decided = {
+      decidedBy: input.ownerId,
+      decidedAt: databaseUtcNow,
+      decisionNote: input.note ?? null,
+    };
+    if (input.decision === "reject") {
+      await tx
+        .update(firmStaffAccessRequests)
+        .set({ status: "rejected", ...decided })
+        .where(eq(firmStaffAccessRequests.id, request.id));
+      return { status: "rejected" as const, firmId: request.firmId, userId: request.userId };
+    }
+    const [link] = await tx
+      .select({ id: firmClientLinks.id })
+      .from(firmClientLinks)
+      .where(
+        and(
+          eq(firmClientLinks.id, request.linkId),
+          eq(firmClientLinks.firmId, request.firmId),
+          eq(firmClientLinks.companyId, input.companyId),
+          linkInForce()
+        )
+      );
+    if (!link) throw new DomainError("LINK_NOT_FOUND", 404);
+    const staff = await resolveFirmContext(
+      { id: request.userId, isAdmin: false },
+      tx,
+      request.firmId
+    );
+    if (!staff || staff.firmId !== request.firmId) {
+      await tx
+        .update(firmStaffAccessRequests)
+        .set({ status: "cancelled", ...decided, decisionNote: "Not on the practice roster" })
+        .where(eq(firmStaffAccessRequests.id, request.id));
+      // Persist the cancellation: the caller reports the conflict after this commits.
+      return { status: "cancelled" as const, firmId: request.firmId, userId: request.userId };
+    }
+    await tx
+      .insert(firmStaffAssignments)
+      .values({
+        userId: request.userId,
+        companyId: input.companyId,
+        role: request.role,
+        firmId: request.firmId,
+      })
+      .onConflictDoUpdate({
+        target: [firmStaffAssignments.userId, firmStaffAssignments.companyId],
+        set: { role: request.role },
+      });
+    await grantCompanyAccess(
+      {
+        firmId: request.firmId,
+        userId: request.userId,
+        companyId: input.companyId,
+        role: staff.role,
+      },
+      tx
+    );
+    await tx
+      .update(firmStaffAccessRequests)
+      .set({ status: "approved", ...decided })
+      .where(eq(firmStaffAccessRequests.id, request.id));
+    return { status: "approved" as const, firmId: request.firmId, userId: request.userId };
+  });
+}
+
+/** The client owner removes one practice staff member; other staff and direct roles stay. */
+export async function removeStaffByOwner(
+  ownerId: string,
+  companyId: string,
+  staffUserId: string
+): Promise<{ firmId: string }> {
+  return db.transaction(async (tx) => {
+    await lockFirmTimerUser(tx, staffUserId);
+    await lockFirmClientAccess(tx, companyId);
+    await lockClientCompany(companyId, tx);
+    await assertClientOwnerScoped(ownerId, companyId, tx);
+    const link = await activeLinkForCompany(companyId, tx);
+    if (!link) throw new DomainError("LINK_NOT_FOUND", 404);
+    const [firm] = await tx
+      .select({ isNr: firms.isNr })
+      .from(firms)
+      .where(eq(firms.id, link.firmId));
+    await tx
+      .update(firmStaffAccessRequests)
+      .set({
+        status: "cancelled",
+        decidedBy: ownerId,
+        decidedAt: databaseUtcNow,
+        decisionNote: "Removed by the client owner",
+      })
+      .where(
+        and(
+          eq(firmStaffAccessRequests.firmId, link.firmId),
+          eq(firmStaffAccessRequests.companyId, companyId),
+          eq(firmStaffAccessRequests.userId, staffUserId),
+          eq(firmStaffAccessRequests.status, "requested")
+        )
+      );
+    await revokeCompanyAccess(
+      { firmId: link.firmId, isNr: firm?.isNr ?? false, companyId, userId: staffUserId },
+      tx
+    );
+    return { firmId: link.firmId };
+  });
 }
 
 // ─── Firm members ────────────────────────────────────────────────────────────
@@ -213,7 +477,7 @@ type FirmTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 async function lockFirmMemberChange(tx: FirmTransaction, ctx: FirmContext, userId: string) {
   await lockFirmTimerUser(tx, userId);
   await lockFirmMembership(tx, ctx.firmId);
-  const current = await resolveFirmContext({ id: ctx.userId }, tx);
+  const current = await resolveFirmContext({ id: ctx.userId }, tx, ctx.firmId);
   if (current?.firmId !== ctx.firmId || !firmRoleHasPermission(current.role, "firm.staff.manage")) {
     throw new DomainError("FIRM_PERMISSION_DENIED", 403, { permission: "firm.staff.manage" });
   }
@@ -236,7 +500,12 @@ async function lockMemberClients(tx: FirmTransaction, ctx: FirmContext, userId: 
   const assignments = await tx
     .select({ companyId: firmStaffAssignments.companyId })
     .from(firmStaffAssignments)
-    .where(eq(firmStaffAssignments.userId, userId));
+    .where(
+      and(
+        eq(firmStaffAssignments.userId, userId),
+        or(isNull(firmStaffAssignments.firmId), eq(firmStaffAssignments.firmId, ctx.firmId))
+      )
+    );
   const [timer] = await tx
     .select({ companyId: firmTimeEntries.companyId })
     .from(firmTimeEntries)
@@ -295,23 +564,27 @@ async function setFirmMemberRole(
   await db.transaction(async (tx) => {
     await lockFirmMemberChange(tx, ctx, userId);
     const [user] = await tx
-      .select({ role: users.firmRole, memberFirmId: firmMembers.firmId, userType: users.userType })
+      .select({ role: users.firmRole, userType: users.userType })
       .from(users)
-      .leftJoin(firmMembers, eq(firmMembers.userId, users.id))
       .where(eq(users.id, userId))
       .limit(1);
     if (!user) throw new DomainError(existingOnly ? "STAFF_NOT_FOUND" : "USER_NOT_FOUND", 404);
     if (user.userType === "client_portal") throw new DomainError("FIRM_MEMBER_INELIGIBLE", 409);
-    const previous = await resolveFirmContext(
-      { id: userId, firmRole: user.role, isAdmin: false, userType: user.userType },
-      tx
-    );
+    const asActor = { id: userId, firmRole: user.role, isAdmin: false, userType: user.userType };
+    const previous = await resolveFirmContext(asActor, tx, ctx.firmId);
     if (existingOnly && previous?.firmId !== ctx.firmId)
       throw new DomainError("STAFF_NOT_FOUND", 404);
-    if (
-      (previous && previous.firmId !== ctx.firmId) ||
-      (user.memberFirmId && user.memberFirmId !== ctx.firmId)
-    ) {
+    // NR staff keep their internal privileges separate: they never join an external roster.
+    if (isFirmRole(user.role) && !ctx.isNr) throw new DomainError("USER_IN_OTHER_FIRM", 409);
+    if (previous && previous.firmId !== ctx.firmId)
+      throw new DomainError("USER_IN_OTHER_FIRM", 409);
+    // Joining a second practice goes through that person own acceptance (member invitation),
+    // never through an owner typing their email.
+    const rosters = await tx
+      .select({ firmId: firmMembers.firmId })
+      .from(firmMembers)
+      .where(eq(firmMembers.userId, userId));
+    if (!previous && rosters.some((row) => row.firmId !== ctx.firmId)) {
       throw new DomainError("USER_IN_OTHER_FIRM", 409);
     }
     if (previous?.role === "firm_owner" && role !== "firm_owner") {
@@ -342,7 +615,7 @@ async function setFirmMemberRole(
       .insert(firmMembers)
       .values({ firmId: ctx.firmId, userId, role, invitedBy: ctx.userId })
       .onConflictDoUpdate({
-        target: firmMembers.userId,
+        target: [firmMembers.firmId, firmMembers.userId],
         set: { role, updatedAt: changedAt },
       });
     // NR keeps users.firm_role as the legacy source of truth.
@@ -360,9 +633,21 @@ async function setFirmMemberRole(
         continue;
       }
       if (!membershipId) continue;
+      // The link level caps the role, whatever the new firm role would allow (B1).
+      const [link] = await tx
+        .select({ accessLevel: firmClientLinks.accessLevel })
+        .from(firmClientLinks)
+        .where(
+          and(
+            eq(firmClientLinks.firmId, ctx.firmId),
+            eq(firmClientLinks.companyId, companyId),
+            eq(firmClientLinks.status, "active")
+          )
+        )
+        .limit(1);
       await tx
         .update(companyUsers)
-        .set({ role: companyRole })
+        .set({ role: companyRoleForLink(role, link?.accessLevel) })
         .where(
           and(
             eq(companyUsers.id, membershipId),
@@ -413,7 +698,7 @@ export async function removeFirmMember(ctx: FirmContext, userId: string): Promis
   }
   await db.transaction(async (tx) => {
     await lockFirmMemberChange(tx, ctx, userId);
-    const target = await resolveFirmContext({ id: userId, isAdmin: false }, tx);
+    const target = await resolveFirmContext({ id: userId, isAdmin: false }, tx, ctx.firmId);
     if (target?.firmId !== ctx.firmId) throw new DomainError("STAFF_NOT_FOUND", 404);
     if (target.role === "firm_owner") {
       await requireFirmOwner(tx, ctx.firmId, userId);
@@ -451,6 +736,16 @@ export async function removeFirmMember(ctx: FirmContext, userId: string): Promis
           eq(firmCompanyGrants.firmId, ctx.firmId),
           eq(firmCompanyGrants.userId, userId),
           notExists(retainedAdminMembership)
+        )
+      );
+    await tx
+      .update(firmStaffAccessRequests)
+      .set({ status: "cancelled", decidedAt: databaseUtcNow, decisionNote: "Left the roster" })
+      .where(
+        and(
+          eq(firmStaffAccessRequests.firmId, ctx.firmId),
+          eq(firmStaffAccessRequests.userId, userId),
+          eq(firmStaffAccessRequests.status, "requested")
         )
       );
     await tx
