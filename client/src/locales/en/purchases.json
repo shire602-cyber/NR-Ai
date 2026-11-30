@@ -75,6 +75,7 @@
   "purchases.automation.switchHint": "Others wait for you in the receipts list.",
   "purchases.automation.threshold": "Confidence needed",
   "purchases.automation.thresholdHint": "Higher means fewer receipts post on their own.",
+  "purchases.automation.managerOnly": "Only roles that manage company settings can change these. Ask an owner or admin.",
   "purchases.automation.acceptance": "Suggestions you accepted",
   "purchases.automation.acceptanceHint": "{accepted} of {reviewed} reviewed receipts",
   "purchases.automation.pausedTitle": "Automatic posting is paused",

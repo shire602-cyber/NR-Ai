@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -47,6 +48,9 @@ export function ReceiptAutomation() {
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
   const { companyId } = useDefaultCompany();
+  const { can } = useCompanyPermission();
+  // The server needs settings.company to change these (T-110); show the page read-only otherwise.
+  const canManage = can("settings.company");
   const { toast } = useToast();
   const key = ["/api/ai/classifier-stats", companyId];
 
@@ -97,6 +101,14 @@ export function ReceiptAutomation() {
         description={tt["purchases.automation.description"]}
       >
         <div className="space-y-6">
+          {!canManage && (
+            <p
+              className="text-small text-muted-foreground"
+              data-testid="text-automation-manager-only"
+            >
+              {tt["purchases.automation.managerOnly"]}
+            </p>
+          )}
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <Label htmlFor="autopilot-toggle">{tt["purchases.automation.switch"]}</Label>
@@ -109,7 +121,7 @@ export function ReceiptAutomation() {
               data-testid="switch-autopilot-enabled"
               checked={config.autopilotEnabled}
               onCheckedChange={(checked) => updateConfig.mutate({ autopilotEnabled: checked })}
-              disabled={updateConfig.isPending}
+              disabled={updateConfig.isPending || !canManage}
             />
           </div>
           <div className="flex flex-wrap items-start justify-between gap-4">
@@ -122,7 +134,7 @@ export function ReceiptAutomation() {
             <Select
               value={String(config.autopostThreshold ?? 0.9)}
               onValueChange={(v) => updateConfig.mutate({ autopostThreshold: Number(v) })}
-              disabled={updateConfig.isPending}
+              disabled={updateConfig.isPending || !canManage}
             >
               <SelectTrigger
                 id="autopost-threshold"
