@@ -2,6 +2,8 @@
  * T-144: the in-route company guards answered 403 "Access denied" for a company the caller cannot
  * reach, which tells a stranger the company exists. Tenancy rule: another tenant's row is a 404,
  * never a 403. Each guard now answers 404 "Company not found", byte-identical to a missing company.
+ * This applies only to actors who get past the central role policy without a membership (platform
+ * admins and NR firm staff); ordinary non-members are decided by the central policy until T-156.
  * A member who lacks the role permission keeps 403.
  *
  * Guards covered: assertCompanyAccess (bill-pay, vendors), assertReportAccess (cashflow),
@@ -56,6 +58,23 @@ describe("T-144 a foreign company answers 404 in the in-route guards", () => {
       expect(own.status, own.text).toBeLessThan(300);
     }
   );
+
+  it("unassigned NR firm staff on an NR client get the in-route 403, a foreign company 404", async () => {
+    // firm_admin bypasses the central policy, so the in-route guard (assertScopedCompanyPermission
+    // via requireScopedCompanyPermission) decides. The central deny would send details.permissions.
+    const client: Tenant = await h.createTenant({ companyColumns: { company_type: "client" } });
+    const staff: Tenant = await h.createSecondTenant({ firmRole: "firm_admin" });
+    const r = await staff.as.get(`/api/companies/${client.company.id}/team/invitations`);
+    expect(r.status, r.text).toBe(403);
+    expect(r.body.code).toBe("COMPANY_ACCESS_DENIED");
+    expect(r.body.details.permission).toBe("team.manage");
+    expect(r.body.details.permissions).toBeUndefined();
+
+    const foreign: Tenant = await h.createTenant({ name: "Outsider" });
+    const o = await staff.as.get(`/api/companies/${foreign.company.id}/team/invitations`);
+    expect(o.status, o.text).toBe(404);
+    expect(o.body.message).toBe("Company not found");
+  });
 
   it("a member without the role permission keeps 403 (team.manage)", async () => {
     const viewer = await h.createTenant({ role: "viewer" });
