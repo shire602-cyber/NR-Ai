@@ -66,6 +66,10 @@ describe("T-118 CSRF on raw fetches", () => {
     });
     const read = calls.find((c) => c.url.endsWith("/api/notifications/n1/read"));
     const all = calls.find((c) => c.url.endsWith("/api/notifications/read-all"));
+    const list = calls.find((c) => c.url.endsWith("/api/notifications") && !c.init?.method);
+    expect(list).toBeDefined();
+    expect(headerOf(list, "x-csrf-token")).toBeUndefined();
+    expect(read?.init?.method).toBe("PATCH");
     expect(headerOf(read, "x-csrf-token")).toBe("tok-123");
     expect(headerOf(all, "x-csrf-token")).toBe("tok-123");
     act(() => root.unmount());

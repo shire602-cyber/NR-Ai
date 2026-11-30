@@ -40,7 +40,7 @@ export function useNotifications(): UseNotificationsReturn {
   const fetchNotifications = useCallback(async () => {
     try {
       const res = await fetch(apiUrl("/api/notifications"), {
-        headers: await withCsrfHeader("PATCH", getAuthHeaders()),
+        headers: getAuthHeaders(),
         credentials: "include",
       });
       if (!res.ok) return;
@@ -129,7 +129,7 @@ export function useNotifications(): UseNotificationsReturn {
     try {
       const res = await fetch(apiUrl(`/api/notifications/${id}/read`), {
         method: "PATCH",
-        headers: await withCsrfHeader("POST", getAuthHeaders()),
+        headers: await withCsrfHeader("PATCH", getAuthHeaders()),
         credentials: "include",
       });
       if (!res.ok) return;
