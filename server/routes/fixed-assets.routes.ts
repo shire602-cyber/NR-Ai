@@ -174,7 +174,7 @@ async function createAssetRecord(
     // E3 (J3-r3 / J2-r3): input VAT paid with the asset is recoverable (Dr 1050) only for a VAT
     // registered company; otherwise it is part of the asset's cost.
     const paidVatFils = body.paymentAccountId && body.inputVat ? body.inputVat : 0;
-    const vatRegistered = paidVatFils > 0 ? await companyIsVatRegistered(companyId) : true;
+    const vatRegistered = paidVatFils > 0 ? await companyIsVatRegistered(companyId, tx) : true;
     if (!vatRegistered) body = { ...body, purchaseCost: body.purchaseCost + paidVatFils };
     const acquisitionVatFils = vatRegistered ? paidVatFils : 0;
     const cost = fromFils(body.purchaseCost);
@@ -543,14 +543,16 @@ export function registerFixedAssetRoutes(app: Express) {
         const endY = y + life + 1;
         // A3 (H5): the book schedule is what was posted, then a projection from the current
         // carrying amount (after revaluation / impairment) over the remaining life.
-        const posted = await pool.query(
-          `SELECT period_year AS year, period_month AS month, ROUND(amount * 100)::bigint AS f
-             FROM depreciation_schedules WHERE asset_id = $1 ORDER BY period_year, period_month`,
-          [a.id]
+        const posted = await q<{ year: number; month: number; f: string }>(
+          tx,
+          sql`SELECT period_year AS year, period_month AS month, ROUND(amount * 100)::bigint AS f
+                FROM depreciation_schedules WHERE asset_id = ${a.id} ORDER BY period_year, period_month`
         );
-        const postedMonths = (posted.rows as Array<{ year: number; month: number; f: string }>).map(
-          (p) => ({ year: Number(p.year), month: Number(p.month), amountFils: Number(p.f) })
-        );
+        const postedMonths = posted.map((p) => ({
+          year: Number(p.year),
+          month: Number(p.month),
+          amountFils: Number(p.f),
+        }));
         const last = postedMonths[postedMonths.length - 1] ?? null;
         const projected = a.status === "active" ? projectFrom(c, last) : [];
         const book = {
@@ -607,8 +609,8 @@ export function registerFixedAssetRoutes(app: Express) {
       const body = parsedBody<UpdateFixedAssetBody>(req);
       const out = await withLedgerTx(async (tx) => {
         const a = await loadAsset(tx, req.params.id, { lock: true });
-        await assertPeriodNotLocked(companyId, a.purchase_iso);
-        if (body.purchaseDate) await assertPeriodNotLocked(companyId, body.purchaseDate);
+        await assertPeriodNotLocked(companyId, a.purchase_iso, tx);
+        if (body.purchaseDate) await assertPeriodNotLocked(companyId, body.purchaseDate, tx);
         const onGl = !!a.capitalization_entry_id || !a.needs_capitalization_je;
         const booked = await q<{ n: number }>(
           tx,
