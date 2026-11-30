@@ -326,3 +326,46 @@ describe("T-130 e-commerce connect / sync / toggle / disconnect are scoped to th
     }
   });
 });
+
+describe("T-131 the MFA policy lock-out guard covers assigned firm staff with no membership row", () => {
+  it("refuses to enforce a policy until the assigned firm_admin has MFA themselves", async () => {
+    const owner = await h.createTenant({ name: "T131Owner", firmRole: "firm_owner" });
+    const created = await owner.as.post("/api/firm/clients", { name: "T131 Client LLC" });
+    expect(created.status, created.text).toBe(201);
+    const clientId = created.body.id as string;
+    const assigned = await h.createTenant({ name: "T131Fa", firmRole: "firm_admin" });
+    const assign = await owner.as.post(`/api/firm/clients/${clientId}/assign-staff`, {
+      staffUserId: assigned.user.id,
+      action: "assign",
+    });
+    expect(assign.status, assign.text).toBe(200);
+    await h.sql("DELETE FROM company_users WHERE company_id = $1 AND user_id = $2", [
+      clientId,
+      assigned.user.id,
+    ]);
+    const rows = await h.sql("SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2", [
+      clientId,
+      assigned.user.id,
+    ]);
+    expect(rows, "assigned staff reach the company through the firm scope only").toHaveLength(0);
+
+    for (const requireMfa of ["owners_admins", "all"]) {
+      const r = await assigned.as.put(`/api/companies/${clientId}/security/policy`, {
+        requireMfa,
+      });
+      expect(r.status, r.text).toBe(409);
+      expect(r.body.code).toBe("MFA_ENROLL_FIRST");
+    }
+    const policy = await h.sql<{ require_mfa: string }>(
+      `SELECT require_mfa FROM company_security_policies WHERE company_id = $1`,
+      [clientId]
+    );
+    expect(policy.every((p) => p.require_mfa === "none")).toBe(true);
+
+    // Turning the policy off is never a lock-out.
+    const off = await assigned.as.put(`/api/companies/${clientId}/security/policy`, {
+      requireMfa: "none",
+    });
+    expect(off.status, off.text).toBe(200);
+  });
+});

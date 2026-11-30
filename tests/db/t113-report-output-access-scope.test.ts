@@ -27,6 +27,9 @@ function paths(companyId: string, runId: string, artifactId: string) {
     `${c}/reports/executive-summary?${RANGE}`,
     `${c}/reports/share-pack?${RANGE}`,
     `${c}/reports/faf?${RANGE}&format=json`,
+    // T-131: these two had an inline 403 for a bypass user on a foreign company.
+    `${c}/reports/balance-summaries`,
+    `${c}/report-delivery/subscriptions`,
     `${c}/report-delivery/runs/${runId}/artifacts`,
     `${c}/report-delivery/runs/${runId}/artifacts/${artifactId}`,
   ];
@@ -68,6 +71,24 @@ describe("T-113 report output routes are scoped to the caller's company access",
         action: "assign",
       });
       expect(assign.status, assign.text).toBe(200);
+      // Client creation and staff assignment may grant a company_users row. Neither the firm_owner
+      // nor the assigned firm_admin may be a company member here: they must pass only through the
+      // firm-scope branch of hasCompanyAccess, which is what this test pins. Drop any such row,
+      // then assert it is gone.
+      for (const [label, u] of [
+        ["firm_owner", owner],
+        ["assigned firm_admin", adminAssigned],
+      ] as const) {
+        await h.sql("DELETE FROM company_users WHERE company_id = $1 AND user_id = $2", [
+          client.id,
+          u.user.id,
+        ]);
+        const rows = await h.sql(
+          "SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2",
+          [client.id, u.user.id]
+        );
+        expect(rows, `${label} has no company_users row`).toHaveLength(0);
+      }
 
       const real = paths(client.id, runId, art.id);
       for (const [label, user] of [

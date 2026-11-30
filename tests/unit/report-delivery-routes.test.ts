@@ -803,7 +803,7 @@ describe("report delivery subscriptions", () => {
     expect(storage.createReportDeliveryRun).not.toHaveBeenCalled();
   });
 
-  it("rejects users without company access", async () => {
+  it("answers 404 (not 403) for users without company access", async () => {
     vi.mocked(storage.hasCompanyAccess).mockResolvedValue(false);
 
     const res = await request(
@@ -812,7 +812,7 @@ describe("report delivery subscriptions", () => {
       `/api/companies/${companyId}/report-delivery/subscriptions/owner-weekly-executive-delivery/queue`
     );
 
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
     expect(createAndEmitNotification).not.toHaveBeenCalled();
   });
 });
