@@ -450,6 +450,12 @@ export function registerCorporateTaxRoutes(app: Express) {
       if (body.to === "reviewed" || body.to === "filed" || body.to === "paid") {
         await assertPermission(req, ctReturn.companyId, "tax.submit");
       }
+      // T-110: void reverses the year-end accrual (a GL write); un-review (reviewed -> computed)
+      // clears a tax.submit sign-off.
+      if (body.to === "void") await assertPermission(req, ctReturn.companyId, "ledger.post");
+      if (body.to === "computed" && ctReturn.status === "reviewed") {
+        await assertPermission(req, ctReturn.companyId, "tax.submit");
+      }
       if (body.postProvision) await assertPermission(req, ctReturn.companyId, "ledger.post");
       const updated = await transitionCtReturn(ctReturn, body, req.user!.id, req);
       res.json(withDeadline(updated));
