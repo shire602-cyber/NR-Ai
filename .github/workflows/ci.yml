@@ -158,7 +158,7 @@ jobs:
     name: Browser E2E · full route crawl
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 45
 
     services:
       postgres:
@@ -294,52 +294,6 @@ jobs:
           BASE_URL: http://127.0.0.1:5003
         run: npm run e2e:firm-tools
 
-      # The three flows below also check production-build behaviour (FRONTEND_URL must equal the
-      # origin they browse), so they run on the port-5003 production server.
-      - name: Customer links flow
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:customer-links
-
-      - name: Books pages flow
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-          # All three viewports take 22 minutes in CI; phone (android) and desktop cover the
-          # layouts, run all three locally.
-          E2E_VIEWPORTS: android,desktop
-        run: npm run e2e:books-pages
-
-      - name: E-invoice client flow
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5003
-        run: npm run e2e:einvoice-client
-
-      # These two work against the dev server the job started on port 5000. The full sweep (all
-      # eight personas, both languages, a click on every control, phone width, command palette)
-      # needs hours, so CI runs its load-and-check pass for the signed-in owners in English; run
-      # the whole matrix locally before a release (docs/testing-runtime.md).
-      - name: Broken-path sweep (trial and owner personas, English, no click pass)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 25
-        env:
-          BASE_URL: http://127.0.0.1:5000
-          SWEEP_PERSONAS: trial,owner
-          SWEEP_LANGS: en
-          SWEEP_CLICKS: "false"
-          SWEEP_DISCOVER: "false"
-          SWEEP_MOBILE: "false"
-          SWEEP_PALETTE: "false"
-        run: npm run e2e:sweep
-
-      - name: Dialog chunk retry
-        if: ${{ !cancelled() }}
-        env:
-          BASE_URL: http://127.0.0.1:5000
-        run: npm run e2e:dialog-retry
-
       # The expired-trial lock only exists with billing enforcement on, and the server above runs
       # NODE_ENV=development (fail open). Start a second server on its own port with the flag set,
       # against the same database, and point the script at it.
@@ -375,6 +329,221 @@ jobs:
           path: tests/e2e/.artifacts/
           # The directory is hidden (.artifacts); upload-artifact skips hidden paths by default,
           # so earlier failures uploaded nothing.
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # Slow browser flows, in their own jobs so the crawl job above keeps its limit and they run in
+  # parallel with it. Each job has its own Postgres, so the crawls' fixtures do not mix in.
+  e2e-flows:
+    name: Browser E2E · customer links, books pages, e-invoice client, dialog retry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: muhasib
+          POSTGRES_DB: muhasib
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U muhasib"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://muhasib@127.0.0.1:5432/muhasib
+      NODE_ENV: development
+      RL_API_MAX: "100000"
+      RL_READ_MAX: "100000"
+      RL_AUTH_MAX: "1000"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Generate ephemeral secrets
+        run: |
+          echo "SESSION_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - name: Install Chromium
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Run migrations
+        run: npx tsx server/migrate.ts
+
+      - name: Start dev server (port 5000)
+        run: |
+          npm run dev > /tmp/server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5000/health/ready > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          echo "Server failed to become ready"; tail -50 /tmp/server.log; exit 1
+
+      # The customer-links, books-pages and e-invoice-client flows check production-build behaviour
+      # (FRONTEND_URL must equal the origin they browse), so they run on `npm start` on port 5003.
+      - name: Production build
+        run: npm run build
+
+      - name: Start production server (port 5003)
+        env:
+          PORT: "5003"
+          FRONTEND_URL: http://127.0.0.1:5003
+          CORS_ORIGIN: http://127.0.0.1:5003
+          ALLOW_LOCAL_STORAGE: "true"
+        run: |
+          redis_dir="$(mktemp -d)"
+          node tests/fixtures/redis-rest.mjs cert "$redis_dir"
+          export UPSTASH_REDIS_REST_TOKEN="$(openssl rand -hex 32)"
+          export UPSTASH_REDIS_REST_URL=https://127.0.0.1:5083
+          export NODE_EXTRA_CA_CERTS="$redis_dir/cert.pem"
+          node tests/fixtures/redis-rest.mjs serve "$redis_dir" 127.0.0.1 5083 > /tmp/redis-rest.log 2>&1 &
+          npm start > /tmp/server-prod.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5003/api/version > /dev/null; then echo "up"; exit 0; fi
+            sleep 2
+          done
+          echo "Production server failed to boot"; tail -80 /tmp/server-prod.log; exit 1
+
+      - name: Customer links flow
+        if: ${{ !cancelled() }}
+        env:
+          BASE_URL: http://127.0.0.1:5003
+        run: npm run e2e:customer-links
+
+      - name: Books pages flow
+        if: ${{ !cancelled() }}
+        env:
+          BASE_URL: http://127.0.0.1:5003
+          # All three viewports take 22 minutes in CI; phone (android) and desktop cover the
+          # layouts, run all three locally.
+          E2E_VIEWPORTS: android,desktop
+        run: npm run e2e:books-pages
+
+      - name: E-invoice client flow
+        if: ${{ !cancelled() }}
+        env:
+          BASE_URL: http://127.0.0.1:5003
+        run: npm run e2e:einvoice-client
+
+      - name: Dialog chunk retry
+        if: ${{ !cancelled() }}
+        env:
+          BASE_URL: http://127.0.0.1:5000
+        run: npm run e2e:dialog-retry
+
+      - name: Server log on failure
+        if: failure()
+        run: |
+          tail -100 /tmp/server.log || true
+          tail -100 /tmp/server-prod.log || true
+
+      - name: Upload failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-flows-failure-screenshots
+          path: tests/e2e/.artifacts/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
+  # The full sweep (eight personas, both languages, a click on every control, phone width, command
+  # palette) takes hours, so CI runs its load-and-check pass for the signed-in owners in English;
+  # run the whole matrix locally before a release (docs/testing-runtime.md).
+  e2e-sweep:
+    name: Browser E2E · broken-path sweep (trial and owner, English)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: muhasib
+          POSTGRES_DB: muhasib
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U muhasib"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgres://muhasib@127.0.0.1:5432/muhasib
+      NODE_ENV: development
+      RL_API_MAX: "100000"
+      RL_READ_MAX: "100000"
+      RL_AUTH_MAX: "1000"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: package.json
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Generate ephemeral secrets
+        run: |
+          echo "SESSION_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - name: Install Chromium
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Run migrations
+        run: npx tsx server/migrate.ts
+
+      - name: Start dev server (port 5000)
+        run: |
+          npm run dev > /tmp/server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:5000/health/ready > /dev/null; then exit 0; fi
+            sleep 2
+          done
+          echo "Server failed to become ready"; tail -50 /tmp/server.log; exit 1
+
+      - name: Broken-path sweep (trial and owner personas, English, no click pass)
+        timeout-minutes: 20
+        env:
+          BASE_URL: http://127.0.0.1:5000
+          SWEEP_PERSONAS: trial,owner
+          SWEEP_LANGS: en
+          SWEEP_CLICKS: "false"
+          SWEEP_DISCOVER: "false"
+          SWEEP_MOBILE: "false"
+          SWEEP_PALETTE: "false"
+        run: npm run e2e:sweep
+
+      - name: Server log on failure
+        if: failure()
+        run: tail -100 /tmp/server.log || true
+
+      - name: Upload sweep report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-sweep-report
+          path: tests/e2e/.artifacts/
           include-hidden-files: true
           if-no-files-found: ignore
 
