@@ -4,7 +4,7 @@
   --mz-stage-dir: 1;
   --mz-stage-ease: var(--mz-ease, cubic-bezier(0.22, 1, 0.36, 1));
   position: relative;
-  container-type: inline-size;
+  container: hero-stage / inline-size;
   inline-size: 100%;
   /* Reserved box: the placeholder and the live stage share it, so nothing shifts when it loads.
      Narrow screens use a tall ratio and scale the type with the box (cqw) so the stacked
@@ -28,7 +28,7 @@
 }
 @media (min-width: 720px) {
   .phase-site .mz-stage {
-    aspect-ratio: 2.2 / 1;
+    aspect-ratio: 2 / 1;
     max-inline-size: none;
   }
 }
@@ -81,10 +81,9 @@
   line-height: 1.35;
   animation: mz-stage-fade 0.6s var(--mz-stage-ease) both;
 }
-@media (min-width: 720px) {
+@container hero-stage (min-width: 34rem) {
   .phase-site .mz-stage-inner {
-    grid-template-columns: 13em 1fr;
-    font-size: clamp(10px, 1.62cqw, 20px);
+    font-size: clamp(12px, 1.62cqw, 20px);
   }
 }
 
@@ -115,7 +114,11 @@
   background: var(--mz-emerald-deep);
   color: #fff;
 }
-@media (min-width: 720px) {
+@container hero-stage (min-width: 52rem) {
+  .phase-site .mz-stage-inner {
+    grid-template-columns: 13em minmax(0, 1fr);
+  }
+
   .phase-site .mz-stage-side {
     display: grid;
   }
@@ -149,7 +152,7 @@
   padding-block-start: 3em;
   min-block-size: 0;
 }
-@media (min-width: 720px) {
+@container hero-stage (min-width: 34rem) {
   .phase-site .mz-stage-main {
     grid-template-rows: none;
     grid-template-columns: 1.15fr 1fr;

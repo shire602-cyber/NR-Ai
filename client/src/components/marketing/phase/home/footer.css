@@ -1,12 +1,10 @@
 /* Site footer ("mz-foot-"). Scope: .phase-site. Logical properties only. */
 .phase-site .mz-foot {
-  background: var(--mz-sand);
-  color: var(--mz-ink-soft);
+  background: #132d26;
+  color: #f7f8f4;
   padding-block: clamp(40px, 6vw, 72px) 32px;
 }
 .phase-site .mz-foot-wrap {
-  inline-size: min(100% - 64px, 1320px);
-  margin-inline: auto;
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 3fr);
   gap: clamp(28px, 4vw, 64px);
@@ -17,7 +15,7 @@
   gap: 14px;
 }
 .phase-site .mz-foot-brand p {
-  color: #3f5247;
+  color: #ccdbd3;
   font-size: 15px;
   line-height: 1.6;
   max-inline-size: 34ch;
@@ -32,35 +30,37 @@
 .phase-site .mz-foot-contact span,
 .phase-site .mz-foot-lang span {
   font-weight: 700;
-  color: var(--mz-ink-soft);
+  color: #f7f8f4;
 }
 .phase-site .mz-foot a {
-  color: var(--mz-emerald-deep);
+  color: #caddd0;
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-color: #a3b9ad;
+  text-underline-offset: 4px;
 }
 .phase-site .mz-foot .mz-foot-langbtn {
   display: inline-flex;
   align-items: center;
   min-block-size: 44px;
-  color: var(--mz-emerald-deep);
+  color: #caddd0;
   text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-color: #a3b9ad;
+  text-underline-offset: 4px;
 }
 .phase-site .mz-foot .mz-foot-langbtn:hover {
-  color: var(--mz-ink);
+  color: #ffffff;
 }
 .phase-site .mz-foot a:hover {
-  color: var(--mz-ink);
+  color: #ffffff;
 }
 .phase-site .mz-foot a:focus-visible {
-  outline: 3px solid #087450;
+  outline: 3px solid #e1f4ae;
   outline-offset: 2px;
   border-radius: 4px;
 }
 .phase-site .mz-foot .phase-brand {
   text-decoration: none;
-  color: var(--mz-ink);
+  color: #ffffff;
 }
 /* 44px hit area (tap-target rule) without moving the logo or its neighbours: the extra
    height is cancelled by an equal negative block margin, and the flex row keeps it centred. */
@@ -88,7 +88,7 @@
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--mz-emerald-deep);
+  color: #e1f4ae;
 }
 .phase-site[lang="ar"] .mz-foot-title {
   letter-spacing: 0;
@@ -105,7 +105,10 @@
   display: inline-flex;
   align-items: center;
   min-block-size: 36px;
-  font-size: 15px;
+  font-size: 14px;
+  text-decoration: none;
+}
+.phase-site .mz-foot nav a:is(:hover, :focus-visible) {
   text-decoration: underline;
 }
 @media (max-width: 1100px) {
@@ -119,9 +122,6 @@
   }
 }
 @media (max-width: 760px) {
-  .phase-site .mz-foot-wrap {
-    inline-size: calc(100% - 34px);
-  }
   .phase-site .mz-foot nav.mz-foot-nav {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -129,8 +129,19 @@
     min-block-size: 44px;
   }
 }
-@media (max-width: 400px) {
+@media (max-width: 359px) {
   .phase-site .mz-foot nav.mz-foot-nav {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.phase-site .mz-foot-meta {
+  margin-block-start: clamp(24px, 4vw, 44px);
+  padding-block-start: 20px;
+  border-block-start: 1px solid rgb(204 219 211 / 0.24);
+  color: #ccdbd3;
+  font-size: 13px;
+}
+.phase-site .mz-foot .mz-foot-langbtn:focus-visible {
+  outline-color: #e1f4ae;
 }

@@ -11,7 +11,7 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(
   ({ className, density = "default", ...props }, ref) => (
     // A scrolling region must be reachable by keyboard (axe: scrollable-region-focusable).
     <div
-      className="relative w-full min-w-0 max-w-full overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="ui-table-scroll relative w-full min-w-0 max-w-full overflow-auto"
       tabIndex={0}
       role={props["aria-label"] ? "region" : undefined}
       aria-label={props["aria-label"]}
@@ -38,7 +38,7 @@ const TableHeader = React.forwardRef<
     ref={ref}
     className={cn(
       "[&_tr]:border-0 [&_tr:hover]:bg-transparent",
-      "sticky top-0 z-10 bg-surface-sunken/95 backdrop-blur supports-[backdrop-filter]:bg-surface-sunken/80",
+      "sticky top-0 z-10 bg-surface-sunken",
       className
     )}
     {...props}
@@ -74,7 +74,7 @@ const TableRow = React.forwardRef<HTMLTableRowElement, React.HTMLAttributes<HTML
     <tr
       ref={ref}
       className={cn(
-        "transition-colors duration-fast hover:bg-muted/50 data-[state=selected]:bg-primary/5",
+        "transition-colors duration-fast hover:bg-muted/50 focus-within:bg-muted/50 data-[state=selected]:bg-primary/5",
         className
       )}
       {...props}

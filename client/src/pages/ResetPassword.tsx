@@ -17,12 +17,12 @@ import {
 } from "@/components/ui/form";
 import { apiUrl } from "@/lib/api";
 import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
-import { ArrowLeft } from "lucide-react";
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import {
   AUTH_BUTTON,
   AUTH_INPUT,
   AuthAlert,
+  AuthBackToSignIn,
   AuthHeader,
   AuthSwitch,
 } from "@/components/auth/AuthBlocks";
@@ -93,14 +93,9 @@ export default function ResetPassword() {
 
   return (
     <AuthLayout variant="reset">
-      <Link
-        href="/login"
-        className="mb-6 inline-flex min-h-11 items-center gap-2 text-small font-medium text-muted-foreground hover:text-foreground md:min-h-0"
-        data-testid="button-back-login"
-      >
-        <ArrowLeft className="h-4 w-4 rtl:-scale-x-100" aria-hidden="true" />
+      <AuthBackToSignIn>
         <T k="pages.backToSignIn" />
-      </Link>
+      </AuthBackToSignIn>
       <AuthHeader
         title={<T k="pageLabels.setANewPassword" />}
         description={t["marketing.resetDescription"]}
@@ -121,9 +116,9 @@ export default function ResetPassword() {
             {locale === "ar" ? RESET_COPY.signedOut.ar : RESET_COPY.signedOut.en}
           </p>
         </AuthAlert>
-      ) : (
+      ) : token ? (
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5" noValidate>
+          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5" aria-busy={isLoading} noValidate>
             <FormField
               control={form.control}
               name="password"
@@ -183,7 +178,7 @@ export default function ResetPassword() {
             </Button>
           </form>
         </Form>
-      )}
+      ) : null}
       <AuthSwitch>
         {t["marketing.resetNeedLink"]}{" "}
         <Link href="/forgot-password" className="font-medium text-accent hover:underline">
