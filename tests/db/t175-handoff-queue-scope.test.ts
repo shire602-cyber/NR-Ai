@@ -69,6 +69,20 @@ async function build() {
     [firm2.id, expiredCo.company.id]
   );
   await request(expiredCo.company.id, "T175 expired link ask");
+  // company_type 'client' by direct update: a legacy NR client with no link row at all, and a
+  // client whose links are all revoked.
+  const legacyCo = await h.createTenant({ name: "T175 Legacy Client" });
+  await h.sql(`UPDATE companies SET company_type = 'client' WHERE id = $1`, [legacyCo.company.id]);
+  await request(legacyCo.company.id, "T175 legacy client ask");
+  const revokedClientCo = await h.createTenant({ name: "T175 Revoked Typed Client" });
+  await h.sql(`UPDATE companies SET company_type = 'client' WHERE id = $1`, [
+    revokedClientCo.company.id,
+  ]);
+  await h.sql(
+    `INSERT INTO firm_client_links (firm_id, company_id, status) VALUES ($1, $2, 'revoked')`,
+    [firm2.id, revokedClientCo.company.id]
+  );
+  await request(revokedClientCo.company.id, "T175 revoked typed client ask");
   // A soft-deleted company and a firm's own company never appear.
   const deletedCo = await h.createTenant({ name: "T175 Deleted Co" });
   await request(deletedCo.company.id, "T175 deleted company ask");
@@ -153,6 +167,21 @@ it("T-175: former clients (revoked or out-of-window link) are customers again; d
   const q = await queue(prep);
   expect(q).not.toContain("T175 revoked link ask");
   expect(q).not.toContain("T175 expired link ask");
+});
+
+it("T-175: a legacy NR client (no link row) is not in the customer inbox of an unassigned firm_admin", async () => {
+  const { owner } = await setup();
+  const admin = await h.createTenant({ name: "T175 FAdmin5", firmRole: "firm_admin" });
+  expect(await queue(admin)).not.toContain("T175 legacy client ask");
+  expect(await queue(owner)).toContain("T175 legacy client ask");
+});
+
+it("T-175: a client-type company whose links are all revoked is a customer again", async () => {
+  const { owner, prep } = await setup();
+  const admin = await h.createTenant({ name: "T175 FAdmin6", firmRole: "firm_admin" });
+  expect(await queue(owner)).toContain("T175 revoked typed client ask");
+  expect(await queue(admin)).toContain("T175 revoked typed client ask");
+  expect(await queue(prep)).not.toContain("T175 revoked typed client ask");
 });
 
 it("T-175: a platform admin sees requests from every live company, including other firms' clients", async () => {
