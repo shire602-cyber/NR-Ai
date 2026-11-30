@@ -562,7 +562,8 @@ export interface BillJournalPlan {
 
 /**
  * Build the balanced journal lines for an approved bill (base currency, integer fils). Pure apart from
- * account lookups / on-demand account creation (done before any transaction opens).
+ * account lookups / on-demand account creation. Approve plans before any transaction opens; revise
+ * plans inside its ledger tx and passes `tx`, so every lookup reads through it.
  */
 export async function planBillJournal(
   bill: BillRow,

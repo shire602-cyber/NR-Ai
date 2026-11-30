@@ -932,7 +932,8 @@ export function registerExpenseClaimRoutes(app: Express) {
             foreignFils,
             foreignCur,
             base,
-            paymentDate
+            paymentDate,
+            { tx }
           );
           const fxAcc = await getFxAccounts(tx, claim.company_id);
           paymentLines = buildExpenseClaimFxPaymentLines({
