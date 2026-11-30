@@ -14,6 +14,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db";
 import { companies, userFeedback } from "../../shared/schema";
 import { authMiddleware } from "../middleware/auth";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { requireNraAccess } from "../middleware/rbac";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
@@ -64,6 +65,7 @@ export function registerNajmaHandoffRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/najma-handoff",
     authMiddleware,
+    requireCompanyScope,
     strictBody(handoffBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
@@ -105,6 +107,7 @@ export function registerNajmaHandoffRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/najma-handoff",
     authMiddleware,
+    requireCompanyScope,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const rows = await db

@@ -66,7 +66,7 @@ async function settleTimerOnAdminDemotion(
       ctx.firmId === timer.firmId &&
       firmRoleHasPermission(ctx.role, "firm.time.track") &&
       (await canAccessFirmClient(ctx, timer.companyId, tx)) &&
-      (isAdmin || !(await firmMfaRequirement([timer.companyId], actor.id, tx)))
+      (isAdmin || !(await firmMfaRequirement([timer.companyId], actor, tx)))
     );
   }
   if (await canTrack(false)) return;

@@ -6,6 +6,7 @@ import { focusManager, onlineManager, QueryClientProvider } from "@tanstack/reac
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient as client } from "../../client/src/lib/queryClient";
 import enCopy from "../../client/src/locales/en/complianceCalendar.json";
+import { uaeToday } from "../../shared/uae-date";
 import { isEnglishLine } from "../e2e/lib/latin-text.mjs";
 
 vi.mock("@/hooks/useDefaultCompany", () => ({
@@ -50,6 +51,7 @@ beforeEach(() => {
   root = createRoot(container);
 });
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root.unmount());
   client.clear();
   client.setDefaultOptions(appDefaults);
@@ -105,9 +107,23 @@ const serverError = () => Object.assign(new Error("500: boom"), { status: 500 })
 const q = (testId: string) => container.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
 const text = (testId: string) => q(testId)?.textContent ?? "";
 
+/** The page opens on the Dubai month, so build day keys from the Dubai day, not the host's. */
 function dayInMonth(day: number) {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return `${uaeToday().slice(0, 7)}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Freeze only `Date` (timers stay real). The calendar shows the Dubai month, so the cases cover
+ * a month start (2026-12-01 00:30 Dubai = 2026-11-30T20:30Z, where the UTC month is still
+ * November), mid-month and a quarter start.
+ */
+const CLOCKS = [
+  ["2026-12-01 00:30 Dubai (month start, UTC still November)", "2026-11-30T20:30:00Z"],
+  ["2026-12-15 mid-month", "2026-12-15T08:00:00Z"],
+  ["2027-01-01 quarter start", "2027-01-01T08:00:00Z"],
+] as const;
+function freezeClock(iso: string) {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(iso) });
 }
 
 const task = (id: string, title: string, status: string | null = "pending") => ({
@@ -138,6 +154,7 @@ const obligation = (id: string, title: string) => ({
 });
 
 async function selectDay(day: number) {
+  // Blank padding cells are divs, so the nth button is day n.
   const button = container.querySelectorAll("button[aria-pressed]")[day - 1] as HTMLButtonElement;
   await act(async () => button.click());
 }
@@ -434,7 +451,8 @@ describe("compliance calendar states", () => {
     expect(q("compliance-calendar-obligations-error")).toBeNull();
   });
 
-  it("translates the status badge for a selected day", async () => {
+  it.each(CLOCKS)("translates the status badge for a selected day (%s)", async (_n, iso) => {
+    freezeClock(iso);
     responses["compliance-tasks"] = [task("t1", "VAT return")];
     await mount("ar");
     await until(() => expect(container.textContent).toContain("VAT return"));
@@ -443,15 +461,19 @@ describe("compliance calendar states", () => {
     expect(container.textContent).not.toContain("pending");
   });
 
-  it("translates cancelled and omits the badge for a null status", async () => {
-    responses["compliance-tasks"] = [
-      task("t1", "Cancelled task", "cancelled"),
-      task("t2", "Statusless task", null),
-    ];
-    await mount("ar");
-    await until(() => expect(container.textContent).toContain("Statusless task"));
-    await selectDay(15);
-    const badges = container.querySelectorAll('[data-testid="compliance-event-status"]');
-    expect(Array.from(badges, (b) => b.textContent)).toEqual(["ملغى"]);
-  });
+  it.each(CLOCKS)(
+    "translates cancelled and omits the badge for a null status (%s)",
+    async (_n, iso) => {
+      freezeClock(iso);
+      responses["compliance-tasks"] = [
+        task("t1", "Cancelled task", "cancelled"),
+        task("t2", "Statusless task", null),
+      ];
+      await mount("ar");
+      await until(() => expect(container.textContent).toContain("Statusless task"));
+      await selectDay(15);
+      const badges = container.querySelectorAll('[data-testid="compliance-event-status"]');
+      expect(Array.from(badges, (b) => b.textContent)).toEqual(["ملغى"]);
+    }
+  );
 });

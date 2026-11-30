@@ -142,6 +142,8 @@
   "assistant.fact.receiptsPosted": "الإيصالات المرحّلة، {period}",
   "assistant.fact.receiptsUnpostedTotal": "قيمة الإيصالات غير المرحّلة، {period}",
   "assistant.fact.unpostedReceiptsCount": "إيصالات لم تُرحّل بعد",
+  "assistant.fact.receiptsUnconvertedCount": "إيصالات بلا سعر صرف وغير محوّلة، {period}",
+  "assistant.fact.unpostedReceiptsUnconvertedCount": "إيصالات لم تُرحّل بعد وبلا سعر صرف (غير مشمولة في الإجمالي)",
   "assistant.fact.unpostedReceiptsTotal": "إيصالات لم تُرحّل بعد، الإجمالي",
   "assistant.fact.unpostedReceipt": "{name}، {date}",
   "assistant.fact.ctAccountingProfit": "الربح المحاسبي، {period}",
