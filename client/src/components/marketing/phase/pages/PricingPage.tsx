@@ -1,4 +1,4 @@
-import { WhenPriced, withPrices } from "@/components/billing/PricesUnavailable";
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Segmented } from "../../Segmented";
@@ -85,7 +85,7 @@ function MatrixCell({
 }
 
 /** Plans by feature, from the real entitlements. */
-export const FeatureMatrix = withPrices(function FeatureMatrix({
+function FeatureMatrixView({
   locale,
   cycle = "monthly",
 }: Pick<LegacySectionProps, "locale"> & { cycle?: BillingCycle }) {
@@ -167,7 +167,14 @@ export const FeatureMatrix = withPrices(function FeatureMatrix({
       </div>
     </section>
   );
-});
+}
+
+/** Prices come from the live price book: until it loads the unavailable state shows instead. */
+export function FeatureMatrix(
+  props: Pick<LegacySectionProps, "locale"> & { cycle?: BillingCycle }
+) {
+  return <WhenPriced>{() => <FeatureMatrixView {...props} />}</WhenPriced>;
+}
 
 const CYCLE_LABEL: Record<BillingCycle, string> = {
   monthly: "marketing.prCycleMonthly",

@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { metaText } from "@/components/marketing/phase/meta-text";
 import { useI18n } from "@/lib/i18n";
 import { usePricesLoaded } from "@/lib/usePriceBook";
@@ -27,14 +27,4 @@ export function WhenPriced({
   const loaded = usePricesLoaded();
   if (loaded) return <>{children()}</>;
   return <>{fallback === undefined ? <PricesUnavailable /> : fallback}</>;
-}
-
-/** Wrap a component that reads prices while rendering: it shows the unavailable state until the book loads. */
-export function withPrices<P extends object>(Inner: ComponentType<P>): ComponentType<P> {
-  function Priced(props: P) {
-    const loaded = usePricesLoaded();
-    return loaded ? <Inner {...props} /> : <PricesUnavailable />;
-  }
-  Priced.displayName = `withPrices(${Inner.displayName ?? Inner.name ?? "Component"})`;
-  return Priced;
 }

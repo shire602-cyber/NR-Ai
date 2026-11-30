@@ -1,4 +1,4 @@
-import { withPrices } from "@/components/billing/PricesUnavailable";
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useId } from "react";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -62,7 +62,7 @@ export interface PlanChoiceListProps {
   enterpriseNote?: string;
 }
 
-export const PlanChoiceList = withPrices(function PlanChoiceList({
+function PlanChoiceListView({
   value,
   cycle,
   onChange,
@@ -181,4 +181,9 @@ export const PlanChoiceList = withPrices(function PlanChoiceList({
       })}
     </div>
   );
-});
+}
+
+/** Prices come from the live price book: until it loads the unavailable state shows instead. */
+export function PlanChoiceList(props: PlanChoiceListProps) {
+  return <WhenPriced>{() => <PlanChoiceListView {...props} />}</WhenPriced>;
+}
