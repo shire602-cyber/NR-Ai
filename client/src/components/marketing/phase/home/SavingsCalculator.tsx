@@ -167,6 +167,7 @@ export function SavingsCalculator({ locale }: SectionProps) {
                 <select
                   id={`${uid}-software`}
                   className="mz-sav-select"
+                  data-ds-select
                   value={comparatorId}
                   onChange={(event) => setComparatorId(event.target.value as CompetitorId)}
                 >
@@ -186,6 +187,7 @@ export function SavingsCalculator({ locale }: SectionProps) {
                 <select
                   id={`${uid}-plan`}
                   className="mz-sav-select"
+                  data-ds-select
                   value={plan}
                   onChange={(event) => setPlan(event.target.value as PaidPlanId)}
                 >
