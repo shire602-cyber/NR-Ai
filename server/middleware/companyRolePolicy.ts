@@ -984,6 +984,11 @@ export async function scopedCompanyPermissionFailure(
   return roleHasAnyPermission(role, [permission]) ? null : { code: "PERMISSION_DENIED", role };
 }
 
+async function isFirmClientOf(user: ScopedCompanyActor, companyId: string): Promise<boolean> {
+  const firm = await resolveFirmContext(user);
+  return !!firm && (await isFirmClient(firm, companyId));
+}
+
 export async function assertScopedCompanyPermission(
   user: ScopedCompanyActor | undefined,
   companyId: string | undefined,
@@ -999,10 +1004,10 @@ export async function assertScopedCompanyPermission(
   // scoped authority keeps the 403.
   if (failure.code === "COMPANY_ACCESS_DENIED") {
     // Same rule as denyClientAccess: firm staff on a client of their own firm get 403.
-    const firm = await resolveFirmContext(user);
+    // A member is decided without the firm lookup; only non-members need it.
     const reachable =
       (await storage.hasCompanyAccess(user.id, companyId, user.firmRole)) ||
-      (!!firm && (await isFirmClient(firm, companyId)));
+      (await isFirmClientOf(user, companyId));
     if (!reachable) {
       throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
     }

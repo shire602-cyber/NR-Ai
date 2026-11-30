@@ -178,7 +178,10 @@ async function loadInvoiceAndCompany(
   try {
     await assertScopedCompanyPermission(req.user, invoice.companyId, "reports.read");
   } catch (err) {
-    if (err instanceof DomainError && err.code === "COMPANY_ACCESS_DENIED") {
+    if (
+      err instanceof DomainError &&
+      (err.code === "COMPANY_ACCESS_DENIED" || err.code === "NOT_FOUND")
+    ) {
       throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
     }
     throw err;
