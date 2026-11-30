@@ -12,6 +12,7 @@ import {
   ReceiptIcon,
   CheckCircle2,
   XCircle,
+  MinusCircle,
   Play,
   RefreshCw,
   Building2,
@@ -126,6 +127,7 @@ interface PeriodCloseStatus {
     bankRecDone: boolean;
     allReceiptsPosted: boolean;
     vatPrepared: boolean;
+    vatState?: "prepared" | "not_prepared" | "not_applicable";
   };
   issues: string[];
   readyToClose: boolean;
@@ -1154,10 +1156,19 @@ function PeriodCloseTab({ clients }: { clients: ClientWithStats[] }) {
                     ok={s.checks.allReceiptsPosted}
                     label={t["bulkOperations.allReceiptsPosted"]}
                   />
-                  <CheckItem
-                    ok={s.checks.vatPrepared}
-                    label={t["bulkOperations.vatReturnPrepared"]}
-                  />
+                  {s.checks.vatState === "not_applicable" ? (
+                    <div className="flex items-center gap-2 text-sm">
+                      <MinusCircle className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                      <span className="text-muted-foreground">
+                        {t["bulkOperations.vatNotApplicable"]}
+                      </span>
+                    </div>
+                  ) : (
+                    <CheckItem
+                      ok={s.checks.vatPrepared}
+                      label={t["bulkOperations.vatReturnPrepared"]}
+                    />
+                  )}
                 </div>
                 {s.issues.length > 0 && (
                   <div className="mt-3 bg-warning-subtle border border-warning/30 rounded p-2">

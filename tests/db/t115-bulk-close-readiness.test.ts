@@ -180,12 +180,12 @@ describe("T-115 bulk period-close readiness is period-scoped", () => {
     expect((await closeRow(owner, outsider)).checks.vatPrepared).toBe(false);
   });
 
-  it("a company with no TRN files no VAT return: the VAT check is skipped", async () => {
+  it("a company with no TRN files no VAT return: the VAT check is not applicable (T-129)", async () => {
     const owner = await h.createTenant({ name: "T115 NoTrn Firm", firmRole: "firm_owner" });
     const id = await firmClient(owner, "T115 No TRN Client");
     await h.sql(`UPDATE companies SET trn_vat_number = NULL WHERE id = $1`, [id]);
     const row = await closeRow(owner, id);
-    expect(row.checks.vatPrepared).toBe(true);
+    expect(row.checks.vatPrepared).toBe(false);
     expect(row.issues).not.toContain("VAT return not prepared");
   });
 
@@ -212,6 +212,7 @@ describe("T-115 bulk period-close readiness is period-scoped", () => {
       bankRecDone: true,
       allReceiptsPosted: true,
       vatPrepared: true,
+      vatState: "prepared",
     });
     expect(ok.issues).toEqual([]);
     expect(ok.readyToClose).toBe(true);
