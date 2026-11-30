@@ -1,3 +1,4 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { PageHeader } from "@/components/ui/page-header";
 import { EInvoicePackageCard, PlanCard } from "@/components/marketing/PlanCard";
 import { Segmented } from "@/components/marketing/Segmented";
@@ -727,7 +728,11 @@ export default function Subscription() {
                 {t["pages.subscriptionChooseAPlan"]}
               </h2>
               <p className="text-small text-muted-foreground">
-                {formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })}
+                <WhenPriced fallback={null}>
+                  {() =>
+                    formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })
+                  }
+                </WhenPriced>
               </p>
             </div>
             <Segmented

@@ -10,7 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { PLAN_MONTHLY_PRICES, planPrice } from "../../shared/plans";
 import enMarketingBase from "../../client/src/locales/en/marketing.json";
 import arMarketingBase from "../../client/src/locales/ar/marketing.json";
-import { COMPARISON_ROWS } from "../../client/src/components/marketing/phase/home/comparison";
+import { comparisonRows } from "../../client/src/components/marketing/phase/home/comparison";
 import enMarketingHome from "../../client/src/locales/en/marketingHome.json";
 import arMarketingHome from "../../client/src/locales/ar/marketingHome.json";
 import enMarketingMeta from "../../client/src/locales/en/marketingMeta.json";
@@ -211,7 +211,7 @@ describe.each(["en", "ar"] as const)("comparison placement (%s)", (locale) => {
     expect(container.querySelector('[data-testid="compare-footnote"]')).toBeNull();
     expect(container.querySelector("[data-column]")).toBeNull();
     // The table's competitor prices (excl. VAT) are nowhere in the homepage text.
-    for (const row of COMPARISON_ROWS.filter((r) => r.id === "entry" || r.id === "top")) {
+    for (const row of comparisonRows().filter((r) => r.id === "entry" || r.id === "top")) {
       for (const column of ["wafeq", "zoho"] as const) {
         for (const price of Object.values(row.cells[column].vars ?? {})) {
           // Whole-AED prices (60, 69) collide with unrelated homepage numbers; the table itself

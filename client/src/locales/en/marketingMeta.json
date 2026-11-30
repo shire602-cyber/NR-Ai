@@ -49,5 +49,8 @@
   "marketing.hxNavSkip": "Skip to content",
   "marketing.hxNavBreadcrumb": "Breadcrumb",
   "marketing.hxNavHome": "Home",
-  "marketing.hxNavNotFound": "Page not found"
+  "marketing.hxNavNotFound": "Page not found",
+  "marketing.hxPricesUnavailable": "Prices are temporarily unavailable. Please refresh the page in a moment.",
+  "marketing.hxHeroSubNoPrice": "Bilingual tax invoices, AI receipt capture, VAT 201 ready for EmaraTax and e-invoicing on every plan.",
+  "marketing.hxMetaPricingTitleNoPrice": "UAE accounting plans"
 }

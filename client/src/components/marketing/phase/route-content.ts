@@ -11,12 +11,19 @@ export const trialSignupPath = "/register?step=account";
 // loads, so the server-rendered text cannot drift from the page.
 export const homeTitle: Bilingual = metaPair("hxHeroTitle");
 // The price in the lead is the live Starter monthly price (admin Pricing panel): read on each call.
-export const homeLead = (): Bilingual => metaPair("hxHeroSub", { price: starterPrice() });
+export const homeLead = (): Bilingual => {
+  const price = starterPrice();
+  return price === null ? metaPair("hxHeroSubNoPrice") : metaPair("hxHeroSub", { price });
+};
 
 export const demoTitle: Bilingual = metaPair("hxMetaDemoTitle");
 export const demoLead: Bilingual = metaPair("hxMetaDemoLead");
-export const pricingTitle = (): Bilingual =>
-  metaPair("hxMetaPricingTitle", { price: starterPrice() });
+export const pricingTitle = (): Bilingual => {
+  const price = starterPrice();
+  return price === null
+    ? metaPair("hxMetaPricingTitleNoPrice")
+    : metaPair("hxMetaPricingTitle", { price });
+};
 export const pricingLead: Bilingual = metaPair("hxMetaPricingLead");
 
 export const hubTitle: Bilingual = metaPair("hxHubH1");

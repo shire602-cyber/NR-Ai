@@ -1,3 +1,4 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { forwardRef, useMemo } from "react";
 import { Link } from "wouter";
 import { CalendarCheck } from "lucide-react";
@@ -95,7 +96,11 @@ export const SignupPlanStep = forwardRef<HTMLHeadingElement, SignupPlanStepProps
             }))}
           />
           <p className="mt-2 text-caption text-muted-foreground">
-            {formatMessage(t["marketing.signupYearlyNote"], { percent: yearlySavePercent() })}
+            <WhenPriced fallback={null}>
+              {() =>
+                formatMessage(t["marketing.signupYearlyNote"], { percent: yearlySavePercent() })
+              }
+            </WhenPriced>
           </p>
         </div>
 

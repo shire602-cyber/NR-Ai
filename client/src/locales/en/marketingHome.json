@@ -496,5 +496,6 @@
   "marketing.hxSolSeeTitle": "See it in the product",
   "marketing.hxSolSeeLead": "Walk through a sample invoice, receipt capture, VAT 201 and bank CSV matching in the interactive tour on the homepage.",
   "marketing.hxSolSeeTour": "Open the interactive tour",
-  "marketing.hxSolSeeFeatures": "Browse all features"
+  "marketing.hxSolSeeFeatures": "Browse all features",
+  "marketing.hxCmpPriceUnavailable": "Price unavailable right now"
 }

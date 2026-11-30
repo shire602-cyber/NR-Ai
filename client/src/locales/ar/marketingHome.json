@@ -496,5 +496,6 @@
   "marketing.hxSolSeeTitle": "شاهد المنتج وهو يعمل",
   "marketing.hxSolSeeLead": "تصفّح فاتورة تجريبية والتقاط الإيصالات وإقرار VAT 201 ومطابقة ملف CSV البنكي في الجولة التفاعلية بالصفحة الرئيسية.",
   "marketing.hxSolSeeTour": "افتح الجولة التفاعلية",
-  "marketing.hxSolSeeFeatures": "تصفّح جميع الميزات"
+  "marketing.hxSolSeeFeatures": "تصفّح جميع الميزات",
+  "marketing.hxCmpPriceUnavailable": "السعر غير متاح حاليًا"
 }

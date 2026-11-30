@@ -1,9 +1,11 @@
 import { MARKETING_BRAND } from "../../../../../shared/marketing-brand";
 import { BANK_RECONCILIATION_COPY } from "@shared/bank-reconciliation-copy";
+import { tryPriceBook } from "@shared/plan-prices";
 import { planDefinition } from "@shared/plans";
 
-/** Live Starter monthly price (AED): read per call, never captured at import. */
-export const starterPrice = () => planDefinition("starter").monthlyPrice;
+/** Live Starter monthly price (AED): read per call, never captured at import; null until the price book loads. */
+export const starterPrice = (): number | null =>
+  tryPriceBook() ? planDefinition("starter").monthlyPrice : null;
 export type { SiteLocale } from "./routes";
 export type Bilingual = readonly [string, string];
 

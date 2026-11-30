@@ -1,3 +1,4 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState } from "react";
 import { Link } from "wouter";
 import {
@@ -101,7 +102,13 @@ function CellValue({ cell, unit }: { cell: Cell; unit?: CompareRow["unit"] }) {
   );
 }
 
-function PriceShort({ id, cycle }: { id: PlanId; cycle: BillingCycle }) {
+function PriceShort(props: { id: PlanId; cycle: BillingCycle }) {
+  return (
+    <WhenPriced fallback={<small>{null}</small>}>{() => <PriceShortView {...props} />}</WhenPriced>
+  );
+}
+
+function PriceShortView({ id, cycle }: { id: PlanId; cycle: BillingCycle }) {
   const { t, locale } = useTranslation();
   const plan = PLANS.find((p) => p.id === id)!;
   const price = displayPrice(plan, cycle);
@@ -283,7 +290,9 @@ export default function Pricing() {
               options={BILLING_CYCLES.map((c) => ({ value: c, label: t[CYCLE_LABEL[c]] }))}
             />
             <p className="mk-caption">
-              {formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })}
+              <WhenPriced fallback={null}>
+                {() => formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })}
+              </WhenPriced>
             </p>
           </div>
         </div>

@@ -144,10 +144,12 @@ const catalogsReady = loadLocaleForPath(locale, scopedBoot ? pathname : "/__app"
   () => undefined
 );
 // Plan prices come from the API (admin Pricing panel), never from the bundle: fetched now, in
-// parallel with the chunks, so the first render already has them.
+// parallel with the chunks. Only the public site shows prices on first paint, so only it waits
+// (the fetch has a timeout and a failure still renders, with an explicit "prices unavailable"
+// state); the signed-in app and the firm shells show no prices at boot and never wait for it.
 const pricesReady = loadPriceBook();
 void Promise.all([
-  pricesReady,
+  publicShell ? Promise.race([pricesReady, new Promise((r) => setTimeout(r, 4000))]) : undefined,
   zodReady.then(loadRoot),
   phaseBoot ? undefined : catalogsReady,
   publicShell

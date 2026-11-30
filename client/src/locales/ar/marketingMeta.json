@@ -49,5 +49,8 @@
   "marketing.hxNavSkip": "انتقل إلى المحتوى",
   "marketing.hxNavBreadcrumb": "مسار التنقل",
   "marketing.hxNavHome": "الرئيسية",
-  "marketing.hxNavNotFound": "الصفحة غير موجودة"
+  "marketing.hxNavNotFound": "الصفحة غير موجودة",
+  "marketing.hxPricesUnavailable": "الأسعار غير متاحة مؤقتًا. يرجى تحديث الصفحة بعد قليل.",
+  "marketing.hxHeroSubNoPrice": "فواتير ضريبية بالعربية والإنجليزية، والتقاط الإيصالات بالذكاء الاصطناعي، وإقرار VAT 201 جاهز لـ EmaraTax، وفوترة إلكترونية مشمولة في كل باقة.",
+  "marketing.hxMetaPricingTitleNoPrice": "خطط محاسبية في الإمارات"
 }

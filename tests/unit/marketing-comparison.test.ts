@@ -12,7 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { MARKETING_BRAND } from "../../shared/marketing-brand";
 import { PLAN_MONTHLY_PRICES, planPrice } from "../../shared/plans";
 import {
-  COMPARISON_ROWS,
+  comparisonRows,
   visibleColumns,
 } from "../../client/src/components/marketing/phase/home/comparison";
 import { COMPETITOR_PRICES } from "../../client/src/components/marketing/phase/home/competitor-prices";
@@ -51,8 +51,8 @@ describe("comparison config", () => {
   });
 
   it("reads Muhasib prices from shared/plans.ts", () => {
-    const entry = COMPARISON_ROWS.find((r) => r.id === "entry")!;
-    const top = COMPARISON_ROWS.find((r) => r.id === "top")!;
+    const entry = comparisonRows().find((r) => r.id === "entry")!;
+    const top = comparisonRows().find((r) => r.id === "top")!;
     const perMonthOnAnnual = (plan: "starter" | "enterprise") =>
       Math.round((planPrice(plan, "yearly") / 12) * 100) / 100;
     expect(entry.cells.muhasib.key).toBe("hxCmpPriceYearly");
@@ -72,13 +72,13 @@ describe("comparison config", () => {
   });
 
   it("shows competitor list prices excluding VAT and carries a source on every competitor cell", () => {
-    const entry = COMPARISON_ROWS.find((r) => r.id === "entry")!;
+    const entry = comparisonRows().find((r) => r.id === "entry")!;
     expect(entry.cells.wafeq.vars).toEqual({ monthly: 69, yearly: 57 });
     expect(entry.cells.zoho.vars).toEqual({ price: 60 });
-    const top = COMPARISON_ROWS.find((r) => r.id === "top")!;
+    const top = comparisonRows().find((r) => r.id === "top")!;
     expect(top.cells.wafeq.vars).toEqual({ monthly: 249, yearly: 200 });
     expect(top.cells.zoho.vars).toEqual({ price: 280 });
-    for (const row of COMPARISON_ROWS) {
+    for (const row of comparisonRows()) {
       for (const column of ["wafeq", "zoho"] as const) {
         expect(row.cells[column].source).toMatch(/^https:\/\//);
         expect(row.cells[column].checked).toBe("2026-11-24");
@@ -92,8 +92,8 @@ describe("comparison config", () => {
   });
 
   it("sources Wafeq bilingual invoices and the multi-client accountant workspace", () => {
-    const bilingual = COMPARISON_ROWS.find((r) => r.id === "bilingual")!;
-    const firm = COMPARISON_ROWS.find((r) => r.id === "firm")!;
+    const bilingual = comparisonRows().find((r) => r.id === "bilingual")!;
+    const firm = comparisonRows().find((r) => r.id === "firm")!;
     expect(bilingual.cells.wafeq.key).toBe("hxCmpYes");
     expect(bilingual.cells.wafeq.source).toBe("https://www.wafeq.com/en-ae/create-invoice-online");
     expect(bilingual.cells.wafeq.sourceLabelKey).toBe("hxCmpSrcWafeqInvoices");
@@ -142,9 +142,9 @@ describe("comparison render", () => {
     const table = container.querySelector("table")!;
     expect(table.querySelector("caption")?.textContent).toBeTruthy();
     expect(table.querySelectorAll("thead th[scope=col]")).toHaveLength(4);
-    expect(table.querySelectorAll("tbody th[scope=row]")).toHaveLength(COMPARISON_ROWS.length);
+    expect(table.querySelectorAll("tbody th[scope=row]")).toHaveLength(comparisonRows().length);
     const cells = [...table.querySelectorAll("tbody td")];
-    expect(cells).toHaveLength(COMPARISON_ROWS.length * 3);
+    expect(cells).toHaveLength(comparisonRows().length * 3);
     for (const cell of cells) {
       const text = cell.textContent!.trim();
       expect(text).not.toBe("");

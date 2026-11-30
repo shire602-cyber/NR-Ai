@@ -1,6 +1,7 @@
 import { Suspense, lazy } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { Link } from "wouter";
+import { usePricesLoaded } from "@/lib/usePriceBook";
 import { starterPrice } from "../content";
 import { trialSignupPath } from "../route-content";
 import type { SectionProps } from "./types";
@@ -31,8 +32,12 @@ export function Hero({ base, locale }: SectionProps) {
   // The h1, lead and CTA labels come from the statically imported marketingMeta catalog (the one
   // the server renders from), so a cold visit never swaps the server-rendered heading for an empty
   // one while the lazy marketing chunks load.
+  usePricesLoaded(); // re-render when the price book arrives
+  const price = starterPrice();
   const copy = (key: Parameters<typeof metaText>[1]) =>
-    metaText(locale, key, { price: starterPrice() });
+    metaText(locale, key === "hxHeroSub" && price === null ? "hxHeroSubNoPrice" : key, {
+      price: price ?? "",
+    });
   return (
     <section id="hero" data-testid="section-hero" className="mz-band mz-band--dark mz-hero">
       <div className="mz-hero-aurora" aria-hidden="true">

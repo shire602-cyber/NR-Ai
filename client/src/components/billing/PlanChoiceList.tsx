@@ -1,3 +1,4 @@
+import { withPrices } from "@/components/billing/PricesUnavailable";
 import { useId } from "react";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -61,7 +62,7 @@ export interface PlanChoiceListProps {
   enterpriseNote?: string;
 }
 
-export function PlanChoiceList({
+export const PlanChoiceList = withPrices(function PlanChoiceList({
   value,
   cycle,
   onChange,
@@ -180,4 +181,4 @@ export function PlanChoiceList({
       })}
     </div>
   );
-}
+});

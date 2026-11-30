@@ -3,11 +3,13 @@ import { Link } from "wouter";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { PricesUnavailable } from "@/components/billing/PricesUnavailable";
+import { usePricesLoaded } from "@/lib/usePriceBook";
 import { formatMoneyParts, formatMoneyText } from "@/lib/format-money";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { planContactHref } from "@/lib/planContact";
 import { signupPlanUrl } from "@/components/auth/signup-plan";
-import { isPaidPlanId } from "@shared/plans";
+import { isPaidPlanId, PRACTICE_PLAN_ID } from "@shared/plans";
 import {
   EINVOICE_PACKAGE,
   displayCycle,
@@ -103,7 +105,16 @@ export interface PlanCardProps {
   className?: string;
 }
 
-export function PlanCard({
+export function PlanCard(props: PlanCardProps) {
+  const loaded = usePricesLoaded();
+  // Practice is quoted (no figure); every other card prints a price, so it waits for the price book.
+  if (!loaded && props.plan.id !== PRACTICE_PLAN_ID) {
+    return <PricesUnavailable className={props.className} />;
+  }
+  return <PlanCardView {...props} />;
+}
+
+function PlanCardView({
   plan,
   cycle,
   action,
@@ -290,7 +301,18 @@ export function PlanCard({
  * software. Marketed as unlimited e-invoices (no figure for volume anywhere). `action` replaces the
  * default contact link.
  */
-export function EInvoicePackageCard({
+export function EInvoicePackageCard(props: EInvoicePackageCardProps) {
+  const loaded = usePricesLoaded();
+  return loaded ? <EInvoicePackageCardView {...props} /> : <PricesUnavailable />;
+}
+
+interface EInvoicePackageCardProps {
+  action?: ReactNode;
+  className?: string;
+  headingLevel?: "h2" | "h3";
+}
+
+function EInvoicePackageCardView({
   action,
   className,
   headingLevel = "h3",

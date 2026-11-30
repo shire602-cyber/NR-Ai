@@ -31,6 +31,11 @@ export function setPriceBook(book: PriceBook): void {
   holder[KEY] = book;
 }
 
+/** Forget the book (tests, and the failure path: nothing priced is shown without one). */
+export function clearPriceBook(): void {
+  holder[KEY] = null;
+}
+
 export function hasPriceBook(): boolean {
   return !!holder[KEY];
 }

@@ -1,3 +1,4 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@/lib/zod-resolver";
@@ -195,23 +196,27 @@ export function RegisterForm({
             </span>
             <strong className="font-semibold text-foreground">{t[planNameKey(plan.planId)]}</strong>{" "}
             <span aria-hidden="true">·</span>{" "}
-            <span className="text-muted-foreground">
-              {formatMessage(
-                t[
-                  plan.cycle === "yearly"
-                    ? "marketing.signupPricePerYear"
-                    : "marketing.signupPricePerMonth"
-                ],
-                {
-                  amount: formatMoneyText(
-                    planPrice(PAID_PLANS.find((p) => p.id === plan.planId)!, plan.cycle),
-                    "AED",
-                    locale,
-                    { fractionDigits: 0 }
-                  ),
-                }
+            <WhenPriced fallback={null}>
+              {() => (
+                <span className="text-muted-foreground">
+                  {formatMessage(
+                    t[
+                      plan.cycle === "yearly"
+                        ? "marketing.signupPricePerYear"
+                        : "marketing.signupPricePerMonth"
+                    ],
+                    {
+                      amount: formatMoneyText(
+                        planPrice(PAID_PLANS.find((p) => p.id === plan.planId)!, plan.cycle),
+                        "AED",
+                        locale,
+                        { fractionDigits: 0 }
+                      ),
+                    }
+                  )}
+                </span>
               )}
-            </span>
+            </WhenPriced>
           </p>
           <Button
             type="button"
