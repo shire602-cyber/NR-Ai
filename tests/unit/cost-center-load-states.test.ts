@@ -67,7 +67,7 @@ beforeEach(() => {
   };
   signals = {};
   vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
-    const path = Object.keys(handlers).find((key) => String(input).endsWith(key));
+    const path = Object.keys(handlers).find((key) => String(input).split("?")[0].endsWith(key));
     if (!path) throw new Error(`unexpected request ${input}`);
     signals[path] = init?.signal;
     return handlers[path]();
