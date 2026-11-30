@@ -154,7 +154,7 @@ async function mountPanel(r: CompanyRole) {
   await settle();
 }
 
-const NO_TAX_SUBMIT: CompanyRole[] = ["employee", "bookkeeper", "viewer"];
+const NO_TAX_SUBMIT: CompanyRole[] = ["employee", "bookkeeper"];
 const WITH_TAX_SUBMIT: CompanyRole[] = ["accountant", "owner"];
 
 describe("T-176: role matrix matches the server rule", () => {
@@ -162,6 +162,21 @@ describe("T-176: role matrix matches the server rule", () => {
     for (const r of NO_TAX_SUBMIT) expect(permissionsForRole(r)).not.toContain("tax.submit");
     for (const r of WITH_TAX_SUBMIT) expect(permissionsForRole(r)).toContain("tax.submit");
     expect(permissionsForRole("employee")).toContain("documents.write");
+  });
+});
+
+describe("T-176: a viewer keeps the generic role reason", () => {
+  it("viewer: Generate is disabled with the E3 role reason, not the tax.submit one", async () => {
+    await mountPage("viewer");
+    expect(byId("button-create-return")!.disabled).toBe(true);
+    expect(byId("button-create-return")!.title).toMatch(/role does not allow/i);
+  });
+
+  it("viewer: workpaper Generate return keeps the generic reason", async () => {
+    await mountPanel("viewer");
+    const button = byId("button-generate-return-from-workpaper")!;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toMatch(/role does not allow/i);
   });
 });
 

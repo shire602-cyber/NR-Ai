@@ -245,7 +245,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
   // T-176: generating a VAT return is tax.submit work on the server (T-134); say why it is off.
   const taxSubmitGate = gate("tax.submit");
   const generateGate =
-    "disabled" in taxSubmitGate && !canRead("tax.submit")
+    "disabled" in taxSubmitGate && !canRead("tax.submit") && canRead("documents.write")
       ? { ...taxSubmitGate, title: t["compliance.vatGenerateNeedsTaxSubmit"] }
       : taxSubmitGate;
   const [createDialogOpen, setCreateDialogOpen] = useState(false);

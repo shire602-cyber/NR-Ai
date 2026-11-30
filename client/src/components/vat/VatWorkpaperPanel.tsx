@@ -182,7 +182,7 @@ export default function VatWorkpaperPanel({
   const { gate, canRead } = useCompanyPermission();
   const taxSubmitGate = gate("tax.submit");
   const generateGate =
-    "disabled" in taxSubmitGate && !canRead("tax.submit")
+    "disabled" in taxSubmitGate && !canRead("tax.submit") && canRead("documents.write")
       ? { ...taxSubmitGate, title: t["components.vwGenerateNeedsTaxSubmit"] }
       : taxSubmitGate;
   // B14: every label in the reader's language (category, emirate, status).
