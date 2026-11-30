@@ -70,6 +70,7 @@ import {
 import { recordAudit } from "../services/audit.service";
 import { createLogger } from "../config/logger";
 import { assertRetentionExpired } from "../services/retention.service";
+import { releaseQueueItemsForDeletedDraft } from "../services/autonomous-gl.service";
 import { inspectUpload } from "../services/upload-guard";
 import { readReceiptImage, saveReceiptFile } from "../services/fileStorage";
 import { buildManualJournalLines } from "../services/journal-lines.service";
@@ -241,6 +242,30 @@ function presentEntry(entry: JournalEntry, peers: Map<string, Peer>) {
     reversedByEntry: r.reversedByEntryId ? (peers.get(r.reversedByEntryId) ?? null) : null,
     reversalOfEntry: r.reversalOf ? (peers.get(r.reversalOf) ?? null) : null,
   };
+}
+
+/**
+ * T-084: "never posted" = status draft and no posting or reversal history (posted_at/posted_by,
+ * reversed_by_entry_id, reversed_entry_id, reversal_kind all unset, not a reversal entry).
+ */
+function isNeverPostedDraft(entry: {
+  status: string;
+  postedAt?: Date | string | null;
+  postedBy?: string | null;
+  reversedByEntryId?: string | null;
+  reversedEntryId?: string | null;
+  reversalKind?: string | null;
+  entryKind?: string | null;
+}): boolean {
+  return (
+    entry.status === "draft" &&
+    !entry.postedAt &&
+    !entry.postedBy &&
+    !entry.reversedByEntryId &&
+    !entry.reversedEntryId &&
+    !entry.reversalKind &&
+    entry.entryKind !== "reversal"
+  );
 }
 
 export function registerJournalRoutes(app: Express) {
@@ -686,10 +711,14 @@ export function registerJournalRoutes(app: Express) {
             : "Void entries cannot be deleted (required for audit trail)."
         );
       }
-      assertRetentionExpired(
-        entry as { createdAt: Date | string; retentionExpiresAt?: Date | string | null },
-        "Journal entry"
-      );
+      // T-084: retention protects the books. A draft that was never posted has no ledger effect,
+      // so it is exempt; anything that was ever posted, reversed or voided keeps the guard.
+      if (!isNeverPostedDraft(entry)) {
+        assertRetentionExpired(
+          entry as { createdAt: Date | string; retentionExpiresAt?: Date | string | null },
+          "Journal entry"
+        );
+      }
       // T-079: a draft that backs a pending bank match (AI autopilot) is released through the
       // bank seam. unmatchTransaction deletes the draft (deleteDraft) and reverses the match in
       // one ledger transaction, so no pending allocation is left to block applyMatch.
@@ -736,6 +765,9 @@ export function registerJournalRoutes(app: Express) {
         });
         if (!deleted) throw new DomainError("ENTRY_NOT_DRAFT", 409);
       }
+      // T-084: an AI autopilot queue item that pointed at this draft is released (rejected), so it
+      // does not keep a dangling journal_entry_id.
+      await releaseQueueItemsForDeletedDraft(entry.companyId, entry.id, userId);
       await recordAudit({
         userId,
         companyId: entry.companyId,

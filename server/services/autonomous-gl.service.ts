@@ -905,6 +905,23 @@ async function discardQueueDraft(
 }
 
 /**
+ * T-084: a draft deleted from the Journal page releases any queue item that pointed at it, so the
+ * item does not keep a dangling journal_entry_id (same end state as a reject, without rule learning).
+ */
+export async function releaseQueueItemsForDeletedDraft(
+  companyId: string,
+  entryId: string,
+  userId: string
+): Promise<void> {
+  await pool.query(
+    `UPDATE ai_gl_queue
+        SET status = 'rejected', journal_entry_id = NULL, reviewed_by = $1, reviewed_at = now()
+      WHERE company_id = $2 AND journal_entry_id = $3 AND status IN ('auto_posted', 'processing')`,
+    [userId, companyId, entryId]
+  );
+}
+
+/**
  * Process user feedback on a queue item: accept, reject, or correct.
  */
 export async function processUserFeedback(
