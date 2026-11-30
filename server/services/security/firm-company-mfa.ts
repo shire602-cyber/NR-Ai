@@ -24,20 +24,25 @@ export function policyCoversFirmStaff(
   return policy === "owners_admins" && isNraFirmRole(firmRole);
 }
 
-/** Check an actor's enrollment for already-authorized companies. */
+/**
+ * Check an actor's enrollment for already-authorized companies. The firm role comes from the
+ * caller's loaded user (req.user / the user row), the same source the company-route check uses,
+ * so both enforcement points agree.
+ */
 export async function firmMfaRequirement(
   companyIds: string[],
-  userId: string,
+  actor: { id: string; firmRole: string | null },
   exec: Pick<AppDatabase, "execute"> = db
 ) {
+  const userId = actor.id;
+  const firmRole = actor.firmRole;
   if (!companyIds.length) return undefined;
   const { rows } = await exec.execute<{
     company_id: string;
     require_mfa: string;
     role: string | null;
-    firm_role: string | null;
   }>(sql`
-    SELECT p.company_id, p.require_mfa, membership.role, actor.firm_role
+    SELECT p.company_id, p.require_mfa, membership.role
     FROM company_security_policies p
     JOIN users actor ON actor.id = ${userId} AND NOT actor.mfa_enabled
     LEFT JOIN company_users membership
@@ -46,7 +51,7 @@ export async function firmMfaRequirement(
     ORDER BY p.company_id
   `);
   const matched = rows.find(
-    ({ require_mfa: policy, role, firm_role: firmRole }) =>
+    ({ require_mfa: policy, role }) =>
       policy === "all" ||
       (policy === "owners_admins" &&
         (policyCoversRole(policy, role ? normalizeCompanyRole(role) : null) ||

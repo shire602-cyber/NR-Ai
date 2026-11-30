@@ -114,32 +114,41 @@ describe("E1 VAT periods: nothing before the registration date or the books", ()
 });
 
 describe("E1 compliance obligations and the Periods tab (J3-r2)", () => {
-  it("a company created today has no overdue WPS months or VAT quarters before its books", async () => {
-    const t = await h.createTenant({ name: "NewObligations" });
-    await h.sql(
-      `UPDATE companies SET vat_filing_frequency = 'Quarterly', trn_vat_number = '100123456700003',
-              tax_registration_date = now() WHERE id = $1`,
-      [t.company.id]
-    );
-    await h.sql(
-      `INSERT INTO employees (company_id, full_name, join_date, status) VALUES ($1, 'Emp', now(), 'active')`,
-      [t.company.id]
-    );
-    const { buildObligationSpecs } =
-      await import("../../server/services/compliance-obligations.service");
-    const today = dubaiToday();
-    const year = Number(today.slice(0, 4));
-    const specs = [
-      ...(await buildObligationSpecs(t.company.id, year)),
-      ...(await buildObligationSpecs(t.company.id, year - 1)),
-    ].filter((s) => s.type === "wps_payroll" || s.type === "vat_return");
-    expect(specs.length).toBeGreaterThan(0);
-    for (const s of specs) {
-      expect(String(s.periodEnd) >= today.slice(0, 7), `${s.key} starts before the books`).toBe(
-        true
+  // Fixed creation instants (Dubai time) instead of now(): a company whose books start on the 1st
+  // of a month (or a quarter) has all its obligations in that month or later, and the periods due
+  // next year must be read too (a December period is due in January).
+  it.each([
+    ["month start, 00:30 Dubai", "2026-12-01T00:30:00+04:00", "2026-12"],
+    ["mid-month", "2026-12-15T10:00:00+04:00", "2026-12"],
+    ["quarter start", "2027-01-01T09:00:00+04:00", "2027-01"],
+  ])(
+    "a company created at %s has no overdue WPS months or VAT quarters before its books",
+    async (_name, createdAt, startMonth) => {
+      const t = await h.createTenant({ name: "NewObligations" });
+      await h.sql(
+        `UPDATE companies SET vat_filing_frequency = 'Quarterly', trn_vat_number = '100123456700003',
+                tax_registration_date = $2::timestamptz, created_at = $2::timestamptz WHERE id = $1`,
+        [t.company.id, createdAt]
       );
+      await h.sql(
+        `INSERT INTO employees (company_id, full_name, join_date, status, created_at)
+         VALUES ($1, 'Emp', $2::timestamptz, 'active', $2::timestamptz)`,
+        [t.company.id, createdAt]
+      );
+      const { buildObligationSpecs } =
+        await import("../../server/services/compliance-obligations.service");
+      const year = Number(startMonth.slice(0, 4));
+      const specs = [
+        ...(await buildObligationSpecs(t.company.id, year - 1)),
+        ...(await buildObligationSpecs(t.company.id, year)),
+        ...(await buildObligationSpecs(t.company.id, year + 1)),
+      ].filter((s) => s.type === "wps_payroll" || s.type === "vat_return");
+      expect(specs.length).toBeGreaterThan(0);
+      for (const s of specs) {
+        expect(String(s.periodEnd) >= startMonth, `${s.key} starts before the books`).toBe(true);
+      }
     }
-  });
+  );
 
   it("[PR93-5] returns VAT boxes in expired preview mode without updating the stored snapshot", async () => {
     const t = await h.createTenant();

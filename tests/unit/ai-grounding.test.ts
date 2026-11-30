@@ -105,6 +105,20 @@ describe("R05-09 / R05-26 / S3-06 grounding", () => {
     expect(g.figures.map((f) => f.id)).toEqual(g.figures.map((_, i) => `F${i + 1}`));
   });
 
+  it("[T-173] receipts with no exchange rate are counted, not summed as zero", async () => {
+    const deps = fakeDeps({
+      pl: { income: 10, expenses: 0 },
+      receipts: { n: 3, posted: 1, unposted_value: 385.35, unconverted: 1 },
+    });
+    const g = await buildGroundedContext("co-1", { asOf: ASOF, deps });
+    const byLabel = Object.fromEntries(g.figures.map((f) => [f.label, f.value]));
+    expect(byLabel["Unposted receipt value (AED, converted receipts only)"]).toBe(385.35);
+    expect(byLabel["Receipts not converted (no exchange rate)"]).toBe(1);
+    const sql = deps.queries.find((q) => /FROM receipts/.test(q))!;
+    expect(sql).toMatch(/exchange_rate_source IS NULL/);
+    expect(sql).toMatch(/co\.base_currency/);
+  });
+
   it("[S3-06] the period follows the company fiscal year and no SQL sums journal lines", async () => {
     const deps = fakeDeps({ pl: { income: 10, expenses: 0 }, fiscalYearStart: "2026-04-01" });
     const g = await buildGroundedContext("co-1", { asOf: ASOF, deps });

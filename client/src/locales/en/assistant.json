@@ -142,6 +142,8 @@
   "assistant.fact.receiptsPosted": "Receipts posted, {period}",
   "assistant.fact.receiptsUnpostedTotal": "Unposted receipt value, {period}",
   "assistant.fact.unpostedReceiptsCount": "Receipts not posted yet",
+  "assistant.fact.receiptsUnconvertedCount": "Receipts with no exchange rate, not converted, {period}",
+  "assistant.fact.unpostedReceiptsUnconvertedCount": "Receipts not posted yet with no exchange rate (not in the total)",
   "assistant.fact.unpostedReceiptsTotal": "Receipts not posted yet, total",
   "assistant.fact.unpostedReceipt": "{name}, {date}",
   "assistant.fact.ctAccountingProfit": "Accounting profit, {period}",

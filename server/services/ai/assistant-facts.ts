@@ -18,7 +18,7 @@
  * client can label it in English and Arabic, and the page it can be checked on. When a topic
  * cannot be answered from the books, a `missing` entry says why and links where to fix it.
  */
-import { buildGroundedContext, type GroundingResult } from "./grounding";
+import { buildGroundedContext, UNCONVERTED_RECEIPT_SQL, type GroundingResult } from "./grounding";
 import type { AgingReport, IsoDate, ProfitAndLoss } from "../../reporting";
 import type { VatComputation, VatCompanyConfig } from "../../tax/vat-engine";
 import type { CtLedgerPreview } from "../corporate-tax/ledger-preview";
@@ -305,22 +305,28 @@ const GROUNDING_KEYS: Array<[string, string, FactSourceKey]> = [
   ["Receipts captured", "receiptsCaptured", "receipts"],
   ["Receipts posted", "receiptsPosted", "receipts"],
   ["Unposted receipt", "receiptsUnpostedTotal", "receipts"],
+  ["Receipts not converted", "receiptsUnconvertedCount", "receipts"],
 ];
 
 const OVERDUE_LIST_LIMIT = 10;
 const TOP_LIMIT = 5;
 
+// Unconverted receipts (no resolved exchange rate, base amount 0) are left out of the listed
+// amounts and the total and counted separately, so no figure claims they are worth zero.
 const SQL_UNPOSTED_RECEIPTS = `
-  SELECT id, merchant, (date + interval '4 hours')::date::text AS date,
-         COALESCE(base_currency_amount, 0)::float8 AS amount
-    FROM receipts
-   WHERE company_id = $1 AND posted = false
-   ORDER BY date DESC NULLS LAST, created_at DESC
+  SELECT r.id, r.merchant, (r.date + interval '4 hours')::date::text AS date,
+         COALESCE(r.base_currency_amount, 0)::float8 AS amount
+    FROM receipts r JOIN companies co ON co.id = r.company_id
+   WHERE r.company_id = $1 AND r.posted = false AND NOT ${UNCONVERTED_RECEIPT_SQL}
+   ORDER BY r.date DESC NULLS LAST, r.created_at DESC
    LIMIT ${OVERDUE_LIST_LIMIT}`;
 
 const SQL_UNPOSTED_RECEIPT_TOTALS = `
-  SELECT COUNT(*)::int AS n, COALESCE(SUM(base_currency_amount), 0)::float8 AS total
-    FROM receipts WHERE company_id = $1 AND posted = false`;
+  SELECT COUNT(*)::int AS n,
+         COUNT(*) FILTER (WHERE ${UNCONVERTED_RECEIPT_SQL})::int AS unconverted,
+         COALESCE(SUM(r.base_currency_amount) FILTER (WHERE NOT ${UNCONVERTED_RECEIPT_SQL}), 0)::float8 AS total
+    FROM receipts r JOIN companies co ON co.id = r.company_id
+   WHERE r.company_id = $1 AND r.posted = false`;
 
 const SQL_VAT_RETURN_STATUS = `
   SELECT status FROM vat_returns
@@ -711,14 +717,28 @@ export async function buildAssistantFacts(
         source: "receipts",
         topic: "receipts",
       });
+      const unconverted = Number(totals.rows[0]?.unconverted ?? 0);
       add({
         key: "unpostedReceiptsTotal",
-        label: "Value of receipts not posted yet (all dates)",
+        label:
+          unconverted > 0
+            ? "Value of converted receipts not posted yet (all dates; excludes the receipts with no exchange rate)"
+            : "Value of receipts not posted yet (all dates)",
         value: Number(totals.rows[0]?.total ?? 0),
         unit: "AED",
         source: "receipts",
         topic: "receipts",
       });
+      if (unconverted > 0) {
+        add({
+          key: "unpostedReceiptsUnconvertedCount",
+          label: "Receipts not posted yet that could not be converted (no exchange rate)",
+          value: unconverted,
+          unit: "count",
+          source: "receipts",
+          topic: "receipts",
+        });
+      }
       for (const r of list.rows) {
         add({
           key: "unpostedReceipt",
