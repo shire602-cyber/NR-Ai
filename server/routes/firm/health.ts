@@ -77,7 +77,6 @@ export const handleGetFirmHealth = async (req: Request, res: Response) => {
   if (clientIds.length === 0) return res.json(emptyHealthPayload());
 
   const now = new Date();
-  const overdueCutoff = uaeOverdueCutoff(now);
 
   // Latest VAT return per company (subquery join)
   const latestVatSub = db
@@ -120,23 +119,9 @@ export const handleGetFirmHealth = async (req: Request, res: Response) => {
     .where(and(inArray(vatReturns.companyId, clientIds), vatFilingRecordedFilter))
     .groupBy(vatReturns.companyId)) as LastFiledVatRow[];
 
-  // AR health per company: total open AR plus overdue count/value.
-  type ArBucketRow = {
-    companyId: string;
-    totalOutstanding: string | null;
-    overdueAmount: string | null;
-    overdueCount: string | null;
-  };
-  const arRows: ArBucketRow[] = (await db
-    .select({
-      companyId: invoices.companyId,
-      totalOutstanding: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') then ${invoices.total} else 0 end)`,
-      overdueAmount: sql<string>`sum(case when ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${overdueCutoff} then ${invoices.total} else 0 end)`,
-      overdueCount: sql<string>`count(*) filter (where ${invoices.status} in ('sent', 'partial') and ${invoices.dueDate} < ${overdueCutoff})`,
-    })
-    .from(invoices)
-    .where(inArray(invoices.companyId, clientIds))
-    .groupBy(invoices.companyId)) as ArBucketRow[];
+  // AR health per company: the settlement rule in AED (partial payments, credit notes, FX), the
+  // same figures as /firm/overview. An unconvertible company is null, never 0.
+  const arMap = await firmReceivablesAed(clientIds);
 
   // Bank reconciliation health per company.
   type BankRow = {
@@ -188,7 +173,6 @@ export const handleGetFirmHealth = async (req: Request, res: Response) => {
   const lastFiledVatMap = new Map<string, LastFiledVatRow>(
     lastFiledVatRows.map((r: LastFiledVatRow) => [r.companyId, r])
   );
-  const arMap = new Map<string, ArBucketRow>(arRows.map((r: ArBucketRow) => [r.companyId, r]));
   const bankMap = new Map<string, BankRow>(bankRows.map((r: BankRow) => [r.companyId, r]));
   const invoiceActivityMap = new Map<string, InvoiceActivityRow>(
     invoiceActivityRows.map((r: InvoiceActivityRow) => [r.companyId, r])
@@ -204,11 +188,15 @@ export const handleGetFirmHealth = async (req: Request, res: Response) => {
     const vatHealth = vatStatusToHealth(vatStatus);
 
     const ar = arMap.get(company.id);
-    const totalOutstanding = Number(ar?.totalOutstanding ?? 0);
-    const overdueAmount = Number(ar?.overdueAmount ?? 0);
-    const overdueCount = Number(ar?.overdueCount ?? 0);
+    // No open invoices: the company is absent from the map and owes 0. Present with null: unknown.
+    const totalOutstanding = ar ? ar.open : 0;
+    const overdueAmount = ar ? ar.overdue : 0;
+    const overdueCount = ar?.overdueCount ?? 0;
+    const openCount = ar?.openCount ?? 0;
+    // Counts come from the settlement rule even when the AED amount is unknown, so the light
+    // never turns green because a rate is missing.
     const arStatus: HealthStatus =
-      overdueAmount > 0 ? "critical" : totalOutstanding > 0 ? "attention" : "healthy";
+      overdueCount > 0 ? "critical" : openCount > 0 ? "attention" : "healthy";
 
     const bank = bankMap.get(company.id);
     const unreconciledCount = Number(bank?.unreconciled ?? 0);
