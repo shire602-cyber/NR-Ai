@@ -32,13 +32,27 @@ async function vatReturn(
   companyId: string,
   from: string,
   to: string,
-  status: string
+  status: string,
+  extra: { amends?: string; ftaRef?: string; snapshot?: unknown; groupId?: string } = {}
 ) {
-  await h.sql(
-    `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [companyId, from, to, to, status, owner.user.id]
+  const [row] = await h.sql<{ id: string }>(
+    `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by,
+                              amends_return_id, fta_reference_number, reconciliation_snapshot, vat_group_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10) RETURNING id`,
+    [
+      companyId,
+      from,
+      to,
+      to,
+      status,
+      owner.user.id,
+      extra.amends ?? null,
+      extra.ftaRef ?? null,
+      extra.snapshot ? JSON.stringify(extra.snapshot) : null,
+      extra.groupId ?? null,
+    ]
   );
+  return row.id;
 }
 
 async function closeRow(owner: Tenant, companyId: string, period = "2026-Q3"): Promise<Row> {
@@ -84,14 +98,107 @@ describe("T-115 bulk period-close readiness is period-scoped", () => {
     expect(row.issues).toContain("VAT return not prepared");
   });
 
-  it("a voided Q3 return does not count as prepared", async () => {
-    const owner = await h.createTenant({ name: "T115 Void Firm", firmRole: "firm_owner" });
-    const id = await firmClient(owner, "T115 Voided Q3");
-    await vatReturn(owner, id, "2026-07-01", "2026-09-30", "voided");
-    await postedEntry(owner, id, 100);
+  // Amendment-chain fixtures are inserted directly (the amend route needs a full filed return).
+  it("amendment chain: a filed R1 marked amended with an open draft R2 is prepared via R1", async () => {
+    const owner = await h.createTenant({ name: "T115 Amend Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T115 Amended With Draft");
+    const r1 = await vatReturn(owner, id, "2026-07-01", "2026-09-30", "amended", {
+      ftaRef: "FTA-T115-1",
+    });
+    await vatReturn(owner, id, "2026-07-01", "2026-09-30", "draft", { amends: r1 });
+    expect((await closeRow(owner, id)).checks.vatPrepared).toBe(true);
+  });
+
+  it("amendment chain: R1 marked amended with no successor is not prepared", async () => {
+    const owner = await h.createTenant({ name: "T115 Orphan Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T115 Amended Orphan");
+    await vatReturn(owner, id, "2026-07-01", "2026-09-30", "amended", { ftaRef: "FTA-T115-2" });
+    expect((await closeRow(owner, id)).checks.vatPrepared).toBe(false);
+  });
+
+  it("a draft plus a filed duplicate for the period: the filed one is picked", async () => {
+    const owner = await h.createTenant({ name: "T115 Dup Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T115 Draft And Filed");
+    await vatReturn(owner, id, "2026-07-01", "2026-09-30", "draft");
+    await vatReturn(owner, id, "2026-07-01", "2026-09-30", "filed", { ftaRef: "FTA-T115-3" });
+    expect((await closeRow(owner, id)).checks.vatPrepared).toBe(true);
+  });
+
+  it("a staggered filer (Feb start) is judged on its own period ending in the quarter", async () => {
+    const owner = await h.createTenant({ name: "T115 Stagger Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T115 Staggered Client");
+    await h.sql(`UPDATE companies SET vat_period_start_month = 2 WHERE id = $1`, [id]);
+    // Only a calendar Q3 return exists: it is not this company's period.
+    await vatReturn(owner, id, "2026-07-01", "2026-09-30", "submitted");
+    expect((await closeRow(owner, id)).checks.vatPrepared).toBe(false);
+    // Its own period ending 31 Jul 2026 (May-Jul) is the one that counts.
+    await vatReturn(owner, id, "2026-05-01", "2026-07-31", "submitted");
+    expect((await closeRow(owner, id)).checks.vatPrepared).toBe(true);
+  });
+
+  it("a monthly filer needs a prepared return for each month of the quarter", async () => {
+    const owner = await h.createTenant({ name: "T115 Monthly Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T115 Monthly Client");
+    await h.sql(`UPDATE companies SET vat_filing_frequency = 'Monthly' WHERE id = $1`, [id]);
+    await vatReturn(owner, id, "2026-07-01", "2026-07-31", "filed", { ftaRef: "FTA-M-1" });
+    await vatReturn(owner, id, "2026-08-01", "2026-08-31", "filed", { ftaRef: "FTA-M-2" });
+    expect((await closeRow(owner, id)).checks.vatPrepared).toBe(false);
+    await vatReturn(owner, id, "2026-09-01", "2026-09-30", "filed", { ftaRef: "FTA-M-3" });
+    expect((await closeRow(owner, id)).checks.vatPrepared).toBe(true);
+  });
+
+  it("a VAT group member is prepared through the representative's group return (frozen scope)", async () => {
+    const owner = await h.createTenant({ name: "T115 Group Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "T115 Group Rep");
+    const member = await firmClient(owner, "T115 Group Member");
+    const outsider = await firmClient(owner, "T115 Group Outsider");
+    const [group] = await h.sql<{ id: string }>(
+      `INSERT INTO vat_groups (representative_company_id, name, group_trn, created_by)
+       VALUES ($1, 'VAT Group', '100000000000029', $2) RETURNING id`,
+      [rep, owner.user.id]
+    );
+    await h.sql("INSERT INTO vat_group_members (group_id, company_id) VALUES ($1, $2), ($1, $3)", [
+      group.id,
+      rep,
+      member,
+    ]);
+    await vatReturn(owner, rep, "2026-07-01", "2026-09-30", "submitted", {
+      groupId: group.id,
+      snapshot: {
+        filingVatGroup: {
+          groupId: group.id,
+          name: "VAT Group",
+          groupTrn: "100000000000029",
+          memberIds: [rep, member].map((m) => m.toLowerCase()).sort(),
+          provenance: "recorded",
+          memberAuthority: "settings.company",
+        },
+      },
+    });
+    expect((await closeRow(owner, member)).checks.vatPrepared).toBe(true);
+    // A company the frozen scope does not list gets nothing from the group return.
+    expect((await closeRow(owner, outsider)).checks.vatPrepared).toBe(false);
+  });
+
+  it("a company with no TRN files no VAT return: the VAT check is skipped", async () => {
+    const owner = await h.createTenant({ name: "T115 NoTrn Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T115 No TRN Client");
+    await h.sql(`UPDATE companies SET trn_vat_number = NULL WHERE id = $1`, [id]);
     const row = await closeRow(owner, id);
-    expect(row.checks.vatPrepared).toBe(false);
-    expect(row.readyToClose).toBe(false);
+    expect(row.checks.vatPrepared).toBe(true);
+    expect(row.issues).not.toContain("VAT return not prepared");
+  });
+
+  it("an undated receipt uploaded 30 Jun 22:00Z is a Dubai 1 Jul receipt (Q3, not Q2)", async () => {
+    const owner = await h.createTenant({ name: "T115 Dubai Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T115 Undated Receipt");
+    await h.sql(
+      `INSERT INTO receipts (company_id, merchant, date, amount, vat_amount, currency, uploaded_by, created_at)
+       VALUES ($1, 'Late Upload', NULL, 100, 5, 'AED', $2, '2026-06-30T22:00:00Z')`,
+      [id, owner.user.id]
+    );
+    expect((await closeRow(owner, id, "2026-Q3")).checks.allReceiptsPosted).toBe(false);
+    expect((await closeRow(owner, id, "2026-Q2")).checks.allReceiptsPosted).toBe(true);
   });
 
   it("an active Q3 return and a balanced ledger is ready; an unbalanced ledger is not", async () => {

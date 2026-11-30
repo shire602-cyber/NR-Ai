@@ -35,7 +35,9 @@ import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
 import { eq, and, or, inArray, count, max, gte, lt, sql } from "drizzle-orm";
-import { aed, ledgerBalanceCheckByCompany } from "../reporting";
+import { aed, ledgerBalanceCheckByCompany, localDateSql } from "../reporting";
+import { vatPeriods } from "../services/firm/workflow.service";
+import { resolveNrClientVatPeriodStartMonth } from "../services/firm-clients.service";
 import {
   activeVatReturnFilter,
   effectiveVatFilingStatus,
@@ -61,6 +63,43 @@ const router = Router();
 
 /** Effective return statuses that count as "VAT prepared" for the bulk period-close check. */
 const VAT_PREPARED_STATUSES = ["pending_review", "ready", "submitted", "filed", "paid", "accepted"];
+
+const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
+
+/**
+ * The effective status of the active return for exactly this period (undefined = none).
+ * With `returnId` only that return's chain counts (the attributed return or its amendment),
+ * so another active return of the same company and period cannot lend its status.
+ */
+async function returnStatusForPeriod(
+  companyId: string,
+  p: { from: string; to: string },
+  returnId?: string
+): Promise<string | undefined> {
+  const [r] = await db
+    .select({ status: effectiveVatFilingStatus })
+    .from(vatReturns)
+    .where(
+      and(
+        eq(vatReturns.companyId, companyId),
+        gte(vatReturns.periodStart, dayStart(p.from)),
+        lt(vatReturns.periodStart, nextDay(p.from)),
+        gte(vatReturns.periodEnd, dayStart(p.to)),
+        lt(vatReturns.periodEnd, nextDay(p.to)),
+        // An open amendment must not turn the filed return into "Draft"/"amended": the
+        // predecessor stands for the filing until the amendment is filed (as firm/shared.ts).
+        activeVatReturnFilter,
+        returnId
+          ? or(eq(vatReturns.id, returnId), eq(vatReturns.amendsReturnId, returnId))
+          : undefined
+      )
+    )
+    .orderBy(...vatFilingVersionOrder)
+    .limit(1);
+  return r?.status;
+}
+
 router.use(authMiddleware);
 // Multi-firm (R15-12): every bulk endpoint is scoped to the caller's firm.
 router.use(requireFirmAccess());
@@ -471,38 +510,8 @@ router.post(
       }
       return lookup;
     };
-    const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
-    const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
-    // The return for exactly this period (none = "not started").
-    // With `returnId` only that return's chain counts (the attributed return or its amendment),
-    // so another active return of the same company and period cannot lend its status.
-    const returnStatusFor = async (
-      companyId: string,
-      p: { from: string; to: string },
-      returnId?: string
-    ) => {
-      const [r] = await db
-        .select({ status: effectiveVatFilingStatus })
-        .from(vatReturns)
-        .where(
-          and(
-            eq(vatReturns.companyId, companyId),
-            gte(vatReturns.periodStart, dayStart(p.from)),
-            lt(vatReturns.periodStart, nextDay(p.from)),
-            gte(vatReturns.periodEnd, dayStart(p.to)),
-            lt(vatReturns.periodEnd, nextDay(p.to)),
-            // An open amendment must not turn the filed return into "Draft"/"amended": the
-            // predecessor stands for the filing until the amendment is filed (as firm/shared.ts).
-            activeVatReturnFilter,
-            returnId
-              ? or(eq(vatReturns.id, returnId), eq(vatReturns.amendsReturnId, returnId))
-              : undefined
-          )
-        )
-        .orderBy(...vatFilingVersionOrder)
-        .limit(1);
-      return r?.status;
-    };
+    // The return for exactly this period (none = "not started"); see returnStatusForPeriod.
+    const returnStatusFor = returnStatusForPeriod;
 
     const queue = await mapWithConcurrency(
       clientCompanies,
@@ -715,24 +724,42 @@ router.post(
     if (companyIds.length === 0) return res.json([]);
 
     const targetCompanies = await db
-      .select({ id: companies.id, name: companies.name })
+      .select()
       .from(companies)
       .where(inArray(companies.id, companyIds));
 
     // T-115: every check is scoped to the period being closed ([first day, day after last day)).
-    const dayMs = 86_400_000;
-    const periodFrom = new Date(`${resolved.start}T00:00:00.000Z`);
-    const lastDay = new Date(`${resolved.end}T00:00:00.000Z`);
-    const periodTo = new Date(lastDay.getTime() + dayMs);
-    // The ledger must balance (reporting seam); a company with no posted entries is balanced.
+    const periodFrom = dayStart(resolved.start);
+    const periodTo = nextDay(resolved.end);
+    // trialBalanceOk is all-time on purpose: a ledger imbalance has no period (a one-sided entry
+    // is wrong whichever period it is dated in), and the seam takes no date range. A company with
+    // no posted entries is balanced.
     const ledgerChecks = await ledgerBalanceCheckByCompany(targetCompanies.map((c) => c.id));
 
+    // A group return is accepted for a member only from a company the firm may see (tenancy + MFA).
+    const accessible = new Set(await listAccessibleClientIds(firmContextOf(res)));
+    const mayUse = new Map<string, Promise<boolean>>();
+    const mayUseReturnOf = (id: string) => {
+      let r = mayUse.get(id);
+      if (!r) {
+        r = (async () =>
+          accessible.has(id) &&
+          (req.user!.isAdmin === true || !(await firmMfaRequirement([id], req.user!.id))))();
+        mayUse.set(id, r);
+      }
+      return r;
+    };
+    const closuresFor = createVatClosureReader();
+    const prepared = (status: string | undefined) =>
+      status !== undefined && VAT_PREPARED_STATUSES.includes(status);
+
     const statuses = await Promise.all(
-      targetCompanies.map(async (company: { id: string; name: string }) => {
+      targetCompanies.map(async (company) => {
         const issues: string[] = [];
 
-        // Unposted receipts dated in the period (an undated receipt counts by upload time).
-        const receiptDate = sql`coalesce(${receipts.date}, ${receipts.createdAt})`;
+        // Unposted receipts dated in the period. An undated receipt counts by its upload time as
+        // a Dubai day (UTC+4, the localDateSql convention); a dated one is compared as stored.
+        const receiptDate = sql`coalesce(${receipts.date}, ${sql.raw(localDateSql("receipts.created_at"))}::timestamp)`;
         const [unpostedReceipts] = await db
           .select({ cnt: count() })
           .from(receipts)
@@ -762,30 +789,56 @@ router.post(
         const bankRecDone = Number(unreconciledTx?.cnt ?? 0) === 0;
         if (!bankRecDone) issues.push(`${unreconciledTx?.cnt} unreconciled transaction(s)`);
 
-        // VAT: an active return for exactly this period (as the VAT queue looks it up). A draft is
-        // not prepared and a voided/cancelled return is no filing.
-        const [vatRow] = await db
-          .select({ status: effectiveVatFilingStatus })
-          .from(vatReturns)
-          .where(
-            and(
-              eq(vatReturns.companyId, company.id),
-              gte(vatReturns.periodStart, periodFrom),
-              lt(vatReturns.periodStart, new Date(periodFrom.getTime() + dayMs)),
-              gte(vatReturns.periodEnd, lastDay),
-              lt(vatReturns.periodEnd, periodTo),
-              activeVatReturnFilter
+        // VAT: the company's OWN filing periods (its stagger and frequency, as the filing uses)
+        // that end inside the closing period each need an active prepared return. A company with
+        // no VAT registration (no TRN) files no VAT return, so the check is skipped and counts as
+        // prepared with no issue. A period carried by a VAT group return (read from the frozen
+        // filing scope under recorded member authority, never today's membership) is accepted
+        // only when the firm may see the company that owns that return.
+        const vatPeriodsDue = company.trnVatNumber?.trim()
+          ? vatPeriods(
+              company.vatFilingFrequency,
+              resolveNrClientVatPeriodStartMonth(
+                company.name,
+                company.vatPeriodStartMonth,
+                company.companyType ?? "client"
+              ),
+              resolved.start,
+              resolved.end
             )
-          )
-          .orderBy(...vatFilingVersionOrder)
-          .limit(1);
-        const vatPrepared = !!vatRow && VAT_PREPARED_STATUSES.includes(vatRow.status);
+          : [];
+        let vatPrepared = true;
+        for (const vp of vatPeriodsDue) {
+          const win = { from: vp.start, to: vp.end };
+          if (prepared(await returnStatusForPeriod(company.id, win))) continue;
+          const { covering } = await groupCoverageForPeriod(
+            company.id,
+            win,
+            await closuresFor(company.id, win)
+          );
+          let byGroup = !!covering && covering.length > 0;
+          for (const r of covering ?? []) {
+            if (
+              !(await mayUseReturnOf(r.companyId)) ||
+              !prepared(await returnStatusForPeriod(r.companyId, r, r.returnId))
+            ) {
+              byGroup = false;
+              break;
+            }
+          }
+          if (!byGroup) {
+            vatPrepared = false;
+            break;
+          }
+        }
         if (!vatPrepared) issues.push("VAT return not prepared");
 
         const ledger = ledgerChecks.get(company.id);
         const trialBalanceOk = (ledger?.differenceFils ?? 0) === 0;
         if (!trialBalanceOk) {
-          issues.push(`Trial balance out of balance by ${aed(ledger?.differenceFils ?? 0)} AED`);
+          issues.push(
+            `Trial balance out of balance by ${aed(ledger?.differenceFils ?? 0).toFixed(2)} AED`
+          );
         }
 
         return {

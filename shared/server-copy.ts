@@ -759,7 +759,7 @@ export const FIRM_TEMPLATES: readonly CopyTemplate[] = [
   T("firm.bulk.unpostedReceipts", "{n} unposted receipt(s)"),
   T("firm.bulk.unreconciledTransactions", "{n} unreconciled transaction(s)"),
   T("firm.bulk.vatNotPrepared", "VAT return not prepared"),
-  T("firm.bulk.noActivity", "No financial activity found"),
+  T("firm.bulk.trialBalanceOff", "Trial balance out of balance by {amount} AED"),
   // Next best actions / owner actions / titles
   T("firm.action.clearVatBlockers", "Clear VAT filing blockers"),
   T("firm.action.prepareCtFiling", "Prepare corporate tax filing"),
