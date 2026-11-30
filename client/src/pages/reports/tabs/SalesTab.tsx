@@ -290,6 +290,13 @@ export default function SalesTab() {
           </div>
         </CardHeader>
         <CardContent>
+          {(invoiceStatusReport.productServiceTotals?.unconvertedDocumentCount ?? 0) > 0 ? (
+            <p className="mb-3 text-sm text-warning" role="status">
+              {formatMessage(t["reportCenter.text.unconvertedDocuments"], {
+                count: invoiceStatusReport.productServiceTotals?.unconvertedDocumentCount ?? 0,
+              })}
+            </p>
+          ) : null}
           {salesProductServiceLoading ? (
             <Skeleton className="h-64" />
           ) : productServiceSalesRows.length ? (

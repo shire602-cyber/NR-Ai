@@ -26,7 +26,11 @@ import {
   readStoredInvoiceLineAmounts,
   storedLineToTotalsInput,
 } from "../services/document-totals.service";
-import type { SupplyClassification } from "../../shared/vat-classification";
+import {
+  REVENUE_ACCOUNT_CODES,
+  type RevenueAccountRole,
+  type SupplyClassification,
+} from "../../shared/vat-classification";
 import { documentCurrency, loadBaseCurrency } from "../ledger/currency";
 
 export interface SalesByProductRow {
@@ -131,29 +135,73 @@ function spread(total: number, weights: number[]): number[] {
   return allocate(total, weights);
 }
 
-/** Base-currency net and VAT per line: per revenue bucket as posted, VAT once per document. */
-function toBase(
-  lines: DocLine[],
-  rate: string,
-  posted?: Map<string, number>
-): Array<{ net: number; vat: number }> {
-  if (rate === "1") return lines.map((l) => ({ net: l.netFils, vat: l.vatFils }));
-  const net = lines.map(() => 0);
-  const ccOf = (l: DocLine) => l.line.costCenterId ?? "";
-  if (posted && [...posted.keys()].every((cc) => lines.some((l) => ccOf(l) === cc))) {
-    // A credit note: the ledger converted it per revenue role (and a final credit clears each
-    // leg's remaining base), so take the revenue base actually posted per cost centre.
-    for (const [cc, fils] of posted) {
-      const idx = lines.flatMap((l, i) => (ccOf(l) === cc ? [i] : []));
+/** Posted revenue of a credit note: base fils per revenue role, then per cost centre ("" = none). */
+type PostedRevenue = Map<RevenueAccountRole, Map<string, number>>;
+
+/** Mirror of revenueRoleForCode (invoice-posting.service.ts): reserved split accounts, else standard. */
+function roleForCode(code: string): RevenueAccountRole {
+  for (const role of ["zero_rated_sales", "exempt_sales", "out_of_scope_revenue"] as const) {
+    if (code === REVENUE_ACCOUNT_CODES[role]) return role;
+  }
+  return "standard_sales";
+}
+
+/**
+ * Spread a credit note's posted revenue base over its lines. Per revenue role, and per cost centre
+ * when every posted centre is on a line of that role; otherwise (a remaining-balance credit has no
+ * centres, or the ledger's role differs from the line's) the posted total goes over the lines by
+ * net. A posted entry is never replaced by a recomputed conversion.
+ */
+function spreadPosted(lines: DocLine[], posted: PostedRevenue, net: number[]) {
+  const roleOf = (l: DocLine) => l.classification.revenueAccountRole;
+  const lineRoles = new Set(lines.filter((l) => l.netFils > 0).map(roleOf));
+  const postedRoles = new Set([...posted.keys()]);
+  const aligned =
+    [...postedRoles].every((r) => lineRoles.has(r)) &&
+    [...lineRoles].every((r) => postedRoles.has(r));
+  const groups: Array<{ idx: number[]; byCc: Map<string, number> }> = aligned
+    ? [...posted].map(([role, byCc]) => ({
+        idx: lines.flatMap((l, i) => (roleOf(l) === role ? [i] : [])),
+        byCc,
+      }))
+    : [
+        {
+          idx: lines.map((_, i) => i),
+          byCc: new Map([["", sumFils([...posted.values()].flatMap((m) => [...m.values()]))]]),
+        },
+      ];
+  for (const { idx, byCc } of groups) {
+    const ccOf = (i: number) => lines[i].line.costCenterId ?? "";
+    const matched = [...byCc.keys()].every((cc) => idx.some((i) => ccOf(i) === cc));
+    if (matched) {
+      for (const [cc, fils] of byCc) {
+        const mine = idx.filter((i) => ccOf(i) === cc);
+        const parts = spread(
+          fils,
+          mine.map((i) => lines[i].netFils)
+        );
+        mine.forEach((i, k) => (net[i] = parts[k]));
+      }
+    } else {
       const parts = spread(
-        fils,
+        sumFils([...byCc.values()]),
         idx.map((i) => lines[i].netFils)
       );
       idx.forEach((i, k) => (net[i] = parts[k]));
     }
-  } else {
-    convertByBucket(lines, rate, net);
   }
+}
+
+/** Base-currency net and VAT per line: as posted for a credit note, else per revenue bucket. */
+function toBase(
+  lines: DocLine[],
+  rate: string,
+  posted?: PostedRevenue
+): Array<{ net: number; vat: number }> {
+  if (rate === "1") return lines.map((l) => ({ net: l.netFils, vat: l.vatFils }));
+  const net = lines.map(() => 0);
+  if (posted) spreadPosted(lines, posted, net);
+  else convertByBucket(lines, rate, net);
   const totalVat = sumFils(lines.map((l) => l.vatFils));
   const vat = spread(
     totalVat === 0 ? 0 : mulRate(totalVat, rate),
@@ -197,26 +245,31 @@ function docRate(doc: Invoice, baseCurrency: string): string | null {
   return Number(doc.exchangeRate) > 0 ? String(doc.exchangeRate) : null;
 }
 
-/** Foreign credit notes: the revenue base the ledger actually posted, per cost centre (fils). */
+/** Foreign credit notes: the revenue base the ledger actually posted, per role and cost centre. */
 async function postedRevenue(companyId: string, ids: string[]) {
-  const out = new Map<string, Map<string, number>>();
+  const out = new Map<string, PostedRevenue>();
   if (!ids.length) return out;
   const res = await pool.query(
-    `SELECT je.source_id::text AS id, COALESCE(jl.cost_center_id::text, '') AS cc,
+    `SELECT je.source_id::text AS id, a.code AS code, COALESCE(jl.cost_center_id::text, '') AS cc,
             ROUND(SUM(jl.debit - jl.credit) * 100)::text AS fils
        FROM journal_entries je
        JOIN journal_lines jl ON jl.entry_id = je.id
        JOIN accounts a ON a.id = jl.account_id
       WHERE je.company_id = $1 AND je.source = 'invoice' AND je.status = 'posted'
+        AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL
         AND je.source_id = ANY($2::uuid[]) AND a.type = 'income'
-      GROUP BY 1, 2`,
+      GROUP BY 1, 2, 3`,
     [companyId, ids]
   );
-  for (const r of res.rows as Array<{ id: string; cc: string; fils: string }>) {
-    if (Number(r.fils) === 0) continue;
-    const m = out.get(r.id) ?? new Map<string, number>();
-    m.set(r.cc, Number(r.fils));
-    out.set(r.id, m);
+  for (const r of res.rows as Array<{ id: string; code: string; cc: string; fils: string }>) {
+    const fils = Number(r.fils);
+    if (fils === 0) continue;
+    const role = roleForCode(r.code);
+    const byRole = out.get(r.id) ?? new Map<RevenueAccountRole, Map<string, number>>();
+    const byCc = byRole.get(role) ?? new Map<string, number>();
+    byCc.set(r.cc, (byCc.get(r.cc) ?? 0) + fils);
+    byRole.set(role, byCc);
+    out.set(r.id, byRole);
   }
   return out;
 }
@@ -226,6 +279,15 @@ export async function salesByProductService(
   range: { from?: Date; to?: Date }
 ): Promise<SalesByProductReport> {
   const baseCurrency = await loadBaseCurrency(companyId);
+  // Issued foreign documents with no usable rate (any date: their credits are excluded too).
+  const unratedRows = await pool.query(
+    `SELECT id::text AS id FROM invoices
+      WHERE company_id = $1 AND status NOT IN ('draft', 'void', 'cancelled')
+        AND upper(btrim(COALESCE(NULLIF(btrim(currency), ''), $2))) <> $2
+        AND NOT (exchange_rate > 0)`,
+    [companyId, baseCurrency]
+  );
+  const unrated = new Set((unratedRows.rows as Array<{ id: string }>).map((r) => r.id));
   const groups = new Map<string, Acc>();
   const productNames = new Map<string, string>();
   let invoiceCount = 0;
@@ -376,8 +438,12 @@ export async function salesByProductService(
     for (const doc of docs) {
       const credit = doc.invoiceType === "credit_note";
       const rate = docRate(doc, baseCurrency);
-      if (rate === null) {
-        // No usable rate: never report it 1:1; leave it out and count it.
+      if (
+        rate === null ||
+        (credit && doc.originalInvoiceId && unrated.has(doc.originalInvoiceId))
+      ) {
+        // No usable rate (or a credit of such a document): never report it 1:1; leave it out and
+        // count it, so no credit produces a negative row for sales the report does not show.
         unconvertedCount += 1;
         continue;
       }

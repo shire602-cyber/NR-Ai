@@ -979,6 +979,7 @@
   "reportCenter.text.ctRate": "{rate}% returned rate",
   "reportCenter.text.creditLinePrefix": "[Credit]",
   "reportCenter.text.unallocatedCredits": "Unallocated credits",
+  "reportCenter.text.unconvertedDocuments": "Partial: {count} document(s) without an exchange rate are excluded from this report.",
   "reportCenter.downloadPdfArabic": "PDF (العربية)",
   "reportCenter.downloadPdfEnglish": "PDF (English)",
   "reportCenter.sheetsNotConnected": "Google Sheets is not connected. Connect it in Integrations.",

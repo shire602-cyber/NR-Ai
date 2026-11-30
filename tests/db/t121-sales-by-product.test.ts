@@ -300,3 +300,48 @@ it("T-121: a platform admin or unassigned firm_admin without access gets 404, li
   const stranger = await h.createTenant({ name: "T121Stranger" });
   expect((await stranger.as.get(path(owner.company.id))).status).toBe(403);
 });
+
+async function centre(t: Tenant, code: string): Promise<string> {
+  const r = await t.as.post(`${base(t)}/cost-centers`, { code, name: code });
+  expect(r.status, r.text).toBe(201);
+  return r.body.id as string;
+}
+
+async function usdPartialThenRemaining(t: Tenant, ccs: [string | undefined, string | undefined]) {
+  const id = await issue(
+    t,
+    [
+      line("Alpha", 1, 1, ccs[0] ? { costCenterId: ccs[0] } : {}),
+      line("Beta", 1, 1, ccs[1] ? { costCenterId: ccs[1] } : {}),
+    ],
+    { currency: "USD", exchangeRate: 3.6725 }
+  );
+  await credit(t, id, [line("Alpha", 1, 1, ccs[0] ? { costCenterId: ccs[0] } : {})]);
+  await credit(t, id);
+  const body = await report(t);
+  for (const row of body.rows) expect(row.amountAed, row.productService).toBe(0);
+  expect(body.totals.amountAed).toBe(0);
+  expect(await plRevenue(t)).toBe(0);
+}
+
+it("T-146: a USD partial then remaining credit ends at 0.00 with both lines on one cost centre", async () => {
+  const t = await newTenant();
+  const a = await centre(t, "A");
+  await usdPartialThenRemaining(t, [a, a]);
+});
+
+it("T-146: a USD partial then remaining credit ends at 0.00 across two cost centres", async () => {
+  const t = await newTenant();
+  const [a, b] = [await centre(t, "A"), await centre(t, "B")];
+  await usdPartialThenRemaining(t, [a, b]);
+});
+
+it("T-146: credits of a document left out for a missing rate are left out too", async () => {
+  const t = await newTenant();
+  const id = await issue(t, [line("Foreign", 1, 100)], { currency: "USD", exchangeRate: 3.6725 });
+  await credit(t, id, [line("Foreign", 1, 40)]);
+  await h.sql(`UPDATE invoices SET exchange_rate = 0 WHERE id = $1`, [id]);
+  const body = await report(t);
+  expect(body.rows).toEqual([]);
+  expect(body.totals.unconvertedDocumentCount).toBe(2);
+});

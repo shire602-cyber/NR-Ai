@@ -476,6 +476,9 @@ export interface SalesProductServiceReport {
     amountAed: number;
     vatAed: number;
     topProductServiceShare: number;
+    creditNoteCount?: number;
+    /** Foreign documents left out of the report because they have no usable exchange rate. */
+    unconvertedDocumentCount?: number;
   };
   rows: ProductServiceSalesRow[];
 }
