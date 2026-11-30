@@ -126,7 +126,8 @@ async function invite(api, ownerToken, companyId, email, role, name) {
   });
   if (res.status !== 201)
     throw new Error(`invite ${role}: ${res.status} ${JSON.stringify(res.body)}`);
-  const token = new URL(res.body.inviteUrl).searchParams.get("teamInvite");
+  // inviteUrl is relative ("/register?teamInvite=...") unless a public origin is configured.
+  const token = new URL(res.body.inviteUrl, BASE_OF.get(api)).searchParams.get("teamInvite");
   // A fresh cookie jar: a signed-in session cookie would make the accept a "different e-mail".
   const accept = await apiClient(BASE_OF.get(api))(
     "",
