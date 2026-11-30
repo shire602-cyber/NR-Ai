@@ -507,6 +507,7 @@ export function registerCorporateTaxRoutes(app: Express) {
       res.status(201).json({
         original: withDeadline(result.original),
         amendment: withDeadline(result.amendment),
+        ...(result.recomputePending ? { recomputePending: true } : {}),
       });
     })
   );
