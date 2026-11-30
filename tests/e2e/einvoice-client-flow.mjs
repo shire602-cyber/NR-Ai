@@ -111,6 +111,9 @@ const DATA_ALLOW = [
   "Firm Owner",
   "Firm Owner Home",
   "Desert Rose Catering",
+  // Other crawls' fixtures share the database and show in the firm's client column.
+  "E2E Client",
+  "Al Noor International Trading and Contracting Company Limited Liability",
   "FZ-LLC",
   "Audit Client",
   "Alpha",

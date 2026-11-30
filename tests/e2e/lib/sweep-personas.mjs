@@ -318,6 +318,11 @@ export async function setupPersonas(base, { log = console.log } = {}) {
 
   const links = await seedLinks(api, ownerToken, ownerCompany.id);
   if (links.contactId) {
+    // Portal invitations need a verified inviter (S5-SEC-4, no grace period); the API-registered
+    // owner is not, and there is no mailbox to click the link in.
+    await withDb((db) =>
+      db.query(`UPDATE users SET email_verified = true WHERE email = $1`, [ownerEmail])
+    );
     const contactBase = `/api/companies/${ownerCompany.id}/customer-contacts/${links.contactId}`;
     const send = async (email, name) => {
       const res = await api(ownerToken, "POST", `${contactBase}/portal-invitations`, {
