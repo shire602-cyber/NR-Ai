@@ -31,7 +31,12 @@ import {
   sum,
 } from "drizzle-orm";
 import { NON_RECEIVABLE_INVOICE_STATUSES } from "../reporting/settlement";
-import { firmReceivablesAed, sumReceivables } from "./firm/receivables.service";
+import {
+  firmReceivablesAed,
+  firmRevenueAed,
+  sumReceivables,
+  sumRevenue,
+} from "./firm/receivables.service";
 import {
   bankTransactions,
   companies,
@@ -101,7 +106,10 @@ export interface ClientHealthScore {
 export interface FirmDashboardSummary {
   totalClients: number;
   activeClients: number;
+  /** Paid revenue in AED; clients with no rate to AED are left out and counted below. */
   totalRevenue: number;
+  /** Clients left out of totalRevenue because their revenue has no rate to AED. */
+  unknownRevenueCount: number;
   totalOutstandingAr: number;
   /** Clients left out of totalOutstandingAr because their A/R has no rate to AED. */
   unknownArCount: number;
@@ -393,7 +401,8 @@ export interface RankableClient {
   companyId: string;
   companyName: string;
   healthScore: number;
-  revenue: number;
+  /** Paid revenue in AED; null when unknown (no rate to AED). */
+  revenue: number | null;
   overdueBalance: number | null;
   /** Lower compliance number = worse compliance (matches health.factors). */
   complianceScore: number;
@@ -672,6 +681,7 @@ export async function buildDashboardSummary(
       totalClients: 0,
       activeClients: 0,
       totalRevenue: 0,
+      unknownRevenueCount: 0,
       totalOutstandingAr: 0,
       unknownArCount: 0,
       totalVatLiability: 0,
@@ -690,10 +700,7 @@ export async function buildDashboardSummary(
       .select({ id: companies.id, isActive: companies.isActive })
       .from(companies)
       .where(inArray(companies.id, companyIds)),
-    db
-      .select({ total: sum(invoices.total) })
-      .from(invoices)
-      .where(and(inArray(invoices.companyId, companyIds), eq(invoices.status, "paid"))),
+    firmRevenueAed(companyIds),
     firmReceivablesAed(companyIds),
     db
       .select({ liability: sum(vatReturns.box14PayableTax) })
@@ -717,10 +724,12 @@ export async function buildDashboardSummary(
   ]);
 
   const arTotal = sumReceivables(arRow);
+  const revenueTotal = sumRevenue(revenueRow);
   return {
     totalClients: companyRows.length,
     activeClients: companyRows.filter((c: { isActive: boolean }) => c.isActive).length,
-    totalRevenue: Number(revenueRow[0]?.total ?? 0),
+    totalRevenue: revenueTotal.total,
+    unknownRevenueCount: revenueTotal.unknownCount,
     totalOutstandingAr: arTotal.open,
     unknownArCount: arTotal.unknownCount,
     totalVatLiability: Number(vatRow[0]?.liability ?? 0),

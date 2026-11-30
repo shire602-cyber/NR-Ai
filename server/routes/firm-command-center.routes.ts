@@ -9,7 +9,7 @@
 import type { Express, Request, Response } from "express";
 import { Router } from "express";
 import { z } from "zod";
-import { and, eq, inArray, isNull, lt, or, sql, sum } from "drizzle-orm";
+import { and, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
 import { authMiddleware } from "../middleware/auth";
 import { denyClientAccess } from "./firm/shared";
@@ -24,6 +24,7 @@ import { createLogger } from "../config/logger";
 import { uaeOverdueCutoff } from "../utils/date";
 import { db } from "../db";
 import { companies, invoices } from "../../shared/schema";
+import { firmRevenueAed } from "../services/firm/receivables.service";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { computeBatchVatRows } from "../services/firm/batch-vat.service";
@@ -206,12 +207,8 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
       const snapshots = await buildClientSnapshots(companyIds);
 
       // Per-client revenue + overdue for ranking
-      const revenueRows = (await db
-        .select({ companyId: invoices.companyId, total: sum(invoices.total) })
-        .from(invoices)
-        .where(and(inArray(invoices.companyId, companyIds), eq(invoices.status, "paid")))
-        .groupBy(invoices.companyId)) as Array<{ companyId: string; total: string | null }>;
-      const revenueMap = new Map(revenueRows.map((r) => [r.companyId, Number(r.total ?? 0)]));
+      // AED per client; null when the client's base currency has no rate (unknown, never 0).
+      const revenueMap = await firmRevenueAed(companyIds);
       // WQ5: the e-invoicing state column.
       const einvoicing = await clientEInvoicingStates(companyIds);
 
@@ -220,7 +217,8 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
         return {
           ...health,
           healthScore: health.score,
-          revenue: revenueMap.get(s.companyId) ?? 0,
+          // A missing entry is 0 (no paid invoices); a present null is unknown.
+          revenue: revenueMap.has(s.companyId) ? revenueMap.get(s.companyId)! : 0,
           overdueBalance: s.overdueBalance,
           einvoicing: einvoicing.get(s.companyId) ?? null,
           // Compliance score = 100 - (vatOverdue penalty + missingDocs penalty).
