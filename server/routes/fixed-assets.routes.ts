@@ -14,7 +14,7 @@ import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
 import { withLedgerTx } from "../ledger";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
-import { assertPeriodNotLocked } from "../services/period-lock.service";
+import { assertPeriodNotLocked, lockDraftPeriod } from "../services/period-lock.service";
 import { recordAudit } from "../services/audit.service";
 import { actorFromRequest, assertCompanyPermission } from "../services/approval-rules.service";
 import { readFormat, sendTabular } from "../reporting/http";
@@ -608,7 +608,8 @@ export function registerFixedAssetRoutes(app: Express) {
       const companyId = await assetForRequest(req);
       const body = parsedBody<UpdateFixedAssetBody>(req);
       const out = await withLedgerTx(async (tx) => {
-        const a = await loadAsset(tx, req.params.id, { lock: true });
+        await lockDraftPeriod(tx, companyId);
+        const a = await loadAsset(tx, req.params.id, { lock: true, companyId });
         await assertPeriodNotLocked(companyId, a.purchase_iso, tx);
         if (body.purchaseDate) await assertPeriodNotLocked(companyId, body.purchaseDate, tx);
         const onGl = !!a.capitalization_entry_id || !a.needs_capitalization_je;
@@ -762,8 +763,8 @@ export function registerFixedAssetRoutes(app: Express) {
       // E3 (J3-r3): input VAT paid with the asset is recoverable (Dr 1050) for a VAT registered
       // company, else part of the asset's cost (same rule as creating a paid asset).
       const paidVatFils = body.paymentAccountId && body.inputVat ? body.inputVat : 0;
-      const vatRegistered = paidVatFils > 0 ? await companyIsVatRegistered(companyId) : true;
       const entryId = await withLedgerTx(async (tx) => {
+        const vatRegistered = paidVatFils > 0 ? await companyIsVatRegistered(companyId, tx) : true;
         if (paidVatFils > 0) {
           const vat = fromFils(paidVatFils);
           await tx.execute(

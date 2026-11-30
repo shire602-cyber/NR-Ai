@@ -9,7 +9,7 @@
  * refuses them (ACCOUNT_IS_HEADER).
  */
 import { sql } from "drizzle-orm";
-import { db, pool, rowsFromResult } from "../db";
+import { db, rowsFromResult } from "../db";
 import { ACCOUNT_CODES } from "../constants";
 
 export interface PaymentAccountRow {
@@ -91,23 +91,16 @@ export async function defaultPaymentAccountId(
 export async function isHeaderAccount(
   companyId: string,
   accountId: string,
-  executor?: typeof db
+  executor: typeof db = db
 ): Promise<boolean> {
-  // Inside a ledger transaction the read must go through the transaction (with a single-connection
-  // pool a pool read there self-deadlocks; on a real pool it reads outside the transaction).
-  if (executor) {
-    return (
-      rowsFromResult(
-        await executor.execute(
-          sql`SELECT 1 FROM accounts WHERE company_id = ${companyId} AND parent_id = ${accountId}
-                AND is_archived = false LIMIT 1`
-        )
-      ).length > 0
-    );
-  }
-  const { rows } = await pool.query(
-    `SELECT 1 FROM accounts WHERE company_id = $1 AND parent_id = $2 AND is_archived = false LIMIT 1`,
-    [companyId, accountId]
+  // Pass the ledger transaction when inside one: a pool read there self-deadlocks on a
+  // single-connection pool and reads outside the transaction on a real pool.
+  return (
+    rowsFromResult(
+      await executor.execute(
+        sql`SELECT 1 FROM accounts WHERE company_id = ${companyId} AND parent_id = ${accountId}
+              AND is_archived = false LIMIT 1`
+      )
+    ).length > 0
   );
-  return rows.length > 0;
 }
