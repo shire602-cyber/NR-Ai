@@ -626,6 +626,22 @@ export const VALUE_OPS_TEMPLATES: readonly CopyTemplate[] = [
     "Expenses were AED {expenses}, leaving AED {net} net before owner adjustments."
   ),
   T(
+    "valueOps.cfo.revenueUnknown",
+    "Revenue for the month cannot be stated in AED: this client has no exchange rate to AED."
+  ),
+  T(
+    "valueOps.cfo.expensesUnknown",
+    "Expenses for the month cannot be stated in AED: this client has no exchange rate to AED."
+  ),
+  T(
+    "valueOps.cfo.netUnknown",
+    "Expenses were AED {expenses}; net cannot be stated because revenue has no exchange rate to AED."
+  ),
+  T(
+    "valueOps.cfo.addRate",
+    "Add an exchange rate to AED for this client so revenue and expenses can be stated."
+  ),
+  T(
     "valueOps.cfo.receivables",
     "Open receivables stand at AED {open}, with AED {overdue} overdue."
   ),

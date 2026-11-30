@@ -71,9 +71,10 @@ interface ValueOpsClient {
     migrationReadiness: number;
   };
   money: {
-    revenue90d: number;
-    expenses90d: number;
-    net90d: number;
+    /** AED; null when the books have no rate to AED. */
+    revenue90d: number | null;
+    expenses90d: number | null;
+    net90d: number | null;
     /** AED; null when the books have no rate to AED (unknown, shown as a dash). */
     overdueAr: number | null;
     openAr: number | null;
@@ -185,9 +186,9 @@ interface ClientCfoPack {
   company: { id: string; name: string; trn: string | null };
   period: { start: string; end: string };
   metrics: {
-    revenue: number;
-    expenses: number;
-    net: number;
+    revenue: number | null;
+    expenses: number | null;
+    net: number | null;
     openAr: number | null;
     overdueAr: number | null;
     vatPayable: number;

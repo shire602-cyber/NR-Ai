@@ -5,6 +5,12 @@
  */
 import { resolve } from "../../platform/service-registry";
 import { paidRevenueByCompany, receivablesByCompany } from "../../reporting/firm-receivables";
+import {
+  invoiceTotalsByCompany,
+  receiptTotalsByCompany,
+  type CompanyWindowTotal,
+  type TotalsWindow,
+} from "../../reporting/firm-window-totals";
 import { DomainError } from "../../errors";
 import type { FxConvert } from "../fx";
 
@@ -82,6 +88,38 @@ export async function firmRevenueAed(companyIds: string[]): Promise<Map<string, 
     out.set(r.companyId, fils === null ? null : fils / 100);
   }
   return out;
+}
+
+async function windowTotalsAed(
+  raw: Map<string, CompanyWindowTotal>
+): Promise<Map<string, number | null>> {
+  const out = new Map<string, number | null>();
+  for (const r of raw.values()) {
+    const fils = await toAedFils(r, r.fils);
+    out.set(r.companyId, fils === null ? null : fils / 100);
+  }
+  return out;
+}
+
+/**
+ * Invoice revenue per company inside a date window, in AED (2 dp). `paid` = status 'paid' (fully
+ * settled), `billed` = every non-void invoice. Null when the company's base currency has no rate
+ * to AED (unknown, never 0 and never a foreign amount); a company with none is absent (0).
+ */
+export async function firmWindowRevenueAed(
+  companyIds: string[],
+  window: TotalsWindow,
+  basis: "paid" | "billed"
+): Promise<Map<string, number | null>> {
+  return windowTotalsAed(await invoiceTotalsByCompany(companyIds, window, basis));
+}
+
+/** Receipt expenses (amount plus VAT) per company inside a date window, in AED; null = no rate. */
+export async function firmWindowExpensesAed(
+  companyIds: string[],
+  window: TotalsWindow
+): Promise<Map<string, number | null>> {
+  return windowTotalsAed(await receiptTotalsByCompany(companyIds, window));
 }
 
 /** Firm revenue total in AED; clients with an unknown figure are counted, not added. */
