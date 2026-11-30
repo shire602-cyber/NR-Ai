@@ -499,6 +499,36 @@ it("T-147: a goods line with no account and a line naming 4010 are both reported
   expect(body.totals.amountAed).toBe(await plRevenue(t));
 });
 
+/** Credit posting reads the stored lines, so an unnamed credit line spreads over every leg by net. */
+async function goodsPlusServiceCredit(t: Tenant, extra: Record<string, unknown>) {
+  const goods = await goodsProduct(t, "Widget");
+  const id = await issue(
+    t,
+    [line("Widget", 1, 1, { productId: goods, ...extra }), line("Consulting", 1, 1, { ...extra })],
+    usd
+  );
+  await credit(t, id, [
+    line("Widget", 1, 0.5, { productId: goods, ...extra }),
+    line("Consulting", 1, 0.2, { ...extra }),
+  ]);
+  const body = await report(t);
+  const rows = byName(body);
+  expect(Object.keys(rows).sort()).toEqual(["Consulting", "Widget"]);
+  // The credit's 0.70 posts 257 fils over both legs; by net Widget takes 184 and Consulting 73.
+  expect(rows.Widget.amountAed).toBe(1.83);
+  expect(rows.Consulting.amountAed).toBe(2.94);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+}
+
+it("T-147: an unnamed credit of a goods and a service line spreads the posted base by net", async () => {
+  await goodsPlusServiceCredit(await newTenant(), {});
+});
+
+it("T-147: the same on one cost centre with two posted accounts", async () => {
+  const t = await newTenant();
+  await goodsPlusServiceCredit(t, { costCenterId: await centre(t, "A") });
+});
+
 it("T-147: a foreign credit of a standard-rated line the GL posted to 4060 ties to P&L", async () => {
   const t = await newTenant();
   // A 5% line whose income account is overridden to 4060: its role is standard, the ledger's is 4060.

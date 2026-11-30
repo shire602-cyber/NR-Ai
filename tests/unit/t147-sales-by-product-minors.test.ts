@@ -35,7 +35,7 @@ function docLine(
   return {
     line: { revenueAccountId: null, costCenterId: extra.costCenterId ?? null },
     accountId: extra.accountId ?? "",
-    postedAccountId: extra.accountId ?? "",
+    namedAccountId: extra.accountId ?? "",
     netFils,
     vatFils: 0,
     classification: { revenueAccountRole: role },
@@ -94,8 +94,7 @@ describe("spreadPosted", () => {
     expect(net).toEqual([50, 70, 90]);
   });
 
-  it("a line whose account bucket was not posted takes its cost centre's bucket", () => {
-    // Same cost centre, but the line's account differs from the posted one: tier two (cost centre).
+  it("a line naming an account that was not posted sends the role total over the lines by net", () => {
     const lines = [
       docLine("standard_sales", 100, { costCenterId: "X", accountId: "Z" }),
       docLine("standard_sales", 100, { costCenterId: "Y" }),
@@ -114,7 +113,49 @@ describe("spreadPosted", () => {
       ]),
       net
     );
-    expect(net).toEqual([60, 40]);
+    expect(net).toEqual([50, 50]);
+  });
+
+  it("unnamed lines share their cost centre's posted total across accounts, by net", () => {
+    // One centre, two posted accounts (goods and service legs), one line whose key is not posted.
+    const lines = [
+      docLine("standard_sales", 100, { costCenterId: "X" }),
+      docLine("standard_sales", 300, { costCenterId: "X" }),
+    ];
+    const net = [0, 0];
+    spreadPosted(
+      lines,
+      posted([
+        [
+          "standard_sales",
+          [
+            [bucketKey("X", ""), 150],
+            [bucketKey("X", "SVC"), 250],
+          ],
+        ],
+      ]),
+      net
+    );
+    expect(net).toEqual([100, 300]);
+  });
+
+  it("unnamed lines with no cost centre share the role total by net", () => {
+    const lines = [docLine("standard_sales", 100), docLine("standard_sales", 300)];
+    const net = [0, 0];
+    spreadPosted(
+      lines,
+      posted([
+        [
+          "standard_sales",
+          [
+            [bucketKey("", ""), 150],
+            [bucketKey("", "SVC"), 250],
+          ],
+        ],
+      ]),
+      net
+    );
+    expect(net).toEqual([100, 300]);
   });
 
   it("with an unplaceable line the role total goes over the lines by net", () => {
