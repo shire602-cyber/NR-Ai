@@ -387,7 +387,7 @@ export const handleGetFirmOverview = async (req: Request, res: Response) => {
   const clientsWithInvoices = new Set(missingDocsRow as string[]);
   const missingDocuments = clientIds.filter((id) => !clientsWithInvoices.has(id)).length;
 
-  const { overdue: overdueAr, unknownCount: unknownArCount } = sumReceivables(receivables);
+  const { overdue: overdueAr, unknownOverdueCount: unknownArCount } = sumReceivables(receivables);
   const vatDueThisMonth = dashboard.summary.vatDue28Days;
 
   // "Needs attention" combines overdue VAT + clients with overdue AR

@@ -15,7 +15,10 @@ import {
   type TotalsWindow,
 } from "../../reporting/firm-window-totals";
 import { DomainError } from "../../errors";
+import { createLogger } from "../../config/logger";
 import type { FxConvert } from "../fx";
+
+const logger = createLogger("firm-receivables");
 
 export interface CompanyReceivablesAed {
   companyId: string;
@@ -35,9 +38,21 @@ async function toAedFils(
     const c = await resolve<FxConvert>("fx.convert")(r.companyId, fils, r.baseCurrency, "AED");
     return c.convertedFils;
   } catch (err) {
-    // Only a missing rate makes the figure unknown; any other failure is a real error.
-    if (!(err instanceof DomainError) || err.code !== "NO_EXCHANGE_RATE") throw err;
-    // No rate for this company: the AED figure is unknown (null), not 0 and not a foreign amount.
+    // Only a missing rate or a legacy invalid base currency makes the figure unknown; any other
+    // failure is a real error.
+    if (
+      !(err instanceof DomainError) ||
+      (err.code !== "NO_EXCHANGE_RATE" && err.code !== "INVALID_CURRENCY")
+    )
+      throw err;
+    if (err.code === "INVALID_CURRENCY") {
+      // One legacy client with a bad currency code must not break the whole firm list.
+      logger.warn(
+        { companyId: r.companyId, baseCurrency: r.baseCurrency },
+        "Firm A/R figure unknown: company base currency is not a valid ISO code"
+      );
+    }
+    // No usable rate for this company: the AED figure is unknown (null), not 0 and not a foreign amount.
     return null;
   }
 }
@@ -65,18 +80,21 @@ export async function firmReceivablesAed(
 
 /**
  * Firm total in AED. A company with an unknown AED figure stays out of the total and is counted
- * in `unknownCount`, so a screen can say the total is partial.
+ * in `unknownOpenCount` / `unknownOverdueCount` (separately, so each total says it is partial
+ * only when its own figure is missing).
  */
 export function sumReceivables(map: Map<string, CompanyReceivablesAed>) {
   let open = 0;
   let overdue = 0;
-  let unknownCount = 0;
+  let unknownOpenCount = 0;
+  let unknownOverdueCount = 0;
   for (const r of map.values()) {
-    if (r.open === null || r.overdue === null) unknownCount += 1;
-    if (r.open !== null) open += Math.round(r.open * 100);
-    if (r.overdue !== null) overdue += Math.round(r.overdue * 100);
+    if (r.open === null) unknownOpenCount += 1;
+    else open += Math.round(r.open * 100);
+    if (r.overdue === null) unknownOverdueCount += 1;
+    else overdue += Math.round(r.overdue * 100);
   }
-  return { open: open / 100, overdue: overdue / 100, unknownCount };
+  return { open: open / 100, overdue: overdue / 100, unknownOpenCount, unknownOverdueCount };
 }
 
 /**

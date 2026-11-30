@@ -4,6 +4,10 @@ import {
   generateAlertsForClient,
   rankClients,
 } from "../../server/services/firm-command-center.service";
+import {
+  clientNeedsAttention,
+  fallbackIntervention,
+} from "../../client/src/pages/firm/portfolio/helpers";
 import { sumReceivables } from "../../server/services/firm/receivables.service";
 
 describe("T-125: unknown A/R is null and never reads as clean", () => {
@@ -14,7 +18,7 @@ describe("T-125: unknown A/R is null and never reads as clean", () => {
         ["b", { companyId: "b", open: null, overdue: null, openCount: 2, overdueCount: 1 }],
       ])
     );
-    expect(total).toEqual({ open: 10, overdue: 5, unknownCount: 1 });
+    expect(total).toEqual({ open: 10, overdue: 5, unknownOpenCount: 1, unknownOverdueCount: 1 });
   });
 
   const base = {
@@ -75,5 +79,48 @@ describe("T-125: unknown A/R is null and never reads as clean", () => {
       "z",
       "x",
     ]);
+  });
+  it("sumReceivables counts an unknown open and an unknown overdue figure separately", () => {
+    const total = sumReceivables(
+      new Map([
+        ["a", { companyId: "a", open: 10, overdue: null, openCount: 1, overdueCount: 1 }],
+        ["b", { companyId: "b", open: null, overdue: 4, openCount: 1, overdueCount: 1 }],
+        ["c", { companyId: "c", open: 3, overdue: 0, openCount: 1, overdueCount: 0 }],
+      ])
+    );
+    expect(total).toEqual({ open: 13, overdue: 4, unknownOpenCount: 1, unknownOverdueCount: 1 });
+  });
+
+  it("an unknown balance with overdue invoices scores the same 8 points as the >= 10k alert", () => {
+    const clean = calculateHealthScore({ ...base, overdueBalance: 0, overdueInvoiceCount: 0 });
+    const unknown = calculateHealthScore({ ...base, overdueBalance: null });
+    const tenK = calculateHealthScore({ ...base, overdueBalance: 20_000 });
+    expect(clean.score - unknown.score).toBe(8);
+    expect(unknown.score).toBe(tenK.score);
+  });
+
+  it("clientNeedsAttention: unknown A/R counts only when the client has open invoices", () => {
+    const c = (outstandingAr: number | null, openInvoiceCount: number) =>
+      ({ outstandingAr, openInvoiceCount, vatStatus: null }) as never;
+    expect(clientNeedsAttention(c(null, 2))).toBe(true);
+    expect(clientNeedsAttention(c(null, 0))).toBe(false);
+    expect(clientNeedsAttention(c(0, 0))).toBe(false);
+    expect(clientNeedsAttention(c(5, 1))).toBe(true);
+  });
+
+  it("fallbackIntervention keeps exposure unknown (null, not 0) when open A/R is null", () => {
+    const client = (openAr: number | null) =>
+      ({
+        priority: "on_track",
+        assignedStaff: ["x"],
+        nextBestAction: "Review",
+        bookkeeping: { status: "on_track", blockers: [], openAr },
+        vat: { status: "filed", blockers: [], dueDate: null, daysTilDue: null },
+        corporateTax: { status: "filed", blockers: [], dueDate: null, daysTilDue: null },
+        accounting: { blockers: [] },
+        services: [],
+      }) as never;
+    expect(fallbackIntervention(client(null)).exposureAed).toBeNull();
+    expect(fallbackIntervention(client(12.4)).exposureAed).toBe(12);
   });
 });
