@@ -158,6 +158,14 @@ export interface AcubeLegalEntity {
   updatedAt?: string;
 }
 
+/** A provider timestamp, only when it is an ISO 8601 string with a zone (else no ordering evidence). */
+function providerInstant(value: unknown): Date | null {
+  if (typeof value !== "string") return null;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(value)) return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? new Date(ms) : null;
+}
+
 type Kind = "invoices" | "credit-notes";
 const kindOf = (ref: EInvoiceDocumentRef = {}): Kind => {
   const credit = ref.documentCollection
@@ -503,6 +511,7 @@ export class AcubeEInvoiceProvider implements EInvoiceProvider {
       providerStatus,
       detail: delivery === "delivery_failed" ? `A-Cube status: ${providerStatus}` : null,
       errorCode: acubeStatusErrorCode(providerStatus),
+      providerObservedAt: providerInstant(body?.updatedAt),
       raw: r.json,
     });
   }
