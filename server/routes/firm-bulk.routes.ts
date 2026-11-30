@@ -102,6 +102,30 @@ async function returnStatusForPeriod(
   return r?.status;
 }
 
+/**
+ * True when the company has an active return whose period ends inside [from, to] (any start date)
+ * that is not prepared. Catches a draft left off-stagger after vatFilingFrequency or
+ * vatPeriodStartMonth changed, which the exact-period lookup above cannot see.
+ */
+async function hasUnpreparedReturnEndingIn(
+  companyId: string,
+  from: string,
+  to: string
+): Promise<boolean> {
+  const rows = await db
+    .select({ status: effectiveVatFilingStatus })
+    .from(vatReturns)
+    .where(
+      and(
+        eq(vatReturns.companyId, companyId),
+        gte(vatReturns.periodEnd, dayStart(from)),
+        lt(vatReturns.periodEnd, nextDay(to)),
+        activeVatReturnFilter
+      )
+    );
+  return rows.some((r) => !VAT_PREPARED_STATUSES.includes(r.status));
+}
+
 router.use(authMiddleware);
 // Multi-firm (R15-12): every bulk endpoint is scoped to the caller's firm.
 router.use(requireFirmAccess());
@@ -936,6 +960,17 @@ router.post(
         if (rep && vat.blocked && vat.uncovered) {
           const own = await evaluate(company);
           if (!own.blocked && own.evidence) vat = own;
+        }
+        // A Non-registered non-member also blocks on any own active unprepared return ending in
+        // the window, whatever its start date (a draft left off-stagger by a frequency or start
+        // month change). A prepared off-stagger return gives no evidence: stays not_applicable.
+        if (
+          !vat.blocked &&
+          !registered &&
+          !member &&
+          (await hasUnpreparedReturnEndingIn(company.id, resolved.start, resolved.end))
+        ) {
+          vat = { ...vat, blocked: true, uncovered: false, hiddenCarrier: false };
         }
         const vatBlocked = vat.blocked;
         const vatState: "prepared" | "not_prepared" | "not_applicable" = vatBlocked
