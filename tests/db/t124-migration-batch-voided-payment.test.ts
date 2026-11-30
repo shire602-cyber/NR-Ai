@@ -123,6 +123,42 @@ describe("T-124 migration batch with a voided own payment", () => {
     expect(paymentId).toBeTruthy();
     const rev = await t.as.post(`${mig(t)}/${id}/reverse`, { reason: "Wrong cut-over" });
     expect(rev.status, rev.text).toBe(200);
+    // T-140: the unwind really voided the batch's invoices and left no receivable behind.
+    const invoices = await h.sql<{ status: string }>(
+      `SELECT status FROM invoices WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(invoices).toHaveLength(2);
+    expect(invoices.every((i) => i.status === "void")).toBe(true);
+    const [gl] = await h.sql<{ f: string }>(
+      `SELECT COALESCE(SUM(ROUND(jl.debit * 100) - ROUND(jl.credit * 100)), 0)::bigint::text AS f
+         FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+        WHERE je.company_id = $1 AND je.status = 'posted' AND a.code = '1040'`,
+      [t.company.id]
+    );
+    expect(Number(gl.f)).toBe(0);
+  }, 600_000);
+
+  // T-140: a foreign 'payment_reversal' row with no reference makes `(method = ... AND reference
+  // = ANY(...))` NULL; the blocker count must use IS NOT TRUE so that row still counts as foreign.
+  it("reverse is refused when a foreign payment_reversal row with a NULL reference sits on a batch invoice", async () => {
+    const t = await h.createTenant({ name: "T140NullRef" });
+    const id = await postedBatch(t, [`INV-1001,${addDays(CUT_OVER, 30)},400.00,,TRF-88`]);
+    const [inv] = await h.sql<{ id: string }>(
+      `SELECT id FROM invoices WHERE company_id = $1 AND number = 'INV-1001'`,
+      [t.company.id]
+    );
+    await h.sql(
+      `INSERT INTO invoice_payments (invoice_id, company_id, amount, date, method, reference, created_by)
+       VALUES ($1, $2, -10, now(), 'payment_reversal', NULL, $3)`,
+      [inv.id, t.company.id, t.user.id]
+    );
+    const refused = await t.as.post(`${mig(t)}/${id}/reverse`, { reason: "Wrong cut-over" });
+    expect(refused.status, refused.text).toBe(409);
+    expect(refused.body.code).toBe("MIGRATION_UNWIND_BLOCKED");
+    expect(JSON.stringify(refused.body)).toContain("invoice_payments");
+    expect((await t.as.get(`${mig(t)}/${id}`)).body.status).toBe("posted");
   }, 600_000);
 
   it("sign-off: a voided own payment (kept row, reversal on or before the last payment) does not fail the tie-out", async () => {

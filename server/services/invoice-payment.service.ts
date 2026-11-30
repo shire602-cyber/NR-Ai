@@ -383,7 +383,10 @@ export interface ReverseInvoicePaymentInput {
   paymentId: string;
   actorId: string;
   reason: string;
-  /** Reversal date (default: the kernel's rule, the original date if its period is open). */
+  /**
+   * Reversal date (default: the kernel's rule, the original date if its period is open). Ignored
+   * when the payment's journal is already reversed: the existing reversal fixes the day.
+   */
   date?: string | null;
   /** Run inside the caller's ledger transaction (bank unmatch, compensation). */
   tx?: LedgerTx;
@@ -484,10 +487,12 @@ async function assertLegacyPaymentLink(
  * period, explicit date) keep it and add a negative 'payment_reversal' row dated like the GL
  * reversal (T-122), and recompute the settlement status through the invoice state machine.
  * Idempotent: an already-removed or already-reversed payment is a no-op. Registered as "invoices.reversePayment".
+ * `reversalDate` is the day of the GL reversal that cancelled the payment (new or already
+ * existing), returned whether the row was kept or deleted (same-day); absent when there is none.
  */
 export async function reverseInvoicePayment(
   input: ReverseInvoicePaymentInput
-): Promise<{ reversed: boolean; invoice: Invoice | null }> {
+): Promise<{ reversed: boolean; invoice: Invoice | null; reversalDate?: string }> {
   return withLedgerTx(async (tx) => {
     const where = and(
       eq(invoicePayments.id, input.paymentId),
@@ -668,13 +673,23 @@ export async function reverseInvoicePayment(
             date: journalEntries.date,
             status: journalEntries.status,
             reversedBy: journalEntries.reversedByEntryId,
+            entryKind: journalEntries.entryKind,
+            reversedEntryId: journalEntries.reversedEntryId,
           })
           .from(journalEntries)
           .where(
             and(eq(journalEntries.id, je.reversedBy), eq(journalEntries.companyId, input.companyId))
-          );
-        // The existing reversal must itself stand; otherwise the books need a human look.
-        if (!existing || existing.status !== "posted" || existing.reversedBy) {
+          )
+          .for("update");
+        // The existing reversal must really reverse this payment's journal and itself stand;
+        // otherwise (a corrupted link, a reversed reversal) the books need a human look.
+        if (
+          !existing ||
+          existing.status !== "posted" ||
+          existing.reversedBy ||
+          existing.entryKind !== "reversal" ||
+          existing.reversedEntryId !== payment.journalEntryId
+        ) {
           throw reversalReviewRequired();
         }
         alreadyReversed = {
@@ -715,7 +730,15 @@ export async function reverseInvoicePayment(
         id: payment.id,
       });
       if (has("vat.undoReliefRecoveryOnPayment")) {
-        let paymentReversalDate = input.date || uaeToday(payment.date);
+        // The GL reversal already exists and cannot move, so an explicit input.date is ignored
+        // here (the settlement reversal row already ignored it). The relief recovery is undone on
+        // the later of that day and each recovery's own date, so both stay in one VAT period when
+        // they can; where that day is filed or locked, an open day is used instead.
+        const existingReversalDate = alreadyReversed
+          ? uaeToday(alreadyReversed.reversal.date)
+          : undefined;
+        const reliefDate = alreadyReversed ? undefined : input.date;
+        let paymentReversalDate = existingReversalDate || input.date || uaeToday(payment.date);
         if (!input.date && journalToReverse) {
           const originalDate = journalToReverse.date;
           const resolvedDate = await resolveUndatedReversalDate(tx, {
@@ -724,9 +747,6 @@ export async function reverseInvoicePayment(
           });
           paymentReversalDate = uaeToday(resolvedDate);
           if (resolvedDate.getTime() !== originalDate.getTime()) postingDate = resolvedDate;
-        } else if (!input.date && alreadyReversed) {
-          // Relief recovery lands in the same VAT period as the settlement reversal row.
-          paymentReversalDate = uaeToday(alreadyReversed.reversal.date);
         }
         await resolve<typeof undoReliefRecoveryOnPayment>("vat.undoReliefRecoveryOnPayment")({
           companyId: input.companyId,
@@ -734,7 +754,8 @@ export async function reverseInvoicePayment(
           paymentId: payment.id,
           actorId: input.actorId,
           reason: input.reason,
-          date: input.date,
+          date: reliefDate,
+          reversalFloorDate: existingReversalDate,
           paymentReversalDate,
           tx,
         });
@@ -795,7 +816,11 @@ export async function reverseInvoicePayment(
       await tx.delete(invoicePayments).where(eq(invoicePayments.id, payment.id));
     }
     const updated = await refreshSettlementStatus(tx, invoice.id);
-    return { reversed: true, invoice: (updated as Invoice) ?? null };
+    return {
+      reversed: true,
+      invoice: (updated as Invoice) ?? null,
+      ...(settlementReversal ? { reversalDate: uaeToday(settlementReversal.date) } : {}),
+    };
   }, input.tx);
 }
 

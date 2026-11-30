@@ -262,7 +262,9 @@ describe("T-124 invoice payment void follow-ups", () => {
     expect(await paymentRows(invoiceId)).toHaveLength(0);
   });
 
-  it("d: already reversed with an expectedAllocation is refused for review", async () => {
+  // Pin, not a T-124 test: the bank-claim check (an expectedAllocation with no matching bank match)
+  // refuses this before the already-reversed path is reached, so it passes without T-124.
+  it("d (pin of the bank-claim check): already reversed with an expectedAllocation is refused for review", async () => {
     const t = await h.createTenant();
     const { invoiceId, paymentId } = await paidInvoice(t);
     const { original } = await reverseElsewhere(t, paymentId, today());

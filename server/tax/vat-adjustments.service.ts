@@ -34,6 +34,7 @@ import {
   type LedgerTx,
 } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
+import { getEffectiveLock } from "../services/period-lock.service";
 import {
   assertVatGroupManagers,
   legacyFilingVatGroups,
@@ -898,6 +899,19 @@ async function legacyRecoveryForReceipt(
   return row.id === paymentId ? { date: row.date, vatFils: Number(row.vat_fils) } : null;
 }
 
+/**
+ * A concrete open day for undoing a recovery whose receipt's GL reversal already exists: the later
+ * of the GL reversal day (`floor`) and the entry's own date, moved past any filed VAT period
+ * (`openRecoveryDate`; an unverified group counts as filed and is refused there), and, when that
+ * day is in a locked period, today (the kernel's undated rule for locks, which it does not
+ * apply to filed periods).
+ */
+async function openReversalDay(tx: LedgerTx, companyId: string, floor: string, ownDate: string) {
+  const open = await openRecoveryDate(tx, companyId, floor > ownDate ? floor : ownDate);
+  if (!(await getEffectiveLock(companyId, open, tx))) return open;
+  return openRecoveryDate(tx, companyId, uaeToday(new Date()));
+}
+
 /** Undo and reconcile VAT in the transaction that removes the receipt. */
 export async function undoReliefRecoveryOnPayment(input: {
   companyId: string;
@@ -906,6 +920,13 @@ export async function undoReliefRecoveryOnPayment(input: {
   actorId: string;
   reason: string;
   date?: string | null;
+  /**
+   * Day of a GL reversal that already exists (undated void). Each recovery is undone on the later
+   * of this day and its own date, moved to an open day when that is filed or locked
+   * (`openReversalDay`); reconcile postings use the same resolved day. Without it the kernel's
+   * undated rule applies.
+   */
+  reversalFloorDate?: string;
   paymentReversalDate: string;
   tx: LedgerTx;
 }) {
@@ -939,7 +960,8 @@ export async function undoReliefRecoveryOnPayment(input: {
       [paymentId, companyId, claim.id]
     );
     const { rows: recoveries } = await q.query(
-      `SELECT je.id, ROUND((jl.credit - jl.debit) * 100) AS vat_fils
+      `SELECT je.id, ROUND((jl.credit - jl.debit) * 100) AS vat_fils,
+              ${localDateSql("je.date")}::text AS date
          FROM journal_entries je JOIN journal_lines jl ON jl.entry_id = je.id AND jl.system_vat
         WHERE je.company_id = $1 AND je.source = $2 AND je.source_id = $3
           AND split_part(je.idempotency_key, ':', 3) = 'recover'
@@ -963,7 +985,11 @@ export async function undoReliefRecoveryOnPayment(input: {
     if (!manuallyClosed && claim !== claims[0]) throw badDebtRecoveryReviewRequired(claim.id);
 
     if (legacy) {
-      const date = input.date ?? legacy.date;
+      const date =
+        input.date ??
+        (input.reversalFloorDate
+          ? await openReversalDay(tx, companyId, input.reversalFloorDate, legacy.date)
+          : legacy.date);
       if (date < legacy.date) {
         throw new DomainError("REVERSAL_BEFORE_ORIGINAL", 422, { date, originalDate: legacy.date });
       }
@@ -983,7 +1009,16 @@ export async function undoReliefRecoveryOnPayment(input: {
     for (const recovery of recoveries) {
       const { reversal } = await reverseEntry(
         recovery.id,
-        { date: input.date, reason: input.reason, source: BAD_DEBT_SOURCE, sourceId: claim.id },
+        {
+          date:
+            input.date ??
+            (input.reversalFloorDate
+              ? await openReversalDay(tx, companyId, input.reversalFloorDate, recovery.date)
+              : undefined),
+          reason: input.reason,
+          source: BAD_DEBT_SOURCE,
+          sourceId: claim.id,
+        },
         { actorId, tx, companyId }
       );
       reversedFils += Number(recovery.vat_fils);
@@ -1005,7 +1040,9 @@ export async function undoReliefRecoveryOnPayment(input: {
     } else {
       await reconcileReceiptRecoveries(tx, claim, {
         paymentId,
-        reversalDate: input.paymentReversalDate,
+        reversalDate: input.reversalFloorDate
+          ? await openReversalDay(tx, companyId, input.reversalFloorDate, input.reversalFloorDate)
+          : input.paymentReversalDate,
         actorId,
       });
     }
