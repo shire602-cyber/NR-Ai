@@ -1411,7 +1411,6 @@ export async function applyPrepayment(args: {
   const { companyId, input } = args;
   const ap = await requireApAccount(companyId);
   const advances = await ensureAccountByCode(companyId, VENDOR_ADVANCES_CODE);
-  const fx = await fxAccounts(companyId);
   const date = input.date ?? todayDubai();
   return withLedgerTx(async (tx) => {
     const preRows = await txRows<Record<string, string>>(
@@ -1479,18 +1478,16 @@ export async function applyPrepayment(args: {
         ...journalLine("prepaymentAppliedLine", { party: bill.vendor_name }),
       },
     ];
-    if (fxDiff > 0)
-      lines.push({
-        accountId: fx.loss.id,
-        debitFils: fxDiff,
-        ...journalLine("realisedFxLoss"),
-      });
-    if (fxDiff < 0)
-      lines.push({
-        accountId: fx.gain.id,
-        creditFils: -fxDiff,
-        ...journalLine("realisedFxGain"),
-      });
+    // Resolve the FX accounts only when there is a difference to book: an archived 4090/5140
+    // must not block an AED-only application. Read through the tx (never the pool).
+    if (fxDiff !== 0) {
+      const fx = await fxAccounts(companyId, tx);
+      lines.push(
+        fxDiff > 0
+          ? { accountId: fx.loss.id, debitFils: fxDiff, ...journalLine("realisedFxLoss") }
+          : { accountId: fx.gain.id, creditFils: -fxDiff, ...journalLine("realisedFxGain") }
+      );
+    }
     await postJournal(
       {
         companyId,

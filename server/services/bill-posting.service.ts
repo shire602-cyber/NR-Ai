@@ -26,6 +26,7 @@ import { ACCOUNT_CODES } from "../constants";
 import { createLogger } from "../config/logger";
 import { DomainError } from "../errors";
 import { findFiledVatPeriod } from "../ledger/vat-lock";
+import { findPgError } from "../ledger/tx";
 import { allocate, fromFils, mulRate, sumFils, toFils } from "../../shared/money";
 import {
   DEFAULT_BASE_CURRENCY,
@@ -374,7 +375,20 @@ export async function ensureAccountByCode(
     vatType: null,
     isSystemAccount: false,
   } as Parameters<typeof storage.createAccount>[0];
-  if (!tx) return storage.createAccount(values);
+  if (!tx) {
+    // No transaction to read through: two first uses race on UNIQUE (company_id, code). The
+    // loser's insert fails with 23505, so re-read the winner's row (never a 500).
+    try {
+      return await storage.createAccount(values);
+    } catch (err) {
+      if (!findPgError(err, "23505")) throw err;
+      const again = (await storage.getAccountsByCompanyId(companyId)).find((a) => a.code === code);
+      if (!usable(again)) {
+        throw new DomainError("ACCOUNT_INACTIVE", 422, { code }, `Account ${code} is inactive`);
+      }
+      return again;
+    }
+  }
   // Concurrent postings on a chart without this account race on UNIQUE (company_id, code): the
   // loser inserts nothing and reads the winner's row (same pattern as inventory/store.ts).
   const [created] = await tx
