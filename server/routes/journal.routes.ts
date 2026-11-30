@@ -46,6 +46,7 @@ import { toFils } from "../../shared/money";
 import {
   deleteDraft,
   describeReversal,
+  withLedgerTx,
   journalLifecycle,
   postDraft,
   postJournal,
@@ -72,7 +73,7 @@ import { createLogger } from "../config/logger";
 import { assertRetentionExpired } from "../services/retention.service";
 import { releaseQueueItemsForDeletedDraft } from "../services/autonomous-gl.service";
 import { inspectUpload } from "../services/upload-guard";
-import { readReceiptImage, saveReceiptFile } from "../services/fileStorage";
+import { deleteReceiptImage, readReceiptImage, saveReceiptFile } from "../services/fileStorage";
 import { buildManualJournalLines } from "../services/journal-lines.service";
 import { assertPeriodNotLocked } from "../services/period-lock.service";
 
@@ -247,6 +248,8 @@ function presentEntry(entry: JournalEntry, peers: Map<string, Peer>) {
 /**
  * T-084: "never posted" = status draft and no posting or reversal history (posted_at/posted_by,
  * reversed_by_entry_id, reversed_entry_id, reversal_kind all unset, not a reversal entry).
+ * The lifecycle never returns an entry to 'draft' (draft -> posted -> reversed/voided), so the
+ * history fields beyond status are defensive only.
  */
 function isNeverPostedDraft(entry: {
   status: string;
@@ -755,19 +758,48 @@ export function registerJournalRoutes(app: Express) {
           "This entry was posted before it could be deleted and has been reversed. Reverse or void entries instead of deleting them."
         );
       }
+      let attachmentKeys: string[] = [];
       if (bankTxnIds.length === 0) {
-        // WP6: drafts are deleted only through the ledger kernel (audited,
-        // draft-guarded inside the ledger transaction).
-        const deleted = await deleteDraft(entry.id, {
-          actorId: userId,
-          companyId: entry.companyId,
-          req,
+        // WP6: drafts are deleted only through the ledger kernel (audited, draft-guarded inside
+        // the ledger transaction). T-084: the queue release shares that transaction, so a failed
+        // release keeps the draft. (The bank path above goes through unmatchTransaction, which
+        // does not take an outer transaction, so its queue release stays a separate statement.)
+        const deleted = await withLedgerTx(async (tx) => {
+          attachmentKeys = (
+            await tx
+              .select({ storageKey: journalAttachments.storageKey })
+              .from(journalAttachments)
+              .where(eq(journalAttachments.entryId, entry.id))
+          ).map((r) => r.storageKey);
+          const ok = await deleteDraft(entry.id, {
+            actorId: userId,
+            companyId: entry.companyId,
+            req,
+            tx,
+          });
+          if (ok) await releaseQueueItemsForDeletedDraft(tx, entry.companyId, entry.id, userId);
+          return ok;
         });
         if (!deleted) throw new DomainError("ENTRY_NOT_DRAFT", 409);
+      } else {
+        attachmentKeys = (
+          await db
+            .select({ storageKey: journalAttachments.storageKey })
+            .from(journalAttachments)
+            .where(eq(journalAttachments.entryId, entry.id))
+        ).map((r) => r.storageKey);
+        await withLedgerTx((tx) =>
+          releaseQueueItemsForDeletedDraft(tx, entry.companyId, entry.id, userId)
+        );
       }
-      // T-084: an AI autopilot queue item that pointed at this draft is released (rejected), so it
-      // does not keep a dangling journal_entry_id.
-      await releaseQueueItemsForDeletedDraft(entry.companyId, entry.id, userId);
+      // After commit: attachment rows cascaded away, so remove the stored files (best effort).
+      for (const key of attachmentKeys) {
+        try {
+          await deleteReceiptImage(key);
+        } catch (err) {
+          log.warn("journal draft attachment file not removed", { entryId: entry.id, key, err });
+        }
+      }
       await recordAudit({
         userId,
         companyId: entry.companyId,

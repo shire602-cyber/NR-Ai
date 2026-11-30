@@ -115,4 +115,42 @@ describe("T-084 draft delete vs retention", () => {
     );
     expect(item).toEqual({ status: "rejected", journal_entry_id: null });
   });
+
+  it("releases only this company's auto_posted queue items and removes attachment rows", async () => {
+    const d = await journal("draft");
+    const other = await h.createTenant({ name: "T084Queue" });
+    const queueRow = (companyId: string, status: string) =>
+      h
+        .sql<{ id: string }>(
+          `INSERT INTO ai_gl_queue (company_id, description, amount, transaction_date, suggested_category,
+                                    ai_confidence, ai_reason, status, journal_entry_id)
+           VALUES ($1, 'ai draft', 100, $2, 'expense', 0.95, 'rule', $3, $4) RETURNING id`,
+          [companyId, dubaiToday(), status, d.id]
+        )
+        .then((r) => r[0].id);
+    const own = await queueRow(t.company.id, "auto_posted");
+    const processing = await queueRow(t.company.id, "processing");
+    const foreign = await queueRow(other.company.id, "auto_posted");
+    await h.sql(
+      `INSERT INTO journal_attachments (entry_id, company_id, file_name, content_type, storage_key, uploaded_by)
+       VALUES ($1, $2, 'a.pdf', 'application/pdf', 'receipts/t084-missing.pdf', $3)`,
+      [d.id, t.company.id, t.user.id]
+    );
+
+    const del = await t.as.delete(`/api/journal/${d.id}`);
+    expect(del.status, del.text).toBe(200);
+    const state = async (id: string) =>
+      (
+        await h.sql<{ status: string; journal_entry_id: string | null }>(
+          `SELECT status, journal_entry_id FROM ai_gl_queue WHERE id = $1`,
+          [id]
+        )
+      )[0];
+    expect(await state(own)).toEqual({ status: "rejected", journal_entry_id: null });
+    expect(await state(processing)).toEqual({ status: "processing", journal_entry_id: d.id });
+    expect(await state(foreign)).toEqual({ status: "auto_posted", journal_entry_id: d.id });
+    expect(
+      await h.sql(`SELECT id FROM journal_attachments WHERE entry_id = $1`, [d.id])
+    ).toHaveLength(0);
+  });
 });
