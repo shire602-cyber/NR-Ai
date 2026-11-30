@@ -11,6 +11,7 @@
  * legacy per-category flags) plus per-type overrides in type_preferences. A user on the daily
  * digest gets non-urgent emails batched into one message by "notifications.dailyDigest".
  */
+import { firmGrantOutOfForce } from "./firm/link-window";
 import { billHref, invoiceHref } from "../../shared/app-links";
 import { and, eq, gte, isNull, sql } from "drizzle-orm";
 import { db, pool } from "../db";
@@ -162,6 +163,7 @@ async function staffRecipients(companyId: string): Promise<Array<{ id: string; e
     .where(
       and(
         eq(companyUsers.companyId, companyId),
+        sql`not ${firmGrantOutOfForce()}`,
         sql`coalesce(${users.userType}, '') <> 'client_portal'`
       )
     );

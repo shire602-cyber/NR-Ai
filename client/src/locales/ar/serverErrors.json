@@ -1203,5 +1203,9 @@
   "serverErrors.INVALID_PLAN_CELL": "صحّح الشهر أو القناة أو المبلغ غير الصالح في الخطة ثم احفظها مرة أخرى.",
   "serverErrors.ORIGINAL_BUDGET_FROZEN": "احفظ التغييرات كتوقع منقّح جديد. الميزانية الأصلية مجمّدة ولا يمكن تعديلها.",
   "serverErrors.PLAN_NOT_FOUND": "أنشئ خطة نمو أو أضف بياناتها الأولية أولًا. لا توجد نسخة خطة بعد.",
-  "serverErrors.RANGE_TOO_LARGE": "اختر نطاقًا أقصر. تغطي لوحة المتابعة 60 شهرًا كحد أقصى في المرة الواحدة."
+  "serverErrors.RANGE_TOO_LARGE": "اختر نطاقًا أقصر. تغطي لوحة المتابعة 60 شهرًا كحد أقصى في المرة الواحدة.",
+  "serverErrors.PRACTICE_QUOTE_NOT_FOUND": "لم يتم العثور على طلب عرض السعر هذا.",
+  "serverErrors.PRACTICE_QUOTE_STATE": "لا يمكن تنفيذ هذا الإجراء على طلب عرض السعر في حالته الحالية.",
+  "serverErrors.PRACTICE_SALES_OWNER_INVALID": "اختر عضوًا نشطًا في الفريق كمسؤول عن المبيعات.",
+  "serverErrors.FIRM_NOT_FOUND": "لم يتم العثور على هذا المكتب."
 }

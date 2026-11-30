@@ -13,6 +13,7 @@
  * A failed run whose outbox messages later go out is reconciled to `sent` on read
  * (refreshReportDeliveryRuns). In-app notifications are an extra signal only.
  */
+import { membershipInForceRaw } from "../firm/link-window";
 import crypto from "crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { db, pool } from "../../db";
@@ -91,6 +92,7 @@ export async function resolveDeliveryRecipients(
     `SELECT DISTINCT lower(u.email) AS email
        FROM company_users cu JOIN users u ON u.id = cu.user_id
       WHERE cu.company_id = $1 AND cu.role = ANY($2::text[]) AND u.email IS NOT NULL
+        AND ${membershipInForceRaw("cu")}
       ORDER BY 1 LIMIT ${MAX_RECIPIENTS}`,
     [companyId, roles]
   );

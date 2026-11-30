@@ -552,3 +552,86 @@ export const growthTaskEvents = pgTable(
   })
 );
 export type GrowthTaskEvent = typeof growthTaskEvents.$inferSelect;
+
+// ===========================
+// Practice quote requests (B1)
+// ===========================
+// Practice is an assisted sale: no published price. A public quote request is persisted with the
+// scope the practice described, assigned to a sales owner and confirmed in the visitor's language.
+// Quote terms are written by sales; acceptance creates a commercial engagement that is separate
+// from, and grants nothing in, client access (firm_client_links).
+export const practiceQuoteRequests = pgTable(
+  "practice_quote_requests",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    reference: text("reference").notNull(),
+    /** Idempotency key (the form's requestId, or a random one). */
+    requestKey: text("request_key").notNull(),
+    prospectId: uuid("prospect_id").references(() => growthProspects.id),
+    /** en | ar */
+    locale: text("locale").notNull().default("en"),
+    firmName: text("firm_name").notNull(),
+    contactName: text("contact_name").notNull(),
+    contactEmail: text("contact_email").notNull(),
+    contactPhone: text("contact_phone"),
+    filesEstimate: integer("files_estimate"),
+    seatsEstimate: integer("seats_estimate"),
+    /** practice | client | split */
+    payer: text("payer").notNull().default("practice"),
+    coveredEntities: integer("covered_entities"),
+    migrationScope: text("migration_scope"),
+    documentAllowance: integer("document_allowance"),
+    supportLevel: text("support_level"),
+    renewalTerm: text("renewal_term"),
+    notes: text("notes"),
+    /** requested | quoted | accepted | declined | expired */
+    status: text("status").notNull().default("requested"),
+    salesOwnerUserId: uuid("sales_owner_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    salesAssignedAt: timestamp("sales_assigned_at"),
+    confirmationOutboxId: uuid("confirmation_outbox_id"),
+    quotedTerms: jsonb("quoted_terms").$type<Record<string, unknown>>(),
+    quotedBy: uuid("quoted_by").references(() => users.id, { onDelete: "set null" }),
+    quotedAt: timestamp("quoted_at"),
+    decidedAt: timestamp("decided_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    referenceUnique: uniqueIndex("uniq_practice_quote_requests_reference").on(table.reference),
+    keyUnique: uniqueIndex("uniq_practice_quote_requests_key").on(table.requestKey),
+    ownerIdx: index("idx_practice_quote_requests_owner").on(table.salesOwnerUserId, table.status),
+  })
+);
+export type PracticeQuoteRequest = typeof practiceQuoteRequests.$inferSelect;
+
+export const practiceCommercialEngagements = pgTable(
+  "practice_commercial_engagements",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    quoteId: uuid("quote_id")
+      .notNull()
+      .references(() => practiceQuoteRequests.id),
+    firmId: uuid("firm_id").references(() => firms.id, { onDelete: "set null" }),
+    /** active | suspended | ended */
+    status: text("status").notNull().default("active"),
+    terms: jsonb("terms").$type<Record<string, unknown>>().notNull(),
+    acceptedByName: text("accepted_by_name").notNull(),
+    acceptedByEmail: text("accepted_by_email").notNull(),
+    acceptedVia: text("accepted_via").notNull(),
+    recordedBy: uuid("recorded_by").references(() => users.id, { onDelete: "set null" }),
+    acceptedAt: timestamp("accepted_at").defaultNow().notNull(),
+    startsOn: text("starts_on"),
+    renewsOn: text("renews_on"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (table) => ({
+    quoteUnique: uniqueIndex("uniq_practice_commercial_engagements_quote").on(table.quoteId),
+  })
+);
+export type PracticeCommercialEngagement = typeof practiceCommercialEngagements.$inferSelect;

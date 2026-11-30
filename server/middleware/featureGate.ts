@@ -1,3 +1,4 @@
+import { membershipInForceRaw } from "../services/firm/link-window";
 import { sql } from "drizzle-orm";
 import type { AppDatabase } from "../db";
 import type { Request, Response, NextFunction } from "express";
@@ -599,7 +600,7 @@ export async function getUsage(
 async function liveTeamCount(companyId: string): Promise<number> {
   const { pq } = await import("../services/connectors/pq");
   const { rows } = await pq<{ n: string }>(
-    `SELECT (SELECT count(*) FROM company_users WHERE company_id = $1)
+    `SELECT (SELECT count(*) FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")})
           + (SELECT count(*) FROM invitations
               WHERE company_id = $1 AND status = 'pending'
                 AND (expires_at IS NULL OR expires_at > now())) AS n`,

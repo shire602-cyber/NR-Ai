@@ -1203,5 +1203,9 @@
   "serverErrors.INVALID_PLAN_CELL": "Correct the plan month, channel or amount that is not valid, then save it again.",
   "serverErrors.ORIGINAL_BUDGET_FROZEN": "Save changes as a new revised forecast. The original budget is frozen and cannot be edited.",
   "serverErrors.PLAN_NOT_FOUND": "Create or seed a growth plan first. No plan version exists yet.",
-  "serverErrors.RANGE_TOO_LARGE": "Choose a shorter range. The dashboard covers at most 60 months at a time."
+  "serverErrors.RANGE_TOO_LARGE": "Choose a shorter range. The dashboard covers at most 60 months at a time.",
+  "serverErrors.PRACTICE_QUOTE_NOT_FOUND": "This quote request was not found.",
+  "serverErrors.PRACTICE_QUOTE_STATE": "This quote request cannot take that action in its current status.",
+  "serverErrors.PRACTICE_SALES_OWNER_INVALID": "Choose an active team member as the sales owner.",
+  "serverErrors.FIRM_NOT_FOUND": "This practice was not found."
 }

@@ -13,6 +13,7 @@
  * already refuses non-members (403) before these handlers run; requireCompanyScope answers 404 for
  * platform admins and NR firm staff who have no access to the company (T-130).
  */
+import { membershipInForceRaw } from "../services/firm/link-window";
 import { todayDubai } from "@shared/accounting-date";
 import type { Express, Request, Response } from "express";
 import { Router } from "express";
@@ -239,7 +240,7 @@ export function registerAuditRoutes(app: Express): void {
       }>(
         `SELECT cu.user_id::text AS user_id, u.email, cu.role, u.mfa_enabled
            FROM company_users cu JOIN users u ON u.id = cu.user_id
-          WHERE cu.company_id = $1
+          WHERE cu.company_id = $1 AND ${membershipInForceRaw("cu")}
           ORDER BY u.email`,
         [companyId]
       );

@@ -811,5 +811,21 @@
   "growthDash.activations": "التفعيلات خلال الفترة",
   "growthDash.actual": "الفعلي",
   "growthDash.plan": "الخطة",
-  "growthDash.net": "الصافي"
+  "growthDash.net": "الصافي",
+  "activityLog.action.firm_link_invite": "تمت دعوة العميل للربط",
+  "activityLog.action.firm_link_withdraw": "تم سحب دعوة ربط العميل",
+  "activityLog.action.firm_link_decline": "تم رفض ربط العميل",
+  "activityLog.action.firm_link_scope_change": "تم تغيير نطاق ربط العميل",
+  "activityLog.action.firm_link_expired": "انتهت صلاحية ربط العميل",
+  "activityLog.action.firm_staff_removed": "تمت إزالة موظف من المكتب",
+  "activityLog.action.firm_member_invite": "تمت دعوة عضو إلى المكتب",
+  "activityLog.action.firm_member_invite_revoke": "تم إلغاء دعوة عضو المكتب",
+  "activityLog.action.firm_member_invite_accept": "تم قبول دعوة عضو المكتب",
+  "activityLog.action.practice_quote_assign": "تم إسناد عرض سعر المكتب",
+  "activityLog.action.practice_quote_terms": "تم تحديد شروط عرض سعر المكتب",
+  "activityLog.action.practice_quote_accept": "تم قبول عرض سعر المكتب",
+  "activityLog.action.practice_quote_decline": "تم رفض عرض سعر المكتب",
+  "activityLog.entity.firm_staff_access_request": "طلب وصول موظف المكتب",
+  "activityLog.entity.firm_member_invitation": "دعوة عضو المكتب",
+  "activityLog.entity.practice_quote_request": "طلب عرض سعر المكتب"
 }
