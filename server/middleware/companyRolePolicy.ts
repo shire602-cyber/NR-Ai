@@ -206,6 +206,11 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "invoices/*/einvoice/submit", "tax.submit"),
   r("POST", "invoices/*/einvoice/resubmit", "tax.submit"),
   r("POST", "invoices/*/einvoice/confirm-environment", "tax.submit"),
+  // T-111: cancelling withdraws a document at the ASP, the same external tax act as submitting.
+  r("POST", "invoices/*/einvoice/cancel", "tax.submit"),
+  // T-111: return adjustments feed the VAT 201 boxes.
+  r("POST", "companies/*/vat/adjustments", "tax.submit"),
+  r("DELETE", "companies/*/vat/adjustments/*", "tax.submit"),
   r("POST", "invoices/*/einvoice/refresh-status", "reports.read"),
   // X6a: linking an e-invoice the provider already holds changes what the invoice reports to the
   // FTA (Complyance manual link after GETS-HEAD-010).
