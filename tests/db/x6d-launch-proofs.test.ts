@@ -55,11 +55,11 @@ describe("X6d Ask Najma Al Raeda handoff", () => {
 
     // Another tenant can neither read nor write this company's handoff queue.
     const crossRead = await other.as.get(`/api/companies/${t.company.id}/najma-handoff`);
-    expect([403, 404]).toContain(crossRead.status);
+    expect(crossRead.status).toBe(404);
     const crossWrite = await other.as.post(`/api/companies/${t.company.id}/najma-handoff`, {
       topic: "vat201",
     });
-    expect([403, 404]).toContain(crossWrite.status);
+    expect(crossWrite.status).toBe(404);
 
     // Customers cannot read the NR staff queue.
     const queue = await t.as.get("/api/firm/value-ops/handoff-requests");
@@ -89,7 +89,7 @@ describe("X6d Ask Najma Al Raeda handoff", () => {
   });
 
   it("NR firm staff can read the queue", async () => {
-    const t = await h.createTenant({ companyColumns: SELLER });
+    const t = await h.createTenant({ companyColumns: { ...SELLER, company_type: "client" } });
     await t.as.post(`/api/companies/${t.company.id}/najma-handoff`, {
       topic: "year_end_close",
       period: "FY ending 2025-12-31",

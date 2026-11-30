@@ -10,11 +10,11 @@
  */
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { companies, userFeedback } from "../../shared/schema";
 import { authMiddleware } from "../middleware/auth";
-import { requireNraAccess } from "../middleware/rbac";
+import { getAccessibleCompanyIds, requireNraAccess } from "../middleware/rbac";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -133,7 +133,24 @@ export function registerNajmaHandoffRoutes(app: Express) {
     "/api/firm/value-ops/handoff-requests",
     authMiddleware,
     requireNraAccess(),
-    asyncHandler(async (_req: Request, res: Response) => {
+    asyncHandler(async (req: Request, res: Response) => {
+      // T-175: same scope as firm-analytics. null (platform admin without a firm role) = every
+      // client company; otherwise only the caller's accessible clients (assigned ones for a
+      // preparer or reviewer; the firm's whole client set for firm_owner and firm_admin).
+      const { id: userId, firmRole } = req.user!;
+      const accessibleIds = await getAccessibleCompanyIds(
+        userId,
+        firmRole ?? "",
+        req.user?.isAdmin === true
+      );
+      if (accessibleIds !== null && accessibleIds.length === 0) {
+        res.json({ items: [] });
+        return;
+      }
+      const scope: SQL =
+        accessibleIds === null
+          ? eq(companies.companyType, "client")
+          : inArray(userFeedback.companyId, accessibleIds);
       const rows = await db
         .select({
           id: userFeedback.id,
@@ -146,7 +163,7 @@ export function registerNajmaHandoffRoutes(app: Express) {
         })
         .from(userFeedback)
         .leftJoin(companies, eq(companies.id, userFeedback.companyId))
-        .where(eq(userFeedback.category, HANDOFF_CATEGORY))
+        .where(and(eq(userFeedback.category, HANDOFF_CATEGORY), scope))
         .orderBy(desc(userFeedback.createdAt))
         .limit(100);
       res.json({ items: rows });
