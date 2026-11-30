@@ -6,6 +6,7 @@ import { storage } from "../storage";
 import { z } from "zod";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { userHoldsCompanyPermission } from "../middleware/companyRolePolicy";
 import { validate } from "../middleware/validate";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -585,20 +586,31 @@ export function registerReceiptRoutes(app: Express) {
       // Guarded auto-post: only companies that explicitly enabled autopilot can
       // auto-post, and only if the user kept the AI category. Non-fatal by design.
       try {
-        const auto = await autoPostManualReceipt({
+        // T-126: auto-posting writes to the GL on the uploader's behalf, so it needs ledger.post
+        // (admins and NR firm staff pass, as in the central policy). Without it the receipt stays
+        // saved and queued for review, exactly as when autopilot is off.
+        const mayPost = await userHoldsCompanyPermission(
+          userId,
           companyId,
-          uploadedBy: userId,
-          receipt: {
-            id: receipt.id,
-            merchant: receipt.merchant,
-            amount: receipt.amount,
-            vatAmount: receipt.vatAmount,
-            currency: receipt.currency,
-            date: receipt.date,
-          },
-          userKeptSuggestion,
-        });
-        if (auto.autoPosted) {
+          "ledger.post",
+          req.user
+        );
+        const auto = mayPost
+          ? await autoPostManualReceipt({
+              companyId,
+              uploadedBy: userId,
+              receipt: {
+                id: receipt.id,
+                merchant: receipt.merchant,
+                amount: receipt.amount,
+                vatAmount: receipt.vatAmount,
+                currency: receipt.currency,
+                date: receipt.date,
+              },
+              userKeptSuggestion,
+            })
+          : null;
+        if (auto?.autoPosted) {
           receipt.posted = true;
           receipt.autoPosted = true;
           receipt.journalEntryId = auto.journalEntryId;

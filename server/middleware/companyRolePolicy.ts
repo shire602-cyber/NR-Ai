@@ -624,8 +624,27 @@ export async function getCompanyRole(
   return membership ? normalizeCompanyRole(membership.role) : null;
 }
 
-function bypassesCompanyRoles(user: Express.User): boolean {
+function bypassesCompanyRoles(user: Pick<Express.User, "isAdmin" | "firmRole">): boolean {
   return user.isAdmin === true || isNraFirmRole(user.firmRole);
+}
+
+/**
+ * Does this user hold `permission` in the company right now? Same rule as the central policy:
+ * admins and NR firm staff pass, everyone else needs a membership whose role carries it. For
+ * code that acts for a user outside a request (receipt auto-post, the template scheduler).
+ * Pass `user` when the request already has it; otherwise the row is loaded (a missing user fails).
+ */
+export async function userHoldsCompanyPermission(
+  userId: string,
+  companyId: string,
+  permission: Permission,
+  user?: Pick<Express.User, "isAdmin" | "firmRole">
+): Promise<boolean> {
+  const actor = user ?? (await storage.getUser(userId));
+  if (!actor) return false;
+  if (bypassesCompanyRoles(actor)) return true;
+  const role = await getCompanyRole(userId, companyId);
+  return !!role && roleHasAnyPermission(role, [permission]);
 }
 
 function deny(
