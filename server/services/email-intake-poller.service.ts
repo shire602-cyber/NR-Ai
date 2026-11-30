@@ -81,7 +81,7 @@ export async function pollEmailIntakeOnce(args: {
    * T-119: the firm the poll runs for. Ambiguity ("one sender, two clients") is decided against
    * the firm-wide active mappings, and only messages routed to an accessible client are ingested.
    */
-  firmScope?: { firmId: string; isNr: boolean };
+  firmScope: { firmId: string; isNr: boolean };
   deps?: PollDeps;
 }): Promise<PollSummary> {
   const deps = args.deps ?? defaultDeps;
@@ -90,19 +90,7 @@ export async function pollEmailIntakeOnce(args: {
   const source = getEmailIntakeSource();
   if (!source.configured) return { ...EMPTY, reason: "mailbox_not_configured" };
 
-  let refs: EmailSourceRef[];
-  if (args.firmScope) {
-    refs = await listFirmActiveSourceRefs(args.firmScope);
-  } else {
-    const sources = await storage.listActiveEmailSourcesForCompanies(args.accessibleCompanyIds);
-    refs = sources.map((s) => ({
-      id: s.id,
-      companyId: s.companyId,
-      senderEmail: s.senderEmail,
-      status: s.status as EmailSourceRef["status"],
-      requireDkimPass: s.requireDkimPass,
-    }));
-  }
+  const refs = await listFirmActiveSourceRefs(args.firmScope);
 
   const raw = await source.fetchNewMessages(args.since);
   return ingestRawMessages({
@@ -111,6 +99,7 @@ export async function pollEmailIntakeOnce(args: {
     deps,
     uploadedBy: args.uploadedBy,
     allowedCompanyIds: new Set(args.accessibleCompanyIds),
+    firmId: args.firmScope.firmId,
   });
 }
 
@@ -127,6 +116,8 @@ export async function ingestRawMessages(args: {
   uploadedBy?: string;
   /** When set, a message routed to any other company is left alone (restricted poller). */
   allowedCompanyIds?: Set<string>;
+  /** Firm the batch is routed for; only used to make unrouted-mail log lines attributable. */
+  firmId?: string;
 }): Promise<PollSummary> {
   const deps = args.deps ?? defaultDeps;
   const refs = args.refs;
@@ -140,8 +131,15 @@ export async function ingestRawMessages(args: {
       // T-119: the sender is linked to more than one client; routing to either could put the
       // mail in the wrong company's books. Leave it unrouted until a human removes one mapping.
       summary.messagesIgnored++;
-      log.warn(
-        { providerMessageId: msg.providerMessageId, from: extractSenderAddress(msg.fromHeader) },
+      // Error level on purpose: the mail is dropped and the webhook still answers 200, so this
+      // line is the only trace until the durable unrouted queue exists. Sender address only.
+      log.error(
+        {
+          firmId: args.firmId,
+          from: extractSenderAddress(msg.fromHeader),
+          reason: "ambiguous_sender",
+          providerMessageId: msg.providerMessageId,
+        },
         "intake message not routed: sender is mapped to more than one client"
       );
       continue;
@@ -154,6 +152,15 @@ export async function ingestRawMessages(args: {
     const gate = evaluateSenderGate({ source: matched, dkimPass: msg.dkimPass });
     if (!gate.ingest || !matched) {
       summary.messagesIgnored++;
+      log.error(
+        {
+          firmId: args.firmId,
+          from: extractSenderAddress(msg.fromHeader),
+          reason: gate.reason,
+          providerMessageId: msg.providerMessageId,
+        },
+        "intake message not routed: sender failed the intake gate"
+      );
       continue;
     }
 

@@ -173,16 +173,14 @@ describe("[T-119] email intake sender mappings cannot conflict", () => {
       );
     }
 
-    const { storage } = await import("../../server/storage");
     const { ingestRawMessages } = await import("../../server/services/email-intake-poller.service");
-    const sources = await storage.listAllActiveEmailSources();
-    const refs = sources.map((s) => ({
-      id: s.id,
-      companyId: s.companyId,
-      senderEmail: s.senderEmail,
-      status: s.status as "active" | "paused",
-      requireDkimPass: s.requireDkimPass,
-    }));
+    const { listFirmActiveSourceRefs } =
+      await import("../../server/services/email-intake-mapping.service");
+    const { NR_FIRM_ID } = await import("../../server/services/firm/scope");
+    const refs = (await listFirmActiveSourceRefs({ firmId: NR_FIRM_ID, isNr: true })).filter(
+      (r) => r.companyId === c1.id || r.companyId === c2.id
+    );
+    expect(refs).toHaveLength(2);
     const summary = await ingestRawMessages({
       raw: [
         {
