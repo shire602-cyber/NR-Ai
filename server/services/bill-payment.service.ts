@@ -990,10 +990,10 @@ export interface RecordBillPaymentResult {
   fxDifference: number;
 }
 
-async function fxAccounts(companyId: string) {
+async function fxAccounts(companyId: string, tx?: LedgerTx) {
   return {
-    gain: await ensureAccountByCode(companyId, ACCOUNT_CODES.FX_GAIN),
-    loss: await ensureAccountByCode(companyId, ACCOUNT_CODES.FX_LOSS),
+    gain: await ensureAccountByCode(companyId, ACCOUNT_CODES.FX_GAIN, tx),
+    loss: await ensureAccountByCode(companyId, ACCOUNT_CODES.FX_LOSS, tx),
   };
 }
 
@@ -1986,7 +1986,7 @@ export async function applyDebitNote(args: {
       ]
     );
     if (fxDiff !== 0) {
-      const fx = await fxAccounts(companyId);
+      const fx = await fxAccounts(companyId, tx);
       // noteBase > apBase: A/P was over-debited → Cr A/P, Dr FX loss … and vice versa.
       await postJournal(
         {

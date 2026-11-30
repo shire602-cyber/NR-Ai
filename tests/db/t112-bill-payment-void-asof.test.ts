@@ -120,3 +120,223 @@ describe("T-112 bill payment void as-of consistency", () => {
     expect(await agingTotal(t, today())).toBeCloseTo(await gl2010(t, today()), 2);
   });
 });
+
+/**
+ * T-123 (Fable review of #387): the same as-of tie for the other things voidBillPayment reverses:
+ * a vendor prepayment application and a vendor-credit (debit note) application. For these, open
+ * bills (aging) less unapplied vendor credits must equal GL 2010 at every as-of date, before and
+ * after the void.
+ */
+async function apReport(t: Tenant, asOf: string) {
+  const r = await t.as.get(`/api/companies/${t.company.id}/bills/aging?as_of=${asOf}`);
+  expect(r.status, r.text).toBe(200);
+  const b = r.body;
+  const aging =
+    Number(b.current.amount) +
+    Number(b.days_1_30.amount) +
+    Number(b.days_31_60.amount) +
+    Number(b.days_61_90.amount) +
+    Number(b.days_90_plus.amount);
+  return { aging, unapplied: Number(b.unapplied_credits) };
+}
+
+/** Aging less unapplied credits ties to GL 2010 at `asOf`; returns the figures for pinning. */
+async function expectApTie(t: Tenant, asOf: string) {
+  const { aging, unapplied } = await apReport(t, asOf);
+  const gl = await gl2010(t, asOf);
+  expect(aging - unapplied, `as of ${asOf}: aging ${aging} - unapplied ${unapplied}`).toBeCloseTo(
+    gl,
+    2
+  );
+  return { aging, unapplied, gl };
+}
+
+async function approvedBill(t: Tenant, number: string, extra: Record<string, unknown> = {}) {
+  const b = await t.as.post(`/api/companies/${t.company.id}/bills`, {
+    vendor_name: "Void Vendor LLC",
+    bill_number: number,
+    bill_date: daysAgo(60),
+    due_date: daysAgo(30),
+    line_items: [{ description: "Hosting", quantity: 1, unit_price: 1000, vat_rate: 0 }],
+    ...extra,
+  });
+  expect(b.status, b.text).toBe(200);
+  const a = await t.as.post(`/api/bills/${b.body.id}/approve`, {});
+  expect(a.status, a.text).toBe(200);
+  return b.body.id as string;
+}
+
+async function activeApplication(billId: string, kind: string) {
+  const [row] = await h.sql<{ id: string }>(
+    `SELECT id FROM bill_payments WHERE bill_id = $1 AND kind = $2 AND status = 'active'`,
+    [billId, kind]
+  );
+  expect(row, `no active ${kind} row`).toBeTruthy();
+  return row.id;
+}
+
+async function voidApplication(t: Tenant, billId: string, paymentId: string) {
+  const v = await t.as.post(`/api/bills/${billId}/payments/${paymentId}/void`, {
+    reason: "Applied in error",
+  });
+  expect(v.status, v.text).toBe(200);
+}
+
+async function reversalRowDate(billId: string, paymentId: string) {
+  const [row] = await h.sql<{ d: string }>(
+    `SELECT to_char(payment_date, 'YYYY-MM-DD') AS d FROM bill_payments
+      WHERE bill_id = $1 AND kind = 'reversal' AND reverses_payment_id = $2`,
+    [billId, paymentId]
+  );
+  return row.d;
+}
+
+async function lockThrough(t: Tenant, date: string) {
+  const { lockPeriod } = await import("../../server/services/month-end.service");
+  await lockPeriod(t.company.id, date, t.user.id, { lockType: "hard" });
+}
+
+describe("T-123 vendor prepayment application void as-of consistency", () => {
+  for (const locked of [false, true]) {
+    it(`${locked ? "locked" : "open"} period: aging ties to GL 2010 before the application, between it and the void, and today`, async () => {
+      const t = await h.createTenant();
+      const billId = await approvedBill(t, `T123-PRE-${locked ? "LOCK" : "OPEN"}`);
+      const pre = await t.as.post(`/api/companies/${t.company.id}/vendor-prepayments`, {
+        vendor_name: "Void Vendor LLC",
+        payment_date: daysAgo(50),
+        amount: 1000,
+      });
+      expect(pre.status, pre.text).toBe(201);
+      const app = await t.as.post(
+        `/api/companies/${t.company.id}/vendor-prepayments/${pre.body.id}/apply`,
+        { bill_id: billId, amount: 1000, date: daysAgo(40) }
+      );
+      expect(app.status, app.text).toBe(200);
+      const paymentId = await activeApplication(billId, "prepayment");
+
+      // Applied and not yet voided (the void has not happened): the bill is settled.
+      expect(await expectApTie(t, daysAgo(20))).toMatchObject({ gl: 0, aging: 0, unapplied: 0 });
+
+      if (locked) await lockThrough(t, daysAgo(35));
+      await voidApplication(t, billId, paymentId);
+      expect(await reversalRowDate(billId, paymentId)).toBe(locked ? today() : daysAgo(40));
+
+      // Before the application: the bill is fully open.
+      expect(await expectApTie(t, daysAgo(42))).toMatchObject({ gl: 1000, aging: 1000 });
+      // Between the application and the void date.
+      const between = await expectApTie(t, daysAgo(20));
+      expect(between).toMatchObject({ gl: locked ? 0 : 1000, unapplied: 0 });
+      // Today, after the void: the bill is open again either way.
+      expect(await expectApTie(t, today())).toMatchObject({ gl: 1000, aging: 1000, unapplied: 0 });
+    });
+  }
+});
+
+describe("T-123 vendor credit (debit note) application void as-of consistency", () => {
+  async function debitNote(
+    t: Tenant,
+    billId: string,
+    extra: Record<string, unknown> = {}
+  ): Promise<string> {
+    const dn = await t.as.post(`/api/companies/${t.company.id}/debit-notes`, {
+      bill_id: billId,
+      note_date: daysAgo(45),
+      reason: "Service credit",
+      lines: [{ description: "Credit", amount: 600, vat_rate: 0 }],
+      ...extra,
+    });
+    expect(dn.status, dn.text).toBe(201);
+    return dn.body.id as string;
+  }
+
+  async function applyNote(t: Tenant, noteId: string, billId: string, amount: number) {
+    const ap = await t.as.post(`/api/companies/${t.company.id}/debit-notes/${noteId}/apply`, {
+      bill_id: billId,
+      amount,
+      date: daysAgo(40),
+    });
+    expect(ap.status, ap.text).toBe(200);
+  }
+
+  for (const locked of [false, true]) {
+    it(`foreign-currency credit with a bill_credit_fx journal, ${locked ? "locked" : "open"} period: aging less unapplied credits ties to GL 2010 at every as-of`, async () => {
+      const t = await h.createTenant();
+      // Bill USD 1,000 @ 3.6725 = AED 3,672.50; note USD 600 @ 3.70 = AED 2,220.
+      // Applying USD 400: bill side 1,469.00 vs note side 1,480.00 -> AED 11.00 FX gain journal.
+      const billId = await approvedBill(t, `T123-FX-${locked ? "LOCK" : "OPEN"}`, {
+        currency: "USD",
+        exchange_rate: "3.6725",
+      });
+      const noteId = await debitNote(t, billId, { currency: "USD", exchange_rate: "3.7" });
+      await applyNote(t, noteId, billId, 400);
+      const paymentId = await activeApplication(billId, "vendor_credit");
+      const [fxJe] = await h.sql<{ n: string }>(
+        `SELECT count(*)::text AS n FROM journal_entries
+          WHERE company_id = $1 AND source = 'bill_credit_fx' AND source_id = $2`,
+        [t.company.id, paymentId]
+      );
+      expect(Number(fxJe.n)).toBe(1);
+
+      // Applied and not yet voided.
+      expect(await expectApTie(t, daysAgo(20))).toMatchObject({ gl: 1463.5, unapplied: 740 });
+
+      if (locked) await lockThrough(t, daysAgo(35));
+      await voidApplication(t, billId, paymentId);
+      expect(await reversalRowDate(billId, paymentId)).toBe(locked ? today() : daysAgo(40));
+
+      // After the note, before its application: bill open USD 1,000, note unapplied USD 600.
+      expect(await expectApTie(t, daysAgo(42))).toMatchObject({ gl: 1452.5, unapplied: 2220 });
+      // Between the application and the void date.
+      expect(await expectApTie(t, daysAgo(20))).toMatchObject(
+        locked ? { gl: 1463.5, unapplied: 740 } : { gl: 1452.5, unapplied: 2220 }
+      );
+      // Today, after the void.
+      expect(await expectApTie(t, today())).toMatchObject({ gl: 1452.5, unapplied: 2220 });
+    });
+  }
+
+  it("credit application with no journal entry: the reversal row falls back to now() and aging less unapplied credits still ties to GL 2010", async () => {
+    const t = await h.createTenant();
+    // AED bill 1,000, AED note 600, apply 400 at the bill's own rate: no FX difference, so the
+    // application posts no journal and the void has nothing to reverse.
+    const billId = await approvedBill(t, "T123-NOJE");
+    const noteId = await debitNote(t, billId);
+    await applyNote(t, noteId, billId, 400);
+    const paymentId = await activeApplication(billId, "vendor_credit");
+    const [pre] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM journal_entries
+        WHERE company_id = $1 AND source = 'bill_credit_fx' AND source_id = $2`,
+      [t.company.id, paymentId]
+    );
+    expect(Number(pre.n)).toBe(0);
+
+    // Applied and not yet voided: open 600, unapplied 200, GL 1,000 - 600.
+    expect(await expectApTie(t, daysAgo(20))).toMatchObject({
+      gl: 400,
+      aging: 600,
+      unapplied: 200,
+    });
+
+    await voidApplication(t, billId, paymentId);
+    const [post] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM journal_entries
+        WHERE company_id = $1 AND source = 'bill_payment_void' AND source_id = $2`,
+      [t.company.id, paymentId]
+    );
+    expect(Number(post.n)).toBe(0);
+    expect(await reversalRowDate(billId, paymentId)).toBe(today());
+
+    // The application is still counted before today; today it is netted out.
+    expect(await expectApTie(t, daysAgo(42))).toMatchObject({
+      gl: 400,
+      aging: 1000,
+      unapplied: 600,
+    });
+    expect(await expectApTie(t, daysAgo(20))).toMatchObject({
+      gl: 400,
+      aging: 600,
+      unapplied: 200,
+    });
+    expect(await expectApTie(t, today())).toMatchObject({ gl: 400, aging: 1000, unapplied: 600 });
+  });
+});
