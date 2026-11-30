@@ -33,6 +33,7 @@ import { strictBody } from "../http/strict-body";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { DomainError } from "../errors";
 import {
   MIGRATION_FILE_SPECS,
@@ -94,8 +95,18 @@ function fileType(req: Request): MigrationFileType {
 }
 
 export function registerMigrationFactoryRoutes(app: Express) {
-  const read = [authMiddleware, requireCustomer, requirePermission("reports.read")];
-  const write = [authMiddleware, requireCustomer, requirePermission("ledger.post")];
+  const read = [
+    authMiddleware,
+    requireCustomer,
+    requireCompanyScope,
+    requirePermission("reports.read"),
+  ];
+  const write = [
+    authMiddleware,
+    requireCustomer,
+    requireCompanyScope,
+    requirePermission("ledger.post"),
+  ];
   const base = "/api/companies/:companyId/migrations";
 
   app.get(
@@ -313,6 +324,7 @@ export function registerMigrationFactoryRoutes(app: Express) {
     `${base}/:batchId/approve`,
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("migration.approve"),
     asyncHandler(async (req: Request, res: Response) => {
       res.json(

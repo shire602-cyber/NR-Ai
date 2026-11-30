@@ -13,6 +13,7 @@ import { eq } from "drizzle-orm";
 import { pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -354,6 +355,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     "/api/companies/:companyId/expense-claims/settings",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     strictBody(expenseClaimSettingsSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -396,6 +398,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     "/api/companies/:companyId/expense-claims/policies",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     strictBody(expenseCategoryPolicySchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -421,6 +424,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     "/api/companies/:companyId/expense-claims/policies/:policyId",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, policyId } = req.params;

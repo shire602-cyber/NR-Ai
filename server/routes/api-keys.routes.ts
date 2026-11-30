@@ -19,6 +19,7 @@ import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { requireFeature } from "../middleware/featureGate";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { strictBody } from "../http/strict-body";
 import { zText } from "../../shared/validators/primitives";
 import { API_SCOPES, expandScopes, generateApiKey } from "../middleware/api-key-auth";
@@ -103,6 +104,7 @@ export function registerApiKeyRoutes(app: Express) {
     "/api/companies/:companyId/api-keys",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     requireFeature("apiAccess"),
     asyncHandler(async (req: Request, res: Response) => {
@@ -118,6 +120,7 @@ export function registerApiKeyRoutes(app: Express) {
     "/api/companies/:companyId/api-keys",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     requireFeature("apiAccess"),
     strictBody(createKeyBody),

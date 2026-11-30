@@ -527,8 +527,9 @@ describe("B3 migration factory: controls and approval", () => {
     // A platform operator without the owner membership cannot approve for the customer either.
     const ops = await h.createTenant({ name: "B3Ops", isAdmin: true });
     const viaAdmin = await ops.as.post(`${mig(t)}/${b.id}/approve`);
-    expect(viaAdmin.status, viaAdmin.text).toBe(403);
-    expect(viaAdmin.body.code).toBe("MIGRATION_OWNER_APPROVAL_REQUIRED");
+    // T-139: the company scope guard runs first, so a platform admin with no membership gets the
+    // same 404 as a missing company (tenancy rule) and never reaches the owner-approval check.
+    expect(viaAdmin.status, viaAdmin.text).toBe(404);
     expect((await t.as.post(`${mig(t)}/${b.id}/approve`)).status).toBe(200);
     expect((await accountant.as.post(`${mig(t)}/${b.id}/post`)).status).toBe(200);
   }, 120_000);
