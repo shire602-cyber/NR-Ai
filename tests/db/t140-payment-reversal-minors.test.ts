@@ -297,6 +297,10 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
         [t.company.id]
       ),
       payments: await paymentRows(invoiceId),
+      claims: await h.sql(
+        `SELECT id, status, reversal_entry_id FROM bad_debt_relief_claims WHERE company_id = $1 ORDER BY id`,
+        [t.company.id]
+      ),
     });
     const before = await snapshot();
     await expect(voidPayment(t, paymentId)).rejects.toMatchObject({
@@ -305,6 +309,55 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
     });
     expect(await snapshot()).toEqual(before);
     expect((await paymentRows(invoiceId)).some((r) => r.method === "payment_reversal")).toBe(false);
+  }, 300_000);
+
+  /** Lock every day through today (a hard or soft "through" lock). */
+  async function lockThroughToday(t: Tenant, lockType: "hard" | "soft") {
+    const { lockPeriod } = await import("../../server/services/month-end.service");
+    await lockPeriod(t.company.id, dubaiToday(), t.user.id, { lockType, lockScope: "through" });
+  }
+
+  it("a hard lock covering today leaves no open day: 409 RELIEF_UNDO_NO_OPEN_DAY and nothing changes", async () => {
+    const { t, invoiceId, paymentId } = await reliefSetup(D.paid);
+    await reverseElsewhere(t, paymentId, D.glReversed);
+    await lockThroughToday(t, "hard");
+    const entries = () =>
+      h.sql(
+        `SELECT id, status, reversed_by_entry_id FROM journal_entries WHERE company_id = $1 ORDER BY id`,
+        [t.company.id]
+      );
+    const before = { entries: await entries(), payments: await paymentRows(invoiceId) };
+    await expect(voidPayment(t, paymentId)).rejects.toMatchObject({
+      code: "RELIEF_UNDO_NO_OPEN_DAY",
+      httpStatus: 409,
+    });
+    expect({ entries: await entries(), payments: await paymentRows(invoiceId) }).toEqual(before);
+  }, 300_000);
+
+  it("a soft lock covering today: refused with PERIOD_SOFT_LOCKED (canOverride) without a reason, posts on today with one", async () => {
+    const { t, invoiceId, paymentId } = await reliefSetup(D.paid);
+    await reverseElsewhere(t, paymentId, D.glReversed);
+    await lockThroughToday(t, "soft");
+    const { withPeriodLockRequest } = await import("../../server/services/period-lock.service");
+    const asCloser = (reason?: string) =>
+      ({
+        header: (n: string) => (n.toLowerCase() === "x-period-lock-reason" ? reason : undefined),
+        user: { id: t.user.id },
+      }) as never;
+    const refused = await withPeriodLockRequest(asCloser(), () => voidPayment(t, paymentId)).catch(
+      (e) => e
+    );
+    expect(refused.code).toBe("PERIOD_SOFT_LOCKED");
+    expect(refused.statusCode).toBe(403);
+    expect(refused.details).toMatchObject({ canOverride: true });
+    expect((await paymentRows(invoiceId)).some((r) => r.method === "payment_reversal")).toBe(false);
+    expect(await recoveryReversalDates(t)).toEqual([]);
+
+    const out = await withPeriodLockRequest(asCloser(encodeURIComponent("Customer bounced")), () =>
+      voidPayment(t, paymentId)
+    );
+    expect(out.reversed).toBe(true);
+    expect(await recoveryReversalDates(t)).toEqual([dubaiToday()]);
   }, 300_000);
 
   it("a legacy-closed claim whose GL reversal is in a hard-locked period still voids (undone on an open day)", async () => {

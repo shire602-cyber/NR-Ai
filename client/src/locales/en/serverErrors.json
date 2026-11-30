@@ -521,7 +521,7 @@
   "serverErrors.PAYMENT_CURRENCY_MISMATCH": "The payment currency does not match the invoice currency.",
   "serverErrors.PAYMENT_IS_REVERSAL": "This payment is itself a reversal and cannot be reversed again.",
   "serverErrors.PAYMENT_REVERSAL_REVIEW_REQUIRED": "Review the payment and journal links before reversing this transaction.",
-  "serverErrors.RELIEF_UNDO_NO_OPEN_DAY": "This payment cannot be reversed yet: the VAT relief it recovered needs an open day, and every day up to now is in a filed VAT return or a locked period. You can reverse the payment once the period reopens or passes.",
+  "serverErrors.RELIEF_UNDO_NO_OPEN_DAY": "This payment cannot be reversed yet: its VAT relief adjustment must be posted today, and today is in a filed VAT return or a locked period. Reverse it once that period is reopened or has ended.",
   "serverErrors.PAYMENT_LINK_EXPIRED": "This payment link has expired. Ask for a new one.",
   "serverErrors.PAYMENT_LINK_INACTIVE": "This payment link is no longer active.",
   "serverErrors.PAYMENT_LINK_NOT_FOUND": "There is no active payment link for this invoice.",
