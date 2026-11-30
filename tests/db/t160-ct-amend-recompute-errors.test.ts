@@ -27,10 +27,27 @@ vi.mock("../../server/services/monitoring", async (importOriginal) => {
   return { ...orig, captureException: reported };
 });
 
+// Lets one test make an in-transaction audit insert (a pre-commit step of the amend) fail.
+const failAudit = vi.hoisted(() => ({ action: null as string | null }));
+vi.mock("../../server/services/audit.service", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../../server/services/audit.service")>();
+  return {
+    ...orig,
+    recordAudit: (...args: Parameters<typeof orig.recordAudit>) => {
+      const params = args[0] as { action?: string };
+      if (failAudit.action && params.action === failAudit.action) {
+        return Promise.reject(new Error("injected audit failure"));
+      }
+      return orig.recordAudit(...args);
+    },
+  };
+});
+
 const h = useHarness();
 
 afterEach(() => {
   failCompute.error = null;
+  failAudit.action = null;
   vi.restoreAllMocks();
 });
 
@@ -69,6 +86,7 @@ describe("[T-160] amendment recompute error handling", () => {
   it("a DomainError in the recompute still commits the amend and sets recomputePending", async () => {
     const { t, id, base } = await filedReturn("T160Domain");
     vi.spyOn(console, "error").mockImplementation(() => {});
+    reported.mockClear();
     failCompute.error = new DomainError("PERIOD_LOCKED", 409);
     const res = await t.as.post(`${base}/amend`, { reason: "Corrected figures" });
     expect(res.status, res.text).toBe(201);
@@ -98,5 +116,35 @@ describe("[T-160] amendment recompute error handling", () => {
     );
     const rows = await counts(t.company.id, id);
     expect(rows.map((r) => r.status)).toEqual(["amended", "draft"]);
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ amendmentId: res.body.amendment.id, companyId: t.company.id }),
+      boom
+    );
+
+    // Once the fault clears, the pending draft recomputes through the normal transition.
+    failCompute.error = null;
+    const done = await t.as.post(`/api/corporate-tax/returns/${res.body.amendment.id}/transition`, {
+      to: "computed",
+    });
+    expect(done.status, done.text).toBe(200);
+    const [draft] = await h.sql<{ status: string; computed_at: string | null }>(
+      `SELECT status, computed_at FROM corporate_tax_returns WHERE id = $1`,
+      [res.body.amendment.id]
+    );
+    expect(draft.status).toBe("computed");
+    expect(draft.computed_at).not.toBeNull();
+  });
+
+  it("a failure before the amend commits still errors and leaves the original filed", async () => {
+    const { t, id, base } = await filedReturn("T160PreCommit");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    failAudit.action = "corporate_tax_return.created_amendment";
+    reported.mockClear();
+    const res = await t.as.post(`${base}/amend`, { reason: "Corrected figures" });
+    expect(res.status, res.text).toBeGreaterThanOrEqual(500);
+    expect(res.body.recomputePending).toBeUndefined();
+    const rows = await counts(t.company.id, id);
+    expect(rows.map((r) => r.status)).toEqual(["filed"]);
   });
 });

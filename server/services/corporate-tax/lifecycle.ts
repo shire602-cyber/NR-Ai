@@ -869,9 +869,11 @@ export async function amendCtReturn(
       { reason, amendsReturnId: original.id },
       tx
     );
-    return { amendedOriginal, amendmentId };
+    return { amendedOriginal, amendmentId, draft };
   });
-  const draft = (await storage.getCorporateTaxReturn(created.amendmentId))!;
+  // The draft row comes from the transaction above: no pool read after the commit, so nothing
+  // outside the try below can fail once the amend is committed.
+  const { draft } = created;
   try {
     const amendment = (await recomputeAndSave(draft, userId, {}, req, "amendment_recompute"))
       .return;
@@ -885,7 +887,11 @@ export async function amendCtReturn(
     if (!(err instanceof DomainError)) {
       captureException(err, { code: "CT_AMEND_RECOMPUTE_FAILED" });
     }
-    console.error("[corporate-tax] amendment recompute failed", created.amendmentId, err);
+    console.error(
+      "[corporate-tax] amendment recompute failed",
+      { amendmentId: created.amendmentId, companyId: original.companyId },
+      err
+    );
     return { original: created.amendedOriginal, amendment: draft, recomputePending: true };
   }
 }
