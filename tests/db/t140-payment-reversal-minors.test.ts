@@ -239,6 +239,20 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
     expect(dates.every((d) => d > e)).toBe(true);
   }, 300_000);
 
+  /** Relief entries matching `where`, with the Dubai day and the net system-VAT credit in fils. */
+  const vatEntries = (t: Tenant, where: string) =>
+    h
+      .sql<{ d: string; vat: string }>(
+        `SELECT to_char(je.date, 'YYYY-MM-DD') AS d,
+                ROUND(COALESCE(SUM(jl.credit - jl.debit), 0) * 100) AS vat
+           FROM journal_entries je
+           JOIN journal_lines jl ON jl.entry_id = je.id AND jl.system_vat
+          WHERE je.company_id = $1 AND je.source = 'vat_bad_debt_relief' AND ${where}
+          GROUP BY je.id, je.date ORDER BY je.date, je.id`,
+        [t.company.id]
+      )
+      .then((rows) => rows.map((r) => ({ d: r.d, vat: Number(r.vat) })));
+
   /** Hard "through" lock up to the end of the month of `date` (a past month). */
   async function lockThroughMonthOf(t: Tenant, date: string) {
     const { lockPeriod } = await import("../../server/services/month-end.service");
@@ -268,6 +282,31 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
     expect(await recoveryReversalDates(t)).toEqual([next]);
   }, 300_000);
 
+  it("a VAT return filed early over today leaves no open day: 409 RELIEF_UNDO_NO_OPEN_DAY and nothing is posted", async () => {
+    const { t, invoiceId, paymentId } = await reliefSetup(D.paid);
+    await reverseElsewhere(t, paymentId, D.glReversed);
+    // Filed early: the period runs from before the GL reversal to well after today.
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, $2::date, $3::date + 20, ($3::date + 48), 'filed', $4)`,
+      [t.company.id, dubaiDaysAgo(75), dubaiToday(), t.user.id]
+    );
+    const snapshot = async () => ({
+      entries: await h.sql(
+        `SELECT id, status, reversed_by_entry_id FROM journal_entries WHERE company_id = $1 ORDER BY id`,
+        [t.company.id]
+      ),
+      payments: await paymentRows(invoiceId),
+    });
+    const before = await snapshot();
+    await expect(voidPayment(t, paymentId)).rejects.toMatchObject({
+      code: "RELIEF_UNDO_NO_OPEN_DAY",
+      httpStatus: 409,
+    });
+    expect(await snapshot()).toEqual(before);
+    expect((await paymentRows(invoiceId)).some((r) => r.method === "payment_reversal")).toBe(false);
+  }, 300_000);
+
   it("a legacy-closed claim whose GL reversal is in a hard-locked period still voids (undone on an open day)", async () => {
     // Full receipt: the claim is closed by the receipt's recovery entry.
     const { t, paymentId } = await reliefSetup(D.paid, 1050);
@@ -284,13 +323,13 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
     const e = await lockThroughMonthOf(t, D.glReversed);
     const out = await voidPayment(t, paymentId);
     expect(out.reversed).toBe(true);
-    const [undo] = await h.sql<{ d: string }>(
-      `SELECT to_char(date, 'YYYY-MM-DD') AS d FROM journal_entries
-        WHERE company_id = $1 AND source = 'vat_bad_debt_relief'
-          AND split_part(idempotency_key, ':', 4) = 'legacy-undo'`,
-      [t.company.id]
-    );
-    expect(undo.d > e).toBe(true);
+    const undos = await vatEntries(t, `split_part(je.idempotency_key, ':', 4) = 'legacy-undo'`);
+    expect(undos).toHaveLength(1);
+    // The locked days are skipped: the undo lands on today, the first open day.
+    expect(undos[0].d).toBe(dubaiToday());
+    expect(undos[0].d > e).toBe(true);
+    // It reverses the full-receipt recovery of the 50.00 VAT (a credit): a 5000-fil debit.
+    expect(undos[0].vat).toBe(-5000);
   }, 300_000);
 
   it("a surviving receipt's allocation delta is posted on an open day when the removed receipt's GL reversal is locked", async () => {
@@ -310,13 +349,14 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
     const out = await voidPayment(t, paymentId);
     expect(out.reversed).toBe(true);
     // The surviving receipt moves up to the removed receipt's slot of the relief (a 1-fil delta).
-    const delta = await h.sql<{ d: string }>(
-      `SELECT to_char(date, 'YYYY-MM-DD') AS d FROM journal_entries
-        WHERE company_id = $1 AND source = 'vat_bad_debt_relief'
-          AND split_part(idempotency_key, ':', 4) = $2 AND split_part(idempotency_key, ':', 5) = 'reconcile'`,
-      [t.company.id, second.body.payment.id]
+    const delta = await vatEntries(
+      t,
+      `split_part(je.idempotency_key, ':', 4) = '${second.body.payment.id}'
+       AND split_part(je.idempotency_key, ':', 5) = 'reconcile'`
     );
-    expect(delta.length).toBeGreaterThan(0);
-    expect(delta.every((r) => r.d > e)).toBe(true);
+    expect(delta).toHaveLength(1);
+    expect(delta[0].d).toBe(dubaiToday());
+    expect(delta[0].d > e).toBe(true);
+    expect(delta[0].vat).toBe(1);
   }, 300_000);
 });

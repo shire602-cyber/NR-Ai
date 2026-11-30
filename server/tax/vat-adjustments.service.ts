@@ -907,9 +907,21 @@ async function legacyRecoveryForReceipt(
  * apply to filed periods).
  */
 async function openReversalDay(tx: LedgerTx, companyId: string, floor: string, ownDate: string) {
+  const today = uaeToday(new Date());
   const open = await openRecoveryDate(tx, companyId, floor > ownDate ? floor : ownDate);
-  if (!(await getEffectiveLock(companyId, open, tx))) return open;
-  return openRecoveryDate(tx, companyId, uaeToday(new Date()));
+  if (open <= today && !(await getEffectiveLock(companyId, open, tx))) return open;
+  const fallback = await openRecoveryDate(tx, companyId, today);
+  // A VAT return filed early (covering today) or a future-dated lock leaves no open day that is
+  // not in the future; the kernel would refuse later with a generic error, so refuse clearly now.
+  if (fallback > today || (await getEffectiveLock(companyId, fallback, tx))) {
+    throw new DomainError(
+      "RELIEF_UNDO_NO_OPEN_DAY",
+      409,
+      { date: fallback },
+      "This payment cannot be reversed yet: the VAT relief it recovered can only be undone on an open day, and every day up to now is in a filed VAT return or a locked period. Reverse the payment once the period reopens or passes."
+    );
+  }
+  return fallback;
 }
 
 /** Undo and reconcile VAT in the transaction that removes the receipt. */
