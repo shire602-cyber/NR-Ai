@@ -1,7 +1,8 @@
 /**
  * T-160: the recompute of an amendment's new draft only tolerates expected domain failures.
  *  - DomainError: the amend is committed and the result carries recomputePending (route: 201).
- *  - Any other error is not swallowed: it propagates (route: 500), never reported as success.
+ *  - Any other error is reported to error reporting (captureException) and logged with its stack,
+ *    and the committed amend still answers 201 with recomputePending (a retry would get 409).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DomainError } from "../../server/errors";
@@ -18,6 +19,12 @@ vi.mock("../../server/services/corporate-tax/engine", async (importOriginal) => 
       return orig.computeReturnState(...args);
     },
   };
+});
+
+const reported = vi.hoisted(() => vi.fn());
+vi.mock("../../server/services/monitoring", async (importOriginal) => {
+  const orig = await importOriginal<typeof import("../../server/services/monitoring")>();
+  return { ...orig, captureException: reported };
 });
 
 const h = useHarness();
@@ -67,18 +74,28 @@ describe("[T-160] amendment recompute error handling", () => {
     expect(res.status, res.text).toBe(201);
     expect(res.body.recomputePending).toBe(true);
     expect(res.body.amendment.status).toBe("draft");
+    // Expected domain failure: logged only, not sent to error reporting.
+    expect(reported).not.toHaveBeenCalled();
     const rows = await counts(t.company.id, id);
     expect(rows.map((r) => r.status)).toEqual(["amended", "draft"]);
   });
 
-  it("an unexpected error is not swallowed: the route answers 500 without recomputePending", async () => {
+  it("an unexpected error is reported at error level, and the committed amend still answers 201", async () => {
     const { t, id, base } = await filedReturn("T160Unexpected");
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    failCompute.error = new Error("injected engine bug");
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = new Error("injected engine bug");
+    failCompute.error = boom;
+    reported.mockClear();
     const res = await t.as.post(`${base}/amend`, { reason: "Corrected figures" });
-    expect(res.status, res.text).toBe(500);
-    expect(res.body.recomputePending).toBeUndefined();
-    // The amend itself was committed before the recompute (T-148), so the draft exists.
+    expect(res.status, res.text).toBe(201);
+    expect(res.body.recomputePending).toBe(true);
+    // Not swallowed: the error object (with its stack) reaches the error reporter and the log.
+    expect(reported).toHaveBeenCalledWith(boom, expect.anything());
+    expect(consoleError).toHaveBeenCalledWith(
+      expect.stringContaining("amendment recompute failed"),
+      expect.anything(),
+      boom
+    );
     const rows = await counts(t.company.id, id);
     expect(rows.map((r) => r.status)).toEqual(["amended", "draft"]);
   });

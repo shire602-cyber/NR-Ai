@@ -38,6 +38,7 @@ import {
   type LedgerTx,
 } from "../../ledger";
 import { recordAudit } from "../audit.service";
+import { captureException } from "../monitoring";
 import { storage } from "../../storage";
 import { assertDifferentActor, companyHasSingleMember } from "../../middleware/companyRolePolicy";
 import { corporateTaxReturns, type CorporateTaxReturn } from "../../../shared/schema";
@@ -876,11 +877,14 @@ export async function amendCtReturn(
       .return;
     return { original: created.amendedOriginal, amendment };
   } catch (err) {
-    // T-160: only an expected domain failure (e.g. a locked period, a missing tag account) is
-    // tolerated: the amend is committed, so answer with recomputePending and let the user
-    // recompute the draft. Anything else is a bug or an outage and must reach the error handler
-    // and monitoring, not be turned into a success.
-    if (!(err instanceof DomainError)) throw err;
+    // T-160: the amend is committed (a retry would get 409), so a failed recompute of the new
+    // draft never turns the response into an error: answer with recomputePending and let the user
+    // recompute. The try covers only this post-commit step; anything thrown earlier propagates.
+    // An expected domain failure (locked period, missing tag account) is only logged; anything
+    // else is a bug or an outage and goes to error reporting too.
+    if (!(err instanceof DomainError)) {
+      captureException(err, { code: "CT_AMEND_RECOMPUTE_FAILED" });
+    }
     console.error("[corporate-tax] amendment recompute failed", created.amendmentId, err);
     return { original: created.amendedOriginal, amendment: draft, recomputePending: true };
   }
