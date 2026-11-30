@@ -609,7 +609,7 @@ export function registerFixedAssetRoutes(app: Express) {
       const body = parsedBody<UpdateFixedAssetBody>(req);
       const out = await withLedgerTx(async (tx) => {
         await lockDraftPeriod(tx, companyId);
-        const a = await loadAsset(tx, req.params.id, { lock: true });
+        const a = await loadAsset(tx, req.params.id, { lock: true, companyId });
         await assertPeriodNotLocked(companyId, a.purchase_iso, tx);
         if (body.purchaseDate) await assertPeriodNotLocked(companyId, body.purchaseDate, tx);
         const onGl = !!a.capitalization_entry_id || !a.needs_capitalization_je;

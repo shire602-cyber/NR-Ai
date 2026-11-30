@@ -52,6 +52,24 @@ describe("W4-B fixed assets", () => {
     expect(moved.body.code).toBe("PERIOD_LOCKED");
   });
 
+  it("[T-153] PATCH moving an asset from an open month into a locked month is refused", async () => {
+    // Not a test of the advisory lock itself: lockDraftPeriod is covered by reading only. This
+    // pins the target-date check, which the test above cannot reach (its asset is already locked).
+    const t = await h.createTenant();
+    const open = await createAsset(t, { purchaseDate: "2026-02-10" });
+    expect(open.status, open.text).toBe(201);
+    await h.sql(
+      `INSERT INTO month_end_close (company_id, period_end, status, lock_type, lock_scope)
+       VALUES ($1, '2026-01-31', 'locked', 'hard', 'through')`,
+      [t.company.id]
+    );
+    const moved = await t.as.patch(`/api/fixed-assets/${open.body.id}`, {
+      purchaseDate: "2026-01-20",
+    });
+    expect(moved.status, moved.text).toBe(403);
+    expect(moved.body.code).toBe("PERIOD_LOCKED");
+  });
+
   it("[R10-04] a land asset without a useful life is created (201) and never depreciated", async () => {
     const t = await h.createTenant();
     const bank = await accountByCode(t, "1020");
