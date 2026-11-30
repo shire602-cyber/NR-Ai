@@ -142,7 +142,7 @@ export const UNLIMITED = -1;
 
 export interface PlanDefinition {
   id: PaidPlanId;
-  /** Price per month in AED when billed monthly (VAT included). */
+  /** Price per month in AED when billed monthly (excluding VAT). */
   readonly monthlyPrice: number;
   featured?: boolean;
   /** "trial" opens a workspace (/register); "contact" writes to us. */

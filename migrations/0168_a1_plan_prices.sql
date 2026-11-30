@@ -43,3 +43,7 @@ $$ LANGUAGE plpgsql;
 DROP TRIGGER IF EXISTS plan_prices_append_only_guard ON plan_prices;
 CREATE TRIGGER plan_prices_append_only_guard BEFORE UPDATE OR DELETE ON plan_prices
   FOR EACH ROW EXECUTE FUNCTION plan_prices_append_only();
+-- TRUNCATE does not fire row-level triggers, so it needs its own statement-level guard.
+DROP TRIGGER IF EXISTS plan_prices_no_truncate_guard ON plan_prices;
+CREATE TRIGGER plan_prices_no_truncate_guard BEFORE TRUNCATE ON plan_prices
+  FOR EACH STATEMENT EXECUTE FUNCTION plan_prices_append_only();
