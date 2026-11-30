@@ -152,7 +152,9 @@ export async function ingestRawMessages(args: {
     const gate = evaluateSenderGate({ source: matched, dkimPass: msg.dkimPass });
     if (!gate.ingest || !matched) {
       summary.messagesIgnored++;
-      log.error(
+      // unknown_sender is warn: the poll re-fetches a 24h window, so spam would flood error logs.
+      const logGate = gate.reason === "unknown_sender" ? log.warn.bind(log) : log.error.bind(log);
+      logGate(
         {
           firmId: args.firmId,
           from: extractSenderAddress(msg.fromHeader),

@@ -1,7 +1,9 @@
 #!/usr/bin/env -S npx tsx
 // READ ONLY. Lists email-intake sender addresses that are mapped (client_email_sources) to more than
-// one live client of the NR firm. Intake refuses to route such a sender (T-119), so staff should
-// remove all but one mapping before go-live. Nothing is written.
+// one live client of the NR firm (NR firm only; other firms are not covered). Intake refuses to route a
+// sender with more than one ACTIVE mapping (T-119); a sender with one active and one paused
+// mapping still routes today (only active mappings route). Staff should remove the extra mappings
+// before go-live. Nothing is written.
 //
 // Usage:
 //   DATABASE_URL=... npx tsx scripts/ops/list-conflicting-email-senders.ts

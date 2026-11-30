@@ -66,6 +66,7 @@ describe("[T-135a] allowedCompanyIds skips mail routed to an inaccessible client
     expect(restricted.status, restricted.text).toBe(200);
     expect(restricted.body.messagesFetched).toBe(1);
     expect(restricted.body.messagesIngested).toBe(0);
+    expect(restricted.body.messagesIgnored).toBe(1);
     expect(
       await h.sql("SELECT id FROM email_intake_messages WHERE company_id = $1", [c2.id])
     ).toHaveLength(0);
