@@ -222,7 +222,48 @@ describe("T-129 bulk close VAT readiness", () => {
     expect((await closeRow(owner, member)).checks.vatState).toBe("prepared");
   });
 
-  it("a member that joined mid-period falls back to its own stagger and returns", async () => {
+  it("an authorised member whose own stagger has no period in the window is not ready (period 2026-07)", async () => {
+    const owner = await h.createTenant({ name: "T129 JanFeb Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "T129 Rep Feb Empty");
+    const member = await firmClient(owner, "T129 Member Jan Empty");
+    await h.sql(`UPDATE companies SET vat_period_start_month = 2 WHERE id = $1`, [rep]);
+    await h.sql(`UPDATE companies SET vat_period_start_month = 1 WHERE id = $1`, [member]);
+    await makeGroup(owner, rep, [member]);
+    const row = await closeRow(owner, member, "2026-07");
+    expect(row.checks.vatState).toBe("not_prepared");
+    expect(row.readyToClose).toBe(false);
+    expect(row.issues.filter((i) => i === "VAT return not prepared")).toHaveLength(1);
+  });
+
+  it("a representative the firm cannot see (another firm) leaves the member not prepared", async () => {
+    const owner = await h.createTenant({ name: "T129 Hidden Firm", firmRole: "firm_owner" });
+    const other = await h.createTenant({ name: "T129 Other Firm" });
+    const rep = other.company.id;
+    const member = await firmClient(owner, "T129 Member Of Foreign Rep");
+    const group = await makeGroup(other, rep, [member]);
+    await groupReturn(other, rep, group, "2026-07-01", "2026-09-30", "submitted");
+    const row = await closeRow(owner, member);
+    expect(row.checks.vatState).toBe("not_prepared");
+    expect(row.readyToClose).toBe(false);
+  });
+
+  it("a former member whose period sits in a group return the firm cannot use is blocked", async () => {
+    const owner = await h.createTenant({ name: "T129 Former Firm", firmRole: "firm_owner" });
+    const other = await h.createTenant({ name: "T129 Former Other" });
+    const rep = other.company.id;
+    const x = await firmClient(owner, "T129 Former Member");
+    await h.sql(
+      `UPDATE companies SET trn_vat_number = NULL, tax_registration_type = 'Non-registered' WHERE id = $1`,
+      [x]
+    );
+    const group = await makeGroup(other, rep, [x]);
+    await groupReturn(other, rep, group, "2026-07-01", "2026-09-30", "submitted");
+    await h.sql(`DELETE FROM vat_group_members WHERE company_id = $1`, [x]);
+    const row = await closeRow(owner, x);
+    expect(row.checks.vatState).toBe("not_prepared");
+  });
+
+  it("heuristic: with no group-carried period, a member's own prepared return decides (own stagger)", async () => {
     const owner = await h.createTenant({ name: "T129 Joined Firm", firmRole: "firm_owner" });
     const rep = await firmClient(owner, "T129 Rep Joined");
     const member = await firmClient(owner, "T129 Member Joined");

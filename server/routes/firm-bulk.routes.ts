@@ -856,19 +856,19 @@ router.post(
           }
         }
         const evaluate = async (stagger: StaggerSource) => {
-          const periods =
-            registered || member
-              ? vatPeriods(
-                  stagger.vatFilingFrequency,
-                  resolveNrClientVatPeriodStartMonth(
-                    stagger.name,
-                    stagger.vatPeriodStartMonth,
-                    stagger.companyType ?? "client"
-                  ),
-                  resolved.start,
-                  resolved.end
-                )
-              : [];
+          // Always computed: a non-registered company that is not a current member is skipped
+          // below only when nothing carries the period, so a former member whose period sits in a
+          // group return the firm cannot use still blocks.
+          const periods = vatPeriods(
+            stagger.vatFilingFrequency,
+            resolveNrClientVatPeriodStartMonth(
+              stagger.name,
+              stagger.vatPeriodStartMonth,
+              stagger.companyType ?? "client"
+            ),
+            resolved.start,
+            resolved.end
+          );
           let blocked = false;
           let uncovered = false;
           let evidence = false;
@@ -906,11 +906,14 @@ router.post(
         let vat = repHidden
           ? { blocked: true, uncovered: false, evidence: false }
           : await evaluate(rep ?? company);
-        // Joined mid-period: the representative's periods are not group-carried for this company,
-        // so its own periods and own returns decide.
+        // Heuristic for a member that joined mid-period: when nothing group-carries the company
+        // on the representative's periods, its own periods and own returns decide, and only a
+        // pass that found a prepared return replaces the block. There is no join-date check, so
+        // "joined mid-period" cannot be told from "the group return is not started yet": an own
+        // pass with no period in the window, or nothing prepared, leaves the company blocked.
         if (rep && vat.blocked && vat.uncovered) {
           const own = await evaluate(company);
-          if (!own.blocked) vat = own;
+          if (!own.blocked && own.evidence) vat = own;
         }
         const vatBlocked = vat.blocked;
         const vatState: "prepared" | "not_prepared" | "not_applicable" = vatBlocked
@@ -918,7 +921,6 @@ router.post(
           : vat.evidence
             ? "prepared"
             : "not_applicable";
-        if (vatBlocked) issues.push("VAT return not prepared");
         const vatPrepared = vatState === "prepared";
         if (vatBlocked) issues.push("VAT return not prepared");
 
