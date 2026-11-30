@@ -18,7 +18,7 @@
  */
 import { and, asc, eq, gt, gte, inArray, lte, notInArray } from "drizzle-orm";
 import { db, pool } from "../db";
-import { invoiceLines, invoices, products } from "../../shared/schema";
+import { accounts, invoiceLines, invoices, products } from "../../shared/schema";
 import type { Invoice, InvoiceLine } from "../../shared/schema";
 import { allocate, filsToNumber, mulRate, sumFils, toFils } from "../../shared/money";
 import {
@@ -28,10 +28,12 @@ import {
 } from "../services/document-totals.service";
 import {
   REVENUE_ACCOUNT_CODES,
+  revenueRoleForCode,
   type RevenueAccountRole,
   type SupplyClassification,
 } from "../../shared/vat-classification";
 import { documentCurrency, loadBaseCurrency } from "../ledger/currency";
+import { revenueLineHints } from "../services/invoice-posting.service";
 
 export interface SalesByProductRow {
   productService: string;
@@ -80,18 +82,69 @@ interface Acc {
   supplyTypes: Set<string>;
 }
 
-interface DocLine {
+export interface DocLine {
   line: InvoiceLine;
   netFils: number;
   vatFils: number;
   classification: SupplyClassification;
   marginFils: number | null;
+  /** Income account the line posts to ("" = the role's default), from `revenueLineHints`. */
+  accountId?: string;
+  /**
+   * The income account the stored line names (4010 read as the default, ""), which is all credit
+   * posting sees: it does not resolve hints, so an unnamed credit line spreads over every leg.
+   */
+  namedAccountId?: string;
   /** Base-currency net still uncredited (set on an original invoice's lines). */
   baseNet?: number;
 }
 
+/** Effective income account per invoice-line id (absent = the role's default account). */
+interface LineAccounts {
+  byLine: Map<string, string>;
+  namedByLine: Map<string, string>;
+}
+
+/** The company's default sales account (4010), looked up once per report. */
+async function standardAccountId(companyId: string): Promise<string | null> {
+  const [standard] = await db
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(
+      and(
+        eq(accounts.companyId, companyId),
+        eq(accounts.code, REVENUE_ACCOUNT_CODES.standard_sales)
+      )
+    );
+  return standard?.id ?? null;
+}
+
+/**
+ * The account each line posts to, resolved by posting's own `revenueLineHints` (explicit active
+ * income account, else Service Revenue for service/unlinked lines, else the default). This is what
+ * invoice posting uses (it buckets and rounds per account). Credit posting reads the stored
+ * `revenueAccountId` instead, so `namedByLine` keeps that for credit lines.
+ */
+async function lineAccounts(
+  companyId: string,
+  rows: InvoiceLine[],
+  standardId: string | null
+): Promise<LineAccounts> {
+  const out: LineAccounts = { byLine: new Map(), namedByLine: new Map() };
+  if (!rows.length) return out;
+  const hints = await revenueLineHints(db, companyId, rows);
+  rows.forEach((r, i) => {
+    const id = hints[i]?.revenueAccountId;
+    if (id) out.byLine.set(r.id, id);
+    if (r.revenueAccountId && r.revenueAccountId !== standardId) {
+      out.namedByLine.set(r.id, r.revenueAccountId);
+    }
+  });
+  return out;
+}
+
 /** Per-line net/VAT (document currency, magnitudes) with the header VAT put back on the line. */
-function documentLines(doc: Invoice, lines: InvoiceLine[]): DocLine[] {
+function documentLines(doc: Invoice, lines: InvoiceLine[], acct: LineAccounts): DocLine[] {
   const stored = readStoredInvoiceLineAmounts(doc, lines);
   const legacy = stored.some((s) => s === null)
     ? computeSalesDocument(
@@ -107,7 +160,11 @@ function documentLines(doc: Invoice, lines: InvoiceLine[]): DocLine[] {
     : null;
   const out: DocLine[] = lines.map((line, i) => {
     const s = stored[i];
-    if (s) return { line, ...s };
+    const account = {
+      accountId: acct.byLine.get(line.id) ?? "",
+      namedAccountId: acct.namedByLine.get(line.id) ?? "",
+    };
+    if (s) return { line, ...s, ...account };
     const l = legacy!.lines[i];
     return {
       line,
@@ -115,6 +172,7 @@ function documentLines(doc: Invoice, lines: InvoiceLine[]): DocLine[] {
       vatFils: l.vatFils,
       classification: l.classification,
       marginFils: l.marginFils,
+      ...account,
     };
   });
   const residual = Math.abs(toFils(doc.vatAmount)) - sumFils(out.map((l) => l.vatFils));
@@ -135,61 +193,139 @@ function spread(total: number, weights: number[]): number[] {
   return allocate(total, weights);
 }
 
-/** Posted revenue of a credit note: base fils per revenue role, then per cost centre ("" = none). */
-type PostedRevenue = Map<RevenueAccountRole, Map<string, number>>;
+/**
+ * Posted revenue of a credit note: base fils per revenue role, then per bucket (cost centre and
+ * income account, see `bucketKey`). A posted credit that booked no income is an empty map.
+ */
+export type PostedRevenue = Map<RevenueAccountRole, Map<string, number>>;
 
-/** Mirror of revenueRoleForCode (invoice-posting.service.ts): reserved split accounts, else standard. */
-function roleForCode(code: string): RevenueAccountRole {
-  for (const role of ["zero_rated_sales", "exempt_sales", "out_of_scope_revenue"] as const) {
-    if (code === REVENUE_ACCOUNT_CODES[role]) return role;
-  }
-  return "standard_sales";
-}
+/** Cost centre ("" = none) and income account ("" = the role's default) of a revenue bucket. */
+export const bucketKey = (costCenterId: string, accountId: string) =>
+  `${costCenterId}|${accountId}`;
 
 /**
- * Spread a credit note's posted revenue base over its lines. Per revenue role, and per cost centre
- * when every posted centre is on a line of that role; otherwise (a remaining-balance credit has no
- * centres, or the ledger's role differs from the line's) the posted total goes over the lines by
- * net. A posted entry is never replaced by a recomputed conversion.
+ * The income account a line posts to, as posting resolves it (`revenueLineHints`): only standard
+ * sales can name one, and "" is the role's default account (goods).
  */
-function spreadPosted(lines: DocLine[], posted: PostedRevenue, net: number[]) {
+const lineAccount = (l: DocLine) =>
+  l.classification.revenueAccountRole === "standard_sales" ? (l.accountId ?? "") : "";
+
+/** The bucket posting books a line in (invoice side: one journal line, one rounding). */
+const lineBucket = (l: DocLine) => bucketKey(l.line.costCenterId ?? "", lineAccount(l));
+
+const centreOf = (key: string) => key.slice(0, key.indexOf("|"));
+
+/**
+ * Spread a credit note's posted revenue base over its lines. Credit posting reads the stored lines
+ * (not the invoice's resolved hints) and unnamed lines draw on every same-role leg in their centre
+ * (all legs when they have none), so placement is conservative (`placeShares`): a named line takes
+ * its account's bucket only when no unnamed line shares its centre, unnamed lines share their
+ * centre's posted total only when no unnamed line lacks a centre and no named bucket there was
+ * skipped. Per revenue role; otherwise (and when a line or bucket cannot be placed: a
+ * remaining-balance credit has no centres, the ledger's role differs from the line's) the role's
+ * posted total goes over all its lines by net. A posted entry is never replaced by a
+ * recomputed conversion; one that booked no income leaves every line at zero.
+ */
+export function spreadPosted(lines: DocLine[], posted: PostedRevenue, net: number[]) {
   const roleOf = (l: DocLine) => l.classification.revenueAccountRole;
   const lineRoles = new Set(lines.filter((l) => l.netFils > 0).map(roleOf));
   const postedRoles = new Set([...posted.keys()]);
   const aligned =
     [...postedRoles].every((r) => lineRoles.has(r)) &&
     [...lineRoles].every((r) => postedRoles.has(r));
-  const groups: Array<{ idx: number[]; byCc: Map<string, number> }> = aligned
-    ? [...posted].map(([role, byCc]) => ({
-        idx: lines.flatMap((l, i) => (roleOf(l) === role ? [i] : [])),
-        byCc,
-      }))
-    : [
-        {
-          idx: lines.map((_, i) => i),
-          byCc: new Map([["", sumFils([...posted.values()].flatMap((m) => [...m.values()]))]]),
-        },
-      ];
-  for (const { idx, byCc } of groups) {
-    const ccOf = (i: number) => lines[i].line.costCenterId ?? "";
-    const matched = [...byCc.keys()].every((cc) => idx.some((i) => ccOf(i) === cc));
-    if (matched) {
-      for (const [cc, fils] of byCc) {
-        const mine = idx.filter((i) => ccOf(i) === cc);
+  const groups: Array<{ idx: number[]; byBucket: Map<string, number> | null; total: number }> =
+    aligned
+      ? [...posted].map(([role, byBucket]) => ({
+          idx: lines.flatMap((l, i) => (roleOf(l) === role ? [i] : [])),
+          byBucket,
+          total: sumFils([...byBucket.values()]),
+        }))
+      : [
+          {
+            idx: lines.map((_, i) => i),
+            byBucket: null,
+            total: sumFils([...posted.values()].flatMap((m) => [...m.values()])),
+          },
+        ];
+  const centre = (i: number) => lines[i].line.costCenterId ?? "";
+  for (const { idx, byBucket, total } of groups) {
+    const shares = byBucket ? placeShares(lines, idx, byBucket, centre) : null;
+    if (shares) {
+      for (const { fils, members } of shares) {
         const parts = spread(
           fils,
-          mine.map((i) => lines[i].netFils)
+          members.map((i) => lines[i].netFils)
         );
-        mine.forEach((i, k) => (net[i] = parts[k]));
+        members.forEach((i, k) => (net[i] = parts[k]));
       }
     } else {
       const parts = spread(
-        sumFils([...byCc.values()]),
+        total,
         idx.map((i) => lines[i].netFils)
       );
       idx.forEach((i, k) => (net[i] = parts[k]));
     }
   }
+}
+
+/**
+ * Posted fils with the lines that share them, or null when the role's posted total must be spread
+ * over all its lines by net. Credit posting lets an unnamed line draw on every same-role leg in its
+ * cost centre (or every leg when it has none), including legs named lines also claimed, so a
+ * placement is only trusted when no draw can overlap: a named line claims its account's bucket only
+ * if no unnamed line shares its centre, and unnamed lines share a centre's pool only if none of the
+ * role's unnamed lines has no centre and no named bucket there was skipped. A named line with no
+ * centre draws its account's legs in every centre, so it is never claimed when its account also
+ * appears in a centre (on a line or a posted bucket). Anything else is null.
+ */
+function placeShares(
+  lines: DocLine[],
+  idx: number[],
+  byBucket: Map<string, number>,
+  centre: (i: number) => string
+): Array<{ fils: number; members: number[] }> | null {
+  const live = idx.filter((i) => lines[i].netFils > 0);
+  const unclaimed = new Map(byBucket);
+  const shares: Array<{ fils: number; members: number[] }> = [];
+  const named = new Map<string, number[]>();
+  const withCentre = new Map<string, number[]>();
+  for (const i of live) {
+    const account =
+      lines[i].classification.revenueAccountRole === "standard_sales"
+        ? (lines[i].namedAccountId ?? "")
+        : "";
+    if (account) {
+      const key = bucketKey(centre(i), account);
+      named.set(key, [...(named.get(key) ?? []), i]);
+    } else if (centre(i) === "") {
+      // An unnamed line with no centre draws on every leg: nothing can be placed safely.
+      return null;
+    } else {
+      withCentre.set(centre(i), [...(withCentre.get(centre(i)) ?? []), i]);
+    }
+  }
+  for (const [key, members] of named) {
+    // Rule 1: an unnamed line in the same centre could also draw on this leg.
+    if (!byBucket.has(key) || withCentre.has(centreOf(key))) return null;
+    // A named no-centre line also draws its account's legs in every centre: when one account is
+    // posted both with and without a centre, none of its buckets can be told apart.
+    const account = key.slice(key.indexOf("|") + 1);
+    const scopes = new Set(
+      [...byBucket.keys(), ...named.keys()]
+        .filter((k) => k.slice(k.indexOf("|") + 1) === account)
+        .map((k) => centreOf(k) === "")
+    );
+    if (scopes.size > 1) return null;
+    shares.push({ fils: byBucket.get(key) ?? 0, members });
+    unclaimed.delete(key);
+  }
+  for (const [cc, members] of withCentre) {
+    const keys = [...unclaimed.keys()].filter((k) => centreOf(k) === cc);
+    if (!keys.length) return null;
+    shares.push({ fils: sumFils(keys.map((k) => unclaimed.get(k) ?? 0)), members });
+    for (const k of keys) unclaimed.delete(k);
+  }
+  return unclaimed.size ? null : shares;
 }
 
 /** Base-currency net and VAT per line: as posted for a credit note, else per revenue bucket. */
@@ -214,9 +350,7 @@ function toBase(
 function convertByBucket(lines: DocLine[], rate: string, net: number[]) {
   const buckets = new Map<string, number[]>();
   lines.forEach((l, i) => {
-    const role = l.classification.revenueAccountRole;
-    const account = role === "standard_sales" ? (l.line.revenueAccountId ?? "") : "";
-    const key = `${role}|${l.line.costCenterId ?? ""}|${account}`;
+    const key = `${l.classification.revenueAccountRole}|${lineBucket(l)}`;
     buckets.set(key, [...(buckets.get(key) ?? []), i]);
   });
   for (const idx of buckets.values()) {
@@ -245,31 +379,48 @@ function docRate(doc: Invoice, baseCurrency: string): string | null {
   return Number(doc.exchangeRate) > 0 ? String(doc.exchangeRate) : null;
 }
 
-/** Foreign credit notes: the revenue base the ledger actually posted, per role and cost centre. */
+/**
+ * Foreign credit notes: the revenue base the ledger actually posted, per role, cost centre and
+ * income account. Every credit with a posted entry is in the result, so one that booked no income
+ * is an empty map (it must not fall back to a recomputed conversion).
+ */
 async function postedRevenue(companyId: string, ids: string[]) {
   const out = new Map<string, PostedRevenue>();
   if (!ids.length) return out;
   const res = await pool.query(
-    `SELECT je.source_id::text AS id, a.code AS code, COALESCE(jl.cost_center_id::text, '') AS cc,
+    `SELECT je.source_id::text AS id, a.id::text AS account_id, a.code AS code,
+            COALESCE(jl.cost_center_id::text, '') AS cc,
             ROUND(SUM(jl.debit - jl.credit) * 100)::text AS fils
        FROM journal_entries je
-       JOIN journal_lines jl ON jl.entry_id = je.id
-       JOIN accounts a ON a.id = jl.account_id
+       LEFT JOIN (journal_lines jl JOIN accounts a ON a.id = jl.account_id AND a.type = 'income')
+              ON jl.entry_id = je.id
       WHERE je.company_id = $1 AND je.source = 'invoice' AND je.status = 'posted'
         AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL
-        AND je.source_id = ANY($2::uuid[]) AND a.type = 'income'
-      GROUP BY 1, 2, 3`,
+        AND je.source_id = ANY($2::uuid[])
+      GROUP BY 1, 2, 3, 4`,
     [companyId, ids]
   );
-  for (const r of res.rows as Array<{ id: string; code: string; cc: string; fils: string }>) {
-    const fils = Number(r.fils);
-    if (fils === 0) continue;
-    const role = roleForCode(r.code);
+  for (const r of res.rows as Array<{
+    id: string;
+    account_id: string | null;
+    code: string | null;
+    cc: string;
+    fils: string | null;
+  }>) {
     const byRole = out.get(r.id) ?? new Map<RevenueAccountRole, Map<string, number>>();
-    const byCc = byRole.get(role) ?? new Map<string, number>();
-    byCc.set(r.cc, (byCc.get(r.cc) ?? 0) + fils);
-    byRole.set(role, byCc);
     out.set(r.id, byRole);
+    const fils = Number(r.fils ?? 0);
+    if (r.code === null || r.account_id === null || fils === 0) continue;
+    const role = revenueRoleForCode(r.code);
+    // The default standard account is the line's unnamed one ("" in lineAccount).
+    const account =
+      role === "standard_sales" && r.code !== REVENUE_ACCOUNT_CODES.standard_sales
+        ? r.account_id
+        : "";
+    const key = bucketKey(r.cc, account);
+    const byBucket = byRole.get(role) ?? new Map<string, number>();
+    byBucket.set(key, (byBucket.get(key) ?? 0) + fils);
+    byRole.set(role, byBucket);
   }
   return out;
 }
@@ -279,6 +430,7 @@ export async function salesByProductService(
   range: { from?: Date; to?: Date }
 ): Promise<SalesByProductReport> {
   const baseCurrency = await loadBaseCurrency(companyId);
+  const standardId = await standardAccountId(companyId);
   // Issued foreign documents with no usable rate (any date: their credits are excluded too).
   const unratedRows = await pool.query(
     `SELECT id::text AS id FROM invoices
@@ -323,23 +475,28 @@ export async function salesByProductService(
       .select()
       .from(invoiceLines)
       .where(inArray(invoiceLines.invoiceId, originalIds));
-    const credits = await db
-      .select()
-      .from(invoices)
-      .where(
-        and(
-          eq(invoices.companyId, companyId),
-          eq(invoices.invoiceType, "credit_note"),
-          inArray(invoices.originalInvoiceId, originalIds),
-          notInArray(invoices.status, EXCLUDED_STATUSES)
+    const credits = (
+      await db
+        .select()
+        .from(invoices)
+        .where(
+          and(
+            eq(invoices.companyId, companyId),
+            eq(invoices.invoiceType, "credit_note"),
+            inArray(invoices.originalInvoiceId, originalIds),
+            notInArray(invoices.status, EXCLUDED_STATUSES)
+          )
         )
-      );
+    )
+      // A credit with no usable rate is left out of the report, so it takes nothing off the lines.
+      .filter((c) => docRate(c, baseCurrency) !== null);
     const lineModeIds = credits
       .filter((c) => c.source !== REMAINING_CREDIT_SOURCE)
       .map((c) => c.id);
     const creditLines = lineModeIds.length
       ? await db.select().from(invoiceLines).where(inArray(invoiceLines.invoiceId, lineModeIds))
       : [];
+    const acct = await lineAccounts(companyId, [...origLines, ...creditLines], standardId);
     const out = new Map<string, DocLine[]>();
     const foreignCreditIds = credits
       .filter((c) => c.source !== REMAINING_CREDIT_SOURCE)
@@ -349,7 +506,8 @@ export async function salesByProductService(
     for (const doc of originals) {
       const lines = documentLines(
         doc,
-        origLines.filter((l) => l.invoiceId === doc.id)
+        origLines.filter((l) => l.invoiceId === doc.id),
+        acct
       );
       const base = toBase(lines, docRate(doc, baseCurrency) ?? "1");
       lines.forEach((l, i) => (l.baseNet = base[i].net));
@@ -361,7 +519,8 @@ export async function salesByProductService(
       if (!targets) continue;
       const mine = documentLines(
         credit,
-        creditLines.filter((l) => l.invoiceId === credit.id)
+        creditLines.filter((l) => l.invoiceId === credit.id),
+        acct
       );
       const creditBase = toBase(mine, docRate(credit, baseCurrency) ?? "1", posted.get(credit.id));
       mine.forEach((c, ci) => {
@@ -410,6 +569,7 @@ export async function salesByProductService(
           docs.map((d) => d.id)
         )
       );
+    const acct = await lineAccounts(companyId, lineRows, standardId);
     const productIds = [...new Set(lineRows.map((l) => l.productId).filter(Boolean) as string[])];
     const missing = productIds.filter((id) => !productNames.has(id));
     if (missing.length) {
@@ -450,7 +610,8 @@ export async function salesByProductService(
       const sign = credit ? -1 : 1;
       const lines = documentLines(
         doc,
-        lineRows.filter((l) => l.invoiceId === doc.id)
+        lineRows.filter((l) => l.invoiceId === doc.id),
+        acct
       );
       lineCount += lines.length;
       if (credit) creditNoteCount += 1;

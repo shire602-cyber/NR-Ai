@@ -114,6 +114,17 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   invoice's lines of the same tax treatment by uncredited net (largest remainder); one that matches
   no line shows in an explicit `Unallocated credits` row (`unallocated: true`, label from
   `reportCenter.text.unallocatedCredits`). Documents are read in keyset chunks of 500.
+  Foreign documents: invoices convert per bucket (role, cost centre, account from posting's
+  `revenueLineHints`); a foreign credit uses the revenue base the ledger posted, placed
+  conservatively per revenue role because credit posting lets an unnamed line draw on every
+  same-role leg in its cost centre (every leg when it has none). A named line takes its account's
+  bucket only when no unnamed line shares its centre; unnamed lines in a centre share that
+  centre's posted total only when the role has no unnamed no-centre line and no named bucket was
+  skipped; a named line with no centre is never claimed when its account also posts in a centre
+  (it draws that account's legs in every centre); otherwise the role's whole posted total is spread over its lines by net (always tying
+  to GL). Known limit: invoices
+  bucket with the chart and product types as they are now, not at posting time, so a later account
+  or product-type change can move a foreign figure by a fil against the ledger.
 - Revenue by Customer and Sales by Product/Service comparisons use percentage-share metrics
   (`top-customer-share`, `top-product-service-share`); keep these on `formatComparisonValue` /
   `formatComparisonExportValue` rather than currency formatting.

@@ -11,7 +11,7 @@ import {
   formatEmbeddedDates,
   parseCalendarDate,
 } from "./format-date";
-import { t as catalogs, translateNow } from "./i18n";
+import { formatMessage, t as catalogs, translateNow } from "./i18n";
 import { currentExportLocale, localizeExportSheets } from "./export-localize";
 import { localizeServerText } from "@shared/server-copy";
 import { EXCEL_EXPORT_LIMITS, supportsExcelWorkbookSize } from "@shared/excel-export";
@@ -961,12 +961,16 @@ export function prepareInvoiceStatusForExport(report: any): ExportData[] {
           supplyTypes: Array.isArray(row.supplyTypes) ? row.supplyTypes.join(", ") : "",
         })) ?? []
       ).concat(
-        // The report leaves out foreign documents with no exchange rate: say so, with the count.
+        // The report leaves out foreign documents with no exchange rate: say so, with the count in
+        // the label (the Invoices column stays a count of invoices only).
         report?.productServiceTotals?.unconvertedDocumentCount > 0
           ? [
               {
-                productService: "Partial: documents without an exchange rate are excluded",
-                invoiceCount: report.productServiceTotals.unconvertedDocumentCount,
+                productService: formatMessage(
+                  catalogs[currentExportLocale()]["reportCenter.text.unconvertedDocuments"] ??
+                    catalogs.en["reportCenter.text.unconvertedDocuments"],
+                  { count: report.productServiceTotals.unconvertedDocumentCount }
+                ),
               } as any,
             ]
           : []

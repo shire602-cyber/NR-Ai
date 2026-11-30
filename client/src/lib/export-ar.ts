@@ -62,7 +62,6 @@ export const EXPORT_AR: Record<string, string> = {
   "Reminder Routing": "توجيه التذكيرات",
   "Revenue by Customer": "الإيرادات حسب العميل",
   "Sales by Product Service": "المبيعات حسب المنتج أو الخدمة",
-  "Partial: documents without an exchange rate are excluded": "جزئي: مستندات بلا سعر صرف مستبعدة",
   "Source Review": "مراجعة المصادر",
   "Trial Balance": "ميزان المراجعة",
   "VAT Summary": "ملخص ضريبة القيمة المضافة",
