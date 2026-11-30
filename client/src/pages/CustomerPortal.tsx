@@ -466,9 +466,16 @@ function PortalHome({ token }: { token: string | null }) {
   }
 
   const open = invoices.filter((i) => i.invoiceType !== "credit_note");
-  const defaultCurrency = open[0]?.currency ?? "AED";
-  const totalOutstanding = open.reduce((s, i) => s + i.amountDue, 0);
-  const totalPaid = open.reduce((s, i) => s + (i.total - i.amountDue), 0);
+  // One figure per currency: invoices in different currencies are never added together.
+  const byCurrency = new Map<string, { outstanding: number; paid: number; overdue: boolean }>();
+  for (const i of open) {
+    const row = byCurrency.get(i.currency) ?? { outstanding: 0, paid: 0, overdue: false };
+    row.outstanding += i.amountDue;
+    row.paid += i.total - i.amountDue;
+    row.overdue = row.overdue || i.paymentStatus === "overdue";
+    byCurrency.set(i.currency, row);
+  }
+  const currencyTotals = [...byCurrency.entries()].sort(([a], [b]) => a.localeCompare(b));
   const customerName =
     locale === "ar" && info.customerNameAr ? info.customerNameAr : info.customerName;
 
@@ -577,20 +584,32 @@ function PortalHome({ token }: { token: string | null }) {
             <StatCard
               label={<T k="portal.doc.outstanding" />}
               value={
-                <Money
-                  amount={totalOutstanding}
-                  currency={defaultCurrency}
-                  className={
-                    open.some((i) => i.paymentStatus === "overdue") ? "text-negative" : undefined
-                  }
-                />
+                <span className="flex flex-col gap-1">
+                  {currencyTotals.map(([currency, v]) => (
+                    <span key={currency} data-testid={`portal-kpi-outstanding-${currency}`}>
+                      <Money
+                        amount={v.outstanding}
+                        currency={currency}
+                        className={v.overdue ? "text-negative" : undefined}
+                      />
+                    </span>
+                  ))}
+                </span>
               }
               hint={<T k="portal.doc.openInvoicesHint" />}
               testId="portal-kpi-outstanding"
             />
             <StatCard
               label={<T k="portal.doc.paid" />}
-              value={<Money amount={totalPaid} currency={defaultCurrency} />}
+              value={
+                <span className="flex flex-col gap-1">
+                  {currencyTotals.map(([currency, v]) => (
+                    <span key={currency} data-testid={`portal-kpi-paid-${currency}`}>
+                      <Money amount={v.paid} currency={currency} />
+                    </span>
+                  ))}
+                </span>
+              }
               testId="portal-kpi-paid"
             />
             <StatCard
