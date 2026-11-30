@@ -745,7 +745,13 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
         parsedParams.data.id,
         parsed.status,
         req.user!.id,
-        { notes: parsed.notes, reason: parsed.reason },
+        {
+          notes: parsed.notes,
+          reason: parsed.reason,
+          // No-op on purpose: hasWorkpaperSide(statusSide(...)) on firm.workpapers.review above
+          // already gates this route by transition.
+          authorize: async () => {},
+        },
         req
       );
       await recordAudit({

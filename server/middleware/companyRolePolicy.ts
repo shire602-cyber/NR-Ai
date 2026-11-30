@@ -314,6 +314,13 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "vat-returns/*/settlement", "tax.submit"),
   r("POST", "vat-returns/*/settlement/reverse", "tax.submit"),
   r("PATCH", "vat/autopilot/periods/*/status", "tax.submit"),
+  r("POST", "vat/autopilot/adjustments", "tax.submit"),
+  // T-134: generating or regenerating a return is the checker side of the workpaper flow.
+  r("POST", "companies/*/vat-workpapers/*/generate-return", "tax.submit"),
+  r("POST", "companies/*/vat-returns/generate", "tax.submit"),
+  // T-134: the archive records filed returns (FTA reference, payment status); keeping it is tax work.
+  r("MUT", "companies/*/tax-returns-archive", "tax.submit"),
+  r("MUT", "tax-returns-archive/*", "tax.submit"),
 
   // Read-only computations and exports sent as POST
   r("POST", "companies/*/receipts/export-excel", "reports.read"),
