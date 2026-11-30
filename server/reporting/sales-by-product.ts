@@ -17,7 +17,7 @@
  * Documents are read in keyset chunks and only the per-product totals are kept.
  */
 import { and, asc, eq, gt, gte, inArray, lte, notInArray } from "drizzle-orm";
-import { db } from "../db";
+import { db, pool } from "../db";
 import { invoiceLines, invoices, products } from "../../shared/schema";
 import type { Invoice, InvoiceLine } from "../../shared/schema";
 import { allocate, filsToNumber, mulRate, sumFils, toFils } from "../../shared/money";
@@ -48,6 +48,8 @@ export interface SalesByProductReport {
     productServiceCount: number;
     invoiceCount: number;
     creditNoteCount: number;
+    /** Foreign documents left out because their exchange rate is missing or not positive. */
+    unconvertedDocumentCount: number;
     lineCount: number;
     quantity: number;
     amountAed: number;
@@ -80,6 +82,8 @@ interface DocLine {
   vatFils: number;
   classification: SupplyClassification;
   marginFils: number | null;
+  /** Base-currency net still uncredited (set on an original invoice's lines). */
+  baseNet?: number;
 }
 
 /** Per-line net/VAT (document currency, magnitudes) with the header VAT put back on the line. */
@@ -113,7 +117,9 @@ function documentLines(doc: Invoice, lines: InvoiceLine[]): DocLine[] {
   if (residual !== 0) {
     const target =
       out.find((l) => l.classification.chargedVatRate > 0 && l.marginFils === null) ??
-      out.find((l) => l.classification.chargedVatRate > 0);
+      out.find((l) => l.classification.chargedVatRate > 0) ??
+      // No taxable line: keep the header tie on the largest line rather than dropping it.
+      out.reduce<DocLine | undefined>((m, l) => (!m || l.netFils > m.netFils ? l : m), undefined);
     if (target) target.vatFils += residual;
   }
   return out;
@@ -126,8 +132,38 @@ function spread(total: number, weights: number[]): number[] {
 }
 
 /** Base-currency net and VAT per line: per revenue bucket as posted, VAT once per document. */
-function toBase(lines: DocLine[], rate: string): Array<{ net: number; vat: number }> {
+function toBase(
+  lines: DocLine[],
+  rate: string,
+  posted?: Map<string, number>
+): Array<{ net: number; vat: number }> {
   if (rate === "1") return lines.map((l) => ({ net: l.netFils, vat: l.vatFils }));
+  const net = lines.map(() => 0);
+  const ccOf = (l: DocLine) => l.line.costCenterId ?? "";
+  if (posted && [...posted.keys()].every((cc) => lines.some((l) => ccOf(l) === cc))) {
+    // A credit note: the ledger converted it per revenue role (and a final credit clears each
+    // leg's remaining base), so take the revenue base actually posted per cost centre.
+    for (const [cc, fils] of posted) {
+      const idx = lines.flatMap((l, i) => (ccOf(l) === cc ? [i] : []));
+      const parts = spread(
+        fils,
+        idx.map((i) => lines[i].netFils)
+      );
+      idx.forEach((i, k) => (net[i] = parts[k]));
+    }
+  } else {
+    convertByBucket(lines, rate, net);
+  }
+  const totalVat = sumFils(lines.map((l) => l.vatFils));
+  const vat = spread(
+    totalVat === 0 ? 0 : mulRate(totalVat, rate),
+    lines.map((l) => l.vatFils)
+  );
+  return lines.map((_, i) => ({ net: net[i], vat: vat[i] }));
+}
+
+/** Invoices: convert per revenue bucket (role, cost centre, account) exactly as posted. */
+function convertByBucket(lines: DocLine[], rate: string, net: number[]) {
   const buckets = new Map<string, number[]>();
   lines.forEach((l, i) => {
     const role = l.classification.revenueAccountRole;
@@ -135,7 +171,6 @@ function toBase(lines: DocLine[], rate: string): Array<{ net: number; vat: numbe
     const key = `${role}|${l.line.costCenterId ?? ""}|${account}`;
     buckets.set(key, [...(buckets.get(key) ?? []), i]);
   });
-  const net = lines.map(() => 0);
   for (const idx of buckets.values()) {
     const sum = sumFils(idx.map((i) => lines[i].netFils));
     if (sum <= 0) continue;
@@ -145,12 +180,6 @@ function toBase(lines: DocLine[], rate: string): Array<{ net: number; vat: numbe
     );
     idx.forEach((i, k) => (net[i] = parts[k]));
   }
-  const totalVat = sumFils(lines.map((l) => l.vatFils));
-  const vat = spread(
-    totalVat === 0 ? 0 : mulRate(totalVat, rate),
-    lines.map((l) => l.vatFils)
-  );
-  return lines.map((_, i) => ({ net: net[i], vat: vat[i] }));
 }
 
 function normalise(description: string, credit: boolean): string {
@@ -162,6 +191,36 @@ function normalise(description: string, credit: boolean): string {
 const lineKey = (line: InvoiceLine, credit: boolean) =>
   line.productId ? `p:${line.productId}` : `d:${normalise(line.description, credit)}`;
 
+/** "1" for a base-currency document, its stored rate, or null when a foreign one has none. */
+function docRate(doc: Invoice, baseCurrency: string): string | null {
+  if (documentCurrency(doc.currency, baseCurrency) === baseCurrency) return "1";
+  return Number(doc.exchangeRate) > 0 ? String(doc.exchangeRate) : null;
+}
+
+/** Foreign credit notes: the revenue base the ledger actually posted, per cost centre (fils). */
+async function postedRevenue(companyId: string, ids: string[]) {
+  const out = new Map<string, Map<string, number>>();
+  if (!ids.length) return out;
+  const res = await pool.query(
+    `SELECT je.source_id::text AS id, COALESCE(jl.cost_center_id::text, '') AS cc,
+            ROUND(SUM(jl.debit - jl.credit) * 100)::text AS fils
+       FROM journal_entries je
+       JOIN journal_lines jl ON jl.entry_id = je.id
+       JOIN accounts a ON a.id = jl.account_id
+      WHERE je.company_id = $1 AND je.source = 'invoice' AND je.status = 'posted'
+        AND je.source_id = ANY($2::uuid[]) AND a.type = 'income'
+      GROUP BY 1, 2`,
+    [companyId, ids]
+  );
+  for (const r of res.rows as Array<{ id: string; cc: string; fils: string }>) {
+    if (Number(r.fils) === 0) continue;
+    const m = out.get(r.id) ?? new Map<string, number>();
+    m.set(r.cc, Number(r.fils));
+    out.set(r.id, m);
+  }
+  return out;
+}
+
 export async function salesByProductService(
   companyId: string,
   range: { from?: Date; to?: Date }
@@ -172,6 +231,7 @@ export async function salesByProductService(
   let invoiceCount = 0;
   let creditNoteCount = 0;
   let lineCount = 0;
+  let unconvertedCount = 0;
 
   const acc = (key: string, label: string, productId: string | null): Acc => {
     let a = groups.get(key);
@@ -219,9 +279,19 @@ export async function salesByProductService(
       ? await db.select().from(invoiceLines).where(inArray(invoiceLines.invoiceId, lineModeIds))
       : [];
     const out = new Map<string, DocLine[]>();
+    const foreignCreditIds = credits
+      .filter((c) => c.source !== REMAINING_CREDIT_SOURCE)
+      .filter((c) => (docRate(c, baseCurrency) ?? "1") !== "1")
+      .map((c) => c.id);
+    const posted = await postedRevenue(companyId, foreignCreditIds);
     for (const doc of originals) {
-      const lines = origLines.filter((l) => l.invoiceId === doc.id);
-      out.set(doc.id, documentLines(doc, lines));
+      const lines = documentLines(
+        doc,
+        origLines.filter((l) => l.invoiceId === doc.id)
+      );
+      const base = toBase(lines, docRate(doc, baseCurrency) ?? "1");
+      lines.forEach((l, i) => (l.baseNet = base[i].net));
+      out.set(doc.id, lines);
     }
     for (const credit of credits) {
       if (credit.source === REMAINING_CREDIT_SOURCE) continue;
@@ -231,16 +301,22 @@ export async function salesByProductService(
         credit,
         creditLines.filter((l) => l.invoiceId === credit.id)
       );
-      for (const c of mine) {
+      const creditBase = toBase(mine, docRate(credit, baseCurrency) ?? "1", posted.get(credit.id));
+      mine.forEach((c, ci) => {
         let left = c.netFils;
         for (const t of targets) {
           if (left <= 0) break;
           if (lineKey(t.line, false) !== lineKey(c.line, true)) continue;
           const take = Math.min(left, t.netFils);
+          const baseTake =
+            take === c.netFils
+              ? creditBase[ci].net
+              : Math.round((creditBase[ci].net * take) / c.netFils);
           t.netFils -= take;
+          t.baseNet = Math.max(0, (t.baseNet ?? 0) - baseTake);
           left -= take;
         }
-      }
+      });
     }
     return out;
   }
@@ -278,7 +354,7 @@ export async function salesByProductService(
       const named = await db
         .select({ id: products.id, name: products.name })
         .from(products)
-        .where(inArray(products.id, missing));
+        .where(and(eq(products.companyId, companyId), inArray(products.id, missing)));
       for (const p of named) productNames.set(p.id, p.name);
     }
 
@@ -290,8 +366,21 @@ export async function salesByProductService(
       ? await remainingTargets([...new Set(remaining.map((d) => d.originalInvoiceId as string))])
       : new Map<string, DocLine[]>();
 
+    const postedByCredit = await postedRevenue(
+      companyId,
+      docs
+        .filter((d) => d.invoiceType === "credit_note" && (docRate(d, baseCurrency) ?? "1") !== "1")
+        .map((d) => d.id)
+    );
+
     for (const doc of docs) {
       const credit = doc.invoiceType === "credit_note";
+      const rate = docRate(doc, baseCurrency);
+      if (rate === null) {
+        // No usable rate: never report it 1:1; leave it out and count it.
+        unconvertedCount += 1;
+        continue;
+      }
       const sign = credit ? -1 : 1;
       const lines = documentLines(
         doc,
@@ -300,12 +389,9 @@ export async function salesByProductService(
       lineCount += lines.length;
       if (credit) creditNoteCount += 1;
       else invoiceCount += 1;
-      const currency = documentCurrency(doc.currency, baseCurrency);
-      const fx = Number(doc.exchangeRate);
-      const rate = currency === baseCurrency || !(fx > 0) ? "1" : String(doc.exchangeRate);
-      const base = toBase(lines, rate);
+      const base = toBase(lines, rate, postedByCredit.get(doc.id));
       const isRemaining = doc.source === REMAINING_CREDIT_SOURCE;
-      const pool = isRemaining ? (targets.get(doc.originalInvoiceId ?? "") ?? []) : [];
+      const originalLines = isRemaining ? (targets.get(doc.originalInvoiceId ?? "") ?? []) : [];
 
       lines.forEach((l, i) => {
         const supply = l.classification.supplyType;
@@ -313,8 +399,8 @@ export async function salesByProductService(
           const treatment = (x: DocLine) =>
             x.classification.supplyType === supply &&
             (x.marginFils !== null) === (l.marginFils !== null);
-          const candidates = pool.filter(treatment);
-          const weights = candidates.map((c) => c.netFils);
+          const candidates = originalLines.filter(treatment);
+          const weights = candidates.map((c) => (rate !== "1" ? (c.baseNet ?? 0) : c.netFils));
           const fallback = weights.every((w) => w === 0) ? candidates.map(() => 1) : weights;
           if (!candidates.length) {
             const a = acc(UNALLOCATED_KEY, UNALLOCATED_CREDITS_LABEL, null);
@@ -379,6 +465,7 @@ export async function salesByProductService(
       invoiceCount,
       creditNoteCount,
       lineCount,
+      unconvertedDocumentCount: unconvertedCount,
       quantity: round2(rows.reduce((s, r) => s + r.quantity, 0)),
       amountAed: totalAmount,
       vatAed: filsToNumber(sumFils([...groups.values()].map((a) => a.vatFils))),

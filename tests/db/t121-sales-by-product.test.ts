@@ -158,6 +158,8 @@ it("T-121: a remaining-balance credit with no matching product line goes to Unal
   const unallocated = body.rows.find((r: any) => r.unallocated);
   expect(unallocated?.productService).toBe("Unallocated credits");
   expect(unallocated.amountAed).toBe(-900);
+  expect(unallocated.vatAed).toBe(-45);
+  expect(body.totals.vatAed).toBe(await headerVat(t));
   expect(body.rows.some((r: any) => r.productService.startsWith("[Credit]"))).toBe(false);
 });
 
@@ -229,4 +231,72 @@ it("T-121: draft, void and cancelled invoices are not reported", async () => {
   const body = await report(t);
   expect(Object.keys(byName(body))).toEqual(["Kept"]);
   expect(body.totals.invoiceCount).toBe(1);
+});
+
+it("T-121: a USD partial credit then a remaining credit end every row and the total at 0.00 = P&L", async () => {
+  const t = await newTenant();
+  const id = await issue(t, [line("Alpha", 1, 1), line("Beta", 1, 1)], {
+    currency: "USD",
+    exchangeRate: 3.6725,
+  });
+  await credit(t, id, [line("Alpha", 1, 1)]);
+  await credit(t, id);
+  const body = await report(t);
+  for (const row of body.rows) expect(row.amountAed, row.productService).toBe(0);
+  expect(body.totals.amountAed).toBe(0);
+  expect(await plRevenue(t)).toBe(0);
+});
+
+it("T-121: a foreign lines-mode credit spanning two cost centres of one role ties to P&L", async () => {
+  const t = await newTenant();
+  const cc = async (code: string) => {
+    const r = await t.as.post(`${base(t)}/cost-centers`, { code, name: code });
+    expect(r.status, r.text).toBe(201);
+    return r.body.id as string;
+  };
+  const [a, b] = [await cc("A"), await cc("B")];
+  const id = await issue(
+    t,
+    [
+      line("Alpha", 1, 1, { costCenterId: a }),
+      line("Beta", 1, 1, { costCenterId: b }),
+      line("Gamma", 1, 0.5, { costCenterId: b }),
+    ],
+    { currency: "USD", exchangeRate: 3.6725 }
+  );
+  await credit(t, id, [
+    line("Alpha", 1, 0.5, { costCenterId: a }),
+    line("Beta", 1, 0.5, { costCenterId: b }),
+  ]);
+  const body = await report(t);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+});
+
+it("T-121: a foreign invoice without a usable exchange rate is left out and counted, never 1:1", async () => {
+  const t = await newTenant();
+  await issue(t, [line("Kept", 1, 100)]);
+  const usd = await issue(t, [line("Foreign", 1, 100)], { currency: "USD", exchangeRate: 3.6725 });
+  await h.sql(`UPDATE invoices SET exchange_rate = 0 WHERE id = $1`, [usd]);
+  const body = await report(t);
+  expect(Object.keys(byName(body))).toEqual(["Kept"]);
+  expect(body.totals.unconvertedDocumentCount).toBe(1);
+});
+
+it("T-121: a platform admin or unassigned firm_admin without access gets 404, like a missing company", async () => {
+  const owner = await newTenant();
+  const path = (id: string) => `/api/companies/${id}/reports/sales-product-service?${range}`;
+  const missingId = "00000000-0000-4000-8000-000000000000";
+  for (const actor of [
+    await h.createTenant({ name: "T121Fa", firmRole: "firm_admin" }),
+    await h.createTenant({ name: "T121Pa", isAdmin: true }),
+  ]) {
+    const foreign = await actor.as.get(path(owner.company.id));
+    const missing = await actor.as.get(path(missingId));
+    expect(foreign.status, foreign.text).toBe(404);
+    expect(missing.status, missing.text).toBe(404);
+    expect({ ...foreign.body, requestId: 0 }).toEqual({ ...missing.body, requestId: 0 });
+  }
+  // A plain member of another company is stopped earlier by the central RBAC policy.
+  const stranger = await h.createTenant({ name: "T121Stranger" });
+  expect((await stranger.as.get(path(owner.company.id))).status).toBe(403);
 });

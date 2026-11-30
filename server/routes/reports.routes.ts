@@ -5,6 +5,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { pool } from "../db";
 import { uaeDayStart, uaeDayEnd } from "../utils/date";
 import { DomainError } from "../errors";
+import { zUuid } from "../../shared/validators/primitives";
 import {
   buildReportCatalogDiscovery,
   isReportCatalogPersona,
@@ -343,7 +344,8 @@ export function registerReportRoutes(app: Express) {
   );
 
   // Sales by Product/Service report — net sales per line description (T-121: stored net after
-  // discounts, credit notes netted, aggregated in SQL; see server/reporting/sales-by-product.ts).
+  // discounts, credit notes netted, header VAT, ledger FX; read in chunks, see
+  // server/reporting/sales-by-product.ts).
   app.get(
     "/api/companies/:id/reports/sales-product-service",
     authMiddleware,
@@ -357,9 +359,10 @@ export function registerReportRoutes(app: Express) {
         to?: string;
       };
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      // A foreign or unknown company answers the same 404 (T-121), never a 403.
+      const hasAccess =
+        zUuid.safeParse(companyId).success && (await storage.hasCompanyAccess(userId, companyId));
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const periodStart = startDate ?? from;
       const periodEnd = endDate ?? to;
