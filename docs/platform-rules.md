@@ -43,7 +43,10 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
 - Firm A/R (portfolio, `/firm/overview`, command centre, bookkeeper dashboard) comes only from
   `server/reporting/firm-receivables.ts` (settlement fragments, grouped by company, base currency) and
   `server/services/firm/receivables.service.ts` (AED through `fx.convert` with the company id). Never
-  sum `invoices.total` for a firm figure. Assigned staff come from `firm_staff_assignments`, never from
+  sum `invoices.total` for a firm figure. Firm "Revenue" (client table, dashboard total, period
+  comparison) is one definition: GL revenue per company (`revenueByCompany`: income accounts in the
+  P&L revenue section, ex-VAT, net of credit notes, closing entries excluded, journal date), AED via
+  `fx.convert`; no rate = null and the total says it is partial. Assigned staff come from `firm_staff_assignments`, never from
   `users.is_admin`. `GET /firm/clients` is a fixed number of grouped queries and returns an allow-listed
   column set (no WPS or IBAN fields); `GET /firm/client-links` is scoped like the client list; a client
   outside the caller's firm is a 404 through `denyClientAccess`.

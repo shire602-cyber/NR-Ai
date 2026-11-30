@@ -99,7 +99,8 @@ type Granularity = "month" | "quarter";
 interface DashboardSummary {
   totalClients: number;
   activeClients: number;
-  totalRevenue: number;
+  /** GL revenue, ex-VAT, net of credit notes (AED); null when no client's figure is known. */
+  totalRevenue: number | null;
   /** Clients left out of totalRevenue because their revenue has no rate to AED. */
   unknownRevenueCount: number;
   totalOutstandingAr: number;
@@ -152,11 +153,22 @@ interface StaffWorkloadRow {
   rolesByName: Record<string, number>;
 }
 
+interface ComparisonSide {
+  start: string;
+  end: string;
+  /** GL revenue (AED); null when no client's figure is known. */
+  revenue: number | null;
+  /** Clients left out of revenue because they have no rate to AED. */
+  revenueUnknownCount: number;
+  receipts: number;
+  invoices: number;
+}
+
 interface ComparisonResponse {
   granularity: Granularity;
-  current: { start: string; end: string; revenue: number; receipts: number; invoices: number };
-  previous: { start: string; end: string; revenue: number; receipts: number; invoices: number };
-  deltas: { revenuePct: number; receiptsPct: number; invoicesPct: number };
+  current: ComparisonSide;
+  previous: ComparisonSide;
+  deltas: { revenuePct: number | null; receiptsPct: number; invoicesPct: number };
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────
@@ -446,13 +458,13 @@ export default function FirmCommandCenter() {
     return [
       {
         name: t["firmOps.periodPrevious"],
-        revenue: c.previous.revenue,
+        revenue: c.previous.revenue ?? undefined,
         invoices: c.previous.invoices,
         receipts: c.previous.receipts,
       },
       {
         name: t["firmOps.periodCurrent"],
-        revenue: c.current.revenue,
+        revenue: c.current.revenue ?? undefined,
         invoices: c.current.invoices,
         receipts: c.current.receipts,
       },
@@ -620,7 +632,7 @@ export default function FirmCommandCenter() {
                       <T k="pages.sortByHealth" />
                     </SelectItem>
                     <SelectItem value="revenue">
-                      <T k="pages.sortByRevenue" />
+                      <T k="firmCommandCenter.sortByRevenueExVat" />
                     </SelectItem>
                     <SelectItem value="overdue">
                       <T k="pages.sortByOverdueAr" />
@@ -698,7 +710,7 @@ export default function FirmCommandCenter() {
                       <T k="pages.rating" />
                     </TableHead>
                     <TableHead data-numeric>
-                      <T k="pages.revenue" />
+                      <T k="firmCommandCenter.revenueExVat" />
                     </TableHead>
                     <TableHead data-numeric>
                       <T k="pages.overdueAr" />
@@ -1076,7 +1088,10 @@ export default function FirmCommandCenter() {
               )}
               {comparison && (
                 <div className="grid grid-cols-3 gap-4 mb-6">
-                  <DeltaCard label={t["pages.revenue"]} value={comparison.deltas.revenuePct} />
+                  <DeltaCard
+                    label={t["firmCommandCenter.revenueExVat"]}
+                    value={comparison.deltas.revenuePct}
+                  />
                   <DeltaCard
                     label={t["shell.nav.receipts"]}
                     value={comparison.deltas.receiptsPct}
@@ -1086,6 +1101,22 @@ export default function FirmCommandCenter() {
                     value={comparison.deltas.invoicesPct}
                   />
                 </div>
+              )}
+              {comparison && (
+                <p className="mb-3 text-small text-muted-foreground" data-testid="revenue-basis">
+                  {t["firmCommandCenter.revenueBasis"]}
+                  {Math.max(
+                    comparison.current.revenueUnknownCount,
+                    comparison.previous.revenueUnknownCount
+                  ) > 0
+                    ? ` ${formatMessage(t["firmAr.partialNote"], {
+                        count: Math.max(
+                          comparison.current.revenueUnknownCount,
+                          comparison.previous.revenueUnknownCount
+                        ),
+                      })}`
+                    : ""}
+                </p>
               )}
               {comparison && (
                 <ResponsiveContainer width="100%" height={300}>
@@ -1128,7 +1159,18 @@ export default function FirmCommandCenter() {
 
 // ─── Helpers ────────────────────────────────────────────────────────────
 
-function DeltaCard({ label, value }: { label: string; value: number }) {
+function DeltaCard({ label, value }: { label: string; value: number | null }) {
+  if (value === null) {
+    // Unknown (no rate on either side): no percentage rather than a made-up 0%.
+    return (
+      <Card>
+        <CardContent className="pt-6">
+          <div className="text-sm text-muted-foreground">{label}</div>
+          <div className="text-2xl font-bold text-muted-foreground">—</div>
+        </CardContent>
+      </Card>
+    );
+  }
   const positive = value >= 0;
   return (
     <Card>

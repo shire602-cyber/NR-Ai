@@ -466,6 +466,24 @@ describe("calculatePeriodComparison", () => {
     expect(c.deltas.receiptsPct).toBe(0);
   });
 
+  it("T-137: an unknown revenue on either side gives a null percentage, not 0 or 100", () => {
+    const side = { receipts: 1, invoices: 1 };
+    const unknownNow = calculatePeriodComparison(range, { ...side, revenue: null }, prev, {
+      ...side,
+      revenue: 0,
+    });
+    expect(unknownNow.deltas.revenuePct).toBeNull();
+    expect(unknownNow.current.revenue).toBeNull();
+    const unknownBefore = calculatePeriodComparison(range, { ...side, revenue: 50 }, prev, {
+      ...side,
+      revenue: null,
+      revenueUnknownCount: 2,
+    });
+    expect(unknownBefore.deltas.revenuePct).toBeNull();
+    expect(unknownBefore.previous.revenueUnknownCount).toBe(2);
+    expect(unknownBefore.deltas.receiptsPct).toBe(0);
+  });
+
   it("reports negative deltas when current < previous", () => {
     const c = calculatePeriodComparison(range, { revenue: 50, receipts: 10, invoices: 5 }, prev, {
       revenue: 100,

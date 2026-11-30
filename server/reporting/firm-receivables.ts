@@ -6,7 +6,8 @@
  * open balance, and each document is converted at its own booking rate. The aging report
  * reads the same fragments, so the figure here ties to GL 1040 for the same date. The firm
  * screens (portfolio, overview, command centre, bookkeeper dashboard) must read this module
- * and never sum `invoices.total` themselves.
+ * and never sum `invoices.total` themselves. Revenue is the GL revenue section
+ * (`revenueByCompany`), never a sum of invoice totals.
  *
  * Overdue uses the aging rule: due date, else invoice date + 30 days, strictly before `asOf`.
  */
@@ -20,7 +21,8 @@ import {
   receivableOpenSql,
   receivableStatusSql,
 } from "./settlement";
-import type { Queryable } from "./ledger-query";
+import { ENTRY_LOCAL_DATE_SQL, NOT_CLOSING_SQL, type Queryable } from "./ledger-query";
+import { plSection } from "./classify";
 
 export interface CompanyReceivables {
   companyId: string;
@@ -77,39 +79,68 @@ export async function receivablesByCompany(
   return out;
 }
 
-export interface CompanyPaidRevenue {
+export interface CompanyRevenue {
   companyId: string;
   baseCurrency: string;
-  /** Paid invoice totals in base-currency fils (each document at its own booking rate). */
-  paidFils: number;
+  /** GL revenue (ex-VAT, net of credit notes) in the company's base-currency fils. */
+  revenueFils: number;
+}
+
+export interface RevenueRange {
+  /** Inclusive UAE date; null/absent = from inception. */
+  from?: IsoDate | null;
+  /** Inclusive UAE date; null/absent = no upper bound. */
+  to?: IsoDate | null;
 }
 
 /**
- * Paid invoice totals per company in each company's base currency (integer fils). Credit-note
- * documents are not revenue and are left out; an unpaid invoice is not counted.
+ * The one firm "Revenue" definition: posted GL revenue per company for the journal-date range,
+ * in each company's base currency (integer fils). It is the P&L "revenue" section
+ * (`plSection(...) === "revenue"`: income accounts other than other income / FX gains), so VAT
+ * (a liability), credit notes (they debit revenue) and write-offs (never revenue) are handled by
+ * the ledger, and closing entries are excluded (`NOT_CLOSING_SQL`). It is invoiced (accrual)
+ * revenue, not cash received. Aggregated in SQL per (company, account); a company with no income
+ * postings in the range is absent (0).
  */
-export async function paidRevenueByCompany(
+export async function revenueByCompany(
   companyIds: string[],
+  range: RevenueRange = {},
   q: Queryable = pool
-): Promise<Map<string, CompanyPaidRevenue>> {
-  const out = new Map<string, CompanyPaidRevenue>();
+): Promise<Map<string, CompanyRevenue>> {
+  const out = new Map<string, CompanyRevenue>();
   if (companyIds.length === 0) return out;
   const { rows } = await q.query(
-    `SELECT i.company_id, co.base_currency,
-            COALESCE(SUM(${documentAmountBaseFilsSql("i.total", "i")}), 0)::text AS paid_fils
-       FROM invoices i
-       JOIN companies co ON co.id = i.company_id
-      WHERE i.company_id = ANY($1::uuid[])
-        AND i.status = 'paid'
-        AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'
-      GROUP BY i.company_id, co.base_currency`,
-    [companyIds]
+    `SELECT je.company_id, co.base_currency, a.code, a.sub_type,
+            COALESCE(SUM(ROUND(jl.credit * 100)), 0)::bigint AS c,
+            COALESCE(SUM(ROUND(jl.debit * 100)), 0)::bigint AS d
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id
+       JOIN accounts a ON a.id = jl.account_id AND a.company_id = je.company_id
+       JOIN companies co ON co.id = je.company_id
+      WHERE je.company_id = ANY($1::uuid[])
+        AND je.status = 'posted'
+        AND a.type = 'income'
+        AND ($2::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} >= $2::date)
+        AND ($3::date IS NULL OR ${ENTRY_LOCAL_DATE_SQL} <= $3::date)
+        AND ${NOT_CLOSING_SQL}
+      GROUP BY je.company_id, co.base_currency, a.id, a.code, a.sub_type`,
+    [companyIds, range.from ?? null, range.to ?? null]
   );
-  for (const r of rows as Array<Record<string, string>>) {
-    out.set(String(r.company_id), {
-      companyId: String(r.company_id),
+  for (const r of rows as Array<Record<string, string | null>>) {
+    const section = plSection({
+      type: "income",
+      subType: r.sub_type ?? null,
+      code: r.code ?? "",
+      nameEn: "",
+    });
+    if (section !== "revenue") continue;
+    const id = String(r.company_id);
+    const prev = out.get(id);
+    const fils = Number(r.c) - Number(r.d);
+    out.set(id, {
+      companyId: id,
       baseCurrency: String(r.base_currency || "AED"),
-      paidFils: Number(r.paid_fils),
+      revenueFils: (prev ? prev.revenueFils : 0) + fils,
     });
   }
   return out;
