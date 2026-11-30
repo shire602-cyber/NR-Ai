@@ -2,12 +2,8 @@ import type { Express, Request, Response } from "express";
 import { storage } from "../storage";
 import { authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
-import { db, pool } from "../db";
-import { eq, and, gte, lte, inArray } from "drizzle-orm";
-import { invoices, invoiceLines } from "../../shared/schema";
-import type { Invoice, InvoiceLine } from "../../shared/schema";
+import { pool } from "../db";
 import { uaeDayStart, uaeDayEnd } from "../utils/date";
-import { UAE_VAT_RATE } from "../constants";
 import { DomainError } from "../errors";
 import {
   buildReportCatalogDiscovery,
@@ -25,6 +21,7 @@ import {
   profitAndLoss,
   readAsOf,
   readRange,
+  salesByProductService,
   trialBalance,
   uaeToday,
   type Granularity,
@@ -345,7 +342,8 @@ export function registerReportRoutes(app: Express) {
     })
   );
 
-  // Sales by Product/Service report — groups issued invoice lines by line description.
+  // Sales by Product/Service report — net sales per line description (T-121: stored net after
+  // discounts, credit notes netted, aggregated in SQL; see server/reporting/sales-by-product.ts).
   app.get(
     "/api/companies/:id/reports/sales-product-service",
     authMiddleware,
@@ -368,107 +366,12 @@ export function registerReportRoutes(app: Express) {
       const fromDate = periodStart ? uaeDayStart(periodStart) : undefined;
       const toDate = periodEnd ? uaeDayEnd(periodEnd) : undefined;
 
-      const invoiceRows: Invoice[] = (
-        await db
-          .select()
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.companyId, companyId),
-              fromDate ? gte(invoices.date, fromDate) : undefined,
-              toDate ? lte(invoices.date, toDate) : undefined
-            )
-          )
-      ).filter(
-        (invoice: Invoice) =>
-          invoice.status !== "draft" && invoice.status !== "void" && invoice.status !== "cancelled"
-      );
-
-      const invoiceIds = invoiceRows.map((invoice) => invoice.id);
-      const lineRows: InvoiceLine[] =
-        invoiceIds.length > 0
-          ? await db.select().from(invoiceLines).where(inArray(invoiceLines.invoiceId, invoiceIds))
-          : [];
-      const invoiceById = new Map(invoiceRows.map((invoice) => [invoice.id, invoice]));
-      const groupedRows = new Map<
-        string,
-        {
-          productService: string;
-          invoiceIds: Set<string>;
-          lineCount: number;
-          quantity: number;
-          amountAed: number;
-          vatAed: number;
-          supplyTypes: Set<string>;
-        }
-      >();
-
-      for (const line of lineRows) {
-        const invoice = invoiceById.get(line.invoiceId);
-        if (!invoice) continue;
-
-        const productService = line.description.trim().replace(/\s+/g, " ") || "Unlabeled item";
-        const exchangeRate = Number(invoice.exchangeRate ?? 1);
-        const rate = Number.isFinite(exchangeRate) && exchangeRate > 0 ? exchangeRate : 1;
-        const quantity = Number(line.quantity ?? 0) || 0;
-        const unitPrice = Number(line.unitPrice ?? 0) || 0;
-        const vatRate = Number(line.vatRate ?? UAE_VAT_RATE) || 0;
-        const amountAed = quantity * unitPrice * rate;
-        const vatAed = amountAed * vatRate;
-        const row = groupedRows.get(productService) ?? {
-          productService,
-          invoiceIds: new Set<string>(),
-          lineCount: 0,
-          quantity: 0,
-          amountAed: 0,
-          vatAed: 0,
-          supplyTypes: new Set<string>(),
-        };
-
-        row.invoiceIds.add(line.invoiceId);
-        row.lineCount += 1;
-        row.quantity += quantity;
-        row.amountAed += amountAed;
-        row.vatAed += vatAed;
-        row.supplyTypes.add(line.vatSupplyType ?? "standard_rated");
-        groupedRows.set(productService, row);
-      }
-
-      const rows = Array.from(groupedRows.values())
-        .map((row) => ({
-          productService: row.productService,
-          invoiceCount: row.invoiceIds.size,
-          lineCount: row.lineCount,
-          quantity: Math.round(row.quantity * 100) / 100,
-          amountAed: Math.round(row.amountAed * 100) / 100,
-          vatAed: Math.round(row.vatAed * 100) / 100,
-          averageUnitPriceAed:
-            row.quantity > 0 ? Math.round((row.amountAed / row.quantity) * 100) / 100 : 0,
-          supplyTypes: Array.from(row.supplyTypes).sort(),
-        }))
-        .sort(
-          (a, b) => b.amountAed - a.amountAed || a.productService.localeCompare(b.productService)
-        );
-      const totalAmountAed = rows.reduce((sum, row) => sum + row.amountAed, 0);
-
       res.json({
         period: {
           startDate: periodStart ?? null,
           endDate: periodEnd ?? null,
         },
-        totals: {
-          productServiceCount: rows.length,
-          invoiceCount: invoiceRows.length,
-          lineCount: lineRows.length,
-          quantity: Math.round(rows.reduce((sum, row) => sum + row.quantity, 0) * 100) / 100,
-          amountAed: Math.round(totalAmountAed * 100) / 100,
-          vatAed: Math.round(rows.reduce((sum, row) => sum + row.vatAed, 0) * 100) / 100,
-          topProductServiceShare:
-            totalAmountAed > 0 && rows[0]
-              ? Math.round((rows[0].amountAed / totalAmountAed) * 10000) / 100
-              : 0,
-        },
-        rows,
+        ...(await salesByProductService(companyId, { from: fromDate, to: toDate })),
       });
     })
   );
