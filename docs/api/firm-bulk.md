@@ -105,10 +105,12 @@ Row numbers are spreadsheet rows (the header is row 1). Limits: 2 MB, 5,000 line
 
 `POST /api/firm/bulk/period-close` reports `checks.vatState` per client: `prepared`,
 `not_prepared` (blocks, issue `VAT return not prepared`) or `not_applicable` (shown as a dash,
-not a tick; also used for a non-registered non-member with its own return).
+not a tick; also used for a non-registered non-member whose only proof is its own return; one
+carried by an accessible group return shows `prepared`).
 
-- A former member whose period was filed by a group return of a company this firm cannot see is
-  blocked with the distinct issue `VAT period carried by a group return this firm cannot see`.
+- A former member whose period was filed by a group return of a company the user cannot access (another firm, or MFA not passed) is
+  blocked with the distinct issue `VAT period carried by a group return you cannot access`. A
+  current member whose representative is not accessible gets the same issue.
 - Known heuristic: for a current member with nothing group-carried on the representative's
   periods, the member's own periods and own prepared returns decide (it may have joined
   mid-period). There is no join-date check, so "joined mid-period" cannot be told from "the group

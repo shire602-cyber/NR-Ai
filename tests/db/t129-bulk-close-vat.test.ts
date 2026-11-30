@@ -248,6 +248,7 @@ describe("T-129 bulk close VAT readiness", () => {
     await groupReturn(other, rep, group, "2026-05-01", "2026-07-31", "submitted");
     const row = await closeRow(owner, member, "2026-07");
     expect(row.checks.vatState).toBe("not_prepared");
+    expect(row.issues).toContain("VAT period carried by a group return you cannot access");
     expect(row.readyToClose).toBe(false);
   });
 
@@ -265,8 +266,24 @@ describe("T-129 bulk close VAT readiness", () => {
     await h.sql(`DELETE FROM vat_group_members WHERE company_id = $1`, [x]);
     const row = await closeRow(owner, x);
     expect(row.checks.vatState).toBe("not_prepared");
-    expect(row.issues).toContain("VAT period carried by a group return this firm cannot see");
+    expect(row.issues).toContain("VAT period carried by a group return you cannot access");
     expect(row.issues).not.toContain("VAT return not prepared");
+  });
+
+  it("a non-registered former member whose period a visible group return carries is prepared", async () => {
+    const owner = await h.createTenant({ name: "T129 Former Visible", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "T129 Visible Rep");
+    const x = await firmClient(owner, "T129 Former Visible Member");
+    await h.sql(
+      `UPDATE companies SET trn_vat_number = NULL, tax_registration_type = 'Non-registered' WHERE id = $1`,
+      [x]
+    );
+    const group = await makeGroup(owner, rep, [x]);
+    await groupReturn(owner, rep, group, "2026-07-01", "2026-09-30", "submitted");
+    await h.sql(`DELETE FROM vat_group_members WHERE company_id = $1`, [x]);
+    const row = await closeRow(owner, x);
+    expect(row.checks.vatState).toBe("prepared");
+    expect(row.readyToClose).toBe(true);
   });
 
   it("a non-registered standalone company with its own prepared return is not applicable", async () => {
