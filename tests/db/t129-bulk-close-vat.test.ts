@@ -240,9 +240,13 @@ describe("T-129 bulk close VAT readiness", () => {
     const other = await h.createTenant({ name: "T129 Other Firm" });
     const rep = other.company.id;
     const member = await firmClient(owner, "T129 Member Of Foreign Rep");
+    // The representative files May-Jul (Feb stagger); the member's own Jan stagger has no period
+    // in 2026-07, so only the repHidden branch can make this window blocked (not not_applicable).
+    await h.sql(`UPDATE companies SET vat_period_start_month = 2 WHERE id = $1`, [rep]);
+    await h.sql(`UPDATE companies SET vat_period_start_month = 1 WHERE id = $1`, [member]);
     const group = await makeGroup(other, rep, [member]);
-    await groupReturn(other, rep, group, "2026-07-01", "2026-09-30", "submitted");
-    const row = await closeRow(owner, member);
+    await groupReturn(other, rep, group, "2026-05-01", "2026-07-31", "submitted");
+    const row = await closeRow(owner, member, "2026-07");
     expect(row.checks.vatState).toBe("not_prepared");
     expect(row.readyToClose).toBe(false);
   });
@@ -261,6 +265,26 @@ describe("T-129 bulk close VAT readiness", () => {
     await h.sql(`DELETE FROM vat_group_members WHERE company_id = $1`, [x]);
     const row = await closeRow(owner, x);
     expect(row.checks.vatState).toBe("not_prepared");
+    expect(row.issues).toContain("VAT period carried by a group return this firm cannot see");
+    expect(row.issues).not.toContain("VAT return not prepared");
+  });
+
+  it("a non-registered standalone company with its own prepared return is not applicable", async () => {
+    const owner = await h.createTenant({ name: "T129 NonReg Own Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T129 NonReg Own Return");
+    await h.sql(
+      `UPDATE companies SET trn_vat_number = NULL, tax_registration_type = 'Non-registered' WHERE id = $1`,
+      [id]
+    );
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, '2026-07-01', '2026-09-30', '2026-09-30', 'filed', $2)`,
+      [id, owner.user.id]
+    );
+    const row = await closeRow(owner, id);
+    expect(row.checks.vatState).toBe("not_applicable");
+    expect(row.checks.vatPrepared).toBe(false);
+    expect(row.readyToClose).toBe(true);
   });
 
   it("heuristic: with no group-carried period, a member's own prepared return decides (own stagger)", async () => {

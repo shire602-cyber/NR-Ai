@@ -101,6 +101,19 @@ Response (`200` when anything posted/replayed or on a dry run, else `422`):
 
 Row numbers are spreadsheet rows (the header is row 1). Limits: 2 MB, 5,000 lines.
 
+### Period-close VAT readiness (T-129, T-154)
+
+`POST /api/firm/bulk/period-close` reports `checks.vatState` per client: `prepared`,
+`not_prepared` (blocks, issue `VAT return not prepared`) or `not_applicable` (shown as a dash,
+not a tick; also used for a non-registered non-member with its own return).
+
+- A former member whose period was filed by a group return of a company this firm cannot see is
+  blocked with the distinct issue `VAT period carried by a group return this firm cannot see`.
+- Known heuristic: for a current member with nothing group-carried on the representative's
+  periods, the member's own periods and own prepared returns decide (it may have joined
+  mid-period). There is no join-date check, so "joined mid-period" cannot be told from "the group
+  return is not started yet"; with no prepared own return the member stays blocked.
+
 ### Cross-client report pack (R15-16)
 
 `POST /api/firm/bulk/report-pack` returns `application/zip` with one trial-balance workbook
