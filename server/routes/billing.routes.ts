@@ -4,6 +4,7 @@ import { billingCheckoutBody } from "../../shared/validators/route-bodies";
 import { parsedBody } from "../http/parsed-body";
 import { adminMiddleware, authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { ensurePriceBook } from "../services/billing/plan-prices";
 import { storage } from "../storage";
 import {
   billingEnforced,
@@ -78,9 +79,15 @@ function trialFromEntitlement(ent: CompanyEntitlement): TrialState | null {
 
 export function registerBillingRoutes(app: Express) {
   // Plans (public): built from shared/plans.ts, the same module the pricing page renders.
-  app.get("/api/billing/plans", (_req: Request, res: Response) => {
-    res.json(getAllPlanDefinitions());
-  });
+  app.get(
+    "/api/billing/plans",
+    asyncHandler(async (_req: Request, res: Response) => {
+      // 503 PLAN_PRICES_UNAVAILABLE when the price table cannot be read and nothing ever loaded:
+      // the public catalog never prints the defaults (the owner may have changed them).
+      await ensurePriceBook();
+      res.json(getAllPlanDefinitions());
+    })
+  );
 
   // Current subscription and what the company may do now (trial / active / expired).
   app.get(

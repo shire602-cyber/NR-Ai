@@ -20,7 +20,12 @@ import { recordEntityLostSafe, recordPaymentRefundedSafe } from "./growth/paymen
 import { pq } from "./connectors/pq";
 import { DomainError, errorMessage } from "../errors";
 import { enqueueEmail } from "../outbox";
-import { PLAN_PRICE_MAP, planForStripePrice, stripePriceIdFor } from "./billing/plan-prices";
+import {
+  PLAN_PRICE_MAP,
+  currentPrice,
+  planForStripePrice,
+  stripePriceIdFor,
+} from "./billing/plan-prices";
 
 const log = createLogger("stripe");
 
@@ -61,7 +66,8 @@ export { PLAN_PRICE_MAP };
 
 /** Refuse checkout for a plan and cycle whose current price has no Stripe price id. */
 async function requireStripePriceId(planId: string, billingCycle: BillingCycle): Promise<string> {
-  const priceId = await stripePriceIdFor(planId, billingCycle);
+  const current = await currentPrice(planId, billingCycle);
+  const priceId = current ? current.stripePriceId : await stripePriceIdFor(planId, billingCycle);
   if (!priceId || !isCheckoutPlanId(planId) || !checkoutCycles(planId).includes(billingCycle)) {
     throw new DomainError(
       "PLAN_PRICE_NO_STRIPE_ID",
@@ -69,6 +75,13 @@ async function requireStripePriceId(planId: string, billingCycle: BillingCycle):
       { planId, billingCycle },
       `No Stripe price is set for ${planId} (${billingCycle}); an administrator must add it in Admin > Pricing.`
     );
+  }
+  // A price an admin saved while Stripe was not configured is stored "not verified". It is checked
+  // against Stripe now, at first checkout (amount, currency, interval, tax behavior); a mismatch
+  // refuses the checkout (PLAN_PRICE_STRIPE_MISMATCH) until an administrator records a correct id.
+  if (current && current.source === "database" && !current.stripeVerified && getStripe()) {
+    const { verifyStripePrice } = await import("./billing/plan-price-admin");
+    await verifyStripePrice(priceId, current.amountFils, billingCycle);
   }
   return priceId;
 }
@@ -315,11 +328,20 @@ export async function changeSubscriptionPlan(
   const billingCycle = (change.billingCycle ?? subscription.billingCycle ?? "monthly") as
     | "monthly"
     | "yearly";
-  const priceId = await requireStripePriceId(planId, billingCycle);
   const seats = change.seats ?? (perSeat() ? await billableSeats(companyId) : 1);
   const stripeSubscriptionId = subscription.stripeSubscriptionId;
   const sub = await stripeClient.subscriptions.retrieve(stripeSubscriptionId);
-  const itemId = sub.items.data[0]?.id;
+  const item = sub.items.data[0];
+  const itemId = item?.id;
+  // Existing subscribers keep their Stripe price (owner rule): a seats-only change, or one that
+  // names the plan and cycle they are already on, reuses the price on their subscription item,
+  // never today's price from the admin panel (which would move them with proration).
+  const samePlanAndCycle =
+    planId === subscription.planId && billingCycle === (subscription.billingCycle ?? "monthly");
+  const priceId =
+    samePlanAndCycle && item?.price?.id
+      ? item.price.id
+      : await requireStripePriceId(planId, billingCycle);
   await stripeClient.subscriptions.update(stripeSubscriptionId, {
     items: [{ id: itemId, price: priceId, quantity: seats }],
     proration_behavior: "create_prorations",

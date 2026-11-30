@@ -4,6 +4,13 @@
  * checkout (amount and Stripe price id), the Stripe webhook / reconcile price-id map, emails and
  * the marketing metadata that is rendered on the server.
  *
+ * Failure: the defaults apply only for a table that was READ and had no row. If the table cannot be
+ * read, the last snapshot keeps being served (marked expired, retried every few seconds); with no
+ * snapshot ever loaded the resolver throws 503 PLAN_PRICES_UNAVAILABLE and the shared book stays
+ * empty, so the catalog, checkout and emails refuse and pages show "prices unavailable" instead of
+ * printing a price the owner may have changed. An invalidation (admin change) expires the snapshot
+ * and bumps a generation counter, so a read already in flight never stores pre-commit rows.
+ *
  * Source of truth: `plan_prices` (append-only, audited, admin Pricing panel). The current price of
  * a plan and cycle is its latest row with effective_from <= now (ties: the later created row). With
  * no row the defaults in shared/plan-price-defaults.ts apply (and the Stripe price id comes from
@@ -35,6 +42,7 @@ import {
 import { filsToNumber, toFils } from "../../../shared/money";
 import type { PlanPriceRow } from "../../../shared/schema";
 import { createLogger } from "../../config/logger";
+import { DomainError } from "../../errors";
 
 const log = createLogger("plan-prices");
 
@@ -102,8 +110,12 @@ interface Snapshot {
 }
 
 const TTL_MS = 60_000;
+/** How long a stale snapshot keeps being served after a failed reload, before the next retry. */
+const STALE_RETRY_MS = 5_000;
 let snapshot: Snapshot | null = null;
 let inflight: Promise<Snapshot> | null = null;
+/** Bumped by every invalidation: a load that started before it must not store its rows. */
+let generation = 0;
 
 function defaultSlotFils(book: PriceBook, planId: PricedPlanId, cycle: BillingCycle): number {
   if (planId === MANAGED_PLAN_ID) return toFils(book.managedFromMonthly);
@@ -193,33 +205,63 @@ function build(rows: PlanPriceRow[], now: Date): Snapshot {
 async function load(): Promise<Snapshot> {
   // Imported lazily so shared and unit code that never touches the database does not load it.
   const { storage } = await import("../../storage");
-  const rows = await storage.listPlanPrices();
-  const fresh = build(rows, new Date());
-  snapshot = fresh;
-  setPriceBook(fresh.book);
-  return fresh;
+  for (;;) {
+    const startedAt = generation;
+    const rows = await storage.listPlanPrices();
+    // An admin change committed while this read was in flight: these rows may pre-date it. Read
+    // again instead of storing them (a stale book would publish the superseded price).
+    if (startedAt !== generation) continue;
+    const fresh = build(rows, new Date());
+    snapshot = fresh;
+    setPriceBook(fresh.book);
+    return fresh;
+  }
 }
 
 async function snap(): Promise<Snapshot> {
   if (snapshot && snapshot.expiresAt > Date.now()) return snapshot;
-  inflight ??= load()
-    .catch((err: unknown) => {
-      // Keep serving the last known prices (or the defaults) when the database is unreachable.
-      log.error({ err: (err as Error).message }, "plan price load failed");
-      const fallback = snapshot ?? build([], new Date());
-      fallback.expiresAt = Date.now() + 5_000;
-      snapshot = fallback;
-      setPriceBook(fallback.book);
-      return fallback;
-    })
-    .finally(() => {
-      inflight = null;
-    });
+  if (!inflight) {
+    const started: Promise<Snapshot> = load()
+      .catch((err: unknown) => {
+        log.error({ err: (err as Error).message }, "plan price load failed");
+        // Prices that loaded once are kept (marked expired, retried shortly) when the database is
+        // unreachable. With no snapshot ever loaded there is nothing true to serve: fail closed,
+        // never the defaults, which an owner may have changed (checkout, the catalog and emails
+        // refuse until the database answers).
+        if (!snapshot) {
+          throw new DomainError(
+            "PLAN_PRICES_UNAVAILABLE",
+            503,
+            undefined,
+            "Plan prices are temporarily unavailable"
+          );
+        }
+        snapshot.expiresAt = Date.now() + STALE_RETRY_MS;
+        return snapshot;
+      })
+      .finally(() => {
+        if (inflight === started) inflight = null;
+      });
+    inflight = started;
+  }
   return inflight;
 }
 
-/** Drop the cache (after an admin change, and in tests) so the next read reloads. */
+/**
+ * Mark the cache expired (after an admin change, and in tests) so the next read reloads. The last
+ * snapshot is kept, not dropped: if that reload fails it is still the best true answer. A load
+ * already in flight is told to discard what it read.
+ */
 export function invalidatePlanPrices(): void {
+  generation += 1;
+  inflight = null;
+  if (snapshot) snapshot.expiresAt = 0;
+}
+
+/** Test seam: forget everything, as a cold start does (no snapshot ever loaded). */
+export function resetPlanPricesForTests(): void {
+  generation += 1;
+  inflight = null;
   snapshot = null;
 }
 
@@ -263,6 +305,32 @@ export async function stripePriceIdFor(planId: string, cycle: string): Promise<s
   const cur = await currentPrice(planId, cycle);
   if (cur) return cur.stripePriceId;
   return stripeIdFromEnv(planId, cycle);
+}
+
+/**
+ * Every (plan, cycle) slot a Stripe price id is recorded on: any plan_prices row in the history
+ * and the environment defaults. One id belongs to one slot (planForStripePrice maps by id, so a
+ * shared id could map an Enterprise subscriber to Professional); the admin panel refuses a clash.
+ */
+export async function slotsUsingStripePrice(
+  priceId: string
+): Promise<Array<{ planId: string; cycle: BillingCycle }>> {
+  const { rows } = await snap();
+  const found = new Map<string, { planId: string; cycle: BillingCycle }>();
+  for (const r of rows) {
+    if (r.stripePriceId === priceId) {
+      found.set(`${r.planId}/${r.billingCycle}`, {
+        planId: r.planId,
+        cycle: r.billingCycle as BillingCycle,
+      });
+    }
+  }
+  for (const [planId, cycles] of Object.entries(PLAN_PRICE_MAP)) {
+    for (const [cycle, id] of Object.entries(cycles)) {
+      if (id === priceId) found.set(`${planId}/${cycle}`, { planId, cycle: cycle as BillingCycle });
+    }
+  }
+  return [...found.values()];
 }
 
 /**

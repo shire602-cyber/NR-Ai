@@ -33,6 +33,8 @@ vi.mock("stripe", () => ({
 vi.mock("../../server/config/env", () => ({ getEnv: () => ({ STRIPE_SECRET_KEY: "fixture" }) }));
 vi.mock("../../server/storage", () => ({
   storage: {
+    // An empty plan_prices table: the documented defaults and the environment Stripe ids apply.
+    listPlanPrices: async () => [],
     getCompany: stripe.getCompany,
     getSubscription: stripe.getSubscription,
     updateSubscription: stripe.updateSubscription,
@@ -183,6 +185,51 @@ describe("Stripe checkout product trial and referral", () => {
         expect.objectContaining({ planId: "professional", billingCycle: "monthly" })
       );
       expect(stripe.createSession).not.toHaveBeenCalled();
+    } finally {
+      PLAN_PRICE_MAP.professional.monthly = originalPrice;
+    }
+  });
+
+  it("[A1 review] a seats-only change keeps the subscriber's existing Stripe price", async () => {
+    stripe.getSubscription.mockResolvedValue({
+      id: "subscription-row",
+      companyId: "company",
+      planId: "professional",
+      billingCycle: "monthly",
+      stripeSubscriptionId: "first-subscription",
+      stripeCustomerId: "fixture-customer",
+    });
+    const grandfathered = { id: "existing-item", price: { id: "price_grandfathered" } };
+    stripe.retrieveSubscription.mockResolvedValue({
+      ...currentStripeSubscription,
+      items: { data: [{ ...grandfathered, quantity: 1 }] },
+    });
+    const originalPrice = PLAN_PRICE_MAP.professional.monthly;
+    // The admin panel has since recorded a new current price for the same plan and cycle.
+    PLAN_PRICE_MAP.professional.monthly = "price_new_current";
+    try {
+      await changeSubscriptionPlan("company", { seats: 5 });
+      expect(stripe.updateStripeSubscription).toHaveBeenCalledExactlyOnceWith(
+        "first-subscription",
+        {
+          items: [{ id: "existing-item", price: "price_grandfathered", quantity: 5 }],
+          proration_behavior: "create_prorations",
+          metadata: { companyId: "company", planId: "professional", billingCycle: "monthly" },
+        }
+      );
+      // Naming the plan and cycle they are already on is the same: no move to today's price.
+      stripe.updateStripeSubscription.mockClear();
+      await changeSubscriptionPlan("company", {
+        planId: "professional",
+        billingCycle: "monthly",
+        seats: 6,
+      });
+      expect(stripe.updateStripeSubscription).toHaveBeenCalledWith(
+        "first-subscription",
+        expect.objectContaining({
+          items: [{ id: "existing-item", price: "price_grandfathered", quantity: 6 }],
+        })
+      );
     } finally {
       PLAN_PRICE_MAP.professional.monthly = originalPrice;
     }

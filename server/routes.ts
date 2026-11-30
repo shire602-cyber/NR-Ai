@@ -132,7 +132,12 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   // keeps the last known prices if the database is down) so every page, API response, email and
   // server-rendered SEO document built during this request reads the same current prices.
   app.use((_req, _res, next) => {
-    ensurePriceBook().then(() => next(), next);
+    // Never fail an unrelated request on a price read: the routes that print or bill a price call
+    // ensurePriceBook() themselves and answer 503 PLAN_PRICES_UNAVAILABLE (nothing is guessed).
+    ensurePriceBook().then(
+      () => next(),
+      () => next()
+    );
   });
   app.use(periodLockContextMiddleware); // W2-B: soft-lock override reason visible to write paths
 

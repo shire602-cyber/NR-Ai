@@ -29,6 +29,7 @@ import {
   isPriceSlot,
   priceHistory,
   slotHasCheckout,
+  slotsUsingStripePrice,
 } from "./plan-prices";
 
 /** A sanity ceiling on one price (AED): a typo guard, not a business rule. */
@@ -69,6 +70,17 @@ export async function verifyStripePrice(
     problems.push(`interval ${interval ?? "one-time"}, expected ${wantInterval}`);
   }
   if (price.active === false) problems.push("the price is archived in Stripe");
+  // Prices are shown and charged excluding VAT. An inclusive Stripe price would take the VAT out
+  // of the amount; an unspecified one follows the account default, which is only safe while
+  // Stripe adds tax itself (it is then "exclusive" in practice), so with automatic tax on it must
+  // say "exclusive". Without automatic tax "unspecified" is accepted: the repo's own prices and
+  // test fixtures leave tax_behavior unset and the invoice VAT is computed by the ledger.
+  const taxBehavior = price.tax_behavior;
+  if (taxBehavior === "inclusive") {
+    problems.push("tax behavior is inclusive, expected exclusive (prices are excluding VAT)");
+  } else if (process.env.STRIPE_AUTOMATIC_TAX === "true" && taxBehavior !== "exclusive") {
+    problems.push(`tax behavior is ${taxBehavior ?? "unspecified"}, expected exclusive`);
+  }
   if (problems.length) {
     throw new DomainError(
       "PLAN_PRICE_STRIPE_MISMATCH",
@@ -149,6 +161,20 @@ export async function recordPlanPrice(
   const before = (await currentPrices()).find(
     (c) => c.planId === planned.planId && c.cycle === planned.billingCycle
   );
+  if (planned.stripePriceId) {
+    // One Stripe price id, one (plan, cycle): webhooks map a subscription to its plan by this id.
+    const clash = (await slotsUsingStripePrice(planned.stripePriceId)).find(
+      (s) => s.planId !== planned.planId || s.cycle !== planned.billingCycle
+    );
+    if (clash) {
+      throw new DomainError(
+        "PLAN_PRICE_STRIPE_ID_IN_USE",
+        422,
+        { stripePriceId: planned.stripePriceId, planId: clash.planId, billingCycle: clash.cycle },
+        `Stripe price ${planned.stripePriceId} is already used by ${clash.planId} (${clash.cycle}).`
+      );
+    }
+  }
   const verification = planned.stripePriceId
     ? await verifyStripePrice(planned.stripePriceId, planned.amountFils, planned.billingCycle)
     : "not_applicable";

@@ -1166,5 +1166,7 @@
   "serverErrors.PLAN_PRICE_STRIPE_ID_REQUIRED": "معرّف سعر Stripe مطلوب لهذه الخطة.",
   "serverErrors.PLAN_PRICE_STRIPE_ID_NOT_ALLOWED": "هذه الخطة للعرض فقط وليس لها سعر في Stripe.",
   "serverErrors.PLAN_PRICE_PAST_EFFECTIVE_DATE": "لا يمكن أن يكون تاريخ السريان في الماضي.",
-  "serverErrors.PLAN_PRICE_UNKNOWN_SLOT": "لا يوجد سعر لهذه الخطة ومدة الفوترة."
+  "serverErrors.PLAN_PRICE_UNKNOWN_SLOT": "لا يوجد سعر لهذه الخطة ومدة الفوترة.",
+  "serverErrors.PLAN_PRICES_UNAVAILABLE": "أسعار الباقات غير متاحة مؤقتًا. يرجى المحاولة بعد قليل.",
+  "serverErrors.PLAN_PRICE_STRIPE_ID_IN_USE": "معرّف سعر Stripe هذا مستخدم بالفعل لباقة أو فترة فوترة أخرى."
 }
