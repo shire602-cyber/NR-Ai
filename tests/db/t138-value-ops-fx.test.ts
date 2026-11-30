@@ -216,3 +216,20 @@ it("a JPY growth opportunity is exactly medium", async () => {
   expect(j, "JPY service_ar opportunity").toBeTruthy();
   expect(j!.priority).toBe("medium");
 });
+
+it("T-137: the 90-day revenue window ends today, so a post-dated journal is not counted", async () => {
+  const { owner, aed } = await setup();
+  const id = await sentInvoice(owner, aed, 700);
+  // The API refuses a far-future invoice date, so post-date the journal entry itself.
+  const moved = await h.sql(
+    `UPDATE journal_entries SET date = now() + interval '40 days'
+      WHERE company_id = $1 AND source_id = $2 RETURNING id`,
+    [aed, id]
+  );
+  expect(moved.length).toBeGreaterThan(0);
+  const vo = await owner.as.get("/api/firm/value-ops");
+  expect(vo.status, vo.text).toBe(200);
+  const row = (vo.body.clients as Row[]).find((c) => c.companyId === aed)!;
+  // Still the 1,600 of the fixture: the 700 invoice is dated in the future.
+  expect(row.money.revenue90d).toBeCloseTo(1600, 2);
+});

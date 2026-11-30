@@ -536,7 +536,7 @@ export async function buildFirmValueOps(
   // expenses in AED, converted per client with fx.convert; null = no rate to AED, an absent entry
   // = nothing in the window (0).
   const [revenueMap, expenseMap] = await Promise.all([
-    firmRevenueAed(companyIds, { from: uaeToday(ninetyDaysAgo) }),
+    firmRevenueAed(companyIds, { from: uaeToday(ninetyDaysAgo), to: uaeToday(now) }),
     firmWindowExpensesAed(companyIds, { from: ninetyDaysAgo }),
   ]);
 
