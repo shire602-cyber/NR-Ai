@@ -89,7 +89,7 @@ describe("X6d Ask Najma Al Raeda handoff", () => {
   });
 
   it("NR firm staff can read the queue", async () => {
-    const t = await h.createTenant({ companyColumns: { ...SELLER, company_type: "client" } });
+    const t = await h.createTenant({ companyColumns: SELLER });
     await t.as.post(`/api/companies/${t.company.id}/najma-handoff`, {
       topic: "year_end_close",
       period: "FY ending 2025-12-31",

@@ -10,11 +10,12 @@
  */
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { and, desc, eq, inArray, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { companies, userFeedback } from "../../shared/schema";
 import { authMiddleware } from "../middleware/auth";
 import { getAccessibleCompanyIds, requireNraAccess } from "../middleware/rbac";
+import { NRA_FIRM_ROLES } from "../../shared/access";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -134,23 +135,36 @@ export function registerNajmaHandoffRoutes(app: Express) {
     authMiddleware,
     requireNraAccess(),
     asyncHandler(async (req: Request, res: Response) => {
-      // T-175: same scope as firm-analytics. null (platform admin without a firm role) = every
-      // client company; otherwise only the caller's accessible clients (assigned ones for a
-      // preparer or reviewer; the firm's whole client set for firm_owner and firm_admin).
+      // T-175: firm client companies follow the firm-analytics scope (getAccessibleCompanyIds:
+      // firm_owner all of the firm's clients; firm_admin, preparer and reviewer assigned ones;
+      // null = platform admin without a firm role, every client-type company). Requests from
+      // companies that are not any firm's client (SaaS customers asking NR for help) are an
+      // inbox for firm_owner, firm_admin and platform admin only. A different firm's client
+      // never appears (it has a firm_client_links row or company_type 'client').
       const { id: userId, firmRole } = req.user!;
       const accessibleIds = await getAccessibleCompanyIds(
         userId,
         firmRole ?? "",
         req.user?.isAdmin === true
       );
-      if (accessibleIds !== null && accessibleIds.length === 0) {
+      const clientScope: SQL | null =
+        accessibleIds === null
+          ? eq(companies.companyType, "client")
+          : accessibleIds.length === 0
+            ? null
+            : inArray(userFeedback.companyId, accessibleIds);
+      const seesCustomerInbox =
+        req.user?.isAdmin === true ||
+        (NRA_FIRM_ROLES as readonly string[]).includes(firmRole ?? "");
+      const customerScope: SQL | null = seesCustomerInbox
+        ? sql`(${companies.companyType} <> 'client' and ${companies.deletedAt} is null
+            and not exists (select 1 from firm_client_links fcl where fcl.company_id = ${companies.id}))`
+        : null;
+      const scope = or(...[clientScope, customerScope].filter((c): c is SQL => c !== null));
+      if (!scope) {
         res.json({ items: [] });
         return;
       }
-      const scope: SQL =
-        accessibleIds === null
-          ? eq(companies.companyType, "client")
-          : inArray(userFeedback.companyId, accessibleIds);
       const rows = await db
         .select({
           id: userFeedback.id,
