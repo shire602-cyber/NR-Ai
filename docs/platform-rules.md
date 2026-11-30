@@ -122,6 +122,11 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   id get 404; a member whose role lacks the permission gets 403 `PERMISSION_DENIED`. Add a rule for new sensitive routes and add new
   row-id path prefixes to `RESOURCES`. `RBAC_ENFORCE=enforce` (default) | `report` | `off`; fix
   test fixtures by giving users the right `company_users.role`, never by turning enforcement off.
+- Company scope, decision (T-165): company-app routes (`/api/companies/:companyId/...`) answer 404 to unassigned
+  own-firm staff through `requireCompanyScope` / `assertCompanyReachable`, while `/firm/...` routes answer 403 through
+  `denyClientAccess` (the caller is inside the firm and may know the client exists). `npm run check` runs
+  `scripts/check-company-scope.mjs`, which flags every route with `:companyId` or `/companies/:id` and no recognised
+  scope check, counted per route in `scripts/guard-baselines/company-scope.json`; new routes use `requireCompanyScope`.
 - Status and transition routes need the permission of what they do, not just `documents.write`:
   anything that writes or reverses journal entries (`PATCH /invoices/:id/status` issue/void,
   credit-note issue/void, invoice credit/debit notes, customer payments, customer-credit apply/

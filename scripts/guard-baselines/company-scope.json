@@ -1,33 +1,58 @@
 {
-  "description": "T-131 ratchet: company routes gated by requirePermission alone, not scoped by the shared guard (they check access in a file-local helper and answer 403, not 404). Burn down by switching to requireCompanyScope. Burn down to empty; regenerate with `node scripts/check-company-scope.mjs --update` only after fixing offenders.",
-  "total": 29,
+  "description": "T-165 ratchet: every route with :companyId or /companies/:id and no recognised company-scope check (shared guard or a verified file-local helper), one entry per route. Baselines may only move down; regenerate with `node scripts/check-company-scope.mjs --update` only after fixing offenders.",
+  "total": 32,
   "files": {
-    "server/routes/auto-reconcile.routes.ts": {
-      "permission-only-company-route": 1
+    "server/routes/admin.routes.ts": {
+      "PATCH /admin/companies/:companyId": 1
     },
-    "server/routes/bank-statements.routes.ts": {
-      "permission-only-company-route": 6
+    "server/routes/backups.routes.ts": {
+      "GET /api/companies/:companyId/backups": 1,
+      "GET /api/companies/:companyId/backups/manifest": 1,
+      "GET /api/companies/:companyId/backups/schedule": 1,
+      "POST /api/companies/:companyId/backups": 1,
+      "PUT /api/companies/:companyId/backups/schedule": 1
     },
-    "server/routes/bill-pay.routes.ts": {
-      "permission-only-company-route": 1
+    "server/routes/billing.routes.ts": {
+      "GET /api/admin/companies/:companyId/einvoice-cap": 1,
+      "GET /api/admin/companies/:companyId/plan": 1,
+      "POST /api/admin/companies/:companyId/einvoice-cap/reconcile": 1,
+      "PUT /api/admin/companies/:companyId/einvoice-cap": 1,
+      "PUT /api/admin/companies/:companyId/plan": 1
     },
-    "server/routes/cashflow.routes.ts": {
-      "permission-only-company-route": 2
+    "server/routes/einvoice-acube.routes.ts": {
+      "POST /api/webhooks/einvoice/acube/:environment/:companyId?": 1
     },
-    "server/routes/company-automations.routes.ts": {
-      "permission-only-company-route": 2
+    "server/routes/einvoice-complyance.routes.ts": {
+      "POST /api/webhooks/einvoice/complyance/:environment/:companyId?": 1
     },
-    "server/routes/compliance-calendar.routes.ts": {
-      "permission-only-company-route": 3
+    "server/routes/einvoice.routes.ts": {
+      "POST /api/webhooks/einvoice/:companyId/inbound": 1
     },
-    "server/routes/payroll.routes.ts": {
-      "permission-only-company-route": 8
+    "server/routes/firm-practice.routes.ts": {
+      "DELETE /companies/:companyId/firm-staff/:userId": 1,
+      "GET /companies/:companyId/engagement-letters": 1,
+      "GET /companies/:companyId/firm-links": 1,
+      "GET /companies/:companyId/firm-requests": 1,
+      "GET /companies/:companyId/firm-staff-requests": 1,
+      "PATCH /companies/:companyId/firm-links/:linkId": 1,
+      "POST /companies/:companyId/engagement-letters/:letterId/respond": 1,
+      "POST /companies/:companyId/firm-links/:linkId/revoke": 1,
+      "POST /companies/:companyId/firm-requests/:requestId/fulfil": 1,
+      "POST /companies/:companyId/firm-staff-requests/:requestId/${decision}": 1
     },
-    "server/routes/reconciliation-rules.routes.ts": {
-      "permission-only-company-route": 1
+    "server/routes/firm.routes.ts": {
+      "POST /firm/clients/:companyId/assign-staff": 1
     },
-    "server/routes/vat.routes.ts": {
-      "permission-only-company-route": 5
+    "server/routes/growth-internal.routes.ts": {
+      "GET /internal/growth/companies/:companyId/channel": 1,
+      "GET /internal/growth/companies/:companyId/classification": 1,
+      "POST /internal/growth/companies/:companyId/channel": 1,
+      "POST /internal/growth/companies/:companyId/classification": 1,
+      "POST /internal/growth/companies/:companyId/corrections": 1
+    },
+    "server/routes/najma-handoff.routes.ts": {
+      "GET /api/companies/:companyId/najma-handoff": 1,
+      "POST /api/companies/:companyId/najma-handoff": 1
     }
   }
 }
