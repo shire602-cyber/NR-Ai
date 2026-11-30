@@ -241,7 +241,13 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
     companyListState,
     retryCompanyList,
   } = workspace;
-  const { gate } = useCompanyPermission();
+  const { gate, canRead } = useCompanyPermission();
+  // T-176: generating a VAT return is tax.submit work on the server (T-134); say why it is off.
+  const taxSubmitGate = gate("tax.submit");
+  const generateGate =
+    "disabled" in taxSubmitGate && !canRead("tax.submit")
+      ? { ...taxSubmitGate, title: t["compliance.vatGenerateNeedsTaxSubmit"] }
+      : taxSubmitGate;
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
@@ -1184,7 +1190,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
               <Button
                 onClick={handleCreateReturn}
                 data-testid="button-create-return"
-                {...gate("documents.write")}
+                {...generateGate}
               >
                 <Calculator className="w-4 h-4 me-2" />
                 {t["compliance.vatFilingNewVatDraft"]}
@@ -1351,7 +1357,11 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                     )}
                   </>
                 ) : canGenerateVatReturn ? (
-                  <Button onClick={handleCreateReturn} data-testid="button-hero-generate">
+                  <Button
+                    onClick={handleCreateReturn}
+                    data-testid="button-hero-generate"
+                    {...generateGate}
+                  >
                     <Calculator className="me-2 h-4 w-4" />
                     {t["compliance.vatFilingGenerateReturn"]}
                   </Button>
@@ -1861,8 +1871,10 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
               {locale === "ar" ? "إلغاء" : "Cancel"}
             </Button>
             <Button
+              {...generateGate}
               onClick={handleGenerateReturn}
               disabled={
+                "disabled" in generateGate ||
                 generateMutation.isPending ||
                 !newPeriodStart ||
                 !newPeriodEnd ||
