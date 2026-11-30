@@ -183,7 +183,10 @@ describe("T-115 bulk period-close readiness is period-scoped", () => {
   it("a company with no TRN files no VAT return: the VAT check is not applicable (T-129)", async () => {
     const owner = await h.createTenant({ name: "T115 NoTrn Firm", firmRole: "firm_owner" });
     const id = await firmClient(owner, "T115 No TRN Client");
-    await h.sql(`UPDATE companies SET trn_vat_number = NULL WHERE id = $1`, [id]);
+    await h.sql(
+      `UPDATE companies SET trn_vat_number = NULL, tax_registration_type = 'Non-registered' WHERE id = $1`,
+      [id]
+    );
     const row = await closeRow(owner, id);
     expect(row.checks.vatPrepared).toBe(false);
     expect(row.issues).not.toContain("VAT return not prepared");

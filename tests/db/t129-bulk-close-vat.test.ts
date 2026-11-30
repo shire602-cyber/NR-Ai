@@ -134,7 +134,10 @@ describe("T-129 bulk close VAT readiness", () => {
   it("a no-TRN standalone company is not applicable, not prepared", async () => {
     const owner = await h.createTenant({ name: "T129 Standalone Firm", firmRole: "firm_owner" });
     const id = await firmClient(owner, "T129 No TRN Standalone");
-    await h.sql(`UPDATE companies SET trn_vat_number = NULL WHERE id = $1`, [id]);
+    await h.sql(
+      `UPDATE companies SET trn_vat_number = NULL, tax_registration_type = 'Non-registered' WHERE id = $1`,
+      [id]
+    );
     const row = await closeRow(owner, id);
     expect(row.checks.vatState).toBe("not_applicable");
     expect(row.checks.vatPrepared).toBe(false);
@@ -148,6 +151,89 @@ describe("T-129 bulk close VAT readiness", () => {
     expect(row.checks.vatState).toBe("not_applicable");
     expect(row.checks.vatPrepared).toBe(false);
     expect(row.readyToClose).toBe(true);
+  });
+
+  it("a no-TRN group member with no group return at all is blocked, not applicable is wrong", async () => {
+    const owner = await h.createTenant({ name: "T129 NoReturn Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "T129 Rep Empty");
+    const member = await firmClient(owner, "T129 NoTrn Empty Member");
+    await h.sql(`UPDATE companies SET trn_vat_number = NULL WHERE id = $1`, [member]);
+    await makeGroup(owner, rep, [member]);
+    const row = await closeRow(owner, member);
+    expect(row.checks.vatState).toBe("not_prepared");
+    expect(row.readyToClose).toBe(false);
+  });
+
+  it("a no-TRN group member with only partial group coverage is blocked", async () => {
+    const owner = await h.createTenant({ name: "T129 Partial Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "T129 Rep Partial");
+    const member = await firmClient(owner, "T129 NoTrn Partial Member");
+    await h.sql(`UPDATE companies SET trn_vat_number = NULL WHERE id = $1`, [member]);
+    const group = await makeGroup(owner, rep, [member]);
+    await groupReturn(owner, rep, group, "2026-07-01", "2026-08-31", "submitted");
+    const row = await closeRow(owner, member);
+    expect(row.checks.vatState).toBe("not_prepared");
+  });
+
+  it("a registered company with no TRN on the row and no return is not prepared", async () => {
+    const owner = await h.createTenant({ name: "T129 NoTrnReg Firm", firmRole: "firm_owner" });
+    const id = await firmClient(owner, "T129 Registered No TRN");
+    await h.sql(
+      `UPDATE companies SET trn_vat_number = NULL, tax_registration_type = 'Standard' WHERE id = $1`,
+      [id]
+    );
+    const row = await closeRow(owner, id);
+    expect(row.checks.vatState).toBe("not_prepared");
+    expect(row.readyToClose).toBe(false);
+  });
+
+  it("a group representative with a null company TRN is judged on its periods", async () => {
+    const owner = await h.createTenant({ name: "T129 RepNull Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "T129 Rep Null TRN");
+    const member = await firmClient(owner, "T129 Member Of Null Rep");
+    await h.sql(`UPDATE companies SET trn_vat_number = NULL WHERE id = $1`, [rep]);
+    const group = await makeGroup(owner, rep, [member]);
+    expect((await closeRow(owner, rep)).checks.vatState).toBe("not_prepared");
+    await groupReturn(owner, rep, group, "2026-07-01", "2026-09-30", "submitted");
+    expect((await closeRow(owner, rep)).checks.vatState).toBe("prepared");
+  });
+
+  it("an unauthorised group row does not lend its stagger", async () => {
+    const owner = await h.createTenant({ name: "T129 Unauth Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "T129 Rep Unauth");
+    const member = await firmClient(owner, "T129 Member Unauth");
+    await h.sql(`UPDATE companies SET vat_period_start_month = 2 WHERE id = $1`, [rep]);
+    const [g] = await h.sql<{ id: string }>(
+      `INSERT INTO vat_groups (representative_company_id, name, group_trn, created_by)
+       VALUES ($1, 'VAT Group', '100000000000029', $2) RETURNING id`,
+      [rep, owner.user.id]
+    );
+    await h.sql("INSERT INTO vat_group_members (group_id, company_id) VALUES ($1, $2), ($1, $3)", [
+      g.id,
+      rep,
+      member,
+    ]);
+    // Own Jul-Sep return exists; the representative's May-Jul stagger must not apply.
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, '2026-07-01', '2026-09-30', '2026-09-30', 'filed', $2)`,
+      [member, owner.user.id]
+    );
+    expect((await closeRow(owner, member)).checks.vatState).toBe("prepared");
+  });
+
+  it("a member that joined mid-period falls back to its own stagger and returns", async () => {
+    const owner = await h.createTenant({ name: "T129 Joined Firm", firmRole: "firm_owner" });
+    const rep = await firmClient(owner, "T129 Rep Joined");
+    const member = await firmClient(owner, "T129 Member Joined");
+    await h.sql(`UPDATE companies SET vat_period_start_month = 2 WHERE id = $1`, [rep]);
+    await makeGroup(owner, rep, [member]);
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, '2026-07-01', '2026-09-30', '2026-09-30', 'filed', $2)`,
+      [member, owner.user.id]
+    );
+    expect((await closeRow(owner, member)).checks.vatState).toBe("prepared");
   });
 
   it("an Annually company keeps the quarterly filing periods (one return per quarter)", async () => {
