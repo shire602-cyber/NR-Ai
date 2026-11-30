@@ -27,6 +27,7 @@ import { unsupportedStatementCopy } from "../helpers/statement-copy.mjs";
 import { fileURLToPath } from "node:url";
 import { chromium, request } from "playwright-core";
 import { waitForRouteText } from "./lib/route-readiness.mjs";
+import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { findBankFeedMention } from "./lib/bank-feed-claims.mjs";
 import { dubaiToday } from "../helpers/dates.mjs";
 
@@ -320,7 +321,7 @@ async function main() {
   });
   page.on("requestfailed", (failed) => {
     const reason = failed.failure()?.errorText;
-    if (failed.url().startsWith(BASE) && reason !== "net::ERR_ABORTED") {
+    if (failed.url().startsWith(BASE) && !isIgnorableRequestFailure(reason)) {
       routeErrors.push(`Network: ${failed.method()} ${cleanPath(failed.url())} (${reason})`);
     }
   });
