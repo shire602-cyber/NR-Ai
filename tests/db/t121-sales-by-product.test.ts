@@ -547,3 +547,58 @@ it("T-147: a foreign credit of a standard-rated line the GL posted to 4060 ties 
   expect(body.rows[0].amountAed).toBe(220.35);
   expect(body.totals.amountAed).toBe(await plRevenue(t));
 });
+
+/** Both rows' credit shares are within one fil of each other and the total ties to the P&L. */
+async function expectEvenCredit(t: Tenant, first: string, second: string) {
+  const body = await report(t);
+  const rows = byName(body);
+  // Each line is 100 x 3.6725 = 367.25 on its own leg; 20 x 3.6725 = 73.45 of credit splits evenly.
+  expect(Math.abs(rows[first].amountAed - rows[second].amountAed)).toBeLessThan(0.0105);
+  expect([rows[first].amountAed, rows[second].amountAed].sort()).toEqual([330.52, 330.53]);
+  expect(body.totals.amountAed).toBe(661.05);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+}
+
+it("T-159: an unnamed line with no centre beside a centre line on the same account spreads the credit by net", async () => {
+  const t = await newTenant();
+  const x = await centre(t, "X");
+  const widget = await goodsProduct(t, "Widget");
+  const gadget = await goodsProduct(t, "Gadget");
+  const id = await issue(
+    t,
+    [
+      line("Widget", 100, 1, { productId: widget, costCenterId: x }),
+      line("Gadget", 100, 1, { productId: gadget }),
+    ],
+    usd
+  );
+  await credit(t, id, [
+    line("Widget", 10, 1, { productId: widget, costCenterId: x }),
+    line("Gadget", 10, 1, { productId: gadget }),
+  ]);
+  await expectEvenCredit(t, "Widget", "Gadget");
+});
+
+it("T-159: a named line beside an unnamed one with no centre does not claim its account's bucket", async () => {
+  const t = await newTenant();
+  const widget = await goodsProduct(t, "Widget");
+  // 4030 is reserved for out-of-scope revenue, so the custom income account uses another code.
+  const [custom] = await h.sql<{ id: string }>(
+    `INSERT INTO accounts (company_id, code, name_en, type, sub_type, is_active)
+     VALUES ($1, '4035', 'Setup income', 'income', 'revenue', true) RETURNING id`,
+    [t.company.id]
+  );
+  const id = await issue(
+    t,
+    [
+      line("Widget", 100, 1, { productId: widget }),
+      line("Setup", 100, 1, { revenueAccountId: custom.id }),
+    ],
+    usd
+  );
+  await credit(t, id, [
+    line("Widget", 10, 1, { productId: widget }),
+    line("Setup", 10, 1, { revenueAccountId: custom.id }),
+  ]);
+  await expectEvenCredit(t, "Widget", "Setup");
+});

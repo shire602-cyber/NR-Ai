@@ -217,11 +217,13 @@ const centreOf = (key: string) => key.slice(0, key.indexOf("|"));
 
 /**
  * Spread a credit note's posted revenue base over its lines. Credit posting reads the stored lines
- * (not the invoice's resolved hints): a line that names an income account draws that account's
- * posted bucket, and unnamed lines share their cost centre's posted total by net (lines with no
- * centre share what is left, so the role total). Per revenue role; when a line or bucket cannot be
- * placed (a remaining-balance credit has no centres, the ledger's role differs from the line's)
- * the role's posted total goes over its lines by net. A posted entry is never replaced by a
+ * (not the invoice's resolved hints) and unnamed lines draw on every same-role leg in their centre
+ * (all legs when they have none), so placement is conservative (`placeShares`): a named line takes
+ * its account's bucket only when no unnamed line shares its centre, unnamed lines share their
+ * centre's posted total only when no unnamed line lacks a centre and no named bucket there was
+ * skipped. Per revenue role; otherwise (and when a line or bucket cannot be placed: a
+ * remaining-balance credit has no centres, the ledger's role differs from the line's) the role's
+ * posted total goes over all its lines by net. A posted entry is never replaced by a
  * recomputed conversion; one that booked no income leaves every line at zero.
  */
 export function spreadPosted(lines: DocLine[], posted: PostedRevenue, net: number[]) {
@@ -266,7 +268,14 @@ export function spreadPosted(lines: DocLine[], posted: PostedRevenue, net: numbe
   }
 }
 
-/** Posted fils with the lines that share them, or null when some line or bucket has no place. */
+/**
+ * Posted fils with the lines that share them, or null when the role's posted total must be spread
+ * over all its lines by net. Credit posting lets an unnamed line draw on every same-role leg in its
+ * cost centre (or every leg when it has none), including legs named lines also claimed, so a
+ * placement is only trusted when no draw can overlap: a named line claims its account's bucket only
+ * if no unnamed line shares its centre, and unnamed lines share a centre's pool only if none of the
+ * role's unnamed lines has no centre and no named bucket there was skipped. Anything else is null.
+ */
 function placeShares(
   lines: DocLine[],
   idx: number[],
@@ -277,29 +286,27 @@ function placeShares(
   const unclaimed = new Map(byBucket);
   const shares: Array<{ fils: number; members: number[] }> = [];
   const named = new Map<string, number[]>();
-  const unnamed: number[] = [];
+  const withCentre = new Map<string, number[]>();
   for (const i of live) {
     const account =
       lines[i].classification.revenueAccountRole === "standard_sales"
         ? (lines[i].namedAccountId ?? "")
         : "";
-    if (!account) {
-      unnamed.push(i);
-      continue;
+    if (account) {
+      const key = bucketKey(centre(i), account);
+      named.set(key, [...(named.get(key) ?? []), i]);
+    } else if (centre(i) === "") {
+      // An unnamed line with no centre draws on every leg: nothing can be placed safely.
+      return null;
+    } else {
+      withCentre.set(centre(i), [...(withCentre.get(centre(i)) ?? []), i]);
     }
-    const key = bucketKey(centre(i), account);
-    if (!byBucket.has(key)) return null;
-    named.set(key, [...(named.get(key) ?? []), i]);
   }
   for (const [key, members] of named) {
+    // Rule 1: an unnamed line in the same centre could also draw on this leg.
+    if (!byBucket.has(key) || withCentre.has(centreOf(key))) return null;
     shares.push({ fils: byBucket.get(key) ?? 0, members });
     unclaimed.delete(key);
-  }
-  const withCentre = new Map<string, number[]>();
-  const noCentre: number[] = [];
-  for (const i of unnamed) {
-    if (centre(i) === "") noCentre.push(i);
-    else withCentre.set(centre(i), [...(withCentre.get(centre(i)) ?? []), i]);
   }
   for (const [cc, members] of withCentre) {
     const keys = [...unclaimed.keys()].filter((k) => centreOf(k) === cc);
@@ -307,12 +314,7 @@ function placeShares(
     shares.push({ fils: sumFils(keys.map((k) => unclaimed.get(k) ?? 0)), members });
     for (const k of keys) unclaimed.delete(k);
   }
-  if (noCentre.length) {
-    shares.push({ fils: sumFils([...unclaimed.values()]), members: noCentre });
-  } else if (unclaimed.size) {
-    return null;
-  }
-  return shares;
+  return unclaimed.size ? null : shares;
 }
 
 /** Base-currency net and VAT per line: as posted for a credit note, else per revenue bucket. */

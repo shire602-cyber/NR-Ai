@@ -74,7 +74,7 @@ describe("spreadPosted", () => {
     const lines = [
       docLine("standard_sales", 100, { costCenterId: "X" }),
       docLine("standard_sales", 100, { costCenterId: "Y" }),
-      docLine("standard_sales", 100, { costCenterId: "Y", accountId: "B" }),
+      docLine("standard_sales", 100, { costCenterId: "Z", accountId: "B" }),
     ];
     const net = [0, 0, 0];
     spreadPosted(
@@ -85,13 +85,82 @@ describe("spreadPosted", () => {
           [
             [bucketKey("X", ""), 50],
             [bucketKey("Y", ""), 70],
-            [bucketKey("Y", "B"), 90],
+            [bucketKey("Z", "B"), 90],
           ],
         ],
       ]),
       net
     );
     expect(net).toEqual([50, 70, 90]);
+  });
+
+  it("a named line sharing its centre with an unnamed one is not claimed: the role total goes by net", () => {
+    // Unnamed credit lines in Y also draw on the named line's leg, so no bucket is trusted.
+    const lines = [
+      docLine("standard_sales", 100, { costCenterId: "Y" }),
+      docLine("standard_sales", 100, { costCenterId: "Y", accountId: "B" }),
+    ];
+    const net = [0, 0];
+    spreadPosted(
+      lines,
+      posted([
+        [
+          "standard_sales",
+          [
+            [bucketKey("Y", ""), 70],
+            [bucketKey("Y", "B"), 90],
+          ],
+        ],
+      ]),
+      net
+    );
+    expect(net).toEqual([80, 80]);
+  });
+
+  it("an unnamed line with no centre beside a centre line spreads the role total by net", () => {
+    const lines = [
+      docLine("standard_sales", 100, { costCenterId: "X" }),
+      docLine("standard_sales", 100),
+    ];
+    const net = [0, 0];
+    spreadPosted(
+      lines,
+      posted([
+        [
+          "standard_sales",
+          [
+            [bucketKey("X", ""), 54],
+            [bucketKey("", ""), 19],
+          ],
+        ],
+      ]),
+      net
+    );
+    expect(net[0] + net[1]).toBe(73);
+    expect(Math.abs(net[0] - net[1])).toBe(1);
+  });
+
+  it("a named line beside an unnamed one with no centre spreads the role total by net", () => {
+    const lines = [
+      docLine("standard_sales", 100),
+      docLine("standard_sales", 100, { accountId: "B" }),
+    ];
+    const net = [0, 0];
+    spreadPosted(
+      lines,
+      posted([
+        [
+          "standard_sales",
+          [
+            [bucketKey("", ""), 19],
+            [bucketKey("", "B"), 54],
+          ],
+        ],
+      ]),
+      net
+    );
+    expect(net[0] + net[1]).toBe(73);
+    expect(Math.abs(net[0] - net[1])).toBe(1);
   });
 
   it("a line naming an account that was not posted sends the role total over the lines by net", () => {
