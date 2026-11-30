@@ -151,7 +151,11 @@ describe("A1 admin pricing: a change reaches every reader, audited, with history
     const admin = await h.createTenant({ name: "A1PriceAudit", isAdmin: true });
     const res = await admin.as.post(
       "/api/admin/pricing",
-      change({ planId: "professional", amountAed: 99 })
+      change({
+        planId: "professional",
+        amountAed: 99,
+        stripePriceId: "price_professional_monthly_v2",
+      })
     );
     expect(res.status, res.text).toBe(201);
     const audit = await h.sql<{ user_id: string; details: string; resource_id: string }>(
@@ -166,7 +170,7 @@ describe("A1 admin pricing: a change reaches every reader, audited, with history
     expect(details.before).toMatchObject({ planId: "professional", source: "default" });
     expect(details.after).toMatchObject({
       amountFils: 9900,
-      stripePriceId: "price_starter_monthly_v2",
+      stripePriceId: "price_professional_monthly_v2",
     });
   });
 
@@ -265,7 +269,10 @@ describe("A1 admin pricing: effective dates and the append-only guarantee", () =
 
   it("plan_prices rejects UPDATE and DELETE at the database", async () => {
     const admin = await h.createTenant({ name: "A1PriceAppendOnly", isAdmin: true });
-    const r = await admin.as.post("/api/admin/pricing", change({ planId: "enterprise" }));
+    const r = await admin.as.post(
+      "/api/admin/pricing",
+      change({ planId: "enterprise", stripePriceId: "price_enterprise_monthly_v2" })
+    );
     expect(r.status, r.text).toBe(201);
     await expect(
       h.sql(`UPDATE plan_prices SET amount_fils = 1 WHERE id = $1`, [r.body.id])
