@@ -7,6 +7,7 @@ import type { Request } from "express";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { db } from "../../db";
+import { storage } from "../../storage";
 import { ecommerceIntegrations, type EcommerceIntegration } from "../../../shared/schema";
 import { getCompanyRole } from "../../middleware/companyRolePolicy";
 import { DomainError } from "../../errors";
@@ -48,16 +49,20 @@ export async function integrationFor(
 ): Promise<EcommerceIntegration> {
   const id = req.params.integrationId;
   const parsed = zUuid.safeParse(id);
-  if (!parsed.success) throw new DomainError("NOT_FOUND", 404, undefined, "Integration not found");
+  if (!parsed.success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const [integration] = await db
     .select()
     .from(ecommerceIntegrations)
     .where(eq(ecommerceIntegrations.id, parsed.data));
-  if (!integration) throw new DomainError("NOT_FOUND", 404, undefined, "Integration not found");
+  if (!integration) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const user = req.user!;
+  // Platform admins and NR firm staff reach only the companies hasCompanyAccess allows (T-130).
+  if (!(await storage.hasCompanyAccess(user.id, integration.companyId, user.firmRole))) {
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+  }
   if (user.isAdmin || isNraFirmRole(user.firmRole)) return integration;
   const role = await getCompanyRole(user.id, integration.companyId);
-  if (!role) throw new DomainError("NOT_FOUND", 404, undefined, "Integration not found");
+  if (!role) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   if (permission && !roleHasAnyPermission(role, [permission])) {
     throw new DomainError("PERMISSION_DENIED", 403, { permission, role });
   }

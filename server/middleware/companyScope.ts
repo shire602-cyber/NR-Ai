@@ -38,3 +38,11 @@ export const requireCompanyScope: RequestHandler = guard((req) => req.params.com
 export const requireCompanyScopeFromQuery: RequestHandler = guard(
   (req) => (req.query as Record<string, unknown> | undefined)?.companyId
 );
+
+/**
+ * Company id from `req.body.companyId`. Runs before strictBody, so it reads the raw body; a missing
+ * or malformed id gets the same 404 (strictBody still validates the body afterwards).
+ */
+export const requireCompanyScopeFromBody: RequestHandler = guard(
+  (req) => (req.body as Record<string, unknown> | undefined)?.companyId
+);

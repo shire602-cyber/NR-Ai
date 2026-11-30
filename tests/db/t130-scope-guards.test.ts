@@ -197,6 +197,17 @@ describe("T-130 company routes behind requirePermission alone are scoped to the 
     const refused = await stranger.as.get(`/api/companies/${clientId}/audit-log`);
     expect(refused.status).toBe(403);
 
+    // The role check still runs after the guard: a viewer member is refused (403), not 404.
+    const viewer = await h.createTenant({ name: "T130Viewer" });
+    await h.sql("INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'viewer')", [
+      clientId,
+      viewer.user.id,
+    ]);
+    const viewerPut = await viewer.as.put(`/api/companies/${clientId}/security/policy`, {
+      requireMfa: "none",
+    });
+    expect(viewerPut.status, viewerPut.text).toBe(403);
+
     // Members with the right role and assigned firm staff are unaffected.
     for (const [label, user] of [
       ["admin member", member],
@@ -207,6 +218,111 @@ describe("T-130 company routes behind requirePermission alone are scoped to the 
         const r = await call(user, c, clientId);
         expect(r.status, `${label} ${c.label}: ${r.text.slice(0, 200)}`).toBe(c.ok);
       }
+    }
+  });
+});
+
+describe("T-130 e-commerce connect / sync / toggle / disconnect are scoped to the caller's access", () => {
+  it("404s an unassigned firm_admin and a platform admin with no writes; assigned staff and members succeed", async () => {
+    const { setEcommerceHttpClient } = await import("../../server/services/ecommerce");
+    setEcommerceHttpClient(async (url) => {
+      if (url.endsWith("/shop.json")) {
+        return { status: 200, body: { shop: { name: "T130 Shop" } }, headers: {} };
+      }
+      return { status: 200, body: { orders: [] }, headers: {} };
+    });
+    try {
+      const owner = await h.createTenant({ name: "T130EOwner", firmRole: "firm_owner" });
+      const created = await owner.as.post("/api/firm/clients", { name: "T130 Shop Client LLC" });
+      expect(created.status, created.text).toBe(201);
+      const clientId = created.body.id as string;
+      const unassigned = await h.createTenant({ name: "T130EFa", firmRole: "firm_admin" });
+      const platformAdmin = await h.createTenant({ name: "T130EPa", isAdmin: true });
+      const member = await h.createTenant({ name: "T130EMember" });
+      await h.sql(
+        "INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'admin')",
+        [clientId, member.user.id]
+      );
+      const assigned = await h.createTenant({ name: "T130EFa2", firmRole: "firm_admin" });
+      const assign = await owner.as.post(`/api/firm/clients/${clientId}/assign-staff`, {
+        staffUserId: assigned.user.id,
+        action: "assign",
+      });
+      expect(assign.status, assign.text).toBe(200);
+      await h.sql("DELETE FROM company_users WHERE company_id = $1 AND user_id = $2", [
+        clientId,
+        assigned.user.id,
+      ]);
+
+      const [integ] = await h.sql<{ id: string }>(
+        `INSERT INTO ecommerce_integrations (company_id, platform, is_active, shop_domain, access_token, connection_status)
+         VALUES ($1, 'shopify', true, 't130.myshopify.com', 'shpat_valid', 'connected') RETURNING id`,
+        [clientId]
+      );
+      const snapshot = async () => ({
+        integrations: await h.sql(
+          "SELECT id, is_active, access_token, connection_status, sync_status FROM ecommerce_integrations WHERE company_id = $1 ORDER BY id",
+          [clientId]
+        ),
+        invoices: (await h.sql("SELECT 1 FROM invoices WHERE company_id = $1", [clientId])).length,
+        txns: (
+          await h.sql("SELECT 1 FROM ecommerce_transactions WHERE company_id = $1", [clientId])
+        ).length,
+      });
+      const connectBody = {
+        companyId: clientId,
+        platform: "shopify",
+        shopDomain: "t130-new",
+        accessToken: "shpat_valid",
+      };
+      const base = `/api/integrations/ecommerce`;
+      const attempts = async (user: Tenant) =>
+        [
+          ["connect", await user.as.post(`${base}/connect`, connectBody)],
+          ["sync", await user.as.post(`${base}/${integ.id}/sync`)],
+          ["toggle", await user.as.patch(`${base}/${integ.id}/toggle`, { isActive: false })],
+          ["disconnect", await user.as.delete(`${base}/${integ.id}`)],
+        ] as const;
+
+      const before = await snapshot();
+      for (const [label, user] of [
+        ["unassigned firm_admin", unassigned],
+        ["platform admin without membership", platformAdmin],
+      ] as const) {
+        const leaked = (await attempts(user))
+          .filter(([, r]) => r.status !== 404)
+          .map(([n, r]) => `${n} -> ${r.status}`);
+        expect(leaked, `${label}: routes that did not answer 404`).toEqual([]);
+        expect(await snapshot(), `${label} wrote nothing`).toEqual(before);
+      }
+      const foreign = await unassigned.as.post(`${base}/${integ.id}/sync`);
+      const missing = await unassigned.as.post(`${base}/${randomUUID()}/sync`);
+      expect({ ...missing.body, requestId: undefined }).toEqual({
+        ...foreign.body,
+        requestId: undefined,
+      });
+
+      for (const [label, user] of [
+        ["assigned firm_admin", assigned],
+        ["admin member", member],
+      ] as const) {
+        const c = await user.as.post(`${base}/connect`, connectBody);
+        expect(c.status, `${label} connect: ${c.text}`).toBe(201);
+        // Disconnect clears credentials, so each actor works on its own connected integration.
+        const [own] = await h.sql<{ id: string }>(
+          `INSERT INTO ecommerce_integrations (company_id, platform, is_active, shop_domain, access_token, connection_status)
+           VALUES ($1, 'shopify', true, 't130-own.myshopify.com', 'shpat_valid', 'connected') RETURNING id`,
+          [clientId]
+        );
+        const sy = await user.as.post(`${base}/${own.id}/sync`);
+        expect(sy.status, `${label} sync: ${sy.text}`).toBe(200);
+        const tg = await user.as.patch(`${base}/${own.id}/toggle`, { isActive: false });
+        expect(tg.status, `${label} toggle: ${tg.text}`).toBe(200);
+        const dc = await user.as.delete(`${base}/${own.id}`);
+        expect(dc.status, `${label} disconnect: ${dc.text}`).toBe(200);
+      }
+    } finally {
+      setEcommerceHttpClient(null);
     }
   });
 });
