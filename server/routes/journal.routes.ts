@@ -797,7 +797,10 @@ export function registerJournalRoutes(app: Express) {
         try {
           await deleteReceiptImage(key);
         } catch (err) {
-          log.warn("journal draft attachment file not removed", { entryId: entry.id, key, err });
+          log.warn(
+            { entryId: entry.id, key, err: (err as Error).message },
+            "journal draft attachment file not removed"
+          );
         }
       }
       await recordAudit({
