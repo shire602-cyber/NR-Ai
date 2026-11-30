@@ -16,9 +16,11 @@
  *      request with no or a bad credential passes through and the route's
  *      own authMiddleware answers 401);
  *   4. loads the caller's company_users role and answers 403
- *      PERMISSION_DENIED when the role lacks the permission, or 403
- *      COMPANY_ACCESS_DENIED when the caller is not a member of a company it
- *      named (URL/body/query). A non-member addressing another tenant's row
+ *      PERMISSION_DENIED when the role lacks the permission. A non-member of a
+ *      company it named (URL/body/query) gets 404 NOT_FOUND "Company not
+ *      found", the same as a missing company; only a non-member with a firm
+ *      link to it (staff of a firm that has it as a client) keeps 403
+ *      COMPANY_ACCESS_DENIED. A non-member addressing another tenant's row
  *      id gets 404 NOT_FOUND, so row ids are no existence oracle.
  *
  * Platform admins and NR firm staff (users.firm_role) are not company
@@ -686,6 +688,40 @@ function deny(
   });
 }
 
+/**
+ * A caller with no membership in the named company. Tenancy: a company the caller has no link to
+ * is a 404 "Company not found", exactly like a missing one (never a 403). An actor with a real
+ * firm link to it (staff of the firm that has it as a client, e.g. external practice staff not
+ * yet granted a company role) keeps the 403, as firm routes do (denyClientAccess).
+ */
+async function denyNonMember(
+  res: Response,
+  user: ScopedCompanyActor,
+  companyId: string,
+  details: Record<string, unknown>
+): Promise<void> {
+  if (!(await isFirmClientOf(user, companyId))) {
+    throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
+  }
+  deny(res, "COMPANY_ACCESS_DENIED", details);
+}
+
+/**
+ * In-route membership check for handlers that still guard themselves. Same tenancy rule as the
+ * central policy: no access and no firm link is a 404 "Company not found"; a firm-linked actor
+ * who is not allowed in (unassigned staff of the owning firm) keeps 403.
+ */
+export async function assertCompanyReachable(
+  user: ScopedCompanyActor,
+  companyId: string
+): Promise<void> {
+  if (await storage.hasCompanyAccess(user.id, companyId, user.firmRole)) return;
+  if (!(await isFirmClientOf(user, companyId))) {
+    throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
+  }
+  throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+}
+
 // ─── Central middleware ──────────────────────────────────────────────────
 
 export async function companyRolePolicy(
@@ -746,7 +782,8 @@ export async function companyRolePolicy(
       // Keep tenant-scoped resources and appointment writes behind the same 404 boundary.
       throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
     }
-    deny(res, role ? "PERMISSION_DENIED" : "COMPANY_ACCESS_DENIED", details);
+    if (!role) await denyNonMember(res, user, companyId, details);
+    else deny(res, "PERMISSION_DENIED", details);
   } catch (err) {
     if (res.writableEnded || res.destroyed) return;
     if (mode === "report" && isUnresolvedTarget(err)) {
@@ -786,7 +823,7 @@ export function requirePermission(...permissions: [Permission, ...Permission[]])
       }
       if (bypassesCompanyRoles(req.user)) return next();
       const role = await getCompanyRole(req.user.id, companyId);
-      if (!role) return deny(res, "COMPANY_ACCESS_DENIED", { companyId });
+      if (!role) return denyNonMember(res, req.user, companyId, { companyId });
       if (!roleHasAnyPermission(role, permissions)) {
         return deny(res, "PERMISSION_DENIED", { permission: permissions[0], permissions, role });
       }

@@ -263,12 +263,12 @@ describe("R01-02 central permission policy", () => {
     expect(r2.body.details.permission).toBe("ledger.post");
   });
 
-  it("R01-02: a non-member naming another company is refused centrally", async () => {
+  it("R01-02: a non-member naming another company is refused centrally (404, T-156)", async () => {
     const a = await h.createTenant({ name: "NonMemberA" });
     const b = await h.createSecondTenant({ name: "NonMemberB" });
     const r = await b.as.put(`/api/companies/${a.company.id}`, { name: "x" });
-    expect(r.status).toBe(403);
-    expect(r.body.code).toBe("COMPANY_ACCESS_DENIED");
+    expect(r.status).toBe(404);
+    expect(r.body.message).toBe("Company not found");
   });
 
   it("RBAC_ENFORCE=report logs instead of denying (staged rollout)", async () => {

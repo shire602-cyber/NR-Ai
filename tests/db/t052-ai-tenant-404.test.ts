@@ -1,7 +1,7 @@
 /**
  * T-052: AI routes on the real app. Another tenant's classification id answers exactly like a
  * nonexistent one (no row-existence oracle) and nothing is written; a non-member naming a
- * company gets the documented 403 COMPANY_ACCESS_DENIED from companyRolePolicy, which answers
+ * company gets 404 "Company not found" from companyRolePolicy (T-156), which answers
  * before the AI handlers (docs/platform-rules.md).
  */
 import { randomUUID } from "node:crypto";
@@ -37,11 +37,11 @@ describe("T-052 AI tenancy on the real app", () => {
     expect(await snapshotRow(h.sql, "transaction_classifications", id)).toBe(before);
   });
 
-  it("POST /api/ask naming another tenant's company is the documented 403", async () => {
+  it("POST /api/ask naming another tenant's company is a 404 Company not found", async () => {
     const a = await h.createTenant({ name: "T052C" });
     const b = await h.createSecondTenant({ name: "T052D" });
     const r = await b.as.post("/api/ask", { companyId: a.company.id, message: "hi" });
-    expect(r.status, r.text).toBe(403);
-    expect(r.body.code).toBe("COMPANY_ACCESS_DENIED");
+    expect(r.status, r.text).toBe(404);
+    expect(r.body.message).toBe("Company not found");
   });
 });

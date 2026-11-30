@@ -27,6 +27,7 @@ import { storage } from "../storage";
 import { getInvoiceBalances } from "../services/invoice-balances";
 import type { InvoiceBalanceFields } from "../../shared/invoice-balance";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
+import { assertCompanyReachable } from "../middleware/companyRolePolicy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
@@ -143,9 +144,7 @@ function validated<T>(req: Request): T {
 }
 
 async function assertCompanyAccess(req: Request, companyId: string): Promise<void> {
-  if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-  }
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 const toDate = (iso: string) => new Date(`${iso}T00:00:00.000Z`);

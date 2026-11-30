@@ -192,10 +192,11 @@ describe("T-130 company routes behind requirePermission alone are scoped to the 
       }
     }
 
-    // A regular non-member is refused by the global company policy before route code (out of scope).
+    // A regular non-member is answered 404 "Company not found" by the global policy (T-156).
     const stranger = await h.createTenant({ name: "T130Stranger" });
     const refused = await stranger.as.get(`/api/companies/${clientId}/audit-log`);
-    expect(refused.status).toBe(403);
+    expect(refused.status).toBe(404);
+    expect(refused.body.message).toBe("Company not found");
 
     // The role check still runs after the guard: a viewer member is refused (403), not 404.
     const viewer = await h.createTenant({ name: "T130Viewer" });

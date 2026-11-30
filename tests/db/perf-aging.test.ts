@@ -315,8 +315,8 @@ describe("PERF-AGING aging output is unchanged", () => {
       const denied = await a.as.get(
         `/api/${segment}/${b.company.id}/bills/aging?companyId=${a.company.id}`
       );
-      expect(denied.status).toBe(403);
-      expect(denied.body.code).toBe("COMPANY_ACCESS_DENIED");
+      expect(denied.status).toBe(404);
+      expect(denied.body.message).toBe("Company not found");
     }
   );
 

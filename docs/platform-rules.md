@@ -116,8 +116,10 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
 - Company roles are enforced centrally by `server/middleware/companyRolePolicy.ts`
   (`POLICY_RULES`, permissions in `shared/permissions.ts`), mounted on `/api` before every route
   module. Unlisted company-scoped requests need `reports.read` (reads) or `documents.write`
-  (mutations); non-members naming a company get 403 `COMPANY_ACCESS_DENIED`, non-members
-  addressing another tenant's row id get 404. Add a rule for new sensitive routes and add new
+  (mutations); non-members naming a company get 404 "Company not found" (same as a missing
+  company; only a non-member with a firm link to it, such as external practice staff on their own
+  firm's client, keeps 403 `COMPANY_ACCESS_DENIED`), non-members addressing another tenant's row
+  id get 404; a member whose role lacks the permission gets 403 `PERMISSION_DENIED`. Add a rule for new sensitive routes and add new
   row-id path prefixes to `RESOURCES`. `RBAC_ENFORCE=enforce` (default) | `report` | `off`; fix
   test fixtures by giving users the right `company_users.role`, never by turning enforcement off.
 - Status and transition routes need the permission of what they do, not just `documents.write`:
