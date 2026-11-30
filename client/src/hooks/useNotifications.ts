@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import type { Socket } from "socket.io-client";
 import { getAuthHeaders, refreshSession } from "@/lib/auth";
 import { API_BASE_URL, apiUrl } from "@/lib/api";
+import { withCsrfHeader } from "@/lib/csrf";
 import { useCurrentUser } from "./useCurrentUser";
 
 export interface AppNotification {
@@ -39,7 +40,7 @@ export function useNotifications(): UseNotificationsReturn {
   const fetchNotifications = useCallback(async () => {
     try {
       const res = await fetch(apiUrl("/api/notifications"), {
-        headers: getAuthHeaders(),
+        headers: await withCsrfHeader("PATCH", getAuthHeaders()),
         credentials: "include",
       });
       if (!res.ok) return;
@@ -128,7 +129,7 @@ export function useNotifications(): UseNotificationsReturn {
     try {
       const res = await fetch(apiUrl(`/api/notifications/${id}/read`), {
         method: "PATCH",
-        headers: getAuthHeaders(),
+        headers: await withCsrfHeader("POST", getAuthHeaders()),
         credentials: "include",
       });
       if (!res.ok) return;
@@ -143,7 +144,7 @@ export function useNotifications(): UseNotificationsReturn {
     try {
       const res = await fetch(apiUrl("/api/notifications/read-all"), {
         method: "POST",
-        headers: getAuthHeaders(),
+        headers: await withCsrfHeader("POST", getAuthHeaders()),
         credentials: "include",
       });
       if (!res.ok) return;
