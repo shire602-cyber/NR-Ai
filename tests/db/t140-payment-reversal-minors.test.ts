@@ -311,6 +311,29 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
     expect((await paymentRows(invoiceId)).some((r) => r.method === "payment_reversal")).toBe(false);
   }, 300_000);
 
+  /** Every ledger and settlement row the void could touch, whole rows (so any change shows). */
+  const fullSnapshot = async (t: Tenant, invoiceId: string) => ({
+    entries: await h.sql(
+      `SELECT to_jsonb(je) AS r FROM journal_entries je WHERE je.company_id = $1 ORDER BY je.id`,
+      [t.company.id]
+    ),
+    lines: await h.sql(
+      `SELECT to_jsonb(jl) AS r FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
+        WHERE je.company_id = $1 ORDER BY jl.id`,
+      [t.company.id]
+    ),
+    invoice: await h.sql(`SELECT to_jsonb(i) AS r FROM invoices i WHERE i.id = $1`, [invoiceId]),
+    payments: await h.sql(
+      `SELECT to_jsonb(p) AS r FROM invoice_payments p WHERE p.invoice_id = $1 ORDER BY p.id`,
+      [invoiceId]
+    ),
+    claims: await h.sql(
+      `SELECT to_jsonb(c) AS r FROM bad_debt_relief_claims c WHERE c.company_id = $1 ORDER BY c.id`,
+      [t.company.id]
+    ),
+  });
+
   /** Lock every day through today (a hard or soft "through" lock). */
   async function lockThroughToday(t: Tenant, lockType: "hard" | "soft") {
     const { lockPeriod } = await import("../../server/services/month-end.service");
@@ -321,17 +344,12 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
     const { t, invoiceId, paymentId } = await reliefSetup(D.paid);
     await reverseElsewhere(t, paymentId, D.glReversed);
     await lockThroughToday(t, "hard");
-    const entries = () =>
-      h.sql(
-        `SELECT id, status, reversed_by_entry_id FROM journal_entries WHERE company_id = $1 ORDER BY id`,
-        [t.company.id]
-      );
-    const before = { entries: await entries(), payments: await paymentRows(invoiceId) };
+    const before = await fullSnapshot(t, invoiceId);
     await expect(voidPayment(t, paymentId)).rejects.toMatchObject({
       code: "RELIEF_UNDO_NO_OPEN_DAY",
       httpStatus: 409,
     });
-    expect({ entries: await entries(), payments: await paymentRows(invoiceId) }).toEqual(before);
+    expect(await fullSnapshot(t, invoiceId)).toEqual(before);
   }, 300_000);
 
   it("a soft lock covering today: refused with PERIOD_SOFT_LOCKED (canOverride) without a reason, posts on today with one", async () => {
@@ -344,6 +362,7 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
         header: (n: string) => (n.toLowerCase() === "x-period-lock-reason" ? reason : undefined),
         user: { id: t.user.id },
       }) as never;
+    const before = await fullSnapshot(t, invoiceId);
     const refused = await withPeriodLockRequest(asCloser(), () => voidPayment(t, paymentId)).catch(
       (e) => e
     );
@@ -352,6 +371,7 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
     expect(refused.details).toMatchObject({ canOverride: true });
     expect((await paymentRows(invoiceId)).some((r) => r.method === "payment_reversal")).toBe(false);
     expect(await recoveryReversalDates(t)).toEqual([]);
+    expect(await fullSnapshot(t, invoiceId)).toEqual(before);
 
     const out = await withPeriodLockRequest(asCloser(encodeURIComponent("Customer bounced")), () =>
       voidPayment(t, paymentId)
