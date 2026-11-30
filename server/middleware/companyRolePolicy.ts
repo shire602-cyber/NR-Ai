@@ -465,7 +465,6 @@ const RESOURCES: Record<string, string> = {
   "compliance-tasks": "SELECT company_id FROM compliance_tasks WHERE id = $1",
   documents: "SELECT company_id FROM documents WHERE id = $1",
   "tax-returns-archive": "SELECT company_id FROM tax_return_archive WHERE id = $1",
-  "journal-templates": "SELECT company_id FROM journal_templates WHERE id = $1",
 };
 
 /** Deeper resource shapes: [path prefix segments, SQL]. The id follows the prefix. */
