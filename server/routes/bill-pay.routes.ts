@@ -10,6 +10,7 @@ import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -1018,6 +1019,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/bills/payment-batch",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("payments.release"),
     strictBody(batchPaymentExportSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -1152,6 +1154,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/debit-notes",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("ledger.post", "documents.approve"),
     strictBody(debitNoteCreateSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -1174,6 +1177,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/debit-notes/:debitNoteId/apply",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("ledger.post", "documents.approve", "payments.release"),
     strictBody(applyCreditSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -1197,6 +1201,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/debit-notes/:debitNoteId/void",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("ledger.post"),
     strictBody(debitNoteVoidSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -1233,6 +1238,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/vendor-prepayments",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("payments.release"),
     strictBody(prepaymentCreateSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -1260,6 +1266,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/vendor-prepayments/:prepaymentId/apply",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("payments.release"),
     strictBody(applyCreditSchema),
     asyncHandler(async (req: Request, res: Response) => {

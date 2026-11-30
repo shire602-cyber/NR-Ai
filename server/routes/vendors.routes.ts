@@ -6,6 +6,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { storage } from "../storage";
@@ -199,6 +200,7 @@ export function registerVendorRoutes(app: Express) {
     "/api/companies/:companyId/approval-rules",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     strictBody(approvalRuleCreateSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -217,6 +219,7 @@ export function registerVendorRoutes(app: Express) {
     "/api/companies/:companyId/approval-rules/:ruleId",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, ruleId } = req.params;
@@ -239,6 +242,7 @@ export function registerVendorRoutes(app: Express) {
     "/api/companies/:companyId/approval-settings",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     strictBody(approvalSettingsSchema),
     asyncHandler(async (req: Request, res: Response) => {

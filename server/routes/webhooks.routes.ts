@@ -15,6 +15,7 @@ import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { requireFeature } from "../middleware/featureGate";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
 import { validateOutboundUrl } from "../services/url-guard";
@@ -129,6 +130,7 @@ export function registerWebhookRoutes(app: Express) {
     "/api/companies/:companyId/webhooks",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     requireFeature("webhooks"),
     asyncHandler(async (req: Request, res: Response) => {
@@ -144,6 +146,7 @@ export function registerWebhookRoutes(app: Express) {
     "/api/companies/:companyId/webhooks",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     requireFeature("webhooks"),
     strictBody(createEndpointBody),
