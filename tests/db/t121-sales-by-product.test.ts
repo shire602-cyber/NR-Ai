@@ -2,7 +2,7 @@
 // document discounts), credit notes netted against the same product, VAT equal to the document
 // headers (and the VAT 201), and a total that ties to P&L revenue for the period.
 import { expect, it } from "vitest";
-import { useHarness, type Tenant } from "./harness";
+import { accountByCode, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 const date = "2026-02-10";
@@ -188,6 +188,7 @@ it("T-121: a multi-line USD invoice and its credit note tie to P&L at the posted
   expect(await plRevenue(t)).toBe(7.35);
   await credit(t, id, [line("Beta", 1, 1)]);
   const body = await report(t);
+  expect(Object.keys(byName(body)).sort()).toEqual(["Alpha", "Beta"]);
   expect(body.totals.amountAed).toBe(await plRevenue(t));
 });
 
@@ -212,6 +213,14 @@ it("T-121: reverse-charge, zero-rated, exempt, margin and legacy NULL-net lines 
   );
   const body = await report(t);
   const rows = byName(body);
+  expect(Object.keys(rows).sort()).toEqual([
+    "Exempt",
+    "Export",
+    "Gold",
+    "Legacy",
+    "Local",
+    "Used car",
+  ]);
   expect(rows.Local.vatAed).toBe(5);
   expect(rows.Export.vatAed).toBe(0);
   expect(rows.Exempt.vatAed).toBe(0);
@@ -242,6 +251,7 @@ it("T-121: a USD partial credit then a remaining credit end every row and the to
   await credit(t, id, [line("Alpha", 1, 1)]);
   await credit(t, id);
   const body = await report(t);
+  expect(Object.keys(byName(body)).sort()).toEqual(["Alpha", "Beta"]);
   for (const row of body.rows) expect(row.amountAed, row.productService).toBe(0);
   expect(body.totals.amountAed).toBe(0);
   expect(await plRevenue(t)).toBe(0);
@@ -269,6 +279,7 @@ it("T-121: a foreign lines-mode credit spanning two cost centres of one role tie
     line("Beta", 1, 0.5, { costCenterId: b }),
   ]);
   const body = await report(t);
+  expect(Object.keys(byName(body)).sort()).toEqual(["Alpha", "Beta", "Gamma"]);
   expect(body.totals.amountAed).toBe(await plRevenue(t));
 });
 
@@ -319,6 +330,7 @@ async function usdPartialThenRemaining(t: Tenant, ccs: [string | undefined, stri
   await credit(t, id, [line("Alpha", 1, 1, ccs[0] ? { costCenterId: ccs[0] } : {})]);
   await credit(t, id);
   const body = await report(t);
+  expect(Object.keys(byName(body)).sort()).toEqual(["Alpha", "Beta"]);
   for (const row of body.rows) expect(row.amountAed, row.productService).toBe(0);
   expect(body.totals.amountAed).toBe(0);
   expect(await plRevenue(t)).toBe(0);
@@ -344,4 +356,59 @@ it("T-146: credits of a document left out for a missing rate are left out too", 
   const body = await report(t);
   expect(body.rows).toEqual([]);
   expect(body.totals.unconvertedDocumentCount).toBe(2);
+});
+
+const usd = { currency: "USD", exchangeRate: 3.6725 };
+
+it("T-147: a posted foreign credit that booked no income nets nothing, never a recomputed conversion", async () => {
+  const t = await newTenant();
+  const id = await issue(t, [line("Alpha", 1, 1), line("Beta", 1, 1)], usd);
+  const cn = await credit(t, id, [line("Alpha", 1, 1)]);
+  // Move the credit's revenue legs off the income accounts: the entry stays posted, with no income.
+  await h.sql(
+    `UPDATE journal_lines SET account_id = (
+       SELECT id FROM accounts WHERE company_id = $1 AND type <> 'income' LIMIT 1)
+      WHERE entry_id IN (SELECT id FROM journal_entries
+                          WHERE company_id = $1 AND source = 'invoice' AND source_id = $2)
+        AND account_id IN (SELECT id FROM accounts WHERE company_id = $1 AND type = 'income')`,
+    [t.company.id, cn.id]
+  );
+  const body = await report(t);
+  expect(Object.keys(byName(body)).sort()).toEqual(["Alpha", "Beta"]);
+  expect(body.totals.amountAed).toBe(7.35);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
+});
+
+it("T-147: a credit left out for a missing rate takes nothing off the lines a remaining credit spreads over", async () => {
+  const t = await newTenant();
+  const id = await issue(t, [line("Alpha", 1, 1), line("Beta", 1, 1)], usd);
+  const partial = await credit(t, id, [line("Alpha", 1, 1)]);
+  await credit(t, id);
+  await h.sql(`UPDATE invoices SET exchange_rate = 0 WHERE id = $1`, [partial.id]);
+  const body = await report(t);
+  const rows = byName(body);
+  expect(Object.keys(rows).sort()).toEqual(["Alpha", "Beta"]);
+  expect(body.totals.unconvertedDocumentCount).toBe(1);
+  // The left-out credit leaves both lines uncredited, so the remaining credit splits evenly.
+  expect(Math.abs(rows.Alpha.amountAed - rows.Beta.amountAed)).toBeLessThanOrEqual(0.02);
+  expect(rows.Alpha.amountAed).toBeGreaterThan(1.8);
+});
+
+it("T-147: a foreign credit of a standard-rated line the GL posted to 4060 ties to P&L", async () => {
+  const t = await newTenant();
+  // A 5% line whose income account is overridden to 4060: its role is standard, the ledger's is 4060.
+  const acc = (await accountByCode(t, "4060")).id;
+  const id = await issue(t, [line("Export", 1, 100, { revenueAccountId: acc })], usd);
+  await credit(t, id, [line("Export", 1, 40, { revenueAccountId: acc })]);
+  const posted = await h.sql<{ code: string }>(
+    `SELECT DISTINCT a.code FROM journal_entries je
+       JOIN journal_lines jl ON jl.entry_id = je.id JOIN accounts a ON a.id = jl.account_id
+      WHERE je.company_id = $1 AND je.source = 'invoice' AND a.type = 'income'`,
+    [t.company.id]
+  );
+  expect(posted.map((r) => r.code)).toEqual(["4060"]);
+  const body = await report(t);
+  expect(Object.keys(byName(body))).toEqual(["Export"]);
+  expect(body.rows[0].amountAed).toBe(220.35);
+  expect(body.totals.amountAed).toBe(await plRevenue(t));
 });

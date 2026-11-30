@@ -56,6 +56,7 @@ import {
 import { allocate, fromFils, mulRate, RATE_DECIMALS, sumFils, toFils } from "../../shared/money";
 import {
   REVENUE_ACCOUNT_CODES,
+  revenueRoleForCode,
   type RevenueAccountRole,
   type SupplyType,
 } from "../../shared/vat-classification";
@@ -1117,17 +1118,8 @@ export function creditBucketBaseAmounts(
   return rounded;
 }
 
-/**
- * Revenue role of a posted revenue account code: the reserved split accounts map to their
- * role, every other income account (4010/4020 or a line's linked account) is standard sales.
- * Shared by the credit-note reversal and the VAT engine's posted-net read.
- */
-export function revenueRoleForCode(code: string): RevenueAccountRole {
-  if (code === REVENUE_ACCOUNT_CODES.zero_rated_sales) return "zero_rated_sales";
-  if (code === REVENUE_ACCOUNT_CODES.exempt_sales) return "exempt_sales";
-  if (code === REVENUE_ACCOUNT_CODES.out_of_scope_revenue) return "out_of_scope_revenue";
-  return "standard_sales";
-}
+// The code-to-role map lives in shared/vat-classification.ts; re-exported for existing callers.
+export { revenueRoleForCode };
 
 /** A credit bucket of `role` may draw on `leg` when the leg carries that role. */
 function legCarriesRole(leg: OriginalLeg, role: RevenueAccountRole): boolean {

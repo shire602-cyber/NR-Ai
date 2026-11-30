@@ -806,3 +806,48 @@ describe("E1: the downloaded XLSX", () => {
     expect(wb.worksheets[1].getRow(2).getCell(2).value).toBe("1 Jul – 30 Sep 2026");
   });
 });
+
+describe("T-147: Sales by Product export with unconverted documents", () => {
+  const report = (unconvertedDocumentCount: number) => ({
+    productServiceRows: [
+      {
+        productService: "Laptop Pro",
+        invoiceCount: 3,
+        lineCount: 3,
+        quantity: 3,
+        amountAed: 1500,
+        vatAed: 75,
+        averageUnitPriceAed: 500,
+        supplyTypes: ["standard_rated"],
+      },
+    ],
+    productServiceTotals: { unconvertedDocumentCount },
+  });
+  const salesSheet = (sheets: ExportData[]) =>
+    sheets.find((s) => s.columns.some((c) => c.key === "productService"))!;
+
+  it("puts the excluded count in the label text, in the user's language, not in Invoices", async () => {
+    for (const locale of ["en", "ar"] as const) {
+      setLocale(locale);
+      const sheets = await localizeExportSheets(prepareInvoiceStatusForExport(report(2)));
+      const rows = salesSheet(sheets).rows as Array<Record<string, unknown>>;
+      expect(rows).toHaveLength(2);
+      const note = rows[1];
+      expect(String(note.productService)).toBe(
+        locale === "ar"
+          ? "جزئي: استُبعد 2 مستند(ات) بلا سعر صرف من هذا التقرير."
+          : "Partial: 2 document(s) without an exchange rate are excluded from this report."
+      );
+      expect(note.invoiceCount).toBeUndefined();
+      // The product row keeps its own invoice count.
+      expect(rows[0].invoiceCount).toBe(3);
+    }
+    setLocale("en");
+  });
+
+  it("adds no note row when no document was excluded", () => {
+    setLocale("en");
+    const rows = salesSheet(prepareInvoiceStatusForExport(report(0))).rows;
+    expect(rows).toHaveLength(1);
+  });
+});
