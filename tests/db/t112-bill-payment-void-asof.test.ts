@@ -440,5 +440,59 @@ describe("T-150 FX account creation while applying a debit note", () => {
       [t.company.id]
     );
     expect(Number(n.n)).toBe(2);
+    // Both applications booked their FX loss on the one shared 5140, each with its own journal.
+    expect(await netFils(t, "5140")).toBe(2200);
+    const [je] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM journal_entries
+        WHERE company_id = $1 AND source = 'bill_credit_fx' AND status = 'posted'`,
+      [t.company.id]
+    );
+    expect(Number(je.n)).toBe(2);
+  });
+
+  it("concurrent first creation through the non-transaction path returns one shared account", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    const t = await h.createTenant();
+    await h.sql(`DELETE FROM accounts WHERE company_id = $1 AND code = '5140'`, [t.company.id]);
+    const { ensureAccountByCode } = await import("../../server/services/bill-posting.service");
+    const got = await Promise.all(
+      Array.from({ length: 4 }, () => ensureAccountByCode(t.company.id, "5140"))
+    );
+    expect(new Set(got.map((a) => a.id)).size).toBe(1);
+    const [n] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM accounts WHERE company_id = $1 AND code = '5140'`,
+      [t.company.id]
+    );
+    expect(Number(n.n)).toBe(1);
+  });
+});
+
+/**
+ * T-158: applying a vendor prepayment resolves the FX accounts only when there is an exchange
+ * difference to book, so an archived 4090 / 5140 does not block an AED-only application.
+ */
+describe("T-158 AED-only prepayment application with archived FX accounts", () => {
+  it("applies in full and posts no FX line", async () => {
+    const t = await h.createTenant();
+    const billId = await approvedBill(t, "T158-ARCH");
+    await h.sql(
+      `UPDATE accounts SET is_archived = true, is_active = false
+        WHERE company_id = $1 AND code IN ('4090', '5140')`,
+      [t.company.id]
+    );
+    const pre = await t.as.post(`/api/companies/${t.company.id}/vendor-prepayments`, {
+      vendor_name: "Void Vendor LLC",
+      payment_date: daysAgo(50),
+      amount: 1000,
+    });
+    expect(pre.status, pre.text).toBe(201);
+    const app = await t.as.post(
+      `/api/companies/${t.company.id}/vendor-prepayments/${pre.body.id}/apply`,
+      { bill_id: billId, amount: 1000, date: daysAgo(40) }
+    );
+    expect(app.status, app.text).toBe(200);
+    expect(await netFils(t, "5140")).toBe(0);
+    expect(await netFils(t, "4090")).toBe(0);
+    await activeApplication(billId, "prepayment");
   });
 });
