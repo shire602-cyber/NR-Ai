@@ -288,6 +288,23 @@ export function firmClientCondition(firmId: string, isNr: boolean): SQL {
   return and(isNull(companies.deletedAt), or(activeLink, legacy)) as SQL;
 }
 
+/**
+ * SQL predicate on `companies`: a live company that is a customer of NR rather than any firm's
+ * client. It has no firm link in force (a revoked or out-of-window link makes a former client a
+ * customer again), is not a firm's own company (company_type 'firm'), and is not a legacy NR
+ * client (company_type 'client' with no link history; those are in the NR client set).
+ */
+export function unlinkedCustomerCondition(): SQL {
+  const inForce = sql`exists (select 1 from firm_client_links fcl where fcl.company_id = ${companies.id} and ${linkInForceSql("fcl")})`;
+  const legacyClient = and(eq(companies.companyType, "client"), noFirmLinkHistory);
+  return and(
+    isNull(companies.deletedAt),
+    ne(companies.companyType, "firm"),
+    not(inForce),
+    not(legacyClient as SQL)
+  ) as SQL;
+}
+
 /** Every client company of the firm (ignores assignments). */
 export async function listFirmClientIds(ctx: Pick<FirmContext, "firmId" | "isNr">) {
   const rows = (await db

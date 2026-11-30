@@ -10,12 +10,13 @@
  */
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { companies, userFeedback } from "../../shared/schema";
 import { authMiddleware } from "../middleware/auth";
 import { getAccessibleCompanyIds, requireNraAccess } from "../middleware/rbac";
 import { NRA_FIRM_ROLES } from "../../shared/access";
+import { unlinkedCustomerCondition } from "../services/firm/scope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -135,32 +136,32 @@ export function registerNajmaHandoffRoutes(app: Express) {
     authMiddleware,
     requireNraAccess(),
     asyncHandler(async (req: Request, res: Response) => {
-      // T-175: firm client companies follow the firm-analytics scope (getAccessibleCompanyIds:
-      // firm_owner all of the firm's clients; firm_admin, preparer and reviewer assigned ones;
-      // null = platform admin without a firm role, every client-type company). Requests from
-      // companies that are not any firm's client (SaaS customers asking NR for help) are an
-      // inbox for firm_owner, firm_admin and platform admin only. A different firm's client
-      // never appears (it has a firm_client_links row or company_type 'client').
+      // T-175: every branch is limited to live (non-deleted) companies.
+      // - Platform admin: requests from every live company (admins pass for every company).
+      // - Firm staff, client companies: the firm-analytics scope (getAccessibleCompanyIds):
+      //   firm_owner all of the firm's clients; firm_admin, preparer and reviewer only assigned
+      //   ones. Another firm's client is hidden from firm staff.
+      // - Firm staff, customer companies (requests sent to NR by SaaS customers, including former
+      //   clients whose link is no longer in force): firm_owner and firm_admin only
+      //   (unlinkedCustomerCondition); preparer and reviewer never see them.
       const { id: userId, firmRole } = req.user!;
-      const accessibleIds = await getAccessibleCompanyIds(
-        userId,
-        firmRole ?? "",
-        req.user?.isAdmin === true
-      );
-      const clientScope: SQL | null =
-        accessibleIds === null
-          ? eq(companies.companyType, "client")
-          : accessibleIds.length === 0
+      let scope: SQL | undefined;
+      if (req.user?.isAdmin === true) {
+        scope = and(isNotNull(companies.id), isNull(companies.deletedAt));
+      } else {
+        const accessibleIds = await getAccessibleCompanyIds(userId, firmRole ?? "", false);
+        const clientScope: SQL | null =
+          accessibleIds === null || accessibleIds.length === 0
             ? null
-            : inArray(userFeedback.companyId, accessibleIds);
-      const seesCustomerInbox =
-        req.user?.isAdmin === true ||
-        (NRA_FIRM_ROLES as readonly string[]).includes(firmRole ?? "");
-      const customerScope: SQL | null = seesCustomerInbox
-        ? sql`(${companies.companyType} <> 'client' and ${companies.deletedAt} is null
-            and not exists (select 1 from firm_client_links fcl where fcl.company_id = ${companies.id}))`
-        : null;
-      const scope = or(...[clientScope, customerScope].filter((c): c is SQL => c !== null));
+            : (and(inArray(userFeedback.companyId, accessibleIds), isNull(companies.deletedAt)) ??
+              null);
+        const customerScope: SQL | null = (NRA_FIRM_ROLES as readonly string[]).includes(
+          firmRole ?? ""
+        )
+          ? unlinkedCustomerCondition()
+          : null;
+        scope = or(...[clientScope, customerScope].filter((c): c is SQL => c !== null));
+      }
       if (!scope) {
         res.json({ items: [] });
         return;
