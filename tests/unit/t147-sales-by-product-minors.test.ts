@@ -117,6 +117,76 @@ describe("spreadPosted", () => {
     expect(net).toEqual([80, 80]);
   });
 
+  it("a named no-centre line and the same account in a centre spread the role total by net", () => {
+    const lines = [
+      docLine("standard_sales", 100, { costCenterId: "X", accountId: "B" }),
+      docLine("standard_sales", 100, { accountId: "B" }),
+    ];
+    const net = [0, 0];
+    spreadPosted(
+      lines,
+      posted([
+        [
+          "standard_sales",
+          [
+            [bucketKey("X", "B"), 54],
+            [bucketKey("", "B"), 19],
+          ],
+        ],
+      ]),
+      net
+    );
+    expect(net[0] + net[1]).toBe(73);
+    expect(Math.abs(net[0] - net[1])).toBe(1);
+  });
+
+  it("a named no-centre line beside an unnamed centre line and the account in that centre spreads by net", () => {
+    const lines = [
+      docLine("standard_sales", 100, { costCenterId: "X" }),
+      docLine("standard_sales", 100, { accountId: "B" }),
+      docLine("standard_sales", 100, { costCenterId: "X", accountId: "B" }),
+    ];
+    const net = [0, 0, 0];
+    spreadPosted(
+      lines,
+      posted([
+        [
+          "standard_sales",
+          [
+            [bucketKey("X", ""), 30],
+            [bucketKey("X", "B"), 60],
+            [bucketKey("", "B"), 30],
+          ],
+        ],
+      ]),
+      net
+    );
+    expect(net).toEqual([40, 40, 40]);
+  });
+
+  it("named lines on the same account in the same scope stay claimed together; other accounts stay apart", () => {
+    const lines = [
+      docLine("standard_sales", 100, { costCenterId: "X", accountId: "B" }),
+      docLine("standard_sales", 300, { costCenterId: "X", accountId: "B" }),
+      docLine("standard_sales", 100, { accountId: "C" }),
+    ];
+    const net = [0, 0, 0];
+    spreadPosted(
+      lines,
+      posted([
+        [
+          "standard_sales",
+          [
+            [bucketKey("X", "B"), 400],
+            [bucketKey("", "C"), 70],
+          ],
+        ],
+      ]),
+      net
+    );
+    expect(net).toEqual([100, 300, 70]);
+  });
+
   it("an unnamed line with no centre beside a centre line spreads the role total by net", () => {
     const lines = [
       docLine("standard_sales", 100, { costCenterId: "X" }),

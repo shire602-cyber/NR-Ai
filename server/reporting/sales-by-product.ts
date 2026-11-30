@@ -274,7 +274,9 @@ export function spreadPosted(lines: DocLine[], posted: PostedRevenue, net: numbe
  * cost centre (or every leg when it has none), including legs named lines also claimed, so a
  * placement is only trusted when no draw can overlap: a named line claims its account's bucket only
  * if no unnamed line shares its centre, and unnamed lines share a centre's pool only if none of the
- * role's unnamed lines has no centre and no named bucket there was skipped. Anything else is null.
+ * role's unnamed lines has no centre and no named bucket there was skipped. A named line with no
+ * centre draws its account's legs in every centre, so it is never claimed when its account also
+ * appears in a centre (on a line or a posted bucket). Anything else is null.
  */
 function placeShares(
   lines: DocLine[],
@@ -305,6 +307,15 @@ function placeShares(
   for (const [key, members] of named) {
     // Rule 1: an unnamed line in the same centre could also draw on this leg.
     if (!byBucket.has(key) || withCentre.has(centreOf(key))) return null;
+    // A named no-centre line also draws its account's legs in every centre: when one account is
+    // posted both with and without a centre, none of its buckets can be told apart.
+    const account = key.slice(key.indexOf("|") + 1);
+    const scopes = new Set(
+      [...byBucket.keys(), ...named.keys()]
+        .filter((k) => k.slice(k.indexOf("|") + 1) === account)
+        .map((k) => centreOf(k) === "")
+    );
+    if (scopes.size > 1) return null;
     shares.push({ fils: byBucket.get(key) ?? 0, members });
     unclaimed.delete(key);
   }

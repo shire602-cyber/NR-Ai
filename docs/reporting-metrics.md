@@ -120,7 +120,8 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   same-role leg in its cost centre (every leg when it has none). A named line takes its account's
   bucket only when no unnamed line shares its centre; unnamed lines in a centre share that
   centre's posted total only when the role has no unnamed no-centre line and no named bucket was
-  skipped; otherwise the role's whole posted total is spread over its lines by net (always tying
+  skipped; a named line with no centre is never claimed when its account also posts in a centre
+  (it draws that account's legs in every centre); otherwise the role's whole posted total is spread over its lines by net (always tying
   to GL). Known limit: invoices
   bucket with the chart and product types as they are now, not at posting time, so a later account
   or product-type change can move a foreign figure by a fil against the ledger.

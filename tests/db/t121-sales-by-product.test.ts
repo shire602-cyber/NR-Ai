@@ -602,3 +602,24 @@ it("T-159: a named line beside an unnamed one with no centre does not claim its 
   ]);
   await expectEvenCredit(t, "Widget", "Setup");
 });
+
+it("T-159: one named account posted in a centre and with no centre spreads the credit by net", async () => {
+  const t = await newTenant();
+  const x = await centre(t, "X");
+  const [custom] = await h.sql<{ id: string }>(
+    `INSERT INTO accounts (company_id, code, name_en, type, sub_type, is_active)
+     VALUES ($1, '4035', 'Setup income', 'income', 'revenue', true) RETURNING id`,
+    [t.company.id]
+  );
+  const named = { revenueAccountId: custom.id };
+  const id = await issue(
+    t,
+    [line("Widget", 100, 1, { ...named, costCenterId: x }), line("Gadget", 100, 1, { ...named })],
+    usd
+  );
+  await credit(t, id, [
+    line("Widget", 10, 1, { ...named, costCenterId: x }),
+    line("Gadget", 10, 1, { ...named }),
+  ]);
+  await expectEvenCredit(t, "Widget", "Gadget");
+});
