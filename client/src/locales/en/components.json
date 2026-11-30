@@ -914,7 +914,7 @@
   "components.srv.valueOps.cfo.revenue": "Revenue for the month was AED {amount}.",
   "components.srv.valueOps.cfo.expenses": "Expenses were AED {expenses}, leaving AED {net} net before owner adjustments.",
   "components.srv.valueOps.cfo.revenueUnknown": "Revenue for the month cannot be stated in AED: this client has no exchange rate to AED.",
-  "components.srv.valueOps.cfo.expensesUnknown": "Expenses for the month cannot be stated in AED: this client has no exchange rate to AED.",
+  "components.srv.valueOps.cfo.expensesUnknown": "Expenses for the month cannot be stated in AED: this client has no exchange rate to AED, or has foreign-currency receipts with no rate.",
   "components.srv.valueOps.cfo.netUnknown": "Expenses were AED {expenses}; net cannot be stated because revenue has no exchange rate to AED.",
   "components.srv.valueOps.cfo.addRate": "Add an exchange rate to AED for this client so revenue and expenses can be stated.",
   "components.srv.valueOps.cfo.receivables": "Open receivables stand at AED {open}, with AED {overdue} overdue.",

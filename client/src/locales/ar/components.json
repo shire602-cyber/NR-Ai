@@ -914,7 +914,7 @@
   "components.srv.valueOps.cfo.revenue": "بلغت الإيرادات هذا الشهر {amount} د.إ.",
   "components.srv.valueOps.cfo.expenses": "بلغت المصروفات {expenses} د.إ، ليبقى صافٍ قدره {net} د.إ قبل تسويات المالك.",
   "components.srv.valueOps.cfo.revenueUnknown": "تعذّر ذكر إيرادات الشهر بالدرهم: لا يوجد سعر صرف إلى الدرهم لهذا العميل.",
-  "components.srv.valueOps.cfo.expensesUnknown": "تعذّر ذكر مصروفات الشهر بالدرهم: لا يوجد سعر صرف إلى الدرهم لهذا العميل.",
+  "components.srv.valueOps.cfo.expensesUnknown": "تعذّر ذكر مصروفات الشهر بالدرهم: لا يوجد سعر صرف إلى الدرهم لهذا العميل، أو توجد إيصالات بعملة أجنبية بلا سعر صرف.",
   "components.srv.valueOps.cfo.netUnknown": "بلغت المصروفات {expenses} د.إ؛ وتعذّر ذكر الصافي لأن الإيرادات ليس لها سعر صرف إلى الدرهم.",
   "components.srv.valueOps.cfo.addRate": "أضف سعر صرف إلى الدرهم لهذا العميل ليمكن ذكر الإيرادات والمصروفات.",
   "components.srv.valueOps.cfo.receivables": "الذمم المدينة المفتوحة {open} د.إ، منها {overdue} د.إ متأخرة.",

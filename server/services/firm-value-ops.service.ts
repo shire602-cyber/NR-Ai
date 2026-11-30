@@ -1547,7 +1547,7 @@ export async function buildClientCfoPack(
       ? "Revenue for the month cannot be stated in AED: this client has no exchange rate to AED."
       : `Revenue for the month was AED ${revenue.toLocaleString("en-AE")}.`,
     expenses === null
-      ? "Expenses for the month cannot be stated in AED: this client has no exchange rate to AED."
+      ? "Expenses for the month cannot be stated in AED: this client has no exchange rate to AED, or has foreign-currency receipts with no rate."
       : net === null
         ? `Expenses were AED ${expenses.toLocaleString("en-AE")}; net cannot be stated because revenue has no exchange rate to AED.`
         : `Expenses were AED ${expenses.toLocaleString("en-AE")}, leaving AED ${net.toLocaleString("en-AE")} net before owner adjustments.`,

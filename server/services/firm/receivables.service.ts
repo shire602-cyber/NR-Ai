@@ -121,7 +121,8 @@ async function windowTotalsAed(
 ): Promise<Map<string, number | null>> {
   const out = new Map<string, number | null>();
   for (const r of raw.values()) {
-    const fils = await toAedFils(r, r.fils);
+    // A foreign receipt with no booking rate is stored at rate 1: unknown, never its face value.
+    const fils = r.unresolvedCount > 0 ? null : await toAedFils(r, r.fils);
     out.set(r.companyId, fils === null ? null : fils / 100);
   }
   return out;
