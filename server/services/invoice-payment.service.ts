@@ -383,7 +383,10 @@ export interface ReverseInvoicePaymentInput {
   paymentId: string;
   actorId: string;
   reason: string;
-  /** Reversal date (default: the kernel's rule, the original date if its period is open). */
+  /**
+   * Reversal date (default: the kernel's rule, the original date if its period is open). Ignored
+   * when the payment's journal is already reversed: the existing reversal fixes the day.
+   */
   date?: string | null;
   /** Run inside the caller's ledger transaction (bank unmatch, compensation). */
   tx?: LedgerTx;
@@ -487,7 +490,7 @@ async function assertLegacyPaymentLink(
  */
 export async function reverseInvoicePayment(
   input: ReverseInvoicePaymentInput
-): Promise<{ reversed: boolean; invoice: Invoice | null }> {
+): Promise<{ reversed: boolean; invoice: Invoice | null; reversalDate?: string }> {
   return withLedgerTx(async (tx) => {
     const where = and(
       eq(invoicePayments.id, input.paymentId),
@@ -725,12 +728,15 @@ export async function reverseInvoicePayment(
         id: payment.id,
       });
       if (has("vat.undoReliefRecoveryOnPayment")) {
-        // The GL reversal already exists and cannot move, so an explicit input.date cannot be
-        // honoured for it: the settlement reversal row already ignores it, and the relief recovery
-        // follows the same day (explicit date or not), keeping both in one VAT period. Refusing a
-        // different date would block a void for a date nothing else in this path honours.
-        const reliefDate = alreadyReversed ? uaeToday(alreadyReversed.reversal.date) : input.date;
-        let paymentReversalDate = reliefDate || uaeToday(payment.date);
+        // The GL reversal already exists and cannot move, so an explicit input.date is ignored
+        // here (the settlement reversal row already ignored it). The relief recovery is undone on
+        // the later of that day and each recovery's own date, so both stay in one VAT period when
+        // they can; where that day is locked or filed the kernel's undated rule applies.
+        const existingReversalDate = alreadyReversed
+          ? uaeToday(alreadyReversed.reversal.date)
+          : undefined;
+        const reliefDate = alreadyReversed ? undefined : input.date;
+        let paymentReversalDate = existingReversalDate || input.date || uaeToday(payment.date);
         if (!input.date && journalToReverse) {
           const originalDate = journalToReverse.date;
           const resolvedDate = await resolveUndatedReversalDate(tx, {
@@ -747,6 +753,7 @@ export async function reverseInvoicePayment(
           actorId: input.actorId,
           reason: input.reason,
           date: reliefDate,
+          reversalFloorDate: existingReversalDate,
           paymentReversalDate,
           tx,
         });
@@ -807,7 +814,11 @@ export async function reverseInvoicePayment(
       await tx.delete(invoicePayments).where(eq(invoicePayments.id, payment.id));
     }
     const updated = await refreshSettlementStatus(tx, invoice.id);
-    return { reversed: true, invoice: (updated as Invoice) ?? null };
+    return {
+      reversed: true,
+      invoice: (updated as Invoice) ?? null,
+      ...(settlementReversal ? { reversalDate: uaeToday(settlementReversal.date) } : {}),
+    };
   }, input.tx);
 }
 

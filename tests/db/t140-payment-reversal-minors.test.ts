@@ -2,20 +2,18 @@
  * T-140: review follow-ups to T-124 (voiding an invoice payment whose journal is already reversed).
  *  - the "existing reversal" must really reverse this payment's journal (kind and link), not just
  *    be some posted, un-reversed entry;
- *  - bad-debt relief recovery undone by the void lands on the day of the existing GL reversal, with
- *    or without an explicit date (the settlement reversal row already does), so both stay in one
- *    VAT period.
+ *  - bad-debt relief recovery undone by the void lands on the later of the existing GL reversal
+ *    day (explicit date or not; the settlement reversal row uses it too) and the recovery's own
+ *    date, or by the kernel's undated rule when that day is locked.
  */
 import { describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
+import { dubaiDaysAgo, dubaiToday } from "../helpers/dates";
 
 const h = useHarness();
 
-const WRITTEN_OFF = "2026-08-18";
-const CLAIMED = "2026-08-20";
 const PAID = "2026-09-01";
 const GL_REVERSED = "2026-09-20";
-const EXPLICIT = "2026-10-10";
 
 async function paidInvoice(t: Tenant, paymentDate: string, amount = 1050) {
   const bank = await accountByCode(t, "1020");
@@ -116,7 +114,19 @@ describe("T-140 existing-reversal identity check", () => {
 });
 
 describe("T-140 relief recovery date when the journal was already reversed", () => {
-  async function reliefSetup() {
+  // Dates come from the clock so the lock and "today" cases hold whenever the suite runs.
+  const D = {
+    invoice: dubaiDaysAgo(420), // relief needs more than six months after supply
+    writtenOff: dubaiDaysAgo(100),
+    claimed: dubaiDaysAgo(95),
+    paid: dubaiDaysAgo(70),
+    glReversed: dubaiDaysAgo(50),
+    explicit: dubaiDaysAgo(30),
+    // A receipt dated before the claim: its recovery is dated at the claim.
+    earlyPaid: dubaiDaysAgo(110),
+  };
+
+  async function reliefSetup(paymentDate: string) {
     const t = await h.createTenant({ name: "T140Relief", planId: "professional" });
     const c = await t.as.post(`/api/companies/${t.company.id}/customer-contacts`, {
       name: "Acme LLC",
@@ -126,7 +136,7 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
     const i = await t.as.post(`/api/companies/${t.company.id}/invoices`, {
       contactId: c.body.id,
       placeOfSupplyEmirate: "dubai",
-      date: "2026-01-10",
+      date: D.invoice,
       lines: [{ description: "Work", quantity: 1, unitPrice: 1000, vatRate: 5 }],
     });
     expect(i.status, i.text).toBe(200);
@@ -134,57 +144,98 @@ describe("T-140 relief recovery date when the journal was already reversed", () 
       200
     );
     const w = await t.as.post(`/api/companies/${t.company.id}/invoices/${i.body.id}/write-off`, {
-      date: WRITTEN_OFF,
+      date: D.writtenOff,
       reason: "Insolvency",
     });
     expect(w.status, w.text).toBe(201);
     const claim = await t.as.post(`/api/companies/${t.company.id}/vat/bad-debt-relief`, {
       invoiceId: i.body.id,
-      claimDate: CLAIMED,
+      claimDate: D.claimed,
       writtenOff: true,
       customerNotified: true,
-      customerNotifiedAt: "2026-08-19",
+      customerNotifiedAt: D.writtenOff,
     });
     expect(claim.status, claim.text).toBe(201);
     const bank = await accountByCode(t, "1020");
     const pay = await t.as.post(`/api/companies/${t.company.id}/invoices/${i.body.id}/payments`, {
       amount: 300,
-      date: PAID,
+      date: paymentDate,
       paymentAccountId: bank.id,
     });
     expect(pay.status, pay.text).toBe(201);
     return { t, invoiceId: i.body.id as string, paymentId: pay.body.payment.id as string };
   }
 
-  const recoveryReversalDates = (t: Tenant) =>
-    h.sql<{ d: string }>(
-      `SELECT to_char(je.date, 'YYYY-MM-DD') AS d
-         FROM journal_entries je
-        WHERE je.company_id = $1 AND je.source = 'vat_bad_debt_relief' AND je.entry_kind = 'reversal'
-        ORDER BY je.date`,
-      [t.company.id]
-    );
+  const recoveryReversalDates = async (t: Tenant) =>
+    (
+      await h.sql<{ d: string }>(
+        `SELECT to_char(je.date, 'YYYY-MM-DD') AS d
+           FROM journal_entries je
+          WHERE je.company_id = $1 AND je.source = 'vat_bad_debt_relief' AND je.entry_kind = 'reversal'
+          ORDER BY je.date`,
+        [t.company.id]
+      )
+    ).map((r) => r.d);
 
   it("an explicit date does not move the recovery away from the existing GL reversal", async () => {
-    const { t, invoiceId, paymentId } = await reliefSetup();
-    await reverseElsewhere(t, paymentId, GL_REVERSED);
-    expect((await voidPayment(t, paymentId, EXPLICIT)).reversed).toBe(true);
+    const { t, invoiceId, paymentId } = await reliefSetup(D.paid);
+    await reverseElsewhere(t, paymentId, D.glReversed);
+    const out = await voidPayment(t, paymentId, D.explicit);
+    expect(out.reversed).toBe(true);
+    expect(out.reversalDate).toBe(D.glReversed);
     const rows = await paymentRows(invoiceId);
-    expect(rows.find((r) => r.method === "payment_reversal")!.d).toBe(GL_REVERSED);
+    expect(rows.find((r) => r.method === "payment_reversal")!.d).toBe(D.glReversed);
     const dates = await recoveryReversalDates(t);
     expect(dates.length).toBeGreaterThan(0);
     // Same day (hence same VAT period) as the settlement reversal row, not the explicit date.
-    expect(dates.map((r) => r.d)).toEqual(dates.map(() => GL_REVERSED));
+    expect(dates).toEqual(dates.map(() => D.glReversed));
   }, 300_000);
 
   it("with no date the recovery is undone on the day of the existing GL reversal", async () => {
-    const { t, invoiceId, paymentId } = await reliefSetup();
-    await reverseElsewhere(t, paymentId, GL_REVERSED);
-    expect((await voidPayment(t, paymentId)).reversed).toBe(true);
+    const { t, invoiceId, paymentId } = await reliefSetup(D.paid);
+    await reverseElsewhere(t, paymentId, D.glReversed);
+    const out = await voidPayment(t, paymentId);
+    expect(out.reversed).toBe(true);
+    expect(out.reversalDate).toBe(D.glReversed);
     const rows = await paymentRows(invoiceId);
-    expect(rows.find((r) => r.method === "payment_reversal")!.d).toBe(GL_REVERSED);
+    expect(rows.find((r) => r.method === "payment_reversal")!.d).toBe(D.glReversed);
     const dates = await recoveryReversalDates(t);
     expect(dates.length).toBeGreaterThan(0);
-    expect(dates.map((r) => r.d)).toEqual(dates.map(() => GL_REVERSED));
+    expect(dates).toEqual(dates.map(() => D.glReversed));
+  }, 300_000);
+
+  it("a receipt dated before the claim (recovery dated at the claim, GL reversed on the receipt date) still voids", async () => {
+    const { t, paymentId } = await reliefSetup(D.earlyPaid);
+    const recovery = await h.sql<{ d: string }>(
+      `SELECT to_char(date, 'YYYY-MM-DD') AS d FROM journal_entries
+        WHERE company_id = $1 AND source = 'vat_bad_debt_relief' AND entry_kind <> 'reversal'
+          AND split_part(idempotency_key, ':', 3) = 'recover'`,
+      [t.company.id]
+    );
+    expect(recovery.map((r) => r.d)).toEqual([D.claimed]);
+    await reverseElsewhere(t, paymentId, D.earlyPaid);
+    expect((await voidPayment(t, paymentId)).reversed).toBe(true);
+    // Never before the recovery it reverses.
+    expect(await recoveryReversalDates(t)).toEqual([D.claimed]);
+  }, 300_000);
+
+  it("a GL reversal in a locked period does not block the void; the recovery is undone by the kernel's undated rule", async () => {
+    const { t, invoiceId, paymentId } = await reliefSetup(D.paid);
+    await reverseElsewhere(t, paymentId, D.glReversed);
+    const { lockPeriod } = await import("../../server/services/month-end.service");
+    // Lock everything up to the end of the month of the GL reversal (a past month).
+    const [{ e }] = await h.sql<{ e: string }>(
+      `SELECT to_char(date_trunc('month', $1::date) + interval '1 month - 1 day', 'YYYY-MM-DD') AS e`,
+      [D.glReversed]
+    );
+    expect(e < dubaiToday()).toBe(true);
+    await lockPeriod(t.company.id, e, t.user.id, { lockType: "hard", lockScope: "through" });
+    const out = await voidPayment(t, paymentId);
+    expect(out.reversed).toBe(true);
+    expect((await paymentRows(invoiceId)).some((r) => r.method === "payment_reversal")).toBe(true);
+    // The locked days are skipped: the recovery reversal lands in the open period.
+    const dates = await recoveryReversalDates(t);
+    expect(dates.length).toBeGreaterThan(0);
+    expect(dates.every((d) => d > e)).toBe(true);
   }, 300_000);
 });

@@ -34,6 +34,7 @@ import {
   type LedgerTx,
 } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
+import { getEffectiveLock } from "../services/period-lock.service";
 import {
   assertVatGroupManagers,
   legacyFilingVatGroups,
@@ -898,6 +899,20 @@ async function legacyRecoveryForReceipt(
   return row.id === paymentId ? { date: row.date, vatFils: Number(row.vat_fils) } : null;
 }
 
+/** Floor-based reversal date for one recovery; undefined means the kernel's undated rule. */
+async function floorReversalDate(
+  tx: LedgerTx,
+  companyId: string,
+  floor: string | undefined,
+  recoveryDate: string
+) {
+  if (!floor) return undefined;
+  const date = floor > recoveryDate ? floor : recoveryDate;
+  if (await getEffectiveLock(companyId, date, tx)) return undefined;
+  if (await findFiledVatPeriod(tx, companyId, date)) return undefined;
+  return date;
+}
+
 /** Undo and reconcile VAT in the transaction that removes the receipt. */
 export async function undoReliefRecoveryOnPayment(input: {
   companyId: string;
@@ -906,6 +921,12 @@ export async function undoReliefRecoveryOnPayment(input: {
   actorId: string;
   reason: string;
   date?: string | null;
+  /**
+   * Day of a GL reversal that already exists (undated void). Each recovery is undone on the later
+   * of this day and its own date, unless that day is locked or filed (then the kernel's undated
+   * rule applies, as when no floor is given).
+   */
+  reversalFloorDate?: string;
   paymentReversalDate: string;
   tx: LedgerTx;
 }) {
@@ -939,7 +960,8 @@ export async function undoReliefRecoveryOnPayment(input: {
       [paymentId, companyId, claim.id]
     );
     const { rows: recoveries } = await q.query(
-      `SELECT je.id, ROUND((jl.credit - jl.debit) * 100) AS vat_fils
+      `SELECT je.id, ROUND((jl.credit - jl.debit) * 100) AS vat_fils,
+              ${localDateSql("je.date")}::text AS date
          FROM journal_entries je JOIN journal_lines jl ON jl.entry_id = je.id AND jl.system_vat
         WHERE je.company_id = $1 AND je.source = $2 AND je.source_id = $3
           AND split_part(je.idempotency_key, ':', 3) = 'recover'
@@ -963,7 +985,10 @@ export async function undoReliefRecoveryOnPayment(input: {
     if (!manuallyClosed && claim !== claims[0]) throw badDebtRecoveryReviewRequired(claim.id);
 
     if (legacy) {
-      const date = input.date ?? legacy.date;
+      const date =
+        input.date ??
+        (await floorReversalDate(tx, companyId, input.reversalFloorDate, legacy.date)) ??
+        legacy.date;
       if (date < legacy.date) {
         throw new DomainError("REVERSAL_BEFORE_ORIGINAL", 422, { date, originalDate: legacy.date });
       }
@@ -983,7 +1008,14 @@ export async function undoReliefRecoveryOnPayment(input: {
     for (const recovery of recoveries) {
       const { reversal } = await reverseEntry(
         recovery.id,
-        { date: input.date, reason: input.reason, source: BAD_DEBT_SOURCE, sourceId: claim.id },
+        {
+          date:
+            input.date ??
+            (await floorReversalDate(tx, companyId, input.reversalFloorDate, recovery.date)),
+          reason: input.reason,
+          source: BAD_DEBT_SOURCE,
+          sourceId: claim.id,
+        },
         { actorId, tx, companyId }
       );
       reversedFils += Number(recovery.vat_fils);
