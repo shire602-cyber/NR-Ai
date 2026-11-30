@@ -147,7 +147,7 @@ export function registerEmailIntakeRoutes(app: Express) {
       // firm-wide set is used so a sender mapped to two clients is seen as ambiguous.
       const refs = await listFirmActiveSourceRefs({ firmId: NR_FIRM_ID, isNr: true });
 
-      const summary = await ingestRawMessages({ raw: messages, refs });
+      const summary = await ingestRawMessages({ raw: messages, refs, firmId: NR_FIRM_ID });
       // Email-to-task (S4): one review task per newly stored message.
       const tasks = await createTasksForUntriagedMessages({
         companyIds: [...new Set(refs.map((r) => r.companyId))],

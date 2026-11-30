@@ -25,15 +25,6 @@ const db = vi.hoisted(() => ({
 
 vi.mock("../../server/storage", () => ({
   storage: {
-    listAllActiveEmailSources: vi.fn(async () => [
-      {
-        id: "src-1",
-        companyId: COMPANY,
-        senderEmail: "billing@acme.ae",
-        status: "active",
-        requireDkimPass: true,
-      },
-    ]),
     createEmailIntakeMessage: vi.fn(async (m: any) => {
       const row = { id: `msg-${db.messages.length + 1}`, ...m };
       db.messages.push(row);
