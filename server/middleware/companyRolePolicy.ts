@@ -192,6 +192,12 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "accounts/**", "ledger.post"),
   r("MUT", "companies/*/journal/**", "ledger.post"),
   r("MUT", "journal/**", "ledger.post"),
+  // T-110: templates post to the GL (run, and the scheduler for posted ones).
+  r("MUT", "companies/*/journal-templates/**", "ledger.post"),
+  r("MUT", "journal-templates/**", "ledger.post"),
+  // T-110: the receipt autopilot posts receipts; arming it and its thresholds is a company setting.
+  r("POST", "ai/autopilot/process", "ledger.post"),
+  r("PATCH", "ai/classifier-config", "settings.company"),
   r("POST", "invoices/*/post", "ledger.post"),
   r("PUT", "invoices/*/einvoice/buyer", "documents.write"),
   // Sending an e-invoice through an ASP is an external tax transmission.
@@ -402,6 +408,7 @@ const RESOURCES: Record<string, string> = {
   invoices: "SELECT company_id FROM invoices WHERE id = $1",
   receipts: "SELECT company_id FROM receipts WHERE id = $1",
   journal: "SELECT company_id FROM journal_entries WHERE id = $1",
+  "journal-templates": "SELECT company_id FROM journal_templates WHERE id = $1",
   products: "SELECT company_id FROM products WHERE id = $1",
   employees: "SELECT company_id FROM employees WHERE id = $1",
   "payroll-runs": "SELECT company_id FROM payroll_runs WHERE id = $1",
