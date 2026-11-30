@@ -82,9 +82,11 @@ export function readNetTotalFils(lines: string[]): number | null {
 export function readPaidCandidatesFils(lines: string[]): number[] {
   const tenders: number[] = [];
   let change: number | null = null;
+  let hasChange = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (CHANGE_LABEL.test(line)) {
+      hasChange = true;
       if (change === null) change = labelledAmountFils(line, CHANGE_LABEL, lines[i + 1]);
       continue;
     }
@@ -93,6 +95,9 @@ export function readPaidCandidatesFils(lines: string[]): number[] {
     if (fils !== null && fils > 0) tenders.push(fils);
   }
   if (tenders.length === 0) return [];
+  // A Change line whose figure cannot be read (negative, odd format): the amount paid is unknown,
+  // and the raw tenders (what was handed over) must not stand in for it.
+  if (hasChange && change === null) return [];
   const sum = tenders.reduce((a, b) => a + b, 0);
   // "Change 0.00" means the first tender already covered the total: no figure is derived.
   if (change !== null && change > 0) return sum - change > 0 ? [sum - change] : [];

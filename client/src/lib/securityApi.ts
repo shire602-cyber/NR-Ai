@@ -83,6 +83,7 @@ declare global {
         el: HTMLElement,
         opts: {
           sitekey: string;
+          language?: string;
           callback: (token: string) => void;
           "expired-callback"?: () => void;
         }

@@ -123,6 +123,8 @@ const DATA_ALLOW = [
   "Unassigned Preparer",
   "Firm Owner",
   "Audit Client",
+  // Left by the earlier crawls on the shared CI database (core-flows names its clients this way).
+  "E2E Client",
   "Desert Rose Catering",
   "FZ-LLC",
   "Omar Haddad",
@@ -396,7 +398,10 @@ async function openScreen(ctx, url, opts) {
       const r = await axe.run(document, { runOnly: ["wcag2a", "wcag2aa"] });
       return r.violations
         .filter((v) => v.impact === "serious" || v.impact === "critical")
-        .map((v) => `${v.id}:${v.nodes.length}`);
+        .map(
+          (v) =>
+            `${v.id}:${v.nodes.length} ${v.nodes[0]?.target?.join(" ")} ${(v.nodes[0]?.any?.[0]?.message ?? "").slice(0, 160)}`
+        );
     });
     check(violations.length === 0, `${opts.name}: axe serious/critical`, violations);
   }

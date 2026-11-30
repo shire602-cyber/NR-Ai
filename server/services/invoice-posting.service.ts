@@ -844,11 +844,26 @@ export async function voidInvoice(
   companyId: string,
   userId: string,
   target: "void" | "cancelled",
-  reason?: string
+  reason?: string,
+  opts: { freeNumber?: boolean } = {}
 ): Promise<{ invoice: Invoice; reversedEntryIds: string[] }> {
-  return withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, async (tx) => {
+  let renamed: { from: string; to: string } | null = null;
+  const result = await withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, async (tx) => {
     const inv = await lockInvoice(tx, invoiceId, companyId);
-    if (inv.status === target) return { invoice: inv, reversedEntryIds: [] };
+    if (inv.status === target) {
+      // Already void (for example by hand before the batch was reversed): the number is still
+      // held, so a reversal that frees numbers must still release it.
+      if (opts.freeNumber && !inv.number.includes(" [reversed ")) {
+        const next = `${inv.number} [reversed ${invoiceId.slice(0, 8)}]`;
+        await tx
+          .update(invoices)
+          .set({ number: next })
+          .where(and(eq(invoices.id, invoiceId), eq(invoices.companyId, companyId)));
+        renamed = { from: inv.number, to: next };
+        return { invoice: { ...inv, number: next }, reversedEntryIds: [] };
+      }
+      return { invoice: inv, reversedEntryIds: [] };
+    }
     await assertNoOutstandingEInvoiceHandoff(companyId, invoiceId, tx);
     // B1 (NH3): the invoice that billed an asset disposal carries the disposal's receivable and
     // VAT; voiding it alone would leave the disposal moving proceeds that were never invoiced.
@@ -931,8 +946,36 @@ export async function voidInvoice(
     );
     if (!row) throw new DomainError("INVOICE_STATE_CHANGED", 409);
     log.info({ invoiceId, reversals: reversals.length }, "Invoice voided via kernel mirror");
+    // B3 (migration reversal): a voided invoice keeps its number (unique per company); free it,
+    // in the same transaction as the void, so the real number can be imported again. The original
+    // number stays readable inside the new one.
+    if (opts.freeNumber && !row.number.includes(" [reversed ")) {
+      const next = `${row.number} [reversed ${invoiceId.slice(0, 8)}]`;
+      await tx
+        .update(invoices)
+        .set({ number: next })
+        .where(and(eq(invoices.id, invoiceId), eq(invoices.companyId, companyId)));
+      renamed = { from: row.number, to: next };
+      row.number = next;
+    }
     return { invoice: row, reversedEntryIds: reversals.map((r) => r.reversal.id) };
   });
+  if (renamed) {
+    const { from, to } = renamed as { from: string; to: string };
+    // Dynamic import: audit.service imports storage, whose sales module imports this file; a
+    // static edge makes a cycle that esbuild cannot order around top-level await in server/db.ts.
+    const { recordAudit } = await import("./audit.service");
+    await recordAudit({
+      userId,
+      companyId,
+      action: "invoice.number_freed",
+      entityType: "invoice",
+      entityId: invoiceId,
+      before: { number: from },
+      after: { number: to },
+    });
+  }
+  return result;
 }
 
 // ─── Credit notes ───────────────────────────────────────────────────────────

@@ -37,6 +37,7 @@ import { chromium, devices } from "playwright-core";
 import pg from "pg";
 import { classifyLines } from "./lib/latin-text.mjs";
 import { REPORT_URLS } from "./lib/report-urls.mjs";
+import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { dubaiIso } from "../helpers/dates.mjs";
 
 const BASE = (process.env.BASE_URL || "http://localhost:5000").replace(/\/$/, "");
@@ -484,7 +485,7 @@ async function openScreen(ctx, url, opts) {
   page.on("requestfailed", (r) => {
     const u = r.url().replace(BASE, "");
     // Aborted navigations and cancelled lazy requests while leaving a page are not failures.
-    if (!/net::ERR_ABORTED/.test(r.failure()?.errorText ?? ""))
+    if (!isIgnorableRequestFailure(r.failure()?.errorText))
       bad.push(`${u.slice(0, 90)} ${r.failure()?.errorText}`);
   });
   if (opts.intercept) await opts.intercept(page);

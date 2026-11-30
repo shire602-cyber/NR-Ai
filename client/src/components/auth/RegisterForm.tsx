@@ -20,7 +20,7 @@ import { apiUrl } from "@/lib/api";
 import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
 import { OAuthButtons } from "./OAuthButtons";
 import { AUTH_BUTTON, AUTH_INPUT, AuthAlert, AuthHeader, AuthSwitch } from "./AuthBlocks";
-import { oauthNextForPlan, type SignupPlanSource } from "./signup-plan";
+import { oauthNextForPlan, readReferralCode, type SignupPlanSource } from "./signup-plan";
 import { ArrowLeft } from "lucide-react";
 import { formatMoneyText } from "@/lib/format-money";
 import {
@@ -102,6 +102,7 @@ export function RegisterForm({
     try {
       // Strip empty optional TRN so the server-side schema doesn't see a
       // sentinel empty string and reject it on the regex check.
+      const referralCode = readReferralCode(window.location.search);
       const payload = {
         ...data,
         trn: data.trn?.trim() ? data.trn.trim() : undefined,
@@ -110,6 +111,7 @@ export function RegisterForm({
         // The signup language becomes the new company's default language.
         locale: useI18n.getState().locale === "ar" ? "ar" : "en",
         ...(captchaToken ? { captchaToken } : {}),
+        ...(referralCode ? { referralCode } : {}),
         ...(plan ? { plan: plan.planId, billingCycle: plan.cycle, planSource: plan.source } : {}),
       };
       const response = await fetch(apiUrl("/api/auth/register"), {
@@ -340,7 +342,10 @@ export function RegisterForm({
         </form>
       </Form>
       <div className="mt-6">
-        <OAuthButtons nextPath={plan ? oauthNextForPlan(plan) : undefined} />
+        <OAuthButtons
+          nextPath={plan ? oauthNextForPlan(plan) : undefined}
+          referralCode={readReferralCode(window.location.search)}
+        />
       </div>
       <AuthSwitch>
         {t.alreadyHaveAccount}{" "}

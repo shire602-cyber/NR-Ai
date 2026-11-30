@@ -146,7 +146,7 @@ export const referrals = pgTable("referrals", {
     .references(() => users.id),
   refereeId: uuid("referee_id").references(() => users.id), // Null until they sign up
   refereeEmail: text("referee_email"), // Email before sign-up
-  status: text("status").notNull().default("pending"), // pending | signed_up | qualified | rewarded | expired
+  status: text("status").notNull().default("pending"), // unverified | pending | signed_up | qualified | rewarded | expired
   // Reward tracking
   referrerRewardStatus: text("referrer_reward_status").default("pending"), // pending | credited | used
   refereeRewardStatus: text("referee_reward_status").default("pending"),
