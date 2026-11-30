@@ -111,6 +111,9 @@ const DATA_ALLOW = [
   "Firm Owner",
   "Firm Owner Home",
   "Desert Rose Catering",
+  // Other crawls' fixtures share the database and show in the firm's client column.
+  "E2E Client",
+  "Al Noor International Trading and Contracting Company Limited Liability",
   "FZ-LLC",
   "Audit Client",
   "Alpha",
@@ -1132,6 +1135,9 @@ try {
         skipAxe: true,
         noDupes: false, // a sign-in navigation, not a screen of this flow
         act: async (page) => {
+          // The portfolio pages at 25 clients and the crawls share one database, so the
+          // fixture client is not always on page 1: find it through the search box.
+          await page.getByTestId("input-client-search").fill(data.clientName);
           const btn = phone
             ? page.locator(`[data-testid=button-open-books-${data.client.id}]:visible`).first()
             : page
