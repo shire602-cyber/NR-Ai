@@ -4,7 +4,7 @@
  * base currency is not AED is converted with `fx.convert` using that company's own rates.
  */
 import { resolve } from "../../platform/service-registry";
-import { receivablesByCompany, type CompanyReceivables } from "../../reporting/firm-receivables";
+import { paidRevenueByCompany, receivablesByCompany } from "../../reporting/firm-receivables";
 import { DomainError } from "../../errors";
 import type { FxConvert } from "../fx";
 
@@ -17,7 +17,10 @@ export interface CompanyReceivablesAed {
   overdueCount: number;
 }
 
-async function toAedFils(r: CompanyReceivables, fils: number): Promise<number | null> {
+async function toAedFils(
+  r: { companyId: string; baseCurrency: string },
+  fils: number
+): Promise<number | null> {
   if (fils === 0 || r.baseCurrency === "AED") return fils;
   try {
     const c = await resolve<FxConvert>("fx.convert")(r.companyId, fils, r.baseCurrency, "AED");
@@ -65,4 +68,29 @@ export function sumReceivables(map: Map<string, CompanyReceivablesAed>) {
     if (r.overdue !== null) overdue += Math.round(r.overdue * 100);
   }
   return { open: open / 100, overdue: overdue / 100, unknownCount };
+}
+
+/**
+ * Paid revenue per company in AED (2 dp). A company whose base currency has no rate to AED gets
+ * null (unknown, never 0 and never a foreign amount); a company with no paid invoices is absent.
+ */
+export async function firmRevenueAed(companyIds: string[]): Promise<Map<string, number | null>> {
+  const raw = await paidRevenueByCompany(companyIds);
+  const out = new Map<string, number | null>();
+  for (const r of raw.values()) {
+    const fils = await toAedFils(r, r.paidFils);
+    out.set(r.companyId, fils === null ? null : fils / 100);
+  }
+  return out;
+}
+
+/** Firm revenue total in AED; clients with an unknown figure are counted, not added. */
+export function sumRevenue(map: Map<string, number | null>) {
+  let fils = 0;
+  let unknownCount = 0;
+  for (const v of map.values()) {
+    if (v === null) unknownCount += 1;
+    else fils += Math.round(v * 100);
+  }
+  return { total: fils / 100, unknownCount };
 }

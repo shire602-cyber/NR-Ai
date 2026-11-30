@@ -19,7 +19,7 @@ import { DomainError } from "../errors";
 import { recordAudit } from "../services/audit.service";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { zDate } from "../../shared/validators/primitives";
-import { FIRM_ROLES, firmRoleHasPermission } from "../../shared/access";
+import { FIRM_ROLES, LINK_ACCESS_LEVELS, firmRoleHasPermission } from "../../shared/access";
 import { db } from "../db";
 import { and, eq, inArray } from "drizzle-orm";
 import { firmTaskTemplates, firmTasks } from "../../shared/schema";
@@ -32,10 +32,22 @@ import {
 } from "../services/firm/scope";
 import {
   addFirmMember,
+  decideStaffRequest,
   listFirmStaff,
+  listStaffRequestsForClient,
+  listStaffRequestsForFirm,
   removeFirmMember,
+  removeStaffByOwner,
   updateFirmMember,
 } from "../services/firm/staff.service";
+import {
+  acceptMemberInvitation,
+  declineMemberInvitation,
+  inviteFirmMember,
+  listFirmMemberInvitations,
+  listMyMemberInvitations,
+  revokeFirmMemberInvitation,
+} from "../services/firm/member-invitations.service";
 import {
   acceptInvitation,
   applyForFirm,
@@ -47,7 +59,9 @@ import {
   listFirmLinks,
   listFirmsForAdmin,
   listInvitationsForUser,
+  listMyFirms,
   revokeLinkByClient,
+  updateLinkByClient,
   withdrawFirmLink,
 } from "../services/firm/clients.service";
 import {
@@ -135,8 +149,36 @@ const memberRoleSchema = z.object({ role: z.enum(FIRM_ROLES) });
 const inviteSchema = z.object({
   inviteeEmail: z.string().trim().email().max(200),
   message: z.string().trim().max(1000).optional(),
+  accessLevel: z.enum(LINK_ACCESS_LEVELS).optional(),
 });
-const acceptSchema = z.object({ companyId: zId });
+const zWhen = z
+  .string()
+  .datetime({ offset: true })
+  .transform((v) => new Date(v));
+const acceptSchema = z.object({
+  companyId: zId,
+  accessLevel: z.enum(LINK_ACCESS_LEVELS).optional(),
+  startsAt: zWhen.nullable().optional(),
+  endsAt: zWhen.nullable().optional(),
+  transfer: z.boolean().optional(),
+});
+const linkPatchSchema = z
+  .object({
+    accessLevel: z.enum(LINK_ACCESS_LEVELS).optional(),
+    startsAt: zWhen.nullable().optional(),
+    endsAt: zWhen.nullable().optional(),
+  })
+  .refine(
+    (v) => v.accessLevel !== undefined || v.startsAt !== undefined || v.endsAt !== undefined,
+    {
+      message: "Nothing to change",
+    }
+  );
+const staffDecisionSchema = z.object({ note: z.string().trim().max(500).optional() });
+const memberInviteSchema = z.object({
+  email: z.string().trim().email().max(200),
+  role: z.enum(FIRM_ROLES),
+});
 const revokeSchema = z.object({ reason: z.string().trim().max(500).optional() });
 const generateSchema = z.object({
   asOf: zDate.optional(),
@@ -257,6 +299,14 @@ export function registerFirmPracticeRoutes(app: Express): void {
     })
   );
 
+  router.get(
+    "/firms/mine",
+    authMiddleware,
+    asyncHandler(async (req: Request, res: Response) => {
+      res.json({ firms: await listMyFirms(authUser(req)) });
+    })
+  );
+
   // X6b: accounting-firm features are NR-internal (the owner's firm runs them). There is no public
   // firm sign-up: this endpoint stays closed unless FIRM_SELF_SIGNUP=true is set for a deliberate,
   // supervised onboarding; platform admins then approve each application.
@@ -367,10 +417,20 @@ export function registerFirmPracticeRoutes(app: Express): void {
     requireFirmPermission("firm.clients.link"),
     strictBody(inviteSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const link = await inviteClient(
-        firmContextOf(res),
-        parsedBody<z.output<typeof inviteSchema>>(req)
-      );
+      const ctx = firmContextOf(res);
+      const link = await inviteClient(ctx, parsedBody<z.output<typeof inviteSchema>>(req));
+      await recordAudit({
+        userId: ctx.userId,
+        action: "firm_link_invite",
+        entityType: "firm_client_link",
+        entityId: link.id,
+        req,
+        extra: {
+          firmId: ctx.firmId,
+          accessLevel: link.accessLevel,
+          expiresAt: link.inviteExpiresAt,
+        },
+      });
       // No e-mail is sent from here: the client owner sees the invitation in
       // their account (GET /api/firm-invitations). Share the path yourself.
       res.status(201).json({ link, delivery: "in_app_only", acceptPath: "/firm-invitations" });
@@ -386,7 +446,17 @@ export function registerFirmPracticeRoutes(app: Express): void {
         param(req, "linkId"),
         (companyId, tx) => requireFirmCompanyMfa(req.user!, res, [companyId], tx)
       );
-      if (withdrawn) res.json({ success: true });
+      if (withdrawn) {
+        await recordAudit({
+          userId: req.user!.id,
+          action: "firm_link_withdraw",
+          entityType: "firm_client_link",
+          entityId: param(req, "linkId"),
+          req,
+          extra: { firmId: firmContextOf(res).firmId },
+        });
+        res.json({ success: true });
+      }
     })
   );
 
@@ -405,8 +475,8 @@ export function registerFirmPracticeRoutes(app: Express): void {
     strictBody(acceptSchema, { allowServerOwned: ["companyId"] }),
     asyncHandler(async (req: Request, res: Response) => {
       const user = authUser(req);
-      const { companyId } = parsedBody<z.output<typeof acceptSchema>>(req);
-      const link = await acceptInvitation(user, param(req, "linkId"), companyId);
+      const { companyId, ...options } = parsedBody<z.output<typeof acceptSchema>>(req);
+      const link = await acceptInvitation(user, param(req, "linkId"), companyId, options);
       await recordAudit({
         userId: user.id,
         companyId,
@@ -414,7 +484,14 @@ export function registerFirmPracticeRoutes(app: Express): void {
         entityType: "firm_client_link",
         entityId: link.id,
         req,
-        extra: { firmId: link.firmId },
+        extra: {
+          firmId: link.firmId,
+          accessLevel: link.accessLevel,
+          staffApproval: link.staffApproval,
+          startsAt: link.startsAt,
+          endsAt: link.endsAt,
+          transferredFromFirmId: link.transferredFromFirmId ?? null,
+        },
       });
       res.json({ link });
     })
@@ -424,7 +501,15 @@ export function registerFirmPracticeRoutes(app: Express): void {
     "/firm-invitations/:linkId/decline",
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
-      await declineInvitation(authUser(req), param(req, "linkId"));
+      const user = authUser(req);
+      await declineInvitation(user, param(req, "linkId"));
+      await recordAudit({
+        userId: user.id,
+        action: "firm_link_decline",
+        entityType: "firm_client_link",
+        entityId: param(req, "linkId"),
+        req,
+      });
       res.json({ success: true });
     })
   );
@@ -456,6 +541,191 @@ export function registerFirmPracticeRoutes(app: Express): void {
         req,
       });
       res.json({ success: true, revokedAt: new Date().toISOString() });
+    })
+  );
+
+  router.patch(
+    "/companies/:companyId/firm-links/:linkId",
+    authMiddleware,
+    strictBody(linkPatchSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const user = authUser(req);
+      const companyId = param(req, "companyId");
+      const patch = parsedBody<z.output<typeof linkPatchSchema>>(req);
+      const link = await updateLinkByClient(user.id, companyId, param(req, "linkId"), patch);
+      await recordAudit({
+        userId: user.id,
+        companyId,
+        action: "firm_link_scope_change",
+        entityType: "firm_client_link",
+        entityId: link.id,
+        req,
+        extra: {
+          firmId: link.firmId,
+          accessLevel: link.accessLevel,
+          startsAt: link.startsAt,
+          endsAt: link.endsAt,
+        },
+      });
+      res.json({ link });
+    })
+  );
+
+  // ─── Client owner: approve or remove individual practice staff (B1) ──────
+  router.get(
+    "/companies/:companyId/firm-staff-requests",
+    authMiddleware,
+    asyncHandler(async (req: Request, res: Response) => {
+      res.json({
+        requests: await listStaffRequestsForClient(authUser(req).id, param(req, "companyId")),
+      });
+    })
+  );
+
+  for (const decision of ["approve", "reject"] as const) {
+    router.post(
+      `/companies/:companyId/firm-staff-requests/:requestId/${decision}`,
+      authMiddleware,
+      strictBody(staffDecisionSchema),
+      asyncHandler(async (req: Request, res: Response) => {
+        const user = authUser(req);
+        const companyId = param(req, "companyId");
+        const { note } = parsedBody<z.output<typeof staffDecisionSchema>>(req);
+        const out = await decideStaffRequest({
+          ownerId: user.id,
+          companyId,
+          requestId: param(req, "requestId"),
+          decision,
+          note: note ?? null,
+        });
+        await recordAudit({
+          userId: user.id,
+          companyId,
+          action: `firm_staff_${out.status}`,
+          entityType: "firm_staff_access_request",
+          entityId: param(req, "requestId"),
+          req,
+          extra: { firmId: out.firmId, staffUserId: out.userId },
+        });
+        if (out.status === "cancelled") {
+          throw new DomainError(
+            "NOT_FIRM_STAFF",
+            409,
+            undefined,
+            "Person is no longer on the roster"
+          );
+        }
+        res.json({ status: out.status });
+      })
+    );
+  }
+
+  router.delete(
+    "/companies/:companyId/firm-staff/:userId",
+    authMiddleware,
+    asyncHandler(async (req: Request, res: Response) => {
+      const user = authUser(req);
+      const companyId = param(req, "companyId");
+      const out = await removeStaffByOwner(user.id, companyId, param(req, "userId"));
+      await recordAudit({
+        userId: user.id,
+        companyId,
+        action: "firm_staff_removed",
+        entityType: "firm_staff_assignment",
+        entityId: param(req, "userId"),
+        req,
+        extra: { firmId: out.firmId },
+      });
+      res.json({ success: true });
+    })
+  );
+
+  router.get(
+    "/firm/staff-requests",
+    asyncHandler(async (_req: Request, res: Response) => {
+      res.json({ requests: await listStaffRequestsForFirm(firmContextOf(res)) });
+    })
+  );
+
+  // ─── Roster invitations: a person joins a further practice by accepting (B1) ─
+  router.post(
+    "/firm/member-invitations",
+    requireFirmPermission("firm.staff.manage"),
+    strictBody(memberInviteSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const ctx = firmContextOf(res);
+      const body = parsedBody<z.output<typeof memberInviteSchema>>(req);
+      const invitation = await inviteFirmMember(ctx, body);
+      await recordAudit({
+        userId: ctx.userId,
+        action: "firm_member_invite",
+        entityType: "firm_member_invitation",
+        entityId: invitation.id,
+        req,
+        extra: { firmId: ctx.firmId, role: body.role },
+      });
+      res.status(201).json({ invitation, delivery: "in_app_only" });
+    })
+  );
+
+  router.get(
+    "/firm/member-invitations",
+    requireFirmPermission("firm.staff.manage"),
+    asyncHandler(async (_req: Request, res: Response) => {
+      res.json({ invitations: await listFirmMemberInvitations(firmContextOf(res)) });
+    })
+  );
+
+  router.delete(
+    "/firm/member-invitations/:memberInvitationId",
+    requireFirmPermission("firm.staff.manage"),
+    asyncHandler(async (req: Request, res: Response) => {
+      const ctx = firmContextOf(res);
+      await revokeFirmMemberInvitation(ctx, param(req, "memberInvitationId"));
+      await recordAudit({
+        userId: ctx.userId,
+        action: "firm_member_invite_revoke",
+        entityType: "firm_member_invitation",
+        entityId: param(req, "memberInvitationId"),
+        req,
+        extra: { firmId: ctx.firmId },
+      });
+      res.json({ success: true });
+    })
+  );
+
+  router.get(
+    "/firm-member-invitations",
+    authMiddleware,
+    asyncHandler(async (req: Request, res: Response) => {
+      res.json({ invitations: await listMyMemberInvitations(authUser(req)) });
+    })
+  );
+
+  router.post(
+    "/firm-member-invitations/:memberInvitationId/accept",
+    authMiddleware,
+    asyncHandler(async (req: Request, res: Response) => {
+      const user = authUser(req);
+      const joined = await acceptMemberInvitation(user, param(req, "memberInvitationId"));
+      await recordAudit({
+        userId: user.id,
+        action: "firm_member_invite_accept",
+        entityType: "firm_member_invitation",
+        entityId: param(req, "memberInvitationId"),
+        req,
+        extra: { firmId: joined.firmId, role: joined.role },
+      });
+      res.json({ joined });
+    })
+  );
+
+  router.post(
+    "/firm-member-invitations/:memberInvitationId/decline",
+    authMiddleware,
+    asyncHandler(async (req: Request, res: Response) => {
+      await declineMemberInvitation(authUser(req), param(req, "memberInvitationId"));
+      res.json({ success: true });
     })
   );
 

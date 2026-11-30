@@ -76,3 +76,41 @@ export async function receivablesByCompany(
   }
   return out;
 }
+
+export interface CompanyPaidRevenue {
+  companyId: string;
+  baseCurrency: string;
+  /** Paid invoice totals in base-currency fils (each document at its own booking rate). */
+  paidFils: number;
+}
+
+/**
+ * Paid invoice totals per company in each company's base currency (integer fils). Credit-note
+ * documents are not revenue and are left out; an unpaid invoice is not counted.
+ */
+export async function paidRevenueByCompany(
+  companyIds: string[],
+  q: Queryable = pool
+): Promise<Map<string, CompanyPaidRevenue>> {
+  const out = new Map<string, CompanyPaidRevenue>();
+  if (companyIds.length === 0) return out;
+  const { rows } = await q.query(
+    `SELECT i.company_id, co.base_currency,
+            COALESCE(SUM(${documentAmountBaseFilsSql("i.total", "i")}), 0)::text AS paid_fils
+       FROM invoices i
+       JOIN companies co ON co.id = i.company_id
+      WHERE i.company_id = ANY($1::uuid[])
+        AND i.status = 'paid'
+        AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'
+      GROUP BY i.company_id, co.base_currency`,
+    [companyIds]
+  );
+  for (const r of rows as Array<Record<string, string>>) {
+    out.set(String(r.company_id), {
+      companyId: String(r.company_id),
+      baseCurrency: String(r.base_currency || "AED"),
+      paidFils: Number(r.paid_fils),
+    });
+  }
+  return out;
+}

@@ -49,6 +49,7 @@ import {
   historicDirectCompanyRole,
   recordedFirmOrigin,
   canAccessFirmClient,
+  linkInForce,
   NR_FIRM_ID,
   resolveFirmContext,
 } from "../services/firm/scope";
@@ -58,6 +59,7 @@ import { DomainError } from "../errors";
 import { RAW_WEBHOOK_PREFIXES } from "../http/body-limits";
 import { authenticateRequest } from "./auth";
 import {
+  companyRoleForLink,
   FIRM_ROLE_COMPANY_ROLE,
   firmRoleSeesAllClients,
   isFirmRole,
@@ -174,6 +176,11 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // Team, billing, backups
   r("*", "companies/*/team/invitations/**", "team.manage"),
   r("MUT", "companies/*/team/**", "team.manage"),
+  // B1: the client owner decides what a practice may do. The service still requires the owner role;
+  // the rule keeps the route inside the company role policy and hides foreign companies (404).
+  r("PATCH", "companies/*/firm-links/*", "team.manage"),
+  r("*", "companies/*/firm-staff-requests/**", "team.manage"),
+  r("DELETE", "companies/*/firm-staff/*", "team.manage"),
   // Also covers STEP4 PUT .../billing/chosen-plan and POST .../billing/activation-request.
   r("MUT", "companies/*/billing/**", "billing.manage"),
   // X6d: any member who can read reports may ask the firm for help (viewers included).
@@ -343,8 +350,19 @@ const SKIP_PREFIXES = [
   "webhooks/email-intake",
   "webhooks/stripe",
   "public/enquiries",
+  "public/practice-quotes",
   "csp-report",
 ];
+
+/** B1 client-owner practice routes: a company the caller does not belong to is a 404. */
+function isPracticeOwnerRoute(method: string, path: string): boolean {
+  const segs = splitPath(path);
+  return (
+    matchSegments(["companies", "*", "firm-staff-requests", "**"], segs) ||
+    (method === "DELETE" && matchSegments(["companies", "*", "firm-staff", "*"], segs)) ||
+    (method === "PATCH" && matchSegments(["companies", "*", "firm-links", "*"], segs))
+  );
+}
 
 function splitPath(path: string): string[] {
   // Express matches literal route segments case-insensitively.
@@ -696,6 +714,7 @@ export async function companyRolePolicy(
     if (
       !role &&
       (resolved.source === "row" ||
+        isPracticeOwnerRoute(req.method, req.path) ||
         (req.method === "POST" &&
           matchSegments(["companies", "*", "einvoice", "partner", "**"], splitPath(req.path))))
     ) {
@@ -844,7 +863,7 @@ export async function scopedCompanyPermissionFailure(
   // Validate firm and link before locking company_users, following link revocation's lock order.
   const firmAuthority = grant
     ? conn
-        .select({ role: firmMembers.role })
+        .select({ role: firmMembers.role, accessLevel: firmClientLinks.accessLevel })
         .from(firms)
         .innerJoin(firmMembers, eq(firmMembers.firmId, firms.id))
         .innerJoin(
@@ -852,7 +871,8 @@ export async function scopedCompanyPermissionFailure(
           and(
             eq(firmClientLinks.firmId, firms.id),
             eq(firmClientLinks.companyId, companyId),
-            eq(firmClientLinks.status, "active")
+            // B1: a link outside its active dates grants nothing, whatever company_users says.
+            linkInForce()
           )
         )
         .where(
@@ -931,7 +951,7 @@ export async function scopedCompanyPermissionFailure(
       const [assigned] = await (lock ? assignment.for(lock) : assignment);
       if (!assigned) return { code: "COMPANY_ACCESS_DENIED" };
     }
-    const currentRole = FIRM_ROLE_COMPANY_ROLE[authority.role];
+    const currentRole = companyRoleForLink(authority.role, authority.accessLevel);
     if (!roleHasAnyPermission(currentRole, [permission])) {
       return { code: "PERMISSION_DENIED", role: currentRole };
     }

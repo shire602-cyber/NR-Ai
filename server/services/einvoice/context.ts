@@ -10,6 +10,7 @@ import { db, type AppDatabase } from "../../db";
 import { DomainError } from "../../errors";
 import { baseCurrencyOf } from "../../ledger/currency";
 import { resolve } from "../../platform/service-registry";
+import { liveReceiptSql } from "../../reporting/settlement";
 import { salesTaxPointSql } from "../../tax/sales-tax-point";
 import type { FxGetRate } from "../fx";
 import { first, parseXml, textAt } from "./dom";
@@ -281,7 +282,9 @@ async function loadCashSalePayment(
         eq(invoicePayments.companyId, company.id),
         eq(invoicePayments.invoiceId, invoice.id),
         eq(invoicePayments.date, invoice.date),
-        eq(invoicePayments.amount, invoice.total)
+        eq(invoicePayments.amount, invoice.total),
+        // T-124: a voided receipt (kept with a payment_reversal row) is not the payment means.
+        sql.raw(liveReceiptSql("invoice_payments"))
       )
     )
     .orderBy(invoicePayments.createdAt)

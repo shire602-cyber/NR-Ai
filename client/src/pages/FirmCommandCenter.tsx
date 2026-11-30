@@ -100,6 +100,8 @@ interface DashboardSummary {
   totalClients: number;
   activeClients: number;
   totalRevenue: number;
+  /** Clients left out of totalRevenue because their revenue has no rate to AED. */
+  unknownRevenueCount: number;
   totalOutstandingAr: number;
   /** Clients left out of totalOutstandingAr because their A/R has no rate to AED. */
   unknownArCount: number;
@@ -117,7 +119,7 @@ interface ClientHealthRow {
   score: number;
   rating: "excellent" | "good" | "fair" | "poor" | "critical";
   healthScore: number;
-  revenue: number;
+  revenue: number | null;
   overdueBalance: number | null;
   complianceScore: number;
   /** WQ5: e-invoicing state column. */

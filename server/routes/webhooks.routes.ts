@@ -6,6 +6,7 @@
  * endpoints, list deliveries, send a test event and replay a delivery. All of
  * them need the `webhooks` plan feature; writes need `settings.company`.
  */
+import { membershipInForceRaw } from "../services/firm/link-window";
 import type { Express, Request, Response } from "express";
 import { parsedBody } from "../http/parsed-body";
 import { z } from "zod";
@@ -99,7 +100,7 @@ function present(row: EndpointRow) {
 async function endpointForUser(id: string, userId: string): Promise<EndpointRow> {
   const { rows } = await pq<EndpointRow>(
     `SELECT ${ENDPOINT_COLUMNS} FROM webhook_endpoints
-      WHERE id = $1 AND company_id IN (SELECT company_id FROM company_users WHERE user_id = $2)`,
+      WHERE id = $1 AND company_id IN (SELECT company_id FROM company_users cu WHERE user_id = $2 AND ${membershipInForceRaw("cu")})`,
     [id, userId]
   );
   if (!rows[0]) throw new DomainError("NOT_FOUND", 404, undefined, "Webhook endpoint not found");

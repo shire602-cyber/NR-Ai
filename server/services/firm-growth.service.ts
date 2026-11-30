@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { renderServerCopy } from "../../shared/server-copy";
 
 import { db } from "../db";
-import { uaeOverdueCutoff } from "../utils/date";
+import { firmReceivablesAed } from "./firm/receivables.service";
 import {
   bankTransactions,
   companies,
@@ -39,8 +39,6 @@ export interface GrowthCandidate {
 type GrowthInvoiceStats = {
   companyId: string;
   invoiceCount: string;
-  openAr: string;
-  overdueCount: string;
 };
 
 type GrowthReceiptStats = {
@@ -77,6 +75,8 @@ function priorityFor(value: number, critical: number, high: number): GrowthOppor
 export async function buildGrowthCandidates(companyIds: string[]): Promise<GrowthCandidate[]> {
   if (companyIds.length === 0) return [];
 
+  // Open A/R and overdue counts come from the settlement rule in AED (null = no rate to AED).
+  const arByCompany = await firmReceivablesAed(companyIds);
   const [clientRows, invoiceRows, receiptRows, bankRows] = await Promise.all([
     db
       .select({
@@ -91,8 +91,6 @@ export async function buildGrowthCandidates(companyIds: string[]): Promise<Growt
       .select({
         companyId: invoices.companyId,
         invoiceCount: sql<string>`count(*)`,
-        openAr: sql<string>`coalesce(sum(case when ${invoices.status} in ('sent','partial') then ${invoices.total} else 0 end), 0)`,
-        overdueCount: sql<string>`count(*) filter (where ${invoices.status} in ('sent','partial') and ${invoices.dueDate} < ${uaeOverdueCutoff()})`,
       })
       .from(invoices)
       .where(inArray(invoices.companyId, companyIds))
@@ -132,28 +130,39 @@ export async function buildGrowthCandidates(companyIds: string[]): Promise<Growt
     const invoiceStats = invoicesByCompany.get(client.id);
     const receiptStats = receiptsByCompany.get(client.id);
     const bankStats = bankByCompany.get(client.id);
-    const openAr = money(invoiceStats?.openAr);
-    const overdueCount = Number(invoiceStats?.overdueCount ?? 0);
+    // A missing entry is 0 (no invoices); a present null is unknown, never 0.
+    const ar = arByCompany.get(client.id);
+    const openAr: number | null = ar ? ar.open : 0;
+    const overdueCount = ar ? ar.overdueCount : 0;
+    const openArUnknown = openAr === null;
+    const openArKnown = openAr === null ? 0 : openAr;
     const invoiceCount = Number(invoiceStats?.invoiceCount ?? 0);
     const unpostedCount = Number(receiptStats?.unpostedCount ?? 0);
     const unreconciledCount = Number(bankStats?.unreconciledCount ?? 0);
     const cleanupItems = unpostedCount + unreconciledCount;
 
-    if (openAr >= 2500 || overdueCount > 0) {
+    if (openArKnown >= 2500 || overdueCount > 0) {
       candidates.push({
         companyId: client.id,
         sourceKey: `${client.id}:service-ar`,
         opportunityType: "service_ar",
         sourceSignal: "overdue_service_ar",
         title: renderServerCopy("firm.growth.serviceAr.title"),
-        reason: renderServerCopy("firm.growth.serviceAr.reason", {
-          client: client.name,
-          n: overdueCount,
-          amount: Math.round(openAr).toLocaleString("en-AE"),
-        }),
-        estimatedValue: Math.max(500, Math.round(openAr * 0.05)),
+        reason: openArUnknown
+          ? renderServerCopy("firm.growth.serviceAr.reasonUnknown", {
+              client: client.name,
+              n: overdueCount,
+            })
+          : renderServerCopy("firm.growth.serviceAr.reason", {
+              client: client.name,
+              n: overdueCount,
+              amount: Math.round(openArKnown).toLocaleString("en-AE"),
+            }),
+        // The fee floor applies when the amount is unknown (the stored column is not nullable).
+        estimatedValue: Math.max(500, Math.round(openArKnown * 0.05)),
         confidence: 0.78,
-        priority: priorityFor(openAr, 25000, 10000),
+        // Unknown AR is not zero risk: it stays at "medium", the severity every unknown A/R signal uses.
+        priority: openArUnknown ? "medium" : priorityFor(openArKnown, 25000, 10000),
         metadata: { openAr, overdueCount },
       });
     }
@@ -173,7 +182,7 @@ export async function buildGrowthCandidates(companyIds: string[]): Promise<Growt
       });
     }
 
-    if (invoiceCount >= 30 || openAr >= 50000) {
+    if (invoiceCount >= 30 || openArKnown >= 50000) {
       candidates.push({
         companyId: client.id,
         sourceKey: `${client.id}:cfo-pack`,
@@ -183,7 +192,7 @@ export async function buildGrowthCandidates(companyIds: string[]): Promise<Growt
         reason: renderServerCopy("firm.growth.cfoPack.reason", { client: client.name }),
         estimatedValue: 2500,
         confidence: 0.62,
-        priority: openAr >= 75000 ? "high" : "medium",
+        priority: openArKnown >= 75000 ? "high" : "medium",
         metadata: { invoiceCount, openAr },
       });
     }
