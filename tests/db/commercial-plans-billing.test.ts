@@ -126,6 +126,15 @@ async function invoice(t: Tenant) {
   });
 }
 
+async function receipt(t: Tenant) {
+  return t.as.post(`/api/companies/${t.company.id}/receipts`, {
+    date: today(),
+    merchant: "Quota Merchant",
+    amount: 100,
+    vatAmount: 5,
+  });
+}
+
 afterEach(() => {
   setEnforcement(undefined);
   usageWatchers.length = 0;
@@ -135,10 +144,12 @@ describe("W5-B usage quotas", () => {
   it("[R19-04] with enforcement on, Starter's 201st invoice of the month is 402 (WQ7 limits)", async () => {
     setEnforcement("true");
     const t = await h.createTenant({ planId: "starter" });
+    // A1: the invoice allowance is counted from the invoices themselves (claimInvoiceSlot), not
+    // from a usage counter, so the month is brought to 199 with real invoice rows.
     await h.sql(
-      `INSERT INTO usage_counters (company_id, period, metric, count)
-       SELECT $1, to_char(now() + interval '4 hours', 'YYYY-MM'), 'invoices', 199
-       ON CONFLICT (company_id, period, metric) DO UPDATE SET count = 199`,
+      `INSERT INTO invoices (company_id, number, customer_name, date, invoice_type, source, created_at)
+       SELECT $1, 'SEED-' || g, 'Seed', now(), 'invoice', 'app', now()
+         FROM generate_series(1, 199) g`,
       [t.company.id]
     );
     const r200 = await invoice(t);
@@ -146,32 +157,30 @@ describe("W5-B usage quotas", () => {
     const r201 = await invoice(t);
     expect(r201.status).toBe(402);
     expect(r201.body).toMatchObject({
-      code: "USAGE_LIMIT_REACHED",
-      resource: "invoices",
-      limit: 200,
+      code: "INVOICE_LIMIT_REACHED",
+      details: { resource: "invoices", limit: 200 },
     });
     const n = await h.sql(`SELECT count(*)::int AS n FROM invoices WHERE company_id = $1`, [
       t.company.id,
     ]);
-    expect(n[0].n).toBe(1);
+    expect(n[0].n).toBe(200);
     const usage = await t.as.get(`/api/companies/${t.company.id}/billing/usage`);
     expect(usage.body.usage.invoices).toMatchObject({ used: 200, limit: 200 });
   });
 
+  // Invoices are no longer metered by a counter (A1), so the counter-based behaviours below are
+  // pinned on receipts, which still use the same reserve / release / meter-after-response path.
   it("[R19-04] a failed create does not burn quota, and enforcement off never blocks (but still meters)", async () => {
     setEnforcement("true");
-    // Starter has a finite invoice limit, so the request reserves a unit and releases it (-1) once
+    // Starter has a finite receipt limit, so the request reserves a unit and releases it (-1) once
     // the handler answers 400; the release runs after the response, so wait for that exact write.
     const t = await h.createTenant({ planId: "starter" });
-    const release = watchUsageWrite(t.company.id, "invoices", -1);
-    const bad = await t.as.post(`/api/companies/${t.company.id}/invoices`, {
-      date: today(),
-      lines: [],
-    });
+    const release = watchUsageWrite(t.company.id, "receipts", -1);
+    const bad = await t.as.post(`/api/companies/${t.company.id}/receipts`, {});
     expect(bad.status).toBe(400);
     await release.done;
     const used = await h.sql(
-      `SELECT COALESCE(SUM(count), 0)::int AS n FROM usage_counters WHERE company_id = $1 AND metric = 'invoices'`,
+      `SELECT COALESCE(SUM(count), 0)::int AS n FROM usage_counters WHERE company_id = $1 AND metric = 'receipts'`,
       [t.company.id]
     );
     expect(used[0].n).toBe(0);
@@ -179,17 +188,17 @@ describe("W5-B usage quotas", () => {
     setEnforcement("false");
     await h.sql(
       `INSERT INTO usage_counters (company_id, period, metric, count)
-       SELECT $1, to_char(now() + interval '4 hours', 'YYYY-MM'), 'invoices', 500
+       SELECT $1, to_char(now() + interval '4 hours', 'YYYY-MM'), 'receipts', 500
        ON CONFLICT (company_id, period, metric) DO UPDATE SET count = 500`,
       [t.company.id]
     );
     // Unlimited requests are metered after the response: wait for that exact write to return.
-    const meter = watchUsageWrite(t.company.id, "invoices", 1);
-    const ok = await invoice(t);
+    const meter = watchUsageWrite(t.company.id, "receipts", 1);
+    const ok = await receipt(t);
     expect(ok.status, ok.text).toBe(200);
     await meter.done;
     const after = await h.sql(
-      `SELECT count::int AS n FROM usage_counters WHERE company_id = $1 AND metric = 'invoices'`,
+      `SELECT count::int AS n FROM usage_counters WHERE company_id = $1 AND metric = 'receipts'`,
       [t.company.id]
     );
     expect(after[0].n).toBe(501);
@@ -200,22 +209,22 @@ describe("W5-B usage quotas", () => {
     const t = await h.createTenant();
     await h.sql(
       `INSERT INTO usage_counters (company_id, period, metric, count)
-       SELECT $1, to_char(now() + interval '4 hours', 'YYYY-MM'), 'invoices', 500`,
+       SELECT $1, to_char(now() + interval '4 hours', 'YYYY-MM'), 'receipts', 500`,
       [t.company.id]
     );
     const count = async () =>
       (
         await h.sql(
-          `SELECT count::int AS n FROM usage_counters WHERE company_id = $1 AND metric = 'invoices'`,
+          `SELECT count::int AS n FROM usage_counters WHERE company_id = $1 AND metric = 'receipts'`,
           [t.company.id]
         )
       )[0].n;
     // Controlled regression: hold the meter write so it cannot have landed, then check both states.
     // This shows the create can answer while the write is still pending (so reading the count
     // straight after the response is not safe); it does not pin production response timing.
-    const meter = watchUsageWrite(t.company.id, "invoices", 1, true);
+    const meter = watchUsageWrite(t.company.id, "receipts", 1, true);
     try {
-      const ok = await invoice(t);
+      const ok = await receipt(t);
       expect(ok.status, ok.text).toBe(200);
       await meter.started; // the write was issued and is parked
       expect(await count()).toBe(500); // the state a fixed wait could read

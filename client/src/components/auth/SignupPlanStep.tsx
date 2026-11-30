@@ -1,3 +1,4 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { forwardRef, useMemo } from "react";
 import { Link } from "wouter";
 import { CalendarCheck } from "lucide-react";
@@ -5,24 +6,19 @@ import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/marketing/Segmented";
 import { PlanChoiceList } from "@/components/billing/PlanChoiceList";
 import { AUTH_BUTTON } from "./AuthBlocks";
-import {
-  BILLING_CYCLES,
-  YEARLY_SAVE_PERCENT,
-  type BillingCycle,
-  type PlanId,
-} from "@/components/marketing/plans";
+import { BILLING_CYCLES, yearlySavePercent, type BillingCycle } from "@/components/marketing/plans";
 import { formatDate } from "@/lib/format-date";
 import { formatAmountDigits, formatMoneyText } from "@/lib/format-money";
 import { formatMessage, useTranslation } from "@/lib/i18n";
-import { TRIAL_LIMITS } from "@shared/plans";
+import { TRIAL_LIMITS, type PaidPlanId } from "@shared/plans";
 import { TRIAL_DAYS } from "@shared/trial";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface SignupPlanStepProps {
-  planId: PlanId;
+  planId: PaidPlanId;
   cycle: BillingCycle;
-  onPlanChange: (id: PlanId) => void;
+  onPlanChange: (id: PaidPlanId) => void;
   onCycleChange: (c: BillingCycle) => void;
   onContinue: () => void;
 }
@@ -100,7 +96,11 @@ export const SignupPlanStep = forwardRef<HTMLHeadingElement, SignupPlanStepProps
             }))}
           />
           <p className="mt-2 text-caption text-muted-foreground">
-            {formatMessage(t["marketing.signupYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
+            <WhenPriced fallback={null}>
+              {() =>
+                formatMessage(t["marketing.signupYearlyNote"], { percent: yearlySavePercent() })
+              }
+            </WhenPriced>
           </p>
         </div>
 

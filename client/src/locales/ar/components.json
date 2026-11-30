@@ -1029,5 +1029,9 @@
   "components.clientImportImported": "المستورَدة ({count})",
   "components.clientImportErrors": "الأخطاء ({count})",
   "components.clientImportInvitations": "الدعوات ({count})",
-  "components.clientImportUnknown": "غير معروف"
+  "components.clientImportUnknown": "غير معروف",
+  "components.srv.notification.einvoiceReviewInbound.title": "الفوترة الإلكترونية لشركة {company} تحتاج إلى مراجعة",
+  "components.srv.notification.einvoiceReviewInbound.message": "استُلم المستند {number} من {supplier} وحُفظ. يرجى مراجعة الحساب.",
+  "components.srv.notification.einvoiceReviewOutbound.title": "الفوترة الإلكترونية لشركة {company} تحتاج إلى انتباه",
+  "components.srv.notification.einvoiceReviewOutbound.message": "الفاتورة الإلكترونية الصادرة {number} بانتظار المراجعة."
 }

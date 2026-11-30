@@ -21,7 +21,8 @@
  *     at DOMContentLoaded, first paint and first contentful paint and on every DOM change (no
  *     left-to-right flash), and in Arabic no English text is visible at any of those moments;
  *   - login: e-mail is the saved `username`, password `current-password`; reset: `new-password`;
- *   - pricing: the Enterprise mailto subject follows the language, address unchanged;
+ *   - pricing: the contact-plan mailto subjects (Enterprise, Practice, Finance Team, E-invoicing)
+ *     equal the language's set, Arabic has no Latin plan words, address unchanged;
  *   - client portal: the light root (no signed-in app, motion or socket; JS under 330 KB),
  *     one h1, the invoice PDF downloads, a refused PDF shows a localized message.
  *
@@ -552,7 +553,7 @@ async function signedOutScreens(browser, viewport, lang, member) {
   });
   await noToken.page.close();
 
-  // Pricing: the Enterprise mailto subject follows the language.
+  // Pricing: every contact-plan mailto subject follows the language.
   const pricing = await openScreen(ctx, `/${lang}/pricing`, { ...base, name: "pricing" });
   const hrefs = await pricing.page.$$eval('a[href^="mailto:"]', (as) =>
     as.map((a) => a.getAttribute("href"))
@@ -567,15 +568,38 @@ async function signedOutScreens(browser, viewport, lang, member) {
     "pricing: mailto address unchanged",
     subjects
   );
+  const EXPECTED_SUBJECTS =
+    lang === "ar"
+      ? [
+          "باقة المؤسسات من Muhasib.ai",
+          "باقة المكاتب المحاسبية من Muhasib.ai",
+          "باقة محاسب + الفريق المالي من Muhasib.ai",
+          "باقة الفوترة الإلكترونية من Muhasib.ai",
+        ]
+      : [
+          "Muhasib.ai Enterprise",
+          "Muhasib.ai Practice",
+          "Muhasib.ai Muhasib + Finance Team",
+          "Muhasib.ai E-invoicing",
+        ];
+  const actualSubjects = [...new Set(subjects.map((s) => s.subject))].sort();
   check(
-    subjects.every((s) =>
-      lang === "ar"
-        ? /المؤسسات/.test(s.subject) && !/Enterprise/.test(s.subject)
-        : s.subject === "Muhasib.ai Enterprise"
-    ),
-    "pricing: mailto subject follows the language",
-    subjects
+    JSON.stringify(actualSubjects) === JSON.stringify([...EXPECTED_SUBJECTS].sort()),
+    "pricing: mailto subjects equal the language's contact-plan set",
+    actualSubjects
   );
+  check(
+    actualSubjects.includes(EXPECTED_SUBJECTS[0]),
+    "pricing: Enterprise mailto subject present and follows the language",
+    actualSubjects
+  );
+  if (lang === "ar") {
+    check(
+      !actualSubjects.some((s) => /Enterprise|Practice|Finance Team|E-invoicing/.test(s)),
+      "pricing: Arabic mailto subjects have no Latin plan words",
+      actualSubjects
+    );
+  }
   await pricing.page.close();
   await ctx.close();
 }

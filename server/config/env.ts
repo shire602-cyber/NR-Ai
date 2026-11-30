@@ -69,6 +69,7 @@ const envSchema = z.object({
   STRIPE_PRICE_PROFESSIONAL_YEARLY: z.string().optional(),
   STRIPE_PRICE_ENTERPRISE_MONTHLY: z.string().optional(),
   STRIPE_PRICE_ENTERPRISE_YEARLY: z.string().optional(),
+  STRIPE_PRICE_EINVOICE_YEARLY: z.string().optional(),
 
   // === Web Push (VAPID) ===
   VAPID_PUBLIC_KEY: z.string().optional(),

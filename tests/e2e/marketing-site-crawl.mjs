@@ -270,12 +270,25 @@ async function crawl(locale) {
     }
     if (path === `${prefix}/pricing`) {
       const prices = page.locator("#phase-main .mk-tier__price");
-      await prices.nth(2).waitFor();
+      await prices.nth(5).waitFor();
       const amounts = (await prices.allTextContents()).map(
         (text) =>
           text.replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).match(/\d+/)?.[0]
       );
-      assert.deepEqual(amounts, ["49", "129", "299"], `${path} monthly prices`);
+      // Card order: Starter, Professional, Enterprise, Practice (custom quote, no figure),
+      // Muhasib + Finance Team ("from" monthly), E-invoicing package (yearly). Hard-coded copy of
+      // the seeded defaults in shared/plan-price-defaults.ts (prices are runtime data and this
+      // plain .mjs cannot import the TS module); update both together.
+      assert.deepEqual(
+        amounts,
+        ["55", "95", "165", undefined, "499", "990"],
+        `${path} monthly prices (Practice is a custom quote with no number)`
+      );
+      assert.equal(
+        await page.locator('#phase-main [data-testid="price-quote-practice"]').count(),
+        1,
+        `${path} Practice shows the custom-quote card`
+      );
       await page
         .getByText(
           locale === "ar"

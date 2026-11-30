@@ -18,6 +18,11 @@
 import { type Express, type Request, type Response } from "express";
 import { z } from "zod";
 import { and, eq, sql as sqlTag } from "drizzle-orm";
+import {
+  claimInvoiceSlot,
+  idempotencyKeyOf,
+  recordInvoiceIdempotency,
+} from "../services/billing/invoice-quota";
 import { storage } from "../storage";
 import { getInvoiceBalances } from "../services/invoice-balances";
 import type { InvoiceBalanceFields } from "../../shared/invoice-balance";
@@ -344,12 +349,28 @@ export async function prepareNewDocument(
 }
 
 /** Allocate a draft number and store its header and lines under the company period policy. */
-export async function createInvoiceDraft(companyId: string, body: CreateInvoiceInput) {
+export async function createInvoiceDraft(
+  companyId: string,
+  body: CreateInvoiceInput,
+  opts: { idempotencyKey?: string } = {}
+) {
   const doc = await prepareNewDocument(companyId, body);
   const date = toDate(body.date);
+  let replayed = false;
   const invoice = await db.transaction(async (tx: LedgerTx) => {
     await lockPeriodPolicy(tx, companyId, "shared");
     await assertPeriodNotLocked(companyId, date, tx);
+    // A1: the plan's monthly invoice allowance, counted under a per-company lock in this same
+    // transaction (taken after the period policy lock, the same order every creation path uses); a retry with the same Idempotency-Key gets its invoice back, no second slot.
+    const slot = await claimInvoiceSlot(tx, companyId, { idempotencyKey: opts.idempotencyKey });
+    if (slot.replayOf) {
+      replayed = true;
+      const [existing] = await tx
+        .select()
+        .from(invoicesTable)
+        .where(and(eq(invoicesTable.id, slot.replayOf), eq(invoicesTable.companyId, companyId)));
+      return existing;
+    }
     const number = await allocateInvoiceNumber(companyId, "invoice", date, tx);
     const [inserted] = await tx
       .insert(invoicesTable)
@@ -380,9 +401,10 @@ export async function createInvoiceDraft(companyId: string, body: CreateInvoiceI
       .returning();
     for (const row of doc.rows)
       await tx.insert(invoiceLinesTable).values(lineRow(inserted.id, row));
+    await recordInvoiceIdempotency(tx, companyId, opts.idempotencyKey, inserted.id);
     return inserted;
   });
-  return { invoice, totalFils: doc.totals.totalFils };
+  return { invoice, totalFils: doc.totals.totalFils, replayed };
 }
 
 const NO_BALANCE: InvoiceBalanceFields = {
@@ -538,7 +560,15 @@ export function registerInvoiceRoutes(app: Express) {
       const userId = userOf(req);
       await assertCompanyAccess(req, companyId);
       const body = validated<CreateInvoiceInput>(req);
-      const { invoice, totalFils } = await createInvoiceDraft(companyId, body);
+      const { invoice, totalFils, replayed } = await createInvoiceDraft(companyId, body, {
+        idempotencyKey: idempotencyKeyOf(req.headers["idempotency-key"]),
+      });
+      if (replayed) {
+        // A retried create: the first request already audited, notified and numbered it.
+        const lines = await storage.getInvoiceLinesByInvoiceId(invoice.id);
+        res.set("Idempotent-Replay", "true");
+        return res.status(200).json({ ...invoice, lines });
+      }
 
       await recordAudit({
         userId,

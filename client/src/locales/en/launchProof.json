@@ -60,5 +60,22 @@
   "launchProof.readinessFix": "Fix",
   "launchProof.readinessTxOn": "Connected provider: {provider}.",
   "launchProof.readinessTxOff": "Transmission is off. Nothing is sent to your customers or the tax authority until an accredited e-invoicing provider is connected.",
-  "launchProof.reportOverdueShort": "Report overdue ({date})"
+  "launchProof.reportOverdueShort": "Report overdue ({date})",
+  "launchProof.activationTitle_no_provider": "Connect an e-invoicing provider to go live",
+  "launchProof.activationBody_no_provider": "You can prepare and download e-invoice XML now. Sending to customers and the tax authority stays off until you connect an accredited provider.",
+  "launchProof.activationTitle_not_connected": "Link your company to your provider",
+  "launchProof.activationBody_not_connected": "A provider is chosen but your company is not linked yet. Finish the linking steps in EmaraTax, then come back.",
+  "launchProof.activationTitle_reserved": "Finish the EmaraTax step",
+  "launchProof.activationBody_reserved": "Your company is reserved with the provider. Complete the EmaraTax approval so the provider can activate it.",
+  "launchProof.activationTitle_pending": "Waiting for the provider to activate you",
+  "launchProof.activationBody_pending": "Your activation is in progress. Nothing to do yet; we show it as live here as soon as the provider confirms.",
+  "launchProof.activationTitle_inactive": "Your provider link was removed",
+  "launchProof.activationBody_inactive": "The link between your company and the provider is no longer active. Link it again in EmaraTax to send e-invoices.",
+  "launchProof.activationTitle_unknown": "We could not read your activation status",
+  "launchProof.activationBody_unknown": "Your provider returned a status we do not recognise. You can keep preparing e-invoices. Open the e-invoicing settings and contact support so we can check it with you.",
+  "launchProof.activationCta_connect_provider": "Connect a provider",
+  "launchProof.activationCta_complete_emaratax": "Open the setup steps",
+  "launchProof.activationCta_wait_for_provider": "View status",
+  "launchProof.activationCta_relink_provider": "Link again",
+  "launchProof.activationCta_contact_support": "Open settings and contact support"
 }

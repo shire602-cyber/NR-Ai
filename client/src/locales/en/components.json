@@ -1029,5 +1029,9 @@
   "components.clientImportImported": "Imported ({count})",
   "components.clientImportErrors": "Errors ({count})",
   "components.clientImportInvitations": "Invitations ({count})",
-  "components.clientImportUnknown": "Unknown"
+  "components.clientImportUnknown": "Unknown",
+  "components.srv.notification.einvoiceReviewInbound.title": "E-invoicing needs review for {company}",
+  "components.srv.notification.einvoiceReviewInbound.message": "Document {number} from {supplier} was received and stored. Please review the account.",
+  "components.srv.notification.einvoiceReviewOutbound.title": "E-invoicing needs attention for {company}",
+  "components.srv.notification.einvoiceReviewOutbound.message": "Outgoing e-invoice {number} is waiting for review."
 }

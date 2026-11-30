@@ -123,11 +123,25 @@ import { registerDocumentChasingRoutes } from "./routes/document-chasing.routes"
 import { registerComplianceCalendarRoutes } from "./routes/compliance-calendar.routes";
 import { complianceObligationRefreshObserver } from "./routes/compliance-obligation-refresh";
 import { registerEvidenceCenterRoutes } from "./routes/evidence-center.routes";
+import { ensurePriceBook } from "./services/billing/plan-prices";
 
 const log = createLogger("routes");
 
 export async function registerRoutes(app: Express, { retireBankingOnStartup = true } = {}) {
   log.info("Registering route modules...");
+
+  // ─── Plan prices (A1) ───────────────────────────────────
+  // Prices are admin data (plan_prices). Refresh the shared price book (cached 60s; the resolver
+  // keeps the last known prices if the database is down) so every page, API response, email and
+  // server-rendered SEO document built during this request reads the same current prices.
+  app.use((_req, _res, next) => {
+    // Never fail an unrelated request on a price read: the routes that print or bill a price call
+    // ensurePriceBook() themselves and answer 503 PLAN_PRICES_UNAVAILABLE (nothing is guessed).
+    ensurePriceBook().then(
+      () => next(),
+      () => next()
+    );
+  });
   app.use(periodLockContextMiddleware); // W2-B: soft-lock override reason visible to write paths
 
   // ─── Public API (W5-B, R19-01) ──────────────────────────

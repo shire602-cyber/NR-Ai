@@ -48,6 +48,62 @@ export interface ReadinessItem {
   advisory?: boolean;
 }
 
+/**
+ * A1: where the company stands on going live with a provider, and the one next step to take.
+ * "unknown" covers a legal-entity status the product does not recognise (or a missing one next to a
+ * connected provider): it is never an error or a blank, it tells the customer to open the e-invoicing
+ * settings and contact support.
+ */
+export type ActivationState =
+  | "no_provider"
+  | "not_connected"
+  | "reserved"
+  | "pending"
+  | "active"
+  | "inactive"
+  | "unknown";
+export type ActivationNextStep =
+  | "connect_provider"
+  | "complete_emaratax"
+  | "wait_for_provider"
+  | "relink_provider"
+  | "contact_support";
+
+export interface ActivationView {
+  state: ActivationState;
+  /** null only when active: nothing left to do. */
+  nextStep: ActivationNextStep | null;
+  fixHref: string;
+}
+
+const KNOWN_ACTIVATION: readonly ActivationState[] = ["reserved", "pending", "active", "inactive"];
+
+/** Pure: the onboarding state from the connected provider (or none) and its legal-entity status. */
+export function activationFor(
+  providerConnected: boolean,
+  entityStatus: string | null | undefined
+): ActivationView {
+  const fixHref = SETTINGS;
+  if (!providerConnected) {
+    return { state: "no_provider", nextStep: "connect_provider", fixHref };
+  }
+  if (entityStatus === null || entityStatus === undefined) {
+    return { state: "not_connected", nextStep: "complete_emaratax", fixHref };
+  }
+  const known = (KNOWN_ACTIVATION as readonly string[]).includes(entityStatus);
+  if (!known) return { state: "unknown", nextStep: "contact_support", fixHref };
+  switch (entityStatus as ActivationState) {
+    case "active":
+      return { state: "active", nextStep: null, fixHref };
+    case "inactive":
+      return { state: "inactive", nextStep: "relink_provider", fixHref };
+    case "pending":
+      return { state: "pending", nextStep: "wait_for_provider", fixHref };
+    default:
+      return { state: "reserved", nextStep: "complete_emaratax", fixHref };
+  }
+}
+
 export interface EInvoiceReadiness {
   mandate: {
     scope: string | null;
@@ -66,6 +122,8 @@ export interface EInvoiceReadiness {
     environment: string | null;
     reason: "no_provider" | "test_provider" | "legal_entity_not_active" | null;
   };
+  /** A1: the live-activation onboarding state with one next step. */
+  activation: ActivationView;
   items: ReadinessItem[];
   done: number;
   total: number;
@@ -286,6 +344,7 @@ export async function computeEInvoiceReadiness(
       environment: health.environment,
       reason,
     },
+    activation: activationFor(!!health.provider, linked ? String(linked.status) : null),
     items,
     // Advisory items warn but never block "set up" (a walk-in customer is normal).
     done: items.filter((i) => !i.advisory && i.status === "done").length,

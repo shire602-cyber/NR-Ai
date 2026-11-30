@@ -3,16 +3,23 @@ import { Link } from "wouter";
 import { Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { PricesUnavailable } from "@/components/billing/PricesUnavailable";
+import { usePricesLoaded } from "@/lib/usePriceBook";
 import { formatMoneyParts, formatMoneyText } from "@/lib/format-money";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { planContactHref } from "@/lib/planContact";
 import { signupPlanUrl } from "@/components/auth/signup-plan";
+import { isPaidPlanId, PRACTICE_PLAN_ID } from "@shared/plans";
 import {
+  EINVOICE_PACKAGE,
+  displayCycle,
+  displayPrice,
   planAudienceKey,
   planNameKey,
   planPrice,
   yearlySaving,
   type BillingCycle,
+  type PaidPlan,
   type Plan,
 } from "./plans";
 
@@ -32,8 +39,11 @@ export function PlanPrice({
   className,
   inverse,
   cycle = "monthly",
+  from,
 }: {
   amount: number;
+  /** Managed: the figure is a starting price ("From"). */
+  from?: boolean;
   className?: string;
   inverse?: boolean;
   /** "yearly" labels the figure "per year" (the plan's explicit yearly price). */
@@ -53,6 +63,16 @@ export function PlanPrice({
   );
   return (
     <p className={cn("mk-tier__price flex items-baseline gap-1.5", className)}>
+      {from ? (
+        <span
+          className={cn(
+            "text-small",
+            inverse ? "text-surface-inverse-muted" : "text-muted-foreground"
+          )}
+        >
+          {t["marketing.pricingFrom"]}
+        </span>
+      ) : null}
       {parts.currencyPosition === "start" && code}
       <strong
         className="money text-[2.75rem] font-semibold leading-[3rem] tracking-[-0.03em]"
@@ -85,7 +105,16 @@ export interface PlanCardProps {
   className?: string;
 }
 
-export function PlanCard({
+export function PlanCard(props: PlanCardProps) {
+  const loaded = usePricesLoaded();
+  // Practice is quoted (no figure); every other card prints a price, so it waits for the price book.
+  if (!loaded && props.plan.id !== PRACTICE_PLAN_ID) {
+    return <PricesUnavailable className={props.className} />;
+  }
+  return <PlanCardView {...props} />;
+}
+
+function PlanCardView({
   plan,
   cycle,
   action,
@@ -97,13 +126,20 @@ export function PlanCard({
   const { t, locale } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const featured = !!plan.featured;
-  const price = planPrice(plan, cycle);
-  const saving = yearlySaving(plan);
+  const price = displayPrice(plan, cycle);
+  // Only the three self-serve plans have a yearly saving to state; Practice and Managed are quoted.
+  const paid = isPaidPlanId(plan.id) ? (plan as PaidPlan) : null;
   const Heading = headingLevel;
   const name = t[planNameKey(plan.id)];
 
   const defaultAction =
-    plan.cta === "contact" ? (
+    plan.cta === "quote" ? (
+      <Button asChild variant="outline" className="h-10 w-full">
+        <a href={planContactHref(name)} data-testid={`button-plan-${plan.id}`}>
+          {t["marketing.pricingGetQuote"]}
+        </a>
+      </Button>
+    ) : paid && plan.cta === "contact" ? (
       <>
         <Button asChild variant="outline" className={cn("h-10 w-full", featured && "border-0")}>
           <a href={planContactHref(name)} data-testid={`button-plan-${plan.id}`}>
@@ -111,20 +147,20 @@ export function PlanCard({
           </a>
         </Button>
         <Link
-          href={signupPlanUrl(plan.id, cycle)}
+          href={signupPlanUrl(paid.id, cycle)}
           className="mt-1 flex min-h-11 items-center justify-center text-small font-medium text-accent underline-offset-4 hover:underline"
           data-testid={`link-plan-trial-${plan.id}`}
         >
           {t["marketing.pricingOrStartTrial"]}
         </Link>
       </>
-    ) : (
+    ) : paid ? (
       <Button asChild variant={featured ? "default" : "outline"} className="h-10 w-full">
-        <Link href={signupPlanUrl(plan.id, cycle)} data-testid={`button-plan-${plan.id}`}>
+        <Link href={signupPlanUrl(paid.id, cycle)} data-testid={`button-plan-${plan.id}`}>
           {t["marketing.startFreeTrial"]}
         </Link>
       </Button>
-    );
+    ) : null;
 
   const extra = plan.bulletKeys.length > 4;
 
@@ -161,21 +197,52 @@ export function PlanCard({
       >
         {t[planAudienceKey(plan.id)]}
       </p>
-      <PlanPrice amount={price} inverse={featured} cycle={cycle} className="mt-4" />
+      {price === null ? (
+        // Practice: an assisted sale. No figure is published, so none is shown or invented.
+        <p
+          className="mk-tier__price mt-4 text-[1.75rem] font-semibold leading-[3rem]"
+          data-testid={`price-quote-${plan.id}`}
+        >
+          {t["marketing.pricingCustomQuote"]}
+        </p>
+      ) : (
+        <PlanPrice
+          amount={price}
+          inverse={featured}
+          cycle={displayCycle(plan, cycle)}
+          from={plan.priceFrom}
+          className="mt-4"
+        />
+      )}
       <p
         className={cn(
           "mk-tier__billed mt-1 min-h-4 text-caption",
           featured ? "text-surface-inverse-muted" : "text-muted-foreground"
         )}
+        data-testid={`billed-${plan.id}`}
       >
-        {formatMessage(t[cycle === "yearly" ? "marketing.prYearlySaves" : "marketing.prOrYearly"], {
-          amount: formatMoneyText(
-            cycle === "yearly" ? saving : planPrice(plan, "yearly"),
-            "AED",
-            locale,
-            { fractionDigits: 0 }
-          ),
-        })}
+        {paid
+          ? cycle === "yearly" && yearlySaving(paid) <= 0
+            ? // No saving to claim: state the billing cycle and the annual total plainly.
+              formatMessage(t["marketing.prBilledYearly"], {
+                amount: formatMoneyText(planPrice(paid, "yearly"), "AED", locale, {
+                  fractionDigits: 0,
+                }),
+              })
+            : formatMessage(
+                t[cycle === "yearly" ? "marketing.prYearlySaves" : "marketing.prOrYearly"],
+                {
+                  amount: formatMoneyText(
+                    cycle === "yearly" ? yearlySaving(paid) : planPrice(paid, "yearly"),
+                    "AED",
+                    locale,
+                    { fractionDigits: 0 }
+                  ),
+                }
+              )
+          : plan.priceFrom
+            ? t["marketing.pricingManagedNote"]
+            : t["marketing.pricingQuoteNote"]}
       </p>
       <div className="mt-5">{action ?? defaultAction}</div>
       {compact ? null : (
@@ -225,6 +292,72 @@ export function PlanCard({
           ) : null}
         </>
       )}
+    </article>
+  );
+}
+
+/**
+ * The E-invoicing package card: annual only, for companies that keep their existing accounting
+ * software. Marketed as unlimited e-invoices (no figure for volume anywhere). `action` replaces the
+ * default contact link.
+ */
+export function EInvoicePackageCard(props: EInvoicePackageCardProps) {
+  const loaded = usePricesLoaded();
+  return loaded ? <EInvoicePackageCardView {...props} /> : <PricesUnavailable />;
+}
+
+interface EInvoicePackageCardProps {
+  action?: ReactNode;
+  className?: string;
+  headingLevel?: "h2" | "h3";
+}
+
+function EInvoicePackageCardView({
+  action,
+  className,
+  headingLevel = "h3",
+}: {
+  action?: ReactNode;
+  className?: string;
+  headingLevel?: "h2" | "h3";
+}) {
+  const { t } = useTranslation();
+  const Heading = headingLevel;
+  const name = t["marketing.prPlan_einvoice"];
+  return (
+    <article
+      className={cn(
+        "plan-card flex h-full flex-col rounded-2xl border border-border bg-card p-6 text-card-foreground",
+        className
+      )}
+      data-testid="card-plan-einvoice"
+    >
+      <Heading className="text-[0.9375rem] font-semibold leading-[1.375rem]">{name}</Heading>
+      <p className="mt-1 text-small text-muted-foreground">{t["marketing.prAudience_einvoice"]}</p>
+      <PlanPrice amount={EINVOICE_PACKAGE.yearlyPrice} cycle="yearly" className="mt-4" />
+      <p className="mt-1 text-caption text-muted-foreground" data-testid="billed-einvoice">
+        {t["marketing.pricingEinvoiceNote"]}
+      </p>
+      <div className="mt-5">
+        {action ?? (
+          <Button asChild variant="outline" className="h-10 w-full">
+            <a href={planContactHref(name)} data-testid="button-plan-einvoice">
+              {t["marketing.pricingEinvoiceCta"]}
+            </a>
+          </Button>
+        )}
+      </div>
+      <ul className="mt-5 space-y-2.5 text-small">
+        {EINVOICE_PACKAGE.bulletKeys.map((key) => (
+          <li key={key} className="flex items-start gap-2.5">
+            <Check
+              aria-hidden="true"
+              className="mt-0.5 h-4 w-4 flex-none text-brand-600 dark:text-brand-400"
+            />
+            <span>{t[key]}</span>
+          </li>
+        ))}
+      </ul>
     </article>
   );
 }

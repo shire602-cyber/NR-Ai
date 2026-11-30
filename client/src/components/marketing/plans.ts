@@ -8,30 +8,43 @@
  */
 import {
   BILLING_CYCLES as SHARED_CYCLES,
+  einvoiceYearlyPrice,
+  managedFromMonthlyPrice,
+  MANAGED_PLAN_ID,
   PLAN_DEFINITIONS,
+  PRACTICE_PLAN_ID,
   UNLIMITED,
-  MAX_YEARLY_SAVING_PERCENT,
+  maxYearlySavingPercent,
+  isPaidPlanId,
   yearlySavingAed,
+  packageLimits,
   planIncludes,
   planPrice as sharedPlanPrice,
   type BillingCycle as SharedCycle,
   type PaidPlanId,
   type PlanFeature,
   type PlanLimits,
+  type TierPlanId,
 } from "@shared/plans";
 
-export type PlanId = PaidPlanId;
+/** The accounting packages on the plan cards: Starter, Professional, Enterprise, Practice, Managed. */
+export type PlanId = TierPlanId;
 export type BillingCycle = SharedCycle;
 
 export const BILLING_CYCLES: readonly BillingCycle[] = SHARED_CYCLES;
 
 export interface Plan {
   id: PlanId;
-  /** Price per month in AED when billed monthly. */
-  monthlyPrice: number;
+  /** Price per month in AED (excl. VAT); null for Practice (a quote, no figure). */
+  monthlyPrice: number | null;
+  /** Managed: the monthly figure is a starting price ("from"). */
+  priceFrom?: boolean;
   featured?: boolean;
-  /** "trial" opens a workspace (/register); "contact" writes to us. */
-  cta: "trial" | "contact";
+  /**
+   * "trial" starts the trial of a paid plan, "contact" writes to us (with the trial as a second
+   * link), "quote" is an assisted sale (Practice, Managed): no checkout, the enquiry path only.
+   */
+  cta: "trial" | "contact" | "quote";
   /** Catalog key of the "Everything in X, plus" lead-in above the bullets (upper tiers). */
   inheritsKey?: string;
   /** Five short differentiators, limits first (an equal count keeps the row free of blank blocks). */
@@ -39,6 +52,26 @@ export interface Plan {
 }
 
 const COPY: Record<PlanId, Pick<Plan, "inheritsKey" | "bulletKeys">> = {
+  managed: {
+    inheritsKey: "marketing.prInheritsEnt",
+    bulletKeys: [
+      "marketing.prManagedB1",
+      "marketing.prManagedB2",
+      "marketing.prManagedB3",
+      "marketing.prManagedB4",
+      "marketing.prManagedB5",
+    ],
+  },
+  practice: {
+    inheritsKey: "marketing.prInheritsEnt",
+    bulletKeys: [
+      "marketing.prPracticeB1",
+      "marketing.prPracticeB2",
+      "marketing.prPracticeB3",
+      "marketing.prPracticeB4",
+      "marketing.prPracticeB5",
+    ],
+  },
   starter: {
     bulletKeys: [
       "marketing.prStarterB1u",
@@ -70,30 +103,90 @@ const COPY: Record<PlanId, Pick<Plan, "inheritsKey" | "bulletKeys">> = {
   },
 };
 
-export const PLANS: readonly Plan[] = PLAN_DEFINITIONS.map((p) => ({
-  id: p.id,
-  monthlyPrice: p.monthlyPrice,
-  featured: p.featured,
-  cta: p.cta,
-  ...COPY[p.id],
-}));
+/** Every accounting package, in display order. The pricing page, the homepage strip and the comparison read this. */
+export const PLANS: readonly Plan[] = [
+  ...PLAN_DEFINITIONS.map(
+    (p): Plan => ({
+      id: p.id,
+      // Live price (admin Pricing panel): read on use, never captured at import.
+      get monthlyPrice() {
+        return p.monthlyPrice;
+      },
+      featured: p.featured,
+      cta: p.cta,
+      ...COPY[p.id],
+    })
+  ),
+  { id: PRACTICE_PLAN_ID, monthlyPrice: null, cta: "quote", ...COPY[PRACTICE_PLAN_ID] },
+  {
+    id: MANAGED_PLAN_ID,
+    get monthlyPrice() {
+      return managedFromMonthlyPrice();
+    },
+    priceFrom: true,
+    cta: "quote",
+    ...COPY[MANAGED_PLAN_ID],
+  },
+];
+
+/**
+ * The E-invoicing package: annual only, for companies that keep their existing accounting
+ * software. Marketed as unlimited e-invoices; shown as its own card, never as a column of the
+ * accounting comparison (it has none of the accounting modules).
+ */
+export const EINVOICE_PACKAGE = {
+  id: "einvoice" as const,
+  get yearlyPrice() {
+    return einvoiceYearlyPrice();
+  },
+  bulletKeys: [
+    "marketing.prEinvoiceB1",
+    "marketing.prEinvoiceB2",
+    "marketing.prEinvoiceB3",
+    "marketing.prEinvoiceB4",
+    "marketing.prEinvoiceB5",
+  ] as const,
+};
+
+/** A package with a published price and an online checkout. */
+export type PaidPlan = Plan & { id: PaidPlanId; monthlyPrice: number };
+
+/** Self-serve paid plans only: sign-up, plan choice and checkout never offer Practice or Managed. */
+export const PAID_PLANS: readonly PaidPlan[] = PLANS.filter((p): p is PaidPlan =>
+  isPaidPlanId(p.id)
+);
 
 /** Catalog keys per plan: name and one-line audience. */
-export const planNameKey = (id: PlanId) => `marketing.prPlan_${id}`;
-export const planAudienceKey = (id: PlanId) => `marketing.prAudience_${id}`;
+export const planNameKey = (id: PlanId | "einvoice") => `marketing.prPlan_${id}`;
+export const planAudienceKey = (id: PlanId | "einvoice") => `marketing.prAudience_${id}`;
 
-/** Price for the billing period: a month's, or a year's (its own explicit price). */
-export function planPrice(plan: Plan, cycle: BillingCycle): number {
+/** Price for the billing period: a month's, or a year's (its own explicit price). Paid plans only. */
+export function planPrice(plan: PaidPlan, cycle: BillingCycle): number {
   return sharedPlanPrice(plan.id, cycle);
 }
 
+/**
+ * Price shown on a card (AED, excl. VAT): the plan's price for the cycle; null for Practice (no
+ * published price); the "from" monthly figure for Managed whatever the cycle.
+ */
+export function displayPrice(plan: Plan, cycle: BillingCycle): number | null {
+  if (plan.id === PRACTICE_PLAN_ID) return null;
+  if (plan.id === MANAGED_PLAN_ID) return managedFromMonthlyPrice();
+  return sharedPlanPrice(plan.id as PaidPlanId, cycle);
+}
+
+/** The billing period the shown figure is for (Managed is always per month). */
+export function displayCycle(plan: Plan, cycle: BillingCycle): BillingCycle {
+  return plan.id === MANAGED_PLAN_ID ? "monthly" : cycle;
+}
+
 /** What paying a year up front saves against twelve monthly payments, in AED. */
-export function yearlySaving(plan: Plan): number {
+export function yearlySaving(plan: PaidPlan): number {
   return yearlySavingAed(plan.id);
 }
 
 /** Largest whole-percent saving when paying yearly, for the "save up to N%" note. */
-export const YEARLY_SAVE_PERCENT = MAX_YEARLY_SAVING_PERCENT;
+export const yearlySavePercent = (): number => maxYearlySavingPercent();
 
 // ── Comparison table ─────────────────────────────────────────────────────────────────────────
 
@@ -121,7 +214,7 @@ export interface CompareGroup {
   rows: CompareRow[];
 }
 
-const IDS = PLAN_DEFINITIONS.map((p) => p.id);
+const IDS = PLANS.map((p) => p.id);
 
 const gated = (key: string, gate: PlanFeature, noteKey?: string): CompareRow => ({
   key,
@@ -139,8 +232,8 @@ const limited = (
   limit,
   ...opts,
   cells: Object.fromEntries(
-    PLAN_DEFINITIONS.map((p) => {
-      const v = p.limits[limit];
+    PLANS.map((p) => {
+      const v = packageLimits(p.id)[limit];
       if (v === UNLIMITED) return [p.id, "marketing.prValUnlimited"];
       return [p.id, opts.unit === "gb" ? Math.round(v / 1024) : v];
     })

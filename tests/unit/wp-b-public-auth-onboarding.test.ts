@@ -58,18 +58,19 @@ const text = () => (container.textContent ?? "").replace(/\s+/g, " ");
 
 describe("[WP-B] plan data", () => {
   it("reads yearly prices from the shared plan module (never hard-coded)", async () => {
-    const { PLANS, COMPARE_GROUPS, planPrice, yearlySaving, YEARLY_SAVE_PERCENT } =
+    const { PLANS, COMPARE_GROUPS, planPrice, yearlySaving, yearlySavePercent } =
       await import("../../client/src/components/marketing/plans");
     const shared = await import("../../shared/plans");
-    expect(PLANS.map((p) => p.id)).toEqual([...shared.PAID_PLAN_IDS]);
-    for (const plan of PLANS) {
+    // The first three cards are the self-serve plans; Practice and Managed follow.
+    expect(PLANS.slice(0, 3).map((p) => p.id)).toEqual([...shared.PAID_PLAN_IDS]);
+    for (const plan of PLANS.filter((p) => shared.isPaidPlanId(p.id))) {
       expect(planPrice(plan, "monthly")).toBe(shared.PLAN_MONTHLY_PRICES[plan.id]);
       expect(planPrice(plan, "yearly")).toBe(shared.PLAN_YEARLY_PRICES[plan.id]);
       expect(yearlySaving(plan)).toBe(
         shared.PLAN_MONTHLY_PRICES[plan.id] * 12 - shared.PLAN_YEARLY_PRICES[plan.id]
       );
     }
-    expect(YEARLY_SAVE_PERCENT).toBe(23);
+    expect(yearlySavePercent()).toBe(shared.maxYearlySavingPercent());
     // Spec 3.1: at most six bullets per plan, at most 24 comparison rows.
     for (const plan of PLANS) expect(plan.bulletKeys.length).toBeLessThanOrEqual(6);
     expect(COMPARE_GROUPS.flatMap((g) => g.rows).length).toBeLessThanOrEqual(24);
@@ -103,7 +104,7 @@ describe("[WP-B] /pricing", () => {
     const featured = container.querySelector("[data-testid=card-plan-professional]");
     expect(featured?.getAttribute("data-featured")).toBe("true");
     expect(featured?.textContent).toContain("Most popular");
-    expect(text()).toContain("Pay yearly and save up to 23%.");
+    expect(text()).toContain("Pay yearly and save up to 16%.");
     expect(text()).toContain("delivered through an accredited service provider");
     expect(text()).not.toMatch(/A-?Cube|Complyance/i);
     expect(text()).not.toMatch(/coming\s+soon/i);
@@ -129,7 +130,7 @@ describe("[WP-B] /pricing", () => {
     act(() => useI18n.getState().setLocale("ar"));
     await renderPricing();
     const price = container.querySelector("[data-testid=card-plan-starter] .mk-tier__price");
-    expect(price?.children[0]?.textContent).toBe("49");
+    expect(price?.children[0]?.textContent).toBe("55");
     expect(price?.children[1]?.textContent).toBe("د.إ");
   });
 });

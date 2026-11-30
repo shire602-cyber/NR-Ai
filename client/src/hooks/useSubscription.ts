@@ -6,6 +6,7 @@ import {
   FEATURE_MIN_PLAN,
   type BillingCycle,
   type PaidPlanId,
+  type PlanId,
   type PlanFeature,
   type PlanLimits,
   type PlanState,
@@ -15,7 +16,7 @@ export interface EntitlementData {
   /** trial | active | expired; "firm" = NR-managed client books (billed through the firm). */
   state: PlanState | "firm";
   /** Plan whose features apply (the top plan during the trial); null when expired. */
-  planId: PaidPlanId | null;
+  planId: PlanId | null;
   storedPlanId: string;
   features: Record<PlanFeature, boolean> | null;
   limits?: PlanLimits;

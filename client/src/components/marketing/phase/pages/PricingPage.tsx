@@ -1,3 +1,4 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Segmented } from "../../Segmented";
@@ -8,9 +9,10 @@ import {
   BILLING_CYCLES,
   COMPARE_GROUPS,
   PLANS,
-  YEARLY_SAVE_PERCENT,
+  yearlySavePercent,
+  displayCycle,
+  displayPrice,
   planNameKey,
-  planPrice,
   type BillingCycle,
   type Cell,
   type CompareGroup,
@@ -83,7 +85,7 @@ function MatrixCell({
 }
 
 /** Plans by feature, from the real entitlements. */
-export function FeatureMatrix({
+function FeatureMatrixView({
   locale,
   cycle = "monthly",
 }: Pick<LegacySectionProps, "locale"> & { cycle?: BillingCycle }) {
@@ -117,12 +119,22 @@ export function FeatureMatrix({
                     data-featured={plan.featured ? "true" : undefined}
                   >
                     {text(keyOf(planNameKey(plan.id)))}
-                    <small>
-                      {text(cycle === "yearly" ? "prPerYearShort" : "prPerMonthShort", {
-                        amount: formatMoneyText(planPrice(plan, cycle), "AED", locale, {
-                          fractionDigits: 0,
-                        }),
-                      })}
+                    <small data-testid={`matrix-price-${plan.id}`}>
+                      {displayPrice(plan, cycle) === null
+                        ? text("pricingCustomQuote")
+                        : text(
+                            displayCycle(plan, cycle) === "yearly"
+                              ? "prPerYearShort"
+                              : "prPerMonthShort",
+                            {
+                              amount: formatMoneyText(
+                                displayPrice(plan, cycle) ?? 0,
+                                "AED",
+                                locale,
+                                { fractionDigits: 0 }
+                              ),
+                            }
+                          )}
                     </small>
                   </th>
                 ))}
@@ -155,6 +167,13 @@ export function FeatureMatrix({
       </div>
     </section>
   );
+}
+
+/** Prices come from the live price book: until it loads the unavailable state shows instead. */
+export function FeatureMatrix(
+  props: Pick<LegacySectionProps, "locale"> & { cycle?: BillingCycle }
+) {
+  return <WhenPriced>{() => <FeatureMatrixView {...props} />}</WhenPriced>;
 }
 
 const CYCLE_LABEL: Record<BillingCycle, string> = {
@@ -201,7 +220,9 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
               options={BILLING_CYCLES.map((c) => ({ value: c, label: t[CYCLE_LABEL[c]] }))}
             />
             <p className="mz-price-note" data-testid="billing-cycle-note">
-              {formatMessage(t["marketing.prYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
+              <WhenPriced fallback={null}>
+                {() => formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })}
+              </WhenPriced>
             </p>
           </div>
           <PlanCards base={base} locale={locale} tr={tr} immediate cycle={cycle} />

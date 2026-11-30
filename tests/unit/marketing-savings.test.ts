@@ -43,9 +43,10 @@ describe("savings model", () => {
     expect(r.valueMonthFils).toBe(68_000);
     expect(r.valueYearFils).toBe(816_000);
     expect(r.software).toEqual({
-      theirsYearAed: 2520,
+      theirsYearAed: 2400,
+      // Both sides exclude VAT (vendor list prices and shared/plans.ts).
       oursYearAed: planPrice("professional", "yearly"),
-      diffAed: 1332,
+      diffAed: 2400 - planPrice("professional", "yearly"),
     });
   });
 
@@ -68,10 +69,12 @@ describe("savings model", () => {
 
   it("keeps a negative software difference negative (Muhasib dearer)", () => {
     const zoho = computeSavings({ ...DEFAULTS, comparator: "zoho", plan: "enterprise" });
-    expect(zoho.software.theirsYearAed).toBe(1134);
-    expect(zoho.software.diffAed).toBe(1134 - 2988);
+    expect(zoho.software.theirsYearAed).toBe(1080);
+    expect(zoho.software.diffAed).toBe(1080 - planPrice("enterprise", "yearly"));
     expect(zoho.software.diffAed).toBeLessThan(0);
-    expect(computeSavings({ ...DEFAULTS, comparator: "sheet" }).software.diffAed).toBe(-1188);
+    expect(computeSavings({ ...DEFAULTS, comparator: "sheet" }).software.diffAed).toBe(
+      -planPrice("professional", "yearly")
+    );
   });
 
   it("has no price for Xero and Other", () => {
@@ -152,12 +155,10 @@ describe("savings render", () => {
     expect(byId("savings-month").textContent).toBe("AED 680");
     expect(byId("savings-year").textContent).toBe("AED 8,160");
     expect(byId("savings-headline").textContent).toContain("AED 8,160");
-    expect(byId("savings-software").textContent).toContain(
-      "Annual subscription cost (VAT included)"
-    );
-    expect(byId("savings-theirs").textContent).toBe("AED 2,520");
-    expect(byId("savings-ours").textContent).toBe("AED 1,188");
-    expect(byId("savings-diff").textContent).toBe("Muhasib costs AED 1,332 less per year.");
+    expect(byId("savings-software").textContent).toContain("Annual subscription cost (excl. VAT)");
+    expect(byId("savings-theirs").textContent).toBe("AED 2,400");
+    expect(byId("savings-ours").textContent).toBe("AED 950");
+    expect(byId("savings-diff").textContent).toBe("Muhasib costs AED 1,450 less per year.");
     expect(container.querySelector("[aria-live=polite]")).not.toBeNull();
     expect(container.textContent).toContain("Estimate");
 
@@ -187,9 +188,10 @@ describe("savings render", () => {
     expect(byId("savings-diff").textContent).toBe("No AED list price to compare.");
     expect(byId("savings-software").textContent).toContain("US dollars");
     setValue(software, "zoho");
-    expect(byId("savings-theirs").textContent).toBe("AED 1,134");
-    expect(byId("savings-diff").textContent).toBe("Muhasib costs AED 54 more per year.");
-    expect(byId("savings-diff").getAttribute("data-tone")).toBe("more");
+    expect(byId("savings-theirs").textContent).toBe("AED 1,080");
+    // At the new prices Muhasib Professional is below Zoho; the "more" branch is covered by the
+    // model test above (Enterprise against Zoho).
+    expect(byId("savings-diff").textContent).toBe("Muhasib costs AED 130 less per year.");
   });
 
   it("lists assumptions, sources, penalty context and the trial CTA", async () => {
@@ -202,7 +204,7 @@ describe("savings render", () => {
     expect(how.textContent).toContain("60%");
     expect(how.textContent).toContain("not measured results");
     expect(how.textContent).toContain("The estimate uses annual billing");
-    expect(how.textContent).toContain("The calculator adds 5% UAE VAT to competitor prices.");
+    expect(how.textContent).toContain("All prices are shown excluding VAT.");
     expect(how.querySelector('a[href="https://www.wafeq.com/en-ae/pricing"]')).not.toBeNull();
     expect(how.querySelector('a[href="https://www.zoho.com/ae/books/pricing/"]')).not.toBeNull();
     expect(byId("savings-penalty").textContent).toContain(
@@ -243,7 +245,7 @@ describe("savings render", () => {
   it("renders Arabic with Western digits and Arabic copy", async () => {
     await mount("ar");
     expect(byId("savings-software").textContent).toContain("شاملة ضريبة القيمة المضافة");
-    expect(byId("savings-ours").textContent).toBe("1,188 درهم");
+    expect(byId("savings-ours").textContent).toBe("950 درهم");
     expect(container.querySelector("h2")?.textContent).toBe("كم ستوفّر عند الانتقال؟");
     expect(byId("savings-month").textContent).toBe("680 درهم");
     expect(byId("savings-hours").textContent).toBe("5.7 ساعة");

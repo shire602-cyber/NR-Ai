@@ -20,6 +20,11 @@ import { adminIntegrationStatus } from "../services/admin-integrations";
 import * as googleSheets from "../integrations/googleSheets";
 import { parsedBody } from "../http/parsed-body";
 import {
+  pricingHistory,
+  pricingOverview,
+  recordPlanPrice,
+} from "../services/billing/plan-price-admin";
+import {
   adminCreateClientBody,
   adminCreateClientDocumentBody,
   adminCreateInvitationBody,
@@ -30,6 +35,8 @@ import {
   createClientNoteBody,
   updateClientNoteBody,
   upsertAdminSettingBody,
+  adminPlanPriceBody,
+  type AdminPlanPriceBody,
   type AdminCreateClientBody,
   type AdminCreateClientDocumentBody,
   type AdminCreateInvitationBody,
@@ -99,6 +106,49 @@ export function registerAdminRoutes(app: Express): void {
   // Apply auth + admin middleware only to /admin/* paths (not all /api/*)
   router.use("/admin", authMiddleware);
   router.use("/admin", adminMiddleware);
+
+  // =====================================
+  // PRICING (A1): plan prices, append-only and audited. Router-level admin gate applies.
+  // =====================================
+
+  router.get(
+    "/admin/pricing",
+    asyncHandler(async (_req: Request, res: Response) => {
+      res.set("Cache-Control", "private, no-store").json(await pricingOverview());
+    })
+  );
+
+  router.get(
+    "/admin/pricing/history",
+    asyncHandler(async (req: Request, res: Response) => {
+      const planId = typeof req.query.planId === "string" ? req.query.planId : "";
+      const cycle = typeof req.query.billingCycle === "string" ? req.query.billingCycle : "";
+      res.set("Cache-Control", "private, no-store").json(await pricingHistory(planId, cycle));
+    })
+  );
+
+  router.post(
+    "/admin/pricing",
+    strictBody(adminPlanPriceBody),
+    asyncHandler(async (req: Request, res: Response) => {
+      const body = parsedBody<AdminPlanPriceBody>(req);
+      const recorded = await recordPlanPrice(
+        body,
+        { id: req.user!.id, email: req.user!.email },
+        req
+      );
+      res.status(201).json({
+        id: recorded.row.id,
+        planId: recorded.row.planId,
+        billingCycle: recorded.row.billingCycle,
+        amountFils: recorded.row.amountFils,
+        stripePriceId: recorded.row.stripePriceId,
+        stripeVerification: recorded.verification,
+        effectiveFrom: recorded.row.effectiveFrom.toISOString(),
+        previous: recorded.previous,
+      });
+    })
+  );
 
   // =====================================
   // ADMIN SETTINGS

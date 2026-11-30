@@ -4,10 +4,17 @@
  * plans.ts re-exports from here), the in-app subscription page, the server gates
  * (server/middleware/featureGate.ts), GET /api/billing/plans and the Stripe price-id map.
  *
- * Owner decisions (2026-11-18, prices revised 2026-11-28):
- *   - three paid plans; unlimited users on every plan (a Free plan is pending a separate owner
- *     decision and is NOT part of this module);
- *   - billed monthly or yearly, each with its own explicit price (yearly is not a formula); no quarterly;
+ * Owner decisions (2026-11-18, prices revised 2026-11-28 and again for A1):
+ *   - NO free plan: three self-serve plans (Starter, Professional, Enterprise), unlimited users on
+ *     every plan; Practice and Managed are assisted sales (no checkout; Practice is a quote with no
+ *     figure, Managed shows a "from" monthly price);
+ *   - Starter, Professional and Enterprise are billed monthly or yearly, each with its own
+ *     explicit price (yearly is not a formula); no quarterly. Prices are AED excluding VAT;
+ *   - one package for companies that keep their existing accounting software, "E-invoicing"
+ *     (EINVOICE_PLAN_ID): annual only, e-invoicing and the parties and documents it needs, none of
+ *     the accounting modules. It is marketed as unlimited e-invoices; the server holds a hidden
+ *     internal safeguard that is deliberately NOT part of this module;
+ *   - e-invoicing is also part of Starter, Professional, Enterprise, Practice and Managed;
  *   - a 14-day free trial of the top plan, no card (shared/trial.ts); then choose a plan;
  *   - plan limits are enforced: a module the plan does not include is read-only (its data stays
  *     readable, nothing is deleted); after the trial without an active paid plan the workspace is locked.
@@ -16,9 +23,35 @@
  * "free" (NO_PLAN_ID): it means "trial, then no plan", never a Free plan with its own limits.
  */
 import { TRIAL_DAYS, trialEndDate } from "./trial";
+import { getPriceBook } from "./plan-prices";
 
 export const PAID_PLAN_IDS = ["starter", "professional", "enterprise"] as const;
 export type PaidPlanId = (typeof PAID_PLAN_IDS)[number];
+
+/** Practice: assisted sale, quote on request, assigned by an NR admin only (no checkout). */
+export const PRACTICE_PLAN_ID = "practice";
+/** Managed: the software plus NR's finance team; assisted sale, "from" price, no checkout. */
+export const MANAGED_PLAN_ID = "managed";
+/** The E-invoicing package: annual only, no accounting modules. */
+export const EINVOICE_PLAN_ID = "einvoice";
+
+/** Accounting tiers, lowest to highest: the order feature minimums are measured in. */
+export const TIER_PLAN_IDS = [
+  "starter",
+  "professional",
+  "enterprise",
+  PRACTICE_PLAN_ID,
+  MANAGED_PLAN_ID,
+] as const;
+export type TierPlanId = (typeof TIER_PLAN_IDS)[number];
+
+/** Every package a company can be stored on (the accounting tiers plus E-invoicing). */
+export const PLAN_IDS = [...TIER_PLAN_IDS, EINVOICE_PLAN_ID] as const;
+export type PlanId = (typeof PLAN_IDS)[number];
+
+/** Packages that can be bought online (Stripe): the three plans and the E-invoicing package. */
+export const CHECKOUT_PLAN_IDS = [...PAID_PLAN_IDS, EINVOICE_PLAN_ID] as const;
+export type CheckoutPlanId = (typeof CHECKOUT_PLAN_IDS)[number];
 
 /** Stored plan id of a company without a paid plan (trial, then no plan). */
 export const NO_PLAN_ID = "free";
@@ -31,12 +64,17 @@ export const PLAN_CURRENCY = "AED";
 
 /**
  * Feature flags. `bookkeeping` is the core (sales, purchases, banking, ledger, VAT, inventory)
- * that every paid plan includes; it is what a company with no plan after its trial loses (writes
- * only). The rest are the modules plans differ on, plus the all-plan modules older route-level
- * gates still name.
+ * that every accounting plan includes; it is what a company with no plan after its trial loses
+ * (writes only), and what the E-invoicing package does not have. `einvoicing` is preparing,
+ * submitting and receiving e-invoices; `einvoiceCore` is the customers, suppliers, items and
+ * sales documents an e-invoice needs. Both are in every plan and in the E-invoicing package.
+ * The rest are the modules plans differ on, plus the all-plan modules older route-level gates
+ * still name.
  */
 export const PLAN_FEATURES = [
   "bookkeeping",
+  "einvoicing",
+  "einvoiceCore",
   "quotes",
   "creditNotes",
   "invoiceTemplates",
@@ -64,6 +102,8 @@ export type PlanFeature = (typeof PLAN_FEATURES)[number];
 /** Lowest plan that includes each feature (every higher plan includes it too). */
 export const FEATURE_MIN_PLAN: Record<PlanFeature, PaidPlanId> = {
   bookkeeping: "starter",
+  einvoicing: "starter",
+  einvoiceCore: "starter",
   quotes: "starter",
   creditNotes: "starter",
   invoiceTemplates: "starter",
@@ -102,8 +142,8 @@ export const UNLIMITED = -1;
 
 export interface PlanDefinition {
   id: PaidPlanId;
-  /** Price per month in AED when billed monthly (VAT included). */
-  monthlyPrice: number;
+  /** Price per month in AED when billed monthly (excluding VAT). */
+  readonly monthlyPrice: number;
   featured?: boolean;
   /** "trial" opens a workspace (/register); "contact" writes to us. */
   cta: "trial" | "contact";
@@ -111,23 +151,43 @@ export interface PlanDefinition {
 }
 
 /**
- * THE PRICES (AED, VAT included): the one place to change when the owner approves new prices.
- * Every surface reads it: /pricing, the landing strip, Settings › Billing, GET /api/billing/plans
- * and the Stripe amounts (tests/unit/wq7-stripe-plan-map.test.ts, tests/unit/trial-pricing.test.ts
- * and tests/db/step3-price-editor-removed.test.ts). Owner-approved 2026-11-28 (year-one brief):
- * 49 / 129 / 299 monthly and 468 / 1,188 / 2,988 yearly (12 × 39 / 99 / 249). Yearly is stored
- * explicitly, never derived from the monthly price. A Free plan is pending a separate owner
- * decision.
+ * PRICES are not in this file. Owner decision (A1, reverses STEP3): platform admins set plan
+ * prices in the admin Pricing panel (`plan_prices` table, append-only, audited). The server reads
+ * them through server/services/billing/plan-prices.ts; the browser reads them from
+ * GET /api/billing/plans. This module only reads the live price book (shared/plan-prices.ts);
+ * the defaults for an empty table are in shared/plan-price-defaults.ts (server and tests only).
+ * Prices are AED EXCLUDING VAT. Yearly is stored explicitly, never derived from the monthly price.
+ * There is no Free plan (owner decision).
  */
-// prettier-ignore
-export const PLAN_MONTHLY_PRICES: Record<PaidPlanId, number> = { starter: 49, professional: 129, enterprise: 299 };
-// prettier-ignore
-export const PLAN_YEARLY_PRICES: Record<PaidPlanId, number> = { starter: 468, professional: 1188, enterprise: 2988 };
+export const PLAN_MONTHLY_PRICES: Readonly<Record<PaidPlanId, number>> = {
+  get starter() {
+    return getPriceBook().starter.monthly;
+  },
+  get professional() {
+    return getPriceBook().professional.monthly;
+  },
+  get enterprise() {
+    return getPriceBook().enterprise.monthly;
+  },
+};
+export const PLAN_YEARLY_PRICES: Readonly<Record<PaidPlanId, number>> = {
+  get starter() {
+    return getPriceBook().starter.yearly;
+  },
+  get professional() {
+    return getPriceBook().professional.yearly;
+  },
+  get enterprise() {
+    return getPriceBook().enterprise.yearly;
+  },
+};
 
 export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
   {
     id: "starter",
-    monthlyPrice: PLAN_MONTHLY_PRICES.starter,
+    get monthlyPrice() {
+      return PLAN_MONTHLY_PRICES.starter;
+    },
     cta: "trial",
     limits: {
       maxUsers: UNLIMITED,
@@ -140,7 +200,9 @@ export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
   },
   {
     id: "professional",
-    monthlyPrice: PLAN_MONTHLY_PRICES.professional,
+    get monthlyPrice() {
+      return PLAN_MONTHLY_PRICES.professional;
+    },
     featured: true,
     cta: "trial",
     limits: {
@@ -154,7 +216,9 @@ export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
   },
   {
     id: "enterprise",
-    monthlyPrice: PLAN_MONTHLY_PRICES.enterprise,
+    get monthlyPrice() {
+      return PLAN_MONTHLY_PRICES.enterprise;
+    },
     cta: "contact",
     limits: {
       maxUsers: UNLIMITED,
@@ -165,6 +229,48 @@ export const PLAN_DEFINITIONS: readonly PlanDefinition[] = [
       maxStorageMb: UNLIMITED,
     },
   },
+];
+
+/** Practice: the Enterprise feature set and limits; the commercial terms are a quote. */
+export const PRACTICE_LIMITS: PlanLimits = {
+  maxUsers: UNLIMITED,
+  maxCompanies: UNLIMITED,
+  maxInvoicesPerMonth: UNLIMITED,
+  maxReceiptsPerMonth: UNLIMITED,
+  aiCreditsPerMonth: UNLIMITED,
+  maxStorageMb: UNLIMITED,
+};
+
+// ── The E-invoicing package ──────────────────────────────────────────────────────────────────
+
+/** Managed: AED per month, excluding VAT, "from" (the final price is quoted per company). */
+export function managedFromMonthlyPrice(): number {
+  return getPriceBook().managedFromMonthly;
+}
+
+/** E-invoicing: AED per company per year, excluding VAT. Annual only: there is no monthly price. */
+export function einvoiceYearlyPrice(): number {
+  return getPriceBook().einvoiceYearly;
+}
+/**
+ * Limits of the package. The document allowance is the real limit; the rest are cost caps: one
+ * company, no AI credits and no receipts (it has no bookkeeping), and storage for the archived
+ * XML and PDFs only. The owner may revise the storage figure here.
+ */
+export const EINVOICE_LIMITS: PlanLimits = {
+  maxUsers: UNLIMITED,
+  maxCompanies: 1,
+  maxInvoicesPerMonth: UNLIMITED,
+  maxReceiptsPerMonth: 0,
+  aiCreditsPerMonth: 0,
+  maxStorageMb: 2048,
+};
+/** Features of the package: e-invoicing and the parties and documents it strictly needs. */
+export const EINVOICE_PACKAGE_FEATURES: readonly PlanFeature[] = [
+  "einvoicing",
+  "einvoiceCore",
+  // Foreign-currency e-invoices are in scope (owner decision).
+  "multiCurrency",
 ];
 
 /**
@@ -191,7 +297,7 @@ export const NO_PLAN_LIMITS: PlanLimits = {
   maxStorageMb: 0,
 };
 
-const ORDER: readonly PaidPlanId[] = PAID_PLAN_IDS;
+const ORDER: readonly string[] = TIER_PLAN_IDS;
 
 export function isPaidPlanId(id: unknown): id is PaidPlanId {
   return typeof id === "string" && (PAID_PLAN_IDS as readonly string[]).includes(id);
@@ -201,15 +307,32 @@ export function planDefinition(id: PaidPlanId): PlanDefinition {
   return PLAN_DEFINITIONS.find((p) => p.id === id)!;
 }
 
-export function planRank(id: PaidPlanId): number {
+export function isPlanId(id: unknown): id is PlanId {
+  return typeof id === "string" && (PLAN_IDS as readonly string[]).includes(id);
+}
+
+export function isCheckoutPlanId(id: unknown): id is CheckoutPlanId {
+  return typeof id === "string" && (CHECKOUT_PLAN_IDS as readonly string[]).includes(id);
+}
+
+/** Rank on the accounting tiers (Practice sits above Enterprise); -1 for the E-invoicing package. */
+export function planRank(id: PlanId): number {
   return ORDER.indexOf(id);
 }
 
-export function planIncludes(id: PaidPlanId, feature: PlanFeature): boolean {
+export function planIncludes(id: PlanId, feature: PlanFeature): boolean {
+  if (id === EINVOICE_PLAN_ID) return EINVOICE_PACKAGE_FEATURES.includes(feature);
   return planRank(id) >= planRank(FEATURE_MIN_PLAN[feature]);
 }
 
-export function planFeatures(id: PaidPlanId): Record<PlanFeature, boolean> {
+/** Limits of any package (Practice follows Enterprise; E-invoicing has its own caps). */
+export function packageLimits(id: PlanId): PlanLimits {
+  if (id === EINVOICE_PLAN_ID) return { ...EINVOICE_LIMITS };
+  if (id === PRACTICE_PLAN_ID || id === MANAGED_PLAN_ID) return { ...PRACTICE_LIMITS };
+  return { ...planDefinition(id).limits };
+}
+
+export function planFeatures(id: PlanId): Record<PlanFeature, boolean> {
   return Object.fromEntries(PLAN_FEATURES.map((f) => [f, planIncludes(id, f)])) as Record<
     PlanFeature,
     boolean
@@ -223,7 +346,7 @@ const NO_FEATURES = Object.fromEntries(PLAN_FEATURES.map((f) => [f, false])) as 
 
 /** Price per billing period in AED: the month's price, or the year's explicit price. */
 export function planPrice(id: PaidPlanId, cycle: BillingCycle): number {
-  return cycle === "yearly" ? PLAN_YEARLY_PRICES[id] : planDefinition(id).monthlyPrice;
+  return cycle === "yearly" ? PLAN_YEARLY_PRICES[id] : PLAN_MONTHLY_PRICES[id];
 }
 
 /** AED saved by paying a year up front against twelve monthly payments. */
@@ -237,13 +360,15 @@ export function yearlySavingPercent(id: PaidPlanId): number {
 }
 
 /** The largest yearly saving across plans, for copy that does not name one plan ("up to N%"). */
-export const MAX_YEARLY_SAVING_PERCENT = Math.max(...PAID_PLAN_IDS.map(yearlySavingPercent));
+export function maxYearlySavingPercent(): number {
+  return Math.max(...PAID_PLAN_IDS.map(yearlySavingPercent));
+}
 
 // ── Entitlement: what a company may do right now ─────────────────────────────────────────────
 
 /**
  * trial   — no paid plan, inside the trial: the top plan's features (TRIAL_LIMITS caps).
- * active  — on a paid plan: that plan's features and limits.
+ * active  — on a paid plan, Practice or the E-invoicing package: its features and limits.
  * expired — no paid plan, trial over: workspace locked (no features, NO_PLAN_LIMITS).
  */
 export type PlanState = "trial" | "active" | "expired";
@@ -251,7 +376,7 @@ export type PlanState = "trial" | "active" | "expired";
 export interface Entitlement {
   state: PlanState;
   /** The plan whose features apply (the top plan during the trial); null when expired. */
-  planId: PaidPlanId | null;
+  planId: PlanId | null;
   features: Record<PlanFeature, boolean>;
   limits: PlanLimits;
   trialEndsAt: string | null;
@@ -274,15 +399,19 @@ export function trialEnd(input: EntitlementInput): Date | null {
   return trialEndDate(input.trialStartedAt, input.trialEndsAt);
 }
 
-/** Pure entitlement rule (the server gates and the subscription API both call it). */
+/**
+ * Pure entitlement rule (the server gates and the subscription API both call it). Only the stored
+ * plan id and subscription status can raise an entitlement: never a URL, a query parameter, a
+ * chosen-plan record or a request body.
+ */
 export function resolveEntitlement(input: EntitlementInput, now: Date = new Date()): Entitlement {
   const status = (input.status ?? "active").toLowerCase();
-  if (isPaidPlanId(input.planId) && ENTITLED_STATUSES.has(status)) {
+  if (isPlanId(input.planId) && ENTITLED_STATUSES.has(status)) {
     return {
       state: "active",
       planId: input.planId,
       features: planFeatures(input.planId),
-      limits: { ...planDefinition(input.planId).limits },
+      limits: packageLimits(input.planId),
       trialEndsAt: null,
     };
   }
@@ -319,23 +448,76 @@ export function planWithMoreOf(key: keyof PlanLimits, used: number): PaidPlanId 
   return null;
 }
 
-/** Public JSON for GET /api/billing/plans (the pricing page renders the same values). */
+/**
+ * Public JSON for GET /api/billing/plans (the pricing page renders the same values). Starter,
+ * Professional and Enterprise have a monthly and a yearly price; Practice has `pricing: null` and
+ * `quote: true` (assisted sale, no published price); E-invoicing is yearly only (`monthly: null`,
+ * `cycles: ["yearly"]`); it is marketed as unlimited e-invoices and carries no figure for a
+ * document cap (an internal safeguard lives in the server, never here). Managed is a contact-us
+ * card with a "from" monthly price. `checkout` says whether it can be bought online.
+ * Prices are AED excluding VAT.
+ */
 export function publicPlanCatalog() {
   return {
     currency: PLAN_CURRENCY,
     cycles: BILLING_CYCLES,
+    vatIncluded: false,
     trial: { days: TRIAL_DAYS, planId: TOP_PLAN_ID, cardRequired: false },
-    plans: PLAN_DEFINITIONS.map((p) => ({
-      id: p.id,
-      featured: !!p.featured,
-      pricing: {
-        monthly: planPrice(p.id, "monthly"),
-        yearly: planPrice(p.id, "yearly"),
-        currency: PLAN_CURRENCY,
+    plans: [
+      ...PLAN_DEFINITIONS.map((p) => ({
+        id: p.id as PlanId,
+        featured: !!p.featured,
+        quote: false,
+        checkout: true,
+        cycles: BILLING_CYCLES,
+        pricing: {
+          monthly: planPrice(p.id, "monthly") as number | null,
+          yearly: planPrice(p.id, "yearly") as number | null,
+          currency: PLAN_CURRENCY,
+        } as { monthly: number | null; yearly: number | null; currency: string } | null,
+        priceFrom: false,
+        features: planFeatures(p.id),
+        limits: { ...p.limits },
+      })),
+      {
+        id: PRACTICE_PLAN_ID as PlanId,
+        featured: false,
+        quote: true,
+        checkout: false,
+        cycles: [] as readonly BillingCycle[],
+        pricing: null,
+        priceFrom: false,
+        features: planFeatures(PRACTICE_PLAN_ID),
+        limits: { ...PRACTICE_LIMITS },
       },
-      features: planFeatures(p.id),
-      limits: { ...p.limits },
-    })),
+      {
+        // Managed: software plus NR's finance team. A contact-us card with a "from" price.
+        id: MANAGED_PLAN_ID as PlanId,
+        featured: false,
+        quote: true,
+        checkout: false,
+        cycles: [] as readonly BillingCycle[],
+        pricing: {
+          monthly: managedFromMonthlyPrice() as number | null,
+          yearly: null as number | null,
+          currency: PLAN_CURRENCY,
+        },
+        priceFrom: true,
+        features: planFeatures(MANAGED_PLAN_ID),
+        limits: { ...PRACTICE_LIMITS },
+      },
+      {
+        id: EINVOICE_PLAN_ID as PlanId,
+        featured: false,
+        quote: false,
+        checkout: true,
+        cycles: ["yearly"] as readonly BillingCycle[],
+        pricing: { monthly: null, yearly: einvoiceYearlyPrice(), currency: PLAN_CURRENCY },
+        priceFrom: false,
+        features: planFeatures(EINVOICE_PLAN_ID),
+        limits: { ...EINVOICE_LIMITS },
+      },
+    ],
   };
 }
 

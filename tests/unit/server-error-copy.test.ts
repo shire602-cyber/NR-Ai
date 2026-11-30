@@ -45,6 +45,7 @@ const MACHINE_ONLY = new Set([
   "FX_RATE_FEED_NOT_CONFIGURED", // platform-operator env configuration
   "FX_RATE_FEED_URL_MISSING",
   "INVALID_SIGNATURE", // signed callbacks (payment provider, outbox)
+  "PRICE_BOOK_NOT_LOADED", // programmer invariant (price read before the book loads), never an API code
 ]);
 
 function collectCodes(): Map<string, string[]> {

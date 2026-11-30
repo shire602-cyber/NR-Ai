@@ -2,7 +2,7 @@ import { ArrowRight, Check } from "lucide-react";
 import { Link } from "wouter";
 import { MARKETING_BRAND } from "@shared/marketing-brand";
 import type { SectionProps } from "./types";
-import { COMPARISON_ROWS, COMPARISON_SOURCES } from "./comparison";
+import { comparisonRows, COMPARISON_SOURCES } from "./comparison";
 import { useMarketingText, type MarketingKey } from "./text";
 import "./switch.css";
 
@@ -40,7 +40,7 @@ export function SwitchStrip({ base, locale }: SectionProps) {
           <p className="mz-switch-lead">{text("hxSwitchLead")}</p>
           <ul className="mz-switch-points">
             {POINT_ROWS.map((id) => {
-              const row = COMPARISON_ROWS.find((r) => r.id === id);
+              const row = comparisonRows().find((r) => r.id === id);
               return (
                 <li key={id} data-point={id}>
                   <Check aria-hidden="true" />

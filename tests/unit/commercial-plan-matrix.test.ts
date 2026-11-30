@@ -97,7 +97,8 @@ describe("WQ7 plan matrix (pricing page = server gates = shared/plans.ts)", () =
     expect(differentiated.sort()).toEqual(Object.keys(GATE_ROW_LABELS).sort());
     for (const [gate, label] of Object.entries(GATE_ROW_LABELS)) {
       const cells = rowCells(rows, label);
-      expect(cells.length, label).toBe(3);
+      // Five columns: the three plans, then Practice and Managed (both carry Enterprise's set).
+      expect(cells.length, label).toBe(5);
       const included = cells.map((c) => c.querySelector(".lucide-check") !== null);
       expect(centrallyGatedFeatures(), gate).toContain(gate);
       TIERS.forEach((tier, i) => {
@@ -111,7 +112,7 @@ describe("WQ7 plan matrix (pricing page = server gates = shared/plans.ts)", () =
   it("[WQ7] limit rows show the shared limits; users are unlimited on every plan", async () => {
     const rows = await pricingRows();
     const text = (label: string) => rowCells(rows, label).map((c) => c.textContent?.trim());
-    expect(text("Companies")).toEqual(["1", "3", "Unlimited"]);
+    expect(text("Companies")).toEqual(["1", "3", "Unlimited", "Unlimited", "Unlimited"]);
     expect(text("Invoices and receipts")[0]).toBe(
       String(getTierLimits("starter").maxInvoicesPerMonth)
     );
@@ -133,7 +134,8 @@ describe("WQ7 plan matrix (pricing page = server gates = shared/plans.ts)", () =
     expect(f("POST", "/api/portal/generate-access")).toBe("customerPortal");
     expect(f("POST", "/api/portal/revoke-access")).toBeNull();
     expect(f("POST", "/api/companies/c1/invoices", { currency: "USD" })).toBe("multiCurrency");
-    expect(f("POST", "/api/companies/c1/invoices", { currency: "AED" })).toBe("bookkeeping");
+    // Invoices are in the customers-and-documents set the E-invoicing package keeps.
+    expect(f("POST", "/api/companies/c1/invoices", { currency: "AED" })).toBe("einvoiceCore");
     expect(f("POST", "/api/companies/c1/invoices/x/pdf")).toBeNull();
     expect(f("POST", "/api/companies/c1/journal")).toBe("bookkeeping");
     expect(f("PUT", "/api/companies/c1/billing/change-plan")).toBeNull();
@@ -150,7 +152,8 @@ describe("WQ7 plan matrix (pricing page = server gates = shared/plans.ts)", () =
   it("[R19-04] metered creates and the UAE usage month", () => {
     const m = (meth: string, p: string) =>
       matchGateRule(USAGE_LIMIT_RULES, meth, p)?.metric ?? null;
-    expect(m("POST", "/api/companies/c1/invoices")).toBe("invoices");
+    // The invoice allowance is counted where invoices are written (invoice-quota.ts), not here.
+    expect(m("POST", "/api/companies/c1/invoices")).toBeNull();
     expect(m("GET", "/api/companies/c1/invoices")).toBeNull();
     expect(m("POST", "/api/companies/c1/invoices/x/payments")).toBeNull();
     expect(m("POST", "/api/companies/c1/receipts")).toBe("receipts");

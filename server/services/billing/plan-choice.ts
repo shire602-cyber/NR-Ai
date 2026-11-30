@@ -22,6 +22,8 @@ import {
 import { TRIAL_DAYS, UPGRADE_CONTACT_EMAIL } from "../../../shared/trial";
 import { createLogger } from "../../config/logger";
 
+import { ensurePriceBook } from "./plan-prices";
+
 const log = createLogger("plan-choice");
 
 export interface PlanChoice {
@@ -70,6 +72,30 @@ export async function readChoice(companyId: string): Promise<StoredChoice | null
     `SELECT chosen_plan_id, chosen_billing_cycle, chosen_plan_source, chosen_plan_at
        FROM subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1`,
     [companyId]
+  );
+  return rows[0] ? rowToChoice(rows[0]) : null;
+}
+
+/**
+ * The plan and cycle the user chose most recently across the companies they belong to. Used after
+ * email verification so the customer sees the choice they made at sign-up again. Read-only and
+ * informational: it grants nothing, and only the holder of the user's own verification token
+ * (or the signed-in user) ever receives it.
+ */
+export async function readChoiceForUser(userId: string): Promise<StoredChoice | null> {
+  const { rows } = await pq<{
+    chosen_plan_id: string | null;
+    chosen_billing_cycle: string | null;
+    chosen_plan_source: string | null;
+    chosen_plan_at: Date | null;
+  }>(
+    `SELECT s.chosen_plan_id, s.chosen_billing_cycle, s.chosen_plan_source, s.chosen_plan_at
+       FROM subscriptions s
+       JOIN company_users cu ON cu.company_id = s.company_id
+      WHERE cu.user_id = $1 AND s.chosen_plan_id IS NOT NULL
+      ORDER BY s.chosen_plan_at DESC NULLS LAST
+      LIMIT 1`,
+    [userId]
   );
   return rows[0] ? rowToChoice(rows[0]) : null;
 }
@@ -204,6 +230,7 @@ export async function requestActivation(
   req?: Request,
   now: Date = new Date()
 ): Promise<ActivationResult> {
+  await ensurePriceBook();
   const choice = await readChoice(companyId);
   if (!choice) throw new Error("NO_PLAN_CHOSEN");
   const { rows } = await pq<{ at: Date }>(
@@ -305,6 +332,7 @@ export async function onPlanActivated(
   planId: PaidPlanId,
   billingCycle: BillingCycle | null
 ): Promise<{ queued: number }> {
+  await ensurePriceBook();
   await pq(
     `UPDATE subscriptions SET plan_activation_requested_at = NULL, updated_at = now()
       WHERE id = ${LATEST} AND plan_activation_requested_at IS NOT NULL`,
@@ -445,6 +473,8 @@ export interface ReminderSummary {
  * blocked_no_provider.
  */
 export async function sendTrialReminders(now: Date = new Date()): Promise<ReminderSummary> {
+  // Reminder emails quote the current plan price (background job: no request refreshed the book).
+  await ensurePriceBook();
   const { rows } = await pq<{
     company_id: string;
     company_name: string;

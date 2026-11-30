@@ -1,3 +1,4 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@/lib/zod-resolver";
@@ -26,10 +27,10 @@ import { formatMoneyText } from "@/lib/format-money";
 import {
   planNameKey,
   planPrice,
-  PLANS,
+  PAID_PLANS,
   type BillingCycle,
-  type PlanId,
 } from "@/components/marketing/plans";
+import type { PaidPlanId } from "@shared/plans";
 
 // TRN is optional at sign-up — many users register before they have one — but
 // when supplied it must match the FTA's 15-digit format so the company record
@@ -54,7 +55,7 @@ interface RegisterFormProps {
   /** The CAPTCHA widget, rendered just above the submit button. */
   captcha?: ReactNode;
   /** STEP4: the plan chosen on step 1; sent with the sign-up and carried through OAuth. */
-  plan?: { planId: PlanId; cycle: BillingCycle; source: SignupPlanSource };
+  plan?: { planId: PaidPlanId; cycle: BillingCycle; source: SignupPlanSource };
   /** STEP4: back to the plan step. */
   onChangePlan?: () => void;
 }
@@ -195,23 +196,27 @@ export function RegisterForm({
             </span>
             <strong className="font-semibold text-foreground">{t[planNameKey(plan.planId)]}</strong>{" "}
             <span aria-hidden="true">·</span>{" "}
-            <span className="text-muted-foreground">
-              {formatMessage(
-                t[
-                  plan.cycle === "yearly"
-                    ? "marketing.signupPricePerYear"
-                    : "marketing.signupPricePerMonth"
-                ],
-                {
-                  amount: formatMoneyText(
-                    planPrice(PLANS.find((p) => p.id === plan.planId)!, plan.cycle),
-                    "AED",
-                    locale,
-                    { fractionDigits: 0 }
-                  ),
-                }
+            <WhenPriced fallback={null}>
+              {() => (
+                <span className="text-muted-foreground">
+                  {formatMessage(
+                    t[
+                      plan.cycle === "yearly"
+                        ? "marketing.signupPricePerYear"
+                        : "marketing.signupPricePerMonth"
+                    ],
+                    {
+                      amount: formatMoneyText(
+                        planPrice(PAID_PLANS.find((p) => p.id === plan.planId)!, plan.cycle),
+                        "AED",
+                        locale,
+                        { fractionDigits: 0 }
+                      ),
+                    }
+                  )}
+                </span>
               )}
-            </span>
+            </WhenPriced>
           </p>
           <Button
             type="button"

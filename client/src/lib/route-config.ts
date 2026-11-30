@@ -65,6 +65,7 @@ export const adminOnlyRoutes = [
   "/admin/growth",
   "/admin/invitations",
   "/admin/import",
+  "/admin/pricing",
   "/admin/users",
   "/admin/activity-logs",
 ];
