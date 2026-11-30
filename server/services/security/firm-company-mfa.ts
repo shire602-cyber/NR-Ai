@@ -11,9 +11,10 @@ export function policyCoversRole(policy: CompanyMfaPolicy, role: CompanyRole | n
 }
 
 /**
- * Authorized firm staff with no company_users row have no membership role to test. Under "all"
- * every firm role is covered; under "owners_admins" NR firm_owner/firm_admin count as admin-level
- * (they hold full client access), so a client that requires owners/admins to enrol requires them too.
+ * Authorized firm staff bypass company RBAC by firm role, whatever membership row they hold
+ * (assignment gives an "accountant" row; some have none). Coverage by firm role is additive to
+ * the membership role. Under "all" every firm role is covered; under "owners_admins" NR
+ * firm_owner/firm_admin count as admin-level (they hold full client access).
  */
 export function policyCoversFirmStaff(
   policy: CompanyMfaPolicy | string,
@@ -48,9 +49,8 @@ export async function firmMfaRequirement(
     ({ require_mfa: policy, role, firm_role: firmRole }) =>
       policy === "all" ||
       (policy === "owners_admins" &&
-        (role
-          ? policyCoversRole(policy, normalizeCompanyRole(role))
-          : policyCoversFirmStaff(policy, firmRole)))
+        (policyCoversRole(policy, role ? normalizeCompanyRole(role) : null) ||
+          policyCoversFirmStaff(policy, firmRole)))
   );
   return matched && { companyId: matched.company_id, policy: matched.require_mfa };
 }

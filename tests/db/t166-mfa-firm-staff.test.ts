@@ -8,7 +8,7 @@ import { useHarness } from "./harness";
 
 const h = useHarness();
 
-async function setup(name: string) {
+async function setup(name: string, { keepRow = false } = {}) {
   const owner = await h.createTenant({ name: `${name} Owner`, firmRole: "firm_owner" });
   const client = await owner.as.post("/api/firm/clients", { name: `${name} Client` });
   expect(client.status, client.text).toBe(201);
@@ -19,17 +19,26 @@ async function setup(name: string) {
     action: "assign",
   });
   expect(assigned.status, assigned.text).toBe(200);
-  // Assignment inserts a membership row; remove it to exercise the non-member path.
-  await h.sql("DELETE FROM company_users WHERE company_id = $1 AND user_id = $2", [
-    companyId,
-    actor.user.id,
-  ]);
-  expect(
-    await h.sql("SELECT role FROM company_users WHERE company_id = $1 AND user_id = $2", [
+  if (keepRow) {
+    // Assignment gives firm staff an "accountant" membership row; it must not exempt them.
+    expect(
+      await h.sql("SELECT role FROM company_users WHERE company_id = $1 AND user_id = $2", [
+        companyId,
+        actor.user.id,
+      ])
+    ).toEqual([{ role: "accountant" }]);
+  } else {
+    await h.sql("DELETE FROM company_users WHERE company_id = $1 AND user_id = $2", [
       companyId,
       actor.user.id,
-    ])
-  ).toEqual([]);
+    ]);
+    expect(
+      await h.sql("SELECT role FROM company_users WHERE company_id = $1 AND user_id = $2", [
+        companyId,
+        actor.user.id,
+      ])
+    ).toEqual([]);
+  }
   const { setCompanyMfaPolicy } = await import("../../server/services/security/policy");
   return { owner, actor, companyId, setCompanyMfaPolicy };
 }
@@ -54,12 +63,46 @@ describe("T-166 owners_admins policy covers non-member NR firm staff", () => {
     expect((await actor.as.post("/api/firm/time-entries/start", { companyId })).status).toBe(201);
   });
 
+  it("blocks an assigned firm_admin who keeps the accountant membership row", async () => {
+    const { owner, actor, companyId, setCompanyMfaPolicy } = await setup("T166 Row", {
+      keepRow: true,
+    });
+    await setCompanyMfaPolicy(companyId, "owners_admins", owner.user.id);
+    const read = await actor.as.get(`/api/companies/${companyId}/accounts`);
+    expect(read.status, read.text).toBe(403);
+    expect(read.body).toMatchObject({ code: "MFA_ENROLLMENT_REQUIRED" });
+    const firmRoute = await actor.as.post("/api/firm/time-entries/start", { companyId });
+    expect(firmRoute.status, firmRoute.text).toBe(403);
+    expect(firmRoute.body).toMatchObject({ code: "MFA_ENROLLMENT_REQUIRED" });
+    await h.sql("UPDATE users SET mfa_enabled = true WHERE id = $1", [actor.user.id]);
+    expect((await actor.as.get(`/api/companies/${companyId}/accounts`)).status).toBe(200);
+    expect((await actor.as.post("/api/firm/time-entries/start", { companyId })).status).toBe(201);
+  });
+
+  it("does not cover non-admin firm roles or unassigned firm_admin under owners_admins", async () => {
+    const { owner, actor, companyId, setCompanyMfaPolicy } = await setup("T166 Roles", {
+      keepRow: true,
+    });
+    await setCompanyMfaPolicy(companyId, "owners_admins", owner.user.id);
+    for (const role of ["preparer", "reviewer", "viewer"]) {
+      await h.sql("UPDATE users SET firm_role = $2 WHERE id = $1", [actor.user.id, role]);
+      const read = await actor.as.get(`/api/companies/${companyId}/accounts`);
+      expect(read.body?.code, `${role}: ${read.text}`).not.toBe("MFA_ENROLLMENT_REQUIRED");
+    }
+    const stranger = await h.createTenant({ name: "T166 Unassigned", firmRole: "firm_admin" });
+    const other = await stranger.as.get(`/api/companies/${companyId}/accounts`);
+    expect(other.body?.code, other.text).not.toBe("MFA_ENROLLMENT_REQUIRED");
+  });
+
   it("blocks the firm_owner without MFA the same way", async () => {
     const { owner, companyId, setCompanyMfaPolicy } = await setup("T166 Owner");
     await setCompanyMfaPolicy(companyId, "owners_admins", owner.user.id);
     const read = await owner.as.get(`/api/companies/${companyId}/accounts`);
     expect(read.status, read.text).toBe(403);
     expect(read.body).toMatchObject({ code: "MFA_ENROLLMENT_REQUIRED" });
+    const firmRoute = await owner.as.post("/api/firm/time-entries/start", { companyId });
+    expect(firmRoute.status, firmRoute.text).toBe(403);
+    expect(firmRoute.body).toMatchObject({ code: "MFA_ENROLLMENT_REQUIRED" });
   });
 
   it("keeps policy 'all' behaviour unchanged", async () => {

@@ -185,7 +185,7 @@ async function companyMfaRequirement(req: Request, user: Express.User) {
   if (policy === "none") return undefined;
   const membership = await getCompanyRole(user.id, companyId);
   if (policyCoversRole(policy, membership)) return { companyId, policy };
-  if (!membership && policyCoversFirmStaff(policy, user.firmRole)) {
+  if (policyCoversFirmStaff(policy, user.firmRole)) {
     const ctx = await resolveFirmContext(user);
     if (ctx && (await canAccessFirmClient(ctx, companyId))) return { companyId, policy };
   }
