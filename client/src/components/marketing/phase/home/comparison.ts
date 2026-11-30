@@ -1,5 +1,5 @@
+import { tryPriceBook } from "@shared/plan-prices";
 import { PLAN_MONTHLY_PRICES, planPrice, type PaidPlanId } from "@shared/plans";
-import { vatBreakdown } from "../vat-calculator";
 import {
   COMPETITOR_PRICES,
   WAFEQ_ENTRY,
@@ -47,16 +47,15 @@ const zoho = (cell: ComparisonCell = {}): ComparisonCell => ({
 });
 const yes: ComparisonCell = { key: "hxCmpYes" };
 
-function includingVat(aed: number): number {
-  return vatBreakdown(aed * 100, "add", "standard").gross / 100;
-}
-
 /**
  * Muhasib's price cell: the monthly price and the annual-billing price per month, both from
- * shared/plans.ts (VAT included there, like the footnote says). Per month = yearly / 12, rounded
- * to whole fils (two decimals) like the competitors' VAT-inclusive figures in this table.
+ * shared/plans.ts. Every price in the table is shown EXCLUDING VAT (vendors publish list prices
+ * excluding VAT and shared/plans.ts holds them that way), as the footnote says. Per month =
+ * yearly / 12, rounded to whole fils (two decimals).
  */
 export function muhasibPriceCell(plan: PaidPlanId): ComparisonCell {
+  // Prices are admin data loaded over the API: with no price book the cell says so, never a guess.
+  if (!tryPriceBook()) return { key: "hxCmpPriceUnavailable" };
   return {
     key: "hxCmpPriceYearly",
     vars: {
@@ -73,101 +72,103 @@ export function muhasibPriceCell(plan: PaidPlanId): ComparisonCell {
  * its accountants page covers concurrent multi-client management (not a client portal).
  * Cells with no `key` render as a dash.
  */
-export const COMPARISON_ROWS: readonly ComparisonRow[] = [
-  {
-    id: "entry",
-    labelKey: "hxCmpRowEntry",
-    cells: {
-      muhasib: muhasibPriceCell("starter"),
-      wafeq: wafeq({
-        key: "hxCmpPriceYearly",
-        vars: {
-          monthly: includingVat(WAFEQ_ENTRY.monthly),
-          yearly: includingVat(WAFEQ_ENTRY.yearly),
-        },
-      }),
-      zoho: zoho({ key: "hxCmpZohoEntry", vars: { price: includingVat(ZOHO_ENTRY_PAID.annual) } }),
+export function comparisonRows(): readonly ComparisonRow[] {
+  return [
+    {
+      id: "entry",
+      labelKey: "hxCmpRowEntry",
+      cells: {
+        muhasib: muhasibPriceCell("starter"),
+        wafeq: wafeq({
+          key: "hxCmpPriceYearly",
+          vars: {
+            monthly: WAFEQ_ENTRY.monthly,
+            yearly: WAFEQ_ENTRY.yearly,
+          },
+        }),
+        zoho: zoho({ key: "hxCmpZohoEntry", vars: { price: ZOHO_ENTRY_PAID.annual } }),
+      },
     },
-  },
-  {
-    id: "top",
-    labelKey: "hxCmpRowTop",
-    cells: {
-      muhasib: muhasibPriceCell("enterprise"),
-      wafeq: wafeq({
-        key: "hxCmpPriceYearly",
-        vars: { monthly: includingVat(WAFEQ_TOP.monthly), yearly: includingVat(WAFEQ_TOP.yearly) },
-      }),
-      zoho: zoho({ key: "hxCmpZohoTop", vars: { price: includingVat(ZOHO_TOP.annual) } }),
+    {
+      id: "top",
+      labelKey: "hxCmpRowTop",
+      cells: {
+        muhasib: muhasibPriceCell("enterprise"),
+        wafeq: wafeq({
+          key: "hxCmpPriceYearly",
+          vars: { monthly: WAFEQ_TOP.monthly, yearly: WAFEQ_TOP.yearly },
+        }),
+        zoho: zoho({ key: "hxCmpZohoTop", vars: { price: ZOHO_TOP.annual } }),
+      },
     },
-  },
-  {
-    id: "trial",
-    labelKey: "hxCmpRowTrial",
-    cells: {
-      muhasib: { key: "hxCmpTrialMuhasib" },
-      wafeq: wafeq({ key: "hxCmpTrialWafeq" }),
-      zoho: zoho({
-        key: "hxCmpTrialZoho",
-        source: ZOHO_SIGNUP_SRC,
-        sourceLabelKey: "hxCmpSrcZohoSignup",
-      }),
+    {
+      id: "trial",
+      labelKey: "hxCmpRowTrial",
+      cells: {
+        muhasib: { key: "hxCmpTrialMuhasib" },
+        wafeq: wafeq({ key: "hxCmpTrialWafeq" }),
+        zoho: zoho({
+          key: "hxCmpTrialZoho",
+          source: ZOHO_SIGNUP_SRC,
+          sourceLabelKey: "hxCmpSrcZohoSignup",
+        }),
+      },
     },
-  },
-  {
-    id: "einvoicing",
-    labelKey: "hxCmpRowEinv",
-    cells: {
-      muhasib: { key: "hxCmpEinvMuhasib" },
-      wafeq: wafeq({ key: "hxCmpEinvWafeq" }),
-      zoho: zoho({
-        key: "hxCmpEinvZoho",
-        source: ZOHO_EINVOICING_SRC,
-        sourceLabelKey: "hxCmpSrcZohoEinv",
-      }),
+    {
+      id: "einvoicing",
+      labelKey: "hxCmpRowEinv",
+      cells: {
+        muhasib: { key: "hxCmpEinvMuhasib" },
+        wafeq: wafeq({ key: "hxCmpEinvWafeq" }),
+        zoho: zoho({
+          key: "hxCmpEinvZoho",
+          source: ZOHO_EINVOICING_SRC,
+          sourceLabelKey: "hxCmpSrcZohoEinv",
+        }),
+      },
     },
-  },
-  {
-    id: "bilingual",
-    labelKey: "hxCmpRowBilingual",
-    cells: {
-      muhasib: yes,
-      wafeq: wafeq({
-        ...yes,
-        source: WAFEQ_INVOICE_SRC,
-        sourceLabelKey: "hxCmpSrcWafeqInvoices",
-      }),
-      zoho: zoho({
-        key: "hxCmpBilingualZoho",
-        source: ZOHO_EINVOICING_HELP_SRC,
-        sourceLabelKey: "hxCmpSrcZohoEinv",
-      }),
+    {
+      id: "bilingual",
+      labelKey: "hxCmpRowBilingual",
+      cells: {
+        muhasib: yes,
+        wafeq: wafeq({
+          ...yes,
+          source: WAFEQ_INVOICE_SRC,
+          sourceLabelKey: "hxCmpSrcWafeqInvoices",
+        }),
+        zoho: zoho({
+          key: "hxCmpBilingualZoho",
+          source: ZOHO_EINVOICING_HELP_SRC,
+          sourceLabelKey: "hxCmpSrcZohoEinv",
+        }),
+      },
     },
-  },
-  {
-    id: "vat201",
-    labelKey: "hxCmpRowVat",
-    cells: { muhasib: yes, wafeq: wafeq(yes), zoho: zoho(yes) },
-  },
-  {
-    id: "wps",
-    labelKey: "hxCmpRowWps",
-    cells: { muhasib: yes, wafeq: wafeq(), zoho: zoho() },
-  },
-  {
-    id: "firm",
-    labelKey: "hxCmpRowFirm",
-    cells: {
-      muhasib: yes,
-      wafeq: wafeq({
-        key: "hxCmpFirmWafeq",
-        source: WAFEQ_ACCOUNTANTS_SRC,
-        sourceLabelKey: "hxCmpSrcWafeqAccountants",
-      }),
-      zoho: zoho(),
+    {
+      id: "vat201",
+      labelKey: "hxCmpRowVat",
+      cells: { muhasib: yes, wafeq: wafeq(yes), zoho: zoho(yes) },
     },
-  },
-];
+    {
+      id: "wps",
+      labelKey: "hxCmpRowWps",
+      cells: { muhasib: yes, wafeq: wafeq(), zoho: zoho() },
+    },
+    {
+      id: "firm",
+      labelKey: "hxCmpRowFirm",
+      cells: {
+        muhasib: yes,
+        wafeq: wafeq({
+          key: "hxCmpFirmWafeq",
+          source: WAFEQ_ACCOUNTANTS_SRC,
+          sourceLabelKey: "hxCmpSrcWafeqAccountants",
+        }),
+        zoho: zoho(),
+      },
+    },
+  ];
+}
 
 export const COMPARISON_SOURCES = {
   wafeq: {

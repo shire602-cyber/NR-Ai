@@ -26,11 +26,10 @@ import {
   isSignedProviderCallback,
   resolveRequestCompany,
 } from "../../middleware/companyRolePolicy";
-import { isFirmRole } from "../../../shared/access";
 import { canAccessFirmClient, resolveFirmContext } from "../firm/scope";
 import { firmMfaTargetCompanies } from "./firm-mfa-targets";
 import type { AppDatabase } from "../../db";
-import { firmMfaRequirement, policyCoversRole } from "./firm-company-mfa";
+import { firmMfaRequirement, policyCoversFirmStaff, policyCoversRole } from "./firm-company-mfa";
 export { policyCoversRole } from "./firm-company-mfa";
 import { COMPANY_MFA_POLICIES, type CompanyMfaPolicy } from "../../../shared/schema";
 import { emailVerificationConfig, mfaStepUpWindowMs } from "./config";
@@ -167,7 +166,7 @@ export async function requireFirmCompanyMfa(
   exec?: Pick<AppDatabase, "execute">
 ): Promise<boolean> {
   if (user.isAdmin === true || companyIds.length === 0) return true;
-  const requirement = await firmMfaRequirement(companyIds, user.id, exec);
+  const requirement = await firmMfaRequirement(companyIds, user, exec);
   if (!requirement) return true;
   sendMfaEnrollmentRequired(res, requirement);
   return false;
@@ -175,10 +174,7 @@ export async function requireFirmCompanyMfa(
 
 async function companyMfaRequirement(req: Request, user: Express.User) {
   if (segs(req.path)[0]?.toLowerCase() === "firm") {
-    return firmMfaRequirement(
-      await firmMfaTargetCompanies(req, user, { preDispatch: true }),
-      user.id
-    );
+    return firmMfaRequirement(await firmMfaTargetCompanies(req, user, { preDispatch: true }), user);
   }
   const companyId = await resolveRequestCompany(req, req.path);
   if (!companyId) return undefined;
@@ -186,7 +182,7 @@ async function companyMfaRequirement(req: Request, user: Express.User) {
   if (policy === "none") return undefined;
   const membership = await getCompanyRole(user.id, companyId);
   if (policyCoversRole(policy, membership)) return { companyId, policy };
-  if (policy === "all" && !membership && isFirmRole(user.firmRole)) {
+  if (policyCoversFirmStaff(policy, user.firmRole)) {
     const ctx = await resolveFirmContext(user);
     if (ctx && (await canAccessFirmClient(ctx, companyId))) return { companyId, policy };
   }

@@ -1,13 +1,46 @@
-# Deploy runbook: branch `claude/eloquent-maxwell-kjxxjc` (migrations 0089 through 0159)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0171)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
 For the Vercel production deployment, follow the [Vercel and UAE PostgreSQL runbook](vercel-uae-production-config.md).
 
-Owner-run. The first deploy of this branch applies 72 journal entries (0089 through 0159) that rewrite some production data
-(users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Do not
-merge or deploy until sections 1 to 3 are complete and signed off. Doc-derived or external items
+Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
+release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
+head on the integration branch is 0171 (`0171_a1_plan_prices`, 171 journal entries in total; number 0163 is unused).
+The first production deploy applies 83 journal entries (0089 through 0171) that rewrite some production data
+(users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
+deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
+
+## Launch go/no-go
+
+Tick every item before the first production launch. Any unticked item is a no-go. Owner means the repository
+owner; Platform means whoever runs the Railway project. Sections 1 to 9 below hold the detail.
+
+Ready to verify (Platform unless stated):
+
+- [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
+- [ ] Migration rehearsal (0089 through 0171) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
+- [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, `COMPLYANCE_*`, Stripe, email) are unset: section 9.
+- [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
+- [ ] Liveness and readiness answer: `curl -s https://<host>/health/live`, `curl -s https://<host>/health/ready` and `curl -s https://<host>/health`.
+- [ ] Railway healthcheck path set to `/health/ready` (there is no `railway.json`, so check Settings > Deploy in the dashboard); with it, a failed boot leaves the previous deployment serving.
+- [ ] `/api/version` commit equals the merged SHA: `curl -s https://<host>/api/version`.
+- [ ] Post-deploy smoke passes and the site loads in a browser: [section 5](#5-post-deploy-checks).
+- [ ] Rollback understood, with the backup kept until sign-off: [section 7](#7-rollback).
+- [ ] External uptime check on `/health/live` and `/api/version` with alerts: [SELF-HOSTING.md section 7](SELF-HOSTING.md#7-monitoring-and-logs) (the check applies to Railway too).
+
+Open owner items (no-go until done; each is outside the code):
+
+- [ ] Owner: branch protection on `main` with the required CI checks. Verify: repository Settings > Branches shows the rule.
+- [ ] Owner: an error-tracking provider connected. `server/services/monitoring.ts` is a stub (the Sentry forward is commented out). Verify: a test error reaches the provider.
+- [ ] Owner and Platform: staging redeployed to current `main` with smoke credentials. Verify: staging `/api/version` equals the `main` SHA and `npm run smoke:prod:routes` passes ([section 5](#5-post-deploy-checks); last record: [STAGING-VERIFY-2026-11-26.md](STAGING-VERIFY-2026-11-26.md)).
+- [ ] Owner: ASP sandbox credentials received and a first live dry run done. Verify: the sandbox run log in [asp-sandbox-runbook.md](asp-sandbox-runbook.md) has an entry per ASP.
+- [ ] Owner: the Peppol scheme for buyers without a TRN confirmed with each ASP ([asp-sandbox-runbook.md](asp-sandbox-runbook.md), checklist item "Buyer without a TRN").
+- [ ] Owner: the live OCR and AI provider key set (`OPENAI_API_KEY`, see `.env.example`). Verify: an AI/OCR request succeeds on staging with the live key.
+
+Release state and remaining defects: [RELEASE-REGISTER-2026-11-25.md](RELEASE-REGISTER-2026-11-25.md).
 
 ## 1. Pre-deploy: verified backup
 
@@ -213,6 +246,102 @@ The unmatch service checks the current receivable balance before clearing that l
 migration finding still records the missing pointers for operator review.
 [Legacy invoice payment evidence](../migration-rehearsal.md#legacy-invoice-payment-evidence)
 
+#### VAT return uniqueness drift (0160) and growth tables (0161-0166)
+
+These migrations are idempotent. They were added after the rehearsal record in
+[MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md) and have not been rehearsed against a production snapshot; a
+separate ticket covers that.
+
+- `0160_vat_returns_drop_unique_drift` drops any UNIQUE index or constraint on `public.vat_returns` other than the
+  primary key (an out-of-repo one, for example from an old `db:push`, makes every amendment fail with 23505), emits a
+  `NOTICE` per drop, and creates `idx_vat_returns_company_period` on `(company_id, period_start)` if missing. No-op on
+  a clean database.
+- `0161_c2_growth_activation_ledger` creates `growth_entity_events` (append-only, enforced by an update-blocking
+  trigger), `growth_baseline_entities` and `growth_entity_activations`, with their unique and lookup indexes. New
+  tables only; no existing data is touched.
+- `0162_c2_growth_classification_and_lifecycle` creates `growth_company_classifications` (value check on
+  `production`, `staff_demo`, `sandbox`, `internal_test`) and adds `amount_fils` and `reason` to
+  `growth_entity_events` plus `status`, `status_changed_at` and `status_reason` to `growth_entity_activations`.
+  Additive only.
+- `0164_c4_growth_founder_dashboard` creates the C4 tables `growth_plan_versions`, `growth_plan_targets`,
+  `growth_plan_capacity`, `growth_entity_channels` and `growth_month_snapshots`, with update/delete-blocking
+  immutability triggers on the plan and snapshot tables. New tables only.
+- `0165_c1_growth_prospect_capture` creates the C1 prospect pipeline tables (`growth_prospects`, contacts, touches,
+  append-only stage history, dedupe reviews, append-only `growth_suppressions`, sync cursors and failures) with their
+  guard triggers. New tables only.
+- `0166_c3_growth_tasks` creates `growth_tasks` and the append-only `growth_task_events`. New tables only.
+
+#### Quantity precision widening (0167)
+
+`0167_widen_bill_line_quantity` widens `bill_line_items.quantity` from `numeric(10,2)` and the purchase order and receipt
+quantities (`purchase_order_lines.quantity`, `quantity_received`, `quantity_billed`, and
+`purchase_order_receipt_lines.quantity`) from `real` to `numeric(16,4)`. It is idempotent and skips columns already
+converted.
+
+Locking: each of `purchase_order_lines`, `purchase_order_receipt_lines` and `bill_line_items` is rewritten under
+`ACCESS EXCLUSIVE` with its indexes rebuilt, so run it inside the release window. The migration sets
+`lock_timeout = '10s'`, so it fails fast (and can simply be re-run) instead of queueing behind a long transaction or
+deadlocking with a bill insert.
+
+Pre-flight, on production before migrating (each count must be 0 for the migration to be value-preserving; run one per
+real column: `quantity`, `quantity_received`, `quantity_billed` on `purchase_order_lines`, and `quantity` on
+`purchase_order_receipt_lines`):
+
+```sql
+SELECT count(*) FROM purchase_order_lines WHERE quantity::text::numeric <> round(quantity::text::numeric, 4);
+SELECT count(*) FROM purchase_order_lines WHERE quantity_received::text::numeric <> round(quantity_received::text::numeric, 4);
+SELECT count(*) FROM purchase_order_lines WHERE quantity_billed::text::numeric <> round(quantity_billed::text::numeric, 4);
+SELECT count(*) FROM purchase_order_receipt_lines WHERE quantity::text::numeric <> round(quantity::text::numeric, 4);
+```
+
+If every count is 0 the conversion preserves every value. If any is non-zero, list those rows (`SELECT id, quantity ...`)
+for the Owner before migrating: those quantities will be rounded to four decimals.
+
+Abort case: the migration raises `Cannot widen <table>.<column>: id <id>, value <v> rounds to 0.0000` when a positive
+quantity would round to zero (for example `0.00001`). Nothing is changed (the whole migration rolls back). Fix the named
+row first (correct the quantity to a real amount, or set it to 0 if the line was never received), then re-run.
+
+After migrating, confirm there is no stray unique index on `vat_returns` (expect only the primary key) and that the
+growth objects exist (expect the `growth_*` tables from 0161 to 0166 and the `growth_entity_events_append_only` trigger):
+
+```sql
+SELECT indexname FROM pg_indexes
+ WHERE schemaname = 'public' AND tablename = 'vat_returns' AND indexdef LIKE 'CREATE UNIQUE%';
+
+SELECT table_name FROM information_schema.tables
+ WHERE table_schema = 'public' AND table_name LIKE 'growth\_%';
+
+SELECT tgname FROM pg_trigger WHERE tgname = 'growth_entity_events_append_only';
+```
+
+#### Migration factory tables (0168)
+
+`0168_b3_migration_factory` creates `migration_batches`, `migration_batch_files`, `migration_batch_rows` and
+`migration_mapping_templates` (plus `claimed_at` and `attempt` columns on `migration_batches`) with their indexes. New
+tables only, every statement uses `IF NOT EXISTS`, so it is idempotent and safe to re-run; no existing data is rewritten.
+Rehearsal status: not yet rehearsed on a restored snapshot (no Postgres available to the builder); the Owner rehearsal in
+section 2 must cover it.
+
+#### Practice package tables (0170)
+
+`0170_b1_practice` changes `firm_members` (indexes), `firm_client_links` (5 columns for scope, active dates and
+invitation expiry, 3 checks and a partial unique index), `firm_staff_assignments` (practice and client columns plus a
+trigger) and creates `firm_staff_access_requests`, `firm_member_invitations`, `practice_quote_requests` and
+`practice_commercial_engagements`. Every statement is guarded (`IF NOT EXISTS`, `DROP ... IF EXISTS`), so it is
+idempotent and safe to re-run; no existing data is rewritten. The feature is off by default
+(`FIRM_EXTERNAL_PRACTICES`), so the migration is inert until the flag is turned on. Rehearsal status: not yet rehearsed
+on a restored snapshot; the Owner rehearsal in section 2 must cover it.
+
+#### Plan prices table (0171)
+
+`0171_a1_plan_prices` creates `plan_prices` (admin-editable plan prices, platform data with no `company_id`) with an
+index, and the triggers that make it append-only: UPDATE and DELETE are rejected, and so is TRUNCATE (a statement-level
+guard), so the price history cannot be rewritten. A price change is a new row; the current price is the latest row whose
+`effective_from` has passed. Every statement is guarded (`IF NOT EXISTS`, `CREATE OR REPLACE`, `DROP TRIGGER IF EXISTS`),
+so it is idempotent and safe to re-run; no existing data is rewritten and no rows are seeded (an empty table means the
+built-in defaults in `shared/plan-price-defaults.ts` apply). Existing subscribers keep the Stripe price they subscribed
+to. Rehearsal status: not yet rehearsed on a restored snapshot; the Owner rehearsal in section 2 must cover it.
+
 #### Skipped `uq_employees_*` unique indexes (0118)
 
 Migration `0118_x4_payroll.sql` can skip a partial unique index when it finds duplicate
@@ -312,8 +441,17 @@ Timestamp columns carry no zone and node-pg reads them in the process zone, so a
 every trial end by hours. Dates people read are formatted in `Asia/Dubai` explicitly. Do not set
 `TZ` to anything else on Railway.
 
-**Commit SHA.** `/api/version` returns `commit: process.env.RAILWAY_GIT_COMMIT_SHA || process.env.COMMIT_SHA || null`
-(`server/index.ts`). Railway injects `RAILWAY_GIT_COMMIT_SHA` for GitHub-triggered deploys, and the
+**Production boot checks (PR #324).** When `NODE_ENV=production` (or `VERCEL=1`, which counts as production),
+`validateEnv` in `server/config/env.ts` refuses to start unless `FRONTEND_URL` is set and Redis is configured
+(`REDIS_URL`, or both `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`). The process exits after writing
+`Production environment validation failed:` and a list of the missing variables to stderr, so the release deploy
+fails its health checks. A missing `AUTH_PUBLIC_URL` is only a warning (auth links may use the wrong origin).
+
+**Commit SHA.** `/api/version` (served from `server/app.ts`, not `server/index.ts`) returns
+`commit: process.env.VERCEL_GIT_COMMIT_SHA || process.env.RAILWAY_GIT_COMMIT_SHA || process.env.COMMIT_SHA || null`,
+so `VERCEL_GIT_COMMIT_SHA` wins when it is set. On Railway it is normally unset, so compare the `commit` field with
+the merged SHA (it is `RAILWAY_GIT_COMMIT_SHA`, or `COMMIT_SHA` if you set it). If a stray `VERCEL_GIT_COMMIT_SHA`
+variable exists on the service, remove it or `commit` will show that value instead. Railway injects `RAILWAY_GIT_COMMIT_SHA` for GitHub-triggered deploys, and the
 Dockerfile re-exports it as a build ARG. It is `null` on a local build and on a CLI deploy (`railway up`)
 that has no git metadata. If it is `null` after deploy, set `COMMIT_SHA=<full or short sha>` as a service
 variable and redeploy. The smoke test below fails when the SHA does not match, so confirm it first.
@@ -338,10 +476,12 @@ guards the record and fails if a root `railway.json` or `railway.toml` reappears
 | Replicas            | 1                                         | 1                      | Settings > Deploy  |
 | Pre-deploy command  | `node dist/migrate.js`                    | `node dist/migrate.js` | Settings > Deploy  |
 | Start command       | `node --enable-source-maps dist/index.js` | same                   | Settings > Deploy  |
-| Healthcheck path    | `/health/live`                            | `/health/live`         | Settings > Deploy  |
+| Healthcheck path    | `/health/ready`                           | `/health/ready`        | Settings > Deploy  |
 | Healthcheck timeout | 300 s                                     | 300 s                  | Settings > Deploy  |
 | Restart policy      | On Failure, 10 retries                    | On Failure, 10 retries | Settings > Deploy  |
 | Serverless (sleep)  | Off                                       | On                     | Settings > Deploy  |
+
+The healthcheck path is `/health/ready` because it pings the database: a deploy whose database is unreachable never takes traffic. `/health/live` stays the liveness probe for external monitoring.
 
 ### One-time cutover from railway.json (2026-11)
 
@@ -362,11 +502,16 @@ command, so migrations are bridged through boot.
    coverage, build, bundle budget, `test:db`, boot gate, perf budget).
 2. Take the verified backup (section 1) immediately before.
 3. Merge to `main` (Railway deploys from `origin/main`). Railway runs `node dist/migrate.js` in the release phase.
-4. Watch the deploy log for migration errors; `/health/live` then `/health/ready` must be 200.
+4. Watch the deploy log for migration errors; `/health/live` then `/health/ready` must be 200. If the deploy
+   fails its health checks and the log says `Production environment validation failed`, a required variable
+   is missing: see section 3 (production boot checks) and section 7.
 
 ## 5. Post-deploy checks
 
 ```
+curl -s https://<host>/health/live                 # 200, process is up (no database call)
+curl -s https://<host>/health/ready                # 200 only when the database answers (503 degraded otherwise; alias /readyz)
+curl -s https://<host>/health                      # 200/503 on the database check; status only for anonymous callers
 curl -s https://<host>/api/version                 # commit must equal the merged sha
 SMOKE_READ_ONLY=true SMOKE_EXPECTED_COMMIT=<short-sha> npm run smoke:prod -- https://<host>
 SMOKE_BASE_URL=https://<host> SMOKE_EMAIL=<smoke user> SMOKE_PASSWORD=<password> \
@@ -395,6 +540,11 @@ network (SSH) once a key is registered.
 
 ## 7. Rollback
 
+- **Release deploy fails health checks, stderr says `Production environment validation failed`:** not a
+  code or data fault. Set the missing variable(s) listed in the log (`FRONTEND_URL`; `REDIS_URL` or
+  `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`) and redeploy. If the Railway service has a healthcheck
+  path set (use `/health/ready`), Railway keeps the previous deployment serving meanwhile; confirm this in the
+  service settings before the release. Do not work around it with `NODE_ENV` changes. `AUTH_PUBLIC_URL` missing is only a warning.
 - **Authorization surprises** (a legitimate user is denied): set `RBAC_ENFORCE=report` and redeploy or
   restart. This is a one-variable rollback; it logs would-be denials instead of blocking, so use it
   only briefly and set it back to `enforce`.
@@ -432,7 +582,7 @@ without a CAPTCHA.
 Migration `0117_e2_einvoice_complyance.sql` (journal idx 116) adds the nullable column
 `einvoice_legal_entities.provider_details jsonb`. It is additive and idempotent (`IF NOT EXISTS`);
 safe to re-run, no data rewrite, no lock beyond a brief catalog change. Rehearse it with the rest of
-0089 through 0159 in journal order, then run it a second time to confirm it is a no-op.
+0089 through 0171 in journal order, then run it a second time to confirm it is a no-op. Do the same for 0160 to 0171 (see section 2d): each uses `IF NOT EXISTS`, `DROP ... IF EXISTS` or `CREATE OR REPLACE`, so a second run changes nothing (0160 drops only unique indexes that are not the primary key, and none remain after the first run).
 
 One provider is active at a time, selected by `EINVOICE_PROVIDER` (unset = e-invoicing off; a
 provider that is selected but not fully configured stays hidden/"Not connected"):

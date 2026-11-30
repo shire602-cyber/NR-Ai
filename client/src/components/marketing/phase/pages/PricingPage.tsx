@@ -1,3 +1,4 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { Segmented } from "../../Segmented";
@@ -8,9 +9,10 @@ import {
   BILLING_CYCLES,
   COMPARE_GROUPS,
   PLANS,
-  YEARLY_SAVE_PERCENT,
+  yearlySavePercent,
+  displayCycle,
+  displayPrice,
   planNameKey,
-  planPrice,
   type BillingCycle,
   type Cell,
   type CompareGroup,
@@ -83,7 +85,10 @@ function MatrixCell({
 }
 
 /** Plans by feature, from the real entitlements. */
-export function FeatureMatrix({ locale }: Pick<LegacySectionProps, "locale">) {
+function FeatureMatrixView({
+  locale,
+  cycle = "monthly",
+}: Pick<LegacySectionProps, "locale"> & { cycle?: BillingCycle }) {
   const text = useMarketingText(locale);
   return (
     <section
@@ -114,12 +119,22 @@ export function FeatureMatrix({ locale }: Pick<LegacySectionProps, "locale">) {
                     data-featured={plan.featured ? "true" : undefined}
                   >
                     {text(keyOf(planNameKey(plan.id)))}
-                    <small>
-                      {text("prPerMonthShort", {
-                        amount: formatMoneyText(planPrice(plan, "monthly"), "AED", locale, {
-                          fractionDigits: 0,
-                        }),
-                      })}
+                    <small data-testid={`matrix-price-${plan.id}`}>
+                      {displayPrice(plan, cycle) === null
+                        ? text("pricingCustomQuote")
+                        : text(
+                            displayCycle(plan, cycle) === "yearly"
+                              ? "prPerYearShort"
+                              : "prPerMonthShort",
+                            {
+                              amount: formatMoneyText(
+                                displayPrice(plan, cycle) ?? 0,
+                                "AED",
+                                locale,
+                                { fractionDigits: 0 }
+                              ),
+                            }
+                          )}
                     </small>
                   </th>
                 ))}
@@ -128,7 +143,7 @@ export function FeatureMatrix({ locale }: Pick<LegacySectionProps, "locale">) {
             {MATRIX_GROUPS.map((group) => (
               <tbody key={group.key}>
                 <tr className="mz-price-group">
-                  <th scope="colgroup" colSpan={PLANS.length + 1}>
+                  <th scope="rowgroup" colSpan={PLANS.length + 1}>
                     {text(keyOf(group.key))}
                   </th>
                 </tr>
@@ -152,6 +167,13 @@ export function FeatureMatrix({ locale }: Pick<LegacySectionProps, "locale">) {
       </div>
     </section>
   );
+}
+
+/** Prices come from the live price book: until it loads the unavailable state shows instead. */
+export function FeatureMatrix(
+  props: Pick<LegacySectionProps, "locale"> & { cycle?: BillingCycle }
+) {
+  return <WhenPriced>{() => <FeatureMatrixView {...props} />}</WhenPriced>;
 }
 
 const CYCLE_LABEL: Record<BillingCycle, string> = {
@@ -198,7 +220,9 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
               options={BILLING_CYCLES.map((c) => ({ value: c, label: t[CYCLE_LABEL[c]] }))}
             />
             <p className="mz-price-note" data-testid="billing-cycle-note">
-              {formatMessage(t["marketing.prYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
+              <WhenPriced fallback={null}>
+                {() => formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })}
+              </WhenPriced>
             </p>
           </div>
           <PlanCards base={base} locale={locale} tr={tr} immediate cycle={cycle} />
@@ -216,7 +240,7 @@ export function PricingPage({ base, locale, tr }: LegacySectionProps) {
           </p>
         </div>
       </section>
-      <FeatureMatrix locale={locale} />
+      <FeatureMatrix locale={locale} cycle={cycle} />
       <SwitchStrip base={base} locale={locale} />
       <Faq base={base} locale={locale} tr={tr} />
     </div>

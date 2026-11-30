@@ -106,6 +106,25 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   automation/comparison/delivery/suite actions.
 - Keep Reports workspace pack exports mapped to every live report through `buildWorkspaceReportPack`
   `addSheets(...)` coverage; shared export helpers belong in `client/src/lib/export.ts`.
+- Sales by Product/Service (`server/reporting/sales-by-product.ts`, T-121) is net sales: stored line
+  `net_amount` (after line and document discounts), credit notes netted against the same product
+  (group key = product id, else description), AED converted per document revenue bucket as posted so
+  the total ties to P&L revenue, and VAT per document forced to the header `invoices.vat_amount`
+  (what `computeVat201` reads). A remaining-balance credit is allocated across the original
+  invoice's lines of the same tax treatment by uncredited net (largest remainder); one that matches
+  no line shows in an explicit `Unallocated credits` row (`unallocated: true`, label from
+  `reportCenter.text.unallocatedCredits`). Documents are read in keyset chunks of 500.
+  Foreign documents: invoices convert per bucket (role, cost centre, account from posting's
+  `revenueLineHints`); a foreign credit uses the revenue base the ledger posted, placed
+  conservatively per revenue role because credit posting lets an unnamed line draw on every
+  same-role leg in its cost centre (every leg when it has none). A named line takes its account's
+  bucket only when no unnamed line shares its centre; unnamed lines in a centre share that
+  centre's posted total only when the role has no unnamed no-centre line and no named bucket was
+  skipped; a named line with no centre is never claimed when its account also posts in a centre
+  (it draws that account's legs in every centre); otherwise the role's whole posted total is spread over its lines by net (always tying
+  to GL). Known limit: invoices
+  bucket with the chart and product types as they are now, not at posting time, so a later account
+  or product-type change can move a foreign figure by a fil against the ledger.
 - Revenue by Customer and Sales by Product/Service comparisons use percentage-share metrics
   (`top-customer-share`, `top-product-service-share`); keep these on `formatComparisonValue` /
   `formatComparisonExportValue` rather than currency formatting.
@@ -409,6 +428,13 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   or historical cash position comparison. The Dashboard `monthlyBurnRate`/`cashRunway` (months) come
   from `getDashboardStats` in `server/services/dashboard-stats.service.ts`: average expenses of the
   last three completed UAE months from the posted ledger, divided into the GL cash/bank balance.
+- Voiding an invoice payment (`invoices.reversePayment`, T-122): when the GL reversal lands on the
+  day of the payment's journal the `invoice_payments` row is deleted; otherwise (locked period or an
+  explicit date) the row is kept and a negative `method = 'payment_reversal'` row (reference = the
+  payment id, dated like the GL reversal) offsets it, so as-of aging ties to GL 1040. `payment_reversal`
+  is a reserved method (`recordInvoicePayment` refuses it). Sums over `invoice_payments` need no
+  change; every reader that asks "does a receipt exist" (VAT tax point, relief recovery, repair
+  finders) must filter with `liveReceiptSql` from `server/reporting/settlement.ts`.
 - "What is still owed" has ONE rule, `server/reporting/settlement.ts` (D5c), matching what posts
   to A/R 1040 / A/P 2010: invoice open = max(0, total − invoice_payments − issued credit-note
   invoices on it − applied customer credits − posted legacy `credit_notes` never consolidated into

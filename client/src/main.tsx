@@ -17,6 +17,7 @@ import "./index.css";
 import { registerServiceWorker } from "@/lib/pwa";
 import { hasAuthHint } from "@/lib/authHint";
 import { startBootFetch } from "@/lib/bootFetch";
+import { loadPriceBook } from "@/lib/priceBook";
 import { getStaticRoot } from "@/lib/staticRoot";
 import { SHELL_BOOT_API, firmFirstScreen } from "@shared/firm-boot";
 import { afterFirstScreen, warmOnFirstInteraction } from "@/lib/warmOnInteraction";
@@ -142,7 +143,13 @@ applyDocumentLocale(locale);
 const catalogsReady = loadLocaleForPath(locale, scopedBoot ? pathname : "/__app").catch(
   () => undefined
 );
+// Plan prices come from the API (admin Pricing panel), never from the bundle: fetched now, in
+// parallel with the chunks. Only the public site shows prices on first paint, so only it waits
+// (the fetch has a timeout and a failure still renders, with an explicit "prices unavailable"
+// state); the signed-in app and the firm shells show no prices at boot and never wait for it.
+const pricesReady = loadPriceBook();
 void Promise.all([
+  publicShell ? Promise.race([pricesReady, new Promise((r) => setTimeout(r, 4000))]) : undefined,
   zodReady.then(loadRoot),
   phaseBoot ? undefined : catalogsReady,
   publicShell
@@ -155,7 +162,7 @@ void Promise.all([
         FIRM_ROUTE_CHUNKS[pathname.replace(/\/+$/, "")]?.().catch(() => undefined)
       )
     : undefined,
-]).then(([{ default: Root }]) => {
+]).then(([, { default: Root }]) => {
   createRoot(document.getElementById("root")!).render(<Root />);
 });
 

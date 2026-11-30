@@ -37,6 +37,19 @@ const row = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+/** A sent invoice in the workpaper period (VAT 50 on 1,000, Dubai) so the engine has a figure. */
+async function sendBooksInvoice(t: Tenant) {
+  const inv = await t.as.post(`/api/companies/${t.company.id}/invoices`, {
+    customerName: "Acme LLC",
+    date: "2026-08-10",
+    placeOfSupplyEmirate: "dubai",
+    lines: [{ description: "Std", quantity: 1, unitPrice: 1000, vatRate: 5 }],
+  });
+  expect(inv.status, inv.text).toBe(200);
+  const sent = await t.as.patch(`/api/invoices/${inv.body.id}/status`, { status: "sent" });
+  expect(sent.status, sent.text).toBe(200);
+}
+
 async function reviewer(owner: Tenant) {
   const r = await h.createSecondTenant();
   await h.sql(
@@ -121,6 +134,7 @@ describe("W4-E firm VAT workpaper", () => {
     const edit = await t.as.post(`${base}/rows`, row());
     expect(edit.status).toBe(409);
 
+    await sendBooksInvoice(t);
     const noReturn = await rv.as.patch(`${base}/status`, { status: "filed" });
     expect(noReturn.status).toBe(409);
     expect(noReturn.body.code).toBe("RETURN_NOT_GENERATED");
@@ -194,6 +208,7 @@ describe("W4-E firm VAT workpaper", () => {
   it("includes a row edit committed while workpaper generation waits for the VAT lock", async (ctx) => {
     ctx.skip(!h.concurrencySupported);
     const { t, base } = await setup();
+    await sendBooksInvoice(t);
     const created = await t.as.post(`${base}/rows`, row());
     expect(created.status, created.text).toBe(201);
     const approved = await t.as.post(`${base}/rows/bulk-status`, { to: "approved" });
@@ -234,7 +249,8 @@ describe("W4-E firm VAT workpaper", () => {
 
     const generated = await generating!;
     expect(generated.status, generated.text).toBe(200);
-    expect(Number(generated.body.vatReturn.box12TotalDueTax)).toBe(100);
+    // T-090: the return carries the engine's figure (books: 50), not the edited row's 100.
+    expect(Number(generated.body.vatReturn.box12TotalDueTax)).toBe(50);
     const detail = await t.as.get(base);
     expect(detail.body.workpaper.totalsSnapshot.box12TotalDueTax).toBe(100);
   });

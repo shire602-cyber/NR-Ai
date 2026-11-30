@@ -43,7 +43,10 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
 - Firm A/R (portfolio, `/firm/overview`, command centre, bookkeeper dashboard) comes only from
   `server/reporting/firm-receivables.ts` (settlement fragments, grouped by company, base currency) and
   `server/services/firm/receivables.service.ts` (AED through `fx.convert` with the company id). Never
-  sum `invoices.total` for a firm figure. Assigned staff come from `firm_staff_assignments`, never from
+  sum `invoices.total` for a firm figure. Firm "Revenue" (client table, dashboard total, period
+  comparison) is one definition: GL revenue per company (`revenueByCompany`: income accounts in the
+  P&L revenue section, ex-VAT, net of credit notes, closing entries excluded, journal date), AED via
+  `fx.convert`; no rate = null and the total says it is partial. Assigned staff come from `firm_staff_assignments`, never from
   `users.is_admin`. `GET /firm/clients` is a fixed number of grouped queries and returns an allow-listed
   column set (no WPS or IBAN fields); `GET /firm/client-links` is scoped like the client list; a client
   outside the caller's firm is a 404 through `denyClientAccess`.
@@ -75,6 +78,19 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   `bank_transaction_matches`) and `unmatchTransaction` (reverses exactly what the match created:
   kernel reversal, payment reversal through the seams above, draft removal via `deleteDraft`).
   Verify with `tests/db/banking-reconciliation.test.ts`.
+- Voiding an invoice payment (`invoices.reversePayment`, T-122): when the GL reversal lands on the
+  day of the payment's journal the `invoice_payments` row is deleted; otherwise (locked period or an
+  explicit date) the row is kept and a negative `method = 'payment_reversal'` row (reference = the
+  payment id, dated like the GL reversal) offsets it, so as-of aging ties to GL 1040. `payment_reversal`
+  is a reserved method (`recordInvoicePayment` refuses it). Sums over `invoice_payments` need no
+  change; every reader that asks "does a receipt exist" (VAT tax point, relief recovery, repair
+  finders, the e-invoice cash-sale payment means, T-124) must filter with `liveReceiptSql` from
+  `server/reporting/settlement.ts`. T-124: a payment whose journal was already reversed elsewhere
+  also gets its row kept plus a reversal row dated like that existing reversal entry. The same-day
+  delete stays (payment and reversal on one day net to zero on every date) as does delete for a
+  payment with no journal (nothing in the GL). Read APIs mark `voided` / `reversesPaymentId`
+  (`server/services/payment-reversal-markers.ts`; docs/api/README.md). Migration-factory batch
+  reversal and tie-out ignore reversal rows of the batch's own payments.
 - Payroll lives in `server/services/payroll/` (`runs.ts` state machine calculate → approve → pay
   with kernel accrual/payment entries and unapprove/unpay reversals, `settlement.ts` final
   settlement, `wps.ts` + `server/services/wps-sif.service.ts` SIF generation/pre-validation,
@@ -100,8 +116,10 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
 - Company roles are enforced centrally by `server/middleware/companyRolePolicy.ts`
   (`POLICY_RULES`, permissions in `shared/permissions.ts`), mounted on `/api` before every route
   module. Unlisted company-scoped requests need `reports.read` (reads) or `documents.write`
-  (mutations); non-members naming a company get 403 `COMPANY_ACCESS_DENIED`, non-members
-  addressing another tenant's row id get 404. Add a rule for new sensitive routes and add new
+  (mutations); non-members naming a company get 404 "Company not found" (same as a missing
+  company; only a non-member with a firm link to it, such as external practice staff on their own
+  firm's client, keeps 403 `COMPANY_ACCESS_DENIED`), non-members addressing another tenant's row
+  id get 404; a member whose role lacks the permission gets 403 `PERMISSION_DENIED`. Add a rule for new sensitive routes and add new
   row-id path prefixes to `RESOURCES`. `RBAC_ENFORCE=enforce` (default) | `report` | `off`; fix
   test fixtures by giving users the right `company_users.role`, never by turning enforcement off.
 - Status and transition routes need the permission of what they do, not just `documents.write`:
@@ -133,6 +151,17 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   `POST /api/firms/apply` answers 403 `FIRM_SIGNUP_CLOSED` unless `FIRM_SELF_SIGNUP=true` is set for
   a supervised onboarding (tests that onboard a second firm set it explicitly; platform admins still
   approve each application). Firm users get `firm_role` from platform staff, never from `/register`.
+- Practice package (B1, `docs/release/B1-PRACTICE-AUDIT.md`): external practices stay refused on
+  `/api/firm/*` (403 `NR_FIRM_ONLY`) until the owner sets `FIRM_EXTERNAL_PRACTICES=true`. Their reach is
+  only clients that accepted their `firm_client_links` row and is re-read on every request
+  (`linkInForceSql`, `firmGrantOutOfForce`): status, `starts_at`/`ends_at`, `access_level` (caps the staff
+  company role). A person can be on several rosters (`firm_members` is unique per firm and user) and only
+  joins a further one by accepting `firm_member_invitations`; `X-Firm-Id` picks the roster. External staff
+  below firm owner reach a client only after the client owner approves them
+  (`firm_staff_access_requests`); `firm_staff_assignments.firm_id` plus a DB trigger tie each assignment to
+  a rostered person and an active link. A queued `report_delivery` mail is re-authorised against the user
+  who queued it when it is sent. Practice is sold by quote (`practice_quote_requests`, no price anywhere);
+  acceptance creates `practice_commercial_engagements` and grants no access to any company.
 - Free trial (owner decision): every new company gets a `TRIAL_DAYS` (14) free trial of all
   features, no card required (`shared/trial.ts`, with the end behaviour constant). The trial start
   is the company's subscription row `created_at` (existing companies count from their row), and

@@ -12,7 +12,8 @@ import Decimal from "decimal.js";
 import { eq } from "drizzle-orm";
 import { pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
-import { requirePermission } from "../middleware/companyRolePolicy";
+import { assertCompanyReachable, requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -143,9 +144,7 @@ function withReceiptRefs(companyId: string, rows: Array<Record<string, unknown>>
 }
 
 async function assertCompanyAccess(req: Request, companyId: string) {
-  if (!(await storage.hasCompanyAccess(req.user!.id, companyId))) {
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-  }
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 interface PreparedItem {
@@ -295,11 +294,14 @@ async function insertItems(tx: LedgerTx, claimId: string, items: PreparedItem[])
 async function allocateClaimNumber(tx: LedgerTx, companyId: string): Promise<string> {
   for (let attempt = 0; attempt < 100; attempt++) {
     const n = await nextDocNumber(tx, companyId, "expense_claim", async () => {
-      const c = await pool.query(
+      // Read through the ledger tx: a pool read here would take a second connection while the
+      // tx holds the first (hangs ~11s and 500s when the pool has one connection).
+      const c = await txRows<{ n: number }>(
+        tx,
         `SELECT COUNT(*)::int AS n FROM expense_claims WHERE company_id = $1`,
         [companyId]
       );
-      return Number(c.rows[0]?.n ?? 0) + 1;
+      return Number(c[0]?.n ?? 0) + 1;
     });
     const number = `EXP-${String(n).padStart(4, "0")}`;
     const clash = await txRows(
@@ -354,6 +356,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     "/api/companies/:companyId/expense-claims/settings",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     strictBody(expenseClaimSettingsSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -396,6 +399,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     "/api/companies/:companyId/expense-claims/policies",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     strictBody(expenseCategoryPolicySchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -421,6 +425,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     "/api/companies/:companyId/expense-claims/policies/:policyId",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, policyId } = req.params;
@@ -517,7 +522,7 @@ export function registerExpenseClaimRoutes(app: Express) {
             body.title,
             body.description ?? null,
             fromFils(total),
-            await loadBaseCurrency(companyId),
+            await loadBaseCurrency(companyId, tx),
           ]
         );
         await insertItems(tx, rows[0].id, items);
@@ -925,7 +930,8 @@ export function registerExpenseClaimRoutes(app: Express) {
             foreignFils,
             foreignCur,
             base,
-            paymentDate
+            paymentDate,
+            { tx }
           );
           const fxAcc = await getFxAccounts(tx, claim.company_id);
           paymentLines = buildExpenseClaimFxPaymentLines({

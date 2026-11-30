@@ -12,19 +12,40 @@ import { firmContextOf, requireFirmAccess, requireFirmPermission } from "../midd
 import { strictBody } from "../http/strict-body";
 import {
   buildReportPack,
+  buildVatQueueRow,
+  resolveVatQueuePeriod,
   bulkScopeSchema,
   importJournalsAcrossClients,
   prepareJournalImport,
   resolveBulkPeriod,
   resolveBulkTargets,
+  vatGroupMembership,
+  createVatClosureReader,
+  doubleFilingGroupOwners,
+  groupCoverageForPeriod,
+  representativePeriodScope,
+  type RepPeriodScope,
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
+import { listAccessibleClientIds } from "../services/firm/scope";
+import type { VerifiedVatGroup } from "../ledger/vat-group-scope";
+import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
-import { eq, and, gte, lte, inArray, count, sum, max, not, desc } from "drizzle-orm";
-import { companies, invoices, receipts, bankTransactions, vatReturns } from "../../shared/schema";
+import { eq, and, or, inArray, count, max, gte, lt, sql } from "drizzle-orm";
+import { aed, ledgerBalanceCheckByCompany, localDateSql } from "../reporting";
+import { vatPeriods } from "../services/firm/workflow.service";
+import { isVatRegistered } from "../../shared/vat-registration";
+import { loadVatGroupForRepresentative } from "../ledger/vat-group-scope";
+import { resolveNrClientVatPeriodStartMonth } from "../services/firm-clients.service";
+import {
+  activeVatReturnFilter,
+  effectiveVatFilingStatus,
+  vatFilingVersionOrder,
+} from "../tax/vat-filing-filter";
+import { companies, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
 import { isUaeVatRateFraction } from "../../shared/vat-classification";
@@ -41,6 +62,81 @@ import { todayIso } from "../ledger/normalize";
 import { todayDubai } from "@shared/accounting-date";
 
 const router = Router();
+
+/** Effective return statuses that count as "VAT prepared" for the bulk period-close check. */
+const VAT_PREPARED_STATUSES = ["pending_review", "ready", "submitted", "filed", "paid", "accepted"];
+
+const dayStart = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+const nextDay = (iso: string) => new Date(dayStart(iso).getTime() + 86_400_000);
+
+/**
+ * The effective status of the active return for exactly this period (undefined = none).
+ * With `returnId` only that return's chain counts (the attributed return or its amendment),
+ * so another active return of the same company and period cannot lend its status.
+ */
+async function returnStatusForPeriod(
+  companyId: string,
+  p: { from: string; to: string },
+  returnId?: string
+): Promise<string | undefined> {
+  const [r] = await db
+    .select({ status: effectiveVatFilingStatus })
+    .from(vatReturns)
+    .where(
+      and(
+        eq(vatReturns.companyId, companyId),
+        gte(vatReturns.periodStart, dayStart(p.from)),
+        lt(vatReturns.periodStart, nextDay(p.from)),
+        gte(vatReturns.periodEnd, dayStart(p.to)),
+        lt(vatReturns.periodEnd, nextDay(p.to)),
+        // An open amendment must not turn the filed return into "Draft"/"amended": the
+        // predecessor stands for the filing until the amendment is filed (as firm/shared.ts).
+        activeVatReturnFilter,
+        returnId
+          ? or(eq(vatReturns.id, returnId), eq(vatReturns.amendsReturnId, returnId))
+          : undefined
+      )
+    )
+    .orderBy(...vatFilingVersionOrder)
+    .limit(1);
+  return r?.status;
+}
+
+/**
+ * True when the company has an active return whose period ends inside [from, to] (any start date)
+ * that is not prepared. Catches a draft left off-stagger after vatFilingFrequency or
+ * vatPeriodStartMonth changed, which the exact-period lookup above cannot see.
+ */
+async function hasUnpreparedReturnEndingIn(
+  companyId: string,
+  from: string,
+  to: string
+): Promise<boolean> {
+  const rows = await db
+    .select({
+      status: effectiveVatFilingStatus,
+      start: sql<string>`${vatReturns.periodStart}::date::text`,
+      end: sql<string>`${vatReturns.periodEnd}::date::text`,
+    })
+    .from(vatReturns)
+    .where(
+      and(
+        eq(vatReturns.companyId, companyId),
+        gte(vatReturns.periodEnd, dayStart(from)),
+        lt(vatReturns.periodEnd, nextDay(to)),
+        activeVatReturnFilter
+      )
+    );
+  // Group by period: a period with a prepared (filed-first) return is covered even when a stray
+  // draft exists for the same dates; a period with no prepared row blocks.
+  const byPeriod = new Map<string, boolean>();
+  for (const r of rows) {
+    const key = `${r.start}|${r.end}`;
+    byPeriod.set(key, (byPeriod.get(key) ?? false) || VAT_PREPARED_STATUSES.includes(r.status));
+  }
+  return [...byPeriod.values()].some((ok) => !ok);
+}
+
 router.use(authMiddleware);
 // Multi-firm (R15-12): every bulk endpoint is scoped to the caller's firm.
 router.use(requireFirmAccess());
@@ -340,6 +436,34 @@ router.post(
   })
 );
 
+const VAT_QUEUE_CONCURRENCY = 5;
+
+/** How far a return has progressed, to pick the less advanced of two. */
+function statusRank(status: string): number {
+  if (["filed", "paid", "accepted"].includes(status)) return 3;
+  if (status === "submitted") return 2;
+  if (["pending_review", "ready"].includes(status)) return 1;
+  return 0;
+}
+
+/** Maps `items` with at most `limit` workers in flight, keeping input order. */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>
+): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
 // ─── POST /api/firm/bulk/vat-queue ────────────────────────────────────────────
 
 router.post(
@@ -354,63 +478,181 @@ router.post(
       ? await db.select().from(companies).where(inArray(companies.id, targetIds))
       : [];
 
-    // Restrict aggregation to the requested (default: current) quarter so the
-    // queue reflects only the live VAT period rather than all-time totals.
-    const resolved = resolveBulkPeriod(scope.period);
-    const period = resolved.label;
-    const periodStart = new Date(`${resolved.start}T00:00:00`);
-    const periodEnd = new Date(`${resolved.end}T23:59:59`);
+    // Figures come only from the VAT 201 engine (credit notes, bad-debt relief, zero-rated, exempt,
+    // out-of-scope, reverse charge and tax-point rules). With no period given each company is read
+    // for its own current VAT period (T-068); a requested period applies to every company.
+    const now = new Date();
+    const requested = scope.period ? resolveBulkPeriod(scope.period) : null;
+    const groupMembers = await vatGroupMembership(clientCompanies.map((c) => c.id));
+    // The representative's row aggregates its group (computeVat201 includeGroup), which reads the
+    // member ledgers even outside targetIds; only that aggregate is returned, the same one the
+    // representative's own VAT return shows under recorded member authority. Membership for a
+    // period is decided once per representative and period (representativePeriodScope): the group
+    // frozen on its closed return(s), or today's group while the period is open, on both the
+    // representative's figure and the members' exclusion.
+    // A group return is filed on the company that owns it (read from the return the filing-scope
+    // seam attributed, not from today's membership): name it only when the firm may see that
+    // company (tenancy) and the caller passes its own MFA requirement, which the handler applied
+    // to the targets above but not to this company read outside them.
+    const accessible = new Set(await listAccessibleClientIds(firmContextOf(res)));
+    const nameLookups = new Map<string, Promise<string | undefined>>();
+    const visibleName = (id: string) => {
+      let lookup = nameLookups.get(id);
+      if (!lookup) {
+        lookup = (async () => {
+          if (!accessible.has(id)) return undefined;
+          if (req.user!.isAdmin !== true && (await firmMfaRequirement([id], req.user!))) {
+            return undefined;
+          }
+          const [c] = await db
+            .select({ name: companies.name })
+            .from(companies)
+            .where(eq(companies.id, id));
+          return c?.name;
+        })();
+        nameLookups.set(id, lookup);
+      }
+      return lookup;
+    };
+    const targetSet = new Set(clientCompanies.map((c) => c.id));
+    const scopeLookups = new Map<string, Promise<RepPeriodScope>>();
+    const repScopeFor = (repId: string, p: { from: string; to: string }) => {
+      const key = `${repId}|${p.from}|${p.to}`;
+      let lookup = scopeLookups.get(key);
+      if (!lookup) {
+        lookup = (async (): Promise<RepPeriodScope> => {
+          // A representative outside the targets is read only for this decision, and only when
+          // the caller may see it (tenancy + MFA, as for the name); otherwise members stay out.
+          if (!targetSet.has(repId) && (await visibleName(repId)) === undefined) {
+            return { kind: "uncertain" };
+          }
+          return representativePeriodScope(repId, p);
+        })();
+        scopeLookups.set(key, lookup);
+      }
+      return lookup;
+    };
+    // One closure read per company and period (T-100), shared by the coverage attribution and the
+    // double-filing check; the owners are cached too (T-098), so the member's own row and the
+    // representative's check of that member share them.
+    const closuresFor = createVatClosureReader();
+    const ownerLookups = new Map<string, Promise<Set<string>>>();
+    const groupOwnersFor = (companyId: string, p: { from: string; to: string }) => {
+      const key = `${companyId.toLowerCase()}|${p.from}|${p.to}`;
+      let lookup = ownerLookups.get(key);
+      if (!lookup) {
+        lookup = (async () =>
+          doubleFilingGroupOwners(companyId, p, await closuresFor(companyId, p)))();
+        ownerLookups.set(key, lookup);
+      }
+      return lookup;
+    };
+    // The return for exactly this period (none = "not started"); see returnStatusForPeriod.
+    const returnStatusFor = returnStatusForPeriod;
 
-    const queue = await Promise.all(
-      clientCompanies.map(async (company) => {
-        const [salesRow] = await db
-          .select({ total: sum(invoices.subtotal), vat: sum(invoices.vatAmount) })
-          .from(invoices)
-          .where(
-            and(
-              eq(invoices.companyId, company.id),
-              gte(invoices.date, periodStart),
-              lte(invoices.date, periodEnd),
-              not(inArray(invoices.status, ["draft", "void", "cancelled"]))
-            )
-          );
-
-        const [purchasesRow] = await db
-          .select({ total: sum(receipts.amount), vat: sum(receipts.vatAmount) })
-          .from(receipts)
-          .where(
-            and(
-              eq(receipts.companyId, company.id),
-              eq(receipts.posted, true),
-              gte(receipts.date, periodStart),
-              lte(receipts.date, periodEnd)
-            )
-          );
-
-        const [latestVat] = await db
-          .select({ status: vatReturns.status })
-          .from(vatReturns)
-          .where(eq(vatReturns.companyId, company.id))
-          .orderBy(desc(vatReturns.periodEnd))
-          .limit(1);
-
-        const totalSales = Number(salesRow?.total ?? 0);
-        const totalPurchases = Number(purchasesRow?.total ?? 0);
-        const salesVat = Number(salesRow?.vat ?? 0);
-        const purchasesVat = Number(purchasesRow?.vat ?? 0);
-        const vatPayable = Math.max(0, salesVat - purchasesVat);
-
-        return {
-          companyId: company.id,
-          companyName: company.name,
-          trn: company.trnVatNumber ?? "N/A",
-          period,
-          totalSales,
-          totalPurchases,
-          vatPayable,
-          status: (latestVat?.status ?? "draft") as string,
-        };
-      })
+    const queue = await mapWithConcurrency(
+      clientCompanies,
+      VAT_QUEUE_CONCURRENCY,
+      async (company) => {
+        const p = resolveVatQueuePeriod(company, requested, now);
+        const membership = groupMembers.get(company.id);
+        // "Filed by group" for every row (also a company that has left the group or is now a
+        // representative) when the filing-scope seam (the posting lock's evidence: a return whose
+        // frozen group scope lists this company, drafts only under member authority) attributes
+        // the WHOLE period to group returns. The attributed return's company, name and effective
+        // status are shown; one the caller may not see yields the nameless state. A period with a
+        // middle gap (no group return for part of it) is not filed by group, not a partial claim:
+        // showing the least advanced status would read as a complete group filing.
+        let filedByGroup: {
+          companyId: string | null;
+          companyName: string | null;
+          status: string | null;
+        } | null = null;
+        // One attribution read per row (T-085); also says whether the period is only partly
+        // carried by a group return, which keeps its standalone figure out of the totals.
+        const { covering, partial } = await groupCoverageForPeriod(
+          company.id,
+          p,
+          await closuresFor(company.id, p)
+        );
+        if (covering) {
+          // With several returns the least advanced one is shown.
+          let lowest: { companyId: string; companyName: string; status: string } | null = null;
+          let visible = true;
+          for (const r of covering) {
+            const name = await visibleName(r.companyId);
+            const status =
+              name === undefined ? undefined : await returnStatusFor(r.companyId, r, r.returnId);
+            if (name === undefined || status === undefined) {
+              visible = false;
+              break;
+            }
+            if (!lowest || statusRank(status) < statusRank(lowest.status)) {
+              lowest = { companyId: r.companyId, companyName: name, status };
+            }
+          }
+          filedByGroup =
+            visible && lowest ? lowest : { companyId: null, companyName: null, status: null };
+        }
+        // One scope rule per representative and period decides the representative's group
+        // figure and which members are kept out.
+        const isRep = membership?.representativeId === company.id;
+        const scope: RepPeriodScope = membership
+          ? await repScopeFor(membership.representativeId, p)
+          : { kind: "open" };
+        let vatGroupMember = membership !== undefined;
+        let asRepresentative = false;
+        let filingVatGroup: VerifiedVatGroup | null | undefined;
+        if (scope.kind === "open") {
+          asRepresentative = isRep;
+        } else if (scope.kind === "frozen") {
+          const inScope = scope.group?.memberIds.includes(company.id.toLowerCase()) ?? false;
+          // A company the frozen scope does not list (it filed on its own, or joined later) is
+          // counted standalone; a representative that filed standalone is its own row.
+          vatGroupMember = inScope;
+          if (isRep && inScope) {
+            asRepresentative = true;
+            filingVatGroup = scope.group;
+          }
+        }
+        // A row another group's return carries, or only partly carries, is never the group row.
+        if (covering || partial) asRepresentative = false;
+        // T-098: a contradictory double filing (the company's own closed return AND an authorised
+        // group return listing it, same days) flags this row. The representative's row is flagged
+        // when a member its frozen scope lists is in that state; a member read outside the targets
+        // goes through the same tenancy + MFA gate as the names.
+        let doubleFiling = (await groupOwnersFor(company.id, p)).size > 0;
+        if (!doubleFiling && asRepresentative && scope.kind === "frozen" && scope.group) {
+          const repKey = company.id.toLowerCase();
+          for (const memberId of scope.group.memberIds) {
+            if (memberId === repKey) continue;
+            // Known limit (T-100): a conflicting member the caller may not see (tenancy or MFA) is
+            // skipped, so the contradiction is silent for that caller. Deliberate: flagging it
+            // would reveal that the hidden company has filed its own return.
+            if (!targetSet.has(memberId) && (await visibleName(memberId)) === undefined) continue;
+            if ((await groupOwnersFor(memberId, p)).has(repKey)) {
+              doubleFiling = true;
+              break;
+            }
+          }
+        }
+        return buildVatQueueRow(company, {
+          requested,
+          now,
+          periodStatus: await returnStatusFor(company.id, p),
+          vatGroupMember,
+          groupRepresentative: asRepresentative,
+          filingVatGroup,
+          partialGroupCoverage: partial,
+          doubleFiling,
+          filedByGroup,
+          onError: (err) =>
+            log.error(
+              { companyId: company.id, err: errorMessage(err) },
+              "bulk vat-queue: VAT 201 computation failed"
+            ),
+        });
+      }
     );
 
     res.json(queue);
@@ -513,24 +755,101 @@ router.post(
   strictBody(bulkScopeSchema),
   asyncHandler(async (req: Request, res: Response) => {
     const scope = parsedBody<z.output<typeof bulkScopeSchema>>(req);
-    const period = resolveBulkPeriod(scope.period).label;
+    const resolved = resolveBulkPeriod(scope.period);
+    const period = resolved.label;
     const companyIds = await resolveBulkTargets(firmContextOf(res), scope.companyIds);
     if (companyIds.length === 0) return res.json([]);
 
     const targetCompanies = await db
-      .select({ id: companies.id, name: companies.name })
+      .select()
       .from(companies)
       .where(inArray(companies.id, companyIds));
 
+    // T-115: every check is scoped to the period being closed ([first day, day after last day)).
+    const periodFrom = dayStart(resolved.start);
+    const periodTo = nextDay(resolved.end);
+    // trialBalanceOk is all-time on purpose: a ledger imbalance has no period (a one-sided entry
+    // is wrong whichever period it is dated in), and the seam takes no date range. A company with
+    // no posted entries is balanced.
+    const ledgerChecks = await ledgerBalanceCheckByCompany(targetCompanies.map((c) => c.id));
+
+    // A group return is accepted for a member only from a company the firm may see (tenancy + MFA).
+    const accessible = new Set(await listAccessibleClientIds(firmContextOf(res)));
+    const mayUse = new Map<string, Promise<boolean>>();
+    const mayUseReturnOf = (id: string) => {
+      let r = mayUse.get(id);
+      if (!r) {
+        r = (async () =>
+          accessible.has(id) &&
+          (req.user!.isAdmin === true || !(await firmMfaRequirement([id], req.user!))))();
+        mayUse.set(id, r);
+      }
+      return r;
+    };
+    const closuresFor = createVatClosureReader();
+    const prepared = (status: string | undefined) =>
+      status !== undefined && VAT_PREPARED_STATUSES.includes(status);
+    // A current group member is filed on its representative's stagger, but only when the group
+    // has recorded member authority and lists the company. The representative may sit outside the
+    // targets, so only its stagger settings are read, on demand.
+    const groupMembers = await vatGroupMembership(targetCompanies.map((c) => c.id));
+    type StaggerSource = {
+      name: string;
+      vatFilingFrequency: string | null;
+      vatPeriodStartMonth: number | null;
+      companyType: string | null;
+    };
+    const staggerLookups = new Map<string, Promise<StaggerSource | undefined>>();
+    const staggerOwner = (id: string) => {
+      let lookup = staggerLookups.get(id);
+      if (!lookup) {
+        lookup = (async () =>
+          (
+            await db
+              .select({
+                name: companies.name,
+                vatFilingFrequency: companies.vatFilingFrequency,
+                vatPeriodStartMonth: companies.vatPeriodStartMonth,
+                companyType: companies.companyType,
+              })
+              .from(companies)
+              .where(eq(companies.id, id))
+          )[0])();
+        staggerLookups.set(id, lookup);
+      }
+      return lookup;
+    };
+    const authorizedGroupLookups = new Map<string, Promise<string[] | null>>();
+    const authorizedMembersOf = (repId: string) => {
+      let lookup = authorizedGroupLookups.get(repId);
+      if (!lookup) {
+        lookup = (async () => {
+          const g = await loadVatGroupForRepresentative(repId);
+          return g && g.memberAuthority === "settings.company" ? g.memberIds : null;
+        })();
+        authorizedGroupLookups.set(repId, lookup);
+      }
+      return lookup;
+    };
+
     const statuses = await Promise.all(
-      targetCompanies.map(async (company: { id: string; name: string }) => {
+      targetCompanies.map(async (company) => {
         const issues: string[] = [];
 
-        // Check unposted receipts
+        // Unposted receipts dated in the period. An undated receipt counts by its upload time as
+        // a Dubai day (UTC+4, the localDateSql convention); a dated one is compared as stored.
+        const receiptDate = sql`coalesce(${receipts.date}, ${sql.raw(localDateSql("receipts.created_at"))}::timestamp)`;
         const [unpostedReceipts] = await db
           .select({ cnt: count() })
           .from(receipts)
-          .where(and(eq(receipts.companyId, company.id), eq(receipts.posted, false)));
+          .where(
+            and(
+              eq(receipts.companyId, company.id),
+              eq(receipts.posted, false),
+              gte(receiptDate, periodFrom),
+              lt(receiptDate, periodTo)
+            )
+          );
         const allReceiptsPosted = Number(unpostedReceipts?.cnt ?? 0) === 0;
         if (!allReceiptsPosted) issues.push(`${unpostedReceipts?.cnt} unposted receipt(s)`);
 
@@ -541,36 +860,151 @@ router.post(
           .where(
             and(
               eq(bankTransactions.companyId, company.id),
-              eq(bankTransactions.isReconciled, false)
+              eq(bankTransactions.isReconciled, false),
+              gte(bankTransactions.transactionDate, periodFrom),
+              lt(bankTransactions.transactionDate, periodTo)
             )
           );
         const bankRecDone = Number(unreconciledTx?.cnt ?? 0) === 0;
         if (!bankRecDone) issues.push(`${unreconciledTx?.cnt} unreconciled transaction(s)`);
 
-        // Check VAT return prepared
-        const [latestVat] = await db
-          .select({ status: vatReturns.status })
-          .from(vatReturns)
-          .where(eq(vatReturns.companyId, company.id))
-          .orderBy(desc(vatReturns.periodEnd))
-          .limit(1);
-        const vatStatus = latestVat?.status ?? "none";
-        const vatPrepared = vatStatus !== "none" && vatStatus !== "draft";
-        if (!vatPrepared) issues.push("VAT return not prepared");
+        // VAT: the filing periods (stagger and frequency, as the filing uses) that end inside the
+        // closing period each need an active prepared return. A current member of an authorised
+        // VAT group is filed by the representative, so its periods follow the representative's
+        // stagger (a member that joined mid-period falls back to its own stagger and returns). A
+        // period carried by a VAT group return (read from the frozen filing scope under recorded
+        // member authority, never today's membership) is accepted only when the firm may see the
+        // company that owns that return. Only a company that files no VAT return (explicitly
+        // "Non-registered", see isVatRegistered) and is no group member is "not_applicable", as is
+        // a window with no VAT period ending in it; a non-registered non-member with only its own
+        // prepared return is still "not_applicable" (the UI shows a tick for "prepared"; a visible
+        // group return that carries its period does show "prepared"). A group member that is not registered still
+        // runs the group coverage check: nothing prepared for it blocks.
+        const registered = isVatRegistered(company);
+        const member = groupMembers.has(company.id);
+        const repId = groupMembers.get(company.id)?.representativeId;
+        let rep: StaggerSource | undefined;
+        let repHidden = false;
+        if (repId && repId !== company.id) {
+          const memberIds = await authorizedMembersOf(repId);
+          if (memberIds?.includes(company.id.toLowerCase())) {
+            if (await mayUseReturnOf(repId)) rep = await staggerOwner(repId);
+            else repHidden = true;
+          }
+        }
+        const evaluate = async (stagger: StaggerSource) => {
+          // Always computed: a non-registered company that is not a current member is skipped
+          // below only when nothing carries the period, so a former member whose period sits in a
+          // group return the firm cannot use still blocks.
+          const periods = vatPeriods(
+            stagger.vatFilingFrequency,
+            resolveNrClientVatPeriodStartMonth(
+              stagger.name,
+              stagger.vatPeriodStartMonth,
+              stagger.companyType ?? "client"
+            ),
+            resolved.start,
+            resolved.end
+          );
+          let blocked = false;
+          let uncovered = false;
+          let evidence = false;
+          let hiddenCarrier = false;
+          let groupEvidence = false;
+          for (const vp of periods) {
+            const win = { from: vp.start, to: vp.end };
+            const ownStatus = await returnStatusForPeriod(company.id, win);
+            if (prepared(ownStatus)) {
+              evidence = true;
+              continue;
+            }
+            const { covering, partial } = await groupCoverageForPeriod(
+              company.id,
+              win,
+              await closuresFor(company.id, win)
+            );
+            // An own active return that is not prepared (a draft) blocks whatever the registration
+            // type: a deregistered company whose final return is still a draft must not close as
+            // ready. A non-registered company with no return record, even with a TRN on the row,
+            // stays not_applicable: with nothing started there is no return to block on, and
+            // isVatRegistered deliberately keys on the registration type alone.
+            const ownUnprepared = ownStatus !== undefined;
+            if (!registered && !member && !partial && !covering && !ownUnprepared) continue;
+            let byGroup = !!covering && covering.length > 0;
+            let hidden = false;
+            for (const r of covering ?? []) {
+              if (!(await mayUseReturnOf(r.companyId))) {
+                byGroup = false;
+                hidden = true;
+                break;
+              }
+              if (!prepared(await returnStatusForPeriod(r.companyId, r, r.returnId))) {
+                byGroup = false;
+                break;
+              }
+            }
+            if (!byGroup) {
+              blocked = true;
+              hiddenCarrier = hidden;
+              uncovered = !covering || covering.length === 0;
+              break;
+            }
+            evidence = true;
+            groupEvidence = true;
+          }
+          return { blocked, uncovered, evidence, hiddenCarrier, groupEvidence };
+        };
+        let vat = repHidden
+          ? {
+              blocked: true,
+              uncovered: false,
+              evidence: false,
+              hiddenCarrier: true,
+              groupEvidence: false,
+            }
+          : await evaluate(rep ?? company);
+        // Heuristic for a member that joined mid-period: when nothing group-carries the company
+        // on the representative's periods, its own periods and own returns decide, and only a
+        // pass that found a prepared return replaces the block. There is no join-date check, so
+        // "joined mid-period" cannot be told from "the group return is not started yet": an own
+        // pass with no period in the window, or nothing prepared, leaves the company blocked.
+        if (rep && vat.blocked && vat.uncovered) {
+          const own = await evaluate(company);
+          if (!own.blocked && own.evidence) vat = own;
+        }
+        // A Non-registered non-member also blocks on any own active unprepared return ending in
+        // the window, whatever its start date (a draft left off-stagger by a frequency or start
+        // month change). A prepared off-stagger return gives no evidence: stays not_applicable.
+        if (
+          !vat.blocked &&
+          !registered &&
+          !member &&
+          (await hasUnpreparedReturnEndingIn(company.id, resolved.start, resolved.end))
+        ) {
+          vat = { ...vat, blocked: true, uncovered: false, hiddenCarrier: false };
+        }
+        const vatBlocked = vat.blocked;
+        const vatState: "prepared" | "not_prepared" | "not_applicable" = vatBlocked
+          ? "not_prepared"
+          : vat.evidence && (registered || member || vat.groupEvidence)
+            ? "prepared"
+            : "not_applicable";
+        const vatPrepared = vatState === "prepared";
+        if (vatBlocked) {
+          issues.push(
+            vat.hiddenCarrier
+              ? "VAT period carried by a group return you cannot access"
+              : "VAT return not prepared"
+          );
+        }
 
-        // Trial balance: check invoices and receipts are balanced (simplified check)
-        const [invoiceSum] = await db
-          .select({ total: sum(invoices.total) })
-          .from(invoices)
-          .where(eq(invoices.companyId, company.id));
-        const [receiptSum] = await db
-          .select({ total: sum(receipts.amount) })
-          .from(receipts)
-          .where(eq(receipts.companyId, company.id));
-        const hasActivity =
-          Number(invoiceSum?.total ?? 0) > 0 || Number(receiptSum?.total ?? 0) > 0;
-        const trialBalanceOk = hasActivity;
-        if (!hasActivity) issues.push("No financial activity found");
+        const ledger = ledgerChecks.get(company.id);
+        const trialBalanceOk = (ledger?.differenceFils ?? 0) === 0;
+        if (!trialBalanceOk) {
+          issues.push(
+            `Trial balance out of balance by ${aed(ledger?.differenceFils ?? 0).toFixed(2)} AED`
+          );
+        }
 
         return {
           companyId: company.id,
@@ -581,6 +1015,7 @@ router.post(
             bankRecDone,
             allReceiptsPosted,
             vatPrepared,
+            vatState,
           },
           issues,
           readyToClose: issues.length === 0,

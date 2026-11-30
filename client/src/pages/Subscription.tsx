@@ -1,10 +1,12 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { PageHeader } from "@/components/ui/page-header";
-import { PlanCard } from "@/components/marketing/PlanCard";
+import { EInvoicePackageCard, PlanCard } from "@/components/marketing/PlanCard";
 import { Segmented } from "@/components/marketing/Segmented";
 import {
   COMPARE_GROUPS,
+  PAID_PLANS,
   PLANS,
-  YEARLY_SAVE_PERCENT,
+  yearlySavePercent,
   planNameKey,
   type BillingCycle,
   type Cell,
@@ -335,7 +337,8 @@ export default function Subscription() {
   const canManageBilling = can("billing.manage");
   const hasStripeSubscription = Boolean(subscription?.stripeSubscriptionId);
   /** The paid plan the company is on (null during the trial and after it). */
-  const paidPlan: PaidPlanId | null = planState === "active" ? (entitlement?.planId ?? null) : null;
+  const activePlanId = planState === "active" ? (entitlement?.planId ?? null) : null;
+  const paidPlan: PaidPlanId | null = isPaidPlanId(activePlanId) ? activePlanId : null;
 
   const planMutation = useMutation({
     mutationFn: ({ planId, companyId }: { planId: PaidPlanId; companyId: string | undefined }) => {
@@ -452,8 +455,8 @@ export default function Subscription() {
       ? formatMessage(t["pages.subscriptionTrialOf"], { plan: t[planNameKey(TOP_PLAN_ID)] })
       : planState === "expired"
         ? t["pages.subscriptionNoPlan"]
-        : paidPlan
-          ? t[planNameKey(paidPlan)]
+        : activePlanId
+          ? t[planNameKey(activePlanId)]
           : t["pages.subscriptionFirmBilled"];
 
   const Layout = trialLocked ? Fragment : SettingsLayout;
@@ -725,7 +728,11 @@ export default function Subscription() {
                 {t["pages.subscriptionChooseAPlan"]}
               </h2>
               <p className="text-small text-muted-foreground">
-                {formatMessage(t["marketing.prYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
+                <WhenPriced fallback={null}>
+                  {() =>
+                    formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })
+                  }
+                </WhenPriced>
               </p>
             </div>
             <Segmented
@@ -745,7 +752,7 @@ export default function Subscription() {
             className="grid scroll-mt-4 items-stretch gap-4 md:grid-cols-3"
           >
             {/* Spec 3.15: the plan grid reuses the site's PlanCard; only the action differs. */}
-            {PLANS.map((plan) => {
+            {PAID_PLANS.map((plan) => {
               const isCurrent = plan.id === paidPlan;
               const planName = t[planPhraseKey(plan.id)];
               const isChosen = inTrialFlow && chosenPlan?.planId === plan.id;
@@ -844,6 +851,23 @@ export default function Subscription() {
               );
             })}
           </div>
+          {/* Assisted sales and the annual E-invoicing package: contact-us cards. Asking for one
+              grants nothing; only an NR admin or a verified checkout changes the stored plan. */}
+          <div
+            className="grid items-stretch gap-4 md:grid-cols-3"
+            data-testid="subscription-other-packages"
+          >
+            {PLANS.filter((p) => !isPaidPlanId(p.id)).map((plan) => (
+              <PlanCard
+                key={plan.id}
+                plan={plan}
+                cycle={billingCycle}
+                headingLevel="h3"
+                showFeaturedCaption={false}
+              />
+            ))}
+            <EInvoicePackageCard headingLevel="h3" />
+          </div>
           {!checkoutAvailable ? (
             <p className="text-small text-muted-foreground" data-testid="checkout-contact-note">
               {t["pages.subscriptionContactNote"]}
@@ -860,14 +884,19 @@ export default function Subscription() {
             <CardDescription>{t["pages.subscriptionCompareHelp"]}</CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="overflow-x-auto">
+            <div
+              role="region"
+              aria-label={t["pageLabels.featureComparison"]}
+              tabIndex={0}
+              className="max-w-full overflow-x-auto rounded-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+            >
               <table className="w-full text-sm" data-testid="subscription-compare">
                 <thead>
                   <tr className="border-b">
                     <th className="py-3 pe-4 text-start font-medium text-muted-foreground">
                       <T k="pageLabels.feature" />
                     </th>
-                    {PLANS.map((plan) => (
+                    {PAID_PLANS.map((plan) => (
                       <th key={plan.id} className="px-4 py-3 text-center font-medium">
                         {t[planNameKey(plan.id)]}
                       </th>
@@ -878,7 +907,7 @@ export default function Subscription() {
                   {COMPARE_GROUPS.flatMap((g) => g.rows).map((row) => (
                     <tr key={row.key} className="border-b last:border-0">
                       <td className="py-3 pe-4 text-muted-foreground">{t[row.key]}</td>
-                      {PLANS.map((plan) => (
+                      {PAID_PLANS.map((plan) => (
                         <td key={plan.id} className="px-4 py-3 text-center">
                           <CompareCell cell={row.cells[plan.id]} unit={row.unit} />
                         </td>
@@ -900,7 +929,7 @@ export default function Subscription() {
 const DOC_COPY = {
   en: {
     title: "Billing documents",
-    help: "Tax invoices and receipts for your subscription. Prices include 5% UAE VAT.",
+    help: "Tax invoices and receipts for your subscription. Plan prices exclude 5% UAE VAT, which is added to each tax invoice.",
     none: "No paid invoices yet.",
     invoice: "Tax invoice",
     receipt: "Receipt",
@@ -909,7 +938,7 @@ const DOC_COPY = {
   },
   ar: {
     title: "مستندات الفوترة",
-    help: "الفواتير الضريبية والإيصالات لاشتراكك. الأسعار تشمل ضريبة القيمة المضافة 5%.",
+    help: "الفواتير الضريبية والإيصالات لاشتراكك. أسعار الخطط غير شاملة ضريبة القيمة المضافة 5%، وتُضاف إلى كل فاتورة ضريبية.",
     none: "لا توجد فواتير مدفوعة بعد.",
     invoice: "فاتورة ضريبية",
     receipt: "إيصال",
@@ -962,8 +991,8 @@ function BillingDocuments({ companyId }: { companyId: string }) {
         ) : (
           data.map((d) => (
             <div key={d.id} className="flex flex-wrap justify-between gap-2 border-b pb-2">
-              <span>
-                {d.kind === "invoice" ? c.invoice : c.receipt} · {d.number}
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {d.kind === "invoice" ? c.invoice : c.receipt} · <bdi>{d.number}</bdi>
               </span>
               <span className="text-muted-foreground">
                 {c.vat} {money(d.vatFils, d.currency)} · {c.total} {money(d.totalFils, d.currency)}

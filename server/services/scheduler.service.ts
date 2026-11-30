@@ -16,6 +16,7 @@ import { errorCode } from "../errors";
 import { recordAudit } from "./audit.service";
 import { assertPeriodNotLocked, lockPeriodPolicy } from "./period-lock.service";
 import { allocateInvoiceNumber } from "./invoice-numbering.service";
+import { claimInvoiceSlot } from "./billing/invoice-quota";
 import { salesLinesSchema, type SalesLineInput } from "../../shared/validators/invoices";
 import { dueDateFromTerms, prepareSalesLines, termsFromDays } from "./invoice-lifecycle";
 import { issueInvoice, resolveCustomerHeader } from "./invoice-posting.service";
@@ -27,7 +28,10 @@ import { generateInvoicePDF } from "./pdf-invoice.service";
 import { resolveEmailLanguage } from "./email-layout";
 import { buildReminderEmail, sendEmail, sendInvoiceEmail } from "./email.service";
 import { registerOutboxJob, type OutgoingAttachment } from "../outbox";
+import { registerGrowthTaskJob } from "./growth/task-generator";
 import { registerEventOutboxJob } from "../platform/event-outbox";
+import { registerLinkExpiryJob } from "./firm/link-expiry";
+import { recoverStaleBatches } from "./migration-factory";
 import { registerObjectDeletionJob } from "./object-deletion-queue";
 import { registerNotificationEngine } from "./notification-engine.service";
 import { sendTrialReminders } from "./billing/plan-choice";
@@ -582,6 +586,22 @@ function registerBuiltInJobs() {
   registerOutboxJob();
   // F8: durable domain-event dispatcher.
   registerEventOutboxJob();
+  // B1: practice links past their end date are ended like a revoke.
+  registerLinkExpiryJob();
+  // B3: a migration batch left in posting/reversing by a restart is recovered (stale claim).
+  if (!already.has("migration.recoverStaleBatches")) {
+    registerJob({
+      name: "migration.recoverStaleBatches",
+      cron: "*/10 * * * *",
+      description: "Unwind or finish migration batches whose posting or reversal stalled",
+      run: async () => {
+        const r = await recoverStaleBatches();
+        if (r.recovered || r.failed) log.info(r, "Stale migration batches swept");
+      },
+    });
+  }
+  // C3: growth acquisition task generator (internal tasks only; off unless GROWTH_TASKS_JOB_ENABLED=true).
+  registerGrowthTaskJob();
   registerNotificationEngine();
   // STEP4: trial-ending / trial-ended reminders to company owners (outbox, idempotent).
   if (!already.has("billing.trialReminders")) {
@@ -803,6 +823,16 @@ export async function generateDueRecurringInvoices(): Promise<number> {
             "Skipping recurring invoice generation — target period is locked"
           );
           return note("period_locked", "Target period is locked; will retry");
+        }
+
+        try {
+          await claimInvoiceSlot(tx, template.companyId);
+        } catch (err) {
+          if (errorCode(err) !== "INVOICE_LIMIT_REACHED") throw err;
+          return note(
+            "invoice_limit",
+            "The plan's monthly invoice allowance is used up; will retry next month or after an upgrade"
+          );
         }
 
         const currency = (template.currency || "AED").toUpperCase();

@@ -1,5 +1,4 @@
 import { planPrice, type PaidPlanId } from "@shared/plans";
-import { vatBreakdown } from "../vat-calculator";
 import { COMPARATORS, type CompetitorId } from "./competitor-prices";
 
 /**
@@ -49,7 +48,7 @@ export interface SavingsResult {
   valueMonthFils: number;
   valueYearFils: number;
   software: {
-    /** Annual subscription price including UAE VAT (AED), or null without an AED price. */
+    /** Annual subscription price excluding UAE VAT (AED), or null without an AED price. */
     theirsYearAed: number | null;
     oursYearAed: number;
     /** theirs - ours: positive = Muhasib cheaper, negative = Muhasib dearer; null without a price. */
@@ -77,8 +76,8 @@ export function computeSavings(input: SavingsInput): SavingsResult {
 
   const comparator = COMPARATORS.find((c) => c.id === input.comparator);
   const perMonth = comparator?.perMonth;
-  const theirsYearAed =
-    perMonth == null ? null : vatBreakdown(perMonth * 12 * 100, "add", "standard").gross / 100;
+  // Vendor list prices and shared/plans.ts both exclude VAT: compare like for like, excl. VAT.
+  const theirsYearAed = perMonth == null ? null : perMonth * 12;
   const oursYearAed = planPrice(input.plan, "yearly");
   return {
     rawMinutes,

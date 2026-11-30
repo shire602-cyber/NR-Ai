@@ -25,15 +25,6 @@ const db = vi.hoisted(() => ({
 
 vi.mock("../../server/storage", () => ({
   storage: {
-    listAllActiveEmailSources: vi.fn(async () => [
-      {
-        id: "src-1",
-        companyId: COMPANY,
-        senderEmail: "billing@acme.ae",
-        status: "active",
-        requireDkimPass: true,
-      },
-    ]),
     createEmailIntakeMessage: vi.fn(async (m: any) => {
       const row = { id: `msg-${db.messages.length + 1}`, ...m };
       db.messages.push(row);
@@ -87,6 +78,25 @@ vi.mock("../../server/storage", () => ({
   },
 }));
 vi.mock("../../server/db", () => ({ pool: { query: vi.fn(async () => ({ rows: [] })) } }));
+// T-119: the webhook resolves routable senders from the firm-wide live-client set via Drizzle
+// (not storage), which this test has no database for; serve the same single mapping here.
+vi.mock("../../server/services/email-intake-mapping.service", async () => {
+  const actual = await vi.importActual<
+    typeof import("../../server/services/email-intake-mapping.service")
+  >("../../server/services/email-intake-mapping.service");
+  return {
+    ...actual,
+    listFirmActiveSourceRefs: vi.fn(async () => [
+      {
+        id: "src-1",
+        companyId: COMPANY,
+        senderEmail: "billing@acme.ae",
+        status: "active",
+        requireDkimPass: true,
+      },
+    ]),
+  };
+});
 vi.mock("../../server/services/period-lock.service", () => ({
   assertPeriodNotLocked: vi.fn(async () => undefined),
 }));

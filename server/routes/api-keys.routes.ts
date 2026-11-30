@@ -10,6 +10,7 @@
  * Update and revoke are single tenant-scoped statements: the key must belong
  * to a company the caller is a member of, else 404.
  */
+import { membershipInForceRaw } from "../services/firm/link-window";
 import type { Express, Request, Response } from "express";
 import { parsedBody } from "../http/parsed-body";
 import { z } from "zod";
@@ -18,6 +19,7 @@ import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { requireFeature } from "../middleware/featureGate";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { strictBody } from "../http/strict-body";
 import { zText } from "../../shared/validators/primitives";
 import { API_SCOPES, expandScopes, generateApiKey } from "../middleware/api-key-auth";
@@ -90,7 +92,7 @@ function present(row: KeyRow) {
 }
 
 /** Companies the caller belongs to (subquery used to scope single statements). */
-const MEMBER_COMPANIES = `SELECT company_id FROM company_users WHERE user_id = $2`;
+const MEMBER_COMPANIES = `SELECT company_id FROM company_users cu WHERE user_id = $2 AND ${membershipInForceRaw("cu")}`;
 
 export function registerApiKeyRoutes(app: Express) {
   // Scope catalogue for the Developer Settings UI.
@@ -102,6 +104,7 @@ export function registerApiKeyRoutes(app: Express) {
     "/api/companies/:companyId/api-keys",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     requireFeature("apiAccess"),
     asyncHandler(async (req: Request, res: Response) => {
@@ -117,6 +120,7 @@ export function registerApiKeyRoutes(app: Express) {
     "/api/companies/:companyId/api-keys",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("settings.company"),
     requireFeature("apiAccess"),
     strictBody(createKeyBody),

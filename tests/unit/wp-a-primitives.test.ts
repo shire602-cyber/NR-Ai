@@ -9,7 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -252,27 +252,44 @@ describe("WP-A shell", () => {
   it("the mobile More sheet lists grouped 44px rows with full labels in both languages", async () => {
     const { MobileNav } = await import("../../client/src/components/MobileNav");
     const { useI18n } = await import("../../client/src/lib/i18n");
+    // MobileNav renders only below 768px and portals its sheet to document.body.
+    vi.stubGlobal("innerWidth", 390);
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      media: query,
+      matches: query === "(max-width: 767px)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
     for (const locale of ["en", "ar"] as const) {
       act(() => useI18n.getState().setLocale(locale));
       render(h(QueryClientProvider, { client: qc }, h(MobileNav)));
-      const more = [...container.querySelectorAll<HTMLButtonElement>(".mobile-nav-tab")].at(-1)!;
+      const more = container.querySelector<HTMLButtonElement>(
+        '.mobile-nav-tab[aria-haspopup="dialog"]'
+      )!;
+      expect(more).toBeTruthy();
       await act(async () => more.click());
-      const headings = [...container.querySelectorAll(".mobile-nav-more-heading")].map(
+      const sheet = document.querySelector('[role="dialog"]')!;
+      expect(sheet).toBeTruthy();
+      const headings = [...sheet.querySelectorAll(".mobile-nav-more-heading")].map(
         (el) => el.textContent
       );
       expect(headings.length).toBeGreaterThanOrEqual(6);
       const rows = [
-        ...container.querySelectorAll('[data-testid="mobile-more-nav"] .mobile-nav-more-label'),
+        ...sheet.querySelectorAll('[data-testid="mobile-more-nav"] .mobile-nav-more-label'),
       ];
       expect(rows.length).toBeGreaterThan(20);
       for (const row of rows) expect(row.textContent?.trim(), locale).toBeTruthy();
       if (locale === "ar") {
         for (const row of rows) expect(row.textContent, row.textContent!).toMatch(/[؀-ۿ]/);
       }
-      expect(container.querySelector("details")).toBeNull();
-      await act(async () => more.click());
+      expect(sheet.querySelector("details")).toBeNull();
+      await act(async () => {
+        sheet.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
     }
+    vi.unstubAllGlobals();
   });
 
   it("the app 404 renders inside the shell with a dashboard action", async () => {

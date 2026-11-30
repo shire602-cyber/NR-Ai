@@ -45,7 +45,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { matchesSearchText } from "@shared/arabic-text";
-import { useTranslation } from "@/lib/i18n";
+import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -77,6 +77,8 @@ interface ImportBatch {
   id: string;
   bankAccountId: string | null;
   fileName: string | null;
+  format?: string | null;
+  source?: string | null;
   rowCount: number;
   importedCount: number;
   status: string;
@@ -95,6 +97,14 @@ const EMPTY_FORM = {
   openingBalance: "",
   openingBalanceDate: "",
 };
+
+// Statement file formats shown as their standard Latin code. Bank-specific CSV layouts
+// ("emiratesnbd", "generic") are all CSV files, so they read "CSV" rather than a long ID.
+const IMPORT_FORMAT_CODES = new Set(["mt940", "camt053", "ofx", "qif", "csv"]);
+function importFormatLabel(format?: string | null): string {
+  const key = (format ?? "").toLowerCase();
+  return IMPORT_FORMAT_CODES.has(key) ? key.toUpperCase() : "CSV";
+}
 
 export default function BankAccounts() {
   const { t, locale } = useTranslation();
@@ -425,7 +435,13 @@ export default function BankAccounts() {
                     {accountName(b.bankAccountId)}
                   </TableCell>
                   <TableCell data-truncate="" data-cell="title">
-                    {b.fileName ? <bdi>{b.fileName}</bdi> : tr("banking.imports.sourceImport")}
+                    {b.fileName ? (
+                      <bdi>{b.fileName}</bdi>
+                    ) : (
+                      formatMessage(t["banking.imports.sourceImport"], {
+                        format: importFormatLabel(b.format || b.source),
+                      })
+                    )}
                     {b.continuityWarning && (
                       <p className="truncate text-caption text-warning" title={b.continuityWarning}>
                         {tr("banking.imports.continuity")}: {b.continuityWarning}

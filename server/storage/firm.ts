@@ -14,6 +14,7 @@ import {
   ftaEmails,
   invoices,
   paymentChases,
+  planPrices,
   serviceInvoiceLines,
   serviceInvoices,
   subscriptions,
@@ -40,12 +41,13 @@ import {
   type InsertServiceInvoiceLine,
   type InsertSubscription,
   type PaymentChase,
+  type PlanPriceRow,
   type ServiceInvoice,
   type ServiceInvoiceLine,
   type Subscription,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
 import { ComplianceStorage } from "./compliance";
 
 export class FirmStorage extends ComplianceStorage {
@@ -61,28 +63,6 @@ export class FirmStorage extends ComplianceStorage {
       .from(clientEmailSources)
       .where(eq(clientEmailSources.firmId, firmId))
       .orderBy(desc(clientEmailSources.createdAt));
-  }
-
-  /** All active sources — the routing allowlist for the inbound webhook. */
-  async listAllActiveEmailSources(): Promise<ClientEmailSource[]> {
-    return await db
-      .select()
-      .from(clientEmailSources)
-      .where(eq(clientEmailSources.status, "active"));
-  }
-
-  /** Active sources across a set of companies — the routing allowlist for the poller. */
-  async listActiveEmailSourcesForCompanies(companyIds: string[]): Promise<ClientEmailSource[]> {
-    if (companyIds.length === 0) return [];
-    return await db
-      .select()
-      .from(clientEmailSources)
-      .where(
-        and(
-          inArray(clientEmailSources.companyId, companyIds),
-          eq(clientEmailSources.status, "active")
-        )
-      );
   }
 
   async updateClientEmailSource(
@@ -290,6 +270,23 @@ export class FirmStorage extends ComplianceStorage {
   async updateFtaEmail(id: string, data: Partial<InsertFtaEmail>): Promise<FtaEmail> {
     const [email] = await db.update(ftaEmails).set(data).where(eq(ftaEmails.id, id)).returning();
     return email;
+  }
+
+  // A1: plan prices (append-only; see server/services/billing/plan-prices.ts, the only reader).
+  async listPlanPrices(): Promise<PlanPriceRow[]> {
+    return db
+      .select()
+      .from(planPrices)
+      .orderBy(desc(planPrices.effectiveFrom), desc(planPrices.createdAt));
+  }
+
+  /** Append one price row; pass the transaction when an audit row must commit with it. */
+  async insertPlanPrice(
+    values: typeof planPrices.$inferInsert,
+    executor: Pick<typeof db, "insert"> = db
+  ): Promise<PlanPriceRow> {
+    const [row] = await executor.insert(planPrices).values(values).returning();
+    return row;
   }
 
   // Customer Subscriptions

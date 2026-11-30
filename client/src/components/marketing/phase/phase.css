@@ -1,7 +1,8 @@
 .phase-site {
   --phase-ink: #14241e;
   --phase-green: #0b6a4a;
-  --phase-paper: #f7f8f4;
+  --phase-paper: #f8f9f6;
+  --phase-gutter: clamp(17px, 3.2vw, 48px);
   --phase-muted: #475e53;
   --phase-line: #ccd9d1;
   /* Elevation scale: layered, low-contrast shadows (contact + ambient + long). */
@@ -40,7 +41,7 @@
   flex: none;
 }
 .phase-wrap {
-  width: min(100% - 64px, 1320px);
+  inline-size: min(calc(100% - 2 * var(--phase-gutter)), 1320px);
   margin-inline: auto;
 }
 .phase-header {
@@ -77,6 +78,10 @@
   font-weight: 700;
   flex: none;
 }
+/* 44px hit area (tap-target rule) without growing the 74px header: the row centres the link. */
+.phase-header .phase-brand {
+  min-block-size: 44px;
+}
 .phase-desktop,
 .phase-header-actions {
   gap: clamp(10px, 1.15vw, 18px);
@@ -109,6 +114,9 @@
   inset-block-start: calc(100% + 7px);
   width: max-content;
   max-width: 75vw;
+  max-block-size: calc(100dvh - 90px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: #fff;
   border: 1px solid var(--phase-line);
   border-radius: 16px;
@@ -437,6 +445,12 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: clamp(14px, 3vw, 38px);
 }
+.phase-split > .phase-form {
+  grid-column: 1 / -1;
+  inline-size: 100%;
+  max-inline-size: 680px;
+  margin-block-start: 0;
+}
 .phase-einvoice {
   background: #e7f2e9;
 }
@@ -478,7 +492,7 @@
 }
 a.phase-card:hover,
 .phase-feature-card:hover {
-  transform: translateY(-4px);
+  transform: translateY(-2px);
   box-shadow: var(--mz-shadow-2);
 }
 .phase-feature-card:hover {
@@ -579,7 +593,6 @@ a.phase-card:hover,
   background: #fff;
   padding-block: 25px;
 }
-.phase-footer .phase-wrap,
 .phase-footer nav {
   display: flex;
   align-items: center;
@@ -606,7 +619,9 @@ a.phase-card:hover,
 }
 .phase-site .phase-subpage h1 {
   margin-block-start: 12px;
-  max-width: 22ch;
+  max-inline-size: 22ch;
+  text-wrap: balance;
+  overflow-wrap: break-word;
   font-size: clamp(38px, 5.2vw, 68px);
   line-height: 1.1;
 }
@@ -718,9 +733,6 @@ a.phase-card:hover,
   }
 }
 @media (max-width: 760px) {
-  .phase-wrap {
-    width: calc(100% - 34px);
-  }
   .phase-header-inner {
     min-height: 64px;
   }

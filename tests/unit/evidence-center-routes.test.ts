@@ -183,6 +183,23 @@ vi.mock("../../server/services/firm-vat-workspace.service", () => ({
   })),
 }));
 
+// The pack's VAT figures and period come from the engine and the company's VAT settings
+// (loadVatCompany reads the companies table, which this route test does not provide).
+vi.mock("../../server/tax/vat-engine", () => ({
+  loadVatCompany: vi.fn(async () => ({ frequency: "quarterly", startMonth: 1 })),
+  computeVat201: vi.fn(async () => ({
+    boxesFils: {
+      box8TotalAmount: 1_000_000,
+      box8TotalVat: 50_000,
+      box11TotalAmount: 200_000,
+      box11TotalVat: 10_000,
+      box12TotalDueTax: 50_000,
+      box13RecoverableTax: 10_000,
+      box14PayableTax: 40_000,
+    },
+  })),
+}));
+
 vi.mock("../../server/services/month-end.service", () => ({
   getCloseChecklist: vi.fn(async () => [
     {

@@ -116,3 +116,33 @@ export const adminCreateClientDocumentBody = z
   })
   .strict();
 export type AdminCreateClientDocumentBody = z.output<typeof adminCreateClientDocumentBody>;
+
+/**
+ * POST /api/admin/pricing: record one plan price (append-only; never edits an earlier row). The
+ * amount is AED excluding VAT, at most two decimals (stored as integer fils). Practice has no
+ * figure and is not accepted. Managed is a display-only "from" monthly price (no Stripe price);
+ * every other package needs the Stripe price id created in Stripe for that plan and cycle.
+ */
+export const PRICED_PLAN_IDS = [
+  "starter",
+  "professional",
+  "enterprise",
+  "managed",
+  "einvoice",
+] as const;
+export const adminPlanPriceBody = z
+  .object({
+    planId: z.enum(PRICED_PLAN_IDS),
+    billingCycle: z.enum(["monthly", "yearly"]),
+    amountAed: z.union([z.number(), z.string().max(20)]),
+    stripePriceId: z
+      .string()
+      .trim()
+      .regex(/^price_[A-Za-z0-9_]{3,200}$/, "A Stripe price id looks like price_...")
+      .nullish(),
+    /** Omitted = effective now. A future date schedules the change. */
+    effectiveFrom: z.iso.datetime({ offset: true }).optional(),
+    reason: zText(1000, { min: 1 }),
+  })
+  .strict();
+export type AdminPlanPriceBody = z.output<typeof adminPlanPriceBody>;

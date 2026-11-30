@@ -75,6 +75,7 @@ export function registerIntegrationStatusRoutes(app: Express) {
             "STRIPE_PRICE_PROFESSIONAL_YEARLY",
             "STRIPE_PRICE_ENTERPRISE_MONTHLY",
             "STRIPE_PRICE_ENTERPRISE_YEARLY",
+            "STRIPE_PRICE_EINVOICE_YEARLY",
             "BILLING_ENFORCEMENT=true (flip last, once checkout works)",
           ],
           unlocks: "Subscriptions, checkout, plan upgrades, tier enforcement",

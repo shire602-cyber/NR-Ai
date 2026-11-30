@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { db, type AppDatabase } from "../../db";
 import { normalizeCompanyRole, type CompanyRole } from "../../../shared/permissions";
+import { isFirmRole, isNraFirmRole } from "../../../shared/access";
 import type { CompanyMfaPolicy } from "../../../shared/schema";
 
 export function policyCoversRole(policy: CompanyMfaPolicy, role: CompanyRole | null): boolean {
@@ -9,12 +10,32 @@ export function policyCoversRole(policy: CompanyMfaPolicy, role: CompanyRole | n
   return role === "owner" || role === "admin";
 }
 
-/** Check an actor's enrollment for already-authorized companies. */
+/**
+ * Authorized firm staff bypass company RBAC by firm role, whatever membership row they hold
+ * (assignment gives an "accountant" row; some have none). Coverage by firm role is additive to
+ * the membership role. Under "all" every firm role is covered; under "owners_admins" NR
+ * firm_owner/firm_admin count as admin-level (they hold full client access).
+ */
+export function policyCoversFirmStaff(
+  policy: CompanyMfaPolicy | string,
+  firmRole: string | null | undefined
+): boolean {
+  if (policy === "all") return isFirmRole(firmRole);
+  return policy === "owners_admins" && isNraFirmRole(firmRole);
+}
+
+/**
+ * Check an actor's enrollment for already-authorized companies. The firm role comes from the
+ * caller's loaded user (req.user / the user row), the same source the company-route check uses,
+ * so both enforcement points agree.
+ */
 export async function firmMfaRequirement(
   companyIds: string[],
-  userId: string,
+  actor: { id: string; firmRole: string | null },
   exec: Pick<AppDatabase, "execute"> = db
 ) {
+  const userId = actor.id;
+  const firmRole = actor.firmRole;
   if (!companyIds.length) return undefined;
   const { rows } = await exec.execute<{
     company_id: string;
@@ -33,7 +54,8 @@ export async function firmMfaRequirement(
     ({ require_mfa: policy, role }) =>
       policy === "all" ||
       (policy === "owners_admins" &&
-        policyCoversRole(policy, role ? normalizeCompanyRole(role) : null))
+        (policyCoversRole(policy, role ? normalizeCompanyRole(role) : null) ||
+          policyCoversFirmStaff(policy, firmRole)))
   );
   return matched && { companyId: matched.company_id, policy: matched.require_mfa };
 }

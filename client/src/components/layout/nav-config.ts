@@ -39,9 +39,10 @@ import {
   ShieldCheck,
   ShoppingCart,
   Sparkles,
+  Target,
   TrendingUp,
   Truck,
-  Upload,
+  Tag,
   UserCog,
   Users,
   Wallet,
@@ -332,6 +333,8 @@ export const NRA_GROUP: NavGroup = {
   ],
 };
 
+// WP-A: the group is capped at 7 items. Client import (/admin/import) stays routed and is reached from the
+// Invitations page, like the other pages that left the sidebar.
 export const ADMIN_GROUP: NavGroup = {
   key: "admin",
   titleKey: "shell.nav.admin",
@@ -362,16 +365,22 @@ export const ADMIN_GROUP: NavGroup = {
       testId: "clientDocuments",
     },
     {
-      titleKey: "shell.nav.adminImport",
-      url: "/admin/import",
-      icon: Upload,
-      testId: "clientImport",
+      titleKey: "shell.nav.adminPricing",
+      url: "/admin/pricing",
+      icon: Tag,
+      testId: "adminPricing",
     },
     {
       titleKey: "shell.nav.adminActivity",
       url: "/admin/activity-logs",
       icon: History,
       testId: "activityLogs",
+    },
+    {
+      titleKey: "shell.nav.adminGrowth",
+      url: "/admin/growth",
+      icon: Target,
+      testId: "adminGrowth",
     },
   ],
 };

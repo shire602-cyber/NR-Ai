@@ -11,7 +11,7 @@ import {
   formatEmbeddedDates,
   parseCalendarDate,
 } from "./format-date";
-import { t as catalogs, translateNow } from "./i18n";
+import { formatMessage, t as catalogs, translateNow } from "./i18n";
 import { currentExportLocale, localizeExportSheets } from "./export-localize";
 import { localizeServerText } from "@shared/server-copy";
 import { EXCEL_EXPORT_LIMITS, supportsExcelWorkbookSize } from "@shared/excel-export";
@@ -393,7 +393,10 @@ export function prepareProfitLossForExport(profitLoss: any): ExportData {
   };
 }
 
-export function prepareCostCenterProfitabilityForExport(report: any): ExportData {
+export function prepareCostCenterProfitabilityForExport(
+  report: any,
+  period?: { startDate: string; endDate: string }
+): ExportData {
   const rows =
     (Array.isArray(report?.costCenters) ? report.costCenters : []).map((row: any) => ({
       code: row.code || "",
@@ -405,6 +408,19 @@ export function prepareCostCenterProfitabilityForExport(report: any): ExportData
       lineCount: row.lineCount ?? 0,
     })) ?? [];
   const totals = report?.totals ?? {};
+
+  // The period is the title of the sheet: the first row, so a printed export says what it covers.
+  if (period) {
+    rows.unshift({
+      code: "",
+      costCenter: `Period: ${period.startDate} to ${period.endDate}`,
+      status: "",
+      totalIncome: "",
+      totalExpenses: "",
+      netIncome: "",
+      lineCount: "",
+    });
+  }
 
   rows.push({
     code: "",
@@ -933,7 +949,7 @@ export function prepareInvoiceStatusForExport(report: any): ExportData[] {
         { header: "Average Unit (AED)", key: "averageUnitPriceAed", width: 20 },
         { header: "Supply Types", key: "supplyTypes", width: 28 },
       ],
-      rows:
+      rows: (
         report?.productServiceRows?.map((row: any) => ({
           productService: row.productService,
           invoiceCount: row.invoiceCount,
@@ -943,7 +959,22 @@ export function prepareInvoiceStatusForExport(report: any): ExportData[] {
           vatAed: formatExportAmount(row.vatAed),
           averageUnitPriceAed: formatExportAmount(row.averageUnitPriceAed),
           supplyTypes: Array.isArray(row.supplyTypes) ? row.supplyTypes.join(", ") : "",
-        })) ?? [],
+        })) ?? []
+      ).concat(
+        // The report leaves out foreign documents with no exchange rate: say so, with the count in
+        // the label (the Invoices column stays a count of invoices only).
+        report?.productServiceTotals?.unconvertedDocumentCount > 0
+          ? [
+              {
+                productService: formatMessage(
+                  catalogs[currentExportLocale()]["reportCenter.text.unconvertedDocuments"] ??
+                    catalogs.en["reportCenter.text.unconvertedDocuments"],
+                  { count: report.productServiceTotals.unconvertedDocumentCount }
+                ),
+              } as any,
+            ]
+          : []
+      ),
     },
     {
       sheetName: "Reminder Routing",
@@ -1524,7 +1555,11 @@ export function prepareConsolidatedStatementsForExport(report: any): ExportData[
       ],
       rows: [
         { metric: "Period", value: report?.periodLabel ?? "" },
-        { metric: "Currency", value: report?.currency ?? "AED" },
+        {
+          metric: "Currency",
+          value:
+            report?.totalsTranslated === false ? "Mixed currencies" : (report?.currency ?? "AED"),
+        },
         { metric: "Basis", value: report?.consolidationBasis ?? "" },
         { metric: "Entities available", value: report?.entityCount ?? 0 },
         { metric: "Entities included", value: report?.loadedEntityCount ?? 0 },
@@ -1532,17 +1567,42 @@ export function prepareConsolidatedStatementsForExport(report: any): ExportData[
         { metric: "Unbalanced entities", value: report?.unbalancedEntityCount ?? 0 },
         { metric: "Multi-currency entities", value: report?.multiCurrencyEntityCount ?? 0 },
         { metric: "Review items", value: report?.reviewCount ?? 0 },
-        { metric: "Revenue (AED)", value: formatExportAmount(report?.totalRevenue) },
-        { metric: "Expenses (AED)", value: formatExportAmount(report?.totalExpenses) },
-        { metric: "Net profit (AED)", value: formatExportAmount(report?.netProfit) },
-        { metric: "Prior net profit (AED)", value: formatExportAmount(report?.previousNetProfit) },
-        { metric: "Assets (AED)", value: formatExportAmount(report?.totalAssets) },
-        { metric: "Liabilities (AED)", value: formatExportAmount(report?.totalLiabilities) },
-        { metric: "Equity (AED)", value: formatExportAmount(report?.totalEquity) },
-        {
-          metric: "Balance difference (AED)",
-          value: formatExportAmount(report?.balanceDifference),
-        },
+        ...(report?.totalsTranslated === false
+          ? [{ metric: "Totals", value: report?.totalsNotice ?? "" }]
+          : [
+              {
+                metric: `Revenue (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.totalRevenue),
+              },
+              {
+                metric: `Expenses (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.totalExpenses),
+              },
+              {
+                metric: `Net profit (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.netProfit),
+              },
+              {
+                metric: `Prior net profit (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.previousNetProfit),
+              },
+              {
+                metric: `Assets (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.totalAssets),
+              },
+              {
+                metric: `Liabilities (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.totalLiabilities),
+              },
+              {
+                metric: `Equity (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.totalEquity),
+              },
+              {
+                metric: `Balance difference (${report?.currency ?? "AED"})`,
+                value: formatExportAmount(report?.balanceDifference),
+              },
+            ]),
         { metric: "Eliminations applied", value: report?.eliminationsApplied ?? 0 },
         { metric: "Status", value: report?.statusLabel ?? "" },
       ],
@@ -1553,14 +1613,14 @@ export function prepareConsolidatedStatementsForExport(report: any): ExportData[
         { header: "Company", key: "companyName", width: 30 },
         { header: "Type", key: "companyType", width: 18 },
         { header: "Currency", key: "baseCurrency", width: 12 },
-        { header: "Revenue (AED)", key: "revenue", width: 18 },
-        { header: "Expenses (AED)", key: "expenses", width: 18 },
-        { header: "Net Profit (AED)", key: "netProfit", width: 18 },
-        { header: "Prior Net Profit (AED)", key: "previousNetProfit", width: 22 },
-        { header: "Assets (AED)", key: "assets", width: 18 },
-        { header: "Liabilities (AED)", key: "liabilities", width: 18 },
-        { header: "Equity (AED)", key: "equity", width: 18 },
-        { header: "Balance Difference (AED)", key: "balanceDifference", width: 24 },
+        { header: "Revenue", key: "revenue", width: 18 },
+        { header: "Expenses", key: "expenses", width: 18 },
+        { header: "Net Profit", key: "netProfit", width: 18 },
+        { header: "Prior Net Profit", key: "previousNetProfit", width: 22 },
+        { header: "Assets", key: "assets", width: 18 },
+        { header: "Liabilities", key: "liabilities", width: 18 },
+        { header: "Equity", key: "equity", width: 18 },
+        { header: "Balance Difference", key: "balanceDifference", width: 24 },
         { header: "Status", key: "statusLabel", width: 20 },
         { header: "Review", key: "reviewReason", width: 56 },
       ],

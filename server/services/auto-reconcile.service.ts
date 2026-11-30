@@ -3,7 +3,8 @@ import { storage } from "../storage";
 import { pool } from "../db";
 import { has } from "../platform/service-registry";
 import { PAYABLE_BILL_STATES } from "./bill-posting.service";
-import type { BankTransaction, JournalEntry, Invoice, Receipt } from "../../shared/schema";
+import type { BankTransaction, Invoice, Receipt } from "../../shared/schema";
+import type { BankCashCandidateEntry } from "../storage/types";
 import { payableOpenSql, receivableOpenSql } from "../reporting/settlement";
 import {
   applyMatch,
@@ -210,10 +211,11 @@ function calculateConfidence(
  * offered instead, at its unpaid remainder, and matching it records the payment.
  */
 interface CandidatePool {
-  postedEntries: JournalEntry[];
-  /** entryId -> accountId -> net fils (debit - credit). */
-  entryNets: Map<string, Map<string, number>>;
-  entryMemo: Map<string, string>;
+  /**
+   * T-120: bank GL account id -> unmatched, live, posted entries with a non-zero net on it whose
+   * absolute amount equals some statement line's amount (bounded in SQL, never the whole ledger).
+   */
+  cashEntries: Map<string, BankCashCandidateEntry[]>;
   invoices: Array<Invoice & { remainingFils: number }>;
   receipts: Receipt[];
   bills: Array<{ id: string; label: string; date: Date; remainingFils: number }>;
@@ -224,9 +226,25 @@ interface CandidatePool {
 
 const OPEN_INVOICE_STATUSES = new Set(["sent", "posted", "partial", "overdue"]);
 
-async function loadCandidatePool(companyId: string): Promise<CandidatePool> {
-  const [entriesWithLines, invoices, receipts, managedBankAccounts] = await Promise.all([
-    storage.getPostedJournalEntriesWithLines(companyId),
+/** The GL account a statement line reconciles against (same rule the matcher applies). */
+function bankGlIdFor(txn: BankTransaction, bankGl: Map<string, string>): string | null {
+  return (
+    (txn.bankStatementAccountId && bankGl.get(txn.bankStatementAccountId)) ||
+    txn.bankAccountId ||
+    null
+  );
+}
+
+/**
+ * The matcher needs a journal entry only when its net on the line's bank GL account is exactly
+ * the line's amount, so the pool is bounded to those GL accounts and amounts. No date window:
+ * the matcher scores an exact-amount entry at any date, so a window would change its output.
+ */
+async function loadCandidatePool(
+  companyId: string,
+  txns: BankTransaction[]
+): Promise<CandidatePool> {
+  const [invoices, receipts, managedBankAccounts] = await Promise.all([
     storage.getInvoicesByCompanyId(companyId),
     storage.getReceiptsByCompanyId(companyId),
     storage.getBankAccountsByCompanyId(companyId),
@@ -234,21 +252,23 @@ async function loadCandidatePool(companyId: string): Promise<CandidatePool> {
   const bankGl = new Map<string, string>();
   for (const b of managedBankAccounts) if (b.glAccountId) bankGl.set(b.id, b.glAccountId);
 
-  const postedEntries: JournalEntry[] = [];
-  const entryNets = new Map<string, Map<string, number>>();
-  const entryMemo = new Map<string, string>();
-  for (const { entry, lines } of entriesWithLines) {
-    if (entry.reversedByEntryId || entry.entryKind === "reversal") continue;
-    postedEntries.push(entry);
-    const nets = new Map<string, number>();
-    for (const line of lines) {
-      nets.set(
-        line.accountId,
-        (nets.get(line.accountId) ?? 0) + dbFils(line.debit) - dbFils(line.credit)
-      );
-    }
-    entryNets.set(entry.id, nets);
-    entryMemo.set(entry.id, entry.memo || entry.entryNumber);
+  const glIds = new Set<string>();
+  const amounts = new Set<number>();
+  for (const txn of txns) {
+    const gl = bankGlIdFor(txn, bankGl);
+    if (!gl) continue;
+    glIds.add(gl);
+    amounts.add(dbFils(Math.abs(txn.amount)));
+  }
+  const cashEntries = new Map<string, BankCashCandidateEntry[]>();
+  for (const row of await storage.getBankCashCandidateEntries(
+    companyId,
+    [...glIds],
+    [...amounts]
+  )) {
+    const list = cashEntries.get(row.accountId) ?? [];
+    list.push(row);
+    cashEntries.set(row.accountId, list);
   }
 
   // Remaining balance under the one settlement rule (server/reporting/settlement.ts, D5c):
@@ -304,9 +324,7 @@ async function loadCandidatePool(companyId: string): Promise<CandidatePool> {
   );
 
   return {
-    postedEntries,
-    entryNets,
-    entryMemo,
+    cashEntries,
     invoices: openInvoices,
     receipts,
     bills,
@@ -334,10 +352,7 @@ function matchTransaction(
   const bankDate = new Date(txn.transactionDate);
   const bankDesc = txn.description + (txn.reference ? " " + txn.reference : "");
   const isCredit = txn.amount > 0;
-  const bankGlId =
-    (txn.bankStatementAccountId && pool.bankGl.get(txn.bankStatementAccountId)) ||
-    txn.bankAccountId ||
-    null;
+  const bankGlId = bankGlIdFor(txn, pool.bankGl);
 
   const candidates: ReconcileMatch[] = [];
   const base = {
@@ -349,12 +364,12 @@ function matchTransaction(
 
   // Cash-side journal entries on this bank's GL account, same direction and exact amount.
   if (bankGlId) {
-    for (const entry of pool.postedEntries) {
-      const key = `je-${entry.id}`;
-      if (usedCandidates?.has(key) || pool.matchedEntryIds.has(entry.id)) continue;
-      const net = pool.entryNets.get(entry.id)?.get(bankGlId) ?? 0;
+    for (const entry of pool.cashEntries.get(bankGlId) ?? []) {
+      const key = `je-${entry.entryId}`;
+      if (usedCandidates?.has(key) || pool.matchedEntryIds.has(entry.entryId)) continue;
+      const net = entry.netFils;
       if (net === 0 || (isCredit ? net <= 0 : net >= 0) || Math.abs(net) !== bankFils) continue;
-      const description = pool.entryMemo.get(entry.id) ?? "";
+      const description = entry.memo || entry.entryNumber;
       const { score, reasons } = calculateConfidence(
         bankAmount,
         Math.abs(net) / 100,
@@ -367,7 +382,7 @@ function matchTransaction(
         candidates.push({
           ...base,
           matchedType: "journal_entry",
-          matchedId: entry.id,
+          matchedId: entry.entryId,
           confidence: score,
           matchReason: [...reasons, "Entry on this bank account"].join("; "),
           matchedDescription: description,
@@ -487,7 +502,7 @@ export async function getSuggestionsForTransaction(
   const txn = await storage.getBankTransactionById(transactionId, companyId);
   if (!txn) return [];
 
-  const pool = await loadCandidatePool(companyId);
+  const pool = await loadCandidatePool(companyId, [txn]);
   return matchTransaction(txn, pool, undefined, limit);
 }
 
@@ -503,10 +518,8 @@ const PREFIX: Record<ReconcileMatch["matchedType"], string> = {
  * reconciled until the user applies a suggestion.
  */
 export async function autoReconcileTransactions(companyId: string): Promise<AutoReconcileResult> {
-  const [unreconciledTxns, pool] = await Promise.all([
-    storage.getUnreconciledBankTransactions(companyId),
-    loadCandidatePool(companyId),
-  ]);
+  const unreconciledTxns = await storage.getUnreconciledBankTransactions(companyId);
+  const pool = await loadCandidatePool(companyId, unreconciledTxns);
 
   const matches: ReconcileMatch[] = [];
   const matchedCandidates = new Set<string>();

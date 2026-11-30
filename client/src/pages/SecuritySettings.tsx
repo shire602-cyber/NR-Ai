@@ -738,7 +738,7 @@ function CompanySecurity({
         </CardHeader>
         <CardContent className="space-y-2">
           <Select value={policy.data.requireMfa} onValueChange={savePolicy}>
-            <SelectTrigger className="w-72" data-testid="select-mfa-policy">
+            <SelectTrigger className="w-full max-w-72" data-testid="select-mfa-policy">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

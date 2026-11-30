@@ -51,6 +51,7 @@ import {
 } from "../../shared/validators/sales-documents";
 import { createLogger } from "../config/logger";
 import { allocateInvoiceNumber } from "../services/invoice-numbering.service";
+import { claimInvoiceSlot } from "../services/billing/invoice-quota";
 import {
   dueDateFromTerms,
   prepareSalesLines,
@@ -598,6 +599,7 @@ export async function convertQuoteAtomically(
     const invoiceDate = toDate(dateIso);
     await lockPeriodPolicy(tx, quote.companyId, "shared");
     await assertPeriodNotLocked(quote.companyId, invoiceDate, tx);
+    await claimInvoiceSlot(tx, quote.companyId);
     const number = await allocateInvoiceNumber(quote.companyId, "invoice", invoiceDate, tx);
     const terms = quote.paymentTerms ?? "net30";
     const due = dueDateFromTerms(dateIso, terms);

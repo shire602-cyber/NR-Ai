@@ -12,13 +12,16 @@ import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { getEmailIntakeSource, isEmailIntakeEnabled } from "./email-intake-provider";
 import {
+  AMBIGUOUS_SENDER,
   evaluateSenderGate,
+  extractSenderAddress,
   matchSenderToCompany,
   normalizeInboundMessage,
   type EmailSourceRef,
   type NormalizedIntakeAttachment,
   type RawInboundMessage,
 } from "./email-intake";
+import { listFirmActiveSourceRefs } from "./email-intake-mapping.service";
 import { extractReceiptToOcr } from "./ocr-extraction.service";
 import { runAutopilot, type OcrReceipt, type AutopilotResult } from "./receipt-autopilot.service";
 
@@ -74,6 +77,11 @@ export async function pollEmailIntakeOnce(args: {
   since: Date;
   /** The firm user receipts are attributed to (created_by on auto-posts). */
   uploadedBy?: string;
+  /**
+   * T-119: the firm the poll runs for. Ambiguity ("one sender, two clients") is decided against
+   * the firm-wide active mappings, and only messages routed to an accessible client are ingested.
+   */
+  firmScope: { firmId: string; isNr: boolean };
   deps?: PollDeps;
 }): Promise<PollSummary> {
   const deps = args.deps ?? defaultDeps;
@@ -82,17 +90,17 @@ export async function pollEmailIntakeOnce(args: {
   const source = getEmailIntakeSource();
   if (!source.configured) return { ...EMPTY, reason: "mailbox_not_configured" };
 
-  const sources = await storage.listActiveEmailSourcesForCompanies(args.accessibleCompanyIds);
-  const refs: EmailSourceRef[] = sources.map((s) => ({
-    id: s.id,
-    companyId: s.companyId,
-    senderEmail: s.senderEmail,
-    status: s.status as EmailSourceRef["status"],
-    requireDkimPass: s.requireDkimPass,
-  }));
+  const refs = await listFirmActiveSourceRefs(args.firmScope);
 
   const raw = await source.fetchNewMessages(args.since);
-  return ingestRawMessages({ raw, refs, deps, uploadedBy: args.uploadedBy });
+  return ingestRawMessages({
+    raw,
+    refs,
+    deps,
+    uploadedBy: args.uploadedBy,
+    allowedCompanyIds: new Set(args.accessibleCompanyIds),
+    firmId: args.firmScope.firmId,
+  });
 }
 
 /**
@@ -106,6 +114,10 @@ export async function ingestRawMessages(args: {
   refs: EmailSourceRef[];
   deps?: PollDeps;
   uploadedBy?: string;
+  /** When set, a message routed to any other company is left alone (restricted poller). */
+  allowedCompanyIds?: Set<string>;
+  /** Firm the batch is routed for; only used to make unrouted-mail log lines attributable. */
+  firmId?: string;
 }): Promise<PollSummary> {
   const deps = args.deps ?? defaultDeps;
   const refs = args.refs;
@@ -114,10 +126,43 @@ export async function ingestRawMessages(args: {
   const hashCache = new Map<string, Set<string>>();
 
   for (const msg of args.raw) {
-    const matched = matchSenderToCompany(msg.fromHeader, refs);
+    const found = matchSenderToCompany(msg.fromHeader, refs);
+    if (found === AMBIGUOUS_SENDER) {
+      // T-119: the sender is linked to more than one client; routing to either could put the
+      // mail in the wrong company's books. Leave it unrouted until a human removes one mapping.
+      summary.messagesIgnored++;
+      // Error level on purpose: the mail is dropped and the webhook still answers 200, so this
+      // line is the only trace until the durable unrouted queue exists. Sender address only.
+      log.error(
+        {
+          firmId: args.firmId,
+          from: extractSenderAddress(msg.fromHeader),
+          reason: "ambiguous_sender",
+          providerMessageId: msg.providerMessageId,
+        },
+        "intake message not routed: sender is mapped to more than one client"
+      );
+      continue;
+    }
+    const matched = found;
+    if (matched && args.allowedCompanyIds && !args.allowedCompanyIds.has(matched.companyId)) {
+      summary.messagesIgnored++;
+      continue;
+    }
     const gate = evaluateSenderGate({ source: matched, dkimPass: msg.dkimPass });
     if (!gate.ingest || !matched) {
       summary.messagesIgnored++;
+      // unknown_sender is warn: the poll re-fetches a 24h window, so spam would flood error logs.
+      const logGate = gate.reason === "unknown_sender" ? log.warn.bind(log) : log.error.bind(log);
+      logGate(
+        {
+          firmId: args.firmId,
+          from: extractSenderAddress(msg.fromHeader),
+          reason: gate.reason,
+          providerMessageId: msg.providerMessageId,
+        },
+        "intake message not routed: sender failed the intake gate"
+      );
       continue;
     }
 

@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
+import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { reportDateRange } from "../shared";
@@ -212,6 +213,7 @@ export default function PlanningTab() {
         </Card>
 
         <Card className={reportSectionClass(["cash-flow-forecast"])}>
+          <ReportBasisCaption reportId="cash-flow-forecast" />
           <CardHeader>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>

@@ -17,6 +17,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const GUARDS = [
   "scripts/check-raw-body.mjs",
   "scripts/check-ledger-writes.mjs",
+  "scripts/check-company-scope.mjs",
   "scripts/check-i18n-ratchet.mjs",
   "scripts/check-locale-duplicate-keys.mjs",
 ];

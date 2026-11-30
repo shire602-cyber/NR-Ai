@@ -17,6 +17,8 @@ import { cn } from "@/lib/utils";
 import { useSessionActions } from "@/hooks/useSessionActions";
 import { useTheme, type ThemePreference } from "@/lib/theme";
 import { useState, useCallback } from "react";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useTranslation } from "@/lib/i18n";
 import { useNavGroups } from "@/components/layout/useNavGroups";
 import { itemIsActive, type NavGroup } from "@/components/layout/nav-config";
@@ -108,6 +110,11 @@ function buildMoreSections(groups: NavGroup[], label: (key: string) => string): 
  * The "More" tab opens a bottom sheet with additional navigation links.
  */
 export function MobileNav() {
+  const isMobile = useIsMobile();
+  return isMobile ? <MobileNavBar /> : null;
+}
+
+function MobileNavBar() {
   const [location, setLocation] = useLocation();
   const [moreOpen, setMoreOpen] = useState(false);
   const { t } = useTranslation();
@@ -125,18 +132,6 @@ export function MobileNav() {
   const { signOut, toggleLanguage, locale } = useSessionActions();
   const text = (item: { label: string; labelKey?: string }) =>
     item.labelKey ? t[item.labelKey] || item.label : item.label;
-
-  const handleNavClick = useCallback(
-    (item: NavItem) => {
-      if (item.isMore) {
-        setMoreOpen((prev) => !prev);
-      } else {
-        setMoreOpen(false);
-        setLocation(item.href);
-      }
-    },
-    [setLocation]
-  );
 
   const handleMoreLink = useCallback(
     (href: string) => {
@@ -174,79 +169,77 @@ export function MobileNav() {
   };
 
   return (
-    <>
-      {/* More menu overlay */}
-      {moreOpen && (
-        <div className="mobile-nav-overlay shell-fade-in" onClick={() => setMoreOpen(false)} />
-      )}
-
-      {/* More menu sheet */}
-      {moreOpen && (
-        <div className="mobile-nav-more-sheet shell-sheet-up">
-          <div className="mobile-nav-more-handle" />
-          <nav aria-label={t["shell.moreSectionWorkspace"]} data-testid="mobile-more-nav">
-            {sections.map((section) => (
-              <section key={section.key} className="mobile-nav-more-group">
-                <h2 className="mobile-nav-more-heading">{section.heading}</h2>
-                <ul className="mobile-nav-more-rows">{section.rows.map(renderMoreRow)}</ul>
-              </section>
+    <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
+      <SheetContent
+        side="bottom"
+        aria-describedby={undefined}
+        className="max-h-[80dvh] overflow-y-auto overscroll-contain rounded-t-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+      >
+        <SheetHeader className="mb-4">
+          <SheetTitle>{t["shell.navMore"]}</SheetTitle>
+        </SheetHeader>
+        <nav aria-label={t["shell.moreSectionWorkspace"]} data-testid="mobile-more-nav">
+          {sections.map((section) => (
+            <section key={section.key} className="mobile-nav-more-group">
+              <h2 className="mobile-nav-more-heading">{section.heading}</h2>
+              <ul className="mobile-nav-more-rows">{section.rows.map(renderMoreRow)}</ul>
+            </section>
+          ))}
+        </nav>
+        {/* Theme lives here on mobile; the top bar keeps only search, bell and profile (CTO 8). */}
+        <div className="mobile-nav-more-section" data-testid="mobile-theme-options">
+          <div className="mobile-nav-more-heading">{t["shell.themeLabel"]}</div>
+          <div className="mobile-nav-theme" role="group" aria-label={t["shell.themeLabel"]}>
+            {THEME_OPTIONS.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={preference === option.value}
+                onClick={() => setPreference(option.value)}
+                className={cn(
+                  "mobile-nav-theme-option",
+                  preference === option.value && "mobile-nav-theme-option--active"
+                )}
+                data-testid={`mobile-theme-option-${option.value}`}
+              >
+                <option.icon className="h-4 w-4" aria-hidden />
+                {t[option.labelKey]}
+              </button>
             ))}
-          </nav>
-          {/* Theme lives here on mobile; the top bar keeps only search, bell and profile (CTO 8). */}
-          <div className="mobile-nav-more-section" data-testid="mobile-theme-options">
-            <div className="mobile-nav-more-heading">{t["shell.themeLabel"]}</div>
-            <div className="mobile-nav-theme" role="group" aria-label={t["shell.themeLabel"]}>
-              {THEME_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={preference === option.value}
-                  onClick={() => setPreference(option.value)}
-                  className={cn(
-                    "mobile-nav-theme-option",
-                    preference === option.value && "mobile-nav-theme-option--active"
-                  )}
-                  data-testid={`mobile-theme-option-${option.value}`}
-                >
-                  <option.icon className="h-4 w-4" aria-hidden />
-                  {t[option.labelKey]}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="mobile-nav-more-section" data-testid="mobile-account-actions">
-            <ul className="mobile-nav-more-rows" aria-label={t["shell.accountMenu"]}>
-              <li>
-                <button
-                  type="button"
-                  onClick={toggleLanguage}
-                  className="mobile-nav-more-row"
-                  data-testid="mobile-language-toggle"
-                >
-                  <Languages className="mobile-nav-more-icon" aria-hidden />
-                  <span className="mobile-nav-more-label" lang={locale === "en" ? "ar" : "en"}>
-                    {locale === "en" ? "العربية" : "English"}
-                  </span>
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreOpen(false);
-                    void signOut();
-                  }}
-                  className="mobile-nav-more-row"
-                  data-testid="mobile-logout"
-                >
-                  <LogOut className="mobile-nav-more-icon rtl:-scale-x-100" aria-hidden />
-                  <span className="mobile-nav-more-label">{t.logout}</span>
-                </button>
-              </li>
-            </ul>
           </div>
         </div>
-      )}
+        <div className="mobile-nav-more-section" data-testid="mobile-account-actions">
+          <ul className="mobile-nav-more-rows" aria-label={t["shell.accountMenu"]}>
+            <li>
+              <button
+                type="button"
+                onClick={toggleLanguage}
+                className="mobile-nav-more-row"
+                data-testid="mobile-language-toggle"
+              >
+                <Languages className="mobile-nav-more-icon" aria-hidden />
+                <span className="mobile-nav-more-label" lang={locale === "en" ? "ar" : "en"}>
+                  {locale === "en" ? "العربية" : "English"}
+                </span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  void signOut();
+                }}
+                className="mobile-nav-more-row"
+                data-testid="mobile-logout"
+              >
+                <LogOut className="mobile-nav-more-icon rtl:-scale-x-100" aria-hidden />
+                <span className="mobile-nav-more-label">{t.logout}</span>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </SheetContent>
 
       {/* Bottom tab bar */}
       <nav className="mobile-nav" role="navigation" aria-label={t["shell.mainNavigation"]}>
@@ -254,12 +247,13 @@ export function MobileNav() {
           const Icon = item.icon;
           const active = isActive(item.href);
 
-          return (
+          const tab = (
             <button
-              key={item.label}
-              onClick={() => handleNavClick(item)}
+              key={item.href}
+              type="button"
+              onClick={item.isMore ? undefined : () => setLocation(item.href)}
               className={`mobile-nav-tab ${active ? "mobile-nav-tab--active" : ""}`}
-              aria-current={active ? "page" : undefined}
+              aria-current={active && !item.isMore ? "page" : undefined}
               aria-label={text(item)}
             >
               {/* Spec 3.21: active = brand icon + label; no filled pill behind the icon. */}
@@ -269,8 +263,15 @@ export function MobileNav() {
               <span className="mobile-nav-tab-label">{text(item)}</span>
             </button>
           );
+          return item.isMore ? (
+            <SheetTrigger key={item.href} asChild>
+              {tab}
+            </SheetTrigger>
+          ) : (
+            tab
+          );
         })}
       </nav>
-    </>
+    </Sheet>
   );
 }

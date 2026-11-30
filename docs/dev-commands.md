@@ -54,3 +54,4 @@ e2e:benchmark-audit`; it uses the report fixture by default, refuses production 
   `npx prettier --check <changed-files>` plus `npx prettier --write <changed-files>` over
   repo-wide formatting unless a format-only cleanup is intentional.
 
+- Before go-live, list email-intake senders mapped to more than one client (read only; NR firm only; a sender with one active and one paused mapping still routes today, only active mappings route): `DATABASE_URL=... npx tsx scripts/ops/list-conflicting-email-senders.ts`.

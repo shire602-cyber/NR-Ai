@@ -48,6 +48,8 @@ export const NOTIFICATION_TITLE_TEMPLATES: readonly CopyTemplate[] = [
   T("notification.invoiceIssued.title", "Invoice {number} issued"),
   T("notification.invoicePaid.title", "Invoice {number} paid"),
   T("notification.portalJoined.title", "{customer} joined your customer portal"),
+  T("notification.einvoiceReviewInbound.title", "E-invoicing needs review for {company}"),
+  T("notification.einvoiceReviewOutbound.title", "E-invoicing needs attention for {company}"),
   T("notification.paymentReceived.title", "Payment received[ for {number}]"),
   T("notification.billApproved.title", "Bill approved {label}"),
   T("notification.billPaid.title", "Bill paid {label}"),
@@ -93,6 +95,14 @@ export const NOTIFICATION_MESSAGE_TEMPLATES: readonly CopyTemplate[] = [
   ),
   T("notification.invoiceIssued.message", "Invoice {number} was issued[ for {amount}]."),
   T("notification.invoicePaid.message", "Invoice {number} is fully paid."),
+  T(
+    "notification.einvoiceReviewInbound.message",
+    "Document {number} from {supplier} was received and stored. Please review the account."
+  ),
+  T(
+    "notification.einvoiceReviewOutbound.message",
+    "Outgoing e-invoice {number} is waiting for review."
+  ),
   T(
     "notification.portalJoined.message",
     "{email} accepted your invitation and can now see the invoices issued to {customer}."
@@ -626,12 +636,36 @@ export const VALUE_OPS_TEMPLATES: readonly CopyTemplate[] = [
     "Expenses were AED {expenses}, leaving AED {net} net before owner adjustments."
   ),
   T(
+    "valueOps.cfo.revenueUnknown",
+    "Revenue for the month cannot be stated in AED: this client has no exchange rate to AED."
+  ),
+  T(
+    "valueOps.cfo.expensesUnknown",
+    "Expenses for the month cannot be stated in AED: this client has no exchange rate to AED, or has foreign-currency receipts with no rate."
+  ),
+  T(
+    "valueOps.cfo.netUnknown",
+    "Expenses were AED {expenses}; net cannot be stated because revenue has no exchange rate to AED."
+  ),
+  T(
+    "valueOps.cfo.addRate",
+    "Add an exchange rate to AED for this client so revenue and expenses can be stated."
+  ),
+  T(
     "valueOps.cfo.receivables",
     "Open receivables stand at AED {open}, with AED {overdue} overdue."
+  ),
+  T(
+    "valueOps.cfo.receivablesUnknown",
+    "Open receivables cannot be stated in AED: this client has no exchange rate to AED."
   ),
   T("valueOps.cfo.vat", "Latest VAT return is {status} with AED {amount} payable."),
   T("valueOps.cfo.noVat", "No VAT return is currently available for this client."),
   T("valueOps.cfo.collect", "Prioritize collections on AED {amount} overdue AR."),
+  T(
+    "valueOps.cfo.collectUnknown",
+    "Prioritize collections on overdue AR (amount unknown: no exchange rate to AED)."
+  ),
   T("valueOps.cfo.reviewVat", "Review VAT return due {date}."),
   T(
     "valueOps.cfo.requestDocs",
@@ -759,7 +793,8 @@ export const FIRM_TEMPLATES: readonly CopyTemplate[] = [
   T("firm.bulk.unpostedReceipts", "{n} unposted receipt(s)"),
   T("firm.bulk.unreconciledTransactions", "{n} unreconciled transaction(s)"),
   T("firm.bulk.vatNotPrepared", "VAT return not prepared"),
-  T("firm.bulk.noActivity", "No financial activity found"),
+  T("firm.bulk.vatGroupHidden", "VAT period carried by a group return you cannot access"),
+  T("firm.bulk.trialBalanceOff", "Trial balance out of balance by {amount} AED"),
   // Next best actions / owner actions / titles
   T("firm.action.clearVatBlockers", "Clear VAT filing blockers"),
   T("firm.action.prepareCtFiling", "Prepare corporate tax filing"),
@@ -868,6 +903,10 @@ export const FIRM_TEMPLATES: readonly CopyTemplate[] = [
   T(
     "firm.growth.serviceAr.reason",
     "{client} has {n} overdue invoice(s) and AED {amount} open AR."
+  ),
+  T(
+    "firm.growth.serviceAr.reasonUnknown",
+    "{client} has {n} overdue invoice(s); the open AR amount is unknown (no exchange rate to AED)."
   ),
   T("firm.growth.cleanup.title", "Bill cleanup work"),
   T(
@@ -1241,6 +1280,7 @@ export const EVIDENCE_TEMPLATES: readonly CopyTemplate[] = [
   ),
   T("evidence.workflow.refundPack.metric", "AED {amount} refund exposure"),
   T("evidence.workflow.refundPack.noExposure", "No refund exposure"),
+  T("evidence.workflow.refundPack.notComputed", "Not computed: no VAT figure for this period"),
   T("evidence.workflow.refundPack.bullet.inputRows", "{count} approved input VAT row(s)"),
   T("evidence.workflow.refundPack.bullet.gaps", "{count} refund evidence gap(s)"),
   T("evidence.workflow.refundPack.bullet.certs", "{count} tax certificate document(s) in vault"),
@@ -1539,7 +1579,8 @@ export function bankStatementUpdateFailureCopy(n: StoredNotificationText) {
     !n.eventKey?.startsWith(RETIRED_BANK_NOTIFICATION_PREFIX) &&
     n.copy?.titleKey !== "notification.bankSyncFailed.title" &&
     !isBankStatementReviewCopy(n)
-  ) return null;
+  )
+    return null;
   return {
     actionUrl: BANK_STATEMENT_ENTRY,
     title: BANK_STATEMENT_REVIEW_TITLE.en,

@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import { useTranslation } from "@/lib/i18n";
-import { PlanCard } from "../PlanCard";
+import { EInvoicePackageCard, PlanCard } from "../PlanCard";
 import { PLANS, type BillingCycle } from "../plans";
 import "./home/pricing.css";
 
@@ -22,6 +22,9 @@ export default function MonthlyPlans({ cycle = "monthly" }: { cycle?: BillingCyc
           <PlanCard plan={plan} cycle={cycle} headingLevel="h3" showFeaturedCaption={false} />
         </div>
       ))}
+      <div className="mz-price-slot">
+        <EInvoicePackageCard headingLevel="h3" />
+      </div>
     </>
   );
 }

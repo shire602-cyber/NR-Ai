@@ -229,7 +229,7 @@
   "forms.errors.titleRequired": "Title is required",
   "forms.errors.expenseItemRequired": "At least one expense item is required",
   "forms.errors.reviewNotesRequired": "Review notes are required",
-  "forms.errors.billQuantityPrecision": "Enter a quantity greater than zero with up to two decimal places.",
+  "forms.errors.billQuantityPrecision": "Enter a quantity greater than zero with up to four decimal places.",
   "forms.errors.quantityPositive": "Quantity must be positive",
   "forms.errors.paidFromRequired": "Choose the account the purchase was paid from",
   "forms.errors.priceNonNegative": "Price must be non-negative",
@@ -496,5 +496,8 @@
   "forms.serverErrors.PLAN_ALREADY_ACTIVE": "This company is already on a paid plan.",
   "forms.serverErrors.FIRM_BILLED": "This company is billed through your accounting firm.",
   "forms.serverErrors.NO_PLAN_CHOSEN": "Choose a plan first.",
-  "forms.serverErrors.CHECKOUT_AVAILABLE": "Online checkout is available: activate your plan there."
+  "forms.serverErrors.CHECKOUT_AVAILABLE": "Online checkout is available: activate your plan there.",
+  "forms.serverErrors.INVOICE_LIMIT_REACHED": "You have used all the invoices your plan allows this month. Upgrade your plan or wait for next month to create more.",
+  "forms.serverErrors.EINVOICE_ON_HOLD": "Your e-invoicing needs attention. Our team will contact you.",
+  "forms.serverErrors.NOT_EINVOICE_PACKAGE": "This company is not on the E-invoicing package."
 }

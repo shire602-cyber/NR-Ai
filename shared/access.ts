@@ -100,6 +100,42 @@ export const FIRM_ROLE_COMPANY_ROLE: Record<FirmRole, "accountant" | "bookkeeper
   viewer: "viewer",
 };
 
+/** B1: how much of a client's books a practice link allows (the client owner sets it). */
+export const LINK_ACCESS_LEVELS = ["view", "bookkeeping", "full"] as const;
+export type LinkAccessLevel = (typeof LINK_ACCESS_LEVELS)[number];
+
+const ACCESS_LEVEL_CEILING: Record<LinkAccessLevel, "viewer" | "bookkeeper" | "accountant"> = {
+  view: "viewer",
+  bookkeeping: "bookkeeper",
+  full: "accountant",
+};
+const COMPANY_ROLE_RANK = { viewer: 0, bookkeeper: 1, accountant: 2 } as const;
+
+/** The company role a practice staff member gets: their firm role, capped by the link's level. */
+export function companyRoleForLink(
+  role: FirmRole,
+  level: string | null | undefined
+): "accountant" | "bookkeeper" | "viewer" {
+  const own = FIRM_ROLE_COMPANY_ROLE[role];
+  const ceiling =
+    ACCESS_LEVEL_CEILING[
+      (LINK_ACCESS_LEVELS as readonly string[]).includes(level ?? "")
+        ? (level as LinkAccessLevel)
+        : "full"
+    ];
+  return COMPANY_ROLE_RANK[own] <= COMPANY_ROLE_RANK[ceiling] ? own : ceiling;
+}
+
+/** Cap a stored company role at a link level. Roles outside viewer/bookkeeper/accountant are left alone. */
+export function capCompanyRoleAtLevel(role: string, level: string | null | undefined): string {
+  if (!(level && (LINK_ACCESS_LEVELS as readonly string[]).includes(level))) return role;
+  if (!(role in COMPANY_ROLE_RANK)) return role;
+  const ceiling = ACCESS_LEVEL_CEILING[level as LinkAccessLevel];
+  return COMPANY_ROLE_RANK[role as keyof typeof COMPANY_ROLE_RANK] <= COMPANY_ROLE_RANK[ceiling]
+    ? role
+    : ceiling;
+}
+
 export const FIRM_ROLE_LABELS: Record<FirmRole, { en: string; ar: string }> = {
   firm_owner: { en: "Firm owner", ar: "مالك المكتب" },
   firm_admin: { en: "Firm admin", ar: "مسؤول المكتب" },

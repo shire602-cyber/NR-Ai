@@ -157,6 +157,8 @@ export const ADMIN_ROUTES = [
   "/admin/dashboard",
   "/admin/clients",
   "/admin/documents",
+  "/admin/pricing",
+  "/admin/growth",
   "/admin/invitations",
   "/admin/import",
   "/admin/activity-logs",

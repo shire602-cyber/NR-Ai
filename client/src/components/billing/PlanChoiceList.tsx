@@ -1,17 +1,18 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useId } from "react";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatMoneyParts } from "@/lib/format-money";
 import { useTranslation } from "@/lib/i18n";
 import {
-  PLANS,
+  PAID_PLANS,
   planAudienceKey,
   planNameKey,
   planPrice,
   type BillingCycle,
-  type Plan,
-  type PlanId,
+  type PaidPlan,
 } from "@/components/marketing/plans";
+import type { PaidPlanId } from "@shared/plans";
 
 /*
  * STEP4: the plan radio cards of the sign-up plan step. A radiogroup of native radios inside
@@ -20,7 +21,7 @@ import {
  * here). The selected card opens to show what the plan includes; one card is open at a time.
  */
 
-function PlanChoicePrice({ plan, cycle, id }: { plan: Plan; cycle: BillingCycle; id: string }) {
+function PlanChoicePrice({ plan, cycle, id }: { plan: PaidPlan; cycle: BillingCycle; id: string }) {
   const { t, locale } = useTranslation();
   const parts = formatMoneyParts(planPrice(plan, cycle), "AED", locale, { fractionDigits: 0 });
   const code = (
@@ -52,16 +53,16 @@ function PlanChoicePrice({ plan, cycle, id }: { plan: Plan; cycle: BillingCycle;
 }
 
 export interface PlanChoiceListProps {
-  value: PlanId;
+  value: PaidPlanId;
   cycle: BillingCycle;
-  onChange: (id: PlanId) => void;
+  onChange: (id: PaidPlanId) => void;
   /** id of the element that names the group (the step title). */
   labelledBy: string;
   /** Extra line under the selected Enterprise card. */
   enterpriseNote?: string;
 }
 
-export function PlanChoiceList({
+function PlanChoiceListView({
   value,
   cycle,
   onChange,
@@ -77,7 +78,7 @@ export function PlanChoiceList({
       className="flex flex-col gap-3"
       data-testid="signup-plan-list"
     >
-      {PLANS.map((plan, index) => {
+      {PAID_PLANS.map((plan, index) => {
         const selected = value === plan.id;
         const priceId = `${uid}-price-${plan.id}`;
         const audienceId = `${uid}-aud-${plan.id}`;
@@ -107,7 +108,7 @@ export function PlanChoiceList({
               aria-describedby={`${priceId}${plan.featured ? ` ${popularId}` : ""} ${audienceId}`}
               aria-controls={selected ? includesId : undefined}
               aria-posinset={index + 1}
-              aria-setsize={PLANS.length}
+              aria-setsize={PAID_PLANS.length}
               className="peer sr-only"
               data-testid={`radio-plan-${plan.id}`}
             />
@@ -180,4 +181,9 @@ export function PlanChoiceList({
       })}
     </div>
   );
+}
+
+/** Prices come from the live price book: until it loads the unavailable state shows instead. */
+export function PlanChoiceList(props: PlanChoiceListProps) {
+  return <WhenPriced>{() => <PlanChoiceListView {...props} />}</WhenPriced>;
 }

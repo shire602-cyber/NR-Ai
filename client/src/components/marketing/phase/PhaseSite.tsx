@@ -170,7 +170,7 @@ export default function PhaseSite() {
   );
   const lead = tr(
     home
-      ? homeLead
+      ? homeLead()
       : hub
         ? hubLead
         : plans
@@ -265,7 +265,9 @@ export default function PhaseSite() {
                     })}
                   </div>
                 )}
-                {launchPage && <LaunchPages path={launchPage} base={base} tr={tr} />}
+                {launchPage && (
+                  <LaunchPages path={launchPage} base={base} tr={tr} locale={locale} />
+                )}
                 {editorial && !vendor && (
                   <Suspense fallback={null}>
                     <EditorialContent path={editorial} locale={locale} />

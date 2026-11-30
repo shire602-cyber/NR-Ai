@@ -1,7 +1,13 @@
 /**
  * STEP3: the unused admin price editor is gone. The /api/admin/plans routes are 404, the
- * subscription_plans / user_subscriptions tables are dropped, plan prices still come only from
- * shared/plans.ts, and the NR admin set-plan route (what the company dialog uses) keeps working.
+ * subscription_plans / user_subscriptions tables are dropped, and the NR admin set-plan route
+ * (what the company dialog uses) keeps working.
+ *
+ * A1 (owner decision, reverses the STEP3 "prices only in shared/plans.ts" rule): prices are now
+ * set in the admin Pricing panel (plan_prices, append-only, audited; tests/db/a1-plan-prices*.test.ts)
+ * and read only through server/services/billing/plan-prices.ts. What stays true here: the legacy
+ * editor and its tables are gone, and an admin SETTING named like a price changes no price. With
+ * no plan_prices row the catalog serves the built-in defaults.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -15,9 +21,14 @@ import { useHarness } from "./harness";
 const h = useHarness();
 const ID = "00000000-0000-4000-8000-000000000001";
 
-type PlanRow = { id: string; pricing: { monthly: number; yearly: number } };
+type PlanRow = { id: string; pricing: { monthly: number; yearly: number } | null };
+// The three self-serve plans (monthly and yearly price); Practice, Managed and E-invoicing differ.
 const prices = (body: { plans: PlanRow[] }) =>
-  Object.fromEntries(body.plans.map((p) => [p.id, [p.pricing.monthly, p.pricing.yearly]]));
+  Object.fromEntries(
+    body.plans
+      .filter((p) => ["starter", "professional", "enterprise"].includes(p.id))
+      .map((p) => [p.id, [p.pricing!.monthly, p.pricing!.yearly]])
+  );
 
 describe("STEP3 price editor removed", () => {
   it("STEP3 GET/POST /api/admin/plans and PUT/DELETE /api/admin/plans/:id are 404 ROUTE_NOT_FOUND", async () => {
@@ -47,25 +58,20 @@ describe("STEP3 price editor removed", () => {
     expect(rows).toEqual([]);
   });
 
-  it("STEP3 GET /api/billing/plans still serves 49/129/299 and 468/1188/2988 AED from the plan module", async () => {
+  it("STEP3 GET /api/billing/plans serves the AED prices (the defaults while plan_prices is empty)", async () => {
     const r = await h.anon.get("/api/billing/plans");
     expect(r.status, r.text).toBe(200);
     expect(r.body).toEqual(JSON.parse(JSON.stringify(publicPlanCatalog())));
     expect(r.body.currency).toBe("AED");
-    expect(PLAN_MONTHLY_PRICES).toEqual({ starter: 49, professional: 129, enterprise: 299 });
     expect(prices(r.body)).toEqual({
       starter: [planPrice("starter", "monthly"), planPrice("starter", "yearly")],
       professional: [planPrice("professional", "monthly"), planPrice("professional", "yearly")],
       enterprise: [planPrice("enterprise", "monthly"), planPrice("enterprise", "yearly")],
     });
-    for (const id of ["starter", "professional", "enterprise"] as const) {
+    // Professional and Enterprise are cheaper yearly; Starter's owner-set yearly total is not.
+    for (const id of ["professional", "enterprise"] as const) {
       expect(PLAN_YEARLY_PRICES[id]).toBeLessThan(PLAN_MONTHLY_PRICES[id] * 12);
     }
-    expect(prices(r.body)).toEqual({
-      starter: [49, 468],
-      professional: [129, 1188],
-      enterprise: [299, 2988],
-    });
   });
 
   it("STEP3 PUT /api/admin/companies/:id/plan still works for an admin, with an audit row", async () => {
@@ -92,7 +98,10 @@ describe("STEP3 price editor removed", () => {
     });
     expect(put.status, put.text).toBe(200);
     const r = await h.anon.get("/api/billing/plans");
-    expect(prices(r.body).starter).toEqual([49, 468]);
+    expect(prices(r.body).starter).toEqual([
+      planPrice("starter", "monthly"),
+      planPrice("starter", "yearly"),
+    ]);
   });
 
   it("STEP3 /api/admin/users returns each user's own live company count", async () => {

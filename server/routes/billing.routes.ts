@@ -4,6 +4,7 @@ import { billingCheckoutBody } from "../../shared/validators/route-bodies";
 import { parsedBody } from "../http/parsed-body";
 import { adminMiddleware, authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { ensurePriceBook } from "../services/billing/plan-prices";
 import { storage } from "../storage";
 import {
   billingEnforced,
@@ -24,13 +25,30 @@ import {
   isStripeConfigured,
 } from "../services/stripe.service";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { strictBody } from "../http/strict-body";
 import { pq } from "../services/connectors/pq";
 import { z } from "zod";
 import { createLogger } from "../config/logger";
 import { errorMessage } from "../errors";
 import { TRIAL_DAYS, TRIAL_END_BEHAVIOUR, trialState, type TrialState } from "../../shared/trial";
-import { NO_PLAN_ID, PAID_PLAN_IDS, type PaidPlanId } from "../../shared/plans";
+import {
+  EINVOICE_PLAN_ID,
+  NO_PLAN_ID,
+  PAID_PLAN_IDS,
+  isCheckoutPlanId,
+  isPaidPlanId,
+} from "../../shared/plans";
+import {
+  LIFTED_CAP,
+  adminEInvoiceCapBody,
+  type AdminEInvoiceCapBody,
+  anchorEInvoiceSubscription,
+  clearEInvoiceLastPlan,
+  internalAllowanceStatus,
+  reconcileUnmetered,
+  setPerYearCap,
+} from "../services/billing/einvoice-allowance";
 import {
   activationRequestBody,
   adminSetPlanBody,
@@ -62,9 +80,15 @@ function trialFromEntitlement(ent: CompanyEntitlement): TrialState | null {
 
 export function registerBillingRoutes(app: Express) {
   // Plans (public): built from shared/plans.ts, the same module the pricing page renders.
-  app.get("/api/billing/plans", (_req: Request, res: Response) => {
-    res.json(getAllPlanDefinitions());
-  });
+  app.get(
+    "/api/billing/plans",
+    asyncHandler(async (_req: Request, res: Response) => {
+      // 503 PLAN_PRICES_UNAVAILABLE when the price table cannot be read and nothing ever loaded:
+      // the public catalog never prints the defaults (the owner may have changed them).
+      await ensurePriceBook();
+      res.json(getAllPlanDefinitions());
+    })
+  );
 
   // Current subscription and what the company may do now (trial / active / expired).
   app.get(
@@ -210,9 +234,13 @@ export function registerBillingRoutes(app: Express) {
       );
       // A paid plan answers the customer's activation request: clear it and queue the
       // "your plan is active" email (outbox, once per company + plan).
-      if (paid) {
-        await onPlanActivated(companyId, body.planId as PaidPlanId, body.billingCycle ?? null);
+      if (isPaidPlanId(body.planId)) {
+        await onPlanActivated(companyId, body.planId, body.billingCycle ?? null);
       }
+      // The E-invoicing package is annual: its internal document safeguard counts subscription
+      // years from the day it was first activated (carry-over of unused documents needs the anchor).
+      if (body.planId === EINVOICE_PLAN_ID) await anchorEInvoiceSubscription(companyId);
+      else if (isPaidPlanId(body.planId)) await clearEInvoiceLastPlan(companyId);
       const after = await companyEntitlement(companyId);
       await recordAudit({
         userId: req.user!.id,
@@ -238,6 +266,74 @@ export function registerBillingRoutes(app: Express) {
         storedPlanId: after?.storedPlanId ?? planId,
         trialEndsAt: after?.trialEndsAt ?? null,
       });
+    })
+  );
+
+  // NR admin only: the internal e-invoice document cap of a company on the E-invoicing package.
+  // Never reachable by a tenant and never shown to one; every change is audited with its reason.
+  app.get(
+    "/api/admin/companies/:companyId/einvoice-cap",
+    authMiddleware,
+    adminMiddleware,
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      if (!zUuid.safeParse(companyId).success || !(await storage.getCompany(companyId))) {
+        return res.status(404).json({ message: "Company not found", code: "NOT_FOUND" });
+      }
+      res.set("Cache-Control", "private, no-store").json({
+        companyId,
+        status: await internalAllowanceStatus(companyId),
+      });
+    })
+  );
+  // Claim inbound documents that were stored unmetered (metering failed on receipt) and clear
+  // their marks. NR admin only, audited.
+  app.post(
+    "/api/admin/companies/:companyId/einvoice-cap/reconcile",
+    authMiddleware,
+    adminMiddleware,
+    strictBody(z.object({}).strict()),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      if (!zUuid.safeParse(companyId).success || !(await storage.getCompany(companyId))) {
+        return res.status(404).json({ message: "Company not found", code: "NOT_FOUND" });
+      }
+      // The reconciliation and its audit row commit together.
+      const result = await reconcileUnmetered(companyId, new Date(), {
+        userId: req.user!.id,
+        ip: req.ip ?? null,
+        userAgent: (req.headers["user-agent"] as string | undefined) ?? null,
+      });
+      res.json({ companyId, ...result });
+    })
+  );
+  app.put(
+    "/api/admin/companies/:companyId/einvoice-cap",
+    authMiddleware,
+    adminMiddleware,
+    strictBody(adminEInvoiceCapBody),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId } = req.params;
+      if (!zUuid.safeParse(companyId).success || !(await storage.getCompany(companyId))) {
+        return res.status(404).json({ message: "Company not found", code: "NOT_FOUND" });
+      }
+      // The limit only exists for a company on the package: never create state for another plan.
+      if ((await companyEntitlement(companyId))?.storedPlanId !== EINVOICE_PLAN_ID) {
+        return res.status(409).json({
+          message: "This company is not on the E-invoicing package",
+          code: "NOT_EINVOICE_PACKAGE",
+        });
+      }
+      const body = parsedBody<AdminEInvoiceCapBody>(req);
+      const next = body.lift === true ? LIFTED_CAP : (body.perYear ?? null);
+      // The change and its audit row (actor, previous and new value, reason) commit together.
+      const { current } = await setPerYearCap(companyId, next, {
+        userId: req.user!.id,
+        reason: body.reason,
+        ip: req.ip ?? null,
+        userAgent: (req.headers["user-agent"] as string | undefined) ?? null,
+      });
+      res.json({ companyId, perYear: current, lifted: body.lift === true });
     })
   );
 
@@ -321,6 +417,7 @@ export function registerBillingRoutes(app: Express) {
     "/api/companies/:companyId/billing/chosen-plan",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("billing.manage"),
     strictBody(chosenPlanBody),
     asyncHandler(async (req: Request, res: Response) => {
@@ -340,6 +437,7 @@ export function registerBillingRoutes(app: Express) {
     "/api/companies/:companyId/billing/activation-request",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("billing.manage"),
     strictBody(activationRequestBody),
     asyncHandler(async (req: Request, res: Response) => {
@@ -373,6 +471,7 @@ export function registerBillingRoutes(app: Express) {
     "/api/companies/:companyId/billing/documents",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("billing.manage"),
     asyncHandler(async (req: Request, res: Response) => {
       const { rows } = await pq(
@@ -393,6 +492,7 @@ export function registerBillingRoutes(app: Express) {
     "/api/companies/:companyId/billing/credits",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("billing.manage"),
     asyncHandler(async (req: Request, res: Response) => {
       const { rows } = await pq(
@@ -418,6 +518,7 @@ export function registerBillingRoutes(app: Express) {
     "/api/companies/:companyId/billing/change-plan",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("billing.manage"),
     strictBody(changePlanBody),
     asyncHandler(async (req: Request, res: Response) => {
@@ -464,8 +565,14 @@ export function registerBillingRoutes(app: Express) {
           .json({ message: "planId and billingCycle are required", code: "PLAN_REQUIRED_FIELDS" });
       }
 
-      if (!(PAID_PLAN_IDS as readonly string[]).includes(planId)) {
+      if (!isCheckoutPlanId(planId)) {
         return res.status(400).json({ message: "Invalid plan", code: "INVALID_PLAN" });
+      }
+      // The E-invoicing package is sold per year only.
+      if (planId === EINVOICE_PLAN_ID && billingCycle !== "yearly") {
+        return res
+          .status(400)
+          .json({ message: "This package is billed yearly", code: "INVALID_BILLING_CYCLE" });
       }
 
       if (!["monthly", "yearly"].includes(billingCycle)) {

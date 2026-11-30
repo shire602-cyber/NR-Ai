@@ -12,6 +12,7 @@ import { fromFils, mulRate } from "../../../shared/money";
 import { emitDomainEvent } from "../../platform/domain-events";
 import { withLedgerTx, type LedgerTx } from "../../ledger";
 import { allocateInvoiceNumber } from "../invoice-numbering.service";
+import { claimInvoiceSlot } from "../billing/invoice-quota";
 import { assertPeriodNotLocked, lockPeriodPolicy } from "../period-lock.service";
 import {
   dueDateFromTerms,
@@ -95,6 +96,7 @@ export async function createDraftInvoice(
   const invoice = await withLedgerTx(async (tx, { afterCommit }) => {
     await lockPeriodPolicy(tx, companyId, "shared");
     await assertPeriodNotLocked(companyId, date, tx);
+    await claimInvoiceSlot(tx, companyId);
     const number = await allocateInvoiceNumber(companyId, "invoice", date, tx);
     const [inserted] = await tx
       .insert(invoices)

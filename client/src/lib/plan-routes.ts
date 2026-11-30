@@ -1,5 +1,5 @@
 import type { PlanFeature } from "@shared/plans";
-import { coreModuleForRoute } from "@shared/plan-gates";
+import { EINVOICE_CORE_COMPANY_MODULES, coreModuleForRoute } from "@shared/plan-gates";
 
 /**
  * App routes of the modules plans differ on (shared/plans.ts FEATURE_MIN_PLAN). The sidebar marks
@@ -34,6 +34,17 @@ export function featureForRoute(path: string): PlanFeature | null {
     if (p === prefix || p.startsWith(`${prefix}/`)) return feature;
   }
   return null;
+}
+
+/**
+ * The accounting-only core modules (everything in the core lists except the customers, suppliers,
+ * items and sales documents e-invoicing needs): "bookkeeping" for those pages, else null. The
+ * E-invoicing package lacks this feature, so its forms on those pages are read-only.
+ */
+export function accountingFeatureForRoute(path: string): PlanFeature | null {
+  const core = coreModuleForRoute(path);
+  if (!core) return null;
+  return (EINVOICE_CORE_COMPANY_MODULES as readonly string[]).includes(core) ? null : "bookkeeping";
 }
 
 /** Catalog key of a gated module's name (components namespace). */

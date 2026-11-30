@@ -60,3 +60,64 @@ export const growthCorrectionSchema = z
   })
   .strict();
 export type GrowthCorrectionInput = z.output<typeof growthCorrectionSchema>;
+
+// ─── C4: founder growth dashboard ─────────────────────────────────────────────────────────────
+
+export const GROWTH_CHANNELS = ["partner", "abc_nr", "direct", "inbound"] as const;
+export const GROWTH_PLAN_LABELS = ["original_budget", "revised_forecast"] as const;
+const zMonth = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use YYYY-MM");
+
+/** POST /api/internal/growth/companies/:companyId/channel */
+export const growthEntityChannelSchema = z
+  .object({
+    channel: z.enum(GROWTH_CHANNELS),
+    sourceRef: z.string().trim().max(200).optional().nullable(),
+  })
+  .strict();
+export type GrowthEntityChannelInput = z.output<typeof growthEntityChannelSchema>;
+
+/**
+ * POST /api/internal/growth/plan-versions: a new immutable version of a plan label. `channel: "all"`
+ * carries a loss budget that is not split by channel (gross must then be 0).
+ */
+export const growthPlanVersionSchema = z
+  .object({
+    label: z.enum(GROWTH_PLAN_LABELS),
+    note: z.string().trim().max(500).optional().nullable(),
+    targets: z
+      .array(
+        z
+          .object({
+            month: zMonth,
+            channel: z.enum([...GROWTH_CHANNELS, "all"]),
+            grossTarget: z.number().int().min(0).max(100000).default(0),
+            lossBudget: z.number().int().min(0).max(100000).default(0),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(600),
+    availableStaffHours: z
+      .array(
+        z
+          .object({
+            month: zMonth,
+            hours: z.number().int().min(0).max(1000000).nullable(),
+          })
+          .strict()
+      )
+      .max(120)
+      .optional(),
+  })
+  .strict();
+export type GrowthPlanVersionInput = z.output<typeof growthPlanVersionSchema>;
+
+/** POST /api/internal/growth/founder/snapshots */
+export const growthSnapshotSchema = z
+  .object({
+    month: zMonth,
+    reason: z.string().trim().min(3).max(500),
+    plan: z.enum(GROWTH_PLAN_LABELS).optional(),
+  })
+  .strict();
+export type GrowthSnapshotInput = z.output<typeof growthSnapshotSchema>;

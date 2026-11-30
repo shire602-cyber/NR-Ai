@@ -198,6 +198,7 @@ export function useReportsDerivedReports({
         amountAed: 0,
         vatAed: 0,
         topProductServiceShare: 0,
+        unconvertedDocumentCount: 0,
       },
       invoices: reportInvoices,
     };

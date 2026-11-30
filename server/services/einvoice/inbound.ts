@@ -5,6 +5,7 @@
  * id, and create a DRAFT vendor bill through the bills module
  * (service "bills.prepareDraftFromInbound"). Nothing is approved or posted.
  */
+import { membershipInForceRaw } from "../firm/link-window";
 import crypto from "node:crypto";
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -17,6 +18,7 @@ import {
 } from "../../../shared/schema";
 import { allocate } from "../../../shared/money";
 import { hasStoredBillQuantityPrecision } from "../../../shared/bill-line-edit";
+import { checkParticipantId, classifySupplierParticipant } from "./exchange/participants";
 import { DomainError } from "../../errors";
 import { db, pool, type AppDatabase } from "../../db";
 import { rowsOf, withLedgerTx } from "../../ledger/tx";
@@ -44,6 +46,7 @@ import {
   type CompanyTinSource,
 } from "./legal-entities";
 import { providerModule } from "./providers/registry";
+import { claimInboundSafely, notifyInboundOverCap } from "../billing/einvoice-allowance";
 import { summariseValidation, validateEInvoiceXml } from "./validate";
 import {
   archiveEInvoiceXml,
@@ -120,6 +123,9 @@ export interface ParsedInboundDocument {
   supplierName: string;
   supplierTrn: string | null;
   supplierEndpoint: string | null;
+  supplierEndpointScheme: string | null;
+  /** A credit note's BillingReference: the invoice it credits. */
+  referencedDocumentNumber: string | null;
   buyerTrn: string | null;
   buyerEndpoint: string | null;
   buyerEndpointScheme: string | null;
@@ -206,6 +212,11 @@ export function parseInboundUbl(xml: string): ParsedInboundDocument {
       "Unknown supplier",
     supplierTrn: partyVatTrn(seller),
     supplierEndpoint: textAt(seller, "cbc:EndpointID"),
+    supplierEndpointScheme: attr(first(seller, "cbc:EndpointID"), "schemeID"),
+    referencedDocumentNumber: textAt(
+      root,
+      "cac:BillingReference/cac:InvoiceDocumentReference/cbc:ID"
+    ),
     buyerTrn: partyVatTrn(buyer),
     buyerEndpoint: text(buyerEndpoint),
     buyerEndpointScheme: attr(buyerEndpoint, "schemeID"),
@@ -274,7 +285,7 @@ export interface InboundResult {
 
 async function companyOwnerId(companyId: string): Promise<string | null> {
   const r: { rows: Array<{ user_id: string }> } = await pool.query(
-    `SELECT user_id FROM company_users WHERE company_id = $1
+    `SELECT user_id FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}
       ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, created_at
       LIMIT 1`,
     [companyId]
@@ -547,6 +558,33 @@ export async function processInboundEInvoice(args: {
       matchesOnboardedTaxpayer(args.onboardedEntity, buyer, company.trnVatNumber)
     : matchesCompanyTaxpayer(company, buyer);
   if (!addressedToUs) throw wrongRecipient();
+  // A2: participants must be well formed Peppol ids before anything is stored. The buyer has to
+  // be us, so it is strict (an older buyer identified by its TRN alone has no endpoint to check).
+  // The supplier is the other side: a missing endpoint, or a TRN-equivalent form, is accepted and
+  // flagged on the stored row; only an endpoint that clearly names another party is refused.
+  // A legacy recheck never refuses on the supplier.
+  const supplierVerdict = classifySupplierParticipant(
+    parsed.supplierEndpointScheme,
+    parsed.supplierEndpoint,
+    parsed.supplierTrn
+  );
+  const supplierRefused = supplierVerdict.outcome === "refuse" && !args.legacyRecovery;
+  const participantFlag =
+    supplierVerdict.outcome === "ok"
+      ? null
+      : (supplierVerdict.flag ?? "supplier_endpoint_unrecognised");
+  if (
+    supplierRefused ||
+    (Boolean(parsed.buyerEndpoint || parsed.buyerEndpointScheme) &&
+      !checkParticipantId(parsed.buyerEndpointScheme, parsed.buyerEndpoint).valid)
+  ) {
+    throw new DomainError(
+      "EINVOICE_INBOUND_INVALID_PARTICIPANT",
+      422,
+      undefined,
+      "The sender or buyer participant id on the document is not a valid Peppol id"
+    );
+  }
 
   const isCredit = parsed.root === "CreditNote";
   const hash = sha256Hex(xml);
@@ -565,7 +603,9 @@ export async function processInboundEInvoice(args: {
   const validation = summariseValidation(await validateEInvoiceXml(xml, { now }));
   // Persist the inbound receipt and archive first. Failed bill preparation can then be retried
   // against the same immutable source, and a finished credit note stays available for review.
+  let overCapDocument = null as string | null;
   const captured = await withLedgerTx(async (tx): Promise<InboundResult | { id: string }> => {
+    overCapDocument = null;
     await assertInboundOwnershipCurrent(company.id, args.onboardedEntity, buyer, tx);
     const prior = await find(tx);
     if (args.legacyRecovery && !prior) return { status: 200, body: { status: "unmatched" } };
@@ -582,6 +622,7 @@ export async function processInboundEInvoice(args: {
           uuid: parsed.uuid,
           sha256: hash,
           validation,
+          participantFlag,
           receivedAt: now,
         },
         tx
@@ -589,6 +630,14 @@ export async function processInboundEInvoice(args: {
       (await find(tx));
     if (!row) throw new Error("Inbound receipt could not be acquired.");
     assertSameInboundSource(row, hash);
+    // A1: the E-invoicing package counts each received document once (a duplicate delivery or a
+    // retry finds its marker). Inbound is NEVER refused: over the internal cap it is still stored
+    // and marked, and the NR admins are told below, after the receipt has committed.
+    const claim = await claimInboundSafely(tx, company.id, { documentId: row.id, now });
+    if (claim.counted && claim.over) overCapDocument = row.id;
+    if (participantFlag && !row.participantFlag) {
+      await updateInboundDocument(company.id, row.id, { participantFlag }, tx);
+    }
     const priorArchiveId = await inboundArchiveId(row, tx);
     if (completedInbound(row, isCredit) && priorArchiveId) return duplicateInbound(row);
 
@@ -712,6 +761,13 @@ export async function processInboundEInvoice(args: {
     );
     return { id: row.id };
   });
+  if (overCapDocument) {
+    await notifyInboundOverCap({
+      companyId: company.id,
+      documentNumber: parsed.documentNumber,
+      supplierName: parsed.supplierName,
+    });
+  }
   if ("status" in captured) return captured;
 
   try {

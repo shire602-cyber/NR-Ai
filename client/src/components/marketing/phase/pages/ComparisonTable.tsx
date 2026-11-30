@@ -4,13 +4,14 @@ import type { SectionProps } from "../home/types";
 import { SectionHead } from "../home/SectionHead";
 import { useMarketingRich, useMarketingText, type MarketingKey } from "../home/text";
 import {
-  COMPARISON_ROWS,
+  comparisonRows,
   COMPARISON_SOURCES,
   VENDOR_NAME,
   visibleColumns,
   type ComparisonCell,
   type ComparisonColumn,
 } from "../home/comparison";
+import { usePricesLoaded } from "@/lib/usePriceBook";
 import "./comparison.css";
 
 export interface ComparisonTableProps extends SectionProps {
@@ -26,6 +27,7 @@ const DASH = "-";
  * the trademark disclaimer. It renders only on the /compare pages; rows come from home/comparison.ts.
  */
 export function ComparisonTable({ base, locale, focus }: ComparisonTableProps) {
+  usePricesLoaded(); // the Muhasib price cells read the live price book
   const text = useMarketingText(locale);
   const rich = useMarketingRich(locale);
   const columns = visibleColumns(focus);
@@ -97,7 +99,7 @@ export function ComparisonTable({ base, locale, focus }: ComparisonTableProps) {
               </tr>
             </thead>
             <tbody>
-              {COMPARISON_ROWS.map((row) => (
+              {comparisonRows().map((row) => (
                 <tr key={row.id} data-row={row.id}>
                   <th scope="row" className="mz-cmp-feature">
                     {text(row.labelKey)}

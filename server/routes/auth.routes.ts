@@ -80,7 +80,12 @@ import {
   signupPlanFields,
   type SignupPlanChoice,
 } from "../../shared/validators/plans";
-import { freezeTrialEnd, recordPlanChoice } from "../services/billing/plan-choice";
+import { activateReferralsOnVerification, recordSignupReferral } from "../services/referral-signup";
+import {
+  freezeTrialEnd,
+  readChoiceForUser,
+  recordPlanChoice,
+} from "../services/billing/plan-choice";
 import { getCapability } from "../../shared/capabilities";
 import type { User } from "../../shared/schema";
 import { createDefaultAccountsForCompany } from "../defaultChartOfAccounts";
@@ -97,6 +102,8 @@ import {
   createOAuthAuthorizationUrl,
   extractOAuthSignupLocale,
   withOAuthSignupLocale,
+  withOAuthSignupReferral,
+  extractOAuthSignupReferral,
   exchangeOAuthCallback,
   frontendBaseUrl,
   getAuthIdentity,
@@ -279,7 +286,8 @@ async function resolveOAuthUser(
   profile: OAuthIdentityProfile,
   signupPlan: SignupPlanChoice | null = null,
   expectedUserId?: string | null,
-  locale: "en" | "ar" = "en"
+  locale: "en" | "ar" = "en",
+  referralCode?: string
 ): Promise<{ user: User; mode: "existing_identity" | "linked_existing" | "created_customer" }> {
   // Legacy Microsoft links may have been marked verified without a verified email claim.
   if (profile.provider === "microsoft" && !hasOAuthMailboxProof(profile)) {
@@ -312,6 +320,9 @@ async function resolveOAuthUser(
   const createdUser = await createOAuthCustomer(req, profile, signupPlan, locale);
   await linkAuthIdentity(createdUser.id, profile);
   const user = await markOAuthLogin(createdUser.id, profile);
+  // T-046: only after the identity is linked, so a failed link leaves no counted referral or
+  // notification. Same capture as the password sign-up; never throws.
+  await recordSignupReferral(referralCode, { id: user.id, email: user.email });
   return { user, mode: "created_customer" };
 }
 
@@ -324,13 +335,15 @@ async function completeOAuthSignIn(
 ): Promise<string> {
   // The owner's signup language rides on next_path; strip it before redirecting.
   const carried = extractOAuthSignupLocale(nextPath);
-  nextPath = carried.nextPath;
+  const referral = extractOAuthSignupReferral(carried.nextPath);
+  nextPath = referral.nextPath;
   const { user, mode } = await resolveOAuthUser(
     req,
     profile,
     parseSignupPlanFromPath(nextPath),
     expectedUserId,
-    carried.locale
+    carried.locale,
+    referral.referralCode
   );
   if (await isMfaEnabled(user.id)) {
     clearAuthCookies(res);
@@ -439,6 +452,8 @@ const registerBodySchema = z.object({
   locale: z.enum(["en", "ar"]).optional(),
   /** Cloudflare Turnstile token; required only when TURNSTILE_SECRET_KEY is set. */
   captchaToken: z.string().max(4096).optional(),
+  /** T-028: `?ref=` code carried from the register page; validated server-side, never trusted. */
+  referralCode: z.string().trim().max(64).optional(),
   /** STEP4: plan chosen on the sign-up plan step (recorded for after the trial, never a gate). */
   ...signupPlanFields,
 });
@@ -623,7 +638,8 @@ export function registerAuthRoutes(app: Express): void {
     "/auth/register",
     strictBody(registerBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const { captchaToken, plan, billingCycle, planSource, ...body } = req.body as RegisterBody;
+      const { captchaToken, plan, billingCycle, planSource, referralCode, ...body } =
+        req.body as RegisterBody;
       const captcha = await verifyCaptcha(captchaToken, clientIp(req));
       if (!captcha.ok) return captchaFailure(res, captcha.reason);
       // Checked before the account lookup so the answer never depends on the email.
@@ -695,6 +711,8 @@ export function registerAuthRoutes(app: Express): void {
           { userId: user.id, req }
         );
       }
+
+      await recordSignupReferral(referralCode, { id: user.id, email: user.email });
 
       const mail = await sendVerificationEmail({ id: user.id, email: user.email, name: user.name });
       await auditSecurityEvent(req, "auth.register", user.id, {
@@ -873,7 +891,10 @@ export function registerAuthRoutes(app: Express): void {
         const redirectTo = await createOAuthAuthorizationUrl(
           provider,
           req,
-          withOAuthSignupLocale(req.query.next, req.query.locale)
+          withOAuthSignupReferral(
+            withOAuthSignupLocale(req.query.next, req.query.locale),
+            req.query.ref
+          )
         );
         if (provider === "microsoft") {
           const state = redirectTo.searchParams.get("state");
@@ -941,7 +962,11 @@ export function registerAuthRoutes(app: Express): void {
       } catch (err) {
         log.warn({ code: errorCode(err), provider, ip: req.ip }, "OAuth login callback failed");
         clearAuthCookies(res);
-        return res.redirect(oauthCallbackFailureUrl(nextPath));
+        // Never put the carried referral code or signup language in the browser URL.
+        const visibleNext = nextPath
+          ? extractOAuthSignupReferral(extractOAuthSignupLocale(nextPath).nextPath).nextPath
+          : undefined;
+        return res.redirect(oauthCallbackFailureUrl(visibleNext));
       }
     })
   );
@@ -1552,7 +1577,9 @@ export function registerAuthRoutes(app: Express): void {
         });
       }
       await auditSecurityEvent(req, "auth.email_verified", result.userId, {});
-      res.json({ verified: true });
+      await activateReferralsOnVerification({ id: result.userId });
+      // A1: hand back the plan and cycle chosen at sign-up so the confirmation screen shows it again.
+      res.json({ verified: true, chosenPlan: await readChoiceForUser(result.userId) });
     })
   );
 

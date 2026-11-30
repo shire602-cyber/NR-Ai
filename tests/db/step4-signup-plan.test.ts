@@ -1,5 +1,5 @@
 /**
- * STEP4: the plan chosen at sign-up (49 / 129 / 299 AED, 14-day Enterprise trial, no card).
+ * STEP4: the plan chosen at sign-up (55 / 95 / 165 AED, 14-day Enterprise trial, no card).
  *
  *   STEP4-register-each-plan  register with each plan x cycle: choice stored, trial end frozen
  *   STEP4-deep-link / invalid-plan / existing-email / no-plan  the register contract
@@ -138,9 +138,6 @@ describe("STEP4 register with a plan", () => {
         billingCycle: cycle,
         price: planPrice(plan as PaidPlanId, cycle),
       });
-      expect([49, 129, 299, 468, 1188, 2988].includes(sub.body.entitlement.chosenPlan.price)).toBe(
-        true
-      );
 
       const audit = await h.sql(
         `SELECT details FROM audit_logs WHERE company_id = $1 AND action = 'billing.plan_chosen'`,
@@ -282,7 +279,7 @@ describe("STEP4 change the choice and request activation", () => {
       planId: "starter",
       billingCycle: "yearly",
       source: "settings",
-      price: 468,
+      price: planPrice("starter", "yearly"),
     });
     const audits = await h.sql(
       `SELECT details FROM audit_logs WHERE company_id = $1 AND action = 'billing.plan_chosen' ORDER BY created_at`,
@@ -672,7 +669,9 @@ describe("STEP4 finisher: the plan emails, the admin queue and the day key", () 
     const mails = await mailText(t!.company.id, "plan-active:%");
     expect(mails).toHaveLength(1);
     expect(mails[0].to_address).toBe(t!.email.toLowerCase());
-    expect(mails[0].text_body).toContain("Your Professional plan (AED 1,188 a year) is now active");
+    expect(mails[0].text_body).toContain(
+      `Your Professional plan (AED ${planPrice("professional", "yearly").toLocaleString("en-US")} a year) is now active`
+    );
     expect(mails[0].text_body).toContain("تم تفعيل الخطة الاحترافية");
     expect(mails[0].subject).toContain("Your Professional plan is active");
     // The brand stays a proper noun in the Arabic half too, not the word "accountant".

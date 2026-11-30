@@ -92,35 +92,41 @@ export function PageHeader({
   return (
     <header
       className={cn(
-        "flex flex-col gap-stack sm:flex-row sm:items-end sm:justify-between sm:gap-8",
+        "flex flex-wrap items-end justify-between gap-stack lg:gap-8",
         className
       )}
     >
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-[1_1_100%] md:flex-[1_1_24rem]">
         {backHref && (
           <Link
             href={backHref}
             className="mb-2 inline-flex min-h-11 items-center sm:min-h-8 gap-1.5 rounded-md text-small font-medium text-muted-foreground transition-colors duration-fast hover:text-foreground"
           >
-            <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" aria-hidden />
+            <ArrowLeft className="h-3.5 w-3.5 shrink-0 rtl:rotate-180" aria-hidden />
             {backLabel ?? t["components.back"]}
           </Link>
         )}
         {eyebrow && <div className="eyebrow mb-2 text-accent">{translatedEyebrow}</div>}
         <h1
-          className="min-w-0 break-words text-h1 text-foreground"
+          className="min-w-0 [overflow-wrap:anywhere] text-h1 text-foreground"
           data-testid={testId ?? "text-page-title"}
         >
           {title}
         </h1>
-        {description && (
-          <p className="mt-2 max-w-prose text-body text-muted-foreground text-pretty">
-            {description}
-          </p>
-        )}
+        {description &&
+          (typeof description === "string" || typeof description === "number" ? (
+            <p className="mt-2 max-w-prose text-body text-muted-foreground text-pretty">
+              {description}
+            </p>
+          ) : (
+            // A node may hold block content (Badge is a <div>); <p> would be invalid nesting.
+            <div className="mt-2 max-w-prose text-body text-muted-foreground text-pretty">
+              {description}
+            </div>
+          ))}
       </div>
       {hasActions && (
-        <div className="flex flex-wrap items-center gap-2.5 sm:justify-end">
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
           {actions}
           {secondaryActions}
           {overflow && (

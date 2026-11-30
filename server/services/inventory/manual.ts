@@ -11,15 +11,17 @@
  *   write-down Dr 5007               / Cr Inventory          (value only)
  *   stocktake  variance per product against 5007
  */
+import { todayDubai } from "@shared/accounting-date";
 import { type JournalDocKind, journalLine, journalMemo } from "@shared/journal-memo";
 import { sql } from "drizzle-orm";
 import { DomainError } from "../../errors";
 import { fromFils, mulRate, toFils } from "../../../shared/money";
-import type { LedgerTx } from "../../ledger";
+import { reverseBySource, type LedgerTx } from "../../ledger";
 import { assertChosenAccountsNotControl } from "../../ledger/control-accounts";
 import {
   currentUnitCost,
   postInventoryJournal,
+  reverseMovement,
   revalueStock,
   seedStockValue,
   stockIn,
@@ -34,6 +36,7 @@ import {
   assertAccount,
   assertWarehouse,
   defaultWarehouse,
+  documentMovements,
   ensureAccountByCode,
   INVENTORY_CODES,
   levelOf,
@@ -215,6 +218,10 @@ export async function recordOpeningStock(
     unitCostFils: number;
     date: string;
     actorId: string;
+    /** B3: the document the stock belongs to (a migration batch), so it can be reversed as one. */
+    sourceId?: string | null;
+    /** B3: replaces the per-product key so stock posted again after a reversal posts afresh. */
+    idempotencyKey?: string | null;
   }
 ): Promise<ManualMovementResult> {
   const valueFils = mulRate(args.unitCostFils, args.quantity);
@@ -228,6 +235,7 @@ export async function recordOpeningStock(
       actorId: args.actorId,
       date: args.date,
       sourceType: "opening",
+      sourceId: args.sourceId ?? null,
       reference: "Opening stock",
     },
     "opening"
@@ -239,7 +247,7 @@ export async function recordOpeningStock(
     ...journalMemo("openingStock", { ref: r.product.sku ?? r.product.name }),
     source: "inventory",
     sourceId: r.movementId,
-    idempotencyKey: `inventory:opening:${args.productId}`,
+    idempotencyKey: args.idempotencyKey ?? `inventory:opening:${args.productId}`,
     kind: "opening",
     lines: [
       {
@@ -254,6 +262,52 @@ export async function recordOpeningStock(
   });
   if (entryId) await linkMovementsToEntry(tx, [r.movementId], entryId);
   return { movementId: r.movementId, newStock: r.newQty, journalEntryId: entryId, valueFils };
+}
+
+/**
+ * B3: take back the opening stock a migration batch recorded (`sourceId` = the batch id). The
+ * stock movement is reversed at its own value and the opening journal is mirrored by the kernel;
+ * when the product has moved since (units sold, value changed) the two no longer cancel and the
+ * reversal is refused with 409 OPENING_STOCK_MOVED, leaving everything as it was.
+ */
+export async function reverseOpeningStock(
+  tx: LedgerTx,
+  args: { companyId: string; sourceId: string; actorId: string; reason?: string | null }
+): Promise<{ reversed: number }> {
+  const movements = await documentMovements(tx, args.companyId, "opening", args.sourceId);
+  await lockProductsOrdered(
+    tx,
+    args.companyId,
+    movements.map((m) => m.product_id)
+  );
+  const date = todayDubai();
+  for (const m of [...movements].reverse()) {
+    const r = await reverseMovement(tx, m, {
+      companyId: args.companyId,
+      actorId: args.actorId,
+      date,
+      sourceType: "opening",
+      sourceId: args.sourceId,
+      reference: "Opening stock reversed",
+    });
+    const mirrored = -Number(m.total_cost === null ? 0 : toFils(m.total_cost));
+    if (r.stockDeltaFils !== mirrored) {
+      throw new DomainError(
+        "OPENING_STOCK_MOVED",
+        409,
+        { productId: m.product_id },
+        "This stock has moved since it was recorded; adjust it instead of reversing the batch"
+      );
+    }
+    await reverseBySource(
+      args.companyId,
+      "inventory",
+      m.id,
+      { void: true, reason: args.reason ?? "Migration batch reversed" },
+      { actorId: args.actorId, tx }
+    );
+  }
+  return { reversed: movements.length };
 }
 
 // ─── Opening-stock valuation backfill (S2, W4-B residual) ───────────────────

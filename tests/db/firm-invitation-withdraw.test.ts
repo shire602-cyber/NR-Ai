@@ -78,7 +78,8 @@ it.skipIf(process.env.HARNESS_MODE !== "postgres")(
         [companyId, owner.user.id]
       );
     expect(await accessRows()).toEqual([{ grant: false, membership: false }]);
-    expect((await owner.as.get(`/api/companies/${companyId}/accounts`)).status).toBe(403);
+    // The link is revoked, so the firm owner is a stranger to this company: 404 (T-156).
+    expect((await owner.as.get(`/api/companies/${companyId}/accounts`)).status).toBe(404);
 
     const replacement = await inviteClient(ctx, { inviteeEmail: client.email });
     const linked = await client.as.post(`/api/firm-invitations/${replacement.id}/accept`, {

@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import type { Socket } from "socket.io-client";
-import { getAuthHeaders } from "@/lib/auth";
+import { getAuthHeaders, refreshSession } from "@/lib/auth";
 import { API_BASE_URL, apiUrl } from "@/lib/api";
+import { withCsrfHeader } from "@/lib/csrf";
 import { useCurrentUser } from "./useCurrentUser";
 
 export interface AppNotification {
@@ -70,8 +71,46 @@ export function useNotifications(): UseNotificationsReturn {
 
       socketRef.current = socket;
 
-      socket.on("connect", () => setIsConnected(true));
-      socket.on("disconnect", () => setIsConnected(false));
+      // socket.io-client never reconnects after a server-side disconnect (token expiry,
+      // password change). Retry once; the handshake re-validates the cookie, so a revoked
+      // client gets connect_error and stops. The flag resets only after a good connect.
+      let retried = false;
+      let refreshedForError = false;
+      socket.on("connect", () => {
+        retried = false;
+        refreshedForError = false;
+        setIsConnected(true);
+      });
+      socket.on("disconnect", (reason) => {
+        setIsConnected(false);
+        if (reason === "io server disconnect" && !retried && !cancelled) {
+          retried = true;
+          // No refresh here; an expired token surfaces as connect_error (handled below).
+          setTimeout(() => {
+            if (!cancelled) socket.connect();
+          }, 1000);
+        }
+      });
+
+      // An expired access token fails the handshake with connect_error. Refresh once per burst
+      // (refreshSession is cross-tab safe) and reconnect; the flag resets after a good connect.
+      socket.on("connect_error", (err: Error) => {
+        setIsConnected(false);
+        if (refreshedForError || cancelled) return;
+        if (!/invalid token|authentication required/i.test(err?.message ?? "")) return;
+        refreshedForError = true;
+        setTimeout(() => {
+          if (cancelled) return;
+          void refreshSession()
+            .catch(() => false)
+            .then((ok) => {
+              if (cancelled) return;
+              // A failed refresh does not reconnect; re-arm so a later expiry can refresh again.
+              if (ok) socket.connect();
+              else refreshedForError = false;
+            });
+        }, 1000);
+      });
 
       socket.on("notification:new", (notification: AppNotification) => {
         setNotifications((prev) => [notification, ...prev]);
@@ -90,7 +129,7 @@ export function useNotifications(): UseNotificationsReturn {
     try {
       const res = await fetch(apiUrl(`/api/notifications/${id}/read`), {
         method: "PATCH",
-        headers: getAuthHeaders(),
+        headers: await withCsrfHeader("PATCH", getAuthHeaders()),
         credentials: "include",
       });
       if (!res.ok) return;
@@ -105,7 +144,7 @@ export function useNotifications(): UseNotificationsReturn {
     try {
       const res = await fetch(apiUrl("/api/notifications/read-all"), {
         method: "POST",
-        headers: getAuthHeaders(),
+        headers: await withCsrfHeader("POST", getAuthHeaders()),
         credentials: "include",
       });
       if (!res.ok) return;

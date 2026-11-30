@@ -30,8 +30,21 @@ import {
   sql,
   sum,
 } from "drizzle-orm";
+import {
+  addDays,
+  addMonths,
+  monthEnd,
+  monthStart,
+  uaeDayStart,
+  uaeToday,
+} from "../reporting/dates";
 import { NON_RECEIVABLE_INVOICE_STATUSES } from "../reporting/settlement";
-import { firmReceivablesAed, sumReceivables } from "./firm/receivables.service";
+import {
+  firmReceivablesAed,
+  firmRevenueAed,
+  sumReceivables,
+  sumRevenue,
+} from "./firm/receivables.service";
 import {
   bankTransactions,
   companies,
@@ -62,8 +75,8 @@ export interface ClientHealthInputs {
   companyName: string;
   /** Number of expected onboarding documents still missing. */
   missingDocuments: number;
-  /** Outstanding AED amount across overdue invoices. */
-  overdueBalance: number;
+  /** Outstanding AED amount across overdue invoices; null when unknown (no rate to AED). */
+  overdueBalance: number | null;
   /** Number of overdue invoices. */
   overdueInvoiceCount: number;
   /** Latest VAT return status, or null if none filed yet. */
@@ -88,7 +101,7 @@ export interface ClientHealthScore {
   rating: "excellent" | "good" | "fair" | "poor" | "critical";
   factors: {
     missingDocuments: number;
-    overdueBalance: number;
+    overdueBalance: number | null;
     overdueInvoiceCount: number;
     vatOnTime: boolean;
     vatOverdue: boolean;
@@ -101,8 +114,14 @@ export interface ClientHealthScore {
 export interface FirmDashboardSummary {
   totalClients: number;
   activeClients: number;
-  totalRevenue: number;
+  /** Paid revenue in AED; clients with no rate to AED are left out and counted below. */
+  /** Revenue (GL, ex-VAT, net of credit notes) in AED; null when no client's figure is known. */
+  totalRevenue: number | null;
+  /** Clients left out of totalRevenue because their revenue has no rate to AED. */
+  unknownRevenueCount: number;
   totalOutstandingAr: number;
+  /** Clients left out of totalOutstandingAr because their A/R has no rate to AED. */
+  unknownArCount: number;
   totalVatLiability: number;
   receiptsProcessedThisMonth: number;
   invoicesIssuedThisMonth: number;
@@ -111,11 +130,20 @@ export interface FirmDashboardSummary {
   averageHealthScore: number;
 }
 
+export interface PeriodComparisonSide {
+  start: Date;
+  end: Date;
+  revenue: number | null;
+  revenueUnknownCount: number;
+  receipts: number;
+  invoices: number;
+}
+
 export interface PeriodComparison {
-  current: { start: Date; end: Date; revenue: number; receipts: number; invoices: number };
-  previous: { start: Date; end: Date; revenue: number; receipts: number; invoices: number };
+  current: PeriodComparisonSide;
+  previous: PeriodComparisonSide;
   deltas: {
-    revenuePct: number;
+    revenuePct: number | null;
     receiptsPct: number;
     invoicesPct: number;
   };
@@ -136,7 +164,7 @@ export interface ClientSnapshot {
   vatStatus: ClientHealthInputs["vatStatus"];
   vatReference?: string | null;
   vatDueDate: Date | null;
-  overdueBalance: number;
+  overdueBalance: number | null;
   overdueInvoiceCount: number;
   missingDocuments: number;
   receiptBacklog: number;
@@ -182,10 +210,14 @@ export function calculateHealthScore(inputs: ClientHealthInputs): ClientHealthSc
 
   // Overdue balance: tiered. >100k = -25, >50k = -15, >10k = -8, >0 = -3.
   let balancePenalty = 0;
-  if (inputs.overdueBalance > 100_000) balancePenalty = 25;
-  else if (inputs.overdueBalance > 50_000) balancePenalty = 15;
-  else if (inputs.overdueBalance > 10_000) balancePenalty = 8;
-  else if (inputs.overdueBalance > 0) balancePenalty = 3;
+  // An unknown balance (no rate to AED) is not clean: with overdue invoices it takes the 8-point
+  // tier, the same tier as the ">= 10k" overdue_balance alert it raises.
+  const overdueBalance = inputs.overdueBalance;
+  if (overdueBalance === null) balancePenalty = inputs.overdueInvoiceCount > 0 ? 8 : 0;
+  else if (overdueBalance > 100_000) balancePenalty = 25;
+  else if (overdueBalance > 50_000) balancePenalty = 15;
+  else if (overdueBalance > 10_000) balancePenalty = 8;
+  else if (overdueBalance > 0) balancePenalty = 3;
   score -= balancePenalty;
 
   // An open filing has a penalty when it is overdue or due within 14 days.
@@ -326,7 +358,22 @@ export function generateAlertsForClient(
   }
 
   // 3. High overdue balance
-  if (snapshot.overdueBalance >= OVERDUE_BALANCE_THRESHOLD) {
+  if (snapshot.overdueBalance === null && snapshot.overdueInvoiceCount > 0) {
+    // No rate to AED: the amount is unknown, so say so and use the count only.
+    alerts.push({
+      companyId: snapshot.companyId,
+      alertType: "overdue_balance",
+      severity: "warning",
+      message: `${snapshot.companyName}: ${snapshot.overdueInvoiceCount} overdue invoices (amount unknown, no exchange rate to AED)`,
+      metadata: {
+        overdueBalance: null,
+        overdueInvoiceCount: snapshot.overdueInvoiceCount,
+      },
+    });
+  } else if (
+    snapshot.overdueBalance !== null &&
+    snapshot.overdueBalance >= OVERDUE_BALANCE_THRESHOLD
+  ) {
     const severity: FirmAlertSeverity = snapshot.overdueBalance >= 100_000 ? "critical" : "warning";
     alerts.push({
       companyId: snapshot.companyId,
@@ -373,8 +420,9 @@ export interface RankableClient {
   companyId: string;
   companyName: string;
   healthScore: number;
-  revenue: number;
-  overdueBalance: number;
+  /** Paid revenue in AED; null when unknown (no rate to AED). */
+  revenue: number | null;
+  overdueBalance: number | null;
   /** Lower compliance number = worse compliance (matches health.factors). */
   complianceScore: number;
 }
@@ -384,7 +432,7 @@ export function rankClients<T extends RankableClient>(
   by: ClientRankBy,
   dir: SortDir = "desc"
 ): T[] {
-  const keyFn: Record<ClientRankBy, (c: T) => number> = {
+  const keyFn: Record<ClientRankBy, (c: T) => number | null> = {
     health: (c) => c.healthScore,
     revenue: (c) => c.revenue,
     overdue: (c) => c.overdueBalance,
@@ -392,13 +440,22 @@ export function rankClients<T extends RankableClient>(
   };
   const fn = keyFn[by];
   const factor = dir === "asc" ? 1 : -1;
-  return [...clients].sort((a, b) => factor * (fn(a) - fn(b)));
+  return [...clients].sort((a, b) => {
+    const av = fn(a);
+    const bv = fn(b);
+    // Unknown figures sort last in both directions.
+    if (av === null || bv === null) return av === bv ? 0 : av === null ? 1 : -1;
+    return factor * (av - bv);
+  });
 }
 
 // ─── Pure logic: period comparison ────────────────────────────────────────────
 
 export interface PeriodMetric {
-  revenue: number;
+  /** GL revenue in AED; null when no client's figure is known (never 0 for unknown). */
+  revenue: number | null;
+  /** Clients left out of `revenue` because their revenue has no rate to AED (absent = 0). */
+  revenueUnknownCount?: number;
   receipts: number;
   invoices: number;
 }
@@ -419,6 +476,7 @@ export function calculatePeriodComparison(
       start: currentRange.start,
       end: currentRange.end,
       revenue: current.revenue,
+      revenueUnknownCount: current.revenueUnknownCount ?? 0,
       receipts: current.receipts,
       invoices: current.invoices,
     },
@@ -426,25 +484,55 @@ export function calculatePeriodComparison(
       start: previousRange.start,
       end: previousRange.end,
       revenue: previous.revenue,
+      revenueUnknownCount: previous.revenueUnknownCount ?? 0,
       receipts: previous.receipts,
       invoices: previous.invoices,
     },
     deltas: {
-      revenuePct: pct(current.revenue, previous.revenue),
+      // Unknown on either side: no percentage (never a divide by zero or a made-up 0).
+      revenuePct:
+        current.revenue === null || previous.revenue === null
+          ? null
+          : pct(current.revenue, previous.revenue),
       receiptsPct: pct(current.receipts, previous.receipts),
       invoicesPct: pct(current.invoices, previous.invoices),
     },
   };
 }
 
-/** Build prev-period range matching the length of currentRange (immediately preceding). */
+/**
+ * The current UAE calendar month or quarter as UAE-midnight instants (`end` exclusive). Built from
+ * the UAE date, never server-local time, so a UTC server agrees with the GL on month boundaries.
+ */
+export function currentPeriodRange(
+  granularity: "month" | "quarter",
+  now: Date = new Date()
+): { start: Date; end: Date } {
+  const today = uaeToday(now);
+  const firstMonth =
+    granularity === "month"
+      ? monthStart(today)
+      : `${today.slice(0, 4)}-${String(Math.floor((Number(today.slice(5, 7)) - 1) / 3) * 3 + 1).padStart(2, "0")}-01`;
+  const lastDay = monthEnd(addMonths(firstMonth, granularity === "month" ? 0 : 2));
+  return { start: uaeDayStart(firstMonth), end: uaeDayStart(addDays(lastDay, 1)) };
+}
+
+/**
+ * The period immediately before `currentRange`, by calendar months: the previous calendar month for
+ * a month, the previous quarter for a quarter (not an equal number of days, which drifts off the
+ * month boundary).
+ */
 export function previousPeriodRange(currentRange: { start: Date; end: Date }): {
   start: Date;
   end: Date;
 } {
-  const lenMs = currentRange.end.getTime() - currentRange.start.getTime();
+  const startIso = uaeToday(currentRange.start);
+  const endIso = uaeToday(currentRange.end);
+  const months =
+    (Number(endIso.slice(0, 4)) - Number(startIso.slice(0, 4))) * 12 +
+    (Number(endIso.slice(5, 7)) - Number(startIso.slice(5, 7)));
   return {
-    start: new Date(currentRange.start.getTime() - lenMs),
+    start: uaeDayStart(addMonths(startIso, -months)),
     end: new Date(currentRange.start.getTime()),
   };
 }
@@ -622,7 +710,7 @@ export async function buildClientSnapshots(
       vatStatus: (vat?.status as ClientSnapshot["vatStatus"]) ?? null,
       vatReference: vat?.ftaReferenceNumber,
       vatDueDate: vat?.dueDate ?? null,
-      overdueBalance: overdue?.overdue ?? 0,
+      overdueBalance: overdue ? overdue.overdue : 0,
       overdueInvoiceCount: overdue?.overdueCount ?? 0,
       // Phase 6 doesn't yet model "missing documents" as a first-class concept;
       // we approximate by checking onboardingCompleted (Phase 5 builds the doc
@@ -646,7 +734,9 @@ export async function buildDashboardSummary(
       totalClients: 0,
       activeClients: 0,
       totalRevenue: 0,
+      unknownRevenueCount: 0,
       totalOutstandingAr: 0,
+      unknownArCount: 0,
       totalVatLiability: 0,
       receiptsProcessedThisMonth: 0,
       invoicesIssuedThisMonth: 0,
@@ -663,10 +753,7 @@ export async function buildDashboardSummary(
       .select({ id: companies.id, isActive: companies.isActive })
       .from(companies)
       .where(inArray(companies.id, companyIds)),
-    db
-      .select({ total: sum(invoices.total) })
-      .from(invoices)
-      .where(and(inArray(invoices.companyId, companyIds), eq(invoices.status, "paid"))),
+    firmRevenueAed(companyIds),
     firmReceivablesAed(companyIds),
     db
       .select({ liability: sum(vatReturns.box14PayableTax) })
@@ -689,11 +776,15 @@ export async function buildDashboardSummary(
       ),
   ]);
 
+  const arTotal = sumReceivables(arRow);
+  const revenueTotal = sumRevenue(revenueRow);
   return {
     totalClients: companyRows.length,
     activeClients: companyRows.filter((c: { isActive: boolean }) => c.isActive).length,
-    totalRevenue: Number(revenueRow[0]?.total ?? 0),
-    totalOutstandingAr: sumReceivables(arRow).open,
+    totalRevenue: revenueTotal.total,
+    unknownRevenueCount: revenueTotal.unknownCount,
+    totalOutstandingAr: arTotal.open,
+    unknownArCount: arTotal.unknownOpenCount,
     totalVatLiability: Number(vatRow[0]?.liability ?? 0),
     receiptsProcessedThisMonth: Number(monthReceipts[0]?.cnt ?? 0),
     invoicesIssuedThisMonth: Number(monthInvoices[0]?.cnt ?? 0),
@@ -710,20 +801,17 @@ export async function fetchPeriodMetric(
   companyIds: string[],
   range: { start: Date; end: Date }
 ): Promise<PeriodMetric> {
-  if (companyIds.length === 0) return { revenue: 0, receipts: 0, invoices: 0 };
+  if (companyIds.length === 0) {
+    return { revenue: 0, revenueUnknownCount: 0, receipts: 0, invoices: 0 };
+  }
 
+  // Revenue is the same GL figure as the client table (journal date, ex-VAT, AED per client).
+  // `range.end` is exclusive, so the inclusive last day is the day before it.
   const [revenue, recCount, invCount] = await Promise.all([
-    db
-      .select({ total: sum(invoices.total) })
-      .from(invoices)
-      .where(
-        and(
-          inArray(invoices.companyId, companyIds),
-          eq(invoices.status, "paid"),
-          gte(invoices.createdAt, range.start),
-          lt(invoices.createdAt, range.end)
-        )
-      ),
+    firmRevenueAed(companyIds, {
+      from: uaeToday(range.start),
+      to: addDays(uaeToday(range.end), -1),
+    }).then(sumRevenue),
     db
       .select({ cnt: count() })
       .from(receipts)
@@ -749,7 +837,8 @@ export async function fetchPeriodMetric(
   ]);
 
   return {
-    revenue: Number(revenue[0]?.total ?? 0),
+    revenue: revenue.total,
+    revenueUnknownCount: revenue.unknownCount,
     receipts: Number(recCount[0]?.cnt ?? 0),
     invoices: Number(invCount[0]?.cnt ?? 0),
   };

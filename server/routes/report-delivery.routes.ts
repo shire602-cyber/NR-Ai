@@ -4,9 +4,11 @@ import { createLogger } from "../config/logger";
 import { authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { storage } from "../storage";
+import { DomainError } from "../errors";
 import { createAndEmitNotification } from "../services/socket.service";
 import { strictBody } from "../http/strict-body";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireReportCompanyScope } from "../reporting/http";
 import { isCapabilityLive } from "../../shared/capabilities";
 import { activeProviderName } from "../outbox";
 import {
@@ -150,8 +152,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const query = reportDeliveryQuerySchema.parse(req.query);
       const settings = await readOptionalReportDeliveryStorage(
@@ -176,17 +177,14 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const query = reportDeliveryRunsQuerySchema.parse(req.query);
       if (query.subscriptionId && !getReportDeliveryPlan(query.subscriptionId)) {
-        return res
-          .status(404)
-          .json({
-            message: "Report delivery subscription not found",
-            code: "REPORT_SUBSCRIPTION_NOT_FOUND",
-          });
+        return res.status(404).json({
+          message: "Report delivery subscription not found",
+          code: "REPORT_SUBSCRIPTION_NOT_FOUND",
+        });
       }
 
       const runs = await readOptionalReportDeliveryStorage(
@@ -213,8 +211,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const query = reportDeliverySchedulerHealthQuerySchema.parse(req.query);
       const [latestScan, recentScans] = await Promise.all([
@@ -242,8 +239,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const preferences = await readOptionalReportDeliveryStorage(
         "automation preferences",
@@ -263,15 +259,12 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId, persona } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
       if (!isReportDeliveryPersona(persona)) {
-        return res
-          .status(400)
-          .json({
-            message: "persona must be owner, freelancer, or accountant",
-            code: "INVALID_PERSONA",
-          });
+        return res.status(400).json({
+          message: "persona must be owner, freelancer, or accountant",
+          code: "INVALID_PERSONA",
+        });
       }
 
       const body = reportDeliveryAutomationPreferenceSchema.parse(req.body);
@@ -294,16 +287,13 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId, subscriptionId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       if (!getReportDeliveryPlan(subscriptionId)) {
-        return res
-          .status(404)
-          .json({
-            message: "Report delivery subscription not found",
-            code: "REPORT_SUBSCRIPTION_NOT_FOUND",
-          });
+        return res.status(404).json({
+          message: "Report delivery subscription not found",
+          code: "REPORT_SUBSCRIPTION_NOT_FOUND",
+        });
       }
 
       const body = reportDeliverySettingsSchema.parse(req.body);
@@ -356,8 +346,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId, subscriptionId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const body = reportDeliveryQueueSchema.parse(req.body ?? {});
       const settings = await storage.getReportDeliverySubscriptionSettings(companyId);
@@ -369,21 +358,17 @@ export function registerReportDeliveryRoutes(app: Express) {
       });
 
       if (!delivery) {
-        return res
-          .status(404)
-          .json({
-            message: "Report delivery subscription not found",
-            code: "REPORT_SUBSCRIPTION_NOT_FOUND",
-          });
+        return res.status(404).json({
+          message: "Report delivery subscription not found",
+          code: "REPORT_SUBSCRIPTION_NOT_FOUND",
+        });
       }
 
       if (!delivery.plan.enabled) {
-        return res
-          .status(409)
-          .json({
-            message: "Report delivery subscription is paused",
-            code: "REPORT_SUBSCRIPTION_PAUSED",
-          });
+        return res.status(409).json({
+          message: "Report delivery subscription is paused",
+          code: "REPORT_SUBSCRIPTION_PAUSED",
+        });
       }
 
       const latestRuns = await storage.getReportDeliveryRuns(companyId, {
@@ -435,8 +420,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const { companyId, runId } = req.params;
 
       const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
       const failedRun = await storage.getReportDeliveryRun(companyId, runId);
       if (!failedRun)
@@ -444,12 +428,10 @@ export function registerReportDeliveryRoutes(app: Express) {
           .status(404)
           .json({ message: "Report delivery run not found", code: "REPORT_RUN_NOT_FOUND" });
       if (failedRun.status !== "failed" && failedRun.status !== "blocked") {
-        return res
-          .status(409)
-          .json({
-            message: "Only failed or blocked report delivery runs can be retried",
-            code: "REPORT_RUN_NOT_RETRYABLE",
-          });
+        return res.status(409).json({
+          message: "Only failed or blocked report delivery runs can be retried",
+          code: "REPORT_RUN_NOT_RETRYABLE",
+        });
       }
 
       const settings = await storage.getReportDeliverySubscriptionSettings(companyId);
@@ -462,30 +444,24 @@ export function registerReportDeliveryRoutes(app: Express) {
       });
 
       if (!delivery) {
-        return res
-          .status(404)
-          .json({
-            message: "Report delivery subscription not found",
-            code: "REPORT_SUBSCRIPTION_NOT_FOUND",
-          });
+        return res.status(404).json({
+          message: "Report delivery subscription not found",
+          code: "REPORT_SUBSCRIPTION_NOT_FOUND",
+        });
       }
 
       if (!delivery.plan.enabled) {
-        return res
-          .status(409)
-          .json({
-            message: "Report delivery subscription is paused",
-            code: "REPORT_SUBSCRIPTION_PAUSED",
-          });
+        return res.status(409).json({
+          message: "Report delivery subscription is paused",
+          code: "REPORT_SUBSCRIPTION_PAUSED",
+        });
       }
 
       if (delivery.plan.status !== "ready") {
-        return res
-          .status(409)
-          .json({
-            message: "Report delivery subscription needs setup",
-            code: "REPORT_SUBSCRIPTION_NEEDS_SETUP",
-          });
+        return res.status(409).json({
+          message: "Report delivery subscription needs setup",
+          code: "REPORT_SUBSCRIPTION_NEEDS_SETUP",
+        });
       }
 
       // A manual retry supersedes the outbox's own retries of the old run (no double send).
@@ -520,6 +496,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/report-delivery/channels",
     authMiddleware,
+    requireReportCompanyScope,
     requirePermission("reports.read"),
     asyncHandler(async (_req: Request, res: Response) => {
       const provider = activeProviderName();
@@ -534,6 +511,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/report-delivery/runs/:runId/artifacts",
     authMiddleware,
+    requireReportCompanyScope,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, runId } = req.params;
@@ -552,6 +530,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/report-delivery/runs/:runId/artifacts/:artifactId",
     authMiddleware,
+    requireReportCompanyScope,
     requirePermission("reports.read"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, runId, artifactId } = req.params;

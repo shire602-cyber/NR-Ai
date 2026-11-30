@@ -11,6 +11,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
 import { authMiddleware } from "../middleware/auth";
+import { withoutPackageCompanies } from "../middleware/featureGate";
 import { asyncHandler } from "../middleware/errorHandler";
 import { pool } from "../db";
 import { AppError, DomainError, errorMessage } from "../errors";
@@ -317,7 +318,8 @@ export function registerVATAutopilotRoutes(app: Express) {
       // see only their own companies. Either way the SQL is server-side
       // filtered to the caller — no client-supplied company list is trusted.
       const companies = await storage.getCompaniesByUserId(uid);
-      const accessibleIds = companies.map((c) => c.id);
+      // A company on the E-invoicing package (or one that lapsed from it) has no VAT autopilot.
+      const accessibleIds = await withoutPackageCompanies(companies.map((c) => c.id));
       if (accessibleIds.length === 0) return res.json([]);
       const dueDates = await listDueDates(accessibleIds);
       res.json(dueDates);

@@ -16,6 +16,7 @@ import sharp from "sharp";
 import { ALL_AUTH_ROUTES } from "./launch-routes.mjs";
 import { REPORT_URLS } from "./lib/report-urls.mjs";
 import { makeFixtures } from "./lib/arabic-rtl-fixtures.mjs";
+import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { englishWords, pageSnapshot, textProblems } from "./lib/sweep-checks.mjs";
 import { PASSWORD } from "./lib/sweep-personas.mjs";
 
@@ -181,8 +182,9 @@ function monitor(page, issues) {
     complete(request);
     const { pathname } = new URL(request.url());
     const reason = request.failure()?.errorText;
-    // Chromium intentionally cancels prefetches and obsolete navigation resources.
-    if (reason === "net::ERR_ABORTED" && !pathname.startsWith("/api/")) return;
+    // Requests still in flight when the crawl navigates on are cancelled by the browser (API
+    // calls included); that is not an app failure. Real network errors still count.
+    if (isIgnorableRequestFailure(reason)) return;
     issues.push(["request-failed", `${reason} ${redact(pathname)}`]);
   });
   return async function waitForApi() {

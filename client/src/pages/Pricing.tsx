@@ -1,3 +1,4 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState } from "react";
 import { Link } from "wouter";
 import {
@@ -22,16 +23,17 @@ import { Button } from "@/components/ui/button";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { MarketingLayout } from "@/components/marketing/MarketingLayout";
 import { ClosingCta, FaqSection, SectionHeading } from "@/components/marketing/Sections";
-import { PlanCard } from "@/components/marketing/PlanCard";
+import { EInvoicePackageCard, PlanCard } from "@/components/marketing/PlanCard";
 import { Segmented } from "@/components/marketing/Segmented";
 import {
   BILLING_CYCLES,
   COMPARE_GROUPS,
   EVERY_PLAN,
   PLANS,
-  YEARLY_SAVE_PERCENT,
+  yearlySavePercent,
   planNameKey,
-  planPrice,
+  displayCycle,
+  displayPrice,
   type BillingCycle,
   type Cell,
   type CompareRow,
@@ -100,14 +102,26 @@ function CellValue({ cell, unit }: { cell: Cell; unit?: CompareRow["unit"] }) {
   );
 }
 
-function PriceShort({ id, cycle }: { id: PlanId; cycle: BillingCycle }) {
+function PriceShort(props: { id: PlanId; cycle: BillingCycle }) {
+  return (
+    <WhenPriced fallback={<small>{null}</small>}>{() => <PriceShortView {...props} />}</WhenPriced>
+  );
+}
+
+function PriceShortView({ id, cycle }: { id: PlanId; cycle: BillingCycle }) {
   const { t, locale } = useTranslation();
   const plan = PLANS.find((p) => p.id === id)!;
-  const price = planPrice(plan, cycle);
+  const price = displayPrice(plan, cycle);
+  if (price === null) return <small>{t["marketing.pricingCustomQuote"]}</small>;
   return (
     <small>
+      {plan.priceFrom ? `${t["marketing.pricingFrom"]} ` : ""}
       {formatMessage(
-        t[cycle === "yearly" ? "marketing.prPerYearShort" : "marketing.prPerMonthShort"],
+        t[
+          displayCycle(plan, cycle) === "yearly"
+            ? "marketing.prPerYearShort"
+            : "marketing.prPerMonthShort"
+        ],
         {
           amount: formatMoneyText(price, "AED", locale, { fractionDigits: 0 }),
         }
@@ -276,7 +290,9 @@ export default function Pricing() {
               options={BILLING_CYCLES.map((c) => ({ value: c, label: t[CYCLE_LABEL[c]] }))}
             />
             <p className="mk-caption">
-              {formatMessage(t["marketing.prYearlyNote"], { percent: YEARLY_SAVE_PERCENT })}
+              <WhenPriced fallback={null}>
+                {() => formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })}
+              </WhenPriced>
             </p>
           </div>
         </div>
@@ -289,6 +305,7 @@ export default function Pricing() {
             {PLANS.map((plan) => (
               <PlanCard key={plan.id} plan={plan} cycle={cycle} />
             ))}
+            <EInvoicePackageCard />
           </div>
           <p className="mk-prplans__terms">
             <span data-testid="trial-claim">{t["marketing.trialClaim"]}</span>

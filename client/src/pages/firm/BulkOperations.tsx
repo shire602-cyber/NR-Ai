@@ -1,9 +1,10 @@
 import { formatAedText } from "@/lib/format";
 import { localizeFirmText } from "@shared/server-copy";
+import { summariseVatQueue } from "@shared/vat-queue-totals";
 import { T } from "@/components/layout/T";
 import { useTranslation, translateNow, formatMessage } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
-import { useState, useRef, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Upload,
@@ -11,6 +12,7 @@ import {
   ReceiptIcon,
   CheckCircle2,
   XCircle,
+  MinusCircle,
   Play,
   RefreshCw,
   Building2,
@@ -51,7 +53,7 @@ import { queryReadState } from "@/lib/queryReadState";
 
 interface ClientWithStats extends Company {
   invoiceCount: number;
-  outstandingAr: number;
+  outstandingAr: number | null;
 }
 
 interface OcrFileItem {
@@ -88,10 +90,23 @@ interface VatQueueEntry {
   companyName: string;
   trn: string;
   period: string;
-  totalSales: number;
-  totalPurchases: number;
-  vatPayable: number;
+  periodFrom?: string;
+  periodTo?: string;
+  vatGroupMember?: boolean;
+  groupRepresentative?: boolean;
+  partialGroupCoverage?: boolean;
+  doubleFiling?: boolean;
+  filedByGroup?: {
+    companyId: string | null;
+    companyName: string | null;
+    status: string | null;
+  } | null;
+  totalSales: number | null;
+  totalPurchases: number | null;
+  vatPayable: number | null;
   status: string;
+  complete?: boolean;
+  issues?: string[];
 }
 
 interface BulkInvoiceResult {
@@ -112,6 +127,7 @@ interface PeriodCloseStatus {
     bankRecDone: boolean;
     allReceiptsPosted: boolean;
     vatPrepared: boolean;
+    vatState?: "prepared" | "not_prepared" | "not_applicable";
   };
   issues: string[];
   readyToClose: boolean;
@@ -140,6 +156,10 @@ function VatStatusBadge({ status }: { status: string }) {
       label: t["firmOps.bulkVatPendingReview"],
       cls: "bg-info-subtle text-info border-info/30",
     },
+    ready: {
+      label: t["firmOps.bulkVatReady"],
+      cls: "bg-info-subtle text-info border-info/30",
+    },
     submitted: {
       label: t["firmOps.bulkVatSubmitted"],
       cls: "bg-warning-subtle text-warning border-warning/30",
@@ -155,6 +175,34 @@ function VatStatusBadge({ status }: { status: string }) {
   };
   const { label, cls } = map[status] ?? map.draft;
   return <Badge className={cls}>{label}</Badge>;
+}
+
+/**
+ * Status of a VAT queue row. A VAT group member whose group return is filed on the representative
+ * shows "filed by group" with the representative's name and its status for the same period (never
+ * the member's own "not started").
+ */
+export function VatQueueStatusCell({
+  entry,
+}: {
+  entry: Pick<VatQueueEntry, "status" | "filedByGroup">;
+}) {
+  const { t } = useTranslation();
+  const group = entry.filedByGroup;
+  if (!group) return <VatStatusBadge status={entry.status} />;
+  return (
+    <div className="flex flex-col items-start gap-1">
+      <Badge className="bg-info-subtle text-info border-info/30">
+        {t["pages.vatQueueFiledByGroup"]}
+      </Badge>
+      {group.companyName !== null && (
+        <span className="text-xs text-muted-foreground">
+          {formatMessage(t["pages.vatQueueFiledByGroupOn"], { name: group.companyName })}
+        </span>
+      )}
+      {group.status !== null && <VatStatusBadge status={group.status} />}
+    </div>
+  );
 }
 
 function CheckItem({ ok, label }: { ok: boolean; label: string }) {
@@ -177,7 +225,6 @@ function BatchOCRTab({ clients }: { clients: ClientWithStats[] }) {
   const { toast } = useToast();
   const [items, setItems] = useState<OcrFileItem[]>([]);
   const [isDragging, setIsDragging] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   const addFiles = useCallback(
     (files: FileList | File[]) => {
@@ -273,7 +320,7 @@ function BatchOCRTab({ clients }: { clients: ClientWithStats[] }) {
 
       {/* Drop zone */}
       <div
-        className={`border-2 border-dashed rounded-lg p-10 text-center cursor-pointer transition-colors ${
+        className={`relative border-2 focus-within:ring-2 focus-within:ring-ring border-dashed rounded-lg p-10 text-center cursor-pointer transition-colors ${
           isDragging
             ? "border-primary bg-primary/5"
             : "border-muted-foreground/25 hover:border-primary/50"
@@ -284,21 +331,21 @@ function BatchOCRTab({ clients }: { clients: ClientWithStats[] }) {
         }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={onDrop}
-        onClick={() => inputRef.current?.click()}
       >
         <Upload className="w-10 h-10 mx-auto mb-3 text-muted-foreground" />
-        <p className="font-medium">
+        <p id="bulk-receipt-browse" className="font-medium">
           <T k="pages.dropReceiptImagesHereOrClickToBrowse" />
         </p>
-        <p className="text-sm text-muted-foreground mt-1">
+        <p id="bulk-receipt-file-types" className="text-sm text-muted-foreground mt-1">
           {t["bulkOperations.jpegPngWebpMultipleFiles"]}
         </p>
         <input
-          ref={inputRef}
+          aria-labelledby="bulk-receipt-browse"
+          aria-describedby="bulk-receipt-file-types"
           type="file"
           multiple
           accept="image/*"
-          className="hidden"
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
           onChange={(e) => e.target.files && addFiles(e.target.files)}
         />
       </div>
@@ -445,7 +492,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
     }
   };
 
-  const totalVatPayable = queue.reduce((s, e) => s + e.vatPayable, 0);
+  const { totalVatPayable, totalVatRefund, leftOut, groupExcluded } = summariseVatQueue(queue);
 
   return (
     <div className="space-y-6">
@@ -457,6 +504,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
           <p className="text-sm text-muted-foreground mt-1">
             {t["bulkOperations.reviewVatPeriodDataAcross"]}
           </p>
+          <p className="text-xs text-muted-foreground mt-1">{t["pages.vatQueuePeriodHint"]}</p>
         </div>
         <Button onClick={prepareAll} disabled={isLoading}>
           {isLoading ? (
@@ -485,6 +533,23 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                   <T k="pages.totalVatPayable" />
                 </p>
                 <p className="text-2xl font-bold mt-1">{formatAed(totalVatPayable)}</p>
+                {totalVatRefund > 0 && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {t["pages.vatQueueRefundTotal"]}: {formatAed(totalVatRefund)}
+                  </p>
+                )}
+                {groupExcluded > 0 && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {formatMessage(translateNow("pages.vatQueueGroupExcluded"), {
+                      count: groupExcluded,
+                    })}
+                  </p>
+                )}
+                {leftOut > 0 && (
+                  <p className="text-xs text-destructive mt-1">
+                    {formatMessage(translateNow("pages.vatQueueLeftOut"), { count: leftOut })}
+                  </p>
+                )}
               </CardContent>
             </Card>
             <Card>
@@ -533,14 +598,62 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                         <TableCell className="text-muted-foreground tabular-nums text-sm">
                           {entry.trn}
                         </TableCell>
-                        <TableCell>{entry.period}</TableCell>
-                        <TableCell data-numeric>{formatAed(entry.totalSales)}</TableCell>
-                        <TableCell data-numeric>{formatAed(entry.totalPurchases)}</TableCell>
+                        <TableCell>
+                          {entry.period}
+                          {entry.periodFrom && entry.periodTo && (
+                            <div className="text-xs text-muted-foreground tabular-nums" dir="ltr">
+                              {entry.periodFrom} - {entry.periodTo}
+                            </div>
+                          )}
+                          {entry.vatGroupMember && (
+                            <div className="text-xs font-medium text-warning">
+                              {entry.groupRepresentative
+                                ? t["pages.vatQueueGroupRepresentative"]
+                                : t["pages.vatQueueGroupMember"]}
+                            </div>
+                          )}
+                          {entry.doubleFiling && (
+                            <div className="text-xs font-medium text-destructive">
+                              {t["pages.vatQueueDoubleFiling"]}
+                            </div>
+                          )}
+                          {entry.partialGroupCoverage && (
+                            <div className="text-xs font-medium text-warning">
+                              {t["pages.vatQueuePartialGroup"]}
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell data-numeric>
+                          {entry.totalSales === null ? "-" : formatAed(entry.totalSales)}
+                        </TableCell>
+                        <TableCell data-numeric>
+                          {entry.totalPurchases === null ? "-" : formatAed(entry.totalPurchases)}
+                        </TableCell>
                         <TableCell data-numeric className=" font-semibold">
-                          {formatAed(entry.vatPayable)}
+                          {entry.vatPayable === null ? "-" : formatAed(entry.vatPayable)}
+                          {entry.vatPayable !== null &&
+                            entry.vatPayable < 0 &&
+                            entry.complete !== false && (
+                              <div className="text-xs font-normal text-muted-foreground">
+                                {t["compliance.vatFlow.box14Refund"]}
+                              </div>
+                            )}
+                          {entry.complete === false && (
+                            <div
+                              className="text-xs font-normal text-destructive"
+                              title={(entry.issues ?? []).join(", ")}
+                            >
+                              {t["pages.vatQueueIncomplete"]}
+                              {entry.issues && entry.issues.length > 0 && (
+                                <span className="block tabular-nums">
+                                  {entry.issues.join(", ")}
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </TableCell>
                         <TableCell>
-                          <VatStatusBadge status={entry.status} />
+                          <VatQueueStatusCell entry={entry} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -745,9 +858,11 @@ function BulkInvoicingTab({ clients }: { clients: ClientWithStats[] }) {
           </CardHeader>
           <CardContent className="max-h-64 overflow-y-auto space-y-1 pe-2">
             {clients.map((client) => (
-              <div
+              <button
                 key={client.id}
-                className={`flex items-center gap-3 p-2 rounded-md cursor-pointer transition-colors ${
+                type="button"
+                aria-pressed={selectedIds.has(client.id)}
+                className={`flex w-full items-center gap-3 p-2 text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-md cursor-pointer transition-colors ${
                   selectedIds.has(client.id) ? "bg-primary/10" : "hover:bg-muted/50"
                 }`}
                 onClick={() => toggleClient(client.id)}
@@ -757,8 +872,8 @@ function BulkInvoicingTab({ clients }: { clients: ClientWithStats[] }) {
                 ) : (
                   <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />
                 )}
-                <span className="text-sm">{client.name}</span>
-              </div>
+                <span className="min-w-0 text-sm [overflow-wrap:anywhere]">{client.name}</span>
+              </button>
             ))}
           </CardContent>
         </Card>
@@ -960,9 +1075,11 @@ function PeriodCloseTab({ clients }: { clients: ClientWithStats[] }) {
           </CardHeader>
           <CardContent className="max-h-64 overflow-y-auto space-y-1">
             {clients.map((client) => (
-              <div
+              <button
                 key={client.id}
-                className={`flex items-center gap-3 p-2 rounded-md cursor-pointer transition-colors ${
+                type="button"
+                aria-pressed={selectedIds.has(client.id)}
+                className={`flex w-full items-center gap-3 p-2 text-start focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring rounded-md cursor-pointer transition-colors ${
                   selectedIds.has(client.id) ? "bg-primary/10" : "hover:bg-muted/50"
                 }`}
                 onClick={() => toggleClient(client.id)}
@@ -972,8 +1089,8 @@ function PeriodCloseTab({ clients }: { clients: ClientWithStats[] }) {
                 ) : (
                   <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />
                 )}
-                <span className="text-sm">{client.name}</span>
-              </div>
+                <span className="min-w-0 text-sm [overflow-wrap:anywhere]">{client.name}</span>
+              </button>
             ))}
           </CardContent>
         </Card>
@@ -1042,10 +1159,19 @@ function PeriodCloseTab({ clients }: { clients: ClientWithStats[] }) {
                     ok={s.checks.allReceiptsPosted}
                     label={t["bulkOperations.allReceiptsPosted"]}
                   />
-                  <CheckItem
-                    ok={s.checks.vatPrepared}
-                    label={t["bulkOperations.vatReturnPrepared"]}
-                  />
+                  {s.checks.vatState === "not_applicable" ? (
+                    <div className="flex items-center gap-2 text-sm">
+                      <MinusCircle className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                      <span className="text-muted-foreground">
+                        {t["bulkOperations.vatNotApplicable"]}
+                      </span>
+                    </div>
+                  ) : (
+                    <CheckItem
+                      ok={s.checks.vatPrepared}
+                      label={t["bulkOperations.vatReturnPrepared"]}
+                    />
+                  )}
                 </div>
                 {s.issues.length > 0 && (
                   <div className="mt-3 bg-warning-subtle border border-warning/30 rounded p-2">

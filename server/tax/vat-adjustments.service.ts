@@ -34,6 +34,7 @@ import {
   type LedgerTx,
 } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
+import { getEffectiveLock } from "../services/period-lock.service";
 import {
   assertVatGroupManagers,
   legacyFilingVatGroups,
@@ -57,7 +58,7 @@ import {
   totalsForStoredDocument,
 } from "../services/invoice-posting.service";
 import { lockPeriodPolicy } from "../services/period-lock.service";
-import { localDateSql } from "../reporting/settlement";
+import { liveReceiptSql, localDateSql } from "../reporting/settlement";
 import { invoiceWrittenOffFils } from "../services/invoice-payment.service";
 import { onDomainEvent } from "../platform/domain-events";
 import { createLogger } from "../config/logger";
@@ -65,6 +66,7 @@ import { has, provide } from "../platform/service-registry";
 import { normaliseEmirate, toBaseFils } from "./vat-boxes";
 import { loadVatCompany, returnAdjustmentDelta, type ReturnAdjustmentKind } from "./vat-engine";
 import { appliedReceiptAmountSql, salesTaxPointSql } from "./sales-tax-point";
+import { BAD_DEBT_RECOVERY_IN_LEDGER_SQL } from "./bad-debt-recovery-sql";
 import { assertAlignedPeriod } from "./vat-periods";
 import { attributeDatesToReturns, type ReturnAttribution } from "./vat-return-attribution";
 
@@ -462,11 +464,8 @@ export async function listBadDebtReliefClaimsDetailed(companyId: string) {
             c.journal_entry_id, c.reversal_entry_id, c.reversed_at::text AS reversed_at,
             c.reversal_reason, c.notes, c.created_by, c.created_at, c.updated_at,
             i.number AS invoice_number, i.customer_name,
-            -- same test as collectBadDebtRelief: a ledger entry (not reversed_at) carries the add-back
-            (split_part(last.idempotency_key, ':', 3) = 'recover'
-              OR (last.reversed_entry_id = c.journal_entry_id AND EXISTS (
-                SELECT 1 FROM journal_lines jl WHERE jl.entry_id = last.id AND jl.system_vat
-              ))) AS recovery_in_ledger
+            -- same test as collectBadDebtRelief (one shared fragment): a ledger entry (not reversed_at) carries the add-back
+            ${BAD_DEBT_RECOVERY_IN_LEDGER_SQL} AS recovery_in_ledger
        FROM bad_debt_relief_claims c
        -- LEFT: list the claim even if its invoice row is gone; the add-back query below uses the engine's INNER JOIN
        LEFT JOIN invoices i ON i.id = c.invoice_id AND i.company_id = c.company_id
@@ -685,7 +684,7 @@ async function reconcileReceiptRecoveries(
             AND je.status = 'posted' AND je.reversed_by_entry_id IS NULL
        ) posted ON true
       WHERE sp.invoice_id = $1 AND sp.company_id = $2 AND c.id = $3
-        AND sp.method NOT IN ('write_off', 'write_off_reinstatement') AND ($5::boolean IS FALSE OR sp.created_at > c.created_at)
+        AND sp.method NOT IN ('write_off', 'write_off_reinstatement') AND ${liveReceiptSql("sp")} AND ($5::boolean IS FALSE OR sp.created_at > c.created_at)
       ORDER BY sp.created_at, sp.id`,
     [claim.invoiceId, claim.companyId, claim.id, BAD_DEBT_SOURCE, ordered]
   );
@@ -868,7 +867,7 @@ async function legacyRecoveryForReceipt(
        JOIN invoice_payments sp ON sp.invoice_id = $2 AND sp.company_id = je.company_id
       WHERE je.company_id = $1 AND je.id = $3 AND je.source = $4 AND je.source_id = $5
         AND je.reversed_entry_id = $6 AND je.status = 'posted'
-        AND sp.method NOT IN ('write_off', 'write_off_reinstatement') AND ${appliedReceiptAmountSql("sp")} > 0
+        AND sp.method NOT IN ('write_off', 'write_off_reinstatement') AND ${liveReceiptSql("sp")} AND ${appliedReceiptAmountSql("sp")} > 0
         AND ${localDateSql("sp.date")} <= ${localDateSql("je.date")}
         AND sp.created_at <= COALESCE(je.posted_at, je.created_at)
         AND NOT EXISTS (
@@ -880,6 +879,7 @@ async function legacyRecoveryForReceipt(
              AND NOT EXISTS (
                SELECT 1 FROM invoice_payments surviving
                 WHERE surviving.company_id = cash.company_id AND surviving.journal_entry_id = cash.id
+                  AND ${liveReceiptSql("surviving")}
              )
         )
       LIMIT 2`,
@@ -899,6 +899,32 @@ async function legacyRecoveryForReceipt(
   return row.id === paymentId ? { date: row.date, vatFils: Number(row.vat_fils) } : null;
 }
 
+/**
+ * A concrete open day for undoing a recovery whose receipt's GL reversal already exists: the later
+ * of the GL reversal day (`floor`) and the entry's own date, moved past any filed VAT period
+ * (`openRecoveryDate`; an unverified group counts as filed and is refused there), and, when that
+ * day is in a locked period, today (the kernel's undated rule for locks, which it does not
+ * apply to filed periods).
+ */
+async function openReversalDay(tx: LedgerTx, companyId: string, floor: string, ownDate: string) {
+  const today = uaeToday(new Date());
+  const open = await openRecoveryDate(tx, companyId, floor > ownDate ? floor : ownDate);
+  if (open <= today && !(await getEffectiveLock(companyId, open, tx))) return open;
+  const fallback = await openRecoveryDate(tx, companyId, today);
+  // A VAT return filed early (covering today), a future day or a hard lock leaves no day to post
+  // on, and the kernel would refuse later with a generic error. A soft lock is returned as is: the
+  // kernel accepts it from a close-role user who gives a reason (403 PERIOD_SOFT_LOCKED otherwise).
+  if (fallback > today || (await getEffectiveLock(companyId, fallback, tx))?.lockType === "hard") {
+    throw new DomainError(
+      "RELIEF_UNDO_NO_OPEN_DAY",
+      409,
+      { date: fallback },
+      "This payment cannot be reversed yet: its VAT relief adjustment must be posted today, and today is in a filed VAT return or a locked period. Reverse it once that period is reopened or has ended."
+    );
+  }
+  return fallback;
+}
+
 /** Undo and reconcile VAT in the transaction that removes the receipt. */
 export async function undoReliefRecoveryOnPayment(input: {
   companyId: string;
@@ -907,6 +933,13 @@ export async function undoReliefRecoveryOnPayment(input: {
   actorId: string;
   reason: string;
   date?: string | null;
+  /**
+   * Day of a GL reversal that already exists (undated void). Each recovery is undone on the later
+   * of this day and its own date, moved to an open day when that is filed or locked
+   * (`openReversalDay`); reconcile postings use the same resolved day. Without it the kernel's
+   * undated rule applies.
+   */
+  reversalFloorDate?: string;
   paymentReversalDate: string;
   tx: LedgerTx;
 }) {
@@ -940,7 +973,8 @@ export async function undoReliefRecoveryOnPayment(input: {
       [paymentId, companyId, claim.id]
     );
     const { rows: recoveries } = await q.query(
-      `SELECT je.id, ROUND((jl.credit - jl.debit) * 100) AS vat_fils
+      `SELECT je.id, ROUND((jl.credit - jl.debit) * 100) AS vat_fils,
+              ${localDateSql("je.date")}::text AS date
          FROM journal_entries je JOIN journal_lines jl ON jl.entry_id = je.id AND jl.system_vat
         WHERE je.company_id = $1 AND je.source = $2 AND je.source_id = $3
           AND split_part(je.idempotency_key, ':', 3) = 'recover'
@@ -964,7 +998,11 @@ export async function undoReliefRecoveryOnPayment(input: {
     if (!manuallyClosed && claim !== claims[0]) throw badDebtRecoveryReviewRequired(claim.id);
 
     if (legacy) {
-      const date = input.date ?? legacy.date;
+      const date =
+        input.date ??
+        (input.reversalFloorDate
+          ? await openReversalDay(tx, companyId, input.reversalFloorDate, legacy.date)
+          : legacy.date);
       if (date < legacy.date) {
         throw new DomainError("REVERSAL_BEFORE_ORIGINAL", 422, { date, originalDate: legacy.date });
       }
@@ -984,7 +1022,16 @@ export async function undoReliefRecoveryOnPayment(input: {
     for (const recovery of recoveries) {
       const { reversal } = await reverseEntry(
         recovery.id,
-        { date: input.date, reason: input.reason, source: BAD_DEBT_SOURCE, sourceId: claim.id },
+        {
+          date:
+            input.date ??
+            (input.reversalFloorDate
+              ? await openReversalDay(tx, companyId, input.reversalFloorDate, recovery.date)
+              : undefined),
+          reason: input.reason,
+          source: BAD_DEBT_SOURCE,
+          sourceId: claim.id,
+        },
         { actorId, tx, companyId }
       );
       reversedFils += Number(recovery.vat_fils);
@@ -1006,7 +1053,9 @@ export async function undoReliefRecoveryOnPayment(input: {
     } else {
       await reconcileReceiptRecoveries(tx, claim, {
         paymentId,
-        reversalDate: input.paymentReversalDate,
+        reversalDate: input.reversalFloorDate
+          ? await openReversalDay(tx, companyId, input.reversalFloorDate, input.reversalFloorDate)
+          : input.paymentReversalDate,
         actorId,
       });
     }

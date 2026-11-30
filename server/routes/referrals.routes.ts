@@ -3,8 +3,24 @@ import { storage } from "../storage";
 import { authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { z } from "zod";
-import { notificationCopy } from "../../shared/server-copy";
 import { pq } from "../services/connectors/pq";
+import { strictBody } from "../http/strict-body";
+import { buildLimiter } from "../middleware/rateLimit";
+import { zText } from "../../shared/validators/primitives";
+import { generateReferralCode } from "../services/referral-code";
+import { notifyReferrer } from "../services/referral-signup";
+
+// T-029: track-signup writes rows and notifies a user, so it is throttled per user.
+const trackSignupLimiter = buildLimiter("referral-track-signup", {
+  windowMs: 60_000,
+  max: 10,
+  message: "Too many referral submissions. Please try again later.",
+});
+
+const trackSignupSchema = z.object({
+  code: zText(64, { min: 1 }),
+  source: zText(32).optional(),
+});
 
 export function registerReferralRoutes(app: Express) {
   const router = Router();
@@ -25,7 +41,7 @@ export function registerReferralRoutes(app: Express) {
 
       // Auto-generate referral code if not exists
       if (!referralCode) {
-        const code = `REF-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        const code = generateReferralCode();
         referralCode = await storage.createReferralCode({
           userId,
           code,
@@ -57,7 +73,7 @@ export function registerReferralRoutes(app: Express) {
         totalReferrals: referralCode?.totalReferrals || 0,
         successfulReferrals: referralCode?.successfulReferrals || 0,
         pendingReferrals: referrals.filter(
-          (r) => r.status === "pending" || r.status === "signed_up"
+          (r) => r.status === "pending" || r.status === "signed_up" || r.status === "unverified"
         ).length,
         totalRewardsEarned: referralCode?.totalRewardsEarned || 0,
         recentReferrals: referrals.slice(0, 10),
@@ -75,23 +91,19 @@ export function registerReferralRoutes(app: Express) {
       const referralCode = await storage.getReferralCodeByCode(code);
 
       if (!referralCode || !referralCode.isActive) {
-        return res
-          .status(404)
-          .json({
-            valid: false,
-            message: "Invalid or expired referral code",
-            code: "REFERRAL_CODE_INVALID",
-          });
+        return res.status(404).json({
+          valid: false,
+          message: "Invalid or expired referral code",
+          code: "REFERRAL_CODE_INVALID",
+        });
       }
 
       if (referralCode.expiresAt && new Date(referralCode.expiresAt) < new Date()) {
-        return res
-          .status(400)
-          .json({
-            valid: false,
-            message: "Referral code has expired",
-            code: "REFERRAL_CODE_EXPIRED",
-          });
+        return res.status(400).json({
+          valid: false,
+          message: "Referral code has expired",
+          code: "REFERRAL_CODE_EXPIRED",
+        });
       }
 
       res.json({
@@ -105,63 +117,45 @@ export function registerReferralRoutes(app: Express) {
   // Track referral signup
   router.post(
     "/track-signup",
+    trackSignupLimiter,
+    strictBody(trackSignupSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      // Validate input
-      const validationSchema = z.object({
-        code: z.string().min(1, "Referral code is required"),
-        refereeEmail: z.string().email("Invalid email address"),
-        source: z.string().optional(),
-      });
-
-      const validated = validationSchema.parse(req.body);
-      const { code, refereeEmail, source } = validated;
+      // The referee is always the caller: nobody can record a referral for another account.
+      const { code, source } = req.body as z.output<typeof trackSignupSchema>;
+      const userId = req.user!.id;
 
       const referralCode = await storage.getReferralCodeByCode(code);
-      if (!referralCode || !referralCode.isActive) {
+      if (
+        !referralCode ||
+        !referralCode.isActive ||
+        (referralCode.expiresAt && new Date(referralCode.expiresAt) < new Date())
+      ) {
         return res
           .status(400)
           .json({ message: "Invalid referral code", code: "REFERRAL_CODE_INVALID" });
       }
-      const self = await pq<{ email: string }>(`SELECT email FROM users WHERE id = $1`, [
-        referralCode.userId,
-      ]);
-      if (self.rows[0]?.email?.toLowerCase() === refereeEmail.toLowerCase()) {
+      if (referralCode.userId === userId) {
         return res
           .status(400)
           .json({ message: "You cannot refer yourself", code: "SELF_REFERRAL" });
       }
 
-      // Create referral record
-      const referral = await storage.createReferral({
+      // Idempotent per referee account. It counts (and the referrer is told) only once the
+      // caller's email is verified; the notification is best effort after the commit. The body
+      // is the same for a first call and a repeat, so it reveals nothing about earlier referrals.
+      const recorded = await storage.recordReferralSignup({
         referralCodeId: referralCode.id,
         referrerId: referralCode.userId,
-        refereeEmail,
-        status: "pending",
+        refereeId: userId,
         signupSource: source || "link",
-        referrerRewardStatus: "pending",
-        refereeRewardStatus: "pending",
-        referrerRewardAmount: referralCode.referrerRewardValue,
-        refereeRewardAmount: referralCode.refereeRewardValue,
+        referrerRewardAmount: referralCode.referrerRewardValue ?? null,
+        refereeRewardAmount: referralCode.refereeRewardValue ?? null,
       });
+      if (recorded?.created && recorded.referral.status === "pending") {
+        await notifyReferrer(referralCode.userId);
+      }
 
-      // Update referral code stats
-      await storage.updateReferralCode(referralCode.id, {
-        totalReferrals: (referralCode.totalReferrals || 0) + 1,
-      });
-
-      // Notify referrer
-      await storage.createNotification({
-        userId: referralCode.userId,
-        type: "referral",
-        ...notificationCopy(
-          "notification.referralSignup.title",
-          "notification.referralSignup.message"
-        ),
-        priority: "normal",
-        actionUrl: "/notifications",
-      });
-
-      res.json(referral);
+      res.json({ recorded: true });
     })
   );
 

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "playwright-core";
 
@@ -35,10 +37,7 @@ const editorialHeadings = {
   "/trust": ["Trust and security", "الثقة والأمان"],
 };
 const localizedHeadings = {
-  "": [
-    "Your books. Your VAT. Your e-invoices. Done.",
-    "دفاترك. ضريبتك. فواتيرك الإلكترونية. كلها منجزة.",
-  ],
+  "": ["From daily receipts to reviewed books.", "من الإيصالات اليومية إلى دفاتر مُراجعة."],
   "/product": [
     "Your books, invoices and VAT in one place",
     "دفاترك وفواتيرك وضريبة القيمة المضافة في مكان واحد",
@@ -177,6 +176,77 @@ async function checkEncodedPage(locale, encoded, canonical) {
   assert.equal((await page.request.head(encodedSeparator)).status(), 404, encodedSeparator);
 }
 
+// Check the shared gutters at the navigation and two-column hero breakpoints in both directions.
+async function checkHomeAlignment(locale) {
+  const screenshotDir = process.env.DESIGN_SCREENSHOT_DIR;
+  if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
+  for (const width of [320, 390, 768, 1190, 1191, 1200, 1440]) {
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
+    const layout = await page.evaluate(async () => {
+      await document.fonts.ready;
+      const rect = (selector) => document.querySelector(selector).getBoundingClientRect();
+      const header = rect(".phase-header-inner");
+      const controls = [
+        ...document.querySelectorAll(".phase-header-inner a, .phase-header-inner button"),
+      ]
+        .map((element) => element.getBoundingClientRect())
+        .filter((box) => box.width > 0 && box.height > 0)
+        .sort((a, b) => a.left - b.left);
+      const hero = rect(".mz-hero > .phase-wrap");
+      const footer = rect(".mz-foot-wrap");
+      const tabStrip = document.querySelector(".mz-tour-tabs");
+      const tabBounds = tabStrip.getBoundingClientRect();
+      const copy = rect(".mz-hero-copy");
+      const visual = rect(".mz-hero-visual");
+      const trial = rect('[data-testid="button-hero-start"]');
+      const sample = rect('.mz-hero a[href="/demo"]');
+      return {
+        headerFits: controls.every(
+          (box, index) =>
+            box.left >= header.left - 1 &&
+            box.right <= header.right + 1 &&
+            (index === 0 || box.left >= controls[index - 1].right - 1)
+        ),
+        gutterDelta: Math.max(
+          Math.abs(header.left - hero.left),
+          Math.abs(header.right - hero.right),
+          Math.abs(footer.left - hero.left),
+          Math.abs(footer.right - hero.right)
+        ),
+        footerGrid: getComputedStyle(document.querySelector(".mz-foot-wrap")).display === "grid",
+        tourFits: [...tabStrip.querySelectorAll('[role="tab"]')].every((tab) => {
+          const bounds = tab.getBoundingClientRect();
+          return bounds.left >= tabBounds.left - 1 && bounds.right <= tabBounds.right + 1;
+        }),
+        reflows: document.documentElement.scrollWidth <= window.innerWidth,
+        primaryActionsBottom: Math.max(trial.bottom, sample.bottom) + window.scrollY,
+        stacked: visual.top >= copy.bottom - 1,
+        sideBySide: visual.left >= copy.right - 1 || visual.right <= copy.left + 1,
+      };
+    });
+    const label = `${locale} homepage at ${width}px`;
+    assert.ok(layout.gutterDelta <= 1, `${label} gutters differ by ${layout.gutterDelta}px`);
+    assert.ok(layout.headerFits, `${label} has overlapping or clipped navigation controls`);
+    assert.ok(layout.reflows, `${label} overflows`);
+    if (width === 320) {
+      assert.ok(
+        layout.primaryActionsBottom <= 640,
+        `${label} hides a primary action below the fold`
+      );
+    }
+    assert.ok(layout.footerGrid, `${label} footer lost its grid`);
+    assert.ok(layout.tourFits, `${label} tour actions extend outside the tab strip`);
+    assert.ok(width >= 1200 ? layout.sideBySide : layout.stacked, `${label} hero layout`);
+    if (screenshotDir && [320, 390, 768, 1440].includes(width)) {
+      await page.screenshot({
+        path: join(screenshotDir, `home-${locale}-${width}.png`),
+        animations: "disabled",
+      });
+    }
+  }
+  await page.setViewportSize({ width: 320, height: 800 });
+}
+
 async function crawl(locale) {
   const prefix = `/${locale}`;
   const queue = new Set([prefix]);
@@ -187,6 +257,7 @@ async function crawl(locale) {
     const response = await page.goto(new URL(path, base).href);
     assert.equal(response?.status(), 200, path);
     await checkPage(page, locale, path);
+    if (path === prefix) await checkHomeAlignment(locale);
     if (path === `${prefix}/product/bank-reconciliation`) {
       const csv = translated(
         [
@@ -199,12 +270,25 @@ async function crawl(locale) {
     }
     if (path === `${prefix}/pricing`) {
       const prices = page.locator("#phase-main .mk-tier__price");
-      await prices.nth(2).waitFor();
+      await prices.nth(5).waitFor();
       const amounts = (await prices.allTextContents()).map(
         (text) =>
           text.replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).match(/\d+/)?.[0]
       );
-      assert.deepEqual(amounts, ["49", "129", "299"], `${path} monthly prices`);
+      // Card order: Starter, Professional, Enterprise, Practice (custom quote, no figure),
+      // Muhasib + Finance Team ("from" monthly), E-invoicing package (yearly). Hard-coded copy of
+      // the seeded defaults in shared/plan-price-defaults.ts (prices are runtime data and this
+      // plain .mjs cannot import the TS module); update both together.
+      assert.deepEqual(
+        amounts,
+        ["55", "95", "165", undefined, "499", "990"],
+        `${path} monthly prices (Practice is a custom quote with no number)`
+      );
+      assert.equal(
+        await page.locator('#phase-main [data-testid="price-quote-practice"]').count(),
+        1,
+        `${path} Practice shows the custom-quote card`
+      );
       await page
         .getByText(
           locale === "ar"

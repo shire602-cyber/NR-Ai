@@ -20,6 +20,11 @@ vi.mock("@/hooks/useDefaultCompany", () => ({
   useDefaultCompany: () => company.value,
 }));
 
+// Each test lazily imports a whole page (and its tab chunks) through Vite's transform; on a loaded
+// CI runner or shared machine the first import alone can pass the default 5s test timeout, which
+// then leaves the next tests with a half-mounted tree.
+vi.setConfig({ testTimeout: 30_000 });
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Reply = { status?: number; body: unknown } | "never";
@@ -96,6 +101,20 @@ async function mount(Component: ComponentType<any>, props: Record<string, unknow
     root.render(createElement(QueryClientProvider, { client }, createElement(Component, props)));
   });
   await flush();
+}
+
+/**
+ * Poll (inside act) until the condition holds. Lazy imports and Suspense retries settle on a
+ * later macrotask, so a fixed number of flushes is not enough when the suite runs under load.
+ */
+async function until(condition: () => boolean, what: string, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+  }
 }
 
 /** Refetch everything mounted, as a focus or reconnect would. */
@@ -302,7 +321,7 @@ describe("firm list read states", () => {
     const cancel = vi.spyOn(client, "cancelQueries");
     const invalidate = vi.spyOn(client, "invalidateQueries");
     await mount(Page);
-    await act(async () => byTestId("firm-role-s1")?.closest("div")?.click());
+    await clickButton(staff[0].name);
     await act(async () => document.querySelector<HTMLButtonElement>('[role="checkbox"]')?.click());
     await clickButton(t.en["pages.saveChanges"]);
 
@@ -537,6 +556,7 @@ describe("firm list read states", () => {
       await import("../../client/src/pages/firm/EmailIntakeCompletenessTab");
     });
     await flush();
+    await until(() => byTestId("select-completeness-client") !== null, "completeness form");
 
     const t = await catalog();
     expect(byTestId("select-completeness-client")?.getAttribute("aria-label")).toBe(
@@ -556,21 +576,23 @@ describe("firm list read states", () => {
       await mount(Page);
       await openTab("completeness");
       const error = () => byTestId("email-intake-completeness-error");
+      await until(() => error() !== null, "completeness load error");
       expect(error()?.textContent).toContain(t.en["emailIntake.completenessLoadFailed"]);
       await openTab("tasks");
-      expect(byTestId("email-task-boundary")).not.toBeNull();
+      await until(() => byTestId("email-task-boundary") !== null, "tasks tab");
       await openTab("senders");
-      expect(byTestId("button-add-sender")).not.toBeNull();
+      await until(() => byTestId("button-add-sender") !== null, "senders tab");
 
       await act(async () => useI18n.getState().setLocale("ar"));
       await openTab("completeness");
+      await until(() => error() !== null, "completeness load error (ar)");
       expect(error()?.textContent).toContain(t.ar["emailIntake.completenessLoadFailed"]);
       expect(error()?.querySelector("button")?.textContent).toBe(t.ar["components.errorRetry"]);
 
       vi.doUnmock(modulePath);
       await clickButton(t.ar["components.errorRetry"]);
+      await until(() => byTestId("select-completeness-client") !== null, "completeness form");
       expect(error()).toBeNull();
-      expect(byTestId("select-completeness-client")).not.toBeNull();
     } finally {
       vi.doUnmock(modulePath);
     }
@@ -592,17 +614,24 @@ describe("firm list read states", () => {
       await mount(Page);
       await openTab("completeness");
       const error = () => byTestId("email-intake-completeness-error");
+      await until(() => error() !== null, "completeness load error");
       expect(error()?.textContent).toContain(t.ar["emailIntake.completenessLoadFailed"]);
 
       await clickButton(t.ar["components.errorRetry"]);
+      await until(() => rejectImport.mock.calls.length >= 2, "second import attempt");
+      await until(() => error() !== null, "completeness load error after retry");
       expect(rejectImport).toHaveBeenCalledTimes(2);
       expect(error()?.textContent).toContain(t.ar["emailIntake.completenessLoadFailed"]);
 
       await openTab("tasks");
-      expect(byTestId("email-task-boundary")).not.toBeNull();
+      await until(() => byTestId("email-task-boundary") !== null, "tasks tab");
       await openTab("senders");
-      expect(byTestId("button-add-sender")).not.toBeNull();
+      await until(() => byTestId("button-add-sender") !== null, "senders tab");
       await openTab("completeness");
+      await until(
+        () => !!error()?.textContent?.includes(t.ar["emailIntake.completenessReload"]),
+        "reload action"
+      );
       expect(error()?.textContent).toContain(t.ar["emailIntake.completenessReload"]);
       expect(reload).not.toHaveBeenCalled();
       await clickButton(t.ar["emailIntake.completenessReload"]);

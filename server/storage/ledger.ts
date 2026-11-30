@@ -14,10 +14,20 @@ import {
   type JournalLine,
 } from "@shared/schema";
 import { db, type AppDatabase } from "../db";
-import { and, desc, eq, inArray, lt, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import type { BankCashCandidateEntry } from "./types";
 import { createJournalEntryCompat } from "../ledger/legacy";
 import { previewEntryNumber } from "../ledger/numbering";
 import { ReportDeliveryStorage } from "./report-delivery";
+
+/**
+ * One bind parameter for a whole list: a Postgres array literal, compared with `= ANY($n::type[])`.
+ * Drizzle's `inArray` binds each element separately and Postgres allows at most 65,535 binds.
+ * Elements are integers or uuids and the value is a bound parameter, never spliced into the SQL.
+ */
+function pgArrayLiteral(values: Array<string | number>): string {
+  return `{${values.join(",")}}`;
+}
 
 export class LedgerStorage extends ReportDeliveryStorage {
   // Accounts
@@ -364,30 +374,61 @@ export class LedgerStorage extends ReportDeliveryStorage {
     return await q;
   }
 
-  async getPostedJournalEntriesWithLines(
-    companyId: string
-  ): Promise<Array<{ entry: JournalEntry; lines: JournalLine[] }>> {
-    // Single JOIN replaces an N+1 (one query per entry to fetch lines).
+  /**
+   * T-120: bounded candidate pool for bank auto-reconcile. One row per (posted, live entry,
+   * account) whose net on one of `accountIds` is non-zero, has an absolute value in
+   * `absFils`, and which no active/pending bank match already claims. Aggregated in SQL, so the
+   * company's other entries and lines never reach Node. Net is integer fils (debit - credit).
+   */
+  async getBankCashCandidateEntries(
+    companyId: string,
+    accountIds: string[],
+    absFils: number[]
+  ): Promise<BankCashCandidateEntry[]> {
+    if (accountIds.length === 0 || absFils.length === 0) return [];
+    const net = sql<string>`SUM(ROUND(${journalLines.debit} * 100) - ROUND(${journalLines.credit} * 100))`;
     const rows = await db
       .select({
-        entry: journalEntries,
-        line: journalLines,
+        entryId: journalEntries.id,
+        accountId: journalLines.accountId,
+        date: journalEntries.date,
+        memo: journalEntries.memo,
+        entryNumber: journalEntries.entryNumber,
+        net: net.as("net"),
       })
       .from(journalEntries)
-      .leftJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
-      .where(and(eq(journalEntries.companyId, companyId), eq(journalEntries.status, "posted")));
-
-    const byId = new Map<string, { entry: JournalEntry; lines: JournalLine[] }>();
-    for (const row of rows) {
-      const entryId = row.entry.id;
-      let bucket = byId.get(entryId);
-      if (!bucket) {
-        bucket = { entry: row.entry, lines: [] };
-        byId.set(entryId, bucket);
-      }
-      if (row.line) bucket.lines.push(row.line);
-    }
-    return Array.from(byId.values());
+      .innerJoin(journalLines, eq(journalLines.entryId, journalEntries.id))
+      .where(
+        and(
+          eq(journalEntries.companyId, companyId),
+          eq(journalEntries.status, "posted"),
+          isNull(journalEntries.reversedByEntryId),
+          ne(journalEntries.entryKind, "reversal"),
+          sql`${journalLines.accountId} = ANY(${pgArrayLiteral(accountIds)}::uuid[])`,
+          sql`NOT EXISTS (SELECT 1 FROM bank_transaction_matches m
+                WHERE m.company_id = ${companyId} AND m.journal_entry_id = ${journalEntries.id}
+                  AND m.status IN ('active', 'pending'))`
+        )
+      )
+      .groupBy(
+        journalEntries.id,
+        journalLines.accountId,
+        journalEntries.date,
+        journalEntries.memo,
+        journalEntries.entryNumber
+      )
+      .having(
+        and(sql`${net} <> 0`, sql`ABS(${net})::bigint = ANY(${pgArrayLiteral(absFils)}::bigint[])`)
+      )
+      .orderBy(journalEntries.date, journalEntries.id, journalLines.accountId);
+    return rows.map((r) => ({
+      entryId: r.entryId,
+      accountId: r.accountId,
+      date: r.date,
+      memo: r.memo,
+      entryNumber: r.entryNumber,
+      netFils: Number(r.net),
+    }));
   }
 
   async createJournalEntry(

@@ -106,6 +106,8 @@ const AnalyticsHub = lazyWithReload(() => import("@/pages/AnalyticsHub"));
 const UserInvitations = lazyWithReload(() => import("@/pages/UserInvitations"));
 const ActivityLogs = lazyWithReload(() => import("@/pages/ActivityLogs"));
 const AdminDocuments = lazyWithReload(() => import("@/pages/AdminDocuments"));
+const AdminPricing = lazyWithReload(() => import("@/pages/AdminPricing"));
+const GrowthProspects = lazyWithReload(() => import("@/pages/admin/GrowthProspects"));
 
 const Payroll = lazyWithReload(() => import("@/pages/Payroll"));
 const FixedAssets = lazyWithReload(() => import("@/pages/FixedAssets"));
@@ -337,71 +339,74 @@ function ProtectedLayout({
     <SidebarProvider style={style as React.CSSProperties}>
       <SkipLink />
       <AppSurface />
-      <div className="app-canvas flex h-screen w-full bg-background">
+      <div className="app-canvas flex h-screen w-full min-w-0 bg-background supports-[height:100dvh]:h-dvh">
         <AppSidebar />
         <div className="flex flex-col flex-1 min-w-0">
-          <header
-            role="banner"
-            className="surface-glass sticky top-0 z-20 flex h-header shrink-0 items-center justify-between gap-4 px-3 md:px-gutter"
-          >
-            <div className="flex min-w-0 flex-1 items-center gap-2">
-              {/* Desktop: sidebar toggle. Mobile (CTO 8): brand mark + company name button
-                  that opens the company switcher; navigation lives in the bottom bar. */}
-              <SidebarTrigger
-                data-testid="button-sidebar-toggle"
-                aria-label={t["shell.toggleSidebar"]}
-                className="hidden text-muted-foreground hover:text-foreground md:inline-flex"
-              />
-              <Link
-                href="/dashboard"
-                aria-label={t.dashboard}
-                className="shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
-              >
-                <BrandMark size="sm" />
-              </Link>
-              <div className="min-w-0 flex-1 md:hidden">
-                <CompanySwitcher variant="compact" />
+          <header role="banner" className="surface-glass sticky top-0 z-20 shrink-0">
+            <div className="mx-auto flex min-h-header w-full max-w-[var(--content-max)] items-center justify-between gap-1 px-[var(--page-gutter)] sm:gap-4">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                {/* Desktop: sidebar toggle. Mobile (CTO 8): brand mark + company name button
+                    that opens the company switcher; navigation lives in the bottom bar. */}
+                <SidebarTrigger
+                  data-testid="button-sidebar-toggle"
+                  aria-label={t["shell.toggleSidebar"]}
+                  className="hidden text-muted-foreground hover:text-foreground md:inline-flex"
+                />
+                <button
+                  type="button"
+                  onClick={openCommandPalette}
+                  data-testid="button-command-palette"
+                  title={t["shell.searchAndCommands"]}
+                  aria-keyshortcuts="Control+K Meta+K"
+                  className="topbar-search ms-2 hidden h-10 min-w-0 w-40 items-center gap-2.5 rounded-lg border border-input bg-card/80 ps-4 pe-2.5 text-muted-foreground shadow-[var(--control-shadow)] transition-[border-color,color,box-shadow,width] duration-base ease-out hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:flex lg:w-64"
+                >
+                  <Search className="h-4 w-4 shrink-0" aria-hidden />
+                  <span className="flex-1 text-start text-small">{t["shell.search"]}</span>
+                  <kbd aria-hidden="true" className="kbd">
+                    ⌘K
+                  </kbd>
+                </button>
+                <Link
+                  href="/dashboard"
+                  aria-label={t.dashboard}
+                  className="shrink-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+                >
+                  <BrandMark size="sm" />
+                </Link>
+                <div className="min-w-0 flex-1 md:hidden">
+                  <CompanySwitcher variant="compact" />
+                </div>
               </div>
-            </div>
 
-            <div className="flex shrink-0 items-center gap-0.5 md:gap-2">
-              <button
-                type="button"
-                onClick={openCommandPalette}
-                data-testid="button-command-palette"
-                title={t["shell.searchAndCommands"]}
-                aria-keyshortcuts="Control+K Meta+K"
-                className="topbar-search me-2 hidden h-10 w-60 items-center gap-2.5 rounded-full border border-input bg-card/80 ps-4 pe-2.5 text-muted-foreground shadow-[var(--control-shadow)] transition-[border-color,color,box-shadow,width] duration-base ease-out hover:border-border-strong hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:flex lg:w-72"
-              >
-                <Search className="h-4 w-4 shrink-0" aria-hidden />
-                <span className="flex-1 text-start text-small">{t["shell.search"]}</span>
-                <kbd aria-hidden="true" className="kbd">
-                  ⌘K
-                </kbd>
-              </button>
-              <button
-                type="button"
-                onClick={openCommandPalette}
-                aria-label={t["shell.searchAndCommands"]}
-                className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors duration-fast hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
-              >
-                <Search className="h-4 w-4" aria-hidden />
-              </button>
-              <OfflineIndicator />
-              {/* On mobile the theme choice lives in the More sheet (CTO 8). */}
-              {/* Visible pause / play for decorative motion (also in the account menu). */}
-              <MotionToggle className="hidden md:inline-flex" />
-              <ThemeToggle className="hidden md:inline-flex" />
-              <NotificationBell />
-              {/* R3 (CTO 23): avatar menu with a persistent Help / talk-to-an-accountant entry. */}
-              <AccountMenu />
+              <div className="flex shrink-0 items-center gap-0.5 md:gap-2">
+                <button
+                  type="button"
+                  onClick={openCommandPalette}
+                  aria-label={t["shell.searchAndCommands"]}
+                  className="flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors duration-fast hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:hidden"
+                >
+                  <Search className="h-4 w-4" aria-hidden />
+                </button>
+                <OfflineIndicator />
+                {/* On mobile the theme choice lives in the More sheet (CTO 8). */}
+                {/* Visible pause / play for decorative motion (also in the account menu). */}
+                <MotionToggle className="hidden md:inline-flex" />
+                <ThemeToggle className="hidden md:inline-flex" />
+                <NotificationBell />
+                {/* R3 (CTO 23): avatar menu with a persistent Help / talk-to-an-accountant entry. */}
+                <AccountMenu />
+              </div>
             </div>
           </header>
           <FirmContextBanner />
           {trialNotice}
           <PlanLockBanner />
           <ReadOnlyForms />
-          <main id="main-content" tabIndex={-1} className="flex-1 overflow-auto focus:outline-none">
+          <main
+            id="main-content"
+            tabIndex={-1}
+            className="min-h-0 min-w-0 flex-1 overflow-auto focus:outline-none"
+          >
             <div className="page-container">
               <RouteGuard>
                 {/* Content fades in + 4 px once per route change: CSS only (`page-enter`, which
@@ -839,6 +844,8 @@ function Router() {
               {(params) => <RedirectTo to={`/firm/clients/${params.id}`} />}
             </Route>
             <Route path="/admin/documents" component={AdminDocuments} />
+            <Route path="/admin/pricing" component={AdminPricing} />
+            <Route path="/admin/growth" component={GrowthProspects} />
             <Route path="/admin/invitations" component={UserInvitations} />
             <Route path="/admin/import" component={ClientImport} />
             <Route path="/admin/activity-logs" component={ActivityLogs} />

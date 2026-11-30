@@ -6,6 +6,7 @@ import { CashBalance } from "@/components/ui/cash-balance";
 import { receivableCounts } from "./receivableCounts";
 import { formatMessage } from "@/lib/i18n";
 import { Link } from "wouter";
+import { formatDate } from "@/lib/format";
 import { KpiCard } from "./KpiCard";
 import type { DashboardModel } from "./useCustomerDashboardModel";
 
@@ -54,13 +55,15 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
                 </Button>
               }
             >
-              {formatMessage(t["dashboard.draftNotRevenueBody"], { count: draftCount })}
+              {formatMessage(t["dashboard.draftNotRevenueBody"], {
+                count: draftCount,
+              })}
             </Alert>
           );
         })()}
 
       <section className="space-y-stack" aria-labelledby="dashboard-kpi-heading">
-        <h2 id="dashboard-kpi-heading" className="sr-only">
+        <h2 id="dashboard-kpi-heading" className="text-h3 text-foreground">
           {tt["dashboard.performanceHeading"]}
         </h2>
         {/* ── Performance (selected period) ─────────────────────────────── */}
@@ -150,8 +153,18 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
             isLoading={statsLoading}
           />
         </div>
-
-        {/* ── Position (as of today) ─────────────────────────────────────── */}
+      </section>
+      <section className="space-y-stack" aria-labelledby="dashboard-position-heading">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="dashboard-position-heading" className="text-h3 text-foreground">
+            {tt["dashboard.positionHeading"]}
+          </h2>
+          {stats?.asOf && (
+            <time dateTime={stats.asOf} className="text-caption tabular-nums text-muted-foreground">
+              {formatDate(stats.asOf, m.locale)}
+            </time>
+          )}
+        </div>
         <div
           className="mobile-keep-cols grid grid-cols-2 gap-3 sm:gap-stack xl:grid-cols-4"
           data-testid="dashboard-drill-tiles"
@@ -193,15 +206,17 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
             hint={
               stats?.dpo == null
                 ? tt["dashboard.payablesHintNone"]
-                : formatMessage(tt["dashboard.payablesHint"], { days: stats.dpo.toFixed(1) })
+                : formatMessage(tt["dashboard.payablesHint"], {
+                    days: stats.dpo.toFixed(1),
+                  })
             }
             href={stats?.links.payables}
             testId="tile-payables"
             isLoading={statsLoading}
           />
           <KpiCard
-            label={tt["dashboard.kpiVatPayable"]}
-            value={<Money amount={stats?.vat.netPayable ?? 0} />}
+            label={tt["dashboard.kpiVatAccountBalance"]}
+            value={<Money amount={stats?.vat.vatAccountBalance ?? 0} />}
             hint={
               stats ? (
                 <span data-testid="tile-corporate-tax">

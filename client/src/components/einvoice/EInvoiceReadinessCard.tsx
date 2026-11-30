@@ -148,6 +148,30 @@ export function EInvoiceReadinessCard({
                 })}
               </ul>
             )}
+            {data.activation && data.activation.nextStep && (
+              <div
+                className="flex flex-wrap items-start justify-between gap-3 rounded-md border border-border bg-muted/40 p-3"
+                data-testid="einvoice-activation"
+                data-activation-state={data.activation.state}
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-small font-medium text-foreground">
+                    {t[`launchProof.activationTitle_${data.activation.state}`]}
+                  </p>
+                  <p className="text-caption text-muted-foreground">
+                    {t[`launchProof.activationBody_${data.activation.state}`]}
+                  </p>
+                </div>
+                <Link
+                  href={data.activation.fixHref}
+                  className="inline-flex shrink-0 items-center gap-1 text-small font-medium text-primary hover:underline"
+                  data-testid="einvoice-activation-cta"
+                >
+                  {t[`launchProof.activationCta_${data.activation.nextStep}`]}
+                  <ArrowRight aria-hidden className="h-3.5 w-3.5 rtl:rotate-180" />
+                </Link>
+              </div>
+            )}
             <p className="text-caption text-muted-foreground" data-testid="einvoice-readiness-tx">
               {data.transmission.enabled
                 ? formatMessage(t["launchProof.readinessTxOn"], {

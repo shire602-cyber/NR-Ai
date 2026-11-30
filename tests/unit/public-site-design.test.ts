@@ -161,11 +161,11 @@ describe("D1 public site", () => {
       await import("../../client/src/components/marketing/phase/PhaseSite");
     await act(async () => root.render(createElement(PhaseSite)));
     const h1 = container.querySelector("h1");
-    expect(h1?.textContent).toBe("Your books. Your VAT. Your e-invoices. Done.");
+    expect(h1?.textContent).toBe("From daily receipts to reviewed books.");
     expect(document.title).toContain(h1?.textContent);
     expect(
       document.head.querySelector('meta[name="description"]')?.getAttribute("content")
-    ).toContain("Bilingual tax invoices, AI receipt capture");
+    ).toContain("Capture receipts with AI, reconcile imported bank statements");
     // Primary CTAs keep their routes.
     const register = container.querySelector('[data-testid="button-hero-start"]');
     expect(register?.getAttribute("href")).toBe("/register?step=account");
@@ -222,7 +222,7 @@ describe("D1 public site", () => {
     window.history.replaceState(null, "", "/ar");
     try {
       await act(async () => root.render(createElement(PhaseRoot)));
-      const title = "دفاترك. ضريبتك. فواتيرك الإلكترونية. كلها منجزة.";
+      const title = "من الإيصالات اليومية إلى دفاتر مُراجعة.";
       expect(container.querySelector("h1")?.textContent).toBe(title);
       expect(document.title).toContain(title);
       expect(container.querySelector('.phase-site[lang="ar"][dir="rtl"]')).not.toBeNull();
@@ -489,8 +489,21 @@ describe("D1 public site", () => {
     for (const claim of UNSUPPORTED_CLAIMS) {
       expect(text, String(claim)).not.toMatch(claim);
     }
-    // WQ7: three paid plans, no Free plan card (the trial is of the top plan).
-    expect(container.querySelectorAll('[data-testid^="card-plan-"]').length).toBe(3);
+    // WQ7: no Free plan card (the trial is of the top plan). A1 adds the Practice, Managed and
+    // E-invoicing cards beside the three tier plans.
+    const cards = [...container.querySelectorAll('[data-testid^="card-plan-"]')].map((n) =>
+      n.getAttribute("data-testid")
+    );
+    expect(cards).not.toContain("card-plan-free");
+    expect(cards).toEqual(
+      expect.arrayContaining([
+        "card-plan-starter",
+        "card-plan-professional",
+        "card-plan-enterprise",
+        "card-plan-einvoice",
+      ])
+    );
+    expect(cards).toHaveLength(6);
     expect(container.querySelector('[data-testid="button-plan-enterprise"]')?.tagName).toBe("A");
   });
 

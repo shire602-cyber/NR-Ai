@@ -16,6 +16,8 @@ import {
   NR_FIRM_ID,
   accessibleClientCondition,
   canAccessFirmClient,
+  firmGrantCeiling,
+  firmGrantOutOfForce,
   hasFirmCreatedCompanyMembership,
   reconcileCompanyMembershipOrigin,
   lockFirmClientAccess,
@@ -31,7 +33,7 @@ import { and, eq, isNull, ne, sql } from "drizzle-orm";
 import { isScopedIdPair, scopedGet } from "../tenancy";
 import { UserStorage } from "./users";
 import type { CompanyMemberWithUser } from "./types";
-import { firmRoleHasPermission } from "@shared/access";
+import { capCompanyRoleAtLevel, firmRoleHasPermission } from "@shared/access";
 
 const companyMemberUserColumns = {
   id: users.id,
@@ -108,7 +110,8 @@ export class CompanyStorage extends UserStorage {
           eq(companyUsers.userId, userId),
           isNull(companies.deletedAt),
           // Portal customers are never company members (see PORTAL_USER_TYPE).
-          ne(users.userType, PORTAL_USER_TYPE)
+          ne(users.userType, PORTAL_USER_TYPE),
+          sql`not ${firmGrantOutOfForce()}`
         )
       );
 
@@ -121,7 +124,13 @@ export class CompanyStorage extends UserStorage {
       .select({ companyId: companyUsers.companyId, role: companyUsers.role })
       .from(companyUsers)
       .innerJoin(users, eq(users.id, companyUsers.userId))
-      .where(and(eq(companyUsers.userId, userId), ne(users.userType, PORTAL_USER_TYPE)));
+      .where(
+        and(
+          eq(companyUsers.userId, userId),
+          ne(users.userType, PORTAL_USER_TYPE),
+          sql`not ${firmGrantOutOfForce()}`
+        )
+      );
     const out: Record<string, string> = {};
     for (const r of rows) out[r.companyId] = r.role;
     return out;
@@ -145,21 +154,32 @@ export class CompanyStorage extends UserStorage {
     return companyUser;
   }
 
-  async getUserRole(companyId: string, userId: string): Promise<CompanyUser | undefined> {
+  async getUserRole(
+    companyId: string,
+    userId: string,
+    tx?: Pick<AppDatabase, "select">
+  ): Promise<CompanyUser | undefined> {
     // A `client_portal` user is a customer, never a member: a stray company_users row grants
     // nothing. This is the single choke point for hasCompanyAccess and the RBAC role lookup.
-    const [row] = await db
-      .select({ companyUser: companyUsers })
+    // With `tx` the read runs on the caller's transaction connection (never a second pool read).
+    const [row] = await (tx ?? db)
+      .select({ companyUser: companyUsers, ceiling: firmGrantCeiling() })
       .from(companyUsers)
       .innerJoin(users, eq(users.id, companyUsers.userId))
       .where(
         and(
           eq(companyUsers.companyId, companyId),
           eq(companyUsers.userId, userId),
-          ne(users.userType, PORTAL_USER_TYPE)
+          ne(users.userType, PORTAL_USER_TYPE),
+          // B1: a practice grant outside its link window is no membership at all.
+          sql`not ${firmGrantOutOfForce()}`
         )
       );
-    return row?.companyUser || undefined;
+    if (!row) return undefined;
+    // B1: never trust the stored role of a practice-created row; the link level is the ceiling.
+    return row.ceiling
+      ? { ...row.companyUser, role: capCompanyRoleAtLevel(row.companyUser.role, row.ceiling) }
+      : row.companyUser;
   }
 
   /**
@@ -173,14 +193,20 @@ export class CompanyStorage extends UserStorage {
     const [owner] = await db
       .select({ userId: companyUsers.userId })
       .from(companyUsers)
-      .where(and(eq(companyUsers.companyId, companyId), eq(companyUsers.role, "owner")))
+      .where(
+        and(
+          eq(companyUsers.companyId, companyId),
+          eq(companyUsers.role, "owner"),
+          sql`not ${firmGrantOutOfForce()}`
+        )
+      )
       .limit(1);
     if (owner?.userId) return owner.userId;
 
     const [anyMember] = await db
       .select({ userId: companyUsers.userId })
       .from(companyUsers)
-      .where(eq(companyUsers.companyId, companyId))
+      .where(and(eq(companyUsers.companyId, companyId), sql`not ${firmGrantOutOfForce()}`))
       .limit(1);
     if (anyMember?.userId) return anyMember.userId;
 
@@ -342,7 +368,7 @@ export class CompanyStorage extends UserStorage {
         .where(and(eq(companies.id, id), isNull(companies.deletedAt)));
       if (!active) return null;
       if (firmActor) {
-        const current = await resolveFirmContext({ id: firmActor.userId }, tx);
+        const current = await resolveFirmContext({ id: firmActor.userId }, tx, firmActor.firmId);
         if (
           active.companyType !== "client" ||
           current?.firmId !== firmActor.firmId ||

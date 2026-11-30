@@ -41,6 +41,8 @@ import {
 import { salesLinesSchema, zPaymentTerms } from "../../shared/validators/invoices";
 import { createDraftInvoice } from "../services/connectors/draft-documents";
 import { recordInvoicePayment } from "../services/invoice-payment.service";
+import { markPaymentReversals } from "../services/payment-reversal-markers";
+import { PAYMENT_REVERSAL_METHOD } from "../reporting/settlement";
 import { emitDomainEvent } from "../platform/domain-events";
 import { trialBalance, uaeToday } from "../reporting";
 import { buildOpenApiDocument, type OpenApiOperation } from "../services/connectors/openapi";
@@ -144,7 +146,8 @@ const OPERATIONS: OpenApiOperation[] = [
     summary: "List invoice payments",
     scope: "read:payments",
     query: listQuery,
-    responseDescription: "{ data: Payment[], limit, offset }",
+    responseDescription:
+      "{ data: Payment[], limit, offset }. A payment voided on another day than its own is kept (voided: true) and offset by a negative row with method payment_reversal and reversesPaymentId; sum amounts to net them.",
   },
   {
     method: "get",
@@ -355,7 +358,25 @@ export function registerPublicApiRoutes(app: Express) {
         .orderBy(desc(invoicePayments.createdAt))
         .limit(limit)
         .offset(offset);
-      res.json({ data, limit, offset });
+      // T-124: a reversal row can sit on another page than the payment it voids.
+      const { rows: reversals } = data.length
+        ? await pq<{ reference: string }>(
+            `SELECT reference FROM invoice_payments
+              WHERE company_id = $3 AND invoice_id = ANY($4::uuid[])
+                AND method = $1 AND reference = ANY($2::text[])`,
+            [
+              PAYMENT_REVERSAL_METHOD,
+              data.map((p) => p.id),
+              companyOf(req),
+              [...new Set(data.map((p) => p.invoiceId))],
+            ]
+          )
+        : { rows: [] };
+      res.json({
+        data: markPaymentReversals(data, new Set(reversals.map((r) => r.reference))),
+        limit,
+        offset,
+      });
     })
   );
 

@@ -12,7 +12,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { MARKETING_BRAND } from "../../shared/marketing-brand";
 import { PLAN_MONTHLY_PRICES, planPrice } from "../../shared/plans";
 import {
-  COMPARISON_ROWS,
+  comparisonRows,
   visibleColumns,
 } from "../../client/src/components/marketing/phase/home/comparison";
 import { COMPETITOR_PRICES } from "../../client/src/components/marketing/phase/home/competitor-prices";
@@ -51,8 +51,8 @@ describe("comparison config", () => {
   });
 
   it("reads Muhasib prices from shared/plans.ts", () => {
-    const entry = COMPARISON_ROWS.find((r) => r.id === "entry")!;
-    const top = COMPARISON_ROWS.find((r) => r.id === "top")!;
+    const entry = comparisonRows().find((r) => r.id === "entry")!;
+    const top = comparisonRows().find((r) => r.id === "top")!;
     const perMonthOnAnnual = (plan: "starter" | "enterprise") =>
       Math.round((planPrice(plan, "yearly") / 12) * 100) / 100;
     expect(entry.cells.muhasib.key).toBe("hxCmpPriceYearly");
@@ -64,18 +64,21 @@ describe("comparison config", () => {
       monthly: PLAN_MONTHLY_PRICES.enterprise,
       yearly: perMonthOnAnnual("enterprise"),
     });
-    // Plan prices are VAT-inclusive (shared/plans.ts), so they match the "includes 5% VAT" footnote.
-    expect([entry.cells.muhasib.vars?.yearly, top.cells.muhasib.vars?.yearly]).toEqual([39, 249]);
+    // Every price in the table is excluding VAT (shared/plans.ts and the vendors' list prices).
+    expect([entry.cells.muhasib.vars?.yearly, top.cells.muhasib.vars?.yearly]).toEqual([
+      perMonthOnAnnual("starter"),
+      perMonthOnAnnual("enterprise"),
+    ]);
   });
 
-  it("adds VAT to competitor list prices and carries a source on every competitor cell", () => {
-    const entry = COMPARISON_ROWS.find((r) => r.id === "entry")!;
-    expect(entry.cells.wafeq.vars).toEqual({ monthly: 72.45, yearly: 59.85 });
-    expect(entry.cells.zoho.vars).toEqual({ price: 63 });
-    const top = COMPARISON_ROWS.find((r) => r.id === "top")!;
-    expect(top.cells.wafeq.vars).toEqual({ monthly: 261.45, yearly: 210 });
-    expect(top.cells.zoho.vars).toEqual({ price: 294 });
-    for (const row of COMPARISON_ROWS) {
+  it("shows competitor list prices excluding VAT and carries a source on every competitor cell", () => {
+    const entry = comparisonRows().find((r) => r.id === "entry")!;
+    expect(entry.cells.wafeq.vars).toEqual({ monthly: 69, yearly: 57 });
+    expect(entry.cells.zoho.vars).toEqual({ price: 60 });
+    const top = comparisonRows().find((r) => r.id === "top")!;
+    expect(top.cells.wafeq.vars).toEqual({ monthly: 249, yearly: 200 });
+    expect(top.cells.zoho.vars).toEqual({ price: 280 });
+    for (const row of comparisonRows()) {
       for (const column of ["wafeq", "zoho"] as const) {
         expect(row.cells[column].source).toMatch(/^https:\/\//);
         expect(row.cells[column].checked).toBe("2026-11-24");
@@ -89,8 +92,8 @@ describe("comparison config", () => {
   });
 
   it("sources Wafeq bilingual invoices and the multi-client accountant workspace", () => {
-    const bilingual = COMPARISON_ROWS.find((r) => r.id === "bilingual")!;
-    const firm = COMPARISON_ROWS.find((r) => r.id === "firm")!;
+    const bilingual = comparisonRows().find((r) => r.id === "bilingual")!;
+    const firm = comparisonRows().find((r) => r.id === "firm")!;
     expect(bilingual.cells.wafeq.key).toBe("hxCmpYes");
     expect(bilingual.cells.wafeq.source).toBe("https://www.wafeq.com/en-ae/create-invoice-online");
     expect(bilingual.cells.wafeq.sourceLabelKey).toBe("hxCmpSrcWafeqInvoices");
@@ -139,9 +142,9 @@ describe("comparison render", () => {
     const table = container.querySelector("table")!;
     expect(table.querySelector("caption")?.textContent).toBeTruthy();
     expect(table.querySelectorAll("thead th[scope=col]")).toHaveLength(4);
-    expect(table.querySelectorAll("tbody th[scope=row]")).toHaveLength(COMPARISON_ROWS.length);
+    expect(table.querySelectorAll("tbody th[scope=row]")).toHaveLength(comparisonRows().length);
     const cells = [...table.querySelectorAll("tbody td")];
-    expect(cells).toHaveLength(COMPARISON_ROWS.length * 3);
+    expect(cells).toHaveLength(comparisonRows().length * 3);
     for (const cell of cells) {
       const text = cell.textContent!.trim();
       expect(text).not.toBe("");
@@ -160,10 +163,10 @@ describe("comparison render", () => {
       )} per month with annual billing`
     );
     expect(entry.querySelector('td[data-column="wafeq"]')?.textContent).toBe(
-      "AED 72.45 with monthly billing or AED 59.85 per month with annual billing"
+      "AED 69 with monthly billing or AED 57 per month with annual billing"
     );
     expect(entry.querySelector('td[data-column="zoho"]')?.textContent).toBe(
-      "Free plan or AED 63 per month with annual billing"
+      "Free plan or AED 60 per month with annual billing"
     );
     expect(table.querySelector('tr[data-row="top"] td[data-column="muhasib"]')?.textContent).toBe(
       `AED ${PLAN_MONTHLY_PRICES.enterprise} with monthly billing or AED ${money(
@@ -176,7 +179,7 @@ describe("comparison render", () => {
   it("renders the footnote, sources and compare links", async () => {
     await mount("en");
     const foot = container.querySelector('[data-testid="compare-footnote"]')!;
-    expect(foot.textContent).toContain("All prices shown include 5% UAE VAT.");
+    expect(foot.textContent).toContain("All prices shown exclude 5% UAE VAT.");
     expect(foot.textContent).toContain("trademarks of their owners");
     expect(foot.querySelector('a[href="https://www.wafeq.com/en-ae/pricing"]')).not.toBeNull();
     expect(foot.querySelector('a[href="https://www.zoho.com/ae/books/pricing/"]')).not.toBeNull();
@@ -259,13 +262,13 @@ describe("comparison render", () => {
       )} درهم شهريًا بالدفع السنوي`
     );
     expect(entry.querySelector('td[data-column="wafeq"]')?.textContent).toBe(
-      "72.45 درهم بالدفع الشهري أو 59.85 درهم شهريًا بالدفع السنوي"
+      "69 درهم بالدفع الشهري أو 57 درهم شهريًا بالدفع السنوي"
     );
     expect(entry.querySelector('td[data-column="zoho"]')?.textContent).toBe(
-      "باقة مجانية أو 63 درهم شهريًا بالدفع السنوي"
+      "باقة مجانية أو 60 درهم شهريًا بالدفع السنوي"
     );
     expect(container.querySelector('[data-testid="compare-footnote"]')?.textContent).toContain(
-      "جميع الأسعار المعروضة شاملة ضريبة القيمة المضافة في الإمارات بنسبة 5%."
+      "جميع الأسعار المعروضة غير شاملة ضريبة القيمة المضافة في الإمارات بنسبة 5%."
     );
     const arEinv = container.querySelector('tr[data-row="einvoicing"] td[data-column="zoho"]')!;
     expect(arEinv.textContent).toContain("أول 100 معاملة سنويًا. تتوفّر حزم إضافية مدفوعة.");

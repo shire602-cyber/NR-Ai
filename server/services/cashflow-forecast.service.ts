@@ -328,31 +328,32 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
     accountTotals(companyId, { to: today }),
     loadCompany(companyId),
   ]);
-  let vatNet = 0; // fils
+  let vatAccountBalanceFils = 0; // fils
   for (const a of accounts) {
     if (!/\bvat\b|value added/i.test(a.nameEn)) continue;
     const t = totals.get(a.id);
-    if (a.type === "liability") vatNet += naturalBalance("liability", t);
-    else if (a.type === "asset") vatNet -= naturalBalance("asset", t);
+    if (a.type === "liability") vatAccountBalanceFils += naturalBalance("liability", t);
+    else if (a.type === "asset") vatAccountBalanceFils -= naturalBalance("asset", t);
   }
   const calendar = await db.query(
     `SELECT id, event_type, description, ${localDate("event_date")} AS d, status,
             period_start::text AS period_start, period_end::text AS period_end
        FROM compliance_calendar
-      WHERE company_id = $1 AND status <> 'completed'
-        AND event_date::date BETWEEN $2::date AND $3::date`,
+      WHERE company_id = $1 AND status NOT IN ('completed', 'dismissed')
+        AND event_date::date BETWEEN $2::date AND $3::date
+      ORDER BY event_date, id`,
     [companyId, today, to]
   );
   const vatRows = calendar.rows.filter((r) => /vat/i.test(String(r.event_type)));
   const ctRows = calendar.rows.filter((r) => /corporate|\bct\b/i.test(String(r.event_type)));
 
-  if (vatNet > 0) {
-    if (vatRows.length > 0) {
+  if (vatRows.length > 0) {
+    if (vatAccountBalanceFils > 0) {
       const r = vatRows[0];
       out.push({
         kind: "vat",
         date: String(r.d),
-        amount: -aed(vatNet),
+        amount: -aed(vatAccountBalanceFils),
         // X4 (J3): a template sentence (localised in the UI), never the calendar's free text.
         description:
           r.period_start && r.period_end
@@ -361,21 +362,24 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
         sourceId: String(r.id),
         note: "Amount = current VAT payable balance in the ledger",
       });
-    } else {
-      const draft = await db.query(
-        `SELECT id, ${localDate("due_date")} AS d, box14_payable_tax
-           FROM vat_returns
-          WHERE company_id = $1 AND status = 'draft'
-          ORDER BY period_end DESC LIMIT 1`,
-        [companyId]
-      );
-      const r = draft.rows[0];
-      if (r && String(r.d) >= today && String(r.d) <= to) {
-        const amount = Number(r.box14_payable_tax) || aed(vatNet);
+    }
+  } else {
+    const draft = await db.query(
+      `SELECT id, ${localDate("due_date")} AS d, box14_payable_tax
+         FROM vat_returns
+        WHERE company_id = $1 AND status = 'draft'
+        ORDER BY period_end DESC LIMIT 1`,
+      [companyId]
+    );
+    const r = draft.rows[0];
+    if (r && String(r.d) >= today && String(r.d) <= to) {
+      // The draft return's own Box 14 (NOT NULL column): only a positive payable is a payment.
+      const box14 = Number(r.box14_payable_tax);
+      if (Number.isFinite(box14) && box14 > 0) {
         out.push({
           kind: "vat",
           date: String(r.d),
-          amount: -aed(fils(amount)),
+          amount: -aed(fils(box14)),
           description: "VAT return payment (latest draft return)",
           sourceId: String(r.id),
         });

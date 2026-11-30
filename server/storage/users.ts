@@ -66,7 +66,7 @@ async function settleTimerOnAdminDemotion(
       ctx.firmId === timer.firmId &&
       firmRoleHasPermission(ctx.role, "firm.time.track") &&
       (await canAccessFirmClient(ctx, timer.companyId, tx)) &&
-      (isAdmin || !(await firmMfaRequirement([timer.companyId], actor.id, tx)))
+      (isAdmin || !(await firmMfaRequirement([timer.companyId], actor, tx)))
     );
   }
   if (await canTrack(false)) return;
@@ -246,26 +246,33 @@ export class UserStorage {
       const [current] = await tx
         .select({
           id: users.id,
-          nonNrOwnedFirmId: firmMembers.firmId,
           firmRole: users.firmRole,
           isAdmin: users.isAdmin,
           userType: users.userType,
         })
         .from(users)
-        .leftJoin(
-          firmMembers,
-          and(
-            eq(firmMembers.userId, users.id),
-            eq(firmMembers.role, "firm_owner"),
-            ne(firmMembers.firmId, NR_FIRM_ID)
-          )
-        )
         .where(eq(users.id, id));
-      if (current?.nonNrOwnedFirmId && !isFirmRole(current.firmRole)) {
-        // Platform admins act for NR, so promotion removes this owner's access to their firm.
-        await lockFirmMembership(tx, current.nonNrOwnedFirmId);
-        if (!current.isAdmin && data.isAdmin) {
-          await requireFirmOwner(tx, current.nonNrOwnedFirmId, id);
+      // A person may own several practices (B1): every one of them keeps its owner invariant.
+      const ownedFirms = current
+        ? await tx
+            .select({ firmId: firmMembers.firmId })
+            .from(firmMembers)
+            .where(
+              and(
+                eq(firmMembers.userId, id),
+                eq(firmMembers.role, "firm_owner"),
+                ne(firmMembers.firmId, NR_FIRM_ID)
+              )
+            )
+            .orderBy(firmMembers.firmId)
+        : [];
+      if (ownedFirms.length && !isFirmRole(current.firmRole)) {
+        for (const { firmId } of ownedFirms) {
+          // Platform admins act for NR, so promotion removes this owner's access to their firm.
+          await lockFirmMembership(tx, firmId);
+          if (!current.isAdmin && data.isAdmin) {
+            await requireFirmOwner(tx, firmId, id);
+          }
         }
       }
       if (current?.isAdmin && data.isAdmin === false) {
@@ -306,25 +313,24 @@ export class UserStorage {
     await db.transaction(async (tx) => {
       await lockFirmTimerUser(tx, id);
       const [user] = await tx
-        .select({
-          firmRole: users.firmRole,
-          memberRole: firmMembers.role,
-          firmId: firmMembers.firmId,
-        })
+        .select({ firmRole: users.firmRole })
         .from(users)
-        .leftJoin(firmMembers, eq(firmMembers.userId, users.id))
         .where(eq(users.id, id))
         .limit(1);
       if (!user) return;
 
-      const ownedFirmId = isFirmRole(user.firmRole)
-        ? user.firmRole === "firm_owner"
-          ? NR_FIRM_ID
-          : null
-        : user.memberRole === "firm_owner"
-          ? user.firmId
-          : null;
-      if (ownedFirmId) {
+      const ownedFirmIds: string[] = [];
+      if (isFirmRole(user.firmRole)) {
+        if (user.firmRole === "firm_owner") ownedFirmIds.push(NR_FIRM_ID);
+      } else {
+        const owned = await tx
+          .select({ firmId: firmMembers.firmId })
+          .from(firmMembers)
+          .where(and(eq(firmMembers.userId, id), eq(firmMembers.role, "firm_owner")))
+          .orderBy(firmMembers.firmId);
+        ownedFirmIds.push(...owned.map((row) => row.firmId));
+      }
+      for (const ownedFirmId of ownedFirmIds) {
         await lockFirmMembership(tx, ownedFirmId);
         await requireFirmOwner(tx, ownedFirmId, id);
       }

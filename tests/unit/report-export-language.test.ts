@@ -52,6 +52,8 @@ const setLocale = (locale: ExportLocale) => useI18n.setState({ locale });
 
 /** Text the user typed: never translated, so it may stay Latin in an Arabic workbook. */
 const USER_DATA = new Set([
+  // Pre-localised by the report model (reportText); the export passes it through unchanged.
+  "Totals need a company group to translate currencies.",
   "Acme LLC",
   "Sales Desk",
   "Cash at Bank",
@@ -401,6 +403,13 @@ function allSheets(): ExportData[] {
           revenue: 10,
         },
       ],
+    }),
+    // Mixed base currencies: totals are withheld and the summary shows the notice instead.
+    ...prepareConsolidatedStatementsForExport({
+      periodLabel: "June 2026",
+      totalsTranslated: false,
+      totalsNotice: "Totals need a company group to translate currencies.",
+      rows: [],
     }),
     ...preparePlanningReportsForExport({
       budget: { name: "Annual budget 2026" },
@@ -795,5 +804,50 @@ describe("E1: the downloaded XLSX", () => {
     for (const sheet of wb.worksheets) expect(sheet.views[0]?.rightToLeft).toBeFalsy();
     expect(wb.worksheets[0].getRow(3).getCell(3).value).toBe(1000);
     expect(wb.worksheets[1].getRow(2).getCell(2).value).toBe("1 Jul – 30 Sep 2026");
+  });
+});
+
+describe("T-147: Sales by Product export with unconverted documents", () => {
+  const report = (unconvertedDocumentCount: number) => ({
+    productServiceRows: [
+      {
+        productService: "Laptop Pro",
+        invoiceCount: 3,
+        lineCount: 3,
+        quantity: 3,
+        amountAed: 1500,
+        vatAed: 75,
+        averageUnitPriceAed: 500,
+        supplyTypes: ["standard_rated"],
+      },
+    ],
+    productServiceTotals: { unconvertedDocumentCount },
+  });
+  const salesSheet = (sheets: ExportData[]) =>
+    sheets.find((s) => s.columns.some((c) => c.key === "productService"))!;
+
+  it("puts the excluded count in the label text, in the user's language, not in Invoices", async () => {
+    for (const locale of ["en", "ar"] as const) {
+      setLocale(locale);
+      const sheets = await localizeExportSheets(prepareInvoiceStatusForExport(report(2)));
+      const rows = salesSheet(sheets).rows as Array<Record<string, unknown>>;
+      expect(rows).toHaveLength(2);
+      const note = rows[1];
+      expect(String(note.productService)).toBe(
+        locale === "ar"
+          ? "جزئي: استُبعد 2 مستند(ات) بلا سعر صرف من هذا التقرير."
+          : "Partial: 2 document(s) without an exchange rate are excluded from this report."
+      );
+      expect(note.invoiceCount).toBeUndefined();
+      // The product row keeps its own invoice count.
+      expect(rows[0].invoiceCount).toBe(3);
+    }
+    setLocale("en");
+  });
+
+  it("adds no note row when no document was excluded", () => {
+    setLocale("en");
+    const rows = salesSheet(prepareInvoiceStatusForExport(report(0))).rows;
+    expect(rows).toHaveLength(1);
   });
 });

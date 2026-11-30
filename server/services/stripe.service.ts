@@ -1,10 +1,13 @@
+import { membershipInForceRaw } from "./firm/link-window";
 import {
   BILLING_CYCLES,
+  EINVOICE_LIMITS,
+  EINVOICE_PLAN_ID,
   NO_PLAN_LIMITS,
-  PAID_PLAN_IDS,
   PLAN_DEFINITIONS,
+  PRACTICE_LIMITS,
   isBillingCycle,
-  isPaidPlanId,
+  isCheckoutPlanId,
   type BillingCycle,
   type PlanLimits as SharedPlanLimits,
 } from "../../shared/plans";
@@ -18,6 +21,12 @@ import { recordEntityLostSafe, recordPaymentRefundedSafe } from "./growth/paymen
 import { pq } from "./connectors/pq";
 import { DomainError, errorMessage } from "../errors";
 import { enqueueEmail } from "../outbox";
+import {
+  PLAN_PRICE_MAP,
+  currentPrice,
+  planForStripePrice,
+  stripePriceIdFor,
+} from "./billing/plan-prices";
 
 const log = createLogger("stripe");
 
@@ -43,24 +52,40 @@ export function isStripeConfigured(): boolean {
   return !!getStripe();
 }
 
+/** The cycles a package is sold in: the E-invoicing package is yearly only. */
+export function checkoutCycles(planId: string): readonly BillingCycle[] {
+  return planId === EINVOICE_PLAN_ID ? ["yearly"] : BILLING_CYCLES;
+}
+
 /**
- * Stripe price ids per paid plan and cycle (shared/plans.ts ids and cycles), from
- * STRIPE_PRICE_<PLAN>_<CYCLE>. The Stripe prices must carry shared/plans.ts planPrice() amounts.
+ * Stripe price ids per package and cycle. The current ids come from the admin Pricing panel
+ * (plan_prices, via server/services/billing/plan-prices.ts, which also keeps every historical id
+ * for webhook mapping). PLAN_PRICE_MAP is only the environment default, STRIPE_PRICE_<PLAN>_<CYCLE>,
+ * used while a plan and cycle has no plan_prices row.
  */
-export const PLAN_PRICE_MAP: Record<
-  string,
-  Record<string, string | undefined>
-> = Object.fromEntries(
-  PAID_PLAN_IDS.map((id) => [
-    id,
-    Object.fromEntries(
-      BILLING_CYCLES.map((cycle) => [
-        cycle,
-        process.env[`STRIPE_PRICE_${id.toUpperCase()}_${cycle.toUpperCase()}`],
-      ])
-    ),
-  ])
-);
+export { PLAN_PRICE_MAP };
+
+/** Refuse checkout for a plan and cycle whose current price has no Stripe price id. */
+async function requireStripePriceId(planId: string, billingCycle: BillingCycle): Promise<string> {
+  const current = await currentPrice(planId, billingCycle);
+  const priceId = current ? current.stripePriceId : await stripePriceIdFor(planId, billingCycle);
+  if (!priceId || !isCheckoutPlanId(planId) || !checkoutCycles(planId).includes(billingCycle)) {
+    throw new DomainError(
+      "PLAN_PRICE_NO_STRIPE_ID",
+      422,
+      { planId, billingCycle },
+      `No Stripe price is set for ${planId} (${billingCycle}); an administrator must add it in Admin > Pricing.`
+    );
+  }
+  // A price an admin saved while Stripe was not configured is stored "not verified". It is checked
+  // against Stripe now, at first checkout (amount, currency, interval, tax behavior); a mismatch
+  // refuses the checkout (PLAN_PRICE_STRIPE_MISMATCH) until an administrator records a correct id.
+  if (current && current.source === "database" && !current.stripeVerified && getStripe()) {
+    const { verifyStripePrice } = await import("./billing/plan-price-admin");
+    await verifyStripePrice(priceId, current.amountFils, billingCycle);
+  }
+  return priceId;
+}
 
 interface PlanLimits {
   maxUsers: number;
@@ -88,16 +113,11 @@ function storedLimits(l: SharedPlanLimits): PlanLimits {
 
 const PLAN_LIMITS: Record<string, PlanLimits> = {
   free: storedLimits(NO_PLAN_LIMITS),
+  practice: storedLimits(PRACTICE_LIMITS),
+  managed: storedLimits(PRACTICE_LIMITS),
+  [EINVOICE_PLAN_ID]: storedLimits(EINVOICE_LIMITS),
   ...Object.fromEntries(PLAN_DEFINITIONS.map((p) => [p.id, storedLimits(p.limits)])),
 };
-
-function planForStripePrice(priceId: string | undefined) {
-  if (!priceId) return;
-  for (const planId of PAID_PLAN_IDS) {
-    const billingCycle = BILLING_CYCLES.find((cycle) => PLAN_PRICE_MAP[planId][cycle] === priceId);
-    if (billingCycle) return { planId, billingCycle };
-  }
-}
 
 function subscriptionPlanChangeFields(planId: string, billingCycle: BillingCycle) {
   const limits = PLAN_LIMITS[planId] || PLAN_LIMITS.free;
@@ -117,7 +137,7 @@ function subscriptionPlanChangeFields(planId: string, billingCycle: BillingCycle
 /** Seats billed: company members (min 1). Plans priced per seat set STRIPE_PER_SEAT=true. */
 export async function billableSeats(companyId: string): Promise<number> {
   const { rows } = await pq<{ n: string }>(
-    `SELECT count(*) AS n FROM company_users WHERE company_id = $1`,
+    `SELECT count(*) AS n FROM company_users cu WHERE company_id = $1 AND ${membershipInForceRaw("cu")}`,
     [companyId]
   );
   return Math.max(1, Number(rows[0]?.n ?? 1));
@@ -207,8 +227,7 @@ export async function createCheckoutSession(
   const stripeClient = getStripe();
   if (!stripeClient) throw new Error("Stripe not configured");
 
-  const priceId = PLAN_PRICE_MAP[planId]?.[billingCycle];
-  if (!priceId) throw new Error(`No Stripe price configured for ${planId} ${billingCycle}`);
+  const priceId = await requireStripePriceId(planId, billingCycle);
 
   // Get or create Stripe customer
   let subscription = await storage.getSubscription(companyId);
@@ -310,12 +329,20 @@ export async function changeSubscriptionPlan(
   const billingCycle = (change.billingCycle ?? subscription.billingCycle ?? "monthly") as
     | "monthly"
     | "yearly";
-  const priceId = PLAN_PRICE_MAP[planId]?.[billingCycle];
-  if (!priceId) throw new DomainError("NO_PRICE_FOR_PLAN", 422, { planId, billingCycle });
   const seats = change.seats ?? (perSeat() ? await billableSeats(companyId) : 1);
   const stripeSubscriptionId = subscription.stripeSubscriptionId;
   const sub = await stripeClient.subscriptions.retrieve(stripeSubscriptionId);
-  const itemId = sub.items.data[0]?.id;
+  const item = sub.items.data[0];
+  const itemId = item?.id;
+  // Existing subscribers keep their Stripe price (owner rule): a seats-only change, or one that
+  // names the plan and cycle they are already on, reuses the price on their subscription item,
+  // never today's price from the admin panel (which would move them with proration).
+  const samePlanAndCycle =
+    planId === subscription.planId && billingCycle === (subscription.billingCycle ?? "monthly");
+  const priceId =
+    samePlanAndCycle && item?.price?.id
+      ? item.price.id
+      : await requireStripePriceId(planId, billingCycle);
   await stripeClient.subscriptions.update(stripeSubscriptionId, {
     items: [{ id: itemId, price: priceId, quantity: seats }],
     proration_behavior: "create_prorations",
@@ -506,6 +533,7 @@ async function reconcileStripeCheckout(
   checkoutMetadata?: Stripe.Metadata | null
 ): Promise<CheckoutReconciliation> {
   // A webhook that arrives during this Stripe read waits for linking to commit.
+  let appliedEInvoice = false;
   const result = await storage.reconcileStripeSubscription<CheckoutReconciliation>(
     subscription,
     async (locked) => {
@@ -521,12 +549,16 @@ async function reconcileStripeCheckout(
       }
       const item = current.items?.data?.[0];
       // Checkout metadata can still describe the old price after a portal plan change.
-      const billedPlan = planForStripePrice(item?.price?.id);
+      const billedPlan = await planForStripePrice(item?.price?.id);
       const planId = billedPlan?.planId ?? (current.metadata?.planId || checkoutMetadata?.planId);
       const billingCycle =
         billedPlan?.billingCycle ??
         (current.metadata?.billingCycle || checkoutMetadata?.billingCycle);
-      const knownPlan = isPaidPlanId(planId) && isBillingCycle(billingCycle);
+      // The three plans (monthly or yearly) and the yearly-only E-invoicing package.
+      const knownPlan =
+        isCheckoutPlanId(planId) &&
+        isBillingCycle(billingCycle) &&
+        checkoutCycles(planId).includes(billingCycle);
       if (stripeSubscriptionClosed(current)) {
         return {
           result: "closed",
@@ -543,6 +575,7 @@ async function reconcileStripeCheckout(
         return { result: "unresolved" };
       }
 
+      appliedEInvoice = planId === EINVOICE_PLAN_ID;
       return {
         result: "applied",
         data: {
@@ -560,6 +593,15 @@ async function reconcileStripeCheckout(
       };
     }
   );
+  if (result === "applied" && appliedEInvoice) {
+    // The document safeguard counts subscription years from the real subscription start.
+    // Dynamic import: the allowance module reads the entitlement, which imports this file.
+    const { anchorEInvoiceSubscription } = await import("./billing/einvoice-allowance");
+    await anchorEInvoiceSubscription(subscription.companyId);
+  } else if (result === "applied") {
+    const { clearEInvoiceLastPlan } = await import("./billing/einvoice-allowance");
+    await clearEInvoiceLastPlan(subscription.companyId);
+  }
   return result ?? "unresolved";
 }
 
@@ -618,7 +660,7 @@ async function reconcileLinkedStripeSubscription(
 ) {
   // Serialize the Stripe read and local write so overlapping deliveries cannot
   // commit their results in reverse order.
-  return storage.reconcileStripeSubscription(subscription, async (locked) => {
+  const reconciled = await storage.reconcileStripeSubscription(subscription, async (locked) => {
     if (locked.stripeSubscriptionId !== stripeSubscriptionId) return { result: undefined };
 
     const current = await stripeClient.subscriptions.retrieve(stripeSubscriptionId);
@@ -630,7 +672,7 @@ async function reconcileLinkedStripeSubscription(
       return { result: undefined };
     }
     const item = current.items.data[0];
-    const plan = planForStripePrice(item?.price?.id);
+    const plan = await planForStripePrice(item?.price?.id);
     const seats = item?.quantity ?? locked.seatCount ?? 1;
     return {
       result: {
@@ -645,6 +687,16 @@ async function reconcileLinkedStripeSubscription(
       },
     };
   });
+  if (reconciled && isCheckoutPlanId(reconciled.planId)) {
+    // A1: keep "the last paid plan was the E-invoicing package" in step with the plan applied.
+    const allowance = await import("./billing/einvoice-allowance");
+    if (reconciled.planId === EINVOICE_PLAN_ID) {
+      await allowance.anchorEInvoiceSubscription(subscription.companyId);
+    } else {
+      await allowance.clearEInvoiceLastPlan(subscription.companyId);
+    }
+  }
+  return reconciled;
 }
 
 async function handleSubscriptionDeleted(sub: Stripe.Subscription): Promise<void> {
@@ -794,7 +846,10 @@ export async function recordPaidSubscriptionInvoice(invoice: {
       WHERE company_id = $1`,
     [sub.company_id]
   );
-  await recordReferralConversion(sub.company_id, { stripeInvoiceId: invoice.id });
+  // A zero-total invoice (trial start) is not a paid conversion.
+  if (invoice.total > 0) {
+    await recordReferralConversion(sub.company_id, { stripeInvoiceId: invoice.id });
+  }
   return { companyId: sub.company_id, invoiceNumber };
 }
 
@@ -930,6 +985,7 @@ async function handlePaymentFailed(invoice: Stripe.Invoice): Promise<void> {
 
 interface PendingReferral {
   id: string;
+  status: string;
   referral_code_id: string;
   referrer_id: string;
   referee_reward_amount: string | null;
@@ -937,20 +993,35 @@ interface PendingReferral {
   referee_reward_type: string | null;
 }
 
-async function pendingReferralForCompany(companyId: string): Promise<PendingReferral | null> {
+/**
+ * T-029: a referral is rewardable only if it was recorded before the company's first paid
+ * subscription invoice (`currentInvoiceId` is the invoice being processed and does not count
+ * as earlier). An existing paying customer who posts a code later therefore earns nothing.
+ */
+async function pendingReferralForCompany(
+  companyId: string,
+  currentInvoiceId: string | null = null
+): Promise<PendingReferral | null> {
   const { rows } = await pq<PendingReferral>(
-    `SELECT r.id, r.referral_code_id, r.referrer_id, r.referee_reward_amount, r.referrer_reward_amount,
+    `SELECT r.id, r.status, r.referral_code_id, r.referrer_id, r.referee_reward_amount, r.referrer_reward_amount,
             rc.referee_reward_type
        FROM referrals r
        JOIN referral_codes rc ON rc.id = r.referral_code_id
        JOIN company_users cu ON cu.company_id = $1 AND cu.role = 'owner'
        JOIN users u ON u.id = cu.user_id
-      WHERE r.status IN ('pending', 'signed_up', 'qualified')
-        AND (r.referee_id = u.id OR lower(r.referee_email) = lower(u.email))
+      WHERE (r.status IN ('pending', 'signed_up', 'qualified')
+             OR (r.status = 'unverified' AND u.email_verified = true))
+        AND (r.referee_id = u.id
+             OR (r.referee_id IS NULL AND lower(r.referee_email) = lower(u.email)))
         AND r.referrer_id <> u.id
         AND (r.expires_at IS NULL OR r.expires_at > now())
-      ORDER BY r.created_at ASC LIMIT 1`,
-    [companyId]
+        AND NOT EXISTS (
+          SELECT 1 FROM billing_documents bd
+           WHERE bd.company_id = $1 AND bd.kind = 'invoice' AND bd.status = 'paid'
+             AND COALESCE(bd.paid_at, bd.issued_at) <= r.created_at
+             AND ($2::text IS NULL OR bd.stripe_invoice_id IS DISTINCT FROM $2::text))
+      ORDER BY (r.referee_id IS NOT NULL) DESC, r.created_at ASC LIMIT 1`,
+    [companyId, currentInvoiceId]
   );
   return rows[0] ?? null;
 }
@@ -982,7 +1053,7 @@ export async function recordReferralConversion(
   companyId: string,
   opts: { stripeInvoiceId?: string | null } = {}
 ): Promise<{ referralId: string; credits: number } | null> {
-  const referral = await pendingReferralForCompany(companyId);
+  const referral = await pendingReferralForCompany(companyId, opts.stripeInvoiceId ?? null);
   if (!referral) return null;
   const stripeClient = getStripe();
   const { rows: owner } = await pq<{ user_id: string }>(
@@ -1068,11 +1139,13 @@ export async function recordReferralConversion(
       WHERE id = $1`,
     [referral.id, owner[0]?.user_id ?? null]
   );
+  // An `unverified` row was never counted in total_referrals; count it now so successful <= total.
   await pq(
     `UPDATE referral_codes SET successful_referrals = successful_referrals + 1,
+            total_referrals = total_referrals + $3,
             total_rewards_earned = total_rewards_earned + $2
       WHERE id = $1`,
-    [referral.referral_code_id, referrerFils / 100]
+    [referral.referral_code_id, referrerFils / 100, referral.status === "unverified" ? 1 : 0]
   );
   return { referralId: referral.id, credits };
 }

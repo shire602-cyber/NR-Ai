@@ -862,6 +862,7 @@
   "reportCenter.text.consSingle": "تجميع لكيان واحد",
   "reportCenter.text.consReady": "جاهز للحزمة",
   "reportCenter.text.consIncluded": "مضمّنة",
+  "reportCenter.text.consTotalsNeedGroup": "تحتاج الإجماليات إلى مجموعة شركات لتحويل العملات.",
   "reportCenter.text.consFxReview": "مراجعة العملة الأجنبية",
   "reportCenter.text.consAllPosted": "كل الحركات المرحّلة",
   "reportCenter.text.topShare": "{share}% حصة الأعلى",
@@ -977,6 +978,8 @@
   "reportCenter.text.unknownAccount": "حساب غير معروف",
   "reportCenter.text.ctRate": "نسبة الضريبة المحتسبة {rate}%",
   "reportCenter.text.creditLinePrefix": "[إشعار دائن]",
+  "reportCenter.text.unallocatedCredits": "إشعارات دائنة غير موزعة",
+  "reportCenter.text.unconvertedDocuments": "جزئي: استُبعد {count} مستند(ات) بلا سعر صرف من هذا التقرير.",
   "reportCenter.downloadPdfArabic": "PDF (العربية)",
   "reportCenter.downloadPdfEnglish": "PDF (الإنجليزية)",
   "reportCenter.sheetsNotConnected": "خدمة Google Sheets غير متصلة. اربطها من صفحة التكاملات.",
@@ -1002,5 +1005,9 @@
   "reportCenter.partyStatementLoading": "جارٍ تحميل كشف الحساب",
   "reportCenter.partyStatementOpening": "الرصيد الافتتاحي",
   "reportCenter.partyStatementClosing": "الرصيد الختامي",
-  "reportCenter.balanceReportsFileName": "تقارير الأرصدة"
+  "reportCenter.balanceReportsFileName": "تقارير الأرصدة",
+  "reportCenter.ledgerCap.notice": "يغطي هذا العرض أحدث {count} قيد يومية فقط. لا تشمل الإجماليات وعدد القيود ونشاط الحسابات أدناه القيود الأقدم.",
+  "reportCenter.ledgerCap.export": "استخدم التصدير إلى Excel أو تنزيل دفتر الأستاذ العام للحصول على دفتر الأستاذ الكامل.",
+  "reportCenter.ledgerCap.kpi": "أحدث {count} قيد فقط",
+  "reportCenter.basisCaptionPrefix": "الأساس:"
 }

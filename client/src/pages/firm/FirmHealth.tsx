@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -45,8 +45,9 @@ interface ClientHealth {
     status: VatStatus;
   };
   arHealth: {
-    totalOutstanding: number;
-    overdueAmount: number;
+    /** AED; null when the client's books have no rate to AED (unknown, not 0). */
+    totalOutstanding: number | null;
+    overdueAmount: number | null;
     overdueCount: number;
     status: HealthStatus;
   };
@@ -236,7 +237,14 @@ export default function FirmHealth() {
     } else if (sortField === "name") {
       cmp = a.companyName.localeCompare(b.companyName);
     } else if (sortField === "ar") {
-      cmp = a.arHealth.totalOutstanding - b.arHealth.totalOutstanding;
+      // Unknown (null) sorts last in both directions.
+      const av = a.arHealth.totalOutstanding;
+      const bv = b.arHealth.totalOutstanding;
+      if (av === null || bv === null) {
+        if (av === bv) return 0;
+        return av === null ? 1 : -1;
+      }
+      cmp = av - bv;
     } else if (sortField === "vat") {
       cmp = VAT_ORDER[a.vatStatus.status] - VAT_ORDER[b.vatStatus.status];
     }
@@ -514,10 +522,10 @@ export default function FirmHealth() {
           ) : (
             <div className="space-y-2">
               {deadlines.map((dl, idx) => (
-                <div
+                <Link
                   key={`${dl.companyId}-${dl.type}-${idx}`}
-                  className="flex items-center justify-between p-3 rounded-lg border hover:bg-muted/40 cursor-pointer transition-colors"
-                  onClick={() => navigate(`/firm/clients/${dl.companyId}`)}
+                  className="flex items-center justify-between p-3 rounded-lg border hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+                  href={`/firm/clients/${dl.companyId}`}
                 >
                   <div className="flex items-center gap-3">
                     <TrafficDot status={dl.status} />
@@ -534,7 +542,7 @@ export default function FirmHealth() {
                     </span>
                     <DeadlineBadge status={dl.status} daysTilDue={dl.daysTilDue} />
                   </div>
-                </div>
+                </Link>
               ))}
             </div>
           )}

@@ -22,7 +22,6 @@ import {
   InventoryMovementReportRow,
   InventoryProductReportRow,
   InvoiceReportRow,
-  JournalEntryReportRow,
   MonthEndCloseStatusReport,
   OverdueResponse,
   PayrollRunReportRow,
@@ -52,6 +51,7 @@ import {
   useServerConsolidatedStatements,
 } from "../groupConsolidationQueries";
 import { useMemo } from "react";
+import { EMPTY_JOURNAL_ENTRIES, fetchJournalPage, type JournalPage } from "../model/journalPage";
 import { useQuery } from "@tanstack/react-query";
 import type { ReportsWorkspaceStateState } from "./useReportsWorkspaceState";
 
@@ -723,10 +723,14 @@ export function useReportsDataQueries({
       enabled: shouldLoadReportData("payroll-summary", "wps-sif-summary"),
     }
   );
-  const { data: journalEntries = [], isLoading: journalLoading, isError: journalEntriesIsError, refetch: journalEntriesRefetch } = useQuery<
-    JournalEntryReportRow[]
+  // The journal endpoint returns at most 1000 entries and signals more with `X-Next-Cursor`. A
+  // separate key keeps the `{ entries, hasMore }` shape away from the plain-array journal queries.
+  const { data: journalPage, isLoading: journalLoading, isError: journalEntriesIsError, refetch: journalEntriesRefetch } = useQuery<
+    JournalPage
   >({
-    queryKey: ["/api/companies", selectedCompanyId, "journal"],
+    queryKey: ["/api/companies", selectedCompanyId, "journal", "report-ledger"],
+    queryFn: ({ signal }) =>
+      fetchJournalPage(apiRequest, `/api/companies/${selectedCompanyId}/journal`, signal),
     ...reportQueryOptions,
     enabled: shouldLoadReportData(
       "general-ledger",
@@ -737,6 +741,8 @@ export function useReportsDataQueries({
       "audit-trail"
     ),
   });
+  const journalEntries = journalPage?.entries ?? EMPTY_JOURNAL_ENTRIES;
+  const journalHasMore = journalPage?.hasMore ?? false;
   const { data: monthEndCloseStatus, isLoading: monthEndCloseLoading, isError: monthEndCloseIsError, refetch: monthEndCloseRefetch } =
     useQuery<MonthEndCloseStatusReport>({
       queryKey: ["/api/companies", selectedCompanyId, "month-end", "checklist", monthEndPeriod],
@@ -959,6 +965,7 @@ export function useReportsDataQueries({
     payrollRuns,
     payrollRunsLoading,
     journalEntries,
+    journalHasMore,
     journalLoading,
     monthEndCloseStatus,
     monthEndCloseLoading,

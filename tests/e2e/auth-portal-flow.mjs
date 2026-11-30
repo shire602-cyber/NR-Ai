@@ -21,7 +21,8 @@
  *     at DOMContentLoaded, first paint and first contentful paint and on every DOM change (no
  *     left-to-right flash), and in Arabic no English text is visible at any of those moments;
  *   - login: e-mail is the saved `username`, password `current-password`; reset: `new-password`;
- *   - pricing: the Enterprise mailto subject follows the language, address unchanged;
+ *   - pricing: the contact-plan mailto subjects (Enterprise, Practice, Finance Team, E-invoicing)
+ *     equal the language's set, Arabic has no Latin plan words, address unchanged;
  *   - client portal: the light root (no signed-in app, motion or socket; JS under 330 KB),
  *     one h1, the invoice PDF downloads, a refused PDF shows a localized message.
  *
@@ -32,8 +33,10 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { chromium, devices, request } from "playwright-core";
+import { chromium, devices } from "playwright-core";
+import pg from "pg";
 import { classifyLines } from "./lib/latin-text.mjs";
+import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { readPortalInviteMail } from "./lib/portal-invite-mail.mjs";
 import { dubaiIso } from "../helpers/dates.mjs";
 
@@ -142,6 +145,16 @@ async function seed() {
   if (sent.status >= 300)
     throw new Error(`send failed: ${sent.status} ${JSON.stringify(sent.json)}`);
 
+  // Portal invites need a verified inviter; a disposable database has no mailbox to click.
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required to verify the inviter");
+  const db = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await db.connect();
+  try {
+    await db.query("UPDATE users SET email_verified = true WHERE email = $1", [owner]);
+  } finally {
+    await db.end();
+  }
+
   const member = `client+${RUN}@example.com`;
   const invited = await api(
     "POST",
@@ -155,24 +168,29 @@ async function seed() {
     );
   }
   const mail = await readPortalInviteMail(invited.json.invitation.id);
-  const guest = await request.newContext({ baseURL: BASE });
-  try {
-    const { csrfToken } = await (await guest.get("/api/csrf-token")).json();
-    const accepted = await guest.post("/api/portal-invitations/accept", {
-      headers: { "X-CSRF-Token": csrfToken },
-      data: {
-        token: mail.token,
-        email: member,
-        name: "Layla Al Hashimi",
-        password: PW,
-        acceptTerms: true,
-      },
-    });
-    if (!accepted.ok())
-      throw new Error(`Portal invitation acceptance failed: ${accepted.status()}`);
-  } finally {
-    await guest.dispose();
-  }
+  // The production server names its CSRF cookies "__Host-*" (Secure), which a Node cookie jar
+  // drops on plain http, so carry the cookies by hand.
+  const csrfRes = await fetch(BASE + "/api/csrf-token");
+  const { csrfToken } = await csrfRes.json();
+  const cookie = csrfRes.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
+  const accepted = await fetch(BASE + "/api/portal-invitations/accept", {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-CSRF-Token": csrfToken, cookie },
+    body: JSON.stringify({
+      token: mail.token,
+      email: member,
+      name: "Layla Al Hashimi",
+      password: PW,
+      acceptTerms: true,
+    }),
+  });
+  if (!accepted.ok)
+    throw new Error(
+      `Portal invitation acceptance failed: ${accepted.status} ${await accepted.text()}`
+    );
   return { member };
 }
 
@@ -222,9 +240,11 @@ async function openScreen(ctx, url, opts) {
   const requests = [];
   page.on("console", (m) => m.type() === "error" && errors.push(m.text().slice(0, 200)));
   page.on("pageerror", (e) => errors.push(`pageerror ${String(e).slice(0, 200)}`));
-  page.on("requestfailed", (r) =>
-    bad.push(`${r.url().replace(BASE, "")} ${r.failure()?.errorText}`)
-  );
+  page.on("requestfailed", (r) => {
+    // A request the page cancels on navigation or unmount is not an app failure.
+    if (isIgnorableRequestFailure(r.failure()?.errorText)) return;
+    bad.push(`${r.url().replace(BASE, "")} ${r.failure()?.errorText}`);
+  });
   page.on("response", (r) => {
     const u = r.url().replace(BASE, "");
     requests.push(u);
@@ -533,8 +553,8 @@ async function signedOutScreens(browser, viewport, lang, member) {
   });
   await noToken.page.close();
 
-  // Pricing: the Enterprise mailto subject follows the language.
-  const pricing = await openScreen(ctx, "/pricing", { ...base, name: "pricing" });
+  // Pricing: every contact-plan mailto subject follows the language.
+  const pricing = await openScreen(ctx, `/${lang}/pricing`, { ...base, name: "pricing" });
   const hrefs = await pricing.page.$$eval('a[href^="mailto:"]', (as) =>
     as.map((a) => a.getAttribute("href"))
   );
@@ -548,15 +568,38 @@ async function signedOutScreens(browser, viewport, lang, member) {
     "pricing: mailto address unchanged",
     subjects
   );
+  const EXPECTED_SUBJECTS =
+    lang === "ar"
+      ? [
+          "باقة المؤسسات من Muhasib.ai",
+          "باقة المكاتب المحاسبية من Muhasib.ai",
+          "باقة محاسب + الفريق المالي من Muhasib.ai",
+          "باقة الفوترة الإلكترونية من Muhasib.ai",
+        ]
+      : [
+          "Muhasib.ai Enterprise",
+          "Muhasib.ai Practice",
+          "Muhasib.ai Muhasib + Finance Team",
+          "Muhasib.ai E-invoicing",
+        ];
+  const actualSubjects = [...new Set(subjects.map((s) => s.subject))].sort();
   check(
-    subjects.every((s) =>
-      lang === "ar"
-        ? /المؤسسات/.test(s.subject) && !/Enterprise/.test(s.subject)
-        : s.subject === "Muhasib.ai Enterprise"
-    ),
-    "pricing: mailto subject follows the language",
-    subjects
+    JSON.stringify(actualSubjects) === JSON.stringify([...EXPECTED_SUBJECTS].sort()),
+    "pricing: mailto subjects equal the language's contact-plan set",
+    actualSubjects
   );
+  check(
+    actualSubjects.includes(EXPECTED_SUBJECTS[0]),
+    "pricing: Enterprise mailto subject present and follows the language",
+    actualSubjects
+  );
+  if (lang === "ar") {
+    check(
+      !actualSubjects.some((s) => /Enterprise|Practice|Finance Team|E-invoicing/.test(s)),
+      "pricing: Arabic mailto subjects have no Latin plan words",
+      actualSubjects
+    );
+  }
   await pricing.page.close();
   await ctx.close();
 }

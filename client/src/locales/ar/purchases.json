@@ -75,6 +75,7 @@
   "purchases.automation.switchHint": "تبقى الإيصالات الأخرى بانتظارك في قائمة الإيصالات.",
   "purchases.automation.threshold": "الثقة المطلوبة",
   "purchases.automation.thresholdHint": "كلما ارتفعت قلّ عدد الإيصالات التي تُرحّل تلقائيًا.",
+  "purchases.automation.managerOnly": "لا يستطيع تغيير هذه الإعدادات إلا من يدير إعدادات الشركة. اطلب ذلك من المالك أو المسؤول.",
   "purchases.automation.acceptance": "الاقتراحات التي قبلتها",
   "purchases.automation.acceptanceHint": "{accepted} من {reviewed} إيصالات تمت مراجعتها",
   "purchases.automation.pausedTitle": "الترحيل التلقائي متوقف مؤقتًا",

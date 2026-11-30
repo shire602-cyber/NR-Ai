@@ -1,7 +1,6 @@
 import { Suspense, lazy } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { Link } from "wouter";
-import { starterPrice } from "../content";
 import { trialSignupPath } from "../route-content";
 import type { SectionProps } from "./types";
 import { useMarketingText } from "./text";
@@ -31,8 +30,7 @@ export function Hero({ base, locale }: SectionProps) {
   // The h1, lead and CTA labels come from the statically imported marketingMeta catalog (the one
   // the server renders from), so a cold visit never swaps the server-rendered heading for an empty
   // one while the lazy marketing chunks load.
-  const copy = (key: Parameters<typeof metaText>[1]) =>
-    metaText(locale, key, { price: starterPrice });
+  const copy = (key: Parameters<typeof metaText>[1]) => metaText(locale, key);
   return (
     <section id="hero" data-testid="section-hero" className="mz-band mz-band--dark mz-hero">
       <div className="mz-hero-aurora" aria-hidden="true">
@@ -46,22 +44,22 @@ export function Hero({ base, locale }: SectionProps) {
           <h1 className="mz-display">{copy("hxHeroTitle")}</h1>
           <p className="mz-lead">{copy("hxHeroSub")}</p>
           <div className="mz-hero-cta">
-            <div className="mz-hero-primary">
-              <Link
-                className="phase-button phase-primary"
-                href={trialSignupPath}
-                data-testid="button-hero-start"
-              >
-                {copy("hxHeroCtaPrimary")} <ArrowUpRight aria-hidden="true" />
-              </Link>
-              <small>{copy("hxHeroCtaMicro")}</small>
-            </div>
-            <a className="phase-button phase-outline" href="#tour">
-              {copy("hxHeroCtaTour")}
-            </a>
-            <Link className="phase-textlink" href="/demo">
+            <Link
+              className="phase-button phase-primary"
+              href={trialSignupPath}
+              data-testid="button-hero-start"
+            >
+              {copy("hxHeroCtaPrimary")} <ArrowUpRight aria-hidden="true" />
+            </Link>
+            <Link className="phase-button phase-outline" href="/demo">
               {copy("hxHeroCtaSample")}
             </Link>
+          </div>
+          <div className="mz-hero-followup">
+            <small>{copy("hxHeroCtaMicro")}</small>
+            <a className="phase-textlink" href="#tour">
+              {copy("hxHeroCtaTour")}
+            </a>
             <Link
               className="phase-textlink"
               href={`${base}/book-demo`}

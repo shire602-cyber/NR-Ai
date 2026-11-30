@@ -10,6 +10,7 @@ import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -128,7 +129,7 @@ async function loadBill(req: Request) {
 
 async function assertCompanyAccess(req: Request, companyId: string) {
   const ok = await storage.hasCompanyAccess(req.user!.id, companyId);
-  if (!ok) throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+  if (!ok) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 }
 
 const todayIso = () => uaeToday();
@@ -554,9 +555,12 @@ export function registerBillPayRoutes(app: Express) {
              FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at`,
           [bill.id]
         );
-        const plan = await planBillJournal(updated, lines, {
-          vendorDefaultAccountId: vendorDefault,
-        });
+        const plan = await planBillJournal(
+          updated,
+          lines,
+          { vendorDefaultAccountId: vendorDefault },
+          tx
+        );
         const posted = await postBillJournal(tx, updated, plan, actor.id);
         return {
           reversalIds: reversals.map((r) => r.reversal.id),
@@ -1018,6 +1022,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/bills/payment-batch",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("payments.release"),
     strictBody(batchPaymentExportSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -1152,6 +1157,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/debit-notes",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("ledger.post", "documents.approve"),
     strictBody(debitNoteCreateSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -1174,6 +1180,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/debit-notes/:debitNoteId/apply",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("ledger.post", "documents.approve", "payments.release"),
     strictBody(applyCreditSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -1197,6 +1204,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/debit-notes/:debitNoteId/void",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("ledger.post"),
     strictBody(debitNoteVoidSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -1233,6 +1241,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/vendor-prepayments",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("payments.release"),
     strictBody(prepaymentCreateSchema),
     asyncHandler(async (req: Request, res: Response) => {
@@ -1260,6 +1269,7 @@ export function registerBillPayRoutes(app: Express) {
     "/api/companies/:companyId/vendor-prepayments/:prepaymentId/apply",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requirePermission("payments.release"),
     strictBody(applyCreditSchema),
     asyncHandler(async (req: Request, res: Response) => {

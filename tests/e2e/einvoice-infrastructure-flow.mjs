@@ -22,6 +22,7 @@ import {
   companyCredentialVariable,
   sealCompanyCredentials,
 } from "../../server/services/einvoice/providers/company-credentials.ts";
+import { isIgnorableRequestFailure } from "./lib/request-failure.mjs";
 import { apiClient, PASSWORD } from "./lib/sweep-personas.mjs";
 import { createRedisRestCertificate, startRedisRestFixture } from "../fixtures/redis-rest.mjs";
 import { dubaiIso } from "../helpers/dates.mjs";
@@ -579,9 +580,8 @@ function monitorBrowserFailures(page, failures) {
   page.on("requestfailed", (req) => {
     const path = new URL(req.url()).pathname;
     const error = req.failure()?.errorText;
-    // A full navigation cancels the prior page's speculative static preloads.
-    if (error === "net::ERR_ABORTED" && /^(\/assets\/|\/firm-assets\/|\/favicon\.png$)/.test(path))
-      return;
+    // A navigation cancels requests still in flight (static preloads and API calls alike).
+    if (isIgnorableRequestFailure(error)) return;
     failures.push(`${req.method()} ${path} ${error}`);
   });
   page.on("response", (res) => {

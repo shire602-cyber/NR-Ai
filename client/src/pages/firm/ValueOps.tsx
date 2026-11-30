@@ -71,11 +71,13 @@ interface ValueOpsClient {
     migrationReadiness: number;
   };
   money: {
-    revenue90d: number;
-    expenses90d: number;
-    net90d: number;
-    overdueAr: number;
-    openAr: number;
+    /** AED; null when the books have no rate to AED. */
+    revenue90d: number | null;
+    expenses90d: number | null;
+    net90d: number | null;
+    /** AED; null when the books have no rate to AED (unknown, shown as a dash). */
+    overdueAr: number | null;
+    openAr: number | null;
     vatPayable: number;
     nraMonthlyFee: number;
     nraServiceAr: number;
@@ -105,6 +107,8 @@ interface ValueOpsOpportunity {
   valueMetric: string;
   count: number;
   impactAed: number;
+  /** Clients left out of impactAed because their A/R has no rate to AED. */
+  unknownCount: number;
   topClient: string | null;
 }
 
@@ -116,7 +120,7 @@ interface ValueOpsAction {
   companyName: string;
   title: string;
   detail: string;
-  impactAed: number;
+  impactAed: number | null;
   href: string;
 }
 
@@ -143,6 +147,8 @@ interface ValueOpsDashboard {
   summary: {
     totalClients: number;
     cashAtRisk: number;
+    /** Clients left out of cashAtRisk because their A/R has no rate to AED. */
+    unknownArCount: number;
     penaltyRiskClients: number;
     auditPacksReady: number;
     closeReadyClients: number;
@@ -180,11 +186,11 @@ interface ClientCfoPack {
   company: { id: string; name: string; trn: string | null };
   period: { start: string; end: string };
   metrics: {
-    revenue: number;
-    expenses: number;
-    net: number;
-    openAr: number;
-    overdueAr: number;
+    revenue: number | null;
+    expenses: number | null;
+    net: number | null;
+    openAr: number | null;
+    overdueAr: number | null;
     vatPayable: number;
   };
   narrative: string[];
@@ -374,6 +380,11 @@ export default function ValueOps() {
         <StatCard
           label={t["firm.valueOpsCashAtRisk"]}
           value={<Money amount={data.summary.cashAtRisk} currency="AED" />}
+          hint={
+            data.summary.unknownArCount > 0
+              ? formatMessage(t["firmAr.partialNote"], { count: data.summary.unknownArCount })
+              : undefined
+          }
         />
         <StatCard
           label={t["firm.valueOpsPenaltyRiskClients"]}
@@ -443,6 +454,13 @@ export default function ValueOps() {
                         ) : (
                           "—"
                         )}
+                        {programme.unknownCount > 0 ? (
+                          <div className="text-xs text-muted-foreground">
+                            {formatMessage(t["firmAr.partialNote"], {
+                              count: programme.unknownCount,
+                            })}
+                          </div>
+                        ) : null}
                       </TableCell>
                       <TableCell className="text-muted-foreground">
                         {programme.topClient ? (
@@ -855,7 +873,7 @@ function CfoPackView({ pack, loading }: { pack?: ClientCfoPack; loading: boolean
       </div>
     );
 
-  const metric = (label: string, amount: number) => (
+  const metric = (label: string, amount: number | null) => (
     <div className="rounded-md border p-3">
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className="font-medium">

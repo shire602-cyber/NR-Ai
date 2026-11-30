@@ -26,6 +26,9 @@
   "firmCommandCenter.totalClients": "إجمالي العملاء",
   "firmCommandCenter.vatLiability": "التزام ضريبة القيمة المضافة",
   "firmCommandCenter.receiptsThisMonth": "إيصالات هذا الشهر",
+  "firmCommandCenter.revenueExVat": "الإيرادات (دون ضريبة القيمة المضافة)",
+  "firmCommandCenter.sortByRevenueExVat": "ترتيب حسب الإيرادات (دون ضريبة القيمة المضافة)",
+  "firmCommandCenter.revenueBasis": "الإيرادات هي الدخل المرحّل بالدرهم: مفوتر، صافٍ بعد الإشعارات الدائنة، ودون ضريبة القيمة المضافة.",
   "firmCommandCenter.searchClients": "ابحث عن العملاء...",
   "firmCommandCenter.runVatCalc": "تشغيل حساب ضريبة القيمة المضافة",
   "firmCommandCenter.chasePayments": "متابعة المدفوعات",
@@ -48,6 +51,7 @@
   "bulkOperations.selectClient": "اختر العميل",
   "bulkOperations.allReceiptsPosted": "تم ترحيل جميع الإيصالات",
   "bulkOperations.vatReturnPrepared": "تم تحضير إقرار ضريبة القيمة المضافة",
+  "bulkOperations.vatNotApplicable": "إقرار ضريبة القيمة المضافة غير مطلوب",
   "bulkOperations.bulkOperations": "العمليات المجمّعة",
   "bulkOperations.batchActionsAcrossAllManaged": "إجراءات مجمّعة عبر جميع العملاء المُدارين — قراءة الإيصالات ضوئيًا وتحضير قوائم ضريبة القيمة المضافة وإنشاء الفواتير وتشغيل قوائم فحص إقفال الفترة.",
   "clientPortfolio.createANewClientCompany": "أنشئ شركة عميل جديدة. سيتم إنشاء دليل حسابات إماراتي تلقائيًا.",
@@ -133,5 +137,7 @@
   "customerContacts.revokeAccess": "إلغاء الوصول",
   "customerContacts.revokeAccessConfirm": "إلغاء جميع روابط البوابة لهذا العميل؟ ستتوقف الروابط الحالية عن العمل فورًا.",
   "customerContacts.accessRevoked": "تم إلغاء الوصول إلى البوابة",
-  "customerContacts.accessRevokeFailed": "تعذّر إلغاء الوصول إلى البوابة"
+  "customerContacts.accessRevokeFailed": "تعذّر إلغاء الوصول إلى البوابة",
+  "firmAr.partialNote": "يستثني {count, plural, zero {لا عملاء} one {عميلًا واحدًا} two {عميلين} few {# عملاء} many {# عميلًا} other {# عميل}} بلا سعر صرف",
+  "firmAr.unknownNote": "المبلغ غير معروف: لا يوجد سعر صرف إلى الدرهم"
 }

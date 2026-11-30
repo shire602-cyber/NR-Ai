@@ -3,9 +3,10 @@
  * headers for legacy aliases (R12-05) and xlsx/csv output with numeric cells
  * (R11-10).
  */
-import type { Request, Response } from "express";
+import type { Request, RequestHandler, Response } from "express";
 import { storage } from "../storage";
 import { DomainError } from "../errors";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { csvCell } from "../../shared/csv";
 import { buildGenericWorkbook, type GenericExportSheet } from "../services/excel-export.service";
 
@@ -13,8 +14,11 @@ export async function assertReportAccess(req: Request, companyId: string): Promi
   const userId = req.user?.id;
   if (!userId) throw new DomainError("UNAUTHORIZED", 401);
   const ok = await storage.hasCompanyAccess(userId, companyId);
-  if (!ok) throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
+  if (!ok) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 }
+
+/** Report-output scope guard (T-113); the implementation is the shared requireCompanyScope. */
+export const requireReportCompanyScope: RequestHandler = requireCompanyScope;
 
 /** Mark a legacy alias as deprecated and point at the canonical route. */
 export function deprecate(res: Response, successor: string): void {

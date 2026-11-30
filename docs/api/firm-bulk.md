@@ -15,7 +15,7 @@ firm: a client of another firm is never a valid target. Viewers are read-only.
 
 - `companyIds` omitted: every client the caller may access (firm_owner: all clients of the
   firm; other roles: assigned clients). Endpoints that create documents require it.
-- `period` omitted: the current calendar quarter. Responses report the normalised label
+- `period` omitted: the current calendar quarter (the VAT queue instead uses each client's own VAT period, below). Responses report the normalised label
   (`"Q3 2026"` or `"2026-07"`).
 - Unknown body keys are rejected (`strictBody`).
 
@@ -40,6 +40,26 @@ firm: a client of another firm is never a valid target. Viewers are read-only.
 | POST   | `/api/firm/bulk/ocr`                | `{ items: [{ companyId, imageData, filename? }] }` (1..20)                    | `firm.clients.write` |
 | POST   | `/api/firm/bulk/journal-import`     | `{ csv, dryRun? }`                                                            | `firm.bulk.run`      |
 | POST   | `/api/firm/bulk/report-pack`        | contract                                                                      | read                 |
+
+### VAT filing queue (T-068)
+
+`POST /api/firm/bulk/vat-queue` returns one row per client:
+
+- `period` omitted: each client is read for its own current VAT period (its start month and
+  filing frequency, `currentVatPeriodForCompany`: the most recent period that ended before today in
+  Dubai). `period` given: that period applies to every client (`periodSource: "requested"`).
+- "Own period" means the last ended period (the return to file), the same period the bookkeeper dashboard plans. The open period containing today is not shown.
+- `status` is the status of the VAT return whose `periodStart`/`periodEnd` equal the row's period; with no such return it is `"none"` (not started), never an earlier period's status.
+- VAT group members (`vatGroupMember: true`) show standalone figures (intra-group supplies counted), not the group return; the UI labels them and leaves them out of the payable and refund totals.
+- `period` is empty for a staggered period (not a calendar month or quarter); render `periodFrom`/`periodTo`.
+- Every row has `period` (label), `periodFrom`, `periodTo` (YYYY-MM-DD), `periodSource`
+  (`"company"` or `"requested"`) and `vatGroupMember` (true when the client belongs to a VAT
+  group; the figures are its standalone position, not the group return).
+- `totalSales`, `totalPurchases` and `vatPayable` (AED) come only from `computeVat201`, read
+  from integer-fils boxes and converted once (`totalSales` = box 8 less boxes 2, 3, 6, 7, i.e. boxes 1a-1g + 4 + 5; `totalPurchases` = box 11).
+  `vatPayable` is signed (a refund is negative).
+- If the engine fails for a client the three figures are `null` (never 0), `complete` is false and
+  `issues` is `["VAT_COMPUTE_FAILED"]`. Clients with `null` figures stay out of any total.
 
 ### Bulk journal import (R15-16)
 
@@ -80,6 +100,21 @@ Response (`200` when anything posted/replayed or on a dry run, else `422`):
 ```
 
 Row numbers are spreadsheet rows (the header is row 1). Limits: 2 MB, 5,000 lines.
+
+### Period-close VAT readiness (T-129, T-154)
+
+`POST /api/firm/bulk/period-close` reports `checks.vatState` per client: `prepared`,
+`not_prepared` (blocks, issue `VAT return not prepared`) or `not_applicable` (shown as a dash,
+not a tick; also used for a non-registered non-member whose only proof is its own return; one
+carried by an accessible group return shows `prepared`).
+
+- A former member whose period was filed by a group return of a company the user cannot access (another firm, or MFA not passed) is
+  blocked with the distinct issue `VAT period carried by a group return you cannot access`. A
+  current member whose representative is not accessible gets the same issue.
+- Known heuristic: for a current member with nothing group-carried on the representative's
+  periods, the member's own periods and own prepared returns decide (it may have joined
+  mid-period). There is no join-date check, so "joined mid-period" cannot be told from "the group
+  return is not started yet"; with no prepared own return the member stays blocked.
 
 ### Cross-client report pack (R15-16)
 

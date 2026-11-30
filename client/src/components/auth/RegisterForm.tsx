@@ -1,3 +1,4 @@
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@/lib/zod-resolver";
@@ -20,16 +21,16 @@ import { apiUrl } from "@/lib/api";
 import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
 import { OAuthButtons } from "./OAuthButtons";
 import { AUTH_BUTTON, AUTH_INPUT, AuthAlert, AuthHeader, AuthSwitch } from "./AuthBlocks";
-import { oauthNextForPlan, type SignupPlanSource } from "./signup-plan";
+import { oauthNextForPlan, readReferralCode, type SignupPlanSource } from "./signup-plan";
 import { ArrowLeft } from "lucide-react";
 import { formatMoneyText } from "@/lib/format-money";
 import {
   planNameKey,
   planPrice,
-  PLANS,
+  PAID_PLANS,
   type BillingCycle,
-  type PlanId,
 } from "@/components/marketing/plans";
+import type { PaidPlanId } from "@shared/plans";
 
 // TRN is optional at sign-up — many users register before they have one — but
 // when supplied it must match the FTA's 15-digit format so the company record
@@ -54,7 +55,7 @@ interface RegisterFormProps {
   /** The CAPTCHA widget, rendered just above the submit button. */
   captcha?: ReactNode;
   /** STEP4: the plan chosen on step 1; sent with the sign-up and carried through OAuth. */
-  plan?: { planId: PlanId; cycle: BillingCycle; source: SignupPlanSource };
+  plan?: { planId: PaidPlanId; cycle: BillingCycle; source: SignupPlanSource };
   /** STEP4: back to the plan step. */
   onChangePlan?: () => void;
 }
@@ -102,6 +103,7 @@ export function RegisterForm({
     try {
       // Strip empty optional TRN so the server-side schema doesn't see a
       // sentinel empty string and reject it on the regex check.
+      const referralCode = readReferralCode(window.location.search);
       const payload = {
         ...data,
         trn: data.trn?.trim() ? data.trn.trim() : undefined,
@@ -110,6 +112,7 @@ export function RegisterForm({
         // The signup language becomes the new company's default language.
         locale: useI18n.getState().locale === "ar" ? "ar" : "en",
         ...(captchaToken ? { captchaToken } : {}),
+        ...(referralCode ? { referralCode } : {}),
         ...(plan ? { plan: plan.planId, billingCycle: plan.cycle, planSource: plan.source } : {}),
       };
       const response = await fetch(apiUrl("/api/auth/register"), {
@@ -187,35 +190,39 @@ export function RegisterForm({
           className="mb-6 flex min-h-14 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-border bg-card px-4 py-2"
           data-testid="signup-plan-summary"
         >
-          <p className="min-w-0 text-small">
+          <p className="min-w-0 flex-1 basis-48 text-small">
             <span className="block text-caption text-muted-foreground">
               {t["marketing.signupPlanAfterTrial"]}
             </span>
             <strong className="font-semibold text-foreground">{t[planNameKey(plan.planId)]}</strong>{" "}
             <span aria-hidden="true">·</span>{" "}
-            <span className="text-muted-foreground">
-              {formatMessage(
-                t[
-                  plan.cycle === "yearly"
-                    ? "marketing.signupPricePerYear"
-                    : "marketing.signupPricePerMonth"
-                ],
-                {
-                  amount: formatMoneyText(
-                    planPrice(PLANS.find((p) => p.id === plan.planId)!, plan.cycle),
-                    "AED",
-                    locale,
-                    { fractionDigits: 0 }
-                  ),
-                }
+            <WhenPriced fallback={null}>
+              {() => (
+                <span className="text-muted-foreground">
+                  {formatMessage(
+                    t[
+                      plan.cycle === "yearly"
+                        ? "marketing.signupPricePerYear"
+                        : "marketing.signupPricePerMonth"
+                    ],
+                    {
+                      amount: formatMoneyText(
+                        planPrice(PAID_PLANS.find((p) => p.id === plan.planId)!, plan.cycle),
+                        "AED",
+                        locale,
+                        { fractionDigits: 0 }
+                      ),
+                    }
+                  )}
+                </span>
               )}
-            </span>
+            </WhenPriced>
           </p>
           <Button
             type="button"
             variant="ghost"
             size="sm"
-            className="min-h-11 flex-none"
+            className="min-h-11 max-w-full flex-none whitespace-normal"
             onClick={onChangePlan}
             data-testid="button-change-plan"
           >
@@ -340,13 +347,16 @@ export function RegisterForm({
         </form>
       </Form>
       <div className="mt-6">
-        <OAuthButtons nextPath={plan ? oauthNextForPlan(plan) : undefined} />
+        <OAuthButtons
+          nextPath={plan ? oauthNextForPlan(plan) : undefined}
+          referralCode={readReferralCode(window.location.search)}
+        />
       </div>
       <AuthSwitch>
         {t.alreadyHaveAccount}{" "}
         <Link
           href="/login"
-          className="inline-flex min-h-11 items-center font-medium text-accent hover:underline md:min-h-0"
+          className="inline-flex min-h-11 items-center font-medium text-accent hover:underline"
           data-testid="link-login"
         >
           {t["marketing.authSignIn"]}

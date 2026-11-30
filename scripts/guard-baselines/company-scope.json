@@ -1,0 +1,33 @@
+{
+  "description": "T-131 ratchet: company routes gated by requirePermission alone, not scoped by the shared guard (they check access in a file-local helper and answer 403, not 404). Burn down by switching to requireCompanyScope. Burn down to empty; regenerate with `node scripts/check-company-scope.mjs --update` only after fixing offenders.",
+  "total": 29,
+  "files": {
+    "server/routes/auto-reconcile.routes.ts": {
+      "permission-only-company-route": 1
+    },
+    "server/routes/bank-statements.routes.ts": {
+      "permission-only-company-route": 6
+    },
+    "server/routes/bill-pay.routes.ts": {
+      "permission-only-company-route": 1
+    },
+    "server/routes/cashflow.routes.ts": {
+      "permission-only-company-route": 2
+    },
+    "server/routes/company-automations.routes.ts": {
+      "permission-only-company-route": 2
+    },
+    "server/routes/compliance-calendar.routes.ts": {
+      "permission-only-company-route": 3
+    },
+    "server/routes/payroll.routes.ts": {
+      "permission-only-company-route": 8
+    },
+    "server/routes/reconciliation-rules.routes.ts": {
+      "permission-only-company-route": 1
+    },
+    "server/routes/vat.routes.ts": {
+      "permission-only-company-route": 5
+    }
+  }
+}

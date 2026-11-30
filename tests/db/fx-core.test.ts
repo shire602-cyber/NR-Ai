@@ -199,9 +199,10 @@ describe("R14-01 tenant-scoped exchange rates", () => {
     expect(list.body.some((r: any) => Number(r.rate) === 9.99)).toBe(false);
 
     // B cannot write to or read A's company routes.
-    expect((await b.as.post(rates(a), { fromCurrency: "USD", rate: 1 })).status).toBe(403);
-    expect((await b.as.get(rates(a))).status).toBe(403);
-    expect((await b.as.delete(`${rates(a)}/${aRate.body.id}`)).status).toBe(403);
+    // B is a stranger to A (no membership, no firm link): 404 (T-156).
+    expect((await b.as.post(rates(a), { fromCurrency: "USD", rate: 1 })).status).toBe(404);
+    expect((await b.as.get(rates(a))).status).toBe(404);
+    expect((await b.as.delete(`${rates(a)}/${aRate.body.id}`)).status).toBe(404);
   });
 
   it("R14-01: non-admin POST to the global routes -> 403; admin writes system rows", async () => {

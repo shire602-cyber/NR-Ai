@@ -20,12 +20,13 @@
 
 import { isBillWideReverseCharge, isLegacyBill } from "@shared/bill-line-edit";
 import { journalLine, journalMemo } from "@shared/journal-memo";
-import { sql, type SQL } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import { storage } from "../storage";
 import { ACCOUNT_CODES } from "../constants";
 import { createLogger } from "../config/logger";
 import { DomainError } from "../errors";
 import { findFiledVatPeriod } from "../ledger/vat-lock";
+import { findPgError } from "../ledger/tx";
 import { allocate, fromFils, mulRate, sumFils, toFils } from "../../shared/money";
 import {
   DEFAULT_BASE_CURRENCY,
@@ -39,7 +40,7 @@ import {
   type PostJournalLineInput,
 } from "../ledger";
 import type { Account } from "../../shared/schema";
-import { vendorBills } from "../../shared/schema";
+import { accounts as accountsTable, vendorBills } from "../../shared/schema";
 import {
   afterBillPosted,
   lockDocumentProducts,
@@ -337,15 +338,32 @@ export const ACCOUNT_SPECS: Record<string, AccountSpec> = {
 const usable = (a: Account | undefined): a is Account =>
   !!a && a.isActive !== false && a.isArchived !== true;
 
+/** Chart of accounts, read on the caller's transaction when given (never the pool then). */
+export async function loadCompanyAccounts(companyId: string, tx?: LedgerTx): Promise<Account[]> {
+  if (!tx) return storage.getAccountsByCompanyId(companyId);
+  return tx.select().from(accountsTable).where(eq(accountsTable.companyId, companyId));
+}
+
 /** Find an active account by code, creating the standard one when the chart lacks it. */
-export async function ensureAccountByCode(companyId: string, code: string): Promise<Account> {
-  const accounts = await storage.getAccountsByCompanyId(companyId);
-  const found = accounts.find((a) => a.code === code && usable(a));
-  if (found) return found;
+export async function ensureAccountByCode(
+  companyId: string,
+  code: string,
+  tx?: LedgerTx
+): Promise<Account> {
+  const accounts = await loadCompanyAccounts(companyId, tx);
+  const existing = accounts.find((a) => a.code === code);
+  if (existing) {
+    // accounts is UNIQUE (company_id, code): an archived or inactive row would collide with a
+    // fresh insert, so say so instead of failing with a unique violation.
+    if (!usable(existing)) {
+      throw new DomainError("ACCOUNT_INACTIVE", 422, { code }, `Account ${code} is inactive`);
+    }
+    return existing;
+  }
   const spec = ACCOUNT_SPECS[code];
   if (!spec)
     throw new DomainError("ACCOUNT_NOT_FOUND", 422, { code }, `Account ${code} is missing`);
-  const created = await storage.createAccount({
+  const values = {
     companyId,
     code: spec.code,
     nameEn: spec.nameEn,
@@ -356,12 +374,45 @@ export async function ensureAccountByCode(companyId: string, code: string): Prom
     isVatAccount: false,
     vatType: null,
     isSystemAccount: false,
-  } as Parameters<typeof storage.createAccount>[0]);
-  return created;
+  } as Parameters<typeof storage.createAccount>[0];
+  if (!tx) {
+    // No transaction to read through: two first uses race on UNIQUE (company_id, code). The
+    // loser's insert fails with 23505, so re-read the winner's row (never a 500).
+    try {
+      return await storage.createAccount(values);
+    } catch (err) {
+      if (!findPgError(err, "23505")) throw err;
+      const again = (await storage.getAccountsByCompanyId(companyId)).find((a) => a.code === code);
+      if (!again) {
+        throw new DomainError("ACCOUNT_NOT_FOUND", 422, { code }, `Account ${code} is missing`);
+      }
+      if (!usable(again)) {
+        throw new DomainError("ACCOUNT_INACTIVE", 422, { code }, `Account ${code} is inactive`);
+      }
+      return again;
+    }
+  }
+  // Concurrent postings on a chart without this account race on UNIQUE (company_id, code): the
+  // loser inserts nothing and reads the winner's row (same pattern as inventory/store.ts).
+  const [created] = await tx
+    .insert(accountsTable)
+    .values(values)
+    .onConflictDoNothing({ target: [accountsTable.companyId, accountsTable.code] })
+    .returning();
+  if (created) return created;
+  const [again] = await tx
+    .select()
+    .from(accountsTable)
+    .where(and(eq(accountsTable.companyId, companyId), eq(accountsTable.code, code)))
+    .limit(1);
+  if (!usable(again)) {
+    throw new DomainError("ACCOUNT_INACTIVE", 422, { code }, `Account ${code} is inactive`);
+  }
+  return again;
 }
 
-export async function requireApAccount(companyId: string): Promise<Account> {
-  const accounts = await storage.getAccountsByCompanyId(companyId);
+export async function requireApAccount(companyId: string, tx?: LedgerTx): Promise<Account> {
+  const accounts = await loadCompanyAccounts(companyId, tx);
   const ap = accounts.find((a) => a.code === ACCOUNT_CODES.AP && a.type === "liability");
   if (!usable(ap)) {
     throw new DomainError(
@@ -475,7 +526,8 @@ async function resolveLineAccount(
   companyId: string,
   line: BillLineRow,
   category: string | null,
-  vendorDefaultAccountId: string | null
+  vendorDefaultAccountId: string | null,
+  tx?: LedgerTx
 ): Promise<string> {
   if (line.account_id) {
     const explicit = accounts.find((a) => a.id === line.account_id);
@@ -491,7 +543,7 @@ async function resolveLineAccount(
     const v = accounts.find((a) => a.id === vendorDefaultAccountId);
     if (usable(v)) return v.id;
   }
-  return (await ensureAccountByCode(companyId, GENERAL_EXPENSE_CODE)).id;
+  return (await ensureAccountByCode(companyId, GENERAL_EXPENSE_CODE, tx)).id;
 }
 
 export interface BillJournalPlan {
@@ -513,17 +565,20 @@ export interface BillJournalPlan {
 
 /**
  * Build the balanced journal lines for an approved bill (base currency, integer fils). Pure apart from
- * account lookups / on-demand account creation (done before any transaction opens).
+ * account lookups / on-demand account creation. Approve plans before any transaction opens; revise
+ * plans inside its ledger tx and passes `tx`, so every lookup reads through it.
  */
 export async function planBillJournal(
   bill: BillRow,
   lineItems: BillLineRow[],
-  opts: { vendorDefaultAccountId?: string | null } = {}
+  opts: { vendorDefaultAccountId?: string | null } = {},
+  /** Pass the caller's ledger tx so every read goes through it (never a second pool connection). */
+  tx?: LedgerTx
 ): Promise<BillJournalPlan> {
   const companyId = bill.company_id;
-  const ap = await requireApAccount(companyId);
-  const accounts = await storage.getAccountsByCompanyId(companyId);
-  const baseCurrency = await loadBaseCurrency(companyId);
+  const ap = await requireApAccount(companyId, tx);
+  const accounts = await loadCompanyAccounts(companyId, tx);
+  const baseCurrency = await loadBaseCurrency(companyId, tx);
   const foreign = isForeign(bill, baseCurrency);
   const rate = rateTextOf(bill, baseCurrency);
   const currency = documentCurrency(bill.currency, baseCurrency);
@@ -534,7 +589,7 @@ export async function planBillJournal(
   const vatDoc = filsOf(bill.vat_amount);
   const whtDoc = filsOf(bill.withholding_amount);
   const netBase = nets.map((n) => toBase(n, rate, foreign));
-  const vatRegistered = await companyIsVatRegistered(companyId);
+  const vatRegistered = await companyIsVatRegistered(companyId, tx);
   // E3 (J2-r3): a company that is not VAT registered does not self-account reverse-charge VAT
   // (it is not charged at all) and cannot recover the VAT a supplier charged: that VAT is part
   // of the line's cost, nothing goes to Input VAT 1050.
@@ -567,7 +622,8 @@ export async function planBillJournal(
         companyId,
         item,
         bill.category ?? null,
-        opts.vendorDefaultAccountId ?? null
+        opts.vendorDefaultAccountId ?? null,
+        tx
       )
     );
   }
@@ -585,7 +641,7 @@ export async function planBillJournal(
   } else {
     // R05-28: at the default 100%, the vat-recovery category rules (entertainment, personal-use
     // vehicles, company rules) block input VAT per line; the blocked part joins the line's cost.
-    const rules = await loadRecoveryRules(companyId);
+    const rules = await loadRecoveryRules(companyId, tx);
     const lineVat = lineItems.map((l) => filsOf(l.vat_amount));
     const weights = lineVat.some((v) => v > 0)
       ? lineVat
@@ -676,7 +732,7 @@ export async function planBillJournal(
   }
   const whtBase = toBase(whtDoc, rate, foreign);
   if (whtBase > 0) {
-    const wht = await ensureAccountByCode(companyId, WITHHOLDING_PAYABLE_CODE);
+    const wht = await ensureAccountByCode(companyId, WITHHOLDING_PAYABLE_CODE, tx);
     lines.push({
       accountId: wht.id,
       creditFils: whtBase,

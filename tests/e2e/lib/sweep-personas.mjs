@@ -126,7 +126,8 @@ async function invite(api, ownerToken, companyId, email, role, name) {
   });
   if (res.status !== 201)
     throw new Error(`invite ${role}: ${res.status} ${JSON.stringify(res.body)}`);
-  const token = new URL(res.body.inviteUrl).searchParams.get("teamInvite");
+  // inviteUrl is relative ("/register?teamInvite=...") unless a public origin is configured.
+  const token = new URL(res.body.inviteUrl, BASE_OF.get(api)).searchParams.get("teamInvite");
   // A fresh cookie jar: a signed-in session cookie would make the accept a "different e-mail".
   const accept = await apiClient(BASE_OF.get(api))(
     "",
@@ -317,6 +318,11 @@ export async function setupPersonas(base, { log = console.log } = {}) {
 
   const links = await seedLinks(api, ownerToken, ownerCompany.id);
   if (links.contactId) {
+    // Portal invitations need a verified inviter (S5-SEC-4, no grace period); the API-registered
+    // owner is not, and there is no mailbox to click the link in.
+    await withDb((db) =>
+      db.query(`UPDATE users SET email_verified = true WHERE email = $1`, [ownerEmail])
+    );
     const contactBase = `/api/companies/${ownerCompany.id}/customer-contacts/${links.contactId}`;
     const send = async (email, name) => {
       const res = await api(ownerToken, "POST", `${contactBase}/portal-invitations`, {

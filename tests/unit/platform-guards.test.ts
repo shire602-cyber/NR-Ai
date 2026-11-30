@@ -247,3 +247,44 @@ await pool.query("SELECT * FROM journal_entries WHERE id = $1", [id]);
     });
   });
 });
+
+describe("T-131 check-company-scope", () => {
+  it("passes on the current tree against the committed baseline", () => {
+    const r = runScript("check-company-scope.mjs");
+    expect(r.out).toContain("OK");
+    expect(r.code).toBe(0);
+  });
+
+  it("fails a company route gated by requirePermission alone, accepts scoped ones", () => {
+    const { root, baselinePath } = fixture({
+      "server/routes/open.routes.ts": `
+app.get("/api/companies/:companyId/secret", authMiddleware, requirePermission("reports.read"), async (req, res) => {
+  res.json(await load(req.params.companyId));
+});`,
+      "server/routes/scoped.routes.ts": `
+app.get("/api/companies/:companyId/a", authMiddleware, requireReportCompanyScope, requirePermission("reports.read"), h);
+app.get("/api/companies/:companyId/b", authMiddleware, requireScopedCompanyPermission("reports.read"), h);
+app.get("/api/companies/:companyId/c", authMiddleware, requirePermission("reports.read"), async (req, res) => {
+  if (!(await storage.hasCompanyAccess(req.user.id, req.params.companyId))) return res.sendStatus(404);
+});
+app.get("/api/other/:id", authMiddleware, requirePermission("reports.read"), h);`,
+    });
+    const r = runScript("check-company-scope.mjs", [
+      "--root",
+      root,
+      "--baseline",
+      baselinePath,
+      "--json",
+    ]);
+    expect(r.code).toBe(1);
+    const result = JSON.parse(r.out.trim().split("\n").pop() as string);
+    expect(result.regressions).toEqual([
+      {
+        file: "server/routes/open.routes.ts",
+        pattern: "permission-only-company-route",
+        now: 1,
+        baseline: 0,
+      },
+    ]);
+  });
+});

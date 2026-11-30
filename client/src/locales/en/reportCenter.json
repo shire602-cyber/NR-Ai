@@ -862,6 +862,7 @@
   "reportCenter.text.consSingle": "Single entity roll-up",
   "reportCenter.text.consReady": "Ready for pack",
   "reportCenter.text.consIncluded": "Included",
+  "reportCenter.text.consTotalsNeedGroup": "Totals need a company group to translate currencies.",
   "reportCenter.text.consFxReview": "FX review",
   "reportCenter.text.consAllPosted": "All posted activity",
   "reportCenter.text.topShare": "{share}% top share",
@@ -977,6 +978,8 @@
   "reportCenter.text.unknownAccount": "Unknown Account",
   "reportCenter.text.ctRate": "{rate}% returned rate",
   "reportCenter.text.creditLinePrefix": "[Credit]",
+  "reportCenter.text.unallocatedCredits": "Unallocated credits",
+  "reportCenter.text.unconvertedDocuments": "Partial: {count} document(s) without an exchange rate are excluded from this report.",
   "reportCenter.downloadPdfArabic": "PDF (العربية)",
   "reportCenter.downloadPdfEnglish": "PDF (English)",
   "reportCenter.sheetsNotConnected": "Google Sheets is not connected. Connect it in Integrations.",
@@ -1002,5 +1005,9 @@
   "reportCenter.partyStatementLoading": "Loading statement",
   "reportCenter.partyStatementOpening": "Opening balance",
   "reportCenter.partyStatementClosing": "Closing balance",
-  "reportCenter.balanceReportsFileName": "Balance Reports"
+  "reportCenter.balanceReportsFileName": "Balance Reports",
+  "reportCenter.ledgerCap.notice": "This view covers only the most recent {count} journal entries. Totals, entry counts and account activity below do not include older entries.",
+  "reportCenter.ledgerCap.export": "Use the Excel export or the general ledger download for the full ledger.",
+  "reportCenter.ledgerCap.kpi": "Most recent {count} entries only",
+  "reportCenter.basisCaptionPrefix": "Basis:"
 }

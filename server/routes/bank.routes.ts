@@ -4,6 +4,7 @@ import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { requireFeature } from "../middleware/featureGate";
 import { requirePermission } from "../middleware/companyRolePolicy";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
@@ -228,6 +229,7 @@ export async function registerBankRoutes(app: Express, retireOnStartup = true) {
     "/api/companies/:companyId/bank-connections/connect",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requireFeature("bankImport"),
     requirePermission("settings.company"),
     retiredAuthorization
@@ -237,6 +239,7 @@ export async function registerBankRoutes(app: Express, retireOnStartup = true) {
     "/api/companies/:companyId/bank-connections/callback",
     authMiddleware,
     requireCustomer,
+    requireCompanyScope,
     requireFeature("bankImport"),
     requirePermission("settings.company"),
     retiredAuthorization

@@ -63,7 +63,7 @@ const userId = (req: Request) => (req.user as { id: string }).id;
 async function companyParam(req: Request): Promise<string> {
   const companyId = req.params.companyId;
   if (!UUID_RE.test(companyId) || !(await storage.hasCompanyAccess(userId(req), companyId))) {
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied to this company");
+    throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
   }
   return companyId.toLowerCase();
 }

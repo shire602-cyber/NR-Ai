@@ -37,6 +37,18 @@ export const REVENUE_ACCOUNT_CODES: Record<RevenueAccountRole, string> = {
   out_of_scope_revenue: "4030",
 };
 
+/**
+ * Revenue role of a posted revenue account code: the reserved split accounts map to their
+ * role, every other income account (4010/4020 or a line's linked account) is standard sales.
+ * Shared by the credit-note reversal, the VAT engine's posted-net read and Sales by Product.
+ */
+export function revenueRoleForCode(code: string): RevenueAccountRole {
+  if (code === REVENUE_ACCOUNT_CODES.zero_rated_sales) return "zero_rated_sales";
+  if (code === REVENUE_ACCOUNT_CODES.exempt_sales) return "exempt_sales";
+  if (code === REVENUE_ACCOUNT_CODES.out_of_scope_revenue) return "out_of_scope_revenue";
+  return "standard_sales";
+}
+
 export interface SupplyClassification {
   supplyType: SupplyType;
   ublCategory: UblTaxCategory;

@@ -2,6 +2,7 @@ import type { Company } from "../../../../shared/schema";
 import { EInvoiceProviderError, type EInvoiceProvider } from "../../einvoice-provider";
 import { providerInfo, providerModule, type PublicProviderInfo } from "./registry";
 import { readCompanyCredentials, type CompanyCredentialContext } from "./company-credentials";
+import { parseGraceUntil } from "../exchange/credential-rotation";
 import type { EInvoiceProviderModule, ProviderEnvironment } from "./types";
 
 type CompanySelection = Pick<Company, "id" | "einvoicePartner">;
@@ -12,7 +13,24 @@ type CompanyProviderConfiguration = {
   env: NodeJS.ProcessEnv;
   environment: ProviderEnvironment;
   webhookSecret: string | null;
+  /** A retired webhook token and the instant it stops being accepted (rotation grace window). */
+  previousWebhookSecret?: { token: string; until: Date } | null;
 };
+
+function previousWebhookSecretFrom(credentials: {
+  previousWebhookToken?: string;
+  previousWebhookTokenUntil?: string;
+  previousWebhookTokenSince?: string;
+}): { token: string; until: Date } | null {
+  if (!credentials.previousWebhookToken) return null;
+  const until = parseGraceUntil(
+    credentials.previousWebhookTokenUntil,
+    "previousWebhookTokenUntil",
+    new Date(),
+    credentials.previousWebhookTokenSince
+  );
+  return until ? { token: credentials.previousWebhookToken, until } : null;
+}
 
 function asProviderId(id: string | null | undefined): ProviderId | null {
   return id === "acube" || id === "complyance" ? id : null;
@@ -47,6 +65,7 @@ export async function companyProviderConfiguration(
         ACUBE_CREDENTIAL_SCOPE: companyId,
       },
       webhookSecret: bundle.credentials.webhookToken ?? null,
+      previousWebhookSecret: previousWebhookSecretFrom(bundle.credentials),
     };
   }
   return {

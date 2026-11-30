@@ -10,19 +10,41 @@ export const trialSignupPath = "/register?step=account";
 // the marketingMeta catalog (locales/{en,ar}/marketingMeta.json), the same file the client store
 // loads, so the server-rendered text cannot drift from the page.
 export const homeTitle: Bilingual = metaPair("hxHeroTitle");
-export const homeLead: Bilingual = metaPair("hxHeroSub", { price: starterPrice });
+// The hero lead carries no price, so it reads the same whether or not the price book has loaded.
+export const homeLead = (): Bilingual => metaPair("hxHeroSub");
 
 export const demoTitle: Bilingual = metaPair("hxMetaDemoTitle");
 export const demoLead: Bilingual = metaPair("hxMetaDemoLead");
-export const pricingTitle: Bilingual = metaPair("hxMetaPricingTitle", { price: starterPrice });
+export const pricingTitle = (): Bilingual => {
+  const price = starterPrice();
+  return price === null
+    ? metaPair("hxMetaPricingTitleNoPrice")
+    : metaPair("hxMetaPricingTitle", { price });
+};
 export const pricingLead: Bilingual = metaPair("hxMetaPricingLead");
 
 export const hubTitle: Bilingual = metaPair("hxHubH1");
 export const hubLead: Bilingual = metaPair("hxHubLead");
 
 const pages = new Map<string, { title: Bilingual; lead?: Bilingual }>([
-  ["", { title: homeTitle, lead: homeLead }],
-  ["/pricing", { title: pricingTitle, lead: pricingLead }],
+  [
+    "",
+    {
+      title: homeTitle,
+      get lead() {
+        return homeLead();
+      },
+    },
+  ],
+  [
+    "/pricing",
+    {
+      get title() {
+        return pricingTitle();
+      },
+      lead: pricingLead,
+    },
+  ],
   ["/book-demo", { title: demoTitle, lead: demoLead }],
   [
     "/solutions/small-business",

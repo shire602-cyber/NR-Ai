@@ -4,6 +4,9 @@
  * every card, the middle (Professional) card lifted, and the plan matrix table.
  */
 .phase-site .mz-price .phase-plan-grid {
+  /* Six cards (Starter, Professional, Enterprise, Practice, Managed, E-invoicing): as many across as fit on wide screens,
+     wrapping to fewer columns and a single column on a phone, never a horizontal scroll. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 232px), 1fr));
   align-items: stretch;
   gap: clamp(14px, 2vw, 24px);
   margin-block: 0;
@@ -99,6 +102,10 @@
   border: 1px solid var(--mz-line);
   border-radius: var(--mz-radius);
 }
+.phase-site .mz-price-matrix-scroll:focus-visible {
+  outline: 2px solid var(--mz-emerald-deep);
+  outline-offset: 3px;
+}
 .phase-site .mz-price-matrix {
   inline-size: 100%;
   min-inline-size: 640px;
@@ -155,6 +162,29 @@
   font-weight: 400;
   font-size: 13px;
   color: var(--mz-fg-muted);
+}
+@media (max-width: 640px) {
+  .phase-site .mz-price-matrix {
+    min-inline-size: 35rem;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .phase-site .mz-price-matrix :is(th, td) {
+    padding: 10px 12px;
+  }
+  .phase-site .mz-price-matrix :is(thead th:first-child, tbody th[scope="row"]) {
+    position: sticky;
+    inset-inline-start: 0;
+    z-index: 1;
+    inline-size: clamp(7rem, 34vi, 10rem);
+    max-inline-size: 10rem;
+    border-inline-end: 1px solid var(--mz-line);
+    background: var(--mz-paper);
+    overflow-wrap: anywhere;
+  }
+  .phase-site .mz-price-matrix thead th:first-child {
+    z-index: 2;
+  }
 }
 .phase-site .mz-price-yes {
   color: var(--mz-emerald);

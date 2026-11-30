@@ -51,16 +51,21 @@ describe("Company MFA on firm client actions", () => {
       ])
     ).toEqual([]);
     const { setCompanyMfaPolicy } = await import("../../server/services/security/policy");
-    await setCompanyMfaPolicy(companyId, "owners_admins", owner.user.id);
-    const timer = await actor.as.post("/api/firm/time-entries/start", { companyId });
-    expect(timer.status).toBe(201);
-    const timerId = timer.body.entry.id;
+    // "owners_admins" covers NR firm_owner / firm_admin whatever membership row they hold
+    // (T-166), so the owner's task and the actor's timer are created before the policy is set.
     const task = await owner.as.post("/api/firm/tasks", {
       companyId,
       title: "Close the books",
       dueDate: "2026-11-20",
     });
     expect(task.status).toBe(201);
+    const timer = await actor.as.post("/api/firm/time-entries/start", { companyId });
+    expect(timer.status).toBe(201);
+    const timerId = timer.body.entry.id;
+    await setCompanyMfaPolicy(companyId, "owners_admins", owner.user.id);
+    const blocked = await actor.as.post("/api/firm/time-entries/start", { companyId });
+    expect(blocked.status, blocked.text).toBe(403);
+    expect(blocked.body).toMatchObject({ code: "MFA_ENROLLMENT_REQUIRED" });
     await setCompanyMfaPolicy(companyId, "all", owner.user.id);
 
     const cases = [

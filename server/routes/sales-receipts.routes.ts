@@ -14,6 +14,7 @@ import { journalLine, journalMemo } from "@shared/journal-memo";
 import { type Express, type Request, type Response } from "express";
 import { and, eq, inArray } from "drizzle-orm";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
+import { assertCompanyReachable } from "../middleware/companyRolePolicy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -39,7 +40,12 @@ import { getInvoiceBalances } from "../services/invoice-balances";
 import { assertCashOrBankAccount, recordInvoicePayment } from "../services/invoice-payment.service";
 import { issueInvoiceInTx, isIssuedStatus } from "../services/invoice-posting.service";
 import { allocateInvoiceNumber } from "../services/invoice-numbering.service";
-import { assertNotFutureDate, assertPeriodNotLocked } from "../services/period-lock.service";
+import { claimInvoiceSlot } from "../services/billing/invoice-quota";
+import {
+  assertNotFutureDate,
+  assertPeriodNotLocked,
+  lockPeriodPolicy,
+} from "../services/period-lock.service";
 import { bankCurrencyOf } from "../services/fx/bank-currency";
 import { loadBaseCurrency, postJournal, withLedgerTx, type LedgerTx } from "../ledger";
 import { emitDomainEvent } from "../platform/domain-events";
@@ -56,9 +62,7 @@ export const BANK_CHARGES_CODE = "5110";
 export const CASH_CUSTOMER_NAME = "Cash customer";
 
 async function assertCompanyAccess(req: Request, companyId: string): Promise<void> {
-  if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-  }
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 async function bankChargesAccountId(companyId: string, tx: LedgerTx): Promise<string> {
@@ -375,6 +379,9 @@ export function registerSalesReceiptRoutes(app: Express) {
       const result = await withLedgerTx(async (tx) => {
         // CASH-SERIES: cash sales take numbers only from their own series (Settings › Numbering),
         // allocated inside this transaction, so a failed save rolls the counter back too.
+        // Same lock order as every creation path: period policy first, then the invoice allowance.
+        await lockPeriodPolicy(tx, companyId, "shared");
+        await claimInvoiceSlot(tx, companyId);
         const number = await allocateInvoiceNumber(companyId, "cash_sale", invoiceDate, tx);
         const [inserted] = await tx
           .insert(invoicesTable)

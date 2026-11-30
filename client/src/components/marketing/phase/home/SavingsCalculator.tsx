@@ -2,6 +2,7 @@ import { useId, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { ArrowRight } from "lucide-react";
 import { PAID_PLAN_IDS, type PaidPlanId } from "@shared/plans";
+import { WhenPriced } from "@/components/billing/PricesUnavailable";
 import { trialSignupPath } from "../route-content";
 import type { SectionProps } from "./types";
 import { SectionHead } from "./SectionHead";
@@ -77,7 +78,7 @@ function Slider({ id, label, spec, value, valueText, onChange }: SliderProps) {
   );
 }
 
-export function SavingsCalculator({ locale }: SectionProps) {
+function SavingsCalculatorView({ locale }: SectionProps) {
   const text = useMarketingText(locale);
   const rich = useMarketingRich(locale);
   const uid = useId();
@@ -167,6 +168,7 @@ export function SavingsCalculator({ locale }: SectionProps) {
                 <select
                   id={`${uid}-software`}
                   className="mz-sav-select"
+                  data-ds-select
                   value={comparatorId}
                   onChange={(event) => setComparatorId(event.target.value as CompetitorId)}
                 >
@@ -186,6 +188,7 @@ export function SavingsCalculator({ locale }: SectionProps) {
                 <select
                   id={`${uid}-plan`}
                   className="mz-sav-select"
+                  data-ds-select
                   value={plan}
                   onChange={(event) => setPlan(event.target.value as PaidPlanId)}
                 >
@@ -324,4 +327,9 @@ export function SavingsCalculator({ locale }: SectionProps) {
       </div>
     </section>
   );
+}
+
+/** Prices come from the live price book: until it loads the unavailable state shows instead. */
+export function SavingsCalculator(props: SectionProps) {
+  return <WhenPriced>{() => <SavingsCalculatorView {...props} />}</WhenPriced>;
 }

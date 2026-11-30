@@ -2,6 +2,19 @@ import { normalizeForLabelMatching } from "./arabic-text";
 import { uaeToday } from "./uae-date";
 import { roundHalfUp } from "./money";
 import {
+  hasChangeLine,
+  isChangeOrRefundLine,
+  readBareAmountCandidatesFils,
+  readNetTotalFils,
+  readPaidCandidatesFils,
+  readTenderMinusChangeFils,
+  resolveNetTotalFils,
+  amountOffNetTotalFils,
+  tenderAboveNetTotalWithoutChangeFils,
+  tenderFittingVatFils,
+  vatImplausibleForTotalFils,
+} from "./receipt-tender";
+import {
   amountMismatchMessage,
   hasVatFigure,
   reconcileReceiptAmounts,
@@ -389,6 +402,8 @@ function readZeroVatLines(
 function findLargestLikelyAmount(lines: string[]): number {
   const amounts: number[] = [];
   for (const line of lines) {
+    // A Change / Refund line is money handed back, never the receipt's total.
+    if (isChangeOrRefundLine(line)) continue;
     const hasAmountSignal =
       /\b(aed|dhs?|total|amount|payable|cash|card|vat|tax)\b|درهم|د\.\s?إ|د\.\s?ا|الاجمالي|اجمالي|المبلغ|ضريبة/i.test(
         line
@@ -504,22 +519,37 @@ export function parseReceiptOcrText(
   // A Grand Total / Net Payable / Total Due line is the receipt's total even when a Sub Total, Net
   // Total or plain Total line comes first. "Sub Total", "Net Total" and totals "before tax",
   // "excluding VAT" or "exclusive of VAT" (English and Arabic) are net figures, never the total.
-  const printedTotal = findFirstAmount(matchText, [
+  // "Total Paid / Total Tendered 200" beside a Change line is what was handed over, not the total.
+  const totalSearchText = hasChangeLine(lines)
+    ? lines
+        .filter(
+          (l) =>
+            !/^[ \t*#\-•|:]*total[ \t]+(?:paid|tendered|cash|card|received|amount[ \t]+paid)\b/i.test(
+              l
+            )
+        )
+        .join("\n")
+    : matchText;
+  const labelledTotal = findFirstAmount(totalSearchText, [
     /\b(?:grand\s+total|net\s+payable|total\s+due)\b(?!\s*(?:vat|tax|gst)\b)[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})/gi,
     new RegExp(
-      String.raw`(?<!\b(?:sub|net)[ \t]*)\b(?:amount\s+due|balance\s+due|total\s+amount|total)\b(?!\s*\(?\s*(?:(?:vat|tax|gst|before|${EX_WORDS})\b|${EX_VAT}))[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})`,
+      String.raw`(?<!\b(?:sub|net)[ \t]*)\b(?:amount\s+due|balance\s+due|total\s+amount|total)\b(?!\s*\(?\s*(?:(?:vat|tax|gst|before|change|refund|items?|qty|quantity|savings?|discount|points?|${EX_WORDS})\b|${EX_VAT}))[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})`,
       "gi"
     ),
+    // "صافي المبلغ" / "صافي الاجمالي" (net amount) are Net Total lines, read below, not the total.
     new RegExp(
-      `(?:المبلغ الاجمالي|الاجمالي الكلي|المجموع الكلي|المبلغ المستحق|صافي المبلغ|الاجمالي|اجمالي المبلغ|اجمالي)(?!\\s*(?:الفرعي|الضريبه|الضريبة|ضريبة|قبل|بدون|دون|غير\\s+شامل))[^\\d-]{0,30}${AMT}`,
+      `(?<!صافي\\s+(?:ال)?)(?:المبلغ الاجمالي|الاجمالي الكلي|المجموع الكلي|المبلغ المستحق|الاجمالي|اجمالي المبلغ|اجمالي)(?!\\s*(?:الفرعي|الضريبه|الضريبة|ضريبة|قبل|بدون|دون|غير\\s+شامل))[^\\d-]{0,30}${AMT}`,
       "g"
     ),
+  ]);
+  // Last resort: a currency-led amount ("AED 105.00") or a number before the Arabic total label.
+  const trailingTotalPatterns = [
     /\b(?:AED|DHS?|USD|EUR|GBP|SAR)\s*(-?\d[\d,]*\.?\d{0,2})\s*(?:grand\s+total|net\s+payable|total)?\b/gi,
     new RegExp(
       `(\\d[\\d,]*\\.?\\d{0,2})\\s*${CUR}?\\s*(?:المبلغ الاجمالي|الاجمالي الكلي|المجموع الكلي|الاجمالي|اجمالي)(?!\\s*(?:الفرعي|الضريبه|الضريبة|ضريبة|قبل|بدون|دون))`,
       "g"
     ),
-  ]);
+  ];
   const subtotal = findFirstAmount(matchText, [
     new RegExp(
       String.raw`\b(?:sub\s*total|subtotal|(?:amount|total)\s+before\s+(?:vat|tax)|net\s+amount|taxable\s+amount|${EX_VAT})[^\d-]{0,30}(?:AED|DHS?|USD|EUR|GBP|SAR)?\s*(-?\d[\d,]*\.?\d{0,2})`,
@@ -564,11 +594,69 @@ export function parseReceiptOcrText(
     }
   }
 
+  // No labelled total line. A labelled Net Total (no Sub Total) is then the receipt's only total
+  // line: it is the VAT-inclusive total, unless Net Total + VAT is exactly what was paid on a
+  // tender-labelled line (cash/card/paid, less any Change line), in which case it is the net.
+  // Otherwise fall back to the currency-led / number-first patterns.
+  let printedTotal = labelledTotal;
+  let netTotalReading = 0;
+  let tenderReviewNote = "";
+  if (printedTotal === 0) {
+    const netFils = subtotal === 0 ? readNetTotalFils(lines) : null;
+    if (netFils !== null) {
+      const vatFils = Math.round(readVatAmount * 100);
+      const resolvedFils = resolveNetTotalFils(netFils, vatFils, [
+        ...readPaidCandidatesFils(lines),
+        ...readBareAmountCandidatesFils(lines),
+      ]);
+      netTotalReading = resolvedFils / 100;
+      // A tender above Net Total + VAT with no Change line (tip, delivery, service charge,
+      // rounding, gift or loyalty card): the Net Total is not confirmed, so it goes to review.
+      if (
+        vatFils > 0 &&
+        resolvedFils === netFils &&
+        amountOffNetTotalFils(lines, netFils, vatFils)
+      ) {
+        tenderReviewNote = `A tender or amount line is larger than Net Total ${(netFils / 100).toFixed(2)} + VAT ${readVatAmount.toFixed(2)} and no readable Change line explains it (a tip, delivery or service charge, rounding or a gift or loyalty card?). The Net Total was used; check the total against the receipt.`;
+      }
+      // An explicit zero-VAT receipt with a tender above the Net Total and no Change line: the
+      // tender is not the total, and the change given is not printed to confirm it.
+      if (
+        vatFils === 0 &&
+        readZeroVatLines(lines)?.kind === "zero" &&
+        tenderAboveNetTotalWithoutChangeFils(lines, netFils)
+      ) {
+        tenderReviewNote = `A tender line is larger than Net Total ${(netFils / 100).toFixed(2)} on a zero-VAT receipt and no Change line is printed. The Net Total was used as the total, not the tender; check it against the receipt.`;
+      }
+    } else if (readTenderMinusChangeFils(lines) === 0) {
+      // (With a tender and a Change line the paid amount below is the total, not a stray "AED 200".)
+      printedTotal = findFirstAmount(matchText, trailingTotalPatterns);
+    }
+  }
+
   // A Sub Total with VAT and no total line is the net: total = sub + VAT (flagged below).
   const totalFromSubtotal =
     printedTotal === 0 && subtotal > 0 && readVatAmount > 0 ? round2(subtotal + readVatAmount) : 0;
-  const total = printedTotal || totalFromSubtotal;
-  const readTotal = total || findLargestLikelyAmount(lines);
+  const total = printedTotal || netTotalReading || totalFromSubtotal;
+  // No total line at all: what was paid (tendered minus change) before the largest amount.
+  let tenderMinusChange = total ? 0 : readTenderMinusChangeFils(lines) / 100;
+  // "Change 0.00" with a split tender (Cash 50 / Card 55): the one tender figure or sum that agrees
+  // with the printed VAT (VAT = 5/105 of it) is what was paid.
+  if (!total && tenderMinusChange === 0 && readVatAmount > 0 && hasChangeLine(lines)) {
+    const fit = tenderFittingVatFils(
+      Math.round(readVatAmount * 100),
+      readPaidCandidatesFils(lines)
+    );
+    if (fit !== null) tenderMinusChange = fit / 100;
+  }
+  const readTotal = total || tenderMinusChange || findLargestLikelyAmount(lines);
+  if (
+    tenderMinusChange > 0 &&
+    readVatAmount > 0 &&
+    vatImplausibleForTotalFils(Math.round(readVatAmount * 100), Math.round(tenderMinusChange * 100))
+  ) {
+    tenderReviewNote = `VAT ${readVatAmount.toFixed(2)} is too large for the amount paid (${tenderMinusChange.toFixed(2)}, tendered minus change). Check the tender and Change lines against the receipt.`;
+  }
   const feesInTotal = feeTotal > 0 && (readTotal === 0 || readTotal > feeTotal) ? feeTotal : 0;
 
   // A VAT line that prints zero ("VAT 0% AED 0.00", "VAT 0.00") is a read figure, not a missing
@@ -681,6 +769,13 @@ export function parseReceiptOcrText(
             hasVatFigure(vatAmount)
           )
         : `${FEE_VAT_AMBIGUOUS_NOTE} (${feeVat.toFixed(2)}) and on its own line (${readVatAmount.toFixed(2)}). The VAT line was used; check whether the fee-line VAT is already included in it.`,
+    });
+  }
+  if (tenderReviewNote && !validationIssues.some((i) => i.code === "AMOUNT_MISMATCH")) {
+    validationIssues.push({
+      code: "AMOUNT_MISMATCH",
+      severity: "error",
+      message: tenderReviewNote,
     });
   }
   if (vatFiguresConflict && !validationIssues.some((i) => i.code === "AMOUNT_MISMATCH")) {

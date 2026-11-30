@@ -5,16 +5,27 @@ import { Button } from "@/components/ui/button";
 import { apiUrl } from "@/lib/api";
 import { fetchCurrentUser } from "@/lib/auth";
 import { apiRequest } from "@/lib/queryClient";
-import { useTranslation } from "@/lib/i18n";
+import { formatMessage, useTranslation } from "@/lib/i18n";
+import { formatMoneyText } from "@/lib/format-money";
+import { planNameKey } from "@/components/marketing/plans";
+import type { BillingCycle, PaidPlanId } from "@shared/plans";
 import { AuthAlert, AuthState } from "./AuthBlocks";
 
 type VerifyState = "working" | "done" | "failed";
 
+/** The plan and cycle chosen at sign-up, handed back by POST /api/auth/verify-email. */
+export interface VerifiedChoice {
+  planId: PaidPlanId;
+  billingCycle: BillingCycle;
+  price: number;
+}
+
 /** W5-E: consumes /verify-email?token=… links. */
-function useEmailVerificationLink(): VerifyState {
+function useEmailVerificationLink(): { state: VerifyState; choice: VerifiedChoice | null } {
   const [state, setState] = useState<VerifyState>(() =>
     new URLSearchParams(window.location.search).get("token") ? "working" : "failed"
   );
+  const [choice, setChoice] = useState<VerifiedChoice | null>(null);
   useEffect(() => {
     const token = new URLSearchParams(window.location.search).get("token");
     if (!token) return;
@@ -24,10 +35,50 @@ function useEmailVerificationLink(): VerifyState {
       credentials: "include",
       body: JSON.stringify({ token }),
     })
-      .then((r) => setState(r.ok ? "done" : "failed"))
+      .then(async (r) => {
+        if (r.ok) {
+          // The choice is informational; a body that is not JSON must not undo the verification.
+          const body = (await r.json().catch(() => null)) as { chosenPlan?: VerifiedChoice } | null;
+          setChoice(body?.chosenPlan ?? null);
+        }
+        setState(r.ok ? "done" : "failed");
+      })
       .catch(() => setState("failed"));
   }, []);
-  return state;
+  return { state, choice };
+}
+
+/** "Starter, billed yearly: AED 468 per year" from the stored choice (price from shared/plans.ts). */
+function ChosenPlanNote({ choice }: { choice: VerifiedChoice }) {
+  const { t, locale } = useTranslation();
+  return (
+    <span
+      className="mt-3 block rounded-md border border-border bg-muted/40 p-3 text-small"
+      data-testid="verify-chosen-plan"
+      data-plan={choice.planId}
+      data-cycle={choice.billingCycle}
+    >
+      <span className="block font-medium">{t["marketing.authVerifyChosenTitle"]}</span>
+      <span className="block text-muted-foreground">
+        {formatMessage(t["marketing.authVerifyChosenLine"], {
+          plan: t[planNameKey(choice.planId)],
+          cycle:
+            t[
+              choice.billingCycle === "yearly"
+                ? "marketing.prCycleYearly"
+                : "marketing.prCycleMonthly"
+            ],
+          amount: formatMoneyText(choice.price, "AED", locale, { fractionDigits: 0 }),
+          period:
+            t[
+              choice.billingCycle === "yearly"
+                ? "marketing.pricingPerYear"
+                : "marketing.pricingPerMonth"
+            ],
+        })}
+      </span>
+    </span>
+  );
 }
 
 /**
@@ -36,7 +87,7 @@ function useEmailVerificationLink(): VerifyState {
  */
 export function VerifyEmailState() {
   const { t } = useTranslation();
-  const state = useEmailVerificationLink();
+  const { state, choice } = useEmailVerificationLink();
   const [signedIn, setSignedIn] = useState(false);
   const [resent, setResent] = useState<"idle" | "busy" | "sent" | "error">("idle");
 
@@ -66,7 +117,16 @@ export function VerifyEmailState() {
         tone="success"
         testId="text-verify-email"
         title={t["marketing.authVerifyDoneTitle"]}
-        body={t["security.verifyEmailDone"]}
+        body={
+          choice ? (
+            <>
+              {t["security.verifyEmailDone"]}
+              <ChosenPlanNote choice={choice} />
+            </>
+          ) : (
+            t["security.verifyEmailDone"]
+          )
+        }
         actions={
           <Button asChild className="h-11">
             <Link href={signedIn ? "/dashboard" : "/login"}>

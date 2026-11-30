@@ -355,7 +355,7 @@ async function bankVersusGl(
   );
 }
 
-/** Output / input VAT from the ledger VAT accounts (as of today). */
+/** Ledger VAT account balances (as of today). Not a VAT 201 return figure; that is computeVat201 only. */
 async function vatWidget(companyId: string, today: IsoDate, q: Queryable = db) {
   const [accounts, totals] = await Promise.all([
     loadAccounts(companyId, q),
@@ -373,7 +373,7 @@ async function vatWidget(companyId: string, today: IsoDate, q: Queryable = db) {
     source: "ledger" as const,
     outputVat: aed(output),
     inputVat: aed(input),
-    netPayable: aed(output - input),
+    vatAccountBalance: aed(output - input),
   };
 }
 

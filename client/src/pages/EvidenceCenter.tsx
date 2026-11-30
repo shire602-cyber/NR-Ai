@@ -119,6 +119,24 @@ function getSourceFilter(search: string) {
   };
 }
 
+/** Short message for the engine issue code that blocked the VAT figures (generic fallback). */
+function vatIssueMessage(t: Record<string, string>, code: string | null): string {
+  switch (code) {
+    case "EMIRATE_MISSING":
+      return t["evidenceCenter.vatIssue.EMIRATE_MISSING"];
+    case "NO_EXCHANGE_RATE":
+      return t["evidenceCenter.vatIssue.NO_EXCHANGE_RATE"];
+    case "COMPANY_EMIRATE_MISSING":
+      return t["evidenceCenter.vatIssue.COMPANY_EMIRATE_MISSING"];
+    case "EMIRATE_REQUIRED":
+      return t["evidenceCenter.vatIssue.EMIRATE_REQUIRED"];
+    case "PERIOD_NOT_ALIGNED":
+      return t["evidenceCenter.vatIssue.PERIOD_NOT_ALIGNED"];
+    default:
+      return t["evidenceCenter.vatIssue.fallback"];
+  }
+}
+
 interface CtEvidencePackSummary {
   readinessScore: number;
   adviserReviewPending: boolean;
@@ -212,8 +230,14 @@ export default function EvidenceCenter() {
       {
         id: "refund",
         label: t["evidenceCenter.metric.refund"],
-        value: formatCurrency(data.totals.refundExposure, "AED", locale),
-        detail: t["evidenceCenter.metric.refundDetail"],
+        value:
+          data.totals.refundExposure === null
+            ? "-"
+            : formatCurrency(data.totals.refundExposure, "AED", locale),
+        detail:
+          data.totals.refundExposure === null
+            ? vatIssueMessage(t, data.totals.vatIssueCode)
+            : t["evidenceCenter.metric.refundDetail"],
       },
       {
         id: "missing",
@@ -352,7 +376,7 @@ export default function EvidenceCenter() {
   if (isLoadingCompany || isLoading) {
     return (
       <div className="space-y-6 p-6">
-        <Skeleton className="h-10 w-72" />
+        <Skeleton className="h-10 w-full max-w-72" />
         <div className="grid gap-3 md:grid-cols-4">
           {[1, 2, 3, 4].map((item) => (
             <Skeleton key={item} className="h-24" />
@@ -929,6 +953,15 @@ export default function EvidenceCenter() {
                   <TableRow key={line.id}>
                     <TableCell className="whitespace-nowrap">
                       {ev(line.label, line.copy?.label)}
+                      {line.workpaperPeriod ? (
+                        <div className="text-xs text-muted-foreground">
+                          {t["evidenceCenter.table.workpaperPeriod"]}:{" "}
+                          <bdi>
+                            {formatDate(line.workpaperPeriod.start)} -{" "}
+                            {formatDate(line.workpaperPeriod.end)}
+                          </bdi>
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell className="whitespace-nowrap">{formatDate(line.date)}</TableCell>
                     <TableCell className="min-w-[10rem]">{line.party || "-"}</TableCell>
