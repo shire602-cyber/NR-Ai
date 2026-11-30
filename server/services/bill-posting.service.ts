@@ -20,7 +20,7 @@
 
 import { isBillWideReverseCharge, isLegacyBill } from "@shared/bill-line-edit";
 import { journalLine, journalMemo } from "@shared/journal-memo";
-import { eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import { storage } from "../storage";
 import { ACCOUNT_CODES } from "../constants";
 import { createLogger } from "../config/logger";
@@ -350,8 +350,15 @@ export async function ensureAccountByCode(
   tx?: LedgerTx
 ): Promise<Account> {
   const accounts = await loadCompanyAccounts(companyId, tx);
-  const found = accounts.find((a) => a.code === code && usable(a));
-  if (found) return found;
+  const existing = accounts.find((a) => a.code === code);
+  if (existing) {
+    // accounts is UNIQUE (company_id, code): an archived or inactive row would collide with a
+    // fresh insert, so say so instead of failing with a unique violation.
+    if (!usable(existing)) {
+      throw new DomainError("ACCOUNT_INACTIVE", 422, { code }, `Account ${code} is inactive`);
+    }
+    return existing;
+  }
   const spec = ACCOUNT_SPECS[code];
   if (!spec)
     throw new DomainError("ACCOUNT_NOT_FOUND", 422, { code }, `Account ${code} is missing`);
@@ -368,8 +375,23 @@ export async function ensureAccountByCode(
     isSystemAccount: false,
   } as Parameters<typeof storage.createAccount>[0];
   if (!tx) return storage.createAccount(values);
-  const [created] = await tx.insert(accountsTable).values(values).returning();
-  return created;
+  // Concurrent postings on a chart without this account race on UNIQUE (company_id, code): the
+  // loser inserts nothing and reads the winner's row (same pattern as inventory/store.ts).
+  const [created] = await tx
+    .insert(accountsTable)
+    .values(values)
+    .onConflictDoNothing({ target: [accountsTable.companyId, accountsTable.code] })
+    .returning();
+  if (created) return created;
+  const [again] = await tx
+    .select()
+    .from(accountsTable)
+    .where(and(eq(accountsTable.companyId, companyId), eq(accountsTable.code, code)))
+    .limit(1);
+  if (!usable(again)) {
+    throw new DomainError("ACCOUNT_INACTIVE", 422, { code }, `Account ${code} is inactive`);
+  }
+  return again;
 }
 
 export async function requireApAccount(companyId: string, tx?: LedgerTx): Promise<Account> {
