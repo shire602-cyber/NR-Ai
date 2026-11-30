@@ -185,7 +185,7 @@
   "serverErrors.CT_IMPORT_UNREADABLE": "تعذّرت قراءة المصنف. تأكد من أنه ملف xlsx صالح.",
   "serverErrors.CT_PERIOD_INVALID": "الفترة الضريبية غير صالحة. تحقق من تاريخي البداية والنهاية.",
   "serverErrors.CT_PROVISION_ACCOUNTS_MISSING": "حسابات ضريبة الشركات غير موجودة في دليل الحسابات. أضفها ثم حاول مرة أخرى.",
-  "serverErrors.CT_RETURN_CONFLICT": "يوجد إقرار ضريبة شركات لهذه الفترة بالفعل.",
+  "serverErrors.CT_RETURN_CONFLICT": "تم تعديل هذا الإقرار من قبل مستخدم آخر. أعد التحميل وحاول مرة أخرى.",
   "serverErrors.CT_RETURN_IMMUTABLE": "تمت مراجعة هذا الإقرار. أعده إلى حالة \"محسوب\" قبل التعديل.",
   "serverErrors.CT_RETURN_NOT_FILED": "لم يُقدَّم هذا الإقرار بعد.",
   "serverErrors.CT_RETURN_USE_UNFILE": "لا يمكن إرجاع الإقرار المُقدَّم إلا عبر «وضع علامة غير مُقدَّم»، وهو يتطلب سببًا.",

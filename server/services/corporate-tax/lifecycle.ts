@@ -24,7 +24,7 @@
  *   under/over-provision (IAS 8.36 change in estimate).
  */
 import { journalLine, journalMemo } from "@shared/journal-memo";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { Request } from "express";
 import { pool } from "../../db";
 import { DomainError } from "../../errors";
@@ -35,11 +35,12 @@ import {
   reverseBySource,
   reverseEntry,
   withLedgerTx,
+  type LedgerTx,
 } from "../../ledger";
 import { recordAudit } from "../audit.service";
 import { storage } from "../../storage";
 import { assertDifferentActor, companyHasSingleMember } from "../../middleware/companyRolePolicy";
-import type { CorporateTaxReturn } from "../../../shared/schema";
+import { corporateTaxReturns, type CorporateTaxReturn } from "../../../shared/schema";
 import { computeReturnState, uaeIsoDate, type ComputeOverrides } from "./engine";
 import { ensureCtTagAccounts } from "./repository";
 import { assertPeriodNotLocked, isPeriodLocked } from "../period-lock.service";
@@ -88,6 +89,11 @@ export function assertEditable(ctReturn: Pick<CorporateTaxReturn, "status" | "id
   }
 }
 
+/** Rows of a drizzle `tx.execute` result (node-postgres and PGlite shapes differ). */
+function execRows(res: unknown): Array<Record<string, unknown>> {
+  return Array.isArray(res) ? res : ((res as { rows?: Array<Record<string, unknown>> }).rows ?? []);
+}
+
 function snapshot(r: CorporateTaxReturn) {
   return {
     status: r.status,
@@ -108,9 +114,13 @@ async function audit(
   before: CorporateTaxReturn | null,
   after: CorporateTaxReturn,
   req?: Request,
-  extra?: Record<string, unknown>
+  extra?: Record<string, unknown>,
+  tx?: LedgerTx
 ): Promise<void> {
   await recordAudit({
+    tx,
+    // In a transaction the audit row is evidence of the change: a failed insert rolls it back.
+    required: tx !== undefined,
     userId,
     companyId: after.companyId,
     action: `corporate_tax_return.${action}`,
@@ -337,50 +347,85 @@ export async function accrueCtReturn(
   }
   const periodEnd = uaeIsoDate(ctReturn.taxPeriodEnd);
   await assertPeriodNotLocked(ctReturn.companyId, periodEnd);
-  let reversalId: string | null = null;
-  if (ctReturn.accrualEntryId) {
-    const rev = await reverseEntry(
-      ctReturn.accrualEntryId,
-      { date: periodEnd, reason: "Corporate tax accrual replaced after recomputation" },
-      { actorId: userId, req, companyId: ctReturn.companyId }
+  // Account lookups use the pool: do them before the transaction opens.
+  const accounts = taxFils > 0 ? await ctProvisionAccounts(ctReturn.companyId) : null;
+  const loadedAccrualId = ctReturn.accrualEntryId ?? null;
+  const conflict = () =>
+    new DomainError("CT_RETURN_CONFLICT", 409, undefined, "The return changed; reload it");
+
+  // T-142: the reversal of the old accrual, the new posting, the accrual_entry_id update and the
+  // audit row are one transaction. The claim below is conditional on the state the caller loaded
+  // and holds the row lock, so a concurrent void or accrue answers 409 before anything is
+  // reversed or posted.
+  const { updated, entryId } = await withLedgerTx(async (tx) => {
+    const claim = await tx.execute(
+      sql`UPDATE corporate_tax_returns SET updated_at = now()
+           WHERE id = ${ctReturn.id} AND company_id = ${ctReturn.companyId}
+             AND status IN ('computed', 'reviewed')
+             AND accrual_entry_id IS NOT DISTINCT FROM ${loadedAccrualId}::uuid
+             AND round(tax_payable::numeric * 100) = ${taxFils}
+           RETURNING id`
     );
-    reversalId = rev.reversal.id;
-  }
-  let entryId: string | null = null;
-  if (taxFils > 0) {
-    const { expense, payable } = await ctProvisionAccounts(ctReturn.companyId);
-    const seq = await pool.query(
-      `SELECT count(*)::int AS n FROM journal_entries
-        WHERE company_id = $1 AND source = $2 AND source_id = $3`,
-      [ctReturn.companyId, CT_ACCRUAL_SOURCE, ctReturn.id]
+    // Also a conflict when a recompute committed since the load: never post a stale amount.
+    if (execRows(claim).length === 0) throw conflict();
+    let reversalId: string | null = null;
+    if (loadedAccrualId) {
+      const rev = await reverseEntry(
+        loadedAccrualId,
+        { date: periodEnd, reason: "Corporate tax accrual replaced after recomputation" },
+        { actorId: userId, req, companyId: ctReturn.companyId, tx }
+      );
+      reversalId = rev.reversal.id;
+    }
+    let entryId: string | null = null;
+    if (accounts) {
+      const seq = await tx.execute(
+        sql`SELECT count(*)::int AS n FROM journal_entries
+             WHERE company_id = ${ctReturn.companyId} AND source = ${CT_ACCRUAL_SOURCE}
+               AND source_id = ${ctReturn.id}`
+      );
+      const result = await postJournal(
+        {
+          companyId: ctReturn.companyId,
+          date: periodEnd,
+          ...journalMemo("corporateTaxAccrual", {
+            from: uaeIsoDate(ctReturn.taxPeriodStart),
+            to: periodEnd,
+          }),
+          source: CT_ACCRUAL_SOURCE,
+          sourceId: ctReturn.id,
+          idempotencyKey: `ct-return:${ctReturn.id}:accrual:${Number(execRows(seq)[0]?.n ?? 0) + 1}`,
+          status: "posted",
+          lines: provisionLines(accounts.expense.id, accounts.payable.id, taxFils, "Accrual"),
+        },
+        { actorId: userId, req, audit: true, tx }
+      );
+      entryId = result.entry.id;
+    }
+    const upd = await tx.execute(
+      sql`UPDATE corporate_tax_returns
+             SET accrual_entry_id = ${entryId}::uuid, accrued_tax = ${(taxFils / 100).toFixed(2)},
+                 updated_at = now()
+           WHERE id = ${ctReturn.id} AND company_id = ${ctReturn.companyId}
+             AND status IN ('computed', 'reviewed')
+             AND accrual_entry_id IS NOT DISTINCT FROM ${loadedAccrualId}::uuid
+           RETURNING id`
     );
-    const result = await postJournal(
-      {
-        companyId: ctReturn.companyId,
-        date: periodEnd,
-        ...journalMemo("corporateTaxAccrual", {
-          from: uaeIsoDate(ctReturn.taxPeriodStart),
-          to: periodEnd,
-        }),
-        source: CT_ACCRUAL_SOURCE,
-        sourceId: ctReturn.id,
-        idempotencyKey: `ct-return:${ctReturn.id}:accrual:${Number(seq.rows[0]?.n ?? 0) + 1}`,
-        status: "posted",
-        lines: provisionLines(expense.id, payable.id, taxFils, "Accrual"),
-      },
-      { actorId: userId, req, audit: true }
+    if (execRows(upd).length === 0) throw conflict();
+    const [fresh] = await tx
+      .select()
+      .from(corporateTaxReturns)
+      .where(eq(corporateTaxReturns.id, ctReturn.id));
+    await audit(
+      "accrued",
+      userId,
+      ctReturn,
+      fresh,
+      req,
+      { accrualEntryId: entryId, replacedAccrualReversalId: reversalId },
+      tx
     );
-    entryId = result.entry.id;
-  }
-  await pool.query(
-    `UPDATE corporate_tax_returns SET accrual_entry_id = $2, accrued_tax = $3, updated_at = now()
-      WHERE id = $1`,
-    [ctReturn.id, entryId, (taxFils / 100).toFixed(2)]
-  );
-  const updated = (await storage.getCorporateTaxReturn(ctReturn.id))!;
-  await audit("accrued", userId, ctReturn, updated, req, {
-    accrualEntryId: entryId,
-    replacedAccrualReversalId: reversalId,
+    return { updated: fresh, entryId };
   });
   return { return: updated, changed: true, entryId };
 }
@@ -433,6 +478,7 @@ export async function transitionCtReturn(
   assertTransition(ctReturnMachine, ctReturn.status, input.to);
   const from = [ctReturn.status];
   let updated: CorporateTaxReturn;
+  let audited = false;
   const extra: Record<string, unknown> = {};
   switch (input.to) {
     case "computed": {
@@ -518,7 +564,8 @@ export async function transitionCtReturn(
     case "void": {
       // A voided return no longer supports its year-end accrual (A4). The status change and the
       // reversal are one transaction: a failed reversal (locked period) leaves the return as it was.
-      await withLedgerTx(async (tx) => {
+      // The audit row joins that transaction (T-142), so it cannot outlive a rolled-back void.
+      updated = await withLedgerTx(async (tx) => {
         const res = await tx.execute(
           sql`UPDATE corporate_tax_returns SET status = 'void', updated_at = now()
                WHERE id = ${ctReturn.id} AND company_id = ${ctReturn.companyId}
@@ -526,8 +573,7 @@ export async function transitionCtReturn(
                  AND accrual_entry_id IS NOT DISTINCT FROM ${ctReturn.accrualEntryId ?? null}::uuid
                RETURNING id`
         );
-        const hit = Array.isArray(res) ? res : ((res as { rows?: unknown[] }).rows ?? []);
-        if (hit.length === 0) {
+        if (execRows(res).length === 0) {
           throw new DomainError(
             "CT_RETURN_CONFLICT",
             409,
@@ -548,14 +594,20 @@ export async function transitionCtReturn(
             if ((err as { code?: string }).code !== "ALREADY_REVERSED") throw err;
           }
         }
+        const [fresh] = await tx
+          .select()
+          .from(corporateTaxReturns)
+          .where(eq(corporateTaxReturns.id, ctReturn.id));
+        await audit("void", userId, ctReturn, fresh, req, extra, tx);
+        return fresh;
       });
-      updated = (await storage.getCorporateTaxReturn(ctReturn.id))!;
+      audited = true;
       break;
     }
     default:
       throw new DomainError("INVALID_TRANSITION", 409);
   }
-  await audit(input.to, userId, ctReturn, updated, req, extra);
+  if (!audited) await audit(input.to, userId, ctReturn, updated, req, extra);
   return updated;
 }
 

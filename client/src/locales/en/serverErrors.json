@@ -185,7 +185,7 @@
   "serverErrors.CT_IMPORT_UNREADABLE": "The workbook could not be read. Check that it is a valid .xlsx file.",
   "serverErrors.CT_PERIOD_INVALID": "The tax period is not valid. Check the start and end dates.",
   "serverErrors.CT_PROVISION_ACCOUNTS_MISSING": "The corporate tax accounts are missing from your chart of accounts. Add them, then try again.",
-  "serverErrors.CT_RETURN_CONFLICT": "A corporate tax return for this period already exists.",
+  "serverErrors.CT_RETURN_CONFLICT": "This return was changed by someone else. Reload and try again.",
   "serverErrors.CT_RETURN_IMMUTABLE": "This return has been reviewed. Send it back to computed before editing.",
   "serverErrors.CT_RETURN_NOT_FILED": "This return has not been filed yet.",
   "serverErrors.CT_RETURN_USE_UNFILE": "A filed return can only go back through \"Mark as not filed\", which asks for a reason.",
