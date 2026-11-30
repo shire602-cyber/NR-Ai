@@ -26,11 +26,10 @@ import {
   isSignedProviderCallback,
   resolveRequestCompany,
 } from "../../middleware/companyRolePolicy";
-import { isFirmRole } from "../../../shared/access";
 import { canAccessFirmClient, resolveFirmContext } from "../firm/scope";
 import { firmMfaTargetCompanies } from "./firm-mfa-targets";
 import type { AppDatabase } from "../../db";
-import { firmMfaRequirement, policyCoversRole } from "./firm-company-mfa";
+import { firmMfaRequirement, policyCoversFirmStaff, policyCoversRole } from "./firm-company-mfa";
 export { policyCoversRole } from "./firm-company-mfa";
 import { COMPANY_MFA_POLICIES, type CompanyMfaPolicy } from "../../../shared/schema";
 import { emailVerificationConfig, mfaStepUpWindowMs } from "./config";
@@ -186,7 +185,7 @@ async function companyMfaRequirement(req: Request, user: Express.User) {
   if (policy === "none") return undefined;
   const membership = await getCompanyRole(user.id, companyId);
   if (policyCoversRole(policy, membership)) return { companyId, policy };
-  if (policy === "all" && !membership && isFirmRole(user.firmRole)) {
+  if (policyCoversFirmStaff(policy, user.firmRole)) {
     const ctx = await resolveFirmContext(user);
     if (ctx && (await canAccessFirmClient(ctx, companyId))) return { companyId, policy };
   }
