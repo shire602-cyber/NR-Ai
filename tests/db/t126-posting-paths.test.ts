@@ -171,4 +171,53 @@ describe("T-126(b) journal-template scheduler needs the creator to hold ledger.p
     expect(await entryCount(t, "journal_template")).toBe(2);
     expect((await lastRun(t)).last_status).toBe("ok");
   });
+  describe("bypass roles still need access to the company", () => {
+    async function clientTenant(name: string) {
+      const t = await h.createTenant({ name, companyColumns: { company_type: "client" } });
+      const creator = await h.createSecondTenant({
+        name: `${name}Creator`,
+        firmRole: "firm_admin",
+        isAdmin: false,
+      });
+      const tpl = await newTemplate(t, t, "Firm creator template");
+      await h.sql(`UPDATE journal_templates SET created_by = $1 WHERE id = $2`, [
+        creator.user.id,
+        tpl.id,
+      ]);
+      return { t, creator };
+    }
+
+    it("[T-126b] an unassigned firm_admin creator does not post", async () => {
+      const { t } = await clientTenant("TplFirmUnassigned");
+      const { runDueJournalTemplates } = await import("../../server/ledger/templates");
+      await runDueJournalTemplates();
+      expect(await entryCount(t, "journal_template")).toBe(0);
+      expect((await lastRun(t)).last_status).toBe("failed");
+    });
+
+    it("[T-126b] a non-member platform admin creator does not post", async () => {
+      const t = await h.createTenant({ name: "TplPlatformAdmin" });
+      const admin = await h.createSecondTenant({ name: "TplPlatAdminUser", isAdmin: true });
+      const tpl = await newTemplate(t, t, "Admin creator template");
+      await h.sql(`UPDATE journal_templates SET created_by = $1 WHERE id = $2`, [
+        admin.user.id,
+        tpl.id,
+      ]);
+      const { runDueJournalTemplates } = await import("../../server/ledger/templates");
+      await runDueJournalTemplates();
+      expect(await entryCount(t, "journal_template")).toBe(0);
+      expect((await lastRun(t)).last_status).toBe("failed");
+    });
+
+    it("[T-126b] an assigned firm_admin creator (no company_users row) still posts", async () => {
+      const { t, creator } = await clientTenant("TplFirmAssigned");
+      await h.sql(`INSERT INTO firm_staff_assignments (user_id, company_id) VALUES ($1, $2)`, [
+        creator.user.id,
+        t.company.id,
+      ]);
+      const { runDueJournalTemplates } = await import("../../server/ledger/templates");
+      await runDueJournalTemplates();
+      expect(await entryCount(t, "journal_template")).toBe(1);
+    });
+  });
 });

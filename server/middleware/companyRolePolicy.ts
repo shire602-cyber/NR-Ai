@@ -629,8 +629,9 @@ function bypassesCompanyRoles(user: Pick<Express.User, "isAdmin" | "firmRole">):
 }
 
 /**
- * Does this user hold `permission` in the company right now? Same rule as the central policy:
- * admins and NR firm staff pass, everyone else needs a membership whose role carries it. For
+ * Does this user hold `permission` in the company right now? Admins and NR firm staff bypass
+ * the role check as in the central policy, but only for a company they can reach
+ * (`hasCompanyAccess`: membership or NR client assignment); everyone else needs a membership whose role carries it. For
  * code that acts for a user outside a request (receipt auto-post, the template scheduler).
  * Pass `user` when the request already has it; otherwise the row is loaded (a missing user fails).
  */
@@ -642,7 +643,11 @@ export async function userHoldsCompanyPermission(
 ): Promise<boolean> {
   const actor = user ?? (await storage.getUser(userId));
   if (!actor) return false;
-  if (bypassesCompanyRoles(actor)) return true;
+  if (bypassesCompanyRoles(actor)) {
+    // The bypass is for staff who can reach this company (NR client assignment); an unassigned
+    // firm admin or a platform admin who is not a member must not keep posting here.
+    return storage.hasCompanyAccess(userId, companyId, actor.firmRole ?? null);
+  }
   const role = await getCompanyRole(userId, companyId);
   return !!role && roleHasAnyPermission(role, [permission]);
 }

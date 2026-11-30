@@ -124,10 +124,11 @@ export async function runDueJournalTemplates(today: string = todayIso()): Promis
     // T-126: the scheduler posts as the template's creator, so the creator must still hold
     // ledger.post here (demoted, removed or never entitled, e.g. an employee-made template from
     // before T-110). Skip without changing the template: it stays active and due, and posts again
-    // once the creator regains the permission or someone with it takes the template over.
+    // only if the creator regains the permission. Nothing re-assigns created_by, so otherwise
+    // someone with ledger.post must recreate the template (or pause it).
     const { userHoldsCompanyPermission } = await import("../middleware/companyRolePolicy");
     if (!(await userHoldsCompanyPermission(t.createdBy, t.companyId, "ledger.post"))) {
-      run.error = `Template "${t.name}" was not posted: its creator no longer has the ledger.post permission in this company`;
+      run.error = `Template "${t.name}" was not posted: its creator no longer has posting permission (ledger.post) in this company. Recreate the template or pause it`;
       log.warn(
         { templateId: t.id, companyId: t.companyId },
         "journal template skipped: creator lacks ledger.post"
