@@ -283,8 +283,13 @@ describe("[R17-20] admin and email-intake writes reject raw bodies", () => {
 
   it("[R17-20] PATCH /api/firm/email-intake/sources/:id rejects unknown keys", async () => {
     const firm = await h.createTenant({ name: "IntakeFirm", firmRole: "firm_owner" });
+    const client = await firm.as.post("/api/firm/clients", {
+      name: "IntakeClient LLC",
+      trnVatNumber: "100000000000003",
+    });
+    expect(client.status, client.text).toBe(201);
     const src = await firm.as.post(`/api/firm/email-intake/sources`, {
-      companyId: firm.company.id,
+      companyId: client.body.id,
       senderEmail: "books@client.example",
     });
     expect(src.status, src.text).toBe(201);

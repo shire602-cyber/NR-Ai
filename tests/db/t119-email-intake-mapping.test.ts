@@ -10,8 +10,19 @@
  *   - a mapping outside the firm's client set neither conflicts nor is revealed;
  *   - legacy rows that already conflict leave the mail unrouted instead of picking one.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { useHarness, type Tenant } from "./harness";
+
+// The poll route reads the mailbox through getEmailIntakeSource(); serve a fixed message.
+const mailbox = vi.hoisted(() => ({ messages: [] as any[] }));
+vi.mock("../../server/services/email-intake-provider", async (orig) => ({
+  ...(await orig<typeof import("../../server/services/email-intake-provider")>()),
+  getEmailIntakeSource: () => ({
+    name: "test",
+    configured: true,
+    fetchNewMessages: async () => mailbox.messages,
+  }),
+}));
 
 const h = useHarness();
 const TRN = "100000000000003";
@@ -77,8 +88,11 @@ describe("[T-119] email intake sender mappings cannot conflict", () => {
     });
     expect(again.status, again.text).toBeLessThan(300);
     expect(again.body.id).toBe(first.body.id);
+    // A colleague's mapping is never handed back to another staff member.
     const other = await b.as.post("/api/firm/email-intake/sources", body);
-    expect(other.status, other.text).toBeLessThan(300);
+    expect(other.status, other.text).toBe(409);
+    expect(other.body.code).toBe("EMAIL_SOURCE_EXISTS_OTHER_STAFF");
+    expect(other.text).not.toContain(first.body.id);
     expect([...new Set((await sourcesFor(sender)).map((r) => r.company_id))]).toEqual([c1.id]);
   });
 
@@ -184,6 +198,72 @@ describe("[T-119] email intake sender mappings cannot conflict", () => {
     });
     expect(summary.messagesIngested).toBe(0);
     expect(summary.messagesIgnored).toBe(1);
+    const stored = await h.sql(
+      "SELECT id FROM email_intake_messages WHERE company_id = ANY($1::uuid[])",
+      [[c1.id, c2.id]]
+    );
+    expect(stored).toHaveLength(0);
+  });
+
+  it("repeating a mapping whose own row is paused is refused, not returned as active", async () => {
+    const a = await h.createTenant({ name: "T119PauseA", firmRole: "firm_owner" });
+    const c1 = await createClient(a, "T119 Pause Client LLC");
+    const body = { companyId: c1.id, senderEmail: "pause@client.com" };
+    const first = await a.as.post("/api/firm/email-intake/sources", body);
+    expect(first.status, first.text).toBe(201);
+    await a.as.patch(`/api/firm/email-intake/sources/${first.body.id}`, { status: "paused" });
+    const again = await a.as.post("/api/firm/email-intake/sources", body);
+    expect(again.status, again.text).toBe(409);
+    expect(again.body.code).toBe("EMAIL_SOURCE_PAUSED");
+  });
+
+  it("a company the user belongs to but the firm does not serve cannot be mapped", async () => {
+    const a = await h.createTenant({ name: "T119OwnA", firmRole: "firm_owner" });
+    const res = await a.as.post("/api/firm/email-intake/sources", {
+      companyId: a.company.id,
+      senderEmail: "own-company@client.com",
+    });
+    expect([403, 404]).toContain(res.status);
+    expect((await sourcesFor("own-company@client.com")).length).toBe(0);
+  });
+
+  it("a restricted staff member polling over a legacy conflict ingests nothing", async () => {
+    process.env.EMAIL_INTAKE_ENABLED = "true";
+    const owner = await h.createTenant({ name: "T119PollOwner", firmRole: "firm_owner" });
+    const staff = await h.createTenant({ name: "T119PollStaff" });
+    await h.sql("UPDATE users SET firm_role = 'preparer' WHERE id = $1", [staff.user.id]);
+    const c1 = await createClient(owner, "T119 Poll One LLC");
+    const c2 = await createClient(owner, "T119 Poll Two LLC");
+    const assigned = await owner.as.post(`/api/firm/clients/${c1.id}/assign-staff`, {
+      staffUserId: staff.user.id,
+      action: "assign",
+    });
+    expect(assigned.status, assigned.text).toBe(200);
+    const sender = "poll-legacy@client.com";
+    for (const [company, user] of [
+      [c1.id, owner.user.id],
+      [c2.id, staff.user.id],
+    ]) {
+      await h.sql(
+        `INSERT INTO client_email_sources (company_id, firm_id, sender_email, status, created_by)
+         VALUES ($1, $2, $3, 'active', $2)`,
+        [company, user, sender]
+      );
+    }
+    mailbox.messages = [
+      {
+        providerMessageId: `t119-poll-${Date.now()}`,
+        fromHeader: sender,
+        subject: "Invoices",
+        receivedAt: new Date(),
+        dkimPass: true,
+        attachments: [],
+      },
+    ];
+    const polled = await staff.as.post("/api/firm/email-intake/poll", {});
+    expect(polled.status, polled.text).toBe(200);
+    expect(polled.body.messagesFetched).toBe(1);
+    expect(polled.body.messagesIngested).toBe(0);
     const stored = await h.sql(
       "SELECT id FROM email_intake_messages WHERE company_id = ANY($1::uuid[])",
       [[c1.id, c2.id]]

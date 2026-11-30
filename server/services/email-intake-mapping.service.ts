@@ -14,7 +14,7 @@ import { and, asc, eq, ne, sql } from "drizzle-orm";
 import { db } from "../db";
 import { clientEmailSources, companies, type ClientEmailSource } from "../../shared/schema";
 import { firmClientCondition, type FirmContext } from "./firm/scope";
-import { normalizeEmail } from "./email-intake";
+import { normalizeEmail, type EmailSourceRef } from "./email-intake";
 
 /** Stable error code the conflict routes return (en/ar copy in serverErrors.json). */
 export const EMAIL_SOURCE_CONFLICT = "EMAIL_SOURCE_CONFLICT";
@@ -64,4 +64,39 @@ export async function findSameClientEmailSource(
     )
     .limit(1);
   return rows[0];
+}
+
+/** Is the company a live client of the firm (whoever is assigned to it)? */
+export async function isFirmClientCompany(
+  ctx: Pick<FirmContext, "firmId" | "isNr">,
+  companyId: string
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: companies.id })
+    .from(companies)
+    .where(and(eq(companies.id, companyId), firmClientCondition(ctx.firmId, ctx.isNr)))
+    .limit(1);
+  return rows.length > 0;
+}
+
+/**
+ * Every active sender mapping to a live client of the firm. Routing decisions (and the
+ * "ambiguous" check) use this firm-wide set, never a single staff member's accessible subset, so
+ * a restricted staff member cannot see only one of two conflicting rows.
+ */
+export async function listFirmActiveSourceRefs(
+  ctx: Pick<FirmContext, "firmId" | "isNr">
+): Promise<EmailSourceRef[]> {
+  const rows = await db
+    .select({ s: clientEmailSources })
+    .from(clientEmailSources)
+    .innerJoin(companies, eq(companies.id, clientEmailSources.companyId))
+    .where(and(eq(clientEmailSources.status, "active"), firmClientCondition(ctx.firmId, ctx.isNr)));
+  return rows.map(({ s }) => ({
+    id: s.id,
+    companyId: s.companyId,
+    senderEmail: s.senderEmail,
+    status: s.status as EmailSourceRef["status"],
+    requireDkimPass: s.requireDkimPass,
+  }));
 }

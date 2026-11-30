@@ -21,6 +21,7 @@ import {
   type NormalizedIntakeAttachment,
   type RawInboundMessage,
 } from "./email-intake";
+import { listFirmActiveSourceRefs } from "./email-intake-mapping.service";
 import { extractReceiptToOcr } from "./ocr-extraction.service";
 import { runAutopilot, type OcrReceipt, type AutopilotResult } from "./receipt-autopilot.service";
 
@@ -76,6 +77,11 @@ export async function pollEmailIntakeOnce(args: {
   since: Date;
   /** The firm user receipts are attributed to (created_by on auto-posts). */
   uploadedBy?: string;
+  /**
+   * T-119: the firm the poll runs for. Ambiguity ("one sender, two clients") is decided against
+   * the firm-wide active mappings, and only messages routed to an accessible client are ingested.
+   */
+  firmScope?: { firmId: string; isNr: boolean };
   deps?: PollDeps;
 }): Promise<PollSummary> {
   const deps = args.deps ?? defaultDeps;
@@ -84,17 +90,28 @@ export async function pollEmailIntakeOnce(args: {
   const source = getEmailIntakeSource();
   if (!source.configured) return { ...EMPTY, reason: "mailbox_not_configured" };
 
-  const sources = await storage.listActiveEmailSourcesForCompanies(args.accessibleCompanyIds);
-  const refs: EmailSourceRef[] = sources.map((s) => ({
-    id: s.id,
-    companyId: s.companyId,
-    senderEmail: s.senderEmail,
-    status: s.status as EmailSourceRef["status"],
-    requireDkimPass: s.requireDkimPass,
-  }));
+  let refs: EmailSourceRef[];
+  if (args.firmScope) {
+    refs = await listFirmActiveSourceRefs(args.firmScope);
+  } else {
+    const sources = await storage.listActiveEmailSourcesForCompanies(args.accessibleCompanyIds);
+    refs = sources.map((s) => ({
+      id: s.id,
+      companyId: s.companyId,
+      senderEmail: s.senderEmail,
+      status: s.status as EmailSourceRef["status"],
+      requireDkimPass: s.requireDkimPass,
+    }));
+  }
 
   const raw = await source.fetchNewMessages(args.since);
-  return ingestRawMessages({ raw, refs, deps, uploadedBy: args.uploadedBy });
+  return ingestRawMessages({
+    raw,
+    refs,
+    deps,
+    uploadedBy: args.uploadedBy,
+    allowedCompanyIds: new Set(args.accessibleCompanyIds),
+  });
 }
 
 /**
@@ -108,6 +125,8 @@ export async function ingestRawMessages(args: {
   refs: EmailSourceRef[];
   deps?: PollDeps;
   uploadedBy?: string;
+  /** When set, a message routed to any other company is left alone (restricted poller). */
+  allowedCompanyIds?: Set<string>;
 }): Promise<PollSummary> {
   const deps = args.deps ?? defaultDeps;
   const refs = args.refs;
@@ -128,6 +147,10 @@ export async function ingestRawMessages(args: {
       continue;
     }
     const matched = found;
+    if (matched && args.allowedCompanyIds && !args.allowedCompanyIds.has(matched.companyId)) {
+      summary.messagesIgnored++;
+      continue;
+    }
     const gate = evaluateSenderGate({ source: matched, dkimPass: msg.dkimPass });
     if (!gate.ingest || !matched) {
       summary.messagesIgnored++;
