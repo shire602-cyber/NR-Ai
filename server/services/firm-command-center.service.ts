@@ -203,9 +203,10 @@ export function calculateHealthScore(inputs: ClientHealthInputs): ClientHealthSc
 
   // Overdue balance: tiered. >100k = -25, >50k = -15, >10k = -8, >0 = -3.
   let balancePenalty = 0;
-  // An unknown balance (no rate to AED) is not clean: fall back to the overdue invoice count.
+  // An unknown balance (no rate to AED) is not clean: with overdue invoices it takes the 8-point
+  // tier, the same tier as the ">= 10k" overdue_balance alert it raises.
   const overdueBalance = inputs.overdueBalance;
-  if (overdueBalance === null) balancePenalty = inputs.overdueInvoiceCount > 0 ? 3 : 0;
+  if (overdueBalance === null) balancePenalty = inputs.overdueInvoiceCount > 0 ? 8 : 0;
   else if (overdueBalance > 100_000) balancePenalty = 25;
   else if (overdueBalance > 50_000) balancePenalty = 15;
   else if (overdueBalance > 10_000) balancePenalty = 8;
@@ -751,7 +752,7 @@ export async function buildDashboardSummary(
     totalRevenue: revenueTotal.total,
     unknownRevenueCount: revenueTotal.unknownCount,
     totalOutstandingAr: arTotal.open,
-    unknownArCount: arTotal.unknownCount,
+    unknownArCount: arTotal.unknownOpenCount,
     totalVatLiability: Number(vatRow[0]?.liability ?? 0),
     receiptsProcessedThisMonth: Number(monthReceipts[0]?.cnt ?? 0),
     invoicesIssuedThisMonth: Number(monthInvoices[0]?.cnt ?? 0),

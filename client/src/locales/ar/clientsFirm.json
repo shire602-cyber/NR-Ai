@@ -138,6 +138,6 @@
   "customerContacts.revokeAccessConfirm": "إلغاء جميع روابط البوابة لهذا العميل؟ ستتوقف الروابط الحالية عن العمل فورًا.",
   "customerContacts.accessRevoked": "تم إلغاء الوصول إلى البوابة",
   "customerContacts.accessRevokeFailed": "تعذّر إلغاء الوصول إلى البوابة",
-  "firmAr.partialNote": "يستثني {count} عملاء بلا سعر صرف",
+  "firmAr.partialNote": "يستثني {count, plural, zero {لا عملاء} one {عميلًا واحدًا} two {عميلين} few {# عملاء} many {# عميلًا} other {# عميل}} بلا سعر صرف",
   "firmAr.unknownNote": "المبلغ غير معروف: لا يوجد سعر صرف إلى الدرهم"
 }
