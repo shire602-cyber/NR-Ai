@@ -36,6 +36,22 @@ async function bal(t: Tenant, code: string): Promise<number> {
 }
 
 describe("W4-B fixed assets", () => {
+  it("[T-153] PATCH is refused with PERIOD_LOCKED for a period locked before the request", async () => {
+    const t = await h.createTenant();
+    const asset = await capitalised(t);
+    await h.sql(
+      `INSERT INTO month_end_close (company_id, period_end, status, lock_type, lock_scope)
+       VALUES ($1, '2026-01-31', 'locked', 'hard', 'through')`,
+      [t.company.id]
+    );
+    const locked = await t.as.patch(`/api/fixed-assets/${asset.id}`, { assetName: "Renamed" });
+    expect(locked.status, locked.text).toBe(403);
+    expect(locked.body.code).toBe("PERIOD_LOCKED");
+    const moved = await t.as.patch(`/api/fixed-assets/${asset.id}`, { purchaseDate: "2026-01-20" });
+    expect(moved.status, moved.text).toBe(403);
+    expect(moved.body.code).toBe("PERIOD_LOCKED");
+  });
+
   it("[R10-04] a land asset without a useful life is created (201) and never depreciated", async () => {
     const t = await h.createTenant();
     const bank = await accountByCode(t, "1020");
