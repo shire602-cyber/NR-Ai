@@ -15,6 +15,8 @@ const stripe = vi.hoisted(() => ({
   writeStripeReconciliation: vi.fn(),
   createStripeEvent: vi.fn().mockResolvedValue(true),
   pq: vi.fn(),
+  anchorEInvoiceSubscription: vi.fn().mockResolvedValue(undefined),
+  clearEInvoiceLastPlan: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("stripe", () => ({
@@ -41,6 +43,11 @@ vi.mock("../../server/storage", () => ({
     }) satisfies IStorage["reconcileStripeSubscription"],
     createStripeEvent: stripe.createStripeEvent,
   },
+}));
+// The e-invoice allowance markers live in usage_counters (database); covered in tests/db.
+vi.mock("../../server/services/billing/einvoice-allowance", () => ({
+  anchorEInvoiceSubscription: stripe.anchorEInvoiceSubscription,
+  clearEInvoiceLastPlan: stripe.clearEInvoiceLastPlan,
 }));
 vi.mock("../../server/services/connectors/pq", () => ({ pq: stripe.pq }));
 
