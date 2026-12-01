@@ -10,7 +10,19 @@ import {
   EMIRATE_SUBENTITY_CODES,
   RCM_GOODS_TYPE_CODES,
 } from "./pint-ae-codes";
-import { all, attr, children, first, fils, parseXml, text, textAt, type XNode } from "./dom";
+import {
+  all,
+  attr,
+  children,
+  descendants,
+  first,
+  fils,
+  num,
+  parseXml,
+  text,
+  textAt,
+  type XNode,
+} from "./dom";
 
 export type RuleFlag = "fatal" | "warning";
 
@@ -40,6 +52,9 @@ interface Rule {
 }
 
 const ALIGNED_CATEGORIES = ["S", "Z", "E", "O", "AE", "N"];
+/** XSLT compares ChargeIndicator as a boolean, so "0"/"1" are valid spellings of false/true. */
+const xsdBoolean = (v: string | null): boolean | null =>
+  v === "true" || v === "1" ? true : v === "false" || v === "0" ? false : null;
 const fail = (cond: boolean, loc = "/"): string[] => (cond ? [loc] : []);
 const lineCategory = (line: XNode) => textAt(line, "cac:Item/cac:ClassifiedTaxCategory/cbc:ID");
 const lineLoc = (line: XNode) => `line ${textAt(line, "cbc:ID") ?? "?"}`;
@@ -569,6 +584,33 @@ export const PINT_AE_RULES: readonly Rule[] = [
         .filter((s) => textAt(s, "cac:TaxCategory/cbc:ID") === "AE")
         .flatMap((s) => fail(fils(textAt(s, "cbc:TaxAmount")) !== 0, "AE")),
   },
+  ...(
+    [
+      ["aligned-ibrp-ae-06", "false", "allowance"],
+      ["aligned-ibrp-ae-07", "true", "charge"],
+    ] as const
+  ).map(
+    ([id, indicator, kind]): Rule => ({
+      id,
+      flag: "fatal",
+      message: `A reverse-charge document level ${kind} MUST carry a VAT rate greater than zero.`,
+      check: (c) =>
+        descendants(c.root, "cac:AllowanceCharge")
+          .filter((a) => xsdBoolean(textAt(a, "cbc:ChargeIndicator")) === (indicator === "true"))
+          .flatMap((a) =>
+            children(a, "cac:TaxCategory")
+              .filter(
+                (t) =>
+                  textAt(t, "cbc:ID")?.trim() === "AE" &&
+                  textAt(t, "cac:TaxScheme/cbc:ID")?.trim().toUpperCase() === "VAT"
+              )
+              .flatMap((t) => {
+                const pct = num(textAt(t, "cbc:Percent"));
+                return fail(pct === null || pct <= 0, `AllowanceCharge ${kind}`);
+              })
+          ),
+    })
+  ),
   {
     id: "ibr-191-ae",
     flag: "fatal",
@@ -591,22 +633,25 @@ export const PINT_AE_RULES: readonly Rule[] = [
       "Line net amount MUST equal quantity x net price less line allowances plus line charges.",
     check: (c) =>
       c.lines.flatMap((l) => {
-        const qty = Number(textAt(l, "cbc:InvoicedQuantity") ?? textAt(l, "cbc:CreditedQuantity"));
-        const price = fils(textAt(l, "cac:Price/cbc:PriceAmount"));
-        const base = Number(textAt(l, "cac:Price/cbc:BaseQuantity") ?? 1) || 1;
+        // Mirrors the official assert: quantity, price and base quantity must all be present
+        // numbers, base quantity must not be 0, and the line amount must match on unrounded
+        // decimals within 0.02 (u:slack).
+        const qty = num(textAt(l, "cbc:InvoicedQuantity") ?? textAt(l, "cbc:CreditedQuantity"));
+        const price = num(textAt(l, "cac:Price/cbc:PriceAmount"));
+        const base = num(textAt(l, "cac:Price/cbc:BaseQuantity"));
+        const lineAmount = num(textAt(l, "cbc:LineExtensionAmount"));
+        if (qty === null || price === null || base === null || base === 0 || lineAmount === null) {
+          return [lineLoc(l)];
+        }
         const ac = children(l, "cac:AllowanceCharge");
-        const allowance = ac
-          .filter((a) => textAt(a, "cbc:ChargeIndicator") === "false")
-          .reduce((s, a) => s + fils(textAt(a, "cbc:Amount")), 0);
-        const charge = ac
-          .filter((a) => textAt(a, "cbc:ChargeIndicator") === "true")
-          .reduce((s, a) => s + fils(textAt(a, "cbc:Amount")), 0);
-        const expected = Math.round((qty * price) / base) + charge - allowance;
-        // PINT AE 1.0.5 (Change 24): exact decimal arithmetic with a 0.02 tolerance (u:slack).
-        return fail(
-          Math.abs(expected - fils(textAt(l, "cbc:LineExtensionAmount"))) > 2,
-          lineLoc(l)
-        );
+        const sumAmounts = (indicator: string) =>
+          ac
+            .filter((a) => textAt(a, "cbc:ChargeIndicator") === indicator)
+            .reduce((s, a) => s + (num(textAt(a, "cbc:Amount")) ?? 0), 0);
+        const expected = (qty * price) / base + sumAmounts("true") - sumAmounts("false");
+        // Work in hundredths and round off float noise so exactly 0.02 passes.
+        const diffFils = Math.round(Math.abs(lineAmount - expected) * 100 * 1e6) / 1e6;
+        return fail(diffFils > 2, lineLoc(l));
       }),
   },
   {
