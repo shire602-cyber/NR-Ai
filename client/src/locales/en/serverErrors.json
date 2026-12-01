@@ -587,6 +587,7 @@
   "serverErrors.PRODUCT_NOT_FOUND": "The product could not be found.",
   "serverErrors.PRODUCT_NOT_STOCKED": "Only stock items can carry opening stock.",
   "serverErrors.PURCHASE_ORDER_NOT_FOUND": "The purchase order could not be found.",
+  "serverErrors.QUEUE_ITEM_CLAIM_LOST": "This item was picked up again while you were working on it. Refresh the list and try again.",
   "serverErrors.QUEUE_ITEM_NOT_FOUND": "This suggestion could not be found. It may have been handled already.",
   "serverErrors.QUEUE_ITEM_NOT_PENDING": "This suggestion has already been reviewed, so it cannot be changed.",
   "serverErrors.QUEUE_ITEM_NO_SUGGESTED_ACCOUNT": "The assistant has no suggested account for this item. Use Correct to choose one.",

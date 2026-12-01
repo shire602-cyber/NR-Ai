@@ -587,6 +587,7 @@
   "serverErrors.PRODUCT_NOT_FOUND": "تعذّر العثور على الصنف.",
   "serverErrors.PRODUCT_NOT_STOCKED": "لا يمكن أن يحمل رصيدًا افتتاحيًا إلا الأصناف المخزنية.",
   "serverErrors.PURCHASE_ORDER_NOT_FOUND": "تعذّر العثور على أمر الشراء.",
+  "serverErrors.QUEUE_ITEM_CLAIM_LOST": "تمت معالجة هذا البند مرة أخرى أثناء عملك عليه. حدّث القائمة وحاول مجددًا.",
   "serverErrors.QUEUE_ITEM_NOT_FOUND": "تعذّر العثور على هذا الاقتراح. ربما تمت معالجته بالفعل.",
   "serverErrors.QUEUE_ITEM_NOT_PENDING": "تمت مراجعة هذا الاقتراح بالفعل، لذلك لا يمكن تغييره.",
   "serverErrors.QUEUE_ITEM_NO_SUGGESTED_ACCOUNT": "لا يوجد حساب مقترح لهذا البند. استخدم خيار التصحيح لاختيار حساب.",
