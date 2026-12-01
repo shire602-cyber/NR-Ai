@@ -83,10 +83,10 @@ const isoOf = (d: Date | string | null | undefined): string | null =>
 
 /** Load a quote the user may see (404 otherwise, never 403 for another tenant's id). */
 async function quoteForUser(userId: string, id: string): Promise<Quote> {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("QUOTE_NOT_FOUND", 404);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const quote = await storage.getQuote(id);
   if (!quote || !(await storage.hasCompanyAccess(userId, quote.companyId))) {
-    throw new DomainError("QUOTE_NOT_FOUND", 404, undefined, "Quote not found");
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
   return quote;
 }
