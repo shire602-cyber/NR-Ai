@@ -36,7 +36,7 @@ import {
   deriveInvoiceTracks,
   isReportingObservation,
   isUnregisteredProvider,
-  NEW_DOCUMENT_REQUIRED_CODES,
+  requiresNewDocument,
   projectEInvoiceLegacyStatus,
   projectRecipientDeliveryEvidence,
   reportingEvidenceAt,
@@ -285,8 +285,9 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
     pinnedEnvironment === "production" || pinnedEnvironment === "sandbox"
       ? pinnedEnvironment
       : null;
-  // A final rejection that uses up the number is a provider-specific outcome; A-Cube has none.
-  const creditNoteRequired = false;
+  // A final rejection that uses up the number is a provider-specific outcome; A-Cube has none,
+  // but legacy rows of a removed provider still carry one.
+  const creditNoteRequired = requiresNewDocument(doc);
   return {
     status: legacy,
     applicable,
@@ -356,8 +357,8 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
             (providerId !== "acube" ||
               doc?.status !== "rejected" ||
               canRetryOriginalRejectedNumber(invoice, doc)) &&
-            !NEW_DOCUMENT_REQUIRED_CODES.has(doc?.lastErrorCode ?? ""),
-          newDocumentRequired: NEW_DOCUMENT_REQUIRED_CODES.has(doc?.lastErrorCode ?? ""),
+            !requiresNewDocument(doc),
+          newDocumentRequired: requiresNewDocument(doc),
         }
       : null,
     checklist,

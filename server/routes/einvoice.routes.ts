@@ -36,7 +36,6 @@ import {
   getCompanyEInvoiceProvider,
 } from "../services/einvoice/providers/company-provider";
 import { providerCallbackUrl } from "../services/einvoice/providers/callback-url";
-import { providerModule } from "../services/einvoice/providers/registry";
 import { recordAudit } from "../services/audit.service";
 import { createLogger } from "../config/logger";
 import { findInvoiceForUser } from "./invoices.routes";
@@ -100,7 +99,7 @@ import {
 } from "../services/einvoice/reporting";
 import { einvoiceStatusView, projectEInvoiceDocument } from "../services/einvoice/status-view";
 import { applyTracks, recordValidationEvent } from "../services/einvoice/history";
-import { NEW_DOCUMENT_REQUIRED_CODES } from "../services/einvoice/tracks";
+import { isUnregisteredProvider, requiresNewDocument } from "../services/einvoice/tracks";
 import { runProviderEvents, runProviderPoll } from "../services/einvoice/provider-events";
 import {
   LEGAL_ID_TYPES,
@@ -156,18 +155,25 @@ function providerForSubmission(
   }
   if (
     submissionTriedProvider(doc) &&
-    doc?.provider !== company.einvoicePartner &&
+    (isUnregisteredProvider(doc?.provider) || doc?.provider !== company.einvoicePartner) &&
     !invoice.einvoiceProviderMessageId &&
     !doc?.providerMessageId &&
     doc?.deliveryStatus !== "needs_link"
   ) {
+    // A provider removed from the build cannot be "restored": say so, and point to reconciliation.
+    if (isUnregisteredProvider(doc?.provider)) {
+      throw new DomainError(
+        "EINVOICE_PROVIDER_REMOVED",
+        409,
+        undefined,
+        "This document was sent through an e-invoicing provider that is no longer supported. It needs manual reconciliation: contact support."
+      );
+    }
     throw new DomainError(
       "EINVOICE_RETRY_PROVIDER_CHANGED",
       409,
       undefined,
-      providerModule(doc?.provider)
-        ? "Restore the original e-invoicing provider connection before retrying this invoice."
-        : "This document was sent through a provider that is no longer available. It needs manual reconciliation: contact support."
+      "Restore the original e-invoicing provider connection before retrying this invoice."
     );
   }
   return activeProvider(company.id, submissionProviderPin(invoice, doc));
@@ -584,7 +590,7 @@ export function registerEInvoiceRoutes(app: Express) {
           "Only a rejected or failed e-invoice can be resubmitted."
         );
       }
-      if (NEW_DOCUMENT_REQUIRED_CODES.has(doc?.lastErrorCode ?? "")) {
+      if (requiresNewDocument(doc)) {
         throw new DomainError(
           "EINVOICE_NEW_DOCUMENT_REQUIRED",
           409,

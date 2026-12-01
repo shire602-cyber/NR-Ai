@@ -184,6 +184,7 @@
   "einvoicing.err_unknown": "The provider did not give a reason.",
   "einvoicing.err_EINVOICE_PROVIDER_NOT_CONFIGURED": "No e-invoicing provider is connected, so nothing was sent.",
   "einvoicing.err_EINVOICE_RETRY_PROVIDER_CHANGED": "Restore the original e-invoicing provider connection before retrying this invoice.",
+  "einvoicing.err_EINVOICE_PROVIDER_REMOVED": "This document was sent through an e-invoicing provider that is no longer supported. It needs manual reconciliation, or contact support.",
   "einvoicing.err_EINVOICE_LEGAL_ENTITY_NOT_ACTIVE": "Connect this company to your e-invoicing provider in EmaraTax before sending.",
   "einvoicing.err_EINVOICE_LEGAL_ENTITY_DELINKED": "Your e-invoicing provider is no longer linked to this company in EmaraTax. Link it again to send.",
   "einvoicing.err_EINVOICE_BUYER_ENDPOINT_MISMATCH": "The buyer's Peppol 0235 address must match the first 10 digits of the buyer's VAT TRN.",
