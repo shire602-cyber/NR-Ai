@@ -1,5 +1,5 @@
 /**
- * T-181 batch 1: the by-id row-existence oracle is closed for bypass actors in more helpers.
+ * T-181 batches 1 and 2: the by-id row-existence oracle is closed for bypass actors in more helpers.
  *
  * Same contract as t180: paths whose first segment is in RESOURCES are resolved by row in the
  * central role policy, which answers 404 "Not found" for a missing id. Bypass actors (platform
@@ -8,6 +8,11 @@
  * endpointForUser, the api-key statements) answers. Each must answer the same body as a missing
  * id, in RBAC_ENFORCE=enforce and in report mode (where the central policy lets a missing id
  * through to the route).
+ *
+ * Batch 2 adds budgets and budget lines, reminder settings, VAT returns (requireReturnAccess),
+ * corporate-tax returns (loadReturn), the VAT autopilot period status PATCH, and the chasing
+ * routes that name a company (bulk-send, reminders run, template update and delete). A named
+ * company the caller cannot reach answers "Company not found", the same as a missing company.
  */
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
@@ -30,14 +35,25 @@ interface Rows {
   recurring: string;
   webhook: string;
   apiKey: string;
+  budget: string;
+  budgetLine: string;
+  reminder: string;
+  vatReturn: string;
+  ctReturn: string;
+  vatPeriod: string;
+  /** The owner's company id (routes that name the company in the path). */
+  company: string;
+  template: string;
 }
 
 interface Call {
   label: string;
   method: Method;
-  path: (id: string) => string;
-  body?: unknown;
+  path: (id: string, rows: Rows) => string;
+  body?: unknown | ((rows: Rows) => unknown);
   row: keyof Rows;
+  /** The generic body for this route; a named company answers "Company not found". */
+  message?: string;
   /** Statuses the member owner may see for its own row (never the generic 404 body). */
   member: number[];
   /** Run after the other member calls: the call may change or consume the row. */
@@ -198,7 +214,155 @@ const CALLS: Call[] = [
     row: "apiKey",
     member: [200, 204],
   },
+  // budgets.routes: accessiblePlan / accessibleLine
+  {
+    label: "budget get",
+    method: "get",
+    path: (id) => `/api/budget-plans/${id}`,
+    row: "budget",
+    member: [200],
+  },
+  {
+    label: "budget update",
+    method: "patch",
+    path: (id) => `/api/budget-plans/${id}`,
+    body: { name: "Renamed budget" },
+    row: "budget",
+    member: [200],
+  },
+  {
+    label: "budget variance",
+    method: "get",
+    path: (id) => `/api/budget-plans/${id}/variance`,
+    row: "budget",
+    member: [200],
+  },
+  {
+    label: "budget line update",
+    method: "patch",
+    path: (id) => `/api/budget-lines/${id}`,
+    body: { jan: "250" },
+    row: "budgetLine",
+    member: [200],
+  },
+  {
+    label: "budget line delete",
+    method: "delete",
+    path: (id) => `/api/budget-lines/${id}`,
+    row: "budgetLine",
+    member: [200, 204],
+  },
+  // reminders.routes: reminder-settings by id
+  {
+    label: "reminder setting update",
+    method: "patch",
+    path: (id) => `/api/reminder-settings/${id}`,
+    body: { daysAfterDue: 3 },
+    row: "reminder",
+    member: [200],
+  },
+  {
+    label: "reminder setting delete",
+    method: "delete",
+    path: (id) => `/api/reminder-settings/${id}`,
+    row: "reminder",
+    member: [200, 204],
+  },
+  // vat.routes requireReturnAccess
+  {
+    label: "vat return get",
+    method: "get",
+    path: (id) => `/api/vat-returns/${id}`,
+    row: "vatReturn",
+    member: [200],
+  },
+  {
+    label: "vat return export",
+    method: "get",
+    path: (id) => `/api/vat-returns/${id}/export`,
+    row: "vatReturn",
+    member: [200, 400, 409, 422],
+  },
+  {
+    label: "vat return settlement",
+    method: "get",
+    path: (id) => `/api/vat-returns/${id}/settlement`,
+    row: "vatReturn",
+    member: [200, 400, 409, 422],
+  },
+  // corporate-tax.routes loadReturn
+  {
+    label: "corporate tax return get",
+    method: "get",
+    path: (id) => `/api/corporate-tax/returns/${id}`,
+    row: "ctReturn",
+    member: [200],
+  },
+  {
+    label: "corporate tax return audit",
+    method: "get",
+    path: (id) => `/api/corporate-tax/returns/${id}/audit`,
+    row: "ctReturn",
+    member: [200],
+  },
+  {
+    label: "corporate tax return compute",
+    method: "post",
+    path: (id) => `/api/corporate-tax/returns/${id}/compute`,
+    body: {},
+    row: "ctReturn",
+    member: [200, 400, 409, 422],
+    last: true,
+  },
+  // vat-autopilot.routes period status (the company is named in the body)
+  {
+    label: "vat period status",
+    method: "patch",
+    path: (id) => `/api/vat/autopilot/periods/${id}/status`,
+    body: (rows) => ({ companyId: rows.company, status: "ready" }),
+    row: "vatPeriod",
+    member: [200, 400, 409],
+  },
+  // chasing.routes and reminders.routes: the company is named in the path
+  {
+    label: "chasing bulk-send",
+    method: "post",
+    path: (id) => `/api/chasing/bulk-send/${id}`,
+    body: { method: "manual" },
+    row: "company",
+    message: "Company not found",
+    member: [200],
+  },
+  {
+    label: "reminders run",
+    method: "post",
+    path: (id) => `/api/companies/${id}/reminders/run`,
+    body: {},
+    row: "company",
+    message: "Company not found",
+    member: [200],
+  },
+  {
+    label: "chasing template update",
+    method: "patch",
+    path: (id, rows) => `/api/chasing/templates/${id}/${rows.template}`,
+    body: { body: "Updated reminder text" },
+    row: "company",
+    message: "Company not found",
+    member: [200],
+  },
+  {
+    label: "chasing template delete",
+    method: "delete",
+    path: (id, rows) => `/api/chasing/templates/${id}/${rows.template}`,
+    row: "company",
+    message: "Company not found",
+    member: [200],
+  },
 ];
+
+const bodyOf = (c: Call, rows: Rows) =>
+  typeof c.body === "function" ? (c.body as (r: Rows) => unknown)(rows) : c.body;
 
 /** Member run order: plain calls, then calls that may change the row, then deletes. */
 const weight = (c: Call) => (c.method === "delete" ? 2 : c.last ? 1 : 0);
@@ -251,12 +415,76 @@ async function seedRows(owner: Tenant): Promise<Rows> {
     scopes: ["read:invoices"],
   });
   expect(apiKey.status, apiKey.text).toBe(201);
+  const budget = await owner.as.post(`/api/companies/${companyId}/budget-plans`, {
+    name: "Operating budget",
+    fiscalYear: 2026,
+    startDate: "2026-01-01",
+    endDate: "2026-12-31",
+  });
+  expect(budget.status, budget.text).toBe(201);
+  const income = await h.sql<{ id: string }>(
+    "SELECT id FROM accounts WHERE company_id = $1 AND type = 'income' AND COALESCE(is_vat_account, false) = false ORDER BY code LIMIT 1",
+    [companyId]
+  );
+  const line = await owner.as.post(`/api/budget-plans/${budget.body.id}/lines`, {
+    accountId: income[0].id,
+    category: "Sales",
+    jan: "100",
+  });
+  expect(line.status, line.text).toBe(201);
+  const reminder = await owner.as.post(`/api/companies/${companyId}/reminder-settings`, {
+    reminderType: "invoice_overdue",
+    isEnabled: true,
+    daysAfterDue: 1,
+    sendEmail: true,
+    sendInApp: false,
+    sendSms: false,
+  });
+  expect(reminder.status, reminder.text).toBe(200);
+  const vatReturn = await owner.as.post(`/api/companies/${companyId}/vat-returns/generate`, {
+    periodStart: "2026-01-01",
+    periodEnd: "2026-03-31",
+  });
+  expect(vatReturn.status, vatReturn.text).toBe(201);
+  const ctReturn = await owner.as.post(`/api/companies/${companyId}/corporate-tax/returns`, {
+    taxPeriodStart: "2025-01-01",
+    taxPeriodEnd: "2025-12-31",
+  });
+  expect(ctReturn.status, ctReturn.text).toBe(201);
+  // A registered quarterly filer; the calculation stores the period through the app, so the
+  // autopilot listing the status PATCH reads its summary from includes it.
+  await h.sql(
+    `UPDATE companies SET trn_vat_number = '100000000000003', emirate = 'dubai',
+            vat_filing_frequency = 'Quarterly', vat_period_start_month = 1,
+            tax_registration_date = '2025-01-01' WHERE id = $1`,
+    [companyId]
+  );
+  const calc = await owner.as.get(
+    `/api/vat/autopilot/calculate/${companyId}?periodStart=2026-07-01&periodEnd=2026-09-30&frequency=quarterly`
+  );
+  expect(calc.status, calc.text).toBe(200);
+  const period = [{ id: calc.body.periodId as string }];
+  const template = await owner.as.post(`/api/chasing/templates/${companyId}`, {
+    level: 1,
+    language: "en",
+    subject: "Reminder",
+    body: "Please settle the invoice.",
+  });
+  expect(template.status, template.text).toBe(200);
   return {
     invoice: invoice.body.id,
     entry: entry.id,
     recurring: recurring.body.id,
     webhook: webhook.body.id,
     apiKey: apiKey.body.id,
+    budget: budget.body.id,
+    budgetLine: line.body.id,
+    reminder: reminder.body.id,
+    vatReturn: vatReturn.body.id,
+    ctReturn: ctReturn.body.id,
+    vatPeriod: period[0].id,
+    company: companyId,
+    template: template.body.id,
   };
 }
 
@@ -275,15 +503,16 @@ describe.each(["enforce", "report"])("T-181 RBAC_ENFORCE=%s", (mode) => {
         const rows = await seedRows(owner);
 
         for (const c of CALLS) {
-          const missing = await stranger.as[c.method](c.path(randomUUID()), c.body);
+          const body = bodyOf(c, rows);
+          const missing = await stranger.as[c.method](c.path(randomUUID(), rows), body);
           expect(missing.status, `${c.label} missing: ${missing.text}`).toBe(404);
-          expect(missing.body.message).toBe("Not found");
+          expect(missing.body.message, c.label).toBe(c.message ?? "Not found");
 
           const foreignId = rows[c.row];
-          const foreign = await stranger.as[c.method](c.path(foreignId), c.body);
+          const foreign = await stranger.as[c.method](c.path(foreignId, rows), body);
           expect(foreign.status, `${c.label} foreign: ${foreign.text}`).toBe(404);
           expect(stripRequestId(foreign.body), c.label).toEqual(stripRequestId(missing.body));
-          expect(foreign.text).not.toContain(foreignId);
+          if (c.row !== "company") expect(foreign.text).not.toContain(foreignId);
           expect(foreign.text).not.toContain(owner.company.id);
         }
 
@@ -322,13 +551,29 @@ describe.each(["enforce", "report"])("T-181 RBAC_ENFORCE=%s", (mode) => {
 
     const ordered = [...CALLS].sort((a, b) => weight(a) - weight(b));
     for (const c of ordered) {
-      const own = await owner.as[c.method](c.path(rows[c.row]), c.body);
+      const body = bodyOf(c, rows);
+      const own = await owner.as[c.method](c.path(rows[c.row], rows), body);
       expect(c.member, `${c.label} owner: ${own.status} ${own.text}`).toContain(own.status);
       expect(own.status, c.label).not.toBe(404);
 
-      const missing = await owner.as[c.method](c.path(randomUUID()), c.body);
+      const missing = await owner.as[c.method](c.path(randomUUID(), rows), body);
       expect(missing.status, `${c.label} missing: ${missing.text}`).toBe(404);
-      expect(missing.body.message).toBe("Not found");
+      expect(missing.body.message, c.label).toBe(c.message ?? "Not found");
     }
+  });
+
+  it("a member owner gets the generic 404 for a missing chase template in its own company", async () => {
+    process.env.RBAC_ENFORCE = mode;
+    const owner = await h.createTenant({
+      planId: "enterprise",
+      companyColumns: { company_type: "client" },
+    });
+    const base = `/api/chasing/templates/${owner.company.id}`;
+    const patch = await owner.as.patch(`${base}/${randomUUID()}`, { body: "Updated text" });
+    expect(patch.status, patch.text).toBe(404);
+    expect(patch.body.message).toBe("Not found");
+    const del = await owner.as.delete(`${base}/${randomUUID()}`);
+    expect(del.status, del.text).toBe(404);
+    expect(del.body.message).toBe("Not found");
   });
 });

@@ -268,10 +268,7 @@ export function registerVATAutopilotRoutes(app: Express) {
           ftaReferenceNumber,
           overrideReason: overrideReason ?? null,
         });
-        if (!summary)
-          return res
-            .status(404)
-            .json({ message: "Period not found", code: "VAT_PERIOD_NOT_FOUND" });
+        if (!summary) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
         await recordAudit({
           userId: uid,
           companyId,

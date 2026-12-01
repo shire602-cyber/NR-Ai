@@ -8,8 +8,11 @@
  *   - writes paymentChases rows + updates invoice.chaseLevel when sending
  *   - returns rendered reminder text for customer email/manual workflows
  *
- * All endpoints are companyId-scoped via `hasCompanyAccess`. The customer
- * /firm middleware split mirrors invoices.routes.ts.
+ * Every endpoint names its company (or an invoice that resolves to one). A company the caller
+ * cannot reach answers 404 "Company not found" (`assertCompanyReachable`), the same body as a
+ * missing company, and a missing template or invoice answers the generic 404 "Not found", so a
+ * bypass actor cannot tell another tenant's row from a missing one. The customer /firm
+ * middleware split mirrors invoices.routes.ts.
  */
 
 import { getInvoiceBalances } from "../services/invoice-balances";
@@ -20,6 +23,7 @@ import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { DomainError } from "../errors";
 import { createLogger } from "../config/logger";
 import { recordAudit } from "../services/audit.service";
 import {
@@ -602,7 +606,7 @@ export function registerChasingRoutes(app: Express) {
       // is a system default. Return 404 so we don't leak which case applies.
       const updated = await storage.updateChaseTemplate(id, companyId, parse.data);
       if (!updated) {
-        return res.status(404).json({ message: "Chase template not found" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       res.json(updated);
     })
@@ -617,7 +621,7 @@ export function registerChasingRoutes(app: Express) {
       await assertCompanyReachable(req.user!, companyId);
       const removed = await storage.deleteChaseTemplate(id, companyId);
       if (!removed) {
-        return res.status(404).json({ message: "Chase template not found" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       res.json({ success: true });
     })

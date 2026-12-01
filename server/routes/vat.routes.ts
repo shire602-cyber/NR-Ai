@@ -152,9 +152,9 @@ async function requireReturnAccess(req: Request, res: Response) {
     return null;
   }
   const existing = await storage.getVatReturn(req.params.id);
+  // Same answer as the central policy gives a missing id (no existence oracle).
   if (!existing || !(await storage.hasCompanyAccess(userId, existing.companyId))) {
-    res.status(404).json({ message: "VAT return not found", code: "VAT_RETURN_NOT_FOUND" });
-    return null;
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
   return { userId, existing };
 }
