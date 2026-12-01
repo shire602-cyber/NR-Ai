@@ -29,6 +29,8 @@ const log = createLogger("autonomous-gl");
 // =============================================
 
 interface AIGLQueueItem {
+  /** Set by claimQueueItem: the exact claimed_at text of this worker's claim (the claim token). */
+  claim_token?: string;
   id: string;
   company_id: string;
   bank_transaction_id: string | null;
@@ -500,11 +502,11 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
       // createJournalEntryForQueueItem. Bank transactions are NOT marked
       // reconciled here; that happens only when a human approves the draft
       // and it moves to 'posted'.
-      await pool.query(
+      await settleClaimed(
         `UPDATE ai_gl_queue
          SET journal_entry_id = $1, status = 'auto_posted', claimed_at = NULL
-         WHERE id = $2 AND company_id = $3 AND status = 'processing'`,
-        [journalEntryId, item.id, companyId]
+         WHERE id = $2 AND company_id = $3 AND status = 'processing' AND claimed_at = $4::timestamp`,
+        [journalEntryId, item.id, companyId, claimed.claim_token ?? null]
       );
 
       draftedEntryIds.push(journalEntryId);
@@ -524,7 +526,7 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
         },
       });
     } catch (err: unknown) {
-      await releaseQueueItem(item.id, companyId);
+      await releaseQueueItem(item.id, companyId, claimed.claim_token);
       log.error({ err, queueItemId: item.id }, "Failed to draft queue item");
       errors.push(`Failed to draft item ${item.id}: ${errorMessage(err)}`);
     }
@@ -544,7 +546,7 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
  * it. Exactly one concurrent caller gets the row back (status 'processing'); everyone else gets
  * null and must post nothing. Scoped to the company.
  */
-async function claimQueueItem(
+export async function claimQueueItem(
   id: string,
   companyId: string,
   fromStatuses: string[]
@@ -552,7 +554,7 @@ async function claimQueueItem(
   const { rows } = await pool.query(
     `UPDATE ai_gl_queue SET status = 'processing', claimed_at = now()
      WHERE id = $1 AND company_id = $2 AND status = ANY($3::text[])
-     RETURNING *`,
+     RETURNING *, claimed_at::text AS claim_token`,
     [id, companyId, fromStatuses]
   );
   return (rows[0] as AIGLQueueItem | undefined) ?? null;
@@ -563,18 +565,33 @@ async function claimQueueItem(
  * 'auto_posted' when an entry is linked, else 'pending_review'. Never throws, so a failed release
  * cannot abort the caller's loop or hide the original error.
  */
-async function releaseQueueItem(id: string, companyId: string): Promise<void> {
+export async function releaseQueueItem(
+  id: string,
+  companyId: string,
+  claimToken: string | undefined
+): Promise<void> {
   try {
     await pool.query(
       `UPDATE ai_gl_queue
        SET status = CASE WHEN journal_entry_id IS NOT NULL THEN 'auto_posted' ELSE 'pending_review' END,
            claimed_at = NULL
-       WHERE id = $1 AND company_id = $2 AND status = 'processing'`,
-      [id, companyId]
+       WHERE id = $1 AND company_id = $2 AND status = 'processing' AND claimed_at = $3::timestamp`,
+      [id, companyId, claimToken ?? null]
     );
   } catch (err) {
     log.error({ err, queueItemId: id }, "Failed to release AI GL queue claim");
   }
+}
+
+/**
+ * Run the final UPDATE of a claimed item (exported for the T-067 tests). Every such statement ends with
+ * "AND claimed_at = $n::timestamp" bound to the worker's claim token, so a worker whose claim was
+ * released by the stale sweeper (and possibly re-claimed by another worker) settles nothing. A lost
+ * claim throws: the caller's catch releases (also token-guarded, so a no-op) and reports the error.
+ */
+export async function settleClaimed(text: string, params: unknown[]): Promise<void> {
+  const res = await pool.query(text, params);
+  if (res.rowCount === 0) throw new Error("AI GL queue claim was lost (released as stale)");
 }
 
 /** How long a claim may sit in 'processing' before the sweeper treats its worker as dead. */
@@ -1022,10 +1039,10 @@ export async function processUserFeedback(
   }
   try {
     const result = await applyClaimedFeedback(claimed, action, userId, userAccountId, companyId);
-    if (!result.success) await releaseQueueItem(queueId, companyId);
+    if (!result.success) await releaseQueueItem(queueId, companyId, claimed.claim_token);
     return result;
   } catch (err) {
-    await releaseQueueItem(queueId, companyId);
+    await releaseQueueItem(queueId, companyId, claimed.claim_token);
     throw err;
   }
 }
@@ -1050,10 +1067,10 @@ async function applyClaimedFeedback(
   const live = await findLiveQueueEntry(companyId, item);
   item = { ...item, journal_entry_id: live?.id ?? null };
   if (live && live.id !== originalLink) {
-    await pool.query(
+    await settleClaimed(
       `UPDATE ai_gl_queue SET journal_entry_id = $1
-        WHERE id = $2 AND company_id = $3 AND status = 'processing'`,
-      [live.id, queueId, companyId]
+        WHERE id = $2 AND company_id = $3 AND status = 'processing' AND claimed_at = $4::timestamp`,
+      [live.id, queueId, companyId, item.claim_token ?? null]
     );
   }
   // A posted entry is final: only the account it was posted to may be recorded as the choice.
@@ -1090,11 +1107,11 @@ async function applyClaimedFeedback(
       await postQueueDraft(item.company_id, item, journalEntryId, userId);
     }
 
-    await pool.query(
+    await settleClaimed(
       `UPDATE ai_gl_queue
        SET status = 'accepted', claimed_at = NULL, journal_entry_id = $1, reviewed_by = $2, reviewed_at = now()
-       WHERE id = $3 AND company_id = $4 AND status = 'processing'`,
-      [journalEntryId, userId, queueId, companyId]
+       WHERE id = $3 AND company_id = $4 AND status = 'processing' AND claimed_at = $5::timestamp`,
+      [journalEntryId, userId, queueId, companyId, item.claim_token ?? null]
     );
 
     // Update ai_company_rules: increment times_accepted
@@ -1138,11 +1155,11 @@ async function applyClaimedFeedback(
     if (live?.status === "posted") return ALREADY_POSTED;
     // An autopilot draft for a rejected suggestion must not stay postable.
     await discardQueueDraft(item.company_id, item, userId);
-    await pool.query(
+    await settleClaimed(
       `UPDATE ai_gl_queue
        SET status = 'rejected', claimed_at = NULL, journal_entry_id = NULL, reviewed_by = $1, reviewed_at = now()
-       WHERE id = $2 AND company_id = $3 AND status = 'processing'`,
-      [userId, queueId, companyId]
+       WHERE id = $2 AND company_id = $3 AND status = 'processing' AND claimed_at = $4::timestamp`,
+      [userId, queueId, companyId, item.claim_token ?? null]
     );
 
     // Update ai_company_rules: increment times_rejected
@@ -1194,12 +1211,12 @@ async function applyClaimedFeedback(
       );
     }
 
-    await pool.query(
+    await settleClaimed(
       `UPDATE ai_gl_queue
        SET status = 'corrected', claimed_at = NULL, user_selected_account_id = $1,
            journal_entry_id = $2, reviewed_by = $3, reviewed_at = now()
-       WHERE id = $4 AND company_id = $5 AND status = 'processing'`,
-      [userAccountId, journalEntryId, userId, queueId, companyId]
+       WHERE id = $4 AND company_id = $5 AND status = 'processing' AND claimed_at = $6::timestamp`,
+      [userAccountId, journalEntryId, userId, queueId, companyId, item.claim_token ?? null]
     );
 
     // Create or update rule for this merchant/description pattern

@@ -74,8 +74,10 @@ describe("T-067 stale AI GL claims", () => {
     const { releaseStaleQueueClaims } = await import("../../server/services/autonomous-gl.service");
     const id = await queueItem(t, "processing", "2 hours");
 
+    // The harness pool is one connection (DB_POOL_MAX=1 above), so the two sweeps run one after the
+    // other; the second finds nothing left to release. Exactly one release in total either way.
     const [a, b] = await Promise.all([releaseStaleQueueClaims(), releaseStaleQueueClaims()]);
-    expect(a.released + b.released).toBeGreaterThanOrEqual(1);
+    expect(a.released + b.released).toBe(1);
 
     expect((await queueRow(id)).status).toBe("pending_review");
     const audits = await h.sql<{ n: string }>(
@@ -116,5 +118,40 @@ describe("T-067 stale AI GL claims", () => {
     await releaseStaleQueueClaims();
 
     expect((await queueRow(id)).status).toBe("auto_posted");
+  });
+
+  it("a worker whose claim was released and re-claimed cannot settle or release the new claim", async () => {
+    const t = await h.createTenant({ name: "T067" });
+    const svc = await import("../../server/services/autonomous-gl.service");
+    const id = await queueItem(t, "pending_review", null);
+
+    // Worker 1 claims, then stalls past the timeout and the sweeper gives the row back.
+    const first = await svc.claimQueueItem(id, t.company.id, ["pending_review"]);
+    expect(first?.claim_token).toBeTruthy();
+    await h.sql(`UPDATE ai_gl_queue SET claimed_at = now() - interval '1 hour' WHERE id = $1`, [
+      id,
+    ]);
+    await svc.releaseStaleQueueClaims();
+    expect((await queueRow(id)).status).toBe("pending_review");
+
+    // Worker 2 re-claims. Its token differs from worker 1's.
+    const second = await svc.claimQueueItem(id, t.company.id, ["pending_review"]);
+    expect(second?.claim_token).toBeTruthy();
+    expect(second?.claim_token).not.toBe(first?.claim_token);
+
+    // Worker 1 wakes up: neither its final UPDATE nor its release touches worker 2's claim.
+    const finalSql = `UPDATE ai_gl_queue SET status = 'auto_posted', claimed_at = NULL
+        WHERE id = $1 AND company_id = $2 AND status = 'processing' AND claimed_at = $3::timestamp`;
+    await expect(
+      svc.settleClaimed(finalSql, [id, t.company.id, first!.claim_token])
+    ).rejects.toThrow(/claim was lost/);
+    await svc.releaseQueueItem(id, t.company.id, first!.claim_token);
+    const mid = await queueRow(id);
+    expect(mid.status).toBe("processing");
+    expect(mid.claimed_at).not.toBeNull();
+
+    // Worker 2 settles with its own token.
+    await svc.settleClaimed(finalSql, [id, t.company.id, second!.claim_token]);
+    expect(await queueRow(id)).toMatchObject({ status: "auto_posted", claimed_at: null });
   });
 });
