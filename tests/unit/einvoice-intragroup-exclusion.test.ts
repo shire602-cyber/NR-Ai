@@ -46,6 +46,28 @@ describe("reportingRequired intra-VAT-group exclusion", () => {
     expect(reportingRequired({ buyerType: "consumer", intraGroup: intraGroup as never })).toBe(
       false
     );
+    // Legacy fallback: no buyerType, identified by TRN or endpoint.
+    expect(
+      reportingRequired({ customerTrn: "100123456700003", intraGroup: intraGroup as never })
+    ).toBe(true);
+    expect(reportingRequired({ hasBuyerEndpoint: true, intraGroup: intraGroup as never })).toBe(
+      true
+    );
+    // Company scope still applies.
+    expect(
+      reportingRequired({
+        buyerType: "business",
+        companyScope: "b2g",
+        intraGroup: intraGroup as never,
+      })
+    ).toBe(false);
+    expect(
+      reportingRequired({
+        buyerType: "business",
+        companyScope: "b2b",
+        intraGroup: intraGroup as never,
+      })
+    ).toBe(true);
   });
 
   it("mandateApplies false stays false", () => {
