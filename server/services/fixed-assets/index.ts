@@ -526,6 +526,7 @@ export async function syncBillAssets(
   const ref = args.billNumber || args.billId.slice(0, 8);
   const claimed = new Set<string>();
   const out: string[] = [];
+  const liveLineIds = new Set(args.lines.map((l) => l.billLineId).filter((x): x is string => !!x));
   for (const l of args.entryId ? args.lines : []) {
     if (l.costFils <= 0) continue;
     const name = l.description.slice(0, 255);
@@ -534,7 +535,13 @@ export async function syncBillAssets(
     const prev =
       (l.billLineId
         ? existing.find((a) => !claimed.has(a.id) && a.source_bill_line_id === l.billLineId)
-        : undefined) ?? existing.find((a) => !claimed.has(a.id) && a.asset_name === name);
+        : undefined) ??
+      existing.find(
+        (a) =>
+          !claimed.has(a.id) &&
+          a.asset_name === name &&
+          (!a.source_bill_line_id || !liveLineIds.has(a.source_bill_line_id))
+      );
     if (prev) {
       claimed.add(prev.id);
       // B2 (NM2): debit notes already posted against the bill keep reducing the asset's cost.
@@ -665,7 +672,11 @@ export async function recostBillAssetsForDebitNote(
     );
     const named =
       onAccount.find((a) => !!a.source_bill_line_id && lineIds.has(a.source_bill_line_id)) ??
-      onAccount.find((a) => a.asset_name === c.description.slice(0, 255));
+      onAccount.find(
+        (a) =>
+          a.asset_name === c.description.slice(0, 255) &&
+          (!a.source_bill_line_id || !billLines.some((bl) => bl.id === a.source_bill_line_id))
+      );
     const targets = named ? [named] : onAccount;
     const totalCost = targets.reduce((s, a) => s + f(a.purchase_cost), 0);
     let rest = c.creditFils;
