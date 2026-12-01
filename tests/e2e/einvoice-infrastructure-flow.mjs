@@ -166,6 +166,7 @@ const legacyDocuments = new Map();
 const verificationReads = new Set();
 // Each persona submits its own document, so the provider state is kept per document.
 const acubeStatuses = new Map();
+// Keyed by provider account and number: every persona can issue the same invoice number.
 const acubeUuidsByNumber = new Map();
 const posts = [];
 const unexpected = [];
@@ -199,7 +200,10 @@ const mock = createServer(async (req, res) => {
       const invoiceUuid = randomUUID();
       mockDocuments.set(invoiceUuid, "acube");
       acubeStatuses.set(invoiceUuid, "processed");
-      acubeUuidsByNumber.set(/<cbc:ID>([^<]+)<\/cbc:ID>/.exec(body)?.[1], invoiceUuid);
+      acubeUuidsByNumber.set(
+        `${ownerByToken.get(tokenOf(req))}|${/<cbc:ID>([^<]+)<\/cbc:ID>/.exec(body)?.[1]}`,
+        invoiceUuid
+      );
       await delay(2_000);
       return json(res, 201, { uuid: invoiceUuid, direction: "outgoing", status: "processed" });
     }
@@ -841,7 +845,7 @@ async function sendInvoice(browser, persona) {
     const {
       rows: [{ number: invoiceNumber }],
     } = await db.query("SELECT number FROM invoices WHERE id = $1", [invoiceId]);
-    const providerDocumentId = acubeUuidsByNumber.get(invoiceNumber);
+    const providerDocumentId = acubeUuidsByNumber.get(`${accountEmail(lang)}|${invoiceNumber}`);
     assert.ok(providerDocumentId, "the provider received this invoice");
     acubeStatuses.set(providerDocumentId, "delivered");
     await sheet.getByTestId("einvoice-refresh").click();
