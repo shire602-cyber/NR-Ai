@@ -1,6 +1,6 @@
 /**
  * R07-04 / R07-05: generated PINT AE XML for the fixture documents passes the
- * UBL 2.1 XSD, the official OpenPeppol PINT AE schematron (2026.5, vendored
+ * UBL 2.1 XSD, the official OpenPeppol PINT AE schematron (2026.11 = PINT AE 1.0.5, vendored
  * under server/assets/einvoice/) and the TypeScript rule list, with the right
  * tax categories and exemption reasons per line.
  */
@@ -40,8 +40,11 @@ describe("PINT AE artefacts are vendored", () => {
     expect(artefactStatus()).toEqual({
       xsd: true,
       schematron: true,
-      schematronVersion: "2026.11",
+      schematronVersion: PINT_AE_SCHEMATRON_VERSION,
     });
+    // The bundle shipped is 1.0.5 (2026.11); a rollback to 2026.5 must also revisit the
+    // ibr-128-ae, ibr-123-ae and aligned-ibrp-ae-06 assertions below, which are 1.0.5 behaviour.
+    expect(PINT_AE_SCHEMATRON_VERSION).toBe("2026.11");
     expect(PINT_AE_SCHEMATRON_VERSION).toMatch(/^\d{4}\.\d+$/);
   });
 });
@@ -321,5 +324,88 @@ describe("the validators reject broken documents (they are not no-ops)", () => {
       "company.emirate",
       "company.tradeLicenceNo",
     ]);
+  });
+});
+
+describe("PINT AE 1.0.5 (2026.11) deltas in our own layer", () => {
+  const rc = () => PINT_AE_FIXTURES.find((f) => f.name === "reverse charge") as PintAeFixture;
+
+  it("accepts the new RCM goods type DL8.48.8.3 (ibr-006-ae / ibr-166-ae) in rules, precheck and schematron", async () => {
+    const f = rc();
+    const opts = {
+      ...f.opts,
+      lineExtras: [{ gtin: "06291234567890", rcmGoodsType: "DL8.48.8.3" }],
+    };
+    expect(
+      validateForEInvoicing(f.invoice, f.lines, fixtureCompany, { customer: f.customer, ...opts })
+    ).toEqual([]);
+    const { xml } = generateEInvoiceXML(f.invoice, f.lines, fixtureCompany, f.customer, opts);
+    expect(runPintAeRules(xml).filter((e) => e.flag === "fatal")).toEqual([]);
+    expect((await runPintAeSchematron(xml)).errors).toEqual([]);
+    const bad = xml.replace("DL8.48.8.3", "DL8.48.8.9");
+    expect(runPintAeRules(bad).map((e) => e.id)).toContain("ibr-166-ae");
+  }, 60_000);
+
+  it("a reverse-charge document-level allowance carries a VAT rate above zero (aligned-ibrp-ae-06)", async () => {
+    const f = rc();
+    const invoice = {
+      ...f.invoice,
+      discountType: "amount",
+      discountValue: 1000,
+      discountAmount: 1000,
+      subtotal: 25000,
+      total: 24000,
+    } as typeof f.invoice;
+    const { xml } = generateEInvoiceXML(invoice, f.lines, fixtureCompany, f.customer, f.opts);
+    const root = parseXml(xml).documentElement as unknown as Element;
+    const allowance = children(root, "cac:AllowanceCharge")[0];
+    expect(textAt(allowance, "cac:TaxCategory/cbc:ID")).toBe("AE");
+    expect(textAt(allowance, "cac:TaxCategory/cbc:Percent")).toBe("5.00");
+    // The tax breakdown and the lines of a reverse-charge document keep rate 0.
+    expect(textAt(root, "cac:TaxTotal/cac:TaxSubtotal/cac:TaxCategory/cbc:Percent")).toBe("0.00");
+    expect(runPintAeRules(xml).filter((e) => e.flag === "fatal")).toEqual([]);
+    expect((await runPintAeSchematron(xml)).errors.map((e) => e.id)).toEqual([]);
+    // The 1.0.4 behaviour (rate 0) is now rejected by the official 1.0.5 schematron.
+    const old = xml.replace(
+      /(<cac:AllowanceCharge>[\s\S]*?<cbc:Percent>)5\.00(<\/cbc:Percent>)/,
+      "$10.00$2"
+    );
+    expect((await runPintAeSchematron(old)).errors.map((e) => e.id)).toContain(
+      "aligned-ibrp-ae-06"
+    );
+  }, 60_000);
+
+  it("ibr-123-ae allows a type 480 document without line VAT information, others need exactly one", () => {
+    const { xml } = generate(PINT_AE_FIXTURES[0]);
+    const noVat = xml.replace(
+      /<cac:ClassifiedTaxCategory>[\s\S]*?<\/cac:ClassifiedTaxCategory>/g,
+      ""
+    );
+    expect(runPintAeRules(noVat).map((e) => e.id)).toContain("ibr-123-ae");
+    const as480 = noVat.replace(
+      /<cbc:InvoiceTypeCode>380<\/cbc:InvoiceTypeCode>/,
+      "<cbc:InvoiceTypeCode>480</cbc:InvoiceTypeCode>"
+    );
+    expect(runPintAeRules(as480).map((e) => e.id)).not.toContain("ibr-123-ae");
+  });
+
+  it("ibr-198-ae: at most one credit note reason code", () => {
+    const f = PINT_AE_FIXTURES.find((x) => x.name === "credit note") as PintAeFixture;
+    const { xml } = generate(f);
+    expect(runPintAeRules(xml).map((e) => e.id)).not.toContain("ibr-198-ae");
+    const dup = xml.replace(
+      /(<cac:DiscrepancyResponse>[\s\S]*?<\/cac:DiscrepancyResponse>)/,
+      "$1$1"
+    );
+    expect(runPintAeRules(dup).map((e) => e.id)).toContain("ibr-198-ae");
+  });
+
+  it("ibr-128-ae also covers the deliver-to address", () => {
+    const { xml } = generate(PINT_AE_FIXTURES[0]);
+    const withDelivery = xml.replace(
+      "<cac:AccountingSupplierParty>",
+      "<cac:Delivery><cac:DeliveryLocation><cac:Address><cbc:StreetName>Dock 1</cbc:StreetName><cbc:CityName>Dubai</cbc:CityName><cbc:CountrySubentity>Dubai</cbc:CountrySubentity><cac:Country><cbc:IdentificationCode>AE</cbc:IdentificationCode></cac:Country></cac:Address></cac:DeliveryLocation></cac:Delivery><cac:AccountingSupplierParty>"
+    );
+    expect(runPintAeRules(withDelivery).filter((e) => e.id === "ibr-128-ae")).toHaveLength(1);
   });
 });
