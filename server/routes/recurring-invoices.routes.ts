@@ -12,6 +12,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { createLogger } from "../config/logger";
 import {
   createRecurringInvoiceSchema,
@@ -100,9 +101,7 @@ export function registerRecurringInvoiceRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       res.json(await storage.getRecurringInvoicesByCompanyId(companyId));
     })
   );
@@ -123,9 +122,7 @@ export function registerRecurringInvoiceRoutes(app: Express) {
     strictBody(createRecurringInvoiceSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const body = validated<CreateRecurringInvoiceInput>(req);
       const customerName = await customerNameFor(companyId, body.contactId, body.customerName);
       const item = await storage.createRecurringInvoice({

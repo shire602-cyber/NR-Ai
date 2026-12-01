@@ -1,6 +1,7 @@
 import { type Express, type Request, type Response } from "express";
 import type { Invoice } from "../../shared/schema";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { z } from "zod";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
@@ -293,10 +294,7 @@ export function registerInvoiceShareRoutes(app: Express) {
       const userId = req.user!.id;
       const { to, subject, message, language } = parsedBody<z.output<typeof sendEmailBody>>(req);
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const invoice = await storage.getInvoice(invoiceId, companyId);
       if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
@@ -376,10 +374,7 @@ export function registerInvoiceShareRoutes(app: Express) {
 
       const { to } = parsedBody<z.output<typeof sendReminderBody>>(req);
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const invoice = await storage.getInvoice(invoiceId, companyId);
       if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
