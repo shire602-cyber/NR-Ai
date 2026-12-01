@@ -151,7 +151,7 @@ export const einvoiceProviderEvents = pgTable(
 export type EInvoiceProviderEvent = typeof einvoiceProviderEvents.$inferSelect;
 
 /**
- * E1 (migration 0116): a company's legal entity at the ASP (A-Cube or, E2, Complyance), linked
+ * E1 (migration 0116): a company's legal entity at the ASP (A-Cube), linked
  * through EmaraTax. One row per company / provider / environment.
  */
 export const einvoiceLegalEntities = pgTable(
@@ -184,7 +184,7 @@ export const einvoiceLegalEntities = pgTable(
     activatedAt: timestamp("activated_at"),
     /**
      * E2 (migration 0117): provider-specific onboarding details that have no column of their own
-     * (Complyance: source name/version, branch id, mapping readiness). Provider-neutral jsonb.
+     * (source name/version, branch id, mapping readiness). Provider-neutral jsonb.
      */
     providerDetails: jsonb("provider_details"),
     createdAt: timestamp("created_at").defaultNow().notNull(),

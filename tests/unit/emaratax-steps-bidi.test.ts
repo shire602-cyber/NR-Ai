@@ -2,7 +2,7 @@
 /**
  * Arabic step 3 of the EmaraTax approval steps interpolates Latin partner and company names
  * and a number into an Arabic sentence with brackets. Each value must be bidi-isolated so the
- * brackets stay attached to their own text (the page showed "Complyance) ... (").
+ * brackets stay attached to their own text (the page showed "Acme) ... (").
  */
 import { createElement, act } from "react";
 import { createRoot } from "react-dom/client";
@@ -32,8 +32,8 @@ describe("EmaraTaxSteps bidi isolation (ar)", () => {
       root.render(
         createElement(EmaraTaxSteps, {
           partner: {
-            displayName: "Complyance",
-            legalName: "Complyance Electronics L.L.C",
+            displayName: "Acme",
+            legalName: "Acme Electronics L.L.C",
             accreditationNumber: "112219",
           },
           companyName: "Pearl Trading",
@@ -44,10 +44,10 @@ describe("EmaraTaxSteps bidi isolation (ar)", () => {
     expect(steps[0]).toContain(`${FSI}Pearl Trading${PDI}`);
     // The partner and its legal name are ONE isolate with the brackets inside it: a bracket
     // between two separate Latin isolates in an Arabic sentence renders on the wrong side.
-    expect(steps[2]).toContain(`${FSI}Complyance (Complyance Electronics L.L.C)${PDI}`);
+    expect(steps[2]).toContain(`${FSI}Acme (Acme Electronics L.L.C)${PDI}`);
     expect(steps[2]).toContain(`${FSI}112219${PDI}`);
     // The whole partner label is itself one isolate inside the sentence.
-    expect(steps[2]).toMatch(new RegExp(`${FSI}[^${PDI}]*${FSI}Complyance \\(`));
+    expect(steps[2]).toMatch(new RegExp(`${FSI}[^${PDI}]*${FSI}Acme \\(`));
     await act(async () => root.unmount());
   });
 });

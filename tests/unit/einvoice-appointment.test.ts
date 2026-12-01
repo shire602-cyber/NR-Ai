@@ -11,14 +11,14 @@ import {
 } from "../../shared/validators/einvoice-partner";
 
 const env = {
-  EINVOICE_PROVIDER: "complyance",
+  EINVOICE_PROVIDER: "acube",
   EINVOICE_ASP_TERMS_URL: "https://partner.example/terms",
   EINVOICE_ASP_TERMS_VERSION: "2026-11",
 } as NodeJS.ProcessEnv;
 
-const partner = eInvoicePartner("complyance", env);
+const partner = eInvoicePartner("acube", env);
 const accepted = {
-  provider: "complyance",
+  provider: "acube",
   termsVersion: "2026-11",
   emarataxConfirmedAt: null as Date | null,
   revokedAt: null as Date | null,
@@ -28,11 +28,11 @@ describe("e-invoicing partner (reseller model)", () => {
   it("requires the reviewed provider on both writes and the acceptance revision on confirmation", () => {
     const terms = { accepted: true, termsVersion: "2026-11" };
     expect(acceptPartnerTermsBody.safeParse(terms).success).toBe(false);
-    expect(
-      acceptPartnerTermsBody.safeParse({ ...terms, expectedProvider: "complyance" }).success
-    ).toBe(true);
+    expect(acceptPartnerTermsBody.safeParse({ ...terms, expectedProvider: "acube" }).success).toBe(
+      true
+    );
 
-    const confirm = { confirmed: true, expectedProvider: "complyance" };
+    const confirm = { confirmed: true, expectedProvider: "acube" };
     const expectedAcceptanceRevision = new Date("2026-11-26T12:00:00Z").toISOString();
     expect(confirmEmaraTaxAppointmentBody.safeParse(confirm).success).toBe(false);
     expect(
@@ -46,8 +46,8 @@ describe("e-invoicing partner (reseller model)", () => {
 
   it("describes the active partner from env", () => {
     expect(partner).toMatchObject({
-      provider: "complyance",
-      displayName: "complyance",
+      provider: "acube",
+      displayName: "acube",
       termsUrl: "https://partner.example/terms",
       termsVersion: "2026-11",
       requiresAppointment: true,
@@ -61,7 +61,11 @@ describe("e-invoicing partner (reseller model)", () => {
 
   it("uses the resolved provider's terms even when the environment selects another partner", () => {
     expect(
-      eInvoicePartner("acube", { ...env, EINVOICE_ASP_ACUBE_TERMS_VERSION: "acube-v1" })
+      eInvoicePartner("acube", {
+        ...env,
+        EINVOICE_PROVIDER: "mock",
+        EINVOICE_ASP_ACUBE_TERMS_VERSION: "acube-v1",
+      })
     ).toMatchObject({
       provider: "acube",
       termsUrl: null,
@@ -84,7 +88,7 @@ describe("e-invoicing partner (reseller model)", () => {
       "terms_outdated"
     );
     expect(appointmentState({ ...active, revokedAt: new Date() }, partner)).toBe("revoked");
-    expect(appointmentState({ ...active, provider: "acube" }, partner)).toBe("not_started");
+    expect(appointmentState({ ...active, provider: "mock" }, partner)).toBe("not_started");
   });
 
   it("gates submission until the appointment is active", () => {

@@ -44,7 +44,7 @@ describe("W4-B fixed assets", () => {
        VALUES ($1, '2026-01-31', 'locked', 'hard', 'through')`,
       [t.company.id]
     );
-    const locked = await t.as.patch(`/api/fixed-assets/${asset.id}`, { assetName: "Renamed" });
+    const locked = await t.as.patch(`/api/fixed-assets/${asset.id}`, { usefulLifeYears: 6 });
     expect(locked.status, locked.text).toBe(403);
     expect(locked.body.code).toBe("PERIOD_LOCKED");
     const moved = await t.as.patch(`/api/fixed-assets/${asset.id}`, { purchaseDate: "2026-01-20" });

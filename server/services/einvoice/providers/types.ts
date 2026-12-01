@@ -1,8 +1,7 @@
 /**
  * Provider-neutral description of an accredited e-invoicing service provider (E2).
  *
- * Muhasib is built against two MoF-accredited ASPs (A-Cube, Complyance) and will switch on the
- * one it signs with. Each provider is one module (its adapter, its webhook route, its fixtures and
+ * Muhasib is built against the MoF-accredited ASP A-Cube. Each provider is one module (its adapter, its webhook route, its fixtures and
  * its docs) that exports one of these descriptors; `registry.ts` lists them. Removing one is more
  * than deleting its files: a short list of touch points outside them also names it (route
  * registration, webhook raw-body prefix and CSRF exemption, env detection, error-code lists, the
@@ -16,7 +15,7 @@ export type ProviderEnvironment = "sandbox" | "production";
 export interface EInvoiceProviderModule {
   /** The EINVOICE_PROVIDER value that selects it, also stored as `provider` on our rows. */
   readonly id: string;
-  /** Short brand name for UI copy ("A-Cube", "Complyance"). */
+  /** Short brand name for UI copy ("A-Cube"). */
   readonly displayName: string;
   /** Legal name exactly as on the Ministry of Finance ASP register. */
   readonly legalName: string;

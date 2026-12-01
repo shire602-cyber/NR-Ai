@@ -74,7 +74,7 @@ The owner does not merge, push or release. Every agent finishes its own commits 
   exceeds 1,500 lines.
 - `migrations/` Drizzle migrations (`migrations/meta/` is generated; never edit by hand).
 - `tests/` Vitest unit tests (`tests/unit`), DB-backed tests (`tests/db`) and smoke/E2E scripts.
-- `docs/release/DEPLOY-RUNBOOK.md` deploy runbook: backup, migration 0089-0171 rehearsal, env,
+- `docs/release/DEPLOY-RUNBOOK.md` deploy runbook: backup, migration 0089-0172 rehearsal, env,
   smoke, rollback.
 - `docs/` engineering notes. Do not edit `dist/` or `node_modules/`; `.claude/` and `.claire/`
   worktrees are excluded from Vitest/ESLint and are not a source of truth.
@@ -199,7 +199,7 @@ Detail: [docs/testing-runtime.md](docs/testing-runtime.md).
 - [docs/release/MIGRATION-REHEARSAL.md](docs/release/MIGRATION-REHEARSAL.md) (scripted rehearsal in
   `docs/release/rehearsal/`), [docs/release/PLATFORM-OWNER.md](docs/release/PLATFORM-OWNER.md)
   (0054 neutralised; opt-in `scripts/ops/platform-owner.ts`), [docs/release/SUPERSEDED-PRS.md](docs/release/SUPERSEDED-PRS.md).
-- [docs/einvoicing-providers.md](docs/einvoicing-providers.md): the two accredited e-invoicing
-  providers (A-Cube, Complyance), `EINVOICE_PROVIDER` switching and the files to delete for each.
+- [docs/einvoicing-providers.md](docs/einvoicing-providers.md): the accredited e-invoicing provider
+  (A-Cube only), `EINVOICE_PROVIDER` and the files to delete if it is ever replaced.
 - Other: `docs/corporate-tax-rules.md`, `docs/faf-export.md`, `docs/payroll-legal-parameters.md`,
   `docs/api/`, `server/reporting/README`, `server/ledger/README`, `server/services/fx/README.md`.

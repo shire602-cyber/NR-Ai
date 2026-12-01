@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { invoiceHref } from "../../shared/app-links";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { pool } from "../db";
 import { hasEmailProvider } from "../services/email.service";
@@ -31,12 +32,7 @@ export function registerReminderRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const settings = await storage.getReminderSettingsByCompanyId(companyId);
       res.json(settings);
@@ -50,12 +46,7 @@ export function registerReminderRoutes(app: Express) {
     strictBody(createReminderSettingBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const validated = parsedBody<CreateReminderSettingBody>(req);
       const setting = await storage.createReminderSetting({
@@ -78,22 +69,12 @@ export function registerReminderRoutes(app: Express) {
       const userId = req.user!.id;
       const existing = await storage.getReminderSetting(id);
       if (!existing || !(await storage.hasCompanyAccess(userId, existing.companyId))) {
-        throw new DomainError(
-          "REMINDER_SETTING_NOT_FOUND",
-          404,
-          undefined,
-          "Reminder setting not found"
-        );
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       const patch = parsedBody<UpdateReminderSettingBody>(req);
       const setting = await storage.updateReminderSettingForCompany(id, existing.companyId, patch);
       if (!setting) {
-        throw new DomainError(
-          "REMINDER_SETTING_NOT_FOUND",
-          404,
-          undefined,
-          "Reminder setting not found"
-        );
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       res.json(setting);
     })
@@ -107,12 +88,7 @@ export function registerReminderRoutes(app: Express) {
       const userId = req.user!.id;
       const existing = await storage.getReminderSetting(id);
       if (!existing || !(await storage.hasCompanyAccess(userId, existing.companyId))) {
-        throw new DomainError(
-          "REMINDER_SETTING_NOT_FOUND",
-          404,
-          undefined,
-          "Reminder setting not found"
-        );
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       await storage.deleteReminderSettingForCompany(id, existing.companyId);
       res.json({ success: true });
@@ -125,12 +101,7 @@ export function registerReminderRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const { rows: logs } = await pool.query(
         `SELECT l.id, l.company_id AS "companyId", l.reminder_setting_id AS "reminderSettingId",
@@ -160,10 +131,7 @@ export function registerReminderRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const { runDunningScan } = await import("../services/scheduler.service");
       const summary = await runDunningScan(new Date(), { companyId });
       res.json({
@@ -185,17 +153,13 @@ export function registerReminderRoutes(app: Express) {
     "/api/deadlines",
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
-      const userId = req.user!.id;
       const { companyId } = req.query;
 
       if (!companyId) {
         return res.status(400).json({ message: "Company ID required", code: "COMPANY_REQUIRED" });
       }
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId as string);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId as string);
 
       const company = await storage.getCompany(companyId as string);
 

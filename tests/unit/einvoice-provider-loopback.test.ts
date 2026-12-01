@@ -5,10 +5,8 @@ import {
   AcubeEInvoiceProvider,
   resetAcubeTokenCache,
 } from "../../server/services/einvoice/providers/acube";
-import { ComplyanceEInvoiceProvider } from "../../server/services/einvoice/providers/complyance";
 import { generateEInvoiceXML } from "../../server/services/einvoice.service";
 import acubeContract from "../fixtures/pint-ae/asp/acube/acube-sandbox.json";
-import complyanceContract from "../fixtures/pint-ae/asp/complyance/complyance-sandbox.json";
 import { fixtureCompany, PINT_AE_FIXTURES } from "../fixtures/pint-ae/fixtures";
 
 interface Exchange {
@@ -22,10 +20,8 @@ interface Exchange {
   stall?: boolean;
 }
 
-function fixture(provider: "acube" | "complyance", name: string): Exchange {
-  const data = (provider === "acube" ? acubeContract : complyanceContract).interactions.find(
-    (entry) => entry.name === name
-  );
+function fixture(provider: "acube", name: string): Exchange {
+  const data = acubeContract.interactions.find((entry) => entry.name === name);
   if (!data?.request.path) throw new Error(`No mock exchange for ${name}`);
   return { method: data.request.method, path: data.request.path, ...data.response };
 }
@@ -89,24 +85,6 @@ function acube(url: string, overrides: NodeJS.ProcessEnv = {}) {
   });
 }
 
-const documentedStatusRef = {
-  knownCredentialScope: true,
-  outboundIdentity: {
-    documentNumber: "INV-2026-0001",
-    supplierTin: null,
-    supplierTrn: null,
-    legalEntityId: null,
-    sourceName: null,
-  },
-};
-
-function complyance(url: string, overrides: NodeJS.ProcessEnv = {}, sourceVersion = "v1") {
-  return new ComplyanceEInvoiceProvider(
-    { COMPLYANCE_API_KEY: randomUUID(), COMPLYANCE_BASE_URL: url, ...overrides },
-    { sourceFor: async () => ({ name: "loopback-company", version: sourceVersion }) }
-  );
-}
-
 const standard = PINT_AE_FIXTURES[0];
 const built = generateEInvoiceXML(
   standard.invoice,
@@ -124,7 +102,6 @@ const submission = {
   documentType: built.documentType ?? undefined,
 };
 const ACUBE_ID = "01a0ab23-24d8-7787-bd01-883b1b089b00";
-const COMPLYANCE_ID = "01K5EXAMPLE00000000000142";
 
 describe("A-Cube over loopback HTTP", () => {
   it("submits UBL, confirms recipient receipt and acceptance separately, and records rejection", async () => {
@@ -468,177 +445,21 @@ describe("A-Cube over loopback HTTP", () => {
   });
 });
 
-describe("Complyance over loopback HTTP", () => {
-  it("submits GETS for the company source and maps accepted and rejected statuses", async () => {
-    const { url, seen } = await loopback([
-      fixture("complyance", "submit_ok"),
-      fixture("complyance", "status_delivery_success"),
-      fixture("complyance", "status_final_valid"),
-      fixture("complyance", "submit_validation_422"),
-    ]);
-    const credential = randomUUID();
-    const provider = complyance(url, { COMPLYANCE_API_KEY: credential });
-    expect(await provider.submit(submission)).toMatchObject({
-      status: "submitted",
-      providerMessageId: COMPLYANCE_ID,
-    });
-    expect(await provider.getStatus(COMPLYANCE_ID, documentedStatusRef)).toMatchObject({
-      status: "submitted",
-      delivery: "delivered",
-    });
-    expect(await provider.getStatus(COMPLYANCE_ID, documentedStatusRef)).toMatchObject({
-      status: "cleared",
-      reporting: "reported",
-    });
-    expect(await provider.submit(submission)).toMatchObject({
-      status: "rejected",
-      errorCode: "COMPLYANCE_VALIDATION",
-    });
-    expect(seen).toHaveLength(4);
-    expect(seen[0].headers.authorization === `Bearer ${credential}`).toBe(true);
-    expect(seen[0].headers["new-api"]).toBe("true");
-    expect(JSON.parse(seen[0].body)).toMatchObject({
-      country: "AE",
-      environment: "sandbox",
-      purpose: "invoicing",
-      source: "loopback-company:v1",
-      payload: { header: { documentNumber: submission.invoiceNumber, currency: "AED" } },
-    });
-    expect(seen[0].body.includes(credential)).toBe(false);
-  });
-
-  it("returns the documented duplicate outcome after an ambiguous timeout on the same request", async () => {
-    const duplicate = fixture("complyance", "submit_duplicate_422");
-    const { url, seen } = await loopback([{ ...duplicate, status: 200, stall: true }, duplicate]);
-    const credentials = { COMPLYANCE_API_KEY: randomUUID() };
-    const initial = complyance(url, { ...credentials, COMPLYANCE_TIMEOUT_MS: "1500" });
-    expect(await initial.submit(submission)).toMatchObject({
-      status: "failed",
-      errorCode: "TRANSPORT_ERROR",
-    });
-    expect(seen).toHaveLength(1);
-
-    // Only the deliberately stalled response needs a short deadline. The duplicate reply
-    // uses the normal deadline so a busy test worker can still read the complete response.
-    const retry = complyance(url, credentials);
-    expect(await retry.submit(submission)).toMatchObject({
-      status: "rejected",
-      errorCode: "COMPLYANCE_DUPLICATE_NUMBER",
-      numberAlreadyHeld: true,
-      providerMessageId: "",
-    });
-    expect(seen).toHaveLength(2);
-    expect(seen[0].body).toBe(seen[1].body);
-    expect(seen[0].headers.authorization === seen[1].headers.authorization).toBe(true);
-  }, 15_000);
-
-  it("binds a retry to the credential and source used by the original company", async () => {
-    const { url, seen } = await loopback([]);
-    const config = { COMPLYANCE_API_KEY: randomUUID() };
-    const original = complyance(url, config);
-    const scope = await original.getSubmissionScope(submission.companyId);
-    expect(scope).toMatch(/^[0-9a-f]{64}$/);
-    expect(await complyance(url, config).getSubmissionScope(submission.companyId)).toBe(scope);
-    expect(await complyance(url).getSubmissionScope(submission.companyId)).not.toBe(scope);
-    expect(await complyance(url, config, "v2").getSubmissionScope(submission.companyId)).not.toBe(
-      scope
-    );
-    expect(await original.getSubmissionScope("another-company")).not.toBe(scope);
-    expect(
-      await complyance(url, { ...config, COMPLYANCE_SUBMIT_FORMAT: "xml" }).getSubmissionScope(
-        submission.companyId
-      )
-    ).not.toBe(scope);
-    expect(
-      await complyance(url, config, "v2").submit({
-        ...submission,
-        scopeFingerprint: scope ?? undefined,
-      })
-    ).toMatchObject({ status: "failed", errorCode: "COMPLYANCE_SOURCE_AMBIGUOUS" });
-    expect(seen).toHaveLength(0);
-  });
-
-  it("uses the Complyance source read under the handoff lock", async () => {
-    const { url, seen } = await loopback([fixture("complyance", "submit_ok")]);
-    const provider = new ComplyanceEInvoiceProvider(
-      { COMPLYANCE_API_KEY: randomUUID(), COMPLYANCE_BASE_URL: url },
-      {
-        sourceFor: async () => {
-          throw new Error("unexpected source lookup outside the handoff lock");
-        },
-      }
-    );
-    const context = {
-      legalEntity: { providerDetails: { sourceName: "locked-company", sourceVersion: "v2" } },
-    };
-    const scope = await provider.getSubmissionScope(submission.companyId, context);
-    expect(scope).toMatch(/^[0-9a-f]{64}$/);
-    expect(
-      await provider.submit({ ...submission, context, scopeFingerprint: scope ?? undefined })
-    ).toMatchObject({ status: "submitted" });
-    expect(JSON.parse(seen[0].body).source).toBe("locked-company:v2");
-  });
-
-  it("proves legacy tracked Complyance documents with the exact document ID, number and seller", async () => {
-    const status = fixture("complyance", "status_final_valid");
-    const data = {
-      documentId: COMPLYANCE_ID,
-      documentNumber: submission.invoiceNumber,
-      environment: "sandbox",
-      source: "loopback-company:v1",
-      seller: { tin: "1001234567" },
-    };
-    const reply = (overrides: Record<string, unknown> = {}) => ({
-      ...status,
-      body: { success: true, data: { ...data, ...overrides } },
-    });
-    const { url, seen } = await loopback([
-      reply(),
-      reply({ documentId: "another-document" }),
-      reply({ documentNumber: "other-invoice" }),
-      reply({ source: "other-company:v1" }),
-      reply({ environment: "production" }),
-    ]);
-    const provider = complyance(url);
-    const identity = {
-      documentNumber: submission.invoiceNumber,
-      supplierTin: "1001234567",
-      supplierTrn: null,
-      legalEntityId: null,
-      sourceName: "loopback-company",
-    };
-    expect(await provider.verifyOutboundDocument(COMPLYANCE_ID, identity)).toBe(true);
-    for (let attempt = 0; attempt < 4; attempt++) {
-      expect(await provider.verifyOutboundDocument(COMPLYANCE_ID, identity)).toBe(false);
-    }
-    expect(seen.map(({ method }) => method)).toEqual(Array(5).fill("GET"));
-  });
-});
-
-describe.each(["acube", "complyance"] as const)("%s outage and malformed responses", (name) => {
+describe("A-Cube outage and malformed responses", () => {
   it("does not forward a credential-bearing request to a redirect target", async () => {
-    const acubeMode = name === "acube";
-    const path = acubeMode ? "/login" : "/api/v3/unify";
+    const path = "/login";
     const { url, seen } = await loopback([
       { method: "POST", path, status: 307, headers: { location: "/redirect-target" } },
     ]);
-    const provider = acubeMode ? acube(url) : complyance(url);
+    const provider = acube(url);
     expect(await provider.submit(submission)).toMatchObject({ status: "failed" });
     expect(seen.map((request) => request.path)).toEqual([path]);
   });
 
   it("never claims acceptance and redacts a credential echoed by the provider", async () => {
     const credential = randomUUID();
-    const acubeMode = name === "acube";
-    const submit = acubeMode
-      ? fixture("acube", "submit-invoice-201")
-      : fixture("complyance", "submit_ok");
-    const poll = acubeMode
-      ? fixture("acube", "status-delivered")
-      : fixture("complyance", "status_final_valid");
-    const outage = acubeMode ? "ACUBE_UNAVAILABLE" : "COMPLYANCE_UNAVAILABLE";
-    const rateLimited = acubeMode ? "ACUBE_RATE_LIMITED" : "COMPLYANCE_RATE_LIMITED";
-    const malformed = acubeMode ? "ACUBE_NO_DOCUMENT_ID" : "COMPLYANCE_NO_DOCUMENT_ID";
+    const submit = fixture("acube", "submit-invoice-201");
+    const poll = fixture("acube", "status-delivered");
     const login: Exchange = {
       method: "POST",
       path: "/login",
@@ -646,10 +467,10 @@ describe.each(["acube", "complyance"] as const)("%s outage and malformed respons
       body: { token: randomUUID() },
     };
     const { url, seen } = await loopback([
-      ...(acubeMode ? [login] : []),
+      login,
       { ...submit, status: 429, body: { detail: "Rate limit" } },
       { ...submit, status: 503, body: { description: `Echoed ${credential}` } },
-      { ...submit, body: acubeMode ? { uuid: {}, status: "valid" } : { documentId: {} } },
+      { ...submit, body: { uuid: {}, status: "valid" } },
       {
         ...submit,
         status: 422,
@@ -657,34 +478,27 @@ describe.each(["acube", "complyance"] as const)("%s outage and malformed respons
       },
       { ...poll, text: "not JSON" },
     ]);
-    const provider = acubeMode
-      ? acube(url, { ACUBE_PASSWORD: credential })
-      : complyance(url, { COMPLYANCE_API_KEY: credential });
+    const provider = acube(url, { ACUBE_PASSWORD: credential });
     expect(await provider.submit(submission)).toMatchObject({
       status: "failed",
-      errorCode: rateLimited,
+      errorCode: "ACUBE_RATE_LIMITED",
     });
     const unavailable = await provider.submit(submission);
-    expect(unavailable).toMatchObject({ status: "failed", errorCode: outage });
+    expect(unavailable).toMatchObject({ status: "failed", errorCode: "ACUBE_UNAVAILABLE" });
     expect(JSON.stringify(unavailable).includes(credential)).toBe(false);
     expect(await provider.submit(submission)).toMatchObject({
       status: "failed",
-      errorCode: malformed,
+      errorCode: "ACUBE_NO_DOCUMENT_ID",
       providerMessageId: "",
     });
     const rejected = await provider.submit(submission);
     expect(rejected.status).toBe("rejected");
     expect(rejected.detail).toContain("[REDACTED]");
     expect(JSON.stringify(rejected).includes(credential)).toBe(false);
-    expect(
-      await provider.getStatus(
-        acubeMode ? ACUBE_ID : COMPLYANCE_ID,
-        acubeMode ? undefined : documentedStatusRef
-      )
-    ).toMatchObject({
+    expect(await provider.getStatus(ACUBE_ID)).toMatchObject({
       status: "failed",
-      errorCode: outage,
+      errorCode: "ACUBE_UNAVAILABLE",
     });
-    expect(seen).toHaveLength(acubeMode ? 6 : 5);
+    expect(seen).toHaveLength(6);
   });
 });

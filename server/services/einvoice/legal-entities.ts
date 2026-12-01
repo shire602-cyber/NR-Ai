@@ -3,8 +3,7 @@
  *
  * One row per company / provider / environment (einvoice_legal_entities). Every accredited ASP
  * needs the taxpayer to authorise it in EmaraTax (UAE PASS); only the API steps around that differ
- * (A-Cube: reserve the TIN first; Complyance: register the company after the authorisation, see
- * providers/complyance-onboarding.ts). Status vocabulary for every provider:
+ * (A-Cube: reserve the TIN first). Status vocabulary for every provider:
  *   reserved  we hold the request; the taxpayer's EmaraTax step is not done yet
  *   pending   linked at the provider, not yet able to send (e.g. mapping/readiness pending)
  *   active    can send

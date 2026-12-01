@@ -3,6 +3,7 @@
  * 404 "Company not found" from companyRolePolicy (T-156; answers before the handler);
  * another tenant's queue item named under the caller's own company is a 404 and is not written.
  */
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { useHarness } from "./harness";
 import { insertRow, snapshotRow } from "./row-factory";
@@ -33,11 +34,18 @@ describe("T-056 AI GL tenancy on the real app", () => {
 });
 
 describe("T-056 AI GL handler-level gate", () => {
-  it("a platform admin with no membership passes the policy and gets 404 COMPANY_NOT_FOUND", async () => {
+  it("a platform admin with no membership gets the same 404 as for a missing company", async () => {
     const a = await h.createTenant({ name: "T056C" });
     const admin = await h.createSecondTenant({ name: "T056D", isAdmin: true });
     const r = await admin.as.get(`/api/companies/${a.company.id}/ai-gl/stats`);
     expect(r.status, r.text).toBe(404);
-    expect(r.body.code).toBe("COMPANY_NOT_FOUND");
+    // T-191: the central policy answers before the handler, identically to a missing company.
+    const missing = await admin.as.get(`/api/companies/${randomUUID()}/ai-gl/stats`);
+    expect(missing.status, missing.text).toBe(404);
+    expect(r.body.code).toBe("NOT_FOUND");
+    expect(r.body.message).toBe("Company not found");
+    const { requestId: _a, ...foreign } = r.body;
+    const { requestId: _b, ...gone } = missing.body;
+    expect(foreign).toEqual(gone);
   });
 });

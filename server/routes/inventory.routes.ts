@@ -9,6 +9,7 @@ import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { createLogger } from "../config/logger";
 import { DomainError } from "../errors";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { pool } from "../db";
 import { withLedgerTx } from "../ledger";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
@@ -83,8 +84,7 @@ const openingBackfillBody = z
   .strict();
 
 async function assertAccess(req: Request, companyId: string): Promise<void> {
-  const ok = await storage.hasCompanyAccess(req.user!.id, companyId);
-  if (!ok) throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 async function loadProduct(req: Request) {

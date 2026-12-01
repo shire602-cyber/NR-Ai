@@ -36,7 +36,7 @@ const userOf = (req: Request): string => (req as Request & { user: { id: string 
 
 async function requireInvoice(req: Request): Promise<Invoice> {
   const invoice = await findInvoiceForUser(userOf(req), req.params.id);
-  if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
+  if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return invoice;
 }
 

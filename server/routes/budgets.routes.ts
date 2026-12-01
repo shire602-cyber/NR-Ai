@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { parse as parseCsv } from "csv-parse/sync";
 import { pool } from "../db";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
@@ -67,12 +68,11 @@ const annualOf = (months: LineMonths) =>
 /** Company id for a plan the caller can access; a foreign or missing plan is a 404. */
 async function accessiblePlan(req: Request, id: string): Promise<BudgetPlanRow> {
   const userId = req.user!.id as string;
-  if (!zUuid.safeParse(id).success)
-    throw new DomainError("BUDGET_NOT_FOUND", 404, undefined, "Budget not found");
+  if (!zUuid.safeParse(id).success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const { rows } = await db.query(`SELECT * FROM budget_plans WHERE id = $1`, [id]);
   const plan = rows[0] as BudgetPlanRow | undefined;
   if (!plan || !(await storage.hasCompanyAccess(userId, plan.company_id))) {
-    throw new DomainError("BUDGET_NOT_FOUND", 404, undefined, "Budget not found");
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
   return plan;
 }
@@ -149,7 +149,7 @@ async function lockPlan(tx: Queryable, plan: { id: string; company_id: string })
     `SELECT * FROM budget_plans WHERE id = $1 AND company_id = $2 FOR UPDATE`,
     [plan.id, plan.company_id]
   );
-  if (!rows[0]) throw new DomainError("BUDGET_NOT_FOUND", 404, undefined, "Budget not found");
+  if (!rows[0]) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return rows[0] as BudgetPlanRow;
 }
 
@@ -162,7 +162,7 @@ async function lockPlanFamily(tx: Queryable, plan: BudgetPlanRow) {
     [plan.company_id, plan.id, plan.parent_budget_id ?? plan.id]
   );
   const current = rows.find((r) => r.id === plan.id);
-  if (!current) throw new DomainError("BUDGET_NOT_FOUND", 404, undefined, "Budget not found");
+  if (!current) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return current as BudgetPlanRow;
 }
 
@@ -331,10 +331,7 @@ export function registerBudgetRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const year = req.query.fiscalYear ? Number(req.query.fiscalYear) : null;
       if (year !== null && !Number.isInteger(year)) {
         throw new DomainError("INVALID_FISCAL_YEAR", 400, undefined, "fiscalYear must be a year");
@@ -368,9 +365,7 @@ export function registerBudgetRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const b = parsedBody<BudgetPlanCreate>(req);
       const result = await withTx(async (tx) => {
         await lockCostCenters(tx, companyId, [b.costCenterId]);
@@ -529,7 +524,8 @@ export function registerBudgetRoutes(app: Express) {
 
   async function accessibleLine(req: Request, id: string) {
     const userId = req.user!.id as string;
-    if (!zUuid.safeParse(id).success) throw new DomainError("BUDGET_LINE_NOT_FOUND", 404);
+    if (!zUuid.safeParse(id).success)
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
     const { rows } = await db.query(
       `SELECT bl.*, bp.company_id, bp.status AS plan_status, bp.id AS plan_id
          FROM budget_lines bl JOIN budget_plans bp ON bl.budget_id = bp.id WHERE bl.id = $1`,
@@ -542,7 +538,7 @@ export function registerBudgetRoutes(app: Express) {
         })
       | undefined;
     if (!line || !(await storage.hasCompanyAccess(userId, line.company_id))) {
-      throw new DomainError("BUDGET_LINE_NOT_FOUND", 404, undefined, "Budget line not found");
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
     }
     assertLinePlanDraft(line.plan_status, line.plan_id);
     return line;
@@ -571,7 +567,7 @@ export function registerBudgetRoutes(app: Express) {
       plan.id,
     ]);
     if (!rows[0]) {
-      throw new DomainError("BUDGET_LINE_NOT_FOUND", 404, undefined, "Budget line not found");
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
     }
     return rows[0] as BudgetLineRow;
   }

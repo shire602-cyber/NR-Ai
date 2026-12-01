@@ -86,35 +86,18 @@ describe("customer e-invoice outcomes", () => {
     expect(customerEInvoiceStatus(invoice, { ...document, providerStatus: raw })).toBe(status);
   });
 
-  it.each([
-    ["delivery_success", "reported", document.validation, "delivered"],
-    ["final_valid", "reported", document.validation, "cleared"],
-    ["final_valid", "reported", null, "accepted"],
-    ["final_valid", "reported", { submission: {} }, "accepted"],
-    [
-      "final_valid",
-      "reported",
-      { submission: { reportingEvidence: { reported: "unconfirmed" } } },
-      "accepted",
-    ],
-    ["final_valid", "report_failed", null, "accepted"],
-    ["final_valid", "pending", null, "accepted"],
-    ["processing", "reported", document.validation, "submitted"],
-  ])(
-    "Complyance %s with %s and saved approval %j projects to %s",
-    (raw, reporting, validation, status) => {
-      expect(
-        customerEInvoiceStatus(
-          { ...invoice, einvoiceProvider: "complyance" },
-          {
-            ...document,
-            provider: "complyance",
-            providerStatus: raw,
-            reportingStatus: reporting,
-            validation,
-          }
-        )
-      ).toBe(status);
+  it.each(["delivery_success", "final_valid"])(
+    "never shows %s from a provider that is no longer registered as accepted or cleared",
+    (providerStatus) => {
+      const removed = {
+        ...document,
+        provider: "complyance",
+        providerStatus,
+        validation: { submission: { environment: "sandbox" } },
+      };
+      expect(customerEInvoiceStatus({ ...invoice, einvoiceProvider: "complyance" }, removed)).toBe(
+        "submitted"
+      );
     }
   );
 
@@ -130,9 +113,7 @@ describe("customer e-invoice outcomes", () => {
     expect(customerEInvoiceStatus({ ...invoice, einvoiceProviderMessageId: null }, accepted)).toBe(
       "accepted"
     );
-    expect(customerEInvoiceStatus(invoice, { ...accepted, provider: "complyance" })).toBe(
-      "generated"
-    );
+    expect(customerEInvoiceStatus(invoice, { ...accepted, provider: "http" })).toBe("generated");
     expect(
       customerEInvoiceStatus(invoice, { ...accepted, providerMessageId: "acubedocument" })
     ).toBe("generated");
@@ -185,12 +166,12 @@ describe("provider callback URL configuration", () => {
   it("uses the provider-specific HTTPS origin and the scoped environment and company path", () => {
     vi.stubEnv("AUTH_PUBLIC_URL", "https://app.example.test");
     vi.stubEnv("ACUBE_WEBHOOK_BASE_URL", "https://acube-callback.example.test:444/");
-    vi.stubEnv("COMPLYANCE_WEBHOOK_BASE_URL", undefined);
     expect(providerCallbackUrl("acube", "sandbox", "company-one")).toBe(
       "https://acube-callback.example.test:444/api/webhooks/einvoice/acube/sandbox/company-one"
     );
-    expect(providerCallbackUrl("complyance", "production", "company-two")).toBe(
-      "https://app.example.test/api/webhooks/einvoice/complyance/production/company-two"
+    vi.stubEnv("ACUBE_WEBHOOK_BASE_URL", undefined);
+    expect(providerCallbackUrl("acube", "production", "company-two")).toBe(
+      "https://app.example.test/api/webhooks/einvoice/acube/production/company-two"
     );
   });
 

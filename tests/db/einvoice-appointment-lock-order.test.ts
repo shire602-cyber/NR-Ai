@@ -10,7 +10,7 @@ const h = useHarness();
 
 it("PR #178 lets submission record validation while an active confirmation retry waits", async (ctx) => {
   ctx.skip(!h.concurrencySupported);
-  const provider = "complyance";
+  const provider = "acube";
   const owner = await h.createTenant({ companyColumns: { einvoice_partner: provider } });
   const companyId = owner.company.id;
   const path = `/api/companies/${companyId}/einvoice/partner`;

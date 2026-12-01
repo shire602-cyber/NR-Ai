@@ -1,6 +1,7 @@
 import { type Express, type Request, type Response } from "express";
 import type { Invoice } from "../../shared/schema";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { z } from "zod";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
@@ -76,9 +77,7 @@ export function registerInvoiceShareRoutes(app: Express) {
       const userId = req.user!.id;
 
       const invoice = await findInvoiceForUser(userId, id);
-      if (!invoice) {
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
-      }
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       // W4-D (R16-04): a draft or cancelled document is never shared with a customer.
       if (invoice.status === "draft" || invoice.status === "cancelled") {
         throw new DomainError(
@@ -108,9 +107,7 @@ export function registerInvoiceShareRoutes(app: Express) {
       const userId = req.user!.id;
 
       const invoice = await findInvoiceForUser(userId, id);
-      if (!invoice) {
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
-      }
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
 
       const lines = await storage.getInvoiceLinesByInvoiceId(id);
       const company = await storage.getCompany(invoice.companyId);
@@ -297,15 +294,10 @@ export function registerInvoiceShareRoutes(app: Express) {
       const userId = req.user!.id;
       const { to, subject, message, language } = parsedBody<z.output<typeof sendEmailBody>>(req);
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const invoice = await storage.getInvoice(invoiceId, companyId);
-      if (!invoice) {
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
-      }
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
 
       // A draft is not a tax invoice and a cancelled/void one is no longer live: never e-mail
       // either to a customer as if it were final.
@@ -382,15 +374,10 @@ export function registerInvoiceShareRoutes(app: Express) {
 
       const { to } = parsedBody<z.output<typeof sendReminderBody>>(req);
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const invoice = await storage.getInvoice(invoiceId, companyId);
-      if (!invoice) {
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
-      }
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
 
       // W4-D (R16-03): only issued, unpaid invoices are chased.
       if (

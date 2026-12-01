@@ -1,12 +1,9 @@
 /**
- * PINT AE seller and buyer cbc:EndpointID (IBT-034 / IBT-049) on the wire, for BOTH accredited
- * ASPs, plus the gap where a buyer has neither a recorded endpoint nor a valid TRN.
+ * PINT AE seller and buyer cbc:EndpointID (IBT-034 / IBT-049) on the wire, for the accredited
+ * ASP, plus the gap where a buyer has neither a recorded endpoint nor a valid TRN.
  *
  * - A-Cube posts our PINT AE XML as-is: both parties must carry EndpointID schemeID="0235" with
  *   the 10-digit TIN derived from the 15-digit TRN.
- * - Complyance (GETS JSON, the default) maps the same document: parties.*.peppolId is the TIN
- *   and extensions.peppol_*_peppolIdScheme is 0235; in Unify XML mode the UBL rides inside the
- *   envelope unchanged.
  * - No endpoint and no valid TRN: the data check refuses with EINVOICE_BUYER_ENDPOINT_MISSING
  *   (field customer.endpointId) and no provider is ever called.
  */
@@ -17,7 +14,6 @@ import {
   AcubeEInvoiceProvider,
   resetAcubeTokenCache,
 } from "../../server/services/einvoice/providers/acube";
-import { ComplyanceEInvoiceProvider } from "../../server/services/einvoice/providers/complyance";
 import {
   BUYER_ENDPOINT_MISSING,
   generateEInvoiceXML,
@@ -69,7 +65,7 @@ const submission = (xml: string) => ({
   companyId: "00000000-0000-4000-8000-000000000001",
 });
 
-function recorded(provider: "acube" | "complyance", name: string) {
+function recorded(provider: "acube", name: string) {
   const file = path.join(
     __dirname,
     "..",
@@ -89,7 +85,7 @@ function recorded(provider: "acube" | "complyance", name: string) {
 }
 
 /** A fetch that answers from the doc-derived recordings in order and records every body sent. */
-function scripted(provider: "acube" | "complyance", names: string[]) {
+function scripted(provider: "acube", names: string[]) {
   const bodies: string[] = [];
   const queue = [...names];
   const fetchImpl = (async (_url: string, init: RequestInit) => {
@@ -142,38 +138,6 @@ describe("PINT AE EndpointID: A-Cube", () => {
   });
 });
 
-describe("PINT AE EndpointID: Complyance", () => {
-  const env = {
-    EINVOICE_PROVIDER: "complyance",
-    COMPLYANCE_API_KEY: "cmp_sandbox_key_never_logged_0123456789",
-  } as NodeJS.ProcessEnv;
-  const provider = (fetchImpl: typeof fetch, extra: Record<string, string> = {}) =>
-    new ComplyanceEInvoiceProvider({ ...env, ...extra } as NodeJS.ProcessEnv, {
-      fetch: fetchImpl,
-      sourceFor: async () => ({ name: "muhasib-test", version: "v1" }),
-    });
-
-  it("GETS JSON carries both parties' TIN as peppolId with scheme 0235", async () => {
-    const { fetchImpl, bodies } = scripted("complyance", ["submit_ok"]);
-    const res = await provider(fetchImpl).submit(submission(document()));
-    expect(res.status).toBe("submitted");
-    const body = JSON.parse(bodies[0]);
-    expect(body.payload.parties.seller.peppolId).toBe(SELLER_TIN);
-    expect(body.payload.parties.buyer.peppolId).toBe(BUYER_TIN);
-    expect(body.payload.extensions).toMatchObject({
-      peppol_seller_peppolIdScheme: "0235",
-      peppol_buyer_peppolIdScheme: "0235",
-    });
-  });
-
-  it("Unify XML mode sends the UBL with both EndpointIDs on scheme 0235", async () => {
-    const { fetchImpl, bodies } = scripted("complyance", ["submit_ok"]);
-    await provider(fetchImpl, { COMPLYANCE_SUBMIT_FORMAT: "xml" }).submit(submission(document()));
-    const inner = bodies[0].replace(/^[\s\S]*<payload>/, "").replace(/<\/payload>[\s\S]*$/, "");
-    expect(endpoints(inner)).toEqual(EXPECTED);
-  });
-});
-
 describe("PINT AE EndpointID: a buyer with no endpoint and no valid TRN", () => {
   const noAddressBuyer = {
     ...uaeBuyer,
@@ -207,9 +171,9 @@ describe("PINT AE EndpointID: a buyer with no endpoint and no valid TRN", () => 
     expect(rule?.message).toMatch(/buyer's from the buyer's 15-digit TRN/);
   });
 
-  it("submit refuses with 422 EINVOICE_VALIDATION_FAILED before either ASP is called", async () => {
+  it("submit refuses with 422 EINVOICE_VALIDATION_FAILED before the ASP is called", async () => {
     const f = PINT_AE_FIXTURES[0];
-    for (const name of ["acube", "complyance"]) {
+    for (const name of ["acube"]) {
       const submit = vi.fn();
       const provider = { name, submit } as unknown as EInvoiceProvider;
       const res = await submitEInvoice({

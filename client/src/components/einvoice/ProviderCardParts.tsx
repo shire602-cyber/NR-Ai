@@ -1,7 +1,7 @@
 /**
  * E2: provider-neutral pieces of the Settings → E-invoicing provider card (five corners,
  * go-live / accreditation / register facts, mandate timeline, scope notes). Shared by the A-Cube
- * and Complyance cards and the neutral "Not connected" card, so removing a provider removes only
+ * card and the neutral "Not connected" card, so removing a provider removes only
  * its own card. `prefix` keeps each card's data-testids stable.
  */
 import type { ReactNode } from "react";

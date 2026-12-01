@@ -111,8 +111,7 @@ const log = createLogger("bill-pay");
 /** Load a bill the caller may act on; another tenant's bill is a 404 (never 403). */
 async function loadBill(req: Request) {
   const { id } = req.params;
-  if (!zUuid.safeParse(id).success)
-    throw new DomainError("BILL_NOT_FOUND", 404, undefined, "Bill not found");
+  if (!zUuid.safeParse(id).success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const r = await pool.query<
     BillRow &
       Record<string, unknown> & {
@@ -121,9 +120,9 @@ async function loadBill(req: Request) {
       }
   >("SELECT * FROM vendor_bills WHERE id = $1", [id]);
   const bill = r.rows[0];
-  if (!bill) throw new DomainError("BILL_NOT_FOUND", 404, undefined, "Bill not found");
+  if (!bill) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const ok = await storage.hasCompanyAccess(req.user!.id, bill.company_id);
-  if (!ok) throw new DomainError("BILL_NOT_FOUND", 404, undefined, "Bill not found");
+  if (!ok) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return bill;
 }
 

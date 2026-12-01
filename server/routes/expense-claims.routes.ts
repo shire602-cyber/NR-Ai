@@ -121,12 +121,11 @@ interface ClaimRow {
 
 async function loadClaim(req: Request): Promise<ClaimRow> {
   const { id } = req.params;
-  if (!zUuid.safeParse(id).success)
-    throw new DomainError("EXPENSE_CLAIM_NOT_FOUND", 404, undefined, "Expense claim not found");
+  if (!zUuid.safeParse(id).success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const r = await pool.query("SELECT * FROM expense_claims WHERE id = $1", [id]);
   const claim = r.rows[0];
   if (!claim || !(await storage.hasCompanyAccess(req.user!.id, claim.company_id))) {
-    throw new DomainError("EXPENSE_CLAIM_NOT_FOUND", 404, undefined, "Expense claim not found");
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
   return claim;
 }

@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { adminMiddleware, authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
@@ -114,9 +115,7 @@ export function registerAnalyticsRoutes(app: Express) {
       // Verify user access to company
       const companyUsers = await storage.getCompanyUsersByCompanyId(companyId as string);
       if (!companyUsers.some((cu) => cu.userId === userId)) {
-        return res
-          .status(403)
-          .json({ message: "Access denied to this company", code: "COMPANY_ACCESS_DENIED" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
       }
 
       // Stored snapshot; rows from the pre-0112 fabricated model are regenerated on read.
@@ -219,7 +218,7 @@ export function registerAnalyticsRoutes(app: Express) {
 
       const companyUsers = await storage.getCompanyUsersByCompanyId(companyId as string);
       if (!companyUsers.some((cu) => cu.userId === userId)) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
       }
 
       // Get stored KPIs
@@ -314,9 +313,7 @@ export function registerAnalyticsRoutes(app: Express) {
       const userId = req.user!.id;
       const validated = parsedBody<z.output<typeof analyticsEventBody>>(req);
 
-      if (validated.companyId && !(await storage.hasCompanyAccess(userId, validated.companyId))) {
-        throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-      }
+      if (validated.companyId) await assertCompanyReachable(req.user!, validated.companyId);
 
       const event = await storage.createAnalyticsEvent({
         userId,

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { decryptSecret, encryptSecret, isEncryptedSecret } from "../../secret-vault";
 
 const companyIdSchema = z.uuid();
-const providerSchema = z.enum(["acube", "complyance"]);
+const providerSchema = z.enum(["acube"]);
 const environmentSchema = z.enum(["sandbox", "production"]);
 const credentialSchema = z
   .string()
@@ -23,9 +23,6 @@ const acubeSchema = z
     previousWebhookTokenSince: z.iso.datetime().optional(),
   })
   .strict();
-const complyanceSchema = z
-  .object({ apiKey: headerSchema, webhookSecret: credentialSchema.optional() })
-  .strict();
 const contextSchema = z.object({
   companyId: companyIdSchema,
   provider: providerSchema,
@@ -35,10 +32,6 @@ const envelopeSchema = z.discriminatedUnion("provider", [
   contextSchema.extend({
     provider: z.literal("acube"),
     credentials: acubeSchema,
-  }),
-  contextSchema.extend({
-    provider: z.literal("complyance"),
-    credentials: complyanceSchema,
   }),
 ]);
 

@@ -147,8 +147,6 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "companies/*/einvoicing/settings", "settings.company"),
   r("MUT", "companies/*/einvoicing/identity", "settings.company"),
   r("MUT", "companies/*/einvoicing/acube/**", "settings.company"),
-  r("POST", "companies/*/einvoicing/complyance/connect", "settings.company"),
-  r("POST", "companies/*/einvoicing/complyance/sync", "settings.company"),
   r("MUT", "companies/*/einvoicing/partner/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/lifecycle/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/exchange/**", "settings.company"),
@@ -222,9 +220,6 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/vat/adjustments", "tax.submit"),
   r("DELETE", "companies/*/vat/adjustments/*", "tax.submit"),
   r("POST", "invoices/*/einvoice/refresh-status", "reports.read"),
-  // X6a: linking an e-invoice the provider already holds changes what the invoice reports to the
-  // FTA (Complyance manual link after GETS-HEAD-010).
-  r("POST", "companies/*/einvoicing/complyance/link", "tax.submit"),
   // Status / transition routes that write or reverse journal entries (J4): issuing ("sent"/"posted")
   // and voiding an invoice, issuing/voiding a credit note, debit/credit notes raised from an
   // invoice, recording a customer payment, applying/refunding customer credit and undoing an FX
@@ -388,6 +383,19 @@ function matchSegments(pattern: string[], segs: string[]): boolean {
     i++;
   }
   return i === segs.length;
+}
+
+/** Routes whose own guard (requireScopedCompanyPermission, team ownership) decides platform-admin reach. */
+const SCOPED_PERMISSION_FAMILIES: string[][] = [
+  ["companies", "*", "team", "**"],
+  ["companies", "*", "einvoicing", "**"],
+  ["companies", "*", "einvoice", "**"],
+  ["invoices", "*", "einvoice", "**"],
+];
+
+function isScopedPermissionFamily(path: string): boolean {
+  const segs = splitPath(path);
+  return SCOPED_PERMISSION_FAMILIES.some((p) => matchSegments(p, segs));
 }
 
 function methodMatches(spec: MethodSpec, method: string): boolean {
@@ -738,7 +746,32 @@ export async function companyRolePolicy(
     const user = auth.user;
     const resolved = await resolveRequestCompanyWithSource(req, req.path);
     if (res.writableEnded || res.destroyed) return;
-    if (!resolved || bypassesCompanyRoles(user)) return next();
+    if (!resolved) return next();
+    if (bypassesCompanyRoles(user)) {
+      // Bypass actors skip the role check, not tenancy. A company they cannot reach (a missing
+      // row or company, or another tenant's) answers the same 404 here, before body validators
+      // (strictBody) or requireCustomer can tell an existing foreign row from a missing one.
+      // Scoped-permission families (team, e-invoicing) answer through their own guards
+      // (requireScopedCompanyPermission, assertCompanyReachable, team ownership), including the
+      // deliberate platform-admin reach and the firm-linked 403s; leave them exactly as they are.
+      if (isScopedPermissionFamily(req.path)) return next();
+      if (!(await storage.hasCompanyAccess(user.id, resolved.companyId, user.firmRole))) {
+        if (mode === "report") {
+          log.warn(
+            { requestId: req.id, method: req.method },
+            "RBAC (report mode): bypass actor cannot reach this company"
+          );
+          return next();
+        }
+        throw new DomainError(
+          "NOT_FOUND",
+          404,
+          undefined,
+          resolved.source === "row" ? "Not found" : "Company not found"
+        );
+      }
+      return next();
+    }
     const { companyId } = resolved;
 
     // Defence in depth (STEP5): a portal customer never reaches company routes. The membership

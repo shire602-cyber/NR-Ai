@@ -6,6 +6,7 @@ import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { pool } from "../db";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
@@ -74,15 +75,15 @@ const log = createLogger("fixed-assets");
 const todayIso = () => todayDubai();
 
 async function assertAccess(req: Request, companyId: string): Promise<void> {
-  const ok = await storage.hasCompanyAccess(req.user!.id, companyId);
-  if (!ok) throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 async function assetForRequest(req: Request) {
   const r = await pool.query(`SELECT company_id FROM fixed_assets WHERE id = $1`, [req.params.id]);
-  if (!r.rows[0])
-    throw new DomainError("FIXED_ASSET_NOT_FOUND", 404, undefined, "Fixed asset not found");
-  await assertAccess(req, r.rows[0].company_id);
+  if (!r.rows[0]) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+  // Another tenant's asset is the same 404 as a missing one (the central policy's "Not found").
+  if (!(await storage.hasCompanyAccess(req.user!.id, r.rows[0].company_id, req.user!.firmRole)))
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return r.rows[0].company_id as string;
 }
 
@@ -217,6 +218,20 @@ async function createAssetRecord(
     });
     return { ...created, capitalizationJournalEntryId };
   });
+}
+
+/** Fields that may be edited in a locked period. Allowlist: new fields default to refused. */
+export const LOCK_SAFE_ASSET_FIELDS: readonly string[] = [
+  "assetName",
+  "assetNameAr",
+  "location",
+  "serialNumber",
+  "notes",
+];
+
+export function isDescriptiveOnlyUpdate(body: Record<string, unknown>): boolean {
+  const keys = Object.keys(body);
+  return keys.length > 0 && keys.every((k) => LOCK_SAFE_ASSET_FIELDS.includes(k));
 }
 
 export function registerFixedAssetRoutes(app: Express) {
@@ -610,6 +625,28 @@ export function registerFixedAssetRoutes(app: Express) {
       const out = await withLedgerTx(async (tx) => {
         await lockDraftPeriod(tx, companyId);
         const a = await loadAsset(tx, req.params.id, { lock: true, companyId });
+        // T-186: a payload of descriptive fields only (allowlist) cannot touch the ledger,
+        // depreciation, VAT or reports, so it skips the period lock and takes a narrow UPDATE
+        // that writes only those columns (no category, life, status or NBV recompute). Any
+        // other key, even alongside allowlisted ones, keeps the full check and the whole
+        // request is refused.
+        if (isDescriptiveOnlyUpdate(body)) {
+          await tx.execute(
+            sql`UPDATE fixed_assets SET
+                  asset_name = COALESCE(${body.assetName ?? null}, asset_name),
+                  asset_name_ar = COALESCE(${body.assetNameAr ?? null}, asset_name_ar),
+                  location = COALESCE(${body.location ?? null}, location),
+                  serial_number = COALESCE(${body.serialNumber ?? null}, serial_number),
+                  notes = COALESCE(${body.notes ?? null}, notes)
+                WHERE id = ${a.id}`
+          );
+          await recordEvent(tx, a, {
+            type: "updated",
+            details: { fields: Object.keys(body) },
+            actorId: req.user!.id,
+          });
+          return (await q(tx, sql`SELECT * FROM fixed_assets WHERE id = ${a.id}`))[0];
+        }
         await assertPeriodNotLocked(companyId, a.purchase_iso, tx);
         if (body.purchaseDate) await assertPeriodNotLocked(companyId, body.purchaseDate, tx);
         const onGl = !!a.capitalization_entry_id || !a.needs_capitalization_je;

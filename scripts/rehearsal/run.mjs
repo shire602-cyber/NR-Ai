@@ -561,6 +561,7 @@ async function stageReleaseSchema(database) {
     "0169_a2_acube_exchange",
     "0170_b1_practice",
     "0171_a1_plan_prices",
+    "0172_ai_gl_queue_claimed_at",
   ]) {
     psql(database, readFileSync(path.join(migrationsFolder, tag + ".sql"), "utf8"));
   }

@@ -15,7 +15,7 @@
  *     overflow, `<html lang dir>`, an h1, no raw catalog keys, 44 px phone targets, axe
  *     serious/critical = 0, and in Arabic no English text nodes;
  * and flow assertions:
- *   - settings (identity, scope, the two accredited providers, none pre-selected, "not
+ *   - settings (identity, scope, the accredited provider, none pre-selected, "not
  *     connected" with what is needed), the invoice list cell and sheet ("not sent", the
  *     set-up link), generate answering 422 with EINVOICE_BUYER_ENDPOINT_MISSING and
  *     EINVOICE_BUYER_ADDRESS_MISSING shown as localized fix text with a link to the contact,
@@ -127,7 +127,6 @@ const DATA_ALLOW = [
   "Dubai",
   "English",
   "A-Cube",
-  "Complyance",
   "TRN",
   "Peppol",
   "PINT AE",
@@ -485,13 +484,13 @@ async function booksFlow(ctx, viewport, lang, co, who) {
   const phone = viewport !== "desktop";
   const tag = `${who} `;
 
-  // Settings: identity, scope and the two accredited providers, none pre-selected.
+  // Settings: identity, scope and the accredited provider, none pre-selected.
   const s = await openScreen(ctx, "/settings/einvoicing", {
     ...base,
     name: `${tag}e-invoicing settings`,
   });
   const radios = s.page.locator("[role=radio]");
-  check((await radios.count()) === 2, `${tag}settings: two providers to choose from`);
+  check((await radios.count()) === 1, `${tag}settings: one provider to choose from`);
   // Nothing is chosen for the client: the selection shown is the one saved for it (none at first).
   const saved = await api("GET", `/api/companies/${co.companyId}/einvoicing/partner`, co.token);
   const checked = await s.page.locator("[role=radio][aria-checked=true]").count();
@@ -501,7 +500,7 @@ async function booksFlow(ctx, viewport, lang, co, who) {
     { checked, chosen: saved.json.chosen }
   );
   const names = (await radios.allInnerTexts()).join(" ");
-  check(/A-Cube/.test(names) && /Complyance/.test(names), `${tag}settings: A-Cube and Complyance`);
+  check(/A-Cube/.test(names) && !/Complyance/.test(names), `${tag}settings: A-Cube only`);
   check(
     (await s.page.getByTestId("einvoice-provider-not-connected").count()) === 1,
     `${tag}settings: provider card says what is needed (not connected)`
