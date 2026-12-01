@@ -77,9 +77,7 @@ export function registerInvoiceTemplateRoutes(app: Express) {
 
       const template = await storage.getInvoiceTemplate(id);
       if (!template) {
-        return res
-          .status(404)
-          .json({ message: "Invoice template not found", code: "INVOICE_TEMPLATE_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const hasAccess = await storage.hasCompanyAccess(userId, template.companyId);
@@ -128,9 +126,7 @@ export function registerInvoiceTemplateRoutes(app: Express) {
 
       const template = await storage.getInvoiceTemplate(id);
       if (!template) {
-        return res
-          .status(404)
-          .json({ message: "Invoice template not found", code: "INVOICE_TEMPLATE_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const hasAccess = await storage.hasCompanyAccess(userId, template.companyId);
@@ -157,9 +153,7 @@ export function registerInvoiceTemplateRoutes(app: Express) {
 
       const template = await storage.getInvoiceTemplate(id);
       if (!template) {
-        return res
-          .status(404)
-          .json({ message: "Invoice template not found", code: "INVOICE_TEMPLATE_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const hasAccess = await storage.hasCompanyAccess(userId, template.companyId);
@@ -185,9 +179,7 @@ export function registerInvoiceTemplateRoutes(app: Express) {
 
       const template = await storage.getInvoiceTemplate(id);
       if (!template) {
-        return res
-          .status(404)
-          .json({ message: "Invoice template not found", code: "INVOICE_TEMPLATE_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const hasAccess = await storage.hasCompanyAccess(userId, template.companyId);

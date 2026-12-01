@@ -95,10 +95,10 @@ function validated<T>(req: Request): T {
 
 /** A credit note the user may see; another tenant's id is a 404 (never 403). */
 async function creditNoteForUser(userId: string, id: string) {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("CREDIT_NOTE_NOT_FOUND", 404);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const creditNote = await getCanonicalCreditNote(id);
   if (!creditNote || !(await storage.hasCompanyAccess(userId, creditNote.companyId))) {
-    throw new DomainError("CREDIT_NOTE_NOT_FOUND", 404, undefined, "Credit note not found");
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
   return creditNote;
 }

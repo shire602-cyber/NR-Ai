@@ -778,7 +778,7 @@ export function registerReceiptRoutes(app: Express) {
 
       const before = await findReceiptForUser(userId, id);
       if (!before) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       if (before.posted) {
         throw new DomainError(
@@ -835,7 +835,7 @@ export function registerReceiptRoutes(app: Express) {
 
       const before = await findReceiptForUser(userId, id);
       if (!before) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       if (!before.posted) {
         throw new DomainError(
@@ -899,7 +899,7 @@ export function registerReceiptRoutes(app: Express) {
 
       const source = await findReceiptForUser(userId, id);
       if (!source) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       for (const part of partsInput) {
         if (part.date) await assertPeriodNotLocked(source.companyId, receiptDateToDate(part.date));
@@ -969,10 +969,7 @@ export function registerReceiptRoutes(app: Express) {
 
       const existing = await findReceiptForUser(userId, id);
       if (!existing) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
-      }
-      if (!(await storage.hasCompanyAccess(userId, existing.companyId))) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       if (existing.posted) {
         throw new DomainError(
@@ -1064,7 +1061,7 @@ export function registerReceiptRoutes(app: Express) {
       // Get receipt — findReceiptForUser also enforces tenant access.
       const receipt = await findReceiptForUser(userId, id);
       if (!receipt) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       const result = await postReceipt(receipt, userId, {
         accountId: body.accountId ?? null,
