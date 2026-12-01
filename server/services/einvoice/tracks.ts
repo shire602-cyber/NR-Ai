@@ -201,7 +201,18 @@ export function deriveInvoiceTracks(args: {
     reportingStatus?: string | null;
     validation?: unknown;
   } | null;
-  obligation: { required: boolean; known: boolean; reportBy: string | null };
+  obligation: {
+    required: boolean;
+    known: boolean;
+    /** The stored report-by date: an ESTIMATE (see estimateReportByDate), never a statutory deadline. */
+    reportBy: string | null;
+    /**
+     * A statutory reporting date (14 business days from the transaction date, Ministerial Decision
+     * 197/2026 Art 6(5)). Nothing supplies one yet (no transaction date, no business-day
+     * calendar), so this stays null and `overdue` stays false.
+     */
+    statutoryReportBy?: string | null;
+  };
   now?: Date;
 }): {
   delivery: DeliveryStatus;
@@ -210,7 +221,13 @@ export function deriveInvoiceTracks(args: {
   reportingRequired: boolean;
   reportingObligationKnown: boolean;
   isDraft: boolean;
+  /** The estimate, or null. Display it as an estimate, never as a deadline. */
   reportBy: string | null;
+  /** True while reportBy is only the calendar-day estimate (always, until a statutory date exists). */
+  reportByIsEstimate: boolean;
+  /** Neutral fact: the estimate is behind us. Not an alert, not overdue, not a filter. */
+  estimatePassed: boolean;
+  /** Driven only by a statutory date; false while only an estimate exists. */
   overdue: boolean;
 } {
   const now = args.now ?? new Date();
@@ -248,6 +265,9 @@ export function deriveInvoiceTracks(args: {
   const isDraft = invoiceStatus === "draft";
   const inactive = isDraft || invoiceStatus === "void" || invoiceStatus === "cancelled";
   const reportBy = obligation.required && !inactive ? obligation.reportBy : null;
+  // Revisit reportBy and reportByIsEstimate when a statutory date is supplied.
+  const statutoryReportBy =
+    obligation.required && !inactive ? (obligation.statutoryReportBy ?? null) : null;
   const today = uaeToday(now);
   return {
     delivery,
@@ -257,7 +277,9 @@ export function deriveInvoiceTracks(args: {
     reportingObligationKnown: obligation.known,
     isDraft,
     reportBy,
-    overdue: !!reportBy && reporting === "pending" && reportBy < today,
+    reportByIsEstimate: reportBy !== null,
+    estimatePassed: !!reportBy && reporting === "pending" && reportBy < today,
+    overdue: !!statutoryReportBy && reporting === "pending" && statutoryReportBy < today,
   };
 }
 
@@ -395,16 +417,18 @@ export function reportingRequired(args: {
 }
 
 /**
- * Reporting window in days after the invoice date. ASSUMPTION (documented in
- * docs/einvoicing-acube.md): 14 days unless EINVOICE_REPORT_WINDOW_DAYS says otherwise; confirm
- * against the FTA's published procedure and A-Cube before go-live.
+ * Estimate window in CALENDAR days after the invoice date. This is not the statutory rule:
+ * Ministerial Decision 197/2026 Art 6(5) allows 14 BUSINESS days from the transaction date, and we
+ * hold neither the transaction date nor a business-day calendar. Default 14 unless
+ * EINVOICE_REPORT_WINDOW_DAYS says otherwise. Used only for the estimate, never for `overdue`.
  */
 export function reportWindowDays(env: NodeJS.ProcessEnv = process.env): number {
   const n = Number(env.EINVOICE_REPORT_WINDOW_DAYS);
   return Number.isInteger(n) && n > 0 && n <= 90 ? n : 14;
 }
 
-export function reportByDate(
+/** An ESTIMATE of the reporting date (calendar days from the issue date), not a statutory deadline. */
+export function estimateReportByDate(
   issueDate: Date | string | null | undefined,
   days: number = reportWindowDays()
 ): string | null {
