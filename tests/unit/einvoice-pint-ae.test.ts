@@ -16,6 +16,7 @@ import {
   generateEInvoiceXML,
   validateForEInvoicing,
 } from "../../server/services/einvoice.service";
+import { PINT_AE_SCHEMATRON_VERSION } from "../../server/services/einvoice/schematron-version";
 import {
   artefactStatus,
   runPintAeSchematron,
@@ -36,7 +37,12 @@ function categories(xml: string) {
 
 describe("PINT AE artefacts are vendored", () => {
   it("has the UBL 2.1 XSD and the PINT AE 2026.5 schematron", () => {
-    expect(artefactStatus()).toEqual({ xsd: true, schematron: true, schematronVersion: "2026.5" });
+    expect(artefactStatus()).toEqual({
+      xsd: true,
+      schematron: true,
+      schematronVersion: PINT_AE_SCHEMATRON_VERSION,
+    });
+    expect(PINT_AE_SCHEMATRON_VERSION).toMatch(/^\d{4}\.\d+$/);
   });
 });
 

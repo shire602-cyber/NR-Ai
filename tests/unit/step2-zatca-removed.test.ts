@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { act } from "react";
+import { PINT_AE_SCHEMATRON_VERSION } from "../../server/services/einvoice/schematron-version";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   COMPANY_ID,
@@ -331,7 +332,7 @@ describe.each(["en", "ar"] as const)("STEP2 rendered pages (%s)", (lang) => {
           provider: { name: null, environment: null, error: null },
         },
         inbound: { enabled: false, endpoint: "" },
-        validation: { xsd: true, schematron: true, schematronVersion: "2026.5" },
+        validation: { xsd: true, schematron: true, schematronVersion: PINT_AE_SCHEMATRON_VERSION },
       },
     });
     await renderPage(EInvoicingSettings);
