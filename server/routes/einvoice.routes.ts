@@ -166,7 +166,7 @@ function providerForSubmission(
         "EINVOICE_PROVIDER_REMOVED",
         409,
         undefined,
-        "This document was sent through an e-invoicing provider that is no longer supported. It needs manual reconciliation: contact support."
+        "A submission of this document was attempted through an e-invoicing provider that is no longer supported. It needs manual reconciliation: contact support."
       );
     }
     throw new DomainError(

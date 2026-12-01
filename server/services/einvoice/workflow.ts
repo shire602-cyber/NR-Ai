@@ -603,7 +603,7 @@ function retryProviderChanged(originalProvider?: string | null): SubmitErr {
       status: 409,
       code: "EINVOICE_PROVIDER_REMOVED",
       message:
-        "This document was sent through an e-invoicing provider that is no longer supported. It needs manual reconciliation: contact support.",
+        "A submission of this document was attempted through an e-invoicing provider that is no longer supported. It needs manual reconciliation: contact support.",
     };
   }
   return {

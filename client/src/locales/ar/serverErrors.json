@@ -246,7 +246,7 @@
   "serverErrors.EINVOICE_PROVIDER_MISMATCH": "تغيّر مزوّد الفوترة الإلكترونية. راجع المزوّد الحالي قبل المتابعة.",
   "serverErrors.EINVOICE_PROVIDER_NOT_CONFIGURED": "أكمل إعداد مزوّد الفوترة الإلكترونية لهذه الشركة قبل الإرسال.",
   "serverErrors.EINVOICE_RETRY_PROVIDER_CHANGED": "أعد الاتصال بمزوّد الفوترة الإلكترونية الأصلي قبل محاولة إرسال هذه الفاتورة مرة أخرى.",
-  "serverErrors.EINVOICE_PROVIDER_REMOVED": "أُرسل هذا المستند عبر مزوّد فوترة إلكترونية لم يعد مدعومًا. يلزم تسويته يدويًا أو التواصل مع الدعم.",
+  "serverErrors.EINVOICE_PROVIDER_REMOVED": "جرت محاولة إرسال هذا المستند عبر مزوّد فوترة إلكترونية لم يعد مدعومًا. يلزم تسويته يدويًا أو التواصل مع الدعم.",
   "serverErrors.EINVOICE_PROVIDER_UNAVAILABLE": "خدمة الفوترة الإلكترونية غير متاحة حاليًا. حاول مرة أخرى لاحقًا.",
   "serverErrors.EINVOICE_ENVIRONMENT_PROOF_MISMATCH": "تعذّر على مزوّد الخدمة مطابقة هذه الفاتورة في البيئة المحددة.",
   "serverErrors.EINVOICE_ENVIRONMENT_ALREADY_VERIFIED": "سبق التحقق من بيئة متابعة مختلفة لهذه الفاتورة.",
