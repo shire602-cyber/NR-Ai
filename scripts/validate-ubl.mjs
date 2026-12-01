@@ -25,7 +25,13 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const artefacts =
   process.env.EINVOICE_ARTEFACTS_DIR || path.join(root, "server", "assets", "einvoice");
 const xsdDir = path.join(artefacts, "xsd", "ubl-2.1");
-const schDir = path.join(artefacts, "schematron", "2026.5");
+// The version lives in one TS constant (server/services/einvoice/schematron-version.ts).
+const { register: registerTsx } = await import("tsx/esm/api");
+registerTsx();
+const { PINT_AE_SCHEMATRON_VERSION } = await import(
+  pathToFileURL(path.join(root, "server/services/einvoice/schematron-version.ts")).href
+);
+const schDir = path.join(artefacts, "schematron", PINT_AE_SCHEMATRON_VERSION);
 const SCH = ["PINT-UBL-validation-preprocessed", "PINT-jurisdiction-aligned-rules"];
 
 function compile() {

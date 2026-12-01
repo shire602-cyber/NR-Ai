@@ -30,7 +30,8 @@ export interface EInvoiceValidationResult {
   checkedAt: string;
 }
 
-export const PINT_AE_SCHEMATRON_VERSION = "2026.5";
+import { PINT_AE_SCHEMATRON_VERSION } from "./schematron-version";
+export { PINT_AE_SCHEMATRON_VERSION };
 const SCHEMATRON_FILES = [
   "PINT-UBL-validation-preprocessed.sef.json",
   "PINT-jurisdiction-aligned-rules.sef.json",
