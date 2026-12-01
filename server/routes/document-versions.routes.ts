@@ -5,6 +5,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { storage } from "../storage";
 import { pool } from "../db";
 import {
@@ -132,12 +133,9 @@ function diffSnapshots(a: Record<string, unknown>, b: Record<string, unknown>) {
 
 export function registerDocumentVersionRoutes(app: Express) {
   const access = async (req: Request) => {
-    const userId = req.user!.id;
     const { companyId, documentType } = req.params;
     if (!UUID_RE.test(companyId)) throw new DomainError("INVALID_ID", 400, { param: "companyId" });
-    if (!(await storage.hasCompanyAccess(userId, companyId))) {
-      throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-    }
+    await assertCompanyReachable(req.user!, companyId);
     if (documentType !== undefined && !(VALID_TYPES as readonly string[]).includes(documentType)) {
       throw new DomainError(
         "INVALID_DOCUMENT_TYPE",

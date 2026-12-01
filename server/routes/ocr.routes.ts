@@ -131,7 +131,7 @@ export function registerOCRRoutes(app: Express, deps: OcrRouteDeps = {}) {
       if (requestedCompanyId && typeof requestedCompanyId === "string") {
         const hasAccess = await waitForStep(storage.hasCompanyAccess(userId, requestedCompanyId));
         if (!hasAccess) {
-          return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+          return res.status(404).json({ message: "Company not found", code: "NOT_FOUND" });
         }
         companyId = requestedCompanyId;
       } else {

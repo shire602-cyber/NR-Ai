@@ -3,7 +3,7 @@
  *
  * Full-company encrypted snapshots (server/services/backup.service.ts).
  * Every route needs the `backups.manage` permission in the backup's company
- * (owners and admins); viewers and other roles get 403, non-members 404.
+ * (owners and admins); viewers and other roles get 403, non-members and out-of-scope firm staff 404.
  *
  *   GET    /api/companies/:companyId/backups              list (no snapshot payload)
  *   POST   /api/companies/:companyId/backups              create now
@@ -121,7 +121,7 @@ function present(row: BackupRow) {
 }
 
 /** Backup access requires a company permission even for users with platform or firm roles. */
-async function companyForBackup(req: Request, companyId: string, conceal: boolean) {
+async function companyForBackup(req: Request, companyId: string) {
   const company = zUuid.safeParse(companyId).success ? await storage.getCompany(companyId) : null;
   const user = req.user!;
   const role = company ? await getCompanyRole(user.id, companyId) : null;
@@ -139,8 +139,7 @@ async function companyForBackup(req: Request, companyId: string, conceal: boolea
       companyId
     ));
   if (!company || !role || !firmClientInScope) {
-    if (conceal) throw new DomainError("NOT_FOUND", 404);
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403);
+    throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
   }
   if (!roleHasPermission(role, "backups.manage")) {
     throw new DomainError("PERMISSION_DENIED", 403, { permission: "backups.manage", role });
@@ -155,7 +154,7 @@ async function backupFor(req: Request): Promise<BackupRow> {
   const { rows } = await pq<BackupRow>(`SELECT ${BACKUP_COLUMNS} FROM backups WHERE id = $1`, [id]);
   const backup = rows[0];
   if (!backup) throw new DomainError("NOT_FOUND", 404, undefined, "Backup not found");
-  await companyForBackup(req, backup.companyId, true);
+  await companyForBackup(req, backup.companyId);
   return backup;
 }
 
@@ -202,7 +201,7 @@ export function registerBackupRoutes(app: Express) {
   const manage = [
     authMiddleware,
     asyncHandler(async (req: Request, _res: Response, next) => {
-      await companyForBackup(req, req.params.companyId, false);
+      await companyForBackup(req, req.params.companyId);
       next();
     }),
   ];
@@ -335,7 +334,11 @@ export function registerBackupRoutes(app: Express) {
         throw new DomainError("BACKUP_NOT_COMPLETE", 409, undefined, "Backup is not complete");
       }
       const encrypted = req.query.format === "encrypted";
-      const { body, exportChecksum, contentDigest } = exportBackupSnapshot(stored, rows[0].checksum, encrypted);
+      const { body, exportChecksum, contentDigest } = exportBackupSnapshot(
+        stored,
+        rows[0].checksum,
+        encrypted
+      );
       await storage.createActivityLog({
         companyId: backup.companyId,
         userId: req.user!.id,
@@ -427,7 +430,7 @@ export function registerBackupRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const backup = await backupFor(req);
       const { targetCompanyId } = parsedBody<z.output<typeof clonePreviewBody>>(req);
-      const target = await companyForBackup(req, targetCompanyId, true);
+      const target = await companyForBackup(req, targetCompanyId);
       const result = await restoreBackupIntoCompany({
         backupId: backup.id,
         sourceCompanyId: backup.companyId,
@@ -452,7 +455,7 @@ export function registerBackupRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const backup = await backupFor(req);
       const body = parsedBody<z.output<typeof cloneBody>>(req);
-      const target = await companyForBackup(req, body.targetCompanyId, true);
+      const target = await companyForBackup(req, body.targetCompanyId);
       await requireFreshMfaEnrolled(req);
       if (body.confirmTargetName !== target.name) {
         throw new DomainError(
