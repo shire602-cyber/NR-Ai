@@ -195,7 +195,7 @@ describe.each(["enforce", "report"] as const)("T-191 RBAC_ENFORCE=%s", (mode) =>
     });
   });
 
-  it("an unassigned firm_admin on an NR client company keeps the firm-linked 403 on named paths", async () => {
+  it("an unassigned firm_admin on an NR client company: named paths 404, e-invoicing keeps its 403", async () => {
     process.env.RBAC_ENFORCE = mode;
     const owner = await h.createTenant({
       planId: "enterprise",
@@ -207,14 +207,19 @@ describe.each(["enforce", "report"] as const)("T-191 RBAC_ENFORCE=%s", (mode) =>
       const r = await stranger.as[c.method](c.path(rows[c.row]), c.body);
       if (mode === "report") {
         expect(r.status, `${c.label}: ${r.text}`).toBe(400);
-      } else if (c.row === "company") {
-        expect(r.status, `${c.label}: ${r.text}`).toBe(403);
-        expect(r.body.code).toBe("COMPANY_ACCESS_DENIED");
-      } else {
-        expect(r.status, `${c.label}: ${r.text}`).toBe(404);
-        expect(r.body.message).toBe("Not found");
+        continue;
       }
+      expect(r.status, `${c.label}: ${r.text}`).toBe(404);
+      expect(r.body.code).toBe("NOT_FOUND");
+      expect(r.body.message).toBe(c.row === "company" ? "Company not found" : "Not found");
+      expect(r.text).not.toContain(owner.company.id);
     }
+    // The e-invoicing guard answers for firm-linked staff exactly as before.
+    const provider = await stranger.as.get(
+      `/api/companies/${owner.company.id}/einvoicing/provider`
+    );
+    expect(provider.status, provider.text).toBe(403);
+    expect(provider.body.code).toBe("COMPANY_ACCESS_DENIED");
   });
 
   it("a non-member platform admin still reaches the team and e-invoicing guards", async () => {
@@ -229,7 +234,7 @@ describe.each(["enforce", "report"] as const)("T-191 RBAC_ENFORCE=%s", (mode) =>
       email: invitee.email,
       role: "viewer",
     });
-    expect(invite.status, invite.text).toBeLessThan(300);
+    expect(invite.status, invite.text).toBe(201);
   });
 
   it("the owner and an assigned firm_admin keep their normal answer", async () => {

@@ -756,15 +756,10 @@ export async function companyRolePolicy(
       // Bypass actors skip the role check, not tenancy. A company they cannot reach (a missing
       // row or company, or another tenant's) answers the same 404 here, before body validators
       // (strictBody) or requireCustomer can tell an existing foreign row from a missing one.
-      // Platform admins without a firm role keep their deliberate reach on the scoped-permission
-      // families (team, e-invoicing): requireScopedCompanyPermission / team ownership answer there.
-      if (
-        user.isAdmin === true &&
-        !isFirmRole(user.firmRole) &&
-        isScopedPermissionFamily(req.path)
-      ) {
-        return next();
-      }
+      // Scoped-permission families (team, e-invoicing) answer through their own guards
+      // (requireScopedCompanyPermission, assertCompanyReachable, team ownership), including the
+      // deliberate platform-admin reach and the firm-linked 403s; leave them exactly as they are.
+      if (isScopedPermissionFamily(req.path)) return next();
       if (!(await storage.hasCompanyAccess(user.id, resolved.companyId, user.firmRole))) {
         if (mode === "report") {
           log.warn(
@@ -773,11 +768,12 @@ export async function companyRolePolicy(
           );
           return next();
         }
-        if (resolved.source === "row")
-          throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
-        // Named company: a firm-linked actor keeps the 403, anyone else the 404 (denyNonMember).
-        await denyNonMember(res, user, resolved.companyId, { companyId: resolved.companyId });
-        return;
+        throw new DomainError(
+          "NOT_FOUND",
+          404,
+          undefined,
+          resolved.source === "row" ? "Not found" : "Company not found"
+        );
       }
       return next();
     }
