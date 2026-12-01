@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { z } from "zod";
@@ -106,12 +107,7 @@ export function registerNotificationRoutes(app: Express) {
 
       // Verify user has access to the company if specified
       if (validated.companyId) {
-        const hasAccess = await storage.hasCompanyAccess(userId, validated.companyId);
-        if (!hasAccess) {
-          return res
-            .status(403)
-            .json({ message: "Access denied to this company", code: "COMPANY_ACCESS_DENIED" });
-        }
+        await assertCompanyReachable(req.user!, validated.companyId);
       }
 
       // Users can only create notifications for themselves

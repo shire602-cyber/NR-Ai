@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { parse as parseCsv } from "csv-parse/sync";
 import { pool } from "../db";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
@@ -331,10 +332,7 @@ export function registerBudgetRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const year = req.query.fiscalYear ? Number(req.query.fiscalYear) : null;
       if (year !== null && !Number.isInteger(year)) {
         throw new DomainError("INVALID_FISCAL_YEAR", 400, undefined, "fiscalYear must be a year");
@@ -368,9 +366,7 @@ export function registerBudgetRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const b = parsedBody<BudgetPlanCreate>(req);
       const result = await withTx(async (tx) => {
         await lockCostCenters(tx, companyId, [b.costCenterId]);

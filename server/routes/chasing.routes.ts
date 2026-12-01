@@ -17,6 +17,7 @@ import type { InvoiceBalanceFields } from "../../shared/invoice-balance";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
@@ -173,10 +174,7 @@ export function registerChasingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const rows = await loadAgingRows(companyId);
       const overdue = rows.filter(isOverdueAndChaseable);
       res.json({
@@ -199,10 +197,7 @@ export function registerChasingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const config = await storage.getChaseConfig(companyId);
       const frequency = config?.chaseFrequencyDays ?? 7;
       const maxLevel = config?.maxLevel ?? 4;
@@ -375,9 +370,7 @@ export function registerChasingRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const parse = bulkSendSchema.safeParse(req.body ?? {});
       if (!parse.success)
         return res.status(400).json({ message: "Invalid payload", errors: parse.error.issues });
@@ -526,10 +519,7 @@ export function registerChasingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const invoiceId = typeof req.query.invoiceId === "string" ? req.query.invoiceId : undefined;
       const sinceDays =
         typeof req.query.sinceDays === "string" ? Number(req.query.sinceDays) : undefined;
@@ -545,10 +535,7 @@ export function registerChasingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const sinceDays = typeof req.query.sinceDays === "string" ? Number(req.query.sinceDays) : 90;
       const chases = await storage.getPaymentChasesByCompanyId(companyId, { sinceDays });
       const stats = computeEffectiveness(
@@ -570,10 +557,7 @@ export function registerChasingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const templates = await storage.getChaseTemplatesForCompany(companyId);
       res.json(templates);
     })
@@ -585,10 +569,7 @@ export function registerChasingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const parse = upsertTemplateSchema.safeParse(req.body);
       if (!parse.success)
         return res.status(400).json({ message: "Invalid payload", errors: parse.error.issues });
@@ -611,10 +592,7 @@ export function registerChasingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, id } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const parse = upsertTemplateSchema.partial().safeParse(req.body);
       if (!parse.success)
         return res.status(400).json({ message: "Invalid payload", errors: parse.error.issues });
@@ -636,10 +614,7 @@ export function registerChasingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, id } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const removed = await storage.deleteChaseTemplate(id, companyId);
       if (!removed) {
         return res.status(404).json({ message: "Chase template not found" });
@@ -655,10 +630,7 @@ export function registerChasingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const config = await storage.getChaseConfig(companyId);
       res.json(
         config ?? {
@@ -680,10 +652,7 @@ export function registerChasingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const parse = updateConfigSchema.safeParse(req.body);
       if (!parse.success)
         return res.status(400).json({ message: "Invalid payload", errors: parse.error.issues });
