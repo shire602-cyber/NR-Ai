@@ -75,6 +75,8 @@
   "einvoicing.reportedOn": "Reported on {date}",
   "einvoicing.reportBy": "Report by {date}",
   "einvoicing.reportByPassed": "Report-by date {date} has passed",
+  "einvoicing.reportByEstimated": "Estimated report-by {date}",
+  "einvoicing.reportByEstimatePassed": "Estimated report-by date {date} has passed",
   "einvoicing.runValidation": "Run the PINT AE checks before sending.",
   "einvoicing.submissionFailed": "The e-invoice could not be queued. Refresh its status and try again.",
   "einvoicing.issuesTitle": "Not ready for e-invoicing: {count} to fix",

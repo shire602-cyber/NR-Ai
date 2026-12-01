@@ -14,6 +14,7 @@ import {
   deliveryFromLegacyStatus,
   deliveryOutcomeLabel,
   recipientAcknowledgement,
+  reportByMessageKey,
   reportingLabelKey,
   reportingOutcomeConfirmed,
   trackOutcomeLabel,
@@ -87,10 +88,9 @@ export function EInvoiceListCell({
               data-testid={`einvoice-reportby-${invoice.id}`}
             >
               {deadline
-                ? formatMessage(
-                    pill.overdue ? t["launchProof.reportOverdueShort"] : t["einvoicing.reportBy"],
-                    { date: formatDate(deadline, locale) }
-                  )
+                ? formatMessage(t[reportByMessageKey(pill, true)], {
+                    date: formatDate(deadline, locale),
+                  })
                 : trackOutcomeLabel(
                     t,
                     reportingLabelKey(reporting, confirmationUnavailable, obligationKnown),

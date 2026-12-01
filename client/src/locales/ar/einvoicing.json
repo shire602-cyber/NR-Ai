@@ -75,6 +75,8 @@
   "einvoicing.reportedOn": "أُبلغ عنها في {date}",
   "einvoicing.reportBy": "يجب الإبلاغ قبل {date}",
   "einvoicing.reportByPassed": "انقضى موعد الإبلاغ {date}",
+  "einvoicing.reportByEstimated": "تاريخ الإبلاغ التقديري {date}",
+  "einvoicing.reportByEstimatePassed": "انقضى تاريخ الإبلاغ التقديري {date}",
   "einvoicing.runValidation": "نفّذ فحوص PINT AE قبل الإرسال.",
   "einvoicing.submissionFailed": "تعذّر وضع الفاتورة الإلكترونية في قائمة الإرسال. حدّث الحالة ثم أعد المحاولة.",
   "einvoicing.issuesTitle": "غير جاهزة للفوترة الإلكترونية: {count} للمعالجة",
