@@ -219,6 +219,21 @@ async function createAssetRecord(
   });
 }
 
+/** Fields that may be edited in a locked period. Allowlist: new fields default to refused. */
+export const LOCK_SAFE_ASSET_FIELDS: readonly string[] = [
+  "assetName",
+  "assetNameAr",
+  "assetNumber",
+  "location",
+  "serialNumber",
+  "notes",
+];
+
+export function isDescriptiveOnlyUpdate(body: Record<string, unknown>): boolean {
+  const keys = Object.keys(body);
+  return keys.length > 0 && keys.every((k) => LOCK_SAFE_ASSET_FIELDS.includes(k));
+}
+
 export function registerFixedAssetRoutes(app: Express) {
   // WQ3 (9.11): the scheduled monthly depreciation (job registry; listed under Automations).
   registerFixedAssetJobs();
@@ -610,8 +625,13 @@ export function registerFixedAssetRoutes(app: Express) {
       const out = await withLedgerTx(async (tx) => {
         await lockDraftPeriod(tx, companyId);
         const a = await loadAsset(tx, req.params.id, { lock: true, companyId });
-        await assertPeriodNotLocked(companyId, a.purchase_iso, tx);
-        if (body.purchaseDate) await assertPeriodNotLocked(companyId, body.purchaseDate, tx);
+        // T-186: a payload of descriptive fields only (allowlist) cannot touch the ledger,
+        // depreciation, VAT or reports, so it skips the period lock. Any other key, even
+        // alongside allowlisted ones, keeps the full check and the whole request is refused.
+        if (!isDescriptiveOnlyUpdate(body)) {
+          await assertPeriodNotLocked(companyId, a.purchase_iso, tx);
+          if (body.purchaseDate) await assertPeriodNotLocked(companyId, body.purchaseDate, tx);
+        }
         const onGl = !!a.capitalization_entry_id || !a.needs_capitalization_je;
         const booked = await q<{ n: number }>(
           tx,
