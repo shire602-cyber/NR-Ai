@@ -445,6 +445,7 @@ describe("T-195e: our rule layer matches the official 1.0.5 assertions", () => {
   it.each([
     ["missing quantity", /<cbc:InvoicedQuantity[^>]*>[^<]*<\/cbc:InvoicedQuantity>/],
     ["missing price", /<cbc:PriceAmount[^>]*>[^<]*<\/cbc:PriceAmount>/],
+    ["missing base quantity", /<cbc:BaseQuantity[^>]*>[^<]*<\/cbc:BaseQuantity>/],
   ])(
     "ibr-147-ae: %s fails both layers",
     async (_n, re) => {
@@ -488,6 +489,14 @@ describe("T-195e: our rule layer matches the official 1.0.5 assertions", () => {
     const r07 = await both(asCharge);
     expect(r07.ours).toContain("aligned-ibrp-ae-07");
     expect(r07.official).toContain("aligned-ibrp-ae-07");
+    // The XSLT compares ChargeIndicator as a boolean, so "0" is false and still hits ae-06.
+    const asZero = zero.replace(
+      /(<cac:AllowanceCharge>\s*<cbc:ChargeIndicator>)false(<)/,
+      (_m, a: string, b: string) => `${a}0${b}`
+    );
+    const r06b = await both(asZero);
+    expect(r06b.ours).toContain("aligned-ibrp-ae-06");
+    expect(r06b.official).toContain("aligned-ibrp-ae-06");
   }, 60_000);
 
   it("a mixed S + AE invoice with a document discount passes both layers", async () => {

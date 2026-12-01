@@ -52,6 +52,9 @@ interface Rule {
 }
 
 const ALIGNED_CATEGORIES = ["S", "Z", "E", "O", "AE", "N"];
+/** XSLT compares ChargeIndicator as a boolean, so "0"/"1" are valid spellings of false/true. */
+const xsdBoolean = (v: string | null): boolean | null =>
+  v === "true" || v === "1" ? true : v === "false" || v === "0" ? false : null;
 const fail = (cond: boolean, loc = "/"): string[] => (cond ? [loc] : []);
 const lineCategory = (line: XNode) => textAt(line, "cac:Item/cac:ClassifiedTaxCategory/cbc:ID");
 const lineLoc = (line: XNode) => `line ${textAt(line, "cbc:ID") ?? "?"}`;
@@ -593,7 +596,7 @@ export const PINT_AE_RULES: readonly Rule[] = [
       message: `A reverse-charge document level ${kind} MUST carry a VAT rate greater than zero.`,
       check: (c) =>
         descendants(c.root, "cac:AllowanceCharge")
-          .filter((a) => textAt(a, "cbc:ChargeIndicator") === indicator)
+          .filter((a) => xsdBoolean(textAt(a, "cbc:ChargeIndicator")) === (indicator === "true"))
           .flatMap((a) =>
             children(a, "cac:TaxCategory")
               .filter(
