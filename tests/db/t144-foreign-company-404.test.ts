@@ -102,11 +102,14 @@ describe("T-144 a foreign company answers 404 in the in-route guards", () => {
         const { requestId: _m, ...missingBody } = missing.body;
         expect(foreignBody).toEqual(missingBody);
       }
-      // requirePermission (route-level guard) answers the same way.
-      const write = await b.as.post(`/api/companies/${a.company.id}/team/invitations`, {
-        email: "x@example.test",
-        role: "viewer",
-      });
+      // A write on a real route (resend) is refused centrally the same way. This does NOT reach
+      // the route-level requirePermission guard (the central policy answers first, and the old
+      // POST /team/invitations here was not a route at all); tests/db/t171-rbac-minors.test.ts
+      // reaches requirePermission itself.
+      const write = await b.as.post(
+        `/api/companies/${a.company.id}/team/invitations/${randomUUID()}/resend`,
+        {}
+      );
       expect(write.status, write.text).toBe(404);
       expect(write.body.message).toBe("Company not found");
     });

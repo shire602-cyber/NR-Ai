@@ -1,7 +1,7 @@
 /**
  * Cross-tenant IDOR guard (holistic).
  *
- * The middleware unit test proves requireCompanyAccess returns 403 when
+ * The middleware unit test proves requireCompanyAccess passes a 404 DomainError to next() when
  * hasCompanyAccess is false. This test wires a representative data route behind
  * the real middleware with a membership-backed storage mock and two tenants,
  * proving that a user authenticated for company A cannot read company B's data
@@ -87,21 +87,21 @@ describe("cross-tenant IDOR", () => {
     expect(res.body).toEqual(COMPANY_DATA["company-a"]);
   });
 
-  it("user A CANNOT read company B by swapping the URL id (403, no data leak)", async () => {
+  it("user A CANNOT read company B by swapping the URL id (404, no data leak)", async () => {
     const res = await get(appAsUser("user-a"), "/api/companies/company-b/invoices");
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
     expect(JSON.stringify(res.body)).not.toContain("inv-b");
     expect(JSON.stringify(res.body)).not.toContain("999");
   });
 
-  it("user B likewise cannot reach company A (403)", async () => {
+  it("user B likewise cannot reach company A (404)", async () => {
     const res = await get(appAsUser("user-b"), "/api/companies/company-a/invoices");
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
     expect(JSON.stringify(res.body)).not.toContain("inv-a");
   });
 
-  it("an unknown/guessed company id is denied (403)", async () => {
+  it("an unknown/guessed company id is denied (404)", async () => {
     const res = await get(appAsUser("user-a"), "/api/companies/company-zzz/invoices");
-    expect(res.status).toBe(403);
+    expect(res.status).toBe(404);
   });
 });
