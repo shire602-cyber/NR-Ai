@@ -7,7 +7,7 @@ import {
   projectInvoiceTracks,
 } from "../../server/services/einvoice/reporting";
 import { einvoicingScope } from "../../server/services/einvoice/scope";
-import { deriveInvoiceTracks, reportByDate } from "../../server/services/einvoice/tracks";
+import { deriveInvoiceTracks, estimateReportByDate } from "../../server/services/einvoice/tracks";
 import { generateEInvoiceXML } from "../../server/services/einvoice.service";
 import { fixtureCompany, PINT_AE_FIXTURES } from "../fixtures/pint-ae/fixtures";
 
@@ -32,7 +32,7 @@ describe("reporting obligation of the frozen buyer", () => {
     expect(einvoicingScope(rollout, goLive)).toMatchObject({ mandatory: true, daysToGoLive: 0 });
     expect(invoiceReportingRequired(frozen, rollout, lastDay)).toBe(false);
     expect(invoiceReportingRequired(frozen, rollout, goLive)).toBe(true);
-    expect(reportByDate(new Date("2026-12-31T20:00:00Z"))).toBe("2027-01-15");
+    expect(estimateReportByDate(new Date("2026-12-31T20:00:00Z"))).toBe("2027-01-15");
     const tracks = deriveInvoiceTracks({
       invoiceStatus: "sent",
       legacyStatus: "submitted",
@@ -40,7 +40,9 @@ describe("reporting obligation of the frozen buyer", () => {
       obligation: { required: true, known: true, reportBy: "2026-12-31" },
       now: goLive,
     });
-    expect(tracks.overdue).toBe(true);
+    // The 14-calendar-day report-by is an estimate (T-197a): it has passed but is not overdue.
+    expect(tracks.estimatePassed).toBe(true);
+    expect(tracks.overdue).toBe(false);
   });
 
   it("freezes a Dubai-midnight business issue date in XML and the reporting deadline", () => {

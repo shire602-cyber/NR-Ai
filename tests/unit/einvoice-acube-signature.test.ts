@@ -19,10 +19,11 @@ import {
 import {
   acubeStatusErrorCode,
   deliveryFromLegacy,
+  deriveInvoiceTracks,
+  estimateReportByDate,
   legacyFromProviderTracks,
   legacyFromTracks,
   mapAcubeDeliveryStatus,
-  reportByDate,
   reportingRequired,
   reportWindowDays,
 } from "../../server/services/einvoice/tracks";
@@ -249,7 +250,7 @@ describe("E1 two-track status model", () => {
     expect(deliveryFromLegacy(null)).toBe("draft");
   });
 
-  it("requires FTA reporting for B2B/B2G only and computes the report-by date", () => {
+  it("requires FTA reporting for B2B/B2G only and computes the report-by ESTIMATE", () => {
     expect(reportingRequired({ customerTrn: "100765432100003" })).toBe(true);
     expect(reportingRequired({ customerTrn: null })).toBe(false); // B2C
     expect(reportingRequired({ customerTrn: "100765432100003", companyScope: "none" })).toBe(false);
@@ -260,7 +261,53 @@ describe("E1 two-track status model", () => {
     expect(reportingRequired({ customerTrn: "100765432100003", mandateApplies: true })).toBe(true);
     expect(reportWindowDays({})).toBe(14);
     expect(reportWindowDays({ EINVOICE_REPORT_WINDOW_DAYS: "7" })).toBe(7);
-    expect(reportByDate("2026-11-25T10:00:00Z", 14)).toBe("2026-12-09");
+    // Calendar-day arithmetic of the ESTIMATE helper; not the statutory 14 business days.
+    expect(estimateReportByDate("2026-11-25T10:00:00Z", 14)).toBe("2026-12-09");
+  });
+
+  it("never reads overdue from an estimate: a passed estimate is neutral", () => {
+    const base = {
+      invoiceStatus: "sent",
+      legacyStatus: "submitted",
+      doc: null,
+      now: new Date("2026-12-20T08:00:00Z"),
+    };
+    const estimateOnly = deriveInvoiceTracks({
+      ...base,
+      obligation: { required: true, known: true, reportBy: "2026-12-09" },
+    });
+    expect(estimateOnly).toMatchObject({
+      reporting: "pending",
+      reportBy: "2026-12-09",
+      reportByIsEstimate: true,
+      estimatePassed: true,
+      overdue: false,
+    });
+    // Only a statutory date can drive overdue.
+    const statutory = deriveInvoiceTracks({
+      ...base,
+      obligation: {
+        required: true,
+        known: true,
+        reportBy: "2026-12-09",
+        statutoryReportBy: "2026-12-10",
+      },
+    });
+    expect(statutory.overdue).toBe(true);
+    const notYet = deriveInvoiceTracks({
+      ...base,
+      obligation: { required: true, known: true, reportBy: "2026-12-30" },
+    });
+    expect(notYet).toMatchObject({ estimatePassed: false, overdue: false });
+    const none = deriveInvoiceTracks({
+      ...base,
+      obligation: { required: false, known: true, reportBy: null },
+    });
+    expect(none).toMatchObject({
+      reportByIsEstimate: false,
+      estimatePassed: false,
+      overdue: false,
+    });
   });
 
   it("normalises webhook and API event names and builds stable dedupe keys", () => {
