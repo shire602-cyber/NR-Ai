@@ -1,5 +1,5 @@
 import { MAX_UPLOAD_BYTES } from "../../shared/upload-limits";
-import express, { type Express, type Request, type Response } from "express";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { and, eq, inArray } from "drizzle-orm";
 import { storage } from "../storage";
@@ -11,6 +11,7 @@ import {
   requireScopedCompanyPermission,
 } from "../middleware/companyRolePolicy";
 import { strictBody } from "../http/strict-body";
+import type { Permission } from "../../shared/permissions";
 import { scopedGet } from "../tenancy";
 import {
   cashSaleEInvoiceBuyerSchema,
@@ -199,6 +200,26 @@ async function loadInvoiceAndCompany(
   const company = await storage.getCompany(invoice.companyId);
   if (!company) throw new DomainError("COMPANY_NOT_FOUND", 404, undefined, "Company not found");
   return { invoice, company };
+}
+
+/**
+ * Reachability (and optional permission) guard for the invoice e-invoice routes. It must run
+ * before strictBody: otherwise an invalid body answers 400 for another tenant's invoice while a
+ * valid one answers 404/403, which tells a bypass actor the invoice exists (T-193).
+ */
+function requireInvoiceEInvoiceAccess(permission?: Permission) {
+  return asyncHandler(async (req: Request, _res: Response, next: NextFunction) => {
+    // The central policy skips this family for bypass actors and answers a missing invoice with
+    // the generic NOT_FOUND body; an unreachable existing invoice must answer the same.
+    const { company } = await loadInvoiceAndCompany(req).catch((err) => {
+      if (err instanceof DomainError && err.statusCode === 404) {
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      }
+      throw err;
+    });
+    if (permission) await assertScopedCompanyPermission(req.user, company.id, permission);
+    next();
+  });
 }
 
 // ─── Validators ─────────────────────────────────────────────────────────
@@ -668,6 +689,7 @@ export function registerEInvoiceRoutes(app: Express) {
     "/api/invoices/:id/einvoice/confirm-environment",
     authMiddleware,
     requireCustomer,
+    requireInvoiceEInvoiceAccess("tax.submit"),
     strictBody(
       z
         .object({
@@ -750,6 +772,7 @@ export function registerEInvoiceRoutes(app: Express) {
     "/api/invoices/:id/einvoice/cancel",
     authMiddleware,
     requireCustomer,
+    requireInvoiceEInvoiceAccess(),
     strictBody(cancelBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { invoice, company } = await loadInvoiceAndCompany(req);
@@ -1034,6 +1057,7 @@ export function registerEInvoiceRoutes(app: Express) {
     "/api/invoices/:id/einvoice/buyer",
     authMiddleware,
     requireCustomer,
+    requireInvoiceEInvoiceAccess("documents.write"),
     strictBody(cashSaleEInvoiceBuyerSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { invoice: owned, company } = await loadInvoiceAndCompany(req);

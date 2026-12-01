@@ -1,4 +1,4 @@
-import type { Express, Request, Response } from "express";
+import type { Express, NextFunction, Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import { randomBytes } from "crypto";
 import { z } from "zod";
@@ -651,6 +651,11 @@ export function registerTeamRoutes(app: Express) {
     firmAccessReviewPath,
     authMiddleware,
     requirePermission("team.manage"),
+    // Bypass actors skip requirePermission; reach must be proven before MFA and body checks.
+    asyncHandler(async (req: Request, _res: Response, next: NextFunction) => {
+      await assertCompanyReachable(req.user!, req.params.companyId);
+      next();
+    }),
     requireRecentMfa(),
     strictBody(firmAccessReviewBody),
     asyncHandler(async (req, res) => {
