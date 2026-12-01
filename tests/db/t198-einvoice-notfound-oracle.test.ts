@@ -14,11 +14,13 @@ const h = useHarness();
 type Actor = "member_of_other_company" | "firm_admin";
 
 const CALLS = [
-  { label: "validate", method: "get", suffix: "validate" },
-  { label: "status", method: "get", suffix: "status" },
-  { label: "resubmit", method: "post", suffix: "resubmit" },
-  { label: "submit", method: "post", suffix: "submit" },
-  { label: "refresh-status", method: "post", suffix: "refresh-status" },
+  { label: "validate", method: "get", suffix: "einvoice/validate" },
+  { label: "status", method: "get", suffix: "einvoice/status" },
+  { label: "resubmit", method: "post", suffix: "einvoice/resubmit" },
+  { label: "submit", method: "post", suffix: "einvoice/submit" },
+  { label: "refresh-status", method: "post", suffix: "einvoice/refresh-status" },
+  { label: "einvoice-xml", method: "get", suffix: "einvoice-xml" },
+  { label: "generate-einvoice", method: "post", suffix: "generate-einvoice" },
 ] as const;
 
 function stripRequestId(body: Record<string, unknown>) {
@@ -44,7 +46,7 @@ describe.each<Actor>(["member_of_other_company", "firm_admin"])(
       const invoiceId = created.body.id as string;
 
       for (const c of CALLS) {
-        const path = (id: string) => `/api/invoices/${id}/einvoice/${c.suffix}`;
+        const path = (id: string) => `/api/invoices/${id}/${c.suffix}`;
         const call = (id: string) =>
           c.method === "get" ? stranger.as.get(path(id)) : stranger.as.post(path(id), {});
         const missing = await call(randomUUID());
