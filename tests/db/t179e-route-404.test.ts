@@ -113,9 +113,8 @@ describe.each<Actor>(["member", "firm_admin", "platform_admin"])(
       expect(foreign.status, `${c.label} foreign: ${foreign.text}`).toBe(404);
       expect(foreign.body.code).not.toBe("COMPANY_ACCESS_DENIED");
       expect(foreign.text).not.toContain(owner.company.id);
-      if (missing.body.message === "Company not found") {
-        expect(stripRequestId(foreign.body)).toEqual(stripRequestId(missing.body));
-      }
+      expect(missing.body.message).toBe("Company not found");
+      expect(stripRequestId(foreign.body)).toEqual(stripRequestId(missing.body));
 
       // The owner (a member with the right role) is not refused as a stranger.
       const own = await owner.as[c.method](c.path(owner.company.id), c.body?.(owner.company.id));
@@ -127,3 +126,25 @@ describe.each<Actor>(["member", "firm_admin", "platform_admin"])(
     });
   }
 );
+
+describe("T-179e: reachable callers and malformed ids", () => {
+  it("in-scope firm staff without a company role get 403 on company backups", async () => {
+    const { NR_FIRM_ID } = await import("../../server/services/firm/scope");
+    const staff = await h.createTenant({ firmRole: "firm_owner" });
+    const client = await h.createSecondTenant({ companyColumns: { company_type: "customer" } });
+    await h.sql(
+      `INSERT INTO firm_client_links (company_id, firm_id, status) VALUES ($1, $2, 'active')`,
+      [client.company.id, NR_FIRM_ID]
+    );
+    const res = await staff.as.get(`/api/companies/${client.company.id}/backups`);
+    expect(res.status, res.text).toBe(403);
+  });
+
+  it("payment-links with a non-UUID companyId is refused before any membership answer", async () => {
+    const t = await h.createTenant();
+    const res = await t.as.get(`/api/companies/not-a-uuid/online-payments/status`);
+    // The central policy rejects a malformed id (400) before the in-route guard runs.
+    expect([400, 404], res.text).toContain(res.status);
+    expect(res.status).not.toBe(403);
+  });
+});

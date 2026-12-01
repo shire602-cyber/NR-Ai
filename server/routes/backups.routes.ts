@@ -138,8 +138,16 @@ async function companyForBackup(req: Request, companyId: string) {
       },
       companyId
     ));
-  if (!company || !role || !firmClientInScope) {
+  if (!company || !firmClientInScope) {
     throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
+  }
+  if (!role) {
+    // No company role: a caller that cannot reach the company at all gets the 404; firm-linked
+    // staff who can reach it keep the 403 (they hold no backup authority).
+    if (!(await storage.hasCompanyAccess(user.id, companyId, user.firmRole))) {
+      throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
+    }
+    throw new DomainError("PERMISSION_DENIED", 403, { permission: "backups.manage", role });
   }
   if (!roleHasPermission(role, "backups.manage")) {
     throw new DomainError("PERMISSION_DENIED", 403, { permission: "backups.manage", role });
