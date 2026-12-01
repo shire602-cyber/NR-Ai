@@ -20,7 +20,6 @@ import {
   errorKey,
   deliveryLabelKey,
 } from "../../client/src/components/einvoice/einvoice-meta";
-import { complyanceDocumentBelongsTo } from "../../server/services/einvoice/providers/complyance";
 import {
   blockingIssues,
   inputVatWithoutSupplierTrn,
@@ -168,77 +167,6 @@ describe("[X6a REQUIRED 7] bank vs GL card", () => {
     const card = container.querySelector('[data-testid="dashboard-bank-vs-gl"]')!;
     expect(card.textContent).toContain("USD");
     expect(card.textContent).not.toContain("AED");
-  });
-});
-
-describe("[X6a e-invoicing 2] Complyance link: the document must be this company's", () => {
-  const me = {
-    tin: "1001234567",
-    trn: "100123456700003",
-    connectCompanyId: "66b9f0a1c2d3e4f567890123",
-    sourceName: "muhasib-abc",
-  };
-
-  it("accepts a document whose source matches and refuses another tenant's source", () => {
-    expect(complyanceDocumentBelongsTo({ source: "muhasib-abc:v1" }, me).ok).toBe(true);
-    const other = complyanceDocumentBelongsTo({ source: "muhasib-xyz:v1" }, me);
-    expect(other).toMatchObject({ ok: false, mismatched: ["source"] });
-  });
-
-  it("checks the Connect company and seller tax ids when present; every identity must match", () => {
-    expect(
-      complyanceDocumentBelongsTo(
-        {
-          attribution: { companyId: me.connectCompanyId },
-          seller: { tin: me.tin, peppolId: `0235:${me.tin}`, trn: me.trn },
-        },
-        me
-      ).ok
-    ).toBe(true);
-    expect(
-      complyanceDocumentBelongsTo(
-        {
-          source: "muhasib-abc:v1",
-          invoice: { parties: { seller: { taxIds: ["100999999900003"] } } },
-        },
-        me
-      )
-    ).toMatchObject({ ok: false, mismatched: ["taxId"] });
-  });
-
-  it("refuses a document that names no seller at all", () => {
-    expect(complyanceDocumentBelongsTo({ documentNumber: "INV-1" }, me)).toMatchObject({
-      ok: false,
-      checked: [],
-    });
-  });
-
-  it.each([
-    [{ source: `${me.sourceName}:v1`, sourceName: "another-source" }, ["source"]],
-    [
-      { source: { name: me.sourceName }, attribution: { sourceName: "another-source" } },
-      ["source"],
-    ],
-    [
-      { companyId: "another-company", attribution: { companyId: me.connectCompanyId } },
-      ["connectCompanyId"],
-    ],
-    [
-      {
-        seller: { tin: "1009999999" },
-        invoice: { parties: { seller: { tin: me.tin } } },
-        payload: { parties: { seller: { tin: me.tin, trn: me.trn } } },
-      },
-      ["taxpayerTin"],
-    ],
-    [{ seller: { taxIds: [{ value: me.trn, id: "100999999900003" }] } }, ["taxId"]],
-    [{ seller: { trn: `unverified:${me.trn}` } }, ["vatTrn"]],
-    [{ seller: { tin: me.trn, trn: me.tin } }, ["taxpayerTin", "vatTrn"]],
-  ])("rejects contradictory or malformed markers in %j", (data, mismatched) => {
-    expect(complyanceDocumentBelongsTo({ sourceName: me.sourceName, ...data }, me)).toMatchObject({
-      ok: false,
-      mismatched,
-    });
   });
 });
 

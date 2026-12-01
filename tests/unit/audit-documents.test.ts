@@ -3,7 +3,6 @@ import { PINT_AE_FIXTURES, fixtureCompany } from "../fixtures/pint-ae/fixtures";
 import { generateEInvoiceXML } from "../../server/services/einvoice.service";
 import { prepareEInvoiceSubmission } from "../../server/services/einvoice-submit.service";
 import { attr, children, first, parseXml, text, textAt } from "../../server/services/einvoice/dom";
-import { ublToGets } from "../../server/services/einvoice/providers/complyance-gets";
 import { generateInvoicePDF } from "../../server/services/pdf-invoice.service";
 import { pdfToText, pdfWords } from "./pdf-test-helpers";
 
@@ -303,7 +302,4 @@ it("passes exact document currency line amounts when AED rounding loses precisio
   expect(textAt(root, "cac:InvoiceLine/cac:ItemPriceExtension/cac:TaxTotal/cbc:TaxAmount")).toBe(
     "1.57"
   );
-  expect(ublToGets(xml, [{ taxAmount: 50, lineTotal: 1050 }]).payload).toMatchObject({
-    lineItems: [expect.objectContaining({ taxAmount: 50, lineTotal: 1050 })],
-  });
 });

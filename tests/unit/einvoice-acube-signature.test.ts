@@ -236,9 +236,6 @@ describe("E1 two-track status model", () => {
     expect(legacyFromProviderTracks("acube", "accepted", "delivered", "not_required")).toBe(
       "accepted"
     );
-    expect(
-      legacyFromProviderTracks("complyance", "delivery_success", "delivered", "not_required")
-    ).toBe("submitted");
   });
 
   it("derives the legacy status: delivered stays 'accepted' until the FTA report is in", () => {

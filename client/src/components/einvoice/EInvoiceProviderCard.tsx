@@ -14,7 +14,6 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { apiRequest } from "@/lib/queryClient";
 import { useTranslation } from "@/lib/i18n";
 import { AcubeConnectCard } from "./AcubeConnectCard";
-import { ComplyanceConnectCard } from "./ComplyanceConnectCard";
 import {
   FiveCorners,
   MandateTimeline,
@@ -26,7 +25,6 @@ import {
 
 const PROVIDER_CARDS: Record<string, ComponentType<{ companyId: string }>> = {
   acube: AcubeConnectCard,
-  complyance: ComplyanceConnectCard,
 };
 
 export interface ProviderInfoView {

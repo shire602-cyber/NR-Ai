@@ -1,12 +1,18 @@
-# UAE e-invoicing providers: switching and discarding (E2)
+# UAE e-invoicing provider: A-Cube (E1/E2)
 
-Each company chooses from two MoF-accredited e-invoicing providers. Both use the same
-`EInvoiceProvider` interface, two-track status model, onboarding table and durable queues.
+A-Cube is the only e-invoicing provider (owner decision 2026-12-01: Complyance is no longer a
+partner and its code, routes, locale keys and env were removed). It implements the
+`EInvoiceProvider` interface, two-track status model, onboarding table and durable queues, which
+stay provider-neutral so another accredited provider can be added later.
 
-| Provider   | Legal name (MoF register)       | Accreditation | Notes                                                |
-| ---------- | ------------------------------- | ------------- | ---------------------------------------------------- |
-| A-Cube     | Platform ACube Technologies LLC | 188961        | [einvoicing-acube.md](einvoicing-acube.md)           |
-| Complyance | Complyance Electronics L.L.C    | 112219        | [einvoicing-complyance.md](einvoicing-complyance.md) |
+| Provider | Legal name (MoF register)       | Accreditation | Notes                                      |
+| -------- | ------------------------------- | ------------- | ------------------------------------------ |
+| A-Cube   | Platform ACube Technologies LLC | 188961        | [einvoicing-acube.md](einvoicing-acube.md) |
+
+A company row or `EINVOICE_PROVIDER` value that still names `complyance` is treated as not
+connected: the provider is not in the registry, boot logs a warning and nothing crashes. Existing
+`complyance` rows (documents, legal entities, `companies.einvoice_partner`) are left in place; no
+migration rewrites them.
 
 Register: https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/
 (read 2026-11-17, 88 providers).
@@ -50,7 +56,8 @@ record its own unverified confirmation (`einvoice_appointment_confirmed_at`).
 - `server/routes/einvoice-provider.routes.ts`
 - `client/src/components/einvoice/EInvoiceProviderCard.tsx`, `ProviderCardParts.tsx`,
   `provider-card-steps.ts`, `EInvoiceStatus.tsx`
-- Migrations 0116 and 0117 (never delete an applied migration; the columns are provider-neutral)
+- Migrations 0116 and 0117 (never delete an applied migration; the columns are provider-neutral;
+  0117 keeps its historical Complyance file name)
 
 Neutral code never falls back to a provider's error code or locale key: when a provider gives no
 code of its own the workflow records `EINVOICE_VALIDATION` / `EINVOICE_DELIVERY_FAILED`, and the
@@ -65,9 +72,9 @@ keys. The lists below are complete: `tests/unit/einvoice-provider-discard.test.t
 and fails when a source file outside a provider's Delete/Edit lists names that provider in code,
 when a kept file imports a file on the Delete list, or when a locale key that names the provider
 (or is used only by its deleted files) is not covered by its locale-key list. Comments that name
-both providers may stay.
+more than one provider may stay.
 
-## Discarding A-Cube (if Complyance is signed)
+## Discarding A-Cube (if another provider is signed instead)
 
 ### Delete
 
@@ -115,7 +122,7 @@ both providers may stay.
 - `server/services/einvoice/exchange/exchange-tracks.ts`: the `ACUBE_*` error codes that mark a validation refusal or an ambiguous dispatch (A2)
 - `server/services/einvoice/exchange/credential-rotation.ts`: the pinned `ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS*` rotation (A2)
 - `shared/capabilities.ts`: the `ACUBE_*` env vars and detection branch
-- `client/src/pages/Pricing.tsx`: "A-Cube / Complyance" in the e-invoicing feature line (en + ar)
+- `client/src/pages/Pricing.tsx`: the provider name in the e-invoicing feature line (en + ar)
 - `tests/unit/einvoice-provider-registry.test.ts`: drop the A-Cube expectations
 - `.env.example`: the A-Cube block
 
@@ -126,6 +133,15 @@ both providers may stay.
 - `einvoicing.err_ACUBE_*`
 - `einvoicing.step(Reserve|Approve|Synced)*`
 - `einvoicing.approver*`
+- `einvoicing.leStatus_none`
+- `einvoicing.stepsTitle`
+- `einvoicing.tinLabel`
+- `einvoicing.tinMissing`
+- `einvoicing.emaraStep(1|2|3)`
+- `einvoicing.checkStatus`
+- `einvoicing.peppolAddress`
+- `einvoicing.legalName`
+- `einvoicing.lastSync`
 - `einvoicing.reservationExpires`
 - `einvoicing.corner2Title`
 - `einvoicing.corner5Body`
@@ -141,67 +157,4 @@ both providers may stay.
 
 Env to unset: `ACUBE_*`.
 
-## Discarding Complyance (if A-Cube is signed)
-
-### Delete
-
-- `server/services/einvoice/providers/complyance.ts`
-- `server/services/einvoice/providers/complyance-gets.ts`
-- `server/services/einvoice/providers/complyance-signature.ts`
-- `server/services/einvoice/providers/complyance-events.ts`
-- `server/services/einvoice/providers/complyance-onboarding.ts`
-- `server/routes/einvoice-complyance.routes.ts`
-- `client/src/components/einvoice/ComplyanceConnectCard.tsx`
-- `tests/fixtures/pint-ae/asp/complyance/`
-- `tests/unit/einvoice-complyance-adapter.test.ts`
-- `tests/unit/einvoice-complyance-signature.test.ts`
-- `tests/db/einvoice-complyance.test.ts`
-- `docs/einvoicing-complyance.md`
-
-### Edit
-
-- `client/src/components/marketing/phase/content.ts` — update the bilingual e-invoicing product copy.
-- `client/src/components/marketing/phase/PhaseSite.tsx` — remove the provider from the homepage.
-- `client/src/components/marketing/plans.ts` — update the plan comparison e-invoicing line.
-
-- `server/services/einvoice/providers/registry.ts`: the `COMPLYANCE_PROVIDER_MODULE` import and list entry
-- `server/services/einvoice/providers/company-credentials.ts`: the Complyance credential schema
-- `server/services/einvoice/providers/company-provider.ts`: scoped authentication configuration for the provider
-- `server/services/einvoice/workflow.ts`: provider-specific reconciliation rules and error codes
-- `server/services/einvoice/legacy-tracking.ts`: Complyance outbound seller and reference proof
-- `server/services/einvoice/store.ts`: Complyance correction revision evidence
-- `server/services/einvoice/provider-events.ts`: Complyance legacy purchase attribution and reporting poll
-- `server/routes.ts`: `registerEInvoiceComplyanceRoutes` import and call
-- `scripts/ops/asp-sandbox-dryrun.ts`: the `complyance` entry in `ASP_REQUIREMENTS` and its branch in `runProvider`
-- `server/http/body-limits.ts`: the `/api/webhooks/einvoice/complyance` entry in `RAW_WEBHOOK_PREFIXES`
-  (shared by `server/index.ts` and `tests/db/harness.ts`)
-- `server/middleware/csrf.ts`: the Complyance webhook exemption
-- `client/src/components/einvoice/EInvoiceProviderCard.tsx`: the `complyance` entry in `PROVIDER_CARDS`
-- `server/services/einvoice/tracks.ts`: the `COMPLYANCE_*` codes (`NEW_DOCUMENT_REQUIRED_CODES` may then
-  be emptied)
-- `server/services/einvoice/status-view.ts` renders Complyance receipt and acceptance separately.
-- `client/src/components/einvoice/einvoice-meta.ts`: the `COMPLYANCE_*` entries of `KNOWN_ERRORS`
-- `server/services/einvoice-submit.service.ts`: the `COMPLYANCE_*` entries of `TRANSIENT_POLL_CODES`
-- `server/services/einvoice/exchange/status-meanings.ts`: the provider name in `classifyProviderStatus` (A2)
-- `server/services/einvoice/exchange/exchange-tracks.ts`: the `COMPLYANCE_*` error codes that mark a validation refusal or an ambiguous dispatch (A2)
-- `shared/capabilities.ts`: the `COMPLYANCE_*` env vars and detection branch
-- `server/middleware/companyRolePolicy.ts`: the Complyance link rule in `POLICY_RULES`
-- `client/src/pages/Pricing.tsx`: "A-Cube / Complyance" in the e-invoicing feature line (en + ar)
-- `tests/unit/einvoice-provider-registry.test.ts`: drop the Complyance expectations
-- `.env.example`: the Complyance block
-
-### Locale keys (en + ar)
-
-- `einvoicing.cmp*`
-- `einvoicing.err_COMPLYANCE_*`
-- `einvoicing.err_EINVOICE_LINK_MISMATCH`
-- `einvoicing.(corner2Title|corner5Body|accreditation|reportWindowAssumption)Provider` (the provider-named
-  variants only the Complyance card uses)
-- `activityLog.action.company.einvoicing_complyance_connect`
-- `activityLog.action.invoice.einvoice_complyance_link`
-- `marketing.faq4A`
-- `marketing.prEveryEinvoiceBody`
-
-Env to unset: `COMPLYANCE_*`.
-
-After either: `npm run check`, `npm test`, `npm run test:db`, `npm run build`.
+After discarding: `npm run check`, `npm test`, `npm run test:db`, `npm run build`.

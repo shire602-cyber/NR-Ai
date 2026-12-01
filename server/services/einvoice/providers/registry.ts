@@ -12,12 +12,8 @@
 import type { EInvoiceProviderModule, ProviderEnvironment } from "./types";
 import { MOF_ASP_REGISTER_URL } from "./types";
 import { ACUBE_PROVIDER_MODULE } from "./acube";
-import { COMPLYANCE_PROVIDER_MODULE } from "./complyance";
 
-const MODULES: readonly EInvoiceProviderModule[] = [
-  ACUBE_PROVIDER_MODULE,
-  COMPLYANCE_PROVIDER_MODULE,
-];
+const MODULES: readonly EInvoiceProviderModule[] = [ACUBE_PROVIDER_MODULE];
 
 /** Every provider compiled into this build (configured or not). */
 export function registeredProviderIds(): string[] {
@@ -30,6 +26,17 @@ export function providerModule(id: string | null | undefined): EInvoiceProviderM
     .trim()
     .toLowerCase();
   return MODULES.find((m) => m.id === key) ?? null;
+}
+
+/**
+ * An EINVOICE_PROVIDER value that names no available provider (for example a provider that was
+ * removed from the build). Boot logs it; nothing crashes and e-invoicing stays not connected.
+ */
+export function unavailableProviderSetting(env: NodeJS.ProcessEnv = process.env): string | null {
+  const value = String(env.EINVOICE_PROVIDER ?? "")
+    .trim()
+    .toLowerCase();
+  return value && value !== "mock" && value !== "http" && !providerModule(value) ? value : null;
 }
 
 /** The provider EINVOICE_PROVIDER selects, when it names a registered one. */

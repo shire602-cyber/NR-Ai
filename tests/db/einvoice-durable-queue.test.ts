@@ -73,14 +73,14 @@ async function storedDocument(invoiceId: string) {
   return row;
 }
 
-async function selectComplyance(tenant: Tenant) {
+async function selectAcube(tenant: Tenant) {
   const companyId = tenant.company.id;
-  await h.sql("UPDATE companies SET einvoice_partner = 'complyance' WHERE id = $1", [companyId]);
+  await h.sql("UPDATE companies SET einvoice_partner = 'acube' WHERE id = $1", [companyId]);
   await h.sql(
-    "INSERT INTO einvoice_legal_entities (company_id, provider, environment, tin, status) VALUES ($1, 'complyance', 'sandbox', '1001234567', 'active')",
+    "INSERT INTO einvoice_legal_entities (company_id, provider, environment, tin, status) VALUES ($1, 'acube', 'sandbox', '1001234567', 'active')",
     [companyId]
   );
-  await recordTestAppointment(tenant, "complyance");
+  await recordTestAppointment(tenant, "acube");
 }
 
 /** Rewrite a queued snapshot to the earlier shape: line amounts in the document currency. */
@@ -419,11 +419,10 @@ describe("Durable UAE e-invoice submission queue", () => {
     ]);
     const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
       await import("../../server/services/einvoice/workflow");
-    const { ublToGets } = await import("../../server/services/einvoice/providers/complyance-gets");
     const sent: unknown[] = [];
     const provider = fakeProvider({
-      submit: async ({ uuid, xml, documentCurrencyLines }) => {
-        sent.push(ublToGets(xml, documentCurrencyLines).payload.lineItems);
+      submit: async ({ uuid, documentCurrencyLines }) => {
+        sent.push(documentCurrencyLines);
         return { providerMessageId: uuid, status: "submitted" };
       },
     });
@@ -474,14 +473,14 @@ describe("Durable UAE e-invoice submission queue", () => {
 
   it("PR #178 blocks dispatch when the tenant revokes the queued provider's appointment", async () => {
     const args = await readyInvoice();
-    await selectComplyance(args.tenant);
+    await selectAcube(args.tenant);
     const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
       await import("../../server/services/einvoice/workflow");
     const { revokeAppointment } =
       await import("../../server/services/einvoice-appointment.service");
     let posts = 0;
     const provider = fakeProvider({
-      name: "complyance",
+      name: "acube",
       environment: "sandbox",
       requiresLegalEntity: true,
       submit: async ({ uuid }) => {
@@ -748,48 +747,6 @@ describe("Durable UAE e-invoice submission queue", () => {
     expect(reads).toBe(1);
   });
 
-  it("keeps a Complyance replay scoped to the first attempt after an intervening rate limit", async () => {
-    const args = await readyInvoice();
-    await selectComplyance(args.tenant);
-    const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
-      await import("../../server/services/einvoice/workflow");
-    const { documentValidation, getEInvoiceDocument } =
-      await import("../../server/services/einvoice/store");
-    let posted = 0;
-    let scope = "fixture-workspace-one";
-    const provider = fakeProvider({
-      name: "complyance",
-      environment: "sandbox",
-      requiresLegalEntity: true,
-      getSubmissionScope: async () => scope,
-      submit: async (submission) => {
-        expect(submission.scopeFingerprint).toBe("fixture-workspace-one");
-        posted++;
-        return {
-          providerMessageId: "",
-          status: "failed",
-          errorCode: posted === 1 ? "TRANSPORT_ERROR" : "COMPLYANCE_RATE_LIMITED",
-        };
-      },
-    });
-    const now = new Date();
-    expect((await enqueueEInvoiceSubmission({ ...args, provider, now })).ok).toBe(true);
-    await runEInvoiceRetries(now, () => provider);
-    let doc = await getEInvoiceDocument(args.company.id, args.invoice.id);
-    expect(documentValidation(doc)).not.toHaveProperty("submission");
-    await runEInvoiceRetries(doc!.nextRetryAt!, () => provider);
-    doc = await getEInvoiceDocument(args.company.id, args.invoice.id);
-    expect(doc?.lastErrorCode).toBe("TRANSPORT_ERROR");
-    scope = "fixture-workspace-two";
-    await runEInvoiceRetries(doc!.nextRetryAt!, () => provider);
-    expect(posted).toBe(2);
-    expect(await storedDocument(args.invoice.id)).toMatchObject({
-      delivery_status: "needs_link",
-      next_retry_at: null,
-      provider_message_id: null,
-    });
-  });
-
   it("prevents replacing a rejected document that already has a provider reference", async () => {
     const args = await readyInvoice();
     const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
@@ -816,12 +773,12 @@ describe("Durable UAE e-invoice submission queue", () => {
 
   it("rejects a queued submission when the initiating actor loses tax permission", async () => {
     const args = await readyInvoice();
-    await selectComplyance(args.tenant);
+    await selectAcube(args.tenant);
     const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
       await import("../../server/services/einvoice/workflow");
     let posts = 0;
     const provider = fakeProvider({
-      name: "complyance",
+      name: "acube",
       environment: "sandbox",
       requiresLegalEntity: true,
       getSubmissionScope: async () => "fixture-workspace",
@@ -847,13 +804,13 @@ describe("Durable UAE e-invoice submission queue", () => {
 
   it("refuses changed workspace credentials before the first provider handoff", async () => {
     const args = await readyInvoice();
-    await selectComplyance(args.tenant);
+    await selectAcube(args.tenant);
     const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
       await import("../../server/services/einvoice/workflow");
     let scope = "fixture-original-workspace";
     let posts = 0;
     const provider = fakeProvider({
-      name: "complyance",
+      name: "acube",
       environment: "sandbox",
       requiresLegalEntity: true,
       getSubmissionScope: async () => scope,
@@ -874,24 +831,73 @@ describe("Durable UAE e-invoice submission queue", () => {
     });
   });
 
-  it("keeps an exhausted attempt bound to its provider on both write endpoints and in the queue", async () => {
+  it("releases an unused queue item when its provider is replaced and no longer configured", async () => {
     const args = await readyInvoice();
-    await selectComplyance(args.tenant);
+    await selectAcube(args.tenant);
     const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
       await import("../../server/services/einvoice/workflow");
-    const { EINVOICE_MAX_ATTEMPTS } = await import("../../server/services/einvoice-status");
-    let originalAttempts = 0;
-    let replacementAttempts = 0;
-    const original = fakeProvider({
-      name: "complyance",
+    const provider = fakeProvider({
+      name: "acube",
       environment: "sandbox",
       requiresLegalEntity: true,
-      getSubmissionScope: async () => "fixture-original",
-      submit: async () => {
-        originalAttempts++;
-        return { providerMessageId: "", status: "failed", errorCode: "COMPLYANCE_RATE_LIMITED" };
-      },
+      getSubmissionScope: async () => "fixture-former-workspace",
     });
+    const now = new Date();
+    expect((await enqueueEInvoiceSubmission({ ...args, provider, now })).ok).toBe(true);
+    await h.sql("UPDATE companies SET einvoice_partner = NULL WHERE id = $1", [args.company.id]);
+    const result = await runEInvoiceRetries(now, () => {
+      throw new Error("Fixture provider is no longer configured");
+    });
+    expect(result).toEqual({ attempted: 0, submitted: 0 });
+    expect(await storedDocument(args.invoice.id)).toMatchObject({
+      status: "failed",
+      attempts: 0,
+      next_retry_at: null,
+      last_error_code: "EINVOICE_PROVIDER_NOT_CONFIGURED",
+    });
+  });
+
+  /** A document left by a provider that is no longer registered (here "complyance"). */
+  async function seedRemovedProviderDocument(
+    args: Awaited<ReturnType<typeof readyInvoice>>,
+    fields: { status: string; attempts: number; queued?: boolean; claimed?: boolean }
+  ) {
+    await h.sql(
+      "UPDATE invoices SET einvoice_status = $2, einvoice_provider = 'complyance' WHERE id = $1",
+      [args.invoice.id, fields.queued ? "queued" : "failed"]
+    );
+    await h.sql(
+      `INSERT INTO einvoice_documents
+         (company_id, invoice_id, status, provider, attempts, delivery_status, last_error_code,
+          next_retry_at, submit_claimed_at, validation)
+       VALUES ($1, $2, $3, 'complyance', $4, $5, $6, $7, $8, $9::jsonb)`,
+      [
+        args.company.id,
+        args.invoice.id,
+        fields.status,
+        fields.attempts,
+        fields.queued ? "queued" : "delivery_failed",
+        fields.queued ? null : "COMPLYANCE_RATE_LIMITED",
+        fields.queued ? new Date(Date.now() - 60_000) : null,
+        fields.claimed ? new Date(Date.now() - 3_600_000) : null,
+        {
+          submission: {
+            environment: "sandbox",
+            operationId: "00000000-0000-4000-8000-000000000001",
+            scope: "fixture-removed",
+            providerAttempted: fields.attempts > 0,
+          },
+        },
+      ]
+    );
+  }
+
+  it("keeps an exhausted attempt of a removed provider from being replaced by another provider", async () => {
+    const args = await readyInvoice();
+    await selectAcube(args.tenant);
+    await seedRemovedProviderDocument(args, { status: "failed", attempts: 3 });
+    const { enqueueEInvoiceSubmission } = await import("../../server/services/einvoice/workflow");
+    let replacementAttempts = 0;
     const replacement = fakeProvider({
       name: "acube",
       environment: "sandbox",
@@ -902,19 +908,6 @@ describe("Durable UAE e-invoice submission queue", () => {
         return { providerMessageId: "unexpected", status: "submitted" };
       },
     });
-    let now = new Date();
-    expect((await enqueueEInvoiceSubmission({ ...args, provider: original, now })).ok).toBe(true);
-    for (let attempts = 1; attempts <= EINVOICE_MAX_ATTEMPTS; attempts++) {
-      await runEInvoiceRetries(now, () => original);
-      const row = await storedDocument(args.invoice.id);
-      expect(row.attempts).toBe(attempts);
-      if (row.next_retry_at) now = new Date(row.next_retry_at);
-    }
-    await h.sql("UPDATE companies SET einvoice_partner = 'acube' WHERE id = $1", [args.company.id]);
-    await h.sql(
-      "INSERT INTO einvoice_legal_entities (company_id, provider, environment, tin, status) VALUES ($1, 'acube', 'sandbox', '1001234567', 'active')",
-      [args.company.id]
-    );
     for (const endpoint of ["submit", "resubmit"]) {
       const response = await args.tenant.as.post(
         `/api/invoices/${args.invoice.id}/einvoice/${endpoint}`,
@@ -933,72 +926,47 @@ describe("Durable UAE e-invoice submission queue", () => {
       status: 409,
       code: "EINVOICE_RETRY_PROVIDER_CHANGED",
     });
-    expect(originalAttempts).toBe(EINVOICE_MAX_ATTEMPTS);
     expect(replacementAttempts).toBe(0);
     expect(await storedDocument(args.invoice.id)).toMatchObject({
-      attempts: EINVOICE_MAX_ATTEMPTS,
+      attempts: 3,
       next_retry_at: null,
       provider_message_id: null,
     });
   });
 
-  it("releases an unused queue item when its provider is replaced and no longer configured", async () => {
+  it("stops a queued document of a removed provider on the next retry pass", async () => {
     const args = await readyInvoice();
-    await selectComplyance(args.tenant);
-    const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
-      await import("../../server/services/einvoice/workflow");
-    const provider = fakeProvider({
-      name: "complyance",
-      environment: "sandbox",
-      requiresLegalEntity: true,
-      getSubmissionScope: async () => "fixture-former-workspace",
-    });
-    const now = new Date();
-    expect((await enqueueEInvoiceSubmission({ ...args, provider, now })).ok).toBe(true);
-    await h.sql("UPDATE companies SET einvoice_partner = 'acube' WHERE id = $1", [args.company.id]);
-    const result = await runEInvoiceRetries(now, () => {
-      throw new Error("Fixture provider is no longer configured");
+    await selectAcube(args.tenant);
+    await seedRemovedProviderDocument(args, { status: "generated", attempts: 0, queued: true });
+    const { runEInvoiceRetries } = await import("../../server/services/einvoice/workflow");
+    const result = await runEInvoiceRetries(new Date(), () => {
+      throw new Error("The removed provider is not configured");
     });
     expect(result).toEqual({ attempted: 0, submitted: 0 });
     expect(await storedDocument(args.invoice.id)).toMatchObject({
       status: "failed",
-      attempts: 0,
       next_retry_at: null,
       last_error_code: "EINVOICE_PROVIDER_NOT_CONFIGURED",
     });
   });
 
-  it("does not replay a lost Complyance response after the legal entity is delinked", async () => {
+  it("holds a claimed queued document of a removed provider for linking, not for resending", async () => {
     const args = await readyInvoice();
-    await selectComplyance(args.tenant);
-    const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
-      await import("../../server/services/einvoice/workflow");
-    let posts = 0;
-    const provider = fakeProvider({
-      name: "complyance",
-      environment: "sandbox",
-      requiresLegalEntity: true,
-      getSubmissionScope: async () => "fixture-workspace",
-      submit: async () => {
-        posts++;
-        return { providerMessageId: "", status: "failed", errorCode: "TRANSPORT_ERROR" };
-      },
+    await selectAcube(args.tenant);
+    await seedRemovedProviderDocument(args, {
+      status: "generated",
+      attempts: 1,
+      queued: true,
+      claimed: true,
     });
-    const now = new Date();
-    expect((await enqueueEInvoiceSubmission({ ...args, provider, now })).ok).toBe(true);
-    await runEInvoiceRetries(now, () => provider);
-    const failed = await storedDocument(args.invoice.id);
-    await h.sql("UPDATE einvoice_legal_entities SET status = 'inactive' WHERE company_id = $1", [
-      args.company.id,
-    ]);
-    expect(await runEInvoiceRetries(new Date(failed.next_retry_at), () => provider)).toMatchObject({
-      submitted: 0,
+    const { runEInvoiceRetries } = await import("../../server/services/einvoice/workflow");
+    await runEInvoiceRetries(new Date(), () => {
+      throw new Error("The removed provider is not configured");
     });
-    expect(posts).toBe(1);
     expect(await storedDocument(args.invoice.id)).toMatchObject({
-      delivery_status: "needs_link",
+      status: "submitted",
       next_retry_at: null,
-      provider_message_id: null,
+      delivery_status: "needs_link",
     });
   });
 

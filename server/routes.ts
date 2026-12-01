@@ -27,7 +27,6 @@ import { registerAccountRoutes } from "./routes/accounts.routes";
 import { registerInvoiceRoutes } from "./routes/invoices.routes";
 import { registerEInvoiceRoutes } from "./routes/einvoice.routes";
 import { registerEInvoiceAcubeRoutes } from "./routes/einvoice-acube.routes";
-import { registerEInvoiceComplyanceRoutes } from "./routes/einvoice-complyance.routes";
 import { registerEInvoiceProviderRoutes } from "./routes/einvoice-provider.routes";
 import { registerEInvoiceIdentityRoutes } from "./routes/einvoice-identity.routes";
 import { registerEInvoicePartnerRoutes } from "./routes/einvoice-partner.routes";
@@ -172,7 +171,6 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
   registerEInvoiceRoutes(app);
   registerEInvoiceProviderRoutes(app); // E2: which accredited provider is configured
   registerEInvoiceAcubeRoutes(app); // E1: A-Cube onboarding + signed webhooks
-  registerEInvoiceComplyanceRoutes(app); // E2: Complyance onboarding + signed webhooks
   registerEInvoiceIdentityRoutes(app); // WQ5: tax identity, partner choice, approver links
   registerEInvoicePartnerRoutes(app); // S04: per-company ASP appointment gate
   registerEInvoiceExchangeRoutes(app); // A2: exchange evidence and entity lifecycle

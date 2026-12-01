@@ -46,20 +46,18 @@ describe("X6d compliance tracks (shared by status view and list pills)", () => {
     const t = deriveInvoiceTracks({
       ...base,
       doc: {
-        provider: "complyance",
+        provider: "acube",
         providerMessageId: "provider-document",
-        providerStatus: "delivery_success",
+        providerStatus: "accepted",
         deliveryStatus: "delivered",
-        reportingStatus: "reported",
-        validation: { submission: { reportingEvidence: { reported: "2026-03-04T09:00:00Z" } } },
       },
     });
-    expect(t).toMatchObject({ delivery: "delivered", reporting: "reported", overdue: false });
+    expect(t).toMatchObject({ delivery: "delivered", reporting: "pending" });
     const missingReference = deriveInvoiceTracks({
       ...base,
       doc: {
-        provider: "complyance",
-        providerStatus: "delivery_success",
+        provider: "acube",
+        providerStatus: "accepted",
         deliveryStatus: "delivered",
       },
     });

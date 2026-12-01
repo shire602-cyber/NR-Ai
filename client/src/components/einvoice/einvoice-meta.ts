@@ -70,7 +70,7 @@ export interface EInvoiceEvent {
 }
 
 export interface EInvoiceEnvironmentVerification {
-  provider: "acube" | "complyance";
+  provider: "acube";
   environments: ("sandbox" | "production")[];
   reference: "stored" | "search" | "manual" | "refusal";
 }
@@ -104,7 +104,7 @@ export interface EInvoiceStatusView {
   };
   transmission: {
     provider: string | null;
-    /** E2: the provider's brand name ("A-Cube", "Complyance"). */
+    /** E2: the provider's brand name ("A-Cube"). */
     providerDisplayName?: string | null;
     environment: string | null;
     connected: boolean;
@@ -286,13 +286,6 @@ export function recipientAcknowledgement(
   if (provider === "acube") {
     return rawStatus === "accepted" ? "accepted" : rawStatus === "delivered" ? "received" : null;
   }
-  if (provider === "complyance") {
-    return rawStatus === "final_valid"
-      ? "accepted"
-      : rawStatus === "delivery_success"
-        ? "received"
-        : null;
-  }
   return null;
 }
 export const reportingObligationUnknown = (status: ReportingStatus, known?: boolean) =>
@@ -367,22 +360,6 @@ const KNOWN_ERRORS = new Set([
   "ACUBE_DOCUMENT_ID_MISMATCH",
   "TRANSPORT_ERROR",
   "EINVOICE_REPORT_FAILED",
-  // E2: Complyance
-  "COMPLYANCE_VALIDATION",
-  "COMPLYANCE_DUPLICATE_NUMBER",
-  "COMPLYANCE_XML_FAILED",
-  "COMPLYANCE_BAD_REQUEST",
-  "COMPLYANCE_SOURCE_NOT_FOUND",
-  "COMPLYANCE_SOURCE_AMBIGUOUS",
-  "COMPLYANCE_SOURCE_MISSING",
-  "COMPLYANCE_MAPPING_NOT_READY",
-  "COMPLYANCE_AUTH_FAILED",
-  "COMPLYANCE_RATE_LIMITED",
-  "COMPLYANCE_UNAVAILABLE",
-  "COMPLYANCE_NO_DOCUMENT_ID",
-  "COMPLYANCE_DELIVERY_FAILED",
-  "COMPLYANCE_FINAL_INVALID",
-  "COMPLYANCE_UNKNOWN_STATE",
   "EINVOICE_NEW_DOCUMENT_REQUIRED",
 ]);
 

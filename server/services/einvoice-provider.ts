@@ -19,7 +19,7 @@ import {
 import { HttpEInvoiceProvider } from "./einvoice-provider-http";
 import type { DeliveryStatus, ReportingStatus } from "./einvoice/tracks";
 import type { einvoiceLegalEntities } from "../../shared/schema";
-// E2: accredited providers (A-Cube, Complyance) are registered modules, selected by name.
+// E2: accredited providers (A-Cube) are registered modules, selected by name.
 import { providerModule, registeredProviderIds } from "./einvoice/providers/registry";
 
 export interface EInvoiceSubmission {
@@ -320,7 +320,7 @@ export function getEInvoiceProvider(
     );
   }
 
-  // E1/E2: an accredited provider module (A-Cube, Complyance). Credentials come from
+  // E1/E2: an accredited provider module (A-Cube). Credentials come from
   // env/secrets only; a selected provider without them is "not configured", never a fallback.
   const registered = providerModule(name);
   if (registered) {

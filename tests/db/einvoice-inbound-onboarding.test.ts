@@ -87,9 +87,9 @@ describe("e-invoice inbox onboarding", () => {
       expect(id).toBeTruthy();
       const provider = simulatedProvider(await incomingXml("SUP-RESUME-ORIGINAL"));
       const run = () => runProviderEvents({ id: id!, provider });
-      const select = (partner: string) =>
+      const select = (partner: string | null) =>
         t.as.put(`/api/companies/${t.company.id}/einvoicing/partner`, { partner });
-      expect((await select("complyance")).status).toBe(200);
+      expect((await select(null)).status).toBe(200);
       expect(await callback("arrived-after-switch")).toMatchObject({ id: null, ignored: true });
       if (state === "previously ignored") {
         await h.sql(
@@ -549,7 +549,7 @@ describe("e-invoice poll resource selection", () => {
     });
     const queued = await enqueueReceived(t.company.id, { documentId: "before-partner-switch" });
     const selectOther = () =>
-      h.sql("UPDATE companies SET einvoice_partner = 'complyance' WHERE id = $1", [t.company.id]);
+      h.sql("UPDATE companies SET einvoice_partner = NULL WHERE id = $1", [t.company.id]);
     const listInbound = vi.fn(async (): Promise<InboundListing[]> => {
       await selectOther();
       return [
@@ -748,13 +748,13 @@ describe("e-invoice inbox recovers incomplete purchases", () => {
     type Prepare =
       typeof import("../../server/services/bill-payment.service").prepareDraftFromInbound;
     const prepare = registry.resolve<Prepare>("bills.prepareDraftFromInbound");
-    const select = (partner: string) =>
+    const select = (partner: string | null) =>
       t.as.put(`/api/companies/${t.company.id}/einvoicing/partner`, { partner });
     registry.provide(
       "bills.prepareDraftFromInbound",
       (async (...args) => {
         const write = await prepare(...args);
-        expect((await select("complyance")).status).toBe(200);
+        expect((await select(null)).status).toBe(200);
         return write;
       }) satisfies Prepare,
       { replace: true }

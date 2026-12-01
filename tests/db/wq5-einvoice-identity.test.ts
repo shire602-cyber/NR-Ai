@@ -135,7 +135,7 @@ describe("WQ5 first-invoice tax-ready prompt", () => {
 });
 
 describe("WQ5 partner choice and the provider gate", () => {
-  it("offers every accredited provider with no default and transmits nothing without one", async () => {
+  it("offers the accredited provider with no default and transmits nothing without one", async () => {
     const saved = process.env.EINVOICE_PROVIDER;
     delete process.env.EINVOICE_PROVIDER;
     const fetchSpy = vi.spyOn(globalThis, "fetch");
@@ -143,7 +143,7 @@ describe("WQ5 partner choice and the provider gate", () => {
       const t = await h.createTenant({ companyColumns: SELLER });
       const view = await t.as.get(`${base(t)}/partner`);
       expect(view.status, view.text).toBe(200);
-      expect(view.body.partners.length).toBeGreaterThanOrEqual(2);
+      expect(view.body.partners.length).toBeGreaterThanOrEqual(1);
       expect(view.body.partners.every((p: { live: boolean }) => !p.live)).toBe(true);
       expect(view.body).toMatchObject({
         chosen: null,
@@ -152,8 +152,8 @@ describe("WQ5 partner choice and the provider gate", () => {
         appointment: { state: "not_started" },
       });
 
-      const [firstId, secondId] = await partnerIds(t);
-      for (const id of [firstId, secondId]) {
+      const ids = await partnerIds(t);
+      for (const id of ids) {
         const pick = await t.as.put(`${base(t)}/partner`, { partner: id });
         expect(pick.status, pick.text).toBe(200);
         expect(pick.body).toMatchObject({ chosen: id, verifyAvailable: false });
@@ -168,8 +168,8 @@ describe("WQ5 partner choice and the provider gate", () => {
       expect(confirm.status, confirm.text).toBe(200);
       expect(confirm.body.appointment.state).toBe("self_confirmed");
 
-      // Changing partner clears the self-confirmation (a different EmaraTax appointment).
-      const switched = await t.as.put(`${base(t)}/partner`, { partner: firstId });
+      // Dropping the partner clears the self-confirmation (the EmaraTax appointment is gone).
+      const switched = await t.as.put(`${base(t)}/partner`, { partner: null });
       expect(switched.body.appointment.state).toBe("not_started");
 
       // Nothing left the process: no provider call was made.
@@ -612,11 +612,11 @@ describe("WQ5 firm console e-invoicing column", () => {
 });
 
 describe("approver outcome shows back (2026-11-19)", () => {
-  it("a used approver link moves the client to approver_done; a new partner withdraws it", async () => {
+  it("a used approver link moves the client to approver_done; clearing the partner withdraws it", async () => {
     const { clientEInvoicingStates } =
       await import("../../server/services/firm-command-center.service");
     const t = await h.createTenant({ name: "Approved", companyColumns: SELLER });
-    const [p, q] = await partnerIds(t);
+    const [p] = await partnerIds(t);
     await t.as.put(`${base(t)}/partner`, { partner: p });
     const link = await t.as.post(`${base(t)}/approver-links`, { approverName: "Khalid" });
     expect(link.status, link.text).toBeLessThan(300);
@@ -629,8 +629,8 @@ describe("approver outcome shows back (2026-11-19)", () => {
     expect(await state()).toBe("approver_done");
     const states = await clientEInvoicingStates([t.company.id]);
     expect(states.get(t.company.id)?.state).toBe("approver_done");
-    // A different partner is a different appointment: the approval no longer applies.
-    await t.as.put(`${base(t)}/partner`, { partner: q });
+    // Dropping the partner ends that appointment: the approval no longer applies.
+    await t.as.put(`${base(t)}/partner`, { partner: null });
     expect(await state()).toBe("not_started");
     const used = await h.anon.get(`/api/portal/einvoicing-approve/${token}`);
     expect(used.status).toBe(410);

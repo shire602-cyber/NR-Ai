@@ -693,9 +693,7 @@ describe("E1 legal entity onboarding gates sending", () => {
     });
     await useAcube(t);
     fake.beforeReserveReply = async () => {
-      await h.sql(`UPDATE companies SET einvoice_partner = 'complyance' WHERE id = $1`, [
-        t.company.id,
-      ]);
+      await h.sql(`UPDATE companies SET einvoice_partner = NULL WHERE id = $1`, [t.company.id]);
     };
     const route = `/api/companies/${t.company.id}/einvoicing/acube/reserve`;
     const stale = await t.as.post(route, { approver: "me" });
@@ -1250,9 +1248,7 @@ describe("E1 submit, two tracks and history", () => {
       rejection: { code: "TRANSPORT_ERROR", retryScheduledAt: expect.any(String) },
     });
     expect(fake.posts).toBe(1);
-    await h.sql("UPDATE companies SET einvoice_partner = 'complyance' WHERE id = $1", [
-      t.company.id,
-    ]);
+    await h.sql("UPDATE companies SET einvoice_partner = NULL WHERE id = $1", [t.company.id]);
     await h.sql("UPDATE company_users SET role = 'viewer' WHERE company_id = $1 AND user_id = $2", [
       t.company.id,
       t.user.id,
@@ -1287,9 +1283,7 @@ describe("E1 submit, two tracks and history", () => {
       expect(row.due).toBeTruthy();
       await runEInvoiceRetries(new Date(row.due));
     }
-    await h.sql("UPDATE companies SET einvoice_partner = 'complyance' WHERE id = $1", [
-      t.company.id,
-    ]);
+    await h.sql("UPDATE companies SET einvoice_partner = NULL WHERE id = $1", [t.company.id]);
     await h.sql("UPDATE company_users SET role = 'viewer' WHERE company_id = $1 AND user_id = $2", [
       t.company.id,
       t.user.id,
@@ -1448,7 +1442,7 @@ describe("E1 inbound: document.received -> draft bill tagged e-invoice", () => {
       });
       await h.sql(
         scope === "retired provider"
-          ? "UPDATE companies SET einvoice_partner = 'complyance' WHERE id = $1"
+          ? "UPDATE companies SET einvoice_partner = NULL WHERE id = $1"
           : "UPDATE companies SET einvoice_tin = '1009999999', trn_vat_number = '100999999900003' WHERE id = $1",
         [t.company.id]
       );
@@ -1670,9 +1664,7 @@ describe("Legacy A-Cube environment verification", () => {
       "UPDATE einvoice_documents SET status = 'failed', provider_message_id = NULL, delivery_status = 'delivery_failed', next_retry_at = NULL, validation = '{}' WHERE invoice_id = $1",
       [inv.id]
     );
-    await h.sql("UPDATE companies SET einvoice_partner = 'complyance' WHERE id = $1", [
-      t.company.id,
-    ]);
+    await h.sql("UPDATE companies SET einvoice_partner = NULL WHERE id = $1", [t.company.id]);
     expect(await statusOf(t, inv.id)).toMatchObject({
       submissionState: "needs_reconciliation",
       transmission: {
@@ -1767,9 +1759,9 @@ describe("Legacy A-Cube environment verification", () => {
     } finally {
       delete process.env[otherVariable];
     }
-    const forged = await t.as.post(path, { environment: "sandbox", provider: "complyance" });
+    const forged = await t.as.post(path, { environment: "sandbox", provider: "other" });
     expect(forged.status, forged.text).toBe(400);
-    await h.sql("UPDATE invoices SET einvoice_provider = 'complyance' WHERE id = $1", [inv.id]);
+    await h.sql("UPDATE invoices SET einvoice_provider = 'other' WHERE id = $1", [inv.id]);
     expect((await t.as.post(path, { environment: "sandbox" })).status).toBe(503);
     await h.sql("UPDATE invoices SET einvoice_provider = 'acube' WHERE id = $1", [inv.id]);
     expect(fake.requests).toBe(readsBefore);

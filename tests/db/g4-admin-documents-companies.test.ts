@@ -24,15 +24,16 @@ describe("[G4] GET /api/admin/documents/companies", () => {
     expect(ids).toContain(admin.company.id);
     expect(ids).not.toContain(other.company.id);
 
-    // Every listed company really accepts an upload; an unlisted one is the 403 the page avoids.
+    // Every listed company really accepts an upload; an unlisted one is refused (T-191: the central
+    // policy answers the tenancy 404 for a company a platform admin cannot reach, not a 403).
     const refused = await admin.as.post(`/api/companies/${other.company.id}/documents`, {
       name: "Licence",
       category: "other",
       fileName: "licence.pdf",
       fileData: "data:application/pdf;base64,JVBERi0xLjQK",
     });
-    expect(refused.status).toBe(403);
-    expect(refused.body.code).toBe("COMPANY_ACCESS_DENIED");
+    expect(refused.status).toBe(404);
+    expect(refused.body.message).toBe("Company not found");
   });
 
   it("is not available to a non-admin", async () => {

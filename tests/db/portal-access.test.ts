@@ -511,14 +511,6 @@ describe("W4-D customer self-service", () => {
     );
     await readStatus("accepted", "sandbox");
 
-    await h.sql(`UPDATE invoices SET einvoice_provider = 'complyance' WHERE id = $1`, [inv.id]);
-    await h.sql(
-      `UPDATE einvoice_documents SET provider = 'complyance', provider_status = 'final_valid'
-       WHERE invoice_id = $1`,
-      [inv.id]
-    );
-    await readStatus("accepted", "sandbox");
-
     await h.sql(
       `UPDATE einvoice_documents SET validation =
        jsonb_set(
@@ -527,7 +519,8 @@ describe("W4-D customer self-service", () => {
        ) WHERE invoice_id = $1`,
       [inv.id]
     );
-    await readStatus("cleared", "production");
+    // A-Cube reports to the FTA itself, so reporting evidence never promotes the outcome to cleared.
+    await readStatus("accepted", "production");
   });
 });
 

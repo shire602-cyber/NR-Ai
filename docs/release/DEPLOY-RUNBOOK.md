@@ -22,7 +22,7 @@ Ready to verify (Platform unless stated):
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
 - [ ] Migration rehearsal (0089 through 0172) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
-- [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, `COMPLYANCE_*`, Stripe, email) are unset: section 9.
+- [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
 - [ ] Liveness and readiness answer: `curl -s https://<host>/health/live`, `curl -s https://<host>/health/ready` and `curl -s https://<host>/health`.
 - [ ] Railway healthcheck path set to `/health/ready` (there is no `railway.json`, so check Settings > Deploy in the dashboard); with it, a failed boot leaves the previous deployment serving.
@@ -479,7 +479,7 @@ Dockerfile re-exports it as a build ARG. It is `null` on a local build and on a 
 that has no git metadata. If it is `null` after deploy, set `COMMIT_SHA=<full or short sha>` as a service
 variable and redeploy. The smoke test below fails when the SHA does not match, so confirm it first.
 
-Feature variables stay unset until proven (section 9): `EINVOICE_PROVIDER`, `ACUBE_*`, `COMPLYANCE_*`,
+Feature variables stay unset until proven (section 9): `EINVOICE_PROVIDER`, `ACUBE_*`,
 `EINVOICE_INBOUND_WEBHOOK_SECRET`, Stripe keys, email provider. Unset any `ZATCA_*` variables: Saudi ZATCA was removed in STEP2 and
 nothing reads them any more.
 
@@ -610,18 +610,13 @@ safe to re-run, no data rewrite, no lock beyond a brief catalog change. Rehearse
 One provider is active at a time, selected by `EINVOICE_PROVIDER` (unset = e-invoicing off; a
 provider that is selected but not fully configured stays hidden/"Not connected"):
 
-| `EINVOICE_PROVIDER` | Required env                                                                                                                                                                   | Optional env                                                                                                                                                                                                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `acube`             | `ACUBE_ENV` (`sandbox` or `production`), `ACUBE_EMAIL`, `ACUBE_PASSWORD`                                                                                                       | `ACUBE_WEBHOOK_BASE_URL`, `ACUBE_WEBHOOK_TOKEN`, `ACUBE_WEBHOOK_TOKEN_HEADER`, `ACUBE_SIGNATURE_PUBLIC_KEY`, `ACUBE_WEBHOOK_MAX_AGE_SECONDS`, `ACUBE_INVOICE_SUBMIT_PATH`, `ACUBE_CREDIT_NOTE_SUBMIT_PATH`, `ACUBE_TIMEOUT_MS`                                                                           |
-| `complyance`        | `COMPLYANCE_ENV` (`sandbox` or `production`), `COMPLYANCE_API_KEY`, `COMPLYANCE_WEBHOOK_SECRET` (without it the webhook answers 503 and the poll job is the only inbound path) | `COMPLYANCE_BASE_URL`, `COMPLYANCE_SUBMIT_FORMAT` (`gets`/`xml`), `COMPLYANCE_SOURCE_PREFIX`, `COMPLYANCE_SOURCE_VERSION`, `COMPLYANCE_USER_AGENT`, `COMPLYANCE_TIMEOUT_MS`, `COMPLYANCE_POLL_DAYS`, `COMPLYANCE_WEBHOOK_BASE_URL`, `COMPLYANCE_WEBHOOK_ALGORITHM`, `COMPLYANCE_WEBHOOK_MAX_AGE_SECONDS` |
+| `EINVOICE_PROVIDER` | Required env                                                             | Optional env                                                                                                                                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `acube`             | `ACUBE_ENV` (`sandbox` or `production`), `ACUBE_EMAIL`, `ACUBE_PASSWORD` | `ACUBE_WEBHOOK_BASE_URL`, `ACUBE_WEBHOOK_TOKEN`, `ACUBE_WEBHOOK_TOKEN_HEADER`, `ACUBE_SIGNATURE_PUBLIC_KEY`, `ACUBE_WEBHOOK_MAX_AGE_SECONDS`, `ACUBE_INVOICE_SUBMIT_PATH`, `ACUBE_CREDIT_NOTE_SUBMIT_PATH`, `ACUBE_TIMEOUT_MS` |
 
-Keep secrets (`ACUBE_PASSWORD`, `COMPLYANCE_API_KEY`, `COMPLYANCE_WEBHOOK_SECRET`) in the secret store.
-Complyance (MoF register no. 112219) is doc-derived: verify in its sandbox before production (list in
-`docs/einvoicing-complyance.md`); sandbox onboarding needs a real authorised TIN. The Complyance
-webhook is `/api/webhooks/einvoice/complyance` (HMAC signed, raw body); the poll job is
-`einvoice.complyancePoll`. To switch provider: change `EINVOICE_PROVIDER`, restart; existing
+Keep secrets (`ACUBE_PASSWORD`) in the secret store. To switch provider: change `EINVOICE_PROVIDER`, restart;
+existing
 submissions keep their stored provider id and are not migrated.
 
-To remove the provider that was not signed, follow `docs/einvoicing-providers.md` ("Discarding A-Cube"
-or "Discarding Complyance"): delete the listed files, edit the listed registrations, locale keys and
+To remove the provider that was not signed, follow `docs/einvoicing-providers.md` ("Discarding A-Cube"): delete the listed files, edit the listed registrations, locale keys and
 env, and unset that provider's env vars. Migrations stay (0117 is kept either way).

@@ -47,7 +47,6 @@ const countryAndCurrencyOptions = new Map<string, readonly string[]>([
 // server implementation. Public catalog references into Settings are still checked.
 const providerSettingsFiles = new Set([
   "client/src/components/einvoice/AcubeConnectCard.tsx",
-  "client/src/components/einvoice/ComplyanceConnectCard.tsx",
   "client/src/components/einvoice/EInvoicePartnerCard.tsx",
   "client/src/components/einvoice/EInvoiceProviderCard.tsx",
   "client/src/components/einvoice/EInvoicingPartnerCard.tsx",

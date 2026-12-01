@@ -36,6 +36,7 @@ import {
   getCompanyEInvoiceProvider,
 } from "../services/einvoice/providers/company-provider";
 import { providerCallbackUrl } from "../services/einvoice/providers/callback-url";
+import { providerModule } from "../services/einvoice/providers/registry";
 import { recordAudit } from "../services/audit.service";
 import { createLogger } from "../config/logger";
 import { findInvoiceForUser } from "./invoices.routes";
@@ -164,7 +165,9 @@ function providerForSubmission(
       "EINVOICE_RETRY_PROVIDER_CHANGED",
       409,
       undefined,
-      "Restore the original e-invoicing provider connection before retrying this invoice."
+      providerModule(doc?.provider)
+        ? "Restore the original e-invoicing provider connection before retrying this invoice."
+        : "This document was sent through a provider that is no longer available. It needs manual reconciliation: contact support."
     );
   }
   return activeProvider(company.id, submissionProviderPin(invoice, doc));

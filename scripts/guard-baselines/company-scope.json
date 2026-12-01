@@ -1,6 +1,6 @@
 {
   "description": "T-165 ratchet: every route with :companyId or /companies/:id and no recognised company-scope check (shared guard or a verified file-local helper), one entry per route. Baselines may only move down; regenerate with `node scripts/check-company-scope.mjs --update` only after fixing offenders.",
-  "total": 25,
+  "total": 24,
   "files": {
     "server/routes/admin.routes.ts": {
       "PATCH /admin/companies/:companyId": 1
@@ -14,9 +14,6 @@
     },
     "server/routes/einvoice-acube.routes.ts": {
       "POST /api/webhooks/einvoice/acube/:environment/:companyId?": 1
-    },
-    "server/routes/einvoice-complyance.routes.ts": {
-      "POST /api/webhooks/einvoice/complyance/:environment/:companyId?": 1
     },
     "server/routes/einvoice.routes.ts": {
       "POST /api/webhooks/einvoice/:companyId/inbound": 1
