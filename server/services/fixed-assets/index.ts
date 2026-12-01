@@ -147,6 +147,7 @@ export interface AssetRow {
   serial_number: string | null;
   disposal_iso: string | null;
   disposal_amount: string | null;
+  source_bill_line_id?: string | null;
   carrying_rebased?: boolean;
 }
 
@@ -525,10 +526,22 @@ export async function syncBillAssets(
   const ref = args.billNumber || args.billId.slice(0, 8);
   const claimed = new Set<string>();
   const out: string[] = [];
+  const liveLineIds = new Set(args.lines.map((l) => l.billLineId).filter((x): x is string => !!x));
   for (const l of args.entryId ? args.lines : []) {
     if (l.costFils <= 0) continue;
     const name = l.description.slice(0, 255);
-    const prev = existing.find((a) => !claimed.has(a.id) && a.asset_name === name);
+    // T-188: the bill line id is the link (an asset may be renamed after capitalisation); the
+    // name only matches legacy / re-written lines whose link is missing or stale.
+    const prev =
+      (l.billLineId
+        ? existing.find((a) => !claimed.has(a.id) && a.source_bill_line_id === l.billLineId)
+        : undefined) ??
+      existing.find(
+        (a) =>
+          !claimed.has(a.id) &&
+          a.asset_name === name &&
+          (!a.source_bill_line_id || !liveLineIds.has(a.source_bill_line_id))
+      );
     if (prev) {
       claimed.add(prev.id);
       // B2 (NM2): debit notes already posted against the bill keep reducing the asset's cost.
@@ -613,7 +626,7 @@ async function recostedFils(tx: LedgerTx, assetId: string): Promise<number> {
 /**
  * B2 (NM2, IAS 16.16(a) / 16.23): a supplier debit note that credits a fixed-asset cost account
  * of a bill reduces the cost of the asset that bill capitalised, so the register keeps tying to
- * the GL. The credit goes to the bill's asset on that account with the line's name, else the
+ * the GL. The credit goes to the bill's asset on that account linked to the line (by bill line id, name only for legacy rows), else the
  * only one, else is spread over them by cost. Once depreciation has been posted, the reduced
  * carrying amount is depreciated over the remaining useful life (a change in estimate applied
  * prospectively, IAS 8.36-38). A disposed asset, or a credit above the carrying amount, is
@@ -642,11 +655,24 @@ export async function recostBillAssetsForDebitNote(
          WHERE company_id = ${args.companyId} AND source_bill_id = ${args.billId}
          ORDER BY created_at, id FOR UPDATE`
   );
+  // T-188: the credit's description names a bill line; that line's id (not the asset's current
+  // name, which may have been edited) finds the asset through `source_bill_line_id`.
+  const billLines = await q<{ id: string; description: string }>(
+    tx,
+    sql`SELECT bl.id, bl.description FROM bill_line_items bl
+          JOIN vendor_bills vb ON vb.id = bl.bill_id
+         WHERE bl.bill_id = ${args.billId} AND vb.company_id = ${args.companyId}`
+  );
   const touched = new Map<string, number>();
   for (const c of credits) {
     const onAccount = assets.filter((a) => a.cost_account_id === c.accountId);
     if (!onAccount.length) continue;
-    const named = onAccount.find((a) => a.asset_name === c.description.slice(0, 255));
+    const lineIds = new Set(
+      billLines.filter((bl) => bl.description === c.description).map((bl) => bl.id)
+    );
+    const named =
+      onAccount.find((a) => !!a.source_bill_line_id && lineIds.has(a.source_bill_line_id)) ??
+      onAccount.find((a) => a.asset_name === c.description.slice(0, 255));
     const targets = named ? [named] : onAccount;
     const totalCost = targets.reduce((s, a) => s + f(a.purchase_cost), 0);
     let rest = c.creditFils;
