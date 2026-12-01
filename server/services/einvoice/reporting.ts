@@ -9,7 +9,7 @@ import { isB2cCashSale } from "./applicability";
 import { first, parseXml, partyVatTrn, textAt } from "./dom";
 import { PEPPOL_SCHEME_UAE_TIN, tinFromTrn, uaePeppolEndpointIssue } from "./pint-ae-codes";
 import { einvoiceMandateApplies } from "./scope";
-import { deriveInvoiceTracks, reportByDate, reportingRequired } from "./tracks";
+import { deriveInvoiceTracks, estimateReportByDate, reportingRequired } from "./tracks";
 import {
   documentSubmissionSnapshot,
   recordedReportingRequired,
@@ -66,7 +66,7 @@ export function invoiceReportingRequired(
 }
 
 export function invoiceReportingDeadline(invoice: Pick<Invoice, "einvoiceXml" | "date">) {
-  return reportByDate(readReportingSource(invoice.einvoiceXml)?.issueDate ?? invoice.date);
+  return estimateReportByDate(readReportingSource(invoice.einvoiceXml)?.issueDate ?? invoice.date);
 }
 
 export const reportingInvoiceColumns = {
@@ -133,7 +133,11 @@ export function projectReportingObligation(
     invoice.source === "cash_sale" &&
     !invoice.buyerType &&
     einvoiceMandateApplies(company, now);
-  return { required, known: !buyerUnknown, reportBy: required ? reportByDate(invoice.date) : null };
+  return {
+    required,
+    known: !buyerUnknown,
+    reportBy: required ? estimateReportByDate(invoice.date) : null,
+  };
 }
 
 export function projectInvoiceTracks(
@@ -159,6 +163,8 @@ export function projectInvoiceTracks(
       reportingObligationKnown: true,
       isDraft: invoice.status === "draft",
       reportBy: null,
+      reportByIsEstimate: false,
+      estimatePassed: false,
       overdue: false,
     };
   }

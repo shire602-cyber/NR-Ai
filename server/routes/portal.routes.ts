@@ -7,6 +7,7 @@ import { z } from "zod";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { zDate, zMoney, zText, zUuid } from "../../shared/validators/primitives";
 import { recordAudit } from "../services/audit.service";
 import { assertNoServerOwned } from "../http/strict-body";
@@ -217,6 +218,37 @@ const toDate = (iso: string | null | undefined): Date | null =>
 export function registerPortalRoutes(app: Express) {
   registerStatementServices();
 
+  // Runs before strictBody on named-company writes: an unreachable company is a 404 "Company not
+  // found" before any validator answer (400) could tell it apart from a missing one.
+  const requireReachableCompany = asyncHandler(async (req: Request, _res: Response, next) => {
+    await assertCompanyReachable(req.user!, req.params.companyId);
+    next();
+  });
+
+  // By-id writes: look the row up and check reach before strictBody, so another tenant's row and
+  // a missing one answer the same 404 whatever the body is (no existence oracle).
+  const requireReachableTask = asyncHandler(async (req: Request, _res: Response, next) => {
+    const existing = await storage.getComplianceTask(req.params.taskId);
+    if (
+      !existing ||
+      !(await storage.hasCompanyAccess(req.user!.id, existing.companyId, req.user!.firmRole))
+    ) {
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+    }
+    next();
+  });
+
+  const requireReachableArchiveRow = asyncHandler(async (req: Request, _res: Response, next) => {
+    const existing = await storage.getTaxReturnArchiveItem(req.params.id);
+    if (
+      !existing ||
+      !(await storage.hasCompanyAccess(req.user!.id, existing.companyId, req.user!.firmRole))
+    ) {
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+    }
+    next();
+  });
+
   // =====================================
   // CUSTOMER ACTIVITY LOGS (History)
   // =====================================
@@ -226,14 +258,10 @@ export function registerPortalRoutes(app: Express) {
     "/api/companies/:companyId/activity-logs",
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
-      const userId = req.user!.id;
       const { companyId } = req.params;
       const limit = parseInt(req.query.limit as string) || 100;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const logs = await storage.getActivityLogsByCompany(companyId, limit);
       res.json(logs);
@@ -275,11 +303,7 @@ export function registerPortalRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const contactId =
         typeof req.query.contactId === "string" && /^[0-9a-f-]{36}$/i.test(req.query.contactId)
           ? req.query.contactId
@@ -302,10 +326,7 @@ export function registerPortalRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const userId = req.user!.id;
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const jsonBody = (req.body ?? {}) as Record<string, unknown>;
       if (!isMultipart(req) && jsonBody.fileData === undefined) {
         // External link documents (legacy JSON contract, R16-13 validation kept).
@@ -458,10 +479,7 @@ export function registerPortalRoutes(app: Express) {
 
   const statementAccess = async (req: Request) => {
     const { companyId } = req.params;
-    const userId = req.user!.id;
-    if (!(await storage.hasCompanyAccess(userId, companyId))) {
-      throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-    }
+    await assertCompanyReachable(req.user!, companyId);
     return companyId;
   };
 
@@ -503,6 +521,7 @@ export function registerPortalRoutes(app: Express) {
     "/api/companies/:companyId/customer-statements/:contactId/email",
     authMiddleware,
     requireCustomer,
+    requireReachableCompany,
     strictBody(emailStatementBody),
     asyncHandler(async (req: Request, res: Response) => {
       const companyId = await statementAccess(req);
@@ -596,11 +615,7 @@ export function registerPortalRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const returns = await storage.getTaxReturnArchive(companyId);
       res.json(returns);
     })
@@ -611,16 +626,14 @@ export function registerPortalRoutes(app: Express) {
     "/api/companies/:companyId/tax-returns-archive",
     authMiddleware,
     requireCustomer,
+    requireReachableCompany,
     strictBody(createArchiveBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const userId = req.user!.id;
       const body = parsedBody<z.output<typeof createArchiveBody>>(req);
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const taxReturn = await storage.createTaxReturnArchive({
         companyId,
@@ -655,6 +668,7 @@ export function registerPortalRoutes(app: Express) {
     "/api/tax-returns-archive/:id",
     authMiddleware,
     requireCustomer,
+    requireReachableArchiveRow,
     strictBody(updateArchiveBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { id } = req.params;
@@ -663,7 +677,7 @@ export function registerPortalRoutes(app: Express) {
 
       const existing = await storage.getTaxReturnArchiveItem(id);
       if (!existing || !(await storage.hasCompanyAccess(userId, existing.companyId))) {
-        throw new DomainError("TAX_RETURN_NOT_FOUND", 404, undefined, "Tax return not found");
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       const patch: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(body)) {
@@ -684,7 +698,7 @@ export function registerPortalRoutes(app: Express) {
       }
       const updated = await storage.updateTaxReturnArchive(id, existing.companyId, patch as never);
       if (!updated) {
-        throw new DomainError("TAX_RETURN_NOT_FOUND", 404, undefined, "Tax return not found");
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       await recordAudit({
         userId,
@@ -709,7 +723,7 @@ export function registerPortalRoutes(app: Express) {
       const userId = req.user!.id;
       const existing = await storage.getTaxReturnArchiveItem(id);
       if (!existing || !(await storage.hasCompanyAccess(userId, existing.companyId))) {
-        throw new DomainError("TAX_RETURN_NOT_FOUND", 404, undefined, "Tax return not found");
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       await storage.deleteTaxReturnArchive(id, existing.companyId);
       await recordAudit({
@@ -736,11 +750,7 @@ export function registerPortalRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const tasks = await storage.getComplianceTasks(companyId);
       res.json(tasks);
     })
@@ -750,16 +760,14 @@ export function registerPortalRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/compliance-tasks",
     authMiddleware,
+    requireReachableCompany,
     strictBody(createTaskBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const userId = req.user!.id;
       const body = parsedBody<z.output<typeof createTaskBody>>(req);
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       if (body.assignedTo && !(await storage.hasCompanyAccess(body.assignedTo, companyId))) {
         throw new DomainError(
           "ASSIGNEE_NOT_IN_COMPANY",
@@ -804,6 +812,7 @@ export function registerPortalRoutes(app: Express) {
   app.patch(
     "/api/compliance-tasks/:taskId",
     authMiddleware,
+    requireReachableTask,
     strictBody(updateTaskBody, { allowServerOwned: ["status"] }),
     asyncHandler(async (req: Request, res: Response) => {
       const { taskId } = req.params;
@@ -811,14 +820,13 @@ export function registerPortalRoutes(app: Express) {
       const body = parsedBody<z.output<typeof updateTaskBody>>(req);
 
       const existing = await storage.getComplianceTask(taskId);
-      if (!existing) {
-        return res
-          .status(404)
-          .json({ message: "Compliance task not found", code: "COMPLIANCE_TASK_NOT_FOUND" });
-      }
-      const hasAccess = await storage.hasCompanyAccess(userId, existing.companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (
+        !existing ||
+        !(await storage.hasCompanyAccess(userId, existing.companyId, req.user!.firmRole))
+      ) {
+        // The generic by-id 404 the central policy gives a missing row: another tenant's task
+        // is indistinguishable from a missing one (no row-existence oracle).
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const updates: Record<string, unknown> = {};
@@ -846,14 +854,13 @@ export function registerPortalRoutes(app: Express) {
       const { taskId } = req.params;
       const userId = req.user!.id;
       const existing = await storage.getComplianceTask(taskId);
-      if (!existing) {
-        return res
-          .status(404)
-          .json({ message: "Compliance task not found", code: "COMPLIANCE_TASK_NOT_FOUND" });
-      }
-      const hasAccess = await storage.hasCompanyAccess(userId, existing.companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      if (
+        !existing ||
+        !(await storage.hasCompanyAccess(userId, existing.companyId, req.user!.firmRole))
+      ) {
+        // The generic by-id 404 the central policy gives a missing row: another tenant's task
+        // is indistinguishable from a missing one (no row-existence oracle).
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       await storage.deleteComplianceTask(taskId);
       res.json({ success: true });
@@ -870,11 +877,7 @@ export function registerPortalRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const all = await storage.getMessages(companyId);
       const contactId = typeof req.query.contactId === "string" ? req.query.contactId : null;
       res.json(contactId ? all.filter((m) => m.contactId === contactId) : all);
@@ -885,16 +888,14 @@ export function registerPortalRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/messages",
     authMiddleware,
+    requireReachableCompany,
     strictBody(createMessageBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const userId = req.user!.id;
       const body = parsedBody<z.output<typeof createMessageBody>>(req);
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       // A recipient must be someone who can see this company's messages (R16-13).
       if (body.recipientId && !(await storage.hasCompanyAccess(body.recipientId, companyId))) {
         throw new DomainError(

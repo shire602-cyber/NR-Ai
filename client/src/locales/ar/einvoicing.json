@@ -184,6 +184,7 @@
   "einvoicing.err_unknown": "لم يذكر مزود الخدمة سببًا.",
   "einvoicing.err_EINVOICE_PROVIDER_NOT_CONFIGURED": "لا يوجد مزود خدمة فوترة إلكترونية متصل، لذلك لم يُرسل شيء.",
   "einvoicing.err_EINVOICE_RETRY_PROVIDER_CHANGED": "أعد الاتصال بمزوّد الفوترة الإلكترونية الأصلي قبل محاولة إرسال هذه الفاتورة مرة أخرى.",
+  "einvoicing.err_EINVOICE_PROVIDER_REMOVED": "جرت محاولة إرسال هذا المستند عبر مزوّد فوترة إلكترونية لم يعد مدعومًا. يلزم تسويته يدويًا أو التواصل مع الدعم.",
   "einvoicing.err_EINVOICE_LEGAL_ENTITY_NOT_ACTIVE": "اربط هذه الشركة بمزود خدمة الفوترة الإلكترونية في منصة إمارات تاكس قبل الإرسال.",
   "einvoicing.err_EINVOICE_LEGAL_ENTITY_DELINKED": "لم يعد مزود خدمة الفوترة الإلكترونية مرتبطًا بهذه الشركة في منصة إمارات تاكس. أعد الربط للإرسال.",
   "einvoicing.err_EINVOICE_BUYER_ENDPOINT_MISMATCH": "يجب أن يطابق عنوان المشتري على شبكة Peppol بالمخطط 0235 أول 10 أرقام من رقم تسجيله الضريبي.",

@@ -92,7 +92,7 @@ import {
   legacyFromProviderTracks,
   projectEInvoiceLegacyStatus,
   isUnregisteredProvider,
-  NEW_DOCUMENT_REQUIRED_CODES,
+  requiresNewDocument,
   reportingFromEvidence,
   storedReportingEvidence,
   type DeliveryStatus,
@@ -318,7 +318,7 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
     const definitiveAcubeRefusal =
       canRetryOriginalRejectedNumber(fresh, existing) || stoppedUnsentRetry;
     const verifiedEmailRequired = definitiveAcubeRefusal;
-    if (NEW_DOCUMENT_REQUIRED_CODES.has(existing?.lastErrorCode ?? "")) {
+    if (requiresNewDocument(existing)) {
       return {
         ok: false,
         status: 409,
@@ -385,7 +385,7 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
         original?.environment !== provider.environment ||
         (providerRequiresLegalEntity(provider) && company.einvoicePartner !== provider.name))
     ) {
-      return retryProviderChanged();
+      return retryProviderChanged(existing?.provider);
     }
     if (providerRequiresLegalEntity(provider) && company.einvoicePartner !== provider.name) {
       return {
@@ -423,7 +423,7 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
         (entity?.legalEntityId ?? null) !== original?.legalEntityId ||
         entitySourceField(entity, "sourceName") !== original?.sourceName)
     )
-      return retryProviderChanged();
+      return retryProviderChanged(existing?.provider);
     const scope =
       (await provider.getSubmissionScope?.(company.id, providerContext(entity))) ?? null;
     if (
@@ -431,7 +431,7 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
       provider.getSubmissionScope &&
       (!original?.scope || original.scope !== scope)
     ) {
-      return retryProviderChanged();
+      return retryProviderChanged(existing?.provider);
     }
     if (provider.getSubmissionScope && !scope) {
       return {
@@ -596,7 +596,16 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
   });
 }
 
-function retryProviderChanged(): SubmitErr {
+function retryProviderChanged(originalProvider?: string | null): SubmitErr {
+  if (isUnregisteredProvider(originalProvider)) {
+    return {
+      ok: false,
+      status: 409,
+      code: "EINVOICE_PROVIDER_REMOVED",
+      message:
+        "A submission of this document was attempted through an e-invoicing provider that is no longer supported. It needs manual reconciliation: contact support.",
+    };
+  }
   return {
     ok: false,
     status: 409,

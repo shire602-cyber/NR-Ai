@@ -914,7 +914,7 @@ describe("Durable UAE e-invoice submission queue", () => {
         {}
       );
       expect(response.status, response.text).toBe(409);
-      expect(response.body.code).toBe("EINVOICE_RETRY_PROVIDER_CHANGED");
+      expect(response.body.code).toBe("EINVOICE_PROVIDER_REMOVED");
     }
     const direct = await enqueueEInvoiceSubmission({
       ...args,
@@ -924,7 +924,7 @@ describe("Durable UAE e-invoice submission queue", () => {
     expect(direct).toMatchObject({
       ok: false,
       status: 409,
-      code: "EINVOICE_RETRY_PROVIDER_CHANGED",
+      code: "EINVOICE_PROVIDER_REMOVED",
     });
     expect(replacementAttempts).toBe(0);
     expect(await storedDocument(args.invoice.id)).toMatchObject({

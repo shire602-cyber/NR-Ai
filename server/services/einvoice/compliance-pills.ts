@@ -20,7 +20,10 @@ import { projectInvoiceTracks, reportingBuyerContact, reportingInvoiceColumns } 
 
 export interface CompliancePill {
   invoiceId: string;
+  /** An estimate (calendar days), not a statutory deadline. */
   reportBy: string | null;
+  reportByIsEstimate: boolean;
+  estimatePassed: boolean;
   overdue: boolean;
   reportingRequired: boolean;
   reportingObligationKnown: boolean;
@@ -143,6 +146,8 @@ export async function listCompliancePills(
     items.push({
       invoiceId: invoice.id,
       reportBy: t.reportBy,
+      reportByIsEstimate: t.reportByIsEstimate,
+      estimatePassed: t.estimatePassed,
       overdue: t.overdue,
       reportingRequired: t.reportingRequired,
       reportingObligationKnown: t.reportingObligationKnown,

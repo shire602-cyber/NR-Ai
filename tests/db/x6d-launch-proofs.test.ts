@@ -228,6 +228,7 @@ describe("X6d invoice-list compliance pills", () => {
     expect(row.reporting).toBe("pending");
     expect(row.delivery).toBe("draft");
     expect(row.reportBy).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(row.reportByIsEstimate).toBe(true);
     expect(row.overdue).toBe(false);
   });
 

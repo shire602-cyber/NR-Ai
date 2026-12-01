@@ -201,5 +201,6 @@ Detail: [docs/testing-runtime.md](docs/testing-runtime.md).
   (0054 neutralised; opt-in `scripts/ops/platform-owner.ts`), [docs/release/SUPERSEDED-PRS.md](docs/release/SUPERSEDED-PRS.md).
 - [docs/einvoicing-providers.md](docs/einvoicing-providers.md): the accredited e-invoicing provider
   (A-Cube only), `EINVOICE_PROVIDER` and the files to delete if it is ever replaced.
+- [docs/einvoicing-pint-ae-1.0.5.md](docs/einvoicing-pint-ae-1.0.5.md): PINT AE 1.0.5 rule delta, artefact URLs.
 - Other: `docs/corporate-tax-rules.md`, `docs/faf-export.md`, `docs/payroll-legal-parameters.md`,
   `docs/api/`, `server/reporting/README`, `server/ledger/README`, `server/services/fx/README.md`.
