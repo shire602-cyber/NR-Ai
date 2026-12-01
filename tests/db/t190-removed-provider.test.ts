@@ -6,7 +6,7 @@ import { dubaiToday } from "../helpers/dates";
 const h = useHarness();
 
 /** A realistic final-invalid rejection: the number is proven used at the provider. */
-type FinalOpts = { messageId: boolean; creditNote?: boolean };
+type FinalOpts = { messageId: boolean; creditNote?: boolean; correctionUncertain?: boolean };
 const XML = "<Invoice>t190</Invoice>";
 const XML_HASH = createHash("sha256").update(XML).digest("hex");
 
@@ -66,6 +66,7 @@ async function seed(partner: string | null, errorCode: string | null, final?: Fi
           environment: "production",
           providerAttempted: true,
           operationId: "op-1",
+          ...(final?.correctionUncertain ? { correctionUncertain: true } : {}),
           environmentVerifiedAt: "2026-01-01T00:00:00.000Z",
         },
       },
@@ -101,6 +102,16 @@ it("does not advise a credit note for a credit note document", async () => {
   const { tenant, invoiceId } = await seed(null, "COMPLYANCE_FINAL_INVALID", {
     messageId: true,
     creditNote: true,
+  });
+  const status = await tenant.as.get(`/api/invoices/${invoiceId}/einvoice/status`);
+  expect(status.status, status.text).toBe(200);
+  expect(status.body.rejection).toMatchObject({ creditNoteRequired: false });
+});
+
+it("does not advise a credit note while a correction of the document is unverified", async () => {
+  const { tenant, invoiceId } = await seed(null, "COMPLYANCE_FINAL_INVALID", {
+    messageId: true,
+    correctionUncertain: true,
   });
   const status = await tenant.as.get(`/api/invoices/${invoiceId}/einvoice/status`);
   expect(status.status, status.text).toBe(200);

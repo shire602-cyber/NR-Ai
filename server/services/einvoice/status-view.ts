@@ -301,6 +301,10 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
     !!doc?.providerMessageId &&
     doc.providerMessageId === invoice.einvoiceProviderMessageId &&
     providerStatus === "final_invalid" &&
+    !(
+      submission?.correctionUncertain &&
+      (!doc.xmlHash || doc.xmlHash !== submission.correctionCandidateHash)
+    ) &&
     !!(submission?.scope || submission?.environmentVerifiedAt) &&
     !!invoice.einvoiceXml &&
     !!doc.xmlHash &&
