@@ -219,6 +219,20 @@ async function createAssetRecord(
   });
 }
 
+/** Fields that may be edited in a locked period. Allowlist: new fields default to refused. */
+export const LOCK_SAFE_ASSET_FIELDS: readonly string[] = [
+  "assetName",
+  "assetNameAr",
+  "location",
+  "serialNumber",
+  "notes",
+];
+
+export function isDescriptiveOnlyUpdate(body: Record<string, unknown>): boolean {
+  const keys = Object.keys(body);
+  return keys.length > 0 && keys.every((k) => LOCK_SAFE_ASSET_FIELDS.includes(k));
+}
+
 export function registerFixedAssetRoutes(app: Express) {
   // WQ3 (9.11): the scheduled monthly depreciation (job registry; listed under Automations).
   registerFixedAssetJobs();
@@ -610,6 +624,28 @@ export function registerFixedAssetRoutes(app: Express) {
       const out = await withLedgerTx(async (tx) => {
         await lockDraftPeriod(tx, companyId);
         const a = await loadAsset(tx, req.params.id, { lock: true, companyId });
+        // T-186: a payload of descriptive fields only (allowlist) cannot touch the ledger,
+        // depreciation, VAT or reports, so it skips the period lock and takes a narrow UPDATE
+        // that writes only those columns (no category, life, status or NBV recompute). Any
+        // other key, even alongside allowlisted ones, keeps the full check and the whole
+        // request is refused.
+        if (isDescriptiveOnlyUpdate(body)) {
+          await tx.execute(
+            sql`UPDATE fixed_assets SET
+                  asset_name = COALESCE(${body.assetName ?? null}, asset_name),
+                  asset_name_ar = COALESCE(${body.assetNameAr ?? null}, asset_name_ar),
+                  location = COALESCE(${body.location ?? null}, location),
+                  serial_number = COALESCE(${body.serialNumber ?? null}, serial_number),
+                  notes = COALESCE(${body.notes ?? null}, notes)
+                WHERE id = ${a.id}`
+          );
+          await recordEvent(tx, a, {
+            type: "updated",
+            details: { fields: Object.keys(body) },
+            actorId: req.user!.id,
+          });
+          return (await q(tx, sql`SELECT * FROM fixed_assets WHERE id = ${a.id}`))[0];
+        }
         await assertPeriodNotLocked(companyId, a.purchase_iso, tx);
         if (body.purchaseDate) await assertPeriodNotLocked(companyId, body.purchaseDate, tx);
         const onGl = !!a.capitalization_entry_id || !a.needs_capitalization_je;
