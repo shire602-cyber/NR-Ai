@@ -170,10 +170,8 @@ describe.each(["enforce", "report"] as const)("T-191 RBAC_ENFORCE=%s", (mode) =>
   describe.each<Actor>(["firm_admin", "platform_admin"])("%s stranger", (kind) => {
     it("answers a foreign existing target exactly like a missing one", async () => {
       process.env.RBAC_ENFORCE = mode;
-      const owner = await h.createTenant({
-        planId: "enterprise",
-        companyColumns: { company_type: "client" },
-      });
+      // A plain customer company: no firm link, so an unreachable actor gets the tenancy 404.
+      const owner = await h.createTenant({ planId: "enterprise" });
       const stranger = await makeStranger(kind);
       const rows = await seedRows(owner);
 
@@ -182,8 +180,8 @@ describe.each(["enforce", "report"] as const)("T-191 RBAC_ENFORCE=%s", (mode) =>
         const foreign = await stranger.as[c.method](c.path(rows[c.row]), c.body);
         expect(foreign.text).not.toContain(owner.company.id);
         if (mode === "report") {
-          // Report mode logs and lets the request through: never a 403.
-          expect(foreign.status, `${c.label} foreign: ${foreign.text}`).not.toBe(403);
+          // Report mode logs and lets the request through to route validation: not the central 404.
+          expect(foreign.status, `${c.label} foreign: ${foreign.text}`).toBe(400);
           continue;
         }
         const expected = c.row === "company" ? "Company not found" : "Not found";
@@ -195,6 +193,43 @@ describe.each(["enforce", "report"] as const)("T-191 RBAC_ENFORCE=%s", (mode) =>
         expect(foreign.text).not.toContain(rows[c.row]);
       }
     });
+  });
+
+  it("an unassigned firm_admin on an NR client company keeps the firm-linked 403 on named paths", async () => {
+    process.env.RBAC_ENFORCE = mode;
+    const owner = await h.createTenant({
+      planId: "enterprise",
+      companyColumns: { company_type: "client" },
+    });
+    const stranger = await makeStranger("firm_admin");
+    const rows = await seedRows(owner);
+    for (const c of CALLS) {
+      const r = await stranger.as[c.method](c.path(rows[c.row]), c.body);
+      if (mode === "report") {
+        expect(r.status, `${c.label}: ${r.text}`).toBe(400);
+      } else if (c.row === "company") {
+        expect(r.status, `${c.label}: ${r.text}`).toBe(403);
+        expect(r.body.code).toBe("COMPANY_ACCESS_DENIED");
+      } else {
+        expect(r.status, `${c.label}: ${r.text}`).toBe(404);
+        expect(r.body.message).toBe("Not found");
+      }
+    }
+  });
+
+  it("a non-member platform admin still reaches the team and e-invoicing guards", async () => {
+    process.env.RBAC_ENFORCE = mode;
+    const owner = await h.createTenant({ planId: "enterprise" });
+    const admin = await makeStranger("platform_admin");
+    const provider = await admin.as.get(`/api/companies/${owner.company.id}/einvoicing/provider`);
+    expect(provider.status, provider.text).toBe(200);
+    // A team write is answered by scopedCompanyPermissionFailure (platform admin reach), not 404.
+    const invitee = await h.createTenant();
+    const invite = await admin.as.post(`/api/companies/${owner.company.id}/team/invite`, {
+      email: invitee.email,
+      role: "viewer",
+    });
+    expect(invite.status, invite.text).toBeLessThan(300);
   });
 
   it("the owner and an assigned firm_admin keep their normal answer", async () => {

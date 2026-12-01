@@ -390,6 +390,19 @@ function matchSegments(pattern: string[], segs: string[]): boolean {
   return i === segs.length;
 }
 
+/** Routes whose own guard (requireScopedCompanyPermission, team ownership) decides platform-admin reach. */
+const SCOPED_PERMISSION_FAMILIES: string[][] = [
+  ["companies", "*", "team", "**"],
+  ["companies", "*", "einvoicing", "**"],
+  ["companies", "*", "einvoice", "**"],
+  ["invoices", "*", "einvoice", "**"],
+];
+
+function isScopedPermissionFamily(path: string): boolean {
+  const segs = splitPath(path);
+  return SCOPED_PERMISSION_FAMILIES.some((p) => matchSegments(p, segs));
+}
+
 function methodMatches(spec: MethodSpec, method: string): boolean {
   if (spec === "*") return true;
   if (spec === "READ") return READ_METHODS.has(method);
@@ -743,6 +756,15 @@ export async function companyRolePolicy(
       // Bypass actors skip the role check, not tenancy. A company they cannot reach (a missing
       // row or company, or another tenant's) answers the same 404 here, before body validators
       // (strictBody) or requireCustomer can tell an existing foreign row from a missing one.
+      // Platform admins without a firm role keep their deliberate reach on the scoped-permission
+      // families (team, e-invoicing): requireScopedCompanyPermission / team ownership answer there.
+      if (
+        user.isAdmin === true &&
+        !isFirmRole(user.firmRole) &&
+        isScopedPermissionFamily(req.path)
+      ) {
+        return next();
+      }
       if (!(await storage.hasCompanyAccess(user.id, resolved.companyId, user.firmRole))) {
         if (mode === "report") {
           log.warn(
@@ -751,12 +773,11 @@ export async function companyRolePolicy(
           );
           return next();
         }
-        throw new DomainError(
-          "NOT_FOUND",
-          404,
-          undefined,
-          resolved.source === "row" ? "Not found" : "Company not found"
-        );
+        if (resolved.source === "row")
+          throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+        // Named company: a firm-linked actor keeps the 403, anyone else the 404 (denyNonMember).
+        await denyNonMember(res, user, resolved.companyId, { companyId: resolved.companyId });
+        return;
       }
       return next();
     }
