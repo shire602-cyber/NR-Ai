@@ -10,6 +10,7 @@ import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
 import { createLogger } from "../config/logger";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { BANK_RECONCILIATION_COPY } from "../../shared/bank-reconciliation-copy";
 import { manualBankConnectionBody } from "../../shared/validators/banking";
 import {
@@ -36,8 +37,7 @@ function userId(req: Request): string {
 }
 
 async function assertAccess(req: Request, companyId: string): Promise<void> {
-  if (!(await storage.hasCompanyAccess(userId(req), companyId)))
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 /** Tenant-scoped connection lookup: another company's id answers 404. */
