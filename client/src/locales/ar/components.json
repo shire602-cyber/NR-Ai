@@ -127,6 +127,7 @@
   "components.vwExport": "تصدير Excel",
   "components.vwExporting": "جارٍ التصدير…",
   "components.vwGenerateReturn": "إنشاء إقرار الضريبة",
+  "components.vwGenerateNeedsTaxSubmit": "إنشاء إقرار ضريبة القيمة المضافة يتطلب صلاحية تقديم الإقرارات الضريبية. اطلب ذلك من المحاسب أو المالك.",
   "components.vwCreateOpen": "إنشاء أو فتح",
   "components.vwOpening": "جارٍ الفتح…",
   "components.vwGridHint": "أضف الصفوف هنا أو الصقها من Excel. تُحتسب الصفوف المعتمدة في إجماليات إقرار 201، وتنتظر الصفوف المسودة المراجعة.",

@@ -47,6 +47,7 @@
   "compliance.vatFilingInputVat": "المدخلات",
   "compliance.vatFilingReviewReturn": "عرض الإقرار",
   "compliance.vatFilingGenerateReturn": "احتساب الإقرار",
+  "compliance.vatGenerateNeedsTaxSubmit": "إنشاء إقرار ضريبة القيمة المضافة يتطلب صلاحية تقديم الإقرارات الضريبية. اطلب ذلك من المحاسب أو المالك.",
   "compliance.vatFilingViewProof": "أدلة التدقيق",
   "compliance.vatFilingFilingDeadline": "آخر موعد للتقديم",
   "compliance.vatFilingDueToday": "مستحق اليوم",
