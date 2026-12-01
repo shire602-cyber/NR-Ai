@@ -470,3 +470,19 @@ export type EInvoiceErrorCode = (typeof EINVOICE_ERROR_CODES)[number];
 
 /** Outcomes after which the same document number can never be sent again. A-Cube has none. */
 export const NEW_DOCUMENT_REQUIRED_CODES: ReadonlySet<string> = new Set<string>();
+
+/**
+ * Final-invalid outcomes of a provider no longer in the build (legacy rows, e.g.
+ * COMPLYANCE_FINAL_INVALID) used the document number up: it needs a credit note and a new invoice.
+ */
+const LEGACY_FINAL_INVALID = /_FINAL_INVALID$/;
+
+export function requiresNewDocument(
+  doc: { provider?: string | null; lastErrorCode?: string | null } | null | undefined
+): boolean {
+  const code = doc?.lastErrorCode ?? "";
+  return (
+    NEW_DOCUMENT_REQUIRED_CODES.has(code) ||
+    (isUnregisteredProvider(doc?.provider) && LEGACY_FINAL_INVALID.test(code))
+  );
+}
