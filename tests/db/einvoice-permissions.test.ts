@@ -301,13 +301,13 @@ describe("Company-scoped e-invoicing permissions", () => {
       const response = await submit();
       expect(response.status, response.text).toBe(independentMembership ? 503 : 404);
       expect(response.body.code).toBe(
-        independentMembership ? "EINVOICE_PROVIDER_NOT_CONFIGURED" : "INVOICE_NOT_FOUND"
+        independentMembership ? "EINVOICE_PROVIDER_NOT_CONFIGURED" : "NOT_FOUND"
       );
       if (!independentMembership) {
         await h.sql("UPDATE users SET is_admin = true WHERE id = $1", [staff.user.id]);
         const dualRole = await submit();
         expect(dualRole.status, dualRole.text).toBe(404);
-        expect(dualRole.body.code).toBe("INVOICE_NOT_FOUND");
+        expect(dualRole.body.code).toBe("NOT_FOUND");
       }
     }
   );
@@ -334,7 +334,7 @@ describe("Company-scoped e-invoicing permissions", () => {
     expect(suspended.status, suspended.text).toBe(200);
     const response = await staff.as.post(`/api/invoices/${invoiceId}/einvoice/submit`, {});
     expect(response.status, response.text).toBe(404);
-    expect(response.body.code).toBe("INVOICE_NOT_FOUND");
+    expect(response.body.code).toBe("NOT_FOUND");
   });
 
   it("rejects a stale external grant after staff and client move to the NR firm", async () => {
