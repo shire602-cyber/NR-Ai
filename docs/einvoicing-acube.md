@@ -41,8 +41,9 @@ recipient's MLS yields `accepted` or `rejected` and can arrive before the receip
 
 - Reporting is required for B2B/B2G invoices (buyer TRN present) unless the company scope is
   `none`; B2C invoices are `not_required`.
-- **Report-by date** = invoice date + `EINVOICE_REPORT_WINDOW_DAYS` (default 14). ASSUMPTION: the
-  14-day window must be confirmed against the FTA's published procedure before it is relied on.
+- **Report-by estimate** = invoice date + `EINVOICE_REPORT_WINDOW_DAYS` calendar days (default 14).
+  It is an estimate only, not the statutory rule (14 business days from the transaction date,
+  Ministerial Decision 197/2026 Art 6(5)); it never makes an invoice overdue.
 - A-Cube retries its `sending_failed` and `delivery_failed` attempts. The app keeps polling the
   existing document. An uncertain submission is reconciled using the original source XML.
 

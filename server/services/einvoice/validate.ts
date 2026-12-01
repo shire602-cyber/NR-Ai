@@ -3,7 +3,7 @@
  *
  *   1. UBL 2.1 XSD           xmllint-wasm against the vendored OASIS schemas
  *   2. PINT AE schematron    saxon-js running the official OpenPeppol PINT AE
- *                            2026.5 rules (pre-compiled SEF)
+ *                            2026.11 rules (pre-compiled SEF)
  *   3. PINT AE rule list     server/services/einvoice/pint-ae-rules.ts
  *
  * Layers 1-2 need the vendored artefacts (server/assets/einvoice/ or
@@ -30,7 +30,8 @@ export interface EInvoiceValidationResult {
   checkedAt: string;
 }
 
-export const PINT_AE_SCHEMATRON_VERSION = "2026.5";
+import { PINT_AE_SCHEMATRON_VERSION } from "./schematron-version";
+export { PINT_AE_SCHEMATRON_VERSION };
 const SCHEMATRON_FILES = [
   "PINT-UBL-validation-preprocessed.sef.json",
   "PINT-jurisdiction-aligned-rules.sef.json",

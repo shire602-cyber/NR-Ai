@@ -385,7 +385,12 @@ function matchSegments(pattern: string[], segs: string[]): boolean {
   return i === segs.length;
 }
 
-/** Routes whose own guard (requireScopedCompanyPermission, team ownership) decides platform-admin reach. */
+/**
+ * Routes whose own guard (requireScopedCompanyPermission, team ownership) decides reach. The
+ * central check skips these families for every bypass actor (platform admin, NR firm staff), so
+ * each route's own guard must run before body validation (strictBody): an invalid body must not
+ * answer differently for a company the caller cannot reach than for a missing one.
+ */
 const SCOPED_PERMISSION_FAMILIES: string[][] = [
   ["companies", "*", "team", "**"],
   ["companies", "*", "einvoicing", "**"],

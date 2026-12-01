@@ -73,8 +73,8 @@ const copies = {
     sent: "Sending",
     handedToAcube: "Handed to A-Cube",
     reportingUnconfirmed: "Confirmation unavailable",
-    reportBy: /Report by|Report-by date/,
-    reportByOrOverdue: /Report by|Report overdue/,
+    reportBy: /Report by|Report-by date|Estimated report-by/,
+    reportByOrOverdue: /Report by|Report overdue|Estimated report-by/,
     recipientReceived: "Received by the buyer’s provider",
     accepted: "Accepted by the buyer’s provider",
     rejected: "Rejected",
@@ -113,8 +113,10 @@ const copies = {
     sent: "قيد الإرسال",
     handedToAcube: "سُلّمت إلى A-Cube",
     reportingUnconfirmed: "التأكيد غير متاح",
-    reportBy: /يجب الإبلاغ قبل|انقضى موعد الإبلاغ/,
-    reportByOrOverdue: /يجب الإبلاغ قبل|انقضى موعد الإبلاغ|الإبلاغ متأخر/,
+    reportBy:
+      /يجب الإبلاغ قبل|انقضى موعد الإبلاغ|تاريخ الإبلاغ التقديري|انقضى تاريخ الإبلاغ التقديري/,
+    reportByOrOverdue:
+      /يجب الإبلاغ قبل|انقضى موعد الإبلاغ|الإبلاغ متأخر|تاريخ الإبلاغ التقديري|انقضى تاريخ الإبلاغ التقديري/,
     recipientReceived: "استلمها مزود خدمة المشتري",
     accepted: "قبلها مزود خدمة المشتري",
     rejected: "مرفوضة",

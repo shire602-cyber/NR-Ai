@@ -456,17 +456,24 @@ describe("F16: no FTA report-by deadline before the mandate applies", () => {
     });
   });
 
-  it("opted-in company (explicit go-live reached) gets a report-by and overdue flag", async () => {
+  it("opted-in company (explicit go-live reached) gets a report-by estimate, not an overdue flag", async () => {
     process.env.EINVOICE_PROVIDER = "http";
     const t = await h.createTenant({ companyColumns: SELLER_COLUMNS });
     const inv = await oldInvoice(t);
     await t.as.post(`/api/invoices/${inv.id}/generate-einvoice`, {});
     const s = await statusOf(t, inv.id);
-    expect(s.tracks.reporting).toMatchObject({ required: true, status: "pending", overdue: true });
+    // T-197a: the stored report-by is a calendar-day estimate; a passed estimate is not overdue.
+    expect(s.tracks.reporting).toMatchObject({
+      required: true,
+      status: "pending",
+      reportByIsEstimate: true,
+      estimatePassed: true,
+      overdue: false,
+    });
     expect(s.tracks.reporting.reportBy).toBe("2026-01-15");
   });
 
-  it("post-go-live band company gets a deadline; a draft never reads overdue", async () => {
+  it("post-go-live band company gets an estimate; a draft has none and nothing reads overdue", async () => {
     process.env.EINVOICE_PROVIDER = "http";
     const t = await h.createTenant({
       companyColumns: { ...SELLER_COLUMNS, einvoice_go_live_date: null },
@@ -475,7 +482,12 @@ describe("F16: no FTA report-by deadline before the mandate applies", () => {
     const inv = await oldInvoice(t);
     await t.as.post(`/api/invoices/${inv.id}/generate-einvoice`, {});
     const s = await statusOf(t, inv.id);
-    expect(s.tracks.reporting).toMatchObject({ required: true, overdue: true });
+    // T-197a: estimate passed, but overdue needs a statutory date (none exists yet).
+    expect(s.tracks.reporting).toMatchObject({
+      required: true,
+      estimatePassed: true,
+      overdue: false,
+    });
 
     await h.sql(`UPDATE invoices SET status = 'draft' WHERE id = $1`, [inv.id]);
     const d = await statusOf(t, inv.id);

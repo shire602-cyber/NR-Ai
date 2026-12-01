@@ -7,12 +7,12 @@
 //
 // Layers (same as server/services/einvoice/validate.ts):
 //   1. UBL 2.1 XSD            xmllint-wasm, server/assets/einvoice/xsd/ubl-2.1
-//   2. PINT AE schematron     saxon-js, server/assets/einvoice/schematron/2026.5/*.sef.json
+//   2. PINT AE schematron     saxon-js, server/assets/einvoice/schematron/2026.11/*.sef.json
 //                             (skipped with a notice when the files are absent)
 //   3. PINT AE rule list      server/services/einvoice/pint-ae-rules.ts (via tsx)
 //
 // Artefact provenance (server/assets/einvoice/NOTICE): OASIS UBL 2.1 schemas
-// (via phax/ph-ubl, imports restored), OpenPeppol PINT AE 2026.5 schematron
+// (via phax/ph-ubl, imports restored), OpenPeppol PINT AE 2026.11 schematron
 // (Apache-2.0, via phax/phive-rules), compiled to SEF with Saxonica xslt3.
 // Exit code 1 when any document has an error.
 
@@ -25,7 +25,13 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const artefacts =
   process.env.EINVOICE_ARTEFACTS_DIR || path.join(root, "server", "assets", "einvoice");
 const xsdDir = path.join(artefacts, "xsd", "ubl-2.1");
-const schDir = path.join(artefacts, "schematron", "2026.5");
+// The version lives in one TS constant (server/services/einvoice/schematron-version.ts).
+const { register: registerTsx } = await import("tsx/esm/api");
+registerTsx();
+const { PINT_AE_SCHEMATRON_VERSION } = await import(
+  pathToFileURL(path.join(root, "server/services/einvoice/schematron-version.ts")).href
+);
+const schDir = path.join(artefacts, "schematron", PINT_AE_SCHEMATRON_VERSION);
 const SCH = ["PINT-UBL-validation-preprocessed", "PINT-jurisdiction-aligned-rules"];
 
 function compile() {

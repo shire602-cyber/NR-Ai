@@ -25,13 +25,16 @@ describe("X6d compliance tracks (shared by status view and list pills)", () => {
     doc: null,
     obligation: { required: true, known: true, reportBy: "2026-03-15" },
   };
-  it("gives a report-by date and marks it overdue once past", () => {
+  it("gives a report-by estimate; once past it is estimatePassed, never overdue", () => {
     const early = deriveInvoiceTracks({ ...base, now: new Date("2026-03-05") });
     expect(early.reportBy).toBe("2026-03-15");
     expect(early.overdue).toBe(false);
     expect(early.reporting).toBe("pending");
     const late = deriveInvoiceTracks({ ...base, now: new Date("2026-04-01") });
-    expect(late.overdue).toBe(true);
+    // T-197a: the calendar-day report-by is an estimate; overdue needs a statutory date.
+    expect(late.reportByIsEstimate).toBe(true);
+    expect(late.estimatePassed).toBe(true);
+    expect(late.overdue).toBe(false);
   });
   it("has no deadline for a draft or an unreported-not-required invoice", () => {
     expect(deriveInvoiceTracks({ ...base, invoiceStatus: "draft" }).reportBy).toBeNull();

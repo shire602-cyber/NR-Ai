@@ -218,6 +218,7 @@ export const RCM_GOODS_TYPES = [
   "DL8.48.3.3",
   "DL8.48.8.1",
   "DL8.48.8.2",
+  "DL8.48.8.3",
 ] as const;
 export type RcmGoodsType = (typeof RCM_GOODS_TYPES)[number];
 

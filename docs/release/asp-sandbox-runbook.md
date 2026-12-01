@@ -95,7 +95,7 @@ re-recording, status vocabulary, TDD).
 [`scripts/ops/asp-sandbox-dryrun.ts`](../../scripts/ops/asp-sandbox-dryrun.ts) builds one sample
 PINT AE tax invoice (380, standard-rated, AED). It uses the same generator and data checks as
 production, with seller and buyer EndpointIDs on scheme 0235. It validates the invoice locally
-against the UBL 2.1 XSD, the PINT AE 2026.5 schematron and the rule list. Then it submits it to the
+against the UBL 2.1 XSD, the PINT AE 2026.11 (1.0.5) schematron and the rule list. Then it submits it to the
 **sandbox** of each ASP whose credentials are in the environment.
 
 ```bash

@@ -1,5 +1,5 @@
 import { MAX_UPLOAD_BYTES } from "../../shared/upload-limits";
-import express, { type Express, type Request, type Response } from "express";
+import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { and, eq, inArray } from "drizzle-orm";
 import { storage } from "../storage";
@@ -11,6 +11,7 @@ import {
   requireScopedCompanyPermission,
 } from "../middleware/companyRolePolicy";
 import { strictBody } from "../http/strict-body";
+import type { Permission } from "../../shared/permissions";
 import { scopedGet } from "../tenancy";
 import {
   cashSaleEInvoiceBuyerSchema,
@@ -36,7 +37,6 @@ import {
   getCompanyEInvoiceProvider,
 } from "../services/einvoice/providers/company-provider";
 import { providerCallbackUrl } from "../services/einvoice/providers/callback-url";
-import { providerModule } from "../services/einvoice/providers/registry";
 import { recordAudit } from "../services/audit.service";
 import { createLogger } from "../config/logger";
 import { findInvoiceForUser } from "./invoices.routes";
@@ -100,7 +100,7 @@ import {
 } from "../services/einvoice/reporting";
 import { einvoiceStatusView, projectEInvoiceDocument } from "../services/einvoice/status-view";
 import { applyTracks, recordValidationEvent } from "../services/einvoice/history";
-import { NEW_DOCUMENT_REQUIRED_CODES } from "../services/einvoice/tracks";
+import { isUnregisteredProvider, requiresNewDocument } from "../services/einvoice/tracks";
 import { runProviderEvents, runProviderPoll } from "../services/einvoice/provider-events";
 import {
   LEGAL_ID_TYPES,
@@ -156,28 +156,41 @@ function providerForSubmission(
   }
   if (
     submissionTriedProvider(doc) &&
-    doc?.provider !== company.einvoicePartner &&
+    (isUnregisteredProvider(doc?.provider) || doc?.provider !== company.einvoicePartner) &&
     !invoice.einvoiceProviderMessageId &&
     !doc?.providerMessageId &&
     doc?.deliveryStatus !== "needs_link"
   ) {
+    // A provider removed from the build cannot be "restored": say so, and point to reconciliation.
+    if (isUnregisteredProvider(doc?.provider)) {
+      throw new DomainError(
+        "EINVOICE_PROVIDER_REMOVED",
+        409,
+        undefined,
+        "A submission of this document was attempted through an e-invoicing provider that is no longer supported. It needs manual reconciliation: contact support."
+      );
+    }
     throw new DomainError(
       "EINVOICE_RETRY_PROVIDER_CHANGED",
       409,
       undefined,
-      providerModule(doc?.provider)
-        ? "Restore the original e-invoicing provider connection before retrying this invoice."
-        : "This document was sent through a provider that is no longer available. It needs manual reconciliation: contact support."
+      "Restore the original e-invoicing provider connection before retrying this invoice."
     );
   }
   return activeProvider(company.id, submissionProviderPin(invoice, doc));
 }
 
+function genericNotFound() {
+  return new DomainError("NOT_FOUND", 404, undefined, "Not found");
+}
+
 async function loadInvoiceAndCompany(
   req: Request
 ): Promise<{ invoice: Invoice; company: Company }> {
+  // Missing and unreachable invoices answer the same generic body the central resolver gives a
+  // missing id, so a bypass actor cannot tell the two apart (T-198).
   const invoice = await findInvoiceForUser(userOf(req), req.params.id);
-  if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
+  if (!invoice) throw genericNotFound();
   try {
     // NOT_FOUND mapping below is defence in depth: findInvoiceForUser already checks hasCompanyAccess.
     await assertScopedCompanyPermission(req.user, invoice.companyId, "reports.read");
@@ -186,13 +199,28 @@ async function loadInvoiceAndCompany(
       err instanceof DomainError &&
       (err.code === "COMPANY_ACCESS_DENIED" || err.code === "NOT_FOUND")
     ) {
-      throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
+      throw genericNotFound();
     }
     throw err;
   }
   const company = await storage.getCompany(invoice.companyId);
-  if (!company) throw new DomainError("COMPANY_NOT_FOUND", 404, undefined, "Company not found");
+  if (!company) throw genericNotFound();
   return { invoice, company };
+}
+
+/**
+ * Reachability (and optional permission) guard for the invoice e-invoice routes. It must run
+ * before strictBody: otherwise an invalid body answers 400 for another tenant's invoice while a
+ * valid one answers 404/403, which tells a bypass actor the invoice exists (T-193).
+ */
+function requireInvoiceEInvoiceAccess(permission?: Permission) {
+  return asyncHandler(async (req: Request, _res: Response, next: NextFunction) => {
+    // The central policy skips this family for bypass actors and answers a missing invoice with
+    // the generic NOT_FOUND body; an unreachable existing invoice must answer the same.
+    const { company } = await loadInvoiceAndCompany(req);
+    if (permission) await assertScopedCompanyPermission(req.user, company.id, permission);
+    next();
+  });
 }
 
 // ─── Validators ─────────────────────────────────────────────────────────
@@ -435,7 +463,7 @@ export function registerEInvoiceRoutes(app: Express) {
       const { invoice: owned, company } = await loadInvoiceAndCompany(req);
       const pre = await db.transaction(async (tx) => {
         const invoice = await lockEInvoiceInvoice(company.id, owned.id, tx);
-        if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404);
+        if (!invoice) throw genericNotFound();
         const prior = await getEInvoiceDocument(company.id, invoice.id, tx);
         if (
           ["queued", "submitted", "accepted", "cleared"].includes(invoice.einvoiceStatus ?? "") ||
@@ -584,7 +612,7 @@ export function registerEInvoiceRoutes(app: Express) {
           "Only a rejected or failed e-invoice can be resubmitted."
         );
       }
-      if (NEW_DOCUMENT_REQUIRED_CODES.has(doc?.lastErrorCode ?? "")) {
+      if (requiresNewDocument(doc)) {
         throw new DomainError(
           "EINVOICE_NEW_DOCUMENT_REQUIRED",
           409,
@@ -662,6 +690,7 @@ export function registerEInvoiceRoutes(app: Express) {
     "/api/invoices/:id/einvoice/confirm-environment",
     authMiddleware,
     requireCustomer,
+    requireInvoiceEInvoiceAccess("tax.submit"),
     strictBody(
       z
         .object({
@@ -744,6 +773,7 @@ export function registerEInvoiceRoutes(app: Express) {
     "/api/invoices/:id/einvoice/cancel",
     authMiddleware,
     requireCustomer,
+    requireInvoiceEInvoiceAccess(),
     strictBody(cancelBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { invoice, company } = await loadInvoiceAndCompany(req);
@@ -1028,6 +1058,7 @@ export function registerEInvoiceRoutes(app: Express) {
     "/api/invoices/:id/einvoice/buyer",
     authMiddleware,
     requireCustomer,
+    requireInvoiceEInvoiceAccess("documents.write"),
     strictBody(cashSaleEInvoiceBuyerSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { invoice: owned, company } = await loadInvoiceAndCompany(req);
@@ -1036,7 +1067,7 @@ export function registerEInvoiceRoutes(app: Express) {
       const contactId = body.contactId ?? null;
       await db.transaction(async (tx) => {
         const invoice = await lockEInvoiceInvoice(company.id, owned.id, tx);
-        if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404);
+        if (!invoice) throw genericNotFound();
         const doc = await getEInvoiceDocument(company.id, invoice.id, tx);
         if (!canRemediateCashSaleBuyer(invoice, doc)) {
           throw new DomainError("EINVOICE_BUYER_CHANGE_UNAVAILABLE", 409);
