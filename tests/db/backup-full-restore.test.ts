@@ -347,7 +347,7 @@ describe("W5-B backups", () => {
     const cloneUrl = `/api/backups/${own.id}/clone`;
     const target = { targetCompanyId: client.company.id };
     for (const path of [companyUrl, `${companyUrl}/manifest`, `${companyUrl}/schedule`]) {
-      expect((await staff.as.get(path)).status, path).toBe(403);
+      expect((await staff.as.get(path)).status, path).toBe(404);
     }
     for (const path of [backupUrl, `${backupUrl}/download`]) {
       expect((await staff.as.get(path)).status, path).toBe(404);

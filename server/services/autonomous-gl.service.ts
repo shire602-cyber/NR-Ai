@@ -587,11 +587,18 @@ export async function releaseQueueItem(
  * Run the final UPDATE of a claimed item (exported for the T-067 tests). Every such statement ends with
  * "AND claimed_at = $n::timestamp" bound to the worker's claim token, so a worker whose claim was
  * released by the stale sweeper (and possibly re-claimed by another worker) settles nothing. A lost
- * claim throws: the caller's catch releases (also token-guarded, so a no-op) and reports the error.
+ * claim throws a 409 DomainError (QUEUE_ITEM_CLAIM_LOST): the caller's catch releases (also token-guarded, so a no-op) and reports the error.
  */
 export async function settleClaimed(text: string, params: unknown[]): Promise<void> {
   const res = await pool.query(text, params);
-  if (res.rowCount === 0) throw new Error("AI GL queue claim was lost (released as stale)");
+  if (res.rowCount === 0) {
+    throw new DomainError(
+      "QUEUE_ITEM_CLAIM_LOST",
+      409,
+      undefined,
+      "This item was picked up again by another process; refresh and retry"
+    );
+  }
 }
 
 /** How long a claim may sit in 'processing' before the sweeper treats its worker as dead. */

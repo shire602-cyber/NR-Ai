@@ -144,7 +144,7 @@ describe("T-067 stale AI GL claims", () => {
         WHERE id = $1 AND company_id = $2 AND status = 'processing' AND claimed_at = $3::timestamp`;
     await expect(
       svc.settleClaimed(finalSql, [id, t.company.id, first!.claim_token])
-    ).rejects.toThrow(/claim was lost/);
+    ).rejects.toMatchObject({ code: "QUEUE_ITEM_CLAIM_LOST", statusCode: 409 });
     await svc.releaseQueueItem(id, t.company.id, first!.claim_token);
     const mid = await queueRow(id);
     expect(mid.status).toBe("processing");
@@ -153,5 +153,50 @@ describe("T-067 stale AI GL claims", () => {
     // Worker 2 settles with its own token.
     await svc.settleClaimed(finalSql, [id, t.company.id, second!.claim_token]);
     expect(await queueRow(id)).toMatchObject({ status: "auto_posted", claimed_at: null });
+  });
+
+  it("a human accept whose claim was swept and re-claimed is a 409 and leaves worker 2's claim alone", async () => {
+    const t = await h.createTenant({ name: "T189" });
+    const id = await queueItem(t, "pending_review", null);
+    // The accept claims the row, then posts the entry. The trigger fires inside that posting
+    // transaction and plays "the sweeper released the stale claim and worker 2 re-claimed it":
+    // it moves claimed_at, so the accept's own token no longer matches when it settles.
+    await h.sql(`
+      CREATE OR REPLACE FUNCTION t189_reclaim() RETURNS trigger AS $$
+      BEGIN
+        UPDATE ai_gl_queue SET claimed_at = claimed_at + interval '1 second'
+         WHERE id::text = NEW.source_id::text AND status = 'processing';
+        RETURN NEW;
+      END $$ LANGUAGE plpgsql;
+      CREATE TRIGGER t189_reclaim_trg AFTER INSERT ON journal_entries
+        FOR EACH ROW WHEN (NEW.source = 'ai_gl') EXECUTE FUNCTION t189_reclaim();
+    `);
+    let res;
+    try {
+      res = await t.as.post(`/api/companies/${t.company.id}/ai-gl/queue/${id}/accept`, {});
+    } finally {
+      await h.sql(`DROP TRIGGER IF EXISTS t189_reclaim_trg ON journal_entries`);
+    }
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("QUEUE_ITEM_CLAIM_LOST");
+    // Worker 2's claim is untouched: still processing, claimed_at set, nothing reviewed.
+    const row = await h.sql<{
+      status: string;
+      claimed_at: string | null;
+      reviewed_by: string | null;
+    }>(
+      `SELECT status, claimed_at::text AS claimed_at, reviewed_by FROM ai_gl_queue WHERE id = $1`,
+      [id]
+    );
+    expect(row[0].status).toBe("processing");
+    expect(row[0].claimed_at).not.toBeNull();
+    expect(row[0].reviewed_by).toBeNull();
+    // Exactly one entry exists for the item (the idempotency key stops any second posting).
+    const entries = await h.sql(
+      `SELECT id FROM journal_entries WHERE company_id = $1 AND idempotency_key = $2`,
+      [t.company.id, `ai-gl:${id}`]
+    );
+    expect(entries).toHaveLength(1);
   });
 });
