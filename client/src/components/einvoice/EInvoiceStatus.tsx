@@ -53,6 +53,7 @@ import {
   fieldLabelKey,
   issueTextKey,
   isReportingOnlyFailure,
+  reportByMessageKey,
   reportingLabelKey,
   reportingObligationUnknown,
   reportingOutcomeConfirmed,
@@ -429,12 +430,9 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
         : t["einvoicing.notSentYet"];
   const reportingDeadline =
     reporting.required && reporting.status !== "reported" && reporting.reportBy
-      ? formatMessage(
-          reporting.overdue ? t["einvoicing.reportByPassed"] : t["einvoicing.reportBy"],
-          {
-            date: formatDate(reporting.reportBy, locale),
-          }
-        )
+      ? formatMessage(t[reportByMessageKey(reporting)], {
+          date: formatDate(reporting.reportBy, locale),
+        })
       : null;
   const reportingMeta =
     reporting.status === "reported" && reporting.at

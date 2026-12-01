@@ -99,6 +99,10 @@ export interface EInvoiceStatusView {
       confirmationUnavailable?: boolean;
       mandateApplies?: boolean;
       reportBy: string | null;
+      /** T-197a: the report-by date is an estimate, not a statutory deadline. */
+      reportByIsEstimate?: boolean;
+      /** T-197a: the estimate has passed (neutral; only `overdue` means a statutory miss). */
+      estimatePassed?: boolean;
       overdue: boolean;
     };
   };
@@ -159,6 +163,8 @@ export interface EInvoiceDocumentRow {
 export interface EInvoiceCompliancePill {
   invoiceId: string;
   reportBy: string | null;
+  reportByIsEstimate?: boolean;
+  estimatePassed?: boolean;
   overdue: boolean;
   reportingRequired: boolean;
   reportingObligationKnown?: boolean;
@@ -304,6 +310,25 @@ export const reportingLabelKey = (
     : confirmationUnavailable
       ? "einvoicing.reportingUnconfirmed"
       : `einvoicing.reporting_${status}`;
+
+/**
+ * T-197a/b: which message names the report-by date. Only `overdue` (a statutory date) is an
+ * overdue state; an estimate is labelled as such, and a passed estimate is neutral.
+ */
+export function reportByMessageKey(
+  r: { overdue?: boolean; reportByIsEstimate?: boolean; estimatePassed?: boolean },
+  short = false
+):
+  | "einvoicing.reportBy"
+  | "einvoicing.reportByPassed"
+  | "launchProof.reportOverdueShort"
+  | "einvoicing.reportByEstimated"
+  | "einvoicing.reportByEstimatePassed" {
+  if (r.overdue) return short ? "launchProof.reportOverdueShort" : "einvoicing.reportByPassed";
+  if (r.estimatePassed) return "einvoicing.reportByEstimatePassed";
+  if (r.reportByIsEstimate) return "einvoicing.reportByEstimated";
+  return "einvoicing.reportBy";
+}
 
 export function trackOutcomeLabel(
   t: Record<string, string>,
