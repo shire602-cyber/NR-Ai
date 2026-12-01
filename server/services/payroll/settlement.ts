@@ -56,7 +56,7 @@ async function prepare(companyId: string, body: SettlementRequest): Promise<Prep
     `SELECT * FROM employees WHERE id = $1 AND company_id = $2`,
     [body.employeeId, companyId]
   );
-  if (!employee) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
+  if (!employee) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const join = dayOf(employee.join_date);
   if (!join) {
     throw new DomainError(
@@ -355,7 +355,7 @@ export async function paySettlement(
       [settlementId, companyId],
       tx
     );
-    if (!s) throw new DomainError("SETTLEMENT_NOT_FOUND", 404, undefined, "Settlement not found");
+    if (!s) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
     if (s.status !== "posted") {
       throw new DomainError(
         "SETTLEMENT_NOT_PAYABLE",

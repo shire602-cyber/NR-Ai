@@ -211,7 +211,7 @@ export async function reversePensionPayment(
       [paymentId, companyId],
       tx
     );
-    if (!row) throw new DomainError("PENSION_PAYMENT_NOT_FOUND", 404);
+    if (!row) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
     if (row.status !== "posted") {
       throw new DomainError("PENSION_PAYMENT_REVERSED", 409, { status: row.status });
     }
