@@ -225,6 +225,30 @@ export function registerPortalRoutes(app: Express) {
     next();
   });
 
+  // By-id writes: look the row up and check reach before strictBody, so another tenant's row and
+  // a missing one answer the same 404 whatever the body is (no existence oracle).
+  const requireReachableTask = asyncHandler(async (req: Request, _res: Response, next) => {
+    const existing = await storage.getComplianceTask(req.params.taskId);
+    if (
+      !existing ||
+      !(await storage.hasCompanyAccess(req.user!.id, existing.companyId, req.user!.firmRole))
+    ) {
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+    }
+    next();
+  });
+
+  const requireReachableArchiveRow = asyncHandler(async (req: Request, _res: Response, next) => {
+    const existing = await storage.getTaxReturnArchiveItem(req.params.id);
+    if (
+      !existing ||
+      !(await storage.hasCompanyAccess(req.user!.id, existing.companyId, req.user!.firmRole))
+    ) {
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+    }
+    next();
+  });
+
   // =====================================
   // CUSTOMER ACTIVITY LOGS (History)
   // =====================================
@@ -497,6 +521,7 @@ export function registerPortalRoutes(app: Express) {
     "/api/companies/:companyId/customer-statements/:contactId/email",
     authMiddleware,
     requireCustomer,
+    requireReachableCompany,
     strictBody(emailStatementBody),
     asyncHandler(async (req: Request, res: Response) => {
       const companyId = await statementAccess(req);
@@ -643,6 +668,7 @@ export function registerPortalRoutes(app: Express) {
     "/api/tax-returns-archive/:id",
     authMiddleware,
     requireCustomer,
+    requireReachableArchiveRow,
     strictBody(updateArchiveBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { id } = req.params;
@@ -651,7 +677,7 @@ export function registerPortalRoutes(app: Express) {
 
       const existing = await storage.getTaxReturnArchiveItem(id);
       if (!existing || !(await storage.hasCompanyAccess(userId, existing.companyId))) {
-        throw new DomainError("TAX_RETURN_NOT_FOUND", 404, undefined, "Tax return not found");
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       const patch: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(body)) {
@@ -672,7 +698,7 @@ export function registerPortalRoutes(app: Express) {
       }
       const updated = await storage.updateTaxReturnArchive(id, existing.companyId, patch as never);
       if (!updated) {
-        throw new DomainError("TAX_RETURN_NOT_FOUND", 404, undefined, "Tax return not found");
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       await recordAudit({
         userId,
@@ -697,7 +723,7 @@ export function registerPortalRoutes(app: Express) {
       const userId = req.user!.id;
       const existing = await storage.getTaxReturnArchiveItem(id);
       if (!existing || !(await storage.hasCompanyAccess(userId, existing.companyId))) {
-        throw new DomainError("TAX_RETURN_NOT_FOUND", 404, undefined, "Tax return not found");
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       await storage.deleteTaxReturnArchive(id, existing.companyId);
       await recordAudit({
@@ -786,6 +812,7 @@ export function registerPortalRoutes(app: Express) {
   app.patch(
     "/api/compliance-tasks/:taskId",
     authMiddleware,
+    requireReachableTask,
     strictBody(updateTaskBody, { allowServerOwned: ["status"] }),
     asyncHandler(async (req: Request, res: Response) => {
       const { taskId } = req.params;

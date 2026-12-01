@@ -32,6 +32,8 @@ async function makeStranger(kind: Actor): Promise<Tenant> {
 }
 
 const ID = randomUUID();
+// An unknown field is a 400 under strictBody; the 404 must win over it for an unreachable company.
+const INVALID = { bogus: 1 };
 
 interface Call {
   label: string;
@@ -47,7 +49,7 @@ const PORTAL_CALLS: Call[] = [
     label: "documents create",
     method: "post",
     path: (c) => `/api/companies/${c}/documents`,
-    body: { name: "x", fileUrl: "https://example.com/x.pdf" },
+    body: INVALID,
   },
   {
     label: "customer statement",
@@ -58,7 +60,7 @@ const PORTAL_CALLS: Call[] = [
     label: "customer statement email",
     method: "post",
     path: (c) => `/api/companies/${c}/customer-statements/${ID}/email`,
-    body: {},
+    body: INVALID,
   },
   {
     label: "supplier statement",
@@ -75,21 +77,21 @@ const PORTAL_CALLS: Call[] = [
     label: "tax archive create (invalid body)",
     method: "post",
     path: (c) => `/api/companies/${c}/tax-returns-archive`,
-    body: {},
+    body: INVALID,
   },
   { label: "tasks list", method: "get", path: (c) => `/api/companies/${c}/compliance-tasks` },
   {
     label: "tasks create (invalid body)",
     method: "post",
     path: (c) => `/api/companies/${c}/compliance-tasks`,
-    body: {},
+    body: INVALID,
   },
   { label: "messages list", method: "get", path: (c) => `/api/companies/${c}/messages` },
   {
     label: "messages create (invalid body)",
     method: "post",
     path: (c) => `/api/companies/${c}/messages`,
-    body: {},
+    body: INVALID,
   },
 ];
 
@@ -100,19 +102,19 @@ const AI_CALLS: Call[] = [
     label: "ai-gl scan",
     method: "post",
     path: (c) => `/api/companies/${c}/ai-gl/scan`,
-    body: {},
+    body: INVALID,
   },
   {
     label: "ai-gl accept",
     method: "post",
     path: (c) => `/api/companies/${c}/ai-gl/queue/${ID}/accept`,
-    body: {},
+    body: INVALID,
   },
   {
     label: "ai-gl reject",
     method: "post",
     path: (c) => `/api/companies/${c}/ai-gl/queue/${ID}/reject`,
-    body: {},
+    body: INVALID,
   },
   { label: "anomaly alerts", method: "get", path: (c) => `/api/companies/${c}/anomaly-alerts` },
   {
@@ -161,7 +163,7 @@ describe("T-179g: portal and AI owner controls and by-id rows", () => {
     }
   });
 
-  it("a foreign compliance task answers like a missing one (no row-existence oracle)", async () => {
+  it("a foreign compliance task answers like a missing one, whatever the body", async () => {
     const owner = await h.createTenant({ companyColumns: { company_type: "customer" } });
     const created = await owner.as.post(`/api/companies/${owner.company.id}/compliance-tasks`, {
       title: "File VAT",
@@ -173,13 +175,73 @@ describe("T-179g: portal and AI owner controls and by-id rows", () => {
     for (const kind of ["firm_admin", "platform_admin"] as const) {
       const stranger = await makeStranger(kind);
       for (const method of ["patch", "delete"] as const) {
-        const missing = await stranger.as[method](`/api/compliance-tasks/${randomUUID()}`, {});
-        const foreign = await stranger.as[method](`/api/compliance-tasks/${taskId}`, {});
+        const missing = await stranger.as[method](`/api/compliance-tasks/${randomUUID()}`, INVALID);
+        const foreign = await stranger.as[method](`/api/compliance-tasks/${taskId}`, INVALID);
+        expect(missing.status, `${kind} ${method} missing: ${missing.text}`).toBe(404);
         expect(foreign.status, `${kind} ${method}: ${foreign.text}`).toBe(404);
         expect(stripRequestId(foreign.body)).toEqual(stripRequestId(missing.body));
       }
     }
     const still = await owner.as.get(`/api/companies/${owner.company.id}/compliance-tasks`);
     expect(JSON.stringify(still.body)).toContain(taskId);
+  });
+
+  it("a foreign tax-return archive row answers like a missing one, whatever the body", async () => {
+    const owner = await h.createTenant({ companyColumns: { company_type: "customer" } });
+    const created = await owner.as.post(`/api/companies/${owner.company.id}/tax-returns-archive`, {
+      returnType: "vat",
+      periodLabel: "Q1 2026",
+      periodStart: "2026-01-01",
+      periodEnd: "2026-03-31",
+      filingDate: "2026-04-15",
+      taxAmount: "100.00",
+      paymentStatus: "paid",
+    });
+    expect(created.status, created.text).toBeLessThan(300);
+    const rowId = created.body.id as string;
+
+    for (const kind of ["firm_admin", "platform_admin"] as const) {
+      const stranger = await makeStranger(kind);
+      for (const method of ["put", "delete"] as const) {
+        const missing = await stranger.as[method](
+          `/api/tax-returns-archive/${randomUUID()}`,
+          INVALID
+        );
+        const foreign = await stranger.as[method](`/api/tax-returns-archive/${rowId}`, INVALID);
+        expect(missing.status, `${kind} ${method} missing: ${missing.text}`).toBe(404);
+        expect(foreign.status, `${kind} ${method}: ${foreign.text}`).toBe(404);
+        expect(stripRequestId(foreign.body)).toEqual(stripRequestId(missing.body));
+      }
+    }
+  });
+
+  it("a reachable member without the permission keeps 403 (viewer cannot create)", async () => {
+    const viewer = await h.createTenant({
+      role: "viewer",
+      companyColumns: { company_type: "customer" },
+    });
+    const res = await viewer.as.post(
+      `/api/companies/${viewer.company.id}/tax-returns-archive`,
+      INVALID
+    );
+    expect(res.status, res.text).toBe(403);
+  });
+
+  it("an assigned NR firm_admin reaches the company (2xx)", async () => {
+    const client = await h.createTenant({ companyColumns: { company_type: "customer" } });
+    const staff = await h.createSecondTenant({ firmRole: "firm_admin" });
+    const { NR_FIRM_ID } = await import("../../server/services/firm/scope");
+    await h.sql(
+      `INSERT INTO firm_client_links (company_id, firm_id, status) VALUES ($1, $2, 'active')`,
+      [client.company.id, NR_FIRM_ID]
+    );
+    await h.sql(`INSERT INTO firm_staff_assignments (user_id, company_id) VALUES ($1, $2)`, [
+      staff.user.id,
+      client.company.id,
+    ]);
+    for (const path of ["compliance-tasks", "messages", "tax-returns-archive"]) {
+      const res = await staff.as.get(`/api/companies/${client.company.id}/${path}`);
+      expect(res.status, `${path}: ${res.text}`).toBeLessThan(300);
+    }
   });
 });
