@@ -18,9 +18,11 @@ import { canRemediateCashSaleBuyer } from "./applicability";
 import { loadEInvoiceContext } from "./context";
 import {
   documentProviderEnvironment,
+  documentSubmissionMetadata,
   documentValidation,
   getEInvoiceDocument,
   isQueuedEInvoiceDocument,
+  sha256Hex,
   submissionProviderPin,
 } from "./store";
 import { listDocumentEvents } from "./history";
@@ -36,7 +38,7 @@ import {
   deriveInvoiceTracks,
   isReportingObservation,
   isUnregisteredProvider,
-  NEW_DOCUMENT_REQUIRED_CODES,
+  requiresNewDocument,
   projectEInvoiceLegacyStatus,
   projectRecipientDeliveryEvidence,
   reportingEvidenceAt,
@@ -285,8 +287,29 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
     pinnedEnvironment === "production" || pinnedEnvironment === "sandbox"
       ? pinnedEnvironment
       : null;
-  // A final rejection that uses up the number is a provider-specific outcome; A-Cube has none.
-  const creditNoteRequired = false;
+  // A final rejection that uses up the number is a provider-specific outcome; A-Cube has none,
+  // but legacy rows of a removed provider still carry one.
+  // The credit-note advice has a ledger and VAT effect, so it also needs the evidence the number
+  // was used up (the provider-independent conditions the removed provider's flag carried).
+  const submission = documentSubmissionMetadata(doc);
+  const creditNoteRequired =
+    requiresNewDocument(doc) &&
+    rejectionEnvironment === "production" &&
+    delivery === "rejected" &&
+    invoice.invoiceType !== "credit_note" &&
+    invoice.einvoiceProvider === doc?.provider &&
+    !!doc?.providerMessageId &&
+    doc.providerMessageId === invoice.einvoiceProviderMessageId &&
+    providerStatus === "final_invalid" &&
+    !(
+      submission?.correctionUncertain &&
+      (!doc.xmlHash || doc.xmlHash !== submission.correctionCandidateHash)
+    ) &&
+    !!(submission?.scope || submission?.environmentVerifiedAt) &&
+    !!invoice.einvoiceXml &&
+    !!doc.xmlHash &&
+    doc.xmlHash === invoice.einvoiceHash &&
+    doc.xmlHash === sha256Hex(invoice.einvoiceXml);
   return {
     status: legacy,
     applicable,
@@ -356,8 +379,8 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
             (providerId !== "acube" ||
               doc?.status !== "rejected" ||
               canRetryOriginalRejectedNumber(invoice, doc)) &&
-            !NEW_DOCUMENT_REQUIRED_CODES.has(doc?.lastErrorCode ?? ""),
-          newDocumentRequired: NEW_DOCUMENT_REQUIRED_CODES.has(doc?.lastErrorCode ?? ""),
+            !requiresNewDocument(doc),
+          newDocumentRequired: requiresNewDocument(doc),
         }
       : null,
     checklist,
