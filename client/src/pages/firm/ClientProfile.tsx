@@ -69,7 +69,7 @@ interface AssignedStaff {
 
 interface ClientStats {
   invoiceCount: number;
-  invoiceTotal: number;
+  revenueAed: number | null;
   outstandingAr: number | null;
   lastReceiptDate: string | null;
   lastBankActivityDate: string | null;
@@ -413,7 +413,9 @@ export default function ClientProfile() {
                   <T k="pages.totalInvoices" />
                 </p>
                 <p className="text-xl font-bold mt-0.5">{stats.invoiceCount}</p>
-                <p className="text-xs text-muted-foreground">{formatAed(stats.invoiceTotal)}</p>
+                <p className="text-xs text-muted-foreground">
+                  <T k="firmCommandCenter.revenueExVat" />: {formatAed(stats.revenueAed)}
+                </p>
               </CardContent>
             </Card>
             <Card>
