@@ -22,11 +22,11 @@ async function setup() {
   return { t, id: r.body.id as string };
 }
 
-async function lock(t: Tenant) {
+async function lock(t: Tenant, type: "hard" | "soft" = "hard") {
   await h.sql(
     `INSERT INTO month_end_close (company_id, period_end, status, lock_type, lock_scope)
-     VALUES ($1, '2026-01-31', 'locked', 'hard', 'through')`,
-    [t.company.id]
+     VALUES ($1, '2026-01-31', 'locked', $2, 'through')`,
+    [t.company.id, type]
   );
 }
 
@@ -41,6 +41,26 @@ const jeCount = async (t: Tenant) =>
       )
     )[0].n
   );
+const jlCount = async (t: Tenant) =>
+  Number(
+    (
+      await h.sql<{ n: string }>(
+        `SELECT COUNT(*) AS n FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+          WHERE je.company_id = $1`,
+        [t.company.id]
+      )
+    )[0].n
+  );
+const DESCRIPTIVE_COLS = [
+  "asset_name",
+  "asset_name_ar",
+  "location",
+  "serial_number",
+  "notes",
+  "updated_at",
+];
+const withoutDescriptive = (r: Record<string, unknown>) =>
+  Object.fromEntries(Object.entries(r).filter(([k]) => !DESCRIPTIVE_COLS.includes(k)));
 const events = async (id: string) =>
   Number(
     (
@@ -56,11 +76,12 @@ describe("T-186 fixed-asset descriptive edits in a locked period", () => {
     const { t, id } = await setup();
     await lock(t);
     const before = await jeCount(t);
+    const linesBefore = await jlCount(t);
+    const snap = await row(id);
     const e0 = await events(id);
     const r = await t.as.patch(`/api/fixed-assets/${id}`, {
       assetName: "Laptop Pro",
       assetNameAr: "حاسوب",
-      assetNumber: "TAG-9",
       notes: "Moved to HQ",
       location: "Dubai",
       serialNumber: "SN-1",
@@ -71,12 +92,44 @@ describe("T-186 fixed-asset descriptive edits in a locked period", () => {
     expect(a.notes).toBe("Moved to HQ");
     expect(a.location).toBe("Dubai");
     expect(a.serial_number).toBe("SN-1");
+    expect(a.asset_name_ar).toBe("حاسوب");
+    expect(withoutDescriptive(a)).toEqual(withoutDescriptive(snap));
     expect(await events(id)).toBe(e0 + 1);
     expect(await jeCount(t)).toBe(before);
+    expect(await jlCount(t)).toBe(linesBefore);
+  });
+
+  it("a draft Land asset keeps status, depreciability, category and NBV after a locked rename", async () => {
+    const { t, id } = await setup();
+    await h.sql(
+      `UPDATE fixed_assets SET category = 'Land', status = 'draft', is_depreciable = true,
+              useful_life_years = NULL WHERE id = $1`,
+      [id]
+    );
+    await lock(t);
+    const snap = await row(id);
+    const r = await t.as.patch(`/api/fixed-assets/${id}`, { assetName: "Plot A" });
+    expect(r.status, r.text).toBe(200);
+    const a = await row(id);
+    expect(a.asset_name).toBe("Plot A");
+    expect(a.status).toBe("draft");
+    expect(a.is_depreciable).toBe(true);
+    expect(a.category).toBe("Land");
+    expect(a.net_book_value).toEqual(snap.net_book_value);
+    expect(withoutDescriptive(a)).toEqual(withoutDescriptive(snap));
+  });
+
+  it("a soft lock does not block a descriptive edit", async () => {
+    const { t, id } = await setup();
+    await lock(t, "soft");
+    const r = await t.as.patch(`/api/fixed-assets/${id}`, { notes: "soft ok" });
+    expect(r.status, r.text).toBe(200);
+    expect((await row(id)).notes).toBe("soft ok");
   });
 
   it.each([
     ["cost", { purchaseCost: 13000 }],
+    ["asset number", { assetNumber: "TAG-9" }],
     ["useful life", { usefulLifeYears: 6 }],
     ["salvage", { salvageValue: 100 }],
     ["method", { depreciationMethod: "declining_balance" }],
