@@ -6,7 +6,8 @@
  * answers 404 "Company not found", byte-identical to a random-UUID company. Only actors that get
  * past the central role policy without a membership reach these guards: an NR firm_admin on an NR
  * client it is not assigned to, and a platform admin (isAdmin) on a company it is not a member of.
- * By-id routes answer their own "<thing> not found" 404 for another tenant's row.
+ * By-id routes answer the generic NOT_FOUND "Not found" (the central policy's answer for a
+ * missing row id) for another tenant's row, so a stranger cannot tell it from a missing id.
  */
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -174,50 +175,142 @@ describe.each<Actor>(["firm_admin", "platform_admin"])(
   }
 );
 
-describe("T-179f: by-id routes do not tell a stranger another tenant's row exists", () => {
-  it("fixed asset and cost centre ids answer the same 404 as a missing id", async () => {
-    const owner: Tenant = await h.createTenant({ companyColumns: { company_type: "client" } });
-    const stranger = await makeStranger("firm_admin");
+interface ByIdCase {
+  label: string;
+  method: "get" | "patch" | "put";
+  path: (id: string) => string;
+  body?: unknown;
+  /** Creates the owner's row and returns its id. */
+  make: (owner: Tenant) => Promise<string>;
+}
 
+const BY_ID: ByIdCase[] = [
+  {
+    label: "fixed asset",
+    method: "get",
+    path: (id) => `/api/fixed-assets/${id}`,
+    make: async (owner) => {
+      const [row] = await h.sql<{ id: string }>(
+        `INSERT INTO fixed_assets (company_id, asset_name, asset_number, category, purchase_date, purchase_cost, useful_life_years, status)
+         VALUES ($1, 'Laptop', 'FA-T179F', 'it_equipment', '2025-01-01', 1000, 3, 'active') RETURNING id`,
+        [owner.company.id]
+      );
+      return row.id;
+    },
+  },
+  {
+    label: "cost centre",
+    method: "get",
+    path: (id) => `/api/cost-centers/${id}`,
+    make: async (owner) => {
+      const cc = await owner.as.post(`/api/companies/${owner.company.id}/cost-centers`, {
+        code: "CC1",
+        name: "Cost centre one",
+      });
+      expect(cc.status, cc.text).toBeLessThan(300);
+      return cc.body.id as string;
+    },
+  },
+  {
+    label: "purchase order",
+    method: "get",
+    path: (id) => `/api/purchase-orders/${id}`,
+    make: async (owner) => {
+      const po = await owner.as.post(`/api/companies/${owner.company.id}/purchase-orders`, {
+        vendorName: "Vendor",
+        date: "2030-01-01",
+        lines: [{ description: "Paper", quantity: 1, unitPrice: 10 }],
+      });
+      expect(po.status, po.text).toBeLessThan(300);
+      return po.body.id as string;
+    },
+  },
+  {
+    label: "reconciliation rule",
+    method: "put",
+    path: (id) => `/api/reconciliation-rules/${id}`,
+    body: { name: "Renamed" },
+    make: async (owner) => {
+      const accounts = await owner.as.get(`/api/companies/${owner.company.id}/accounts`);
+      const expense = (accounts.body as { id: string; type: string }[]).find(
+        (a) => a.type === "expense"
+      );
+      const rule = await owner.as.post(`/api/companies/${owner.company.id}/reconciliation-rules`, {
+        name: "Carrefour",
+        matchType: "contains",
+        matchValue: "carrefour",
+        accountId: expense!.id,
+        vatTreatment: "standard",
+      });
+      expect(rule.status, rule.text).toBe(201);
+      return rule.body.id as string;
+    },
+  },
+  {
+    label: "journal template",
+    method: "patch",
+    path: (id) => `/api/journal-templates/${id}`,
+    body: { name: "Renamed" },
+    make: async (owner) => {
+      const accts = await h.sql<{ id: string }>(
+        `SELECT id FROM accounts WHERE company_id = $1 ORDER BY code LIMIT 2`,
+        [owner.company.id]
+      );
+      const lines = [
+        { accountId: accts[0].id, debit: "10.00" },
+        { accountId: accts[1].id, credit: "10.00" },
+      ];
+      const [row] = await h.sql<{ id: string }>(
+        `INSERT INTO journal_templates (company_id, name, lines, frequency, created_by)
+         VALUES ($1, 'Rent', $2::jsonb, 'none', $3) RETURNING id`,
+        [owner.company.id, JSON.stringify(lines), owner.user.id]
+      );
+      return row.id;
+    },
+  },
+];
+
+describe.each<Actor>(["firm_admin", "platform_admin"])(
+  "T-179f: %s does not learn that another tenant's row exists (by-id routes)",
+  (kind) => {
+    it.each(BY_ID)("$label", async (c) => {
+      const owner: Tenant = await h.createTenant({ companyColumns: { company_type: "client" } });
+      const stranger = await makeStranger(kind);
+      const id = await c.make(owner);
+
+      // Owner control: the row is reachable for a member (never the generic not-found).
+      const own = await owner.as[c.method](c.path(id), c.body);
+      expect(own.status, `${c.label} owner: ${own.text}`).toBeLessThan(300);
+
+      const missing = await stranger.as[c.method](c.path(randomUUID()), c.body);
+      expect(missing.status, `${c.label} missing: ${missing.text}`).toBe(404);
+      expect(missing.body.message).toBe("Not found");
+      expect(missing.body.code).toBe("NOT_FOUND");
+
+      const foreign = await stranger.as[c.method](c.path(id), c.body);
+      expect(foreign.status, `${c.label} foreign: ${foreign.text}`).toBe(404);
+      expect(stripRequestId(foreign.body)).toEqual(stripRequestId(missing.body));
+    });
+  }
+);
+
+describe("T-179f: cost-centre report of another company's centre", () => {
+  it("is a plain 404 under a company the caller reaches", async () => {
+    const owner: Tenant = await h.createTenant({ companyColumns: { company_type: "client" } });
     const cc = await owner.as.post(`/api/companies/${owner.company.id}/cost-centers`, {
-      code: "CC1",
-      name: "Cost centre one",
+      code: "CC2",
+      name: "Cost centre two",
     });
     expect(cc.status, cc.text).toBeLessThan(300);
-
-    const ownCc = await owner.as.get(`/api/cost-centers/${cc.body.id}`);
-    expect(ownCc.status, ownCc.text).toBe(200);
-    const missingCc = await stranger.as.get(`/api/cost-centers/${randomUUID()}`);
-    const foreignCc = await stranger.as.get(`/api/cost-centers/${cc.body.id}`);
-    expect(missingCc.status).toBe(404);
-    expect(foreignCc.status, foreignCc.text).toBe(404);
-    expect(foreignCc.body.message).toBe("Not found");
-    expect(stripRequestId(foreignCc.body)).toEqual(stripRequestId(missingCc.body));
-
-    // A cost centre of another company under a company the caller reaches is also a plain 404.
     const mine: Tenant = await h.createTenant({ companyColumns: { company_type: "client" } });
-    const crossCompany = await mine.as.get(
+    const missing = await mine.as.get(
+      `/api/companies/${mine.company.id}/cost-centers/${randomUUID()}/report`
+    );
+    const cross = await mine.as.get(
       `/api/companies/${mine.company.id}/cost-centers/${cc.body.id}/report`
     );
-    expect(crossCompany.status, crossCompany.text).toBe(404);
-    expect(crossCompany.body.message).toBe("Cost center not found");
-  });
-
-  it("another tenant's fixed asset id is the missing-asset 404", async () => {
-    const owner: Tenant = await h.createTenant({ companyColumns: { company_type: "client" } });
-    const stranger = await makeStranger("firm_admin");
-    const [row] = await h.sql<{ id: string }>(
-      `INSERT INTO fixed_assets (company_id, asset_name, asset_number, category, purchase_date, purchase_cost, useful_life_years, status)
-       VALUES ($1, 'Laptop', 'FA-T179F', 'it_equipment', '2025-01-01', 1000, 3, 'active') RETURNING id`,
-      [owner.company.id]
-    );
-    const ownGet = await owner.as.get(`/api/fixed-assets/${row.id}`);
-    expect(ownGet.status, ownGet.text).toBe(200);
-    const missing = await stranger.as.get(`/api/fixed-assets/${randomUUID()}`);
-    const foreign = await stranger.as.get(`/api/fixed-assets/${row.id}`);
-    expect(missing.status).toBe(404);
-    expect(foreign.status, foreign.text).toBe(404);
-    expect(foreign.body.message).toBe("Not found");
-    expect(stripRequestId(foreign.body)).toEqual(stripRequestId(missing.body));
+    expect(cross.status, cross.text).toBe(404);
+    expect(cross.body.message).toBe("Cost center not found");
+    expect(stripRequestId(cross.body)).toEqual(stripRequestId(missing.body));
   });
 });

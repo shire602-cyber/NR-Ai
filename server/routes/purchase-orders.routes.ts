@@ -124,11 +124,10 @@ function poTotals(lines: PoLineInput[]) {
 
 async function loadPo(req: Request): Promise<PurchaseOrder> {
   const { id } = req.params;
-  if (!zUuid.safeParse(id).success)
-    throw new DomainError("PURCHASE_ORDER_NOT_FOUND", 404, undefined, "Purchase order not found");
+  if (!zUuid.safeParse(id).success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const po = await storage.getPurchaseOrder(id);
   if (!po || !(await storage.hasCompanyAccess(req.user!.id, po.companyId))) {
-    throw new DomainError("PURCHASE_ORDER_NOT_FOUND", 404, undefined, "Purchase order not found");
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
   return po;
 }

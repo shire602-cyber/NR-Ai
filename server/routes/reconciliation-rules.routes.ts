@@ -54,7 +54,7 @@ async function assertRuleAccount(companyId: string, accountId: string): Promise<
 async function ownedRule(req: Request, id: string) {
   const rule = /^[0-9a-f-]{36}$/i.test(id) ? await storage.getReconciliationRule(id) : undefined;
   if (!rule || !(await storage.hasCompanyAccess(actor(req), rule.companyId)))
-    throw new DomainError("RULE_NOT_FOUND", 404, undefined, "Reconciliation rule not found");
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return rule;
 }
 

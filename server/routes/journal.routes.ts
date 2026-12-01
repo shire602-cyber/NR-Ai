@@ -949,13 +949,14 @@ export function registerJournalRoutes(app: Express) {
 
   // ─── Recurring / auto-reversing templates ─────────────────────────────
   async function requireTemplate(req: Request): Promise<JournalTemplate> {
-    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new DomainError("TEMPLATE_NOT_FOUND", 404);
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id))
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
     const [t] = await db
       .select()
       .from(journalTemplates)
       .where(eq(journalTemplates.id, req.params.id));
     if (!t || !(await storage.hasCompanyAccess(userIdOf(req), t.companyId))) {
-      throw new DomainError("TEMPLATE_NOT_FOUND", 404);
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
     }
     return t;
   }

@@ -54,7 +54,7 @@ async function assertAccess(req: Request, companyId: string): Promise<void> {
 
 async function loadCenter(req: Request) {
   const cc = await storage.getCostCenter(req.params.id);
-  if (!cc) throw new DomainError("COST_CENTER_NOT_FOUND", 404, undefined, "Cost center not found");
+  if (!cc) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   // Another tenant's cost centre is the same 404 as a missing one (the central policy's "Not found").
   if (!(await storage.hasCompanyAccess(req.user!.id, cc.companyId, req.user!.firmRole)))
     throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
