@@ -121,7 +121,11 @@ function present(row: BackupRow) {
 }
 
 /** Backup access requires a company permission even for users with platform or firm roles. */
-async function companyForBackup(req: Request, companyId: string) {
+async function companyForBackup(
+  req: Request,
+  companyId: string,
+  notFoundMessage = "Company not found"
+) {
   const company = zUuid.safeParse(companyId).success ? await storage.getCompany(companyId) : null;
   const user = req.user!;
   const role = company ? await getCompanyRole(user.id, companyId) : null;
@@ -139,13 +143,13 @@ async function companyForBackup(req: Request, companyId: string) {
       companyId
     ));
   if (!company || !firmClientInScope) {
-    throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
+    throw new DomainError("NOT_FOUND", 404, undefined, notFoundMessage);
   }
   if (!role) {
     // No company role: a caller that cannot reach the company at all gets the 404; firm-linked
     // staff who can reach it keep the 403 (they hold no backup authority).
     if (!(await storage.hasCompanyAccess(user.id, companyId, user.firmRole))) {
-      throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
+      throw new DomainError("NOT_FOUND", 404, undefined, notFoundMessage);
     }
     throw new DomainError("PERMISSION_DENIED", 403, { permission: "backups.manage", role });
   }
@@ -158,11 +162,13 @@ async function companyForBackup(req: Request, companyId: string) {
 /** Load a backup and require backups.manage in its company (404 for non-members). */
 async function backupFor(req: Request): Promise<BackupRow> {
   const id = req.params.id;
-  if (!zUuid.safeParse(id).success) throw new DomainError("NOT_FOUND", 404);
+  if (!zUuid.safeParse(id).success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const { rows } = await pq<BackupRow>(`SELECT ${BACKUP_COLUMNS} FROM backups WHERE id = $1`, [id]);
   const backup = rows[0];
-  if (!backup) throw new DomainError("NOT_FOUND", 404, undefined, "Backup not found");
-  await companyForBackup(req, backup.companyId);
+  if (!backup) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+  // A backup the caller cannot reach answers exactly like a missing id (the central policy's
+  // lookup answer), whichever actor it is.
+  await companyForBackup(req, backup.companyId, "Not found");
   return backup;
 }
 
