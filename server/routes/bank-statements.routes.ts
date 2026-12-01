@@ -12,6 +12,7 @@ import {
 } from "../middleware/companyRolePolicy";
 import { DomainError } from "../errors";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { db } from "../db";
 import { and, desc, eq } from "drizzle-orm";
 import { getSuggestionsForTransaction } from "../services/auto-reconcile.service";
@@ -203,8 +204,7 @@ function actor(req: Request): string {
 }
 
 async function assertAccess(req: Request, companyId: string): Promise<void> {
-  if (!(await storage.hasCompanyAccess(actor(req), companyId)))
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 async function ownedBankAccount(companyId: string, accountId: string) {
