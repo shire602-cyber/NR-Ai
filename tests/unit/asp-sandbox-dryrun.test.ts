@@ -60,43 +60,6 @@ async function withMock(
 }
 
 describe("ASP sandbox dry run status", () => {
-  it.each(["sandbox", "production"])(
-    "polls the Complyance document ID and verifies a %s status response",
-    async (environment) => {
-      const id = "01K5EXAMPLE00000000000142";
-      let documentNumber: string;
-      await withMock(
-        (method, path, body) => {
-          if (method === "POST" && path === "/api/v3/unify") {
-            documentNumber = JSON.parse(body).payload.header.documentNumber;
-            return { body: { documentId: id, documentNumber } };
-          }
-          if (method === "GET" && path === `/api/v3/documents/${id}?type=sales`) {
-            return {
-              body: {
-                success: true,
-                data: { documentId: id, documentNumber, environment, state: "submitted" },
-              },
-            };
-          }
-          return { status: 404, body: {} };
-        },
-        async (origin, requests) => {
-          const result = await run(["--provider", "complyance", "--status"], {
-            COMPLYANCE_API_KEY: "loopback-fixture",
-            COMPLYANCE_BASE_URL: origin,
-          });
-          expect(requests, result.stderr).toEqual([
-            "POST /api/v3/unify",
-            `GET /api/v3/documents/${id}?type=sales`,
-          ]);
-          expect(result.code, result.stdout).toBe(environment === "sandbox" ? 0 : 1);
-        }
-      );
-    },
-    20_000
-  );
-
   it("returns failure when the A-Cube POST succeeds but the GET is unavailable", async () => {
     const id = "8c7d6e5f-c4b3-4210-a987-6543210abcde";
     await withMock(
@@ -124,7 +87,13 @@ describe("ASP sandbox dry run status", () => {
   }, 20_000);
 
   it("returns failure when no status read could run", async () => {
-    const result = await run(["--provider", "complyance", "--status"]);
+    const result = await run(["--provider", "acube", "--status"]);
     expect(result.code, result.stdout).toBe(1);
+  }, 20_000);
+
+  it("refuses a removed provider", async () => {
+    const result = await run(["--provider", "complyance", "--status"]);
+    expect(result.code, result.stdout).toBe(2);
+    expect(result.stderr).toContain("--provider must be acube");
   }, 20_000);
 });

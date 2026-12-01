@@ -11,7 +11,6 @@ import {
   generateEInvoiceXML,
   readEInvoiceDocumentType,
 } from "../../server/services/einvoice.service";
-import { ublToGets } from "../../server/services/einvoice/providers/complyance-gets";
 import { validateEInvoiceXml } from "../../server/services/einvoice/validate";
 import { fixtureCompany, PINT_AE_FIXTURES } from "../fixtures/pint-ae/fixtures";
 
@@ -114,7 +113,7 @@ describe("UAE e-invoice preflight", () => {
     ]);
   });
 
-  it("validates an exempt credit note as type 81 and preserves its original invoice details in GETS", async () => {
+  it("validates an exempt credit note as type 81 and preserves its original invoice details", async () => {
     const checked = await preflightEInvoice(
       { ...credit.invoice, vatAmount: 0, total: -500 },
       credit.lines.map((line) => ({ ...line, vatSupplyType: "exempt", vatRate: 0 })),
@@ -125,14 +124,9 @@ describe("UAE e-invoice preflight", () => {
     const { xml, documentType } = checked.built!;
     expect(documentType).toBe("81");
     expect(readEInvoiceDocumentType(xml)).toBe("81");
-    expect(ublToGets(xml)).toMatchObject({
-      documentType: { base: "credit_note", modifiers: ["out_of_scope"] },
-      payload: {
-        header: { referenceId: credit.opts.originalInvoice!.number },
-        extensions: { peppol_precedingInvoiceIssueDate: credit.opts.originalInvoice!.date },
-        lineItems: [{ taxCategory: "E", taxAmount: 0 }],
-      },
-    });
+    expect(xml).toContain(credit.opts.originalInvoice!.number);
+    expect(xml).toContain(credit.opts.originalInvoice!.date);
+    expect(xml).toMatch(/<cbc:ID>E<\/cbc:ID>/);
   });
 
   it("reports the margin scheme as category N without disclosing the purchase cost or margin VAT", async () => {
@@ -160,13 +154,8 @@ describe("UAE e-invoice preflight", () => {
     expect(checked.valid, JSON.stringify(checked.validation)).toBe(true);
     const { xml } = checked.built!;
     expect(xml).not.toMatch(/8400\.00|95\.24/);
-    expect(ublToGets(xml)).toMatchObject({
-      documentType: { base: "tax_invoice", modifiers: ["margin_scheme"] },
-      payload: {
-        lineItems: [{ taxCategory: "N", taxRate: 5, taxAmount: 0, lineTotal: 10_400 }],
-        totals: { totalTaxAmount: 0, totalAmountIncludingTax: 10_400 },
-      },
-    });
+    expect(xml).toMatch(/<cbc:ID>N<\/cbc:ID>/);
+    expect(xml).toMatch(/<cbc:PayableAmount[^>]*>10400\.00</);
   });
 
   it("blocks validation when the required UBL or official schematron artefacts are unavailable", async () => {

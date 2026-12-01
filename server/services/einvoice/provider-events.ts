@@ -1,5 +1,5 @@
 /**
- * Durable inbox for ASP events (E1, A-Cube; E2 made provider-neutral for Complyance).
+ * Durable inbox for ASP events (E1, A-Cube; provider-neutral).
  *
  * Webhooks are answered 200 as soon as the signed request is stored in einvoice_provider_events
  * (unique per provider event id, so A-Cube's 15 retries over ~10 h land on one row). The
@@ -26,12 +26,10 @@ import { databaseUtcNow } from "../../config/database-time";
 import { rowsOf } from "../../ledger/tx";
 import {
   companies,
-  einvoiceArchive,
   einvoiceDocuments,
   einvoiceInboundDocuments,
   einvoiceLegalEntities,
   einvoiceProviderEvents,
-  invoices,
   type EInvoiceLegalEntity,
   type EInvoiceProviderEvent,
 } from "../../../shared/schema";
@@ -69,11 +67,7 @@ import {
 import { getCompanyEInvoiceProvider } from "./providers/company-provider";
 import { providerModule } from "./providers/registry";
 import { isCreditNoteDocumentType, isUaeTin } from "./pint-ae-codes";
-import {
-  projectEInvoiceLegacyStatus,
-  REPORTING_EVIDENCE_TIMESTAMP,
-  storedReportingEvidence,
-} from "./tracks";
+import { projectEInvoiceLegacyStatus, storedReportingEvidence } from "./tracks";
 
 const log = createLogger("einvoice-provider-events");
 
@@ -176,12 +170,9 @@ export async function enqueueProviderEvent(
 function matchesReceiptEntityIds(entity: EInvoiceLegalEntity, payload: Record<string, unknown>) {
   return (
     !entity.legalEntityId ||
-    [
-      payload.ownerLegalEntityId,
-      payload.legalEntityUuid,
-      payload.legalEntityId,
-      payload.complyanceCompanyId,
-    ].every((legalEntityId) => matchesProviderEntityOwner(entity, { legalEntityId }))
+    [payload.ownerLegalEntityId, payload.legalEntityUuid, payload.legalEntityId].every(
+      (legalEntityId) => matchesProviderEntityOwner(entity, { legalEntityId })
+    )
   );
 }
 
@@ -897,14 +888,13 @@ export async function runProviderPoll(
     return provider;
   }
 
-  // Both providers can acknowledge recipient receipt before the final buyer decision.
+  // A provider can acknowledge recipient receipt before the final buyer decision.
   const awaitingFollowUp =
     providerName === "acube"
       ? sql`(${einvoiceDocuments.status} = 'submitted'
              OR (${einvoiceDocuments.status} IN ('accepted', 'cleared')
                  AND lower(btrim(${einvoiceDocuments.providerStatus})) IS DISTINCT FROM 'accepted'))`
       : sql`lower(btrim(${einvoiceDocuments.providerStatus})) = 'delivery_success'`;
-  const hasIndependentReporting = providerName === "complyance";
   const retryableDeliveryFailure =
     providerName === "acube"
       ? sql`OR ${einvoiceDocuments.deliveryStatus} = 'delivery_failed'`
@@ -914,46 +904,6 @@ export async function runProviderPoll(
     OR (${einvoiceDocuments.deliveryStatus} IS NULL
         AND (${einvoiceDocuments.status} IN ('submitted', 'accepted') OR ${awaitingFollowUp}))
     OR (${einvoiceDocuments.deliveryStatus} = 'delivered' AND ${awaitingFollowUp}))`;
-  const metadata = sql`(${einvoiceDocuments.validation}->'submission')`;
-  const providerStatus = sql`lower(btrim(${einvoiceDocuments.providerStatus}))`;
-  const reportingOutcome = sql`${einvoiceDocuments.reportingStatus} IN ('reported', 'report_failed')`;
-  const evidence = sql`${metadata}->'reportingEvidence'->>${einvoiceDocuments.reportingStatus}`;
-  // This is the SQL counterpart of recordedReportingRequired and storedReportingEvidence: only
-  // eligible documents reach the application or initiate further reads from a provider.
-  const awaitingReporting = sql`(
-    ${providerStatus} IS DISTINCT FROM 'rejected'
-    AND ${einvoiceDocuments.lastErrorCode} IS DISTINCT FROM 'COMPLYANCE_VALIDATION'
-    AND NOT COALESCE((${reportingOutcome}
-      AND ${evidence} ~ ${REPORTING_EVIDENCE_TIMESTAMP}
-      AND pg_input_is_valid(${evidence}, 'timestamp with time zone')), false)
-    AND (
-      ${einvoiceDocuments.reportBy} IS NOT NULL
-      OR CASE
-        WHEN jsonb_typeof(${metadata}->'reportingRequired') = 'boolean'
-          THEN ${metadata}->'reportingRequired' = 'true'::jsonb
-        ELSE ${einvoiceDocuments.reportingStatus} IS DISTINCT FROM 'not_required'
-      END
-      OR ${providerStatus} = 'final_valid'
-      OR ${reportingOutcome}
-    )
-  )`;
-  const unresolvedCorrection = sql`(${metadata}->'correctionUncertain' = 'true'::jsonb
-    AND (${einvoiceDocuments.xmlHash} IS NULL
-      OR (${metadata}->>'correctionCandidateHash') IS DISTINCT FROM ${einvoiceDocuments.xmlHash}))`;
-  const repairableClearance = sql`EXISTS (
-    SELECT 1 FROM ${einvoiceArchive}
-    INNER JOIN ${invoices} ON ${invoices.id} = ${einvoiceArchive.invoiceId}
-      AND ${invoices.companyId} = ${einvoiceArchive.companyId}
-    WHERE ${einvoiceArchive.companyId} = ${einvoiceDocuments.companyId}
-      AND ${einvoiceArchive.invoiceId} = ${einvoiceDocuments.invoiceId}
-      AND ${einvoiceArchive.provider} = ${einvoiceDocuments.provider}
-      AND ${einvoiceArchive.providerMessageId} = ${einvoiceDocuments.providerMessageId}
-      AND ${einvoiceArchive.direction} = 'outbound' AND ${einvoiceArchive.kind} = 'cleared'
-      AND (${unresolvedCorrection}
-        OR ${einvoiceArchive.sha256} IS DISTINCT FROM ${einvoiceDocuments.xmlHash}
-        OR ${einvoiceArchive.sha256} IS DISTINCT FROM ${invoices.einvoiceHash}
-        OR ${invoices.einvoiceXml} IS NULL)
-  )`;
   const inFlight = await db
     .select({
       invoiceId: einvoiceDocuments.invoiceId,
@@ -966,12 +916,7 @@ export async function runProviderPoll(
         opts.companyId ? eq(einvoiceDocuments.companyId, opts.companyId) : undefined,
         sql`${einvoiceDocuments.validation}->'submission'->>'environment' = ${environment}`,
         sql`${einvoiceDocuments.providerMessageId} IS NOT NULL`,
-        hasIndependentReporting
-          ? sql`(
-              (NOT COALESCE(${unresolvedCorrection}, false) AND (${awaitingDelivery} OR ${awaitingReporting}))
-              OR ${repairableClearance}
-            )`
-          : awaitingDelivery
+        awaitingDelivery
       )
     )
     .orderBy(asc(einvoiceDocuments.updatedAt), asc(einvoiceDocuments.id));

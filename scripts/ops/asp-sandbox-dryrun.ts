@@ -1,13 +1,13 @@
 #!/usr/bin/env -S npx tsx
 // ASP sandbox dry run (docs/release/asp-sandbox-runbook.md): build ONE sample PINT AE invoice,
 // validate it locally (UBL 2.1 XSD + PINT AE schematron + rule list), then submit it to the
-// SANDBOX of each accredited ASP (A-Cube, Complyance) whose credentials are present.
+// SANDBOX of each accredited ASP (A-Cube) whose credentials are present.
 //
 // - No credentials for a provider: it is SKIPPED. --status fails if nothing can be verified.
-// - A production setting (ACUBE_ENV / COMPLYANCE_ENV other than "sandbox") is REFUSED: this
+// - A production setting (ACUBE_ENV other than "sandbox") is REFUSED: this
 //   script only ever talks to a sandbox.
 // - Secrets are read from the environment only and never printed; output lists outcome fields.
-// - No database is touched; the Complyance invoice source is named on the command line or env.
+// - No database is touched.
 //
 // Usage:
 //   npx tsx scripts/ops/asp-sandbox-dryrun.ts                       # both, whichever are configured
@@ -17,13 +17,11 @@
 //
 // Non-secret inputs (optional): ASP_DRYRUN_SELLER_TRN (the TRN of the legal entity linked in the
 // sandbox; defaults to the fixture TRN, which a sandbox will usually not route),
-// ASP_DRYRUN_BUYER_TRN, COMPLYANCE_DRYRUN_SOURCE (the sandbox invoice source name),
-// COMPLYANCE_SOURCE_VERSION (default v1).
+// ASP_DRYRUN_BUYER_TRN.
 import { randomUUID } from "node:crypto";
 import type { EInvoiceDocumentRef } from "../../server/services/einvoice-provider";
-import { tinFromTrn } from "../../server/services/einvoice/pint-ae-codes";
 
-type ProviderName = "acube" | "complyance";
+type ProviderName = "acube";
 
 const args = process.argv.slice(2);
 const flag = (n: string) => args.includes(n);
@@ -33,8 +31,8 @@ const value = (n: string) => {
 };
 
 const only = value("--provider");
-if (only && only !== "acube" && only !== "complyance") {
-  console.error("--provider must be acube or complyance");
+if (only && only !== "acube") {
+  console.error("--provider must be acube");
   process.exit(2);
 }
 const validateOnly = flag("--validate-only");
@@ -50,11 +48,6 @@ export const ASP_REQUIREMENTS: Record<
   { credentials: string[]; envVar: string; label: string }
 > = {
   acube: { credentials: ["ACUBE_EMAIL", "ACUBE_PASSWORD"], envVar: "ACUBE_ENV", label: "A-Cube" },
-  complyance: {
-    credentials: ["COMPLYANCE_API_KEY"],
-    envVar: "COMPLYANCE_ENV",
-    label: "Complyance",
-  },
 };
 
 async function sampleDocument() {
@@ -107,32 +100,9 @@ async function runProvider(
     documentType: "380",
     companyId: doc.company.id,
   };
-  let provider;
   const statusRef: EInvoiceDocumentRef = { documentType: submission.documentType };
-  if (name === "acube") {
-    const { AcubeEInvoiceProvider } =
-      await import("../../server/services/einvoice/providers/acube");
-    provider = new AcubeEInvoiceProvider(env);
-  } else {
-    const { ComplyanceEInvoiceProvider } =
-      await import("../../server/services/einvoice/providers/complyance");
-    const prefix = process.env.COMPLYANCE_SOURCE_PREFIX?.trim() || "muhasib";
-    const source = {
-      name: process.env.COMPLYANCE_DRYRUN_SOURCE?.trim() || `${prefix}-dryrun`,
-      version: process.env.COMPLYANCE_SOURCE_VERSION?.trim() || "v1",
-    };
-    console.log(`${req.label}: invoice source ${source.name}:${source.version}`);
-    provider = new ComplyanceEInvoiceProvider(env, { sourceFor: async () => source });
-    statusRef.outboundIdentity = {
-      documentNumber: submission.invoiceNumber,
-      supplierTin: tinFromTrn(doc.company.trnVatNumber),
-      supplierTrn: doc.company.trnVatNumber ?? null,
-      legalEntityId: null,
-      sourceName: source.name,
-    };
-    // This is the ID from a fresh submission using the very same credentials and source.
-    statusRef.knownCredentialScope = true;
-  }
+  const { AcubeEInvoiceProvider } = await import("../../server/services/einvoice/providers/acube");
+  const provider = new AcubeEInvoiceProvider(env);
   console.log(`${req.label}: submitting ${doc.invoice.number} (uuid ${doc.uuid}) to the sandbox`);
   const res = await provider.submit(submission);
   const summary = {
@@ -172,7 +142,7 @@ if (validateOnly) {
   console.log("--validate-only: no submission");
   process.exit(0);
 }
-const names: ProviderName[] = only ? [only as ProviderName] : ["acube", "complyance"];
+const names: ProviderName[] = only ? [only as ProviderName] : ["acube"];
 const results: string[] = [];
 for (const n of names) results.push(await runProvider(n, doc));
 if (results.every((r) => r === "skipped")) {

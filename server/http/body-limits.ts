@@ -44,7 +44,7 @@ export function usesLargeJson(path: string): boolean {
  * test harness so the two cannot drift.
  *
  * - W4-D: payment-gateway and email-delivery webhooks.
- * - E1/E2: A-Cube (HTTP Message Signatures + content-digest) and Complyance (HMAC).
+ * - E1: A-Cube (HTTP Message Signatures + content-digest).
  * - Stripe billing: `stripe.webhooks.constructEvent` needs the raw body; a parsed JSON
  *   object can never verify, so every subscription event was refused with 400.
  */
@@ -52,6 +52,5 @@ export const RAW_WEBHOOK_PREFIXES: readonly string[] = [
   "/api/webhooks/invoice-payments",
   "/api/webhooks/email-events",
   "/api/webhooks/einvoice/acube",
-  "/api/webhooks/einvoice/complyance",
   "/api/webhooks/stripe",
 ];

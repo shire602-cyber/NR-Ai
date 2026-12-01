@@ -18,19 +18,15 @@ import { canRemediateCashSaleBuyer } from "./applicability";
 import { loadEInvoiceContext } from "./context";
 import {
   documentProviderEnvironment,
-  documentSubmissionMetadata,
   documentValidation,
   getEInvoiceDocument,
   isQueuedEInvoiceDocument,
-  sha256Hex,
   submissionProviderPin,
 } from "./store";
 import { listDocumentEvents } from "./history";
 import { getLegalEntity } from "./legal-entities";
 import {
   canRetryOriginalRejectedNumber,
-  correctableComplyanceReference,
-  inspectComplyanceRevision,
   legacyTrackingAvailability,
   legacyTrackingReference,
   needsLegacySubmissionRecovery,
@@ -43,7 +39,6 @@ import {
   projectEInvoiceLegacyStatus,
   projectRecipientDeliveryEvidence,
   providerRecipientAcknowledgement,
-  reportingEvidenceAt,
 } from "./tracks";
 import { einvoiceMandateApplies } from "./scope";
 import { canRecoverAcubeSubmission } from "./workflow";
@@ -107,8 +102,6 @@ export function projectEInvoiceDocument(
 
 export async function einvoiceStatusView(invoice: Invoice, company: Company, now = new Date()) {
   const doc = await getEInvoiceDocument(company.id, invoice.id);
-  const revision = await inspectComplyanceRevision(invoice, doc);
-  const correctionRevisionUnverified = revision.unresolved;
   const events = await listDocumentEvents(company.id, invoice.id, 100);
   const lines = await storage.getInvoiceLinesByInvoiceId(invoice.id);
   const ctx = await loadEInvoiceContext(invoice, company, lines);
@@ -121,7 +114,6 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
       null);
   const handedOver = !!providerDocumentId;
   const providerHoldsDocument = handedOver || receiptConflict || !!doc?.providerMessageId;
-  const correctableComplyance = !!correctableComplyanceReference(invoice, doc);
   const legacyRecovery = needsLegacySubmissionRecovery(invoice, doc);
   const pinnedEnvironment = documentProviderEnvironment(doc);
   const tracksProvider = legacyRecovery || submissionProviderPin(invoice, doc) !== undefined;
@@ -200,7 +192,7 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
 
   const validation = documentValidation(doc) as { valid?: boolean } | null;
   const submissionState =
-    legacyRecovery || correctionRevisionUnverified || receiptConflict
+    legacyRecovery || receiptConflict
       ? "needs_reconciliation"
       : delivery === "rejected" || reporting === "report_failed"
         ? "rejected"
@@ -208,7 +200,7 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
           ? "needs_reconciliation"
           : delivery === "delivery_failed" && !retryScheduled
             ? "failed"
-            : recipientAccepted || (sentToRecipient && !isAcube && providerId !== "complyance")
+            : recipientAccepted || (sentToRecipient && !isAcube)
               ? "accepted"
               : handedOver
                 ? "sent"
@@ -290,23 +282,8 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
     pinnedEnvironment === "production" || pinnedEnvironment === "sandbox"
       ? pinnedEnvironment
       : null;
-  const submission = documentSubmissionMetadata(doc);
-  const creditNoteRequired =
-    rejectionEnvironment === "production" &&
-    delivery === "rejected" &&
-    !correctionRevisionUnverified &&
-    invoice.invoiceType !== "credit_note" &&
-    doc?.provider === "complyance" &&
-    invoice.einvoiceProvider === doc.provider &&
-    !!doc.providerMessageId &&
-    doc.providerMessageId === invoice.einvoiceProviderMessageId &&
-    doc.lastErrorCode === "COMPLYANCE_FINAL_INVALID" &&
-    providerStatus === "final_invalid" &&
-    !!(submission?.scope || submission?.environmentVerifiedAt) &&
-    !!invoice.einvoiceXml &&
-    !!doc.xmlHash &&
-    doc.xmlHash === invoice.einvoiceHash &&
-    doc.xmlHash === sha256Hex(invoice.einvoiceXml);
+  // A final rejection that uses up the number is a provider-specific outcome; A-Cube has none.
+  const creditNoteRequired = false;
   return {
     status: legacy,
     applicable,
@@ -331,11 +308,11 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
       },
     },
     transmission: {
-      correctionRevisionUnverified,
+      correctionRevisionUnverified: false,
       provider: providerId,
       providerDisplayName: module?.displayName ?? null,
       environment,
-      environmentVerification: await legacyTrackingAvailability(invoice, doc, company, revision),
+      environmentVerification: await legacyTrackingAvailability(invoice, doc, company),
       connected: block === null,
       block: applicable ? block : null,
       providerDocumentId,
@@ -345,9 +322,8 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
       canRefresh:
         applicable &&
         !receiptConflict &&
-        !correctionRevisionUnverified &&
         configuration !== null &&
-        ((handedOver && (legacy !== "cleared" || revision.canRepairClearance)) ||
+        ((handedOver && legacy !== "cleared") ||
           (!legacyRecovery && canRecoverAcubeSubmission(invoice, doc))),
     },
     issues: applicable ? issues : [],
@@ -372,7 +348,7 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
             ["rejected", "delivery_failed"].includes(delivery) &&
             issues.length === 0 &&
             !doc?.nextRetryAt &&
-            (!providerHoldsDocument || correctableComplyance) &&
+            !providerHoldsDocument &&
             !legacyRecovery &&
             (providerId !== "acube" ||
               doc?.status !== "rejected" ||
@@ -386,10 +362,7 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
       const eventProvider = e.provider ?? providerId;
       const unconfirmed = (outcome: string | null) => {
         if (e.track !== "reporting" || !isReportingObservation(outcome)) return false;
-        if (eventProvider === "acube") return outcome === "reported";
-        if (eventProvider !== "complyance") return false;
-        const confirmedAt = reportingEvidenceAt(doc?.validation, outcome);
-        return !confirmedAt || e.createdAt.getTime() < Date.parse(confirmedAt);
+        return eventProvider === "acube" && outcome === "reported";
       };
       const receipt =
         e.track === "delivery" && e.toStatus === "delivered"

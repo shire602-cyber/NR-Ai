@@ -9,67 +9,47 @@ import {
   providerModule,
   publicProviderInfo,
   registeredProviderIds,
+  selectedProviderModule,
+  unavailableProviderSetting,
 } from "../../server/services/einvoice/providers/registry";
+import { companyProviderHealth } from "../../server/services/einvoice/providers/company-provider";
 import {
   EInvoiceProviderError,
   getEInvoiceProvider,
 } from "../../server/services/einvoice-provider";
 
 const ACUBE = { ACUBE_EMAIL: "a@example.test", ACUBE_PASSWORD: "pw" };
-const COMPLYANCE = { COMPLYANCE_API_KEY: "key" };
 const env = (e: Record<string, string>) => e as unknown as NodeJS.ProcessEnv;
 
 describe("E2 provider registry", () => {
-  it("knows both accredited providers, with their MoF accreditation numbers", () => {
-    expect(registeredProviderIds().sort()).toEqual(["acube", "complyance"]);
+  it("knows the one accredited provider, with its MoF accreditation number", () => {
+    expect(registeredProviderIds()).toEqual(["acube"]);
     expect(providerModule("acube")?.accreditationNumber).toBe("188961");
-    expect(providerModule("complyance")).toMatchObject({
-      accreditationNumber: "112219",
-      legalName: "Complyance Electronics L.L.C",
-    });
   });
 
   it("exposes nothing when no provider is selected, even with credentials present", () => {
-    expect(configuredProviderModules(env({ ...ACUBE, ...COMPLYANCE }))).toEqual([]);
-    expect(publicProviderInfo(env({ ...ACUBE, ...COMPLYANCE }))).toBeNull();
+    expect(configuredProviderModules(env({ ...ACUBE }))).toEqual([]);
+    expect(publicProviderInfo(env({ ...ACUBE }))).toBeNull();
   });
 
   it("exposes nothing when the selected provider lacks its credentials", () => {
     expect(configuredProviderModules(env({ EINVOICE_PROVIDER: "acube" }))).toEqual([]);
-    // A-Cube's credentials do not make Complyance configured, nor the other way round.
-    expect(configuredProviderModules(env({ EINVOICE_PROVIDER: "complyance", ...ACUBE }))).toEqual(
-      []
-    );
-    expect(configuredProviderModules(env({ EINVOICE_PROVIDER: "acube", ...COMPLYANCE }))).toEqual(
-      []
-    );
   });
 
   it("exposes exactly the selected, configured provider", () => {
     expect(
-      configuredProviderModules(env({ EINVOICE_PROVIDER: "acube", ...ACUBE, ...COMPLYANCE })).map(
-        (m) => m.id
-      )
+      configuredProviderModules(env({ EINVOICE_PROVIDER: "Acube", ...ACUBE })).map((m) => m.id)
     ).toEqual(["acube"]);
+    expect(activeProviderModule(env({ EINVOICE_PROVIDER: "acube", ...ACUBE }))?.id).toBe("acube");
     expect(
-      configuredProviderModules(
-        env({ EINVOICE_PROVIDER: "Complyance", ...ACUBE, ...COMPLYANCE })
-      ).map((m) => m.id)
-    ).toEqual(["complyance"]);
-    expect(activeProviderModule(env({ EINVOICE_PROVIDER: "complyance", ...COMPLYANCE }))?.id).toBe(
-      "complyance"
-    );
-    expect(
-      publicProviderInfo(
-        env({ EINVOICE_PROVIDER: "complyance", ...COMPLYANCE, COMPLYANCE_ENV: "production" })
-      )
+      publicProviderInfo(env({ EINVOICE_PROVIDER: "acube", ...ACUBE, ACUBE_ENV: "production" }))
     ).toEqual({
-      id: "complyance",
-      displayName: "Complyance",
-      legalName: "Complyance Electronics L.L.C",
-      accreditationNumber: "112219",
+      id: "acube",
+      displayName: "A-Cube",
+      legalName: "Platform ACube Technologies LLC",
+      accreditationNumber: "188961",
       registerUrl: expect.stringMatching(/^https:\/\/mof\.gov\.ae\//),
-      website: "https://www.complyance.io",
+      website: "https://www.acubeapi.com/en/uae",
       emaraTaxListing: expect.any(String),
       environment: "production",
     });
@@ -82,15 +62,37 @@ describe("E2 provider registry", () => {
   });
 
   it("getEInvoiceProvider refuses a selected provider without credentials (503), names registered ids for typos", () => {
-    expect(() => getEInvoiceProvider(env({ EINVOICE_PROVIDER: "complyance" }))).toThrow(
+    expect(() => getEInvoiceProvider(env({ EINVOICE_PROVIDER: "acube" }))).toThrow(
       EInvoiceProviderError
     );
-    expect(() => getEInvoiceProvider(env({ EINVOICE_PROVIDER: "acme" }))).toThrow(
-      /"acube" or "complyance"/
-    );
-    expect(getEInvoiceProvider(env({ EINVOICE_PROVIDER: "complyance", ...COMPLYANCE })).name).toBe(
-      "complyance"
-    );
+    expect(() => getEInvoiceProvider(env({ EINVOICE_PROVIDER: "acme" }))).toThrow(/"acube"/);
     expect(getEInvoiceProvider(env({ EINVOICE_PROVIDER: "acube", ...ACUBE })).name).toBe("acube");
+  });
+
+  it("treats a removed provider setting as not connected instead of crashing", async () => {
+    // Complyance was removed; a deployment may still carry EINVOICE_PROVIDER=complyance.
+    const removed = env({ EINVOICE_PROVIDER: "complyance", COMPLYANCE_API_KEY: "key", ...ACUBE });
+    expect(providerModule("complyance")).toBeNull();
+    expect(selectedProviderModule(removed)).toBeNull();
+    expect(activeProviderModule(removed)).toBeNull();
+    expect(configuredProviderModules(removed)).toEqual([]);
+    expect(unavailableProviderSetting(removed)).toBe("complyance");
+    expect(unavailableProviderSetting(env({ EINVOICE_PROVIDER: "acube" }))).toBeNull();
+    expect(unavailableProviderSetting(env({}))).toBeNull();
+    expect(() => getEInvoiceProvider(removed)).toThrow(EInvoiceProviderError);
+    try {
+      getEInvoiceProvider(removed);
+    } catch (error) {
+      expect(error).toMatchObject({ code: "EINVOICE_PROVIDER_NOT_CONFIGURED" });
+    }
+    // A company that chose the removed partner is reported as not connected, without throwing.
+    await expect(
+      companyProviderHealth({ id: "company-1", einvoicePartner: "complyance" }, removed)
+    ).resolves.toEqual({
+      chosenProvider: null,
+      status: "not_selected",
+      environment: null,
+      provider: null,
+    });
   });
 });

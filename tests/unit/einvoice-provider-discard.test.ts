@@ -9,7 +9,7 @@
  * tests/unit/einvoice-provider-registry.test.ts.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = resolve(__dirname, "../..");
@@ -46,14 +46,13 @@ function plan(provider: string): DiscardPlan {
 
 const PROVIDERS = {
   "A-Cube": { plan: plan("A-Cube"), token: /acube|a-cube/i, name: /A-Cube/ },
-  Complyance: { plan: plan("Complyance"), token: /complyance/i, name: /Complyance/ },
 } as const;
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
     const p = join(dir, entry);
     if (statSync(p).isDirectory()) walk(p, out);
-    else if (/\.(ts|tsx)$/.test(entry)) out.push(relative(ROOT, p));
+    else if (/\.(ts|tsx)$/.test(entry)) out.push(relative(ROOT, p).split(sep).join("/"));
   }
   return out;
 }
@@ -173,7 +172,7 @@ describe("[X6a REQUIRED 12] the documented provider discard list is complete", (
     ]) {
       expect(en[k], k).toBeTruthy();
       expect(ar[k], k).toMatch(/[؀-ۿ]/);
-      expect(en[k]).not.toMatch(/A-Cube|Complyance/);
+      expect(en[k]).not.toMatch(/A-Cube/);
     }
   });
 });

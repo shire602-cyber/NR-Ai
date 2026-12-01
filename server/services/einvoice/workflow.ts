@@ -30,11 +30,7 @@ import { db } from "../../db";
 import {
   assertCanVerifyEInvoiceTracking,
   canRetryOriginalRejectedNumber,
-  clearedEInvoiceSource,
-  correctableComplyanceReference,
-  legacyTrackingReference,
   needsLegacySubmissionRecovery,
-  resolveTrackedEInvoiceSource,
 } from "./legacy-tracking";
 import { createLogger } from "../../config/logger";
 import { DomainError, errorCode } from "../../errors";
@@ -73,14 +69,12 @@ import {
 import { PEPPOL_SCHEME_UAE_TIN } from "./pint-ae-codes";
 import {
   archiveEInvoiceXml,
-  conflictingClearanceRevision,
   recordedReportingRequired,
   documentSubmissionMetadata,
   documentSubmissionSnapshot,
   documentValidation,
   dueEInvoiceRetries,
   getEInvoiceDocument,
-  getSubmittedArchiveSource,
   isQueuedEInvoiceDocument,
   lockEInvoiceInvoice,
   pinDocumentReporting,
@@ -94,14 +88,11 @@ import {
 } from "./store";
 import { applyTracks, recordValidationEvent, type HistorySource } from "./history";
 import {
-  canReadComplyanceReporting,
   deliveryFromLegacy,
-  isReportingObservation,
   legacyFromProviderTracks,
   projectEInvoiceLegacyStatus,
   NEW_DOCUMENT_REQUIRED_CODES,
   reportingFromEvidence,
-  reportingEvidenceAt,
   storedReportingEvidence,
   type DeliveryStatus,
   type ReportingStatus,
@@ -120,15 +111,15 @@ type CompanyExtras = Company & {
   einvoiceScope?: string | null;
 };
 
-/** Does this provider only transmit for a linked legal entity (A-Cube, Complyance)? */
+/** Does this provider only transmit for a linked legal entity (A-Cube)? */
 export function providerRequiresLegalEntity(provider: EInvoiceProvider): boolean {
   return provider.requiresLegalEntity === true;
 }
 
 /**
- * E1 gate (A-Cube; E2 Complyance): the company's legal entity must be active, and the supplier
+ * E1 gate (A-Cube): the company's legal entity must be active, and the supplier
  * EndpointID we generate (scheme 0235 + TIN) must be the one the provider linked, or it cannot
- * route it (Complyance answers AE-PEPPOL-008 for the same mismatch).
+ * route it.
  */
 async function assertCanTransmit(
   company: CompanyExtras,
@@ -171,15 +162,11 @@ const AMBIGUOUS_CODES: ReadonlySet<string> = new Set([
   "TRANSPORT_ERROR",
   "ACUBE_UNAVAILABLE",
   "ACUBE_NO_DOCUMENT_ID",
-  "COMPLYANCE_UNAVAILABLE",
-  "COMPLYANCE_NO_DOCUMENT_ID",
 ]);
 
 const RETRYABLE_BEFORE_HANDOFF: ReadonlySet<string> = new Set([
   "ACUBE_AUTH_FAILED",
   "ACUBE_RATE_LIMITED",
-  "COMPLYANCE_AUTH_FAILED",
-  "COMPLYANCE_RATE_LIMITED",
 ]);
 
 export function canRecoverAcubeSubmission(
@@ -211,23 +198,6 @@ function frozenEInvoice(invoice: Invoice, doc: EInvoiceDocument): PreparedSubmis
         documentType: doc.documentType,
         validation,
       }
-    : null;
-}
-
-async function frozenCorrectionSource(
-  invoice: Invoice,
-  doc: EInvoiceDocument,
-  provider: EInvoiceProvider,
-  conn: EInvoiceDb
-) {
-  const locallyValidated = frozenEInvoice(invoice, doc);
-  if (locallyValidated) return locallyValidated;
-  // Historical provider proof lets us retain the old rejected bytes. The new candidate still
-  // passes full local preflight and the worker rechecks the provider before sending.
-  if (!documentSubmissionMetadata(doc)?.environmentVerifiedAt) return null;
-  const source = await frozenComplyanceSource(invoice, doc, provider, conn);
-  return source?.uuid
-    ? { ...source, documentType: doc.documentType, validation: documentValidation(doc) }
     : null;
 }
 
@@ -343,27 +313,10 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
     if (!company || company.deletedAt)
       return { ok: false, status: 404, code: "NOT_FOUND", message: "Company not found." };
     const existing = await getEInvoiceDocument(company.id, fresh.id, tx);
-    const correctionOf = args.regenerate ? correctableComplyanceReference(fresh, existing) : null;
-    if (
-      correctionOf &&
-      (await clearedEInvoiceSource(
-        fresh,
-        existing,
-        { provider: "complyance", messageId: correctionOf },
-        tx
-      ))
-    ) {
-      return {
-        ok: false,
-        status: 409,
-        code: "EINVOICE_ALREADY_SUBMITTED",
-        message: "A cleared revision of this e-invoice is already archived.",
-      };
-    }
     const stoppedUnsentRetry = isStoppedUnsentRefusalRetry(existing);
     const definitiveAcubeRefusal =
       canRetryOriginalRejectedNumber(fresh, existing) || stoppedUnsentRetry;
-    const verifiedEmailRequired = !!correctionOf || definitiveAcubeRefusal;
+    const verifiedEmailRequired = definitiveAcubeRefusal;
     if (NEW_DOCUMENT_REQUIRED_CODES.has(existing?.lastErrorCode ?? "")) {
       return {
         ok: false,
@@ -375,7 +328,8 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
     if (
       needsLegacySubmissionRecovery(fresh, existing) ||
       existing?.deliveryStatus === "needs_link" ||
-      (!correctionOf && (existing?.providerMessageId || fresh.einvoiceProviderMessageId)) ||
+      existing?.providerMessageId ||
+      fresh.einvoiceProviderMessageId ||
       (existing?.provider &&
         existing.provider !== "mock" &&
         !existing.nextRetryAt &&
@@ -535,36 +489,8 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
 
     const generated = { ...invoice, einvoiceXml: built.xml };
     const currentRequirement = invoiceReportingRequired(generated, company, now);
-    const originalXml =
-      correctionOf && existing ? await frozenCorrectionSource(fresh, existing, provider, tx) : null;
-    if (correctionOf && !originalXml) return retryProviderChanged();
-    if (correctionOf && originalXml) {
-      const archive = await archiveEInvoiceXml(
-        {
-          companyId: invoice.companyId,
-          invoiceId: invoice.id,
-          direction: "outbound",
-          kind: "submitted",
-          documentNumber: invoice.number,
-          documentType: originalXml.documentType,
-          uuid: originalXml.uuid,
-          xml: originalXml.xml,
-          provider: provider.name,
-          providerMessageId: correctionOf,
-          now,
-        },
-        tx
-      );
-      if (
-        archive.invoiceId !== invoice.id ||
-        archive.provider !== provider.name ||
-        archive.providerMessageId !== correctionOf
-      )
-        return retryProviderChanged();
-    }
-    // A correctable refusal permits a new XML revision under the same number and provider ID.
     // Only a retry of the existing attempt keeps its previous reporting obligation.
-    const keepOriginalReporting = triedProvider && !correctionOf && !definitiveAcubeRefusal;
+    const keepOriginalReporting = triedProvider && !definitiveAcubeRefusal;
     const required = keepOriginalReporting
       ? recordedReportingRequired(existing)
       : currentRequirement;
@@ -572,10 +498,6 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
       ? (existing?.reportBy ?? null)
       : required
         ? invoiceReportingDeadline(generated)
-        : null;
-    const correctionOriginalReporting =
-      correctionOf && existing
-        ? { required: recordedReportingRequired(existing), reportBy: existing.reportBy }
         : null;
     // A1: the E-invoicing package counts each document it sends once (a resubmission or retry of
     // the same invoice never counts again); at its internal cap the document is held.
@@ -591,7 +513,7 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
       einvoiceStatus: "queued",
       einvoiceProvider: provider.name,
       einvoiceProviderMessageId: null,
-      einvoiceSubmittedAt: correctionOf ? fresh.einvoiceSubmittedAt : null,
+      einvoiceSubmittedAt: null,
       einvoiceStatusDetail: null,
     });
     await recordValidationEvent(company.id, invoice.id, true, { source, now }, tx);
@@ -616,7 +538,7 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
           clearedAt: null,
           deliveredAt: null,
           reportedAt: null,
-          submittedAt: correctionOf ? existing?.submittedAt : null,
+          submittedAt: null,
           lastError: null,
           nextRetryAt: now,
           rejectionReasons: null,
@@ -641,23 +563,8 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
               actorId: args.actorId ?? null,
               providerAttempted: triedProvider,
               ...(required === null ? {} : { reportingRequired: required }),
-              correctionOf,
               verifiedEmailRequired,
-              correctionOriginalHash: originalXml?.hash ?? null,
-              correctionOriginalValidation: originalXml?.validation ?? null,
-              correctionOriginalReporting,
-              correctionOriginalRejection:
-                correctionOf && existing
-                  ? {
-                      lastError: existing.lastError,
-                      reasons: existing.rejectionReasons,
-                      detail: fresh.einvoiceStatusDetail,
-                    }
-                  : null,
-              confirmedRevisionHash: original?.confirmedRevisionHash ?? originalXml?.hash ?? null,
-              correctionCandidate: correctionOf
-                ? correctionRevision(built, required, reportBy)
-                : null,
+              confirmedRevisionHash: original?.confirmedRevisionHash ?? null,
             },
           },
           validatedAt: now,
@@ -673,9 +580,6 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
         action: args.regenerate ? "invoice.einvoice_resubmit" : "invoice.einvoice_submit",
         entityType: "invoice",
         entityId: invoice.id,
-        ...(correctionOriginalReporting
-          ? { before: { ...correctionOriginalReporting, xmlHash: originalXml?.hash } }
-          : {}),
         after: {
           provider: provider.name,
           environment: provider.environment,
@@ -683,7 +587,6 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
           reportingRequired: required,
           reportBy,
           xmlHash: built.hash,
-          ...(correctionOf ? { correctionOf } : {}),
         },
         tx,
       });
@@ -996,24 +899,6 @@ async function dispatchQueuedSubmission(
         (await provider.getSubmissionScope(company.id, context)) !== metadata.scope)
     )
       return blockedSubmission(claim, "EINVOICE_PROVIDER_NOT_CONFIGURED");
-    if (metadata.correctionOf) {
-      if (claim.ambiguous) return { providerAttempted: false, result: needsLink() };
-      const proof = await provider
-        .checkCorrectableRejection?.(
-          metadata.correctionOf,
-          {
-            documentNumber: metadata.invoiceNumber ?? invoice.number,
-            supplierTin: metadata.supplierTin,
-            supplierTrn: metadata.supplierTrn,
-            legalEntityId: metadata.legalEntityId,
-            sourceName: metadata.sourceName,
-            sourceVersion: metadata.sourceVersion,
-          },
-          context
-        )
-        .catch(() => "unavailable");
-      if (proof !== "verified") return blockedSubmission(claim, "EINVOICE_PROVIDER_UNAVAILABLE");
-    }
     if (
       claim.ambiguous &&
       providerRequiresLegalEntity(provider) &&
@@ -1041,75 +926,6 @@ async function stopQueuedSubmission(
   now: Date,
   ambiguous = false
 ) {
-  const current = await getEInvoiceDocument(invoice.companyId, invoice.id, tx);
-  const pin = documentSubmissionMetadata(current);
-  if (pin?.correctionOf) {
-    const original = await correctionSource(tx, invoice, current?.provider, pin);
-    const originalReporting = pin.correctionOriginalReporting;
-    const originalRejection = pin.correctionOriginalRejection;
-    const status = ambiguous ? "submitted" : "rejected";
-    const update: EInvoiceUpdate = {
-      einvoiceStatus: status,
-      einvoiceProviderMessageId: pin.correctionOf,
-      einvoiceXml: original.xml,
-      einvoiceHash: original.sha256,
-      einvoiceUuid: original.uuid,
-      einvoiceStatusDetail: ambiguous ? null : (originalRejection?.detail ?? null),
-    };
-    await updateInvoiceInTransaction(tx, invoice, update);
-    const documentRow = await applyTracks(
-      invoice.companyId,
-      invoice.id,
-      {
-        delivery: ambiguous ? "queued" : "rejected",
-        providerStatus: ambiguous ? null : "rejected",
-        errorCode: ambiguous ? code : "COMPLYANCE_VALIDATION",
-        errorMessage: ambiguous ? null : (originalRejection?.lastError ?? null),
-        ...(originalReporting
-          ? {
-              reporting: originalReporting.required === false ? "not_required" : "pending",
-              reportBy: originalReporting.reportBy,
-            }
-          : {}),
-      },
-      {
-        source: "job",
-        now,
-        document: {
-          status,
-          providerMessageId: pin.correctionOf,
-          submittedAt: current?.submittedAt ?? null,
-          nextRetryAt: null,
-          submitClaimedAt: null,
-          uuid: original.uuid,
-          xmlHash: original.sha256,
-          documentType: original.documentType,
-          lastError: ambiguous ? null : (originalRejection?.lastError ?? null),
-          rejectionReasons: ambiguous ? null : (originalRejection?.reasons ?? null),
-          validation: {
-            ...pin.correctionOriginalValidation,
-            submission: {
-              ...pin,
-              reportingRequired: originalReporting
-                ? originalReporting.required
-                : pin.reportingRequired,
-              correctionOf: null,
-              correctionOriginalHash: null,
-              correctionOriginalValidation: null,
-              correctionOriginalReporting: null,
-              correctionOriginalRejection: null,
-              correctableRejection: !ambiguous,
-              correctionUncertain: ambiguous,
-              correctionCandidateHash: ambiguous ? (current?.xmlHash ?? null) : null,
-              correctionCandidate: ambiguous ? pin.correctionCandidate : null,
-            },
-          },
-        },
-      },
-      tx
-    );
-    return { documentRow, update, xml: original.xml };
-  }
   const status = ambiguous ? "submitted" : "failed";
   await applyTracks(
     invoice.companyId,
@@ -1126,28 +942,6 @@ async function stopQueuedSubmission(
     tx
   );
   await updateInvoiceInTransaction(tx, invoice, { einvoiceStatus: status });
-}
-
-async function correctionSource(
-  tx: EInvoiceDb,
-  invoice: Pick<Invoice, "id" | "companyId">,
-  provider: string | null | undefined,
-  pin: NonNullable<ReturnType<typeof documentSubmissionMetadata>>
-) {
-  if (!provider || !pin.correctionOf || !pin.correctionOriginalHash)
-    throw new Error("The previous outbound e-invoice source was not pinned");
-  const original = await getSubmittedArchiveSource(
-    {
-      companyId: invoice.companyId,
-      invoiceId: invoice.id,
-      provider,
-      providerMessageId: pin.correctionOf,
-      sha256: pin.correctionOriginalHash,
-    },
-    tx
-  );
-  if (!original?.uuid) throw new Error("Could not restore the previous outbound e-invoice source");
-  return { ...original, uuid: original.uuid };
 }
 
 async function sendQueuedSubmission(
@@ -1197,10 +991,7 @@ function reportingForResult(
   previous?: string | null
 ): ReportingStatus {
   const legacyConfirmation =
-    provider !== "acube" &&
-    provider !== "complyance" &&
-    result.reporting == null &&
-    result.status === "cleared"
+    provider !== "acube" && result.reporting == null && result.status === "cleared"
       ? "reported"
       : undefined;
   return reportingFromEvidence(provider, required, result.reporting, legacyConfirmation, previous);
@@ -1218,37 +1009,8 @@ async function persistSubmissionOutcome(args: {
 }) {
   const { invoice, current, built, provider, dispatch, source, now, tx } = args;
   const metadata = documentSubmissionMetadata(current);
-  const correctionId = metadata?.correctionOf;
-  const originalStillTracked = !!correctionId && dispatch.result.providerMessageId !== correctionId;
-  const correctionUncertain =
-    !!correctionId &&
-    dispatch.result.providerMessageId !== correctionId &&
-    (dispatch.providerAttempted || dispatch.result.delivery === "needs_link");
-  if (originalStillTracked && !correctionUncertain) {
-    const restored = await stopQueuedSubmission(
-      tx,
-      invoice,
-      dispatch.result.errorCode ?? "EINVOICE_PROVIDER_UNAVAILABLE",
-      now
-    );
-    if (!restored) throw new Error("Could not restore the original e-invoice rejection");
-    return {
-      ...submittedEInvoiceOutcome(built, provider, dispatch.result, current.attempts - 1, now),
-      ...restored,
-    };
-  }
-  const r: EInvoiceProviderResult = originalStillTracked
-    ? {
-        providerMessageId: correctionId,
-        status: "submitted",
-        delivery: "queued",
-        errorCode: dispatch.result.errorCode,
-      }
-    : dispatch.result;
-  const originalReporting = originalStillTracked ? metadata?.correctionOriginalReporting : null;
-  const required = originalReporting
-    ? originalReporting.required
-    : recordedReportingRequired(current);
+  const r: EInvoiceProviderResult = dispatch.result;
+  const required = recordedReportingRequired(current);
   const delivery: DeliveryStatus = r.delivery ?? deliveryFromLegacy(r.status);
   const reporting = reportingForResult(
     provider.name,
@@ -1256,8 +1018,6 @@ async function persistSubmissionOutcome(args: {
     r,
     storedReportingEvidence(current)
   );
-  const observedReporting =
-    provider.name === "complyance" && isReportingObservation(r.reporting) ? r.reporting : null;
   const status = r.delivery
     ? legacyFromProviderTracks(provider.name, r.providerStatus, delivery, reporting)
     : projectEInvoiceLegacyStatus(provider.name, r.providerStatus, r.status, reporting);
@@ -1284,52 +1044,22 @@ async function persistSubmissionOutcome(args: {
       RETRYABLE_BEFORE_HANDOFF.has(errorCode));
   const validationSnapshot = metadata
     ? {
-        ...(originalStillTracked ? metadata.correctionOriginalValidation : built.validation),
+        ...built.validation,
         submission: {
           ...metadata,
           providerAttempted:
             dispatch.providerAttempted || submissionTriedProvider(current) || result.handedOver,
           reportingRequired: required,
           correctableRejection: r.correctableRejection === true,
-          correctionBlocked: r.errorCode === "COMPLYANCE_XML_FAILED",
-          correctionOf: null,
-          correctionOriginalHash: null,
-          correctionOriginalValidation: null,
-          correctionOriginalReporting: null,
-          correctionOriginalRejection: null,
-          correctionUncertain,
-          correctionCandidateHash: correctionUncertain ? built.hash : null,
-          correctionCandidate: correctionUncertain ? metadata.correctionCandidate : null,
-          confirmedRevisionHash:
-            provider.name === "complyance" && result.handedOver && !originalStillTracked
-              ? built.hash
-              : metadata.confirmedRevisionHash,
+          correctionUncertain: false,
+          correctionCandidateHash: null,
+          correctionCandidate: null,
+          confirmedRevisionHash: metadata.confirmedRevisionHash,
         },
       }
     : current.validation;
-  const validation = pinDocumentReporting(
-    { validation: validationSnapshot },
-    required,
-    observedReporting,
-    now
-  );
+  const validation = pinDocumentReporting({ validation: validationSnapshot }, required, null, now);
   const { companyId, id: invoiceId } = invoice;
-  if (originalStillTracked && metadata?.correctionOriginalHash) {
-    const original = await correctionSource(tx, invoice, provider.name, metadata);
-    Object.assign(result.update, {
-      einvoiceXml: original.xml,
-      einvoiceHash: original.sha256,
-      einvoiceUuid: original.uuid,
-      einvoiceSubmittedAt: invoice.einvoiceSubmittedAt,
-    });
-    Object.assign(result.document, {
-      xmlHash: original.sha256,
-      uuid: original.uuid,
-      documentType: original.documentType,
-      submittedAt: current.submittedAt,
-      validation: null,
-    });
-  }
   await updateInvoiceInTransaction(tx, invoice, result.update);
   const documentRow = await applyTracks(
     companyId,
@@ -1337,7 +1067,6 @@ async function persistSubmissionOutcome(args: {
     {
       delivery,
       reporting,
-      reportBy: originalReporting?.reportBy,
       providerStatus: r.providerStatus ?? null,
       errorCode: failed || delivery === "needs_link" ? errorCode : null,
       errorMessage: failed ? (r.detail ?? null) : null,
@@ -1347,8 +1076,6 @@ async function persistSubmissionOutcome(args: {
       provider: provider.name,
       now,
       providerObservedAt: r.providerObservedAt ?? null,
-      recordReporting:
-        !!observedReporting && !reportingEvidenceAt(current.validation, observedReporting),
       document: {
         ...result.document,
         validation,
@@ -1359,7 +1086,7 @@ async function persistSubmissionOutcome(args: {
     },
     tx
   );
-  if (result.handedOver && !originalStillTracked) {
+  if (result.handedOver) {
     const archive = {
       companyId,
       invoiceId,
@@ -1377,7 +1104,7 @@ async function persistSubmissionOutcome(args: {
       await archiveEInvoiceXml({ ...archive, kind: "cleared" }, tx);
     }
   }
-  return { ...result, handedOver: result.handedOver && !originalStillTracked, documentRow };
+  return { ...result, handedOver: result.handedOver, documentRow };
 }
 
 async function processQueuedSubmission(
@@ -1478,9 +1205,7 @@ export async function adoptRecoveredEInvoice(args: {
       metadata?.environment !== original.environment ||
       metadata?.scope !== original.scope ||
       current.xmlHash !== document.xmlHash ||
-      (current.deliveryStatus !== "needs_link" &&
-        current.lastErrorCode !== "COMPLYANCE_DUPLICATE_NUMBER" &&
-        !canRecoverAcubeSubmission(invoice, current))
+      (current.deliveryStatus !== "needs_link" && !canRecoverAcubeSubmission(invoice, current))
     )
       return null;
     const built = frozenEInvoice(invoice, current);
@@ -1503,10 +1228,7 @@ export async function adoptRecoveredEInvoice(args: {
       await tx.insert(auditLogs).values({
         userId: args.actorId,
         companyId: invoice.companyId,
-        action:
-          provider.name === "complyance"
-            ? "invoice.einvoice_complyance_link"
-            : "invoice.einvoice_environment_verified",
+        action: "invoice.einvoice_environment_verified",
         resourceType: "invoice",
         resourceId: invoice.id,
         details: JSON.stringify({
@@ -1575,8 +1297,7 @@ export async function trackedEInvoiceProviderMatches(
 async function canReadTrackedEInvoice(
   doc: EInvoiceDocument | undefined,
   invoice: Invoice,
-  provider: EInvoiceProvider,
-  outboundIdentity?: EInvoiceOutboundIdentity
+  provider: EInvoiceProvider
 ) {
   const metadata = documentSubmissionMetadata(doc);
   const id = invoice.einvoiceProviderMessageId;
@@ -1587,7 +1308,6 @@ async function canReadTrackedEInvoice(
     metadata?.environment !== provider.environment
   )
     return false;
-  if (provider.name === "complyance") return Boolean(outboundIdentity);
   if (await trackedEInvoiceProviderMatches(doc, provider)) return true;
 
   if (
@@ -1606,42 +1326,6 @@ async function canReadTrackedEInvoice(
   if (!provider.verifyOutboundDocument) return false;
   const identity = await frozenEInvoiceOwner(invoice, doc, provider);
   return !!identity && provider.verifyOutboundDocument(id, identity).catch(() => false);
-}
-
-async function frozenComplyanceSource(
-  invoice: Invoice,
-  doc: EInvoiceDocument,
-  provider: EInvoiceProvider,
-  conn: EInvoiceDb = db
-) {
-  const pin = documentSubmissionMetadata(doc);
-  const id = invoice.einvoiceProviderMessageId;
-  if (
-    legacyTrackingReference(invoice, doc)?.provider !== provider.name ||
-    pin?.environment !== provider.environment ||
-    doc.providerMessageId !== id ||
-    !id
-  )
-    return;
-
-  const source = await resolveTrackedEInvoiceSource(
-    invoice,
-    doc,
-    { provider: "complyance", messageId: id },
-    conn
-  );
-  return {
-    ...source,
-    identity: {
-      documentNumber: source.documentNumber,
-      supplierEndpoint: source.supplierEndpoint,
-      supplierTin: source.supplierTin,
-      supplierTrn: source.supplierTrn,
-      legalEntityId: pin.legalEntityId,
-      sourceName: pin.sourceName,
-      sourceVersion: pin.sourceVersion,
-    },
-  };
 }
 
 /** The seller and document number frozen before dispatch, used to verify a sales resource. */
@@ -1724,19 +1408,10 @@ export async function refreshAndPersist(args: {
   const { invoice, company, provider } = args;
   const now = args.now ?? new Date();
   const existing = await getEInvoiceDocument(company.id, invoice.id);
-  const outboundSource =
-    provider.name === "complyance" && existing
-      ? await frozenComplyanceSource(invoice, existing, provider)
-      : undefined;
-  const { replacesRevision, required, reportBy } = trackedRevisionReporting(
-    invoice,
-    existing,
-    outboundSource
-  );
-  const outboundIdentity = outboundSource?.identity;
+  const { replacesRevision, required, reportBy } = trackedRevisionReporting(invoice, existing);
   if (
     invoice.einvoiceProviderMessageId &&
-    !(await canReadTrackedEInvoice(existing, invoice, provider, outboundIdentity))
+    !(await canReadTrackedEInvoice(existing, invoice, provider))
   ) {
     return {
       ok: false as const,
@@ -1745,63 +1420,7 @@ export async function refreshAndPersist(args: {
       message: "Restore the original provider connection to verify this document.",
     };
   }
-  const ref = {
-    documentType: existing?.documentType ?? null,
-    outboundIdentity,
-    knownCredentialScope:
-      !!outboundIdentity && (await trackedEInvoiceProviderMatches(existing, provider)),
-  };
-  // A rejected or raced delivery update does not invalidate a separate FTA approval. Bind it to
-  // the exact revision read from this provider, then recheck that revision under the write lock.
-  const retainFtaApproval = async (
-    fresh: Invoice | undefined,
-    current: EInvoiceDocument | undefined,
-    tx: EInvoiceDb
-  ) => {
-    if (
-      provider.name !== "complyance" ||
-      !fresh ||
-      !current ||
-      !outboundSource ||
-      replacesRevision ||
-      fresh.einvoiceProviderMessageId !== invoice.einvoiceProviderMessageId ||
-      current.id !== existing?.id ||
-      documentSubmissionMetadata(current)?.operationId !==
-        documentSubmissionMetadata(existing)?.operationId ||
-      storedReportingEvidence(current) === "reported"
-    )
-      return;
-    try {
-      const proof = await frozenComplyanceSource(fresh, current, provider, tx);
-      if (
-        !proof ||
-        proof.hash !== outboundSource.hash ||
-        proof.clearanceId !== outboundSource.clearanceId ||
-        JSON.stringify(proof.identity) !== JSON.stringify(outboundIdentity) ||
-        trackedRevisionReporting(fresh, current, proof).replacesRevision
-      )
-        return;
-    } catch (err) {
-      if (err instanceof DomainError && err.code === "EINVOICE_CORRECTION_REVISION_UNVERIFIED")
-        return;
-      throw err;
-    }
-    const required = recordedReportingRequired(current);
-    await applyTracks(
-      company.id,
-      invoice.id,
-      { reporting: "reported" },
-      {
-        source: args.source ?? "user",
-        provider: provider.name,
-        providerEventId: args.providerEventId ?? null,
-        recordReporting: true,
-        now,
-        document: { validation: pinDocumentReporting(current, required, "reported", now) },
-      },
-      tx
-    );
-  };
+  const ref = { documentType: existing?.documentType ?? null };
   const acube = provider.name === "acube";
   const verifiedCurrentStatus = projectEInvoiceLegacyStatus(
     provider.name,
@@ -1809,31 +1428,13 @@ export async function refreshAndPersist(args: {
     invoice.einvoiceStatus ?? "not_generated",
     replacesRevision ? null : storedReportingEvidence(existing)
   );
-  // An incomplete subsequent final_valid response cannot erase a verified reporting result.
-  const recoveringClearance = !!outboundSource?.clearanceId && verifiedCurrentStatus === "rejected";
-  const statusForProviderRead = recoveringClearance
-    ? "submitted"
-    : provider.name === "complyance" &&
-        verifiedCurrentStatus === "cleared" &&
-        storedReportingEvidence(existing) === "reported"
-      ? "accepted"
-      : verifiedCurrentStatus;
   const result = await refreshEInvoiceStatus({
-    invoice: { ...invoice, einvoiceStatus: statusForProviderRead },
+    invoice: { ...invoice, einvoiceStatus: verifiedCurrentStatus },
     provider,
     now,
     ref,
   });
-  if (!result.ok) {
-    if (result.verifiedReportingApproval) {
-      await db.transaction(async (tx) => {
-        const fresh = await lockEInvoiceInvoice(company.id, invoice.id, tx);
-        const current = await getEInvoiceDocument(company.id, invoice.id, tx, "update");
-        await retainFtaApproval(fresh, current, tx);
-      });
-    }
-    return result;
-  }
+  if (!result.ok) return result;
   const r = result.result;
   const delivery: DeliveryStatus = r.delivery ?? deliveryFromLegacy(r.status);
   let reporting = reportingForResult(
@@ -1842,20 +1443,15 @@ export async function refreshAndPersist(args: {
     r,
     replacesRevision ? null : storedReportingEvidence(existing)
   );
-  let observedReporting =
-    provider.name === "complyance" && isReportingObservation(r.reporting) ? r.reporting : null;
   if (
     required !== false &&
     reporting === "pending" &&
     provider.getReportingStatus &&
-    invoice.einvoiceProviderMessageId &&
-    (provider.name !== "complyance" || canReadComplyanceReporting(r.providerStatus, r.errorCode))
+    invoice.einvoiceProviderMessageId
   ) {
     try {
       const observed = await provider.getReportingStatus(invoice.einvoiceProviderMessageId, ref);
       reporting = reportingFromEvidence(provider.name, true, observed.reporting, reporting);
-      if (provider.name === "complyance" && isReportingObservation(observed.reporting))
-        observedReporting = observed.reporting;
     } catch {
       log.warn({ invoiceId: invoice.id }, "E-invoice reporting check failed");
     }
@@ -1892,26 +1488,14 @@ export async function refreshAndPersist(args: {
         documentSubmissionMetadata(existing)?.environment ||
       documentSubmissionMetadata(current)?.operationId !==
         documentSubmissionMetadata(existing)?.operationId ||
-      !(
-        canTransitionEInvoice(verifiedCurrentStatus, legacy) ||
-        (recoveringClearance && legacy === "cleared")
-      )
+      !canTransitionEInvoice(verifiedCurrentStatus, legacy)
     ) {
-      if (observedReporting === "reported") await retainFtaApproval(fresh, current, tx);
       return {
         ok: false as const,
         status: 409,
         code: "EINVOICE_INVALID_TRANSITION",
         message: "The e-invoice changed during this status check. Refresh and try again.",
       };
-    }
-    if (outboundSource) {
-      const verified = current && (await frozenComplyanceSource(fresh, current, provider, tx));
-      if (
-        verified?.hash !== outboundSource.hash ||
-        verified.clearanceId !== outboundSource.clearanceId
-      )
-        throw conflictingClearanceRevision();
     }
     const doc = await applyTracks(
       company.id,
@@ -1930,45 +1514,20 @@ export async function refreshAndPersist(args: {
         providerEventId: args.providerEventId ?? null,
         recordDelivery: !!r.providerStatus && r.providerStatus !== current?.providerStatus,
         providerObservedAt: r.providerObservedAt ?? null,
-        recordReporting:
-          !!observedReporting &&
-          (replacesRevision || !reportingEvidenceAt(current?.validation, observedReporting)),
         now,
         document: {
           ...result.document,
           status: legacy,
-          ...(outboundSource ? { xmlHash: outboundSource.hash, uuid: outboundSource.uuid } : {}),
-          validation: (() => {
-            const reportingSource = replacesRevision
-              ? { validation: resetRevisionReporting(current, required) }
-              : current;
-            const pinned = pinDocumentReporting(reportingSource, required, observedReporting, now);
-            const correction = documentSubmissionMetadata(current);
-            if (provider.name !== "complyance" || !correction?.scope) return pinned;
-            return {
-              ...pinned,
-              submission: {
-                ...pinned.submission,
-                correctableRejection:
-                  r.correctableRejection === true &&
-                  !correction.correctionBlocked &&
-                  !correction.correctionUncertain,
-                ...(outboundSource && legacy === "cleared"
-                  ? {
-                      confirmedRevisionHash: outboundSource.hash,
-                      correctionUncertain: false,
-                      correctionCandidateHash: null,
-                      correctionCandidate: null,
-                    }
-                  : {}),
-              },
-            };
-          })(),
+          validation: pinDocumentReporting(
+            replacesRevision ? { validation: resetRevisionReporting(current, required) } : current,
+            required,
+            null,
+            now
+          ),
           ...((acube || replacesRevision) && reporting !== "reported" ? { reportedAt: null } : {}),
           clearedAt:
             legacy === "cleared"
-              ? (outboundSource?.clearedAt ??
-                (storedReportingEvidence(current) === "reported" ? current?.clearedAt : null) ??
+              ? ((storedReportingEvidence(current) === "reported" ? current?.clearedAt : null) ??
                 now)
               : result.document.clearedAt,
         },
@@ -1978,29 +1537,19 @@ export async function refreshAndPersist(args: {
     const update: EInvoiceUpdate = {
       ...result.update,
       einvoiceStatus: legacy,
-      ...(outboundSource
-        ? {
-            einvoiceXml: outboundSource.xml,
-            einvoiceHash: outboundSource.hash,
-            ...(outboundSource.uuid ? { einvoiceUuid: outboundSource.uuid } : {}),
-          }
-        : {}),
     };
     await updateInvoiceInTransaction(tx, fresh, update);
-    const clearedXml = outboundSource?.xml ?? fresh.einvoiceXml;
-    if (legacy === "cleared" && clearedXml && !outboundSource?.clearanceId) {
+    const clearedXml = fresh.einvoiceXml;
+    if (legacy === "cleared" && clearedXml) {
       await archiveEInvoiceXml(
         {
           companyId: company.id,
           invoiceId: invoice.id,
           direction: "outbound",
           kind: "cleared",
-          documentNumber:
-            outboundIdentity?.documentNumber ??
-            documentSubmissionMetadata(doc)?.invoiceNumber ??
-            fresh.number,
+          documentNumber: documentSubmissionMetadata(doc)?.invoiceNumber ?? fresh.number,
           documentType: doc.documentType,
-          uuid: outboundSource?.uuid ?? fresh.einvoiceUuid,
+          uuid: fresh.einvoiceUuid,
           xml: clearedXml,
           provider: provider.name,
           providerMessageId: fresh.einvoiceProviderMessageId,
@@ -2125,17 +1674,7 @@ async function deferQueuedSubmission(candidate: EInvoiceDocument, now: Date) {
         documentSubmissionMetadata(candidate)?.operationId
     )
       return;
-    if (doc.provider === "acube" || doc.provider === "complyance") {
-      if (documentSubmissionMetadata(doc)?.correctionOf) {
-        await stopQueuedSubmission(
-          tx,
-          invoice,
-          "EINVOICE_PROVIDER_NOT_CONFIGURED",
-          now,
-          !!doc.submitClaimedAt
-        );
-        return;
-      }
+    if (doc.provider === "acube") {
       const [company] = await tx
         .select({ partner: companies.einvoicePartner, deletedAt: companies.deletedAt })
         .from(companies)

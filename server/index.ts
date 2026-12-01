@@ -25,6 +25,7 @@ import { installGracefulShutdown } from "./shutdown";
 import { captureException } from "./services/monitoring";
 import { assessStorageDurability } from "./services/fileStorage";
 import { artefactFilesPresent } from "./services/einvoice/validate";
+import { unavailableProviderSetting } from "./services/einvoice/providers/registry";
 
 // ─── Validate environment on startup ─────────────────────────
 const env = validateEnv();
@@ -124,6 +125,15 @@ let ioServer: IoServer | null = null;
 // ─── Bootstrap application ───────────────────────────────────
 async function bootstrap() {
   log.info({ environment: env.NODE_ENV, port: env.PORT }, "Starting server");
+
+  const unavailableProvider = unavailableProviderSetting();
+  if (unavailableProvider) {
+    log.warn(
+      { value: unavailableProvider },
+      "EINVOICE_PROVIDER names a provider that is not available in this build; " +
+        "e-invoicing stays not connected until it is unset or names an available provider"
+    );
+  }
 
   // Migrations are deploy-phase work, not boot-phase work. Default off in
   // prod; opt-in via AUTO_MIGRATE_ON_BOOT=true (dev/test/single-instance).

@@ -1710,14 +1710,14 @@ const FLOWS = [
 
   flow(
     "einvoicing",
-    "E-invoicing: A-Cube and Complyance, no default, nothing transmitted; approver page",
+    "E-invoicing: A-Cube only, no default, nothing transmitted; approver page",
     async (h) => {
       const owner = await newOwner("einv", h.lang);
       const page = await h.signIn(owner);
-      await h.step("both partners offered, none chosen, not connected", async () => {
+      await h.step("the one partner offered, none chosen, not connected", async () => {
         await goto(page, "/settings/einvoicing");
         const options = page.locator('[data-testid^="einvoice-partner-option-"]');
-        expect((await options.count()) === 2, `partner options ${await options.count()}`);
+        expect((await options.count()) === 1, `partner options ${await options.count()}`);
         const checked = await options.evaluateAll(
           (els) =>
             els.filter(
@@ -1728,7 +1728,7 @@ const FLOWS = [
         );
         expect(checked === 0, "a partner is preselected");
         const text = await page.locator("main").innerText();
-        expect(/A-?Cube/i.test(text) && /Complyance/i.test(text), "partner names missing");
+        expect(/A-?Cube/i.test(text), "partner name missing");
       });
       await h.step("approver link page shows the display name only (no TRN / TIN)", async () => {
         const partners = (

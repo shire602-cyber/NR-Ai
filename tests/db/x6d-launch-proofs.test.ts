@@ -242,7 +242,7 @@ describe("X6d invoice-list compliance pills", () => {
       `INSERT INTO einvoice_documents
          (company_id, invoice_id, status, provider, provider_status, provider_message_id,
           delivery_status, reporting_status, report_by, updated_at)
-       VALUES ($1, $2, 'accepted', 'complyance', 'final_valid', 'fixture-document',
+       VALUES ($1, $2, 'accepted', 'acube', 'accepted', 'fixture-document',
                'delivered', 'reported', '2026-11-30', now() - interval '1 day')`,
       [tenant.company.id, invoice.id]
     );
@@ -259,7 +259,7 @@ describe("X6d invoice-list compliance pills", () => {
       { invoiceId: invoice.id, reportingRequired: true, delivery: "delivered" },
     ]);
     expect(result.body.documents).toMatchObject([
-      { invoiceId: invoice.id, provider: "complyance", providerStatus: "final_valid" },
+      { invoiceId: invoice.id, provider: "acube", providerStatus: "accepted" },
     ]);
   });
 

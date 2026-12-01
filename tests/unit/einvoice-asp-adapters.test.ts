@@ -3,11 +3,6 @@ import {
   AcubeEInvoiceProvider,
   resetAcubeTokenCache,
 } from "../../server/services/einvoice/providers/acube";
-import { ComplyanceEInvoiceProvider } from "../../server/services/einvoice/providers/complyance";
-import {
-  unifyXmlRequest,
-  ublToGets,
-} from "../../server/services/einvoice/providers/complyance-gets";
 import { mapAcubeDeliveryStatus } from "../../server/services/einvoice/tracks";
 import { getEInvoiceProvider } from "../../server/services/einvoice-provider";
 
@@ -33,7 +28,7 @@ afterEach(() => {
 });
 
 describe("provider selection", () => {
-  it("selects acube and complyance by name", () => {
+  it("selects acube by name", () => {
     expect(
       getEInvoiceProvider({
         EINVOICE_PROVIDER: "acube",
@@ -41,17 +36,10 @@ describe("provider selection", () => {
         ACUBE_PASSWORD: "b",
       } as any).name
     ).toBe("acube");
-    expect(
-      getEInvoiceProvider({
-        EINVOICE_PROVIDER: "complyance",
-        COMPLYANCE_API_KEY: "k",
-      } as any).name
-    ).toBe("complyance");
   });
 
   it("refuses to construct without credentials", () => {
     expect(() => new AcubeEInvoiceProvider({} as any)).toThrow(/ACUBE_EMAIL and ACUBE_PASSWORD/);
-    expect(() => new ComplyanceEInvoiceProvider({} as any)).toThrow(/COMPLYANCE_API_KEY/);
   });
 });
 
@@ -166,125 +154,5 @@ describe("A-Cube adapter", () => {
     }).getStatus("acube-1");
     expect(result.status).toBe("submitted");
     expect(fetchMock.mock.calls[1][0]).toBe("https://ae.api.acubeapi.com/invoices/acube-1");
-  });
-});
-
-describe("Complyance XML request builder", () => {
-  it("wraps our XML in a Unify envelope without the XML declaration", () => {
-    const { documentType } = ublToGets(XML);
-    const xml = unifyXmlRequest({
-      xml: XML,
-      environment: "sandbox",
-      source: "a:v1",
-      purpose: "mapping",
-      documentType,
-    });
-    expect(xml).toContain("<purpose>mapping</purpose>");
-    expect(xml).toContain("<base>tax_invoice</base>");
-    expect(xml).toContain(
-      '<payload><Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">'
-    );
-    expect(xml.match(/<\?xml/g)).toHaveLength(1);
-
-    const cnXml = "<CreditNote/>";
-    const { documentType: cnType } = ublToGets(cnXml);
-    const cn = unifyXmlRequest({
-      xml: cnXml,
-      environment: "sandbox",
-      source: "a:v1",
-      purpose: "invoicing",
-      documentType: cnType,
-    });
-    expect(cn).toContain("<base>credit_note</base>");
-  });
-});
-
-describe("Complyance adapter", () => {
-  const env = {
-    COMPLYANCE_API_KEY: "key",
-    COMPLYANCE_SUBMIT_FORMAT: "xml",
-  } as any;
-  const companySource = { name: "client-a", version: "v1" };
-  const sourceFor = vi.fn().mockResolvedValue(companySource);
-
-  it("submits with the company source and tracks documentId", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(jsonResponse(200, { documentId: "doc-1", message: "ok" }));
-    vi.stubGlobal("fetch", fetchMock);
-    const result = await new ComplyanceEInvoiceProvider(env, { sourceFor }).submit(submission);
-    expect(result).toMatchObject({ providerMessageId: "doc-1", status: "submitted" });
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://prod.gets.complyance.io/api/v3/unify");
-    expect(init.headers.Authorization).toBe("Bearer key");
-    expect(init.headers["Content-Type"]).toMatch(/^application\/xml/);
-    expect(init.headers["User-Agent"]).toMatch(/^Muhasib-EInvoicing\//);
-    expect(init.body).toContain("<source>client-a:v1</source>");
-    expect(init.body).toContain("<environment>sandbox</environment>");
-  });
-
-  it("returns rejected when no source is configured for the company", async () => {
-    const noSource = vi.fn().mockResolvedValue(null);
-    const result = await new ComplyanceEInvoiceProvider(env, { sourceFor: noSource }).submit(
-      submission
-    );
-    expect(result.status).toBe("rejected");
-    expect(result.errorCode).toBe("COMPLYANCE_SOURCE_MISSING");
-  });
-
-  it("reports validation errors as rejected and mapping errors as rejected", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValueOnce(
-        jsonResponse(422, {
-          documentId: "doc-3",
-          documentNumber: "INV-1",
-          errors: [
-            { code: "IBR-015", getsPath: "totals.amountDue", message: "Amount due missing" },
-          ],
-        })
-      )
-      .mockResolvedValueOnce(
-        jsonResponse(412, {
-          code: "failed_precondition",
-          message: "No mapping",
-          reason: "no_mapping",
-        })
-      );
-    vi.stubGlobal("fetch", fetchMock);
-    const p = new ComplyanceEInvoiceProvider(env, { sourceFor });
-    expect(await p.submit(submission)).toMatchObject({
-      providerMessageId: "doc-3",
-      status: "rejected",
-      detail: "Amount due missing",
-    });
-    expect(await p.submit(submission)).toMatchObject({
-      status: "rejected",
-      detail: "No mapping — no_mapping",
-    });
-  });
-
-  it("flags a duplicate-number 422 without claiming a document id", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce(
-          jsonResponse(422, {
-            errors: [{ code: "GETS-HEAD-010", message: "Already stored as COMPLIANT" }],
-          })
-        )
-    );
-    const result = await new ComplyanceEInvoiceProvider(env, { sourceFor }).submit(submission);
-    expect(result.status).toBe("rejected");
-    expect(result.errorCode).toBe("COMPLYANCE_DUPLICATE_NUMBER");
-    expect(result.providerMessageId).toBe("");
-  });
-
-  it("returns failed without an outbound identity reference", async () => {
-    const p = new ComplyanceEInvoiceProvider(env, { sourceFor });
-    const result = await p.getStatus("doc-1");
-    expect(result.status).toBe("failed");
-    expect(result.errorCode).toBe("COMPLYANCE_UNAVAILABLE");
   });
 });

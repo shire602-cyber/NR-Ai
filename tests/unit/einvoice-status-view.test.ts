@@ -1,13 +1,15 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { Company, EInvoiceDocument, Invoice } from "../../shared/schema";
-import { einvoiceStatusView, projectEInvoiceDocument } from "../../server/services/einvoice/status-view";
+import {
+  einvoiceStatusView,
+  projectEInvoiceDocument,
+} from "../../server/services/einvoice/status-view";
 import { sha256Hex } from "../../server/services/einvoice/store";
 
 const mocks = vi.hoisted(() => ({
   document: vi.fn(),
   events: vi.fn(),
   journal: vi.fn(),
-  revision: vi.fn(),
   configuration: vi.fn(),
   entity: vi.fn(),
   issues: vi.fn(),
@@ -38,7 +40,6 @@ vi.mock("../../server/services/einvoice/history", () => ({ listDocumentEvents: m
 vi.mock("../../server/services/einvoice/legal-entities", () => ({ getLegalEntity: mocks.entity }));
 vi.mock("../../server/services/einvoice/legacy-tracking", async (original) => ({
   ...(await original<typeof import("../../server/services/einvoice/legacy-tracking")>()),
-  inspectComplyanceRevision: mocks.revision,
   legacyTrackingAvailability: async () => null,
 }));
 vi.mock("../../server/services/einvoice/workflow", () => ({
@@ -71,7 +72,6 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.events.mockResolvedValue([]);
   mocks.journal.mockResolvedValue([]);
-  mocks.revision.mockResolvedValue({ unresolved: false, canRepairClearance: false });
   mocks.configuration.mockResolvedValue(null);
   mocks.environment.mockReturnValue("sandbox");
   mocks.issues.mockReturnValue([]);
@@ -99,7 +99,7 @@ it.each([
   ["pending", "legal_entity_not_active"],
   ["active", null],
 ] as const)("checks the %s legal entity before allowing submission", async (status, block) => {
-  mockConnected("complyance", status);
+  mockConnected("acube", status);
   mocks.journal.mockResolvedValue([{ date: "2026-11-22" }]);
   mocks.document.mockResolvedValue({
     status: "generated",
@@ -110,7 +110,7 @@ it.each([
 
   const view = await einvoiceStatusView(
     { ...invoice, einvoiceStatus: "generated" },
-    { ...company, einvoicePartner: "complyance" },
+    { ...company, einvoicePartner: "acube" },
     now
   );
 
@@ -171,8 +171,13 @@ it("keeps a handed-off A-Cube invoice trackable after the selected provider chan
   ]);
 
   const view = await einvoiceStatusView(
-    { ...invoice, einvoiceStatus: "accepted", einvoiceProvider: "acube", einvoiceProviderMessageId: "message" },
-    { ...company, einvoicePartner: "complyance" },
+    {
+      ...invoice,
+      einvoiceStatus: "accepted",
+      einvoiceProvider: "acube",
+      einvoiceProviderMessageId: "message",
+    },
+    { ...company, einvoicePartner: null },
     now
   );
 
@@ -187,66 +192,82 @@ it("keeps a handed-off A-Cube invoice trackable after the selected provider chan
   });
   expect(view.tracks.reporting).toMatchObject({ status: "pending", confirmationUnavailable: true });
   expect(view.events).toMatchObject([
-    { id: "delivery", to: "delivered", recipientAcknowledgement: "received", environment: "sandbox" },
+    {
+      id: "delivery",
+      to: "delivered",
+      recipientAcknowledgement: "received",
+      environment: "sandbox",
+    },
     { id: "reporting", to: "pending", confirmationUnavailable: true, code: null, message: null },
   ]);
 });
 
 it("requires reconciliation before sending or refreshing an invoice with conflicting receipts", async () => {
-  mockConnected("complyance", "active");
+  mockConnected("acube", "active");
   mocks.document.mockResolvedValue({
-    provider: "complyance",
+    provider: "acube",
     providerMessageId: "document-reference",
     deliveryStatus: "delivered",
     validation: { submission: { environment: "sandbox" } },
   });
 
   const view = await einvoiceStatusView(
-    { ...invoice, einvoiceStatus: "accepted", einvoiceProvider: "complyance", einvoiceProviderMessageId: "invoice-reference" },
-    { ...company, einvoicePartner: "complyance" },
+    {
+      ...invoice,
+      einvoiceStatus: "accepted",
+      einvoiceProvider: "acube",
+      einvoiceProviderMessageId: "invoice-reference",
+    },
+    { ...company, einvoicePartner: "acube" },
     now
   );
 
   expect(view.submissionState).toBe("needs_reconciliation");
   expect(view.tracks.delivery).toMatchObject({ status: "queued", confirmationUnavailable: true });
-  expect(view.transmission).toMatchObject({ providerDocumentId: null, canSubmit: false, canRefresh: false });
+  expect(view.transmission).toMatchObject({
+    providerDocumentId: null,
+    canSubmit: false,
+    canRefresh: false,
+  });
 });
 
-it("requires a credit note when a production final rejection matches the frozen document", async () => {
+it("shows a production rejection of the frozen document without requiring a credit note", async () => {
   const xml = "<Invoice/>";
   const xmlHash = sha256Hex(xml);
-  mockConnected("complyance", "active");
+  mockConnected("acube", "active");
   mocks.document.mockResolvedValue({
-    provider: "complyance",
+    provider: "acube",
     providerMessageId: "message",
-    providerStatus: " FINAL_INVALID ",
+    providerStatus: " REJECTED ",
     status: "rejected",
     deliveryStatus: "rejected",
     xmlHash,
-    lastErrorCode: "COMPLYANCE_FINAL_INVALID",
+    lastErrorCode: "ACUBE_VALIDATION",
     lastError: "Invalid tax reference",
     rejectionReasons: ["tax"],
-    validation: { submission: { environment: "production", environmentVerifiedAt: now.toISOString() } },
+    validation: {
+      submission: { environment: "production", environmentVerifiedAt: now.toISOString() },
+    },
   });
 
   const view = await einvoiceStatusView(
     {
       ...invoice,
       einvoiceStatus: "rejected",
-      einvoiceProvider: "complyance",
+      einvoiceProvider: "acube",
       einvoiceProviderMessageId: "message",
       einvoiceXml: xml,
       einvoiceHash: xmlHash,
     },
-    { ...company, einvoicePartner: "complyance" },
+    { ...company, einvoicePartner: "acube" },
     now
   );
 
   expect(view.submissionState).toBe("rejected");
   expect(view.rejection).toMatchObject({
     environment: "production",
-    creditNoteRequired: true,
-    code: "COMPLYANCE_FINAL_INVALID",
+    creditNoteRequired: false,
+    code: "ACUBE_VALIDATION",
     reasons: ["tax"],
     providerHoldsDocument: true,
     resubmittable: false,

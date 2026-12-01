@@ -135,27 +135,25 @@ const copies = {
 const sellerTrn = "100123456700003";
 const callbackOrigin = "https://callbacks.example.test";
 const sellerTin = sellerTrn.slice(0, 10);
-const acubeInvoiceUuid = "019ffedf-0461-7dd2-b20c-a0df95b2bfff";
 const acubeLegalEntityUuid = "019e91b7-0a3c-7b1e-9f2d-5c8a1b4e6d70";
 const runTag = randomUUID().slice(0, 8);
 const localeFixtures = [
-  { lang: "en", width: 1440, providers: ["acube", "complyance"] },
-  { lang: "ar", width: 360, providers: ["complyance", "acube"] },
+  { lang: "en", width: 1440, providers: ["acube", "acube"] },
+  { lang: "ar", width: 360, providers: ["acube", "acube"] },
 ];
 
 const api = apiClient(base);
 const db = new pg.Client({ connectionString: database.toString() });
 const credentials = {
   acube: { email: "asp-fixture@example.test", password: randomUUID() },
-  complyance: { apiKey: randomUUID() },
 };
 const mockToken = randomUUID();
 const mockDocuments = new Map();
-const complyanceSales = new Map();
 const legacyDocuments = new Map();
 const verificationReads = new Set();
-let acubeStatus = "processed";
-let complyanceStatus = "submitted";
+// Each persona submits its own document, so the provider state is kept per document.
+const acubeStatuses = new Map();
+const acubeUuidsByNumber = new Map();
 const posts = [];
 const unexpected = [];
 
@@ -181,25 +179,12 @@ const mock = createServer(async (req, res) => {
       assert.ok(req.headers.authorization === `Bearer ${mockToken}`);
       assert.match(body, /<cbc:EndpointID schemeID="0235">1002003004<\/cbc:EndpointID>/);
       posts.push("acube");
-      mockDocuments.set(acubeInvoiceUuid, "acube");
+      const invoiceUuid = randomUUID();
+      mockDocuments.set(invoiceUuid, "acube");
+      acubeStatuses.set(invoiceUuid, "processed");
+      acubeUuidsByNumber.set(/<cbc:ID>([^<]+)<\/cbc:ID>/.exec(body)?.[1], invoiceUuid);
       await delay(2_000);
-      return json(res, 201, { uuid: acubeInvoiceUuid, direction: "outgoing", status: "processed" });
-    }
-    if (req.method === "POST" && pathname === "/api/v3/unify") {
-      assert.ok(req.headers.authorization === `Bearer ${credentials.complyance.apiKey}`);
-      const payload = JSON.parse(body);
-      assert.equal(payload.environment, "sandbox");
-      assert.equal(payload.source, "einvoice-browser-fixture:v1");
-      assert.ok(payload.payload.header.documentNumber);
-      const documentId = randomUUID();
-      posts.push("complyance");
-      complyanceSales.set(documentId, {
-        documentNumber: payload.payload.header.documentNumber,
-        source: payload.source,
-        environment: payload.environment,
-      });
-      await delay(2_000);
-      return json(res, 200, { documentId });
+      return json(res, 201, { uuid: invoiceUuid, direction: "outgoing", status: "processed" });
     }
     if (req.method === "GET") {
       if (pathname === "/invoices" && searchParams.get("direction") === "outgoing") {
@@ -219,9 +204,6 @@ const mock = createServer(async (req, res) => {
         );
       }
       if (["/invoices", "/credit-notes"].includes(pathname)) return json(res, 200, []);
-      if (pathname === "/api/v3/documents" && searchParams.get("type") === "purchases") {
-        return json(res, 200, { data: [], meta: { hasMore: false } });
-      }
       const sourceId = /^\/invoices\/([^/]+)\/source$/.exec(pathname)?.[1];
       const acubeLegacy = legacyDocuments.get(sourceId);
       if (acubeLegacy?.provider === "acube") {
@@ -244,36 +226,10 @@ const mock = createServer(async (req, res) => {
         });
       }
       if (invoice && mockDocuments.get(invoice[1]) === "acube") {
-        return json(res, 200, { uuid: invoice[1], direction: "outgoing", status: acubeStatus });
-      }
-      const documentId = /^\/api\/v3\/documents\/([^/]+)$/.exec(pathname)?.[1];
-      const complyanceLegacy = legacyDocuments.get(documentId);
-      if (complyanceLegacy?.provider === "complyance") {
-        assert.equal(searchParams.get("type"), "sales");
-        assert.equal(req.headers.authorization, `Bearer ${credentials.complyance.apiKey}`);
-        verificationReads.add(documentId);
         return json(res, 200, {
-          success: true,
-          data: {
-            documentId,
-            documentNumber: complyanceLegacy.number,
-            state: "processing",
-            environment: "sandbox",
-            seller: { trn: sellerTrn },
-          },
-        });
-      }
-      if (complyanceSales.has(documentId)) {
-        return json(res, 200, {
-          success: true,
-          data: {
-            documentId,
-            ...complyanceSales.get(documentId),
-            state: complyanceStatus,
-            ...(complyanceStatus === "final_valid" && {
-              compliance: { ftaApprovedStatus: "APPROVED" },
-            }),
-          },
+          uuid: invoice[1],
+          direction: "outgoing",
+          status: acubeStatuses.get(invoice[1]),
         });
       }
     }
@@ -422,7 +378,7 @@ async function seedOutbound(persona, existingContactId) {
     `/api/invoices/${invoice.id}/generate-einvoice`
   );
   assert.equal(document.status, "generated");
-  if (!existingContactId && persona.providers[0] === "acube") {
+  if (!existingContactId) {
     // Legacy A-Cube reporting was inferred from TDD availability and sometimes omitted the provider.
     await db.query(
       `INSERT INTO einvoice_document_events (company_id, invoice_id, track, from_status, to_status)
@@ -438,7 +394,7 @@ async function seedOutbound(persona, existingContactId) {
     [
       companyId,
       persona.providers[0],
-      persona.providers[0] === "acube" ? acubeLegalEntityUuid : randomUUID(),
+      acubeLegalEntityUuid,
       sellerTin,
       `0235:${sellerTin}`,
       {
@@ -643,10 +599,10 @@ async function selectProviders(browser, persona) {
       if (lang === "ar") assert.match(theme.font, /Noto Sans Arabic/);
       const radios = page.getByTestId("einvoice-partner-card").getByRole("radio");
       await radios.last().waitFor();
-      assert.equal(await radios.count(), 2);
+      assert.equal(await radios.count(), 1);
       assert.deepEqual(
         await radios.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-checked"))),
-        ["false", "false"]
+        ["false"]
       );
       const chosen = page.getByTestId(`einvoice-partner-option-${provider}`);
       await chosen.click();
@@ -791,14 +747,7 @@ async function verifyLegacyTracking(browser, persona, legacy) {
     assert.equal(await sheet.getByTestId("einvoice-send").count(), 0);
     assert.equal(await sheet.getByTestId("einvoice-refresh").count(), 0);
     await choice.check();
-    if (reference === "manual") {
-      assert.equal(await confirm.isDisabled(), true);
-      await tracking
-        .getByRole("textbox", { name: copies[lang].trackingDocumentId })
-        .fill(providerMessageId);
-    } else {
-      assert.equal(await tracking.getByTestId("einvoice-tracking-document-id").count(), 0);
-    }
+    assert.equal(await tracking.getByTestId("einvoice-tracking-document-id").count(), 0);
     const confirmation = page.waitForResponse(
       (response) =>
         response.request().method() === "POST" &&
@@ -807,10 +756,7 @@ async function verifyLegacyTracking(browser, persona, legacy) {
     await confirm.click();
     const result = await confirmation;
     assert.equal(result.status(), 200);
-    assert.deepEqual(result.request().postDataJSON(), {
-      environment: "sandbox",
-      ...(reference === "manual" ? { documentId: providerMessageId } : {}),
-    });
+    assert.deepEqual(result.request().postDataJSON(), { environment: "sandbox" });
     const verified = await result.json();
     assert.equal(verified.provider, provider);
     assert.equal(verified.environment, "sandbox");
@@ -832,7 +778,6 @@ async function verifyLegacyTracking(browser, persona, legacy) {
 
 async function sendInvoice(browser, persona) {
   const { invoiceId, contactId, lang, token } = persona;
-  const originalProvider = persona.providers[0];
   const statusPath = `/api/invoices/${invoiceId}/einvoice/status`;
   await inBrowser(browser, persona, async (page, navigate) => {
     await openBooks(page, navigate, persona, 0);
@@ -864,22 +809,20 @@ async function sendInvoice(browser, persona) {
     const delivery = sheet.getByTestId("einvoice-track-delivery");
     await delivery.getByText(copies[lang].sent, { exact: true }).waitFor({ timeout: 85_000 });
     assert.equal((await request(token, "GET", statusPath)).submissionState, "sent");
-    if (originalProvider === "acube") {
-      await request(token, "PUT", `/api/companies/${persona.clients[0].id}/einvoicing/partner`, {
-        partner: "complyance",
-      });
-      await navigate("/dashboard");
-      await openInvoice();
-      const pinned = await request(token, "GET", statusPath);
-      assert.equal(pinned.transmission.provider, "acube");
-      assert.equal(pinned.transmission.environment, "sandbox");
-      assert.equal(pinned.transmission.canRefresh, true);
-      assert.equal(pinned.transmission.block, null);
-      await delivery.getByText("Handed to A-Cube", { exact: true }).waitFor();
-      acubeStatus = "delivered";
-    } else {
-      complyanceStatus = "delivery_success";
-    }
+    await navigate("/dashboard");
+    await openInvoice();
+    const pinned = await request(token, "GET", statusPath);
+    assert.equal(pinned.transmission.provider, "acube");
+    assert.equal(pinned.transmission.environment, "sandbox");
+    assert.equal(pinned.transmission.canRefresh, true);
+    assert.equal(pinned.transmission.block, null);
+    await delivery.getByText("Handed to A-Cube", { exact: true }).waitFor();
+    const {
+      rows: [{ number: invoiceNumber }],
+    } = await db.query("SELECT number FROM invoices WHERE id = $1", [invoiceId]);
+    const providerDocumentId = acubeUuidsByNumber.get(invoiceNumber);
+    assert.ok(providerDocumentId, "the provider received this invoice");
+    acubeStatuses.set(providerDocumentId, "delivered");
     await sheet.getByTestId("einvoice-refresh").click();
     const receivedInSandbox = `${copies[lang].recipientReceived} · ${copies[lang].sandbox}`;
     await delivery.getByText(receivedInSandbox, { exact: true }).waitFor();
@@ -887,45 +830,24 @@ async function sendInvoice(browser, persona) {
     assert.equal(receipt.submissionState, "sent");
     assert.equal(receipt.transmission.recipientAcknowledgement, "received");
     assert.equal(receipt.transmission.canRefresh, true);
-    if (originalProvider === "acube") {
-      acubeStatus = "accepted";
-    } else {
-      complyanceStatus = "final_valid";
-    }
+    acubeStatuses.set(providerDocumentId, "accepted");
     await sheet.getByTestId("einvoice-refresh").click();
     const acceptedInSandbox = `${copies[lang].accepted} · ${copies[lang].sandbox}`;
     await delivery.getByText(acceptedInSandbox, { exact: true }).waitFor();
     const result = await request(token, "GET", statusPath);
     assert.equal(result.submissionState, "accepted");
     const reporting = sheet.getByTestId("einvoice-track-reporting");
-    const reportedInSandbox = `${copies[lang].reported} · ${copies[lang].sandbox}`;
-    if (originalProvider === "acube") {
-      assert.equal(result.transmission.providerDocumentId, acubeInvoiceUuid);
-      assert.ok(result.tracks.reporting.reportBy);
-      await reporting.getByText(/Report by|Report-by date/).waitFor();
-      await reporting.getByText("Confirmation unavailable", { exact: true }).waitFor();
-    } else {
-      assert.equal(receipt.tracks.reporting.status, "pending");
-      assert.equal(result.tracks.reporting.status, "reported");
-      await reporting.getByText(reportedInSandbox, { exact: true }).waitFor();
-      await sheet
-        .getByTestId("einvoice-check-reported")
-        .getByText(copies[lang].sandbox, { exact: false })
-        .waitFor();
-    }
+    assert.equal(result.transmission.providerDocumentId, providerDocumentId);
+    assert.ok(result.tracks.reporting.reportBy);
+    await reporting.getByText(/Report by|Report-by date/).waitFor();
+    await reporting.getByText("Confirmation unavailable", { exact: true }).waitFor();
     await sheet.getByTestId("einvoice-history-open").click();
     const history = page.getByTestId("einvoice-history");
     const { delivery: deliveryLabel, queued: queuedLabel } = copies[lang];
     await history.getByText(`${deliveryLabel}: ${queuedLabel}`, { exact: true }).waitFor();
     await history.getByText(`${deliveryLabel}: ${receivedInSandbox}`, { exact: true }).waitFor();
     await history.getByText(`${deliveryLabel}: ${acceptedInSandbox}`, { exact: true }).waitFor();
-    if (originalProvider === "acube") {
-      await history.getByText("FTA reporting: Confirmation unavailable", { exact: true }).waitFor();
-    } else {
-      await history
-        .getByText(`${copies[lang].reporting}: ${reportedInSandbox}`, { exact: true })
-        .waitFor();
-    }
+    await history.getByText("FTA reporting: Confirmation unavailable", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await history.waitFor({ state: "hidden" });
     await page.keyboard.press("Escape");
@@ -934,13 +856,7 @@ async function sendInvoice(browser, persona) {
     const listReporting = page
       .getByTestId(`einvoice-reportby-${invoiceId}`)
       .filter({ visible: true });
-    await listReporting
-      .and(
-        page.getByText(
-          originalProvider === "acube" ? /Report by|Report overdue/ : reportedInSandbox
-        )
-      )
-      .waitFor();
+    await listReporting.and(page.getByText(/Report by|Report overdue/)).waitFor();
     await assertUnclippedOutcome(
       page.getByTestId(`einvoice-delivery-${invoiceId}`).filter({ visible: true }),
       `${lang} issuer invoice list at 360px`
@@ -953,14 +869,8 @@ async function sendInvoice(browser, persona) {
       `${lang} issuer invoice header at 360px`
     );
     const headerChip = page.getByTestId("einvoice-fta-chip");
-    if (originalProvider === "acube") {
-      await headerChip.getByText("Confirmation unavailable", { exact: true }).waitFor();
-      await page.getByTestId("einvoice-header-reportby").waitFor();
-    } else {
-      await headerChip
-        .getByText(`${copies[lang].reportedChip} · ${copies[lang].sandbox}`, { exact: true })
-        .waitFor();
-    }
+    await headerChip.getByText("Confirmation unavailable", { exact: true }).waitFor();
+    await page.getByTestId("einvoice-header-reportby").waitFor();
   });
   console.log(`${lang}: queued, sent and accepted invoice status through the loopback provider`);
   await verifyPublicOutcome(browser, persona);
@@ -1031,21 +941,21 @@ async function verifyRejection(browser, persona) {
     },
   ]);
   await db.query(
-    `UPDATE invoices SET einvoice_status = 'rejected', einvoice_provider = 'complyance',
+    `UPDATE invoices SET einvoice_status = 'rejected', einvoice_provider = 'acube',
        einvoice_provider_message_id = $2 WHERE id = $1`,
     [invoiceId, documentId]
   );
   await db.query(
     `INSERT INTO einvoice_document_events
        (company_id, invoice_id, track, from_status, to_status, provider, provider_status, source)
-     VALUES ($1, $2, 'delivery', 'sending', 'rejected', 'complyance', 'final_invalid', 'poll')`,
+     VALUES ($1, $2, 'delivery', 'sending', 'rejected', 'acube', 'rejected', 'poll')`,
     [persona.clients[0].id, invoiceId]
   );
   for (const environment of ["sandbox", null, "production"]) {
     await db.query(
-      `UPDATE einvoice_documents SET status = 'rejected', provider = 'complyance',
-         provider_message_id = $2, delivery_status = 'rejected', provider_status = 'final_invalid',
-         last_error_code = 'COMPLYANCE_FINAL_INVALID', rejection_reasons = $4::jsonb,
+      `UPDATE einvoice_documents SET status = 'rejected', provider = 'acube',
+         provider_message_id = $2, delivery_status = 'rejected', provider_status = 'rejected',
+         last_error_code = 'ACUBE_VALIDATION', rejection_reasons = $4::jsonb,
          reporting_status = $5,
          validation = jsonb_set(validation, '{submission}', $3::jsonb) WHERE invoice_id = $1`,
       [
@@ -1116,7 +1026,7 @@ async function verifyRejection(browser, persona) {
       }
       const text = await rejection.innerText();
       const creditNote = lang === "ar" ? /إشعارًا دائنًا/gu : /credit note/gi;
-      assert.equal(text.match(creditNote)?.length ?? 0, environment === "production" ? 1 : 0);
+      assert.equal(text.match(creditNote)?.length ?? 0, 0);
       assert.equal(await rejection.getByTestId("einvoice-resubmit").count(), 0);
       if (environment === "sandbox") {
         await page.getByTestId("einvoice-history-open").click();
@@ -1135,8 +1045,8 @@ async function verifyUnconfirmedDelivery(browser, persona) {
   const { lang } = persona;
   const { invoiceId } = await seedOutbound(persona, persona.contactId);
   const documentId = randomUUID();
-  const provider = lang === "ar" ? "complyance" : "acube";
-  const rawStatus = provider === "complyance" ? "final_invalid" : null;
+  const provider = "acube";
+  const rawStatus = null;
   await db.query(
     `UPDATE invoices SET einvoice_status = 'accepted', einvoice_provider = $3,
        einvoice_provider_message_id = $2 WHERE id = $1`,
@@ -1354,19 +1264,12 @@ try {
     const outbound = await seedOutbound(persona);
     const legacy = [
       await seedLegacyTracking(persona, outbound.contactId, "stored"),
-      await seedLegacyTracking(
-        persona,
-        outbound.contactId,
-        persona.providers[0] === "acube" ? "search" : "manual"
-      ),
+      await seedLegacyTracking(persona, outbound.contactId, "search"),
     ];
-    const refusals =
-      persona.providers[0] === "acube"
-        ? [
-            await seedLegacyRefusal(persona, outbound.contactId),
-            await seedLegacyRefusal(persona, outbound.contactId),
-          ]
-        : null;
+    const refusals = [
+      await seedLegacyRefusal(persona, outbound.contactId),
+      await seedLegacyRefusal(persona, outbound.contactId),
+    ];
     personas.push({ ...persona, ...outbound, legacy, refusals });
   }
   assert.deepEqual(posts, []);
@@ -1394,12 +1297,8 @@ try {
     ACUBE_BASE_URL: providerBase,
     ACUBE_LOGIN_URL: `${providerBase}/login`,
     ACUBE_WEBHOOK_BASE_URL: callbackOrigin,
-    COMPLYANCE_BASE_URL: providerBase,
-    COMPLYANCE_WEBHOOK_BASE_URL: callbackOrigin,
     EINVOICE_ASP_ACUBE_TERMS_URL: "https://acube.example.test/terms",
     EINVOICE_ASP_ACUBE_TERMS_VERSION: "fixture-v1",
-    EINVOICE_ASP_COMPLYANCE_TERMS_URL: "https://complyance.example.test/terms",
-    EINVOICE_ASP_COMPLYANCE_TERMS_VERSION: "fixture-v1",
     ...encrypted,
   });
   for (const persona of personas) {
@@ -1411,10 +1310,8 @@ try {
   }
   const recover = async (browser, persona) => {
     for (const legacy of persona.legacy) await verifyLegacyTracking(browser, persona, legacy);
-    if (persona.refusals) {
-      await verifyLegacyRefusal(browser, persona, persona.refusals[0], "en");
-      await verifyLegacyRefusal(browser, persona, persona.refusals[1], "ar");
-    }
+    await verifyLegacyRefusal(browser, persona, persona.refusals[0], "en");
+    await verifyLegacyRefusal(browser, persona, persona.refusals[1], "ar");
   };
   for (const flow of [
     verifyCallbackClipboard,
@@ -1426,7 +1323,7 @@ try {
     const results = await Promise.allSettled(personas.map((persona) => flow(browser, persona)));
     for (const result of results) if (result.status === "rejected") throw result.reason;
   }
-  assert.deepEqual(posts.sort(), ["acube", "complyance"]);
+  assert.deepEqual(posts, ["acube", "acube"]);
   assert.deepEqual(unexpected, []);
 } finally {
   await browser?.close();

@@ -110,12 +110,12 @@ describe("e-invoice header strip", () => {
     await loadNamespace("en", "einvoicing");
     const html = renderToStaticMarkup(
       createElement(EInvoiceListCell, {
-        invoice: { id: "historical-complyance", einvoiceStatus: "accepted" },
+        invoice: { id: "historical-acube-projected", einvoiceStatus: "accepted" },
         evidence: {
           doc: {
-            invoiceId: "historical-complyance",
-            provider: "complyance",
-            providerStatus: "final_invalid",
+            invoiceId: "historical-acube-projected",
+            provider: "acube",
+            providerStatus: "rejected",
             providerMessageId: "sandbox-document",
             status: "accepted",
             environment: "sandbox",
@@ -146,8 +146,8 @@ describe("e-invoice header strip", () => {
         const invoiceId = "sandbox-report-failed";
         const doc = {
           invoiceId,
-          provider: "complyance",
-          providerStatus: "final_invalid",
+          provider: "acube",
+          providerStatus: "processed",
           providerMessageId: "sandbox-document",
           status: "submitted",
           environment: "sandbox" as const,
@@ -290,9 +290,9 @@ describe("e-invoice header strip", () => {
   it("distinguishes buyer-provider receipt from final acceptance in provider history", () => {
     expect(recipientAcknowledgement("acube", "delivered")).toBe("received");
     expect(recipientAcknowledgement("acube", "accepted")).toBe("accepted");
-    expect(recipientAcknowledgement("complyance", "delivery_success")).toBe("received");
-    expect(recipientAcknowledgement("complyance", "final_valid")).toBe("accepted");
-    expect(recipientAcknowledgement("complyance", "final_rejected")).toBeNull();
+    expect(recipientAcknowledgement("acube", "rejected")).toBeNull();
+    // A removed provider's words carry no recipient acknowledgement.
+    expect(recipientAcknowledgement("complyance", "delivery_success")).toBeNull();
   });
   it("keeps a reporting-only failure distinct from delivery failures and buyer rejection", () => {
     expect(isReportingOnlyFailure("delivered", "report_failed")).toBe(true);
