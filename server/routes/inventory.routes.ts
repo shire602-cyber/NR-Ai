@@ -89,8 +89,10 @@ async function assertAccess(req: Request, companyId: string): Promise<void> {
 
 async function loadProduct(req: Request) {
   const product = await storage.getProduct(req.params.id);
-  if (!product) throw new DomainError("PRODUCT_NOT_FOUND", 404, undefined, "Product not found");
-  await assertAccess(req, product.companyId);
+  if (!product) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+  // Another tenant's product is the same generic 404 as a missing one (the central policy's answer).
+  if (!(await storage.hasCompanyAccess(req.user!.id, product.companyId, req.user!.firmRole)))
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return product;
 }
 

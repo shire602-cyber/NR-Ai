@@ -314,7 +314,7 @@ export function registerAccountRoutes(app: Express) {
       // Find which of the user's companies owns this account.
       const account = await findAccountForUser(userId, id);
       if (!account) {
-        return res.status(404).json({ message: "Account not found", code: "ACCOUNT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       // System and control accounts are wired into posting logic and the sub-ledger ties: their
@@ -393,7 +393,7 @@ export function registerAccountRoutes(app: Express) {
 
       const account = await findAccountForUser(userId, id);
       if (!account) {
-        return res.status(404).json({ message: "Account not found", code: "ACCOUNT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       // System accounts cannot be archived (pre-check for better error message)
@@ -445,7 +445,7 @@ export function registerAccountRoutes(app: Express) {
 
       const account = await findAccountForUser(userId, id);
       if (!account) {
-        return res.status(404).json({ message: "Account not found", code: "ACCOUNT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const unarchivedAccount = await storage.updateAccount(id, account.companyId, {
@@ -478,7 +478,7 @@ export function registerAccountRoutes(app: Express) {
 
       const account = await findAccountForUser(userId, id);
       if (!account) {
-        return res.status(404).json({ message: "Account not found", code: "ACCOUNT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       // System accounts cannot be deleted
@@ -562,7 +562,7 @@ export function registerAccountRoutes(app: Express) {
 
       const account = await findAccountForUser(userId, id);
       if (!account) {
-        return res.status(404).json({ message: "Account not found", code: "ACCOUNT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const { dateStart, dateEnd, search, limit, offset } = req.query;
