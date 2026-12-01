@@ -276,15 +276,15 @@ describe("the validators reject broken documents (they are not no-ops)", () => {
     ).toEqual(["ibr-143-ae", "ibr-144-ae"]);
   }, 60_000);
 
-  it("the rule list is stricter than the shadowed official ibr-128-ae for party addresses", async () => {
+  it("both the official schematron and our rule list catch ibr-128-ae on party addresses", async () => {
     const { xml } = generate(PINT_AE_FIXTURES[0]);
     const broken = xml.replace(
       /<cbc:CountrySubentity>DXB<\/cbc:CountrySubentity>/g,
       "<cbc:CountrySubentity>Dubai</cbc:CountrySubentity>"
     );
-    // Official 2026.5: ibr-128-ae sits on a lower-priority cac:PostalAddress rule, so
-    // seller/buyer addresses (matched by higher-priority rules) are not checked.
-    expect((await runPintAeSchematron(broken)).errors.map((e) => e.id)).not.toContain("ibr-128-ae");
+    // PINT AE 1.0.5 (2026.11) added ibr-128-ae for seller/buyer addresses (in 2026.5 it only
+    // fired on a lower-priority cac:PostalAddress rule); our own rule list catches it too.
+    expect((await runPintAeSchematron(broken)).errors.map((e) => e.id)).toContain("ibr-128-ae");
     expect(runPintAeRules(broken).filter((e) => e.id === "ibr-128-ae")).toHaveLength(2);
   }, 60_000);
 
