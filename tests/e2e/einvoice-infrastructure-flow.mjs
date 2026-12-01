@@ -71,6 +71,10 @@ const copies = {
     notConfigured: "Not configured",
     queued: "Queued for submission",
     sent: "Sending",
+    handedToAcube: "Handed to A-Cube",
+    reportingUnconfirmed: "Confirmation unavailable",
+    reportBy: /Report by|Report-by date/,
+    reportByOrOverdue: /Report by|Report overdue/,
     recipientReceived: "Received by the buyer’s provider",
     accepted: "Accepted by the buyer’s provider",
     rejected: "Rejected",
@@ -107,6 +111,10 @@ const copies = {
     notConfigured: "غير مهيّأ",
     queued: "في قائمة انتظار الإرسال",
     sent: "قيد الإرسال",
+    handedToAcube: "سُلّمت إلى A-Cube",
+    reportingUnconfirmed: "التأكيد غير متاح",
+    reportBy: /يجب الإبلاغ قبل|انقضى موعد الإبلاغ/,
+    reportByOrOverdue: /يجب الإبلاغ قبل|انقضى موعد الإبلاغ|الإبلاغ متأخر/,
     recipientReceived: "استلمها مزود خدمة المشتري",
     accepted: "قبلها مزود خدمة المشتري",
     rejected: "مرفوضة",
@@ -829,7 +837,7 @@ async function sendInvoice(browser, persona) {
     assert.equal(pinned.transmission.environment, "sandbox");
     assert.equal(pinned.transmission.canRefresh, true);
     assert.equal(pinned.transmission.block, null);
-    await delivery.getByText("Handed to A-Cube", { exact: true }).waitFor();
+    await delivery.getByText(copies[lang].handedToAcube, { exact: true }).waitFor();
     const {
       rows: [{ number: invoiceNumber }],
     } = await db.query("SELECT number FROM invoices WHERE id = $1", [invoiceId]);
@@ -852,15 +860,19 @@ async function sendInvoice(browser, persona) {
     const reporting = sheet.getByTestId("einvoice-track-reporting");
     assert.equal(result.transmission.providerDocumentId, providerDocumentId);
     assert.ok(result.tracks.reporting.reportBy);
-    await reporting.getByText(/Report by|Report-by date/).waitFor();
-    await reporting.getByText("Confirmation unavailable", { exact: true }).waitFor();
+    await reporting.getByText(copies[lang].reportBy).waitFor();
+    await reporting.getByText(copies[lang].reportingUnconfirmed, { exact: true }).waitFor();
     await sheet.getByTestId("einvoice-history-open").click();
     const history = page.getByTestId("einvoice-history");
     const { delivery: deliveryLabel, queued: queuedLabel } = copies[lang];
     await history.getByText(`${deliveryLabel}: ${queuedLabel}`, { exact: true }).waitFor();
     await history.getByText(`${deliveryLabel}: ${receivedInSandbox}`, { exact: true }).waitFor();
     await history.getByText(`${deliveryLabel}: ${acceptedInSandbox}`, { exact: true }).waitFor();
-    await history.getByText("FTA reporting: Confirmation unavailable", { exact: true }).waitFor();
+    await history
+      .getByText(`${copies[lang].reporting}: ${copies[lang].reportingUnconfirmed}`, {
+        exact: true,
+      })
+      .waitFor();
     await page.keyboard.press("Escape");
     await history.waitFor({ state: "hidden" });
     await page.keyboard.press("Escape");
@@ -869,7 +881,7 @@ async function sendInvoice(browser, persona) {
     const listReporting = page
       .getByTestId(`einvoice-reportby-${invoiceId}`)
       .filter({ visible: true });
-    await listReporting.and(page.getByText(/Report by|Report overdue/)).waitFor();
+    await listReporting.and(page.getByText(copies[lang].reportByOrOverdue)).waitFor();
     await assertUnclippedOutcome(
       page.getByTestId(`einvoice-delivery-${invoiceId}`).filter({ visible: true }),
       `${lang} issuer invoice list at 360px`
@@ -882,7 +894,7 @@ async function sendInvoice(browser, persona) {
       `${lang} issuer invoice header at 360px`
     );
     const headerChip = page.getByTestId("einvoice-fta-chip");
-    await headerChip.getByText("Confirmation unavailable", { exact: true }).waitFor();
+    await headerChip.getByText(copies[lang].reportingUnconfirmed, { exact: true }).waitFor();
     await page.getByTestId("einvoice-header-reportby").waitFor();
   });
   console.log(`${lang}: queued, sent and accepted invoice status through the loopback provider`);
