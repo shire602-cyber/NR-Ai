@@ -1,7 +1,7 @@
 /**
  * PINT AE code lists and identifiers used by the UBL generator, the rule list
  * and the settings page. Values are taken from the OpenPeppol PINT AE
- * schematron (release 2026.5, vendored under server/assets/einvoice/) — the
+ * schematron (release 2026.11, PINT AE 1.0.5, vendored under server/assets/einvoice/) — the
  * rule id that checks each list is noted next to it.
  */
 import type {
@@ -66,6 +66,7 @@ export const RCM_GOODS_TYPE_CODES = [
   "DL8.48.3.3",
   "DL8.48.8.1",
   "DL8.48.8.2",
+  "DL8.48.8.3",
 ] as const;
 
 /**

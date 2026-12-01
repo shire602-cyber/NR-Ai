@@ -1,6 +1,6 @@
 /**
  * PINT AE business rules as an explicit TypeScript list keyed by the official
- * rule id (OpenPeppol PINT AE schematron 2026.11 + the EN 16931 calculation
+ * rule id (OpenPeppol PINT AE 1.0.5 schematron, release 2026.11 + the EN 16931 calculation
  * rules it inherits). This runs everywhere — including production images
  * that do not ship the vendored schematron — and is cross-checked against the
  * official schematron in tests/unit/einvoice-pint-ae.test.ts.
@@ -110,6 +110,13 @@ export const PINT_AE_RULES: readonly Rule[] = [
       fail(c.typeCode === "381" && !textAt(c.root, "cac:DiscrepancyResponse/cbc:ResponseCode")),
   },
   {
+    // New in PINT AE 1.0.5.
+    id: "ibr-198-ae",
+    flag: "fatal",
+    message: "Credit note reason code (BTAE-03) MUST occur maximum once.",
+    check: (c) => fail(all(c.root, "cac:DiscrepancyResponse/cbc:ResponseCode").length > 1),
+  },
+  {
     id: "ibr-001-ae",
     flag: "fatal",
     message: "Credit note reason code (BTAE-03) must be from the credit note reason code list.",
@@ -208,10 +215,15 @@ export const PINT_AE_RULES: readonly Rule[] = [
     id: "ibr-128-ae",
     flag: "fatal",
     message: "A UAE address must use an emirate code (AUH, DXB, SHJ, UAQ, FUJ, AJM, RAK).",
+    // PINT AE 1.0.5 merged ibr-143/144 into this rule's context: it also covers the
+    // deliver-to address (cac:Delivery/cac:DeliveryLocation/cac:Address).
     check: (c) =>
-      [c.seller, c.buyer]
-        .filter((p): p is XNode => !!p)
-        .flatMap((p) => all(p, "cac:PostalAddress"))
+      [
+        ...[c.seller, c.buyer]
+          .filter((p): p is XNode => !!p)
+          .flatMap((p) => all(p, "cac:PostalAddress")),
+        ...all(c.root, "cac:Delivery/cac:DeliveryLocation/cac:Address"),
+      ]
         .filter((a) => textAt(a, "cac:Country/cbc:IdentificationCode") === "AE")
         .flatMap((a) =>
           fail(
@@ -369,11 +381,15 @@ export const PINT_AE_RULES: readonly Rule[] = [
   {
     id: "ibr-123-ae",
     flag: "fatal",
-    message: "Line VAT information (IBG-30) can occur at most once per line.",
+    message:
+      "Line VAT information (IBG-30) MUST be there and occur once per line, except for type codes 480 and 81.",
+    // PINT AE 1.0.5 (Change 14): exactly one for every type code except 480 and 81.
     check: (c) =>
-      c.lines.flatMap((l) =>
-        fail(all(l, "cac:Item/cac:ClassifiedTaxCategory").length !== 1, lineLoc(l))
-      ),
+      c.typeCode === "480" || c.typeCode === "81"
+        ? []
+        : c.lines.flatMap((l) =>
+            fail(all(l, "cac:Item/cac:ClassifiedTaxCategory").length !== 1, lineLoc(l))
+          ),
   },
   {
     id: "ibr-125-ae",
@@ -586,8 +602,9 @@ export const PINT_AE_RULES: readonly Rule[] = [
           .filter((a) => textAt(a, "cbc:ChargeIndicator") === "true")
           .reduce((s, a) => s + fils(textAt(a, "cbc:Amount")), 0);
         const expected = Math.round((qty * price) / base) + charge - allowance;
+        // PINT AE 1.0.5 (Change 24): exact decimal arithmetic with a 0.02 tolerance (u:slack).
         return fail(
-          Math.abs(expected - fils(textAt(l, "cbc:LineExtensionAmount"))) > 1,
+          Math.abs(expected - fils(textAt(l, "cbc:LineExtensionAmount"))) > 2,
           lineLoc(l)
         );
       }),

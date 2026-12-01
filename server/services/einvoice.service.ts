@@ -16,7 +16,11 @@ import crypto from "crypto";
 import Decimal from "decimal.js";
 import type { Invoice, InvoiceLine, Company } from "../../shared/schema";
 import { UNSPECIFIED_CARD_PAYMENT_MEANS_CODE } from "../../shared/einvoice-payment-means";
-import { classifySupply, type SupplyClassification } from "../../shared/vat-classification";
+import {
+  classifySupply,
+  UAE_STANDARD_VAT_RATE,
+  type SupplyClassification,
+} from "../../shared/vat-classification";
 import { allocate, fromFils, sumFils, toFils, tryToFils } from "../../shared/money";
 import { calendarDateKey, calendarTimeKey } from "../../shared/uae-date";
 import {
@@ -199,7 +203,7 @@ export function documentKind(
   const typeCode = outsideVat ? DOCUMENT_TYPE.outOfScope : DOCUMENT_TYPE.invoice;
   if (invoice.invoiceType === "debit_note") {
     // UNCL1001 383 is the debit-note code, but the PINT AE
-    // 2026.5 schematron (ibr-cl-01) only admits 380/480 on an Invoice. A UAE
+    // PINT AE schematron (ibr-cl-01) only admits 380/480 on an Invoice. A UAE
     // debit note uses an Invoice that references the original through cac:BillingReference.
     return { root: "Invoice", typeCode, kind: "debit_note" };
   }
@@ -372,12 +376,24 @@ function classifySupplyForCategory(category: UblCategory): SupplyClassification 
 }
 
 /** TaxCategory / ClassifiedTaxCategory content for a category. */
-function taxCategory(tag: string, category: UblCategory, rate: number): XmlElement {
+function taxCategory(
+  tag: string,
+  category: UblCategory,
+  rate: number,
+  // PINT AE 1.0.5 aligned-ibrp-ae-06/07: a document-level allowance or charge in the Reverse
+  // charge category MUST carry a VAT rate greater than zero (it was "MUST be zero" in 1.0.4).
+  documentLevel = false
+): XmlElement {
   const c = classifySupplyForCategory(category);
   const percent =
     category === "E" || category === "O"
       ? null
-      : (category === "S" || category === "N" ? rate * 100 : 0).toFixed(2);
+      : (category === "AE" && documentLevel
+          ? UAE_STANDARD_VAT_RATE * 100
+          : category === "S" || category === "N"
+            ? rate * 100
+            : 0
+        ).toFixed(2);
   const withReason = category === "E" || category === "O" || category === "AE";
   return el(
     tag,
@@ -594,7 +610,7 @@ export function generateEInvoiceXML(
         el("cbc:AllowanceChargeReasonCode", null, "95"),
         el("cbc:AllowanceChargeReason", null, "Discount"),
         amountEl("cbc:Amount", g.allowanceFils, currency),
-        taxCategory("cac:TaxCategory", g.category, g.rate)
+        taxCategory("cac:TaxCategory", g.category, g.rate, true)
       )
     );
 
