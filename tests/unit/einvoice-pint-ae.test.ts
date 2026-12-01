@@ -409,3 +409,129 @@ describe("PINT AE 1.0.5 (2026.11) deltas in our own layer", () => {
     expect(runPintAeRules(withDelivery).filter((e) => e.id === "ibr-128-ae")).toHaveLength(1);
   });
 });
+
+describe("T-195e: our rule layer matches the official 1.0.5 assertions", () => {
+  async function both(xml: string) {
+    return {
+      ours: runPintAeRules(xml)
+        .filter((e) => e.flag === "fatal")
+        .map((e) => e.id),
+      official: (await runPintAeSchematron(xml)).errors.map((e) => e.id),
+    };
+  }
+  const standardXml = () => generate(PINT_AE_FIXTURES[0]).xml;
+  /** Rewrites the first invoice line (the one with the 60.00 line allowance is line 1). */
+  const lineExt = (xml: string, from: string, to: string) =>
+    xml.replace(
+      new RegExp(`(<cac:InvoiceLine>[\\s\\S]*?<cbc:LineExtensionAmount[^>]*>)${from}(<)`),
+      `$1${to}$2`
+    );
+
+  it("ibr-147-ae: a 2-fil difference passes both layers, 3 fails both", async () => {
+    const xml = standardXml();
+    const ext = textAt(
+      children(parseXml(xml).documentElement as unknown as Element, "cac:InvoiceLine")[0],
+      "cbc:LineExtensionAmount"
+    ) as string;
+    const bump = (fils: number) => (Number(ext) + fils / 100).toFixed(2);
+    const ok = await both(lineExt(xml, ext, bump(2)));
+    expect(ok.ours).not.toContain("ibr-147-ae");
+    expect(ok.official).not.toContain("ibr-147-ae");
+    const bad = await both(lineExt(xml, ext, bump(3)));
+    expect(bad.ours).toContain("ibr-147-ae");
+    expect(bad.official).toContain("ibr-147-ae");
+  }, 60_000);
+
+  it.each([
+    ["missing quantity", /<cbc:InvoicedQuantity[^>]*>[^<]*<\/cbc:InvoicedQuantity>/],
+    ["missing price", /<cbc:PriceAmount[^>]*>[^<]*<\/cbc:PriceAmount>/],
+  ])(
+    "ibr-147-ae: %s fails both layers",
+    async (_n, re) => {
+      const bad = await both(standardXml().replace(re, ""));
+      expect(bad.ours).toContain("ibr-147-ae");
+      expect(bad.official).toContain("ibr-147-ae");
+    },
+    60_000
+  );
+
+  it("ibr-147-ae: base quantity 0 fails both layers", async () => {
+    const bad = await both(standardXml().replace(/(<cbc:BaseQuantity[^>]*>)1(<)/, "$10$2"));
+    expect(bad.ours).toContain("ibr-147-ae");
+    expect(bad.official).toContain("ibr-147-ae");
+  }, 60_000);
+
+  it("aligned-ibrp-ae-06/07: a 0.00 rate on a reverse-charge document allowance or charge fails in our layer", async () => {
+    const f = PINT_AE_FIXTURES.find((x) => x.name === "reverse charge") as PintAeFixture;
+    const invoice = {
+      ...f.invoice,
+      discountType: "amount",
+      discountValue: 1000,
+      discountAmount: 1000,
+      subtotal: 25000,
+      total: 24000,
+    } as typeof f.invoice;
+    const { xml } = generateEInvoiceXML(invoice, f.lines, fixtureCompany, f.customer, f.opts);
+    expect((await both(xml)).ours).toEqual([]);
+    const zero = xml.replace(
+      /(<cac:AllowanceCharge>[\s\S]*?<cbc:Percent>)5\.00(<\/cbc:Percent>)/,
+      "$10.00$2"
+    );
+    const r06 = await both(zero);
+    expect(r06.ours).toContain("aligned-ibrp-ae-06");
+    expect(r06.official).toContain("aligned-ibrp-ae-06");
+    // ae-07 is the charge twin: flip the indicator on the same document-level entry.
+    const asCharge = zero.replace(
+      /(<cac:AllowanceCharge>\s*<cbc:ChargeIndicator>)false(<)/,
+      "$1true$2"
+    );
+    const r07 = await both(asCharge);
+    expect(r07.ours).toContain("aligned-ibrp-ae-07");
+    expect(r07.official).toContain("aligned-ibrp-ae-07");
+  }, 60_000);
+
+  it("a mixed S + AE invoice with a document discount passes both layers", async () => {
+    const f = PINT_AE_FIXTURES[0];
+    const rc = PINT_AE_FIXTURES.find((x) => x.name === "reverse charge") as PintAeFixture;
+    const lines = [f.lines[1], rc.lines[0]];
+    const invoice = {
+      ...f.invoice,
+      reverseCharge: false,
+      discountType: "amount",
+      discountValue: 100,
+      discountAmount: 100,
+      subtotal: 25700,
+      vatAmount: 40,
+      total: 25740,
+    } as typeof f.invoice;
+    const { xml } = generateEInvoiceXML(invoice, lines, fixtureCompany, f.customer, {
+      ...f.opts,
+      lineExtras: [{}, ...(rc.opts.lineExtras ?? [])],
+    });
+    expect(categories(xml).sort()).toEqual(["AE", "S"]);
+    expect(await both(xml)).toEqual({ ours: [], official: [] });
+  }, 60_000);
+
+  it("a reverse-charge credit note (381) with a discount passes both layers", async () => {
+    const cn = PINT_AE_FIXTURES.find((x) => x.name === "credit note") as PintAeFixture;
+    const rc = PINT_AE_FIXTURES.find((x) => x.name === "reverse charge") as PintAeFixture;
+    const invoice = {
+      ...cn.invoice,
+      reverseCharge: true,
+      discountType: "amount",
+      discountValue: 100,
+      discountAmount: 100,
+      subtotal: -2500,
+      vatAmount: 0,
+      total: -2400,
+    } as typeof cn.invoice;
+    const lines = [{ ...rc.lines[0], quantity: -1, unitPrice: 2500 }] as typeof rc.lines;
+    const { xml, documentType } = generateEInvoiceXML(invoice, lines, fixtureCompany, cn.customer, {
+      ...cn.opts,
+      lineExtras: rc.opts.lineExtras,
+    });
+    expect(documentType).toBe("381");
+    expect(categories(xml)).toEqual(["AE"]);
+    expect(await both(xml)).toEqual({ ours: [], official: [] });
+  }, 60_000);
+});
