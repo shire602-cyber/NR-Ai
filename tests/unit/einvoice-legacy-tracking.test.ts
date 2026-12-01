@@ -5,7 +5,6 @@ import { scopedCompanyPermissionFailure } from "../../server/middleware/companyR
 import {
   assertCanVerifyEInvoiceTracking,
   canRetryOriginalRejectedNumber,
-  correctableComplyanceReference,
   legacyTrackingAvailability,
   legacyTrackingReference,
   needsLegacySubmissionRecovery,
@@ -75,37 +74,19 @@ function acubeReject(overrides: Partial<EInvoiceDocument> = {}, pin: Record<stri
   });
 }
 
-function complyanceInvoice(overrides: Partial<Invoice> = {}) {
+function acubeHeldInvoice(overrides: Partial<Invoice> = {}) {
   return invoice({
-    einvoiceProvider: "complyance",
     einvoiceProviderMessageId: MESSAGE,
     einvoiceStatus: "rejected",
     ...overrides,
   });
 }
 
-function complyanceReject(
+function acubeHeldReject(
   overrides: Partial<EInvoiceDocument> = {},
   pin: Record<string, unknown> = {}
 ) {
-  return document({
-    provider: "complyance",
-    providerMessageId: MESSAGE,
-    status: "rejected",
-    deliveryStatus: "rejected",
-    providerStatus: "rejected",
-    lastErrorCode: "COMPLYANCE_VALIDATION",
-    validation: {
-      submission: {
-        ...PIN,
-        correctableRejection: true,
-        sourceName: "original-seller-source",
-        supplierTin: "1001234567",
-        ...pin,
-      },
-    },
-    ...overrides,
-  });
+  return acubeReject({ providerMessageId: MESSAGE, providerStatus: "rejected", ...overrides }, pin);
 }
 
 describe("A-Cube correction under the original invoice number", () => {
@@ -148,62 +129,6 @@ describe("A-Cube correction under the original invoice number", () => {
     expect(
       canRetryOriginalRejectedNumber(invoice(), acubeReject({}, { environment: "mock" }))
     ).toBe(false);
-  });
-});
-
-describe("Complyance same-resource correction", () => {
-  it("returns the exact original ID for a verified Needs Correction document in either environment", () => {
-    expect(correctableComplyanceReference(complyanceInvoice(), complyanceReject())).toBe(MESSAGE);
-    expect(
-      correctableComplyanceReference(
-        complyanceInvoice(),
-        complyanceReject({}, { environment: "production" })
-      )
-    ).toBe(MESSAGE);
-  });
-
-  it.each([
-    ["another provider", { provider: "acube" }],
-    ["a non-rejected document", { status: "submitted" }],
-    ["terminal delivery failure", { providerStatus: "delivery_failed" }],
-    ["terminal tax or buyer rejection", { lastErrorCode: "COMPLYANCE_FINAL_INVALID" }],
-    ["a scheduled operation", { nextRetryAt: NOW }],
-    ["an active claim", { submitClaimedAt: NOW }],
-    ["the missing provider ID", { providerMessageId: null }],
-    ["an unpinned environment", { validation: {} }],
-  ] satisfies [string, Partial<EInvoiceDocument>][])("rejects %s", (_, changes) => {
-    expect(
-      correctableComplyanceReference(complyanceInvoice(), complyanceReject(changes))
-    ).toBeNull();
-  });
-
-  it.each([
-    ["unverified correction eligibility", { correctableRejection: false }],
-    ["uncertain earlier correction", { correctionUncertain: true }],
-    ["unknown account scope", { scope: null }],
-    ["unknown seller TIN", { supplierTin: null }],
-    ["unknown integration source", { sourceName: null }],
-    ["changed invoice number", { invoiceNumber: "INV-43" }],
-  ] satisfies [string, Record<string, unknown>][])("rejects %s", (_, changes) => {
-    expect(
-      correctableComplyanceReference(complyanceInvoice(), complyanceReject({}, changes))
-    ).toBeNull();
-  });
-
-  it("rejects a conflicting registered provider or held document ID", () => {
-    expect(correctableComplyanceReference(complyanceInvoice(), undefined)).toBeNull();
-    expect(
-      correctableComplyanceReference(
-        complyanceInvoice({ einvoiceProvider: "acube" }),
-        complyanceReject()
-      )
-    ).toBeNull();
-    expect(
-      correctableComplyanceReference(
-        complyanceInvoice({ einvoiceProviderMessageId: "someone-elses-reference" }),
-        complyanceReject()
-      )
-    ).toBeNull();
   });
 });
 
@@ -280,33 +205,6 @@ describe("legacy handoff recovery hold", () => {
       needsLegacySubmissionRecovery(invoice(), document({ validation: { submission: PIN } }))
     ).toBe(false);
   });
-
-  it("holds a Complyance validation or XML failure missing its ID after durable retries settle", () => {
-    const submitted = complyanceInvoice({ einvoiceProviderMessageId: null });
-    const missingId = { providerMessageId: null };
-    expect(needsLegacySubmissionRecovery(submitted, complyanceReject(missingId))).toBe(true);
-    expect(
-      needsLegacySubmissionRecovery(
-        submitted,
-        complyanceReject({ ...missingId, lastErrorCode: "COMPLYANCE_XML_FAILED" })
-      )
-    ).toBe(true);
-    expect(
-      needsLegacySubmissionRecovery(submitted, complyanceReject({ ...missingId, nextRetryAt: NOW }))
-    ).toBe(false);
-    expect(
-      needsLegacySubmissionRecovery(
-        submitted,
-        complyanceReject({ ...missingId, submitClaimedAt: NOW })
-      )
-    ).toBe(false);
-    expect(
-      needsLegacySubmissionRecovery(
-        submitted,
-        complyanceReject({ ...missingId, lastErrorCode: null })
-      )
-    ).toBe(false);
-  });
 });
 
 describe("legacy tracking reference and recovery availability", () => {
@@ -314,18 +212,18 @@ describe("legacy tracking reference and recovery availability", () => {
 
   beforeEach(() => configuration.mockReset());
 
-  it("uses either stored mirror and supports both providers", () => {
+  it("uses either stored mirror", () => {
     expect(
       legacyTrackingReference(invoice({ einvoiceProviderMessageId: MESSAGE }), undefined)
     ).toEqual({ provider: "acube", messageId: MESSAGE });
     expect(
       legacyTrackingReference(
         invoice({ einvoiceProvider: null, einvoiceStatus: null }),
-        complyanceReject()
+        acubeHeldReject()
       )
-    ).toEqual({ provider: "complyance", messageId: MESSAGE });
-    expect(legacyTrackingReference(complyanceInvoice(), complyanceReject())).toEqual({
-      provider: "complyance",
+    ).toEqual({ provider: "acube", messageId: MESSAGE });
+    expect(legacyTrackingReference(acubeHeldInvoice(), acubeHeldReject())).toEqual({
+      provider: "acube",
       messageId: MESSAGE,
     });
   });
@@ -353,7 +251,7 @@ describe("legacy tracking reference and recovery availability", () => {
     expect(legacyTrackingReference(invoice(), undefined)).toBeNull();
   });
 
-  it("shows configured local recovery choices for stored, searched, and manually entered references", async () => {
+  it("shows configured local recovery choices for stored and searched references", async () => {
     configuration.mockResolvedValueOnce({
       module: providerModule("acube")!,
       environment: "sandbox",
@@ -370,25 +268,20 @@ describe("legacy tracking reference and recovery availability", () => {
       environments: [],
     });
     configuration.mockResolvedValueOnce({
-      module: providerModule("complyance")!,
+      module: providerModule("acube")!,
       environment: "production",
       env: {},
       webhookSecret: null,
     });
-    await expect(
-      legacyTrackingAvailability(
-        complyanceInvoice({ einvoiceProviderMessageId: null }),
-        complyanceReject({ providerMessageId: null }, { environment: "production" })
-      )
-    ).resolves.toEqual({
-      provider: "complyance",
-      reference: "manual",
+    await expect(legacyTrackingAvailability(invoice(), document())).resolves.toEqual({
+      provider: "acube",
+      reference: "search",
       environments: ["production"],
     });
     expect(configuration.mock.calls).toEqual([
       [COMPANY, "acube"],
       [COMPANY, "acube"],
-      [COMPANY, "complyance"],
+      [COMPANY, "acube"],
     ]);
   });
 
@@ -397,7 +290,7 @@ describe("legacy tracking reference and recovery availability", () => {
       legacyTrackingAvailability(invoice(), document({ submitClaimedAt: new Date() }))
     ).resolves.toBeNull();
     await expect(
-      legacyTrackingAvailability(complyanceInvoice(), complyanceReject())
+      legacyTrackingAvailability(acubeHeldInvoice(), acubeHeldReject())
     ).resolves.toBeNull();
     await expect(
       legacyTrackingAvailability(invoice(), document({ companyId: "other-company" }))

@@ -33,7 +33,7 @@ function previousWebhookSecretFrom(credentials: {
 }
 
 function asProviderId(id: string | null | undefined): ProviderId | null {
-  return id === "acube" || id === "complyance" ? id : null;
+  return id === "acube" ? id : null;
 }
 
 export async function companyProviderConfiguration(
@@ -51,33 +51,20 @@ export async function companyProviderConfiguration(
   const bundle = await readCompanyCredentials({ companyId, provider, environment }, env);
   if (!bundle) return null;
   const providerEnv = Object.fromEntries(module.envVars.map((key) => [key, env[key]]));
-  if (bundle.provider === "acube") {
-    return {
-      module,
-      environment,
-      env: {
-        ...providerEnv,
-        ACUBE_ENV: environment,
-        ACUBE_COMMON_URL: env.ACUBE_COMMON_URL,
-        ACUBE_WEBHOOK_TOKEN: undefined,
-        ACUBE_EMAIL: bundle.credentials.email,
-        ACUBE_PASSWORD: bundle.credentials.password,
-        ACUBE_CREDENTIAL_SCOPE: companyId,
-      },
-      webhookSecret: bundle.credentials.webhookToken ?? null,
-      previousWebhookSecret: previousWebhookSecretFrom(bundle.credentials),
-    };
-  }
   return {
     module,
     environment,
     env: {
       ...providerEnv,
-      COMPLYANCE_ENV: environment,
-      COMPLYANCE_API_KEY: bundle.credentials.apiKey,
-      COMPLYANCE_WEBHOOK_SECRET: undefined,
+      ACUBE_ENV: environment,
+      ACUBE_COMMON_URL: env.ACUBE_COMMON_URL,
+      ACUBE_WEBHOOK_TOKEN: undefined,
+      ACUBE_EMAIL: bundle.credentials.email,
+      ACUBE_PASSWORD: bundle.credentials.password,
+      ACUBE_CREDENTIAL_SCOPE: companyId,
     },
-    webhookSecret: bundle.credentials.webhookSecret ?? null,
+    webhookSecret: bundle.credentials.webhookToken ?? null,
+    previousWebhookSecret: previousWebhookSecretFrom(bundle.credentials),
   };
 }
 

@@ -10,7 +10,7 @@ const tin = trn.slice(0, 10);
 async function fixture() {
   const tenant = await h.createTenant({
     companyColumns: {
-      einvoice_partner: "complyance",
+      einvoice_partner: "acube",
       einvoice_scope: "b2b",
       einvoice_go_live_date: "2025-01-01",
       trn_vat_number: trn,
@@ -19,28 +19,19 @@ async function fixture() {
   const companyId = tenant.company.id;
   const { companyCredentialVariable, sealCompanyCredentials } =
     await import("../../server/services/einvoice/providers/company-credentials");
-  for (const provider of ["acube", "complyance"] as const) {
-    const binding = { companyId, provider, environment: "sandbox" as const };
-    vi.stubEnv(
-      companyCredentialVariable(binding),
-      sealCompanyCredentials(
-        binding,
-        provider === "acube"
-          ? { email: "sender@example.test", password: randomUUID() }
-          : { apiKey: randomUUID() }
-      )
-    );
-    await h.sql(
-      `INSERT INTO einvoice_legal_entities (company_id, provider, environment, tin, status)
-       VALUES ($1, $2, 'sandbox', $3, 'active')`,
-      [companyId, provider, tin]
-    );
-  }
+  const binding = { companyId, provider: "acube" as const, environment: "sandbox" as const };
+  vi.stubEnv(
+    companyCredentialVariable(binding),
+    sealCompanyCredentials(binding, { email: "sender@example.test", password: randomUUID() })
+  );
+  await h.sql(
+    `INSERT INTO einvoice_legal_entities (company_id, provider, environment, tin, status)
+     VALUES ($1, 'acube', 'sandbox', $2, 'active')`,
+    [companyId, tin]
+  );
   vi.stubEnv("ACUBE_ENV", "sandbox");
-  vi.stubEnv("COMPLYANCE_ENV", "sandbox");
   vi.stubEnv("ACUBE_LOGIN_URL", "http://127.0.0.1:1/login");
   vi.stubEnv("ACUBE_BASE_URL", "http://127.0.0.1:1");
-  vi.stubEnv("COMPLYANCE_BASE_URL", "http://127.0.0.1:1");
   const created = await tenant.as.post(`/api/companies/${companyId}/invoices`, {
     customerName: "Example buyer",
     customerTrn: "100200300400003",
@@ -72,9 +63,6 @@ it.each([
     unconfirmed: false,
   },
   { provider: "acube", rawStatus: "accepted", delivery: "delivered", unconfirmed: false },
-  { provider: "complyance", rawStatus: null, delivery: "queued", unconfirmed: true },
-  { provider: "complyance", rawStatus: "final_invalid", delivery: "queued", unconfirmed: true },
-  { provider: "complyance", rawStatus: "final_valid", delivery: "delivered", unconfirmed: false },
 ])(
   "projects historical $provider delivery with provider status $rawStatus consistently",
   async ({ provider, rawStatus, delivery, unconfirmed }) => {
@@ -197,7 +185,7 @@ it("tracks a prior A-Cube receipt through its original configuration, not the se
 
 it.each([
   ["different receipt IDs", "acube", "acube"],
-  ["different providers for the same receipt ID", "acube", "complyance"],
+  ["a retired provider for the same receipt ID", "acube", "complyance"],
 ] as const)(
   "keeps delivery unconfirmed when tracking has %s",
   async (reason, recorded, observed) => {
@@ -262,6 +250,7 @@ it("keeps a not-yet-sent queue pinned and shows that the original selection must
      VALUES ($1, $2, 'generated', 'acube', 'queued', now(), $3::jsonb)`,
     [companyId, invoiceId, JSON.stringify({ valid: true, submission: { environment: "sandbox" } })]
   );
+  await h.sql("UPDATE companies SET einvoice_partner = NULL WHERE id = $1", [companyId]);
 
   const status = await tenant.as.get(statusPath);
   expect(status.status, status.text).toBe(200);

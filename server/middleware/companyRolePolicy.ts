@@ -147,8 +147,6 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "companies/*/einvoicing/settings", "settings.company"),
   r("MUT", "companies/*/einvoicing/identity", "settings.company"),
   r("MUT", "companies/*/einvoicing/acube/**", "settings.company"),
-  r("POST", "companies/*/einvoicing/complyance/connect", "settings.company"),
-  r("POST", "companies/*/einvoicing/complyance/sync", "settings.company"),
   r("MUT", "companies/*/einvoicing/partner/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/lifecycle/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/exchange/**", "settings.company"),
@@ -222,9 +220,6 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/vat/adjustments", "tax.submit"),
   r("DELETE", "companies/*/vat/adjustments/*", "tax.submit"),
   r("POST", "invoices/*/einvoice/refresh-status", "reports.read"),
-  // X6a: linking an e-invoice the provider already holds changes what the invoice reports to the
-  // FTA (Complyance manual link after GETS-HEAD-010).
-  r("POST", "companies/*/einvoicing/complyance/link", "tax.submit"),
   // Status / transition routes that write or reverse journal entries (J4): issuing ("sent"/"posted")
   // and voiding an invoice, issuing/voiding a credit note, debit/credit notes raised from an
   // invoice, recording a customer payment, applying/refunding customer credit and undoing an FX

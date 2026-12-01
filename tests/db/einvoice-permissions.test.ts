@@ -108,8 +108,8 @@ describe("Company-scoped e-invoicing permissions", () => {
     const { staff, customer, platform } = await externalFirmClient();
     const companyId = customer.company.id;
     const path = `/api/companies/${companyId}/einvoice/partner`;
-    await h.sql("UPDATE companies SET einvoice_partner = 'complyance' WHERE id = $1", [companyId]);
-    await recordTestAppointment(customer, "complyance");
+    await h.sql("UPDATE companies SET einvoice_partner = 'acube' WHERE id = $1", [companyId]);
+    await recordTestAppointment(customer, "acube");
     // A firm-generated admin-equivalent membership still carries only firm authority.
     await h.sql("UPDATE company_users SET role = 'admin' WHERE company_id = $1 AND user_id = $2", [
       companyId,
@@ -132,29 +132,18 @@ describe("Company-scoped e-invoicing permissions", () => {
       const prefix = `/api/companies/${client.company.id}/einvoicing`;
       const callback = "https://callback.example.test";
       vi.stubEnv("ACUBE_WEBHOOK_BASE_URL", callback);
-      vi.stubEnv("COMPLYANCE_WEBHOOK_BASE_URL", callback);
 
-      for (const path of [
-        "provider",
-        "partner",
-        "identity",
-        "settings",
-        "archive",
-        "acube",
-        "complyance",
-      ]) {
+      for (const path of ["provider", "partner", "identity", "settings", "archive", "acube"]) {
         const response = await firm.as.get(`${prefix}/${path}`);
         expect(response.status, response.text).toBe(403);
         expect(response.body.code).toBe("COMPANY_ACCESS_DENIED");
       }
-      const choice = await firm.as.put(`${prefix}/partner`, { partner: "complyance" });
+      const choice = await firm.as.put(`${prefix}/partner`, { partner: "acube" });
       expect(choice.status, choice.text).toBe(403);
       for (const [path, body] of [
         ["acube/reserve", { approver: "me" }],
         ["acube/sync", {}],
         ["acube/webhooks", {}],
-        ["complyance/connect", { adminEmail: "owner@example.test" }],
-        ["complyance/sync", {}],
       ] as const) {
         const response = await firm.as.post(`${prefix}/${path}`, body);
         expect(response.status, response.text).toBe(403);
@@ -165,21 +154,14 @@ describe("Company-scoped e-invoicing permissions", () => {
         firm.user.id,
         client.company.id,
       ]);
-      for (const provider of ["acube", "complyance"]) {
-        const response = await firm.as.get(`${prefix}/${provider}`);
-        expect(response.status, response.text).toBe(200);
-        expect(response.body.webhook.url).toBe(
-          `${callback}/api/webhooks/einvoice/${provider}/sandbox/${client.company.id}`
-        );
-      }
-      const selected = await firm.as.put(`${prefix}/partner`, { partner: "complyance" });
+      const assigned = await firm.as.get(`${prefix}/acube`);
+      expect(assigned.status, assigned.text).toBe(200);
+      expect(assigned.body.webhook.url).toBe(
+        `${callback}/api/webhooks/einvoice/acube/sandbox/${client.company.id}`
+      );
+      const selected = await firm.as.put(`${prefix}/partner`, { partner: "acube" });
       expect(selected.status, selected.text).toBe(200);
-      expect(selected.body.chosen).toBe("complyance");
-      const connect = await firm.as.post(`${prefix}/complyance/connect`, {
-        adminEmail: "owner@example.test",
-      });
-      expect(connect.status, connect.text).toBe(503);
-      expect(connect.body.code).toBe("EINVOICE_PROVIDER_NOT_CONFIGURED");
+      expect(selected.body.chosen).toBe("acube");
 
       await h.sql("DELETE FROM firm_staff_assignments WHERE user_id = $1 AND company_id = $2", [
         firm.user.id,
@@ -375,12 +357,12 @@ describe("Company-scoped e-invoicing permissions", () => {
     "rechecks external firm authority at dispatch after %s",
     async (revokedBy) => {
       const { context, staff, customer, platform, firmId, invoiceId } = await externalFirmClient();
-      await recordTestAppointment(customer, "complyance");
-      await h.sql("UPDATE companies SET einvoice_partner = 'complyance' WHERE id = $1", [
+      await recordTestAppointment(customer, "acube");
+      await h.sql("UPDATE companies SET einvoice_partner = 'acube' WHERE id = $1", [
         customer.company.id,
       ]);
       await h.sql(
-        "INSERT INTO einvoice_legal_entities (company_id, provider, environment, tin, status) VALUES ($1, 'complyance', 'sandbox', '1001234567', 'active')",
+        "INSERT INTO einvoice_legal_entities (company_id, provider, environment, tin, status) VALUES ($1, 'acube', 'sandbox', '1001234567', 'active')",
         [customer.company.id]
       );
       const submit = vi.fn<EInvoiceProvider["submit"]>(async () => ({
@@ -389,7 +371,7 @@ describe("Company-scoped e-invoicing permissions", () => {
       }));
       const { MockEInvoiceProvider } = await import("../../server/services/einvoice-provider");
       const provider: EInvoiceProvider = Object.assign(new MockEInvoiceProvider(), {
-        name: "complyance",
+        name: "acube",
         environment: "sandbox",
         requiresLegalEntity: true,
         submit,

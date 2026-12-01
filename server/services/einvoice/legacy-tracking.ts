@@ -20,26 +20,22 @@ import { first, parseXml, partyPeppolEndpoint, partyVatTrn, textAt } from "./dom
 import {
   assertLegalEntityCanSend,
   companyTin,
-  currentOnboardingEntity,
   getLegalEntity,
   requireCompanyTin,
 } from "./legal-entities";
 import { isUaeTin, PEPPOL_SCHEME_UAE_TIN, tinFromTrn } from "./pint-ae-codes";
 import { AcubeApiError, AcubeEInvoiceProvider } from "./providers/acube";
 import { companyProviderConfiguration } from "./providers/company-provider";
-import { ComplyanceEInvoiceProvider } from "./providers/complyance";
 import type { ProviderEnvironment } from "./providers/types";
 import { applyTracks } from "./history";
 import {
   archiveEInvoiceXml,
-  assertSubmittedArchiveRevision,
   conflictingClearanceRevision,
   documentProviderEnvironment,
   recordedReportingRequired,
   documentSubmissionMetadata,
   documentSubmissionSnapshot,
   getEInvoiceDocument,
-  hasUnverifiedComplyanceCorrection,
   lockEInvoiceInvoice,
   outboundArchiveRevisions,
   resetRevisionReporting,
@@ -50,7 +46,7 @@ import {
   type EInvoiceDb,
 } from "./store";
 
-type Provider = "acube" | "complyance";
+type Provider = "acube";
 type TrackedReference = { provider: Provider; messageId: string };
 const HELD_STATUSES = ["submitted", "accepted", "cleared", "rejected", "failed", "cancelled"];
 
@@ -77,35 +73,6 @@ export function canRetryOriginalRejectedNumber(
   );
 }
 
-export function correctableComplyanceReference(
-  invoice: Invoice,
-  doc: EInvoiceDocument | undefined
-) {
-  const pin = documentSubmissionMetadata(doc);
-  const id = doc?.providerMessageId;
-  return doc?.provider === "complyance" &&
-    invoice.einvoiceProvider === "complyance" &&
-    doc.status === "rejected" &&
-    doc.providerStatus === "rejected" &&
-    doc.lastErrorCode === "COMPLYANCE_VALIDATION" &&
-    !doc.nextRetryAt &&
-    !doc.submitClaimedAt &&
-    !!id &&
-    invoice.einvoiceProviderMessageId === id &&
-    (pin?.environment === "sandbox" || pin?.environment === "production") &&
-    pin.correctableRejection &&
-    !pin.correctionBlocked &&
-    !pin.correctionUncertain &&
-    !!pin.scope &&
-    !!pin.supplierTin &&
-    !!pin.sourceName &&
-    // An environment verification must include proof of the original source version.
-    (!pin.environmentVerifiedAt || !!pin.sourceVersion) &&
-    pin.invoiceNumber === invoice.number
-    ? id
-    : null;
-}
-
 /** A historical attempt without an ID cannot be replaced just because its configuration changed. */
 export function needsLegacySubmissionRecovery(invoice: Invoice, doc: EInvoiceDocument | undefined) {
   if (
@@ -117,13 +84,7 @@ export function needsLegacySubmissionRecovery(invoice: Invoice, doc: EInvoiceDoc
   )
     return false;
   const pin = documentSubmissionMetadata(doc);
-  if (pin?.operationId)
-    return (
-      doc?.provider === "complyance" &&
-      !doc.nextRetryAt &&
-      !doc.submitClaimedAt &&
-      ["COMPLYANCE_VALIDATION", "COMPLYANCE_XML_FAILED"].includes(doc.lastErrorCode ?? "")
-    );
+  if (pin?.operationId) return false;
   return (
     doc?.deliveryStatus === "needs_link" ||
     !!doc?.submitClaimedAt ||
@@ -136,7 +97,7 @@ export function needsLegacySubmissionRecovery(invoice: Invoice, doc: EInvoiceDoc
 
 function originalProvider(invoice: Invoice, doc: EInvoiceDocument | undefined): Provider | null {
   const provider = doc?.provider ?? invoice.einvoiceProvider;
-  return (provider === "acube" || provider === "complyance") &&
+  return provider === "acube" &&
     (!invoice.einvoiceProvider || invoice.einvoiceProvider === provider)
     ? provider
     : null;
@@ -173,28 +134,7 @@ function recoveryPlan(invoice: Invoice, doc: EInvoiceDocument | undefined) {
     return null;
   const provider = originalProvider(invoice, doc);
   if (!provider) return null;
-  return {
-    provider,
-    messageId: null,
-    reference: provider === "acube" ? ("search" as const) : ("manual" as const),
-  };
-}
-
-function historicalComplyanceRejection(invoice: Invoice, doc: EInvoiceDocument | undefined) {
-  const snapshot = documentSubmissionSnapshot(doc);
-  return (
-    originalProvider(invoice, doc) === "complyance" &&
-    (doc?.status ?? invoice.einvoiceStatus) === "rejected" &&
-    (!doc?.providerStatus || doc.providerStatus === "rejected") &&
-    (!doc?.lastErrorCode || doc.lastErrorCode === "COMPLYANCE_VALIDATION") &&
-    !doc?.nextRetryAt &&
-    !doc?.submitClaimedAt &&
-    !snapshot?.correctionBlocked &&
-    !snapshot?.correctionUncertain &&
-    (!snapshot?.scope ||
-      snapshot.correctableRejection == null ||
-      (!!snapshot.environmentVerifiedAt && !stringValue(snapshot.sourceVersion)))
-  );
+  return { provider, messageId: null, reference: "search" as const };
 }
 
 function completeStoredTracking(invoice: Invoice, doc: EInvoiceDocument | undefined) {
@@ -202,7 +142,6 @@ function completeStoredTracking(invoice: Invoice, doc: EInvoiceDocument | undefi
     documentProviderEnvironment(doc) &&
     invoice.einvoiceProviderMessageId &&
     doc?.providerMessageId &&
-    !historicalComplyanceRejection(invoice, doc) &&
     (doc.status !== "cleared" || (invoice.einvoiceXml && invoice.einvoiceHash && doc.xmlHash))
   );
 }
@@ -211,8 +150,7 @@ function completeStoredTracking(invoice: Invoice, doc: EInvoiceDocument | undefi
 export async function legacyTrackingAvailability(
   invoice: Invoice,
   doc: EInvoiceDocument | undefined,
-  company?: Pick<Company, "einvoicePartner">,
-  revision?: { unresolved: boolean; canRepairClearance: boolean }
+  company?: Pick<Company, "einvoicePartner">
 ) {
   const refusal = await legacyRefusalProof(invoice, doc);
   if (refusal) {
@@ -230,12 +168,7 @@ export async function legacyTrackingAvailability(
   }
   const plan = recoveryPlan(invoice, doc);
   const pin = documentProviderEnvironment(doc);
-  if (
-    !plan ||
-    revision?.unresolved ||
-    (completeStoredTracking(invoice, doc) && !revision?.canRepairClearance)
-  )
-    return null;
+  if (!plan || completeStoredTracking(invoice, doc)) return null;
   const configuration = await companyProviderConfiguration(invoice.companyId, plan.provider);
   return {
     provider: plan.provider,
@@ -301,20 +234,6 @@ async function savedSource(
 ) {
   const authoritative = await clearedEInvoiceSource(invoice, doc, reference, conn);
   if (authoritative) return authoritative;
-  if (reference.provider === "complyance" && reference.messageId) {
-    if (hasUnverifiedComplyanceCorrection(doc)) throw conflictingClearanceRevision();
-    await assertSubmittedArchiveRevision(
-      {
-        companyId: invoice.companyId,
-        invoiceId: invoice.id,
-        provider: reference.provider,
-        providerMessageId: reference.messageId,
-      },
-      invoice,
-      doc,
-      conn
-    );
-  }
   const needsArchive = !invoice.einvoiceXml || (!invoice.einvoiceHash && !doc?.xmlHash);
   const snapshot = documentSubmissionSnapshot(doc);
   const pinnedHash = invoice.einvoiceHash ?? doc?.xmlHash;
@@ -366,38 +285,7 @@ export async function resolveTrackedEInvoiceSource(
   reference: TrackedReference,
   conn: EInvoiceDb = db
 ) {
-  try {
-    return await savedSource(invoice, doc, reference, conn);
-  } catch (err) {
-    if (
-      reference.provider === "complyance" &&
-      err instanceof DomainError &&
-      err.code === "EINVOICE_ENVIRONMENT_PROOF_MISMATCH"
-    )
-      throw conflictingClearanceRevision();
-    throw err;
-  }
-}
-
-/** Status reads are local and cannot turn contradictory XML evidence into a provider claim. */
-export async function inspectComplyanceRevision(
-  invoice: Invoice,
-  doc: EInvoiceDocument | undefined
-) {
-  const unresolved = hasUnverifiedComplyanceCorrection(doc);
-  const reference = legacyTrackingReference(invoice, doc);
-  if (reference?.provider !== "complyance") return { unresolved, canRepairClearance: false };
-  try {
-    const source = await resolveTrackedEInvoiceSource(invoice, doc, reference);
-    return {
-      unresolved: false,
-      canRepairClearance: !!source.clearanceId && !mirrorsMatchSource(invoice, doc, source),
-    };
-  } catch (err) {
-    if (err instanceof DomainError && err.code === "EINVOICE_CORRECTION_REVISION_UNVERIFIED")
-      return { unresolved: true, canRepairClearance: false };
-    throw err;
-  }
+  return savedSource(invoice, doc, reference, conn);
 }
 
 function sourceIdentity(
@@ -480,12 +368,7 @@ export async function clearedEInvoiceSource(
   );
   if (!archives.length) return null;
   const [archive] = archives;
-  if (
-    archives.length !== 1 ||
-    sha256Hex(archive.xml) !== archive.sha256 ||
-    (hasUnverifiedComplyanceCorrection(doc) &&
-      documentSubmissionMetadata(doc)?.correctionCandidateHash !== archive.sha256)
-  ) {
+  if (archives.length !== 1 || sha256Hex(archive.xml) !== archive.sha256) {
     throw conflictingClearanceRevision();
   }
   try {
@@ -528,9 +411,7 @@ export async function archivedEInvoiceXmlForDownload(invoice: Invoice): Promise<
   const reference = legacyTrackingReference(invoice, doc);
   if (!reference) {
     const providerHeldDocument =
-      [invoice.einvoiceProvider, doc?.provider].some(
-        (provider) => provider === "acube" || provider === "complyance"
-      ) &&
+      [invoice.einvoiceProvider, doc?.provider].some((provider) => provider === "acube") &&
       (invoice.einvoiceProviderMessageId || doc?.providerMessageId);
     if (documentSubmissionMetadata(doc)?.correctionOf || providerHeldDocument)
       throw conflictingClearanceRevision();
@@ -548,12 +429,10 @@ export async function archivedEInvoiceXmlForDownload(invoice: Invoice): Promise<
 async function verifyAtProvider(
   company: Company,
   plan: NonNullable<ReturnType<typeof recoveryPlan>>,
-  suppliedId: string | undefined,
   environment: ProviderEnvironment,
   source: Awaited<ReturnType<typeof savedSource>>,
   snapshot: ReturnType<typeof documentSubmissionSnapshot>,
-  configuration: NonNullable<Awaited<ReturnType<typeof companyProviderConfiguration>>>,
-  verifyCorrection: boolean
+  configuration: NonNullable<Awaited<ReturnType<typeof companyProviderConfiguration>>>
 ) {
   const entity = await getLegalEntity(company.id, plan.provider, environment);
   const matchingEntity = entity?.tin === source.supplierTin ? entity : null;
@@ -575,40 +454,6 @@ async function verifyAtProvider(
     sourceVersion: stringValue(snapshot?.sourceVersion),
   };
 
-  if (plan.provider === "complyance") {
-    const messageId = plan.messageId ?? suppliedId;
-    if (!messageId) throw mismatch();
-    const provider = new ComplyanceEInvoiceProvider(configuration.env);
-    const active = currentOnboardingEntity(company, entity, plan.provider, environment);
-    const context =
-      verifyCorrection &&
-      source.uuid &&
-      source.supplierEndpoint?.scheme === PEPPOL_SCHEME_UAE_TIN &&
-      source.supplierEndpoint.value === identity.supplierTin &&
-      active?.status === "active" &&
-      active.tin === identity.supplierTin &&
-      active.legalEntityId === identity.legalEntityId
-        ? { legalEntity: active }
-        : undefined;
-    const result = await provider.checkOutboundRecovery(messageId, identity, context);
-    if (result.verdict === "unavailable")
-      throw new DomainError("EINVOICE_PROVIDER_UNAVAILABLE", 502);
-    if (result.verdict !== "verified") throw mismatch();
-    const correctionSource = result.correctionSource;
-    const scope =
-      context && correctionSource ? await provider.getSubmissionScope(company.id, context) : null;
-    return {
-      identity,
-      reference: { provider: plan.provider, messageId },
-      correction:
-        scope &&
-        correctionSource &&
-        result.correctionReasons &&
-        (!snapshot?.scope || snapshot.scope === scope)
-          ? { scope, source: correctionSource, reasons: result.correctionReasons }
-          : null,
-    };
-  }
   const provider = new AcubeEInvoiceProvider(configuration.env);
   const ref = { documentType: source.documentType };
   let messageId = plan.messageId;
@@ -906,7 +751,6 @@ export async function confirmLegacyEInvoiceEnvironment(args: {
   if (!plan) throw cannotVerify();
   if (
     (plan.reference === "search" && documentId) ||
-    (plan.reference === "manual" && !documentId) ||
     (plan.messageId && documentId && plan.messageId !== documentId)
   )
     throw mismatch();
@@ -929,17 +773,14 @@ export async function confirmLegacyEInvoiceEnvironment(args: {
   });
   if (!configuration) throw cannotVerify();
   const source = storedSource ?? (await savedSource(invoice, doc, plan));
-  const verifyCorrection = !source.clearanceId && historicalComplyanceRejection(invoice, doc);
   const snapshot = documentSubmissionSnapshot(doc);
-  const { identity, reference, correction } = await verifyAtProvider(
+  const { identity, reference } = await verifyAtProvider(
     company,
     plan,
-    documentId,
     environment,
     source,
     snapshot,
-    configuration,
-    verifyCorrection
+    configuration
   );
   const recovered = plan.messageId === null;
   const response = {
@@ -978,7 +819,6 @@ export async function confirmLegacyEInvoiceEnvironment(args: {
     }
     const pinned = documentProviderEnvironment(stored);
     assertSameEnvironment(pinned, environment);
-    const preserveRejection = !source.clearanceId && historicalComplyanceRejection(current, stored);
     const currentSource = plan.messageId
       ? await resolveTrackedEInvoiceSource(current, stored, reference, tx)
       : ((await clearedEInvoiceSource(current, stored, reference, tx)) ??
@@ -1018,28 +858,6 @@ export async function confirmLegacyEInvoiceEnvironment(args: {
     )
       throw mismatch();
 
-    if (correction && preserveRejection) {
-      const entity = currentOnboardingEntity(
-        currentCompany,
-        await getLegalEntity(company.id, "complyance", environment, tx, "share"),
-        "complyance",
-        environment
-      );
-      const credentials = await companyProviderConfiguration(company.id, "complyance", {
-        environment,
-      });
-      if (
-        entity?.status !== "active" ||
-        entity.legalEntityId !== identity.legalEntityId ||
-        entity.tin !== identity.supplierTin ||
-        !credentials ||
-        (await new ComplyanceEInvoiceProvider(credentials.env).getSubmissionScope(company.id, {
-          legalEntity: entity,
-        })) !== correction.scope
-      )
-        throw mismatch();
-    }
-
     const now = new Date();
     const { replacesRevision, required, reportBy } = trackedRevisionReporting(
       current,
@@ -1049,9 +867,8 @@ export async function confirmLegacyEInvoiceEnvironment(args: {
     const validation = replacesRevision
       ? resetRevisionReporting(stored, required)
       : stored?.validation;
-    const status = preserveRejection
-      ? "rejected"
-      : recovered || replacesRevision
+    const status =
+      recovered || replacesRevision
         ? "submitted"
         : (stored?.status ??
           (HELD_STATUSES.includes(current.einvoiceStatus ?? "")
@@ -1086,45 +903,18 @@ export async function confirmLegacyEInvoiceEnvironment(args: {
                 correctionCandidate: null,
               }
             : {}),
-          ...(correction && preserveRejection
-            ? {
-                scope: correction.scope,
-                sourceName: correction.source.name,
-                sourceVersion: correction.source.version,
-                correctableRejection: true,
-              }
-            : {}),
-          ...(stored?.lastErrorCode === "COMPLYANCE_XML_FAILED" ? { correctionBlocked: true } : {}),
         },
       },
     };
-    if (recovered || replacesRevision || (correction && preserveRejection)) {
-      const providerStatus = preserveRejection
-        ? correction
-          ? "rejected"
-          : (stored?.providerStatus ?? null)
-        : null;
-      const errorCode = preserveRejection
-        ? correction
-          ? "COMPLYANCE_VALIDATION"
-          : (stored?.lastErrorCode ?? null)
-        : null;
-      const rejectionReasons = preserveRejection
-        ? (stored?.rejectionReasons ?? correction?.reasons ?? null)
-        : null;
-      const lastError = preserveRejection
-        ? (stored?.lastError ??
-          correction?.reasons.map(({ message }) => message).join("; ") ??
-          null)
-        : null;
+    if (recovered || replacesRevision) {
       await applyTracks(
         company.id,
         invoice.id,
         {
-          delivery: preserveRejection ? "rejected" : "queued",
-          errorCode,
-          errorMessage: lastError,
-          providerStatus,
+          delivery: "queued",
+          errorCode: null,
+          errorMessage: null,
+          providerStatus: null,
           ...(replacesRevision
             ? {
                 reporting: required === false ? ("not_required" as const) : ("pending" as const),
@@ -1141,8 +931,8 @@ export async function confirmLegacyEInvoiceEnvironment(args: {
             ...document,
             nextRetryAt: null,
             submitClaimedAt: null,
-            lastError,
-            rejectionReasons,
+            lastError: null,
+            rejectionReasons: null,
             ...(replacesRevision ? { reportedAt: null, deliveredAt: null } : {}),
           },
         },
@@ -1181,7 +971,7 @@ export async function confirmLegacyEInvoiceEnvironment(args: {
         ...(recovered || replacesRevision
           ? {
               einvoiceStatus: status,
-              einvoiceStatusDetail: preserveRejection ? current.einvoiceStatusDetail : null,
+              einvoiceStatusDetail: null,
               einvoiceSubmittedAt: recovered
                 ? (current.einvoiceSubmittedAt ?? now)
                 : current.einvoiceSubmittedAt,
@@ -1203,13 +993,6 @@ export async function confirmLegacyEInvoiceEnvironment(args: {
           provider: reference.provider,
           environment,
           providerMessageId: reference.messageId,
-          ...(correction && preserveRejection
-            ? {
-                correctableRejection: true,
-                sourceName: correction.source.name,
-                sourceVersion: correction.source.version,
-              }
-            : {}),
         },
       }),
     });

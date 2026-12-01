@@ -84,7 +84,7 @@ it("scopes webhook deduplication and status re-reads to the verified company and
   });
   expect(getStatus).toHaveBeenCalledExactlyOnceWith(
     providerDocumentUuid,
-    expect.objectContaining({ documentType: null, knownCredentialScope: false })
+    expect.objectContaining({ documentType: null })
   );
   expect(
     (await h.sql(`SELECT status FROM einvoice_documents WHERE invoice_id = $1`, [aInvoice]))[0]

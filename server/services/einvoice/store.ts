@@ -145,18 +145,6 @@ export function documentSubmissionMetadata(
   };
 }
 
-/** A provider ID reused for correction identifies the resource, never the XML revision. */
-export function hasUnverifiedComplyanceCorrection(
-  doc: EInvoiceDocument | null | undefined
-): boolean {
-  const pin = documentSubmissionMetadata(doc);
-  return (
-    doc?.provider === "complyance" &&
-    pin?.correctionUncertain === true &&
-    (!doc.xmlHash || doc.xmlHash !== pin.correctionCandidateHash)
-  );
-}
-
 /** Read a correction's original filing snapshot only when it matches proven archive bytes. */
 export function correctionCandidateReporting(doc: EInvoiceDocument | undefined, hash: string) {
   const candidate = documentSubmissionMetadata(doc)?.correctionCandidate;

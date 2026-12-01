@@ -84,7 +84,7 @@ export async function createApp({ vercel = false } = {}) {
   app.use(EMAIL_INTAKE_PATH, express.raw({ type: "*/*", limit: EMAIL_INTAKE_LIMIT }));
   // W4-D: payment-gateway and email-delivery webhooks are verified over the raw bytes too.
   // E1: A-Cube webhooks are signed over the raw bytes (HTTP Message Signatures + content-digest).
-  // RAW_WEBHOOK_PREFIXES (server/http/body-limits.ts): W4-D gateways, A-Cube, Complyance, Stripe.
+  // RAW_WEBHOOK_PREFIXES (server/http/body-limits.ts): W4-D gateways, A-Cube, Stripe.
   app.use([...RAW_WEBHOOK_PREFIXES], express.raw({ type: "*/*", limit: "1mb" }));
 
   app.use((req, res, next) => {

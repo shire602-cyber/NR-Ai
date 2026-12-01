@@ -33,7 +33,6 @@ describe("company e-invoicing credentials", () => {
       ACUBE_EMAIL: "global@example.test",
       ACUBE_PASSWORD: randomUUID(),
     };
-    bind(id, "complyance", { apiKey: randomUUID() }, env);
     expect(await companyProviderHealth({ id, einvoicePartner: null }, env)).toEqual({
       chosenProvider: null,
       status: "not_selected",
@@ -46,22 +45,23 @@ describe("company e-invoicing credentials", () => {
       environment: "sandbox",
       provider: null,
     });
-    expect(await companyProviderHealth({ id, einvoicePartner: "complyance" }, env)).toMatchObject({
-      chosenProvider: "complyance",
+    bind(id, "acube", { email: "company@example.test", password: randomUUID() }, env);
+    expect(await companyProviderHealth({ id, einvoicePartner: "acube" }, env)).toMatchObject({
+      chosenProvider: "acube",
       status: "configured",
-      provider: { id: "complyance", environment: "sandbox" },
+      provider: { id: "acube", environment: "sandbox" },
     });
   });
 
   it("rejects plaintext, cross-company and cross-environment bundles, and honors a mounted file", async () => {
     const id = randomUUID();
     const env: NodeJS.ProcessEnv = {};
-    const apiKey = randomUUID();
-    const context = bind(id, "complyance", { apiKey }, env);
+    const credentials = { email: "company@example.test", password: randomUUID() };
+    const context = bind(id, "acube", credentials, env);
     const name = companyCredentialVariable(context);
     const encrypted = env[name]!;
-    expect(encrypted).not.toContain(apiKey);
-    env[name] = JSON.stringify({ ...context, credentials: { apiKey } });
+    expect(encrypted).not.toContain(credentials.password);
+    env[name] = JSON.stringify({ ...context, credentials });
     expect(await readCompanyCredentials(context, env)).toBeNull();
 
     const foreign = { ...context, companyId: randomUUID() };
@@ -79,12 +79,12 @@ describe("company e-invoicing credentials", () => {
       env[`${name}_FILE`] = path;
       expect(await readCompanyCredentials(context, env)).toEqual({
         ...context,
-        credentials: { apiKey },
+        credentials,
       });
       expect(
         await companyProviderHealth(
-          { id, einvoicePartner: "complyance" },
-          { ...env, COMPLYANCE_ENV: "production" }
+          { id, einvoicePartner: "acube" },
+          { ...env, ACUBE_ENV: "production" }
         )
       ).toMatchObject({ status: "not_configured", environment: "production" });
     } finally {
@@ -92,57 +92,23 @@ describe("company e-invoicing credentials", () => {
     }
   });
 
-  it("authenticates both provider choices in the same process and refuses the wrong environment", async () => {
+  it("authenticates the chosen provider, refuses the wrong environment and a removed provider", async () => {
     const env: NodeJS.ProcessEnv = {};
     const acubeId = randomUUID();
-    const complyanceId = randomUUID();
     const acubePassword = randomBytes(24).toString("base64url");
-    const complyanceKey = randomBytes(24).toString("base64url");
     const acubeToken = randomUUID();
     bind(acubeId, "acube", { email: "company@example.test", password: acubePassword }, env);
-    bind(complyanceId, "complyance", { apiKey: complyanceKey }, env);
     const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
       const url = new URL(String(input));
       if (url.pathname === "/login") {
         expect(JSON.parse(String(init?.body))).toMatchObject({ password: acubePassword });
         return Response.json({ token: acubeToken });
       }
-      const authorization = new Headers(init?.headers).get("Authorization");
-      if (url.hostname.endsWith("acubeapi.com")) {
-        expect(authorization).toBe(`Bearer ${acubeToken}`);
-        return Response.json({ invoiceId: "test-invoice", status: "valid" });
-      }
-      expect(authorization).toBe(`Bearer ${complyanceKey}`);
-      return Response.json({
-        data: {
-          documentId: "test-invoice",
-          documentNumber: "INV-001",
-          environment: "sandbox",
-          state: "delivery_success",
-        },
-      });
+      expect(new Headers(init?.headers).get("Authorization")).toBe(`Bearer ${acubeToken}`);
+      return Response.json({ invoiceId: "test-invoice", status: "valid" });
     });
     const acube = await getCompanyEInvoiceProvider(acubeId, { provider: "acube", env, fetch });
-    const cmp = await getCompanyEInvoiceProvider(complyanceId, {
-      provider: "complyance",
-      env,
-      fetch,
-    });
     expect((await acube.getStatus("test-invoice")).providerMessageId).toBe("test-invoice");
-    expect(
-      (
-        await cmp.getStatus("test-invoice", {
-          knownCredentialScope: true,
-          outboundIdentity: {
-            documentNumber: "INV-001",
-            supplierTin: null,
-            supplierTrn: null,
-            legalEntityId: null,
-            sourceName: null,
-          },
-        })
-      ).status
-    ).toBe("submitted");
     await expect(
       getCompanyEInvoiceProvider(acubeId, {
         provider: "acube",
@@ -154,7 +120,7 @@ describe("company e-invoicing credentials", () => {
     await expect(
       getCompanyEInvoiceProvider(acubeId, { provider: "complyance", env, fetch })
     ).rejects.toMatchObject({ code: "EINVOICE_PROVIDER_NOT_CONFIGURED" });
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("keeps cached A-Cube sessions separate even if companies use the same login email", async () => {

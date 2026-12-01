@@ -41,9 +41,6 @@ export function providerRecipientAcknowledgement(
   if (provider === "acube") {
     if (observed === "delivered") return "received";
     if (observed === "accepted") return "accepted";
-  } else if (provider === "complyance") {
-    if (observed === "delivery_success") return "received";
-    if (observed === "final_valid") return "accepted";
   }
   return null;
 }
@@ -74,16 +71,6 @@ export function isReportingObservation(status: unknown): status is ReportingObse
   return status === "reported" || status === "report_failed";
 }
 
-/** Needs Correction keeps a provider reference without entering the government track. */
-export function canReadComplyanceReporting(
-  providerStatus: string | null | undefined,
-  errorCode: string | null | undefined
-) {
-  return (
-    providerStatus?.trim().toLowerCase() !== "rejected" && errorCode !== "COMPLYANCE_VALIDATION"
-  );
-}
-
 /** Reporting evidence is written as an ISO UTC timestamp when the provider confirms it. */
 export const REPORTING_EVIDENCE_TIMESTAMP =
   "^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{3})?Z$";
@@ -103,7 +90,15 @@ export function reportingEvidenceAt(
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString() === iso ? observedAt : null;
 }
 
-/** The old Complyance projection inferred reporting outcomes without storing their proof. */
+/**
+ * A provider with no registered module (one removed from the build, never mock/http) can still
+ * own rows. Read-side projections stay conservative for them: nothing is inferred as final.
+ */
+export function isUnregisteredProvider(provider: string | null | undefined): boolean {
+  return !!provider && provider !== "acube" && provider !== "mock" && provider !== "http";
+}
+
+/** A-Cube's "reported" is never inferred from the stored status alone. */
 export function storedReportingEvidence(
   doc:
     | { provider?: string | null; reportingStatus?: string | null; validation?: unknown }
@@ -114,7 +109,7 @@ export function storedReportingEvidence(
   const status = doc?.reportingStatus;
   return isReportingObservation(status) &&
     !(provider === "acube" && status === "reported") &&
-    (provider !== "complyance" || reportingEvidenceAt(doc?.validation, status))
+    (!isUnregisteredProvider(provider) || reportingEvidenceAt(doc?.validation, status))
     ? status
     : null;
 }
@@ -171,9 +166,7 @@ export function projectEInvoiceLegacyStatus<T extends string>(
   if (provider === "acube") {
     return observed === "accepted" ? "accepted" : "submitted";
   }
-  if (provider === "complyance") {
-    if (observed === "delivery_success") return "submitted";
-  }
+  if (isUnregisteredProvider(provider) && observed === "delivery_success") return "submitted";
   if (stored === "cleared" && reportingStatus !== "reported") return "accepted";
   return stored;
 }
@@ -447,31 +440,9 @@ export const EINVOICE_ERROR_CODES = [
   "ACUBE_NO_DOCUMENT_ID",
   "TRANSPORT_ERROR",
   "EINVOICE_REPORT_FAILED",
-  // E2: Complyance (providers/complyance.ts)
-  "COMPLYANCE_VALIDATION",
-  "COMPLYANCE_DUPLICATE_NUMBER",
-  "COMPLYANCE_XML_FAILED",
-  "COMPLYANCE_BAD_REQUEST",
-  "COMPLYANCE_SOURCE_NOT_FOUND",
-  "COMPLYANCE_SOURCE_AMBIGUOUS",
-  "COMPLYANCE_SOURCE_MISSING",
-  "COMPLYANCE_MAPPING_NOT_READY",
-  "COMPLYANCE_AUTH_FAILED",
-  "COMPLYANCE_RATE_LIMITED",
-  "COMPLYANCE_UNAVAILABLE",
-  "COMPLYANCE_NO_DOCUMENT_ID",
-  "COMPLYANCE_DELIVERY_FAILED",
-  "COMPLYANCE_FINAL_INVALID",
-  "COMPLYANCE_UNKNOWN_STATE",
   "EINVOICE_NEW_DOCUMENT_REQUIRED",
 ] as const;
 export type EInvoiceErrorCode = (typeof EINVOICE_ERROR_CODES)[number];
 
-/**
- * E2: outcomes after which the same document number can never be sent again (Complyance refuses a
- * used number with GETS-HEAD-010): the fix is a credit note and a new invoice, not "resubmit".
- */
-export const NEW_DOCUMENT_REQUIRED_CODES: ReadonlySet<string> = new Set([
-  "COMPLYANCE_FINAL_INVALID",
-  "COMPLYANCE_DUPLICATE_NUMBER",
-]);
+/** Outcomes after which the same document number can never be sent again. A-Cube has none. */
+export const NEW_DOCUMENT_REQUIRED_CODES: ReadonlySet<string> = new Set<string>();

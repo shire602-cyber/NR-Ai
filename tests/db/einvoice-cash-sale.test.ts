@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { parseXml, textAt } from "../../server/services/einvoice/dom";
-import { ublToGets } from "../../server/services/einvoice/providers/complyance-gets";
 import { useHarness } from "./harness";
 import { dubaiToday } from "../helpers/dates";
 
@@ -268,13 +267,13 @@ describe("UAE PINT AE cash sales", () => {
   });
 
   it.each([
-    { method: "cash", code: "10", gets: "IN_CASH" },
-    { method: "credit_card", code: "54", gets: "CREDIT_CARD" },
-    { method: "debit_card", code: "55", gets: "DEBIT_CARD" },
-    { method: "card", code: null, gets: null },
+    { method: "cash", code: "10" },
+    { method: "credit_card", code: "54" },
+    { method: "debit_card", code: "55" },
+    { method: "card", code: null },
   ])(
     "keeps the issued cash-sale series and checks the real $method payment method",
-    async ({ method, code, gets }) => {
+    async ({ method, code }) => {
       const tenant = await h.createTenant({
         companyColumns: {
           trn_vat_number: "100123456700003",
@@ -355,15 +354,21 @@ describe("UAE PINT AE cash sales", () => {
       expect(
         textAt(root, "cac:AccountingCustomerParty/cac:Party/cac:PartyTaxScheme/cbc:CompanyID")
       ).toBe("100765432100003");
-      expect(ublToGets(xmlResponse.text).payload).toMatchObject({
-        header: { documentNumber: sale.body.number },
-        parties: {
-          seller: { address: { addressLine2: "Trade Centre, PO Box 12345" } },
-          buyer: { address: { postalCode: "45678", stateOrProvince: "SHJ" } },
-        },
-        payment: { paymentMeans: [{ paymentMeansCode: gets }] },
-        totals: { prepaidAmount: 105, amountDue: 0, totalAmountIncludingTax: 105 },
-      });
+      expect(
+        textAt(
+          root,
+          "cac:AccountingSupplierParty/cac:Party/cac:PostalAddress/cbc:AdditionalStreetName"
+        )
+      ).toBe("Trade Centre, PO Box 12345");
+      expect(
+        textAt(root, "cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:PostalZone")
+      ).toBe("45678");
+      expect(
+        textAt(root, "cac:AccountingCustomerParty/cac:Party/cac:PostalAddress/cbc:CountrySubentity")
+      ).toBe("SHJ");
+      expect(Number(textAt(root, "cac:LegalMonetaryTotal/cbc:PrepaidAmount"))).toBe(105);
+      expect(Number(textAt(root, "cac:LegalMonetaryTotal/cbc:PayableAmount"))).toBe(0);
+      expect(Number(textAt(root, "cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount"))).toBe(105);
       if (method === "cash") {
         const updated = await tenant.as.put(endpoint, { participantId: "1009999999" });
         expect(updated.status, updated.text).toBe(200);

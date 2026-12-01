@@ -49,7 +49,7 @@ describe("status meanings: only documented words are mapped", () => {
         confirmation: "unconfirmed",
       });
     }
-    // Another provider has no recorded meanings in this slice.
+    // A removed provider has no recorded meanings: its words stay unmapped.
     expect(classifyProviderStatus("complyance", "delivery_success").state).toBe("unmapped");
   });
 
