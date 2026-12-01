@@ -668,13 +668,20 @@ async function linkPurchaseOrderLines(
 }
 
 async function writeLines(tx: LedgerTx, billId: string, lines: Array<Record<string, unknown>>) {
+  const oldLines = await txRows<{ id: string; description: string; account_id: string | null }>(
+    tx,
+    `SELECT id, description, account_id FROM bill_line_items WHERE bill_id = $1`,
+    [billId]
+  );
   await txRows(tx, `DELETE FROM bill_line_items WHERE bill_id = $1`, [billId]);
+  const newLines: Array<{ id: string; description: string; account_id: string | null }> = [];
   for (const l of lines) {
-    await txRows(
+    const ins = await txRows<{ id: string }>(
       tx,
       `INSERT INTO bill_line_items (bill_id, description, quantity, unit_price, vat_rate, amount, vat_amount,
           account_id, reverse_charge, vat_supply_type, product_id, purchase_order_line_id, cost_center_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+       RETURNING id`,
       [
         billId,
         l.description,
@@ -690,6 +697,34 @@ async function writeLines(tx: LedgerTx, billId: string, lines: Array<Record<stri
         l.purchase_order_line_id ?? null,
         l.cost_center_id ?? null,
       ]
+    );
+    newLines.push({
+      id: ins[0].id,
+      description: String(l.description),
+      account_id: (l.account_id as string | null | undefined) ?? null,
+    });
+  }
+  // T-188: line ids are new on every revision; carry the fixed-asset links over to the
+  // re-written lines. A line pairs with its predecessor only when (description, account) is
+  // unique on both sides; anything else keeps the name fallback in syncBillAssets.
+  const key = (l: { description: string; account_id: string | null }) =>
+    `${l.account_id ?? ""} ${l.description}`;
+  const count = (arr: Array<{ description: string; account_id: string | null }>) => {
+    const m = new Map<string, number>();
+    for (const l of arr) m.set(key(l), (m.get(key(l)) ?? 0) + 1);
+    return m;
+  };
+  const oldCount = count(oldLines);
+  const newCount = count(newLines);
+  for (const o of oldLines) {
+    if (oldCount.get(key(o)) !== 1 || newCount.get(key(o)) !== 1) continue;
+    const n = newLines.find((x) => key(x) === key(o))!;
+    await txRows(
+      tx,
+      `UPDATE fixed_assets SET source_bill_line_id = $3
+        WHERE source_bill_id = $1 AND source_bill_line_id = $2
+          AND company_id = (SELECT company_id FROM vendor_bills WHERE id = $1)`,
+      [billId, o.id, n.id]
     );
   }
 }

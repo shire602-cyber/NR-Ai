@@ -5,8 +5,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { requirePermission } from "../middleware/companyRolePolicy";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
-import { DomainError } from "../errors";
-import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import {
   autoReconcileTransactions,
   applyReconcileMatches,
@@ -21,8 +20,7 @@ function actor(req: Request): string {
 }
 
 async function assertAccess(req: Request, companyId: string): Promise<void> {
-  if (!(await storage.hasCompanyAccess(actor(req), companyId)))
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable((req as Request & { user: Express.User }).user, companyId);
 }
 
 export function registerAutoReconcileRoutes(app: Express) {

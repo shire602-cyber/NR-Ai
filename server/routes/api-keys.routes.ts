@@ -21,6 +21,7 @@ import { requireFeature } from "../middleware/featureGate";
 import { requirePermission } from "../middleware/companyRolePolicy";
 import { requireCompanyScope } from "../middleware/companyScope";
 import { strictBody } from "../http/strict-body";
+import { DomainError } from "../errors";
 import { zText } from "../../shared/validators/primitives";
 import { API_SCOPES, expandScopes, generateApiKey } from "../middleware/api-key-auth";
 import { storage } from "../storage";
@@ -192,8 +193,7 @@ export function registerApiKeyRoutes(app: Express) {
           body.isActive ?? null,
         ]
       );
-      if (!rows[0])
-        return res.status(404).json({ message: "API key not found", code: "NOT_FOUND" });
+      if (!rows[0]) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       res.json(present(rows[0]));
     })
   );
@@ -211,8 +211,7 @@ export function registerApiKeyRoutes(app: Express) {
           RETURNING ${KEY_COLUMNS}`,
         [req.params.id, req.user!.id]
       );
-      if (!rows[0])
-        return res.status(404).json({ message: "API key not found", code: "NOT_FOUND" });
+      if (!rows[0]) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       await storage.createActivityLog({
         companyId: rows[0].company_id,
         userId: req.user!.id,

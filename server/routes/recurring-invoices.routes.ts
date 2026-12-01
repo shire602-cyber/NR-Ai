@@ -12,6 +12,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { createLogger } from "../config/logger";
 import {
   createRecurringInvoiceSchema,
@@ -64,15 +65,10 @@ export function canonicalTemplateLines(lines: SalesLineInput[]): string {
 }
 
 async function templateForUser(userId: string, id: string): Promise<RecurringInvoice> {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("RECURRING_INVOICE_NOT_FOUND", 404);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const item = await storage.getRecurringInvoice(id);
   if (!item || !(await storage.hasCompanyAccess(userId, item.companyId))) {
-    throw new DomainError(
-      "RECURRING_INVOICE_NOT_FOUND",
-      404,
-      undefined,
-      "Recurring invoice not found"
-    );
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
   return item;
 }
@@ -105,9 +101,7 @@ export function registerRecurringInvoiceRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       res.json(await storage.getRecurringInvoicesByCompanyId(companyId));
     })
   );
@@ -128,9 +122,7 @@ export function registerRecurringInvoiceRoutes(app: Express) {
     strictBody(createRecurringInvoiceSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const body = validated<CreateRecurringInvoiceInput>(req);
       const customerName = await customerNameFor(companyId, body.contactId, body.customerName);
       const item = await storage.createRecurringInvoice({

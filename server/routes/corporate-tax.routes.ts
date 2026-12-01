@@ -123,14 +123,11 @@ async function requireAccess(req: Request, companyId: string): Promise<void> {
 
 /** Load a return and check the caller's access to its company (404 for strangers). */
 async function loadReturn(req: Request, id: string): Promise<CorporateTaxReturn> {
-  if (!zUuid.safeParse(id).success) throw new DomainError("CT_RETURN_NOT_FOUND", 404);
+  if (!zUuid.safeParse(id).success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const ctReturn = await storage.getCorporateTaxReturn(id);
-  if (!ctReturn)
-    throw new DomainError("CT_RETURN_NOT_FOUND", 404, undefined, "Corporate tax return not found");
-  const ok = await storage.hasCompanyAccess(req.user!.id, ctReturn.companyId);
-  // Another tenant's row answers like a missing row (no existence oracle).
-  if (!ok)
-    throw new DomainError("CT_RETURN_NOT_FOUND", 404, undefined, "Corporate tax return not found");
+  // A missing row and another tenant's row answer alike (no existence oracle).
+  if (!ctReturn || !(await storage.hasCompanyAccess(req.user!.id, ctReturn.companyId)))
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return ctReturn;
 }
 

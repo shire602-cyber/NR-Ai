@@ -13,7 +13,7 @@ import { z } from "zod";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { requirePermission } from "../middleware/companyRolePolicy";
-import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
@@ -118,50 +118,44 @@ const log = createLogger("payroll");
 
 // ─── Access helpers ─────────────────────────────────────────────────────────
 
-/** Company named in the URL: non-members get 403 (as before). */
+/** Company named in the URL: one we cannot reach is a 404, same as a missing one. */
 async function companyAccess(req: Request): Promise<{ companyId: string; userId: string }> {
   const { companyId } = req.params;
   const user = actorOf(req);
-  if (!(await storage.hasCompanyAccess(user.id, companyId))) {
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-  }
+  await assertCompanyReachable(req.user!, companyId);
   return { companyId, userId: user.id };
 }
 
 async function employeeRow(req: Request): Promise<Row & { id: string; company_id: string }> {
   const id = req.params.id;
   const parsed = zUuid.safeParse(id);
-  if (!parsed.success)
-    throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
+  if (!parsed.success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const emp = await q1<Row & { id: string; company_id: string }>(
     `SELECT * FROM employees WHERE id = $1`,
     [parsed.data]
   );
-  if (!emp) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
+  if (!emp) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   await assertPayrollAccess(req, emp.company_id);
   return emp;
 }
 
 async function runRow(req: Request, perms?: Parameters<typeof assertPayrollAccess>[2]) {
   const parsed = zUuid.safeParse(req.params.id);
-  if (!parsed.success)
-    throw new DomainError("PAYROLL_RUN_NOT_FOUND", 404, undefined, "Payroll run not found");
+  if (!parsed.success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const run = await loadRun(parsed.data);
-  if (!run) throw new DomainError("PAYROLL_RUN_NOT_FOUND", 404, undefined, "Payroll run not found");
+  if (!run) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const user = await assertPayrollAccess(req, run.company_id, perms);
   return { run, user };
 }
 
 async function itemCompany(req: Request, perms?: Parameters<typeof assertPayrollAccess>[2]) {
   const parsed = zUuid.safeParse(req.params.id);
-  if (!parsed.success)
-    throw new DomainError("PAYROLL_ITEM_NOT_FOUND", 404, undefined, "Payroll item not found");
+  if (!parsed.success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const row = await q1<{ company_id: string }>(
     `SELECT pr.company_id FROM payroll_items pi JOIN payroll_runs pr ON pr.id = pi.payroll_run_id WHERE pi.id = $1`,
     [parsed.data]
   );
-  if (!row)
-    throw new DomainError("PAYROLL_ITEM_NOT_FOUND", 404, undefined, "Payroll item not found");
+  if (!row) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const user = await assertPayrollAccess(req, row.company_id, perms);
   return { itemId: parsed.data, companyId: row.company_id, user };
 }
@@ -952,13 +946,12 @@ export function registerPayrollRoutes(app: Express) {
         b.employeeId,
         companyId,
       ]);
-      if (!emp) throw new DomainError("EMPLOYEE_NOT_FOUND", 404, undefined, "Employee not found");
+      if (!emp) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const type = await q1(
         `SELECT id FROM leave_types WHERE id = $1 AND company_id = $2 AND is_active = true`,
         [b.leaveTypeId, companyId]
       );
-      if (!type)
-        throw new DomainError("LEAVE_TYPE_NOT_FOUND", 404, undefined, "Leave type not found");
+      if (!type) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const span = requestSpanDays(b.startDate, b.endDate);
       const days = b.days ?? span;
       if (days > span) {
@@ -1009,8 +1002,7 @@ export function registerPayrollRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, userId } = await companyAccess(req);
       const id = zUuid.safeParse(req.params.requestId);
-      if (!id.success)
-        throw new DomainError("LEAVE_REQUEST_NOT_FOUND", 404, undefined, "Leave request not found");
+      if (!id.success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const b = parsedBody<z.output<typeof leaveDecisionSchema>>(req);
       const to =
         b.decision === "approve" ? "approved" : b.decision === "reject" ? "rejected" : "cancelled";
@@ -1025,13 +1017,7 @@ export function registerPayrollRoutes(app: Express) {
           `SELECT status FROM leave_requests WHERE id = $1 AND company_id = $2`,
           [id.data, companyId]
         );
-        if (!exists)
-          throw new DomainError(
-            "LEAVE_REQUEST_NOT_FOUND",
-            404,
-            undefined,
-            "Leave request not found"
-          );
+        if (!exists) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
         throw new DomainError(
           "INVALID_TRANSITION",
           409,
@@ -1099,7 +1085,7 @@ export function registerPayrollRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, userId } = await companyAccess(req);
       if (!zUuid.safeParse(req.params.settlementId).success) {
-        throw new DomainError("SETTLEMENT_NOT_FOUND", 404, undefined, "Settlement not found");
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       res.json(
         await paySettlement(
@@ -1160,7 +1146,7 @@ export function registerPayrollRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, userId } = await companyAccess(req);
       if (!zUuid.safeParse(req.params.paymentId).success) {
-        throw new DomainError("PENSION_PAYMENT_NOT_FOUND", 404);
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       const { reason } = parsedBody<{ reason: string }>(req);
       res.json(await reversePensionPayment(companyId, req.params.paymentId, userId, reason, req));
@@ -1204,17 +1190,14 @@ export function registerPayrollRoutes(app: Express) {
     strictBody(gratuityCalculatorBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = actorOf(req).id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      actorOf(req);
+      await assertCompanyReachable(req.user!, companyId);
       const { employeeId, terminationDate } = req.body as GratuityCalculatorBody;
       const employee = await q1<Row>("SELECT * FROM employees WHERE id = $1 AND company_id = $2", [
         employeeId,
         companyId,
       ]);
-      if (!employee)
-        return res.status(404).json({ message: "Employee not found", code: "EMPLOYEE_NOT_FOUND" });
+      if (!employee) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       if (!employee.join_date)
         return res
           .status(400)

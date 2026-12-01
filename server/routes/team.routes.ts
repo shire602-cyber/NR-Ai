@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { randomBytes } from "crypto";
 import { z } from "zod";
 import { storage, normalizeEmail } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { lockPortalInviteEmail } from "../storage/portal-invite-email";
 import { authMiddleware, optionalAuthUser } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
@@ -395,13 +396,9 @@ export function registerTeamRoutes(app: Express) {
     "/api/companies/:companyId/team",
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
-      const userId = req.user!.id;
       const { companyId } = req.params;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const teamMembers = await storage.getCompanyUserWithUser(companyId);
       res.json(
@@ -425,9 +422,7 @@ export function registerTeamRoutes(app: Express) {
       const { companyId } = req.params;
       const role = await getCompanyRole(req.user!.id, companyId).catch(() => null);
       if (!role) {
-        const hasAccess = await storage.hasCompanyAccess(req.user!.id, companyId);
-        if (!hasAccess)
-          return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+        await assertCompanyReachable(req.user!, companyId);
         // NR firm staff / platform admins act with full rights via their own gates.
         return res.json({
           role: null,

@@ -6,6 +6,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { db } from "../db";
 import {
   accounts,
@@ -105,14 +106,12 @@ async function findJournalEntryForUser(
 
 async function requireEntry(req: Request): Promise<JournalEntry> {
   const entry = await findJournalEntryForUser(userIdOf(req), req.params.id);
-  if (!entry) throw new DomainError("ENTRY_NOT_FOUND", 404, undefined, "Journal entry not found");
+  if (!entry) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return entry;
 }
 
 async function requireCompanyAccess(req: Request, companyId: string): Promise<void> {
-  if (!(await storage.hasCompanyAccess(userIdOf(req), companyId))) {
-    throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
-  }
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 async function companyRole(userId: string, companyId: string): Promise<string | null> {
@@ -950,13 +949,14 @@ export function registerJournalRoutes(app: Express) {
 
   // ─── Recurring / auto-reversing templates ─────────────────────────────
   async function requireTemplate(req: Request): Promise<JournalTemplate> {
-    if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) throw new DomainError("TEMPLATE_NOT_FOUND", 404);
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id))
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
     const [t] = await db
       .select()
       .from(journalTemplates)
       .where(eq(journalTemplates.id, req.params.id));
     if (!t || !(await storage.hasCompanyAccess(userIdOf(req), t.companyId))) {
-      throw new DomainError("TEMPLATE_NOT_FOUND", 404);
+      throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
     }
     return t;
   }

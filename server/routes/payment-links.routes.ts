@@ -12,7 +12,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
-import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { createPaymentLinkBody, type CreatePaymentLinkBody } from "../../shared/validators/portal";
 import {
   cancelPaymentLink,
@@ -25,10 +25,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 async function access(req: Request): Promise<string> {
   const { companyId } = req.params;
-  const userId = (req.user as { id: string }).id;
-  if (!UUID_RE.test(companyId) || !(await storage.hasCompanyAccess(userId, companyId))) {
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-  }
+  if (!UUID_RE.test(companyId))
+    throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
+  await assertCompanyReachable(req.user!, companyId);
   return companyId;
 }
 
