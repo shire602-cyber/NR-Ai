@@ -144,10 +144,15 @@ const localeFixtures = [
 
 const api = apiClient(base);
 const db = new pg.Client({ connectionString: database.toString() });
-const credentials = {
-  acube: { email: "asp-fixture@example.test", password: randomUUID() },
-};
-const mockToken = randomUUID();
+// One A-Cube account per persona, as in production where each client company has its own account.
+// Both personas share the loopback mock, so the mock keeps their documents apart by account: the
+// invoice numbers of two books can coincide, and a number lookup must never read the other's.
+const password = randomUUID();
+const accountEmail = (lang) => `asp-${lang}@example.test`;
+const tokensByEmail = new Map();
+const ownerByToken = new Map();
+const tokenOf = (req) => /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
+const authorized = (req) => ownerByToken.has(tokenOf(req));
 const mockDocuments = new Map();
 const legacyDocuments = new Map();
 const verificationReads = new Set();
@@ -169,14 +174,18 @@ const mock = createServer(async (req, res) => {
   try {
     if (req.method === "POST" && pathname === "/login") {
       const login = JSON.parse(body);
-      assert.ok(
-        login.email === credentials.acube.email && login.password === credentials.acube.password
-      );
+      assert.ok(localeFixtures.some(({ lang }) => login.email === accountEmail(lang)));
+      assert.equal(login.password, password);
       assert.equal(login.environment, "sandbox");
-      return json(res, 200, { token: mockToken });
+      if (!tokensByEmail.has(login.email)) {
+        const token = randomUUID();
+        tokensByEmail.set(login.email, token);
+        ownerByToken.set(token, login.email);
+      }
+      return json(res, 200, { token: tokensByEmail.get(login.email) });
     }
     if (req.method === "POST" && pathname === "/invoices") {
-      assert.ok(req.headers.authorization === `Bearer ${mockToken}`);
+      assert.ok(authorized(req));
       assert.match(body, /<cbc:EndpointID schemeID="0235">1002003004<\/cbc:EndpointID>/);
       posts.push("acube");
       const invoiceUuid = randomUUID();
@@ -188,13 +197,16 @@ const mock = createServer(async (req, res) => {
     }
     if (req.method === "GET") {
       if (pathname === "/invoices" && searchParams.get("direction") === "outgoing") {
-        assert.equal(req.headers.authorization, `Bearer ${mockToken}`);
+        assert.ok(authorized(req));
         assert.equal(searchParams.get("page"), "1");
         return json(
           res,
           200,
           [...legacyDocuments]
-            .filter(([, doc]) => doc.reference === "search")
+            .filter(
+              ([, doc]) =>
+                doc.reference === "search" && doc.owner === ownerByToken.get(tokenOf(req))
+            )
             .map(([uuid, doc]) => ({
               uuid,
               direction: "outgoing",
@@ -207,14 +219,14 @@ const mock = createServer(async (req, res) => {
       const sourceId = /^\/invoices\/([^/]+)\/source$/.exec(pathname)?.[1];
       const acubeLegacy = legacyDocuments.get(sourceId);
       if (acubeLegacy?.provider === "acube") {
-        assert.equal(req.headers.authorization, `Bearer ${mockToken}`);
+        assert.ok(authorized(req));
         verificationReads.add(sourceId);
         return res.writeHead(200, { "Content-Type": "application/xml" }).end(acubeLegacy.xml);
       }
       const invoice = /^\/invoices\/([^/]+)$/.exec(pathname);
       const legacyInvoice = legacyDocuments.get(invoice?.[1]);
       if (legacyInvoice?.provider === "acube") {
-        assert.equal(req.headers.authorization, `Bearer ${mockToken}`);
+        assert.ok(authorized(req));
         return json(res, 200, {
           uuid: invoice[1],
           invoiceNumber: legacyInvoice.number,
@@ -424,6 +436,7 @@ async function seedLegacyTracking(persona, contactId, reference) {
     [invoiceId, provider, storedMessageId, storedMessageId ? "sending" : "needs_link"]
   );
   legacyDocuments.set(providerMessageId, {
+    owner: accountEmail(persona.lang),
     provider,
     reference,
     number: invoice.number,
@@ -1288,7 +1301,7 @@ try {
       };
       return [
         companyCredentialVariable(context),
-        sealCompanyCredentials(context, credentials[context.provider]),
+        sealCompanyCredentials(context, { email: accountEmail(persona.lang), password }),
       ];
     })
   );
