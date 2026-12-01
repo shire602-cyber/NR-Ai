@@ -127,6 +127,70 @@ describe.skipIf(!configured)("A-Cube SANDBOX (live)", () => {
     expect(status.providerStatus).toBeTruthy();
   }, 120_000);
 
+  it("submits a reverse-charge (AE) invoice with a document-level discount", async () => {
+    // T-195f: the AE allowance now carries Percent 5.00 (PINT AE 1.0.5, aligned-ibrp-ae-06).
+    const { PINT_AE_FIXTURES } = await import("../../tests/fixtures/pint-ae/fixtures");
+    const { generateEInvoiceXML } = await import("../../server/services/einvoice.service");
+    const { summariseValidation, validateEInvoiceXml } =
+      await import("../../server/services/einvoice/validate");
+    const base = await buildSampleDocument({ prefix: "DRYRUN-RC" });
+    const rc = PINT_AE_FIXTURES.find((x) => x.name === "reverse charge")!;
+    const stamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
+    const invoice = {
+      ...rc.invoice,
+      number: `DRYRUN-RC-${stamp}`,
+      date: base.invoice.date,
+      dueDate: base.invoice.dueDate,
+      customerTrn: base.invoice.customerTrn,
+      // 25,000 less a 500 document discount.
+      discountType: "amount",
+      discountValue: 500,
+      discountAmount: 500,
+      subtotal: 24500,
+      vatAmount: 0,
+      total: 24500,
+    } as typeof rc.invoice;
+    const { uaeBuyer } = await import("../../tests/fixtures/pint-ae/fixtures");
+    const customer = {
+      ...uaeBuyer,
+      trn: base.invoice.customerTrn!,
+      endpointId: null,
+      endpointScheme: null,
+    };
+    const uuid = (await import("node:crypto")).randomUUID();
+    const built = generateEInvoiceXML(invoice, rc.lines, base.company, customer, {
+      ...rc.opts,
+      uuid,
+    });
+    const validation = summariseValidation(await validateEInvoiceXml(built.xml));
+    log("rc discount local validation", { valid: validation.valid });
+    const res = await provider.submit({
+      invoiceId: invoice.id,
+      invoiceNumber: invoice.number,
+      uuid,
+      xml: built.xml,
+      documentType: built.documentType ?? "380",
+      companyId: base.company.id,
+    });
+    log("rc discount submit", summary(res));
+    if (res.reasons?.length) log("rc discount rejection reasons", res.reasons);
+    const raw = (res.raw ?? {}) as Record<string, unknown>;
+    if (Array.isArray(raw.violations)) {
+      log(
+        "rc discount violations",
+        (raw.violations as Record<string, unknown>[]).map((v) => ({
+          propertyPath: v.propertyPath,
+          code: v.code,
+          message: v.message,
+        }))
+      );
+    }
+    expect(res.providerMessageId, res.detail ?? "no document id").not.toBe("");
+    const status = await poll(res.providerMessageId, built.documentType ?? "380");
+    log("rc discount final poll", summary(status));
+    expect(status.providerStatus).toBeTruthy();
+  }, 120_000);
+
   it("rejects a deliberately invalid document with a 422 violation list", async () => {
     const doc = await buildSampleDocument({ prefix: "DRYRUN-BAD" });
     const res = await provider.submit({
