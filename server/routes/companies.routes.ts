@@ -2,6 +2,7 @@ import type { Express, Request, Response } from "express";
 import { storage } from "../storage";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { billingEnforced, checkCompanyQuota } from "../middleware/featureGate";
 import { bypassesTrialLock, companyTrialLocked } from "../middleware/trialAccessPolicy";
 import { strictBody } from "../http/strict-body";
@@ -339,13 +340,9 @@ export function registerCompanyRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const { id } = req.params;
-      const { id: userId, firmRole } = req.user!;
 
       // Check if user has access to this company (or via firm role)
-      const hasAccess = await storage.hasCompanyAccess(userId, id, firmRole);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, id);
 
       const company = await storage.getCompany(id);
       if (!company) {
@@ -362,12 +359,9 @@ export function registerCompanyRoutes(app: Express) {
    */
   async function updateCompanyHandler(route: string, req: Request, res: Response) {
     const { id } = req.params;
-    const { id: userId, firmRole } = req.user!;
+    const { id: userId } = req.user!;
 
-    const hasAccess = await storage.hasCompanyAccess(userId, id, firmRole);
-    if (!hasAccess) {
-      return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-    }
+    await assertCompanyReachable(req.user!, id);
     const current = await storage.getCompany(id);
     if (!current) {
       return res.status(404).json({ message: "Company not found", code: "COMPANY_NOT_FOUND" });
@@ -509,9 +503,7 @@ export function registerCompanyRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { id } = req.params;
       const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, id))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, id);
       let inspected;
       try {
         inspected = await inspectUpload((req.body as { imageData: string }).imageData);
@@ -558,10 +550,7 @@ export function registerCompanyRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const { id } = req.params;
-      const { id: userId, firmRole } = req.user!;
-      if (!(await storage.hasCompanyAccess(userId, id, firmRole))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, id);
       const company = await storage.getCompany(id);
       if (!company?.logoPath)
         return res.status(404).json({ message: "No logo uploaded", code: "LOGO_NOT_FOUND" });
@@ -581,12 +570,8 @@ export function registerCompanyRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { id } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, id);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, id);
 
       const company = await storage.updateCompany(id, { onboardingCompleted: true });
       res.json(withNrClientVatGroup(company));
@@ -613,13 +598,9 @@ export function registerCompanyRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { id } = req.params;
-      const { id: userId, firmRole } = req.user!;
 
       // Check if user has access to this company (or via firm role)
-      const hasAccess = await storage.hasCompanyAccess(userId, id, firmRole);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, id);
 
       // Seed Chart of Accounts
       const result = await seedChartOfAccounts(id);

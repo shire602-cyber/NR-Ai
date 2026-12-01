@@ -12,6 +12,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { requireFeature } from "../middleware/featureGate";
 import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
@@ -120,9 +121,7 @@ export function registerCreditNoteRoutes(app: Express) {
     requireFeature("creditNotes"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const invoices = await storage.getInvoicesByCompanyId(companyId);
       const byId = new Map(invoices.map((invoice) => [invoice.id, invoice]));
       const creditNotes = invoices
@@ -158,9 +157,7 @@ export function registerCreditNoteRoutes(app: Express) {
     strictBody(standaloneCreditNoteSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const body = validated<z.output<typeof standaloneCreditNoteSchema>>(req);
       const original = await storage.getInvoice(body.invoiceId, companyId);
       if (!original) throw new DomainError("INVOICE_NOT_FOUND", 404);
