@@ -7,7 +7,7 @@
  * membership reach these guards: an NR firm_admin on an NR client it is not assigned to, and a
  * platform admin (isAdmin) on a company it is not a member of.
  *
- * By-id invoice-template routes (get, delete, set-default) answer "Invoice template not found",
+ * By-id invoice-template routes (get, delete, set-default) answer "Not found",
  * byte-identical to a missing template id, so the id's existence is not revealed either.
  */
 import { randomUUID } from "node:crypto";
