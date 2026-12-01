@@ -218,11 +218,19 @@ describe("T-179c: the by-id VAT autopilot status route hides the period of an un
     async (kind) => {
       const owner: Tenant = await h.createTenant({ companyColumns: { company_type: "client" } });
       const stranger = await makeStranger(kind);
-      const [period] = await h.sql<{ id: string }>(
-        `INSERT INTO vat_return_periods (company_id, period_start, period_end, due_date)
-         VALUES ($1, '2026-07-01', '2026-09-30', '2026-10-28') RETURNING id`,
+      // Seed the period the way the app does (a raw INSERT is absent from the autopilot listing
+      // the status PATCH reads its summary from). A registered quarterly filer.
+      await h.sql(
+        `UPDATE companies SET trn_vat_number = '100000000000003', emirate = 'dubai',
+                vat_filing_frequency = 'Quarterly', vat_period_start_month = 1,
+                tax_registration_date = '2025-01-01' WHERE id = $1`,
         [owner.company.id]
       );
+      const calc = await owner.as.get(
+        `/api/vat/autopilot/calculate/${owner.company.id}?periodStart=2026-07-01&periodEnd=2026-09-30&frequency=quarterly`
+      );
+      expect(calc.status, calc.text).toBe(200);
+      const period = { id: calc.body.periodId as string };
       const url = (id: string) => `/api/vat/autopilot/periods/${id}/status`;
 
       // A missing period id is answered by the central policy: generic "Not found".
@@ -242,13 +250,12 @@ describe("T-179c: the by-id VAT autopilot status route hides the period of an un
       expect(stripRequestId(foreign.body)).toEqual(stripRequestId(missing.body));
       expect(foreign.text).not.toContain(owner.company.id);
 
-      // The owner is not refused by the reachability guard (any business answer is not the
-      // generic body the guard throws).
+      // The owner updates its own period.
       const own = await owner.as.patch(url(period.id), {
         companyId: owner.company.id,
         status: "ready",
       });
-      expect(own.body?.message, own.text).not.toBe("Not found");
+      expect(own.status, own.text).toBe(200);
       expect(own.body?.code).not.toBe("COMPANY_ACCESS_DENIED");
     }
   );

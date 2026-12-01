@@ -69,22 +69,12 @@ export function registerReminderRoutes(app: Express) {
       const userId = req.user!.id;
       const existing = await storage.getReminderSetting(id);
       if (!existing || !(await storage.hasCompanyAccess(userId, existing.companyId))) {
-        throw new DomainError(
-          "REMINDER_SETTING_NOT_FOUND",
-          404,
-          undefined,
-          "Reminder setting not found"
-        );
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       const patch = parsedBody<UpdateReminderSettingBody>(req);
       const setting = await storage.updateReminderSettingForCompany(id, existing.companyId, patch);
       if (!setting) {
-        throw new DomainError(
-          "REMINDER_SETTING_NOT_FOUND",
-          404,
-          undefined,
-          "Reminder setting not found"
-        );
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       res.json(setting);
     })
@@ -98,12 +88,7 @@ export function registerReminderRoutes(app: Express) {
       const userId = req.user!.id;
       const existing = await storage.getReminderSetting(id);
       if (!existing || !(await storage.hasCompanyAccess(userId, existing.companyId))) {
-        throw new DomainError(
-          "REMINDER_SETTING_NOT_FOUND",
-          404,
-          undefined,
-          "Reminder setting not found"
-        );
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       await storage.deleteReminderSettingForCompany(id, existing.companyId);
       res.json({ success: true });
