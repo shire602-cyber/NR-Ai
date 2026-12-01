@@ -4,6 +4,7 @@ import { billingCheckoutBody } from "../../shared/validators/route-bodies";
 import { parsedBody } from "../http/parsed-body";
 import { adminMiddleware, authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { ensurePriceBook } from "../services/billing/plan-prices";
 import { storage } from "../storage";
 import {
@@ -97,11 +98,8 @@ export function registerBillingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
 
       const ent = await companyEntitlement(companyId);
       // A company with no subscription row has no paid plan (the 0113 trigger normally creates
@@ -151,11 +149,8 @@ export function registerBillingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
 
       const ent = await companyEntitlement(companyId);
       const limits = ent?.limits ?? getTierLimits(NO_PLAN_ID);
@@ -547,11 +542,8 @@ export function registerBillingRoutes(app: Express) {
         planId: string;
         billingCycle: "monthly" | "yearly";
       }>(req);
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
 
       if (!isStripeConfigured()) {
         return res
@@ -603,11 +595,8 @@ export function registerBillingRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
 
       const subscription = await storage.getSubscription(companyId);
       if (!subscription?.stripeCustomerId) {
