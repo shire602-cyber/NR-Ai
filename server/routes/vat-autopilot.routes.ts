@@ -249,6 +249,13 @@ export function registerVATAutopilotRoutes(app: Express) {
       if (!(await storage.hasCompanyAccess(uid, companyId, req.user!.firmRole ?? null))) {
         throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
+      // The period must exist for this company before any status answer (including the 409
+      // below), so an existing foreign period is indistinguishable from a missing one.
+      const found = await pool.query(
+        `SELECT 1 FROM vat_return_periods WHERE id = $1 AND company_id = $2`,
+        [periodId, companyId]
+      );
+      if (found.rows.length === 0) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       // E1 (J3-r2): one state machine. Submitting / filing a return goes through the VAT return
       // flow (Returns tab), never a one-click flip of the period.
       if (status === "submitted" || status === "accepted") {

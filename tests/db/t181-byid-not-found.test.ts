@@ -50,7 +50,7 @@ interface Call {
   label: string;
   method: Method;
   path: (id: string, rows: Rows) => string;
-  body?: unknown | ((rows: Rows) => unknown);
+  body?: unknown | ((rows: Rows, actorCompanyId: string) => unknown);
   row: keyof Rows;
   /** The generic body for this route; a named company answers "Company not found". */
   message?: string;
@@ -323,6 +323,40 @@ const CALLS: Call[] = [
     row: "vatPeriod",
     member: [200, 400, 409],
   },
+  // The 409 "use the VAT return flow" answer must not precede the existence check: the caller
+  // names its own reachable company, so only the period id can differ.
+  {
+    label: "vat period status submitted",
+    method: "patch",
+    path: (id) => `/api/vat/autopilot/periods/${id}/status`,
+    body: (_rows, companyId) => ({ companyId, status: "submitted" }),
+    row: "vatPeriod",
+    member: [409],
+  },
+  // chasing.routes invoice routes (findInvoiceForUser)
+  {
+    label: "chasing invoice history",
+    method: "get",
+    path: (id) => `/api/chasing/invoice/${id}/history`,
+    row: "invoice",
+    member: [200],
+  },
+  {
+    label: "chasing do-not-chase",
+    method: "patch",
+    path: (id) => `/api/chasing/invoice/${id}/do-not-chase`,
+    body: { doNotChase: true },
+    row: "invoice",
+    member: [200],
+  },
+  {
+    label: "chasing send",
+    method: "post",
+    path: (id) => `/api/chasing/send/${id}`,
+    body: { method: "manual" },
+    row: "invoice",
+    member: [200, 400, 409, 422],
+  },
   // chasing.routes and reminders.routes: the company is named in the path
   {
     label: "chasing bulk-send",
@@ -361,8 +395,10 @@ const CALLS: Call[] = [
   },
 ];
 
-const bodyOf = (c: Call, rows: Rows) =>
-  typeof c.body === "function" ? (c.body as (r: Rows) => unknown)(rows) : c.body;
+const bodyOf = (c: Call, rows: Rows, actorCompanyId: string) =>
+  typeof c.body === "function"
+    ? (c.body as (r: Rows, company: string) => unknown)(rows, actorCompanyId)
+    : c.body;
 
 /** Member run order: plain calls, then calls that may change the row, then deletes. */
 const weight = (c: Call) => (c.method === "delete" ? 2 : c.last ? 1 : 0);
@@ -503,7 +539,7 @@ describe.each(["enforce", "report"])("T-181 RBAC_ENFORCE=%s", (mode) => {
         const rows = await seedRows(owner);
 
         for (const c of CALLS) {
-          const body = bodyOf(c, rows);
+          const body = bodyOf(c, rows, stranger.company.id);
           const missing = await stranger.as[c.method](c.path(randomUUID(), rows), body);
           expect(missing.status, `${c.label} missing: ${missing.text}`).toBe(404);
           expect(missing.body.message, c.label).toBe(c.message ?? "Not found");
@@ -551,7 +587,7 @@ describe.each(["enforce", "report"])("T-181 RBAC_ENFORCE=%s", (mode) => {
 
     const ordered = [...CALLS].sort((a, b) => weight(a) - weight(b));
     for (const c of ordered) {
-      const body = bodyOf(c, rows);
+      const body = bodyOf(c, rows, owner.company.id);
       const own = await owner.as[c.method](c.path(rows[c.row], rows), body);
       expect(c.member, `${c.label} owner: ${own.status} ${own.text}`).toContain(own.status);
       expect(own.status, c.label).not.toBe(404);

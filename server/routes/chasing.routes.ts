@@ -235,7 +235,7 @@ export function registerChasingRoutes(app: Express) {
       const { id: userId, firmRole } = req.user!;
 
       const invoice = await findInvoiceForUser(userId, invoiceId, firmRole);
-      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
 
       const parse = sendChaseSchema.safeParse(req.body ?? {});
       if (!parse.success)
@@ -680,7 +680,7 @@ export function registerChasingRoutes(app: Express) {
       const { invoiceId } = req.params;
       const { id: userId, firmRole } = req.user!;
       const invoice = await findInvoiceForUser(userId, invoiceId, firmRole);
-      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const value = Boolean(req.body?.doNotChase);
       await storage.setInvoiceDoNotChase(invoiceId, value);
       res.json({ invoiceId, doNotChase: value });
@@ -696,7 +696,7 @@ export function registerChasingRoutes(app: Express) {
       const { invoiceId } = req.params;
       const { id: userId, firmRole } = req.user!;
       const invoice = await findInvoiceForUser(userId, invoiceId, firmRole);
-      if (!invoice) return res.status(404).json({ message: "Invoice not found" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const chases = await storage.getPaymentChasesByInvoiceId(invoiceId);
       res.json(chases);
     })
