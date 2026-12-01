@@ -265,6 +265,7 @@ export function deriveInvoiceTracks(args: {
   const isDraft = invoiceStatus === "draft";
   const inactive = isDraft || invoiceStatus === "void" || invoiceStatus === "cancelled";
   const reportBy = obligation.required && !inactive ? obligation.reportBy : null;
+  // Revisit reportBy and reportByIsEstimate when a statutory date is supplied.
   const statutoryReportBy =
     obligation.required && !inactive ? (obligation.statutoryReportBy ?? null) : null;
   const today = uaeToday(now);
@@ -437,9 +438,6 @@ export function estimateReportByDate(
   const out = new Date(start + days * 86_400_000);
   return out.toISOString().slice(0, 10);
 }
-
-/** @deprecated Use estimateReportByDate; the result is an estimate. */
-export const reportByDate = estimateReportByDate;
 
 /** Error codes the UI localises (client/src/locales/{en,ar}/einvoicing.json "einvoicing.err.*"). */
 export const EINVOICE_ERROR_CODES = [
