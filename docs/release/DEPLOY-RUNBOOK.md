@@ -342,6 +342,29 @@ so it is idempotent and safe to re-run; no existing data is rewritten and no row
 built-in defaults in `shared/plan-price-defaults.ts` apply). Existing subscribers keep the Stripe price they subscribed
 to. Rehearsal status: not yet rehearsed on a restored snapshot; the Owner rehearsal in section 2 must cover it.
 
+#### Stuck AI GL queue claims (0172)
+
+`0172_ai_gl_queue_claimed_at` adds the nullable `ai_gl_queue.claimed_at` (no rewrite). A worker that dies after claiming a
+queue row leaves it `processing`, and the item is then never offered again. The job `gl.releaseStaleClaims` (every 5
+minutes) gives back claims older than 15 minutes (`AI_GL_CLAIM_TIMEOUT_MINUTES`); it changes only `ai_gl_queue` and never
+touches the journal. Rows claimed before the column existed have `claimed_at` NULL: the first sweep stamps them with the
+current time, so they are released one timeout later. Manual reset (when the job is not running), same rule as the job:
+
+```sql
+-- Look first: the rows that look stuck.
+SELECT id, company_id, status, journal_entry_id, claimed_at, created_at FROM ai_gl_queue WHERE status = 'processing';
+
+-- Release those older than 15 minutes (a legacy row with NULL claimed_at is released too: check the first list).
+UPDATE ai_gl_queue
+   SET status = CASE WHEN journal_entry_id IS NOT NULL THEN 'auto_posted' ELSE 'pending_review' END,
+       claimed_at = NULL
+ WHERE status = 'processing'
+   AND (claimed_at IS NULL OR claimed_at < now() - interval '15 minutes');
+```
+
+Do not set `accepted` or `rejected` by hand and do not delete journal entries: the normal accept, correct, reject and
+autopilot paths adopt any draft the dead worker already created.
+
 #### Skipped `uq_employees_*` unique indexes (0118)
 
 Migration `0118_x4_payroll.sql` can skip a partial unique index when it finds duplicate
