@@ -4,6 +4,8 @@ import { storage } from "../storage";
 import { authMiddleware } from "../middleware/auth";
 import { requireFirmRole } from "../middleware/rbac";
 import { asyncHandler } from "../middleware/errorHandler";
+import { assertCompanyReachable } from "../middleware/company-reachable";
+import { DomainError } from "../errors";
 import {
   CHASE_CHANNELS,
   CHASE_LEVELS,
@@ -27,25 +29,16 @@ import {
   nextChaseLevel,
 } from "../services/document-chasing.service";
 
-// Centralised company-access check. Returns the company on success or null
-// after writing the appropriate error response, so callers can early-return.
+// Centralised company-access check. Returns the company on success, or null after writing a 401.
+// A company the caller cannot reach and a missing one are the same 404 "Company not found".
 async function requireCompanyAccess(req: Request, res: Response, companyId: string) {
-  const userId = req.user?.id;
-  const firmRole = (req.user?.firmRole ?? null) as string | null;
-  if (!userId) {
+  if (!req.user?.id) {
     res.status(401).json({ message: "Authentication required" });
     return null;
   }
-  const ok = await storage.hasCompanyAccess(userId, companyId, firmRole);
-  if (!ok) {
-    res.status(403).json({ message: "Access denied" });
-    return null;
-  }
+  await assertCompanyReachable(req.user, companyId);
   const company = await storage.getCompany(companyId);
-  if (!company) {
-    res.status(404).json({ message: "Company not found" });
-    return null;
-  }
+  if (!company) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
   return company;
 }
 
@@ -169,10 +162,7 @@ export function registerDocumentChasingRoutes(app: Express) {
       if (!company) return;
       const patch = updateRequirementSchema.parse(req.body);
       const existing = await getRequirement(companyId, id);
-      if (!existing) {
-        res.status(404).json({ message: "Requirement not found" });
-        return;
-      }
+      if (!existing) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       // If the patch flips status to 'received', also stamp receivedAt and
       // generate the next recurring instance.
       if (patch.status === "received") {
@@ -228,10 +218,7 @@ export function registerDocumentChasingRoutes(app: Express) {
       if (!company) return;
       const validated = sendChaseSchema.parse(req.body ?? {});
       const requirement = await getRequirement(companyId, requirementId);
-      if (!requirement) {
-        res.status(404).json({ message: "Requirement not found" });
-        return;
-      }
+      if (!requirement) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const phone = validated.recipientPhone ?? company.contactPhone ?? null;
       const email = validated.recipientEmail ?? company.contactEmail ?? null;
       const dUntil = daysUntil(requirement.dueDate);
