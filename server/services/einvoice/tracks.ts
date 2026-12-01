@@ -401,15 +401,25 @@ export function acubeStatusErrorCode(raw: unknown): string | null {
   return null;
 }
 
-/** Apply the mandate to the transaction. Legacy documents can identify the buyer by TRN or endpoint. */
+/**
+ * Apply the mandate to the transaction. Legacy documents can identify the buyer by TRN or endpoint.
+ *
+ * `intraGroup`: Ministerial Decision 197/2026 Art 2 (replacing Art 4(1)(f) and (3)) excludes a
+ * supply between members of the same registered VAT tax group from e-invoice reporting. It is
+ * fail closed: only `sameGroup === true && verified === true` removes the obligation. Absent, null,
+ * unverified or malformed evidence leaves the obligation as it would be without it. Capturing and
+ * verifying that evidence is T-196b; no caller passes it yet.
+ */
 export function reportingRequired(args: {
   buyerType?: "consumer" | "business" | "government" | null;
   customerTrn?: string | null;
   hasBuyerEndpoint?: boolean;
   companyScope?: string | null;
   mandateApplies?: boolean;
+  intraGroup?: { sameGroup: boolean; verified: boolean } | null;
 }): boolean {
   if (args.mandateApplies === false || args.companyScope === "none") return false;
+  if (args.intraGroup?.sameGroup === true && args.intraGroup.verified === true) return false;
   if (args.buyerType === "consumer") return false;
   if (args.buyerType === "business") return args.companyScope !== "b2g";
   if (args.buyerType === "government") return args.companyScope !== "b2b";
