@@ -5,7 +5,8 @@ import { type ClientServiceCode, type ClientServicePlan } from "@shared/client-s
 
 export interface ClientStats {
   invoiceCount: number;
-  invoiceTotal: number;
+  /** AED, ex-VAT posted revenue; null when the books have no rate to AED. */
+  revenueAed: number | null;
   /** AED; null when the books have no rate to AED (unknown, not 0). */
   outstandingAr: number | null;
   /** Open invoices on the settlement rule; known even when the AED amount is not. */

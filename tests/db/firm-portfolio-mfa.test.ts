@@ -11,7 +11,7 @@ async function portfolio(scenario: string) {
   const protectedName = `Portfolio Z Protected ${scenario}`;
 
   async function addClient(name: string) {
-    const created = await owner.as.post(path, { name });
+    const created = await owner.as.post(path, { name, trnVatNumber: "100000000000003" });
     expect(created.status, created.text).toBe(201);
     const id = created.body.id as string;
     const assigned = await owner.as.post(`${path}/${id}/assign-staff`, {
@@ -32,12 +32,14 @@ async function portfolio(scenario: string) {
         description: "Services",
         quantity: 1,
         unitPrice: 120,
-        vatRate: 0,
-        vatSupplyType: "out_of_scope",
+        vatRate: 5,
       },
     ],
   });
   expect(invoice.status, invoice.text).toBe(200);
+  // Revenue is posted GL revenue, so send (post) the invoice rather than leaving a draft.
+  const sent = await owner.as.patch(`/api/invoices/${invoice.body.id}/status`, { status: "sent" });
+  expect(sent.status, sent.text).toBe(200);
   const { setCompanyMfaPolicy } = await import("../../server/services/security/policy");
   return {
     owner,
@@ -56,7 +58,7 @@ it("requires enrollment for portfolio stats, without blocking names or an unrela
   expect(warmed.status, warmed.text).toBe(200);
   expect(warmed.body).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ id: protectedId, invoiceCount: 1, invoiceTotal: 120 }),
+      expect.objectContaining({ id: protectedId, invoiceCount: 1, revenueAed: 120 }),
     ])
   );
   await protect();
@@ -93,7 +95,7 @@ it("requires enrollment for portfolio stats, without blocking names or an unrela
       code: "MFA_ENROLLMENT_REQUIRED",
       details: { companyId: protectedId },
     });
-    expect(blocked.text).not.toContain("invoiceTotal");
+    expect(blocked.text).not.toContain("revenueAed");
     expect((await staff.as.request("HEAD", url)).status).toBe(403);
   }
 
@@ -101,7 +103,7 @@ it("requires enrollment for portfolio stats, without blocking names or an unrela
   const enrolled = await staff.as.get(`${path}?sort=invoiceCount&order=desc&limit=1`);
   expect(enrolled.status, enrolled.text).toBe(200);
   expect(enrolled.body).toEqual([
-    expect.objectContaining({ id: protectedId, invoiceCount: 1, invoiceTotal: 120 }),
+    expect.objectContaining({ id: protectedId, invoiceCount: 1, revenueAed: 120 }),
   ]);
 });
 
