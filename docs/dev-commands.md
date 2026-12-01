@@ -55,3 +55,19 @@ e2e:benchmark-audit`; it uses the report fixture by default, refuses production 
   repo-wide formatting unless a format-only cleanup is intentional.
 
 - Before go-live, list email-intake senders mapped to more than one client (read only; NR firm only; a sender with one active and one paused mapping still routes today, only active mappings route): `DATABASE_URL=... npx tsx scripts/ops/list-conflicting-email-senders.ts`.
+
+## Dependency pins: `ws` and `engine.io` (package.json `overrides`)
+
+`package.json` cannot hold comments, so the reasons live here (ticket T-183).
+
+- `"ws": "8.21.0"` was raised from 8.20.1 in "Harden production runtime dependencies" (127fc529) to keep
+  `npm audit --omit=dev --audit-level=high` clean. It is an exact pin so every copy (`ws`, `openai`,
+  `engine.io-client`, `socket.io-adapter`, `engine.io`) resolves to one version.
+- `engine.io-client` and `socket.io-adapter` declare `ws ~8.18.3`; the override deliberately forces 8.21.0
+  past that range. `openai` declares `^8.18.0`, which 8.21.0 satisfies.
+- `"engine.io": "6.6.12"` (T-182) is the newest engine.io whose own range (`ws ~8.21.0`) matches the pin.
+  engine.io 6.6.13 requires `ws ^8.23.0`, which conflicts with the 8.21.0 override.
+- Lift both together: bump `ws` to a release that is `>= 8.23.0` (latest is 8.23.1), then relax `engine.io`
+  to `^6.6.13`, update the lock with `npm install --package-lock-only --ignore-scripts`, and re-run
+  `npm audit --omit=dev --audit-level=high` plus the prod install check in AGENTS.md. Do that when
+  socket.io/engine.io-client publish a `ws` range that includes the new version, or when an advisory hits 8.21.0.
