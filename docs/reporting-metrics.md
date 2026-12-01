@@ -658,3 +658,5 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   422 `GOOGLE_SHEETS_NOT_CONFIGURED` otherwise. Delivery log files:
   `/api/companies/:companyId/report-delivery/runs/:runId/artifacts[/:artifactId]`; channels:
   `/report-delivery/channels`. Verify with `tests/db/report-delivery-outbox.test.ts`.
+- Firm period revenue (command center, value ops, CFO pack) is the GL revenue section converted to AED at the latest rate (`fx.convert`), not each posting's own booking rate, so a past period restates when a rate changes.
+- Known basis difference: receipt-based expenses on firm screens (`receiptTotalsByCompany`) are the receipt `amount` (net of VAT) and exclude non-recoverable input VAT, which the GL posts gross to the expense account (for example autopilot receipts with no input-VAT account, `receipt-autopilot.service.ts`). Firm net (revenue minus receipt expenses) is therefore a little higher than the P&L net when a client has non-recoverable VAT. Documented, not changed.

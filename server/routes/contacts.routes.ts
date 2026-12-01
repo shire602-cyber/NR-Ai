@@ -8,6 +8,7 @@ import { z } from "zod";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { createLogger } from "../config/logger";
 import { createSpreadsheetBuffer, parseSpreadsheet } from "../services/spreadsheet.service";
 import { sanitizePlainText, zEmirate, zText } from "../../shared/validators/primitives";
@@ -159,12 +160,8 @@ export function registerContactRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const contacts = await storage.getCustomerContactsByCompanyId(companyId);
       const legal = await buyerLegalIds(companyId);
@@ -181,10 +178,7 @@ export function registerContactRoutes(app: Express) {
       const { companyId } = req.params;
       const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       // Validated + sanitised body, then pin the tenant scope.
       const { rest, legal } = splitLegal(contactCreateSchema.parse(req.body ?? {}));
@@ -219,12 +213,10 @@ export function registerContactRoutes(app: Express) {
       if (contactData.email) {
         const existing = await storage.getCustomerContactByEmail(companyId, contactData.email);
         if (existing) {
-          return res
-            .status(400)
-            .json({
-              message: "A contact with this email already exists",
-              code: "CONTACT_EMAIL_EXISTS",
-            });
+          return res.status(400).json({
+            message: "A contact with this email already exists",
+            code: "CONTACT_EMAIL_EXISTS",
+          });
         }
       }
 
@@ -255,12 +247,8 @@ export function registerContactRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const buffer = await createSpreadsheetBuffer({
         sheetName: "Contacts",
@@ -282,21 +270,15 @@ export function registerContactRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const parsedBody = contactImportPreviewSchema.safeParse(req.body);
       if (!parsedBody.success) {
-        return res
-          .status(400)
-          .json({
-            message: parsedBody.error.issues[0]?.message || "Invalid import file",
-            code: "CONTACT_IMPORT_INVALID",
-          });
+        return res.status(400).json({
+          message: parsedBody.error.issues[0]?.message || "Invalid import file",
+          code: "CONTACT_IMPORT_INVALID",
+        });
       }
 
       const buffer = Buffer.from(parsedBody.data.contentBase64, "base64");
@@ -318,12 +300,8 @@ export function registerContactRoutes(app: Express) {
     strictBody(contactsImportBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const { contacts } = parsedBody<{ contacts: ContactImportRow[] }>(req);
 
@@ -419,12 +397,8 @@ export function registerContactRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const [contactCount, linkedInvoiceCount] = await Promise.all([
         storage.countCustomerContactsByCompanyId(companyId),
@@ -445,10 +419,7 @@ export function registerContactRoutes(app: Express) {
       const { companyId } = req.params;
       const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       // Require an explicit confirmation phrase in the body to guard against accidental calls
       const { confirm } = parsedBody<{ confirm?: string }>(req);
@@ -471,12 +442,8 @@ export function registerContactRoutes(app: Express) {
   // Update customer contact
   const updateContact = asyncHandler(async (req: Request, res: Response) => {
     const { companyId, id } = req.params;
-    const userId = req.user!.id;
 
-    const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-    if (!hasAccess) {
-      return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-    }
+    await assertCompanyReachable(req.user!, companyId);
 
     // Verify contact belongs to this company
     const existing = await storage.getCustomerContact(id);
@@ -547,12 +514,8 @@ export function registerContactRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, id } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       // Verify contact belongs to this company
       const existing = await storage.getCustomerContact(id);

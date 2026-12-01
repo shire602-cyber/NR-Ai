@@ -13,6 +13,7 @@ import { storage } from "../storage";
 import { authMiddleware } from "../middleware/auth";
 import { withoutPackageCompanies } from "../middleware/featureGate";
 import { asyncHandler } from "../middleware/errorHandler";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { pool } from "../db";
 import { AppError, DomainError, errorMessage } from "../errors";
 import { strictBody } from "../http/strict-body";
@@ -127,9 +128,7 @@ export function registerVATAutopilotRoutes(app: Express) {
       const { companyId } = params.data;
       const uid = userId(req);
       if (!uid) return res.status(401).json({ message: "Unauthenticated", code: "AUTH_REQUIRED" });
-      const hasAccess = await storage.hasCompanyAccess(uid, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
 
       // Optional period override via query string for historical calculations.
       const period = await parsePeriod(companyId, query.data);
@@ -162,9 +161,7 @@ export function registerVATAutopilotRoutes(app: Express) {
       const { companyId } = params.data;
       const uid = userId(req);
       if (!uid) return res.status(401).json({ message: "Unauthenticated", code: "AUTH_REQUIRED" });
-      const hasAccess = await storage.hasCompanyAccess(uid, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
       const periods = await listPeriodsForCompany(companyId);
       res.json(periods);
     })
@@ -186,9 +183,7 @@ export function registerVATAutopilotRoutes(app: Express) {
       const { companyId, periodId } = params.data;
       const uid = userId(req);
       if (!uid) return res.status(401).json({ message: "Unauthenticated", code: "AUTH_REQUIRED" });
-      const hasAccess = await storage.hasCompanyAccess(uid, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
 
       const result = await pool.query(
         `SELECT * FROM vat_return_periods WHERE id = $1 AND company_id = $2`,
@@ -210,9 +205,7 @@ export function registerVATAutopilotRoutes(app: Express) {
         parsedBody<z.output<typeof adjustmentBodySchema>>(req);
       const uid = userId(req);
       if (!uid) return res.status(401).json({ message: "Unauthenticated", code: "AUTH_REQUIRED" });
-      const hasAccess = await storage.hasCompanyAccess(uid, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
 
       // Service-layer also filters by company_id on the UPDATE — that's the
       // authoritative gate. The pre-check here only exists so we can surface a
@@ -250,9 +243,12 @@ export function registerVATAutopilotRoutes(app: Express) {
         parsedBody<z.output<typeof vatAutopilotStatusBody>>(req);
       const uid = userId(req);
       if (!uid) return res.status(401).json({ message: "Unauthenticated", code: "AUTH_REQUIRED" });
-      const hasAccess = await storage.hasCompanyAccess(uid, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      // A by-id route: the central policy answers a missing period id with the generic
+      // "Not found", so an unreachable company (named in the body) must answer the same body,
+      // or a bypass actor could tell an existing period from a missing one.
+      if (!(await storage.hasCompanyAccess(uid, companyId, req.user!.firmRole ?? null))) {
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      }
       // E1 (J3-r2): one state machine. Submitting / filing a return goes through the VAT return
       // flow (Returns tab), never a one-click flip of the period.
       if (status === "submitted" || status === "accepted") {
@@ -306,9 +302,7 @@ export function registerVATAutopilotRoutes(app: Express) {
       const query = dueDatesQuerySchema.safeParse(req.query);
       if (!query.success) return badRequest(res, query.error);
       if (query.data.companyId) {
-        const hasAccess = await storage.hasCompanyAccess(uid, query.data.companyId);
-        if (!hasAccess)
-          return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+        await assertCompanyReachable(req.user!, query.data.companyId);
         const dueDates = await listDueDates([query.data.companyId]);
         return res.json(dueDates);
       }

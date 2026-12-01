@@ -22,7 +22,7 @@ import { z } from "zod";
 import { authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { requirePermission } from "../middleware/companyRolePolicy";
-import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { pool } from "../db";
 import { DomainError } from "../errors";
 import { strictBody } from "../http/strict-body";
@@ -50,8 +50,7 @@ async function requireCalendarAccess(req: Request, companyId: string): Promise<v
   if (!zUuid.safeParse(companyId).success) {
     throw new DomainError("INVALID_IDENTIFIER", 400, undefined, "Invalid path parameters");
   }
-  const ok = await storage.hasCompanyAccess(req.user!.id, companyId, req.user!.firmRole ?? null);
-  if (!ok) throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 const zCalendarDate = zDateIn({ min: "2000-01-01", maxDaysAhead: 3700 });

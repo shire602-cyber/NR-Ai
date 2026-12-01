@@ -314,6 +314,13 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "vat-returns/*/settlement", "tax.submit"),
   r("POST", "vat-returns/*/settlement/reverse", "tax.submit"),
   r("PATCH", "vat/autopilot/periods/*/status", "tax.submit"),
+  r("POST", "vat/autopilot/adjustments", "tax.submit"),
+  // T-134: generating or regenerating a return is the checker side of the workpaper flow.
+  r("POST", "companies/*/vat-workpapers/*/generate-return", "tax.submit"),
+  r("POST", "companies/*/vat-returns/generate", "tax.submit"),
+  // T-134: the archive records filed returns (FTA reference, payment status); keeping it is tax work.
+  r("MUT", "companies/*/tax-returns-archive", "tax.submit"),
+  r("MUT", "tax-returns-archive/*", "tax.submit"),
 
   // Read-only computations and exports sent as POST
   r("POST", "companies/*/receipts/export-excel", "reports.read"),
@@ -505,8 +512,12 @@ function startsWith(segs: string[], prefix: string[]): boolean {
 
 /**
  * How the company was found: named by the caller (URL / body / query) or
- * looked up from a tenant row id in the path. A non-member probing another
- * tenant's row id gets 404 (no existence oracle); naming a company gets 403.
+ * looked up from a tenant row id in the path. A non-member is told "Not found"
+ * (404) for a row id, and "Company not found" (404) for a named company; both
+ * are the same answer as a missing one (no existence oracle). The only 403 for
+ * a non-member is a named company that the caller's own firm has as a client
+ * (denyNonMember). Routes that always answer 404 regardless of source are the
+ * practice-owner and e-invoice partner writes (see companyRolePolicy).
  */
 export type CompanySource = "named" | "row";
 
@@ -706,21 +717,7 @@ async function denyNonMember(
   deny(res, "COMPANY_ACCESS_DENIED", details);
 }
 
-/**
- * In-route membership check for handlers that still guard themselves. Same tenancy rule as the
- * central policy: no access and no firm link is a 404 "Company not found"; a firm-linked actor
- * who is not allowed in (unassigned staff of the owning firm) keeps 403.
- */
-export async function assertCompanyReachable(
-  user: ScopedCompanyActor,
-  companyId: string
-): Promise<void> {
-  if (await storage.hasCompanyAccess(user.id, companyId, user.firmRole)) return;
-  if (!(await isFirmClientOf(user, companyId))) {
-    throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
-  }
-  throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-}
+export { assertCompanyReachable } from "./company-reachable";
 
 // ─── Central middleware ──────────────────────────────────────────────────
 
@@ -1021,9 +1018,27 @@ export async function scopedCompanyPermissionFailure(
   return roleHasAnyPermission(role, [permission]) ? null : { code: "PERMISSION_DENIED", role };
 }
 
+/**
+ * True when the company is a client of any firm the user is an active member of (or of the NR
+ * firm for NR firm roles and platform admins). A user can belong to several firms: only
+ * `uniq_firm_members_firm_user` (firm_id, user_id) is unique, so every active membership is
+ * checked, not just the oldest one that resolveFirmContext picks by default.
+ */
 async function isFirmClientOf(user: ScopedCompanyActor, companyId: string): Promise<boolean> {
   const firm = await resolveFirmContext(user);
-  return !!firm && (await isFirmClient(firm, companyId));
+  if (firm && (await isFirmClient(firm, companyId))) return true;
+  if (firm && (firm.platformAdmin || isFirmRole(user.firmRole))) return false;
+  const memberships = await db
+    .select({ firmId: firmMembers.firmId })
+    .from(firmMembers)
+    .innerJoin(firms, eq(firms.id, firmMembers.firmId))
+    .where(and(eq(firmMembers.userId, user.id), eq(firms.status, "active")));
+  for (const { firmId } of memberships) {
+    if (firm && firm.firmId === firmId) continue;
+    const ctx = await resolveFirmContext(user, db, firmId);
+    if (ctx && ctx.firmId === firmId && (await isFirmClient(ctx, companyId))) return true;
+  }
+  return false;
 }
 
 export async function assertScopedCompanyPermission(

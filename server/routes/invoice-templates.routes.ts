@@ -1,8 +1,10 @@
 import type { Express, Request, Response } from "express";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { requireFeature } from "../middleware/featureGate";
 import { storage } from "../storage";
+import { DomainError } from "../errors";
 import { createLogger } from "../config/logger";
 import { z } from "zod";
 import { strictBody } from "../http/strict-body";
@@ -55,12 +57,8 @@ export function registerInvoiceTemplateRoutes(app: Express) {
     requireFeature("invoiceTemplates"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const templates = await storage.getInvoiceTemplatesByCompanyId(companyId);
       res.json(templates);
@@ -79,14 +77,13 @@ export function registerInvoiceTemplateRoutes(app: Express) {
 
       const template = await storage.getInvoiceTemplate(id);
       if (!template) {
-        return res
-          .status(404)
-          .json({ message: "Invoice template not found", code: "INVOICE_TEMPLATE_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const hasAccess = await storage.hasCompanyAccess(userId, template.companyId);
       if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+        // Same body the central policy gives a template id that does not exist.
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       res.json(template);
@@ -102,12 +99,8 @@ export function registerInvoiceTemplateRoutes(app: Express) {
     strictBody(createTemplateSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const template = await storage.createInvoiceTemplate({
         ...templateValues(req),
@@ -133,16 +126,13 @@ export function registerInvoiceTemplateRoutes(app: Express) {
 
       const template = await storage.getInvoiceTemplate(id);
       if (!template) {
-        return res
-          .status(404)
-          .json({ message: "Invoice template not found", code: "INVOICE_TEMPLATE_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const hasAccess = await storage.hasCompanyAccess(userId, template.companyId);
       if (!hasAccess) {
-        return res
-          .status(404)
-          .json({ message: "Invoice template not found", code: "INVOICE_TEMPLATE_NOT_FOUND" });
+        // Same body the central policy gives a template id that does not exist.
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       // S-M1: strict update fields (tenant scope cannot be changed here).
@@ -163,14 +153,13 @@ export function registerInvoiceTemplateRoutes(app: Express) {
 
       const template = await storage.getInvoiceTemplate(id);
       if (!template) {
-        return res
-          .status(404)
-          .json({ message: "Invoice template not found", code: "INVOICE_TEMPLATE_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const hasAccess = await storage.hasCompanyAccess(userId, template.companyId);
       if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+        // Same body the central policy gives a template id that does not exist.
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       await storage.deleteInvoiceTemplate(id);
@@ -190,14 +179,13 @@ export function registerInvoiceTemplateRoutes(app: Express) {
 
       const template = await storage.getInvoiceTemplate(id);
       if (!template) {
-        return res
-          .status(404)
-          .json({ message: "Invoice template not found", code: "INVOICE_TEMPLATE_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       const hasAccess = await storage.hasCompanyAccess(userId, template.companyId);
       if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+        // Same body the central policy gives a template id that does not exist.
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
       // Unset any existing default for this company

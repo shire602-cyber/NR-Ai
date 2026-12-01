@@ -3,6 +3,7 @@ import { receiptHref } from "../../shared/app-links";
 import { type Express, type Request, type Response } from "express";
 import { receiptCheckSimilarBody } from "../../shared/validators/route-bodies";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { z } from "zod";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
@@ -11,7 +12,7 @@ import { validate } from "../middleware/validate";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
-import { filsToNumber, mulRate, sumFils, toFils } from "../../shared/money";
+import { filsToNumber, sumFils, toFils } from "../../shared/money";
 import {
   createReceiptBody,
   receiptReviewDecisionBody,
@@ -33,6 +34,7 @@ import {
   reviseReceipt,
   resolveReceiptRate,
 } from "../services/receipt-posting.service";
+import { baseCurrencyAmountOf } from "../../shared/receipt-base-amount";
 import { zSupplyType } from "../../shared/validators/primitives";
 import { type Receipt, receipts as receiptsTable } from "../../shared/schema";
 import { and, eq } from "drizzle-orm";
@@ -92,25 +94,6 @@ async function findReceiptForUser(userId: string, receiptId: string): Promise<Re
   if (!receipt) return undefined;
   const hasAccess = await storage.hasCompanyAccess(userId, receipt.companyId);
   return hasAccess ? receipt : undefined;
-}
-
-/** Estimate the payment credit using the same per-leg rounding as receipt posting. */
-function baseCurrencyAmountOf(
-  amount: number,
-  vat: number,
-  rate: number,
-  lines?: ReceiptLineInput[] | null,
-  reverseCharge = false
-): number {
-  const items = lines?.length ? lines : [{ amount, vatAmount: vat }];
-  return filsToNumber(
-    sumFils(
-      items.flatMap((line) => [
-        mulRate(toFils(line.amount), rate),
-        reverseCharge ? 0 : mulRate(toFils(line.vatAmount ?? 0), rate),
-      ])
-    )
-  );
 }
 
 /** Accounts referenced by a receipt write must belong to the receipt's company. */
@@ -174,13 +157,9 @@ export function registerReceiptRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
       // Check if user has access to this company
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const receipts = await storage.getReceiptsByCompanyId(companyId);
       res.json(receipts);
@@ -198,12 +177,8 @@ export function registerReceiptRoutes(app: Express) {
     validate({ body: receiptsExportSchema }),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const { ids, locale } = req.body as z.infer<typeof receiptsExportSchema>;
       const all = await storage.getReceiptsByCompanyId(companyId);
@@ -245,10 +220,7 @@ export function registerReceiptRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       let usedBytes: number | null = null;
       try {
         usedBytes = await getCompanyStorageUsage(companyId);
@@ -273,7 +245,6 @@ export function registerReceiptRoutes(app: Express) {
     strictBody(receiptCheckSimilarBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const userId = req.user!.id;
       const { merchant, amount, date } = parsedBody<{
         merchant?: string | null;
         amount?: number | string | null;
@@ -281,10 +252,7 @@ export function registerReceiptRoutes(app: Express) {
       }>(req);
 
       // Check if user has access to this company
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       // merchant is optional (R05-18): similarity then relies on amount and date alone.
       const probe = {
@@ -319,10 +287,7 @@ export function registerReceiptRoutes(app: Express) {
       const userId = req.user!.id;
 
       // Check if user has access to this company
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
 
       const body = parsedBody<CreateReceiptBody>(req);
       if (body.captureId) {
@@ -663,9 +628,7 @@ export function registerReceiptRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, id } = req.params;
       const userId = req.user!.id;
-      if (!(await storage.hasCompanyAccess(userId, companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const parsed = { data: parsedBody<ReceiptReviewDecisionBody>(req) };
       const receipt = await storage.getReceipt(id, companyId);
       if (!receipt)
@@ -815,7 +778,7 @@ export function registerReceiptRoutes(app: Express) {
 
       const before = await findReceiptForUser(userId, id);
       if (!before) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       if (before.posted) {
         throw new DomainError(
@@ -872,7 +835,7 @@ export function registerReceiptRoutes(app: Express) {
 
       const before = await findReceiptForUser(userId, id);
       if (!before) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       if (!before.posted) {
         throw new DomainError(
@@ -936,7 +899,7 @@ export function registerReceiptRoutes(app: Express) {
 
       const source = await findReceiptForUser(userId, id);
       if (!source) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       for (const part of partsInput) {
         if (part.date) await assertPeriodNotLocked(source.companyId, receiptDateToDate(part.date));
@@ -1006,11 +969,7 @@ export function registerReceiptRoutes(app: Express) {
 
       const existing = await findReceiptForUser(userId, id);
       if (!existing) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
-      }
-      const hasAccess = await storage.hasCompanyAccess(userId, existing.companyId);
-      if (!hasAccess) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       if (existing.posted) {
         throw new DomainError(
@@ -1102,7 +1061,7 @@ export function registerReceiptRoutes(app: Express) {
       // Get receipt — findReceiptForUser also enforces tenant access.
       const receipt = await findReceiptForUser(userId, id);
       if (!receipt) {
-        return res.status(404).json({ message: "Receipt not found", code: "RECEIPT_NOT_FOUND" });
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
       const result = await postReceipt(receipt, userId, {
         accountId: body.accountId ?? null,
@@ -1125,11 +1084,8 @@ export function registerReceiptRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const { from, to, category } = req.query as { from?: string; to?: string; category?: string };
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
 
       const company = await storage.getCompany(companyId);
       if (!company)
@@ -1177,11 +1133,8 @@ export function registerReceiptRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, id } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
 
       const receipt = await storage.getReceipt(id, companyId);
       if (!receipt) {
@@ -1245,11 +1198,8 @@ export function registerReceiptRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, id } = req.params;
-      const userId = req.user!.id;
 
-      const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-      if (!hasAccess)
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
+      await assertCompanyReachable(req.user!, companyId);
 
       const receipt = await storage.getReceipt(id, companyId);
       if (!receipt) {

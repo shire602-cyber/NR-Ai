@@ -204,7 +204,9 @@ BASE_URL=http://localhost:<port> CORS_ORIGIN=http://localhost:<port> node dist/i
 - `npm run check` ends with `scripts/run-guards.mjs`: `check-raw-body.mjs` (raw `req.body` in
   write routes), `check-ledger-writes.mjs` (any insert/update/delete, `transitionRow` or raw SQL
   write on `journal_entries`/`journal_lines` outside `server/ledger/`; baseline 0), and
-  `check-i18n-ratchet.mjs` (hard-coded JSX strings). Baselines in `scripts/guard-baselines/` may
+  `check-i18n-ratchet.mjs` (hard-coded JSX strings), and `check-import-cycles.mjs` (new static
+  import cycles under `server/`, which can deadlock the esbuild bundle; baseline in
+  `import-cycles.json`). Baselines in `scripts/guard-baselines/` may
   only move down (`--update` after real progress).
 
 ## Firm first load (defect 14)

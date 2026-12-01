@@ -531,6 +531,11 @@ export function previousPeriodRange(currentRange: { start: Date; end: Date }): {
   const months =
     (Number(endIso.slice(0, 4)) - Number(startIso.slice(0, 4))) * 12 +
     (Number(endIso.slice(5, 7)) - Number(startIso.slice(5, 7)));
+  if (!Number.isInteger(months) || months < 1) {
+    throw new Error(
+      `previousPeriodRange needs a range of at least one calendar month (got ${months}: ${startIso} to ${endIso})`
+    );
+  }
   return {
     start: uaeDayStart(addMonths(startIso, -months)),
     end: new Date(currentRange.start.getTime()),
@@ -747,14 +752,16 @@ export async function buildDashboardSummary(
   }
 
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  // One invalid-currency warning per company across the revenue and A/R figures of this request.
+  const warnedCurrency = new Set<string>();
 
   const [companyRows, revenueRow, arRow, vatRow, monthReceipts, monthInvoices] = await Promise.all([
     db
       .select({ id: companies.id, isActive: companies.isActive })
       .from(companies)
       .where(inArray(companies.id, companyIds)),
-    firmRevenueAed(companyIds),
-    firmReceivablesAed(companyIds),
+    firmRevenueAed(companyIds, {}, warnedCurrency),
+    firmReceivablesAed(companyIds, warnedCurrency),
     db
       .select({ liability: sum(vatReturns.box14PayableTax) })
       .from(vatReturns)

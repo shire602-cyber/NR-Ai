@@ -10,7 +10,8 @@ import { createLogger } from "../config/logger";
 import { assertPeriodNotLocked } from "./period-lock.service";
 import { recordAudit } from "./audit.service";
 import { notificationCopy } from "../../shared/server-copy";
-import { deleteDraft, postDraft, postJournal } from "../ledger";
+import { sql } from "drizzle-orm";
+import { deleteDraft, postDraft, postJournal, type LedgerTx } from "../ledger";
 import { AI_QUEUE_STILL_OPEN_SQL } from "./ai-gl-queue-sql";
 import { categorisationReasonCopy } from "../../shared/server-copy";
 import { DomainError, errorCode, errorMessage } from "../errors";
@@ -902,6 +903,23 @@ async function discardQueueDraft(
     }
   }
   await deleteDraft(item.journal_entry_id, { actorId: userId, companyId });
+}
+
+/**
+ * T-084: a draft deleted from the Journal page releases any auto_posted queue item that pointed at
+ * it, so the item does not keep a dangling journal_entry_id (same end state as a reject, without
+ * rule learning). Runs inside the caller's ledger transaction (read and write through `tx`).
+ * 'processing' rows are left alone: a concurrent accept/correct that claimed the item settles it.
+ */
+export async function releaseQueueItemsForDeletedDraft(
+  tx: LedgerTx,
+  companyId: string,
+  entryId: string,
+  userId: string
+): Promise<void> {
+  await tx.execute(sql`UPDATE ai_gl_queue
+        SET status = 'rejected', journal_entry_id = NULL, reviewed_by = ${userId}, reviewed_at = now()
+      WHERE company_id = ${companyId} AND journal_entry_id = ${entryId} AND status = 'auto_posted'`);
 }
 
 /**

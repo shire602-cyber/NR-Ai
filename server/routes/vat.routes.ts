@@ -3,6 +3,7 @@ import { z } from "zod";
 import { storage } from "../storage";
 import { authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { getCompanyRole, requirePermission } from "../middleware/companyRolePolicy";
 import { roleHasAnyPermission, type Permission } from "../../shared/permissions";
 import { isNraFirmRole } from "../../shared/access";
@@ -119,11 +120,7 @@ async function requireCompanyAccess(req: Request, res: Response, companyId: stri
     res.status(400).json({ message: "Invalid company id", code: "INVALID_ID" });
     return null;
   }
-  const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-  if (!hasAccess) {
-    res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-    return null;
-  }
+  await assertCompanyReachable(req.user!, companyId);
   return userId;
 }
 
@@ -172,6 +169,20 @@ async function assertCompanyPermission(req: Request, companyId: string, permissi
   const role = await getCompanyRole(user.id, companyId);
   if (!role || !roleHasAnyPermission(role, [permission])) {
     throw new DomainError("PERMISSION_DENIED", 403, { permission });
+  }
+}
+
+async function holdsPermission(
+  req: Request,
+  companyId: string,
+  permission: Permission
+): Promise<boolean> {
+  try {
+    await assertCompanyPermission(req, companyId, permission);
+    return true;
+  } catch (err) {
+    if (err instanceof DomainError && err.statusCode === 403) return false;
+    throw err;
   }
 }
 
@@ -432,11 +443,27 @@ export function registerVATRoutes(app: Express) {
       );
       if (!result) return;
       const body = parsedBody<Body<typeof vatWorkpaperStatusBody>>(req);
+      // Looked up before the service opens its transaction (a second pool connection inside it
+      // would starve a small pool); the check itself runs under the row lock.
+      const canSignOff = await holdsPermission(req, parsedParams.data.companyId, "tax.submit");
       const workpaper = await updateVatWorkpaperStatus(
         parsedParams.data.workpaperId,
         body.status,
         result.userId,
-        { notes: body.notes, reason: body.reason },
+        {
+          notes: body.notes,
+          reason: body.reason,
+          // T-134: allowlist. Only draft <-> prepared (aliases already normalised) keeps
+          // documents.write; every other move, and any state added later, is tax sign-off work.
+          // Judged on the real from/to under the row lock.
+          authorize: async (from, to) => {
+            const preparerMove =
+              (from === "draft" && to === "prepared") || (from === "prepared" && to === "draft");
+            if (!preparerMove && !canSignOff) {
+              throw new DomainError("PERMISSION_DENIED", 403, { permission: "tax.submit" });
+            }
+          },
+        },
         req
       );
       res.json(workpaper);

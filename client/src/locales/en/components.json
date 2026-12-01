@@ -127,6 +127,7 @@
   "components.vwExport": "Excel",
   "components.vwExporting": "Exporting…",
   "components.vwGenerateReturn": "Generate VAT return",
+  "components.vwGenerateNeedsTaxSubmit": "Generating a VAT return needs permission to submit tax returns. Ask an accountant or the owner.",
   "components.vwCreateOpen": "Create or open",
   "components.vwOpening": "Opening…",
   "components.vwGridHint": "Add rows here or paste them from Excel. Approved rows count towards the VAT 201 totals; draft rows wait for review.",

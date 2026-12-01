@@ -47,6 +47,8 @@ import {
 } from "../tax/vat-filing-filter";
 import { companies, receipts, bankTransactions, vatReturns } from "../../shared/schema";
 import { storage } from "../storage";
+import { resolveReceiptRate } from "../services/receipt-posting.service";
+import { baseCurrencyAmountOf } from "../../shared/receipt-base-amount";
 import { UAE_VAT_RATE, DEFAULT_CURRENCY } from "../constants";
 import { isUaeVatRateFraction } from "../../shared/vat-classification";
 import { createLogger } from "../config/logger";
@@ -55,7 +57,7 @@ import {
   formatProviderFailures,
   summarizeOcrProviderError,
 } from "../services/ocr-provider-clients";
-import { AppError, errorMessage } from "../errors";
+import { AppError, DomainError, errorMessage } from "../errors";
 import { zPositiveFils } from "../../shared/validators/invoices";
 import { createInvoiceDraft } from "./invoices.routes";
 import { todayIso } from "../ledger/normalize";
@@ -389,6 +391,27 @@ router.post(
         let receipt = await waitForStep(storage.getCapturedReceipt(item.companyId, item.captureId));
         if (!receipt) {
           const extracted = await waitForStep(runOCR(item.imageData, anthropic, openai, signal));
+          const receiptDate = extracted.date ? new Date(extracted.date) : new Date();
+          // Resolve the company's own rate (fx.getRate via resolveReceiptRate). No rate: store base
+          // 0 with a NULL source so the receipt reads as "rate never resolved", never its face value.
+          // A currency text that is not an ISO code (OCR "DIR", "DHS") must not lose the capture:
+          // store it as given, unresolved (rate 1, base 0, NULL source).
+          const quoted = await waitForStep(
+            resolveReceiptRate(
+              item.companyId,
+              extracted.currency,
+              receiptDate,
+              null,
+              db,
+              true
+            ).catch((err: unknown) => {
+              if (err instanceof DomainError && err.code === "INVALID_CURRENCY") {
+                return { rate: null, source: null };
+              }
+              throw err;
+            })
+          );
+          const exchangeRate = quoted.rate ?? 1;
           // The unique capture ID makes this safe to retry even if COMMIT outlives the deadline.
           const saved = await waitForStep(
             storage.createCapturedReceipt(
@@ -400,8 +423,12 @@ router.post(
                 amount: extracted.amount,
                 vatAmount: extracted.vatAmount,
                 currency: extracted.currency,
-                exchangeRate: 1,
-                baseCurrencyAmount: extracted.amount,
+                exchangeRate,
+                exchangeRateSource: quoted.source,
+                baseCurrencyAmount:
+                  quoted.rate === null
+                    ? 0
+                    : baseCurrencyAmountOf(extracted.amount, extracted.vatAmount, exchangeRate),
                 category: extracted.category,
                 posted: false,
                 uploadedBy: userId,

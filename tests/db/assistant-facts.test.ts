@@ -214,4 +214,30 @@ describe("AS1 accounting check: domestic reverse-charge sales in the VAT 201", (
     ).find((r) => r.side === "purchases" && r.treatment === "reverse_charge")!;
     expect(rcBuy.boxes.map((b) => b.box)).toEqual(["3", "3", "10", "10"]);
   });
+
+  it("T-173 unposted receipts leave out receipts with no exchange rate and count them", async () => {
+    const t = await vatTenant();
+    const ins = (
+      merchant: string,
+      amount: number,
+      vat: number,
+      cur: string,
+      base: number,
+      src: string | null
+    ) =>
+      h.sql(
+        `INSERT INTO receipts (company_id, merchant, date, amount, vat_amount, currency, exchange_rate, exchange_rate_source, base_currency_amount, uploaded_by)
+         VALUES ($1, $2, CURRENT_DATE, $3, $4, $5, $6, $7, $8, $9)`,
+        [t.company.id, merchant, amount, vat, cur, src ? 3.67 : 1, src, base, t.user.id]
+      );
+    await ins("Converted USD", 100, 5, "USD", 385.35, "manual"); // resolved: 105 USD at 3.67
+    await ins("No-rate EUR", 200, 10, "EUR", 0, null); // unresolved sentinel
+    await ins("Base AED", 50, 0, "AED", 50, null); // rate 1, NULL source, base currency: resolved
+    const f = await facts(t, "Which receipts are not posted yet?");
+    expect(valueOf(f, "unpostedReceiptsCount")).toBe(3);
+    expect(valueOf(f, "unpostedReceiptsTotal")).toBe(385.35 + 50);
+    expect(valueOf(f, "unpostedReceiptsUnconvertedCount")).toBe(1);
+    const listed = f.facts.filter((x: any) => x.key === "unpostedReceipt");
+    expect(listed).toHaveLength(2);
+  });
 });

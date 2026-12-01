@@ -10,11 +10,14 @@
  */
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { companies, userFeedback } from "../../shared/schema";
 import { authMiddleware } from "../middleware/auth";
-import { requireNraAccess } from "../middleware/rbac";
+import { getAccessibleCompanyIds, requireNraAccess } from "../middleware/rbac";
+import { NRA_FIRM_ROLES } from "../../shared/access";
+import { unlinkedCustomerCondition } from "../services/firm/scope";
+import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -64,6 +67,7 @@ export function registerNajmaHandoffRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/najma-handoff",
     authMiddleware,
+    requireCompanyScope,
     strictBody(handoffBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
@@ -105,6 +109,7 @@ export function registerNajmaHandoffRoutes(app: Express) {
   app.get(
     "/api/companies/:companyId/najma-handoff",
     authMiddleware,
+    requireCompanyScope,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const rows = await db
@@ -133,7 +138,37 @@ export function registerNajmaHandoffRoutes(app: Express) {
     "/api/firm/value-ops/handoff-requests",
     authMiddleware,
     requireNraAccess(),
-    asyncHandler(async (_req: Request, res: Response) => {
+    asyncHandler(async (req: Request, res: Response) => {
+      // T-175: every branch is limited to live (non-deleted) companies.
+      // - Platform admin: requests from every live company (admins pass for every company).
+      // - Firm staff, client companies: the firm-analytics scope (getAccessibleCompanyIds):
+      //   firm_owner all of the firm's clients; firm_admin, preparer and reviewer only assigned
+      //   ones. Another firm's client is hidden from firm staff.
+      // - Firm staff, customer companies (requests sent to NR by SaaS customers, including former
+      //   clients whose link is no longer in force): firm_owner and firm_admin only
+      //   (unlinkedCustomerCondition); preparer and reviewer never see them.
+      const { id: userId, firmRole } = req.user!;
+      let scope: SQL | undefined;
+      if (req.user?.isAdmin === true) {
+        scope = and(isNotNull(companies.id), isNull(companies.deletedAt));
+      } else {
+        const accessibleIds = await getAccessibleCompanyIds(userId, firmRole ?? "", false);
+        const clientScope: SQL | null =
+          accessibleIds === null || accessibleIds.length === 0
+            ? null
+            : (and(inArray(userFeedback.companyId, accessibleIds), isNull(companies.deletedAt)) ??
+              null);
+        const customerScope: SQL | null = (NRA_FIRM_ROLES as readonly string[]).includes(
+          firmRole ?? ""
+        )
+          ? unlinkedCustomerCondition()
+          : null;
+        scope = or(...[clientScope, customerScope].filter((c): c is SQL => c !== null));
+      }
+      if (!scope) {
+        res.json({ items: [] });
+        return;
+      }
       const rows = await db
         .select({
           id: userFeedback.id,
@@ -146,7 +181,7 @@ export function registerNajmaHandoffRoutes(app: Express) {
         })
         .from(userFeedback)
         .leftJoin(companies, eq(companies.id, userFeedback.companyId))
-        .where(eq(userFeedback.category, HANDOFF_CATEGORY))
+        .where(and(eq(userFeedback.category, HANDOFF_CATEGORY), scope))
         .orderBy(desc(userFeedback.createdAt))
         .limit(100);
       res.json({ items: rows });

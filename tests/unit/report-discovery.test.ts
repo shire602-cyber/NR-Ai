@@ -1081,7 +1081,7 @@ describe("report discoverability", () => {
     );
     expect(vatAutopilotRouteSource).toContain("dueDatesQuerySchema");
     expect(vatAutopilotRouteSource).toContain(
-      "storage.hasCompanyAccess(uid, query.data.companyId)"
+      "assertCompanyReachable(req.user!, query.data.companyId)"
     );
     expect(vatAutopilotRouteSource).toContain("listDueDates([query.data.companyId])");
   });

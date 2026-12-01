@@ -152,7 +152,8 @@ describe("S08 role matrix — server middleware wiring (source guards)", () => {
     // Merge-integrated: requireFirmPermission("firm.staff.manage") instead of
     // an inline '"firm_owner"' check; both limit to firm_owner in the RBAC table.
     const hasOwnerGate =
-      (firmRoutes.includes('"firm_owner"') && firmRoutes.includes("Only firm owners may assign staff")) ||
+      (firmRoutes.includes('"firm_owner"') &&
+        firmRoutes.includes("Only firm owners may assign staff")) ||
       firmRoutes.includes('"firm.staff.manage"');
     expect(hasOwnerGate).toBe(true);
   });
@@ -172,10 +173,9 @@ describe("S08 role matrix — server middleware wiring (source guards)", () => {
 
   it("getAccessibleCompanyIds delegates to scope logic that covers firmStaffAssignments and companyUsers for firm_admin", () => {
     // The merge-integrated implementation delegates to listAccessibleClientIds
-    // in server/services/firm/scope.ts, which queries both tables. The rbac
-    // module imports companyUsers directly for user-company checks.
+    // in server/services/firm/scope.ts, which queries both tables. (rbac.ts no longer queries
+    // companyUsers itself: its only user, requireRole, was dead code and was removed in T-171.)
     const scope = readFileSync("server/services/firm/scope.ts", "utf8");
-    expect(rbac).toContain("companyUsers");
     // firmStaffAssignments is in scope.ts (assignedCondition / canAccessFirmClient)
     expect(scope).toContain("firmStaffAssignments");
     expect(scope).toContain("companyUsers");

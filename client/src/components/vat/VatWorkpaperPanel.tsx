@@ -44,6 +44,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { T } from "@/components/layout/T";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiUrl } from "@/lib/api";
 import { Money } from "@/components/ui/money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -177,6 +178,13 @@ export default function VatWorkpaperPanel({
 }: VatWorkpaperPanelProps) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
+  // T-176: generating a return from a workpaper is tax.submit work on the server (T-134).
+  const { gate, canRead } = useCompanyPermission();
+  const taxSubmitGate = gate("tax.submit");
+  const generateGate =
+    "disabled" in taxSubmitGate && !canRead("tax.submit") && canRead("documents.write")
+      ? { ...taxSubmitGate, title: t["components.vwGenerateNeedsTaxSubmit"] }
+      : taxSubmitGate;
   // B14: every label in the reader's language (category, emirate, status).
   const categoryLabel = (value: string) =>
     t[`components.vwCategory.${value}`] ?? vatRowCategoryLabel(value);
@@ -579,8 +587,13 @@ export default function VatWorkpaperPanel({
             </Button>
             {canGenerateVatReturn ? (
               <Button
+                {...generateGate}
                 onClick={() => generateReturnMutation.mutate()}
-                disabled={!selectedWorkpaperId || generateReturnMutation.isPending}
+                disabled={
+                  "disabled" in generateGate ||
+                  !selectedWorkpaperId ||
+                  generateReturnMutation.isPending
+                }
                 data-testid="button-generate-return-from-workpaper"
               >
                 {generateReturnMutation.isPending ? (

@@ -16,6 +16,7 @@ import type { Express, Request, Response } from "express";
 import { and, eq, sql } from "drizzle-orm";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { requireFeature } from "../middleware/featureGate";
 import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
@@ -82,10 +83,10 @@ const isoOf = (d: Date | string | null | undefined): string | null =>
 
 /** Load a quote the user may see (404 otherwise, never 403 for another tenant's id). */
 async function quoteForUser(userId: string, id: string): Promise<Quote> {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("QUOTE_NOT_FOUND", 404);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const quote = await storage.getQuote(id);
   if (!quote || !(await storage.hasCompanyAccess(userId, quote.companyId))) {
-    throw new DomainError("QUOTE_NOT_FOUND", 404, undefined, "Quote not found");
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
   return quote;
 }
@@ -153,9 +154,7 @@ export function registerQuoteRoutes(app: Express) {
     requireFeature("quotes"),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       res.json(await storage.getQuotesByCompanyId(companyId));
     })
   );
@@ -180,9 +179,7 @@ export function registerQuoteRoutes(app: Express) {
     strictBody(createQuoteSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      if (!(await storage.hasCompanyAccess(userOf(req), companyId))) {
-        return res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const body = validated<CreateQuoteInput>(req);
       const q = await prepareQuote(companyId, body);
       const currency = documentCurrency(body.currency, await loadBaseCurrency(companyId));
