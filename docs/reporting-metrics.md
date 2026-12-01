@@ -588,7 +588,7 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   guard). Verify with `tests/db/inventory-ledger.test.ts`, `tests/db/fixed-assets-register.test.ts`
   and `tests/db/cost-centers-pnl.test.ts`.
 - E-invoicing (W4-C): PINT AE UBL is generated and validated in three layers (UBL 2.1 XSD, the
-  OpenPeppol PINT AE 2026.5 schematron SEF, `server/services/einvoice/pint-ae-rules.ts`). The
+  OpenPeppol PINT AE 2026.11 (1.0.5) schematron SEF, `server/services/einvoice/pint-ae-rules.ts`). The
   vendored artefacts and their NOTICE live in `server/assets/einvoice/` (shipped in the Docker image
   with `server/assets`; override with `EINVOICE_ARTEFACTS_DIR`; startup logs when missing); test
   fixtures and ASP recordings stay in `tests/fixtures/pint-ae/`. Transmission stops at the ASP

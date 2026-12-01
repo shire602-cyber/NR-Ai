@@ -36,11 +36,11 @@ function categories(xml: string) {
 }
 
 describe("PINT AE artefacts are vendored", () => {
-  it("has the UBL 2.1 XSD and the PINT AE 2026.5 schematron", () => {
+  it("has the UBL 2.1 XSD and the PINT AE 2026.11 (1.0.5) schematron", () => {
     expect(artefactStatus()).toEqual({
       xsd: true,
       schematron: true,
-      schematronVersion: PINT_AE_SCHEMATRON_VERSION,
+      schematronVersion: "2026.11",
     });
     expect(PINT_AE_SCHEMATRON_VERSION).toMatch(/^\d{4}\.\d+$/);
   });

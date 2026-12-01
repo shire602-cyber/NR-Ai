@@ -1,6 +1,6 @@
 /**
  * PINT AE business rules as an explicit TypeScript list keyed by the official
- * rule id (OpenPeppol PINT AE schematron 2026.5 + the EN 16931 calculation
+ * rule id (OpenPeppol PINT AE schematron 2026.11 + the EN 16931 calculation
  * rules it inherits). This runs everywhere — including production images
  * that do not ship the vendored schematron — and is cross-checked against the
  * official schematron in tests/unit/einvoice-pint-ae.test.ts.

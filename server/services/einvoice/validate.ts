@@ -3,7 +3,7 @@
  *
  *   1. UBL 2.1 XSD           xmllint-wasm against the vendored OASIS schemas
  *   2. PINT AE schematron    saxon-js running the official OpenPeppol PINT AE
- *                            2026.5 rules (pre-compiled SEF)
+ *                            2026.11 rules (pre-compiled SEF)
  *   3. PINT AE rule list     server/services/einvoice/pint-ae-rules.ts
  *
  * Layers 1-2 need the vendored artefacts (server/assets/einvoice/ or
