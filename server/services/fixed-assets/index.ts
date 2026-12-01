@@ -672,11 +672,7 @@ export async function recostBillAssetsForDebitNote(
     );
     const named =
       onAccount.find((a) => !!a.source_bill_line_id && lineIds.has(a.source_bill_line_id)) ??
-      onAccount.find(
-        (a) =>
-          a.asset_name === c.description.slice(0, 255) &&
-          (!a.source_bill_line_id || !billLines.some((bl) => bl.id === a.source_bill_line_id))
-      );
+      onAccount.find((a) => a.asset_name === c.description.slice(0, 255));
     const targets = named ? [named] : onAccount;
     const totalCost = targets.reduce((s, a) => s + f(a.purchase_cost), 0);
     let rest = c.creditFils;

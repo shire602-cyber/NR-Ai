@@ -81,6 +81,14 @@ describe("T-188 fixed assets match bill lines by id", () => {
     expect(await cost(chair.id)).toBe(2000);
   });
 
+  it("a debit note typed with the asset's current name still hits that asset", async () => {
+    const { t, office, billId, desk, chair } = await billWithTwoAssets("T188CurName");
+    await rename(t, desk.id);
+    await debitNote(t, billId, office.id, "Executive desk");
+    expect(await cost(desk.id)).toBe(5000);
+    expect(await cost(chair.id)).toBe(2000);
+  });
+
   it("a bill revision keeps the renamed, re-costed asset (same id, no duplicate draft)", async () => {
     const { t, office, billId, desk, chair } = await billWithTwoAssets("T188Revise");
     await rename(t, desk.id);
