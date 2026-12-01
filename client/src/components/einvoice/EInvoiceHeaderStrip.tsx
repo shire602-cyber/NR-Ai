@@ -19,6 +19,7 @@ import {
   isReportingOnlyFailure,
   issueTextKey,
   rejectionSummary,
+  reportByMessageKey,
   trackOutcomeLabel,
 } from "./einvoice-meta";
 import { useEInvoiceStatus } from "./use-einvoice";
@@ -66,12 +67,9 @@ export function EInvoiceHeaderStrip({
   const firstLabel = first ? (firstLabelKey ? t[firstLabelKey] : first.field) : "";
   const reportMeta =
     reporting.required && reporting.status !== "reported" && reporting.reportBy
-      ? formatMessage(
-          reporting.overdue ? t["einvoicing.reportByPassed"] : t["einvoicing.reportBy"],
-          {
-            date: formatDate(reporting.reportBy, locale),
-          }
-        )
+      ? formatMessage(t[reportByMessageKey(reporting)], {
+          date: formatDate(reporting.reportBy, locale),
+        })
       : null;
   const rejection = rejectionSummary(view.rejection);
   const rejectionReasonKey = rejection
