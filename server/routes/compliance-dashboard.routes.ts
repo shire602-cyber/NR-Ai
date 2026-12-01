@@ -1,9 +1,8 @@
 import type { Express, Request, Response } from "express";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
-import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { pool } from "../db";
-import { DomainError } from "../errors";
 import { listCalendar, type CalendarRow } from "../services/compliance-obligations.service";
 import { getEffectiveLock } from "../services/period-lock.service";
 import { addDays, lastDayOfMonth, uaeToday } from "../services/corporate-tax/deadlines";
@@ -263,8 +262,7 @@ export function registerComplianceDashboardRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const hasAccess = await storage.hasCompanyAccess(req.user!.id, companyId);
-      if (!hasAccess) throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
+      await assertCompanyReachable(req.user!, companyId);
 
       const now = new Date();
       const today = uaeToday(now);

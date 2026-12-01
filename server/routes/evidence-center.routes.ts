@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { storage } from "../storage";
 import {
   buildCtEvidencePack,
@@ -25,15 +26,10 @@ const reviewedRequestSchema = z.object({
   acknowledgedExactContent: z.literal(true),
 });
 
-async function authorizeEvidenceCenter(req: Request, res: Response) {
+async function authorizeEvidenceCenter(req: Request) {
   const userId = req.user!.id;
   const { companyId } = req.params;
-  const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-
-  if (!hasAccess) {
-    res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-    return null;
-  }
+  await assertCompanyReachable(req.user!, companyId);
 
   return { userId, companyId };
 }
@@ -72,7 +68,7 @@ export function registerEvidenceCenterRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const authorized = await authorizeEvidenceCenter(req, res);
+      const authorized = await authorizeEvidenceCenter(req);
       if (!authorized) return;
 
       const center = await buildEvidenceCenter(authorized.companyId);
@@ -87,7 +83,7 @@ export function registerEvidenceCenterRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const authorized = await authorizeEvidenceCenter(req, res);
+      const authorized = await authorizeEvidenceCenter(req);
       if (!authorized) return;
       res.json(await buildCtEvidencePack(authorized.companyId));
     })
@@ -98,7 +94,7 @@ export function registerEvidenceCenterRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const authorized = await authorizeEvidenceCenter(req, res);
+      const authorized = await authorizeEvidenceCenter(req);
       if (!authorized) return;
       const pack = await buildCtEvidencePack(authorized.companyId);
       const buffer = await buildCtEvidencePackWorkbook(pack);
@@ -124,7 +120,7 @@ export function registerEvidenceCenterRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const authorized = await authorizeEvidenceCenter(req, res);
+      const authorized = await authorizeEvidenceCenter(req);
       if (!authorized) return;
 
       const center = await buildEvidenceCenter(authorized.companyId);
@@ -159,7 +155,7 @@ export function registerEvidenceCenterRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const authorized = await authorizeEvidenceCenter(req, res);
+      const authorized = await authorizeEvidenceCenter(req);
       if (!authorized) return;
 
       const center = await buildEvidenceCenter(authorized.companyId);
@@ -191,7 +187,7 @@ export function registerEvidenceCenterRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const authorized = await authorizeEvidenceCenter(req, res);
+      const authorized = await authorizeEvidenceCenter(req);
       if (!authorized) return;
 
       const center = await buildEvidenceCenter(authorized.companyId);
@@ -224,18 +220,16 @@ export function registerEvidenceCenterRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const authorized = await authorizeEvidenceCenter(req, res);
+      const authorized = await authorizeEvidenceCenter(req);
       if (!authorized) return;
 
       const parsed = issueActionSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res
-          .status(400)
-          .json({
-            message: "Invalid evidence action",
-            code: "VALIDATION_ERROR",
-            errors: parsed.error.flatten(),
-          });
+        return res.status(400).json({
+          message: "Invalid evidence action",
+          code: "VALIDATION_ERROR",
+          errors: parsed.error.flatten(),
+        });
       }
 
       const center = await buildEvidenceCenter(authorized.companyId);
@@ -273,18 +267,16 @@ export function registerEvidenceCenterRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const authorized = await authorizeEvidenceCenter(req, res);
+      const authorized = await authorizeEvidenceCenter(req);
       if (!authorized) return;
 
       const parsed = reviewedRequestSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res
-          .status(400)
-          .json({
-            message: "Invalid reviewed request",
-            code: "VALIDATION_ERROR",
-            errors: parsed.error.flatten(),
-          });
+        return res.status(400).json({
+          message: "Invalid reviewed request",
+          code: "VALIDATION_ERROR",
+          errors: parsed.error.flatten(),
+        });
       }
 
       const center = await buildEvidenceCenter(authorized.companyId);

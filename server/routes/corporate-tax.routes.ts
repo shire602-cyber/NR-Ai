@@ -4,6 +4,7 @@ import { z } from "zod";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { pool } from "../db";
 import { DomainError } from "../errors";
 import { strictBody } from "../http/strict-body";
@@ -117,8 +118,7 @@ const importFileSchema = z
 const emptyBodySchema = z.object({}).strict();
 
 async function requireAccess(req: Request, companyId: string): Promise<void> {
-  const ok = await storage.hasCompanyAccess(req.user!.id, companyId);
-  if (!ok) throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 /** Load a return and check the caller's access to its company (404 for strangers). */

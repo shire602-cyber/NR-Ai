@@ -3,6 +3,7 @@ import { z } from "zod";
 import { storage } from "../storage";
 import { authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { getCompanyRole, requirePermission } from "../middleware/companyRolePolicy";
 import { roleHasAnyPermission, type Permission } from "../../shared/permissions";
 import { isNraFirmRole } from "../../shared/access";
@@ -119,11 +120,7 @@ async function requireCompanyAccess(req: Request, res: Response, companyId: stri
     res.status(400).json({ message: "Invalid company id", code: "INVALID_ID" });
     return null;
   }
-  const hasAccess = await storage.hasCompanyAccess(userId, companyId);
-  if (!hasAccess) {
-    res.status(403).json({ message: "Access denied", code: "COMPANY_ACCESS_DENIED" });
-    return null;
-  }
+  await assertCompanyReachable(req.user!, companyId);
   return userId;
 }
 

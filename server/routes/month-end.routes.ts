@@ -2,7 +2,7 @@ import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
-import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { withLedgerTx, type LedgerTx } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
 import { DomainError } from "../errors";
@@ -77,8 +77,7 @@ function parsePeriod(period: unknown): { periodStart: string; periodEnd: string 
 }
 
 async function requireAccess(req: Request, companyId: string): Promise<void> {
-  const hasAccess = await storage.hasCompanyAccess(req.user!.id, companyId);
-  if (!hasAccess) throw new DomainError("ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 async function requireCloseRole(req: Request, companyId: string): Promise<CloseActor> {
@@ -758,10 +757,7 @@ export function registerMonthEndRoutes(app: Express) {
       res.json({
         lockThroughDate,
         fiscalYearStartMonth: company.fiscalYearStartMonth,
-        currentFiscalYearStart: fiscalYearStart(
-          todayDubai(),
-          company.fiscalYearStartMonth
-        ),
+        currentFiscalYearStart: fiscalYearStart(todayDubai(), company.fiscalYearStartMonth),
         locks,
         fiscalYears,
       });
