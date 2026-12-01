@@ -73,7 +73,7 @@ describe("W2-D analytics", () => {
           companyId: a.company.id,
         })
       ).status
-    ).toBe(403);
+    ).toBe(404);
     expect(
       (await a.as.post("/api/analytics/event", { eventType: "bogus", eventName: "x" })).status
     ).toBe(400);
