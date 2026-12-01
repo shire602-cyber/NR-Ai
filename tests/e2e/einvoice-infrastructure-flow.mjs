@@ -106,7 +106,7 @@ const copies = {
     delivery: "التسليم إلى العميل",
     notConfigured: "غير مهيّأ",
     queued: "في قائمة انتظار الإرسال",
-    sent: "لدى مزود الخدمة",
+    sent: "قيد الإرسال",
     recipientReceived: "استلمها مزود خدمة المشتري",
     accepted: "قبلها مزود خدمة المشتري",
     rejected: "مرفوضة",
