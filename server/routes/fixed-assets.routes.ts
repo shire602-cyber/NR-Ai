@@ -6,6 +6,7 @@ import type { Express, Request, Response } from "express";
 import { sql } from "drizzle-orm";
 import { pool } from "../db";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
@@ -74,15 +75,16 @@ const log = createLogger("fixed-assets");
 const todayIso = () => todayDubai();
 
 async function assertAccess(req: Request, companyId: string): Promise<void> {
-  const ok = await storage.hasCompanyAccess(req.user!.id, companyId);
-  if (!ok) throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 async function assetForRequest(req: Request) {
   const r = await pool.query(`SELECT company_id FROM fixed_assets WHERE id = $1`, [req.params.id]);
   if (!r.rows[0])
     throw new DomainError("FIXED_ASSET_NOT_FOUND", 404, undefined, "Fixed asset not found");
-  await assertAccess(req, r.rows[0].company_id);
+  // Another tenant's asset is the same 404 as a missing one (the central policy's "Not found").
+  if (!(await storage.hasCompanyAccess(req.user!.id, r.rows[0].company_id, req.user!.firmRole)))
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return r.rows[0].company_id as string;
 }
 

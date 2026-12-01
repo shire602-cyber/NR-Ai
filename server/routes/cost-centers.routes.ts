@@ -3,6 +3,7 @@ import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { requireFeature } from "../middleware/featureGate";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { db, pool } from "../db";
 import { journalLines, journalEntries, accounts, costCenters } from "../../shared/schema";
 import { eq, and, gte, lte, inArray, sql } from "drizzle-orm";
@@ -48,14 +49,15 @@ const MONTH_COLUMNS = [
 ];
 
 async function assertAccess(req: Request, companyId: string): Promise<void> {
-  const ok = await storage.hasCompanyAccess(req.user!.id, companyId);
-  if (!ok) throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 async function loadCenter(req: Request) {
   const cc = await storage.getCostCenter(req.params.id);
   if (!cc) throw new DomainError("COST_CENTER_NOT_FOUND", 404, undefined, "Cost center not found");
-  await assertAccess(req, cc.companyId);
+  // Another tenant's cost centre is the same 404 as a missing one (the central policy's "Not found").
+  if (!(await storage.hasCompanyAccess(req.user!.id, cc.companyId, req.user!.firmRole)))
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return cc;
 }
 
@@ -518,10 +520,9 @@ export function registerCostCenterRoutes(app: Express) {
           .status(404)
           .json({ message: "Cost center not found", code: "COST_CENTER_NOT_FOUND" });
       if (costCenter.companyId !== companyId) {
-        return res.status(403).json({
-          message: "Cost center does not belong to this company",
-          code: "COST_CENTER_NOT_FOUND",
-        });
+        return res
+          .status(404)
+          .json({ message: "Cost center not found", code: "COST_CENTER_NOT_FOUND" });
       }
       // Optional period (UAE calendar days), like the profitability summary.
       const { startDate, endDate } = req.query as { startDate?: string; endDate?: string };

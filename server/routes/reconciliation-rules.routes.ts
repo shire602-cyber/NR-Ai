@@ -8,6 +8,7 @@ import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { createLogger } from "../config/logger";
 import {
   reconciliationRuleCreateBody,
@@ -28,8 +29,7 @@ function actor(req: Request): string {
 }
 
 async function assertAccess(req: Request, companyId: string): Promise<void> {
-  if (!(await storage.hasCompanyAccess(actor(req), companyId)))
-    throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
+  await assertCompanyReachable(req.user!, companyId);
 }
 
 /** A rule posts to a real, active GL account of the same company (R06-04). */

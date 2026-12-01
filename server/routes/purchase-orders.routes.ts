@@ -15,6 +15,7 @@ import { requireFeature } from "../middleware/featureGate";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { storage } from "../storage";
+import { assertCompanyReachable } from "../middleware/company-reachable";
 import { db, pool } from "../db";
 import { generatePurchaseOrderPDF } from "../services/pdf-purchase-order.service";
 import { createLogger } from "../config/logger";
@@ -238,9 +239,7 @@ export function registerPurchaseOrderRoutes(app: Express) {
     ...gate,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      if (!(await storage.hasCompanyAccess(req.user!.id, companyId))) {
-        throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-      }
+      await assertCompanyReachable(req.user!, companyId);
       res.json(await storage.getPurchaseOrdersByCompanyId(companyId));
     })
   );
@@ -276,9 +275,7 @@ export function registerPurchaseOrderRoutes(app: Express) {
     strictBody(poCreateSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      if (!(await storage.hasCompanyAccess(req.user!.id, companyId))) {
-        throw new DomainError("COMPANY_ACCESS_DENIED", 403, undefined, "Access denied");
-      }
+      await assertCompanyReachable(req.user!, companyId);
       const body = parsedBody<PoCreateInput>(req);
       const vendor = await resolveVendor(companyId, {
         vendor_id: body.vendorId ?? null,
