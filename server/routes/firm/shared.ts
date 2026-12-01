@@ -20,7 +20,7 @@ import {
   vatCohortFromPeriodStart,
   zOptionalClientTrn,
 } from "../../services/firm-clients.service";
-import { and, count, desc, eq, inArray, max, sum } from "drizzle-orm";
+import { and, count, desc, eq, inArray, max } from "drizzle-orm";
 import {
   bankTransactions,
   engagements,
@@ -39,7 +39,7 @@ import {
 import { createDefaultAccountsForCompany } from "../../defaultChartOfAccounts";
 import { db, type AppDatabase } from "../../db";
 import { firmContextOf } from "../../middleware/rbac";
-import { firmReceivablesAed } from "../../services/firm/receivables.service";
+import { firmReceivablesAed, firmRevenueAed } from "../../services/firm/receivables.service";
 import { storage } from "../../storage";
 import { z } from "zod";
 
@@ -85,7 +85,8 @@ import { isVatFilingRecorded } from "../../../shared/vat-filing-status";
 
 export interface ClientStats {
   invoiceCount: number;
-  invoiceTotal: number;
+  /** Posted revenue ex-VAT in AED (GL, net of credit notes); null when there is no rate to AED. */
+  revenueAed: number | null;
   /** Open A/R in AED from the settlement rule (partial payments, credit notes, FX respected). */
   outstandingAr: number | null;
   overdueAr: number | null;
@@ -138,55 +139,55 @@ export async function assignedStaffByCompany(
 export async function getClientStatsBatch(companyIds: string[]): Promise<Map<string, ClientStats>> {
   const out = new Map<string, ClientStats>();
   if (companyIds.length === 0) return out;
-  const [invoiceRows, receiptRows, bankRows, vatRows, staff, receivables] = await Promise.all([
-    db
-      .select({ companyId: invoices.companyId, cnt: count(), total: sum(invoices.total) })
-      .from(invoices)
-      .where(inArray(invoices.companyId, companyIds))
-      .groupBy(invoices.companyId) as Promise<
-      { companyId: string; cnt: number; total: string | null }[]
-    >,
-    db
-      .select({ companyId: receipts.companyId, lastDate: max(receipts.createdAt) })
-      .from(receipts)
-      .where(inArray(receipts.companyId, companyIds))
-      .groupBy(receipts.companyId) as Promise<{ companyId: string; lastDate: Date | null }[]>,
-    db
-      .select({
-        companyId: bankTransactions.companyId,
-        lastDate: max(bankTransactions.transactionDate),
-      })
-      .from(bankTransactions)
-      .where(inArray(bankTransactions.companyId, companyIds))
-      .groupBy(bankTransactions.companyId) as Promise<
-      { companyId: string; lastDate: Date | null }[]
-    >,
-    db
-      .selectDistinctOn([vatReturns.companyId], {
-        companyId: vatReturns.companyId,
-        status: effectiveVatFilingStatus,
-        reference: vatReturns.ftaReferenceNumber,
-        dueDate: vatReturns.dueDate,
-        periodEnd: vatReturns.periodEnd,
-      })
-      .from(vatReturns)
-      .where(and(inArray(vatReturns.companyId, companyIds), activeVatReturnFilter))
-      .orderBy(
-        vatReturns.companyId,
-        desc(vatReturns.periodEnd),
-        ...vatFilingVersionOrder
-      ) as Promise<
-      {
-        companyId: string;
-        status: string;
-        reference: string | null;
-        dueDate: Date;
-        periodEnd: Date;
-      }[]
-    >,
-    assignedStaffByCompany(companyIds),
-    firmReceivablesAed(companyIds),
-  ]);
+  const [invoiceRows, receiptRows, bankRows, vatRows, staff, receivables, revenue] =
+    await Promise.all([
+      db
+        .select({ companyId: invoices.companyId, cnt: count() })
+        .from(invoices)
+        .where(inArray(invoices.companyId, companyIds))
+        .groupBy(invoices.companyId) as Promise<{ companyId: string; cnt: number }[]>,
+      db
+        .select({ companyId: receipts.companyId, lastDate: max(receipts.createdAt) })
+        .from(receipts)
+        .where(inArray(receipts.companyId, companyIds))
+        .groupBy(receipts.companyId) as Promise<{ companyId: string; lastDate: Date | null }[]>,
+      db
+        .select({
+          companyId: bankTransactions.companyId,
+          lastDate: max(bankTransactions.transactionDate),
+        })
+        .from(bankTransactions)
+        .where(inArray(bankTransactions.companyId, companyIds))
+        .groupBy(bankTransactions.companyId) as Promise<
+        { companyId: string; lastDate: Date | null }[]
+      >,
+      db
+        .selectDistinctOn([vatReturns.companyId], {
+          companyId: vatReturns.companyId,
+          status: effectiveVatFilingStatus,
+          reference: vatReturns.ftaReferenceNumber,
+          dueDate: vatReturns.dueDate,
+          periodEnd: vatReturns.periodEnd,
+        })
+        .from(vatReturns)
+        .where(and(inArray(vatReturns.companyId, companyIds), activeVatReturnFilter))
+        .orderBy(
+          vatReturns.companyId,
+          desc(vatReturns.periodEnd),
+          ...vatFilingVersionOrder
+        ) as Promise<
+        {
+          companyId: string;
+          status: string;
+          reference: string | null;
+          dueDate: Date;
+          periodEnd: Date;
+        }[]
+      >,
+      assignedStaffByCompany(companyIds),
+      firmReceivablesAed(companyIds),
+      firmRevenueAed(companyIds),
+    ]);
   const inv = new Map(invoiceRows.map((r) => [r.companyId, r]));
   const rec = new Map(receiptRows.map((r) => [r.companyId, r.lastDate]));
   const bank = new Map(bankRows.map((r) => [r.companyId, r.lastDate]));
@@ -197,7 +198,8 @@ export async function getClientStatsBatch(companyIds: string[]): Promise<Map<str
     const ar = receivables.get(id);
     out.set(id, {
       invoiceCount: Number(i?.cnt ?? 0),
-      invoiceTotal: Number(i?.total ?? 0),
+      // No postings = 0; no rate to AED = null (unknown).
+      revenueAed: revenue.has(id) ? revenue.get(id)! : 0,
       outstandingAr: ar ? ar.open : 0,
       overdueAr: ar ? ar.overdue : 0,
       openInvoiceCount: ar?.openCount ?? 0,
