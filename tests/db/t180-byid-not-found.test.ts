@@ -25,6 +25,7 @@ type Method = "get" | "post" | "put" | "delete";
 
 interface Rows {
   receipt: string;
+  splitReceipt: string;
   quote: string;
   creditNote: string;
   template: string;
@@ -38,6 +39,8 @@ interface Call {
   row: keyof Rows;
   /** Statuses the member owner may see for its own row (never the generic 404 body). */
   member: number[];
+  /** Run after the other member calls: the call may consume the row. */
+  last?: boolean;
 }
 
 const CALLS: Call[] = [
@@ -64,6 +67,29 @@ const CALLS: Call[] = [
     body: {},
     row: "receipt",
     member: [200, 201, 400, 409, 422],
+  },
+  {
+    label: "receipt revise",
+    method: "post",
+    path: (id) => `/api/receipts/${id}/revise`,
+    body: { reason: "Correct the merchant", merchant: "Revised Merchant" },
+    row: "receipt",
+    // The seeded receipt is unposted, so its owner gets RECEIPT_NOT_POSTED (409).
+    member: [200, 201, 409, 422],
+  },
+  {
+    label: "receipt split",
+    method: "post",
+    path: (id) => `/api/receipts/${id}/split`,
+    body: {
+      parts: [
+        { merchant: "Part A", amount: 60, vatAmount: 0 },
+        { merchant: "Part B", amount: 40, vatAmount: 0 },
+      ],
+    },
+    row: "splitReceipt",
+    member: [200, 201, 400, 409, 422],
+    last: true,
   },
   {
     label: "quote get",
@@ -101,6 +127,14 @@ const CALLS: Call[] = [
     member: [200],
   },
   {
+    label: "invoice template update",
+    method: "put",
+    path: (id) => `/api/invoice-templates/${id}`,
+    body: { name: "Renamed template" },
+    row: "template",
+    member: [200],
+  },
+  {
     label: "invoice template set-default",
     method: "post",
     path: (id) => `/api/invoice-templates/${id}/set-default`,
@@ -109,6 +143,9 @@ const CALLS: Call[] = [
     member: [200, 201],
   },
 ];
+
+/** Member run order: plain calls, then calls that may consume the row, then deletes. */
+const weight = (c: Call) => (c.method === "delete" ? 2 : c.last ? 1 : 0);
 
 const quoteBody = {
   customerName: "Gulf Retail LLC",
@@ -135,6 +172,11 @@ async function seedRows(owner: Tenant): Promise<Rows> {
      VALUES ($1, 'Stationery LLC', '2026-01-12', 100, 5, 'AED', $2) RETURNING id`,
     [companyId, owner.user.id]
   );
+  const [splitReceipt] = await h.sql<{ id: string }>(
+    `INSERT INTO receipts (company_id, merchant, date, amount, vat_amount, currency, uploaded_by)
+     VALUES ($1, 'Split Source LLC', '2026-01-13', 100, 0, 'AED', $2) RETURNING id`,
+    [companyId, owner.user.id]
+  );
   const [creditNote] = await h.sql<{ id: string }>(
     `INSERT INTO invoices (company_id, number, customer_name, date, invoice_type, source)
      VALUES ($1, 'CN-T180-1', 'Seed Customer', now(), 'credit_note', 'app') RETURNING id`,
@@ -148,6 +190,7 @@ async function seedRows(owner: Tenant): Promise<Rows> {
   expect(template.status, template.text).toBe(201);
   return {
     receipt: receipt.id,
+    splitReceipt: splitReceipt.id,
     quote: quote.body.id,
     creditNote: creditNote.id,
     template: template.body.id,
@@ -207,9 +250,7 @@ describe.each(["enforce", "report"])("T-180 RBAC_ENFORCE=%s", (mode) => {
     const rows = await seedRows(owner);
 
     // Run the non-destructive calls first, deletes last.
-    const ordered = [...CALLS].sort(
-      (a, b) => Number(a.method === "delete") - Number(b.method === "delete")
-    );
+    const ordered = [...CALLS].sort((a, b) => weight(a) - weight(b));
     for (const c of ordered) {
       const own = await owner.as[c.method](c.path(rows[c.row]), c.body);
       expect(c.member, `${c.label} owner: ${own.status} ${own.text}`).toContain(own.status);

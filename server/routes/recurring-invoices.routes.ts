@@ -64,15 +64,10 @@ export function canonicalTemplateLines(lines: SalesLineInput[]): string {
 }
 
 async function templateForUser(userId: string, id: string): Promise<RecurringInvoice> {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("RECURRING_INVOICE_NOT_FOUND", 404);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const item = await storage.getRecurringInvoice(id);
   if (!item || !(await storage.hasCompanyAccess(userId, item.companyId))) {
-    throw new DomainError(
-      "RECURRING_INVOICE_NOT_FOUND",
-      404,
-      undefined,
-      "Recurring invoice not found"
-    );
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
   return item;
 }

@@ -103,7 +103,7 @@ async function endpointForUser(id: string, userId: string): Promise<EndpointRow>
       WHERE id = $1 AND company_id IN (SELECT company_id FROM company_users cu WHERE user_id = $2 AND ${membershipInForceRaw("cu")})`,
     [id, userId]
   );
-  if (!rows[0]) throw new DomainError("NOT_FOUND", 404, undefined, "Webhook endpoint not found");
+  if (!rows[0]) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return rows[0];
 }
 
