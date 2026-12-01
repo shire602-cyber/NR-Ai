@@ -20,6 +20,7 @@ export const GUARDS = [
   "scripts/check-company-scope.mjs",
   "scripts/check-i18n-ratchet.mjs",
   "scripts/check-locale-duplicate-keys.mjs",
+  "scripts/check-import-cycles.mjs",
 ];
 
 let failed = 0;
