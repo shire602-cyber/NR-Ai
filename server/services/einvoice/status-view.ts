@@ -35,9 +35,11 @@ import {
   conflictingProviderReceipt,
   deriveInvoiceTracks,
   isReportingObservation,
+  isUnregisteredProvider,
   NEW_DOCUMENT_REQUIRED_CODES,
   projectEInvoiceLegacyStatus,
   projectRecipientDeliveryEvidence,
+  reportingEvidenceAt,
   providerRecipientAcknowledgement,
 } from "./tracks";
 import { einvoiceMandateApplies } from "./scope";
@@ -200,7 +202,8 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
           ? "needs_reconciliation"
           : delivery === "delivery_failed" && !retryScheduled
             ? "failed"
-            : recipientAccepted || (sentToRecipient && !isAcube)
+            : recipientAccepted ||
+                (sentToRecipient && !isAcube && !isUnregisteredProvider(providerId))
               ? "accepted"
               : handedOver
                 ? "sent"
@@ -362,7 +365,10 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
       const eventProvider = e.provider ?? providerId;
       const unconfirmed = (outcome: string | null) => {
         if (e.track !== "reporting" || !isReportingObservation(outcome)) return false;
-        return eventProvider === "acube" && outcome === "reported";
+        if (eventProvider === "acube") return outcome === "reported";
+        if (!isUnregisteredProvider(eventProvider)) return false;
+        const confirmedAt = reportingEvidenceAt(doc?.validation, outcome);
+        return !confirmedAt || e.createdAt.getTime() < Date.parse(confirmedAt);
       };
       const receipt =
         e.track === "delivery" && e.toStatus === "delivered"

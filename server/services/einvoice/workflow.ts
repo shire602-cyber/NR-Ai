@@ -91,6 +91,7 @@ import {
   deliveryFromLegacy,
   legacyFromProviderTracks,
   projectEInvoiceLegacyStatus,
+  isUnregisteredProvider,
   NEW_DOCUMENT_REQUIRED_CODES,
   reportingFromEvidence,
   storedReportingEvidence,
@@ -1684,6 +1685,11 @@ async function deferQueuedSubmission(candidate: EInvoiceDocument, now: Date) {
         await stopQueuedSubmission(tx, invoice, "EINVOICE_PROVIDER_NOT_CONFIGURED", now, ambiguous);
         return;
       }
+    } else if (isUnregisteredProvider(doc.provider)) {
+      // The provider is no longer in the build: nothing can send this, so stop it for follow-up.
+      const ambiguous = !!doc.submitClaimedAt || AMBIGUOUS_CODES.has(doc.lastErrorCode ?? "");
+      await stopQueuedSubmission(tx, invoice, "EINVOICE_PROVIDER_NOT_CONFIGURED", now, ambiguous);
+      return;
     }
     await upsertEInvoiceDocument(
       invoice.companyId,

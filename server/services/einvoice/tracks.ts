@@ -90,6 +90,14 @@ export function reportingEvidenceAt(
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString() === iso ? observedAt : null;
 }
 
+/**
+ * A provider with no registered module (one removed from the build, never mock/http) can still
+ * own rows. Read-side projections stay conservative for them: nothing is inferred as final.
+ */
+export function isUnregisteredProvider(provider: string | null | undefined): boolean {
+  return !!provider && provider !== "acube" && provider !== "mock" && provider !== "http";
+}
+
 /** A-Cube's "reported" is never inferred from the stored status alone. */
 export function storedReportingEvidence(
   doc:
@@ -99,7 +107,9 @@ export function storedReportingEvidence(
   provider = doc?.provider
 ): ReportingObservation | null {
   const status = doc?.reportingStatus;
-  return isReportingObservation(status) && !(provider === "acube" && status === "reported")
+  return isReportingObservation(status) &&
+    !(provider === "acube" && status === "reported") &&
+    (!isUnregisteredProvider(provider) || reportingEvidenceAt(doc?.validation, status))
     ? status
     : null;
 }
@@ -156,6 +166,7 @@ export function projectEInvoiceLegacyStatus<T extends string>(
   if (provider === "acube") {
     return observed === "accepted" ? "accepted" : "submitted";
   }
+  if (isUnregisteredProvider(provider) && observed === "delivery_success") return "submitted";
   if (stored === "cleared" && reportingStatus !== "reported") return "accepted";
   return stored;
 }

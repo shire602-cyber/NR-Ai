@@ -86,6 +86,21 @@ describe("customer e-invoice outcomes", () => {
     expect(customerEInvoiceStatus(invoice, { ...document, providerStatus: raw })).toBe(status);
   });
 
+  it.each(["delivery_success", "final_valid"])(
+    "never shows %s from a provider that is no longer registered as accepted or cleared",
+    (providerStatus) => {
+      const removed = {
+        ...document,
+        provider: "complyance",
+        providerStatus,
+        validation: { submission: { environment: "sandbox" } },
+      };
+      expect(customerEInvoiceStatus({ ...invoice, einvoiceProvider: "complyance" }, removed)).toBe(
+        "submitted"
+      );
+    }
+  );
+
   it("uses corroborating references only and falls back when one side is incomplete", () => {
     const accepted = { ...document, providerStatus: "accepted", deliveryStatus: null };
     expect(customerEInvoiceStatus(invoice, { ...accepted, provider: null })).toBe("accepted");

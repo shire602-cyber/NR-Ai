@@ -857,6 +857,119 @@ describe("Durable UAE e-invoice submission queue", () => {
     });
   });
 
+  /** A document left by a provider that is no longer registered (here "complyance"). */
+  async function seedRemovedProviderDocument(
+    args: Awaited<ReturnType<typeof readyInvoice>>,
+    fields: { status: string; attempts: number; queued?: boolean; claimed?: boolean }
+  ) {
+    await h.sql(
+      "UPDATE invoices SET einvoice_status = $2, einvoice_provider = 'complyance' WHERE id = $1",
+      [args.invoice.id, fields.queued ? "queued" : "failed"]
+    );
+    await h.sql(
+      `INSERT INTO einvoice_documents
+         (company_id, invoice_id, status, provider, attempts, delivery_status, last_error_code,
+          next_retry_at, submit_claimed_at, validation)
+       VALUES ($1, $2, $3, 'complyance', $4, $5, $6, $7, $8, $9::jsonb)`,
+      [
+        args.company.id,
+        args.invoice.id,
+        fields.status,
+        fields.attempts,
+        fields.queued ? "queued" : "delivery_failed",
+        fields.queued ? null : "COMPLYANCE_RATE_LIMITED",
+        fields.queued ? new Date(Date.now() - 60_000) : null,
+        fields.claimed ? new Date(Date.now() - 3_600_000) : null,
+        {
+          submission: {
+            environment: "sandbox",
+            operationId: "00000000-0000-4000-8000-000000000001",
+            scope: "fixture-removed",
+            providerAttempted: fields.attempts > 0,
+          },
+        },
+      ]
+    );
+  }
+
+  it("keeps an exhausted attempt of a removed provider from being replaced by another provider", async () => {
+    const args = await readyInvoice();
+    await selectAcube(args.tenant);
+    await seedRemovedProviderDocument(args, { status: "failed", attempts: 3 });
+    const { enqueueEInvoiceSubmission } = await import("../../server/services/einvoice/workflow");
+    let replacementAttempts = 0;
+    const replacement = fakeProvider({
+      name: "acube",
+      environment: "sandbox",
+      requiresLegalEntity: true,
+      getSubmissionScope: async () => "fixture-replacement",
+      submit: async () => {
+        replacementAttempts++;
+        return { providerMessageId: "unexpected", status: "submitted" };
+      },
+    });
+    for (const endpoint of ["submit", "resubmit"]) {
+      const response = await args.tenant.as.post(
+        `/api/invoices/${args.invoice.id}/einvoice/${endpoint}`,
+        {}
+      );
+      expect(response.status, response.text).toBe(409);
+      expect(response.body.code).toBe("EINVOICE_RETRY_PROVIDER_CHANGED");
+    }
+    const direct = await enqueueEInvoiceSubmission({
+      ...args,
+      provider: replacement,
+      regenerate: true,
+    });
+    expect(direct).toMatchObject({
+      ok: false,
+      status: 409,
+      code: "EINVOICE_RETRY_PROVIDER_CHANGED",
+    });
+    expect(replacementAttempts).toBe(0);
+    expect(await storedDocument(args.invoice.id)).toMatchObject({
+      attempts: 3,
+      next_retry_at: null,
+      provider_message_id: null,
+    });
+  });
+
+  it("stops a queued document of a removed provider on the next retry pass", async () => {
+    const args = await readyInvoice();
+    await selectAcube(args.tenant);
+    await seedRemovedProviderDocument(args, { status: "generated", attempts: 0, queued: true });
+    const { runEInvoiceRetries } = await import("../../server/services/einvoice/workflow");
+    const result = await runEInvoiceRetries(new Date(), () => {
+      throw new Error("The removed provider is not configured");
+    });
+    expect(result).toEqual({ attempted: 0, submitted: 0 });
+    expect(await storedDocument(args.invoice.id)).toMatchObject({
+      status: "failed",
+      next_retry_at: null,
+      last_error_code: "EINVOICE_PROVIDER_NOT_CONFIGURED",
+    });
+  });
+
+  it("holds a claimed queued document of a removed provider for linking, not for resending", async () => {
+    const args = await readyInvoice();
+    await selectAcube(args.tenant);
+    await seedRemovedProviderDocument(args, {
+      status: "generated",
+      attempts: 1,
+      queued: true,
+      claimed: true,
+    });
+    const { runEInvoiceRetries } = await import("../../server/services/einvoice/workflow");
+    await runEInvoiceRetries(new Date(), () => {
+      throw new Error("The removed provider is not configured");
+    });
+    expect(await storedDocument(args.invoice.id)).toMatchObject({
+      status: "submitted",
+      next_retry_at: null,
+      delivery_status: "needs_link",
+    });
+  });
+
   it("stops an unused queue entry when the accounting document is voided", async () => {
     const args = await readyInvoice();
     const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
