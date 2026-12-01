@@ -464,8 +464,7 @@ export function registerInvoiceRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const invoice = await findInvoiceForUser(userOf(req), req.params.id);
-      if (!invoice)
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const lines = await storage.getInvoiceLinesByInvoiceId(invoice.id);
       const s = await invoiceSettlement(db, invoice.id);
       const totalFils = toFils(invoice.total, { rounding: "halfUp" });
@@ -624,8 +623,7 @@ export function registerInvoiceRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const invoice = await findInvoiceForUser(userOf(req), req.params.id);
-      if (!invoice)
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       if (!isIssuedStatus(invoice.status)) {
         return res.status(400).json({ message: "No draft entries to post", code: "NOT_ISSUED" });
       }
@@ -644,8 +642,7 @@ export function registerInvoiceRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const userId = userOf(req);
       const invoice = await findInvoiceForUser(userId, req.params.id);
-      if (!invoice)
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const body = validated<UpdateInvoiceInput>(req);
 
       if (invoice.status !== "draft") {
@@ -827,8 +824,7 @@ export function registerInvoiceRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const userId = userOf(req);
       const invoice = await findInvoiceForUser(userId, req.params.id);
-      if (!invoice)
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       if (invoice.status !== "draft") {
         // Issued tax invoices keep the five-year retention rule and are voided, never deleted.
         assertRetentionExpired(
@@ -879,8 +875,7 @@ export function registerInvoiceRoutes(app: Express) {
       const userId = userOf(req);
       const { status, reason } = req.body as z.output<typeof invoiceStatusSchema>;
       const invoice = await findInvoiceForUser(userId, req.params.id);
-      if (!invoice)
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const oldStatus = invoice.status;
 
       if (status === "paid" || status === "partial") {
@@ -989,8 +984,7 @@ export function registerInvoiceRoutes(app: Express) {
       const { companyId, invoiceId } = req.params;
       await assertCompanyAccess(req, companyId);
       const invoice = await storage.getInvoice(invoiceId, companyId);
-      if (!invoice)
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       res.json(markPaymentReversals(await storage.getInvoicePaymentsByInvoiceId(invoiceId)));
     })
   );
@@ -1007,8 +1001,7 @@ export function registerInvoiceRoutes(app: Express) {
       const body = validated<z.output<typeof invoicePaymentSchema>>(req);
       const paymentDate = body.date ? toDate(body.date) : toDate(todayDubai());
       const invoice = await storage.getInvoice(invoiceId, companyId);
-      if (!invoice)
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       await assertPeriodNotLocked(companyId, paymentDate);
       const amount = Number(fromFils(body.amount));
       const result = await recordInvoicePayment({
@@ -1064,8 +1057,7 @@ export function registerInvoiceRoutes(app: Express) {
       await assertCompanyAccess(req, companyId);
       const body = validated<z.output<typeof invoiceWriteOffSchema>>(req);
       const invoice = await storage.getInvoice(invoiceId, companyId);
-      if (!invoice)
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       await assertPeriodNotLocked(companyId, toDate(body.date));
       assertNotFutureDate(toDate(body.date));
       const result = await writeOffInvoice({
@@ -1108,8 +1100,7 @@ export function registerInvoiceRoutes(app: Express) {
       await assertCompanyAccess(req, companyId);
       const body = validated<z.output<typeof invoiceWriteOffReinstateSchema>>(req);
       const invoice = await storage.getInvoice(invoiceId, companyId);
-      if (!invoice)
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       await assertPeriodNotLocked(companyId, toDate(body.date));
       const result = await reinstateWriteOffs({
         companyId,
@@ -1334,9 +1325,8 @@ export function registerInvoiceRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const invoice = await findInvoiceForUser(userOf(req), req.params.id);
-      if (!invoice || invoice.invoiceType === "credit_note") {
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
-      }
+      if (!invoice || invoice.invoiceType === "credit_note")
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const lines = await storage.getInvoiceLinesByInvoiceId(invoice.id);
       const company = await storage.getCompany(invoice.companyId);
       if (!company)

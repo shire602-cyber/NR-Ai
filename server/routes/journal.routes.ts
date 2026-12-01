@@ -105,7 +105,7 @@ async function findJournalEntryForUser(
 
 async function requireEntry(req: Request): Promise<JournalEntry> {
   const entry = await findJournalEntryForUser(userIdOf(req), req.params.id);
-  if (!entry) throw new DomainError("ENTRY_NOT_FOUND", 404, undefined, "Journal entry not found");
+  if (!entry) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   return entry;
 }
 

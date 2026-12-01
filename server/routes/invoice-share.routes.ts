@@ -76,9 +76,7 @@ export function registerInvoiceShareRoutes(app: Express) {
       const userId = req.user!.id;
 
       const invoice = await findInvoiceForUser(userId, id);
-      if (!invoice) {
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
-      }
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       // W4-D (R16-04): a draft or cancelled document is never shared with a customer.
       if (invoice.status === "draft" || invoice.status === "cancelled") {
         throw new DomainError(
@@ -108,9 +106,7 @@ export function registerInvoiceShareRoutes(app: Express) {
       const userId = req.user!.id;
 
       const invoice = await findInvoiceForUser(userId, id);
-      if (!invoice) {
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
-      }
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
 
       const lines = await storage.getInvoiceLinesByInvoiceId(id);
       const company = await storage.getCompany(invoice.companyId);
@@ -303,9 +299,7 @@ export function registerInvoiceShareRoutes(app: Express) {
       }
 
       const invoice = await storage.getInvoice(invoiceId, companyId);
-      if (!invoice) {
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
-      }
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
 
       // A draft is not a tax invoice and a cancelled/void one is no longer live: never e-mail
       // either to a customer as if it were final.
@@ -388,9 +382,7 @@ export function registerInvoiceShareRoutes(app: Express) {
       }
 
       const invoice = await storage.getInvoice(invoiceId, companyId);
-      if (!invoice) {
-        return res.status(404).json({ message: "Invoice not found", code: "INVOICE_NOT_FOUND" });
-      }
+      if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
 
       // W4-D (R16-03): only issued, unpaid invoices are chased.
       if (
