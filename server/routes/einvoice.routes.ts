@@ -180,11 +180,17 @@ function providerForSubmission(
   return activeProvider(company.id, submissionProviderPin(invoice, doc));
 }
 
+function genericNotFound() {
+  return new DomainError("NOT_FOUND", 404, undefined, "Not found");
+}
+
 async function loadInvoiceAndCompany(
   req: Request
 ): Promise<{ invoice: Invoice; company: Company }> {
+  // Missing and unreachable invoices answer the same generic body the central resolver gives a
+  // missing id, so a bypass actor cannot tell the two apart (T-198).
   const invoice = await findInvoiceForUser(userOf(req), req.params.id);
-  if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
+  if (!invoice) throw genericNotFound();
   try {
     // NOT_FOUND mapping below is defence in depth: findInvoiceForUser already checks hasCompanyAccess.
     await assertScopedCompanyPermission(req.user, invoice.companyId, "reports.read");
@@ -193,12 +199,12 @@ async function loadInvoiceAndCompany(
       err instanceof DomainError &&
       (err.code === "COMPANY_ACCESS_DENIED" || err.code === "NOT_FOUND")
     ) {
-      throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
+      throw genericNotFound();
     }
     throw err;
   }
   const company = await storage.getCompany(invoice.companyId);
-  if (!company) throw new DomainError("COMPANY_NOT_FOUND", 404, undefined, "Company not found");
+  if (!company) throw genericNotFound();
   return { invoice, company };
 }
 
@@ -211,12 +217,7 @@ function requireInvoiceEInvoiceAccess(permission?: Permission) {
   return asyncHandler(async (req: Request, _res: Response, next: NextFunction) => {
     // The central policy skips this family for bypass actors and answers a missing invoice with
     // the generic NOT_FOUND body; an unreachable existing invoice must answer the same.
-    const { company } = await loadInvoiceAndCompany(req).catch((err) => {
-      if (err instanceof DomainError && err.statusCode === 404) {
-        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
-      }
-      throw err;
-    });
+    const { company } = await loadInvoiceAndCompany(req);
     if (permission) await assertScopedCompanyPermission(req.user, company.id, permission);
     next();
   });
@@ -462,7 +463,7 @@ export function registerEInvoiceRoutes(app: Express) {
       const { invoice: owned, company } = await loadInvoiceAndCompany(req);
       const pre = await db.transaction(async (tx) => {
         const invoice = await lockEInvoiceInvoice(company.id, owned.id, tx);
-        if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404);
+        if (!invoice) throw genericNotFound();
         const prior = await getEInvoiceDocument(company.id, invoice.id, tx);
         if (
           ["queued", "submitted", "accepted", "cleared"].includes(invoice.einvoiceStatus ?? "") ||
@@ -1066,7 +1067,7 @@ export function registerEInvoiceRoutes(app: Express) {
       const contactId = body.contactId ?? null;
       await db.transaction(async (tx) => {
         const invoice = await lockEInvoiceInvoice(company.id, owned.id, tx);
-        if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404);
+        if (!invoice) throw genericNotFound();
         const doc = await getEInvoiceDocument(company.id, invoice.id, tx);
         if (!canRemediateCashSaleBuyer(invoice, doc)) {
           throw new DomainError("EINVOICE_BUYER_CHANGE_UNAVAILABLE", 409);
