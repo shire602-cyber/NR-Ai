@@ -363,6 +363,7 @@
   "forms.serverErrors.VAT_RETURN_NOT_SUBMITTED": "سجّل تقديم الإقرار عبر إمارات تاكس قبل تسجيل الدفع أو الاسترداد.",
   "forms.serverErrors.VAT_RETURN_NOTHING_TO_SETTLE": "لا يوجد في هذا الإقرار مبلغ للدفع أو الاسترداد.",
   "forms.errors.depreciationMonthNotEnded": "هذا الشهر لم ينتهِ بعد. اختر شهرًا انتهى.",
+  "forms.errors.downloadFailed": "فشل التنزيل",
   "forms.serverErrors.DEPRECIATION_PERIOD_NOT_ENDED": "هذا الشهر لم ينتهِ بعد: يُؤرَّخ الإهلاك بآخر يوم في الشهر ولا يكون بتاريخ مستقبلي أبدًا.",
   "forms.serverErrors.DISPOSAL_BEFORE_DEPRECIATION": "يوجد إهلاك مسجَّل بعد تاريخ الاستبعاد هذا. استبعد الأصل في تاريخ آخر إهلاك أو بعده.",
   "forms.serverErrors.CONTROL_ACCOUNT_LOCKED": "هذا حساب نظام أو حساب مراقبة. لا يمكن تغيير رمزه أو نوعه أو نوعه الفرعي أو إعدادات ضريبة القيمة المضافة فيه، ليبقى الدفتر الفرعي مطابقًا لدفتر الأستاذ العام. أنشئ حسابًا جديدًا بدلًا من ذلك.",

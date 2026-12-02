@@ -536,7 +536,10 @@ export const CATEGORISATION_REASON_TEMPLATES: readonly CopyTemplate[] = [
     "Matched rule: {pattern} (applied {applied} times, {accepted} accepted)"
   ),
   T("categorise.operator.notConfigured", "OpenAI not configured — manual categorization required"),
-  T("categorise.operator.error", "AI classification error: {error}"),
+  T("categorise.operator.error", "AI classification failed. It will be retried on the next scan."),
+  // Rows stored before T-220 carry the provider's error text; map them to an operator key so the
+  // client hides them (categorisationReason returns null for categorise.operator.*).
+  T("categorise.operator.errorLegacy", "AI classification error: {error}"),
 ];
 
 const categoriseByKey = new Map(CATEGORISATION_REASON_TEMPLATES.map((t) => [t.key, t]));
@@ -615,12 +618,31 @@ export const VALUE_OPS_TEMPLATES: readonly CopyTemplate[] = [
     "Inspect recent posted journals and reverse or correct the unbalanced entry before close."
   ),
   T("valueOps.pack.vatCalc", "VAT return calculation"),
-  T("valueOps.pack.vatCalcDetail", "{status} return for {from} to {to}"),
+  T(
+    "valueOps.pack.vatCalcDetail",
+    "{status} return for {from} to {to}; output VAT AED {output}, input VAT AED {input}, net VAT AED {net} (current books)"
+  ),
+  T(
+    "valueOps.pack.vatCalcUnavailable",
+    "{status} return for {from} to {to}; VAT figures are incomplete or not available (issue {code})"
+  ),
+  T(
+    "valueOps.pack.vatDiffers",
+    "current books give net VAT AED {engine} but the stored return shows AED {stored}"
+  ),
   T("valueOps.pack.noVat", "No VAT return exists for this client"),
   T("valueOps.pack.sales", "Sales invoice evidence"),
-  T("valueOps.pack.salesDetail", "AED {amount} output VAT represented"),
+  T("valueOps.pack.salesDetail", "AED {amount} output VAT for {from} to {to} (current books)"),
+  T(
+    "valueOps.pack.salesUnavailable",
+    "Output VAT for {from} to {to} is incomplete or not available (issue {code})"
+  ),
   T("valueOps.pack.expense", "Expense receipt evidence"),
-  T("valueOps.pack.expenseDetail", "AED {amount} input VAT represented"),
+  T("valueOps.pack.expenseDetail", "AED {amount} input VAT for {from} to {to} (current books)"),
+  T(
+    "valueOps.pack.expenseUnavailable",
+    "Input VAT for {from} to {to} is incomplete or not available (issue {code})"
+  ),
   T("valueOps.pack.bank", "Bank statement support"),
   T("valueOps.pack.bankDetail", "Bank statement documents in the client vault"),
   T("valueOps.pack.trn", "TRN/tax certificate"),
@@ -1632,4 +1654,42 @@ export function localizeReportDeliveryText(
   }
   const whole = describeReportDeliveryText(text);
   return whole ? renderDescriptor(whole.key, whole.params, text, catalog) : text;
+}
+
+/**
+ * T-268: the bulk VAT reminder email (subject and body) by the client company's locale.
+ * Any locale other than "ar" gets English. `dueDate` is already formatted for that locale.
+ */
+export function vatReminderEmailCopy(
+  locale: string | null | undefined,
+  { companyName, dueDate }: { companyName: string; dueDate: string }
+): { subject: string; body: string } {
+  if (locale === "ar") {
+    return {
+      subject: `تذكير بإقرار ضريبة القيمة المضافة — الاستحقاق ${dueDate}`,
+      body: [
+        `السادة ${companyName} المحترمين،`,
+        "",
+        `نذكّركم بأن موعد تقديم إقرار ضريبة القيمة المضافة هو ${dueDate}. يرجى تزويد فريقنا بجميع المستندات المطلوبة في أقرب وقت.`,
+        "",
+        "إذا كان لديكم أي استفسار، فلا تترددوا في التواصل معنا.",
+        "",
+        "مع خالص التحية،",
+        "فريق NR للمحاسبة",
+      ].join("\n"),
+    };
+  }
+  return {
+    subject: `VAT Return Reminder — Due ${dueDate}`,
+    body: [
+      `Dear ${companyName},`,
+      "",
+      `This is a reminder that your VAT return is due on ${dueDate}. Please ensure all documents are submitted to our team promptly.`,
+      "",
+      "If you have any questions, please do not hesitate to contact us.",
+      "",
+      "Kind regards,",
+      "NR Accounting Team",
+    ].join("\n"),
+  };
 }

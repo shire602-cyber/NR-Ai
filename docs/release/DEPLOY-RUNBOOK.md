@@ -548,11 +548,11 @@ guards the record and fails if a root `railway.json` or `railway.toml` reappears
 | Pre-deploy command  | `node dist/migrate.js`                    | `node dist/migrate.js` | Settings > Deploy  |
 | Start command       | `node --enable-source-maps dist/index.js` | same                   | Settings > Deploy  |
 | Healthcheck path    | `/health/ready`                           | `/health/ready`        | Settings > Deploy  |
-| Healthcheck timeout | 300 s                                     | 300 s                  | Settings > Deploy  |
+| Healthcheck timeout | 120 s                                     | 120 s                  | Settings > Deploy  |
 | Restart policy      | On Failure, 10 retries                    | On Failure, 10 retries | Settings > Deploy  |
 | Serverless (sleep)  | Off                                       | On                     | Settings > Deploy  |
 
-The healthcheck path is `/health/ready` because it pings the database: a deploy whose database is unreachable never takes traffic. `/health/live` stays the liveness probe for external monitoring.
+The healthcheck path is `/health/ready` because it returns 503 when the database fails, and when a configured Redis throttle store fails: an unready service is held back (a new deploy never takes traffic and the previous one keeps serving) instead of answering 503s silently. The 120 s timeout lets a boot with a slow database still pass. `/health/live` stays the liveness probe for external monitoring. Railway does not read `deploy/railway-service-settings.json`: the owner must set the dashboard healthcheck path and timeout to match it (Settings > Deploy); this is not done by this change. `tests/unit/railway-healthcheck.test.ts` (T-233) keeps the record on `/health/ready`.
 
 ### One-time cutover from railway.json (2026-11)
 

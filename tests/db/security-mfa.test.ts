@@ -179,6 +179,96 @@ describe("W5-E MFA login", () => {
   });
 });
 
+describe("T-249 MFA code guessing lockout on session-authenticated routes", () => {
+  it("[T-249] recovery-codes: 5 wrong codes then 429 ACCOUNT_LOCKED, even for the correct TOTP", async () => {
+    const t = await h.createTenant({ name: "MfaRecLock" });
+    const base = Date.now();
+    const { secret } = await enrol(t, base);
+    for (let i = 0; i < 5; i++) {
+      const bad = await t.as.post("/api/auth/mfa/recovery-codes", { code: "000000" });
+      expect(bad.status, bad.text).toBe(400);
+    }
+    const locked = await t.as.post("/api/auth/mfa/recovery-codes", {
+      code: codeAt(secret, base, 1),
+    });
+    expect(locked.status, locked.text).toBe(429);
+    expect(locked.body.code).toBe("ACCOUNT_LOCKED");
+    expect(locked.headers.get("retry-after")).toBeTruthy();
+  });
+
+  it("[T-249] disable: 5 wrong passwords then 429 ACCOUNT_LOCKED, even for the right password and TOTP", async () => {
+    const t = await h.createTenant({ name: "MfaDisLock" });
+    const base = Date.now();
+    const { secret } = await enrol(t, base);
+    for (let i = 0; i < 5; i++) {
+      const bad = await t.as.post("/api/auth/mfa/disable", {
+        password: "wrong-password",
+        code: "000000",
+      });
+      expect(bad.status, bad.text).toBe(400);
+      expect(bad.body.code).toBe("CURRENT_PASSWORD_INVALID");
+    }
+    const locked = await t.as.post("/api/auth/mfa/disable", {
+      password: t.password,
+      code: codeAt(secret, base, 1),
+    });
+    expect(locked.status, locked.text).toBe(429);
+    expect(locked.body.code).toBe("ACCOUNT_LOCKED");
+    expect(locked.headers.get("retry-after")).toBeTruthy();
+    const [row] = await h.sql(`SELECT mfa_enabled FROM users WHERE id = $1`, [t.user.id]);
+    expect(row.mfa_enabled).toBe(true);
+  });
+
+  it("[T-255] disable: a valid step-up does not reset the wrong-password budget", async () => {
+    const t = await h.createTenant({ name: "MfaDisPwBudget" });
+    const base = Date.now();
+    const { secret } = await enrol(t, base);
+    const wrong = () =>
+      t.as.post("/api/auth/mfa/disable", { password: "wrong-password", code: "000000" });
+    for (let i = 0; i < 4; i++) {
+      const bad = await wrong();
+      expect(bad.status, bad.text).toBe(400);
+    }
+    // The attacker holds the second factor: a valid step-up resets the mfa budget only.
+    const stepUp = await t.as.post("/api/auth/mfa/step-up", { code: codeAt(secret, base, 1) });
+    expect(stepUp.status, stepUp.text).toBe(200);
+    const fifth = await wrong();
+    expect(fifth.status, fifth.text).toBe(400);
+    const locked = await wrong();
+    expect(locked.status, locked.text).toBe(429);
+    expect(locked.body.code).toBe("ACCOUNT_LOCKED");
+    expect(locked.headers.get("retry-after")).toBeTruthy();
+  });
+
+  it("[T-255] disable and recovery-codes failures write auth.mfa_challenge_failed", async () => {
+    const t = await h.createTenant({ name: "MfaFailAudit" });
+    await enrol(t, Date.now());
+    const failedCount = async () =>
+      (
+        await h.sql(
+          `SELECT count(*)::int AS n FROM audit_logs WHERE user_id = $1 AND action = 'auth.mfa_challenge_failed'`,
+          [t.user.id]
+        )
+      )[0].n as number;
+    expect(await failedCount()).toBe(0);
+    const pw = await t.as.post("/api/auth/mfa/disable", {
+      password: "wrong-password",
+      code: "000000",
+    });
+    expect(pw.status).toBe(400);
+    expect(await failedCount()).toBe(1);
+    const code = await t.as.post("/api/auth/mfa/disable", {
+      password: t.password,
+      code: "000000",
+    });
+    expect(code.status).toBe(400);
+    expect(await failedCount()).toBe(2);
+    const rec = await t.as.post("/api/auth/mfa/recovery-codes", { code: "000000" });
+    expect(rec.status).toBe(400);
+    expect(await failedCount()).toBe(3);
+  });
+});
+
 describe("W5-E company MFA policy and step-up", () => {
   it("[R01-11] policy 'all' blocks an un-enrolled member on that company; the owner must enrol first", async () => {
     const owner = await h.createTenant({ name: "PolicyOwner" });

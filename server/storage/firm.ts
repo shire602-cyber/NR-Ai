@@ -47,7 +47,7 @@ import {
   type Subscription,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, ne, or } from "drizzle-orm";
 import { ComplianceStorage } from "./compliance";
 
 export class FirmStorage extends ComplianceStorage {
@@ -91,13 +91,55 @@ export class FirmStorage extends ComplianceStorage {
     return row;
   }
 
-  /** Dedup keys already stored for a company (for the in-batch duplicate check). */
+  /**
+   * Dedup keys for a company: hashes of documents that processed, were skipped or are still
+   * pending. A document whose OCR failed (ocr_status 'error') does not block a new copy.
+   */
   async getEmailIntakeHashesForCompany(companyId: string): Promise<string[]> {
     const rows = await db
       .select({ sha256: emailIntakeDocuments.sha256 })
       .from(emailIntakeDocuments)
-      .where(eq(emailIntakeDocuments.companyId, companyId));
+      .where(
+        and(
+          eq(emailIntakeDocuments.companyId, companyId),
+          ne(emailIntakeDocuments.ocrStatus, "error")
+        )
+      );
     return rows.map((r: { sha256: string }) => r.sha256);
+  }
+
+  /** [sha256, row id] of the company's documents whose OCR failed (retryable on re-send). */
+  async getFailedEmailIntakeDocumentIds(companyId: string): Promise<Array<[string, string]>> {
+    const rows = await db
+      .select({ sha256: emailIntakeDocuments.sha256, id: emailIntakeDocuments.id })
+      .from(emailIntakeDocuments)
+      .where(
+        and(
+          eq(emailIntakeDocuments.companyId, companyId),
+          eq(emailIntakeDocuments.ocrStatus, "error")
+        )
+      );
+    return rows.map((r: { sha256: string; id: string }) => [r.sha256, r.id]);
+  }
+
+  /** Reset a failed document to pending and attach it to the new message (company-scoped). */
+  async resetEmailIntakeDocumentForRetry(
+    id: string,
+    companyId: string,
+    patch: Pick<EmailIntakeDocument, "messageId" | "filename" | "mimeType" | "byteSize" | "docKind">
+  ): Promise<boolean> {
+    const rows = await db
+      .update(emailIntakeDocuments)
+      .set({ ...patch, ocrStatus: "pending", receiptId: null })
+      .where(
+        and(
+          eq(emailIntakeDocuments.id, id),
+          eq(emailIntakeDocuments.companyId, companyId),
+          eq(emailIntakeDocuments.ocrStatus, "error")
+        )
+      )
+      .returning({ id: emailIntakeDocuments.id });
+    return rows.length > 0;
   }
 
   async createEmailIntakeDocument(data: InsertEmailIntakeDocument): Promise<EmailIntakeDocument> {

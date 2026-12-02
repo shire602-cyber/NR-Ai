@@ -1000,10 +1000,13 @@ export async function onGoodsReceived(
               a: number,
               f: string,
               t: string,
-              d?: string
+              d?: string,
+              o?: { tx?: unknown }
             ) => Promise<{ convertedFils: number }>
           >("fx.convert");
-        valueFils = (await convert(event.companyId, valueFils, currency, "AED", date))
+        // Read the rate on the receipt's transaction: the pool read self-deadlocks at
+        // DB_POOL_MAX=1 and exhausts the pool under load (T-261).
+        valueFils = (await convert(event.companyId, valueFils, currency, "AED", date, { tx }))
           .convertedFils;
       }
       const r = await stockIn(tx, p.id, stockQty, valueFils, {

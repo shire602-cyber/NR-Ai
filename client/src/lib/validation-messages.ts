@@ -331,7 +331,7 @@ export async function failedResponseMessage(
  */
 export async function failedDownloadMessage(response: Response): Promise<string> {
   const body: unknown = await response.json().catch(() => undefined);
-  return failedResponseMessage(response.status, body, translateNow("toasts.downloadFailed"));
+  return failedResponseMessage(response.status, body, translateNow("forms.errors.downloadFailed"));
 }
 
 /**
