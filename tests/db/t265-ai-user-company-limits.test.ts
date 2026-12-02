@@ -58,10 +58,11 @@ describe("T-265 listCompanyLimitsForUser", () => {
     const owner = await h.createTenant({ name: "T265NrOwner", firmRole: "firm_owner" });
     const client = await owner.as.post("/api/firm/clients", { name: "T265 NR Client" });
     expect(client.status, client.text).toBe(201);
-    await owner.as.post(`/api/firm/clients/${client.body.id}/assign-staff`, {
+    const assigned = await owner.as.post(`/api/firm/clients/${client.body.id}/assign-staff`, {
       staffUserId: staff.user.id,
       action: "assign",
     });
+    expect([200, 201], assigned.text).toContain(assigned.status);
 
     // An external practice's grant membership counts only while its link is in force.
     const other = await h.createTenant({ name: "T265Other" });
@@ -115,7 +116,10 @@ describe("T-265 listCompanyLimitsForUser", () => {
          VALUES ($1, $2, 'chat', 'openai', 'gpt-4o-mini', 100, 50, 0)`,
         [a.company.id, a.user.id]
       );
-      await expect(assertAiQuota(null, a.user.id)).rejects.toBeInstanceOf(AiQuotaExceededError);
+      const err = await assertAiQuota(null, a.user.id).catch((e) => e);
+      expect(err).toBeInstanceOf(AiQuotaExceededError);
+      // T-283: the message names the company to switch away from.
+      expect(err.message).toContain("T265Cap");
     } finally {
       setUsageStore(null);
     }
