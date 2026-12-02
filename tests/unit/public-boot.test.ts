@@ -87,7 +87,7 @@ describe("D1b route-scoped catalogs", () => {
   });
 
   const PUBLIC_PAGES: [string, () => Promise<{ default: () => unknown }>][] = [
-    ["/", () => import("../../client/src/pages/MuhasibLanding")],
+    ["/", () => import("../../client/src/components/marketing/phase/PhaseSite")],
     ["/pricing", () => import("../../client/src/pages/Pricing")],
     ["/services", () => import("../../client/src/pages/Services")],
     ["/demo", () => import("../../client/src/pages/DemoWorkspace")],

@@ -290,7 +290,8 @@ describe("X6b firm sign-up is not public", () => {
         return [];
       }
     };
-    const { default: Landing } = await import("../../client/src/pages/MuhasibLanding");
+    const { default: Landing } =
+      await import("../../client/src/components/marketing/phase/PhaseSite");
     await act(async () => {
       root.render(createElement(Landing));
     });
