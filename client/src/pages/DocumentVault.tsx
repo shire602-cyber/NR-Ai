@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/table";
 import { freshChunkUrl } from "@/lib/dialogChunk";
 import { formatMessage, useTranslation } from "@/lib/i18n";
+import { failedResponseMessage } from "@/lib/validation-messages";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { ApiRequestNotSentError, apiRequest, queryClient } from "@/lib/queryClient";
@@ -179,7 +180,15 @@ export default function DocumentVault() {
         credentials: "include",
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
+      if (!res.ok) {
+        throw new Error(
+          await failedResponseMessage(
+            res.status,
+            body,
+            body.message || t["pageLabels.uploadFailedRetry"]
+          )
+        );
+      }
       return body;
     },
     onSuccess: async () => {
