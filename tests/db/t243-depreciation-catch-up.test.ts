@@ -4,7 +4,9 @@
  *
  *  1. an asset active since August with no schedule rows gets Aug, Sep and Oct; a rerun posts nothing
  *  2. October locked, then unlocked after November ended: Oct then Nov, dated at month end
- *  3. a locked September posts nothing and reports period_locked; after the unlock Sep..Nov post
+ *  3. a closed ("through") September is skipped and reported (period_locked); Oct and Nov post
+ *  7-10. land/fully depreciated assets never block; closed months are skipped per asset and the
+ *        open months after them post; a rerun never double-charges
  *  4. a declining-balance asset's catch-up equals month-by-month runs
  *  5. an old purchase date is not back-charged before the created_at month; the 12-month cap holds
  *  6. an asset disposed mid-gap is not charged after disposal
@@ -81,7 +83,8 @@ async function job(t: Tenant, today: string) {
 
 async function lockMonth(t: Tenant, periodEnd: string) {
   await h.sql(
-    `INSERT INTO month_end_close (company_id, period_end, status) VALUES ($1, $2, 'locked')`,
+    `INSERT INTO month_end_close (company_id, period_end, status, lock_scope)
+     VALUES ($1, $2, 'locked', 'through')`,
     [t.company.id, periodEnd]
   );
 }
@@ -166,7 +169,7 @@ describe("T-243 the monthly depreciation job catches up", () => {
     ]);
   });
 
-  it("[T-243-3] a locked September posts nothing and stops that company; an unlock resumes", async () => {
+  it("[T-243-3] a closed September is skipped and reported; Oct and Nov still post; no retro charge", async () => {
     const t = await tenant("T243Three");
     const other = await tenant("T243ThreeOther");
     const id = await asset(t, { purchaseDate: "2026-09-01" }, "2026-09-03 10:00:00");
@@ -181,22 +184,48 @@ describe("T-243 the monthly depreciation job catches up", () => {
     });
     expect(runs.find((r) => r.companyId === t.company.id)).toMatchObject({
       status: "period_locked",
-      posted: 0,
+      posted: 2,
+      months: ["2026-10", "2026-11"],
       lockedMonth: "2026-09",
+      skippedLockedMonths: [{ assetId: id, months: ["2026-09"] }],
     });
-    // The other company carries on.
+    // The other company posts all three months.
     expect(runs.find((r) => r.companyId === other.company.id)).toMatchObject({
       status: "posted",
       months: ["2026-09", "2026-10", "2026-11"],
     });
-    expect(await schedule(id)).toEqual([]);
+    expect((await schedule(id)).map((r) => r.ym)).toEqual(["2026-10", "2026-11"]);
     expect(await schedule(otherId)).toHaveLength(3);
+    // An unlock does not back-post September (it is before the latest row): it is for hand entry.
     await unlock(t);
-    expect(await job(t, "2026-12-02")).toMatchObject({
-      status: "posted",
-      months: ["2026-09", "2026-10", "2026-11"],
+    expect(await job(t, "2026-12-02")).toMatchObject({ status: "nothing_due", posted: 0 });
+    expect(await schedule(id)).toHaveLength(2);
+  });
+
+  it("[T-243-9] rows to August, a through lock to September: October is charged, no double on rerun", async () => {
+    const t = await tenant("T243Nine");
+    const id = await asset(t, { purchaseDate: "2026-08-01" }, "2026-08-05 10:00:00");
+    expect((await job(t, "2026-09-05")).months).toEqual(["2026-08"]);
+    await lockMonth(t, "2026-09-30");
+    const run = await job(t, "2026-11-18");
+    expect(run).toMatchObject({
+      status: "period_locked",
+      months: ["2026-10"],
+      skippedLockedMonths: [{ assetId: id, months: ["2026-09"] }],
     });
-    expect((await schedule(id)).map((r) => r.ym)).toEqual(["2026-09", "2026-10", "2026-11"]);
+    expect((await schedule(id)).map((r) => r.ym)).toEqual(["2026-08", "2026-10"]);
+    expect(await job(t, "2026-11-18")).toMatchObject({ status: "nothing_due", posted: 0 });
+    expect(await schedule(id)).toHaveLength(2);
+  });
+
+  it("[T-243-10] an asset first charged after Sep and Oct were closed starts at the first open month", async () => {
+    const t = await tenant("T243Ten");
+    const id = await asset(t, { purchaseDate: "2026-08-01" }, "2026-08-05 10:00:00");
+    await lockMonth(t, "2026-10-31");
+    const run = await job(t, "2026-12-02");
+    expect(run).toMatchObject({ posted: 1, months: ["2026-11"], status: "period_locked" });
+    expect((await schedule(id)).map((r) => r.ym)).toEqual(["2026-11"]);
+    expect(await job(t, "2026-12-02")).toMatchObject({ posted: 0 });
   });
 
   it("[T-243-4] a declining-balance catch-up equals month-by-month runs", async () => {
@@ -294,7 +323,7 @@ describe("T-243 the monthly depreciation job catches up", () => {
     expect(await schedule(full)).toEqual([]);
   });
 
-  it("[T-243-8] an asset with a gap in a locked month is held while the others post", async () => {
+  it("[T-243-8] closed months inside an asset's gap are skipped and reported; open months post", async () => {
     const t = await tenant("T243Eight");
     const gap = await asset(
       t,
@@ -314,21 +343,21 @@ describe("T-243 the monthly depreciation job catches up", () => {
     );
     await lockMonth(t, "2026-06-30");
     const run = await job(t, "2026-08-05");
-    expect(run).toMatchObject({ status: "period_locked", lockedMonth: "2026-06" });
+    // May and June are closed for the gap asset: skipped and reported, July still posts for both.
+    expect(run).toMatchObject({
+      status: "period_locked",
+      lockedMonth: "2026-05",
+      posted: 2,
+      months: ["2026-07"],
+      skippedLockedMonths: [{ assetId: gap, months: ["2026-05", "2026-06"] }],
+    });
     expect((await schedule(gap)).map((r) => r.ym)).toEqual([
       "2026-01",
       "2026-02",
       "2026-03",
       "2026-04",
-      "2026-05",
+      "2026-07",
     ]);
     expect((await schedule(fresh)).map((r) => r.ym)).toEqual(["2026-07"]);
-    await unlock(t);
-    expect(await job(t, "2026-08-05")).toMatchObject({
-      status: "posted",
-      months: ["2026-06", "2026-07"],
-    });
-    expect((await schedule(gap)).map((r) => r.ym)).toHaveLength(7);
-    expect(await schedule(fresh)).toHaveLength(1);
   });
 });

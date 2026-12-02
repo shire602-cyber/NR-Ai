@@ -10,8 +10,9 @@
  *   - never after disposal (only `active` assets are charged; a disposed asset is skipped);
  *   - one charge per asset and month (depreciation_schedules unique key + the kernel
  *     idempotency key), so a second run posts nothing;
- *   - a locked month stops that company at that month (period_locked, logged); the next daily run
- *     resumes there after an unlock, and other companies carry on.
+ *   - a locked month (a month lock, a "through" close or a closed fiscal year) is skipped per asset
+ *     and the open months after it are still charged; the skipped months are reported as
+ *     `skippedLockedMonths` (status period_locked) for an accountant to post by hand.
  * Catch-up window per asset (`catch-up-window.ts`): the month after its latest schedule row, else
  * the Dubai creation month (not before the purchase month); never more than 12 months back.
  *
@@ -50,6 +51,8 @@ export interface CompanyDepreciationRun {
   months: string[];
   /** The locked month (YYYY-MM) the company stopped at, if any. */
   lockedMonth?: string;
+  /** Locked months skipped per asset (period_locked); post these by hand if they are owed. */
+  skippedLockedMonths?: Array<{ assetId: string; months: string[] }>;
   error?: string;
 }
 
@@ -84,7 +87,12 @@ async function recordRun(run: CompanyDepreciationRun): Promise<void> {
       run.companyId,
       MONTHLY_DEPRECIATION_JOB,
       run.status === "failed" ? "failed" : "ok",
-      { depreciated: run.posted, months: run.months, lockedMonth: run.lockedMonth ?? null },
+      {
+        depreciated: run.posted,
+        months: run.months,
+        lockedMonth: run.lockedMonth ?? null,
+        skippedLockedMonths: run.skippedLockedMonths ?? [],
+      },
       run.error ?? null
     );
   } catch (err) {
@@ -163,7 +171,7 @@ export async function runMonthlyDepreciation(
              OR (NOT COALESCE(fa.needs_capitalization_je, false) AND EXISTS (
                   SELECT 1 FROM journal_entries je
                    WHERE je.company_id = fa.company_id AND je.source IN ('system', 'fixed_asset')
-                     AND je.source_id::text = fa.id::text AND je.status = 'posted')))
+                     AND je.source_id = fa.id AND je.status = 'posted')))
         AND ($1::uuid[] IS NULL OR fa.company_id = ANY($1::uuid[]))
       ORDER BY fa.company_id, fa.created_at, fa.id`,
     [opts.companyIds ?? null]
@@ -199,21 +207,24 @@ export async function runMonthlyDepreciation(
     }
     const run: CompanyDepreciationRun = { ...base, status: "nothing_due" };
     try {
-      // A locked month holds back only the assets whose window includes it (they stay blocked
-      // until an unlock, oldest-first being per asset); the others keep posting in later months.
-      const live = [...assets];
-      let held = 0;
+      // A locked month is skipped (never retried: a close covers every earlier date too) and the
+      // open months after it are charged. Skipped months are reported per asset so an
+      // accountant can post them by hand.
+      const skipped = new Map<string, string[]>();
       const first = Math.min(...assets.map((a) => a.start));
       for (let idx = first; idx <= lastEndedIdx; idx++) {
         const { year, month } = monthFromIndex(idx);
-        const due = live.filter((a) => a.start <= idx);
+        const due = assets.filter((a) => a.start <= idx);
         if (!due.length) continue;
         const periodEnd = depreciationPeriodEnd(year, month);
         if (await isPeriodLocked(companyId, periodEnd)) {
-          log.info({ companyId, periodEnd }, "depreciation period locked; assets held back");
+          log.info({ companyId, periodEnd }, "depreciation month locked; skipped");
           run.lockedMonth ??= periodEnd.slice(0, 7);
-          for (const a of due) live.splice(live.indexOf(a), 1);
-          held += due.length;
+          for (const a of due) {
+            const list = skipped.get(a.id) ?? [];
+            list.push(periodEnd.slice(0, 7));
+            skipped.set(a.id, list);
+          }
           continue;
         }
         const ids = new Set(due.map((a) => a.id));
@@ -223,7 +234,10 @@ export async function runMonthlyDepreciation(
         run.skipped += results.length - posted;
         if (posted) run.months.push(periodEnd.slice(0, 7));
       }
-      run.status = held ? "period_locked" : run.posted ? "posted" : "nothing_due";
+      if (skipped.size) {
+        run.skippedLockedMonths = [...skipped].map(([assetId, months]) => ({ assetId, months }));
+      }
+      run.status = skipped.size ? "period_locked" : run.posted ? "posted" : "nothing_due";
     } catch (err) {
       // One company's failure (a lock taken mid-run, a missing account) never stops the others.
       log.error({ companyId, err: (err as Error).message }, "monthly depreciation failed");
