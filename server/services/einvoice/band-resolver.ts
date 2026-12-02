@@ -41,7 +41,7 @@ export async function latestCtRevenue(companyId: string): Promise<number | null>
     `SELECT total_revenue FROM corporate_tax_returns
       WHERE company_id = $1 AND status IN ('computed', 'reviewed', 'filed', 'paid', 'amended')
         AND total_revenue > 0
-      ORDER BY tax_period_end DESC LIMIT 1`,
+      ORDER BY tax_period_end DESC, amendment_number DESC LIMIT 1`,
     [companyId]
   );
   return r.rows[0] ? Number(r.rows[0].total_revenue) : null;
