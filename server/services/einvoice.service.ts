@@ -44,6 +44,7 @@ import {
   emirateSubentity,
   isPintAeTrn,
   isUaeTin,
+  normalizedVatTrn,
   paymentTermsText,
   tinFromTrn,
   transactionTypeCode,
@@ -137,6 +138,10 @@ export interface EInvoiceOptions {
   paidAtIssue?: boolean;
   lineExtras?: EInvoiceLineExtra[];
   transactionFlags?: Partial<Record<TransactionFlag, boolean>>;
+  /** BTAE-01 Beneficiary ID, required with the free trade zone flag (ibr-007-ae). Free text. */
+  beneficiaryId?: string | null;
+  /** BTAE-14 Principal ID (a TRN), required with the disclosed agent flag (ibr-137-ae). */
+  principalId?: string | null;
 }
 
 type InvoiceLike = Invoice & {
@@ -571,6 +576,11 @@ export function generateEInvoiceXML(
     marginScheme: categories.includes("N"),
   };
 
+  const beneficiaryId = opts.beneficiaryId?.trim() || null;
+  const rawPrincipal = opts.principalId?.trim() || null;
+  // A valid principal TRN is written without spaces or dashes so ibr-176-ae compares like for like.
+  const principalId = rawPrincipal ? (normalizedVatTrn(rawPrincipal) ?? rawPrincipal) : null;
+
   const issueDate = formatDate(inv.date);
   const issueTime = opts.issueTime ?? calendarTimeKey(inv.date);
   const supplyDate = inv.supplyDate ? formatDate(inv.supplyDate) : null;
@@ -746,6 +756,25 @@ export function generateEInvoiceXML(
   const parties = [
     el("cac:AccountingSupplierParty", null, partyXml(seller, "seller")),
     el("cac:AccountingCustomerParty", null, partyXml(buyer, "buyer")),
+    // UBL 2.1 order after AccountingCustomerParty: BuyerCustomerParty, SellerSupplierParty, Delivery.
+    flags.freeTradeZone &&
+      beneficiaryId &&
+      el(
+        "cac:BuyerCustomerParty",
+        null,
+        el(
+          "cac:Party",
+          null,
+          el("cac:PartyIdentification", null, el("cbc:ID", null, beneficiaryId))
+        )
+      ),
+    flags.disclosedAgent &&
+      principalId &&
+      el(
+        "cac:SellerSupplierParty",
+        null,
+        el("cac:Party", null, el("cac:PartyIdentification", null, el("cbc:ID", null, principalId)))
+      ),
   ];
   // Exports (BTAE-02 XXXXXXX1) must state the deliver-to address (ibr-152-ae).
   const deliverTo =
@@ -1162,6 +1191,36 @@ export function validateForEInvoicing(
       "EINVOICE_BUYER_TRN_INVALID",
       "Buyer TRN must be 15 digits, start with 1 and end with 03 (ibr-132-ae)"
     );
+  }
+  const txFlags = options?.transactionFlags ?? {};
+  if (txFlags.freeTradeZone && !options?.beneficiaryId?.trim()) {
+    add(
+      "invoice.beneficiaryId",
+      "EINVOICE_BENEFICIARY_REQUIRED",
+      "A free trade zone supply needs the Beneficiary ID (BTAE-01, ibr-007-ae)"
+    );
+  }
+  if (txFlags.disclosedAgent) {
+    const principal = options?.principalId?.trim();
+    if (!principal) {
+      add(
+        "invoice.principalId",
+        "EINVOICE_PRINCIPAL_REQUIRED",
+        "A disclosed agent invoice needs the Principal ID (BTAE-14, ibr-137-ae)"
+      );
+    } else if (!normalizedVatTrn(principal)) {
+      add(
+        "invoice.principalId",
+        "EINVOICE_PRINCIPAL_INVALID",
+        "Principal ID must be a 15-digit TRN starting with 1 and ending with 03 (ibr-132-ae)"
+      );
+    } else if (normalizedVatTrn(principal) === normalizedVatTrn(supplierTrn)) {
+      add(
+        "invoice.principalId",
+        "EINVOICE_PRINCIPAL_SAME_AS_SELLER",
+        "Principal ID must differ from the seller VAT identifier (ibr-176-ae)"
+      );
+    }
   }
   if (!buyerTrn && !buyerEndpoint) {
     add(

@@ -1225,5 +1225,9 @@
   "serverErrors.PRACTICE_QUOTE_NOT_FOUND": "لم يتم العثور على طلب عرض السعر هذا.",
   "serverErrors.PRACTICE_QUOTE_STATE": "لا يمكن تنفيذ هذا الإجراء على طلب عرض السعر في حالته الحالية.",
   "serverErrors.PRACTICE_SALES_OWNER_INVALID": "اختر عضوًا نشطًا في الفريق كمسؤول عن المبيعات.",
-  "serverErrors.FIRM_NOT_FOUND": "لم يتم العثور على هذا المكتب."
+  "serverErrors.FIRM_NOT_FOUND": "لم يتم العثور على هذا المكتب.",
+  "serverErrors.EINVOICE_BENEFICIARY_REQUIRED": "يتطلب التوريد في المنطقة الحرة إدخال معرّف المستفيد.",
+  "serverErrors.EINVOICE_PRINCIPAL_REQUIRED": "تتطلب فاتورة الوكيل المعلن إدخال معرّف الأصيل.",
+  "serverErrors.EINVOICE_PRINCIPAL_INVALID": "يجب أن يكون معرّف الأصيل رقم تسجيل ضريبي من 15 رقمًا يبدأ بـ 1 وينتهي بـ 03.",
+  "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "يجب أن يختلف معرّف الأصيل عن رقم التسجيل الضريبي للبائع."
 }
