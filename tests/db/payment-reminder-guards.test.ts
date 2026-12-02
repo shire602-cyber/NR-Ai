@@ -2,7 +2,7 @@
  * Payment reminders go only to issued, open, opted-in invoices: a draft, a cancelled invoice or a
  * customer / invoice marked do-not-chase never gets an e-mail, and nothing is queued for them.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 import { dubaiToday } from "../helpers/dates";
 
@@ -36,6 +36,10 @@ async function reminderRows(to: string) {
 }
 
 describe("payment reminder guards", () => {
+  afterEach(() => {
+    delete process.env.RESEND_API_KEY; // a failing test must not leak the provider key
+  });
+
   it("refuses a reminder for a draft invoice", async () => {
     const t = await h.createTenant();
     const { invoiceId } = await setup(t, null);
