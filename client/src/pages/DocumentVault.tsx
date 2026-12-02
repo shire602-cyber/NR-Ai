@@ -298,6 +298,8 @@ export default function DocumentVault() {
         reminderDays: newDocument.reminderDays,
         file: selectedFile,
       });
+    } catch {
+      // onError already shows the localized failure toast; do not rethrow.
     } finally {
       setIsUploading(false);
     }
