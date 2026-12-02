@@ -69,7 +69,7 @@
   "components.pwaDismissAria": "Dismiss install prompt",
   "components.pwaInstall": "Install",
   "components.pwaInstallBody": "Add to your home screen for quick access and offline support.",
-  "components.pwaInstallTitle": "Install Muhasib.ai",
+  "components.pwaInstallTitle": "Install Ticked",
   "components.pwaNotNow": "Not now",
   "components.shortcutsClose": "Close dialog or modal",
   "components.shortcutsDescription": "Speed up navigation with these keys.",
@@ -89,6 +89,7 @@
   "components.shortcutsOpenSelected": "Open selected item",
   "components.shortcutsSearch": "Search / open command palette",
   "components.shortcutsShowHelp": "Show keyboard shortcuts",
+  "components.shortcutsThen": "then",
   "components.shortcutsTitle": "Keyboard shortcuts",
   "components.sidebarMobileDescription": "Displays the mobile sidebar.",
   "components.sidebarTitle": "Sidebar",
@@ -369,6 +370,7 @@
   "components.srv.firm.bulk.ocrEmptyResponse": "The OCR service returned no result.",
   "components.srv.firm.bulk.ocrSaveFailed": "Could not save the scanned receipt.",
   "components.srv.firm.bulk.ocrInvalidImage": "The image format is invalid or unsupported.",
+  "components.srv.firm.bulk.ocrProcessFailed": "This receipt could not be processed. Try again.",
   "components.srv.firm.bulk.unreconciledTransactions": "{n} unreconciled transaction(s)",
   "components.srv.firm.bulk.vatNotPrepared": "VAT return not prepared",
   "components.srv.firm.bulk.vatGroupHidden": "VAT period carried by a group return you cannot access",
@@ -1047,5 +1049,11 @@
   "components.srv.notification.einvoiceReviewInbound.title": "E-invoicing needs review for {company}",
   "components.srv.notification.einvoiceReviewInbound.message": "Document {number} from {supplier} was received and stored. Please review the account.",
   "components.srv.notification.einvoiceReviewOutbound.title": "E-invoicing needs attention for {company}",
-  "components.srv.notification.einvoiceReviewOutbound.message": "Outgoing e-invoice {number} is waiting for review."
+  "components.srv.notification.einvoiceReviewOutbound.message": "Outgoing e-invoice {number} is waiting for review.",
+  "components.stepUp.title": "Confirm it is you",
+  "components.stepUp.description": "This action needs a fresh two-factor check. Enter the 6-digit code from your authenticator app, or a recovery code.",
+  "components.stepUp.codeLabel": "Authenticator or recovery code",
+  "components.stepUp.verify": "Verify and continue",
+  "components.stepUp.cancel": "Cancel",
+  "components.stepUp.failed": "That code could not be verified. Try again."
 }

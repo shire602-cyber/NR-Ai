@@ -25,11 +25,11 @@ import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useMotionPreference } from "@/lib/motion/preference";
 
 /** Support mailbox published on the Help centre (client/src/pages/HelpCenter.tsx). */
-export const SUPPORT_EMAIL = "support@muhasib.ai";
+export const SUPPORT_EMAIL = "support@ticked.ae";
 
 /**
  * Top-bar avatar menu (R3, CTO 23): the profile entry plus a persistent way to reach help
- * and a person — the Help centre and "Talk to an accountant" (the firm behind Muhasib.ai,
+ * and a person — the Help centre and "Talk to an accountant" (the firm behind Ticked,
  * see /services) — from every authenticated screen.
  */
 export function AccountMenu() {
@@ -61,11 +61,7 @@ export function AccountMenu() {
           </span>
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="w-64"
-        data-testid="menu-account"
-      >
+      <DropdownMenuContent align="end" className="w-64" data-testid="menu-account">
         <DropdownMenuItem asChild>
           <Link href="/settings/company" data-testid="menu-account-profile">
             <Building2 aria-hidden />

@@ -1,7 +1,7 @@
 /**
  * E2 (J3-r2), D1 (N1): booking the opening gratuity provision.
  *
- * Employees who joined before their first payroll run in Muhasib carry an opening provision
+ * Employees who joined before their first payroll run in Ticked carry an opening provision
  * (employees.opening_gratuity_provision, as of opening_gratuity_as_of). The payroll sub-ledger
  * counts it from that date (control-account-ties: opening + accrued - used), so the GL gratuity
  * provision needs the same opening balance, otherwise month-end reports the control account as

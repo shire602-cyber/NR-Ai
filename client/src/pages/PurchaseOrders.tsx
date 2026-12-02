@@ -1,4 +1,5 @@
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { T } from "@/components/layout/T";
 import {
   FormErrorSummary,
@@ -172,6 +173,7 @@ interface PurchaseOrder {
 
 export default function PurchaseOrders() {
   const { t, locale } = useTranslation(STATUS_NAMESPACES);
+  const { confirm, confirmDialog } = useConfirm();
   // E2 (J3-r2 / J4-r2): approve needs documents.approve and someone other than the preparer.
   const { gate, gateApproval, can } = useCompanyPermission();
   const pc = PO_COPY[locale === "ar" ? "ar" : "en"];
@@ -1063,8 +1065,8 @@ export default function PurchaseOrders() {
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           className="text-destructive focus:text-destructive"
-                          onClick={() => {
-                            if (window.confirm(t["screens.confirmDeletePo"])) {
+                          onClick={async () => {
+                            if (await confirm({ description: t["screens.confirmDeletePo"] })) {
                               deleteMutation.mutate(po.id);
                             }
                           }}
@@ -1096,6 +1098,7 @@ export default function PurchaseOrders() {
           </TableBody>
         </Table>
       </ListQueryTable>
+      {confirmDialog}
     </div>
   );
 }

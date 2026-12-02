@@ -2,19 +2,25 @@
 // Handlers moved from ai.routes.ts (R20-09); the route registrations (paths and
 // middleware order) stay in ai.routes.ts.
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "../../services/ai/data-blocks";
-import { DomainError, errorMessage, errorStatus, errorStatusCode } from "../../errors";
+import { DomainError } from "../../errors";
 import type { Request, Response } from "express";
-import { aiErrorBody } from "../../services/ai/usage-meter";
 import { aiRowsToParsedRows, importStatementRows } from "../../services/bank-import.service";
 import { createHash } from "node:crypto";
 import { parsedBody } from "../../http/parsed-body";
 import { resolveModel } from "../../services/ai/model-router";
 import { storage } from "../../storage";
-import { AiHandlerContext, type ManualBankTransactionBody, log } from "./shared";
+import {
+  AiHandlerContext,
+  type ManualBankTransactionBody,
+  ProviderCallTracker,
+  log,
+  sendAiError,
+} from "./shared";
 
 /** POST /api/ai/reconcile */
 export function handlePostAiReconcile({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
+    const providerCall = new ProviderCallTracker();
     try {
       const { companyId } = req.body;
       const userId = req.user!.id;
@@ -71,6 +77,7 @@ export function handlePostAiReconcile({ getAI }: Pick<AiHandlerContext, "getAI">
           })),
       };
 
+      providerCall.begin();
       const completion = await getAI(req, "categorize").chat.completions.create({
         model: resolveModel("categorize"),
         messages: [
@@ -124,14 +131,13 @@ ${wrapUserData("ledger_records", JSON.stringify(ledgerData, null, 2), 40000)}`,
         response_format: { type: "json_object" },
         temperature: 0.1,
       });
+      providerCall.end();
 
       const aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
       res.json(aiResponse);
     } catch (error: unknown) {
       log.error({ err: error }, "Reconciliation error");
-      res
-        .status(errorStatus(error) || errorStatusCode(error) || 500)
-        .json({ message: errorMessage(error) || "Reconciliation failed", ...aiErrorBody(error) });
+      sendAiError(res, error, providerCall);
     }
   };
 }
@@ -151,9 +157,7 @@ export const handleGetCompaniesBankTransactions = async (req: Request, res: Resp
     const transactions = await storage.getBankTransactionsByCompanyId(companyId);
     res.json(transactions);
   } catch (error: unknown) {
-    res
-      .status(errorStatus(error) || errorStatusCode(error) || 500)
-      .json({ message: errorMessage(error), ...aiErrorBody(error) });
+    sendAiError(res, error);
   }
 };
 

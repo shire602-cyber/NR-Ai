@@ -1,7 +1,7 @@
 /**
  * Provider-neutral description of an accredited e-invoicing service provider (E2).
  *
- * Muhasib is built against the MoF-accredited ASP A-Cube. Each provider is one module (its adapter, its webhook route, its fixtures and
+ * Ticked is built against the MoF-accredited ASP A-Cube. Each provider is one module (its adapter, its webhook route, its fixtures and
  * its docs) that exports one of these descriptors; `registry.ts` lists them. Removing one is more
  * than deleting its files: a short list of touch points outside them also names it (route
  * registration, webhook raw-body prefix and CSRF exemption, env detection, error-code lists, the

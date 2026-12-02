@@ -257,13 +257,38 @@ describe("UserInvitations", { timeout: 30_000 }, () => {
     vi.stubGlobal("confirm", confirmSpy);
     const { default: UserInvitations } = await import("../../client/src/pages/UserInvitations");
     await mount(createElement(UserInvitations));
-    await openMenu(
-      container.querySelector('[data-testid="button-actions-invite-a"]') as HTMLElement
+    const askToDelete = async () => {
+      await openMenu(
+        container.querySelector('[data-testid="button-actions-invite-a"]') as HTMLElement
+      );
+      const del = [...document.querySelectorAll('[role="menuitem"]')].pop() as HTMLElement;
+      await act(async () => del.click());
+      await flush();
+    };
+    const deletes = () => seenUrls.filter((u) => u.startsWith("DELETE "));
+
+    // T-219: an in-app AlertDialog replaces window.confirm, localized, and Cancel deletes nothing.
+    await askToDelete();
+    expect(confirmSpy).not.toHaveBeenCalled();
+    const dialog = document.querySelector('[role="alertdialog"]') as HTMLElement;
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain("هل أنت متأكد؟");
+    expect(dialog.textContent).toContain("حذف هذه الدعوة؟");
+    expect(dialog.textContent).not.toMatch(/[A-Za-z]/);
+    await act(async () =>
+      (document.querySelector('[data-testid="button-confirm-cancel"]') as HTMLElement).click()
     );
-    const del = [...document.querySelectorAll('[role="menuitem"]')].pop() as HTMLElement;
-    await act(async () => del.click());
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
-    expect(String((confirmSpy.mock.calls[0] as unknown[])[0])).toMatch(/[؀-ۿ]/);
+    await flush();
+    expect(deletes()).toHaveLength(0);
+
+    // Confirming runs the delete.
+    await askToDelete();
+    await act(async () =>
+      (document.querySelector('[data-testid="button-confirm-accept"]') as HTMLElement).click()
+    );
+    await flush();
+    expect(deletes()).toHaveLength(1);
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 
   it("keeps cached invitation rows and the retry control visible when a refresh fails", async () => {

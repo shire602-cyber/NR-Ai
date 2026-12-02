@@ -87,6 +87,8 @@ import {
   todayInput,
 } from "./helpers";
 import { translateNow, formatMessage } from "@/lib/i18n";
+import { useConfirm } from "@/components/ConfirmDialog";
+import { failedDownloadMessage } from "@/lib/validation-messages";
 
 const VX_AR: Record<string, string> = {
   "VAT workpaper ready": "ورقة عمل الضريبة جاهزة",
@@ -339,6 +341,7 @@ export function VatWorkspaceDialog({
 }) {
   const { isAr, vat, fx, fdShort, status: statusWord } = useFirmText();
   const vx = (text: string) => (isAr ? (VX_AR[text] ?? text) : text);
+  const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   const [pickedWorkpaperId, setSelectedWorkpaperId] = useState<string | null>(null);
   const [periodStart, setPeriodStart] = useState("");
@@ -739,7 +742,7 @@ export function VatWorkspaceDialog({
           credentials: "include",
         }
       );
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -852,7 +855,7 @@ export function VatWorkspaceDialog({
       const response = await fetch(apiUrl("/api/firm/vat-workpapers/template"), {
         credentials: "include",
       });
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -882,7 +885,7 @@ export function VatWorkspaceDialog({
           credentials: "include",
         }
       );
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
       const blob = await response.blob();
       const disposition = response.headers.get("Content-Disposition") ?? "";
       const filename = disposition.match(/filename="([^"]+)"/)?.[1] ?? "vat-workpaper.xlsx";
@@ -1499,13 +1502,13 @@ export function VatWorkspaceDialog({
                                         aria-label={`Delete ${row.invoiceNumber || "VAT row"}`}
                                         title={vx("Delete this row")}
                                         disabled={deleteRowMutation.isPending}
-                                        onClick={() => {
+                                        onClick={async () => {
                                           if (
-                                            window.confirm(
-                                              vx(
+                                            await confirm({
+                                              description: vx(
                                                 "Delete this VAT row? This removes it and any attached evidence and updates the totals."
-                                              )
-                                            )
+                                              ),
+                                            })
                                           ) {
                                             deleteRowMutation.mutate(row.id);
                                           }
@@ -1795,13 +1798,13 @@ export function VatWorkspaceDialog({
                                       aria-label={`Delete ${row.invoiceNumber || "draft VAT row"}`}
                                       title={vx("Delete this draft row")}
                                       disabled={deleteRowMutation.isPending}
-                                      onClick={() => {
+                                      onClick={async () => {
                                         if (
-                                          window.confirm(
-                                            vx(
+                                          await confirm({
+                                            description: vx(
                                               "Delete this draft row? This removes it and any attached evidence."
-                                            )
-                                          )
+                                            ),
+                                          })
                                         ) {
                                           deleteRowMutation.mutate(row.id);
                                         }
@@ -1949,6 +1952,7 @@ export function VatWorkspaceDialog({
             <T k="pages.close" />
           </Button>
         </DialogFooter>
+        {confirmDialog}
       </DialogContent>
     </Dialog>
   );

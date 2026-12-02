@@ -1,4 +1,4 @@
-# Muhasib design system (WP-A, Fable spec section 2)
+# Ticked design system (WP-A, Fable spec section 2)
 
 One system for every authenticated screen and the public site. Tokens live in
 `client/src/index.css` (`:root` = light, `.dark` = dark) and are exposed to
@@ -14,7 +14,7 @@ existing props stay stable.
 
 | Layer    | Variables                                                                                                                                                                                       | Tailwind                                                                                                            |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Brand    | `--brand-50` … `--brand-950` (Muhasib emerald)                                                                                                                                                  | `bg-brand-50`, `text-brand-700`                                                                                     |
+| Brand    | `--brand-50` … `--brand-950` (Ticked emerald)                                                                                                                                                  | `bg-brand-50`, `text-brand-700`                                                                                     |
 | Neutral  | `--neutral-0`, `-25`, `-50` … `-950` (cool slate)                                                                                                                                               | `bg-neutral-100`, `border-neutral-200`                                                                              |
 | Semantic | `--success`, `--warning`, `--danger`, `--info` (+ `-foreground`, `-subtle`, `-subtle-foreground`)                                                                                               | `bg-success-subtle text-success-subtle-foreground`, `text-danger`                                                   |
 | Money    | `--positive`, `--negative`                                                                                                                                                                      | `text-positive`, `text-negative`                                                                                    |

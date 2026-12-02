@@ -20,6 +20,12 @@ vi.mock("../../server/services/invoice-balances", () => ({
   getInvoiceBalances: async () => new Map(),
 }));
 vi.mock("../../server/services/audit.service", () => ({ recordAudit: async () => undefined }));
+// Bulk send goes through the durable outbox: a provider must be configured and the mail is only
+// queued here (delivery is the outbox worker's job).
+vi.mock("../../server/services/email.service", () => ({
+  hasEmailProvider: () => true,
+  sendEmail: async () => ({ queued: true, status: "queued" }),
+}));
 vi.mock("../../server/storage", () => ({
   storage: {
     hasCompanyAccess: async () => true,
@@ -32,9 +38,16 @@ vi.mock("../../server/storage", () => ({
       invoice("eligible", "eligible"),
       invoice("late-opt-out", "late-opt-out"),
     ],
-    getCustomerContact: async (id: string) => ({ id, doNotChase: id === "late-opt-out" }),
+    getCustomerContact: async (id: string) => ({
+      id,
+      companyId: "company",
+      name: "Customer",
+      email: `${id}@example.test`,
+      doNotChase: id === "late-opt-out",
+    }),
     getChaseTemplate: async () => ({ body: "Reminder" }),
     tryClaimChaseSlot: async () => true,
+    chaseExistsForOutbox: async () => false,
     createPaymentChase: async () => ({ id: "chase" }),
   },
 }));
@@ -74,7 +87,7 @@ it("excludes configured and recorded opt-outs before the cap and reports a late 
       eligibleTotal: 2,
       truncated: false,
       results: [
-        { invoiceId: "eligible", status: "sent" },
+        { invoiceId: "eligible", status: "queued" },
         { invoiceId: "late-opt-out", status: "skipped_do_not_chase" },
       ],
     });

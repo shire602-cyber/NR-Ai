@@ -3,7 +3,7 @@ import { sizeErrorBody } from "../../http/upload-errors";
 // Cash-flow forecast, classification feedback, receipt autopilot and classifier config handlers.
 // Handlers moved from ai.routes.ts (R20-09); the route registrations (paths and
 // middleware order) stay in ai.routes.ts.
-import { DomainError, errorMessage, errorStatus, errorStatusCode } from "../../errors";
+import { DomainError } from "../../errors";
 import type { Request, Response } from "express";
 import {
   STORED_FORECAST_BASIS,
@@ -11,7 +11,6 @@ import {
   regenerateStoredForecast,
 } from "../../services/cashflow-forecast.service";
 import { UploadRejectedError, inspectUpload } from "../../services/upload-guard";
-import { aiErrorBody } from "../../services/ai/usage-meter";
 import { assertWithinStorageQuota, saveReceiptFile } from "../../services/fileStorage";
 import {
   getClassifierConfig,
@@ -25,7 +24,7 @@ import {
 } from "../../services/receipt-autopilot.service";
 import { storage } from "../../storage";
 import { z } from "zod";
-import { forecastCashflowBody } from "./shared";
+import { forecastCashflowBody, sendAiError } from "./shared";
 import {
   autopilotProcessBody,
   classificationFeedbackBody,
@@ -73,9 +72,7 @@ export const handleGetCompaniesForecasts = async (req: Request, res: Response) =
     const forecasts = await readStoredForecast(companyId);
     res.json(forecasts);
   } catch (error: unknown) {
-    res
-      .status(errorStatus(error) || errorStatusCode(error) || 500)
-      .json({ message: errorMessage(error), ...aiErrorBody(error) });
+    sendAiError(res, error);
   }
 };
 
@@ -134,9 +131,7 @@ export const handlePostAiClassificationFeedback = async (req: Request, res: Resp
     const classification = await storage.getTransactionClassification(classificationId);
     res.json(classification);
   } catch (error: unknown) {
-    res
-      .status(errorStatus(error) || errorStatusCode(error) || 500)
-      .json({ message: errorMessage(error), ...aiErrorBody(error) });
+    sendAiError(res, error);
   }
 };
 

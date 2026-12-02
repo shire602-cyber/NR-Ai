@@ -54,6 +54,7 @@ import { ApiError, apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { hasReadData, queryReadState } from "@/lib/queryReadState";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { apiUrl } from "@/lib/api";
+import { fetchWithStepUp } from "@/lib/mfa-step-up";
 import { formatDate, formatDateTime } from "@/lib/format-date";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -328,9 +329,10 @@ export default function BackupRestore() {
 
   const handleDownload = async (backup: BackupWithoutData) => {
     try {
-      const res = await fetch(apiUrl(`/api/backups/${backup.id}/download`), {
-        credentials: "include",
-      });
+      const res = await fetchWithStepUp(() =>
+        fetch(apiUrl(`/api/backups/${backup.id}/download`), { credentials: "include" })
+      );
+      if (!res) return; // the step-up prompt was cancelled
       if (!res.ok) throw new Error("Download failed");
 
       const blob = await res.blob();

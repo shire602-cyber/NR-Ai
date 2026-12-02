@@ -31,6 +31,7 @@ vi.mock("../../server/storage", () => ({
       return row;
     }),
     getEmailIntakeHashesForCompany: vi.fn(async () => Array.from(db.hashes)),
+    getFailedEmailIntakeDocumentIds: vi.fn(async () => []),
     createEmailIntakeDocument: vi.fn(async (d: any) => {
       const row = { id: `doc-${db.docs.length + 1}`, ...d };
       db.docs.push(row);

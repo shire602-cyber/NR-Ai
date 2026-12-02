@@ -37,7 +37,7 @@ describe("X6d Ask Najma Al Raeda handoff", () => {
       status: "received",
       storedInApp: true,
       emailSent: false,
-      contact: { name: "Sara", email: "support@muhasib.ai" },
+      contact: { name: "Sara", email: "support@ticked.ae" },
     });
 
     const rows = await h.sql(

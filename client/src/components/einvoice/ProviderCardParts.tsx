@@ -239,7 +239,7 @@ export function RequestConnection({
       <p className="font-medium text-foreground">{title}</p>
       <p className="mt-1 text-muted-foreground">{body}</p>
       <Button asChild className="mt-3" data-testid={buttonTestId}>
-        <a href={`mailto:hello@muhasib.ai?subject=${encodeURIComponent(subject)}`}>
+        <a href={`mailto:hello@ticked.ae?subject=${encodeURIComponent(subject)}`}>
           {t["einvoicing.requestConnection"]}
         </a>
       </Button>

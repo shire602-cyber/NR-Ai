@@ -369,7 +369,7 @@ describe("STEP4 change the choice and request activation", () => {
     expect(rows).toHaveLength(2);
     expect(rows.map((r) => r.status)).toEqual(["blocked_no_provider", "blocked_no_provider"]);
     expect(rows.map((r) => r.to_address).sort()).toEqual(
-      ["support@muhasib.ai", t!.email.toLowerCase()].sort()
+      ["support@ticked.ae", t!.email.toLowerCase()].sort()
     );
 
     const again = await t!.as.post(activateUrl(t!), {});
@@ -675,7 +675,7 @@ describe("STEP4 finisher: the plan emails, the admin queue and the day key", () 
     expect(mails[0].text_body).toContain("تم تفعيل الخطة الاحترافية");
     expect(mails[0].subject).toContain("Your Professional plan is active");
     // The brand stays a proper noun in the Arabic half too, not the word "accountant".
-    expect(mails[0].text_body).toContain("شكرًا لاختيارك Muhasib.ai");
+    expect(mails[0].text_body).toContain("شكرًا لاختيارك Ticked");
     expect(mails[0].text_body).not.toContain("لاختيارك محاسب");
 
     // Re-applying the same plan never sends a second email.

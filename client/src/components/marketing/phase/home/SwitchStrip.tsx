@@ -19,7 +19,7 @@ const VENDORS = ["wafeq", "zoho"] as const;
 
 /**
  * Slim "Switching from Wafeq or Zoho Books?" band for the homepage and /pricing. It names what
- * Muhasib includes and links to the two comparison pages; competitor prices, sources and the
+ * Ticked includes and links to the two comparison pages; competitor prices, sources and the
  * checked-on date live only on those pages.
  */
 export function SwitchStrip({ base, locale }: SectionProps) {

@@ -16,7 +16,7 @@
  *   run and item updates; items end 'approved' (not 'paid' — R09-12).
  * - pay: Dr 2030 Salaries Payable / Cr the chosen cash or bank account; items
  *   'paid'. This RECORDS a payment the user says was made — WPS submission and
- *   the bank transfer itself happen outside Muhasib.ai.
+ *   the bank transfer itself happen outside Ticked.
  * - unapprove: kernel reversal of the accrual entry; unpay: kernel reversal
  *   of the payment entry.
  * - The approver must differ from the preparer (whoever last calculated),
@@ -182,14 +182,15 @@ async function convertToBase(
   baseCurrency: string,
   currency: string,
   amounts: number[],
-  date: string
+  date: string,
+  tx: LedgerTx
 ): Promise<{ converted: number[]; rate: string }> {
   if (currency === baseCurrency) return { converted: amounts, rate: "1" };
   const out: number[] = [];
   let rate = "1";
   for (const a of amounts) {
     // fx.getRate (tenant-scoped) through convert(); 422 NO_EXCHANGE_RATE when missing.
-    const r = await convert(companyId, a, currency, baseCurrency, date);
+    const r = await convert(companyId, a, currency, baseCurrency, date, { tx });
     out.push(r.convertedFils);
     rate = r.rateText;
   }
@@ -388,7 +389,7 @@ export async function calculateRun(
 
     const leave = await leaveDaysInRange(companyId, periodStart, periodEnd, tx);
     const accrued = await accruedGratuity(companyId, runId, periodIndex, tx);
-    // M10: the gratuity earned before this employee's first run in Muhasib is an opening
+    // M10: the gratuity earned before this employee's first run in Ticked is an opening
     // balance (2036 at go-live), not this month's expense. Until it is entered (0 = confirmed
     // nil) the run is refused with the suggested amount, so only the period movement is expensed.
     const goLiveDay = isoDay(addDays(utcDate(periodStart), -1));
@@ -408,7 +409,8 @@ export async function calculateRun(
         baseCurrency,
         currency,
         raw,
-        periodEnd
+        periodEnd,
+        tx
       );
       const join = dayOf(emp.join_date);
       const termination = dayOf(emp.termination_date);

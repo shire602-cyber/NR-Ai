@@ -1009,5 +1009,7 @@
   "reportCenter.ledgerCap.notice": "يغطي هذا العرض أحدث {count} قيد يومية فقط. لا تشمل الإجماليات وعدد القيود ونشاط الحسابات أدناه القيود الأقدم.",
   "reportCenter.ledgerCap.export": "استخدم التصدير إلى Excel أو تنزيل دفتر الأستاذ العام للحصول على دفتر الأستاذ الكامل.",
   "reportCenter.ledgerCap.kpi": "أحدث {count} قيد فقط",
+  "reportCenter.activityCap.notice": "يعرض هذا القسم أحدث {count} حدث نشاط فقط. لا تشمل الأعداد والجداول أدناه الأحداث الأقدم.",
+  "reportCenter.activityCap.history": "افتح السجل الكامل للاطلاع على جميع الأحداث.",
   "reportCenter.basisCaptionPrefix": "الأساس:"
 }

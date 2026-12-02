@@ -320,7 +320,7 @@ export async function requestActivation(
 }
 
 /** The product name stays a proper noun in both languages (never translated to "محاسب"). */
-const BRAND_NAME = "Muhasib.ai";
+const BRAND_NAME = "Ticked";
 
 /**
  * "Your plan is active": queued (outbox) to every company owner when an NR admin applies a paid

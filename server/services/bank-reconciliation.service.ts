@@ -647,8 +647,12 @@ interface BuiltEntry {
   vat: { treatment: VatTreatment; netFils: number; vatFils: number } | null;
 }
 
-async function accountIdByCode(companyId: string, code: string): Promise<string | null> {
-  const [row] = await db
+async function accountIdByCode(
+  companyId: string,
+  code: string,
+  q: LedgerTx = db
+): Promise<string | null> {
+  const [row] = await q
     .select({ id: accountsTable.id })
     .from(accountsTable)
     .where(and(eq(accountsTable.companyId, companyId), eq(accountsTable.code, code)));
@@ -658,9 +662,13 @@ async function accountIdByCode(companyId: string, code: string): Promise<string 
 async function assertPostableAccount(
   companyId: string,
   accountId: string,
-  label: string
+  label: string,
+  q: LedgerTx = db
 ): Promise<Account> {
-  const account = await storage.getAccount(accountId, companyId);
+  const [account] = await q
+    .select()
+    .from(accountsTable)
+    .where(and(eq(accountsTable.id, accountId), eq(accountsTable.companyId, companyId)));
   if (!account) throw notFound("ACCOUNT_NOT_FOUND", `${label} not found`);
   if (!account.isActive || account.isArchived)
     throw new DomainError("ACCOUNT_INACTIVE", 422, undefined, `${label} is inactive`);
@@ -670,10 +678,11 @@ async function assertPostableAccount(
 export async function buildEntryLines(
   txn: BankTransaction,
   bank: ResolvedBank,
-  opts: CreateEntryOptions
+  opts: CreateEntryOptions,
+  tx?: LedgerTx
 ): Promise<BuiltEntry> {
   const companyId = txn.companyId;
-  const contra = await assertPostableAccount(companyId, opts.accountId, "Account");
+  const contra = await assertPostableAccount(companyId, opts.accountId, "Account", tx);
   if (contra.id === bank.glAccountId)
     throw new DomainError(
       "SAME_ACCOUNT_ENTRY",
@@ -697,13 +706,20 @@ export async function buildEntryLines(
     if (!has("fx.getRate")) throw new DomainError("FX_UNAVAILABLE", 503);
     const getRate =
       resolve<
-        (c: string, f: string, t: string, d: string) => Promise<{ rate: number; rateText: string }>
+        (
+          c: string,
+          f: string,
+          t: string,
+          d: string,
+          o?: { tx?: LedgerTx }
+        ) => Promise<{ rate: number; rateText: string }>
       >("fx.getRate");
     const r = await getRate(
       companyId,
       bank.currency,
       bank.baseCurrency,
-      isoDate(txn.transactionDate)
+      isoDate(txn.transactionDate),
+      tx ? { tx } : undefined
     );
     bankBase = mulRate(absForeign, r.rateText);
     bankLine.foreignCurrency = bank.currency;
@@ -717,7 +733,7 @@ export async function buildEntryLines(
   const lines: PostJournalLineInput[] = [bankLine];
   const fee = opts.bankFeeFils ?? 0;
   if (fee > 0) {
-    const feeAccountId = opts.bankFeeAccountId ?? (await accountIdByCode(companyId, "5110"));
+    const feeAccountId = opts.bankFeeAccountId ?? (await accountIdByCode(companyId, "5110", tx));
     if (!feeAccountId)
       throw new DomainError(
         "BANK_FEE_ACCOUNT_MISSING",
@@ -725,7 +741,7 @@ export async function buildEntryLines(
         undefined,
         "Choose a bank fee account"
       );
-    await assertPostableAccount(companyId, feeAccountId, "Bank fee account");
+    await assertPostableAccount(companyId, feeAccountId, "Bank fee account", tx);
     lines.push({
       accountId: feeAccountId,
       debitFils: fee,
@@ -749,7 +765,8 @@ export async function buildEntryLines(
     const isGain = inflow ? fxDiff > 0 : fxDiff < 0;
     const fxAccountId = await accountIdByCode(
       companyId,
-      isGain ? ACCOUNT_CODES.FX_GAIN : ACCOUNT_CODES.FX_LOSS
+      isGain ? ACCOUNT_CODES.FX_GAIN : ACCOUNT_CODES.FX_LOSS,
+      tx
     );
     if (!fxAccountId) throw new DomainError("FX_ACCOUNT_MISSING", 422);
     const amt = Math.abs(fxDiff);
@@ -768,7 +785,8 @@ export async function buildEntryLines(
       throw new DomainError("VAT_TOO_LARGE", 422, undefined, "VAT must be less than the amount");
     const vatAccountId = await accountIdByCode(
       companyId,
-      inflow ? ACCOUNT_CODES.VAT_OUTPUT : ACCOUNT_CODES.VAT_INPUT
+      inflow ? ACCOUNT_CODES.VAT_OUTPUT : ACCOUNT_CODES.VAT_INPUT,
+      tx
     );
     if (!vatAccountId) throw new DomainError("VAT_ACCOUNT_MISSING", 422);
     if (vat > 0)

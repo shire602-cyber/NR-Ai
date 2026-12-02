@@ -74,6 +74,7 @@
   "screens.billsSearchNoMatchBody": "No vendor or bill number matches your search. Try a different term or clear the search.",
   "screens.billNumber": "Bill no.",
   "screens.paid": "Paid",
+  "screens.confirmDeleteBillTitle": "Delete bill?",
   "screens.confirmDeleteBill": "Delete this bill? This cannot be undone.",
   "screens.billsCount": "{count, plural, one {# bill} other {# bills}}",
   "screens.agingCurrent": "Current (not yet due)",

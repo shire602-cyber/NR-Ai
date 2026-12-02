@@ -48,7 +48,7 @@ const zoho = (cell: ComparisonCell = {}): ComparisonCell => ({
 const yes: ComparisonCell = { key: "hxCmpYes" };
 
 /**
- * Muhasib's price cell: the monthly price and the annual-billing price per month, both from
+ * Ticked's price cell: the monthly price and the annual-billing price per month, both from
  * shared/plans.ts. Every price in the table is shown EXCLUDING VAT (vendors publish list prices
  * excluding VAT and shared/plans.ts holds them that way), as the footnote says. Per month =
  * yearly / 12, rounded to whole fils (two decimals).

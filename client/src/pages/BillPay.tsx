@@ -110,6 +110,16 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { statusLabel } from "@/lib/status-label";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { ReasonDialog } from "@/components/ReasonDialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PageHeader } from "@/components/ui/page-header";
@@ -1008,6 +1018,7 @@ export default function BillPay() {
     setPaymentDialogOpen(true);
   };
 
+  const [deleteBillId, setDeleteBillId] = useState<string | null>(null);
   const [reasonRequest, setReasonRequest] = useState<{
     kind: "reject" | "void" | "revise";
     id: string;
@@ -2176,11 +2187,7 @@ export default function BillPay() {
                               <DropdownMenuItem
                                 className="text-destructive focus:text-destructive"
                                 {...gate("documents.write")}
-                                onClick={() => {
-                                  if (confirm(t["screens.confirmDeleteBill"])) {
-                                    deleteBillMutation.mutate(bill.id);
-                                  }
-                                }}
+                                onClick={() => setDeleteBillId(bill.id)}
                               >
                                 <Trash2 aria-hidden />
                                 <T k="pages.delete" />
@@ -2703,6 +2710,34 @@ export default function BillPay() {
         cancelLabel={c.reasonCancel}
         onConfirm={onReasonConfirm}
       />
+      <AlertDialog
+        open={deleteBillId !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteBillId(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t["screens.confirmDeleteBillTitle"]}</AlertDialogTitle>
+            <AlertDialogDescription>{t["screens.confirmDeleteBill"]}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-testid="bill-delete-cancel">
+              {t["pages.cancel"]}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              data-testid="bill-delete-confirm"
+              onClick={() => {
+                if (deleteBillId) deleteBillMutation.mutate(deleteBillId);
+                setDeleteBillId(null);
+              }}
+            >
+              {t["pages.delete"]}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
