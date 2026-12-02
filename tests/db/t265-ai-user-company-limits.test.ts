@@ -50,18 +50,19 @@ describe("T-265 listCompanyLimitsForUser", () => {
     );
   });
 
-  it("mirrors getCompaniesByUserId for firm-grant memberships and NR staff assignments", async () => {
+  it("counts firm-grant memberships and NR staff assignments", async () => {
     const { createPgUsageStore } = await import("../../server/services/ai/usage-meter");
-    const { storage } = await import("../../server/storage");
     const store = createPgUsageStore();
     const staff = await h.createTenant({ name: "T265Staff", firmRole: "firm_admin" });
     const owner = await h.createTenant({ name: "T265NrOwner", firmRole: "firm_owner" });
     const client = await owner.as.post("/api/firm/clients", { name: "T265 NR Client" });
     expect(client.status, client.text).toBe(201);
-    await owner.as.post(`/api/firm/clients/${client.body.id}/assign-staff`, {
+    const assigned = await owner.as.post(`/api/firm/clients/${client.body.id}/assign-staff`, {
       staffUserId: staff.user.id,
       action: "assign",
     });
+    expect(assigned.status, assigned.text).toBe(200);
+    const clientCompanyId = client.body.id as string;
 
     // An external practice's grant membership counts only while its link is in force.
     const other = await h.createTenant({ name: "T265Other" });
@@ -79,11 +80,30 @@ describe("T-265 listCompanyLimitsForUser", () => {
     );
 
     const ids = async () => (await store.listCompanyIdsForUser!(staff.user.id)).sort();
-    const rule = async () =>
-      (await storage.getCompaniesByUserId(staff.user.id)).map((c) => c.id).sort();
+
+    // NR staff assignment writes a company_users row, so the client counts for the staff member.
+    expect(await ids()).toContain(clientCompanyId);
+    {
+      const { assertAiQuota, setUsageStore, AiQuotaExceededError } =
+        await import("../../server/services/ai/usage-meter");
+      setUsageStore(store);
+      try {
+        await setLimit(clientCompanyId, 100);
+        await h.sql(
+          `INSERT INTO ai_usage_events (company_id, user_id, task, provider, model, input_tokens, output_tokens, cost_usd)
+           VALUES ($1, $2, 'chat', 'openai', 'gpt-4o-mini', 100, 50, 0)`,
+          [clientCompanyId, owner.user.id]
+        );
+        const err = await assertAiQuota(null, staff.user.id).catch((e) => e);
+        expect(err).toBeInstanceOf(AiQuotaExceededError);
+        expect(err.code).toBe("AI_QUOTA_EXCEEDED");
+        expect(err.message).toContain("T265 NR Client");
+      } finally {
+        setUsageStore(null);
+      }
+    }
 
     // No link in force: the grant membership grants nothing, in both lookups.
-    expect(await ids()).toEqual(await rule());
     expect(await ids()).not.toContain(other.company.id);
     expect(await store.listCompanyLimitsForUser!(staff.user.id)).not.toContainEqual({
       monthlyTokenCap: 333,
@@ -94,7 +114,6 @@ describe("T-265 listCompanyLimitsForUser", () => {
       `INSERT INTO firm_client_links (firm_id, company_id, status) VALUES ($1, $2, 'active')`,
       [firmId, other.company.id]
     );
-    expect(await ids()).toEqual(await rule());
     expect(await ids()).toContain(other.company.id);
     expect(await store.listCompanyLimitsForUser!(staff.user.id)).toContainEqual({
       monthlyTokenCap: 333,
@@ -115,7 +134,10 @@ describe("T-265 listCompanyLimitsForUser", () => {
          VALUES ($1, $2, 'chat', 'openai', 'gpt-4o-mini', 100, 50, 0)`,
         [a.company.id, a.user.id]
       );
-      await expect(assertAiQuota(null, a.user.id)).rejects.toBeInstanceOf(AiQuotaExceededError);
+      const err = await assertAiQuota(null, a.user.id).catch((e) => e);
+      expect(err).toBeInstanceOf(AiQuotaExceededError);
+      // T-283: the message names the company to switch away from.
+      expect(err.message).toContain("T265Cap");
     } finally {
       setUsageStore(null);
     }

@@ -29,7 +29,7 @@ import {
   type TransactionClassification,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { encryptSecret } from "../services/secret-vault";
 import { OperationsStorage } from "./operations";
 
@@ -325,11 +325,25 @@ export class InsightStorage extends OperationsStorage {
     return result;
   }
 
-  async getAiConversationsByUserId(userId: string, limit: number = 50): Promise<AiConversation[]> {
+  async getAiConversationsByUserId(
+    userId: string,
+    limit: number = 50,
+    accessibleCompanyIds: string[] = []
+  ): Promise<AiConversation[]> {
     return await db
       .select()
       .from(aiConversations)
-      .where(eq(aiConversations.userId, userId))
+      .where(
+        and(
+          eq(aiConversations.userId, userId),
+          accessibleCompanyIds.length > 0
+            ? or(
+                isNull(aiConversations.companyId),
+                inArray(aiConversations.companyId, accessibleCompanyIds)
+              )
+            : isNull(aiConversations.companyId)
+        )
+      )
       .orderBy(desc(aiConversations.createdAt))
       .limit(limit);
   }

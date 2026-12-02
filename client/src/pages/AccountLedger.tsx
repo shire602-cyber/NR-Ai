@@ -48,6 +48,7 @@ import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/api";
+import { failedDownloadMessage } from "@/lib/validation-messages";
 import { getAuthHeaders } from "@/lib/auth";
 import type { Account } from "@shared/schema";
 import jsPDF from "jspdf";
@@ -237,7 +238,7 @@ export default function AccountLedger() {
         ),
         { headers: { ...getAuthHeaders() }, credentials: "include" }
       );
-      if (!response.ok) throw new Error(`${response.status}`);
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

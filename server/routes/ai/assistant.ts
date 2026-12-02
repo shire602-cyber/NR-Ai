@@ -354,11 +354,11 @@ ${DATA_BLOCK_INSTRUCTION}`;
               userId,
               companyId: validated.companyId || null,
               prompt: validated.message,
-              response: fullResponse || "Error: " + streamErrorMessage,
+              response: fullResponse,
               model: validated.model,
               systemPrompt: `tone:${validated.tone}`,
               responseTime: Date.now() - startTime,
-              error: streamErrorMessage,
+              error: ASK_FAILED_MARKER,
             });
           } catch (dbError) {
             log.error({ err: dbError }, "Failed to store error conversation");
@@ -471,11 +471,11 @@ ${DATA_BLOCK_INSTRUCTION}`;
               userId,
               companyId: validated?.companyId || null,
               prompt: validated?.message || "Unknown",
-              response: fullResponse || "Error: " + sseErrorMessage,
+              response: fullResponse,
               model: validated?.model || resolveModel("nl"),
               systemPrompt: `tone:${validated?.tone ?? "default"}`,
               responseTime: Date.now() - startTime,
-              error: sseErrorMessage,
+              error: ASK_FAILED_MARKER,
             });
           }
         } catch (dbError) {
@@ -508,6 +508,9 @@ ${DATA_BLOCK_INSTRUCTION}`;
   };
 }
 
+/** Fixed marker stored in ai_conversations.error; provider text never reaches history. */
+const ASK_FAILED_MARKER = "AI_REQUEST_FAILED";
+
 /** GET /api/ask/history */
 export const handleGetAskHistory = async (req: Request, res: Response) => {
   try {
@@ -525,7 +528,13 @@ export const handleGetAskHistory = async (req: Request, res: Response) => {
       }
       conversations = await storage.getAiConversationsByUserAndCompany(userId, companyId, limit);
     } else {
-      conversations = await storage.getAiConversationsByUserId(userId, limit);
+      // Company-less view: rows with no company, or companies the user can still access.
+      const accessible = await storage.getCompaniesByUserId(userId);
+      conversations = await storage.getAiConversationsByUserId(
+        userId,
+        limit,
+        accessible.map((c) => c.id)
+      );
     }
 
     // Safe shape only: never expose systemPrompt, error or tokensUsed.
@@ -535,7 +544,14 @@ export const handleGetAskHistory = async (req: Request, res: Response) => {
         id: c.id,
         companyId: c.companyId,
         prompt: c.prompt,
-        response: c.response?.startsWith("Error:") ? AI_PROVIDER_UNAVAILABLE_MESSAGE : c.response,
+        // Failed turns expose no response text; legacy rows that stored provider text in the
+        // response (no error flag) are masked on read.
+        response: c.error
+          ? ""
+          : c.response?.startsWith("Error:")
+            ? AI_PROVIDER_UNAVAILABLE_MESSAGE
+            : c.response,
+        failed: Boolean(c.error) || Boolean(c.response?.startsWith("Error:")),
         model: c.model,
         createdAt: c.createdAt,
       }))

@@ -63,6 +63,42 @@ describe("download error text", () => {
     }
   });
 
+  // T-287: the backup, ledger and budget exports raw-fetch, so each throws the helper's sentence.
+  const rawFetchPages = [
+    ["BackupRestore", "client/src/pages/BackupRestore.tsx"],
+    ["AccountLedger", "client/src/pages/AccountLedger.tsx"],
+    ["Budgets", "client/src/pages/Budgets.tsx"],
+  ] as const;
+
+  for (const [name, file] of rawFetchPages) {
+    it(`${name}: a 500 shows the catalog sentence in ar and en, never the raw body or status`, async () => {
+      // Source inspection: the screens need a full query/auth harness to render; the thrown
+      // text is produced by failedDownloadMessage, exercised here on the same 500 response.
+      expect(readFileSync(file, "utf8"), file).toContain("await failedDownloadMessage(");
+      const { useI18n } = await import("../../client/src/lib/i18n");
+      const { failedDownloadMessage } = await import("../../client/src/lib/validation-messages");
+      const catalog = { en: "Download failed", ar: "فشل التنزيل" } as const;
+      for (const locale of ["en", "ar"] as const) {
+        useI18n.setState({ locale });
+        const message = await failedDownloadMessage(
+          new Response(JSON.stringify({ message: "boom" }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+          })
+        );
+        expect(message).not.toContain("boom");
+        expect(message).not.toMatch(/^\d+$/);
+        if (locale === "ar") {
+          expect(message).toMatch(/[؀-ۿ]/);
+          expect(message).not.toContain("Download failed");
+        } else {
+          expect(message.length).toBeGreaterThan(0);
+        }
+        expect(message).toBe(catalog[locale]);
+      }
+    });
+  }
+
   it("the page download handlers use the shared helper, never response.text()", () => {
     // Source inspection: these handlers run inside large screens whose rendering needs a full
     // query/auth harness; the behaviour is covered above through the shared helper.
