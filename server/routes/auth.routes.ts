@@ -1306,7 +1306,7 @@ export function registerAuthRoutes(app: Express): void {
           reason: "CURRENT_PASSWORD_INVALID",
           failures: after.failures,
         });
-        if (after.lockedNow) await onLockout(req, user.email, user, after);
+        if (after.lockedNow) await onLockout(req, user.email, user, after, "change-password");
         return res
           .status(400)
           .json({ message: "Current password is incorrect", code: "CURRENT_PASSWORD_INVALID" });

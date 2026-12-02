@@ -322,7 +322,10 @@ describe("T-254d failed attempts: audit, lockout notice, no oracle", () => {
     );
     expect(notes).toHaveLength(1);
     expect(notes[0].title).toBe(
-      notificationCopy("notification.signInLocked.title", "notification.signInLocked.message").title
+      notificationCopy(
+        "notification.passwordCheckLocked.title",
+        "notification.passwordCheckLocked.message"
+      ).title
     );
     const locked = await wrong();
     expect(locked.status).toBe(429);
