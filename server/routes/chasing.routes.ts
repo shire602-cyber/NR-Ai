@@ -23,7 +23,7 @@ import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
-import { strictBody } from "../http/strict-body";
+import { parseStrict, strictBody } from "../http/strict-body";
 import { hasEmailProvider, sendEmail } from "../services/email.service";
 import { DomainError } from "../errors";
 import { createLogger } from "../config/logger";
@@ -242,7 +242,7 @@ export function registerChasingRoutes(app: Express) {
       const invoice = await findInvoiceForUser(userId, invoiceId, firmRole);
       if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
 
-      const body = req.body as z.infer<typeof sendChaseSchema>;
+      const body = parseStrict(sendChaseSchema, req.body);
 
       const company = await storage.getCompany(invoice.companyId);
       const config = await storage.getChaseConfig(invoice.companyId);
@@ -378,7 +378,7 @@ export function registerChasingRoutes(app: Express) {
       const { companyId } = req.params;
       const userId = req.user!.id;
       await assertCompanyReachable(req.user!, companyId);
-      const body = req.body as z.infer<typeof bulkSendSchema>;
+      const body = parseStrict(bulkSendSchema, req.body);
 
       const company = await storage.getCompany(companyId);
       const config = await storage.getChaseConfig(companyId);
