@@ -196,7 +196,26 @@ describe("T-239 leave tracking start", () => {
   it("T-254e: a year before the tracking year counts no taken leave", async () => {
     const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
     await takeLeave(e.id, "annual", "2025-03-03", "2025-03-07", 5);
-    const b = await annual(e.id, "2025-12-20");
+    // A pending request in the same prior year is cut as well.
+    const lt = await t.as.get(`${base}/payroll/leave-types`);
+    const type = (lt.body as Array<{ id: string; code: string }>).find((x) => x.code === "annual")!;
+    const pending = await t.as.post(`${base}/payroll/leave-requests`, {
+      employeeId: e.id,
+      leaveTypeId: type.id,
+      startDate: "2025-06-02",
+      endDate: "2025-06-04",
+    });
+    expect(pending.status, pending.text).toBe(201);
+    await h.sql(`UPDATE leave_requests SET days = 3 WHERE id = $1 AND company_id = $2`, [
+      pending.body.id,
+      t.company.id,
+    ]);
+    const b = (await annual(e.id, "2025-12-20")) as Bal & {
+      takenDays: number;
+      pendingDays: number;
+    };
     expect(b.balanceDays).toBe(0);
+    expect(b.takenDays).toBe(0);
+    expect(b.pendingDays).toBe(0);
   });
 });
