@@ -1297,7 +1297,12 @@ export function registerAuthRoutes(app: Express): void {
         !isPlaceholderPasswordHash(user.passwordHash) &&
         (await bcrypt.compare(currentPassword, user.passwordHash));
       if (!ok) {
-        await changePasswordLockout.recordFailure(key);
+        const after = await changePasswordLockout.recordFailure(key);
+        await auditSecurityEvent(req, "auth.password_change_failed", user.id, {
+          reason: "CURRENT_PASSWORD_INVALID",
+          failures: after.failures,
+        });
+        if (after.lockedNow) await onLockout(req, user.email, user, after);
         return res
           .status(400)
           .json({ message: "Current password is incorrect", code: "CURRENT_PASSWORD_INVALID" });
@@ -1621,6 +1626,7 @@ export function registerAuthRoutes(app: Express): void {
         const after = await mfaLockout.recordFailure(key);
         await auditSecurityEvent(req, "auth.mfa_challenge_failed", req.user!.id, {
           reason: verdict.code,
+          failures: after.failures,
           stepUp: true,
         });
         if (after.lockedNow) await onLockout(req, req.user!.email, req.user, after);

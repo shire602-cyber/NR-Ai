@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { generateSync } from "otplib";
+import { notificationCopy } from "../../shared/server-copy";
 import { freezeTime, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -266,6 +267,108 @@ describe("T-249 MFA code guessing lockout on session-authenticated routes", () =
     const rec = await t.as.post("/api/auth/mfa/recovery-codes", { code: "000000" });
     expect(rec.status).toBe(400);
     expect(await failedCount()).toBe(3);
+  });
+});
+
+describe("T-254d failed attempts: audit, lockout notice, no oracle", () => {
+  const auditRows = (userId: string, action: string) =>
+    h.sql(`SELECT details FROM audit_logs WHERE user_id = $1 AND action = $2`, [userId, action]);
+
+  it("[T-254d] change-password: failures are audited and the lockout fires auth.lockout + a notification", async () => {
+    const t = await h.createTenant({ name: "CpAudit" });
+    const wrong = () =>
+      t.as.post("/api/auth/change-password", {
+        currentPassword: "Wrong-password-1",
+        newPassword: "Another9Secret!",
+      });
+    for (let i = 0; i < 5; i++) {
+      const bad = await wrong();
+      expect(bad.status, bad.text).toBe(400);
+      expect(bad.body.code).toBe("CURRENT_PASSWORD_INVALID");
+    }
+    const failedRows = await auditRows(t.user.id, "auth.password_change_failed");
+    expect(failedRows).toHaveLength(5);
+    for (const row of failedRows) {
+      const raw = String(row.details);
+      expect(Object.keys(JSON.parse(raw)).sort()).toEqual(["companyId", "failures", "reason"]);
+      expect(raw).not.toContain("Wrong-password-1");
+      expect(raw).not.toContain("Another9Secret!");
+    }
+    expect(await auditRows(t.user.id, "auth.lockout")).toHaveLength(1);
+    const notes = await h.sql(
+      `SELECT title FROM notifications WHERE user_id = $1 AND type = 'system'`,
+      [t.user.id]
+    );
+    expect(notes).toHaveLength(1);
+    expect(notes[0].title).toBe(
+      notificationCopy("notification.signInLocked.title", "notification.signInLocked.message").title
+    );
+    const locked = await wrong();
+    expect(locked.status).toBe(429);
+  });
+
+  it("[T-254d] step-up: every failed attempt is audited with its failure count", async () => {
+    const t = await h.createTenant({ name: "StepUpAudit" });
+    await enrol(t, Date.now());
+    for (let i = 0; i < 3; i++) {
+      const bad = await t.as.post("/api/auth/mfa/step-up", { code: "000000" });
+      expect(bad.status).toBe(400);
+    }
+    const rows = await auditRows(t.user.id, "auth.mfa_challenge_failed");
+    expect(rows).toHaveLength(3);
+    const parsed = rows.map((r) => JSON.parse(String(r.details)));
+    expect(parsed.map((d) => d.failures).sort()).toEqual([1, 2, 3]);
+    for (const d of parsed) expect(d.stepUp).toBe(true);
+  });
+
+  it("[T-254d] no oracle: wrong password and locked-out responses carry only message + code, with no counts or factor hints", async () => {
+    const t = await h.createTenant({ name: "NoOracle" });
+    const wrong = () =>
+      t.as.post("/api/auth/change-password", {
+        currentPassword: "Wrong-password-1",
+        newPassword: "Another9Secret!",
+      });
+    const first = await wrong();
+    expect(first.status).toBe(400);
+    expect(Object.keys(first.body).sort()).toEqual(["code", "message"]);
+    for (let i = 0; i < 4; i++) await wrong();
+    // Locked: same answer for a wrong and for the correct password.
+    const lockedWrong = await wrong();
+    const lockedRight = await t.as.post("/api/auth/change-password", {
+      currentPassword: t.password,
+      newPassword: "Another9Secret!",
+    });
+    for (const r of [lockedWrong, lockedRight]) {
+      expect(r.status).toBe(429);
+      expect(r.body.code).toBe("ACCOUNT_LOCKED");
+      expect(JSON.stringify(r.body)).not.toMatch(/failures|attempts remaining|mfa|factor/i);
+    }
+    expect(Object.keys(lockedWrong.body).sort()).toEqual(Object.keys(lockedRight.body).sort());
+    expect(lockedWrong.body.message).toBe(lockedRight.body.message);
+  });
+
+  it("[T-254d] no oracle: a known and an unknown email lock out with identical responses", async () => {
+    const t = await h.createTenant({ name: "NoOracleLogin" });
+    const attempt = (email: string) =>
+      h.anon.post("/api/auth/login", { email, password: "Wrong-password-1" });
+    const run = async (email: string) => {
+      const out = [];
+      for (let i = 0; i < 5; i++) out.push(await attempt(email));
+      return { failures: out, locked: await attempt(email) };
+    };
+    const known = await run(t.email);
+    const unknown = await run("nobody-here@harness.test");
+    for (let i = 0; i < 5; i++) {
+      expect(known.failures[i].status).toBe(unknown.failures[i].status);
+      expect(known.failures[i].body).toEqual(unknown.failures[i].body);
+    }
+    expect(known.locked.status).toBe(429);
+    expect(unknown.locked.status).toBe(429);
+    const strip = (body: any) => {
+      const { details: _d, ...rest } = body;
+      return { ...rest, details: { ..._d, retryAfterSeconds: undefined } };
+    };
+    expect(strip(known.locked.body)).toEqual(strip(unknown.locked.body));
   });
 });
 
