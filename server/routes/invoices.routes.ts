@@ -118,6 +118,7 @@ import { removeDraftInvoice } from "../services/invoice-draft-delete.service";
 import { markPaymentReversals } from "../services/payment-reversal-markers";
 import { assertRetentionExpired } from "../services/retention.service";
 import { getRate } from "../services/fx";
+import { parseEInvoiceTransaction } from "../../shared/validators/sales-documents";
 import { documentCurrency, loadBaseCurrency, withLedgerTx, type LedgerTx } from "../ledger";
 import type { SupplyType } from "../../shared/vat-classification";
 
@@ -1293,6 +1294,7 @@ export function registerInvoiceRoutes(app: Express) {
             discountAmount: Number(fromFils(totals.discountFils)),
             reverseCharge: original.reverseCharge,
             placeOfSupplyEmirate: original.placeOfSupplyEmirate,
+            einvoiceTransaction: parseEInvoiceTransaction(original.einvoiceTransaction),
             notes: body.reason ?? null,
             status: "draft",
             invoiceType: "debit_note",

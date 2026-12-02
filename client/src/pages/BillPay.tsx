@@ -109,6 +109,7 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { statusLabel } from "@/lib/status-label";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { ReasonDialog } from "@/components/ReasonDialog";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
 import { PageHeader } from "@/components/ui/page-header";
@@ -163,6 +164,11 @@ const COPY = {
     rejectBill: "Reject",
     submitBill: "Submit for approval",
     reasonPrompt: "Reason (required, kept in the audit trail)",
+    rejectTitle: "Reject this bill",
+    voidTitle: "Void this bill",
+    reviseTitle: "Save changes to approved bill",
+    reasonConfirm: "Confirm",
+    reasonCancel: "Cancel",
     reviseNotice: "This bill is approved: saving posts a reversal and a corrected journal.",
     voided: "Bill voided",
     rejected: "Bill rejected",
@@ -195,6 +201,11 @@ const COPY = {
     rejectBill: "رفض",
     submitBill: "إرسال للاعتماد",
     reasonPrompt: "السبب (مطلوب، يُحفظ في سجل التدقيق)",
+    rejectTitle: "رفض هذه الفاتورة",
+    voidTitle: "إلغاء هذه الفاتورة",
+    reviseTitle: "حفظ التعديلات على فاتورة معتمدة",
+    reasonConfirm: "تأكيد",
+    reasonCancel: "إلغاء",
     reviseNotice: "هذه الفاتورة معتمدة: الحفظ يسجل قيدًا عكسيًا وقيدًا مصححًا.",
     voided: "تم إلغاء الفاتورة",
     rejected: "تم رفض الفاتورة",
@@ -997,12 +1008,25 @@ export default function BillPay() {
     setPaymentDialogOpen(true);
   };
 
+  const [reasonRequest, setReasonRequest] = useState<{
+    kind: "reject" | "void" | "revise";
+    id: string;
+    data?: BillFormData;
+  } | null>(null);
+  const onReasonConfirm = (reason: string) => {
+    const req = reasonRequest;
+    if (!req) return;
+    if (req.kind === "revise") {
+      if (req.data) updateBillMutation.mutate({ id: req.id, data: req.data, reason });
+    } else {
+      billActionMutation.mutate({ id: req.id, action: req.kind, reason });
+    }
+  };
+
   const onBillSubmit = (data: BillFormData) => {
     if (editingBill) {
       if (["approved", "overdue"].includes(editingBill.status)) {
-        const reason = window.prompt(`${c.reviseNotice}\n${c.reasonPrompt}`);
-        if (!reason) return;
-        updateBillMutation.mutate({ id: editingBill.id, data, reason });
+        setReasonRequest({ kind: "revise", id: editingBill.id, data });
         return;
       }
       updateBillMutation.mutate({ id: editingBill.id, data });
@@ -2123,15 +2147,7 @@ export default function BillPay() {
                               {bill.status === "pending" && (
                                 <DropdownMenuItem
                                   {...gate("documents.approve")}
-                                  onClick={() => {
-                                    const reason = window.prompt(c.reasonPrompt);
-                                    if (reason)
-                                      billActionMutation.mutate({
-                                        id: bill.id,
-                                        action: "reject",
-                                        reason,
-                                      });
-                                  }}
+                                  onClick={() => setReasonRequest({ kind: "reject", id: bill.id })}
                                 >
                                   <AlertTriangle aria-hidden />
                                   {c.rejectBill}
@@ -2141,15 +2157,7 @@ export default function BillPay() {
                                 Number(bill.amount_paid) === 0 && (
                                   <DropdownMenuItem
                                     {...gate("documents.write")}
-                                    onClick={() => {
-                                      const reason = window.prompt(c.reasonPrompt);
-                                      if (reason)
-                                        billActionMutation.mutate({
-                                          id: bill.id,
-                                          action: "void",
-                                          reason,
-                                        });
-                                    }}
+                                    onClick={() => setReasonRequest({ kind: "void", id: bill.id })}
                                   >
                                     <Ban aria-hidden />
                                     {c.voidBill}
@@ -2677,6 +2685,24 @@ export default function BillPay() {
           </Form>
         </DialogContent>
       </Dialog>
+      <ReasonDialog
+        open={reasonRequest !== null}
+        onOpenChange={(open) => {
+          if (!open) setReasonRequest(null);
+        }}
+        title={
+          reasonRequest?.kind === "reject"
+            ? c.rejectTitle
+            : reasonRequest?.kind === "void"
+              ? c.voidTitle
+              : c.reviseTitle
+        }
+        description={reasonRequest?.kind === "revise" ? c.reviseNotice : undefined}
+        label={c.reasonPrompt}
+        confirmLabel={c.reasonConfirm}
+        cancelLabel={c.reasonCancel}
+        onConfirm={onReasonConfirm}
+      />
     </div>
   );
 }

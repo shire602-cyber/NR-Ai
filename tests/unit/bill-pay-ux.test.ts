@@ -5,16 +5,22 @@ import ar from "../../client/src/locales/ar/screens.json";
 import arPages from "../../client/src/locales/ar/pages.json";
 import en from "../../client/src/locales/en/screens.json";
 import {
+  apiCalls,
+  buttonByText,
+  byTestId,
   click,
   COMPANY_ID,
   flush,
   formHarnessCompanyMock,
   formHarnessQueryClientMock,
   renderPage,
+  resetHarness,
   setFixtures,
   type,
   unmountPage,
 } from "./helpers/form-harness";
+
+const uiLocale = vi.hoisted(() => ({ value: "ar" as "ar" | "en" }));
 
 vi.mock("../../client/src/lib/i18n", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../client/src/lib/i18n")>();
@@ -23,7 +29,7 @@ vi.mock("../../client/src/lib/i18n", async (importOriginal) => {
   const pages = (await import("../../client/src/locales/ar/pages.json")).default;
   const purchases = (await import("../../client/src/locales/ar/purchases.json")).default;
   const dict = { ...components, ...pages, ...purchases, ...screens } as Record<string, string>;
-  return { ...actual, useTranslation: () => ({ t: dict, locale: "ar" }) };
+  return { ...actual, useTranslation: () => ({ t: dict, locale: uiLocale.value }) };
 });
 vi.mock("../../client/src/lib/queryClient", () => formHarnessQueryClientMock());
 vi.mock("../../client/src/hooks/useDefaultCompany", () => formHarnessCompanyMock());
@@ -170,6 +176,63 @@ describe("bill pay search", () => {
       onlineManager.setOnline(true);
     }
   }, 30_000);
+  it.each([
+    ["en", "reject", "Reject", "Confirm"],
+    ["en", "void", "Void", "Confirm"],
+    ["ar", "reject", "رفض", "تأكيد"],
+    ["ar", "void", "إلغاء", "تأكيد"],
+  ] as const)(
+    "asks for a reason in an in-app dialog (%s, %s) and posts it",
+    async (locale, action, menuText, confirmText) => {
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      resetHarness();
+      const promptSpy = vi.fn(() => "native");
+      vi.stubGlobal("prompt", promptSpy);
+      uiLocale.value = locale;
+      try {
+        setFixtures({
+          [`/api/companies/${COMPANY_ID}/bills`]: [{ ...AOS_BILL, status: "pending" }],
+        });
+        const { default: BillPay } = await import("../../client/src/pages/BillPay");
+        await renderPage(BillPay);
+
+        const trigger = document.querySelector<HTMLElement>('tbody button[aria-haspopup="menu"]')!;
+        expect(trigger).toBeTruthy();
+        await act(async () => {
+          trigger.dispatchEvent(
+            new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
+          );
+        });
+        await flush();
+        const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (el) => el.textContent?.trim() === menuText
+        )!;
+        expect(item).toBeTruthy();
+        await click(item);
+
+        const confirm = byTestId("reason-dialog-confirm") as HTMLButtonElement;
+        expect(confirm).toBeTruthy();
+        expect(confirm.textContent).toBe(confirmText);
+        expect(confirm.disabled).toBe(true);
+        const input = byTestId("reason-dialog-input");
+        await type(input, "   ");
+        expect(confirm.disabled).toBe(true);
+        await type(input, "Duplicate entry");
+        expect(confirm.disabled).toBe(false);
+        expect(buttonByText(/^(Cancel|إلغاء)$/)).toBeTruthy();
+        await click(confirm);
+
+        const posts = apiCalls("POST").filter((c) => c.url === `/api/bills/b1/${action}`);
+        expect(posts).toHaveLength(1);
+        expect(posts[0].body).toEqual({ reason: "Duplicate entry" });
+        expect(promptSpy).not.toHaveBeenCalled();
+      } finally {
+        uiLocale.value = "ar";
+      }
+    },
+    30_000
+  );
+
   it("has the new keys in English and Arabic", () => {
     for (const k of ["screens.billsSearchNoMatchTitle", "screens.billsSearchNoMatchBody"]) {
       expect((en as Record<string, string>)[k]).toBeTruthy();
