@@ -48,7 +48,7 @@ import {
   type Subscription,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, inArray, isNull, lt, not, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, not, or, sql, type SQL } from "drizzle-orm";
 import { ComplianceStorage } from "./compliance";
 
 /**
@@ -504,6 +504,22 @@ export class FirmStorage extends ComplianceStorage {
       .where(and(...conds))
       .returning({ id: invoices.id });
     return claimed.length > 0;
+  }
+
+  /** True when a payment_chases row of this company already carries meta.outboxId = outboxId. */
+  async chaseExistsForOutbox(companyId: string, outboxId: string): Promise<boolean> {
+    const escaped = outboxId.replace(/[\\%_]/g, "\\$&");
+    const [row] = await db
+      .select({ id: paymentChases.id })
+      .from(paymentChases)
+      .where(
+        and(
+          eq(paymentChases.companyId, companyId),
+          sql`${paymentChases.meta} LIKE ${`%"outboxId":"${escaped}"%`}`
+        )
+      )
+      .limit(1);
+    return !!row;
   }
 
   async getChaseOutboxStatuses(

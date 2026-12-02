@@ -260,7 +260,9 @@ describe("T-267 bulk chase outbox", () => {
     // An emailed chase is not the manual "sent" ("Prepared") status, and has its own label.
     expect(emailed).toBe("emailed");
     expect((en as Record<string, string>)[`invoices.reminders.status.${emailed}`]).toBe("Emailed");
-    expect((ar as Record<string, string>)[`invoices.reminders.status.${emailed}`]).toBeTruthy();
+    expect((ar as Record<string, string>)[`invoices.reminders.status.${emailed}`]).toBe(
+      "أُرسل بالبريد"
+    );
     await h.sql(`UPDATE email_outbox SET status = 'delivered' WHERE related_entity_id = $1`, [id]);
     expect((await hist())[0].status).toBe("emailed");
     await h.sql(
@@ -271,6 +273,87 @@ describe("T-267 bulk chase outbox", () => {
     expect(blocked).toBe("blocked_no_provider");
     expect((en as Record<string, string>)[`invoices.reminders.status.${blocked}`]).toBeTruthy();
     expect((ar as Record<string, string>)[`invoices.reminders.status.${blocked}`]).toBeTruthy();
+  });
+
+  /** Queue the chase mail ahead of the route (as a run that crashed before its claim would). */
+  async function preSeedOutbox(t: Tenant, invoiceId: string) {
+    const { sendEmail } = await import("../../server/services/email.service");
+    const mail = await sendEmail("ap@gulfretail.example", "seed", "seed", {
+      companyId: t.company.id,
+      category: "reminder",
+      relatedEntityType: "invoice",
+      relatedEntityId: invoiceId,
+      deliverNow: false,
+      idempotencyKey: `chase:${invoiceId}:1:0`,
+    });
+    expect(mail.queued, JSON.stringify(mail)).toBe(true);
+    return mail.id as string;
+  }
+  const historyRows = async (t: Tenant) =>
+    (await t.as.get(`/api/chasing/history/${t.company.id}`)).body as { meta: string | null }[];
+
+  it("T-282: a stale-CAS run on a pre-existing outbox row still records exactly one history row", async () => {
+    withProvider();
+    const t = await h.createTenant();
+    const id = await overdueInvoice(t, "ap@gulfretail.example");
+    const outboxId = await preSeedOutbox(t, id);
+    const { storage } = await import("../../server/storage");
+    const spy = vi.spyOn(storage, "tryClaimChaseSlot").mockResolvedValue(false);
+    try {
+      // The key already exists (duplicate=true) and the claim is lost: no row yet, so record one.
+      const r = await t.as.post(`/api/chasing/bulk-send/${t.company.id}`, { language: "en" });
+      expect(r.status, r.text).toBe(200);
+      expect(r.body.results[0]).toMatchObject({ invoiceId: id, status: "skipped_recent_chase" });
+      let rows = await historyRows(t);
+      expect(rows).toHaveLength(1);
+      expect(JSON.parse(rows[0].meta ?? "{}").outboxId).toBe(outboxId);
+      // A second losing run for the same outbox id adds nothing.
+      await t.as.post(`/api/chasing/bulk-send/${t.company.id}`, { language: "en" });
+      rows = await historyRows(t);
+      expect(rows).toHaveLength(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await outbox(t.company.id)).toHaveLength(1);
+  });
+
+  it("T-282: a chase row already carrying the outbox id is not duplicated, winner or loser", async () => {
+    withProvider();
+    const t = await h.createTenant();
+    const id = await overdueInvoice(t, "ap@gulfretail.example");
+    const outboxId = await preSeedOutbox(t, id);
+    const { storage } = await import("../../server/storage");
+    await storage.createPaymentChase({
+      companyId: t.company.id,
+      invoiceId: id,
+      level: 1,
+      method: "email",
+      language: "en",
+      messageText: "seed",
+      daysOverdueAtSend: 5,
+      amountAtSend: 1050,
+      status: "queued",
+      sentAt: new Date(),
+      triggeredBy: null,
+      meta: JSON.stringify({ outboxId }),
+    } as never);
+    expect(await storage.chaseExistsForOutbox(t.company.id, outboxId)).toBe(true);
+    // Another company never sees it.
+    const other = await h.createTenant();
+    expect(await storage.chaseExistsForOutbox(other.company.id, outboxId)).toBe(false);
+    // Winner path: the claim succeeds, but a row for this outbox id exists.
+    const r = await t.as.post(`/api/chasing/bulk-send/${t.company.id}`, { language: "en" });
+    expect(r.status, r.text).toBe(200);
+    expect(await historyRows(t)).toHaveLength(1);
+    // Loser path.
+    await h.sql(`UPDATE invoices SET chase_level = 0, last_chased_at = NULL WHERE id = $1`, [id]);
+    const spy = vi.spyOn(storage, "tryClaimChaseSlot").mockResolvedValue(false);
+    try {
+      await t.as.post(`/api/chasing/bulk-send/${t.company.id}`, { language: "en" });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await historyRows(t)).toHaveLength(1);
   });
 
   it("T-277: another company's outbox id in a chase's meta is never read", async () => {

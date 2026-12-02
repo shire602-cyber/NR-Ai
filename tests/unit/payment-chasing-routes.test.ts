@@ -47,6 +47,7 @@ vi.mock("../../server/storage", () => ({
     }),
     getChaseTemplate: async () => ({ body: "Reminder" }),
     tryClaimChaseSlot: async () => true,
+    chaseExistsForOutbox: async () => false,
     createPaymentChase: async () => ({ id: "chase" }),
   },
 }));
