@@ -588,8 +588,14 @@ A-Cube e-invoicing (built from documentation only; stays off until proven in the
 owner credentials), email provider (runs stay `blocked_no_provider` until configured), Stripe billing
 and online payments, WPS SIF (bank acceptance), GPSSA, gratuity and corporate-tax rules (adviser
 sign-off), FAF export (check against the current FTA specification). The e-invoice mandate dates
-and the 14-day reporting window are assumptions shown as guidance in the UI; confirm them with the MoF
-and FTA. The PR description must say so, so "394 fixed" is not read as "certified".
+are assumptions shown as guidance in the UI; confirm them with the MoF and FTA. The report-by date is
+an estimate only: 14 calendar days from the supply or invoice date, whichever is earlier. It is not the
+statutory deadline (MD 197/2026 Art 6 is understood to allow 14 business days from the transaction date;
+the paragraph number and the definition of business day are not verified against the decision text), and
+no invoice is marked overdue from it. `EINVOICE_REPORT_WINDOW_DAYS` can only shorten the window (values
+above 14 are ignored). A statutory calculator will be built only when the decision text is filed under
+`docs/` with the article quoted, the transaction date is wired into the calculation, and the owner has
+named a UAE public-holiday source. The PR description must say so, so "394 fixed" is not read as "certified".
 
 **STEP4 checkout.** Stripe uses the company's existing product trial deadline when at least 48
 hours remain. Otherwise checkout starts a paid subscription immediately. A qualifying referral
