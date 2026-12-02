@@ -103,44 +103,80 @@ describe("D1b route-scoped catalogs", () => {
     ["/reset-password", () => import("../../client/src/pages/ResetPassword")],
   ];
 
+  /** The home lazy-loads its hero stage; wait for the live stage so both renders compare equal. */
+  async function settlePage(path: string) {
+    await settle(2);
+    if (path !== "/") return;
+    // Lazy sections (hero stage, showcase visuals) resolve over time: wait until the text is stable.
+    let last = "";
+    let stable = 0;
+    for (let i = 0; i < 400 && stable < 15; i += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+      const now = pageText();
+      stable =
+        now === last && container.querySelector('[data-testid="hero-stage"]') ? stable + 1 : 0;
+      last = now;
+    }
+    await settle(2);
+  }
+
   for (const locale of ["en", "ar"] as const) {
     it(`[D1b] every public page renders identically from its route namespaces (${locale})`, async () => {
-      const i18n = await import("../../client/src/lib/i18n");
-      const { default: PublicProviders } =
-        await import("../../client/src/components/marketing/PublicProviders");
-      act(() => i18n.useI18n.getState().setLocale(locale));
-      const scoped: Record<string, string> = {};
-      for (const [path, load] of PUBLIC_PAGES) {
-        window.history.replaceState(null, "", path);
-        i18n.setPublicBootScope(path);
-        await i18n.loadLocaleForPath(locale, path);
-        const { default: Page } = await load();
-        await act(async () =>
-          root.render(createElement(PublicProviders, null, createElement(Page as never)))
-        );
-        await settle(2);
-        scoped[path] = pageText();
-        act(() => root.unmount());
-        root = createRoot(container);
-      }
-      await i18n.loadLocale(locale);
-      for (const [path, load] of PUBLIC_PAGES) {
-        window.history.replaceState(null, "", path);
-        const { default: Page } = await load();
-        await act(async () =>
-          root.render(createElement(PublicProviders, null, createElement(Page as never)))
-        );
-        await settle(2);
-        const full = pageText();
-        if (full !== scoped[path]) {
-          let i = 0;
-          while (i < full.length && full[i] === scoped[path][i]) i += 1;
-          expect(scoped[path].slice(Math.max(0, i - 40), i + 80), `${path} (${locale})`).toBe(
-            full.slice(Math.max(0, i - 40), i + 80)
+      // Count-up numbers are time-dependent unless the visitor prefers reduced motion (they then
+      // render their final value at once), so compare under that preference.
+      const originalMatchMedia = window.matchMedia;
+      window.matchMedia = ((query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      })) as unknown as typeof window.matchMedia;
+      try {
+        const i18n = await import("../../client/src/lib/i18n");
+        const { default: PublicProviders } =
+          await import("../../client/src/components/marketing/PublicProviders");
+        act(() => i18n.useI18n.getState().setLocale(locale));
+        const scoped: Record<string, string> = {};
+        for (const [path, load] of PUBLIC_PAGES) {
+          window.history.replaceState(null, "", path);
+          i18n.setPublicBootScope(path);
+          await i18n.loadLocaleForPath(locale, path);
+          const { default: Page } = await load();
+          await act(async () =>
+            root.render(createElement(PublicProviders, null, createElement(Page as never)))
           );
+          await settlePage(path);
+          scoped[path] = pageText();
+          act(() => root.unmount());
+          root = createRoot(container);
         }
-        act(() => root.unmount());
-        root = createRoot(container);
+        await i18n.loadLocale(locale);
+        for (const [path, load] of PUBLIC_PAGES) {
+          window.history.replaceState(null, "", path);
+          const { default: Page } = await load();
+          await act(async () =>
+            root.render(createElement(PublicProviders, null, createElement(Page as never)))
+          );
+          await settlePage(path);
+          const full = pageText();
+          if (full !== scoped[path]) {
+            let i = 0;
+            while (i < full.length && full[i] === scoped[path][i]) i += 1;
+            expect(scoped[path].slice(Math.max(0, i - 40), i + 80), `${path} (${locale})`).toBe(
+              full.slice(Math.max(0, i - 40), i + 80)
+            );
+          }
+          act(() => root.unmount());
+          root = createRoot(container);
+        }
+      } finally {
+        window.matchMedia = originalMatchMedia;
       }
     }, 60_000);
   }
