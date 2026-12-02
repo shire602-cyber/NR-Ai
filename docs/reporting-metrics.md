@@ -621,6 +621,14 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   shared. Online invoice payment goes through `server/services/payments/` (Stripe adapter;
   Telr/N-Genius report `requires_external`); payment webhooks are `/api/webhooks/invoice-payments/*`.
   Notifications run on domain events plus `notifications.overdueScan` / `notifications.dailyDigest`.
+  Dead keys: an outbox idempotency key returns its existing row forever, so a row that ended
+  `dead`, `bounced`, `complained`, `cancelled` or `blocked_no_provider` blocks every resend with
+  that key. Bulk chase keys are `chase:<invoice>:<level>:<lastChasedAt ms>` (a refused send never
+  advances the level or `last_chased_at`, so the key stays the same and the invoice reports
+  `skipped_outbox_refused`). The key clears when staff retry the row (dead, blocked or retrying
+  rows only) or a manual chase moves `last_chased_at` on. Chase claims are compare-and-set on
+  `last_chased_at`; `payment_chases.meta` holds `{outboxId}` and `/api/chasing/history` reports
+  the outbox row's real status (queued, sent, blocked_no_provider, failed).
 - Corporate tax comparison (`corporate-tax-payable`) uses `/corporate-tax/calculate` for the
   current and previous comparison periods; keep it in tax-exposure presets alongside `vat-due` and
   `total-tax-exposure`.

@@ -108,6 +108,20 @@ async function loadAgingRows(companyId: string): Promise<ChaseAgingRow[]> {
 // human-readable frequency (chaseFrequencyDays) is enforced separately.
 const CHASE_RACE_LOCKOUT_SECONDS = 30;
 
+/** Chase-history status for an email_outbox status (the row is the source of truth). */
+function chaseStatusFromOutbox(outbox: string): string {
+  if (outbox === "sent" || outbox === "delivered") return "sent";
+  if (outbox === "blocked_no_provider") return "blocked_no_provider";
+  if (
+    outbox === "dead" ||
+    outbox === "bounced" ||
+    outbox === "complained" ||
+    outbox === "cancelled"
+  )
+    return "failed";
+  return "queued"; // queued, sending, retrying
+}
+
 function parseDoNotChaseList(raw: string | null | undefined): string[] {
   if (!raw) return [];
   try {
@@ -327,7 +341,8 @@ export function registerChasingRoutes(app: Express) {
         invoice.id,
         level,
         sentAt,
-        CHASE_RACE_LOCKOUT_SECONDS
+        CHASE_RACE_LOCKOUT_SECONDS,
+        invoice.lastChasedAt ?? null
       );
       if (!claimed) {
         return res.status(409).json({
@@ -479,6 +494,11 @@ export function registerChasingRoutes(app: Express) {
           continue;
         }
         try {
+          // Dead key: the idempotency key below only changes when the invoice's chase level or
+          // last_chased_at changes. If a row with this key ended dead, bounced, complained or
+          // cancelled (or is blocked_no_provider), every resend returns that row and is skipped
+          // as skipped_outbox_refused until staff retry the outbox row (dead / blocked /
+          // retrying only) or a new chase (a manual single send) moves last_chased_at on.
           // Order: queue the mail first, then claim the slot and record the chase. A refusal
           // records nothing and leaves the level alone. The claim and the record are separate
           // storage calls (not one transaction); a crash between them leaves a queued mail with
@@ -511,7 +531,10 @@ export function registerChasingRoutes(app: Express) {
             row.invoice.id,
             level,
             sentAt,
-            CHASE_RACE_LOCKOUT_SECONDS
+            CHASE_RACE_LOCKOUT_SECONDS,
+            // Compare-and-set on the value this run read: a concurrent run that already claimed
+            // the invoice changed last_chased_at, so this claim loses.
+            row.invoice.lastChasedAt ? new Date(row.invoice.lastChasedAt) : null
           );
           if (!claimed) {
             results.push({ invoiceId: row.invoice.id, level, status: "skipped_recent_chase" });
@@ -530,6 +553,8 @@ export function registerChasingRoutes(app: Express) {
             status: "queued",
             sentAt,
             triggeredBy: userId,
+            // Link to the outbox row so history can show its real delivery status.
+            meta: JSON.stringify({ outboxId: mail.id }),
           });
           results.push({ invoiceId: row.invoice.id, level, status: "queued" });
           log.info(`Bulk chase L${level} for invoice ${row.invoice.number} (chase=${chase.id})`);
@@ -581,7 +606,28 @@ export function registerChasingRoutes(app: Express) {
       const sinceDays =
         typeof req.query.sinceDays === "string" ? Number(req.query.sinceDays) : undefined;
       const chases = await storage.getPaymentChasesByCompanyId(companyId, { invoiceId, sinceDays });
-      res.json(chases);
+      // A queued email chase reports the linked outbox row's real status, not the status it
+      // was created with (queued, sent, blocked_no_provider, failed).
+      const outboxIdOf = (meta: string | null): string | null => {
+        if (!meta) return null;
+        try {
+          const id = (JSON.parse(meta) as { outboxId?: unknown }).outboxId;
+          return typeof id === "string" ? id : null;
+        } catch {
+          return null;
+        }
+      };
+      const linked = chases.map((c) => (c.method === "email" ? outboxIdOf(c.meta) : null));
+      const statuses = await storage.getChaseOutboxStatuses(
+        companyId,
+        linked.filter((id): id is string => id !== null)
+      );
+      res.json(
+        chases.map((c, i) => {
+          const outbox = linked[i] ? statuses.get(linked[i]!) : undefined;
+          return outbox ? { ...c, status: chaseStatusFromOutbox(outbox) } : c;
+        })
+      );
     })
   );
 

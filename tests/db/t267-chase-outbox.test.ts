@@ -157,4 +157,49 @@ describe("T-267 bulk chase outbox", () => {
     expect(r.body.chase.method).toBe("manual");
     expect(await outbox(t.company.id)).toHaveLength(0);
   });
+
+  it("T-277: a claim with a stale lastChasedAt does not send; concurrent runs chase once", async () => {
+    withProvider();
+    const t = await h.createTenant();
+    const id = await overdueInvoice(t, "ap@gulfretail.example");
+    const [a, b] = await Promise.all([
+      t.as.post(`/api/chasing/bulk-send/${t.company.id}`, { language: "en" }),
+      t.as.post(`/api/chasing/bulk-send/${t.company.id}`, { language: "en" }),
+    ]);
+    expect(a.status, a.text).toBe(200);
+    expect(b.status, b.text).toBe(200);
+    expect(a.body.queued + b.body.queued).toBe(1);
+    expect(await outbox(t.company.id)).toHaveLength(1);
+    expect(await level(id)).toBe(1);
+
+    // Direct compare-and-set: the value a stale run read (null) no longer matches.
+    const { storage } = await import("../../server/storage");
+    const stale = await storage.tryClaimChaseSlot(id, 2, new Date(Date.now() + 3_600_000), 0, null);
+    expect(stale).toBe(false);
+    expect(await level(id)).toBe(1);
+    const [row] = await h.sql(`SELECT last_chased_at FROM invoices WHERE id = $1`, [id]);
+    const fresh = await storage.tryClaimChaseSlot(
+      id,
+      2,
+      new Date(Date.now() + 3_600_000),
+      0,
+      new Date(row.last_chased_at)
+    );
+    expect(fresh).toBe(true);
+  });
+
+  it("T-277: history reports the outbox row's real status", async () => {
+    withProvider();
+    const t = await h.createTenant();
+    const id = await overdueInvoice(t, "ap@gulfretail.example");
+    const r = await t.as.post(`/api/chasing/bulk-send/${t.company.id}`, { language: "en" });
+    expect(r.body.queued).toBe(1);
+    const hist = async () =>
+      (await t.as.get(`/api/chasing/history/${t.company.id}`)).body as { status: string }[];
+    expect((await hist())[0].status).toBe("queued");
+    await h.sql(`UPDATE email_outbox SET status = 'dead' WHERE related_entity_id = $1`, [id]);
+    expect((await hist())[0].status).toBe("failed");
+    await h.sql(`UPDATE email_outbox SET status = 'sent' WHERE related_entity_id = $1`, [id]);
+    expect((await hist())[0].status).toBe("sent");
+  });
 });

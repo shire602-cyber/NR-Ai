@@ -148,6 +148,5 @@ describe("payment reminder guards", () => {
     const history = await t.as.get(`/api/chasing/history/${t.company.id}`);
     expect(history.status, history.text).toBe(200);
     expect(history.body).toMatchObject([{ invoiceId: eligible.invoiceId }]);
-    delete process.env.RESEND_API_KEY;
   });
 });
