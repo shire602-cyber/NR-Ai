@@ -39,25 +39,34 @@ export function pickEinvoicingBand(input: {
 export async function latestCtRevenue(companyId: string): Promise<number | null> {
   const r = await pool.query(
     `SELECT total_revenue FROM corporate_tax_returns
-      WHERE company_id = $1 AND status <> 'void' ORDER BY tax_period_end DESC LIMIT 1`,
+      WHERE company_id = $1 AND status IN ('computed', 'reviewed', 'filed', 'paid', 'amended')
+        AND total_revenue > 0
+      ORDER BY tax_period_end DESC LIMIT 1`,
     [companyId]
   );
-  return r.rows[0] ? Number(r.rows[0].total_revenue) || 0 : null;
+  return r.rows[0] ? Number(r.rows[0].total_revenue) : null;
 }
 
-/** einvoicingScope() for a company using the shared band rule; adds where the band came from. */
+/**
+ * einvoicingScope() from the STORED band and override only (so `mandatory`, `goLiveDate` and
+ * `daysToGoLive` agree with einvoiceMandateApplies, reporting and readiness). A band derived from
+ * the CT profile or CT revenue is only a suggestion: it is returned as `suggestedBand`, never
+ * as `band`, and never makes the company mandatory.
+ */
 export async function resolvedEinvoicingScope(company: {
   id: string;
   einvoiceScope?: unknown;
+  einvoiceTurnoverBand?: unknown;
   einvoiceGoLiveDate?: unknown;
-}): Promise<ScopeStatus & { bandSource: BandSource }> {
-  const { band, source } = await resolveEinvoicingBand(company.id);
+}): Promise<ScopeStatus & { suggestedBand: TurnoverBand | null; bandSource: BandSource }> {
   const status = einvoicingScope({
     einvoiceScope: (company.einvoiceScope as string | null) ?? null,
-    einvoiceTurnoverBand: band,
+    einvoiceTurnoverBand: (company.einvoiceTurnoverBand as string | null) ?? null,
     einvoiceGoLiveDate: (company.einvoiceGoLiveDate as string | Date | null) ?? null,
   });
-  return { ...status, bandSource: source };
+  if (status.band) return { ...status, suggestedBand: null, bandSource: "stored" };
+  const derived = await resolveEinvoicingBand(company.id);
+  return { ...status, suggestedBand: derived.band, bandSource: derived.source };
 }
 
 export async function resolveEinvoicingBand(companyId: string): Promise<ResolvedBand> {

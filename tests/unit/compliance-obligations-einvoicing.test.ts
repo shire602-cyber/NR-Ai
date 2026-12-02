@@ -57,6 +57,16 @@ describe("compliance calendar e-invoicing milestones", () => {
     expect(milestones("large", 2026, { einvoiceScope: "none" })).toEqual([]);
   });
 
+  it("a band derived from CT data is titled as an estimate (en and ar); a stored band is not", () => {
+    for (const source of ["ct_profile", "ct_revenue"] as const) {
+      const specs = einvoicingMilestoneSpecs(facts(), 2027, "large", source);
+      expect(specs[0].title).toMatch(/estimate/);
+      expect(specs[0].titleAr).toContain("تقدير");
+    }
+    const stored = einvoicingMilestoneSpecs(facts(), 2027, "large", "stored");
+    expect(stored[0].title).not.toMatch(/estimate/);
+  });
+
   it("an unset band gives nothing, or only the override's go-live date", () => {
     expect(milestones(null, 2027)).toEqual([]);
     const specs = milestones(null, 2027, { einvoiceGoLiveDate: "2027-03-01" });

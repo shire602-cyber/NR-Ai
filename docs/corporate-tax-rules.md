@@ -98,13 +98,16 @@ records it). Every transition writes an `audit_logs` row (`corporate_tax_return.
 | Trade-licence renewal            | The licence expiry date in the CT / compliance profile                                                                                                                                                                                                  | Emirate or free-zone licensing authority                              |
 | Excise tax return                | 15 days after the monthly tax period, when excise registered                                                                                                                                                                                            | FDL 7/2017; Cabinet Decision 52/2019 as amended                       |
 | E-invoicing milestones           | Dates come from `EINVOICE_TIMELINE` in `server/services/einvoice/scope.ts` (not hard-coded here); band order: stored band, CT profile band, latest CT return revenue, else none. Large ASP date 30 Oct 2026 vs 31 Jul 2026 is open for MoF confirmation | Ministerial Decisions 243/2025 and 244/2025 (confirm with an adviser) |
+| Payroll / WPS                    | Salaries through WPS by the 15th of the following month, when the company has active employees                                                                                                                                                          | FDL 33/2021 Art. 22; MoHRE Ministerial Resolution 43/2022             |
 
-E-invoicing band resolution (`server/services/einvoice/band-resolver.ts`, used by the calendar and
-the e-invoicing settings screen): the stored `companies.einvoice_turnover_band`, else the CT
-profile revenue band (`ge_50m` is large, `lt_50m` is standard), else the latest CT return revenue
-(AED 50M or more is large), else unset. Government comes only from the stored band. An unset band
-creates no ASP or go-live milestones; a stored go-live override alone creates the go-live row.
-| Payroll / WPS | Salaries through WPS by the 15th of the following month, when the company has active employees | FDL 33/2021 Art. 22; MoHRE Ministerial Resolution 43/2022 |
+E-invoicing band (`server/services/einvoice/band-resolver.ts`): the stored
+`companies.einvoice_turnover_band` is the only band that makes e-invoicing mandatory (settings
+screen, reporting, readiness). For reminders the calendar also accepts a derived band: the CT
+profile revenue band (`ge_50m` is large, `lt_50m` is standard), else the latest computed, reviewed,
+filed, paid or amended CT return with revenue above zero (AED 50M or more is large). A derived band
+is a suggestion (`suggestedBand` on the settings view); its calendar rows are titled as estimates.
+Government comes only from the stored band. An unset band creates no ASP or go-live milestones; a
+stored go-live override alone creates the go-live row.
 
 **ESR is not generated.** Economic Substance Regulations notifications and reports were withdrawn
 for financial periods ending after 31 December 2022 (Cabinet Decision 98/2024), so the calendar

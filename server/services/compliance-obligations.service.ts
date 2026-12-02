@@ -45,7 +45,7 @@ import {
 } from "./corporate-tax/deadlines";
 import { getCtProfile } from "./corporate-tax/repository";
 import { EINVOICE_TIMELINE, einvoicingScope, type TurnoverBand } from "./einvoice/scope";
-import { resolveEinvoicingBand } from "./einvoice/band-resolver";
+import { resolveEinvoicingBand, type BandSource } from "./einvoice/band-resolver";
 
 const log = createLogger("compliance-obligations");
 
@@ -292,7 +292,8 @@ async function paidPayrollPeriods(companyId: string): Promise<Set<string>> {
 export function einvoicingMilestoneSpecs(
   facts: Pick<CompanyFacts, "einvoiceScope" | "einvoiceGoLiveDate">,
   year: number,
-  band: TurnoverBand | null
+  band: TurnoverBand | null,
+  source: BandSource = "stored"
 ): ObligationSpec[] {
   if (facts.einvoiceScope === "none") return [];
   const status = einvoicingScope({
@@ -302,13 +303,21 @@ export function einvoicingMilestoneSpecs(
   });
   const label = band ? EINVOICE_TIMELINE[band].label : null;
   const legalSource = "Ministerial Decisions 243/2025 and 244/2025 (confirm with your adviser)";
+  // A band derived from CT data is an estimate: say so and point at the e-invoicing settings.
+  const estimated = band !== null && (source === "ct_profile" || source === "ct_revenue");
+  const note = estimated
+    ? {
+        en: " - estimate; set your band in e-invoicing settings",
+        ar: " - تقدير؛ حدّد الشريحة في إعدادات الفوترة الإلكترونية",
+      }
+    : { en: "", ar: "" };
   const out: ObligationSpec[] = [];
   if (status.appointAspBy?.startsWith(`${year}-`)) {
     out.push({
       key: "einvoicing:asp",
       type: "einvoicing_milestone",
-      title: "Appoint an accredited e-invoicing service provider",
-      titleAr: "تعيين مزود خدمة فوترة إلكترونية معتمد",
+      title: `Appoint an accredited e-invoicing service provider${note.en}`,
+      titleAr: `تعيين مزود خدمة فوترة إلكترونية معتمد${note.ar}`,
       dueDate: status.appointAspBy,
       legalSource,
     });
@@ -317,8 +326,10 @@ export function einvoicingMilestoneSpecs(
     out.push({
       key: "einvoicing:golive",
       type: "einvoicing_milestone",
-      title: label ? `E-invoicing mandatory (${label.en})` : "E-invoicing mandatory",
-      titleAr: label ? `إلزامية الفوترة الإلكترونية (${label.ar})` : "إلزامية الفوترة الإلكترونية",
+      title: (label ? `E-invoicing mandatory (${label.en})` : "E-invoicing mandatory") + note.en,
+      titleAr:
+        (label ? `إلزامية الفوترة الإلكترونية (${label.ar})` : "إلزامية الفوترة الإلكترونية") +
+        note.ar,
       dueDate: status.goLiveDate,
       legalSource,
     });
@@ -444,9 +455,8 @@ export async function buildObligationSpecs(
   }
 
   // E-invoicing milestones (MD 243/2025 and MD 244/2025).
-  specs.push(
-    ...einvoicingMilestoneSpecs(company, year, (await resolveEinvoicingBand(companyId)).band)
-  );
+  const resolvedBand = await resolveEinvoicingBand(companyId);
+  specs.push(...einvoicingMilestoneSpecs(company, year, resolvedBand.band, resolvedBand.source));
 
   // Payroll / WPS: salaries through WPS by the 15th of the following month.
   if (await hasActiveEmployees(companyId)) {
