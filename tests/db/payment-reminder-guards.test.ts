@@ -132,6 +132,7 @@ describe("payment reminder guards", () => {
     expect(queue.status, queue.text).toBe(200);
     expect(queue.body.queue).toMatchObject([{ invoice: { id: eligible.invoiceId }, nextLevel: 1 }]);
 
+    process.env.RESEND_API_KEY = "re_test_guards"; // bulk send queues only with a provider
     const bulk = await t.as.post(`/api/chasing/bulk-send/${t.company.id}`, {
       language: "en",
     });
@@ -147,5 +148,6 @@ describe("payment reminder guards", () => {
     const history = await t.as.get(`/api/chasing/history/${t.company.id}`);
     expect(history.status, history.text).toBe(200);
     expect(history.body).toMatchObject([{ invoiceId: eligible.invoiceId }]);
+    delete process.env.RESEND_API_KEY;
   });
 });

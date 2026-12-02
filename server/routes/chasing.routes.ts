@@ -24,7 +24,7 @@ import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
-import { sendEmail } from "../services/email.service";
+import { hasEmailProvider, sendEmail } from "../services/email.service";
 import { DomainError } from "../errors";
 import { createLogger } from "../config/logger";
 import { recordAudit } from "../services/audit.service";
@@ -281,9 +281,9 @@ export function registerChasingRoutes(app: Express) {
         return res.status(409).json({ message: "Invoice is not eligible for chasing", row });
       }
 
-      const contact = invoice.contactId
-        ? await storage.getCustomerContact(invoice.contactId)
-        : null;
+      const found = invoice.contactId ? await storage.getCustomerContact(invoice.contactId) : null;
+      // A contact that belongs to another company is no contact at all.
+      const contact = found && found.companyId === invoice.companyId ? found : null;
       if (
         contact?.doNotChase ||
         (invoice.contactId &&
@@ -415,7 +415,9 @@ export function registerChasingRoutes(app: Express) {
       const getContact = async (id: string | null | undefined) => {
         if (!id) return null;
         if (contactCache.has(id)) return contactCache.get(id)!;
-        const c = await storage.getCustomerContact(id);
+        const found = await storage.getCustomerContact(id);
+        // A contact that belongs to another company is no contact at all.
+        const c = found && found.companyId === companyId ? found : undefined;
         contactCache.set(id, c);
         return c ?? null;
       };
@@ -426,8 +428,20 @@ export function registerChasingRoutes(app: Express) {
         status: string;
         error?: string;
       }> = [];
+      // Without a configured provider the outbox would only park the mail as blocked_no_provider.
+      // Skip every row before anything is queued, claimed or recorded.
+      const providerReady = hasEmailProvider();
+      const OUTBOX_LIVE = new Set(["queued", "sending", "sent", "delivered", "retrying"]);
       for (const row of candidates) {
         const level = nextLevelFor(row, { maxLevel });
+        if (!providerReady) {
+          results.push({
+            invoiceId: row.invoice.id,
+            level: level ?? 0,
+            status: "skipped_no_provider",
+          });
+          continue;
+        }
         if (!level) {
           results.push({ invoiceId: row.invoice.id, level: 0, status: "skipped_max_level" });
           continue;
@@ -456,16 +470,20 @@ export function registerChasingRoutes(app: Express) {
         const messageText = renderTemplate(template.body, { ...ctx });
         const subject = template.subject
           ? renderTemplate(template.subject, { ...ctx })
-          : `Payment reminder: invoice ${row.invoice.number}`;
+          : language === "ar"
+            ? `تذكير بالدفع: الفاتورة ${row.invoice.number}`
+            : `Payment reminder: invoice ${row.invoice.number}`;
         const to = contact?.email?.trim();
         if (!to) {
           results.push({ invoiceId: row.invoice.id, level, status: "skipped_no_email" });
           continue;
         }
         try {
-          // Queue through the durable outbox first. Only an accepted message counts: a refusal
-          // records nothing and leaves the chase level where it was. The key makes a concurrent
-          // or repeated run for the same invoice and level a duplicate, not a second email.
+          // Order: queue the mail first, then claim the slot and record the chase. A refusal
+          // records nothing and leaves the level alone. The claim and the record are separate
+          // storage calls (not one transaction); a crash between them leaves a queued mail with
+          // no chase row, and the idempotency key (invoice, level, last chase time) makes the
+          // retry a duplicate rather than a second email.
           const mail = await sendEmail(to, subject, messageText, {
             fromName: company?.name,
             replyTo: company?.contactEmail ?? null,
@@ -473,9 +491,12 @@ export function registerChasingRoutes(app: Express) {
             category: "reminder",
             relatedEntityType: "invoice",
             relatedEntityId: row.invoice.id,
-            idempotencyKey: `chase:${row.invoice.id}:${level}`,
+            deliverNow: false,
+            idempotencyKey: `chase:${row.invoice.id}:${level}:${row.invoice.lastChasedAt ? new Date(row.invoice.lastChasedAt).getTime() : 0}`,
           });
-          if (!mail.queued) {
+          // Accepted means a live outbox row. A duplicate key can hand back a dead, bounced or
+          // cancelled row, and a blocked_no_provider row is never delivered.
+          if (!mail.queued || !OUTBOX_LIVE.has(mail.status)) {
             results.push({
               invoiceId: row.invoice.id,
               level,

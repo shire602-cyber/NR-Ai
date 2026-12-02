@@ -354,6 +354,7 @@
   "invoices.reminders.result.sent": "مُجهَّز",
   "invoices.reminders.result.queued": "في الطابور",
   "invoices.reminders.result.skipped_no_email": "لا يوجد بريد إلكتروني للعميل",
+  "invoices.reminders.result.skipped_no_provider": "البريد الإلكتروني غير مُفعَّل لهذه الشركة",
   "invoices.reminders.result.skipped_outbox_refused": "تعذّر وضع البريد في الطابور",
   "invoices.reminders.result.skipped_recent_chase": "جرى تذكيره قبل لحظات",
   "invoices.reminders.result.failed": "فشل",
