@@ -1655,3 +1655,41 @@ export function localizeReportDeliveryText(
   const whole = describeReportDeliveryText(text);
   return whole ? renderDescriptor(whole.key, whole.params, text, catalog) : text;
 }
+
+/**
+ * T-268: the bulk VAT reminder email (subject and body) by the client company's locale.
+ * Any locale other than "ar" gets English. `dueDate` is already formatted for that locale.
+ */
+export function vatReminderEmailCopy(
+  locale: string | null | undefined,
+  { companyName, dueDate }: { companyName: string; dueDate: string }
+): { subject: string; body: string } {
+  if (locale === "ar") {
+    return {
+      subject: `تذكير بإقرار ضريبة القيمة المضافة — الاستحقاق ${dueDate}`,
+      body: [
+        `السادة ${companyName} المحترمين،`,
+        "",
+        `نذكّركم بأن موعد تقديم إقرار ضريبة القيمة المضافة هو ${dueDate}. يرجى تزويد فريقنا بجميع المستندات المطلوبة في أقرب وقت.`,
+        "",
+        "إذا كان لديكم أي استفسار، فلا تترددوا في التواصل معنا.",
+        "",
+        "مع خالص التحية،",
+        "فريق NR للمحاسبة",
+      ].join("\n"),
+    };
+  }
+  return {
+    subject: `VAT Return Reminder — Due ${dueDate}`,
+    body: [
+      `Dear ${companyName},`,
+      "",
+      `This is a reminder that your VAT return is due on ${dueDate}. Please ensure all documents are submitted to our team promptly.`,
+      "",
+      "If you have any questions, please do not hesitate to contact us.",
+      "",
+      "Kind regards,",
+      "NR Accounting Team",
+    ].join("\n"),
+  };
+}
