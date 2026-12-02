@@ -632,7 +632,12 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   manual copy-paste status ("Prepared"). Email chase rows created before T-277 have no
   `meta.outboxId`, so history keeps showing them as `queued` forever (no migration backfills them).
   A run that loses the claim after queuing the mail records a chase row (level unchanged) rather
-  than cancelling the outbox row, because concurrent runs share one idempotency key.
+  than cancelling the outbox row, because concurrent runs share one idempotency key. The rule is
+  one `payment_chases` row per outbox id: winner and loser both check
+  `storage.chaseExistsForOutbox(companyId, outboxId)` before inserting, so the loser records
+  whenever no row exists yet, whatever the outbox `duplicate` flag says (it only means the row
+  pre-existed). Check-then-insert is not atomic; a unique index on `meta.outboxId` would close the
+  remaining window but is not added.
 - Corporate tax comparison (`corporate-tax-payable`) uses `/corporate-tax/calculate` for the
   current and previous comparison periods; keep it in tax-exposure presets alongside `vat-due` and
   `total-tax-exposure`.

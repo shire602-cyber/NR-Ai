@@ -997,6 +997,8 @@ export interface IStorage {
     minSecondsBetween: number,
     expectedLastChasedAt?: Date | null
   ): Promise<boolean>;
+  /** Whether a chase row (company-scoped) already records this outbox id in meta.outboxId. */
+  chaseExistsForOutbox(companyId: string, outboxId: string): Promise<boolean>;
   /** Real email_outbox status per outbox id (company-scoped), for chase history. */
   getChaseOutboxStatuses(companyId: string, outboxIds: string[]): Promise<Map<string, string>>;
   setInvoiceDoNotChase(invoiceId: string, value: boolean): Promise<void>;

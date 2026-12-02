@@ -542,8 +542,9 @@ export function registerChasingRoutes(app: Express) {
             // that is safe here: a concurrent run that read the same last_chased_at shares this
             // idempotency key, so it holds the same row and cancelling would drop its reminder.
             // Instead record the chase (level untouched) so the delivered mail has a history row.
-            // A duplicate key means another run owns that row and records it, so skip then.
-            if (!mail.duplicate) {
+            // One history row per outbox id: skip when a row for this outbox id already exists
+            // (the `duplicate` flag only says the outbox row pre-existed, not who records it).
+            if (!(await storage.chaseExistsForOutbox(companyId, mail.id!))) {
               await storage.createPaymentChase({
                 companyId,
                 invoiceId: row.invoice.id,
@@ -561,6 +562,11 @@ export function registerChasingRoutes(app: Express) {
               });
             }
             results.push({ invoiceId: row.invoice.id, level, status: "skipped_recent_chase" });
+            continue;
+          }
+          // One history row per outbox id: a concurrent loser may already have recorded it.
+          if (await storage.chaseExistsForOutbox(companyId, mail.id!)) {
+            results.push({ invoiceId: row.invoice.id, level, status: "queued" });
             continue;
           }
           const chase = await storage.createPaymentChase({
