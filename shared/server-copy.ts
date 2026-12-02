@@ -618,12 +618,31 @@ export const VALUE_OPS_TEMPLATES: readonly CopyTemplate[] = [
     "Inspect recent posted journals and reverse or correct the unbalanced entry before close."
   ),
   T("valueOps.pack.vatCalc", "VAT return calculation"),
-  T("valueOps.pack.vatCalcDetail", "{status} return for {from} to {to}"),
+  T(
+    "valueOps.pack.vatCalcDetail",
+    "{status} return for {from} to {to}; output VAT AED {output}, input VAT AED {input}, net VAT AED {net} (current books)"
+  ),
+  T(
+    "valueOps.pack.vatCalcUnavailable",
+    "{status} return for {from} to {to}; VAT figures are incomplete or not available (issue {code})"
+  ),
+  T(
+    "valueOps.pack.vatDiffers",
+    "current books give net VAT AED {engine} but the stored return shows AED {stored}"
+  ),
   T("valueOps.pack.noVat", "No VAT return exists for this client"),
   T("valueOps.pack.sales", "Sales invoice evidence"),
-  T("valueOps.pack.salesDetail", "AED {amount} output VAT represented"),
+  T("valueOps.pack.salesDetail", "AED {amount} output VAT for {from} to {to} (current books)"),
+  T(
+    "valueOps.pack.salesUnavailable",
+    "Output VAT for {from} to {to} is incomplete or not available (issue {code})"
+  ),
   T("valueOps.pack.expense", "Expense receipt evidence"),
-  T("valueOps.pack.expenseDetail", "AED {amount} input VAT represented"),
+  T("valueOps.pack.expenseDetail", "AED {amount} input VAT for {from} to {to} (current books)"),
+  T(
+    "valueOps.pack.expenseUnavailable",
+    "Input VAT for {from} to {to} is incomplete or not available (issue {code})"
+  ),
   T("valueOps.pack.bank", "Bank statement support"),
   T("valueOps.pack.bankDetail", "Bank statement documents in the client vault"),
   T("valueOps.pack.trn", "TRN/tax certificate"),
