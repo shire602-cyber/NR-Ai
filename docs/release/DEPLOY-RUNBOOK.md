@@ -457,13 +457,26 @@ boot logs a `TOKEN_ENCRYPTION_KEY is unset` warning and `/health` (authenticated
 with the `SESSION_SECRET` fallback (same cipher, tried second), and new writes use the new key.
 Old ciphertext is **not** re-encrypted automatically (values already prefixed `enc:v1:` are kept as
 they are, and MFA TOTP secrets, webhook secrets, backup snapshots and e-invoice credentials are written
-once). Therefore do not rotate `SESSION_SECRET`, even after `TOKEN_ENCRYPTION_KEY` is set, until the
-fallback-era ciphertext has been re-encrypted (a separate follow-up adds the script). Do not rotate
-`TOKEN_ENCRYPTION_KEY` either: ciphertext made with a replaced key cannot be decrypted and affected
-integrations must be reconnected. A key shorter than 32 characters is unusable: production logs a
-distinct warning and `/health` reports `tokenEncryptionKeyConfigured: false`. If `TOKEN_ENCRYPTION_KEY`
-leaks, every integration must be reconnected and every user must re-enrol MFA; key rotation support is
-a follow-up.
+once). After the key is set, run the re-encrypt script once (it is idempotent):
+`npx tsx scripts/ops/reencrypt-vault.ts --dry-run` (prints counts only), then
+`npx tsx scripts/ops/reencrypt-vault.ts` with the production `DATABASE_URL` and
+`TOKEN_ENCRYPTION_KEY`. It refuses to run unless the key is set, rewrites only values that the
+previous or `SESSION_SECRET` key opens (never plaintext, one short transaction per row), covers
+`users.mfa_secret_enc`/`mfa_pending_secret_enc`, `webhook_endpoints.secret`,
+`ecommerce_integrations` tokens and `backups.data_snapshot`, and exits 1 if any value cannot be
+decrypted. Only after a run with `failed=0` is `SESSION_SECRET` rotation safe. E-invoice company
+credentials live in env variables or mounted files, not the database: re-seal them offline with
+`sealCompanyCredentials` after any key change.
+
+**Rotating TOKEN_ENCRYPTION_KEY.** (1) Move the current value to `TOKEN_ENCRYPTION_KEY_PREVIOUS`
+(decrypt-only, 32+ chars, tried after the primary and before the `SESSION_SECRET` fallback); (2) set
+the new `TOKEN_ENCRYPTION_KEY`; redeploy; (3) run `scripts/ops/reencrypt-vault.ts` until it reports
+`failed=0`; (4) remove `TOKEN_ENCRYPTION_KEY_PREVIOUS` and redeploy. Do not skip step 3: removing the
+previous key first makes the affected ciphertext unreadable and integrations must be reconnected. A
+key shorter than 32 characters is unusable: production logs a distinct warning and `/health` reports
+`tokenEncryptionKeyConfigured: false`. If `TOKEN_ENCRYPTION_KEY` leaks, rotate as above; anyone holding
+the old key can still read backups made before the rotation, so also reconnect integrations and have
+users re-enrol MFA.
 
 **File storage.** Firm VAT evidence uploads and downloads require a private object store. Set
 `BLOB_READ_WRITE_TOKEN` for a private Vercel Blob store, or set `S3_BUCKET`, `S3_ACCESS_KEY_ID`, and
