@@ -226,6 +226,57 @@ describe("Environment Validation", () => {
     expect(env.PORT).toBe(5000);
   });
 
+  describe("T-285 AI_MONTHLY_* company cap defaults", () => {
+    const base = () => {
+      process.env.DATABASE_URL = "postgresql://user:pass@host:5432/db";
+      process.env.SESSION_SECRET = "a".repeat(32);
+      process.env.JWT_SECRET = "b".repeat(32);
+      process.env.NODE_ENV = "test";
+    };
+
+    it("defaults to 5000000 tokens and USD 100, and a blank value means the default", async () => {
+      base();
+      delete process.env.AI_MONTHLY_TOKEN_CAP;
+      process.env.AI_MONTHLY_COST_CAP_USD = "";
+      const { validateEnv } = await import("../../server/config/env");
+      const env = validateEnv();
+      expect(env.AI_MONTHLY_TOKEN_CAP).toBe(5_000_000);
+      expect(env.AI_MONTHLY_COST_CAP_USD).toBe(100);
+    });
+
+    it("accepts 0 (unlimited) and explicit values", async () => {
+      base();
+      process.env.AI_MONTHLY_TOKEN_CAP = "0";
+      process.env.AI_MONTHLY_COST_CAP_USD = "2.5";
+      const { validateEnv } = await import("../../server/config/env");
+      const env = validateEnv();
+      expect(env.AI_MONTHLY_TOKEN_CAP).toBe(0);
+      expect(env.AI_MONTHLY_COST_CAP_USD).toBe(2.5);
+    });
+
+    it.each([
+      ["AI_MONTHLY_TOKEN_CAP", "-1"],
+      ["AI_MONTHLY_TOKEN_CAP", "1.5"],
+      ["AI_MONTHLY_TOKEN_CAP", "lots"],
+      ["AI_MONTHLY_COST_CAP_USD", "-0.5"],
+      ["AI_MONTHLY_COST_CAP_USD", "free"],
+    ])("rejects %s=%s", async (name, value) => {
+      base();
+      process.env[name] = value;
+      const mockExit = vi.spyOn(process, "exit").mockImplementation(() => {
+        throw new Error("process.exit called");
+      });
+      const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+      try {
+        const { validateEnv } = await import("../../server/config/env");
+        expect(() => validateEnv()).toThrow("process.exit called");
+      } finally {
+        mockExit.mockRestore();
+        write.mockRestore();
+      }
+    });
+  });
+
   describe("T-265 AI_USER_MONTHLY_* caps", () => {
     const base = () => {
       process.env.DATABASE_URL = "postgresql://user:pass@host:5432/db";

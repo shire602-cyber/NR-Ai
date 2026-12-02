@@ -17,7 +17,7 @@ import type {
 import type { Pool } from "pg";
 import { errorCode, errorMessage, errorProperty, errorStatus } from "../../errors";
 import { createLogger } from "../../config/logger";
-import { getEnv } from "../../config/env";
+import { getEnv, type Env } from "../../config/env";
 import { resolveModel, type AiTask } from "./model-router";
 import { createRedactor, isRedactionEnabled, redactMessages } from "./redact";
 
@@ -186,9 +186,6 @@ export function estimateTokens(text: string): number {
 
 // ---- store --------------------------------------------------------------------
 
-const DEFAULT_MONTHLY_TOKEN_CAP = 5_000_000;
-const DEFAULT_MONTHLY_COST_CAP_USD = 100;
-
 let store: UsageStore | null = null;
 
 export function setUsageStore(next: UsageStore | null): void {
@@ -326,19 +323,21 @@ function monthStart(now = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 }
 
-function envNumber(name: string): number | undefined {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : undefined;
+/** The validated env, or null when it cannot be read: metering fails open like the store lookups. */
+function safeEnv(): Env | null {
+  try {
+    return getEnv();
+  } catch (err) {
+    log.warn({ err: (err as Error).message }, "Could not read AI cap env; failing open");
+    return null;
+  }
 }
 
-/** A company's effective caps from its row (or none): row, else env, else defaults. 0 = unlimited. */
+/** A company's effective caps from its row (or none): row, else env (defaulted). 0 = unlimited. */
 function effectiveCompanyLimits(row: UsageLimits | null): UsageLimits {
-  const tokenCap =
-    row?.monthlyTokenCap ?? envNumber("AI_MONTHLY_TOKEN_CAP") ?? DEFAULT_MONTHLY_TOKEN_CAP;
-  const costCap =
-    row?.monthlyCostCapUsd ?? envNumber("AI_MONTHLY_COST_CAP_USD") ?? DEFAULT_MONTHLY_COST_CAP_USD;
+  const env = safeEnv();
+  const tokenCap = row?.monthlyTokenCap ?? env?.AI_MONTHLY_TOKEN_CAP ?? 0;
+  const costCap = row?.monthlyCostCapUsd ?? env?.AI_MONTHLY_COST_CAP_USD ?? 0;
   return {
     monthlyTokenCap: tokenCap === 0 ? null : tokenCap,
     monthlyCostCapUsd: costCap === 0 ? null : costCap,
@@ -380,16 +379,16 @@ export async function resolveUserLimits(
       log.warn({ err: (err as Error).message, userId }, "Could not read company AI limits");
     }
   }
-  const env = getEnv();
+  const env = safeEnv();
   const company = rows.map(effectiveCompanyLimits);
-  const norm = (n: number): number | null => (n === 0 ? null : n);
+  const norm = (n: number | undefined): number | null => (!n ? null : n);
   return {
     monthlyTokenCap: minCap([
-      norm(env.AI_USER_MONTHLY_TOKEN_CAP),
+      norm(env?.AI_USER_MONTHLY_TOKEN_CAP),
       ...company.map((l) => l.monthlyTokenCap),
     ]),
     monthlyCostCapUsd: minCap([
-      norm(env.AI_USER_MONTHLY_COST_CAP_USD),
+      norm(env?.AI_USER_MONTHLY_COST_CAP_USD),
       ...company.map((l) => l.monthlyCostCapUsd),
     ]),
   };
@@ -456,10 +455,18 @@ export async function assertAiQuota(
     try {
       const s = getStore();
       ids = s.listCompanyIdsForUser ? await s.listCompanyIdsForUser(userId as string) : [];
-      rows =
-        ids.length > 0 && s.listCompanyLimitsForUser
-          ? await s.listCompanyLimitsForUser(userId as string, ids)
-          : ids.map(() => null);
+      rows = ids.map(() => null);
+      if (ids.length > 0 && s.listCompanyLimitsForUser) {
+        try {
+          rows = await s.listCompanyLimitsForUser(userId as string, ids);
+        } catch (err) {
+          // Keep the company env defaults in force when only the limit rows cannot be read.
+          log.warn(
+            { err: (err as Error).message, userId },
+            "Could not read company AI limits; using env defaults"
+          );
+        }
+      }
       over = await firstCompanyOverCap(ids, rows);
     } catch (err) {
       // Fail open on the company caps; the user's own cap below still applies.
