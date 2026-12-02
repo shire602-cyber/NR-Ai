@@ -122,4 +122,93 @@ describe("T-252 API key follows its creator's membership", () => {
     expect(res.status).toBe(401);
     expect((await keyRow(key.id)).revoked_at).not.toBeNull();
   });
+
+  /** Insert a key row directly (the create route is not what these cases exercise). */
+  async function insertKey(companyId: string, createdBy: string | null) {
+    const { generateApiKey } = await import("../../server/middleware/api-key-auth");
+    const k = generateApiKey();
+    const [row] = await h.sql<{ id: string }>(
+      `INSERT INTO api_keys (company_id, name, key_hash, key_prefix, scopes, created_by, is_active)
+       VALUES ($1, 'Direct key', $2, $3, 'read:accounts', $4, true) RETURNING id`,
+      [companyId, k.hash, k.prefix, createdBy]
+    );
+    return { id: row.id, key: k.raw };
+  }
+
+  const revokeAudits = async (keyId: string) =>
+    (
+      await h.sql("SELECT 1 FROM audit_logs WHERE action = 'api_key.revoke' AND resource_id = $1", [
+        keyId,
+      ])
+    ).length;
+
+  it("(e) an NR firm_admin with an assignment and no company_users row keeps a key, then loses it when unassigned", async () => {
+    const staff = await h.createTenant({ name: "NrStaff", firmRole: "firm_admin" });
+    const client = await h.createSecondTenant({ companyColumns: { company_type: "client" } });
+    await h.sql(
+      "INSERT INTO firm_staff_assignments (user_id, company_id, role) VALUES ($1, $2, 'accountant')",
+      [staff.user.id, client.company.id]
+    );
+    expect(
+      await h.sql("SELECT 1 FROM company_users WHERE company_id = $1 AND user_id = $2", [
+        client.company.id,
+        staff.user.id,
+      ])
+    ).toHaveLength(0);
+    const key = await insertKey(client.company.id, staff.user.id);
+
+    const ok = await h.anon.get("/api/v1/accounts", withKey(key.key));
+    expect(ok.status, ok.text).toBe(200);
+    expect((await keyRow(key.id)).revoked_at).toBeNull();
+
+    await h.sql("DELETE FROM firm_staff_assignments WHERE user_id = $1 AND company_id = $2", [
+      staff.user.id,
+      client.company.id,
+    ]);
+    const res = await h.anon.get("/api/v1/accounts", withKey(key.key));
+    expect(res.status).toBe(401);
+    expect((await keyRow(key.id)).revoked_at).not.toBeNull();
+  });
+
+  it("(f) an NR firm_owner who also has a company_users row keeps the key when demoted to bookkeeper", async () => {
+    const staff = await h.createTenant({ name: "NrOwner", firmRole: "firm_owner" });
+    const client = await h.createSecondTenant({ companyColumns: { company_type: "client" } });
+    const [m] = await h.sql<{ id: string }>(
+      "INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'admin') RETURNING id",
+      [client.company.id, staff.user.id]
+    );
+    const key = await insertKey(client.company.id, staff.user.id);
+    expect((await h.anon.get("/api/v1/accounts", withKey(key.key))).status).toBe(200);
+
+    const put = await client.as.put(`/api/companies/${client.company.id}/team/${m.id}`, {
+      role: "bookkeeper",
+    });
+    expect(put.status, put.text).toBe(200);
+
+    const res = await h.anon.get("/api/v1/accounts", withKey(key.key));
+    expect(res.status, res.text).toBe(200);
+    expect((await keyRow(key.id)).revoked_at).toBeNull();
+  });
+
+  it("(g) a dead key presented twice writes exactly one api_key.revoke audit row", async () => {
+    const owner = await h.createTenant();
+    const { key, member } = await memberWithKey(owner);
+    await h.sql("DELETE FROM company_users WHERE company_id = $1 AND user_id = $2", [
+      owner.company.id,
+      member.user.id,
+    ]);
+    expect((await h.anon.get("/api/v1/accounts", withKey(key.key))).status).toBe(401);
+    expect((await h.anon.get("/api/v1/accounts", withKey(key.key))).status).toBe(401);
+    expect(await revokeAudits(key.id)).toBe(1);
+  });
+
+  it("(h) a key with no creator is refused and marked revoked with an audit row", async () => {
+    const owner = await h.createTenant();
+    const key = await insertKey(owner.company.id, null);
+    const res = await h.anon.get("/api/v1/accounts", withKey(key.key));
+    expect(res.status).toBe(401);
+    expect(res.body.code).toBe("API_KEY_INVALID");
+    expect((await keyRow(key.id)).revoked_at).not.toBeNull();
+    expect(await revokeAudits(key.id)).toBe(1);
+  });
 });

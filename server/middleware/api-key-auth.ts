@@ -187,14 +187,12 @@ export const apiKeyAuth: RequestHandler = (req: Request, res: Response, next: Ne
     // of this company with a role that may create keys. Checked on every request (a direct
     // membership delete or demotion has no hook), and the key is revoked when the check fails.
     if (!(await creatorMayHoldApiKey(key.company_id, key.created_by))) {
-      if (key.created_by) {
-        await revokeApiKeysOfCreator({
-          companyId: key.company_id,
-          creatorId: key.created_by,
-          keyId: key.id,
-          reason: "creator_lost_access",
-        }).catch((err: unknown) => log.warn({ err, keyId: key.id }, "api key revoke failed"));
-      }
+      await revokeApiKeysOfCreator({
+        companyId: key.company_id,
+        creatorId: key.created_by,
+        keyId: key.id,
+        reason: key.created_by ? "creator_lost_access" : "no_creator",
+      }).catch((err: unknown) => log.warn({ err, keyId: key.id }, "api key revoke failed"));
       return fail(res, 401, "API_KEY_INVALID", "Invalid or revoked API key");
     }
 
