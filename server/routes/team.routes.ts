@@ -333,14 +333,20 @@ async function mutateTeamMember(req: Request, nextRole: CompanyRole | null) {
   // T-252: keys follow their creator. Judged after commit with the same gate the create route and
   // key auth use (a promoted/demoted role, an NR assignment or a firm bypass all count); those
   // helpers use the pool, so they cannot run inside the transaction.
-  if (!(await creatorMayHoldApiKey(companyId, memberUserId))) {
-    await revokeApiKeysOfCreator({
-      companyId,
-      creatorId: memberUserId,
-      actorId,
-      reason: nextRole === null ? "member_removed" : "member_demoted",
-      req,
-    });
+  // The membership change is already committed; a failure here must not turn it into a 500.
+  // Key auth re-checks the creator on every request and revokes then, so the key is not left live.
+  try {
+    if (!(await creatorMayHoldApiKey(companyId, memberUserId))) {
+      await revokeApiKeysOfCreator({
+        companyId,
+        creatorId: memberUserId,
+        actorId,
+        reason: nextRole === null ? "member_removed" : "member_demoted",
+        req,
+      });
+    }
+  } catch (err) {
+    log.warn({ err, companyId, memberId }, "api key revoke after membership change failed");
   }
   return updated;
 }
