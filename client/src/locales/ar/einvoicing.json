@@ -111,6 +111,7 @@
   "einvoicing.issue_EINVOICE_BUYER_TRN_INVALID": "يجب أن يتكون رقم التسجيل الضريبي للمشتري من 15 رقمًا، وأن يبدأ بـ 1 وينتهي بـ 03.",
   "einvoicing.issue_EINVOICE_BUYER_ENDPOINT_INVALID": "يتطلب عنوان المشتري على شبكة Peppol بالمخطط 0235 رقم تعريف ضريبيًا من 10 أرقام يبدأ بـ 1، أو القيمة المحددة مسبقًا 9900000099 (التصدير: مشترٍ خارج الدولة وبند بنسبة صفر) أو 9900000098 (مشترٍ في الدولة بدون رقم تسجيل ضريبي).",
   "einvoicing.issue_EINVOICE_BUYER_IDENTIFIER_REQUIRED": "يحتاج المشتري في الدولة بدون رقم تسجيل ضريبي إلى معرّف مشترٍ (الرخصة التجارية أو رقم تسجيل قانوني آخر) لاستخدام العنوان المحدد مسبقًا 9900000098.",
+  "einvoicing.issue_EINVOICE_REVERSE_CHARGE_BUYER_TRN_REQUIRED": "تتطلب فاتورة الاحتساب العكسي رقم التسجيل الضريبي للمشتري. العنوان المحدد مسبقًا 9900000098 مخصص للمشتري بدون رقم تسجيل ضريبي فقط.",
   "einvoicing.issue_EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED": "يحتاج التصدير إلى الشارع والمدينة والولاية أو المنطقة للمشتري كعنوان للتسليم.",
   "einvoicing.issue_EINVOICE_LINES_REQUIRED": "أضف بندًا واحدًا على الأقل إلى الفاتورة.",
   "einvoicing.issue_EINVOICE_CURRENCY_INVALID": "اختر رمز عملة صالحًا من ثلاثة أحرف للفاتورة.",

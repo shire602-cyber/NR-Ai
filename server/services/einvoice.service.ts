@@ -1142,7 +1142,9 @@ export function validateForEInvoicing(
       : null;
   const buyerEndpointIssue = buyerEndpoint
     ? uaePeppolEndpointIssue(buyerScheme, buyerEndpoint, tinFromTrn(buyerTrn), {
-        isExport: isExportBuyer,
+        // 9900000099 is for an export buyer without a TRN; a buyer with a UAE TRN keeps the
+        // TIN-match check.
+        isExport: isExportBuyer && !buyerTrn,
         domesticWithoutTrn: buyerIsUae && !buyerTrn,
       })
     : null;
@@ -1188,12 +1190,13 @@ export function validateForEInvoicing(
     if (categories.includes("AE")) {
       add(
         "customer.endpointId",
-        "EINVOICE_BUYER_ENDPOINT_INVALID",
-        "The predefined endpoint 9900000098 is for a buyer without a TRN and cannot be used on a reverse-charge invoice, which needs the buyer's TRN (ibr-103-ae)"
+        "EINVOICE_REVERSE_CHARGE_BUYER_TRN_REQUIRED",
+        "A reverse-charge invoice needs the buyer's TRN, so the predefined endpoint 9900000098 (buyer without a TRN) cannot be used (ibr-103-ae)"
       );
     }
-  } else if (predefinedBuyerEndpoint === PREDEFINED_EXPORT_ENDPOINT) {
-    // ibr-152-ae: an export (BTAE-02 exports flag) must state the deliver-to address.
+  }
+  // ibr-152-ae: an export (BTAE-02 exports flag) must state the deliver-to address.
+  if (isExportBuyer) {
     const c = ctx.customer;
     if (!c?.address?.trim() || !c.city?.trim() || !c.emirate?.trim()) {
       add(

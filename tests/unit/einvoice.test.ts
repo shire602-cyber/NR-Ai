@@ -247,6 +247,8 @@ describe("e-invoicing validation gate", () => {
           endpointScheme: "9930",
           address: "Hauptstrasse 1",
           city: "Berlin",
+          // ibr-152-ae: an export also states the state or region of the deliver-to address.
+          emirate: "Berlin",
           country: "DE",
         },
       })

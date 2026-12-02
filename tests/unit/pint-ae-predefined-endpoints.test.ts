@@ -98,7 +98,22 @@ describe("predefined PINT AE buyer endpoints", () => {
       fixtureCompany,
       { customer: domesticCustomer, lineExtras: rc.opts?.lineExtras }
     );
+    expect(codes(checked)).toContain("EINVOICE_REVERSE_CHARGE_BUYER_TRN_REQUIRED");
+  });
+
+  it("rejects 9900000099 for a non-UAE-address buyer that holds a UAE TRN", async () => {
+    const checked = await run(exportFx, { ...exportCustomer, trn: uaeBuyer.trn });
     expect(codes(checked)).toContain("EINVOICE_BUYER_ENDPOINT_INVALID");
+  });
+
+  it("names the delivery-address fix for any export missing the city (ibr-152-ae)", async () => {
+    const checked = await run(exportFx, {
+      ...exportFx.customer,
+      endpointId: "DE123456789",
+      endpointScheme: "9930",
+      city: null,
+    });
+    expect(codes(checked)).toContain("EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED");
   });
 
   it("requires the export deliver-to address for 9900000099 (ibr-152-ae)", async () => {
