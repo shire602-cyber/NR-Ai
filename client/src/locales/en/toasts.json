@@ -108,7 +108,7 @@
   "toasts.invalidFrequency": "Invalid frequency",
   "toasts.couldNotSaveTemplate": "Could not save template",
   "toasts.bulkSendFailed": "Bulk send failed",
-  "toasts.sentSkippedFailed": "Sent {sent} • skipped {skipped} • failed {failed}",
+  "toasts.queuedSkippedFailed": "Queued {queued} • skipped {skipped} • failed {failed}",
   "toasts.couldNotSend": "Could not send",
   "toasts.reminderReady": "Reminder ready",
   "toasts.couldNotSave": "Could not save",
