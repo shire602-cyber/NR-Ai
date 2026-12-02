@@ -43,7 +43,13 @@ function mockClient() {
   return { create, client: { chat: { completions: { create } } } as any };
 }
 
-function meter(userTokens: number) {
+function meter(
+  userTokens: number,
+  companyLimits: Array<{
+    monthlyTokenCap: number | null;
+    monthlyCostCapUsd: number | null;
+  } | null> = []
+) {
   const events: UsageEvent[] = [];
   const companyReads: string[] = [];
   const userReads: string[] = [];
@@ -59,6 +65,7 @@ function meter(userTokens: number) {
       userReads.push(userId);
       return { tokens: userTokens, costUsd: 0 };
     },
+    listCompanyLimitsForUser: async () => companyLimits,
     getLimits: async () => ({ monthlyTokenCap: 1000, monthlyCostCapUsd: null }),
   };
   setUsageStore(store);
@@ -131,5 +138,59 @@ describe("T-245 /api/ask metering without a company", () => {
     expect(m.userReads).toEqual([]);
     expect(m.events).toEqual([]);
     expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe("T-253 dedicated per-user cap for company-less AI use", () => {
+  const saved = {
+    t: process.env.AI_USER_MONTHLY_TOKEN_CAP,
+    c: process.env.AI_USER_MONTHLY_COST_CAP_USD,
+  };
+  afterEach(() => {
+    for (const [k, v] of [
+      ["AI_USER_MONTHLY_TOKEN_CAP", saved.t],
+      ["AI_USER_MONTHLY_COST_CAP_USD", saved.c],
+    ] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  it("(a) uses the user env cap by default, not the larger company default", async () => {
+    const { client } = mockClient();
+    meter(400_000);
+    expect((await ask(client, { message: "hi" })).status).toBe(200);
+    meter(600_000);
+    const res = await ask(client, { message: "hi" });
+    expect(res.status).toBe(429);
+    expect(res.body.usage).toMatchObject({ tokenCap: 500_000, costCapUsd: 10 });
+  });
+
+  it("(b) a company with a smaller row cap lowers the user bucket", async () => {
+    const { client } = mockClient();
+    meter(2_000, [{ monthlyTokenCap: 1_000, monthlyCostCapUsd: null }, null]);
+    const res = await ask(client, { message: "hi" });
+    expect(res.status).toBe(429);
+    expect(res.body.usage).toMatchObject({ tokenCap: 1_000 });
+  });
+
+  it("(c) a company-less request over the user cap gets 429 AI_QUOTA_EXCEEDED", async () => {
+    process.env.AI_USER_MONTHLY_TOKEN_CAP = "100";
+    const { client, create } = mockClient();
+    meter(150);
+    const res = await ask(client, { message: "hi" });
+    expect(res.status).toBe(429);
+    expect(res.body.code).toBe("AI_QUOTA_EXCEEDED");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("is unlimited only when the user env pair is 0 and every company is unlimited", async () => {
+    process.env.AI_USER_MONTHLY_TOKEN_CAP = "0";
+    process.env.AI_USER_MONTHLY_COST_CAP_USD = "0";
+    const { client } = mockClient();
+    meter(9_000_000, [{ monthlyTokenCap: 0, monthlyCostCapUsd: 0 }]);
+    expect((await ask(client, { message: "hi" })).status).toBe(200);
+    meter(9_000_000, [{ monthlyTokenCap: 1_000, monthlyCostCapUsd: null }]);
+    expect((await ask(client, { message: "hi" })).status).toBe(429);
   });
 });

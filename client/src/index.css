@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /* ─────────────────────────────────────────────────────────────────────────────
-   Muhasib.ai design tokens — the ONE source of truth (D2 design system).
+   Ticked design tokens — the ONE source of truth (D2 design system).
 
    Layer 1 · palette   --brand-*, --neutral-*           raw HSL triplets
    Layer 2 · semantic  --success/-warning/-danger/-info  status families
@@ -17,7 +17,7 @@
    ─────────────────────────────────────────────────────────────────────────── */
 
 :root {
-  /* ── Layer 1 · Brand: Muhasib emerald (deep, calm, finance-positive) ── */
+  /* ── Layer 1 · Brand: Ticked emerald (deep, calm, finance-positive) ── */
   --brand-50: 152 48% 96%;
   --brand-100: 152 45% 91%;
   --brand-200: 154 42% 81%;

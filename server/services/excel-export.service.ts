@@ -16,7 +16,7 @@ export interface OcrExportOptions {
   // Sheet title — defaults to "OCR Receipts".
   sheetName?: string;
   // Filename embedded in workbook properties (the HTTP filename is set by the
-  // route). Defaults to "Muhasib OCR Export".
+  // route). Defaults to "Ticked OCR Export".
   title?: string;
   // Output language for headers, labels, sheet name and sheet direction.
   // Defaults to "en"; "ar" writes Arabic labels and a right-to-left sheet.
@@ -37,7 +37,7 @@ export interface GenericExportSheet {
   rtl?: boolean;
 }
 
-const BRAND_COLOR = "FF0F172A"; // slate-900 — matches Muhasib editorial palette
+const BRAND_COLOR = "FF0F172A"; // slate-900 — matches Ticked editorial palette
 const HEADER_FONT_COLOR = "FFFFFFFF";
 const ZEBRA_COLOR = "FFF8FAFC"; // slate-50
 
@@ -61,8 +61,8 @@ const RECEIPT_LABELS = {
     total: "الإجمالي",
     sheetNames: { "OCR Receipts": "إيصالات OCR", Receipts: "الإيصالات" } as Record<string, string>,
     titles: {
-      "Muhasib OCR Export": "تصدير إيصالات OCR",
-      "Muhasib Receipts Export": "تصدير الإيصالات",
+      "Ticked OCR Export": "تصدير إيصالات OCR",
+      "Ticked Receipts Export": "تصدير الإيصالات",
     } as Record<string, string>,
   },
 };
@@ -172,13 +172,13 @@ export async function buildOcrReceiptsWorkbook(
   }
 
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Muhasib.ai";
-  workbook.lastModifiedBy = "Muhasib.ai";
+  workbook.creator = "Ticked";
+  workbook.lastModifiedBy = "Ticked";
   workbook.created = new Date();
   workbook.modified = new Date();
-  const baseTitle = options.title ?? "Muhasib OCR Export";
+  const baseTitle = options.title ?? "Ticked OCR Export";
   workbook.title = labels.titles[baseTitle] ?? baseTitle;
-  workbook.company = "Muhasib.ai";
+  workbook.company = "Ticked";
 
   const baseSheetName = options.sheetName ?? "OCR Receipts";
   const sheetName = (labels.sheetNames[baseSheetName] ?? baseSheetName).slice(0, 31);
@@ -297,12 +297,12 @@ export async function buildGenericWorkbook(
   options: { title?: string } = {}
 ): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Muhasib.ai";
-  workbook.lastModifiedBy = "Muhasib.ai";
+  workbook.creator = "Ticked";
+  workbook.lastModifiedBy = "Ticked";
   workbook.created = new Date();
   workbook.modified = new Date();
-  workbook.title = options.title ?? "Muhasib Export";
-  workbook.company = "Muhasib.ai";
+  workbook.title = options.title ?? "Ticked Export";
+  workbook.company = "Ticked";
 
   sheets.forEach((sourceSheet, index) => {
     const sheet = workbook.addWorksheet(

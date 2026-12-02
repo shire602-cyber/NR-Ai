@@ -62,7 +62,7 @@ const COPY = {
     bandStandard: "Revenue below AED 50m (go-live 1 Jul 2027)",
     bandGovernment: "Government entity (go-live 1 Oct 2027)",
     bandSuggested:
-      "Not set. Your corporate tax data suggests the band below; the calendar shows estimated dates. Choose a band and save to confirm it.",
+      "Not set. Your corporate tax data suggests this band; the calendar shows estimated dates. Choose a band and save to confirm it.",
     bandSuggestedLarge: "Suggested: revenue AED 50m or more",
     bandSuggestedStandard: "Suggested: revenue below AED 50m",
     goLiveOverride: "Go-live date override",
@@ -152,7 +152,7 @@ const COPY = {
     bandStandard: "إيرادات أقل من 50 مليون درهم (التطبيق 1 يوليو 2027)",
     bandGovernment: "جهة حكومية (التطبيق 1 أكتوبر 2027)",
     bandSuggested:
-      "غير محددة. تشير بياناتك الضريبية إلى الشريحة التالية، وتعرض الروزنامة تواريخ تقديرية. اختر شريحة واحفظ لتأكيدها.",
+      "غير محددة. تشير بياناتك الضريبية إلى هذه الشريحة، ويعرض التقويم تواريخ تقديرية. اختر شريحة واحفظ لتأكيدها.",
     bandSuggestedLarge: "مقترحة: إيرادات 50 مليون درهم أو أكثر",
     bandSuggestedStandard: "مقترحة: إيرادات أقل من 50 مليون درهم",
     goLiveOverride: "تاريخ تطبيق مخصص",

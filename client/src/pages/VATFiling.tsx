@@ -1418,7 +1418,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                   </div>
                 );
               })()}
-              {/* Filing checklist: true states only. Muhasib prepares the return; the user files it on EmaraTax. */}
+              {/* Filing checklist: true states only. Ticked prepares the return; the user files it on EmaraTax. */}
               {(() => {
                 // E2 (J3-r2): one reading of the stage; "ready" counts as reviewed, and the
                 // payment / refund recorded through the settlement is the last step.
@@ -1468,7 +1468,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
               <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
                 {locale === "ar"
                   ? "يجب تقديم الإقرار وسداد الضريبة خلال 28 يومًا من نهاية الفترة الضريبية. لا يُرسل النظام أي بيانات إلى الهيئة الاتحادية للضرائب."
-                  : "Returns and payment are due within 28 days of the tax period end (FTA). Muhasib does not transmit anything to the FTA."}
+                  : "Returns and payment are due within 28 days of the tax period end (FTA). Ticked does not transmit anything to the FTA."}
               </p>
             </div>
           </div>

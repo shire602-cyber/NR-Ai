@@ -27,6 +27,7 @@ import {
   type PostJournalLineInput,
 } from "../../ledger";
 import { has, resolve } from "../../platform/service-registry";
+import type { FxConvert } from "../fx";
 import { prorate } from "./costing";
 import {
   postInventoryJournal,
@@ -993,17 +994,10 @@ export async function onGoodsReceived(
       const unitDoc = toFils(String(l.unitPrice ?? 0), { rounding: "halfUp" });
       let valueFils = mulRate(unitDoc, stockQty);
       if (currency !== "AED" && valueFils > 0) {
-        const convert =
-          resolve<
-            (
-              c: string,
-              a: number,
-              f: string,
-              t: string,
-              d?: string
-            ) => Promise<{ convertedFils: number }>
-          >("fx.convert");
-        valueFils = (await convert(event.companyId, valueFils, currency, "AED", date))
+        const convert = resolve<FxConvert>("fx.convert");
+        // Read the rate on the receipt's transaction: the pool read self-deadlocks at
+        // DB_POOL_MAX=1 and exhausts the pool under load (T-261).
+        valueFils = (await convert(event.companyId, valueFils, currency, "AED", date, { tx }))
           .convertedFils;
       }
       const r = await stockIn(tx, p.id, stockQty, valueFils, {

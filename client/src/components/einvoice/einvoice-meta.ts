@@ -88,6 +88,15 @@ export interface EInvoiceStatusView {
     | "needs_reconciliation";
   detail: string | null;
   contactId: string | null;
+  /** The saved free-trade-zone / disclosed-agent flags (null when none are set). */
+  transaction?: {
+    freeTradeZone?: true;
+    beneficiaryId?: string;
+    disclosedAgent?: true;
+    principalId?: string;
+  } | null;
+  /** True while the flags may still change (before generated is passed). */
+  transactionEditable?: boolean;
   cashSaleBuyer?: { buyerType: "consumer" | "business" | "government" | null } | null;
   tracks: {
     delivery: { status: DeliveryStatus; at: string | null; confirmationUnavailable?: boolean };

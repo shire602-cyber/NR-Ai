@@ -425,7 +425,7 @@ export function registerOCRRoutes(app: Express, deps: OcrRouteDeps = {}) {
       const { rows, filename, locale } = req.body as z.infer<typeof ocrExportSchema>;
       const buffer = await buildOcrReceiptsWorkbook(rows as OcrExportRow[], {
         sheetName: "OCR Receipts",
-        title: "Muhasib OCR Export",
+        title: "Ticked OCR Export",
         locale,
       });
       const safeName = filename
@@ -450,7 +450,7 @@ export function registerOCRRoutes(app: Express, deps: OcrRouteDeps = {}) {
     asyncHandler(async (req: Request, res: Response) => {
       const { sheets, filename } = req.body as z.infer<typeof genericExportSchema>;
       const buffer = await buildGenericWorkbook(sheets, {
-        title: filename ? filename.slice(0, 80) : "Muhasib Export",
+        title: filename ? filename.slice(0, 80) : "Ticked Export",
       });
       const safeName = filename
         ? `${filename.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80)}.xlsx`

@@ -18,6 +18,9 @@ describe("auth rate-limit scoping", () => {
     expect(isCredentialAuthPath("/reset-password/abc123")).toBe(true);
     expect(isCredentialAuthPath("/change-password")).toBe(true);
     expect(isCredentialAuthPath("/Login/")).toBe(true);
+    expect(isCredentialAuthPath("/mfa/disable")).toBe(true);
+    expect(isCredentialAuthPath("/mfa/recovery-codes")).toBe(true);
+    expect(isCredentialAuthPath("/mfa/enroll/confirm")).toBe(true);
   });
 
   it("R17-06: exempts session reads and token plumbing that fire on every page load", () => {

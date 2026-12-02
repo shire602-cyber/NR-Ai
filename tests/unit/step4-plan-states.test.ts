@@ -390,7 +390,7 @@ describe.each(["en", "ar"] as const)("trial lock screen and plan-limit dialog (%
       const links = el.querySelectorAll("a");
       expect(links).toHaveLength(2);
       expect(links[0].textContent).toBe(cta);
-      expect(links[1].getAttribute("href")).toBe("mailto:support@muhasib.ai");
+      expect(links[1].getAttribute("href")).toBe("mailto:support@ticked.ae");
     }
   );
 

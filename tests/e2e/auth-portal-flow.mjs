@@ -44,7 +44,7 @@ const BASE = (process.env.BASE_URL || "http://localhost:5000").replace(/\/$/, ""
 const SHOT_DIR = process.env.SHOT_DIR || "";
 const PW = "Fake-Password-123";
 const RUN = Math.random().toString(36).slice(2, 8);
-const SUPPORT_ADDRESS = "support@muhasib.ai";
+const SUPPORT_ADDRESS = "support@ticked.ae";
 
 if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE)) {
   console.error(`Refusing to register synthetic data on ${BASE}: local targets only.`);
@@ -571,16 +571,16 @@ async function signedOutScreens(browser, viewport, lang, member) {
   const EXPECTED_SUBJECTS =
     lang === "ar"
       ? [
-          "باقة المؤسسات من Muhasib.ai",
-          "باقة المكاتب المحاسبية من Muhasib.ai",
-          "باقة محاسب + الفريق المالي من Muhasib.ai",
-          "باقة الفوترة الإلكترونية من Muhasib.ai",
+          "باقة المؤسسات من Ticked",
+          "باقة المكاتب المحاسبية من Ticked",
+          "باقة محاسب + الفريق المالي من Ticked",
+          "باقة الفوترة الإلكترونية من Ticked",
         ]
       : [
-          "Muhasib.ai Enterprise",
-          "Muhasib.ai Practice",
-          "Muhasib.ai Muhasib + Finance Team",
-          "Muhasib.ai E-invoicing",
+          "Ticked Enterprise",
+          "Ticked Practice",
+          "Ticked Ticked + Finance Team",
+          "Ticked E-invoicing",
         ];
   const actualSubjects = [...new Set(subjects.map((s) => s.subject))].sort();
   check(

@@ -42,7 +42,7 @@ export async function buildReportWorkbook(
   opts: { title: string; coverage?: CoverageRow[] }
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = "Muhasib.ai";
+  wb.creator = "Ticked";
   wb.created = new Date();
   wb.title = opts.title;
   wb.company = company.name;

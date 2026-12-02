@@ -108,7 +108,7 @@
   "toasts.invalidFrequency": "التكرار غير صالح",
   "toasts.couldNotSaveTemplate": "تعذّر حفظ القالب",
   "toasts.bulkSendFailed": "فشل الإرسال الجماعي",
-  "toasts.sentSkippedFailed": "أُرسل {sent} • تم تخطي {skipped} • فشل {failed}",
+  "toasts.queuedSkippedFailed": "أُضيف إلى الطابور {queued} • تم تخطي {skipped} • فشل {failed}",
   "toasts.couldNotSend": "تعذّر الإرسال",
   "toasts.reminderReady": "التذكير جاهز",
   "toasts.couldNotSave": "تعذّر الحفظ",

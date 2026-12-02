@@ -89,7 +89,7 @@ export const corporateTaxReturns = pgTable(
   })
 );
 
-// A4 (M13, migration 0123): corporate-tax returns filed outside Muhasib (before go-live). Their
+// A4 (M13, migration 0123): corporate-tax returns filed outside Ticked (before go-live). Their
 // losses / disallowed interest carried forward feed the next return's brought-forward figures.
 export const ctExternalReturns = pgTable(
   "ct_external_returns",

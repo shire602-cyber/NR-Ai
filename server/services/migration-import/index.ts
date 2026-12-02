@@ -928,7 +928,7 @@ export async function validateImport(companyId: string, jobId: string): Promise<
       const guidance: Record<string, [string, string]> = {
         vat: [
           "VAT_IN_OPENING",
-          "At this cut-over date (the end of a VAT tax period) the VAT balance belongs to a return filed outside Muhasib, not to a return kept here. Carry it on a non-VAT current liability or asset (for example 2040 Accrued Expenses) and pay or receive it from there. (With a cut-over inside a tax period, that period's VAT may stay on the VAT accounts: its return here reports and settles it.)",
+          "At this cut-over date (the end of a VAT tax period) the VAT balance belongs to a return filed outside Ticked, not to a return kept here. Carry it on a non-VAT current liability or asset (for example 2040 Accrued Expenses) and pay or receive it from there. (With a cut-over inside a tax period, that period's VAT may stay on the VAT accounts: its return here reports and settles it.)",
         ],
         grni: [
           "GRNI_IN_OPENING",

@@ -14,8 +14,8 @@
  */
 
 export const BRAND_ALLOWLIST = [
-  "Muhasib",
-  "Muhasib.ai",
+  "Ticked",
+  "Ticked",
   ".ai",
   "NR",
   "NRA",

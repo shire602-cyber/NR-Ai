@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useLocation } from "wouter";
 import {
   Dialog,
@@ -72,10 +72,12 @@ export function ShortcutsHelp({ open, onOpenChange }: ShortcutsHelpProps) {
                   >
                     <span className="text-foreground/90">{t[item.label]}</span>
                     <kbd className="ms-auto px-2 py-1 text-[11px] font-mono bg-muted rounded border border-border/70 text-muted-foreground">
-                      {item.combo
-                        .split(" ")
-                        .map((c) => formatCombo(c))
-                        .join(" then ")}
+                      {item.combo.split(" ").map((c, i) => (
+                        <Fragment key={`${c}-${i}`}>
+                          {i > 0 && ` ${t["components.shortcutsThen"]} `}
+                          <bdi dir="ltr">{formatCombo(c)}</bdi>
+                        </Fragment>
+                      ))}
                     </kbd>
                   </div>
                 ))}

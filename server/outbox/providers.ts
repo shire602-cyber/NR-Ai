@@ -76,12 +76,12 @@ export function activeProviderName(): EmailProviderName | null {
 function resendFrom(fromName?: string | null): string {
   const configured = env("RESEND_FROM");
   if (configured) return configured;
-  const name = (fromName || "Muhasib.ai").replace(/[<>"\r\n]/g, "").slice(0, 80);
-  return `${name} <noreply@muhasib.ai>`;
+  const name = (fromName || "Ticked").replace(/[<>"\r\n]/g, "").slice(0, 80);
+  return `${name} <noreply@ticked.ae>`;
 }
 
 function smtpFrom(fromName?: string | null): string {
-  const address = env("SMTP_FROM") || env("SMTP_USER") || "noreply@muhasib.ai";
+  const address = env("SMTP_FROM") || env("SMTP_USER") || "noreply@ticked.ae";
   if (address.includes("<") || !fromName) return address;
   const name = fromName.replace(/[<>"\r\n]/g, "").slice(0, 80);
   return `"${name}" <${address}>`;
@@ -126,7 +126,7 @@ const smtpTransport: EmailTransport = {
       secure: port === 465,
       auth: { user: env("SMTP_USER")!, pass: env("SMTP_PASS")! },
     });
-    const messageId = `<outbox-${m.outboxId}@muhasib.ai>`;
+    const messageId = `<outbox-${m.outboxId}@ticked.ae>`;
     try {
       const info = await transporter.sendMail({
         from: smtpFrom(m.fromName),

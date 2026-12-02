@@ -71,7 +71,7 @@ const CONFIRMATION_COPY = {
     subject: (ref: string) => `We received your Practice quote request (${ref})`,
     lines: (name: string, ref: string) => [
       `Dear ${name},`,
-      `Thank you for asking about Muhasib for your practice. Your reference is ${ref}.`,
+      `Thank you for asking about Ticked for your practice. Your reference is ${ref}.`,
       "A member of our team will contact you to confirm the scope, then send you a quote. Practice is quoted for each firm; nothing is charged by this request, and it gives no one access to any client books.",
     ],
   },

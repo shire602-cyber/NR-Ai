@@ -125,7 +125,7 @@ it("T-230: audit pack VAT figures equal computeVat201 and exclude the superseded
   expect(detail(p, "Expense receipt evidence")).toBe(
     "AED 20.02 input VAT for 2026-01-01 to 2026-03-31 (current books)"
   );
-  // The stored return has payable 0 while today's books give 55: flagged for the reviewer.
+  // The stored return shows payable 60 while today's books give 54.98: flagged for the reviewer.
   expect(p.reviewerNotes).toContain(
     "VAT return calculation: current books give net VAT AED 54.98 but the stored return shows AED 60.00"
   );
@@ -211,7 +211,7 @@ it("T-230: a VAT group representative's pack shows its own VAT, not the group's"
   await authorizeGroup(firm, rep, groupId, [member]);
   await h.sql(
     `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, vat_group_id, created_by)
-     VALUES ($1, '2026-04-01', '2026-06-30', '2026-07-28', 'draft', $2, $3)`,
+     VALUES ($1, '2026-04-01', '2026-06-30', '2026-07-28', 'filed', $2, $3)`,
     [rep, groupId, firm.user.id]
   );
 
@@ -230,6 +230,25 @@ it("T-230: a VAT group representative's pack shows its own VAT, not the group's"
     "AED 50.00 output VAT for 2026-04-01 to 2026-06-30 (current books)"
   );
   expect(detail(p, "VAT return calculation")).toContain("output VAT AED 50.00,");
-  // A group return's stored figure is the group's: no "differs" note for it.
+  // A group return's stored figure is the group's: no "differs" note for it. The return is filed
+  // (not a draft) and its stored payable (default 0) differs from 50, so only the group skip applies.
+  expect(p.vatReturn?.status).toBe("filed");
+  expect(p.reviewerNotes.some((n) => n.includes("current books give"))).toBe(false);
+});
+
+it("T-254a: a draft return gets no 'differs' note even when its stored payable differs", async () => {
+  const { firm } = await setup();
+  const companyId = await newClient(firm, "T254a Draft Client");
+  await h.sql(`UPDATE companies SET emirate = 'dubai' WHERE id = $1`, [companyId]);
+  await sale(firm, companyId, "2026-05-10", { unitPrice: 1000, vatRate: 5 });
+  // Not a group return and complete books: only the draft skip can suppress the note.
+  await h.sql(
+    `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by, box14_payable_tax)
+     VALUES ($1, '2026-04-01', '2026-06-30', '2026-07-28', 'draft', $2, 999)`,
+    [companyId, firm.user.id]
+  );
+  const p = await pack(firm, companyId);
+  expect(p.vatReturn?.status).toBe("draft");
+  expect(detail(p, "VAT return calculation")).toContain("net VAT AED 50.00");
   expect(p.reviewerNotes.some((n) => n.includes("current books give"))).toBe(false);
 });

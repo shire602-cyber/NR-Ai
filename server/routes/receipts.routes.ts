@@ -197,7 +197,7 @@ export function registerReceiptRoutes(app: Express) {
 
       const buffer = await buildOcrReceiptsWorkbook(rows, {
         sheetName: "Receipts",
-        title: "Muhasib Receipts Export",
+        title: "Ticked Receipts Export",
         locale,
       });
       const filename = buildExportFilename("muhasib-receipts");

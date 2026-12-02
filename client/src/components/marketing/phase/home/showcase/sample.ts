@@ -80,7 +80,7 @@ export const VAT_BOX_LABELS: Record<"box1b" | "box4" | "box8" | "box9" | "box14"
 export const VAT_HEADINGS = {
   amount: { en: "Amount", ar: "المبلغ" },
   vat: { en: "VAT", ar: "الضريبة" },
-  review: { en: "Prepare and review in Muhasib", ar: "الإعداد والمراجعة في محاسب" },
+  review: { en: "Prepare and review in Ticked", ar: "الإعداد والمراجعة في محاسب" },
   submit: { en: "Submit in EmaraTax", ar: "التقديم عبر EmaraTax" },
   period: { en: "Q4 2026", ar: "الربع الرابع 2026" },
 } as const satisfies Record<string, Pair>;
