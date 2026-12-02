@@ -149,6 +149,8 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
   classified: number;
   ruleMatched: number;
   aiClassified: number;
+  /** True when the provider-failure circuit breaker stopped the model calls (T-237). */
+  stoppedEarly: boolean;
 }> {
   const openai = createOpenAIClient(companyId);
 
@@ -215,6 +217,13 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
   let aiClassified = 0;
   let rescanned = 0;
   let providerFailures = 0;
+  let breakerOpen = false;
+  // Once open, only the model call is skipped; rule matches below still run for later rows.
+  const tripBreaker = () => {
+    if (breakerOpen || providerFailures < MAX_CONSECUTIVE_PROVIDER_FAILURES) return;
+    breakerOpen = true;
+    log.warn({ companyId, providerFailures }, "AI provider failing repeatedly; scan stopped early");
+  };
 
   for (const txn of unreconciledTxns) {
     const descLower = txn.description.toLowerCase();
@@ -289,6 +298,8 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
       continue;
     }
 
+    if (breakerOpen) continue;
+
     // Retry a bounded number of failed rows per scan (the rest wait for the next one).
     if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) continue;
 
@@ -323,7 +334,11 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
       const counted = isCountedFailure(err);
       // Circuit breaker: consecutive provider failures (not the row's fault) end the scan, so an
       // outage or a revoked key cannot cost one model call per backlog row.
-      providerFailures = counted ? 0 : providerFailures + 1;
+      // Only a real model answer (parseable-or-not output) resets the streak: a 400/422 counts as
+      // an attempt for the row but, like a 404 from a wrong model id, says the provider is
+      // refusing our requests, so it still adds to the streak.
+      providerFailures =
+        err instanceof SyntaxError || err instanceof TypeError ? 0 : providerFailures + 1;
       if (txn.queue_id) {
         if (counted) {
           // Count and reason in one statement (CASE on the new count), so concurrent scans can
@@ -347,7 +362,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
             ]
           );
         }
-        if (providerFailures >= MAX_CONSECUTIVE_PROVIDER_FAILURES) break;
+        tripBreaker();
         continue;
       }
       // Store with zero confidence on error; the reason never carries the provider's error text.
@@ -368,7 +383,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
           "pending_review",
         ]
       );
-      if (providerFailures >= MAX_CONSECUTIVE_PROVIDER_FAILURES) break;
+      tripBreaker();
     }
   }
 
@@ -377,6 +392,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
     classified: ruleMatched + aiClassified,
     ruleMatched,
     aiClassified,
+    stoppedEarly: breakerOpen,
   };
 }
 
@@ -441,15 +457,14 @@ async function saveSuggestion(
 /**
  * True when the failure is the model's outcome for this transaction and so uses an attempt:
  * output that is not JSON or not the shape we need, or a client-side 4xx the provider rejected the
- * request with (400/422, e.g. context overflow). Auth (401/403), timeout/rate-limit (408/429), 5xx
- * and network errors are the provider's state, not the row's, and are not counted.
+ * request with (400/422, e.g. context overflow). Auth (401/403), 404 (wrong model id), timeout/
+ * rate-limit (408/429), 5xx and network errors are the provider's state, not the row's, and are
+ * not counted.
  */
 function isCountedFailure(err: unknown): boolean {
   if (err instanceof SyntaxError || err instanceof TypeError) return true;
   const status = errorStatus(err);
-  return (
-    status !== undefined && status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status)
-  );
+  return status === 400 || status === 422;
 }
 
 /** Fixed operator reason for a failed classification; never contains the provider's text. */

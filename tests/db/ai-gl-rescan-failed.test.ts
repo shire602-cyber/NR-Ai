@@ -295,20 +295,45 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
     expect(row.ai_reason).not.toContain("secret-provider-detail");
   });
 
-  it("[T-237] the breaker stops a scan after 3 consecutive provider failures, new rows included", async () => {
+  it("[T-237] the breaker stops model calls after 3 consecutive provider failures, new rows included", async () => {
     const { MAX_CONSECUTIVE_PROVIDER_FAILURES } =
       await import("../../server/services/autonomous-gl.service");
     const { t, gl, bankId } = await setup("AiGlBreaker");
-    for (let i = 0; i < 6; i++) await bankLine(t, `T-237 BREAKER ${i}`, bankId, gl.id);
+    const lines: string[] = [];
+    for (let i = 0; i < 6; i++) lines.push(await bankLine(t, `T-237 BREAKER ${i}`, bankId, gl.id));
+    const queued = async () =>
+      h.sql<any>(
+        `SELECT bank_transaction_id, few_shot_examples_used AS attempts, ai_reason
+           FROM ai_gl_queue WHERE company_id = $1`,
+        [t.company.id]
+      );
     provider.mode = "throw";
+    provider.calls = 0;
+    const res = await scan(t);
+    expect(provider.calls).toBe(MAX_CONSECUTIVE_PROVIDER_FAILURES);
+    expect(res.stoppedEarly).toBe(true);
+    // Only the three rows that were tried have a queue row: attempts 0, "will be retried".
+    const rows = await queued();
+    expect(rows).toHaveLength(3);
+    for (const r of rows) {
+      expect(r.attempts).toBe(0);
+      expect(describeCategorisationReason(r.ai_reason)?.key).toBe("categorise.operator.error");
+    }
+    expect(lines.filter((l) => !rows.some((r) => r.bank_transaction_id === l))).toHaveLength(3);
+    // The next scan gets its own streak: exactly 3 more calls, not one per remaining row.
     provider.calls = 0;
     await scan(t);
     expect(provider.calls).toBe(MAX_CONSECUTIVE_PROVIDER_FAILURES);
-    // The rest of the backlog is picked up by a later scan once the provider answers.
+  });
+
+  it("[T-237] a systemic 400 trips the breaker too: 6 new rows make 3 calls, not 6", async () => {
+    const { t, gl, bankId } = await setup("AiGlBreaker400");
+    for (let i = 0; i < 6; i++) await bankLine(t, `T-237 SYSTEMIC ${i}`, bankId, gl.id);
     provider.mode = "bad400";
     provider.calls = 0;
-    await scan(t);
-    expect(provider.calls).toBeGreaterThan(0);
+    const res = await scan(t);
+    expect(provider.calls).toBe(3);
+    expect(res.stoppedEarly).toBe(true);
   });
 
   it("[T-237] a 400 from the provider counts as an attempt", async () => {
