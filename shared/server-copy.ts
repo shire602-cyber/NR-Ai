@@ -60,6 +60,8 @@ export const NOTIFICATION_TITLE_TEMPLATES: readonly CopyTemplate[] = [
   T("notification.vatReturnDue.title", "VAT return due {dueDate}"),
   T("notification.newSignIn.title", "New sign-in to your account"),
   T("notification.signInLocked.title", "Sign-in temporarily locked"),
+  T("notification.passwordCheckLocked.title", "Password checks temporarily paused"),
+  T("notification.mfaCodesLocked.title", "Two-factor code checks temporarily paused"),
   T("notification.referralSignup.title", "New referral signup!"),
   T("notification.emailSentToClient.title", "Email sent to client"),
   T("notification.whatsappLogged.title", "WhatsApp message logged"),
@@ -129,6 +131,14 @@ export const NOTIFICATION_MESSAGE_TEMPLATES: readonly CopyTemplate[] = [
   T(
     "notification.signInLocked.message",
     "Several failed sign-in attempts were made on your account. Sign-in is paused for about {minutes} minute(s). If this was not you, reset your password."
+  ),
+  T(
+    "notification.passwordCheckLocked.message",
+    "Several wrong passwords were entered while confirming a change on your account. Password checks are paused for about {minutes} minute(s). Signing in is not affected. If this was not you, reset your password."
+  ),
+  T(
+    "notification.mfaCodesLocked.message",
+    "Several wrong two-factor codes were entered on your account. Code checks are paused for about {minutes} minute(s). If this was not you, reset your password."
   ),
   T(
     "notification.referralSignup.message",
