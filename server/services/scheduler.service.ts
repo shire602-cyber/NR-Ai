@@ -1078,7 +1078,20 @@ async function finishGeneratedInvoice(
     };
   }
   try {
-    await issueInvoice(invoice.id, template.companyId, owner.userId, "sent");
+    const issued = await issueInvoice(invoice.id, template.companyId, owner.userId, "sent");
+    if (issued.rateOverride) {
+      // Same trail as the status route: the booked rate replaced the draft's. System actor (no
+      // userId), like the catch-up draft audit above; the template names the source.
+      await recordAudit({
+        companyId: template.companyId,
+        action: "invoice.status_change",
+        entityType: "invoice",
+        entityId: invoice.id,
+        before: { status: invoice.status },
+        after: { status: issued.invoice.status, rateOverride: issued.rateOverride },
+        extra: { recurringInvoiceId: template.id, automated: true },
+      });
+    }
   } catch (err) {
     log.error({ err, invoiceId: invoice.id }, "Recurring invoice could not be issued");
     return {

@@ -470,7 +470,10 @@ guarded transaction per row; a row changed meanwhile counts as `conflict`), cove
 `ecommerce_integrations` tokens and `backups.data_snapshot`, and exits 1 on any `failed` or
 `conflict`. Re-run `--apply` until it reports `reencrypted=0`, `conflict=0` and `failed=0`; only then
 is `SESSION_SECRET` rotation safe. The `SESSION_SECRET` fallback stays accepted while
-`TOKEN_ENCRYPTION_KEY` is set; removing it is a later step after the script has run in production. E-invoice company
+`TOKEN_ENCRYPTION_KEY` is set; removing it is a later step after the script has run in production. If
+the first `--apply` is refused because one value is undecryptable and `alreadyPrimary=0`, find the
+table and column from the per-column counts, repair or null that single value (the script fails
+closed), and re-run. E-invoice company
 credentials live in env variables or mounted files, not the database: re-seal them offline with
 `sealCompanyCredentials` after any key change.
 
