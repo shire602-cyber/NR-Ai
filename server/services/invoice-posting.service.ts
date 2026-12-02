@@ -71,7 +71,11 @@ import {
   type SalesDocumentTotals,
 } from "./document-totals.service";
 import { invoiceMachine, settlementStatus } from "./invoice-state-machine";
-import { assertNoOutstandingEInvoiceHandoff } from "./einvoice/store";
+import {
+  assertNoOutstandingEInvoiceHandoff,
+  getEInvoiceDocument,
+  upsertEInvoiceDocument,
+} from "./einvoice/store";
 import { has, resolve } from "../platform/service-registry";
 import type { FxGetRate, RateResult } from "./fx";
 import { salesTaxPointSql } from "../tax/sales-tax-point";
@@ -745,7 +749,7 @@ export async function issueInvoice(
   companyId: string,
   userId: string,
   target: "sent" | "posted" = "sent"
-): Promise<{ invoice: Invoice; posted: boolean; alreadyIssued: boolean }> {
+): Promise<IssueResult> {
   const result = await withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, (tx) =>
     issueLocked(tx, invoiceId, companyId, userId, target)
   );
@@ -776,7 +780,7 @@ export async function issueInvoiceInTx(
   companyId: string,
   userId: string,
   target: "sent" | "posted" = "sent"
-): Promise<{ invoice: Invoice; posted: boolean; alreadyIssued: boolean }> {
+): Promise<IssueResult> {
   await lockDocumentInTx(tx, invoiceId, LOCK_NS.INVOICE_POSTING);
   return issueLocked(tx, invoiceId, companyId, userId, target);
 }
@@ -793,16 +797,34 @@ const OFFICIAL_RATE_SOURCES_AT_ISSUE: readonly string[] = ["cbuae", "fta", "peg"
  * (the usual NO_EXCHANGE_RATE check in postRevenueInTx still refuses a non-positive one).
  * Runs under the invoice document lock in the issue transaction; replays never reach it.
  */
-async function applyTaxPointRateAtIssue(tx: LedgerTx, inv: Invoice): Promise<void> {
-  if (inv.invoiceType === "credit_note") return;
+export interface IssueResult {
+  invoice: Invoice;
+  posted: boolean;
+  alreadyIssued: boolean;
+  /** Set when issue replaced the draft's typed rate with the official tax-point rate. */
+  rateOverride?: IssueRateOverride | null;
+}
+
+export interface IssueRateOverride {
+  from: number;
+  to: number;
+  source: string;
+  rateDate: string;
+}
+
+async function applyTaxPointRateAtIssue(
+  tx: LedgerTx,
+  inv: Invoice
+): Promise<IssueRateOverride | null> {
+  if (inv.invoiceType === "credit_note") return null;
   const baseCurrency = await loadBaseCurrency(inv.companyId, tx);
   const currency = documentCurrency(inv.currency, baseCurrency);
-  if (baseCurrency !== "AED" || currency === "AED") return;
+  if (baseCurrency !== "AED" || currency === "AED") return null;
   const [point] = await tx
     .select({ taxPoint: sql<string>`(${sql.raw(salesTaxPointSql("invoices"))})::text` })
     .from(invoices)
     .where(and(eq(invoices.companyId, inv.companyId), eq(invoices.id, inv.id)));
-  if (!point?.taxPoint) return;
+  if (!point?.taxPoint) return null;
   let official: RateResult;
   try {
     official = await resolve<FxGetRate>("fx.getRate")(
@@ -816,12 +838,12 @@ async function applyTaxPointRateAtIssue(tx: LedgerTx, inv: Invoice): Promise<voi
       }
     );
   } catch (err) {
-    if (err instanceof DomainError && err.code === "NO_EXCHANGE_RATE") return;
+    if (err instanceof DomainError && err.code === "NO_EXCHANGE_RATE") return null;
     throw err;
   }
-  if (official.stale || official.scope !== "system") return;
-  if (!OFFICIAL_RATE_SOURCES_AT_ISSUE.includes(official.source)) return;
-  if (Number(official.rateText) === Number(inv.exchangeRate)) return;
+  if (official.stale || official.scope !== "system") return null;
+  if (!OFFICIAL_RATE_SOURCES_AT_ISSUE.includes(official.source)) return null;
+  if (Number(official.rateText) === Number(inv.exchangeRate)) return null;
   const totalFils = toFils(inv.total, { rounding: "halfUp" });
   await tx
     .update(invoices)
@@ -830,6 +852,40 @@ async function applyTaxPointRateAtIssue(tx: LedgerTx, inv: Invoice): Promise<voi
       baseCurrencyAmount: Number(fromFils(mulRate(totalFils, official.rateText))),
     })
     .where(and(eq(invoices.companyId, inv.companyId), eq(invoices.id, inv.id)));
+  // A draft may already hold generated e-invoice XML at the typed rate. It is stale now: clear it
+  // (same fields and document reset as the cash-sale buyer remediation) so it is regenerated at
+  // the booked rate, and so a credit note never reuses it as the original's recorded rate.
+  if (
+    inv.einvoiceXml ||
+    inv.einvoiceHash ||
+    (inv.einvoiceStatus ?? "not_generated") !== "not_generated"
+  ) {
+    await tx
+      .update(invoices)
+      .set({ einvoiceXml: null, einvoiceHash: null, einvoiceStatus: "not_generated" })
+      .where(and(eq(invoices.companyId, inv.companyId), eq(invoices.id, inv.id)));
+    if (await getEInvoiceDocument(inv.companyId, inv.id, tx)) {
+      await upsertEInvoiceDocument(
+        inv.companyId,
+        inv.id,
+        {
+          xmlHash: null,
+          validation: null,
+          validatedAt: null,
+          deliveryStatus: null,
+          reportingStatus: null,
+          reportBy: null,
+        },
+        tx
+      );
+    }
+  }
+  return {
+    from: Number(inv.exchangeRate),
+    to: Number(official.rateText),
+    source: official.source,
+    rateDate: official.date,
+  };
 }
 
 async function issueLocked(
@@ -838,7 +894,7 @@ async function issueLocked(
   companyId: string,
   userId: string,
   target: "sent" | "posted"
-): Promise<{ invoice: Invoice; posted: boolean; alreadyIssued: boolean }> {
+): Promise<IssueResult> {
   {
     const inv = await lockInvoice(tx, invoiceId, companyId);
     if (inv.status !== "draft") {
@@ -854,7 +910,7 @@ async function issueLocked(
       );
     }
     await assertSupplierTrnForTaxInvoice(tx, inv);
-    await applyTaxPointRateAtIssue(tx, inv);
+    const rateOverride = await applyTaxPointRateAtIssue(tx, inv);
     const row = await transitionRow<Invoice>(
       tx,
       invoices,
@@ -868,7 +924,7 @@ async function issueLocked(
     const posted = (await hasPostedRevenue(tx, companyId, invoiceId))
       ? false
       : await postRevenueInTx(tx, row, userId);
-    return { invoice: row, posted, alreadyIssued: false };
+    return { invoice: row, posted, alreadyIssued: false, rateOverride };
   }
 }
 

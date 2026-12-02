@@ -306,7 +306,14 @@ async function lookup(
   const official = opts.officialOnly === true;
   const scopeId = official ? null : companyId;
   const row = await findRow(scopeId, from, to, asOfIso, rateType, opts.tx, official);
-  if (row) return buildResult(row, from, asOfIso, maxAgeDays);
+  if (row) {
+    const found = buildResult(row, from, asOfIso, maxAgeDays);
+    // A stale official row on the pegged pair gives way to the peg itself (the dirham is fixed).
+    if (official && found.stale && opts.pegDefault !== false && isPeggedPair(from, to)) {
+      return pegResult(from, asOfIso, rateType);
+    }
+    return found;
+  }
 
   if (rateType !== "spot" && opts.fallbackToSpot !== false) {
     const spot = await findRow(scopeId, from, to, asOfIso, "spot", opts.tx, official);

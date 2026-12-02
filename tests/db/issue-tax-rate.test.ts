@@ -10,6 +10,7 @@
 import { describe, expect, it } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 import { dubaiIso, dubaiToday } from "../helpers/dates";
+import { all, attr, parseXml, text } from "../../server/services/einvoice/dom";
 
 const h = useHarness();
 const today = () => dubaiToday();
@@ -93,6 +94,53 @@ async function glVatFils(t: Tenant, sourceId: string) {
   );
   return Math.round(Number(r.v) * 100);
 }
+
+async function fxLines(t: Tenant) {
+  return h.sql(
+    `SELECT a.code, a.name_en FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id
+       JOIN accounts a ON a.id = jl.account_id
+      WHERE je.company_id = $1 AND je.status = 'posted'
+        AND (a.name_en ILIKE '%exchange%' OR a.name_en ILIKE '%FX%')`,
+    [t.company.id]
+  );
+}
+
+async function arBalance(t: Tenant) {
+  const [r] = await h.sql<{ s: string }>(
+    `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::text AS s FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id
+       JOIN accounts a ON a.id = jl.account_id
+      WHERE je.company_id = $1 AND je.status = 'posted' AND a.code = '1040'`,
+    [t.company.id]
+  );
+  return Number(r.s);
+}
+
+async function audited(t: Tenant, action: string) {
+  const rows = await h.sql<{ details: unknown }>(
+    "SELECT details FROM audit_logs WHERE company_id = $1 AND action = $2",
+    [t.company.id, action]
+  );
+  return JSON.stringify(rows.map((x) => x.details));
+}
+
+async function bankAccount(t: Tenant) {
+  const bank = await t.as.post(`/api/companies/${t.company.id}/bank-accounts`, {
+    nameEn: "Bank",
+    bankName: "Bank",
+  });
+  expect(bank.status, bank.text).toBe(201);
+  return bank.body.glAccountId as string;
+}
+
+const aedTax = (xml: string) => {
+  const root = parseXml(xml).documentElement;
+  const amount = all(root, "cac:TaxTotal/cbc:TaxAmount").find(
+    (a) => attr(a, "currencyID") === "AED"
+  )!;
+  return Math.round(Number(text(amount)) * 100);
+};
 
 describe("[T-201b] the booked rate at issue is the official tax-point rate", () => {
   it("a typed USD 3.67 with no table row is issued at the 3.6725 peg", async () => {
@@ -234,5 +282,125 @@ describe("[T-201b] the booked rate at issue is the official tax-point rate", () 
     const debitPreflight = await t.as.get(`/api/invoices/${debit.body.id}/einvoice/validate`);
     expect(debitPreflight.status, debitPreflight.text).toBe(200);
     expect(debitPreflight.body.taxExchangeRate).toEqual({ rate: "0.025", source: "booked" });
+  });
+
+  it("a stale official USD row gives way to the peg", async () => {
+    await h.sql(`DELETE FROM exchange_rates WHERE company_id IS NULL AND base_currency = 'USD'`);
+    await systemRate("USD", 3.7, daysAgo(20));
+    const t = await newTenant();
+    expect((await booked(t, "USD", 3.67)).rate).toBe(3.6725);
+  });
+
+  it("a cash sale pays at the issue rate even when a company manual row differs", async () => {
+    await systemRate("PLN", 1.0, today());
+    const t = await newTenant();
+    await h.sql(
+      `INSERT INTO exchange_rates (company_id, base_currency, target_currency, rate, date, source)
+       VALUES ($1, 'PLN', 'AED', 1.1, $2, 'manual')`,
+      [t.company.id, today()]
+    );
+    const sale = await t.as.post(`/api/companies/${t.company.id}/cash-sales`, {
+      date: today(),
+      customerName: "Walk-in",
+      currency: "PLN",
+      exchangeRate: 0.9,
+      placeOfSupplyEmirate: "dubai",
+      lines: [{ description: "Sale", quantity: 1, unitPrice: 1000, vatRate: 5 }],
+      paymentAccountId: await bankAccount(t),
+    });
+    expect(sale.status, sale.text).toBe(201);
+    expect((await row(sale.body.id)).rate).toBe(1);
+    expect(await audited(t, "invoice.cash_sale")).toMatch(
+      /"rateOverride":\{"from":0\.9,"to":1,"source":"cbuae"/
+    );
+    expect(await fxLines(t)).toEqual([]);
+    expect(await arBalance(t)).toBe(0);
+  });
+
+  it("a partial payment after the reset settles against the new base amount", async () => {
+    await systemRate("TRY", 0.1, today());
+    const t = await newTenant();
+    const r = await booked(t, "TRY", 0.09);
+    expect(r.rate).toBe(0.1);
+    expect(r.base).toBe(105);
+    expect(await audited(t, "invoice.status_change")).toContain('"rateOverride"');
+    const paid = await t.as.post(`/api/companies/${t.company.id}/invoices/${r.id}/payments`, {
+      amount: 40000,
+      method: "bank",
+      paymentAccountId: await bankAccount(t),
+    });
+    expect(paid.status, paid.text).toBeLessThan(300);
+    expect(await fxLines(t)).toEqual([]);
+    // 1050.00 TRY - 400.00 TRY paid = 650.00 TRY open, at the booked 0.1 = AED 65.00.
+    expect(await arBalance(t)).toBeCloseTo(65, 2);
+  });
+
+  it("a debit note dated on a day with another official rate re-resolves at its own date", async () => {
+    await systemRate("INR", 0.044, daysAgo(5));
+    await systemRate("INR", 0.045, today());
+    const t = await newTenant();
+    const contact = await t.as.post(`/api/companies/${t.company.id}/customer-contacts`, {
+      name: "Acme Gulf FZ-LLC",
+      trnNumber: "100765432100003",
+      address: "Building 7, Dubai Internet City",
+      city: "Dubai",
+      emirate: "dubai",
+      country: "AE",
+    });
+    const created = await t.as.post(`/api/companies/${t.company.id}/invoices`, {
+      customerName: "Acme Gulf FZ-LLC",
+      customerTrn: "100765432100003",
+      contactId: contact.body.id,
+      date: daysAgo(5),
+      paymentTerms: "net30",
+      currency: "INR",
+      exchangeRate: 0.04,
+      placeOfSupplyEmirate: "dubai",
+      lines: [{ description: "Widgets", quantity: 1, unitPrice: 1000, vatRate: 5 }],
+    });
+    expect(created.status, created.text).toBe(200);
+    await issue(t, created.body.id);
+    expect((await row(created.body.id)).rate).toBe(0.044);
+    const debit = await t.as.post(
+      `/api/companies/${t.company.id}/invoices/${created.body.id}/debit-note`,
+      {
+        reason: "Extra freight",
+        date: today(),
+        lines: [{ description: "Freight", quantity: 1, unitPrice: 100, vatRate: 5 }],
+      }
+    );
+    expect(debit.status, debit.text).toBeLessThan(300);
+    expect((await row(debit.body.id)).rate).toBe(0.045);
+  });
+
+  it("XML generated on the draft is cleared at the rate reset, so a credit note follows the booked rate", async () => {
+    await systemRate("ZAR", 0.2, today());
+    const t = await newTenant();
+    const id = await draft(t, "ZAR", 0.19);
+    const generated = await t.as.post(`/api/invoices/${id}/generate-einvoice`, {});
+    expect(generated.status, generated.text).toBe(200);
+    const [before] = await h.sql<{ einvoice_xml: string | null }>(
+      "SELECT einvoice_xml FROM invoices WHERE id = $1",
+      [id]
+    );
+    expect(before.einvoice_xml).toBeTruthy();
+    await issue(t, id);
+    const [after] = await h.sql<{ einvoice_xml: string | null; einvoice_status: string }>(
+      "SELECT einvoice_xml, einvoice_status FROM invoices WHERE id = $1",
+      [id]
+    );
+    expect(after.einvoice_xml).toBeNull();
+    expect(after.einvoice_status).toBe("not_generated");
+    const credit = await t.as.post(`/api/companies/${t.company.id}/invoices/${id}/credit-note`, {
+      reason: "Full credit",
+    });
+    expect(credit.status, credit.text).toBe(201);
+    const creditGen = await t.as.post(`/api/invoices/${credit.body.id}/generate-einvoice`, {});
+    expect(creditGen.status, creditGen.text).toBe(200);
+    const xml = await t.as.get(`/api/invoices/${credit.body.id}/einvoice-xml`);
+    expect(xml.status, xml.text).toBe(200);
+    // 50 ZAR VAT at the booked 0.2 = AED 10.00 (the stale draft XML would have said 9.50).
+    expect(aedTax(xml.text)).toBe(1000);
+    expect(Math.abs(await glVatFils(t, credit.body.id))).toBe(1000);
   });
 });
