@@ -174,7 +174,7 @@ export function TaskListPanel({
   const [statusFilter, setStatusFilter] = useState<string>("active");
   const [addDialogOpen, setAddDialogOpen] = useState(false);
   // X4 (J3): mark a generated obligation "not applicable" (e.g. before the company used
-  // Muhasib, filed elsewhere) with an audited note.
+  // Ticked, filed elsewhere) with an audited note.
   const [naTask, setNaTask] = useState<ComplianceTask | null>(null);
   const [naNote, setNaNote] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);

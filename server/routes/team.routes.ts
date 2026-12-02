@@ -114,7 +114,7 @@ async function deliverInvitation(
   }
   const result = await sendEmail(
     inv.email,
-    `You're invited to ${companyName} on Muhasib`,
+    `You're invited to ${companyName} on Ticked`,
     `You have been invited to join ${companyName} as ${inv.role}.\n\nAccept the invitation: ${inviteUrl}\n\nThis link expires on ${inv.expiresAt.toUTCString()}.`,
     // The link is a live credential: the outbox keeps no body once the message is sent.
     { sensitive: true }

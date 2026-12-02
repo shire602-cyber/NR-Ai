@@ -105,7 +105,7 @@ export function EnquiryForm({ tr, locale }: { tr: Translate; locale: SiteLocale 
           <label className="phase-check">
             <input name="consent" type="checkbox" aria-invalid={bad("consent")} />
             {tr([
-              "I agree that Muhasib may contact me about this enquiry and about its services.",
+              "I agree that Ticked may contact me about this enquiry and about its services.",
               "أوافق على أن يتواصل معي فريق محاسب بشأن هذا الاستفسار وخدماته.",
             ])}
           </label>

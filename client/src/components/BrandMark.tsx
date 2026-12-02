@@ -13,7 +13,7 @@ interface BrandMarkProps {
 }
 
 /**
- * The Muhasib.ai identity mark — the Arabic letter م (meem) on an emerald
+ * The Ticked identity mark — the Arabic letter م (meem) on an emerald
  * square, matching the marketing site. Reused across the sidebar, auth
  * screens, and anywhere the brand needs to appear.
  */

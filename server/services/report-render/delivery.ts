@@ -175,7 +175,7 @@ function emailBody(input: {
   )}).</p>
 <p>Attached: a PDF and an Excel workbook with:</p><ul>${list(input.rendered)}</ul>${
     input.openInApp.length
-      ? `<p>Indicator reports not attached (open them in Muhasib.ai):</p><ul>${list(input.openInApp)}</ul>`
+      ? `<p>Indicator reports not attached (open them in Ticked):</p><ul>${list(input.openInApp)}</ul>`
       : ""
   }<p>Figures come from posted ledger entries at the time of sending.</p>`;
   const text = [
@@ -184,7 +184,7 @@ function emailBody(input: {
     ...input.rendered.map((r) => `- ${r}`),
     ...(input.openInApp.length
       ? [
-          "Indicator reports not attached (open them in Muhasib.ai):",
+          "Indicator reports not attached (open them in Ticked):",
           ...input.openInApp.map((r) => `- ${r}`),
         ]
       : []),

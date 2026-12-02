@@ -196,7 +196,7 @@ describe("W4-D email outbox", () => {
     const r2 = await sendEmail("dsn@smtp.example", "Hi", "Body");
     const dsn = [
       "Reporting-MTA: dns; mx.example",
-      `Original-Message-ID: <outbox-${r2.id}@muhasib.ai>`,
+      `Original-Message-ID: <outbox-${r2.id}@ticked.ae>`,
       "",
       "Final-Recipient: rfc822; dsn@smtp.example",
       "Action: delivered",

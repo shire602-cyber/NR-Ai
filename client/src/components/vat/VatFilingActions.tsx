@@ -41,7 +41,7 @@ import { dayAfter, vatFilingStage, vatNextAction } from "@/lib/vat-filing-stage"
  * E2 (J3-r2): the filing steps after "ready", on the Returns side. Record the filing made on
  * EmaraTax (reference + date) → record the payment to (or refund from) the FTA through the
  * settlement seam (POST /api/vat-returns/:id/settlement, Box 14, a cash/bank account) → reverse
- * it if it was wrong. Muhasib transmits nothing to the FTA; these are the user's records.
+ * it if it was wrong. Ticked transmits nothing to the FTA; these are the user's records.
  */
 export interface VatFilingActionsProps {
   companyId: string;

@@ -52,7 +52,7 @@ describe("S5-SEC-4 invitation note and sender", () => {
     });
     expect(spoof).not.toMatch(/[<>@"\r\n:]|https?/);
     expect(spoof.length).toBeLessThanOrEqual(60);
-    expect(inviteSenderName({ name: "<>@:", legalName: null })).toBe("Muhasib.ai");
+    expect(inviteSenderName({ name: "<>@:", legalName: null })).toBe("Ticked");
   });
 });
 

@@ -93,8 +93,8 @@ export function LegalLayout({ slug, effectiveDate, children, arabic }: LegalLayo
           <div className="mk-legal__contact">
             <strong>{t["marketing.legalQuestions"]}</strong>
             {t["marketing.legalWriteTo"]}{" "}
-            <a href="mailto:hello@muhasib.ai" className="mk-link" dir="ltr">
-              hello@muhasib.ai
+            <a href="mailto:hello@ticked.ae" className="mk-link" dir="ltr">
+              hello@ticked.ae
             </a>
             <p style={{ marginBlockStart: "0.5rem" }}>{t["components.legalPoweredBy"]}</p>
           </div>

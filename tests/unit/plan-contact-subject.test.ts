@@ -64,15 +64,15 @@ describe("planContactHref", () => {
     const en = parse(planContactHref("Enterprise"));
     expect(en).toEqual({
       address: UPGRADE_CONTACT_EMAIL,
-      subject: "Muhasib.ai Enterprise",
+      subject: "Ticked Enterprise",
       keys: ["subject"],
     });
     act(() => useI18n.getState().setLocale("ar"));
     const ar = parse(planContactHref("المؤسسات"));
     expect(ar.address).toBe(UPGRADE_CONTACT_EMAIL);
-    expect(ar.subject).toBe("باقة المؤسسات من Muhasib.ai");
+    expect(ar.subject).toBe("باقة المؤسسات من Ticked");
     expect(ar.keys).toEqual(["subject"]);
-    expect(parse(planContactHref()).subject).toBe("استفسار عن باقات Muhasib.ai");
+    expect(parse(planContactHref()).subject).toBe("استفسار عن باقات Ticked");
   });
 });
 
@@ -83,10 +83,10 @@ describe("/pricing Enterprise mailto", () => {
     expect(en.length).toBeGreaterThan(0);
     for (const m of en) {
       expect(m.address).toBe(UPGRADE_CONTACT_EMAIL);
-      expect(m.subject).toMatch(/^Muhasib.ai [A-Za-z+ -]+$/);
+      expect(m.subject).toMatch(/^Ticked [A-Za-z+ -]+$/);
     }
     // A1: the quote-only cards (Practice, Managed) mail beside Enterprise; Enterprise is still there.
-    expect(en.map((m) => m.subject)).toContain("Muhasib.ai Enterprise");
+    expect(en.map((m) => m.subject)).toContain("Ticked Enterprise");
     act(() => root.unmount());
     root = createRoot(container);
     const { useI18n } = await import("../../client/src/lib/i18n");
@@ -98,6 +98,6 @@ describe("/pricing Enterprise mailto", () => {
       expect(m.address).toBe(UPGRADE_CONTACT_EMAIL);
       expect(m.subject).not.toMatch(/Enterprise|Practice|Finance Team|E-invoicing/);
     }
-    expect(ar.map((m) => m.subject)).toContain("باقة المؤسسات من Muhasib.ai");
+    expect(ar.map((m) => m.subject)).toContain("باقة المؤسسات من Ticked");
   });
 });

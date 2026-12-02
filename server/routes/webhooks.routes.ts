@@ -224,7 +224,7 @@ export function registerWebhookRoutes(app: Express) {
         type: "test",
         createdAt: new Date().toISOString(),
         companyId: existing.company_id,
-        data: { message: "This is a test webhook from Muhasib.ai", webhookEndpointId: existing.id },
+        data: { message: "This is a test webhook from Ticked", webhookEndpointId: existing.id },
       });
       const { rows } = await pq<{ id: string }>(
         `INSERT INTO webhook_deliveries
