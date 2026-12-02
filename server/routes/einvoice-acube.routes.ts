@@ -64,7 +64,8 @@ import {
   providerCallbackOrigin,
   providerCallbackUrl,
 } from "../services/einvoice/providers/callback-url";
-import { EINVOICE_TIMELINE, einvoicingScope } from "../services/einvoice/scope";
+import { EINVOICE_TIMELINE } from "../services/einvoice/scope";
+import { resolvedEinvoicingScope } from "../services/einvoice/band-resolver";
 import { reportWindowDays } from "../services/einvoice/tracks";
 
 const log = createLogger("einvoice-acube-routes");
@@ -135,11 +136,7 @@ export async function acubeConnectionView(
           : "todo",
     },
   ];
-  const scope = einvoicingScope({
-    einvoiceScope: (company.einvoiceScope as string | null) ?? null,
-    einvoiceTurnoverBand: (company.einvoiceTurnoverBand as string | null) ?? null,
-    einvoiceGoLiveDate: (company.einvoiceGoLiveDate as string | null) ?? null,
-  });
+  const scope = await resolvedEinvoicingScope(company);
   return {
     provider: ACUBE_PROVIDER_NAME,
     configured,

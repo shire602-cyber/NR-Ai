@@ -19,6 +19,10 @@ export interface CaptureContext {
   unhandled?: boolean;
   source?: "unhandledRejection" | "uncaughtException";
   fatal?: boolean;
+  /** Registered background job name (T-232). */
+  jobName?: string;
+  /** Outbox message kind (email category), never an address or body (T-232). */
+  messageKind?: string;
 }
 
 function errorType(error: unknown): string {

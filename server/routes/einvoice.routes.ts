@@ -72,7 +72,8 @@ import {
   upsertBuyerEndpoint,
   upsertEInvoiceDocument,
 } from "../services/einvoice/store";
-import { EINVOICE_TIMELINE, einvoicingScope } from "../services/einvoice/scope";
+import { EINVOICE_TIMELINE } from "../services/einvoice/scope";
+import { resolvedEinvoicingScope } from "../services/einvoice/band-resolver";
 import { listCompliancePills } from "../services/einvoice/compliance-pills";
 import { computeEInvoiceReadiness } from "../services/einvoice/readiness";
 import { currentOnboardingEntity, getLegalEntity } from "../services/einvoice/legal-entities";
@@ -325,11 +326,7 @@ async function settingsView(company: Company) {
       einvoicePaymentMeansCode: c.einvoicePaymentMeansCode ?? null,
     },
     scope: {
-      ...einvoicingScope({
-        einvoiceScope: c.einvoiceScope as string | null,
-        einvoiceTurnoverBand: c.einvoiceTurnoverBand as string | null,
-        einvoiceGoLiveDate: c.einvoiceGoLiveDate as string | null,
-      }),
+      ...(await resolvedEinvoicingScope(c)),
       timeline: EINVOICE_TIMELINE,
     },
     asp: {
