@@ -98,6 +98,7 @@ import { useIsOnline } from "@/hooks/useIsOnline";
 import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { getAuthHeaders } from "@/lib/auth";
 import { apiUrl } from "@/lib/api";
+import { failedDownloadMessage } from "@/lib/validation-messages";
 import { Money } from "@/components/ui/money";
 import {
   budgetAccountOptions,
@@ -654,11 +655,7 @@ export default function Budgets() {
           headers: getAuthHeaders(),
         }
       );
-      if (!response.ok)
-        throw new Error(
-          (await response.json().catch(() => null))?.message ||
-            tr(locale, "Export failed", "تعذر التصدير")
-        );
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
       const url = URL.createObjectURL(await response.blob());
       const a = document.createElement("a");
       a.href = url;
