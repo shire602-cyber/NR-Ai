@@ -1632,7 +1632,7 @@ export function registerAuthRoutes(app: Express): void {
           verdict.code === "MFA_NOT_ENABLED" ? null : await mfaLockout.recordFailure(key);
         await auditSecurityEvent(req, "auth.mfa_challenge_failed", req.user!.id, {
           reason: verdict.code,
-          failures: after.failures,
+          failures: after?.failures,
           stepUp: true,
         });
         if (after?.lockedNow) await onLockout(req, req.user!.email, req.user, after, "mfa");
