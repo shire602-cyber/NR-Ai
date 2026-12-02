@@ -19,7 +19,12 @@ interface Bal {
   balanceDays: number;
 }
 
-async function employee(name: string, joinDate: string) {
+/**
+ * Creates an employee. Leave tracking starts no earlier than the year the row was
+ * created, so the row is backdated to `createdAt` (default: the join date) to model
+ * an employee who was added to the system when they joined.
+ */
+async function employee(name: string, joinDate: string, createdAt: string = joinDate) {
   const r = await t.as.post(`${base}/employees`, {
     fullName: name,
     nationality: "IN",
@@ -28,6 +33,10 @@ async function employee(name: string, joinDate: string) {
     openingGratuityProvision: "0.00",
   });
   expect(r.status, r.text).toBe(201);
+  await h.sql(
+    `UPDATE employees SET created_at = $2::timestamp, opening_gratuity_as_of = $3::date WHERE id = $1`,
+    [r.body.id, `${createdAt}T08:00:00`, createdAt]
+  );
   return r.body as { id: string };
 }
 
@@ -121,5 +130,89 @@ describe("T-224 leave carry-forward", () => {
     });
     expect(r.status, r.text).toBe(200);
     expect(r.body.leaveEncashmentDays).toBe(17.5);
+  });
+
+  it("a request spanning New Year is split across the years and counted once", async () => {
+    const e = await employee("Span", "2023-03-15");
+    // 22 calendar days: 12 in 2026 (20-31 Dec), 10 in 2027 (1-10 Jan).
+    await takeLeave(e.id, "2026-12-20", "2027-01-10", 22);
+    const end2026 = await annual(e.id, "2026-12-31");
+    const jan2027 = await annual(e.id, "2027-01-20");
+    expect(end2026.takenDays).toBe(12);
+    expect(jan2027.takenDays).toBe(10);
+    expect(end2026.takenDays + jan2027.takenDays).toBe(22);
+    // 2026: 30 + 15 carry-in - 12 = 33 -> carry 15. 2027: 2.5 + 15 - 10 = 7.5.
+    expect(jan2027.carriedInDays).toBe(15);
+    expect(jan2027.balanceDays).toBe(7.5);
+  });
+
+  it("a mid-year join in the first year carries only what was accrued", async () => {
+    // 2025: 1 Oct - 31 Dec = 3 months = 7.5 days, carried into 2026.
+    const e = await employee("Midyear", "2025-10-01");
+    const b = await annual(e.id, "2026-01-20");
+    expect(b.accruedDays).toBe(2.5);
+    expect(b.carriedInDays).toBe(7.5);
+    expect(b.balanceDays).toBe(10);
+  });
+
+  it("carry_forward_max_days = 0 carries nothing", async () => {
+    const c = await h.createTenant({ name: "T224Cap0" });
+    const cb = `/api/companies/${c.company.id}`;
+    const seed = await c.as.post(`${cb}/employees`, {
+      fullName: "Cap Zero",
+      nationality: "IN",
+      joinDate: "2023-03-15",
+      basicSalary: "9000.00",
+      openingGratuityProvision: "0.00",
+    });
+    expect(seed.status, seed.text).toBe(201);
+    await h.sql(
+      `UPDATE employees SET created_at = '2023-03-15T08:00:00', opening_gratuity_as_of = '2023-03-15'
+        WHERE id = $1`,
+      [seed.body.id]
+    );
+    await h.sql(
+      `UPDATE leave_types SET carry_forward_max_days = 0 WHERE company_id = $1 AND code = 'annual'`,
+      [c.company.id]
+    );
+    const r = await c.as.get(`/api/employees/${seed.body.id}/leave-balances?asOf=2027-01-20`);
+    const b = (r.body as Bal[]).find((x) => x.code === "annual")!;
+    expect(b.carriedInDays).toBe(0);
+    expect(b.balanceDays).toBe(2.5);
+  });
+
+  it("no carry from years before the employee was added to the system", async () => {
+    // Joined 2021 but entered on 2027-01-05: nothing is known about 2021-2026.
+    const e = await employee("Imported", "2021-01-01", "2027-01-05");
+    const b = await annual(e.id, "2027-01-20");
+    expect(b.carriedInDays).toBe(0);
+    expect(b.balanceDays).toBe(2.5);
+    // Added in 2026: the 2026 year is tracked and carries 15 into 2027.
+    const e2 = await employee("Imported 2026", "2021-01-01", "2026-03-01");
+    const b2 = await annual(e2.id, "2027-01-20");
+    expect(b2.carriedInDays).toBe(15);
+    expect(b2.balanceDays).toBe(17.5);
+  });
+
+  it("a posted settlement pays the carried days: 17.5 x basic / 30 = 5,250.00", async () => {
+    // A past termination date: the ledger refuses future-dated postings.
+    // 2022-2025 carry 15; 2026-01-20 accrues 2.5 -> 17.5 days.
+    const e = await employee("Posted Leaver", "2022-03-15");
+    const body = {
+      employeeId: e.id,
+      terminationDate: "2026-01-20",
+      reason: "Resignation",
+    };
+    const preview = await t.as.post(`${base}/payroll/settlements/preview`, body);
+    expect(preview.status, preview.text).toBe(200);
+    expect(preview.body.leaveEncashment).toBe("5250.00");
+    const posted = await t.as.post(`${base}/payroll/settlements`, body);
+    expect(posted.status, posted.text).toBe(201);
+    const [row] = await h.sql<{ leave_encashment: string }>(
+      `SELECT leave_encashment::text AS leave_encashment FROM payroll_settlements
+        WHERE employee_id = $1 AND company_id = $2`,
+      [e.id, t.company.id]
+    );
+    expect(row.leave_encashment).toBe("5250.00");
   });
 });
