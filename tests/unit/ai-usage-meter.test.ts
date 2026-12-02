@@ -299,17 +299,25 @@ describe("R05-26 usage metering and caps", () => {
     });
   });
 
-  it("T-285 an unreadable env fails open instead of throwing out of the quota check", async () => {
+  it("T-285 an unreadable env falls back to the built-in cap defaults, never unlimited", async () => {
     envFail.on = true;
+    const over = { tokens: 9_999_999, costUsd: 999 };
     setUsageStore({
-      ...memoryStore({ tokens: 9_999_999, costUsd: 999 }).store,
-      monthToDateForUser: async () => ({ tokens: 9_999_999, costUsd: 999 }),
+      ...memoryStore(over).store,
+      monthToDateForUser: async () => over,
       listCompanyIdsForUser: async () => [COMPANY],
       listCompanyLimitsForUser: async () => [null],
-      monthToDateForCompanies: async () =>
-        new Map([[COMPANY, { tokens: 9_999_999, costUsd: 999 }]]),
+      monthToDateForCompanies: async () => new Map([[COMPANY, over]]),
     });
-    await expect(assertAiQuota(null, "user-1")).resolves.toBeUndefined();
+    await expect(assertAiQuota(null, "user-1")).rejects.toMatchObject({
+      code: "AI_QUOTA_EXCEEDED",
+    });
+    await expect(assertAiQuota(COMPANY)).rejects.toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
+    // Under the defaults, usage still goes through.
+    setUsageStore({
+      ...memoryStore({ tokens: 10 }).store,
+      monthToDateForUser: async () => ({ tokens: 10, costUsd: 0 }),
+    });
     await expect(assertAiQuota(COMPANY)).resolves.toBeUndefined();
   });
 

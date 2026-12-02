@@ -6,6 +6,14 @@ import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
  * Validates all required and optional env vars at startup.
  * If validation fails, the server will NOT start.
  */
+/** Built-in AI monthly cap defaults (0 would mean unlimited); also the fallback when env is unreadable. */
+export const AI_CAP_DEFAULTS = {
+  companyTokens: 5_000_000,
+  companyCostUsd: 100,
+  userTokens: 500_000,
+  userCostUsd: 10,
+} as const;
+
 const sameSiteSchema = z.preprocess(
   (value) => (typeof value === "string" ? value.toLowerCase() : value),
   z.enum(["strict", "lax", "none"]).optional()
@@ -45,21 +53,21 @@ const envSchema = z.object({
   // Default per-company monthly metering caps (R05-26); rows in ai_usage_limits override.
   // 0 = unlimited. Blank = default. Invalid stops boot (T-285).
   AI_MONTHLY_TOKEN_CAP: z.preprocess(
-    (v) => (v === "" ? undefined : v),
-    z.coerce.number().int().min(0).default(5_000_000)
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().int().min(0).default(AI_CAP_DEFAULTS.companyTokens)
   ),
   AI_MONTHLY_COST_CAP_USD: z.preprocess(
-    (v) => (v === "" ? undefined : v),
-    z.coerce.number().min(0).default(100)
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().min(0).default(AI_CAP_DEFAULTS.companyCostUsd)
   ),
   // Per-user monthly caps for company-less AI use (T-253/T-265); 0 = unlimited. Blank = default.
   AI_USER_MONTHLY_TOKEN_CAP: z.preprocess(
-    (v) => (v === "" ? undefined : v),
-    z.coerce.number().int().min(0).default(500_000)
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().int().min(0).default(AI_CAP_DEFAULTS.userTokens)
   ),
   AI_USER_MONTHLY_COST_CAP_USD: z.preprocess(
-    (v) => (v === "" ? undefined : v),
-    z.coerce.number().min(0).default(10)
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().min(0).default(AI_CAP_DEFAULTS.userCostUsd)
   ),
   // Mask personal names, TRNs and IBANs before prompts leave the server (R17-26).
   AI_REDACT_PII: z.enum(["true", "false"]).optional(),

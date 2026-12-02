@@ -244,6 +244,20 @@ describe("Environment Validation", () => {
       expect(env.AI_MONTHLY_COST_CAP_USD).toBe(100);
     });
 
+    it("treats whitespace-only values as the default, for company and user caps", async () => {
+      base();
+      process.env.AI_MONTHLY_TOKEN_CAP = "   ";
+      process.env.AI_MONTHLY_COST_CAP_USD = "\t";
+      process.env.AI_USER_MONTHLY_TOKEN_CAP = " ";
+      process.env.AI_USER_MONTHLY_COST_CAP_USD = "  ";
+      const { validateEnv } = await import("../../server/config/env");
+      const env = validateEnv();
+      expect(env.AI_MONTHLY_TOKEN_CAP).toBe(5_000_000);
+      expect(env.AI_MONTHLY_COST_CAP_USD).toBe(100);
+      expect(env.AI_USER_MONTHLY_TOKEN_CAP).toBe(500_000);
+      expect(env.AI_USER_MONTHLY_COST_CAP_USD).toBe(10);
+    });
+
     it("accepts 0 (unlimited) and explicit values", async () => {
       base();
       process.env.AI_MONTHLY_TOKEN_CAP = "0";

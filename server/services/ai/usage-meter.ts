@@ -17,7 +17,7 @@ import type {
 import type { Pool } from "pg";
 import { errorCode, errorMessage, errorProperty, errorStatus } from "../../errors";
 import { createLogger } from "../../config/logger";
-import { getEnv, type Env } from "../../config/env";
+import { AI_CAP_DEFAULTS, getEnv, type Env } from "../../config/env";
 import { resolveModel, type AiTask } from "./model-router";
 import { createRedactor, isRedactionEnabled, redactMessages } from "./redact";
 
@@ -323,12 +323,15 @@ function monthStart(now = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 }
 
-/** The validated env, or null when it cannot be read: metering fails open like the store lookups. */
+/** The validated env, or null when it cannot be read (callers then use AI_CAP_DEFAULTS, never unlimited). */
 function safeEnv(): Env | null {
   try {
     return getEnv();
   } catch (err) {
-    log.warn({ err: (err as Error).message }, "Could not read AI cap env; failing open");
+    log.warn(
+      { err: (err as Error).message },
+      "Could not read AI cap env; using built-in cap defaults"
+    );
     return null;
   }
 }
@@ -336,15 +339,20 @@ function safeEnv(): Env | null {
 /** A company's effective caps from its row (or none): row, else env (defaulted). 0 = unlimited. */
 function effectiveCompanyLimits(row: UsageLimits | null): UsageLimits {
   const env = safeEnv();
-  const tokenCap = row?.monthlyTokenCap ?? env?.AI_MONTHLY_TOKEN_CAP ?? 0;
-  const costCap = row?.monthlyCostCapUsd ?? env?.AI_MONTHLY_COST_CAP_USD ?? 0;
+  const tokenCap =
+    row?.monthlyTokenCap ?? env?.AI_MONTHLY_TOKEN_CAP ?? AI_CAP_DEFAULTS.companyTokens;
+  const costCap =
+    row?.monthlyCostCapUsd ?? env?.AI_MONTHLY_COST_CAP_USD ?? AI_CAP_DEFAULTS.companyCostUsd;
   return {
     monthlyTokenCap: tokenCap === 0 ? null : tokenCap,
     monthlyCostCapUsd: costCap === 0 ? null : costCap,
   };
 }
 
-/** Effective caps: company row, else env, else built-in defaults. 0 means unlimited. */
+/**
+ * Effective caps: company row, else the env value (which carries its own default), else the
+ * built-in AI_CAP_DEFAULTS when the env cannot be read. 0 means unlimited.
+ */
 export async function resolveLimits(companyId: string | null): Promise<UsageLimits> {
   let row: UsageLimits | null = null;
   try {
@@ -381,14 +389,14 @@ export async function resolveUserLimits(
   }
   const env = safeEnv();
   const company = rows.map(effectiveCompanyLimits);
-  const norm = (n: number | undefined): number | null => (!n ? null : n);
+  const norm = (n: number): number | null => (n === 0 ? null : n);
   return {
     monthlyTokenCap: minCap([
-      norm(env?.AI_USER_MONTHLY_TOKEN_CAP),
+      norm(env?.AI_USER_MONTHLY_TOKEN_CAP ?? AI_CAP_DEFAULTS.userTokens),
       ...company.map((l) => l.monthlyTokenCap),
     ]),
     monthlyCostCapUsd: minCap([
-      norm(env?.AI_USER_MONTHLY_COST_CAP_USD),
+      norm(env?.AI_USER_MONTHLY_COST_CAP_USD ?? AI_CAP_DEFAULTS.userCostUsd),
       ...company.map((l) => l.monthlyCostCapUsd),
     ]),
   };
