@@ -22,7 +22,6 @@ jobs:
     env:
       PROD_URL: ${{ vars.PROD_URL || 'https://nr-ai-production.up.railway.app' }}
       STAGING_URL: ${{ vars.STAGING_URL }}
-      UPTIME_RESULT_FILE: ${{ runner.temp }}/uptime-result.json
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -32,8 +31,12 @@ jobs:
       - name: Check production
         id: check
         continue-on-error: true
+        env:
+          UPTIME_RESULT_FILE: ${{ runner.temp }}/uptime-result.json
         run: node scripts/ops/uptime-check.mjs "$PROD_URL"
       - name: Open, update or close the outage issue
+        env:
+          UPTIME_RESULT_FILE: ${{ runner.temp }}/uptime-result.json
         if: always()
         run: |
           set -u
