@@ -12,6 +12,7 @@ import {
 } from "../../services/cashflow-forecast.service";
 import { UploadRejectedError, inspectUpload } from "../../services/upload-guard";
 import { aiErrorBody } from "../../services/ai/usage-meter";
+import { safeCategorisationReason } from "../../../shared/server-copy";
 import { assertWithinStorageQuota, saveReceiptFile } from "../../services/fileStorage";
 import {
   getClassifierConfig,
@@ -132,7 +133,12 @@ export const handlePostAiClassificationFeedback = async (req: Request, res: Resp
     );
 
     const classification = await storage.getTransactionClassification(classificationId);
-    res.json(classification);
+    // Rows copied before T-237 can carry the provider's raw error text: mask it on the way out.
+    res.json(
+      classification
+        ? { ...classification, aiReason: safeCategorisationReason(classification.aiReason) }
+        : classification
+    );
   } catch (error: unknown) {
     res
       .status(errorStatus(error) || errorStatusCode(error) || 500)

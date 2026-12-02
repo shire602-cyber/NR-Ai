@@ -11,7 +11,7 @@ import { accountByCode, useHarness, type Tenant } from "./harness";
 
 process.env.OPENAI_API_KEY = "sk-test-t220";
 
-type Mode = "throw" | "auth401" | "quota" | "ok" | "badAccount" | "badJson";
+type Mode = "throw" | "auth401" | "bad400" | "quota" | "ok" | "badAccount" | "badJson";
 const provider = vi.hoisted(() => ({
   mode: "throw" as Mode,
   accountId: "",
@@ -39,6 +39,9 @@ vi.mock("../../server/services/ai/openai-client", async () => {
                 new Error("401 Incorrect API key sk-live-abc123 for openai; check billing"),
                 { status: 401 }
               );
+            }
+            if (provider.mode === "bad400") {
+              throw Object.assign(new Error("400 context length exceeded"), { status: 400 });
             }
             if (provider.mode === "quota") {
               throw Object.assign(new Error("monthly cap"), { code: "AI_QUOTA_EXCEEDED" });
@@ -290,6 +293,47 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
     expect(row.attempts).toBe(1);
     expect(row.status).toBe("pending_review");
     expect(row.ai_reason).not.toContain("secret-provider-detail");
+  });
+
+  it("[T-237] the breaker stops a scan after 3 consecutive provider failures, new rows included", async () => {
+    const { MAX_CONSECUTIVE_PROVIDER_FAILURES } =
+      await import("../../server/services/autonomous-gl.service");
+    const { t, gl, bankId } = await setup("AiGlBreaker");
+    for (let i = 0; i < 6; i++) await bankLine(t, `T-237 BREAKER ${i}`, bankId, gl.id);
+    provider.mode = "throw";
+    provider.calls = 0;
+    await scan(t);
+    expect(provider.calls).toBe(MAX_CONSECUTIVE_PROVIDER_FAILURES);
+    // The rest of the backlog is picked up by a later scan once the provider answers.
+    provider.mode = "bad400";
+    provider.calls = 0;
+    await scan(t);
+    expect(provider.calls).toBeGreaterThan(0);
+  });
+
+  it("[T-237] a 400 from the provider counts as an attempt", async () => {
+    const { t, gl, bankId } = await setup("AiGl400");
+    const line = await bankLine(t, "T-237 CONTEXT OVERFLOW", bankId, gl.id);
+    provider.mode = "bad400";
+    await scan(t);
+    expect((await queueFor(line))[0].attempts).toBe(1);
+    await scan(t);
+    expect((await queueFor(line))[0].attempts).toBe(2);
+  });
+
+  it("[T-237] classification-feedback masks a legacy raw provider reason", async () => {
+    const { t } = await setup("AiGlFeedback");
+    const [row] = await h.sql<{ id: string }>(
+      `INSERT INTO transaction_classifications (company_id, description, amount, ai_reason)
+       VALUES ($1, 'legacy', 10, 'AI classification error: Incorrect API key sk-live-xyz') RETURNING id`,
+      [t.company.id]
+    );
+    const res = await t.as.post("/api/ai/classification-feedback", {
+      classificationId: row.id,
+      wasAccepted: true,
+    });
+    expect(res.status, res.text).toBe(200);
+    expect(JSON.stringify(res.body)).not.toMatch(/sk-live|Incorrect API key/);
   });
 
   it("[T-237] a quota error stops the scan, leaves the item pending and the count unchanged", async () => {

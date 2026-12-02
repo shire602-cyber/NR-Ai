@@ -366,7 +366,11 @@ export function createMeteredOpenAI(client: OpenAI, ctx: AiContext): MeteredOpen
         }
       }
     }
-    if (key) {
+    // A JSON-mode answer the caller cannot parse must not be cached: a retry would be served the
+    // same bad text and burn the caller's attempt count on one real model call.
+    const unparseableJson =
+      plainParams.response_format?.type === "json_object" && !isParseableJson(content);
+    if (key && !unparseableJson) {
       if (promptCache.size >= CACHE_MAX) {
         const oldest = promptCache.keys().next().value;
         if (oldest) promptCache.delete(oldest);
@@ -384,6 +388,15 @@ export function createMeteredOpenAI(client: OpenAI, ctx: AiContext): MeteredOpen
       },
     },
   };
+}
+
+function isParseableJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function* meterStream(

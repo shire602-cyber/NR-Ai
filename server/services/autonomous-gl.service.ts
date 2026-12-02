@@ -15,7 +15,7 @@ import { sql } from "drizzle-orm";
 import { deleteDraft, postDraft, postJournal, type LedgerTx } from "../ledger";
 import { AI_QUEUE_STILL_OPEN_SQL } from "./ai-gl-queue-sql";
 import { categorisationReasonCopy, safeCategorisationReason } from "../../shared/server-copy";
-import { DomainError, errorCode, errorMessage } from "../errors";
+import { DomainError, errorCode, errorMessage, errorStatus } from "../errors";
 import {
   applyMatch,
   confirmPendingEntry,
@@ -34,6 +34,8 @@ const log = createLogger("autonomous-gl");
 export const MAX_CLASSIFY_ATTEMPTS = 3;
 /** At most this many failed rows are retried per scan, so one outage cannot fan out a whole backlog. */
 export const MAX_RESCANS_PER_SCAN = 25;
+/** A scan stops after this many provider failures in a row that are not the transaction's fault. */
+export const MAX_CONSECUTIVE_PROVIDER_FAILURES = 3;
 
 // =============================================
 // Types
@@ -212,6 +214,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
   let ruleMatched = 0;
   let aiClassified = 0;
   let rescanned = 0;
+  let providerFailures = 0;
 
   for (const txn of unreconciledTxns) {
     const descLower = txn.description.toLowerCase();
@@ -306,6 +309,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
         fewShotUsed: fewShotExamples.length,
       });
 
+      providerFailures = 0;
       if (stored) aiClassified++;
     } catch (err: unknown) {
       // Over the monthly AI cap: stop the scan and surface 429 instead of queueing every row blank.
@@ -316,20 +320,34 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
       // auth/5xx/network/timeout errors and a missing key say nothing about the transaction, so
       // they leave the count alone and the row is tried again on a later scan. The stored reason
       // is always a fixed code, never the provider's text (that went to the logger above).
-      const counted = isModelOutputFailure(err);
+      const counted = isCountedFailure(err);
+      // Circuit breaker: consecutive provider failures (not the row's fault) end the scan, so an
+      // outage or a revoked key cannot cost one model call per backlog row.
+      providerFailures = counted ? 0 : providerFailures + 1;
       if (txn.queue_id) {
-        if (!counted) continue;
-        const attempt = Number(txn.attempts ?? 0) + 1;
-        await pool.query(
-          `UPDATE ai_gl_queue
-              SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1, ai_reason = $1
-            WHERE id = $2 AND company_id = $3
-              AND status = 'pending_review'
-              AND suggested_account_id IS NULL
-              AND journal_entry_id IS NULL
-              AND claimed_at IS NULL`,
-          [failureReason(attempt, err), txn.queue_id, companyId]
-        );
+        if (counted) {
+          // Count and reason in one statement (CASE on the new count), so concurrent scans can
+          // never leave the last count with a "will be retried" reason.
+          await pool.query(
+            `UPDATE ai_gl_queue
+                SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1,
+                    ai_reason = CASE WHEN COALESCE(few_shot_examples_used, 0) + 1 >= $4
+                                     THEN $5 ELSE $1 END
+              WHERE id = $2 AND company_id = $3
+                AND status = 'pending_review'
+                AND suggested_account_id IS NULL
+                AND journal_entry_id IS NULL
+                AND claimed_at IS NULL`,
+            [
+              categorisationReasonCopy("categorise.operator.error").text,
+              txn.queue_id,
+              companyId,
+              MAX_CLASSIFY_ATTEMPTS,
+              categorisationReasonCopy("categorise.operator.maxAttemptsReached").text,
+            ]
+          );
+        }
+        if (providerFailures >= MAX_CONSECUTIVE_PROVIDER_FAILURES) break;
         continue;
       }
       // Store with zero confidence on error; the reason never carries the provider's error text.
@@ -350,6 +368,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
           "pending_review",
         ]
       );
+      if (providerFailures >= MAX_CONSECUTIVE_PROVIDER_FAILURES) break;
     }
   }
 
@@ -419,9 +438,18 @@ async function saveSuggestion(
   return true;
 }
 
-/** True when the model answered but its output was unusable (not JSON, or not the shape we need). */
-function isModelOutputFailure(err: unknown): boolean {
-  return err instanceof SyntaxError || err instanceof TypeError;
+/**
+ * True when the failure is the model's outcome for this transaction and so uses an attempt:
+ * output that is not JSON or not the shape we need, or a client-side 4xx the provider rejected the
+ * request with (400/422, e.g. context overflow). Auth (401/403), timeout/rate-limit (408/429), 5xx
+ * and network errors are the provider's state, not the row's, and are not counted.
+ */
+function isCountedFailure(err: unknown): boolean {
+  if (err instanceof SyntaxError || err instanceof TypeError) return true;
+  const status = errorStatus(err);
+  return (
+    status !== undefined && status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status)
+  );
 }
 
 /** Fixed operator reason for a failed classification; never contains the provider's text. */
