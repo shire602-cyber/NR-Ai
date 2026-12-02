@@ -118,4 +118,88 @@ describe("T-261 fx reads use the ledger transaction", () => {
     expect(out.contraAccountId).toBeTruthy();
     expect(out.lines).toHaveLength(2);
   });
+
+  // The fee (5110), FX loss (5140) and input-VAT (1050) lookups are accountIdByCode reads that
+  // must run on the tx: the accounts exist only in the uncommitted transaction (created here when
+  // the tenant's chart does not already carry them) and the pool has a single connection.
+  it("buildEntryLines resolves the fee, FX and VAT accounts on the passed tx", async () => {
+    const t = await h.createTenant();
+    const { withLedgerTx } = await import("../../server/ledger");
+    const { buildEntryLines } = await import("../../server/services/bank-reconciliation.service");
+    const { sql } = await import("drizzle-orm");
+    const { randomUUID } = await import("node:crypto");
+    type Rows = { rows?: Array<{ id: string }> } | Array<{ id: string }>;
+    const out = await withLedgerTx(async (tx) => {
+      const ensure = async (code: string, type: string) => {
+        await tx.execute(
+          sql`INSERT INTO accounts (company_id, code, name_en, type)
+              SELECT ${t.company.id}, ${code}, ${"Tx account " + code}, ${type}
+               WHERE NOT EXISTS (
+                 SELECT 1 FROM accounts WHERE company_id = ${t.company.id} AND code = ${code})`
+        );
+      };
+      await ensure("5110", "expense");
+      await ensure("5140", "expense");
+      await ensure("1050", "asset");
+      const res = (await tx.execute(
+        sql`INSERT INTO accounts (company_id, code, name_en, type)
+            VALUES (${t.company.id}, '5997', 'Uncommitted contra 2', 'expense') RETURNING id`
+      )) as unknown as Rows;
+      const id = (Array.isArray(res) ? res : res.rows)![0].id;
+      return buildEntryLines(
+        {
+          companyId: t.company.id,
+          amount: "-105.00",
+          description: "Fee, FX and VAT",
+          transactionDate: new Date(`${dubaiToday()}T00:00:00.000Z`),
+        } as never,
+        { glAccountId: randomUUID(), currency: "AED", baseCurrency: "AED" } as never,
+        {
+          accountId: id,
+          bankFeeFils: 100,
+          // The bank moved 104.00 net of the fee; the contra is worth 103.00: a 1.00 FX loss.
+          contraAmountFils: 10300,
+          vatTreatment: "standard",
+        },
+        tx
+      );
+    });
+    // bank credit, fee debit, FX-loss debit, input-VAT debit, contra debit.
+    expect(out.lines).toHaveLength(5);
+    expect(out.vat).toMatchObject({ treatment: "standard" });
+    expect(out.lines.filter((l) => (l as { systemVat?: boolean }).systemVat)).toHaveLength(1);
+  });
+
+  it("buildManualJournalLines checks a contact created in the same uncommitted tx", async () => {
+    const t = await h.createTenant();
+    const { withLedgerTx } = await import("../../server/ledger");
+    const { buildManualJournalLines } = await import("../../server/services/journal-lines.service");
+    const { sql } = await import("drizzle-orm");
+    type Rows = { rows?: Array<{ id: string }> } | Array<{ id: string }>;
+    const first = (res: unknown) => {
+      const r = res as Rows;
+      return (Array.isArray(r) ? r : r.rows)![0].id;
+    };
+    const out = await withLedgerTx(async (tx) => {
+      const accountId = first(
+        await tx.execute(
+          sql`INSERT INTO accounts (company_id, code, name_en, type)
+              VALUES (${t.company.id}, '4998', 'Uncommitted income 2', 'income') RETURNING id`
+        )
+      );
+      const contactId = first(
+        await tx.execute(
+          sql`INSERT INTO customer_contacts (company_id, name)
+              VALUES (${t.company.id}, 'Uncommitted customer') RETURNING id`
+        )
+      );
+      return buildManualJournalLines(
+        t.company.id,
+        dubaiToday(),
+        [{ accountId, credit: "100.00", contactId, contactType: "customer" }],
+        tx
+      );
+    });
+    expect(out).toHaveLength(1);
+  });
 });
