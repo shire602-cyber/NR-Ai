@@ -107,6 +107,16 @@ describe("PINT AE transaction parties (BTAE-01, BTAE-14)", () => {
     expect(codes(bad)).toEqual(["EINVOICE_PRINCIPAL_INVALID"]);
   });
 
+  it("T-202c: the local ibr-132-ae mirror also checks the Principal ID like the bundled XSLT", async () => {
+    const { runPintAeRules } = await import("../../server/services/einvoice/pint-ae-rules");
+    const badId = "123456789012345";
+    const bad = { transactionFlags: { disclosedAgent: true }, principalId: badId };
+    expect(runPintAeRules(rawXml(bad)).map((f) => f.id)).toContain("ibr-132-ae");
+    expect((await ruleIds(rawXml(bad))).ids).toContain("ibr-132-ae");
+    const good = { transactionFlags: { disclosedAgent: true }, principalId: PRINCIPAL };
+    expect(runPintAeRules(rawXml(good)).map((f) => f.id)).not.toContain("ibr-132-ae");
+  });
+
   it.each(["100123456700003", "100-1234-5670-0003", " 1001 2345 6700 003 "])(
     "rejects a principal equal to the seller TRN (%s) and ibr-176-ae fires",
     async (principalId) => {

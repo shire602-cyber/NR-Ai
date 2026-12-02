@@ -1200,6 +1200,19 @@ export function validateForEInvoicing(
       "A free trade zone supply needs the Beneficiary ID (BTAE-01, ibr-007-ae)"
     );
   }
+  if (
+    txFlags.disclosedAgent &&
+    !(supplierTrn && isPintAeTrn(supplierTrn)) &&
+    !issues.some((i) => i.field === "company.trnVatNumber")
+  ) {
+    // ibr-176-ae compares the seller VAT identifier with the principal: without a valid one the
+    // XML fails that rule, so say it here (an out-of-scope document skips the general TRN check).
+    add(
+      "company.trnVatNumber",
+      "EINVOICE_SUPPLIER_TRN_REQUIRED",
+      "A disclosed agent invoice needs a valid seller TRN (ibr-176-ae)"
+    );
+  }
   if (txFlags.disclosedAgent) {
     const principal = options?.principalId?.trim();
     if (!principal) {
