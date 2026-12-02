@@ -52,7 +52,8 @@ const rule = (methods: string, pattern: string, when?: PathRule["when"]): PathRu
 });
 
 function segs(path: string): string[] {
-  return path.split("?")[0].split("/").filter(Boolean);
+  // Express matches literal route segments case-insensitively (same as companyRolePolicy).
+  return path.split("?")[0].toLowerCase().split("/").filter(Boolean);
 }
 
 function matchSegs(pattern: string[], s: string[]): boolean {

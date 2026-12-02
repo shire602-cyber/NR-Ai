@@ -66,6 +66,9 @@ describe("T-251 team member removal", () => {
     const denied = await owner.as.delete(url);
     expect(denied.status).toBe(403);
     expect(denied.body.code).toBe("MFA_STEP_UP_REQUIRED");
+    const mixed = await owner.as.delete(`/api/Companies/${owner.company.id}/TEAM/${cu}`);
+    expect(mixed.status).toBe(403);
+    expect(mixed.body.code).toBe("MFA_STEP_UP_REQUIRED");
     const [still] = await h.sql(`SELECT id FROM company_users WHERE id = $1`, [cu]);
     expect(still).toBeTruthy();
 
@@ -95,6 +98,15 @@ describe("T-251 backup download", () => {
     const denied = await owner.as.get(url);
     expect(denied.status).toBe(403);
     expect(denied.body.code).toBe("MFA_STEP_UP_REQUIRED");
+    const mixed = await owner.as.get(`/api/Backups/${created.body.id}/Download`);
+    expect(mixed.status).toBe(403);
+    expect(mixed.body.code).toBe("MFA_STEP_UP_REQUIRED");
+    // An existing rule (backup restore) is covered by the same case-insensitive match.
+    const restore = await owner.as.post(`/api/Backups/${created.body.id}/Restore`, {
+      confirmRestore: true,
+    });
+    expect(restore.status).toBe(403);
+    expect(restore.body.code).toBe("MFA_STEP_UP_REQUIRED");
 
     const token = await stepUpToken(owner, secret, base);
     const allowed = await h.client(token).get(url);
@@ -123,6 +135,10 @@ describe("T-251 platform admin writes", () => {
     );
     expect(deniedDelete.status).toBe(403);
     expect(deniedDelete.body.code).toBe("MFA_STEP_UP_REQUIRED");
+    // Express routes are case-insensitive, so the gate must be too.
+    const mixed = await admin.as.put("/api/Admin/settings", { key: "t251.mixed", value: "1" });
+    expect(mixed.status).toBe(403);
+    expect(mixed.body.code).toBe("MFA_STEP_UP_REQUIRED");
     const none = await h.sql(`SELECT 1 FROM admin_settings WHERE key = 't251.mfa'`);
     expect(none).toHaveLength(0);
 

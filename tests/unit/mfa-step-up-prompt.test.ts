@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadLocale, useI18n } from "@/lib/i18n";
 import { apiRequest } from "@/lib/queryClient";
+import { fetchWithStepUp } from "@/lib/mfa-step-up";
 import { MfaStepUpDialog } from "@/components/MfaStepUpDialog";
 
 vi.mock("@/lib/csrf", () => ({
@@ -129,6 +130,30 @@ describe("T-250 MFA step-up prompt", () => {
 
     await click("button-mfa-step-up-cancel");
     await pending;
+  });
+
+  it("T-251: a raw fetch download prompts on the refusal and retries once", async () => {
+    await mount();
+    let blob: Response | null = null;
+    const pending = fetchWithStepUp(() => fetch("/api/backups/b1/download")).then(
+      (r) => (blob = r)
+    );
+    await flush();
+    expect(dialogs()).toHaveLength(1);
+    await typeCode("123456");
+    await click("button-mfa-step-up-verify");
+    await pending;
+    expect(blob!.status).toBe(200);
+    expect(sensitiveCalls).toBe(2);
+  });
+
+  it("T-251: a cancelled prompt resolves null without a second download request", async () => {
+    await mount();
+    const pending = fetchWithStepUp(() => fetch("/api/backups/b1/download"));
+    await flush();
+    await click("button-mfa-step-up-cancel");
+    expect(await pending).toBeNull();
+    expect(sensitiveCalls).toBe(1);
   });
 
   it("shares one dialog and one verification between concurrent requests", async () => {
