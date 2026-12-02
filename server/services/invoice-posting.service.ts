@@ -73,6 +73,8 @@ import {
 import { invoiceMachine, settlementStatus } from "./invoice-state-machine";
 import { assertNoOutstandingEInvoiceHandoff } from "./einvoice/store";
 import { has, resolve } from "../platform/service-registry";
+import type { FxGetRate, RateResult } from "./fx";
+import { salesTaxPointSql } from "../tax/sales-tax-point";
 import { receivableSettlementPartsSql } from "../reporting/settlement";
 
 // W4-B inventory / COGS hooks (provided by server/services/inventory), and C2 the fixed-asset
@@ -779,6 +781,57 @@ export async function issueInvoiceInTx(
   return issueLocked(tx, invoiceId, companyId, userId, target);
 }
 
+/** Sources that count as an official (Art 69) rate: the CBUAE or FTA table rows and the peg. */
+const OFFICIAL_RATE_SOURCES_AT_ISSUE: readonly string[] = ["cbuae", "fta", "peg"];
+
+/**
+ * UAE VAT Law Art 69: a foreign-currency supply is converted to AED at the CBUAE rate at the tax
+ * point. At issue (the last moment the draft rate can change) an AED-base sale or debit note
+ * therefore takes the official system rate at the tax point as its booked rate, so the journal,
+ * VAT 201 and the e-invoice XML all use it. A company's own manual rate row never overrides it.
+ * With no official rate, or one older than the proximity window, the draft's typed rate stands
+ * (the usual NO_EXCHANGE_RATE check in postRevenueInTx still refuses a non-positive one).
+ * Runs under the invoice document lock in the issue transaction; replays never reach it.
+ */
+async function applyTaxPointRateAtIssue(tx: LedgerTx, inv: Invoice): Promise<void> {
+  if (inv.invoiceType === "credit_note") return;
+  const baseCurrency = await loadBaseCurrency(inv.companyId, tx);
+  const currency = documentCurrency(inv.currency, baseCurrency);
+  if (baseCurrency !== "AED" || currency === "AED") return;
+  const [point] = await tx
+    .select({ taxPoint: sql<string>`(${sql.raw(salesTaxPointSql("invoices"))})::text` })
+    .from(invoices)
+    .where(and(eq(invoices.companyId, inv.companyId), eq(invoices.id, inv.id)));
+  if (!point?.taxPoint) return;
+  let official: RateResult;
+  try {
+    official = await resolve<FxGetRate>("fx.getRate")(
+      inv.companyId,
+      currency,
+      "AED",
+      point.taxPoint,
+      {
+        tx,
+        officialOnly: true,
+      }
+    );
+  } catch (err) {
+    if (err instanceof DomainError && err.code === "NO_EXCHANGE_RATE") return;
+    throw err;
+  }
+  if (official.stale || official.scope !== "system") return;
+  if (!OFFICIAL_RATE_SOURCES_AT_ISSUE.includes(official.source)) return;
+  if (Number(official.rateText) === Number(inv.exchangeRate)) return;
+  const totalFils = toFils(inv.total, { rounding: "halfUp" });
+  await tx
+    .update(invoices)
+    .set({
+      exchangeRate: Number(official.rateText),
+      baseCurrencyAmount: Number(fromFils(mulRate(totalFils, official.rateText))),
+    })
+    .where(and(eq(invoices.companyId, inv.companyId), eq(invoices.id, inv.id)));
+}
+
 async function issueLocked(
   tx: LedgerTx,
   invoiceId: string,
@@ -801,6 +854,7 @@ async function issueLocked(
       );
     }
     await assertSupplierTrnForTaxInvoice(tx, inv);
+    await applyTaxPointRateAtIssue(tx, inv);
     const row = await transitionRow<Invoice>(
       tx,
       invoices,

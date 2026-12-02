@@ -78,10 +78,13 @@ async function setup(taxPointRate = RATE) {
       trade_licence_authority: "Dubai Department of Economy and Tourism",
     },
   });
+  // The official (CBUAE) system rate at the tax point; the file's tenants share one database, so
+  // the previous test's USD row is replaced.
+  await h.sql(`DELETE FROM exchange_rates WHERE company_id IS NULL AND base_currency = 'USD'`);
   await h.sql(
     `INSERT INTO exchange_rates (company_id, base_currency, target_currency, rate, date, source)
-     VALUES ($1, 'USD', 'AED', $2, $3, 'manual')`,
-    [t.company.id, taxPointRate, today()]
+     VALUES (NULL, 'USD', 'AED', $1, $2, 'cbuae')`,
+    [taxPointRate, today()]
   );
   const contact = await t.as.post(`/api/companies/${t.company.id}/customer-contacts`, {
     name: "Acme Gulf FZ-LLC",
@@ -287,22 +290,28 @@ describe("PINT AE XML = journal = VAT 201, to the fil", () => {
     }).toEqual({ box1bAmount: 0, box1bVat: 0, box4: 0, box5: 0, due: 0 });
   });
 
-  it("[T-201] the XML uses the booked rate, not the tax-point rate table", async () => {
-    // Tax-point table 3.6730, booked invoice rate 3.6725: at 3.673 the VAT would be 3,416 fils.
+  it("[T-201b] issue books the official tax-point rate; XML = GL = VAT 201 = 3,416 fils", async () => {
+    // Typed draft rate 3.6725, CBUAE rate at the tax point 3.673: issue freezes 3.673 (Art 69).
     const { t, invoiceId } = await setup("3.673");
     const { computeVat201 } = await import("../../server/tax/vat-engine");
+    const [row] = await h.sql<{ exchange_rate: string; base_currency_amount: string }>(
+      "SELECT exchange_rate::text, base_currency_amount::text FROM invoices WHERE id = $1",
+      [invoiceId]
+    );
+    expect(Number(row.exchange_rate)).toBe(3.673);
     const inv = figures(await generatedXml(t, invoiceId));
     const gl = await journal(t, invoiceId);
     const glVat = -gl["2020"].net;
-    expect(inv.rate).toBe(RATE);
+    expect(inv.rate).toBe("3.673");
     expect(inv.docTax).toBe(930);
-    expect(inv.aedTax).toBe(3415);
-    expect(glVat).toBe(3415);
+    expect(inv.aedTax).toBe(3416);
+    expect(glVat).toBe(3416);
+    expect(toFils(row.base_currency_amount)).toBe(aed(inv.payable, "3.673"));
     const b = (await computeVat201({ companyId: t.company.id, ...period() })).boxesFils;
-    expect(b.box1bDubaiVat).toBe(3415);
-    expect(b.box12TotalDueTax).toBe(3415);
+    expect(b.box1bDubaiVat).toBe(3416);
+    expect(b.box12TotalDueTax).toBe(3416);
 
-    // A full credit exports the same rate and the VAT 201 nets to zero.
+    // A full credit exports the same rate, touches no FX account and the VAT 201 nets to zero.
     const note = await t.as.post(
       `/api/companies/${t.company.id}/invoices/${invoiceId}/credit-note`,
       { reason: "Full credit" }
@@ -310,7 +319,11 @@ describe("PINT AE XML = journal = VAT 201, to the fil", () => {
     expect(note.status, note.text).toBe(201);
     const cn = figures(await generatedXml(t, note.body.id as string));
     expect(cn.rate).toBe(inv.rate);
-    expect(cn.aedTax).toBe(3415);
+    expect(cn.aedTax).toBe(3416);
+    const glCn = await journal(t, note.body.id as string);
+    expect(
+      Object.entries(glCn).filter(([code, v]) => code === "4090" || /exchange|fx/i.test(v.name))
+    ).toEqual([]);
     const after = (await computeVat201({ companyId: t.company.id, ...period() })).boxesFils;
     expect({ vat: after.box1bDubaiVat, due: after.box12TotalDueTax }).toEqual({ vat: 0, due: 0 });
   });

@@ -185,9 +185,9 @@ function recordedExportRate(xml: string | null, currency: string): string | null
  *   AED-base company. The credit's own date and journal rate are never used.
  * - A non-AED-base company still resolves the rate at the sales tax point (`tax_point`, or
  *   `original_supply` for a linked credit).
- * - With no rate-table entry the row's stored positive manual rate is used (`stored_manual`): on
- *   an AED ledger it is document-to-AED; on another ledger it is document-to-base and is only used
- *   together with a valid tax-point base-to-AED bridge.
+ * - On a non-AED ledger with no tax-point document-to-base entry, the row's stored positive rate
+ *   (document-to-base, `stored_manual`) is used only together with a valid tax-point base-to-AED
+ *   bridge. An AED-base company never reaches this branch: it uses the booked rate above.
  *
  * Preflight, generation and enqueue all load this through loadEInvoiceContext, so they agree.
  */
@@ -253,10 +253,6 @@ async function loadTaxExchangeRate(
   };
   const direct = await rateAtTaxPoint(currency, "AED");
   if (direct) return { rate: new Decimal(direct).toDecimalPlaces(6).toString(), source };
-  if (baseCurrency === "AED") {
-    // No rate-table entry: the stored manual rate on an AED-ledger row is already document-to-AED.
-    return storedRate ? { rate: storedRate, source: "stored_manual" } : { rate: null };
-  }
   if (currency === baseCurrency) return { rate: null };
   // Rates for a non-AED ledger are stored against its base, so cross through it at the same date.
   // A stored document-to-base rate stands in for a missing tax-point one only with a valid

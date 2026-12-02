@@ -67,7 +67,7 @@ it("exports UAE tax in AED for an invoice issued in the company's USD functional
   expect(Number(text(first(root, "cac:TaxExchangeRate/cbc:CalculationRate")))).toBe(4);
 });
 
-it("[PR174] converts an AED-ledger sale at its booked rate, not the earlier supply date's rate", async () => {
+it("[PR174][T-201b] books an AED-ledger sale at the official rate of the earlier supply date", async () => {
   const seller = await h.createTenant({
     companyColumns: {
       trn_vat_number: "100123456700003",
@@ -82,8 +82,15 @@ it("[PR174] converts an AED-ledger sale at its booked rate, not the earlier supp
   });
   const api = `/api/companies/${seller.company.id}`;
   const day = (offset: number) => dubaiIso(new Date(Date.now() + offset * 86_400_000));
+  // The official CBUAE row at the tax point (the supply date, day -9); the company's own manual
+  // rows below (4 on day -10, 4.2 today) must not override it at issue.
+  await h.sql(
+    `INSERT INTO exchange_rates (company_id, base_currency, target_currency, rate, date, source)
+     VALUES (NULL, 'EUR', 'AED', 4, $1, 'cbuae')`,
+    [day(-10)]
+  );
   for (const [rate, effectiveDate] of [
-    [4, day(-10)],
+    [4.1, day(-10)],
     [4.2, day(0)],
   ] as const) {
     const saved = await seller.as.post(`${api}/exchange-rates`, {
@@ -129,17 +136,24 @@ it("[PR174] converts an AED-ledger sale at its booked rate, not the earlier supp
     ])
   ).toEqual([
     ["EUR", "50.00"],
-    ["AED", "210.00"],
+    ["AED", "200.00"],
   ]);
-  expect(Number(text(first(root, "cac:TaxExchangeRate/cbc:CalculationRate")))).toBe(4.2);
+  expect(Number(text(first(root, "cac:TaxExchangeRate/cbc:CalculationRate")))).toBe(4);
+  // The booked rate on the row became the official 4 at issue (the typed draft rate was 4.2).
+  const booked = await h.sql<{ exchange_rate: string; base_currency_amount: string }>(
+    "SELECT exchange_rate::text, base_currency_amount::text FROM invoices WHERE id = $1",
+    [invoice.body.id]
+  );
+  expect(Number(booked[0].exchange_rate)).toBe(4);
+  expect(Number(booked[0].base_currency_amount)).toBe(4200);
 
-  // A full credit dated today follows the rate the original's XML recorded (4.2), so the credited
-  // VAT equals the sale's AED 210 and the journal exactly.
+  // A full credit dated today follows the rate the original's XML recorded (4), so the credited
+  // VAT equals the sale's AED 200 and the journal exactly.
   const credit = await seller.as.post(`${api}/invoices/${invoice.body.id}/credit-note`, {
     date: day(0),
   });
   expect(credit.status, credit.text).toBe(201);
-  expect(Number(credit.body.exchangeRate)).toBe(4.2);
+  expect(Number(credit.body.exchangeRate)).toBe(4);
   const creditPath = `/api/invoices/${credit.body.id}`;
   // The rate table changes after the sale was exported: the credit must still follow the rate
   // the original's XML recorded, not a fresh lookup (which would now be double).
@@ -150,7 +164,7 @@ it("[PR174] converts an AED-ledger sale at its booked rate, not the earlier supp
   expect(creditPreflight.status, creditPreflight.text).toBe(200);
   expect(creditPreflight.body.applicable).toBe(true);
   expect(creditPreflight.body.valid, creditPreflight.text).toBe(true);
-  expect(creditPreflight.body.taxExchangeRate).toEqual({ rate: "4.2", source: "original_xml" });
+  expect(creditPreflight.body.taxExchangeRate).toEqual({ rate: "4", source: "original_xml" });
   const creditGenerated = await seller.as.post(`${creditPath}/generate-einvoice`, {});
   expect(creditGenerated.status, creditGenerated.text).toBe(200);
   const creditDownload = await seller.as.get(`${creditPath}/einvoice-xml`);
@@ -163,10 +177,10 @@ it("[PR174] converts an AED-ledger sale at its booked rate, not the earlier supp
     ])
   ).toEqual([
     ["EUR", "50.00"],
-    ["AED", "210.00"],
+    ["AED", "200.00"],
   ]);
-  expect(Number(text(first(creditRoot, "cac:TaxExchangeRate/cbc:CalculationRate")))).toBe(4.2);
-  // The journal reverses output VAT at the booked rate: 50 EUR x 4.2 = AED 210, equal to the XML.
+  expect(Number(text(first(creditRoot, "cac:TaxExchangeRate/cbc:CalculationRate")))).toBe(4);
+  // The journal reverses output VAT at the booked rate: 50 EUR x 4 = AED 200, equal to the XML.
   const journalVat = await h.sql(
     `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::float8 AS vat
        FROM journal_entries je
@@ -176,7 +190,7 @@ it("[PR174] converts an AED-ledger sale at its booked rate, not the earlier supp
         AND je.status = 'posted'`,
     [seller.company.id, credit.body.id]
   );
-  expect(Math.abs(journalVat[0].vat)).toBeCloseTo(210, 2);
+  expect(Math.abs(journalVat[0].vat)).toBeCloseTo(200, 2);
 });
 
 it("[PR174] exports an AED-ledger foreign invoice at its stored manual rate when no rate table entry exists", async () => {

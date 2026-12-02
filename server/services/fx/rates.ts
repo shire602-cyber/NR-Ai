@@ -12,7 +12,7 @@ import type { LedgerTx } from "../../ledger/types";
  * (company_id IS NULL). Rows flagged legacy_unscoped by migration 0094 are never read.
  */
 import Decimal from "decimal.js";
-import { and, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db } from "../../db";
 import { companies, exchangeRates } from "../../../shared/schema";
 import type { ExchangeRate, ExchangeRateType } from "../../../shared/schema";
@@ -64,7 +64,16 @@ export interface GetRateOptions {
   pegDefault?: boolean;
   /** When a closing/average rate is missing, fall back to spot (default true). */
   fallbackToSpot?: boolean;
+  /**
+   * Tax rate lookup (UAE VAT Law Art 69): ignore company rows and read only the official system
+   * rows (CBUAE or FTA, plus the AED/USD peg default). A company's own manual rate never answers.
+   * Default false: other callers keep company rows first.
+   */
+  officialOnly?: boolean;
 }
+
+/** Sources of the official system rows an `officialOnly` lookup may return. */
+export const OFFICIAL_RATE_SOURCES = ["cbuae", "fta"] as const;
 
 // ─── Validation helpers (R14-12) ──────────────────────────────────────────
 
@@ -158,7 +167,8 @@ async function findRow(
   to: string,
   asOfIso: string,
   rateType: ExchangeRateType,
-  tx: LedgerTx = db
+  tx: LedgerTx = db,
+  officialOnly = false
 ): Promise<ExchangeRate | null> {
   const end = isoToDate(addDaysIso(asOfIso, 1));
   const scope = companyId
@@ -171,6 +181,7 @@ async function findRow(
       and(
         scope,
         eq(exchangeRates.legacyUnscoped, false),
+        officialOnly ? inArray(exchangeRates.source, [...OFFICIAL_RATE_SOURCES]) : undefined,
         eq(exchangeRates.rateType, rateType),
         lt(exchangeRates.date, end),
         or(
@@ -292,11 +303,13 @@ async function lookup(
     };
   }
 
-  const row = await findRow(companyId, from, to, asOfIso, rateType, opts.tx);
+  const official = opts.officialOnly === true;
+  const scopeId = official ? null : companyId;
+  const row = await findRow(scopeId, from, to, asOfIso, rateType, opts.tx, official);
   if (row) return buildResult(row, from, asOfIso, maxAgeDays);
 
   if (rateType !== "spot" && opts.fallbackToSpot !== false) {
-    const spot = await findRow(companyId, from, to, asOfIso, "spot", opts.tx);
+    const spot = await findRow(scopeId, from, to, asOfIso, "spot", opts.tx, official);
     if (spot) {
       return buildResult(
         spot,
