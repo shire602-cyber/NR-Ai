@@ -164,6 +164,7 @@
   "activityLog.action.document.xml": "Document XML generated",
   "activityLog.action.einvoice.retry": "E-invoice retried",
   "activityLog.action.einvoice.cash_sale_buyer_updated": "Cash sale e-invoice buyer details updated",
+  "activityLog.action.einvoice.transaction_updated": "E-invoice free trade zone or disclosed agent details updated",
   "activityLog.action.einvoice.partner_emaratax_confirmed": "E-invoicing partner appointment confirmed in EmaraTax",
   "activityLog.action.einvoice.partner_revoked": "E-invoicing partner appointment revoked",
   "activityLog.action.einvoice.partner_terms_accepted": "E-invoicing partner terms accepted",

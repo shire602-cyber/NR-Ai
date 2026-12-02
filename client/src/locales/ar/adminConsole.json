@@ -164,6 +164,7 @@
   "activityLog.action.document.xml": "أُنشئ ملف XML للمستند",
   "activityLog.action.einvoice.retry": "أُعيدت محاولة الفاتورة الإلكترونية",
   "activityLog.action.einvoice.cash_sale_buyer_updated": "حُدّثت بيانات المشتري في الفاتورة الإلكترونية للبيع النقدي",
+  "activityLog.action.einvoice.transaction_updated": "حُدّثت بيانات المنطقة الحرة أو الوكيل المُفصَح عنه في الفاتورة الإلكترونية",
   "activityLog.action.einvoice.partner_emaratax_confirmed": "تأكيد تعيين مزود الفوترة الإلكترونية في إمارة تاكس",
   "activityLog.action.einvoice.partner_revoked": "إلغاء تعيين مزود الفوترة الإلكترونية",
   "activityLog.action.einvoice.partner_terms_accepted": "قبول شروط مزود الفوترة الإلكترونية",

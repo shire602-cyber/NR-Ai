@@ -15,7 +15,11 @@ import type { Permission } from "../../shared/permissions";
 import { scopedGet } from "../tenancy";
 import {
   cashSaleEInvoiceBuyerSchema,
+  eInvoiceTransactionSchema,
+  normalizeEInvoiceTransaction,
+  parseEInvoiceTransaction,
   type CashSaleEInvoiceBuyer,
+  type EInvoiceTransactionBody,
 } from "../../shared/validators/sales-documents";
 import { DomainError } from "../errors";
 import {
@@ -46,6 +50,7 @@ import {
   EINVOICE_NOT_REQUIRED_MESSAGE,
   isB2cCashSale,
   canRemediateCashSaleBuyer,
+  canEditEInvoiceTransaction,
 } from "../services/einvoice/applicability";
 import { loadEInvoiceContext } from "../services/einvoice/context";
 import {
@@ -1120,6 +1125,66 @@ export function registerEInvoiceRoutes(app: Express) {
         });
       });
       res.json({ buyerType: body.buyerType, contactId });
+    })
+  );
+
+  app.put(
+    "/api/invoices/:id/einvoice/transaction",
+    authMiddleware,
+    requireCustomer,
+    requireInvoiceEInvoiceAccess("documents.write"),
+    strictBody(eInvoiceTransactionSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { invoice: owned, company } = await loadInvoiceAndCompany(req);
+      await assertScopedCompanyPermission(req.user, company.id, "documents.write");
+      const after = normalizeEInvoiceTransaction(validated<EInvoiceTransactionBody>(req));
+      await db.transaction(async (tx) => {
+        const invoice = await lockEInvoiceInvoice(company.id, owned.id, tx);
+        if (!invoice) throw genericNotFound();
+        const doc = await getEInvoiceDocument(company.id, invoice.id, tx);
+        if (!canEditEInvoiceTransaction(invoice, doc)) {
+          throw new DomainError("EINVOICE_TRANSACTION_CHANGE_UNAVAILABLE", 409);
+        }
+        const before = parseEInvoiceTransaction(invoice.einvoiceTransaction);
+        if (JSON.stringify(before) === JSON.stringify(after)) return;
+        await tx
+          .update(invoices)
+          .set({
+            einvoiceTransaction: after,
+            einvoiceXml: null,
+            einvoiceHash: null,
+            einvoiceStatus: "not_generated",
+          })
+          .where(and(eq(invoices.companyId, company.id), eq(invoices.id, invoice.id)));
+        if (doc) {
+          await upsertEInvoiceDocument(
+            company.id,
+            invoice.id,
+            {
+              xmlHash: null,
+              validation: null,
+              validatedAt: null,
+              deliveryStatus: null,
+              reportingStatus: null,
+              reportBy: null,
+            },
+            tx
+          );
+        }
+        await recordAudit({
+          companyId: company.id,
+          userId: userOf(req),
+          action: "einvoice.transaction_updated",
+          entityType: "invoice",
+          entityId: invoice.id,
+          before,
+          after,
+          req,
+          required: true,
+          tx,
+        });
+      });
+      res.json({ transaction: after });
     })
   );
 

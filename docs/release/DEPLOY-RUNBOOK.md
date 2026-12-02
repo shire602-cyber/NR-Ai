@@ -365,6 +365,15 @@ UPDATE ai_gl_queue
 Do not set `accepted` or `rejected` by hand and do not delete journal entries: the normal accept, correct, reject and
 autopilot paths adopt any draft the dead worker already created.
 
+#### E-invoice transaction details (0173)
+
+`0173_einvoice_transaction_details` adds the nullable `invoices.einvoice_transaction` jsonb (catalog-only: no default, no
+backfill, no rewrite, no row changes). It holds the free trade zone and disclosed agent flags and their Beneficiary and
+Principal IDs, set through `PUT /api/invoices/:id/einvoice/transaction` before the e-invoice is queued. A NULL column
+means no transaction flags, so every existing invoice generates the same XML as before. `ADD COLUMN IF NOT EXISTS` makes a
+second run a no-op. Post-migrate check: `SELECT count(*) FROM invoices WHERE einvoice_transaction IS NOT NULL;` is 0 right
+after the migration. Rehearsal status: not yet rehearsed on a restored snapshot; the Owner rehearsal in section 2 must cover it.
+
 #### Skipped `uq_employees_*` unique indexes (0118)
 
 Migration `0118_x4_payroll.sql` can skip a partial unique index when it finds duplicate

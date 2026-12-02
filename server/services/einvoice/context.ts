@@ -23,6 +23,7 @@ import {
   type Invoice,
   type InvoiceLine,
 } from "../../../shared/schema";
+import { parseEInvoiceTransaction } from "../../../shared/validators/sales-documents";
 import type { EInvoiceContext } from "../einvoice-submit.service";
 import {
   countryCode,
@@ -117,12 +118,23 @@ export async function loadEInvoiceContext(
   const lineExtras = await loadLineExtras(company.id, lines, conn);
   const cashSalePayment = await loadCashSalePayment(invoice, company, conn);
   const tax = await loadTaxExchangeRate(invoice, company, original, conn);
+  const transaction = parseEInvoiceTransaction(invoice.einvoiceTransaction);
   return {
     customer,
     originalInvoice,
     ...(lineExtras ? { lineExtras } : {}),
     options: {
       ...cashSalePayment,
+      ...(transaction
+        ? {
+            transactionFlags: {
+              ...(transaction.freeTradeZone ? { freeTradeZone: true } : {}),
+              ...(transaction.disclosedAgent ? { disclosedAgent: true } : {}),
+            },
+            ...(transaction.beneficiaryId ? { beneficiaryId: transaction.beneficiaryId } : {}),
+            ...(transaction.principalId ? { principalId: transaction.principalId } : {}),
+          }
+        : {}),
       taxExchangeRate: tax.rate,
       ...(tax.source ? { taxExchangeRateSource: tax.source } : {}),
     },
