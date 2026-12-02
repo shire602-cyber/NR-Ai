@@ -805,6 +805,14 @@ export interface IssueResult {
   rateOverride?: IssueRateOverride | null;
 }
 
+const SENT_EINVOICE_STATUSES: ReadonlySet<string> = new Set([
+  "queued",
+  "submitted",
+  "accepted",
+  "cleared",
+  "reported",
+]);
+
 export interface IssueRateOverride {
   from: number;
   to: number;
@@ -844,6 +852,22 @@ async function applyTaxPointRateAtIssue(
   if (official.stale || official.scope !== "system") return null;
   if (!OFFICIAL_RATE_SOURCES_AT_ISSUE.includes(official.source)) return null;
   if (Number(official.rateText) === Number(inv.exchangeRate)) return null;
+  // Defence in depth: a document that already went to the provider must never have its XML cleared
+  // under it. Drafts cannot reach these states today; this refuses (rolling the issue back) if a
+  // future path lets them.
+  const einvoiceDoc = await getEInvoiceDocument(inv.companyId, inv.id, tx);
+  if (
+    SENT_EINVOICE_STATUSES.has(inv.einvoiceStatus ?? "") ||
+    einvoiceDoc?.providerMessageId ||
+    (einvoiceDoc?.attempts ?? 0) > 0
+  ) {
+    throw new DomainError(
+      "EINVOICE_ALREADY_SUBMITTED",
+      409,
+      { invoiceId: inv.id, einvoiceStatus: inv.einvoiceStatus ?? null },
+      "This invoice's e-invoice was already submitted; the rate at issue cannot change its XML"
+    );
+  }
   const totalFils = toFils(inv.total, { rounding: "halfUp" });
   await tx
     .update(invoices)
@@ -864,7 +888,7 @@ async function applyTaxPointRateAtIssue(
       .update(invoices)
       .set({ einvoiceXml: null, einvoiceHash: null, einvoiceStatus: "not_generated" })
       .where(and(eq(invoices.companyId, inv.companyId), eq(invoices.id, inv.id)));
-    if (await getEInvoiceDocument(inv.companyId, inv.id, tx)) {
+    if (einvoiceDoc) {
       await upsertEInvoiceDocument(
         inv.companyId,
         inv.id,
