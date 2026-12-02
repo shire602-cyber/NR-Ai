@@ -4,7 +4,9 @@ import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
 import { computeVat201, inputVatFils, outputVatFils } from "../tax/vat-engine";
-import { fromFils } from "../../shared/money";
+import { fromFils, toFils } from "../../shared/money";
+import { DomainError } from "../errors";
+import { createLogger } from "../config/logger";
 import { calendarDateKey } from "../../shared/uae-date";
 import { isDueDayPast } from "../../shared/uae-date";
 import { daysUntil, uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
@@ -175,6 +177,8 @@ export interface ValueOpsActionBrief {
   clientBriefs: ValueOpsClientBrief[];
   servicePlays: ValueOpsOperatingMove[];
 }
+
+const logger = createLogger("firm-value-ops-service");
 
 export interface ClientAuditPack {
   company: {
@@ -1377,7 +1381,8 @@ export async function buildClientAuditPack(
     ftaReferenceNumber: string | null;
   }>;
 
-  // Period as UAE calendar days: the return's own period, else the last three months to today.
+  // Period as UAE calendar days: the return's own period, else the first of the month three
+  // months back to today.
   const today = uaeToday(now);
   const periodFrom = vat ? calendarDateKey(vat.periodStart) : addMonths(monthStart(today), -3);
   const periodTo = vat ? calendarDateKey(vat.periodEnd) : today;
@@ -1385,26 +1390,35 @@ export async function buildClientAuditPack(
   const periodStart = vat?.periodStart ?? uaeDayStart(periodFrom);
   const periodEnd = vat?.periodEnd ?? now;
 
-  // Output, input and net VAT come only from the VAT 201 engine (boxes 12, 13, 14 in fils).
-  // The engine has no per-document "represented" figure, so evidence counts stay row counts.
+  // Output, input and net VAT come only from the VAT 201 engine (boxes 12, 13, 14 in fils), for
+  // this company alone (includeGroup: false; a VAT group's aggregate belongs to the group's
+  // return). Without allowIncomplete the engine refuses a period with blocking issues
+  // (EMIRATE_MISSING, NO_EXCHANGE_RATE) with a DomainError 422: that is "incomplete or not
+  // available" and never a partial figure. Other errors propagate. The engine has no
+  // per-document "represented" figure, so evidence counts stay row counts.
   let engineVat: { output: number; input: number; net: number } | null = null;
+  let engineIssueCode: string | null = null;
   try {
     const computed = await computeVat201({
       companyId,
       from: periodFrom,
       to: periodTo,
-      allowIncomplete: true,
+      includeGroup: false,
     });
     engineVat = {
       output: outputVatFils(computed),
       input: inputVatFils(computed),
       net: computed.boxesFils.box14PayableTax,
     };
-  } catch {
-    engineVat = null;
+  } catch (err) {
+    if (err instanceof DomainError && err.httpStatus === 422) {
+      engineIssueCode = err.code || "UNKNOWN";
+    } else {
+      logger.error("audit pack VAT engine failed", { companyId, error: err });
+      throw err;
+    }
   }
-  const engineAed = (fils: number | undefined) =>
-    fils === undefined ? "not available" : `AED ${Number(fromFils(fils)).toLocaleString("en-AE")}`;
+  const aedFigure = (fils: number) => Number(fromFils(fils)).toLocaleString("en-AE");
 
   const [salesEvidence, receiptEvidence, documentEvidence, archivedReturn, unresolvedAnomalies] =
     await Promise.all([
@@ -1458,23 +1472,29 @@ export async function buildClientAuditPack(
   const evidence = [
     {
       label: "VAT return calculation",
-      status: vat ? ("ready" as const) : ("missing" as const),
+      status: !vat ? ("missing" as const) : engineVat ? ("ready" as const) : ("attention" as const),
       count: vat ? 1 : 0,
-      detail: vat
-        ? `${vat.status} return for ${periodFrom} to ${periodTo}; output VAT ${engineAed(engineVat?.output)}, input VAT ${engineAed(engineVat?.input)}, net VAT ${engineAed(engineVat?.net)} (VAT engine)`
-        : "No VAT return exists for this client",
+      detail: !vat
+        ? "No VAT return exists for this client"
+        : engineVat
+          ? `${vat.status} return for ${periodFrom} to ${periodTo}; output VAT AED ${aedFigure(engineVat.output)}, input VAT AED ${aedFigure(engineVat.input)}, net VAT AED ${aedFigure(engineVat.net)} (current books)`
+          : `${vat.status} return for ${periodFrom} to ${periodTo}; VAT figures are incomplete or not available (issue ${engineIssueCode})`,
     },
     {
       label: "Sales invoice evidence",
-      status: saleCount > 0 ? ("ready" as const) : ("attention" as const),
+      status: saleCount > 0 && engineVat ? ("ready" as const) : ("attention" as const),
       count: saleCount,
-      detail: `${engineAed(engineVat?.output)} output VAT for the period (VAT engine)`,
+      detail: engineVat
+        ? `AED ${aedFigure(engineVat.output)} output VAT for ${periodFrom} to ${periodTo} (current books)`
+        : `Output VAT for ${periodFrom} to ${periodTo} is incomplete or not available (issue ${engineIssueCode})`,
     },
     {
       label: "Expense receipt evidence",
-      status: receiptCount > 0 ? ("ready" as const) : ("attention" as const),
+      status: receiptCount > 0 && engineVat ? ("ready" as const) : ("attention" as const),
       count: receiptCount,
-      detail: `${engineAed(engineVat?.input)} input VAT for the period (VAT engine)`,
+      detail: engineVat
+        ? `AED ${aedFigure(engineVat.input)} input VAT for ${periodFrom} to ${periodTo} (current books)`
+        : `Input VAT for ${periodFrom} to ${periodTo} is incomplete or not available (issue ${engineIssueCode})`,
     },
     {
       label: "Bank statement support",
@@ -1505,6 +1525,12 @@ export async function buildClientAuditPack(
   const reviewerNotes = evidence
     .filter((item) => item.status !== "ready")
     .map((item) => `${item.label}: ${item.detail}`);
+  // The stored return is a snapshot; flag when today's books give a different net VAT.
+  if (vat && engineVat && engineVat.net !== toFils(asNumber(vat.payableTax))) {
+    reviewerNotes.push(
+      `VAT return calculation: current books give net VAT AED ${aedFigure(engineVat.net)} but the stored return shows AED ${aedFigure(toFils(asNumber(vat.payableTax)))}`
+    );
+  }
 
   return {
     company,
