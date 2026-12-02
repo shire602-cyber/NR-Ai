@@ -127,6 +127,7 @@
   "activityLog.action.auth.logout_all": "تسجيل الخروج من جميع الجلسات",
   "activityLog.action.auth.mfa_challenge_failed": "فشل التحقق بخطوتين",
   "activityLog.action.auth.password_change": "تم تغيير كلمة المرور",
+  "activityLog.action.auth.password_change_failed": "فشل تغيير كلمة المرور (كلمة المرور الحالية غير صحيحة)",
   "activityLog.action.auth.password_reset": "أُعيد تعيين كلمة المرور",
   "activityLog.action.auth.password_reset_requested": "طُلب إعادة تعيين كلمة المرور",
   "activityLog.action.auth.register": "تسجيل مستخدم جديد",

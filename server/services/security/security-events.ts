@@ -27,6 +27,7 @@ export const SECURITY_EVENT_ACTIONS = [
   "auth.mfa_challenge_failed",
   "auth.suspicious_login",
   "auth.password_change",
+  "auth.password_change_failed",
   "auth.password_reset",
   "auth.password_reset_requested",
   "auth.session_revoked",
