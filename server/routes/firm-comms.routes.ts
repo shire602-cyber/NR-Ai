@@ -591,6 +591,8 @@ export function registerFirmCommsRoutes(app: Express): void {
                 ),
                 eq(clientCommunications.channel, "email"),
                 eq(clientCommunications.templateType, "vat_reminder"),
+                // Only reminders that went out (or that the outbox still holds) block a resend.
+                inArray(clientCommunications.status, ["sent", "queued"]),
                 gte(clientCommunications.createdAt, recentSince)
               )
             )
@@ -635,6 +637,11 @@ export function registerFirmCommsRoutes(app: Express): void {
           fromName: "NR Accounting",
         });
         const sent = result.sent;
+        // Mail the outbox still holds (no provider yet, or retrying) is queued, not failed.
+        const heldByOutbox =
+          !sent &&
+          result.queued &&
+          ["queued", "sending", "retrying", "blocked_no_provider"].includes(result.status);
         const note = result.error;
 
         await db.insert(clientCommunications).values({
@@ -645,7 +652,7 @@ export function registerFirmCommsRoutes(app: Express): void {
           recipientEmail: target.contactEmail,
           subject,
           body,
-          status: sent ? "sent" : "failed",
+          status: sent ? "sent" : heldByOutbox ? "queued" : "failed",
           templateType: "vat_reminder",
           sentAt: new Date(),
           metadata: JSON.stringify({

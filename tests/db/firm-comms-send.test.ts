@@ -112,6 +112,39 @@ describe("T-268 firm comms routes", () => {
     expect(await reminderRows(s.en)).toHaveLength(1);
   });
 
+  it("a failed reminder does not block a resend, a queued one (held by the outbox) does", async () => {
+    const owner = await h.createTenant({ name: "T268 retry owner", firmRole: "firm_owner" });
+    const email = `t268-retry-${randomUUID().slice(0, 8)}@example.com`;
+    const id = await nrClient(owner, "T268 Retry LLC", "en", email);
+
+    const first = await owner.as.post("/api/firm/comms/bulk-remind", { daysAhead: 7 });
+    expect(first.status, first.text).toBe(200);
+    expect(await outboxCount(email)).toBe(1);
+    // No provider in tests: the outbox holds the mail, so the log row is queued, not failed.
+    const [row] = await h.sql<{ status: string }>(
+      "SELECT status FROM client_communications WHERE company_id = $1 AND template_type = 'vat_reminder'",
+      [id]
+    );
+    expect(row.status).toBe("queued");
+
+    const held = await owner.as.post("/api/firm/comms/bulk-remind", { daysAhead: 7 });
+    expect(held.body.results.find((r: { companyId: string }) => r.companyId === id).skipped).toBe(
+      "skipped_recent"
+    );
+    expect(await outboxCount(email)).toBe(1);
+
+    await h.sql(
+      "UPDATE client_communications SET status = 'failed' WHERE company_id = $1 AND template_type = 'vat_reminder'",
+      [id]
+    );
+    const retry = await owner.as.post("/api/firm/comms/bulk-remind", { daysAhead: 7 });
+    expect(retry.status, retry.text).toBe(200);
+    expect(retry.body.results.find((r: { companyId: string }) => r.companyId === id).skipped).toBe(
+      undefined
+    );
+    expect(await reminderRows(id)).toHaveLength(2);
+  });
+
   it("an Arabic-locale client gets an Arabic subject, an English one the English subject", async () => {
     const s = await setup();
     // Runs after the first bulk send in this file; ensure it happened regardless of order.
