@@ -119,4 +119,56 @@ describe("T-239 leave tracking start", () => {
     const after = await annual(e.id, "2027-01-20");
     expect(after.carriedInDays).toBe(15);
   });
+
+  // T-257: leave taken counts only from the tracking date in the tracking-start year.
+  async function takeLeave(empId: string, code: string, start: string, end: string, days: number) {
+    const lt = await t.as.get(`${base}/payroll/leave-types`);
+    const type = (lt.body as Array<{ id: string; code: string }>).find((x) => x.code === code)!;
+    const req = await t.as.post(`${base}/payroll/leave-requests`, {
+      employeeId: empId,
+      leaveTypeId: type.id,
+      startDate: start,
+      endDate: end,
+    });
+    expect(req.status, req.text).toBe(201);
+    const dec = await t.as.post(`${base}/payroll/leave-requests/${req.body.id}/decision`, {
+      decision: "approve",
+    });
+    expect(dec.status, dec.text).toBe(200);
+    await h.sql(`UPDATE leave_requests SET days = $2 WHERE id = $1 AND company_id = $3`, [
+      req.body.id,
+      days,
+      t.company.id,
+    ]);
+  }
+
+  it("T-257: a backfilled request before the tracking date is excluded; settlement encashes 2.5", async () => {
+    const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
+    await takeLeave(e.id, "annual", "2026-03-02", "2026-03-11", 10);
+    const b = await annual(e.id, "2026-12-20");
+    expect(b.balanceDays).toBe(2.5);
+    const p = await t.as.post(`${base}/payroll/settlements/preview`, {
+      employeeId: e.id,
+      terminationDate: "2026-12-20",
+      reason: "Resignation",
+    });
+    expect(p.status, p.text).toBe(200);
+    expect(p.body.leaveEncashmentDays).toBe(2.5);
+  });
+
+  it("T-257: leave taken after the tracking date still reduces the balance", async () => {
+    const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
+    await takeLeave(e.id, "annual", "2026-03-02", "2026-03-11", 10);
+    await takeLeave(e.id, "annual", "2026-12-14", "2026-12-14", 1);
+    const b = await annual(e.id, "2026-12-20");
+    expect(b.balanceDays).toBe(1.5);
+  });
+
+  it("T-257: sick leave before the tracking date still counts against the full grant", async () => {
+    const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
+    await takeLeave(e.id, "sick", "2026-03-02", "2026-03-04", 3);
+    const r = await t.as.get(`/api/employees/${e.id}/leave-balances?asOf=2026-12-20`);
+    const sick = (r.body as Bal[]).find((b) => b.code === "sick")!;
+    expect(sick.balanceDays).toBe(12);
+  });
 });
