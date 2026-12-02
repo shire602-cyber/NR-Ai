@@ -430,9 +430,18 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
         : t["einvoicing.notSentYet"];
   const reportingDeadline =
     reporting.required && reporting.status !== "reported" && reporting.reportBy
-      ? formatMessage(t[reportByMessageKey(reporting)], {
-          date: formatDate(reporting.reportBy, locale),
-        })
+      ? [
+          formatMessage(t[reportByMessageKey(reporting)], {
+            date: formatDate(reporting.reportBy, locale),
+          }),
+          reporting.reportByIsEstimate && !reporting.overdue
+            ? formatMessage(t["einvoicing.reportByEstimateNote"], {
+                days: reporting.reportWindowDays ?? 14,
+              })
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
       : null;
   const reportingMeta =
     reporting.status === "reported" && reporting.at
