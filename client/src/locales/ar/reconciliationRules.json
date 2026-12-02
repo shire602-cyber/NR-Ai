@@ -47,5 +47,12 @@
   "banking.rules.matchValuePlaceholder": "مثال: RENT أو ^SALARY.*",
   "banking.rules.category": "التصنيف (اختياري)",
   "banking.rules.categoryPlaceholder": "مثال: إيجار، رواتب، مرافق",
-  "banking.rules.memo": "ملاحظة (اختياري)"
+  "banking.rules.memo": "ملاحظة (اختياري)",
+  "banking.rules.applySummary": "تمت تسوية {applied}، وتم تخطي {skipped}، وفشل {errors}.",
+  "banking.rules.applyError.generic": "تعذر تطبيق المطابقة.",
+  "banking.rules.applyError.ALREADY_RECONCILED": "تمت تسوية هذا السطر مسبقًا.",
+  "banking.rules.applyError.COUNTERPART_ALREADY_RECONCILED": "تمت تسوية السجل المطابق مسبقًا.",
+  "banking.rules.applyError.CURRENCY_MISMATCH": "العملتان غير متطابقتين.",
+  "banking.rules.applyError.OVERPAYMENT": "الدفعة أكبر من المبلغ المستحق.",
+  "banking.rules.applyError.PAYMENT_EXCEEDS_BALANCE": "الدفعة أكبر من الرصيد المفتوح."
 }

@@ -670,7 +670,8 @@ async function assertPostableAccount(
 export async function buildEntryLines(
   txn: BankTransaction,
   bank: ResolvedBank,
-  opts: CreateEntryOptions
+  opts: CreateEntryOptions,
+  tx?: LedgerTx
 ): Promise<BuiltEntry> {
   const companyId = txn.companyId;
   const contra = await assertPostableAccount(companyId, opts.accountId, "Account");
@@ -697,13 +698,20 @@ export async function buildEntryLines(
     if (!has("fx.getRate")) throw new DomainError("FX_UNAVAILABLE", 503);
     const getRate =
       resolve<
-        (c: string, f: string, t: string, d: string) => Promise<{ rate: number; rateText: string }>
+        (
+          c: string,
+          f: string,
+          t: string,
+          d: string,
+          o?: { tx?: LedgerTx }
+        ) => Promise<{ rate: number; rateText: string }>
       >("fx.getRate");
     const r = await getRate(
       companyId,
       bank.currency,
       bank.baseCurrency,
-      isoDate(txn.transactionDate)
+      isoDate(txn.transactionDate),
+      tx ? { tx } : undefined
     );
     bankBase = mulRate(absForeign, r.rateText);
     bankLine.foreignCurrency = bank.currency;

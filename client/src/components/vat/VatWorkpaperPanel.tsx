@@ -46,6 +46,7 @@ import { T } from "@/components/layout/T";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiUrl } from "@/lib/api";
+import { failedDownloadMessage } from "@/lib/validation-messages";
 import { Money } from "@/components/ui/money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { resolveSelectedId } from "@/lib/selection";
@@ -482,7 +483,7 @@ export default function VatWorkpaperPanel({
         apiUrl(`/api/companies/${companyId}/vat-workpapers/${selectedWorkpaperId}/export`),
         { credentials: "include" }
       );
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
       const blob = await response.blob();
       const disposition = response.headers.get("Content-Disposition") ?? "";
       const filename = disposition.match(/filename="([^"]+)"/)?.[1] ?? "vat-workpaper.xlsx";
