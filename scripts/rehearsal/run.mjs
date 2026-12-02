@@ -442,7 +442,7 @@ async function verifyRollback() {
 
 async function timePendingFiles(expectedFixture) {
   createDatabase("file_timing", "upgrade");
-  psql("postgres", "COMMENT ON DATABASE file_timing IS 'Ticked disposable release rehearsal'");
+  psql("postgres", "COMMENT ON DATABASE file_timing IS 'Muhasib disposable release rehearsal'");
   const reportPath = path.join(scratch, "per-file.json");
   const text = await timed("Per-file migration pass", () =>
     output(

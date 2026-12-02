@@ -435,8 +435,8 @@ try {
   assert.equal(sitemap.status(), 200);
   assert.match(sitemap.headers()["content-type"], /xml/);
   const sitemapText = await sitemap.text();
-  assert.match(sitemapText, /<loc>https:\/\/muhasib\.ai\/en<\/loc>/);
-  assert.match(sitemapText, /<loc>https:\/\/muhasib\.ai\/ar<\/loc>/);
+  assert.match(sitemapText, /<loc>https:\/\/ticked\.ae\/en<\/loc>/);
+  assert.match(sitemapText, /<loc>https:\/\/ticked\.ae\/ar<\/loc>/);
 
   const sampleInvoice = await page.request.head(
     new URL("/samples/muhasib-sample-invoice.pdf", base).href
