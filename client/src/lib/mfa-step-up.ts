@@ -26,6 +26,23 @@ export function isStepUpBody(body: Record<string, unknown> | undefined): boolean
   return body?.code === "MFA_STEP_UP_REQUIRED";
 }
 
+/**
+ * For raw `fetch` callers (blob downloads that cannot go through apiRequest): on a 403
+ * MFA_STEP_UP_REQUIRED, ask for a code and retry once. Resolves null when the person cancels (or
+ * nobody can ask) so the caller stops quietly; any other response is returned as is.
+ */
+export async function fetchWithStepUp(send: () => Promise<Response>): Promise<Response | null> {
+  const first = await send();
+  if (first.status !== 403) return first;
+  const body = (await first
+    .clone()
+    .json()
+    .catch(() => undefined)) as Record<string, unknown> | undefined;
+  if (!isStepUpBody(body)) return first;
+  if (!(await askStepUp())) return null;
+  return send();
+}
+
 /** Ask for a code; true once the server accepted it, false when nobody can ask or it was cancelled. */
 export function askStepUp(): Promise<boolean> {
   if (!prompter) return Promise.resolve(false);
