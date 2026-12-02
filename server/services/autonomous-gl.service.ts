@@ -25,6 +25,16 @@ import {
 
 const log = createLogger("autonomous-gl");
 
+/**
+ * T-220/T-221: a failed queue row is classified again on later scans, at most this many model
+ * calls in all. The count lives in `few_shot_examples_used` while the row has no suggestion (that
+ * column is only a statistic on classified rows and is read nowhere else); a successful
+ * classification overwrites it with the real few-shot count.
+ */
+export const MAX_CLASSIFY_ATTEMPTS = 3;
+/** At most this many failed rows are retried per scan, so one outage cannot fan out a whole backlog. */
+export const MAX_RESCANS_PER_SCAN = 25;
+
 // =============================================
 // Types
 // =============================================
@@ -98,7 +108,7 @@ interface FewShotExample {
 }
 
 interface AICategorizationResult {
-  accountId: string;
+  accountId: string | null;
   accountName: string;
   category: string;
   confidence: number;
@@ -151,10 +161,11 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
              AND q.suggested_account_id IS NULL
              AND q.ai_confidence = 0
              AND q.journal_entry_id IS NULL
-             AND q.claimed_at IS NULL)
+             AND q.claimed_at IS NULL
+             AND COALESCE(q.few_shot_examples_used, 0) < $2)
        )
      ORDER BY bt.transaction_date DESC`,
-    [companyId]
+    [companyId, MAX_CLASSIFY_ATTEMPTS]
   );
   const unreconciledTxns: BankTransactionRow[] = _unreconciledResult.rows;
 
@@ -198,6 +209,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
 
   let ruleMatched = 0;
   let aiClassified = 0;
+  let rescanned = 0;
 
   for (const txn of unreconciledTxns) {
     const descLower = txn.description.toLowerCase();
@@ -272,6 +284,9 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
       continue;
     }
 
+    // Retry a bounded number of failed rows per scan (the rest wait for the next one).
+    if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) continue;
+
     try {
       const result = await classifyWithOpenAI(
         openai,
@@ -295,8 +310,21 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
       if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;
       log.error({ err, txnId: txn.id }, "Failed to classify transaction with OpenAI");
 
-      // A row that already failed stays as it is and is tried again on the next scan.
-      if (txn.queue_id) continue;
+      // A row that already failed counts this attempt and gets the fixed reason, guarded like the
+      // success update; it is tried again on a later scan until MAX_CLASSIFY_ATTEMPTS.
+      if (txn.queue_id) {
+        await pool.query(
+          `UPDATE ai_gl_queue
+              SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1, ai_reason = $1
+            WHERE id = $2 AND company_id = $3
+              AND status = 'pending_review'
+              AND suggested_account_id IS NULL
+              AND journal_entry_id IS NULL
+              AND claimed_at IS NULL`,
+          [categorisationReasonCopy("categorise.operator.error").text, txn.queue_id, companyId]
+        );
+        continue;
+      }
       // Store with zero confidence on error; the reason never carries the provider's error text.
       await pool.query(
         `INSERT INTO ai_gl_queue
@@ -311,7 +339,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
           txn.transaction_date,
           0,
           categorisationReasonCopy("categorise.operator.error").text,
-          0,
+          1,
           "pending_review",
         ]
       );
@@ -337,13 +365,16 @@ async function saveSuggestion(
   companyId: string,
   txn: BankTransactionRow,
   s: {
-    accountId: string;
+    accountId: string | null;
     category: string;
     confidence: number | string;
     reason: string;
     fewShotUsed: number;
   }
 ): Promise<boolean> {
+  // A suggestion with no usable account must not keep the failed shape (no account, confidence 0),
+  // or the scan would call the model for it again forever.
+  const confidence = s.accountId ? s.confidence : Math.max(Number(s.confidence) || 0, 0.01);
   if (txn.queue_id) {
     const res = await pool.query(
       `UPDATE ai_gl_queue
@@ -354,7 +385,7 @@ async function saveSuggestion(
           AND suggested_account_id IS NULL
           AND journal_entry_id IS NULL
           AND claimed_at IS NULL`,
-      [s.accountId, s.category, s.confidence, s.reason, s.fewShotUsed, txn.queue_id, companyId]
+      [s.accountId, s.category, confidence, s.reason, s.fewShotUsed, txn.queue_id, companyId]
     );
     return (res.rowCount ?? 0) > 0;
   }
@@ -372,7 +403,7 @@ async function saveSuggestion(
       txn.transaction_date,
       s.accountId,
       s.category,
-      s.confidence,
+      confidence,
       s.reason,
       s.fewShotUsed,
       "pending_review",
@@ -489,11 +520,13 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
       );
       parsed.confidence = Math.min(parsed.confidence || 0, 0.3);
       parsed.reason = (parsed.reason || "") + " (Warning: AI suggested an unrecognized account)";
+      // Never store an id that is not in this company's chart (or not even a UUID).
+      parsed.accountId = null;
     }
   }
 
   return {
-    accountId: parsed.accountId || null,
+    accountId: accounts.some((a) => a.id === parsed.accountId) ? parsed.accountId : null,
     accountName: parsed.accountName || "Unknown",
     category: parsed.category || "expense",
     confidence: Math.max(0, Math.min(1, parsed.confidence || 0)),
