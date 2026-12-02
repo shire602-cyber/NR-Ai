@@ -5,6 +5,7 @@ import {
   boolean,
   index,
   integer,
+  jsonb,
   pgTable,
   real,
   text,
@@ -103,6 +104,13 @@ export const invoices = pgTable(
     documentLanguage: text("document_language"),
     source: text("source").notNull().default("app"),
     einvoiceBuyerContactId: uuid("einvoice_buyer_contact_id"),
+    // 0173: e-invoice transaction details (free-trade-zone, disclosed-agent); null = none.
+    einvoiceTransaction: jsonb("einvoice_transaction").$type<{
+      freeTradeZone?: boolean;
+      beneficiaryId?: string;
+      disclosedAgent?: boolean;
+      principalId?: string;
+    }>(),
     buyerType: text("buyer_type", { enum: ["consumer", "business", "government"] }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
