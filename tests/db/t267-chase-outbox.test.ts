@@ -1,0 +1,108 @@
+/**
+ * T-267: bulk payment chasing queues reminder emails through the outbox. A row counts as queued
+ * (and advances the chase level) only when the outbox accepted it; a customer with no email, or
+ * another company's invoice, records nothing.
+ */
+import { describe, expect, it } from "vitest";
+import { useHarness, type Tenant } from "./harness";
+import { dubaiToday } from "../helpers/dates";
+
+const h = useHarness();
+const DATE = dubaiToday();
+const base = (t: Tenant) => `/api/companies/${t.company.id}`;
+
+async function overdueInvoice(t: Tenant, email: string | null) {
+  const c = await t.as.post(`${base(t)}/customer-contacts`, {
+    name: "Gulf Retail LLC",
+    ...(email ? { email } : {}),
+    emirate: "dubai",
+  });
+  expect(c.status, c.text).toBeLessThan(300);
+  const r = await t.as.post(`${base(t)}/invoices`, {
+    contactId: c.body.id,
+    date: DATE,
+    placeOfSupplyEmirate: "dubai",
+    lines: [{ description: "Consulting", quantity: 1, unitPrice: 1000, vatRate: 0.05 }],
+  });
+  expect(r.status, r.text).toBe(200);
+  const s = await t.as.patch(`/api/invoices/${r.body.id}/status`, { status: "sent" });
+  expect(s.status, s.text).toBe(200);
+  await h.sql(
+    `UPDATE invoices SET date = now() - interval '30 days', due_date = now() - interval '5 days'
+     WHERE id = $1`,
+    [r.body.id]
+  );
+  return r.body.id as string;
+}
+
+const level = async (id: string) =>
+  Number((await h.sql(`SELECT chase_level FROM invoices WHERE id = $1`, [id]))[0].chase_level);
+const outbox = (companyId: string) =>
+  h.sql(`SELECT 1 FROM email_outbox WHERE category = 'reminder' AND company_id = $1`, [companyId]);
+
+describe("T-267 bulk chase outbox", () => {
+  it("a contact with no email: nothing queued, level unchanged, no outbox row", async () => {
+    const t = await h.createTenant();
+    const id = await overdueInvoice(t, null);
+    const before = await level(id);
+    const r = await t.as.post(`/api/chasing/bulk-send/${t.company.id}`, { language: "en" });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body).toMatchObject({
+      queued: 0,
+      skipped: 1,
+      results: [{ invoiceId: id, status: "skipped_no_email" }],
+    });
+    expect(r.body.sent).toBeUndefined();
+    expect(await level(id)).toBe(before);
+    expect(await outbox(t.company.id)).toHaveLength(0);
+    const history = await t.as.get(`/api/chasing/history/${t.company.id}`);
+    expect(history.body).toHaveLength(0);
+  });
+
+  it("a contact with an email: one outbox row, level +1, reported as queued", async () => {
+    const t = await h.createTenant();
+    const id = await overdueInvoice(t, "ap@gulfretail.example");
+    const before = await level(id);
+    const r = await t.as.post(`/api/chasing/bulk-send/${t.company.id}`, { language: "en" });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body).toMatchObject({
+      queued: 1,
+      skipped: 0,
+      results: [{ invoiceId: id, status: "queued" }],
+    });
+    expect(await outbox(t.company.id)).toHaveLength(1);
+    expect(await level(id)).toBe(before + 1);
+    // A second run in the same minute neither re-queues nor advances the level.
+    const again = await t.as.post(`/api/chasing/bulk-send/${t.company.id}`, { language: "en" });
+    expect(again.body.queued).toBe(0);
+    expect(await outbox(t.company.id)).toHaveLength(1);
+    expect(await level(id)).toBe(before + 1);
+  });
+
+  it("another company's invoice id is ignored", async () => {
+    const a = await h.createTenant();
+    const b = await h.createTenant();
+    const foreign = await overdueInvoice(b, "ap@other.example");
+    const r = await a.as.post(`/api/chasing/bulk-send/${a.company.id}`, {
+      language: "en",
+      invoiceIds: [foreign],
+    });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.queued).toBe(0);
+    expect(await level(foreign)).toBe(0);
+    expect(await outbox(b.company.id)).toHaveLength(0);
+    const single = await a.as.post(`/api/chasing/send/${foreign}`, { method: "manual" });
+    expect(single.status).toBe(404);
+    const crossCompany = await a.as.post(`/api/chasing/bulk-send/${b.company.id}`, {});
+    expect(crossCompany.status).toBe(404);
+  });
+
+  it("the single send records a manual chase, never an email", async () => {
+    const t = await h.createTenant();
+    const id = await overdueInvoice(t, "ap@gulfretail.example");
+    const r = await t.as.post(`/api/chasing/send/${id}`, { method: "email", language: "en" });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.chase.method).toBe("manual");
+    expect(await outbox(t.company.id)).toHaveLength(0);
+  });
+});

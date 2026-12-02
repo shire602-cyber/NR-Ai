@@ -23,6 +23,8 @@ import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
+import { strictBody } from "../http/strict-body";
+import { sendEmail } from "../services/email.service";
 import { DomainError } from "../errors";
 import { createLogger } from "../config/logger";
 import { recordAudit } from "../services/audit.service";
@@ -130,10 +132,12 @@ async function loadChaseableRows(companyId: string, configuredOptOuts?: string |
 
 // ─── Schemas ────────────────────────────────────────────────────────────────
 
+// The single send never emails: it returns the rendered text for the user to copy and paste, so
+// the chase is always recorded as a manual one (an accepted `method` is ignored).
 const sendChaseSchema = z.object({
   level: z.number().int().min(1).max(4).optional(),
   language: z.enum(["en", "ar"]).optional(),
-  method: z.enum(["email", "manual"]).default("email"),
+  method: z.enum(["email", "manual"]).optional(),
   paymentLink: z.string().url().optional().or(z.literal("")),
   senderName: z.string().min(1).max(200).optional(),
 });
@@ -144,9 +148,9 @@ const sendChaseSchema = z.object({
 // `invoiceIds` is omitted (i.e. "chase everything overdue").
 const BULK_SEND_MAX = 200;
 
+// Bulk send always goes through the durable email outbox; there is no other method.
 const bulkSendSchema = z.object({
   language: z.enum(["en", "ar"]).optional(),
-  method: z.enum(["email", "manual"]).default("email"),
   paymentLink: z.string().url().optional().or(z.literal("")),
   senderName: z.string().min(1).max(200).optional(),
   invoiceIds: z.array(z.string().guid()).max(BULK_SEND_MAX).optional(),
@@ -230,6 +234,7 @@ export function registerChasingRoutes(app: Express) {
     "/api/chasing/send/:invoiceId",
     authMiddleware,
     requireCustomer,
+    strictBody(sendChaseSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { invoiceId } = req.params;
       const { id: userId, firmRole } = req.user!;
@@ -237,10 +242,7 @@ export function registerChasingRoutes(app: Express) {
       const invoice = await findInvoiceForUser(userId, invoiceId, firmRole);
       if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
 
-      const parse = sendChaseSchema.safeParse(req.body ?? {});
-      if (!parse.success)
-        return res.status(400).json({ message: "Invalid payload", errors: parse.error.issues });
-      const body = parse.data;
+      const body = req.body as z.infer<typeof sendChaseSchema>;
 
       const company = await storage.getCompany(invoice.companyId);
       const config = await storage.getChaseConfig(invoice.companyId);
@@ -339,7 +341,7 @@ export function registerChasingRoutes(app: Express) {
         invoiceId: invoice.id,
         contactId: invoice.contactId ?? null,
         level,
-        method: body.method,
+        method: "manual",
         language,
         messageText,
         daysOverdueAtSend: row.daysOverdue,
@@ -355,12 +357,12 @@ export function registerChasingRoutes(app: Express) {
         action: "chase.sent",
         entityType: "invoice",
         entityId: invoice.id,
-        extra: { level, method: body.method, language, daysOverdue: row.daysOverdue },
+        extra: { level, method: "manual", language, daysOverdue: row.daysOverdue },
         req,
       });
 
       log.info(
-        `Chase L${level} (${language}/${body.method}) sent for invoice ${invoice.number} (company=${invoice.companyId})`
+        `Chase L${level} (${language}/manual) recorded for invoice ${invoice.number} (company=${invoice.companyId})`
       );
       res.json({ chase, subject, message: messageText });
     })
@@ -371,14 +373,12 @@ export function registerChasingRoutes(app: Express) {
     "/api/chasing/bulk-send/:companyId",
     authMiddleware,
     requireCustomer,
+    strictBody(bulkSendSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       const userId = req.user!.id;
       await assertCompanyReachable(req.user!, companyId);
-      const parse = bulkSendSchema.safeParse(req.body ?? {});
-      if (!parse.success)
-        return res.status(400).json({ message: "Invalid payload", errors: parse.error.issues });
-      const body = parse.data;
+      const body = req.body as z.infer<typeof bulkSendSchema>;
 
       const company = await storage.getCompany(companyId);
       const config = await storage.getChaseConfig(companyId);
@@ -454,9 +454,38 @@ export function registerChasingRoutes(app: Express) {
           }
         );
         const messageText = renderTemplate(template.body, { ...ctx });
+        const subject = template.subject
+          ? renderTemplate(template.subject, { ...ctx })
+          : `Payment reminder: invoice ${row.invoice.number}`;
+        const to = contact?.email?.trim();
+        if (!to) {
+          results.push({ invoiceId: row.invoice.id, level, status: "skipped_no_email" });
+          continue;
+        }
         try {
+          // Queue through the durable outbox first. Only an accepted message counts: a refusal
+          // records nothing and leaves the chase level where it was. The key makes a concurrent
+          // or repeated run for the same invoice and level a duplicate, not a second email.
+          const mail = await sendEmail(to, subject, messageText, {
+            fromName: company?.name,
+            replyTo: company?.contactEmail ?? null,
+            companyId,
+            category: "reminder",
+            relatedEntityType: "invoice",
+            relatedEntityId: row.invoice.id,
+            idempotencyKey: `chase:${row.invoice.id}:${level}`,
+          });
+          if (!mail.queued) {
+            results.push({
+              invoiceId: row.invoice.id,
+              level,
+              status: "skipped_outbox_refused",
+              ...(mail.error ? { error: mail.error } : {}),
+            });
+            continue;
+          }
           const sentAt = new Date();
-          // Atomic claim — if a concurrent run already sent this chase, skip.
+          // Atomic claim — if a concurrent run already queued this chase, skip.
           const claimed = await storage.tryClaimChaseSlot(
             row.invoice.id,
             level,
@@ -472,16 +501,16 @@ export function registerChasingRoutes(app: Express) {
             invoiceId: row.invoice.id,
             contactId: row.invoice.contactId ?? null,
             level,
-            method: body.method,
+            method: "email",
             language,
             messageText,
             daysOverdueAtSend: row.daysOverdue,
             amountAtSend: row.outstanding,
-            status: "sent",
+            status: "queued",
             sentAt,
             triggeredBy: userId,
           });
-          results.push({ invoiceId: row.invoice.id, level, status: "sent" });
+          results.push({ invoiceId: row.invoice.id, level, status: "queued" });
           log.info(`Bulk chase L${level} for invoice ${row.invoice.number} (chase=${chase.id})`);
         } catch (e) {
           log.error(`Bulk chase failed for invoice ${row.invoice.id}: ${(e as Error).message}`);
@@ -497,15 +526,18 @@ export function registerChasingRoutes(app: Express) {
       await recordAudit({
         userId,
         companyId,
-        action: "chase.bulk_sent",
+        action: "chase.bulk_queued",
         entityType: "company",
         entityId: companyId,
-        extra: { sent: results.filter((r) => r.status === "sent").length, total: results.length },
+        extra: {
+          queued: results.filter((r) => r.status === "queued").length,
+          total: results.length,
+        },
         req,
       });
 
       res.json({
-        sent: results.filter((r) => r.status === "sent").length,
+        queued: results.filter((r) => r.status === "queued").length,
         skipped: results.filter((r) => r.status.startsWith("skipped")).length,
         failed: results.filter((r) => r.status === "failed").length,
         results,

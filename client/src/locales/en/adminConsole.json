@@ -339,6 +339,7 @@
   "activityLog.action.bill.inbound.vendor_credit": "Vendor credit received by email",
   "activityLog.action.bill.payment.void": "Bill payment voided",
   "activityLog.action.chase.bulk_sent": "Bulk chase messages sent",
+  "activityLog.action.chase.bulk_queued": "Bulk chase emails queued",
   "activityLog.action.chase.sent": "Chase message sent",
   "activityLog.action.close.settings_update": "Close settings updated",
   "activityLog.action.close.step_sign_off": "Close step signed off",

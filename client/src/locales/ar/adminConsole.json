@@ -339,6 +339,7 @@
   "activityLog.action.bill.inbound.vendor_credit": "استلام إشعار دائن من مورّد عبر البريد",
   "activityLog.action.bill.payment.void": "إلغاء دفعة فاتورة مورّد",
   "activityLog.action.chase.bulk_sent": "إرسال رسائل متابعة جماعية",
+  "activityLog.action.chase.bulk_queued": "وضع رسائل متابعة جماعية في الطابور",
   "activityLog.action.chase.sent": "إرسال رسالة متابعة",
   "activityLog.action.close.settings_update": "تحديث إعدادات الإقفال",
   "activityLog.action.close.step_sign_off": "اعتماد خطوة إقفال",
