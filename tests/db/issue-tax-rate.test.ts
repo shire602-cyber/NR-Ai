@@ -122,7 +122,9 @@ async function audited(t: Tenant, action: string) {
     "SELECT details FROM audit_logs WHERE company_id = $1 AND action = $2",
     [t.company.id, action]
   );
-  return JSON.stringify(rows.map((x) => x.details));
+  return JSON.stringify(
+    rows.map((x) => (typeof x.details === "string" ? JSON.parse(x.details) : x.details))
+  );
 }
 
 async function bankAccount(t: Tenant) {
@@ -325,7 +327,7 @@ describe("[T-201b] the booked rate at issue is the official tax-point rate", () 
     expect(r.base).toBe(105);
     expect(await audited(t, "invoice.status_change")).toContain('"rateOverride"');
     const paid = await t.as.post(`/api/companies/${t.company.id}/invoices/${r.id}/payments`, {
-      amount: 40000,
+      amount: 400,
       method: "bank",
       paymentAccountId: await bankAccount(t),
     });
