@@ -1,0 +1,62 @@
+name: Uptime watchdog
+
+# GitHub only runs scheduled workflows from the default branch (main), so this
+# starts working once released. See docs/release/UPTIME-WATCHDOG.md.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  contents: read
+
+concurrency:
+  group: uptime-watchdog
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PROD_URL: ${{ vars.PROD_URL || 'https://nr-ai-production.up.railway.app' }}
+      STAGING_URL: ${{ vars.STAGING_URL }}
+      UPTIME_RESULT_FILE: ${{ runner.temp }}/uptime-result.json
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Check production
+        id: check
+        continue-on-error: true
+        run: node scripts/ops/uptime-check.mjs "$PROD_URL"
+      - name: Open, update or close the outage issue
+        if: always()
+        run: |
+          set -u
+          [ -f "$UPTIME_RESULT_FILE" ] || { echo "no result file; check step crashed"; exit 0; }
+          now=$(date -u +"%Y-%m-%d %H:%M UTC")
+          healthy=$(node -p "require(process.argv[1]).healthy" "$UPTIME_RESULT_FILE")
+          summary=$(node -p "const r=require(process.argv[1]); 'ready=' + r.readyStatus + ', version=' + r.versionStatus + ', reason=' + r.reason + (r.fallback ? ', x-railway-fallback=' + r.fallback : '')" "$UPTIME_RESULT_FILE")
+          commit=$(node -p "require(process.argv[1]).commit || 'unknown'" "$UPTIME_RESULT_FILE")
+          gh label create outage --color B60205 --description "Production outage" 2>/dev/null || true
+          existing=$(gh issue list --state open --label outage --search '"PRODUCTION DOWN" in:title' --json number --jq '.[0].number // empty')
+          if [ "$healthy" = "true" ]; then
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "Recovered at $now, commit $commit"
+              gh issue close "$existing"
+            fi
+          else
+            body="Production check failed at $now for $PROD_URL ($summary). Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "$body"
+            else
+              gh issue create --title "PRODUCTION DOWN" --label outage --body "$body"
+            fi
+          fi
+      - name: Fail the run when production is unhealthy
+        if: steps.check.outcome == 'failure'
+        run: exit 1

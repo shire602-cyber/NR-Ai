@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
 
 /**
  * Environment variable validation schema.
@@ -32,6 +33,8 @@ const envSchema = z.object({
 
   // === AI / OpenAI ===
   OPENAI_API_KEY: z.string().optional(),
+  // Per-request timeout for OpenAI text calls (ms); capped at 60000 by the client factory.
+  AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().max(60000).optional(),
   // Legacy single-model override. Prefer the per-task variables below (R05-21); when set it
   // only applies to tasks that have no explicit AI_MODEL_<TASK> value.
   AI_MODEL: z.string().optional(),
@@ -192,6 +195,14 @@ export function validateEnv(options: { scope?: "server" | "migrate" } = {}): Env
       const list = problems.join(String.fromCharCode(10));
       process.stderr.write(`\nProduction environment validation failed:\n\n${list}\n\n`);
       process.exit(1);
+    }
+    if (!tokenEncryptionKeyConfigured()) {
+      const tooShort = !!process.env.TOKEN_ENCRYPTION_KEY;
+      process.stderr.write(
+        tooShort
+          ? "WARNING: TOKEN_ENCRYPTION_KEY is set but shorter than 32 characters, so it is unusable and secret-vault encryption will fail. Set a random 32+ character key.\n"
+          : "WARNING: TOKEN_ENCRYPTION_KEY is unset. The secret vault is encrypting integration and backup secrets with a key derived from SESSION_SECRET. Set a random 32+ character TOKEN_ENCRYPTION_KEY before customers connect integrations. Even after it is set, do not rotate SESSION_SECRET until secrets written under the fallback have been re-encrypted: they stay readable only through SESSION_SECRET.\n"
+      );
     }
     if (!process.env.AUTH_PUBLIC_URL?.trim()) {
       process.stderr.write(

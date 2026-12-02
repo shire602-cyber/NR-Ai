@@ -38,6 +38,8 @@ import {
   DEFAULT_CREDIT_NOTE_REASON,
   DOCUMENT_TYPE,
   PEPPOL_SCHEME_UAE_TIN,
+  PREDEFINED_DOMESTIC_ENDPOINT,
+  PREDEFINED_EXPORT_ENDPOINT,
   RCM_GOODS_TYPE_CODES,
   emirateSubentity,
   isPintAeTrn,
@@ -432,6 +434,15 @@ function partyXml(p: EInvoiceParty, role: "seller" | "buyer"): XmlElement {
         null,
         el("cbc:ID", { schemeID: PEPPOL_SCHEME_UAE_TIN }, tinFromTrn(trn))
       ),
+    // ibr-135-ae: a domestic buyer on the predefined 9900000098 endpoint has no TRN, so its
+    // legal registration number is the buyer identifier (IBT-046). The endpoint itself is
+    // never generated here.
+    role === "buyer" &&
+      !trn &&
+      p.legalId &&
+      p.endpointId?.trim() === PREDEFINED_DOMESTIC_ENDPOINT &&
+      // No schemeID: ibr-cl-10 requires an ISO 6523 ICD code and a trade licence has none.
+      el("cac:PartyIdentification", null, el("cbc:ID", null, p.legalId)),
     el("cac:PartyName", null, el("cbc:Name", null, p.name)),
     el(
       "cac:PostalAddress",
@@ -1126,8 +1137,24 @@ export function validateForEInvoicing(
   )?.trim();
   const buyerEndpoint = ctx.customer?.endpointId?.trim();
   const buyerScheme = ctx.customer?.endpointScheme?.trim() || PEPPOL_SCHEME_UAE_TIN;
+  // Predefined 0235 endpoints (guideline 10.2.2 / 10.4, see pint-ae-codes.ts): 9900000099 only
+  // for an export, 9900000098 only for a domestic buyer without a TRN. They skip the "starts with
+  // 1" and TRN-match checks; any other 99 value stays EINVOICE_BUYER_ENDPOINT_INVALID.
+  const buyerIsUae = countryCode(ctx.customer?.country) === "AE";
+  const isExportBuyer = !buyerIsUae && categories.includes("Z");
+  const predefinedBuyerEndpoint =
+    buyerEndpoint &&
+    buyerScheme === PEPPOL_SCHEME_UAE_TIN &&
+    (buyerEndpoint === PREDEFINED_EXPORT_ENDPOINT || buyerEndpoint === PREDEFINED_DOMESTIC_ENDPOINT)
+      ? buyerEndpoint
+      : null;
   const buyerEndpointIssue = buyerEndpoint
-    ? uaePeppolEndpointIssue(buyerScheme, buyerEndpoint, tinFromTrn(buyerTrn))
+    ? uaePeppolEndpointIssue(buyerScheme, buyerEndpoint, tinFromTrn(buyerTrn), {
+        // 9900000099 is for an export buyer without a TRN; a buyer with a UAE TRN keeps the
+        // TIN-match check.
+        isExport: isExportBuyer && !buyerTrn,
+        domesticWithoutTrn: buyerIsUae && !buyerTrn,
+      })
     : null;
   if (buyerTrn && !isPintAeTrn(buyerTrn)) {
     add(
@@ -1142,13 +1169,15 @@ export function validateForEInvoicing(
       BUYER_ENDPOINT_MISSING,
       "Buyer has no electronic address (IBT-049): add the buyer's 15-digit TRN to the invoice " +
         "or customer, or record the customer's Peppol endpoint (scheme 0235 with its 10-digit TIN, " +
-        "or its own Peppol scheme and ID) (PINT-EndpointID)"
+        "or its own Peppol scheme and ID). Without a TRN use the predefined 0235 endpoint " +
+        "9900000098 (domestic buyer) or 9900000099 (export) (PINT-EndpointID)"
     );
   } else if (buyerEndpointIssue === "invalid") {
     add(
       "customer.endpointId",
       "EINVOICE_BUYER_ENDPOINT_INVALID",
-      "Buyer Peppol scheme 0235 requires a 10-digit TIN starting with 1."
+      "Buyer Peppol scheme 0235 requires a 10-digit TIN starting with 1, or the predefined " +
+        "9900000099 (export: non-UAE buyer with a zero-rated line) or 9900000098 (UAE buyer without a TRN)."
     );
   } else if (buyerEndpointIssue === "mismatch") {
     add(
@@ -1156,6 +1185,34 @@ export function validateForEInvoicing(
       BUYER_ENDPOINT_MISMATCH,
       "The buyer's Peppol 0235 endpoint must match the first 10 digits of the buyer's VAT TRN."
     );
+  } else if (predefinedBuyerEndpoint === PREDEFINED_DOMESTIC_ENDPOINT) {
+    // ibr-135-ae: no TRN means IBT-048 is absent, so the buyer identifier (IBT-046) must exist.
+    if (!ctx.customer?.legalId?.trim()) {
+      add(
+        "customer.legalId",
+        "EINVOICE_BUYER_IDENTIFIER_REQUIRED",
+        "A UAE buyer without a TRN needs a buyer identifier (trade licence or other legal registration number) when using the predefined endpoint 9900000098 (ibr-135-ae)"
+      );
+    }
+    // ibr-103-ae: reverse charge needs the buyer's VAT identifier (IBT-048), which has no TRN here.
+    if (categories.includes("AE")) {
+      add(
+        "customer.endpointId",
+        "EINVOICE_REVERSE_CHARGE_BUYER_TRN_REQUIRED",
+        "A reverse-charge invoice needs the buyer's TRN, so the predefined endpoint 9900000098 (buyer without a TRN) cannot be used (ibr-103-ae)"
+      );
+    }
+  }
+  // ibr-152-ae: an export (BTAE-02 exports flag) must state the deliver-to address.
+  if (isExportBuyer) {
+    const c = ctx.customer;
+    if (!c?.address?.trim() || !c.city?.trim() || !c.emirate?.trim()) {
+      add(
+        "customer.address",
+        "EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED",
+        "An export needs the buyer's street, city and state or region as the delivery address (ibr-152-ae)"
+      );
+    }
   }
   if (lines.length === 0) {
     add("lines", "EINVOICE_LINES_REQUIRED", "At least one invoice line is required");

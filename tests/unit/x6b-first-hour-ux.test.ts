@@ -290,11 +290,18 @@ describe("X6b firm sign-up is not public", () => {
         return [];
       }
     };
-    const { default: Landing } = await import("../../client/src/pages/MuhasibLanding");
+    const { default: Landing } =
+      await import("../../client/src/components/marketing/phase/PhaseSite");
     await act(async () => {
       root.render(createElement(Landing));
     });
-    expect(container.querySelector("#firms")).toBeNull();
+    // The home has a "For accounting firms" band (#firms); firm self-sign-up is closed, so the band
+    // may only point at enquiry/solutions pages: no sign-up/register link, no form or input.
+    const firms = container.querySelector("#firms");
+    for (const link of firms?.querySelectorAll("a") ?? []) {
+      expect(link.getAttribute("href") ?? "", "firms band link").not.toMatch(/sign-?up|register/i);
+    }
+    expect(firms?.querySelector("form, input")).toBeNull();
     expect(container.textContent).not.toContain("Run every client's books from one workspace");
     const navHrefs = [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"));
     expect(navHrefs).not.toContain("/#firms");

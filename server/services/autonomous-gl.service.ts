@@ -1,4 +1,5 @@
-import OpenAI from "openai";
+import type OpenAI from "openai";
+import { createOpenAI } from "./ai/openai-client";
 import { journalMemo } from "@shared/journal-memo";
 import { pool } from "../db";
 import { storage } from "../storage";
@@ -113,7 +114,7 @@ function createOpenAIClient(companyId: string): OpenAI | null {
     return null;
   }
   // Quota-checked and recorded in ai_usage_events (R05-26).
-  return createMeteredOpenAI(new OpenAI({ apiKey }), {
+  return createMeteredOpenAI(createOpenAI(apiKey), {
     companyId,
     task: "categorize",
   }) as unknown as OpenAI;

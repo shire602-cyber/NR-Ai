@@ -12,6 +12,7 @@ import { ValidationError, errorCode } from "../errors";
 import { claimInvoiceSlot } from "../services/billing/invoice-quota";
 import { storage } from "../storage";
 import * as googleSheets from "../integrations/googleSheets";
+import { loadJournalForSheetsExport } from "../services/sheets-journal-export";
 import type { LedgerTx } from "../ledger/types";
 import { authMiddleware, requireCompanyAccess, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
@@ -328,20 +329,10 @@ export function registerIntegrationRoutes(app: Express) {
           .json({ code: "GOOGLE_SHEETS_NOT_CONNECTED", message: "Google Sheets not connected" });
       }
 
-      // Fetch journal entries with lines — single batched join instead of one
-      // round-trip per entry.
-      const [entries, accounts] = await Promise.all([
-        storage.getJournalEntriesByCompanyId(companyId),
-        storage.getAccountsByCompanyId(companyId),
-      ]);
-      const allLines = await storage.getJournalLinesByEntryIds(entries.map((e) => e.id));
+      // Bounded keyset pages with a line cap (T-209); 422 SHEETS_EXPORT_TOO_LARGE above it.
+      const accounts = await storage.getAccountsByCompanyId(companyId);
+      const { entries, linesByEntryId } = await loadJournalForSheetsExport(companyId);
       const accountById = new Map(accounts.map((a) => [a.id, a]));
-      const linesByEntryId = new Map<string, typeof allLines>();
-      for (const line of allLines) {
-        const list = linesByEntryId.get(line.entryId) ?? [];
-        list.push(line);
-        linesByEntryId.set(line.entryId, list);
-      }
 
       const enrichedEntries = entries.map((entry, index) => ({
         entryNumber: index + 1,

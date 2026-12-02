@@ -169,4 +169,53 @@ describe("AR-DUBAI-DAY: firm analytics and command center", () => {
     expect(chase.body.chasedInvoiceCount).toBe(1);
     expect(chase.body.invoices[0].id).toBe(lateId);
   });
+
+  it("chase-payments lists open balances only and never touches reminder state", async () => {
+    restore = freezeTime(MID_DAY_DUBAI);
+    const owner = await h.createTenant({ name: "ArChaseOwner", firmRole: "firm_owner" });
+    const r = await owner.as.post("/api/firm/clients", {
+      name: "Ar Chase Client",
+      trnVatNumber: "100000000000003",
+    });
+    expect(r.status, r.text).toBe(201);
+    const companyId = r.body.id as string;
+    const accts = await owner.as.get(`/api/companies/${companyId}/accounts`);
+    const bankId = accts.body.find((a: { code: string }) => a.code === "1020")?.id as string;
+
+    const offsetId = await invoice(owner, companyId, YESTERDAY_BOUNDARY);
+    const partId = await invoice(owner, companyId, YESTERDAY_BOUNDARY);
+    // Fully offset by a credit note, but the invoice row still says 'sent'.
+    const cn = await owner.as.post(
+      `/api/companies/${companyId}/invoices/${offsetId}/credit-note`,
+      {}
+    );
+    expect(cn.status, cn.text).toBe(201);
+    await h.sql(`UPDATE invoices SET status = 'sent' WHERE id = $1`, [offsetId]);
+    const pay = await owner.as.post(`/api/companies/${companyId}/invoices/${partId}/payments`, {
+      date: "2026-03-01",
+      method: "bank",
+      paymentAccountId: bankId,
+      amount: 400,
+    });
+    expect(pay.status, pay.text).toBe(201);
+
+    const chase = await owner.as.post("/api/firm/command-center/batch/chase-payments", {
+      companyIds: [companyId],
+    });
+    expect(chase.status, chase.text).toBe(200);
+    expect(chase.body.chasedInvoiceCount).toBe(1);
+    expect(chase.body.invoices).toHaveLength(1);
+    expect(chase.body.invoices[0].id).toBe(partId);
+    expect(chase.body.invoices[0].baseCurrency).toBe("AED");
+    expect(chase.body.invoices[0].openBalanceFils).toBe(65000);
+
+    const rows = await h.sql(
+      `SELECT reminder_count, last_reminder_sent_at FROM invoices WHERE id = ANY($1::uuid[])`,
+      [[offsetId, partId]]
+    );
+    for (const row of rows) {
+      expect(row.reminder_count).toBe(0);
+      expect(row.last_reminder_sent_at).toBeNull();
+    }
+  });
 });

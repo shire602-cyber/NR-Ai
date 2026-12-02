@@ -41,9 +41,15 @@ recipient's MLS yields `accepted` or `rejected` and can arrive before the receip
 
 - Reporting is required for B2B/B2G invoices (buyer TRN present) unless the company scope is
   `none`; B2C invoices are `not_required`.
-- **Report-by estimate** = invoice date + `EINVOICE_REPORT_WINDOW_DAYS` calendar days (default 14).
-  It is an estimate only, not the statutory rule (14 business days from the transaction date,
-  Ministerial Decision 197/2026 Art 6(5)); it never makes an invoice overdue.
+- **Report-by estimate.** Muhasib shows an estimated report-by date: 14 calendar days from the
+  supply or invoice date, whichever is earlier. It is not the statutory deadline. MD 197/2026 Art 6
+  is understood to allow 14 business days from the transaction date; the paragraph number and the
+  definition of business day are not verified against the decision text. No invoice is marked
+  overdue from the estimate. `EINVOICE_REPORT_WINDOW_DAYS` can only shorten the window (values above
+  14 are ignored).
+- A statutory calculator will be built only when all three exist: the decision text filed under
+  `docs/` with the article quoted; the transaction date wired into the calculation; an owner-named
+  UAE public-holiday source.
 - A-Cube retries its `sending_failed` and `delivery_failed` attempts. The app keeps polling the
   existing document. An uncertain submission is reconciled using the original source XML.
 

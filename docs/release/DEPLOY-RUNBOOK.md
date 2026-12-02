@@ -436,7 +436,7 @@ before signing off. The earlier production-like run and its findings are in
 
 | Variable                                                                | Value / reason                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TOKEN_ENCRYPTION_KEY`                                                  | Random 32+ byte secret, **separate from `SESSION_SECRET`**. The secret vault falls back to `SESSION_SECRET` when unset (`server/services/secret-vault.ts`); set it before any secrets are stored, because rotating it later makes stored secrets unreadable.                                                                                                                                                         |
+| `TOKEN_ENCRYPTION_KEY`                                                  | Random 32+ byte secret, **separate from `SESSION_SECRET`**. See "First-time TOKEN_ENCRYPTION_KEY setup" below. If unset, production boots with a warning and the vault uses `SESSION_SECRET`.                                                                                                                                                                                                                        |
 | `TRUST_PROXY_HOPS`                                                      | Number of proxies in front of the app (Railway: normally `1`). Needed for `req.ip` and per-IP rate limits; the server warns in production when unset and refuses `true`.                                                                                                                                                                                                                                             |
 | `RBAC_ENFORCE`                                                          | `enforce` (default). Do not start on `report`: it reopens the audited R01-02 role hole. Keep `report` only as the rollback in section 7.                                                                                                                                                                                                                                                                             |
 | `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or `REDIS_URL` | Required on every production instance. Prefer the HTTPS REST URL and writable token (Upstash-compatible). Railway can use the TCP Redis URL (`redis://` or `rediss://`, for example `${{ Redis.REDIS_URL }}`). Missing configuration blocks startup. A Redis outage causes throttled requests to fail closed. Memory fallback is available only in development and test.                                             |
@@ -447,6 +447,42 @@ before signing off. The earlier production-like run and its findings are in
 | `AUTO_MIGRATE_ON_BOOT`                                                  | Keep `false` and run `node dist/migrate.js` in the release phase.                                                                                                                                                                                                                                                                                                                                                    |
 | `BACKGROUND_JOBS_ENABLED`                                               | Unset (on) in production. Only the exact value `false` stops the cron scheduler and the outbox pollers. Staging sets it to `false` (with Serverless enabled in the staging dashboard) so the service can sleep when idle; the first request after sleeping takes a few seconds. HTTP serving is unaffected.                                                                                                          |
 | Commit SHA on `/api/version`                                            | See below.                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+**First-time TOKEN_ENCRYPTION_KEY setup.** Generate a key with
+`node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` and set it as
+`TOKEN_ENCRYPTION_KEY` in the Railway service variables, then redeploy. Until it is set, production
+boot logs a `TOKEN_ENCRYPTION_KEY is unset` warning and `/health` (authenticated detail) reports
+`checks.tokenEncryptionKeyConfigured: false`; the vault encrypts with a key derived from
+`SESSION_SECRET`. Existing ciphertext: after the key is set, the vault still decrypts values written
+with the `SESSION_SECRET` fallback (same cipher, tried second), and new writes use the new key.
+Old ciphertext is **not** re-encrypted automatically (values already prefixed `enc:v1:` are kept as
+they are, and MFA TOTP secrets, webhook secrets, backup snapshots and e-invoice credentials are written
+once). After the key is set, run the re-encrypt script inside the deployed environment (for example
+`railway run npx tsx scripts/ops/reencrypt-vault.ts`) so it sees the same variables as the app. It is
+read-only by default: it prints the database host and name and which keys are present (booleans
+only), then counts. Run that dry run first and check the mix looks right (some `reencrypted`, and
+`failed=0`), then repeat with `--apply`. `--apply` is refused when neither
+`TOKEN_ENCRYPTION_KEY_PREVIOUS` nor `SESSION_SECRET` is present, or when the dry run shows
+`alreadyPrimary=0` with `failed>0` (a likely wrong key). It refuses to run unless the key is set,
+rewrites only values that the previous or `SESSION_SECRET` key opens (never plaintext, one short
+guarded transaction per row; a row changed meanwhile counts as `conflict`), covers
+`users.mfa_secret_enc`/`mfa_pending_secret_enc`, `webhook_endpoints.secret`,
+`ecommerce_integrations` tokens and `backups.data_snapshot`, and exits 1 on any `failed` or
+`conflict`. Re-run `--apply` until it reports `reencrypted=0`, `conflict=0` and `failed=0`; only then
+is `SESSION_SECRET` rotation safe. The `SESSION_SECRET` fallback stays accepted while
+`TOKEN_ENCRYPTION_KEY` is set; removing it is a later step after the script has run in production. E-invoice company
+credentials live in env variables or mounted files, not the database: re-seal them offline with
+`sealCompanyCredentials` after any key change.
+
+**Rotating TOKEN_ENCRYPTION_KEY.** (1) Move the current value to `TOKEN_ENCRYPTION_KEY_PREVIOUS`
+(decrypt-only, 32+ chars, tried after the primary and before the `SESSION_SECRET` fallback); (2) set
+the new `TOKEN_ENCRYPTION_KEY`; redeploy; (3) run `scripts/ops/reencrypt-vault.ts` (dry run, then `--apply`) until
+it reports `reencrypted=0`, `conflict=0`, `failed=0`; (4) remove `TOKEN_ENCRYPTION_KEY_PREVIOUS` and redeploy. Do not skip step 3: removing the
+previous key first makes the affected ciphertext unreadable and integrations must be reconnected. A
+key shorter than 32 characters is unusable: production logs a distinct warning and `/health` reports
+`tokenEncryptionKeyConfigured: false`. If `TOKEN_ENCRYPTION_KEY` leaks, rotate as above; anyone holding
+the old key can still read backups made before the rotation, so also reconnect integrations and have
+users re-enrol MFA.
 
 **File storage.** Firm VAT evidence uploads and downloads require a private object store. Set
 `BLOB_READ_WRITE_TOKEN` for a private Vercel Blob store, or set `S3_BUCKET`, `S3_ACCESS_KEY_ID`, and
@@ -541,6 +577,8 @@ SMOKE_BASE_URL=https://<host> SMOKE_EMAIL=<smoke user> SMOKE_PASSWORD=<password>
   SMOKE_EXPECTED_COMMIT=<short-sha> npm run smoke:prod:routes
 ```
 
+Ongoing monitoring: [UPTIME-WATCHDOG.md](UPTIME-WATCHDOG.md) (5-minute GitHub Actions check that opens a `PRODUCTION DOWN` issue).
+
 The route crawl is read-only and creates no accounting records. Then re-run the section 2b queries on
 production and compare with the rehearsal. Run `npm run security:verify-prod` inside the Railway
 network (SSH) once a key is registered.
@@ -588,8 +626,14 @@ A-Cube e-invoicing (built from documentation only; stays off until proven in the
 owner credentials), email provider (runs stay `blocked_no_provider` until configured), Stripe billing
 and online payments, WPS SIF (bank acceptance), GPSSA, gratuity and corporate-tax rules (adviser
 sign-off), FAF export (check against the current FTA specification). The e-invoice mandate dates
-and the 14-day reporting window are assumptions shown as guidance in the UI; confirm them with the MoF
-and FTA. The PR description must say so, so "394 fixed" is not read as "certified".
+are assumptions shown as guidance in the UI; confirm them with the MoF and FTA. The report-by date is
+an estimate only: 14 calendar days from the supply or invoice date, whichever is earlier. It is not the
+statutory deadline (MD 197/2026 Art 6 is understood to allow 14 business days from the transaction date;
+the paragraph number and the definition of business day are not verified against the decision text), and
+no invoice is marked overdue from it. `EINVOICE_REPORT_WINDOW_DAYS` can only shorten the window (values
+above 14 are ignored). A statutory calculator will be built only when the decision text is filed under
+`docs/` with the article quoted, the transaction date is wired into the calculation, and the owner has
+named a UAE public-holiday source. The PR description must say so, so "394 fixed" is not read as "certified".
 
 **STEP4 checkout.** Stripe uses the company's existing product trial deadline when at least 48
 hours remain. Otherwise checkout starts a paid subscription immediately. A qualifying referral

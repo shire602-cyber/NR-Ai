@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
-import OpenAI from "openai";
+import type OpenAI from "openai";
+import { createOpenAI } from "./ai/openai-client";
 import { getEnv, type Env } from "../config/env";
 
 export type OcrClients = {
@@ -26,7 +27,7 @@ export function createOcrClients(env = getEnv()): OcrClients {
   const { anthropicKey, openaiKey } = resolveOcrProviderKeys(env);
   return {
     anthropic: anthropicKey ? new Anthropic({ apiKey: anthropicKey }) : null,
-    openai: openaiKey ? new OpenAI({ apiKey: openaiKey }) : null,
+    openai: openaiKey ? createOpenAI(openaiKey) : null,
   };
 }
 

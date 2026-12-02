@@ -119,7 +119,7 @@ with this table once the partner confirms the words.
 - Pinned signature key and webhook token could not be rotated without a gap. Fixed.
 - `delivery_failed` (provider word) and `ACUBE_*_FAILED` codes map `sending_failed` both as "sending"
   (`tracks.ts:324`) and as an error code (`tracks.ts:378`): inconsistent, unconfirmed. Left as is.
-- The A-Cube reporting window (14 days) is an assumption (`tracks.ts` `reportWindowDays`).
+- The A-Cube report-by window (14 calendar days) is an estimate, not the statutory deadline (see `docs/einvoicing-acube.md`; `tracks.ts` `reportWindowDays`).
 - Migration numbering: `0169_a2_acube_exchange` follows `0168_b3_migration_factory` (journal idx 168); `scripts/rehearsal/run.mjs` `stageReleaseSchema` lists it.
 
 ## 5. External blockers (needed from A-Cube or the operator)
