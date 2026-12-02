@@ -15,6 +15,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
 import { getPoolStats, pingDb, pool } from "../db";
 import { activeProviderName } from "../outbox/providers";
+import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
 import { monitoringConfigured, monitoringDsnIgnored } from "../services/monitoring";
 import { ssoStatus } from "./auth.routes";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -413,6 +414,7 @@ export function createHealthHandler(environment: string) {
         pool: getPoolStats(),
         emailProvider: activeProviderName() ?? "none",
         emailBlockedNoProvider: blockedNoProvider,
+        tokenEncryptionKeyConfigured: tokenEncryptionKeyConfigured(),
         errorTracking: monitoringConfigured() ? "configured" : "logs-only",
         errorTrackingNote: monitoringDsnIgnored()
           ? "DSN is set but no error forwarder is wired; errors are logged only"

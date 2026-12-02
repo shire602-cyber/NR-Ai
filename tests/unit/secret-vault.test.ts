@@ -39,13 +39,35 @@ describe("secret vault", () => {
     expect(() => decryptSecret(tampered)).toThrow();
   });
 
-  it("prefers TOKEN_ENCRYPTION_KEY over SESSION_SECRET", () => {
+  it("writes with TOKEN_ENCRYPTION_KEY and still decrypts fallback-era ciphertext", () => {
     const viaSession = encryptSecret("tok")!;
     process.env.TOKEN_ENCRYPTION_KEY = "dedicated_token_key_that_is_long_enough_123";
     __resetSecretVaultForTests();
-    expect(decryptSecret(encryptSecret("tok")!)).toBe("tok");
-    // Ciphertext from the session-derived key no longer decrypts — expected
-    // on key rotation; affected processors require a new authorization.
-    expect(() => decryptSecret(viaSession)).toThrow();
+    expect(decryptSecret(viaSession)).toBe("tok");
+    const viaKey = encryptSecret("tok2")!;
+    expect(decryptSecret(viaKey)).toBe("tok2");
+    // New writes use the dedicated key: they do not decrypt with SESSION_SECRET alone.
+    delete process.env.TOKEN_ENCRYPTION_KEY;
+    __resetSecretVaultForTests();
+    expect(() => decryptSecret(viaKey)).toThrow();
+  });
+
+  it("treats a key under 32 chars as not configured", async () => {
+    const { tokenEncryptionKeyConfigured } = await import("../../server/services/secret-vault");
+    expect(tokenEncryptionKeyConfigured()).toBe(false);
+    process.env.TOKEN_ENCRYPTION_KEY = "too-short";
+    expect(tokenEncryptionKeyConfigured()).toBe(false);
+    process.env.TOKEN_ENCRYPTION_KEY = "k".repeat(32);
+    expect(tokenEncryptionKeyConfigured()).toBe(true);
+  });
+
+  it("still rejects ciphertext from an unrelated key and tampering when the key is set", () => {
+    process.env.TOKEN_ENCRYPTION_KEY = "dedicated_token_key_that_is_long_enough_123";
+    __resetSecretVaultForTests();
+    const stored = encryptSecret("sensitive")!;
+    expect(() => decryptSecret(stored.slice(0, -4) + "AAAA")).toThrow();
+    process.env.TOKEN_ENCRYPTION_KEY = "another_token_key_that_is_long_enough_456789";
+    __resetSecretVaultForTests();
+    expect(() => decryptSecret(stored)).toThrow();
   });
 });
