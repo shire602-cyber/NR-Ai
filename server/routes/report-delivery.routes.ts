@@ -271,7 +271,7 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
-      const body = req.body as z.infer<typeof reportDeliveryAutomationPreferenceSchema>;
+      const body = reportDeliveryAutomationPreferenceSchema.parse(req.body);
       const preference = await storage.upsertReportAutomationPreference({
         companyId,
         userId,
@@ -301,7 +301,7 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
-      const body = req.body as z.infer<typeof reportDeliverySettingsSchema>;
+      const body = reportDeliverySettingsSchema.parse(req.body);
       if (
         body.channel &&
         mentionsGoogleSheets(body.channel) &&
