@@ -61,6 +61,7 @@ import {
   type ChecklistState,
   type EInvoiceStatusView,
 } from "./einvoice-meta";
+import { EInvoiceTransactionForm } from "./EInvoiceTransactionForm";
 import { einvoiceStatusKey, useEInvoiceStatus } from "./use-einvoice";
 import "./einvoice-theme.css";
 
@@ -380,6 +381,15 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
         onSaved={invalidate}
       />
     );
+  const transactionForm = view.applicable !== false && handoffCompanyId && (
+    <EInvoiceTransactionForm
+      key={invoiceId + ":" + JSON.stringify(view.transaction ?? null) + ":" + view.contactId}
+      invoiceId={invoiceId}
+      companyId={handoffCompanyId}
+      view={view}
+      onSaved={invalidate}
+    />
+  );
   if (view.applicable === false) {
     return (
       <div className={cn("space-y-3 text-small text-muted-foreground", className)}>
@@ -453,6 +463,7 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
   return (
     <div className={cn("space-y-5", className)} data-testid="einvoice-panel">
       {buyerEditor}
+      {transactionForm}
       {/* Two tracks */}
       <div className="divide-hairline rounded-lg border border-border px-4">
         <TrackRow
