@@ -47,7 +47,7 @@ import {
   type Subscription,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, isNull, lt, not, or } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, not, or, type SQL } from "drizzle-orm";
 import { ComplianceStorage } from "./compliance";
 
 /**
@@ -57,11 +57,12 @@ import { ComplianceStorage } from "./compliance";
  */
 export const EMAIL_INTAKE_PENDING_STALE_MS = 24 * 60 * 60 * 1000;
 
-const emailIntakeRetryable = (cutoff: Date) =>
+const emailIntakeRetryable = (cutoff: Date): SQL =>
+  // Both arms are always defined, so `or(...)` never returns undefined here.
   or(
     eq(emailIntakeDocuments.ocrStatus, "error"),
     and(eq(emailIntakeDocuments.ocrStatus, "pending"), lt(emailIntakeDocuments.createdAt, cutoff))
-  );
+  )!;
 
 export class FirmStorage extends ComplianceStorage {
   // ─── Email document intake (firm-internal pilot) ──────────────
