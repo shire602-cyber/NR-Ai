@@ -20,17 +20,17 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
 import { sendEmail, renderTemplate } from "../services/email.service";
 import { createAndEmitNotification } from "../services/socket.service";
-import { notificationCopy } from "../../shared/server-copy";
+import { notificationCopy, vatReminderEmailCopy } from "../../shared/server-copy";
 import { recordAudit } from "../services/audit.service";
 import { calendarDateKey } from "../../shared/uae-date";
 import { zUuid } from "../../shared/validators/primitives";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 
 /** "30 September 2026": the calendar day of a business date in any server TZ (N1). */
-function longCalendarDate(value: Date | string): string {
+function longCalendarDate(value: Date | string, locale = "en-AE"): string {
   const key = calendarDateKey(value);
   if (!key) return "";
-  return new Date(`${key}T00:00:00Z`).toLocaleDateString("en-AE", {
+  return new Date(`${key}T00:00:00Z`).toLocaleDateString(locale, {
     year: "numeric",
     month: "long",
     day: "numeric",
@@ -364,6 +364,15 @@ export function registerFirmCommsRoutes(app: Express): void {
         return res.status(403).json({ message: "Access denied to this client" });
       }
 
+      const [company] = await db
+        .select({ id: companies.id })
+        .from(companies)
+        .where(eq(companies.id, validated.companyId))
+        .limit(1);
+      if (!company) {
+        return res.status(404).json({ message: "Company not found" });
+      }
+
       const [comm] = await db
         .insert(clientCommunications)
         .values({
@@ -526,6 +535,7 @@ export function registerFirmCommsRoutes(app: Express): void {
           companyId: vatReturns.companyId,
           companyName: companies.name,
           contactEmail: companies.contactEmail,
+          locale: companies.locale,
           dueDate: vatReturns.dueDate,
           periodEnd: vatReturns.periodEnd,
           vatStatus: vatReturns.status,
@@ -559,10 +569,53 @@ export function registerFirmCommsRoutes(app: Express): void {
         companyId: string;
         companyName: string;
         sent: boolean;
+        skipped?: "skipped_recent";
         note?: string;
       }[] = [];
 
+      // Dedupe: a company that already got a vat_reminder for this due date in the last 24h
+      // is skipped, so re-running the bulk send does not email every client again.
+      const recentSince = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const recentRows = targets.length
+        ? await db
+            .select({
+              companyId: clientCommunications.companyId,
+              metadata: clientCommunications.metadata,
+            })
+            .from(clientCommunications)
+            .where(
+              and(
+                inArray(
+                  clientCommunications.companyId,
+                  targets.map((t: (typeof targets)[number]) => t.companyId)
+                ),
+                eq(clientCommunications.channel, "email"),
+                eq(clientCommunications.templateType, "vat_reminder"),
+                gte(clientCommunications.createdAt, recentSince)
+              )
+            )
+        : [];
+      const recentKeys = new Set<string>();
+      for (const row of recentRows as { companyId: string; metadata: string | null }[]) {
+        try {
+          const due = (JSON.parse(row.metadata ?? "{}") as { dueDate?: string }).dueDate;
+          if (due) recentKeys.add(`${row.companyId}|${new Date(due).getTime()}`);
+        } catch {
+          // unreadable metadata cannot match a due date
+        }
+      }
+
       for (const target of targets) {
+        if (recentKeys.has(`${target.companyId}|${new Date(target.dueDate).getTime()}`)) {
+          results.push({
+            companyId: target.companyId,
+            companyName: target.companyName,
+            sent: false,
+            skipped: "skipped_recent",
+            note: "skipped_recent",
+          });
+          continue;
+        }
         if (!target.contactEmail) {
           results.push({
             companyId: target.companyId,
@@ -573,18 +626,10 @@ export function registerFirmCommsRoutes(app: Express): void {
           continue;
         }
 
-        const dueDate = longCalendarDate(target.dueDate);
-        const subject = `VAT Return Reminder — Due ${dueDate}`;
-        const body = [
-          `Dear ${target.companyName},`,
-          "",
-          `This is a reminder that your VAT return is due on ${dueDate}. Please ensure all documents are submitted to our team promptly.`,
-          "",
-          "If you have any questions, please do not hesitate to contact us.",
-          "",
-          "Kind regards,",
-          "NR Accounting Team",
-        ].join("\n");
+        const { subject, body } = vatReminderEmailCopy(target.locale, {
+          companyName: target.companyName,
+          dueDate: longCalendarDate(target.dueDate, target.locale === "ar" ? "ar-AE" : "en-AE"),
+        });
 
         const result = await sendEmail(target.contactEmail, subject, body, {
           fromName: "NR Accounting",
@@ -626,14 +671,16 @@ export function registerFirmCommsRoutes(app: Express): void {
         extra: {
           daysAhead,
           sent: results.filter((r) => r.sent).length,
-          failed: results.filter((r) => !r.sent).length,
+          failed: results.filter((r) => !r.sent && !r.skipped).length,
+          skippedRecent: results.filter((r) => r.skipped).length,
           companyIds: results.map((r) => r.companyId),
         },
       });
 
       res.json({
         sent: results.filter((r) => r.sent).length,
-        failed: results.filter((r) => !r.sent).length,
+        failed: results.filter((r) => !r.sent && !r.skipped).length,
+        skipped_recent: results.filter((r) => r.skipped).length,
         results,
       });
     })
