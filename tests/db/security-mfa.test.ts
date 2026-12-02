@@ -8,6 +8,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { generateSync } from "otplib";
+import { notificationCopy } from "../../shared/server-copy";
 import { freezeTime, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -285,13 +286,23 @@ describe("T-254d failed attempts: audit, lockout notice, no oracle", () => {
       expect(bad.status, bad.text).toBe(400);
       expect(bad.body.code).toBe("CURRENT_PASSWORD_INVALID");
     }
-    expect(await auditRows(t.user.id, "auth.password_change_failed")).toHaveLength(5);
+    const failedRows = await auditRows(t.user.id, "auth.password_change_failed");
+    expect(failedRows).toHaveLength(5);
+    for (const row of failedRows) {
+      const raw = String(row.details);
+      expect(Object.keys(JSON.parse(raw)).sort()).toEqual(["companyId", "failures", "reason"]);
+      expect(raw).not.toContain("Wrong-password-1");
+      expect(raw).not.toContain("Another9Secret!");
+    }
     expect(await auditRows(t.user.id, "auth.lockout")).toHaveLength(1);
     const notes = await h.sql(
-      `SELECT id FROM notifications WHERE user_id = $1 AND type = 'system'`,
+      `SELECT title FROM notifications WHERE user_id = $1 AND type = 'system'`,
       [t.user.id]
     );
-    expect(notes.length).toBeGreaterThanOrEqual(1);
+    expect(notes).toHaveLength(1);
+    expect(notes[0].title).toBe(
+      notificationCopy("notification.signInLocked.title", "notification.signInLocked.message").title
+    );
     const locked = await wrong();
     expect(locked.status).toBe(429);
   });
@@ -305,6 +316,9 @@ describe("T-254d failed attempts: audit, lockout notice, no oracle", () => {
     }
     const rows = await auditRows(t.user.id, "auth.mfa_challenge_failed");
     expect(rows).toHaveLength(3);
+    const parsed = rows.map((r) => JSON.parse(String(r.details)));
+    expect(parsed.map((d) => d.failures).sort()).toEqual([1, 2, 3]);
+    for (const d of parsed) expect(d.stepUp).toBe(true);
   });
 
   it("[T-254d] no oracle: wrong password and locked-out responses carry only message + code, with no counts or factor hints", async () => {
@@ -333,18 +347,28 @@ describe("T-254d failed attempts: audit, lockout notice, no oracle", () => {
     expect(lockedWrong.body.message).toBe(lockedRight.body.message);
   });
 
-  it("[T-254d] no oracle: login with an unknown email looks the same as a wrong password", async () => {
+  it("[T-254d] no oracle: a known and an unknown email lock out with identical responses", async () => {
     const t = await h.createTenant({ name: "NoOracleLogin" });
-    const unknown = await h.anon.post("/api/auth/login", {
-      email: "nobody-here@harness.test",
-      password: "Wrong-password-1",
-    });
-    const wrongPw = await h.anon.post("/api/auth/login", {
-      email: t.email,
-      password: "Wrong-password-1",
-    });
-    expect(unknown.status).toBe(wrongPw.status);
-    expect(unknown.body).toEqual(wrongPw.body);
+    const attempt = (email: string) =>
+      h.anon.post("/api/auth/login", { email, password: "Wrong-password-1" });
+    const run = async (email: string) => {
+      const out = [];
+      for (let i = 0; i < 5; i++) out.push(await attempt(email));
+      return { failures: out, locked: await attempt(email) };
+    };
+    const known = await run(t.email);
+    const unknown = await run("nobody-here@harness.test");
+    for (let i = 0; i < 5; i++) {
+      expect(known.failures[i].status).toBe(unknown.failures[i].status);
+      expect(known.failures[i].body).toEqual(unknown.failures[i].body);
+    }
+    expect(known.locked.status).toBe(429);
+    expect(unknown.locked.status).toBe(429);
+    const strip = (body: any) => {
+      const { details: _d, ...rest } = body;
+      return { ...rest, details: { ..._d, retryAfterSeconds: undefined } };
+    };
+    expect(strip(known.locked.body)).toEqual(strip(unknown.locked.body));
   });
 });
 
