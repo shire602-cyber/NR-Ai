@@ -38,13 +38,13 @@ import {
   isNull,
   gte,
   lt,
-  or,
   sql,
   notInArray,
   type SQL,
 } from "drizzle-orm";
 import { createLogger } from "../config/logger";
 import { uaeOverdueCutoff } from "../utils/date";
+import { firmReceivablesAed } from "../services/firm/receivables.service";
 
 const logger = createLogger("firm-analytics-routes");
 
@@ -275,24 +275,15 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
 
       const overdueCutoff = uaeOverdueCutoff();
 
-      type InvRow = { companyId: string; cnt: number; maxDue: Date | null };
+      type InvRow = { companyId: string; cnt: number };
       type VatRow = { companyId: string; cnt: number };
 
-      const overdueInvoices: InvRow[] = (await db
-        .select({
-          companyId: invoices.companyId,
-          cnt: count(),
-          maxDue: max(invoices.dueDate),
-        })
-        .from(invoices)
-        .where(
-          and(
-            inArray(invoices.companyId, clientIds),
-            or(eq(invoices.status, "sent"), eq(invoices.status, "partial")),
-            lt(invoices.dueDate, overdueCutoff)
-          )
-        )
-        .groupBy(invoices.companyId)) as InvRow[];
+      // Overdue invoices: the settlement rule (paid, credited and voided invoices are not open;
+      // a missing due date is invoice date + 30), shared with the firm A/R screens.
+      const receivables = await firmReceivablesAed(clientIds);
+      const overdueInvoices: InvRow[] = [...receivables.values()]
+        .filter((r) => r.overdueCount > 0)
+        .map((r) => ({ companyId: r.companyId, cnt: r.overdueCount }));
 
       const overdueVat: VatRow[] = (await db
         .select({
