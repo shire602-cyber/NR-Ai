@@ -57,7 +57,8 @@ import {
   formatProviderFailures,
   summarizeOcrProviderError,
 } from "../services/ocr-provider-clients";
-import { AppError, DomainError, errorMessage } from "../errors";
+import { AppError, DomainError, errorCode, errorMessage } from "../errors";
+import { assertAiQuota, recordAiUsage, type AiContext } from "../services/ai/usage-meter";
 import { zPositiveFils } from "../../shared/validators/invoices";
 import { createInvoiceDraft } from "./invoices.routes";
 import { todayIso } from "../ledger/normalize";
@@ -217,11 +218,15 @@ function validateBulkOcrMime(imageData: string): void {
   }
 }
 
+const BULK_OCR_ANTHROPIC_MODEL = "claude-sonnet-4-6";
+const BULK_OCR_OPENAI_MODEL = "gpt-4o";
+
 async function runOCR(
   dataUrl: string,
   anthropic: Anthropic | null,
   openai: OpenAI | null,
-  signal: AbortSignal
+  signal: AbortSignal,
+  ctx: AiContext
 ): Promise<{
   merchant: string;
   date: string;
@@ -240,7 +245,7 @@ async function runOCR(
       const base64Data = match[2];
       const response = await anthropic.messages.create(
         {
-          model: "claude-sonnet-4-6",
+          model: BULK_OCR_ANTHROPIC_MODEL,
           max_tokens: 1000,
           messages: [
             {
@@ -257,6 +262,10 @@ async function runOCR(
         },
         { signal }
       );
+      await recordAiUsage(ctx, "anthropic", BULK_OCR_ANTHROPIC_MODEL, {
+        inputTokens: response?.usage?.input_tokens,
+        outputTokens: response?.usage?.output_tokens,
+      });
       const block = response.content[0];
       if (block.type !== "text") throw new Error("Unexpected Anthropic response type");
       rawText = block.text;
@@ -277,7 +286,7 @@ async function runOCR(
     try {
       const aiResponse = await openai.chat.completions.create(
         {
-          model: "gpt-4o",
+          model: BULK_OCR_OPENAI_MODEL,
           messages: [
             {
               role: "user",
@@ -292,6 +301,10 @@ async function runOCR(
         },
         { signal }
       );
+      await recordAiUsage(ctx, "openai", BULK_OCR_OPENAI_MODEL, {
+        inputTokens: aiResponse?.usage?.prompt_tokens,
+        outputTokens: aiResponse?.usage?.completion_tokens,
+      });
       const raw = aiResponse.choices[0]?.message?.content;
       if (!raw) throw new Error("Empty OpenAI response");
       rawText = raw;
@@ -382,6 +395,8 @@ router.post(
       success: boolean;
       receiptId?: string;
       error?: string;
+      code?: string;
+      status?: number;
     }> = [];
 
     for (const item of uploads) {
@@ -390,7 +405,13 @@ router.post(
         validateBulkOcrMime(item.imageData);
         let receipt = await waitForStep(storage.getCapturedReceipt(item.companyId, item.captureId));
         if (!receipt) {
-          const extracted = await waitForStep(runOCR(item.imageData, anthropic, openai, signal));
+          // Monthly AI cap: checked per company before each uncached provider call. A duplicate
+          // upload (cache hit above) never reaches here, so it stays free.
+          await waitForStep(assertAiQuota(item.companyId));
+          const ocrCtx: AiContext = { companyId: item.companyId, userId, task: "ocr" };
+          const extracted = await waitForStep(
+            runOCR(item.imageData, anthropic, openai, signal, ocrCtx)
+          );
           const receiptDate = extracted.date ? new Date(extracted.date) : new Date();
           // Resolve the company's own rate (fx.getRate via resolveReceiptRate). No rate: store base
           // 0 with a NULL source so the receipt reads as "rate never resolved", never its face value.
@@ -449,6 +470,17 @@ router.post(
       } catch (err: unknown) {
         if (signal.aborted) {
           return res.status(504).json({ ...ocrTimeoutBody, results });
+        }
+        if (errorCode(err) === "AI_QUOTA_EXCEEDED") {
+          results.push({
+            companyId: item.companyId,
+            filename: item.filename,
+            success: false,
+            error: errorMessage(err) || "Monthly AI usage limit reached for this company",
+            code: "AI_QUOTA_EXCEEDED",
+            status: 429,
+          });
+          continue;
         }
         results.push({
           companyId: item.companyId,

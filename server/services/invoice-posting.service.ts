@@ -25,6 +25,7 @@ import { todayDubai } from "@shared/accounting-date";
 import { type JournalLineKey, journalLine, journalMemo } from "@shared/journal-memo";
 import Decimal from "decimal.js";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { parseEInvoiceTransaction } from "../../shared/validators/sales-documents";
 import { db } from "../db";
 import {
   accounts,
@@ -2142,6 +2143,7 @@ export async function insertCreditNoteDocument(
       source: header.source,
       reverseCharge: original.reverseCharge,
       placeOfSupplyEmirate: original.placeOfSupplyEmirate,
+      einvoiceTransaction: parseEInvoiceTransaction(original.einvoiceTransaction),
       notes: args.reason ?? null,
       restock: args.restock ?? null,
     })

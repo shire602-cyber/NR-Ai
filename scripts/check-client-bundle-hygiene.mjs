@@ -32,9 +32,9 @@ for (const name of ["railway.json", "railway.toml"]) {
   }
 }
 
-if (railwaySettings?.shared?.healthcheckPath !== "/health/live") {
+if (railwaySettings?.shared?.healthcheckPath !== "/health/ready") {
   failures.push(
-    `${railwaySettingsPath} must record the health check as /health/live so the probe is independent of Redis and the database.`
+    `${railwaySettingsPath} must record the health check as /health/ready so a deploy whose database or Redis throttle store is down never takes traffic (T-233).`
   );
 }
 
