@@ -341,12 +341,8 @@ describe("T-244 provider error text never reaches customers", () => {
 describe("T-256 every AI route answers a provider failure with the generic 502", () => {
   const client = () => ({ chat: { completions: { create: openaiCreate } } });
   // The provider throws a 401 with key and billing text: it must never become our 401.
+  // categorize is not listed: since T-223 it degrades to a 200 fallback instead of failing.
   const providerRoutes: Array<[string, string, Record<string, unknown>]> = [
-    [
-      "categorize",
-      "/api/ai/categorize",
-      { companyId: COMPANY, description: "Staples", amount: 12, currency: "AED" },
-    ],
     ["detect-anomalies", "/api/ai/detect-anomalies", { companyId: COMPANY }],
     [
       "smart-suggest (account)",
@@ -377,10 +373,8 @@ describe("T-256 every AI route answers a provider failure with the generic 502",
       choices: [{ message: { content: "{ not json" } }],
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
     });
-    const res = await post(askApp(client()), "/api/ai/categorize", {
+    const res = await post(askApp(client()), "/api/ai/detect-anomalies", {
       companyId: COMPANY,
-      description: "Staples",
-      amount: 12,
     });
     expect(res.status).toBe(500);
     expect(JSON.parse(res.text)).toMatchObject({ code: "INTERNAL_ERROR" });
@@ -396,7 +390,7 @@ describe("T-256 every AI route answers a provider failure with the generic 502",
         costCapUsd: null,
       })
     );
-    const res = await post(askApp(client()), "/api/ai/detect-anomalies", { companyId: COMPANY });
+    const res = await post(askApp(client()), "/api/ai/reconcile", { companyId: COMPANY });
     expect(res.status).toBe(429);
     expect(JSON.parse(res.text)).toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
   });
