@@ -396,6 +396,59 @@ describe("T-254d failed attempts: audit, lockout notice, no oracle", () => {
   });
 });
 
+describe("T-280 a user without MFA has no codes to guess", () => {
+  const countRows = async (userId: string, where: string) =>
+    (
+      await h.sql(`SELECT count(*)::int AS n FROM audit_logs WHERE user_id = $1 AND ${where}`, [
+        userId,
+      ])
+    )[0].n as number;
+
+  it("[T-280] step-up: 6 calls all return 409 MFA_NOT_ENABLED, with no lockout, notification or audit flood", async () => {
+    const t = await h.createTenant({ name: "NoMfaStepUp" });
+    for (let i = 0; i < 6; i++) {
+      const r = await t.as.post("/api/auth/mfa/step-up", { code: "000000" });
+      expect(r.status, r.text).toBe(409);
+      expect(r.body.code).toBe("MFA_NOT_ENABLED");
+    }
+    expect(await countRows(t.user.id, `action = 'auth.lockout'`)).toBe(0);
+    expect(await countRows(t.user.id, `action = 'auth.mfa_challenge_failed'`)).toBe(0);
+    const notes = await h.sql(`SELECT title FROM notifications WHERE user_id = $1`, [t.user.id]);
+    expect(notes).toHaveLength(0);
+  });
+
+  it("[T-280] recovery-codes: 6 calls never lock out and send no mfaCodesLocked notification", async () => {
+    const t = await h.createTenant({ name: "NoMfaRecovery" });
+    for (let i = 0; i < 6; i++) {
+      const r = await t.as.post("/api/auth/mfa/recovery-codes", { code: "000000" });
+      expect(r.status, r.text).toBe(400);
+      expect(r.body.code).toBe("MFA_NOT_ENABLED");
+    }
+    expect(await countRows(t.user.id, `action = 'auth.lockout'`)).toBe(0);
+    const notes = await h.sql(`SELECT title FROM notifications WHERE user_id = $1`, [t.user.id]);
+    expect(notes.map((n) => n.title)).not.toContain(
+      notificationCopy("notification.mfaCodesLocked.title", "notification.mfaCodesLocked.message")
+        .title
+    );
+    expect(notes).toHaveLength(0);
+  });
+
+  it("[T-280] disable: a correct password without MFA 6 times never locks out", async () => {
+    const t = await h.createTenant({ name: "NoMfaDisable" });
+    for (let i = 0; i < 6; i++) {
+      const r = await t.as.post("/api/auth/mfa/disable", {
+        password: t.password,
+        code: "000000",
+      });
+      expect(r.status, r.text).toBe(400);
+      expect(r.body.code).toBe("MFA_NOT_ENABLED");
+    }
+    expect(await countRows(t.user.id, `action = 'auth.lockout'`)).toBe(0);
+    const notes = await h.sql(`SELECT title FROM notifications WHERE user_id = $1`, [t.user.id]);
+    expect(notes).toHaveLength(0);
+  });
+});
+
 describe("W5-E company MFA policy and step-up", () => {
   it("[R01-11] policy 'all' blocks an un-enrolled member on that company; the owner must enrol first", async () => {
     const owner = await h.createTenant({ name: "PolicyOwner" });

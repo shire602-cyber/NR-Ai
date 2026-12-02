@@ -1547,6 +1547,10 @@ export function registerAuthRoutes(app: Express): void {
       }
       const verdict = await verifySecondFactor(user.id, code);
       if (!verdict.ok) {
+        // No MFA, no codes to guess: do not count it toward the lockout or send "wrong codes" copy.
+        if (verdict.code === "MFA_NOT_ENABLED") {
+          return res.status(400).json({ message: "That code is not valid", code: verdict.code });
+        }
         const after = await mfaLockout.recordFailure(key);
         await auditSecurityEvent(req, "auth.mfa_challenge_failed", user.id, {
           reason: verdict.code,
@@ -1586,6 +1590,10 @@ export function registerAuthRoutes(app: Express): void {
       }
       const verdict = await verifySecondFactor(req.user!.id, code);
       if (!verdict.ok) {
+        // No MFA, no codes to guess: do not count it toward the lockout or send "wrong codes" copy.
+        if (verdict.code === "MFA_NOT_ENABLED") {
+          return res.status(400).json({ message: "That code is not valid", code: verdict.code });
+        }
         const after = await mfaLockout.recordFailure(key);
         await auditSecurityEvent(req, "auth.mfa_challenge_failed", req.user!.id, {
           reason: verdict.code,
@@ -1627,17 +1635,20 @@ export function registerAuthRoutes(app: Express): void {
       }
       const verdict = await verifySecondFactor(req.user!.id, code);
       if (!verdict.ok) {
-        // A user without MFA has no codes to guess: no lockout budget, no "wrong codes" email.
-        const after =
-          verdict.code === "MFA_NOT_ENABLED" ? null : await mfaLockout.recordFailure(key);
+        // A user without MFA has no codes to guess: no lockout budget, no "wrong codes" email,
+        // and no audit row (verifySecondFactor returns before comparing anything, and a looping
+        // caller would otherwise flood audit_logs).
+        if (verdict.code === "MFA_NOT_ENABLED") {
+          return res.status(409).json({ message: "That code is not valid", code: verdict.code });
+        }
+        const after = await mfaLockout.recordFailure(key);
         await auditSecurityEvent(req, "auth.mfa_challenge_failed", req.user!.id, {
           reason: verdict.code,
-          failures: after?.failures,
+          failures: after.failures,
           stepUp: true,
         });
-        if (after?.lockedNow) await onLockout(req, req.user!.email, req.user, after, "mfa");
-        const status = verdict.code === "MFA_NOT_ENABLED" ? 409 : 400;
-        return res.status(status).json({ message: "That code is not valid", code: verdict.code });
+        if (after.lockedNow) await onLockout(req, req.user!.email, req.user, after, "mfa");
+        return res.status(400).json({ message: "That code is not valid", code: verdict.code });
       }
       await mfaLockout.reset(key);
       const user = (await storage.getUser(req.user!.id))!;
