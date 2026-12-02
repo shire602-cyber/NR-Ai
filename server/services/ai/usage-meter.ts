@@ -70,6 +70,8 @@ export interface UsageStore {
    * belongs to, one entry per membership.
    */
   listCompanyLimitsForUser?(userId: string): Promise<Array<UsageLimits | null>>;
+  /** T-265: ids of the companies the user belongs to (same rule as getCompaniesByUserId). */
+  listCompanyIdsForUser?(userId: string): Promise<string[]>;
 }
 
 // ---- errors -------------------------------------------------------------------
@@ -232,25 +234,31 @@ function pgStore(): UsageStore {
       );
       return { tokens: Number(r.rows[0]?.tokens ?? 0), costUsd: Number(r.rows[0]?.cost ?? 0) };
     },
+    // Membership is exactly getCompaniesByUserId (direct and in-force firm-grant memberships,
+    // no portal users, no deleted companies), so the AI cap follows the same access rule.
+    async listCompanyIdsForUser(userId) {
+      const { storage } = await import("../../storage");
+      return (await storage.getCompaniesByUserId(userId)).map((c) => c.id);
+    },
     async listCompanyLimitsForUser(userId) {
+      const ids = await this.listCompanyIdsForUser!(userId);
+      if (ids.length === 0) return [];
       const pool = await getPool();
       const r = await pool.query(
-        `SELECT l.monthly_token_cap, l.monthly_cost_cap_usd
-           FROM company_users cu
-           LEFT JOIN ai_usage_limits l ON l.company_id = cu.company_id
-          WHERE cu.user_id = $1`,
-        [userId]
+        `SELECT company_id, monthly_token_cap, monthly_cost_cap_usd
+           FROM ai_usage_limits WHERE company_id = ANY($1::uuid[])`,
+        [ids]
       );
-      return r.rows.map((row) =>
-        row.monthly_token_cap === null && row.monthly_cost_cap_usd === null
-          ? null
-          : {
-              monthlyTokenCap:
-                row.monthly_token_cap === null ? null : Number(row.monthly_token_cap),
-              monthlyCostCapUsd:
-                row.monthly_cost_cap_usd === null ? null : Number(row.monthly_cost_cap_usd),
-            }
-      );
+      const byCompany = new Map<string, UsageLimits>();
+      for (const row of r.rows) {
+        if (row.monthly_token_cap === null && row.monthly_cost_cap_usd === null) continue;
+        byCompany.set(String(row.company_id), {
+          monthlyTokenCap: row.monthly_token_cap === null ? null : Number(row.monthly_token_cap),
+          monthlyCostCapUsd:
+            row.monthly_cost_cap_usd === null ? null : Number(row.monthly_cost_cap_usd),
+        });
+      }
+      return ids.map((id) => byCompany.get(id) ?? null);
     },
     async getLimits(companyId) {
       const pool = await getPool();
@@ -278,6 +286,9 @@ const noopStore: UsageStore = {
     return null;
   },
 };
+
+/** Exported so tests/db can exercise the real Postgres store. */
+export { pgStore as createPgUsageStore };
 
 function getStore(): UsageStore {
   // Unit tests run without the metering tables; they opt in with setUsageStore().
@@ -359,6 +370,18 @@ export async function assertAiQuota(
   userId?: string | null
 ): Promise<void> {
   if (!companyId && !userId) return;
+  if (!companyId) {
+    // T-265: company-less use is refused while any of the user's companies is over its cap,
+    // so it cannot be used to get around a company budget.
+    let ids: string[] = [];
+    try {
+      const s = getStore();
+      ids = s.listCompanyIdsForUser ? await s.listCompanyIdsForUser(userId as string) : [];
+    } catch (err) {
+      log.warn({ err: (err as Error).message }, "Could not read user companies; skipping check");
+    }
+    for (const id of ids) await assertAiQuota(id);
+  }
   const limits = companyId
     ? await resolveLimits(companyId)
     : await resolveUserLimits(userId as string);
