@@ -78,7 +78,7 @@ function stripAllowedLatin(text: string): string {
   return text
     .replace(/https?:\/\/\S+/g, "")
     .replace(/\S+@\S+/g, "")
-    .replace(/Al Noor Trading LLC|Desert Rose Catering|Business Bay, Dubai|Muhasib\.ai/g, "")
+    .replace(/Al Noor Trading LLC|Desert Rose Catering|Business Bay, Dubai|Ticked/g, "")
     .replace(/INV-\d{4}-\d+|QT-\d{4}-\d+/g, "")
     .replace(/\bAED\b/g, "");
 }
@@ -118,8 +118,8 @@ describe("layout and formatters", () => {
       expect(html).toContain("background:#0B6A4A");
       expect(html).toContain("color:#14241E");
       expect(html).toContain(lang === "ar" ? "'Noto Sans Arabic'" : "'Geist'");
-      expect(html).toContain("<bdi>Muhasib.ai</bdi>");
-      expect(renderEmailText(content, lang)).toContain("Muhasib.ai");
+      expect(html).toContain("<bdi>Ticked</bdi>");
+      expect(renderEmailText(content, lang)).toContain("Ticked");
     }
   );
 
@@ -477,7 +477,7 @@ describe("password reset", () => {
   const e = buildPasswordResetEmail("https://app.muhasib.example/reset-password?token=abc");
   it("is bilingual with the link printed once under the button and in the text part", () => {
     expectShell(e, "bilingual");
-    expect(e.subject).toBe("Reset your Muhasib.ai password | إعادة تعيين كلمة مرور Muhasib.ai");
+    expect(e.subject).toBe("Reset your Ticked password | إعادة تعيين كلمة مرور Ticked");
     expect(e.text).toContain("reset-password?token=abc");
     expect(e.html).toContain("إعادة تعيين كلمة المرور");
   });
@@ -492,7 +492,7 @@ describe("footers are consistent", () => {
       expect(html).toMatch(new RegExp(`<p [^>]*overflow-wrap:anywhere[^>]*>[^\\n]*${value}`));
     }
   });
-  it("every customer template carries the automated note and the Muhasib.ai line", () => {
+  it("every customer template carries the automated note and the Ticked line", () => {
     const all = [
       buildInvoiceEmail(invoice, company, undefined, { language: "en" }),
       buildReminderEmail({
@@ -523,7 +523,7 @@ describe("footers are consistent", () => {
     for (const e of all) {
       expect(e.html).toContain("This is an automated message from <bdi>Al Noor Trading LLC</bdi>.");
       expect(e.html).toContain("Questions? Write to <bdi>billing@alnoor.example</bdi>.");
-      expect(e.html).toContain("Sent with <bdi>Muhasib.ai</bdi>");
+      expect(e.html).toContain("Sent with <bdi>Ticked</bdi>");
       expect(e.text).toContain("This is an automated message from Al Noor Trading LLC.");
     }
   });

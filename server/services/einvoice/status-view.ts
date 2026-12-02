@@ -14,7 +14,8 @@ import {
 } from "../../../shared/schema";
 import { storage } from "../../storage";
 import { validateForEInvoicing } from "../einvoice.service";
-import { canRemediateCashSaleBuyer } from "./applicability";
+import { canEditEInvoiceTransaction, canRemediateCashSaleBuyer } from "./applicability";
+import { parseEInvoiceTransaction } from "../../../shared/validators/sales-documents";
 import { loadEInvoiceContext } from "./context";
 import {
   documentProviderEnvironment,
@@ -363,6 +364,8 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
       ? { buyerType: invoice.buyerType }
       : null,
     contactId: invoice.einvoiceBuyerContactId ?? invoice.contactId ?? null,
+    transaction: parseEInvoiceTransaction(invoice.einvoiceTransaction),
+    transactionEditable: applicable && canEditEInvoiceTransaction(invoice, doc),
     rejection: failed
       ? {
           environment: rejectionEnvironment,

@@ -352,7 +352,7 @@ export function registerPortalPublicRoutes(app: Express) {
       if (created) {
         const company = await storage.getCompany(companyId);
         const built = buildPortalCodeEmail({
-          companyName: company?.name ?? "Muhasib.ai",
+          companyName: company?.name ?? "Ticked",
           code: created.code,
           language: resolveEmailLanguage(null, created.contact.preferredLanguage),
         });
@@ -408,7 +408,7 @@ export function registerPortalPublicRoutes(app: Express) {
       customerNameAr: ctx.contact.nameAr ?? null,
       contactPerson: ctx.contact.contactPerson || null,
       companyId: ctx.companyId,
-      companyName: company?.name || "Muhasib.ai",
+      companyName: company?.name || "Ticked",
       companyLogo: company?.logoUrl || null,
       preferredLanguage: ctx.contact.preferredLanguage ?? null,
       companyLocale: company?.locale === "ar" ? "ar" : "en",

@@ -323,7 +323,7 @@ const TRN_PATTERN = /^\d{15}$/;
  * X6a (beat item 6): input VAT recovered on a purchase whose supplier has no valid TRN. Art. 55
  * of the VAT Law only allows recovery against a tax invoice, which carries the supplier's TRN, so
  * the return lists these for review (a warning: the user may hold a valid tax invoice and only
- * the TRN field is missing in Muhasib).
+ * the TRN field is missing in Ticked).
  */
 export function inputVatWithoutSupplierTrn(contributions: VatContribution[]): VatIssue[] {
   const seen = new Set<string>();

@@ -1,6 +1,6 @@
 {
-  "name": "Muhasib.ai - Smart Accounting",
-  "short_name": "Muhasib",
+  "name": "Ticked - Smart Accounting",
+  "short_name": "Ticked",
   "description": "AI-powered accounting software for UAE businesses",
   "start_url": "/dashboard",
   "display": "standalone",

@@ -1,6 +1,7 @@
 import { useTranslation, formatMessage } from "@/lib/i18n";
 import { getAuthHeaders } from "@/lib/auth";
 import { apiUrl } from "@/lib/api";
+import { failedDownloadMessage } from "@/lib/validation-messages";
 
 // ─── Row types (snake_case, as the payroll API returns them) ─────────────────
 
@@ -121,14 +122,7 @@ export function dayOnly(value: string | null | undefined): string {
 export async function downloadFile(path: string, fallbackName: string): Promise<void> {
   const response = await fetch(apiUrl(path), { headers: getAuthHeaders(), credentials: "include" });
   if (!response.ok) {
-    let message = response.statusText;
-    try {
-      const body = await response.json();
-      message = body?.message ?? message;
-    } catch {
-      // not JSON
-    }
-    throw new Error(message);
+    throw new Error(await failedDownloadMessage(response));
   }
   const blob = await response.blob();
   const match = response.headers.get("Content-Disposition")?.match(/filename="(.+)"/);

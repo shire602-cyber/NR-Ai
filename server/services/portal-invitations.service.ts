@@ -193,7 +193,7 @@ export function inviteSenderName(company: Pick<Company, "name" | "legalName">): 
     .trim()
     .slice(0, 60)
     .trim();
-  return clean || "Muhasib.ai";
+  return clean || "Ticked";
 }
 
 function deliveryFailed(): DomainError {

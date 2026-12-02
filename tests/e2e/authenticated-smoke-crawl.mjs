@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-/* Muhasib.ai authenticated production route crawl.
+/* Ticked authenticated production route crawl.
  *
  * Uses an existing smoke user and does not create accounting records. This is
  * intended for production or staging checks after the read-only smoke script

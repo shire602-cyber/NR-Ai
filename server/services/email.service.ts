@@ -69,6 +69,8 @@ export interface SendEmailResult {
   /** Outbox row id. */
   id?: string;
   status: EmailOutboxStatus | "not_queued";
+  /** True when an existing outbox row was returned for the idempotency key (nothing was created). */
+  duplicate?: boolean;
   provider?: string;
   error?: string;
 }
@@ -121,7 +123,7 @@ function wrapPlainTextInHtml(body: string, fromName?: string): string {
     {
       heading: { en: "", ar: "" },
       paragraphs: { en: [escapeHtml(body).replace(/\n/g, "<br>")], ar: [] },
-      brandName: fromName || "Muhasib.ai",
+      brandName: fromName || "Ticked",
       footer: undefined,
     },
     "en"
@@ -146,6 +148,7 @@ function fromOutbox(r: OutboxResult): SendEmailResult {
     queued: true,
     id: r.id,
     status: r.status,
+    ...(r.duplicate ? { duplicate: true } : {}),
     ...(r.provider ? { provider: r.provider } : {}),
     ...(r.error ? { error: r.error } : {}),
   };
@@ -320,8 +323,8 @@ export async function sendWelcomeEmail(
 ): Promise<SendEmailResult> {
   const html = renderBilingualEmail(
     {
-      brandName: "Welcome to Muhasib.ai",
-      footer: "Muhasib.ai — Smart Accounting for UAE Businesses",
+      brandName: "Welcome to Ticked",
+      footer: "Ticked — Smart Accounting for UAE Businesses",
       heading: { en: `Dear ${name},`, ar: `عزيزنا ${name}،` },
       paragraphs: {
         en: [
@@ -337,7 +340,7 @@ export async function sendWelcomeEmail(
     },
     "bilingual"
   );
-  return sendOrThrow(to, "Welcome to Muhasib.ai", "Welcome to Muhasib.ai", {
+  return sendOrThrow(to, "Welcome to Ticked", "Welcome to Ticked", {
     html,
     category: "welcome",
   });

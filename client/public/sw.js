@@ -133,7 +133,7 @@ self.addEventListener("push", (event) => {
     payload = event.data.json();
   } catch {
     payload = {
-      title: "Muhasib.ai",
+      title: "Ticked",
       body: event.data.text(),
     };
   }
@@ -152,7 +152,7 @@ self.addEventListener("push", (event) => {
     ],
   };
 
-  event.waitUntil(self.registration.showNotification(payload.title || "Muhasib.ai", options));
+  event.waitUntil(self.registration.showNotification(payload.title || "Ticked", options));
 });
 
 // Notification click handler

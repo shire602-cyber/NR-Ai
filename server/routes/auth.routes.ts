@@ -665,7 +665,7 @@ export function registerAuthRoutes(app: Express): void {
           void sendEmail(
             existingUser.email,
             "Someone tried to create an account with your email",
-            "Someone tried to register a new Muhasib account with this email address. You already have an account: sign in, or use 'Forgot password' if you cannot.",
+            "Someone tried to register a new Ticked account with this email address. You already have an account: sign in, or use 'Forgot password' if you cannot.",
             { category: "security", sensitive: true }
           ).catch(() => undefined);
         }
@@ -1162,7 +1162,7 @@ export function registerAuthRoutes(app: Express): void {
       const genericResponse = {
         message: emailDelivery
           ? "If that email is registered, a reset link has been sent."
-          : "If an account exists, we'll email a reset link once email delivery is set up. Contact support@muhasib.ai for help.",
+          : "If an account exists, we'll email a reset link once email delivery is set up. Contact support@ticked.ae for help.",
         emailDelivery: emailDelivery ? ("available" as const) : ("unavailable" as const),
       };
 
@@ -1301,7 +1301,12 @@ export function registerAuthRoutes(app: Express): void {
         !isPlaceholderPasswordHash(user.passwordHash) &&
         (await bcrypt.compare(currentPassword, user.passwordHash));
       if (!ok) {
-        await changePasswordLockout.recordFailure(key);
+        const after = await changePasswordLockout.recordFailure(key);
+        await auditSecurityEvent(req, "auth.password_change_failed", user.id, {
+          reason: "CURRENT_PASSWORD_INVALID",
+          failures: after.failures,
+        });
+        if (after.lockedNow) await onLockout(req, user.email, user, after);
         return res
           .status(400)
           .json({ message: "Current password is incorrect", code: "CURRENT_PASSWORD_INVALID" });
@@ -1627,6 +1632,7 @@ export function registerAuthRoutes(app: Express): void {
           verdict.code === "MFA_NOT_ENABLED" ? null : await mfaLockout.recordFailure(key);
         await auditSecurityEvent(req, "auth.mfa_challenge_failed", req.user!.id, {
           reason: verdict.code,
+          failures: after.failures,
           stepUp: true,
         });
         if (after?.lockedNow) await onLockout(req, req.user!.email, req.user, after, "mfa");

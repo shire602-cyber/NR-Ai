@@ -1,4 +1,4 @@
-/* Muhasib.ai full-application browser E2E.
+/* Ticked full-application browser E2E.
  *
  * Drives the running app in headless Chromium as a firm-owner admin:
  *   1. registers a fresh account and completes express onboarding

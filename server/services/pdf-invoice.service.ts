@@ -550,7 +550,7 @@ async function generateNraInvoicePDF(invoice: Invoice, lines: InvoiceLine[]): Pr
           Title: `Invoice ${invoice.number}`,
           Author: "Najma Al Raeda Accounting Services",
           Subject: "Invoice",
-          Creator: "Muhasib.ai",
+          Creator: "Ticked",
         },
       });
 

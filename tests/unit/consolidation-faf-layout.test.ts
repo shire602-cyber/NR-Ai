@@ -246,7 +246,7 @@ describe("FAF text layout", () => {
       periodStart: "01/01/2026",
       periodEnd: "31/03/2026",
       fafCreationDate: "01/04/2026",
-      productVersion: "Muhasib.ai",
+      productVersion: "Ticked",
       fafVersion: "FAFv1.0.0",
     },
     purchases: [

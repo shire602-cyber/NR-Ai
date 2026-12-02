@@ -2,7 +2,7 @@
  * X6d: "Ask Najma Al Raeda" handoff. Opens a dialog that shows exactly what will be sent (topic,
  * period and key figures), lets the customer add a note, and stores the request in-app through
  * POST /api/companies/:id/najma-handoff. No email provider is connected for this, so the success
- * state says the request is saved in Muhasib and shows the firm contact (Sara, support@muhasib.ai).
+ * state says the request is saved in Ticked and shows the firm contact (Sara, support@ticked.ae).
  */
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -34,7 +34,7 @@ interface HandoffResult {
   contact: { name: string; email: string };
 }
 
-export const NAJMA_SUPPORT_EMAIL = "support@muhasib.ai";
+export const NAJMA_SUPPORT_EMAIL = "support@ticked.ae";
 
 export function AskNajmaButton({
   companyId,

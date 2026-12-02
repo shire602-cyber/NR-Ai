@@ -170,6 +170,32 @@ describe("T-252 API key follows its creator's membership", () => {
     expect((await keyRow(key.id)).revoked_at).not.toBeNull();
   });
 
+  it("(e2) an assignment row with firm_id set (NR firm) keeps the key, then loses it when unassigned", async () => {
+    const NR_FIRM_ID = "00000000-0000-4000-8000-000000000001";
+    const staff = await h.createTenant({ name: "NrStaff2", firmRole: "firm_admin" });
+    const client = await h.createSecondTenant({ companyColumns: { company_type: "client" } });
+    await h.sql(
+      "INSERT INTO firm_staff_assignments (user_id, company_id, role, firm_id) VALUES ($1, $2, 'accountant', $3)",
+      [staff.user.id, client.company.id, NR_FIRM_ID]
+    );
+    const [asg] = await h.sql<{ firm_id: string | null }>(
+      "SELECT firm_id FROM firm_staff_assignments WHERE user_id = $1 AND company_id = $2",
+      [staff.user.id, client.company.id]
+    );
+    expect(asg.firm_id).toBe(NR_FIRM_ID);
+    const key = await insertKey(client.company.id, staff.user.id);
+
+    expect((await h.anon.get("/api/v1/accounts", withKey(key.key))).status).toBe(200);
+    expect((await keyRow(key.id)).revoked_at).toBeNull();
+
+    await h.sql("DELETE FROM firm_staff_assignments WHERE user_id = $1 AND company_id = $2", [
+      staff.user.id,
+      client.company.id,
+    ]);
+    expect((await h.anon.get("/api/v1/accounts", withKey(key.key))).status).toBe(401);
+    expect((await keyRow(key.id)).revoked_at).not.toBeNull();
+  });
+
   it("(f) an NR firm_owner who also has a company_users row keeps the key when demoted to bookkeeper", async () => {
     const staff = await h.createTenant({ name: "NrOwner", firmRole: "firm_owner" });
     const client = await h.createSecondTenant({ companyColumns: { company_type: "client" } });

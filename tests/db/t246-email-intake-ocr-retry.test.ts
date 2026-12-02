@@ -77,7 +77,10 @@ const messageStatus = (companyId: string, providerMessageId: string) =>
   h
     .sql<{
       status: string;
-    }>("SELECT status FROM email_intake_messages WHERE company_id = $1 AND provider_message_id = $2", [companyId, providerMessageId])
+    }>(
+      "SELECT status FROM email_intake_messages WHERE company_id = $1 AND provider_message_id = $2",
+      [companyId, providerMessageId]
+    )
     .then((r) => r[0]?.status);
 
 describe("[T-246] email intake retries failed OCR", () => {
@@ -166,5 +169,63 @@ describe("[T-246] email intake retries failed OCR", () => {
     expect(second.messagesIngested).toBe(1);
     expect(await docs(t.company.id)).toHaveLength(1);
     expect(await messageStatus(t.company.id, "T246d-m2")).toBe("done");
+  });
+
+  it("(e) [T-260] a pending document older than 24h is reused and processed on re-send", async () => {
+    const { ingestRawMessages } =
+      (await import("../../server/services/email-intake-poller.service")) as Svc;
+    const { t, refs, msg } = await setup("T260e");
+    const file = att("stale.pdf", "stale pending bytes");
+    const quota = {
+      ...okDeps,
+      extract: async () => {
+        const { AiQuotaExceededError } = await import("../../server/services/ai/usage-meter");
+        throw new AiQuotaExceededError("cap", {
+          tokens: 1,
+          costUsd: 1,
+          tokenCap: 1,
+          costCapUsd: 1,
+        });
+      },
+    };
+    await ingestRawMessages({ raw: [msg("m1", [file])], refs, deps: quota });
+    const [before] = await docs(t.company.id);
+    expect(before.ocr_status).toBe("pending");
+    await h.sql(
+      "UPDATE email_intake_documents SET created_at = now() - interval '25 hours' WHERE id = $1",
+      [before.id]
+    );
+
+    const second = await ingestRawMessages({ raw: [msg("m2", [file])], refs, deps: okDeps });
+    expect(second.duplicatesSkipped).toBe(0);
+    expect(second.receiptsCreated).toBe(1);
+    const after = await docs(t.company.id);
+    expect(after).toHaveLength(1);
+    expect(after[0].id).toBe(before.id);
+    expect(after[0].ocr_status).not.toBe("pending");
+  });
+
+  it("(f) [T-260] a pending document younger than 24h still dedupes", async () => {
+    const { ingestRawMessages } =
+      (await import("../../server/services/email-intake-poller.service")) as Svc;
+    const { t, refs, msg } = await setup("T260f");
+    const file = att("fresh.pdf", "fresh pending bytes");
+    const quota = {
+      ...okDeps,
+      extract: async () => {
+        const { AiQuotaExceededError } = await import("../../server/services/ai/usage-meter");
+        throw new AiQuotaExceededError("cap", {
+          tokens: 1,
+          costUsd: 1,
+          tokenCap: 1,
+          costCapUsd: 1,
+        });
+      },
+    };
+    await ingestRawMessages({ raw: [msg("m1", [file])], refs, deps: quota });
+    const second = await ingestRawMessages({ raw: [msg("m2", [file])], refs, deps: okDeps });
+    expect(second.duplicatesSkipped).toBe(1);
+    expect(second.receiptsCreated).toBe(0);
+    expect((await docs(t.company.id)).map((d) => d.ocr_status)).toEqual(["pending"]);
   });
 });
