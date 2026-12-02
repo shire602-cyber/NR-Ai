@@ -241,6 +241,27 @@ describe("T-249 MFA code guessing lockout on session-authenticated routes", () =
     expect(locked.headers.get("retry-after")).toBeTruthy();
   });
 
+  it("[T-279] disable: a wrong-password lockout is audited with surface change-password and notifies about password checks", async () => {
+    const t = await h.createTenant({ name: "MfaDisLockSurface" });
+    await enrol(t, Date.now());
+    for (let i = 0; i < 5; i++) {
+      const bad = await t.as.post("/api/auth/mfa/disable", {
+        password: "wrong-password",
+        code: "000000",
+      });
+      expect(bad.status, bad.text).toBe(400);
+    }
+    const audit = await h.sql(
+      `SELECT details FROM audit_logs WHERE user_id = $1 AND action = 'auth.lockout'`,
+      [t.user.id]
+    );
+    expect(audit).toHaveLength(1);
+    expect(JSON.parse(audit[0].details)).toMatchObject({ surface: "change-password" });
+    const notes = await h.sql(`SELECT title FROM notifications WHERE user_id = $1`, [t.user.id]);
+    expect(notes.map((n) => n.title)).toContain("Password checks temporarily paused");
+    expect(notes.map((n) => n.title)).not.toContain("Sign-in temporarily locked");
+  });
+
   it("[T-255] disable and recovery-codes failures write auth.mfa_challenge_failed", async () => {
     const t = await h.createTenant({ name: "MfaFailAudit" });
     await enrol(t, Date.now());
@@ -301,7 +322,10 @@ describe("T-254d failed attempts: audit, lockout notice, no oracle", () => {
     );
     expect(notes).toHaveLength(1);
     expect(notes[0].title).toBe(
-      notificationCopy("notification.signInLocked.title", "notification.signInLocked.message").title
+      notificationCopy(
+        "notification.passwordCheckLocked.title",
+        "notification.passwordCheckLocked.message"
+      ).title
     );
     const locked = await wrong();
     expect(locked.status).toBe(429);
