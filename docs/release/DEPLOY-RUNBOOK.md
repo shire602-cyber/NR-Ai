@@ -1,4 +1,4 @@
-# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0172)
+# Deploy runbook: integration branch `claude/eloquent-maxwell-kjxxjc` to `main` (migrations 0089 through 0173)
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
@@ -6,8 +6,8 @@ For the Vercel production deployment, follow the [Vercel and UAE PostgreSQL runb
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
-head on the integration branch is 0172 (`0172_ai_gl_queue_claimed_at`, 172 journal entries in total; number 0163 is unused).
-The first production deploy applies 84 journal entries (0089 through 0172) that rewrite some production data
+head on the integration branch is 0173 (`0173_einvoice_transaction_details`, 173 journal entries in total; number 0163 is unused).
+The first production deploy applies 85 journal entries (0089 through 0173) that rewrite some production data
 (users, roles, FX rates, bank GL links and reconciliation rules, portal tokens, audit chain, subscriptions). Production
 deploy is still gated on sections 1 to 3 being complete and signed off. Doc-derived or external items
 (A-Cube, email, Stripe, WPS, GPSSA, FAF) are listed in section 9 and stay off until proven.
@@ -20,7 +20,7 @@ owner; Platform means whoever runs the Railway project. Sections 1 to 9 below ho
 Ready to verify (Platform unless stated):
 
 - [ ] Verified backup taken and restored to a scratch database: [section 1](#1-pre-deploy-verified-backup), [BACKUP_RESTORE_DRILL.md](../BACKUP_RESTORE_DRILL.md).
-- [ ] Migration rehearsal (0089 through 0172) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
+- [ ] Migration rehearsal (0089 through 0173) passed on a restored snapshot and the findings are signed off by the Owner: [section 2](#2-migration-rehearsal-on-a-restored-production-snapshot), [MIGRATION-REHEARSAL.md](MIGRATION-REHEARSAL.md).
 - [ ] Production env set: [section 3](#3-environment-to-set-on-railway-before-the-deploy) (`TRUST_PROXY_HOPS`, `RBAC_ENFORCE=enforce`, `AUTO_MIGRATE_ON_BOOT=false`, `TOKEN_ENCRYPTION_KEY`, Redis, `FRONTEND_URL`, durable storage with `STORAGE_STRICT=true`). With PR #324 a missing `FRONTEND_URL`, or no Redis (`REDIS_URL`, or `UPSTASH_REDIS_REST_URL` plus `UPSTASH_REDIS_REST_TOKEN`), stops production boot (`server/config/env.ts`, `validateEnv`); a missing `AUTH_PUBLIC_URL` only logs a warning, but set it too.
 - [ ] Feature variables for unproven items (`EINVOICE_PROVIDER`, `ACUBE_*`, Stripe, email) are unset: section 9.
 - [ ] Release phase runs `node dist/migrate.js`: check Settings > Deploy against `deploy/railway-service-settings.json`.
@@ -365,6 +365,15 @@ UPDATE ai_gl_queue
 Do not set `accepted` or `rejected` by hand and do not delete journal entries: the normal accept, correct, reject and
 autopilot paths adopt any draft the dead worker already created.
 
+#### E-invoice transaction details (0173)
+
+`0173_einvoice_transaction_details` adds the nullable `invoices.einvoice_transaction` jsonb (catalog-only: no default, no
+backfill, no rewrite, no row changes). It holds the free trade zone and disclosed agent flags and their Beneficiary and
+Principal IDs, set through `PUT /api/invoices/:id/einvoice/transaction` before the e-invoice is queued. A NULL column
+means no transaction flags, so every existing invoice generates the same XML as before. `ADD COLUMN IF NOT EXISTS` makes a
+second run a no-op. Post-migrate check: `SELECT count(*) FROM invoices WHERE einvoice_transaction IS NOT NULL;` is 0 right
+after the migration. Rehearsal status: not yet rehearsed on a restored snapshot; the Owner rehearsal in section 2 must cover it.
+
 #### Skipped `uq_employees_*` unique indexes (0118)
 
 Migration `0118_x4_payroll.sql` can skip a partial unique index when it finds duplicate
@@ -436,7 +445,7 @@ before signing off. The earlier production-like run and its findings are in
 
 | Variable                                                                | Value / reason                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TOKEN_ENCRYPTION_KEY`                                                  | Random 32+ byte secret, **separate from `SESSION_SECRET`**. The secret vault falls back to `SESSION_SECRET` when unset (`server/services/secret-vault.ts`); set it before any secrets are stored, because rotating it later makes stored secrets unreadable.                                                                                                                                                         |
+| `TOKEN_ENCRYPTION_KEY`                                                  | Random 32+ byte secret, **separate from `SESSION_SECRET`**. See "First-time TOKEN_ENCRYPTION_KEY setup" below. If unset, production boots with a warning and the vault uses `SESSION_SECRET`.                                                                                                                                                                                                                        |
 | `TRUST_PROXY_HOPS`                                                      | Number of proxies in front of the app (Railway: normally `1`). Needed for `req.ip` and per-IP rate limits; the server warns in production when unset and refuses `true`.                                                                                                                                                                                                                                             |
 | `RBAC_ENFORCE`                                                          | `enforce` (default). Do not start on `report`: it reopens the audited R01-02 role hole. Keep `report` only as the rollback in section 7.                                                                                                                                                                                                                                                                             |
 | `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`, or `REDIS_URL` | Required on every production instance. Prefer the HTTPS REST URL and writable token (Upstash-compatible). Railway can use the TCP Redis URL (`redis://` or `rediss://`, for example `${{ Redis.REDIS_URL }}`). Missing configuration blocks startup. A Redis outage causes throttled requests to fail closed. Memory fallback is available only in development and test.                                             |
@@ -447,6 +456,45 @@ before signing off. The earlier production-like run and its findings are in
 | `AUTO_MIGRATE_ON_BOOT`                                                  | Keep `false` and run `node dist/migrate.js` in the release phase.                                                                                                                                                                                                                                                                                                                                                    |
 | `BACKGROUND_JOBS_ENABLED`                                               | Unset (on) in production. Only the exact value `false` stops the cron scheduler and the outbox pollers. Staging sets it to `false` (with Serverless enabled in the staging dashboard) so the service can sleep when idle; the first request after sleeping takes a few seconds. HTTP serving is unaffected.                                                                                                          |
 | Commit SHA on `/api/version`                                            | See below.                                                                                                                                                                                                                                                                                                                                                                                                           |
+
+**First-time TOKEN_ENCRYPTION_KEY setup.** Generate a key with
+`node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"` and set it as
+`TOKEN_ENCRYPTION_KEY` in the Railway service variables, then redeploy. Until it is set, production
+boot logs a `TOKEN_ENCRYPTION_KEY is unset` warning and `/health` (authenticated detail) reports
+`checks.tokenEncryptionKeyConfigured: false`; the vault encrypts with a key derived from
+`SESSION_SECRET`. Existing ciphertext: after the key is set, the vault still decrypts values written
+with the `SESSION_SECRET` fallback (same cipher, tried second), and new writes use the new key.
+Old ciphertext is **not** re-encrypted automatically (values already prefixed `enc:v1:` are kept as
+they are, and MFA TOTP secrets, webhook secrets, backup snapshots and e-invoice credentials are written
+once). After the key is set, run the re-encrypt script inside the deployed environment (for example
+`railway run npx tsx scripts/ops/reencrypt-vault.ts`) so it sees the same variables as the app. It is
+read-only by default: it prints the database host and name and which keys are present (booleans
+only), then counts. Run that dry run first and check the mix looks right (some `reencrypted`, and
+`failed=0`), then repeat with `--apply`. `--apply` is refused when neither
+`TOKEN_ENCRYPTION_KEY_PREVIOUS` nor `SESSION_SECRET` is present, or when the dry run shows
+`alreadyPrimary=0` with `failed>0` (a likely wrong key). It refuses to run unless the key is set,
+rewrites only values that the previous or `SESSION_SECRET` key opens (never plaintext, one short
+guarded transaction per row; a row changed meanwhile counts as `conflict`), covers
+`users.mfa_secret_enc`/`mfa_pending_secret_enc`, `webhook_endpoints.secret`,
+`ecommerce_integrations` tokens and `backups.data_snapshot`, and exits 1 on any `failed` or
+`conflict`. Re-run `--apply` until it reports `reencrypted=0`, `conflict=0` and `failed=0`; only then
+is `SESSION_SECRET` rotation safe. The `SESSION_SECRET` fallback stays accepted while
+`TOKEN_ENCRYPTION_KEY` is set; removing it is a later step after the script has run in production. If
+the first `--apply` is refused because one value is undecryptable and `alreadyPrimary=0`, find the
+table and column from the per-column counts, repair or null that single value (the script fails
+closed), and re-run. E-invoice company
+credentials live in env variables or mounted files, not the database: re-seal them offline with
+`sealCompanyCredentials` after any key change.
+
+**Rotating TOKEN_ENCRYPTION_KEY.** (1) Move the current value to `TOKEN_ENCRYPTION_KEY_PREVIOUS`
+(decrypt-only, 32+ chars, tried after the primary and before the `SESSION_SECRET` fallback); (2) set
+the new `TOKEN_ENCRYPTION_KEY`; redeploy; (3) run `scripts/ops/reencrypt-vault.ts` (dry run, then `--apply`) until
+it reports `reencrypted=0`, `conflict=0`, `failed=0`; (4) remove `TOKEN_ENCRYPTION_KEY_PREVIOUS` and redeploy. Do not skip step 3: removing the
+previous key first makes the affected ciphertext unreadable and integrations must be reconnected. A
+key shorter than 32 characters is unusable: production logs a distinct warning and `/health` reports
+`tokenEncryptionKeyConfigured: false`. If `TOKEN_ENCRYPTION_KEY` leaks, rotate as above; anyone holding
+the old key can still read backups made before the rotation, so also reconnect integrations and have
+users re-enrol MFA.
 
 **File storage.** Firm VAT evidence uploads and downloads require a private object store. Set
 `BLOB_READ_WRITE_TOKEN` for a private Vercel Blob store, or set `S3_BUCKET`, `S3_ACCESS_KEY_ID`, and
@@ -541,6 +589,8 @@ SMOKE_BASE_URL=https://<host> SMOKE_EMAIL=<smoke user> SMOKE_PASSWORD=<password>
   SMOKE_EXPECTED_COMMIT=<short-sha> npm run smoke:prod:routes
 ```
 
+Ongoing monitoring: [UPTIME-WATCHDOG.md](UPTIME-WATCHDOG.md) (5-minute GitHub Actions check that opens a `PRODUCTION DOWN` issue).
+
 The route crawl is read-only and creates no accounting records. Then re-run the section 2b queries on
 production and compare with the rehearsal. Run `npm run security:verify-prod` inside the Railway
 network (SSH) once a key is registered.
@@ -588,8 +638,14 @@ A-Cube e-invoicing (built from documentation only; stays off until proven in the
 owner credentials), email provider (runs stay `blocked_no_provider` until configured), Stripe billing
 and online payments, WPS SIF (bank acceptance), GPSSA, gratuity and corporate-tax rules (adviser
 sign-off), FAF export (check against the current FTA specification). The e-invoice mandate dates
-and the 14-day reporting window are assumptions shown as guidance in the UI; confirm them with the MoF
-and FTA. The PR description must say so, so "394 fixed" is not read as "certified".
+are assumptions shown as guidance in the UI; confirm them with the MoF and FTA. The report-by date is
+an estimate only: 14 calendar days from the supply or invoice date, whichever is earlier. It is not the
+statutory deadline (MD 197/2026 Art 6 is understood to allow 14 business days from the transaction date;
+the paragraph number and the definition of business day are not verified against the decision text), and
+no invoice is marked overdue from it. `EINVOICE_REPORT_WINDOW_DAYS` can only shorten the window (values
+above 14 are ignored). A statutory calculator will be built only when the decision text is filed under
+`docs/` with the article quoted, the transaction date is wired into the calculation, and the owner has
+named a UAE public-holiday source. The PR description must say so, so "394 fixed" is not read as "certified".
 
 **STEP4 checkout.** Stripe uses the company's existing product trial deadline when at least 48
 hours remain. Otherwise checkout starts a paid subscription immediately. A qualifying referral
@@ -605,7 +661,7 @@ without a CAPTCHA.
 Migration `0117_e2_einvoice_complyance.sql` (journal idx 116) adds the nullable column
 `einvoice_legal_entities.provider_details jsonb`. It is additive and idempotent (`IF NOT EXISTS`);
 safe to re-run, no data rewrite, no lock beyond a brief catalog change. Rehearse it with the rest of
-0089 through 0172 in journal order, then run it a second time to confirm it is a no-op. Do the same for 0160 to 0172 (see section 2d): each uses `IF NOT EXISTS`, `DROP ... IF EXISTS` or `CREATE OR REPLACE`, so a second run changes nothing (0160 drops only unique indexes that are not the primary key, and none remain after the first run).
+0089 through 0173 in journal order, then run it a second time to confirm it is a no-op. Do the same for 0160 to 0173 (see section 2d): each uses `IF NOT EXISTS`, `DROP ... IF EXISTS` or `CREATE OR REPLACE`, so a second run changes nothing (0160 drops only unique indexes that are not the primary key, and none remain after the first run).
 
 One provider is active at a time, selected by `EINVOICE_PROVIDER` (unset = e-invoicing off; a
 provider that is selected but not fully configured stays hidden/"Not connected"):

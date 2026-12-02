@@ -43,6 +43,7 @@ import {
   projectRecipientDeliveryEvidence,
   reportingEvidenceAt,
   providerRecipientAcknowledgement,
+  reportWindowDays,
 } from "./tracks";
 import { einvoiceMandateApplies } from "./scope";
 import { canRecoverAcubeSubmission } from "./workflow";
@@ -332,6 +333,7 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
         confirmationUnavailable: handedOver && isAcube && reporting === "pending",
         reportBy,
         reportByIsEstimate,
+        reportWindowDays: reportWindowDays(),
         estimatePassed,
         overdue,
         mandateApplies: einvoiceMandateApplies(company, now),

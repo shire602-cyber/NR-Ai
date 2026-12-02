@@ -261,8 +261,34 @@ describe("E1 two-track status model", () => {
     expect(reportingRequired({ customerTrn: "100765432100003", mandateApplies: true })).toBe(true);
     expect(reportWindowDays({})).toBe(14);
     expect(reportWindowDays({ EINVOICE_REPORT_WINDOW_DAYS: "7" })).toBe(7);
+    // The setting may only shorten the estimate: anything above 14 falls back to 14.
+    expect(reportWindowDays({ EINVOICE_REPORT_WINDOW_DAYS: "30" })).toBe(14);
+    expect(reportWindowDays({ EINVOICE_REPORT_WINDOW_DAYS: "90" })).toBe(14);
     // Calendar-day arithmetic of the ESTIMATE helper; not the statutory 14 business days.
     expect(estimateReportByDate("2026-11-25T10:00:00Z", 14)).toBe("2026-12-09");
+    // Counted from the earlier of the supply date and the issue date; null supply uses the issue date.
+    expect(estimateReportByDate("2026-11-25", 14, "2026-11-10")).toBe("2026-11-24");
+    expect(estimateReportByDate("2026-11-25", 14, "2026-12-01")).toBe("2026-12-09");
+    expect(estimateReportByDate("2026-11-25", 14, null)).toBe("2026-12-09");
+    expect(estimateReportByDate("2026-11-25", 14, undefined)).toBe("2026-12-09");
+  });
+
+  it("never marks overdue from a supply-date estimate, whatever the window setting", () => {
+    for (const reportBy of [
+      estimateReportByDate("2026-11-25", reportWindowDays({}), "2026-11-01"),
+      estimateReportByDate("2026-11-25", reportWindowDays({ EINVOICE_REPORT_WINDOW_DAYS: "30" })),
+      estimateReportByDate("2026-11-25", reportWindowDays({ EINVOICE_REPORT_WINDOW_DAYS: "7" })),
+    ]) {
+      const tracks = deriveInvoiceTracks({
+        invoiceStatus: "sent",
+        legacyStatus: "submitted",
+        doc: null,
+        obligation: { required: true, known: true, reportBy },
+        now: new Date("2027-03-01T08:00:00Z"),
+      });
+      expect(tracks.overdue).toBe(false);
+      expect(tracks.reportByIsEstimate).toBe(true);
+    }
   });
 
   it("never reads overdue from an estimate: a passed estimate is neutral", () => {

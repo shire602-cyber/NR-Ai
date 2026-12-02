@@ -430,22 +430,33 @@ export function reportingRequired(args: {
 }
 
 /**
- * Estimate window in CALENDAR days after the invoice date. This is not the statutory rule:
+ * Estimate window in CALENDAR days after the earlier of the supply date and the invoice date. This is not the statutory rule:
  * Ministerial Decision 197/2026 Art 6(5) allows 14 BUSINESS days from the transaction date, and we
  * hold neither the transaction date nor a business-day calendar. Default 14 unless
- * EINVOICE_REPORT_WINDOW_DAYS says otherwise. Used only for the estimate, never for `overdue`.
+ * EINVOICE_REPORT_WINDOW_DAYS asks for fewer days: the setting may only SHORTEN the estimate, so any
+ * value above 14 falls back to 14. Used only for the estimate, never for `overdue`.
  */
 export function reportWindowDays(env: NodeJS.ProcessEnv = process.env): number {
   const n = Number(env.EINVOICE_REPORT_WINDOW_DAYS);
-  return Number.isInteger(n) && n > 0 && n <= 90 ? n : 14;
+  return Number.isInteger(n) && n > 0 && n <= 14 ? n : 14;
 }
 
-/** An ESTIMATE of the reporting date (calendar days from the issue date), not a statutory deadline. */
+/**
+ * An ESTIMATE of the reporting date (calendar days from the earlier of the supply date and the
+ * issue date; a missing supply date uses the issue date), not a statutory deadline.
+ */
 export function estimateReportByDate(
   issueDate: Date | string | null | undefined,
-  days: number = reportWindowDays()
+  days: number = reportWindowDays(),
+  supplyDate?: Date | string | null
 ): string | null {
-  const day = calendarDateKey(issueDate);
+  const issueDay = calendarDateKey(issueDate);
+  const supplyDay = supplyDate ? calendarDateKey(supplyDate) : "";
+  const day =
+    Number.isFinite(Date.parse(supplyDay)) &&
+    (!Number.isFinite(Date.parse(issueDay)) || supplyDay < issueDay)
+      ? supplyDay
+      : issueDay;
   const start = Date.parse(day);
   if (!Number.isFinite(start)) return null;
   const out = new Date(start + days * 86_400_000);

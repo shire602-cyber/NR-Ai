@@ -9,7 +9,7 @@
 import type { Express, Request, Response } from "express";
 import { Router } from "express";
 import { z } from "zod";
-import { and, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 
 import { authMiddleware } from "../middleware/auth";
 import { denyClientAccess } from "./firm/shared";
@@ -21,9 +21,15 @@ import {
 } from "../middleware/rbac";
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
-import { uaeOverdueCutoff } from "../utils/date";
-import { db } from "../db";
-import { companies, invoices } from "../../shared/schema";
+import { uaeToday } from "../reporting/dates";
+import {
+  documentAmountBaseFilsSql,
+  localDateSql,
+  receivableOpenSql,
+  receivableStatusSql,
+} from "../reporting/settlement";
+import { db, pool } from "../db";
+import { companies } from "../../shared/schema";
 import { firmRevenueAed } from "../services/firm/receivables.service";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -472,63 +478,50 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
       const { allowed: allowedCompanyIds, rejected: rejectedCompanyIds } = scope;
       if (!(await requireFirmCompanyMfa(req.user!, res, allowedCompanyIds))) return;
 
-      const now = new Date();
-      const startOfToday = new Date(now);
+      const startOfToday = new Date();
       startOfToday.setHours(0, 0, 0, 0);
-      // Surface overdue invoices for chasing — actual reminder dispatch lives
-      // in the existing reminders pipeline (Phase 4).
-      const overdueRows = (await db
-        .select({
-          id: invoices.id,
-          companyId: invoices.companyId,
-          number: invoices.number,
-          customerName: invoices.customerName,
-          total: invoices.total,
-          dueDate: invoices.dueDate,
-          reminderCount: invoices.reminderCount,
+      // List overdue invoices for follow-up. Nothing is sent and no reminder state is written
+      // here: dispatch is the dunning scheduler's or the invoice share flow's job. The list
+      // follows the settlement rule (open balance > 0, credit notes excluded) and the aging
+      // due-date rule (due date, else invoice date + 30 days, strictly before today in Dubai).
+      const due = `COALESCE(${localDateSql("i.due_date")}, ${localDateSql("i.date")} + 30)`;
+      const { rows } = await pool.query(
+        `SELECT i.id, i.company_id, i.number, i.customer_name, i.total, i.due_date,
+                i.reminder_count, co.base_currency,
+                ${documentAmountBaseFilsSql("balance.open", "i")}::text AS open_fils
+           FROM invoices i
+           JOIN companies co ON co.id = i.company_id
+           CROSS JOIN LATERAL (SELECT ${receivableOpenSql("i")} AS open OFFSET 0) balance
+          WHERE i.company_id = ANY($1::uuid[])
+            AND ${receivableStatusSql("i")}
+            AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'
+            AND balance.open > 0
+            AND ${due} < $2::date
+            AND (i.last_reminder_sent_at IS NULL OR i.last_reminder_sent_at < $3)
+          ORDER BY ${due}, i.number`,
+        [allowedCompanyIds, uaeToday(), startOfToday]
+      );
+      const overdueRows = (rows as Array<Record<string, string | number | Date | null>>).map(
+        (r) => ({
+          id: String(r.id),
+          companyId: String(r.company_id),
+          number: String(r.number),
+          customerName: String(r.customer_name),
+          total: Number(r.total),
+          dueDate: r.due_date as Date | null,
+          reminderCount: Number(r.reminder_count ?? 0),
+          baseCurrency: String(r.base_currency || "AED"),
+          openBalanceFils: Number(r.open_fils),
         })
-        .from(invoices)
-        .where(
-          and(
-            inArray(invoices.companyId, allowedCompanyIds),
-            inArray(invoices.status, ["sent", "partial"]),
-            lt(invoices.dueDate, uaeOverdueCutoff(now)),
-            or(isNull(invoices.lastReminderSentAt), lt(invoices.lastReminderSentAt, startOfToday))
-          )
-        )) as Array<{
-        id: string;
-        companyId: string;
-        number: string;
-        customerName: string;
-        total: number;
-        dueDate: Date | null;
-        reminderCount: number;
-      }>;
-
-      // Mark each as queued for chase (increment reminderCount + lastReminderSentAt).
-      // The actual email/WhatsApp dispatch is handled by the reminders worker.
-      if (overdueRows.length > 0) {
-        await db
-          .update(invoices)
-          .set({
-            reminderCount: sql`${invoices.reminderCount} + 1`,
-            lastReminderSentAt: now,
-          })
-          .where(
-            inArray(
-              invoices.id,
-              overdueRows.map((r) => r.id)
-            )
-          );
-      }
+      );
 
       logger.info(
         { firmId: userId, count: overdueRows.length },
-        "Phase 6 batch payment chase queued"
+        "Phase 6 batch payment chase list prepared"
       );
       await recordAudit({
         userId,
-        action: "firm_batch_payment_chase_queued",
+        action: "firm_batch_payment_chase_prepared",
         entityType: "firm_batch_action",
         req,
         extra: {
@@ -536,7 +529,7 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
           rejectedCompanyIds,
           invoiceIds: overdueRows.map((r) => r.id),
           dedupeWindow: "calendar_day",
-          queuedInvoiceCount: overdueRows.length,
+          preparedInvoiceCount: overdueRows.length,
         },
       });
       res.json({
@@ -560,8 +553,8 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
       if (!scope) return;
       const { allowed: allowedCompanyIds, rejected: rejectedCompanyIds } = scope;
 
-      // Phase 6 records the chase intent as info alerts. The Phase 5 chase
-      // worker reads these and dispatches reminders to the client portal.
+      // Records a document_missing info alert per client so the firm can follow up. Nothing is
+      // sent to the client from here.
       const candidates = allowedCompanyIds.map((id) => ({
         companyId: id,
         alertType: "document_missing" as const,
@@ -575,10 +568,13 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
       }));
       const { generated, created } = await refreshFirmAlerts(userId, candidates);
 
-      logger.info({ firmId: userId, count: created.length }, "Phase 6 batch document chase queued");
+      logger.info(
+        { firmId: userId, count: created.length },
+        "Phase 6 batch document chase flagged"
+      );
       await recordAudit({
         userId,
-        action: "firm_batch_document_chase_queued",
+        action: "firm_batch_document_chase_flagged",
         entityType: "firm_batch_action",
         req,
         extra: {

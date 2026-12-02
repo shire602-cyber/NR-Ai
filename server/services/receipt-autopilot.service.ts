@@ -16,7 +16,8 @@
  */
 
 import { journalLine, journalMemo } from "@shared/journal-memo";
-import OpenAI from "openai";
+import type OpenAI from "openai";
+import { createOpenAI } from "./ai/openai-client";
 import { createMeteredOpenAI } from "./ai/usage-meter";
 import { rememberVendorAccount } from "./vendor-memory.service";
 import { storage } from "../storage";
@@ -102,7 +103,7 @@ let _openai: OpenAI | null | undefined;
 function getOpenAI(companyId?: string | null): OpenAI | null {
   if (_openai === undefined) {
     const key = getEnv().OPENAI_API_KEY;
-    _openai = key ? new OpenAI({ apiKey: key }) : null;
+    _openai = key ? createOpenAI(key) : null;
   }
   if (!_openai) return null;
   // Every classification call is quota-checked and recorded in ai_usage_events (R05-26).

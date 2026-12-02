@@ -65,13 +65,20 @@ export function invoiceReportingRequired(
   });
 }
 
-export function invoiceReportingDeadline(invoice: Pick<Invoice, "einvoiceXml" | "date">) {
-  return estimateReportByDate(readReportingSource(invoice.einvoiceXml)?.issueDate ?? invoice.date);
+export function invoiceReportingDeadline(
+  invoice: Pick<Invoice, "einvoiceXml" | "date"> & { supplyDate?: Date | string | null }
+) {
+  return estimateReportByDate(
+    readReportingSource(invoice.einvoiceXml)?.issueDate ?? invoice.date,
+    undefined,
+    invoice.supplyDate
+  );
 }
 
 export const reportingInvoiceColumns = {
   id: invoices.id,
   date: invoices.date,
+  supplyDate: invoices.supplyDate,
   status: invoices.status,
   source: invoices.source,
   buyerType: invoices.buyerType,
@@ -136,7 +143,7 @@ export function projectReportingObligation(
   return {
     required,
     known: !buyerUnknown,
-    reportBy: required ? estimateReportByDate(invoice.date) : null,
+    reportBy: required ? estimateReportByDate(invoice.date, undefined, invoice.supplyDate) : null,
   };
 }
 

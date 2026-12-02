@@ -160,6 +160,30 @@ describe("FTA reporting deadline projection", () => {
     ).toBe(true);
   });
 
+  it("counts the estimate from an earlier supply date in both wrappers", () => {
+    const date = new Date("2026-11-14T00:00:00.000Z");
+    const supplyDate = new Date("2026-11-02T00:00:00.000Z");
+    expect(invoiceReportingDeadline({ einvoiceXml: null, date, supplyDate })).toBe("2026-11-16");
+    expect(invoiceReportingDeadline({ einvoiceXml: null, date, supplyDate: null })).toBe(
+      "2026-11-28"
+    );
+    const earlier = { ...issued, supplyDate: new Date("2026-02-20T00:00:00.000Z") };
+    expect(projectReportingObligation(earlier, null, company, now)).toMatchObject({
+      required: true,
+      reportBy: "2026-03-06",
+    });
+    expect(projectReportingObligation(issued, null, company, now)).toMatchObject({
+      reportBy: "2026-03-15",
+    });
+  });
+
+  it("uses a valid supply date when the issue date is missing or invalid", () => {
+    expect(estimateReportByDate(null, 14, "2026-11-10")).toBe("2026-11-24");
+    expect(estimateReportByDate("not a date", 14, "2026-11-10")).toBe("2026-11-24");
+    expect(estimateReportByDate(null, 14, "not a date")).toBeNull();
+    expect(estimateReportByDate(null, 14, null)).toBeNull();
+  });
+
   it("re-evaluates a generated-only deadline until transmission work is queued", () => {
     const preview = document({
       reportBy: "2026-08-01",

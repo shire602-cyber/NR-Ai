@@ -302,17 +302,64 @@ export const PINT_AE_RULES: readonly Rule[] = [
     check: (c) => fail(!(c.isCredit ? ["381", "81"] : ["380", "480"]).includes(c.typeCode ?? "")),
   },
   {
+    id: "ibr-007-ae",
+    flag: "fatal",
+    message:
+      "When the transaction type code (BTAE-02) is 1XXXXXXX (free trade zone), the Beneficiary ID (BTAE-01) MUST be provided.",
+    check: (c) =>
+      fail(
+        /^1[01]{7}$/.test(textAt(c.root, "cbc:ProfileExecutionID") ?? "") &&
+          !textAt(c.root, "cac:BuyerCustomerParty/cac:Party/cac:PartyIdentification/cbc:ID")
+      ),
+  },
+  {
+    id: "ibr-137-ae",
+    flag: "fatal",
+    message:
+      "The Principal ID (BTAE-14) is a MUST where the transaction type code (BTAE-02) is XXXXX1XX (disclosed agent billing).",
+    check: (c) =>
+      fail(
+        /^[01]{5}1[01]{2}$/.test(textAt(c.root, "cbc:ProfileExecutionID") ?? "") &&
+          !textAt(c.root, "cac:SellerSupplierParty/cac:Party/cac:PartyIdentification/cbc:ID")
+      ),
+  },
+  {
+    id: "ibr-176-ae",
+    flag: "fatal",
+    message:
+      "For disclosed agent billing (BTAE-02 XXXXX1XX) the Seller VAT identifier (IBT-031) and the Principal ID (BTAE-14) should not be the same.",
+    // XSLT: (disclosed and seller != principal) or not disclosed. An XPath != against a missing
+    // node is false, so a disclosed invoice with no principal fails this rule too.
+    check: (c) => {
+      if (!/^[01]{5}1[01]{2}$/.test(textAt(c.root, "cbc:ProfileExecutionID") ?? "")) return [];
+      const seller = textAt(
+        c.root,
+        "cac:AccountingSupplierParty/cac:Party/cac:PartyTaxScheme/cbc:CompanyID"
+      );
+      const principal = textAt(
+        c.root,
+        "cac:SellerSupplierParty/cac:Party/cac:PartyIdentification/cbc:ID"
+      );
+      return fail(seller === null || principal === null || seller === principal);
+    },
+  },
+  {
     id: "ibr-132-ae",
     flag: "fatal",
     message: "VAT identifier must be a TRN: 15 digits, starting with 1 and ending with 03.",
-    check: (c) =>
-      [c.seller, c.buyer]
+    check: (c) => [
+      ...[c.seller, c.buyer]
         .filter((p): p is XNode => !!p)
         .flatMap((p) => all(p, "cac:PartyTaxScheme"))
         .filter((t) => textAt(t, "cac:TaxScheme/cbc:ID") === "VAT")
         .flatMap((t) =>
           fail(!/^1\d{12}03$/.test(textAt(t, "cbc:CompanyID") ?? ""), "PartyTaxScheme")
         ),
+      // The XSLT also applies this rule to the disclosed-agent Principal ID (BTAE-14).
+      ...all(c.root, "cac:SellerSupplierParty/cac:Party/cac:PartyIdentification/cbc:ID").flatMap(
+        (id) => fail(!/^1\d{12}03$/.test(id.textContent?.trim() ?? ""), "PartyIdentification")
+      ),
+    ],
   },
   {
     id: "ibr-134-ae",

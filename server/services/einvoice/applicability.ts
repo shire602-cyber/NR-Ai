@@ -27,5 +27,28 @@ export function canRemediateCashSaleBuyer(
   );
 }
 
+/**
+ * The transaction type flags (free trade zone, disclosed agent) feed the XML, so they can change
+ * only while the document is an unsent preview: not queued, submitted, accepted, cleared or
+ * reported, with no provider, message id, attempt or submission snapshot.
+ */
+export function canEditEInvoiceTransaction(
+  invoice: Invoice,
+  doc?: EInvoiceDocument | null
+): boolean {
+  return (
+    [null, "not_generated", "generated"].includes(invoice.einvoiceStatus) &&
+    !invoice.einvoiceProvider &&
+    !invoice.einvoiceSubmittedAt &&
+    !doc?.provider &&
+    !doc?.providerMessageId &&
+    !doc?.submittedAt &&
+    !doc?.attempts &&
+    !documentSubmissionSnapshot(doc)?.operationId &&
+    submissionProviderPin(invoice, doc ?? undefined) === undefined &&
+    (!doc || doc.status === "generated")
+  );
+}
+
 export const EINVOICE_NOT_REQUIRED = "EINVOICE_NOT_REQUIRED";
 export const EINVOICE_NOT_REQUIRED_MESSAGE = "E-invoicing is not required for this cash sale.";

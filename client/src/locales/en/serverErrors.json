@@ -260,7 +260,11 @@
   "serverErrors.EINVOICE_TERMS_VERSION_MISMATCH": "The partner’s terms changed while you were reading. Reload and review the new terms.",
   "serverErrors.EINVOICE_TIN_MISSING": "Enter the company’s 10-digit TIN or 15-digit UAE TRN in company settings first.",
   "serverErrors.EINVOICE_BUYER_ENDPOINT_MISMATCH": "The buyer's Peppol 0235 address must match the first 10 digits of the buyer's VAT TRN.",
+  "serverErrors.EINVOICE_BUYER_IDENTIFIER_REQUIRED": "A UAE buyer without a TRN needs a buyer identifier (trade licence or other legal registration number) to use the predefined address 9900000098.",
+  "serverErrors.EINVOICE_REVERSE_CHARGE_BUYER_TRN_REQUIRED": "A reverse-charge invoice needs the buyer's TRN. The predefined address 9900000098 is only for a buyer without a TRN.",
+  "serverErrors.EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED": "An export needs the buyer's street, city and state or region as the delivery address.",
   "serverErrors.EINVOICE_BUYER_CHANGE_UNAVAILABLE": "You can only change the e-invoice buyer on a paid cash sale before any submission attempt.",
+  "serverErrors.EINVOICE_TRANSACTION_CHANGE_UNAVAILABLE": "You can only change the free trade zone or disclosed agent details before the e-invoice is queued or submitted.",
   "serverErrors.EINVOICE_INBOUND_SOURCE_CONFLICT": "The inbound document has the same supplier and number as an earlier receipt, but its XML is different.",
   "serverErrors.EINVOICE_PAYMENT_CARD_TYPE_REQUIRED": "Check the payment record and use the confirmed credit or debit card method for e-invoicing.",
   "serverErrors.EINVOICE_SUPPLIER_ENDPOINT_MISMATCH": "The supplier e-invoicing address on the invoice does not match your registered TIN.",
@@ -673,6 +677,7 @@
   "serverErrors.SETTLEMENT_NOT_FOUND": "The settlement could not be found.",
   "serverErrors.SETTLEMENT_NOT_PAYABLE": "This settlement is already paid.",
   "serverErrors.SHEETS_EXPORT_INPUT_REQUIRED": "There is no data to export to Google Sheets.",
+  "serverErrors.SHEETS_EXPORT_TOO_LARGE": "The journal is too large to export to Google Sheets in one go. Use the Excel export instead.",
   "serverErrors.SHEET_URL_REQUIRED": "Paste the link of the Google Sheet to import from.",
   "serverErrors.SIF_NOT_GENERATED": "Generate the SIF file before recording its WPS status.",
   "serverErrors.SIF_PREVALIDATION_FAILED": "The SIF file cannot be generated until the listed problems are fixed.",
@@ -1221,5 +1226,9 @@
   "serverErrors.PRACTICE_QUOTE_NOT_FOUND": "This quote request was not found.",
   "serverErrors.PRACTICE_QUOTE_STATE": "This quote request cannot take that action in its current status.",
   "serverErrors.PRACTICE_SALES_OWNER_INVALID": "Choose an active team member as the sales owner.",
-  "serverErrors.FIRM_NOT_FOUND": "This practice was not found."
+  "serverErrors.FIRM_NOT_FOUND": "This practice was not found.",
+  "serverErrors.EINVOICE_BENEFICIARY_REQUIRED": "A free trade zone supply needs the beneficiary ID.",
+  "serverErrors.EINVOICE_PRINCIPAL_REQUIRED": "A disclosed agent invoice needs the principal ID.",
+  "serverErrors.EINVOICE_PRINCIPAL_INVALID": "The principal ID must be a 15-digit TRN that starts with 1 and ends with 03.",
+  "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "The principal ID must be different from the seller TRN."
 }

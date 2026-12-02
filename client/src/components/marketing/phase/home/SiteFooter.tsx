@@ -4,12 +4,8 @@ import { MARKETING_BRAND, supportEmail } from "@shared/marketing-brand";
 import { features, tools } from "../content";
 import { featurePath } from "../route-content";
 import type { LegacySectionProps } from "./types";
-import { SHOW_WHATSAPP } from "./flags";
 import { useMarketingText, type MarketingKey } from "./text";
 import "./footer.css";
-
-// TODO(owner): confirm number. Only rendered when SHOW_WHATSAPP is true (flags.ts).
-const WHATSAPP_HREF = "https://wa.me/";
 
 /** Language names are shown in their own language (autonyms), not translated. */
 const LANGUAGE_NAME = { en: "English", ar: "العربية" } as const;
@@ -110,11 +106,6 @@ export function SiteFooter({
             <a href={`mailto:${supportEmail}`} dir="ltr" data-testid="link-foot-support">
               {supportEmail}
             </a>
-            {SHOW_WHATSAPP && (
-              <a href={WHATSAPP_HREF} rel="noopener noreferrer" data-testid="link-foot-whatsapp">
-                {text("hxFootWhatsapp")}
-              </a>
-            )}
           </p>
           <p className="mz-foot-lang">
             <span>{text("hxFootLanguage")}</span>
