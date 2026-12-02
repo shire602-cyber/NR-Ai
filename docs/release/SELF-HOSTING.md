@@ -130,7 +130,7 @@ proxy_set_header Host $host; client_max_body_size 25m;` and certbot, still `TRUS
 
 ## 8. Backups (encrypted, off-site in the UAE, restore drill)
 
-**Data residency.** Customer data must stay in the UAE (trust page and Privacy Policy section 8). That applies
+**Data residency.** UAE data residency is a self-hosting requirement: customer data must stay in the UAE. It is not yet claimed publicly. That applies
 to the off-site backup copy too, so the off-site target MUST be one of:
 
 1. A UAE-region object-storage bucket from a UAE-hosted provider (S3-compatible; configure it as an `rclone`
