@@ -15,7 +15,7 @@ import type {
   ChatCompletionCreateParamsStreaming,
 } from "openai/resources/chat/completions";
 import type { Pool } from "pg";
-import { errorCode, errorProperty, errorStatus } from "../../errors";
+import { errorCode, errorMessage, errorProperty, errorStatus } from "../../errors";
 import { createLogger } from "../../config/logger";
 import { resolveModel, type AiTask } from "./model-router";
 import { createRedactor, isRedactionEnabled, redactMessages } from "./redact";
@@ -86,10 +86,13 @@ export class AiQuotaExceededError extends Error {
   }
 }
 
+/** Provider-neutral text for an unconfigured AI feature: no env var or vendor names. */
+export const AI_NOT_CONFIGURED_MESSAGE = "The AI service is not available on this system.";
+
 export class AiNotConfiguredError extends Error {
   status = 503;
   code = "AI_NOT_CONFIGURED";
-  constructor(message = "AI service not configured — set OPENAI_API_KEY") {
+  constructor(message = AI_NOT_CONFIGURED_MESSAGE) {
     super(message);
     this.name = "AiNotConfiguredError";
   }
@@ -102,6 +105,47 @@ export function aiErrorBody(error: unknown): { code?: string; usage?: unknown } 
   }
   if (errorStatus(error) === 503) return { code: "AI_NOT_CONFIGURED" };
   return {};
+}
+
+/** Fixed customer-facing text for an upstream provider failure. */
+export const AI_PROVIDER_UNAVAILABLE_MESSAGE =
+  "The AI service is temporarily unavailable. Try again shortly.";
+
+export interface PublicAiError {
+  status: number;
+  code: "AI_QUOTA_EXCEEDED" | "AI_NOT_CONFIGURED" | "AI_PROVIDER_UNAVAILABLE";
+  message: string;
+  usage?: unknown;
+}
+
+/**
+ * What a customer may see for a failed AI or OCR call. Our own quota and not-configured errors keep
+ * their status and text; every other failure (provider 401 key text, billing or quota wording, raw
+ * SDK messages) becomes a 502 with a fixed message. The upstream status is never reused: a provider
+ * 401 as our 401 reads as session expiry to the client. Log the raw error separately.
+ */
+export function publicAiError(err: unknown, fallback?: string): PublicAiError {
+  const code = errorCode(err);
+  if (code === "AI_QUOTA_EXCEEDED") {
+    return {
+      status: 429,
+      code,
+      message: errorMessage(err) || "Your AI usage limit has been reached.",
+      usage: errorProperty(err, "detail"),
+    };
+  }
+  if (code === "AI_NOT_CONFIGURED") {
+    return {
+      status: 503,
+      code,
+      message: AI_NOT_CONFIGURED_MESSAGE,
+    };
+  }
+  return {
+    status: 502,
+    code: "AI_PROVIDER_UNAVAILABLE",
+    message: fallback ?? AI_PROVIDER_UNAVAILABLE_MESSAGE,
+  };
 }
 
 // ---- pricing ------------------------------------------------------------------
