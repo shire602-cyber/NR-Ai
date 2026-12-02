@@ -231,6 +231,10 @@ describe("T-202c e-invoice transaction details route", () => {
       "document with a provider message id",
       "UPDATE einvoice_documents SET provider_message_id = 'msg-1' WHERE invoice_id = $1",
     ],
+    [
+      "locally queued document (generated, retry scheduled)",
+      "UPDATE einvoice_documents SET status = 'generated', next_retry_at = now() + interval '1 hour' WHERE invoice_id = $1",
+    ],
     ["document with attempts", "UPDATE einvoice_documents SET attempts = 1 WHERE invoice_id = $1"],
     [
       "cleared document",
