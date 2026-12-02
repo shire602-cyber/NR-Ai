@@ -182,14 +182,16 @@ export async function computeAuditReadiness(
     )
   );
 
-  // 4. Unposted documents: draft invoices, unposted receipts, draft journals.
+  // 4. Unposted documents: draft invoices, unposted receipts, draft journals. Voided and
+  // cancelled documents are out of both the numerator and the denominator (T-278), the same
+  // way the reporting layer treats them (NON_RECEIVABLE_INVOICE_STATUSES in settlement.ts).
   const docs = await pool.query(
     `SELECT
-       (SELECT COUNT(*) FROM invoices WHERE company_id = $1)::int AS inv_total,
+       (SELECT COUNT(*) FROM invoices WHERE company_id = $1 AND status NOT IN ('void', 'cancelled'))::int AS inv_total,
        (SELECT COUNT(*) FROM invoices WHERE company_id = $1 AND status = 'draft')::int AS inv_draft,
        (SELECT COUNT(*) FROM receipts WHERE company_id = $1)::int AS rec_total,
        (SELECT COUNT(*) FROM receipts WHERE company_id = $1 AND posted = false)::int AS rec_unposted,
-       (SELECT COUNT(*) FROM journal_entries WHERE company_id = $1)::int AS je_total,
+       (SELECT COUNT(*) FROM journal_entries WHERE company_id = $1 AND status NOT IN ('void', 'cancelled'))::int AS je_total,
        (SELECT COUNT(*) FROM journal_entries WHERE company_id = $1 AND status = 'draft')::int AS je_draft`,
     [companyId]
   );
