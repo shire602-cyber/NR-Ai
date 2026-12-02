@@ -1,5 +1,8 @@
 {
   "common.workspaceReadOnly": "This workspace is read-only.",
+  "common.confirmTitle": "Are you sure?",
+  "common.confirmDelete": "Delete",
+  "common.confirmDeleteExpense": "Delete this expense? This cannot be undone.",
   "common.cancel": "Cancel",
   "common.close": "Close",
   "common.loading": "Loading…",

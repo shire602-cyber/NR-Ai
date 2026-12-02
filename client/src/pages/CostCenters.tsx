@@ -1,4 +1,5 @@
 import { T } from "@/components/layout/T";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState } from "react";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -122,6 +123,7 @@ function costCenterLoader<T>() {
 
 export default function CostCenters() {
   const { t, locale } = useTranslation();
+  const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   const { companyId, company, isLoading: isLoadingCompany } = useDefaultCompany();
   const { canAccess, getRequiredTier } = useSubscription();
@@ -721,8 +723,12 @@ export default function CostCenters() {
                         menu={
                           <DropdownMenuItem
                             className="text-destructive focus:text-destructive"
-                            onSelect={() => {
-                              if (window.confirm(t["costCenters.confirmDeleteCostCenter"])) {
+                            onSelect={async () => {
+                              if (
+                                await confirm({
+                                  description: t["costCenters.confirmDeleteCostCenter"],
+                                })
+                              ) {
                                 deleteMutation.mutate(center.id);
                               }
                             }}
@@ -813,6 +819,7 @@ export default function CostCenters() {
           onSubmit={handleSubmit}
         />
       )}
+      {confirmDialog}
     </div>
   );
 }

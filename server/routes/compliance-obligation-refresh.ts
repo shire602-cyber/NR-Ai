@@ -29,6 +29,7 @@ const MUTATIONS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const OBLIGATION_INPUT_PATHS: readonly RegExp[] = [
   /^\/companies\/[^/]+\/?$/,
   /^\/companies\/[^/]+\/preferences\/?$/,
+  /^\/companies\/[^/]+\/einvoicing\/settings\/?$/,
   /^\/companies\/[^/]+\/corporate-tax\/(profile|returns)(\/|$)/,
   /^\/corporate-tax\/returns\/[^/]+(\/|$)/,
   /^\/companies\/[^/]+\/vat-returns(\/|$)/,

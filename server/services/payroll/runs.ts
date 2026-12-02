@@ -182,14 +182,15 @@ async function convertToBase(
   baseCurrency: string,
   currency: string,
   amounts: number[],
-  date: string
+  date: string,
+  tx: LedgerTx
 ): Promise<{ converted: number[]; rate: string }> {
   if (currency === baseCurrency) return { converted: amounts, rate: "1" };
   const out: number[] = [];
   let rate = "1";
   for (const a of amounts) {
     // fx.getRate (tenant-scoped) through convert(); 422 NO_EXCHANGE_RATE when missing.
-    const r = await convert(companyId, a, currency, baseCurrency, date);
+    const r = await convert(companyId, a, currency, baseCurrency, date, { tx });
     out.push(r.convertedFils);
     rate = r.rateText;
   }
@@ -408,7 +409,8 @@ export async function calculateRun(
         baseCurrency,
         currency,
         raw,
-        periodEnd
+        periodEnd,
+        tx
       );
       const join = dayOf(emp.join_date);
       const termination = dayOf(emp.termination_date);

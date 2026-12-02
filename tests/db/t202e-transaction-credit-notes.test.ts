@@ -182,4 +182,107 @@ describe("T-202e e-invoice transaction details on credit notes", () => {
       "EINVOICE_PRINCIPAL_SAME_AS_SELLER",
     ]);
   });
+
+  // T-236 follow-ups.
+  it("a debit note's XML carries the details and validates clean (ibr-007-ae, ibr-137-ae)", async () => {
+    const { tenant, base, id, url } = await setup();
+    const saved = await tenant.as.put(`${url}/transaction`, {
+      freeTradeZone: true,
+      beneficiaryId: "FTZ-BEN-0042",
+    });
+    expect(saved.status, saved.text).toBe(200);
+    const dn = await tenant.as.post(`${base}/invoices/${id}/debit-note`, {
+      reason: "Extra work",
+      lines: [{ description: "Extra hours", quantity: 1, unitPrice: 50, vatRate: 5 }],
+    });
+    expect(dn.status, dn.text).toBeLessThan(300);
+    const dnId = (dn.body.id ?? dn.body.debitNote?.id) as string;
+    expect(dnId).toBeTruthy();
+    const dnXml = await generate(tenant, dnId);
+    expect(dnXml).toContain(
+      "<cac:BuyerCustomerParty><cac:Party><cac:PartyIdentification><cbc:ID>FTZ-BEN-0042</cbc:ID>"
+    );
+    await expectClean(tenant, dnId, dnXml);
+  });
+
+  it("T-236: a draft credit note made before the details were set takes them when issued", async () => {
+    const { tenant, base, id, url } = await setup();
+    const draft = await tenant.as.post(`${base}/credit-notes`, { invoiceId: id });
+    expect(draft.status, draft.text).toBe(201);
+    const cnId = draft.body.id as string;
+    const read = () =>
+      h.sql<{ einvoice_transaction: unknown; status: string }>(
+        "SELECT einvoice_transaction, status FROM invoices WHERE id = $1",
+        [cnId]
+      );
+    expect((await read())[0].einvoice_transaction).toBeNull();
+
+    const saved = await tenant.as.put(`${url}/transaction`, {
+      freeTradeZone: true,
+      beneficiaryId: "FTZ-BEN-0042",
+    });
+    expect(saved.status, saved.text).toBe(200);
+    const issued = await tenant.as.post(`/api/credit-notes/${cnId}/issue`, {});
+    expect(issued.status, issued.text).toBeLessThan(300);
+    const [row] = await read();
+    expect(row.status).toBe("sent");
+    expect(row.einvoice_transaction).toEqual({
+      freeTradeZone: true,
+      beneficiaryId: "FTZ-BEN-0042",
+    });
+    const cnXml = await generate(tenant, cnId);
+    await expectClean(tenant, cnId, cnXml);
+  });
+
+  it("T-236: issuing never overwrites a value the draft note already holds", async () => {
+    const { tenant, base, id, url } = await setup();
+    const draft = await tenant.as.post(`${base}/credit-notes`, { invoiceId: id });
+    expect(draft.status, draft.text).toBe(201);
+    const cnId = draft.body.id as string;
+    const own = await tenant.as.put(`/api/invoices/${cnId}/einvoice/transaction`, {
+      freeTradeZone: true,
+      beneficiaryId: "FTZ-OWN-0001",
+    });
+    expect(own.status, own.text).toBe(200);
+    const orig = await tenant.as.put(`${url}/transaction`, {
+      freeTradeZone: true,
+      beneficiaryId: "FTZ-BEN-0042",
+    });
+    expect(orig.status, orig.text).toBe(200);
+    const issued = await tenant.as.post(`/api/credit-notes/${cnId}/issue`, {});
+    expect(issued.status, issued.text).toBeLessThan(300);
+    const [row] = await h.sql<{ einvoice_transaction: unknown }>(
+      "SELECT einvoice_transaction FROM invoices WHERE id = $1",
+      [cnId]
+    );
+    expect(row.einvoice_transaction).toEqual({
+      freeTradeZone: true,
+      beneficiaryId: "FTZ-OWN-0001",
+    });
+  });
+
+  it("T-236: PUT transaction on a credit note returns 200 and stores the new value", async () => {
+    const { tenant, base, id, url } = await setup();
+    const saved = await tenant.as.put(`${url}/transaction`, {
+      freeTradeZone: true,
+      beneficiaryId: "FTZ-BEN-0042",
+    });
+    expect(saved.status, saved.text).toBe(200);
+    const cn = await tenant.as.post(`${base}/invoices/${id}/credit-note`, {});
+    expect(cn.status, cn.text).toBe(201);
+    const put = await tenant.as.put(`/api/invoices/${cn.body.id}/einvoice/transaction`, {
+      freeTradeZone: true,
+      beneficiaryId: "FTZ-NEW-0099",
+    });
+    expect(put.status, put.text).toBe(200);
+    expect(put.body.transaction).toEqual({ freeTradeZone: true, beneficiaryId: "FTZ-NEW-0099" });
+    const [row] = await h.sql<{ einvoice_transaction: unknown }>(
+      "SELECT einvoice_transaction FROM invoices WHERE id = $1",
+      [cn.body.id]
+    );
+    expect(row.einvoice_transaction).toEqual({
+      freeTradeZone: true,
+      beneficiaryId: "FTZ-NEW-0099",
+    });
+  });
 });

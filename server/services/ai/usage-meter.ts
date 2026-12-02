@@ -30,6 +30,12 @@ export interface AiContext {
   task: AiTask;
   /** Names to mask when AI_REDACT_PII is enabled. */
   redactNames?: string[];
+  /**
+   * Resolves the company to meter against when `companyId` is not known up front (route
+   * layer: client-supplied id verified for access, else the user's only membership). It may
+   * throw (404 for a company the user cannot reach) before any quota read or model call.
+   */
+  resolveCompanyId?: () => Promise<string | null>;
 }
 
 export interface UsageEvent {
@@ -57,6 +63,8 @@ export interface UsageStore {
   insert(event: UsageEvent): Promise<void>;
   monthToDate(companyId: string, since: Date): Promise<UsageTotals>;
   getLimits(companyId: string): Promise<UsageLimits | null>;
+  /** Month-to-date usage of a user's events that carry no company (company_id IS NULL). */
+  monthToDateForUser?(userId: string, since: Date): Promise<UsageTotals>;
 }
 
 // ---- errors -------------------------------------------------------------------
@@ -205,6 +213,17 @@ function pgStore(): UsageStore {
       );
       return { tokens: Number(r.rows[0]?.tokens ?? 0), costUsd: Number(r.rows[0]?.cost ?? 0) };
     },
+    async monthToDateForUser(userId, since) {
+      const pool = await getPool();
+      const r = await pool.query(
+        `SELECT COALESCE(SUM(input_tokens + output_tokens),0)::float8 AS tokens,
+                COALESCE(SUM(cost_usd),0)::float8 AS cost
+           FROM ai_usage_events
+          WHERE user_id = $1 AND company_id IS NULL AND created_at >= $2`,
+        [userId, since]
+      );
+      return { tokens: Number(r.rows[0]?.tokens ?? 0), costUsd: Number(r.rows[0]?.cost ?? 0) };
+    },
     async getLimits(companyId) {
       const pool = await getPool();
       const r = await pool.query(
@@ -250,10 +269,10 @@ function envNumber(name: string): number | undefined {
 }
 
 /** Effective caps: company row, else env, else built-in defaults. 0 means unlimited. */
-export async function resolveLimits(companyId: string): Promise<UsageLimits> {
+export async function resolveLimits(companyId: string | null): Promise<UsageLimits> {
   let row: UsageLimits | null = null;
   try {
-    row = await getStore().getLimits(companyId);
+    row = companyId ? await getStore().getLimits(companyId) : null;
   } catch (err) {
     log.warn({ err: (err as Error).message }, "Could not read ai_usage_limits; using defaults");
   }
@@ -267,14 +286,27 @@ export async function resolveLimits(companyId: string): Promise<UsageLimits> {
   };
 }
 
-/** Throws AiQuotaExceededError (429) when the company has used up its monthly cap. */
-export async function assertAiQuota(companyId: string | null | undefined): Promise<void> {
-  if (!companyId) return;
-  const limits = await resolveLimits(companyId);
+/**
+ * Throws AiQuotaExceededError (429) when the company has used up its monthly cap. With no
+ * company but a user, the same caps apply to that user's company-less events. With neither,
+ * nothing is enforced (system callers).
+ */
+export async function assertAiQuota(
+  companyId: string | null | undefined,
+  userId?: string | null
+): Promise<void> {
+  if (!companyId && !userId) return;
+  const limits = await resolveLimits(companyId ?? null);
   if (limits.monthlyTokenCap === null && limits.monthlyCostCapUsd === null) return;
   let totals: UsageTotals;
   try {
-    totals = await getStore().monthToDate(companyId, monthStart());
+    const s = getStore();
+    if (companyId) {
+      totals = await s.monthToDate(companyId, monthStart());
+    } else {
+      if (!s.monthToDateForUser) return;
+      totals = await s.monthToDateForUser(userId as string, monthStart());
+    }
   } catch (err) {
     log.warn({ err: (err as Error).message }, "Could not read AI usage; skipping quota check");
     return;
@@ -282,12 +314,17 @@ export async function assertAiQuota(companyId: string | null | undefined): Promi
   const overTokens = limits.monthlyTokenCap !== null && totals.tokens >= limits.monthlyTokenCap;
   const overCost = limits.monthlyCostCapUsd !== null && totals.costUsd >= limits.monthlyCostCapUsd;
   if (overTokens || overCost) {
-    throw new AiQuotaExceededError("Monthly AI usage limit reached for this company", {
-      tokens: totals.tokens,
-      costUsd: totals.costUsd,
-      tokenCap: limits.monthlyTokenCap,
-      costCapUsd: limits.monthlyCostCapUsd,
-    });
+    throw new AiQuotaExceededError(
+      companyId
+        ? "Monthly AI usage limit reached for this company"
+        : "Monthly AI usage limit reached for this user",
+      {
+        tokens: totals.tokens,
+        costUsd: totals.costUsd,
+        tokenCap: limits.monthlyTokenCap,
+        costCapUsd: limits.monthlyCostCapUsd,
+      }
+    );
   }
 }
 
@@ -365,11 +402,16 @@ export interface MeteredOpenAI {
  * Wrap an OpenAI client so every call is quota-checked, optionally PII-redacted,
  * cached (deterministic low-temperature calls only) and recorded in ai_usage_events.
  */
-export function createMeteredOpenAI(client: OpenAI, ctx: AiContext): MeteredOpenAI {
+export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): MeteredOpenAI {
+  let ctx: AiContext = baseCtx;
   async function create(
     rawParams: MeteredChatParams | MeteredChatStreamParams
   ): Promise<ChatCompletion | AsyncIterable<ChatCompletionChunk>> {
-    await assertAiQuota(ctx.companyId);
+    if (!ctx.companyId && baseCtx.resolveCompanyId) {
+      // A throw here (404 for an inaccessible company) happens before any metering or call.
+      ctx = { ...baseCtx, companyId: await baseCtx.resolveCompanyId() };
+    }
+    await assertAiQuota(ctx.companyId, ctx.userId);
 
     const model: string = rawParams.model || resolveModel(ctx.task);
     let params = { ...rawParams, model };
