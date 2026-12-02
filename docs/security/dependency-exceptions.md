@@ -12,6 +12,11 @@ Last reviewed: 2026-11-16 (re-audit fix loop F3, issue R17-27). `npm audit --omi
 
 ## Resolved exceptions
 
+- `ws` high, GHSA-37g9-w4hg-h9qr (memory exhaustion DoS via unbounded automatic pong responses,
+  affects ws >=8.0.0 <8.23.0). It was the single root of the 2026-12-02 engine.io, engine.io-client,
+  socket.io, socket.io-adapter, socket.io-client and openai high findings. Resolved by pinning `ws`
+  8.23.0 (dependency and override); no exception accepted.
+
 - `zod` high, GHSA-mrhx-c7xc-m3w5 (memory exhaustion validating oversized constrained
   collections; fixed only in zod >= 4.6.6). Resolved in F3 by upgrading to `zod` ^4.6.7 with
   `drizzle-zod` 0.8 and `@hookform/resolvers` 5. Validation keeps the zod 3 accept/reject
@@ -33,7 +38,7 @@ by Vite (`client/src/pages/{Receipts,BankReconciliation}.tsx`); the server never
 `EBADENGINE` warning on the Railway install path is expected.
 
 Forced through `overrides` in `package.json` (transitive): `dompurify` ^3.4.18 (via `jspdf`), `proxy-addr` ^2.0.8, `body-parser` ^1.20.9, `qs` ^6.17.1, `undici` ^6.29.1 /
-^7.30.2, `engine.io` ^6.6.11, `brace-expansion` ^1.1.22 / ^2.1.8, `source-map-js` ^1.2.2,
+^7.30.2, `engine.io` 6.6.12, `ws` 8.23.0, `brace-expansion` ^1.1.22 / ^2.1.8, `source-map-js` ^1.2.2,
 `fast-copy` ^4.3.1, `fflate` ^0.8.3, `postcss-selector-parser` ^6.1.6, `@vercel/cli-config` ^0.4.0
 (pulls zod 4.6.7 for `@vercel/oidc`).
 
