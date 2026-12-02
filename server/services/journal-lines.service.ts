@@ -14,7 +14,7 @@
  *   - CT treatment: must fit the account type (non-deductible on an expense, exempt income on
  *     income); stored on the line for the CT workpaper (server/reporting/ct-line-treatments.ts).
  */
-import { pool } from "../db";
+import { ledgerQueryable } from "../ledger/tx";
 import { DomainError } from "../errors";
 import { ACCOUNT_CODES } from "../constants";
 import { resolve } from "../platform/service-registry";
@@ -55,18 +55,26 @@ function present(v: unknown): boolean {
   return v !== undefined && v !== null && v !== "" && Number(v) !== 0;
 }
 
-async function loadAccounts(companyId: string, ids: string[]): Promise<Map<string, AccountInfo>> {
+async function loadAccounts(
+  companyId: string,
+  ids: string[],
+  tx?: LedgerTx
+): Promise<Map<string, AccountInfo>> {
   const valid = [...new Set(ids.filter((id) => UUID_RE.test(id)))];
   if (!valid.length) return new Map();
-  const { rows } = await pool.query(
+  const { rows } = await ledgerQueryable(tx).query(
     `SELECT id, code, type FROM accounts WHERE company_id = $1 AND id = ANY($2::uuid[])`,
     [companyId, valid]
   );
   return new Map((rows as AccountInfo[]).map((r) => [String(r.id).toLowerCase(), r]));
 }
 
-async function accountIdByCode(companyId: string, code: string): Promise<string | null> {
-  const { rows } = await pool.query(
+async function accountIdByCode(
+  companyId: string,
+  code: string,
+  tx?: LedgerTx
+): Promise<string | null> {
+  const { rows } = await ledgerQueryable(tx).query(
     `SELECT id FROM accounts WHERE company_id = $1 AND code = $2 LIMIT 1`,
     [companyId, code]
   );
@@ -74,7 +82,11 @@ async function accountIdByCode(companyId: string, code: string): Promise<string 
 }
 
 /** Contacts of this company among the lines (customer_contacts / vendors). */
-async function assertContactsOwned(companyId: string, lines: JournalLineBody[]): Promise<void> {
+async function assertContactsOwned(
+  companyId: string,
+  lines: JournalLineBody[],
+  tx?: LedgerTx
+): Promise<void> {
   for (const [index, l] of lines.entries()) {
     if (!l.contactId) continue;
     if (!l.contactType) {
@@ -89,10 +101,10 @@ async function assertContactsOwned(companyId: string, lines: JournalLineBody[]):
     const ok =
       UUID_RE.test(l.contactId) &&
       (
-        await pool.query(`SELECT 1 FROM ${table} WHERE company_id = $1 AND id = $2 LIMIT 1`, [
-          companyId,
-          l.contactId,
-        ])
+        await ledgerQueryable(tx).query(
+          `SELECT 1 FROM ${table} WHERE company_id = $1 AND id = $2 LIMIT 1`,
+          [companyId, l.contactId]
+        )
       ).rows.length > 0;
     if (!ok) {
       throw lineError(
@@ -123,19 +135,20 @@ export async function buildManualJournalLines(
   const accounts = needsAccounts
     ? await loadAccounts(
         companyId,
-        lines.map((l) => l.accountId)
+        lines.map((l) => l.accountId),
+        tx
       )
     : new Map<string, AccountInfo>();
-  await assertContactsOwned(companyId, lines);
+  await assertContactsOwned(companyId, lines, tx);
 
-  const base = (await loadBaseCurrency(companyId)).toUpperCase();
+  const base = (await loadBaseCurrency(companyId, tx)).toUpperCase();
   const dateIso =
     date instanceof Date ? date.toISOString().slice(0, 10) : String(date).slice(0, 10);
   const vatAccountIds = new Map<string, string>();
   const vatAccount = async (code: string): Promise<string> => {
     const cached = vatAccountIds.get(code);
     if (cached) return cached;
-    const id = await accountIdByCode(companyId, code);
+    const id = await accountIdByCode(companyId, code, tx);
     if (!id) {
       throw new DomainError(
         "VAT_ACCOUNT_MISSING",
