@@ -516,6 +516,28 @@ export interface GenerateResult {
   removed: number;
 }
 
+/**
+ * The e-invoicing milestones of every year they fall in (a milestone has one stored row, keyed
+ * without a year). Used to refresh or remove rows that a run for another year would not see.
+ */
+async function einvoicingMilestoneSpecsAnyYear(companyId: string): Promise<ObligationSpec[]> {
+  const company = await loadCompanyFacts(companyId);
+  if (!company) return [];
+  const resolved = await resolveEinvoicingBand(companyId);
+  const status = einvoicingScope({
+    einvoiceScope: company.einvoiceScope,
+    einvoiceTurnoverBand: resolved.band,
+    einvoiceGoLiveDate: company.einvoiceGoLiveDate,
+  });
+  const years = new Set<number>();
+  for (const d of [status.appointAspBy, status.goLiveDate]) {
+    if (d) years.add(Number(d.slice(0, 4)));
+  }
+  return [...years].flatMap((y) =>
+    einvoicingMilestoneSpecs(company, y, resolved.band, resolved.source)
+  );
+}
+
 /** Generate (upsert) the obligations of `year`; idempotent. */
 export async function generateObligations(
   companyId: string,
@@ -535,7 +557,7 @@ export async function generateObligations(
       r.status,
     ])
   );
-  for (const spec of specs) {
+  const upsert = async (spec: ObligationSpec) => {
     const status = deriveStatus(spec, statusOf.get(spec.key) ?? null, today);
     await pool.query(
       `INSERT INTO compliance_calendar
@@ -577,7 +599,19 @@ export async function generateObligations(
         spec.legalSource,
       ]
     );
+  };
+  for (const spec of specs) await upsert(spec);
+  // E-invoicing milestones are not tied to one calendar year: a milestone dated 2026 must be
+  // refreshed (or removed) by a 2027 run. Refresh open rows whose key is still current.
+  const einvoiceSpecs = await einvoicingMilestoneSpecsAnyYear(companyId);
+  const generatedKeys = new Set(specs.map((s) => s.key));
+  for (const spec of einvoiceSpecs) {
+    const prior = statusOf.get(spec.key);
+    if (generatedKeys.has(spec.key) || !prior) continue;
+    if (prior === "completed" || prior === "dismissed") continue;
+    await upsert(spec);
   }
+
   // Rows generated earlier for this year from settings that changed (e.g. a new licence expiry or
   // a changed VAT stagger) no longer apply. Untouched ones are deleted. A row a user has acted on
   // (marked not applicable, completed, or linked to a document requirement) is kept as history:
@@ -596,7 +630,23 @@ export async function generateObligations(
         AND linked_requirement_id IS NULL`,
     [companyId, year, keys, REMOVABLE_TYPES]
   );
-  return { year, generated: specs.length, removed: removed.rowCount ?? 0 };
+  // E-invoicing rows of any year whose key is no longer produced (band set to none or unset, the
+  // suggestion gone): same keep rules, but not scoped to `year`, so a stale prior-year estimate
+  // is removed too.
+  const staleEinvoice = await pool.query(
+    `DELETE FROM compliance_calendar
+      WHERE company_id = $1 AND source = 'generated'
+        AND obligation_type = 'einvoicing_milestone'
+        AND NOT (obligation_key = ANY($2::text[]))
+        AND status NOT IN ('dismissed', 'completed')
+        AND linked_requirement_id IS NULL`,
+    [companyId, einvoiceSpecs.map((s) => s.key)]
+  );
+  return {
+    year,
+    generated: specs.length,
+    removed: (removed.rowCount ?? 0) + (staleEinvoice.rowCount ?? 0),
+  };
 }
 
 export interface CalendarRow {
