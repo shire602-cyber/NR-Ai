@@ -234,6 +234,43 @@ describe("R05-26 usage metering and caps", () => {
     });
   });
 
+  it("T-283 a failing usage query keeps the company limits already read, and the company minimum applies", async () => {
+    const OVER = "22222222-2222-4222-8222-222222222222";
+    const cap = { monthlyTokenCap: 100, monthlyCostCapUsd: null };
+    const mk = (userTokens: number): UsageStore => ({
+      ...memoryStore({}).store,
+      monthToDateForUser: async () => ({ tokens: userTokens, costUsd: 0 }),
+      listCompanyIdsForUser: async () => [COMPANY, OVER],
+      listCompanyLimitsForUser: async () => [cap, cap],
+      monthToDateForCompanies: async () => {
+        throw new Error("usage query down");
+      },
+    });
+    // The company check fails open, but the 100-token company minimum still caps the user.
+    setUsageStore(mk(10));
+    await expect(assertAiQuota(null, "user-1")).resolves.toBeUndefined();
+    setUsageStore(mk(100));
+    await expect(assertAiQuota(null, "user-1")).rejects.toMatchObject({
+      code: "AI_QUOTA_EXCEEDED",
+    });
+  });
+
+  it("T-283 the company named in the 429 is the lowest id among those over cap", async () => {
+    const A = "11111111-1111-4111-8111-111111111111";
+    const B = "22222222-2222-4222-8222-222222222222";
+    const cap = { monthlyTokenCap: 100, monthlyCostCapUsd: null };
+    setUsageStore({
+      ...memoryStore({}).store,
+      monthToDateForUser: async () => ({ tokens: 0, costUsd: 0 }),
+      listCompanyIdsForUser: async () => [B, A],
+      listCompanyLimitsForUser: async () => [cap, cap],
+      monthToDateForCompanies: async (ids) =>
+        new Map(ids.map((id) => [id, { tokens: 500, costUsd: 0 }])),
+    });
+    const err = await assertAiQuota(null, "user-1").catch((e) => e);
+    expect(err.message).toContain(A);
+  });
+
   it("R05-26 quota is not enforced without a company id or user, and storage failures never block", async () => {
     setUsageStore({
       insert: async () => {

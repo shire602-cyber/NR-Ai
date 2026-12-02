@@ -396,7 +396,7 @@ export async function resolveUserLimits(
 }
 
 /**
- * T-283: the first of the user's companies (in membership order) that is over its cap, from one
+ * T-283: the first of the user's companies (in id order) that is over its cap, from one
  * usage query for all of them. A company with no cap (0 / unlimited) never blocks.
  */
 async function firstCompanyOverCap(
@@ -405,7 +405,9 @@ async function firstCompanyOverCap(
 ): Promise<{ id: string; totals: UsageTotals; limits: UsageLimits } | null> {
   const capped = ids
     .map((id, i) => ({ id, limits: effectiveCompanyLimits(rows[i] ?? null) }))
-    .filter((c) => c.limits.monthlyTokenCap !== null || c.limits.monthlyCostCapUsd !== null);
+    .filter((c) => c.limits.monthlyTokenCap !== null || c.limits.monthlyCostCapUsd !== null)
+    // Stable order so the company named in the 429 is the same across retries.
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (capped.length === 0) return null;
   const s = getStore();
   const since = monthStart();
@@ -465,7 +467,6 @@ export async function assertAiQuota(
         { err: (err as Error).message, userId },
         "Could not read user companies or usage; skipping company check"
       );
-      rows = [];
     }
     // A store without membership lookup has no rows to reuse; resolveUserLimits reads its own.
     if (getStore().listCompanyIdsForUser) userRows = rows;
