@@ -97,6 +97,19 @@ describe("Environment Validation", () => {
       expect(configured.output).not.toContain("TOKEN_ENCRYPTION_KEY");
     });
 
+    it("warns distinctly, without printing it, when TOKEN_ENCRYPTION_KEY is under 32 chars", async () => {
+      base();
+      process.env.NODE_ENV = "production";
+      process.env.FRONTEND_URL = "https://app.example.com";
+      process.env.REDIS_URL = "redis://localhost:6379";
+      process.env.TOKEN_ENCRYPTION_KEY = "short-secret-key";
+      const r = await run();
+      expect(r.exited).toBe(false);
+      expect(r.output).toContain("shorter than 32 characters");
+      expect(r.output).not.toContain("TOKEN_ENCRYPTION_KEY is unset");
+      expect(r.output).not.toContain("short-secret-key");
+    });
+
     it("exits in production without FRONTEND_URL", async () => {
       base();
       process.env.NODE_ENV = "production";

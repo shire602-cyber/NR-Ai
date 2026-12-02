@@ -59,6 +59,8 @@ describe("health email provider status (T-072)", () => {
     try {
       delete process.env.TOKEN_ENCRYPTION_KEY;
       expect((await call()).checks.tokenEncryptionKeyConfigured).toBe(false);
+      process.env.TOKEN_ENCRYPTION_KEY = "short";
+      expect((await call()).checks.tokenEncryptionKeyConfigured).toBe(false);
       process.env.TOKEN_ENCRYPTION_KEY = "z".repeat(40);
       const body = await call();
       expect(body.checks.tokenEncryptionKeyConfigured).toBe(true);

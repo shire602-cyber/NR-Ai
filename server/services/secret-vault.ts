@@ -103,7 +103,10 @@ export function __resetSecretVaultForTests(): void {
   cachedFallbackKey = undefined;
 }
 
-/** True when a dedicated TOKEN_ENCRYPTION_KEY is set (never exposes the value). */
+/**
+ * True only when TOKEN_ENCRYPTION_KEY, as key() reads it, is usable (32+ chars). Never exposes the
+ * value. A key that is set but shorter makes key() throw, so it counts as not configured.
+ */
 export function tokenEncryptionKeyConfigured(): boolean {
-  return !!process.env.TOKEN_ENCRYPTION_KEY?.trim();
+  return (process.env.TOKEN_ENCRYPTION_KEY?.length ?? 0) >= 32;
 }

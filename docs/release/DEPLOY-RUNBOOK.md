@@ -454,10 +454,16 @@ before signing off. The earlier production-like run and its findings are in
 boot logs a `TOKEN_ENCRYPTION_KEY is unset` warning and `/health` (authenticated detail) reports
 `checks.tokenEncryptionKeyConfigured: false`; the vault encrypts with a key derived from
 `SESSION_SECRET`. Existing ciphertext: after the key is set, the vault still decrypts values written
-with the `SESSION_SECRET` fallback (same cipher, tried second), and new writes use the new key; a
-stored secret is re-encrypted with the new key the next time it is saved. Do not rotate
-`TOKEN_ENCRYPTION_KEY` afterwards (or `SESSION_SECRET`, if the key was never set): ciphertext made with
-a replaced key cannot be decrypted and affected integrations must be reconnected.
+with the `SESSION_SECRET` fallback (same cipher, tried second), and new writes use the new key.
+Old ciphertext is **not** re-encrypted automatically (values already prefixed `enc:v1:` are kept as
+they are, and MFA TOTP secrets, webhook secrets, backup snapshots and e-invoice credentials are written
+once). Therefore do not rotate `SESSION_SECRET`, even after `TOKEN_ENCRYPTION_KEY` is set, until the
+fallback-era ciphertext has been re-encrypted (a separate follow-up adds the script). Do not rotate
+`TOKEN_ENCRYPTION_KEY` either: ciphertext made with a replaced key cannot be decrypted and affected
+integrations must be reconnected. A key shorter than 32 characters is unusable: production logs a
+distinct warning and `/health` reports `tokenEncryptionKeyConfigured: false`. If `TOKEN_ENCRYPTION_KEY`
+leaks, every integration must be reconnected and every user must re-enrol MFA; key rotation support is
+a follow-up.
 
 **File storage.** Firm VAT evidence uploads and downloads require a private object store. Set
 `BLOB_READ_WRITE_TOKEN` for a private Vercel Blob store, or set `S3_BUCKET`, `S3_ACCESS_KEY_ID`, and
