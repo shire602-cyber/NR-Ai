@@ -5,7 +5,8 @@ import {
 } from "../services/ai/usage-meter";
 import type { AiTask } from "../services/ai/model-router";
 import type { Express, Request, Response } from "express";
-import OpenAI from "openai";
+import type OpenAI from "openai";
+import { createOpenAI } from "../services/ai/openai-client";
 import { aiStatementImportBody } from "../../shared/validators/banking";
 import { asyncHandler } from "../middleware/errorHandler";
 import { authMiddleware, requireCompanyAccess, requireCustomer } from "../middleware/auth";
@@ -72,7 +73,7 @@ function createOpenAIClient(): OpenAI | null {
     log.warn("OPENAI_API_KEY not set — AI features will be disabled");
     return null;
   }
-  return new OpenAI({ apiKey });
+  return createOpenAI(apiKey);
 }
 
 /** Company the request is about (body, params or query); only used for metering/quota. */
