@@ -137,6 +137,25 @@ describe("R05-26 usage metering and caps", () => {
     await expect(assertAiQuota(null, "user-1")).resolves.toBeUndefined();
   });
 
+  it("T-265 company-less use is refused while any of the user's companies is over its cap", async () => {
+    const OVER = "22222222-2222-4222-8222-222222222222";
+    const mk = (usedByCompany: Record<string, number>): UsageStore => ({
+      ...memoryStore({}).store,
+      monthToDate: async (id) => ({ tokens: usedByCompany[id] ?? 0, costUsd: 0 }),
+      monthToDateForUser: async () => ({ tokens: 0, costUsd: 0 }),
+      listCompanyIdsForUser: async () => [COMPANY, OVER],
+      listCompanyLimitsForUser: async () => [null, null],
+      getLimits: async () => ({ monthlyTokenCap: 1000, monthlyCostCapUsd: null }),
+    });
+    setUsageStore(mk({ [OVER]: 1000 }));
+    const err = await assertAiQuota(null, "user-1").catch((e) => e);
+    expect(err).toBeInstanceOf(AiQuotaExceededError);
+    expect(err.code).toBe("AI_QUOTA_EXCEEDED");
+    expect(aiErrorBody(err)).toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
+    setUsageStore(mk({ [OVER]: 999 }));
+    await expect(assertAiQuota(null, "user-1")).resolves.toBeUndefined();
+  });
+
   it("R05-26 quota is not enforced without a company id or user, and storage failures never block", async () => {
     setUsageStore({
       insert: async () => {

@@ -45,6 +45,15 @@ const envSchema = z.object({
   // Default per-company monthly metering caps (R05-26); rows in ai_usage_limits override.
   AI_MONTHLY_TOKEN_CAP: z.coerce.number().int().min(0).optional(),
   AI_MONTHLY_COST_CAP_USD: z.coerce.number().min(0).optional(),
+  // Per-user monthly caps for company-less AI use (T-253/T-265); 0 = unlimited. Blank = default.
+  AI_USER_MONTHLY_TOKEN_CAP: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.coerce.number().int().min(0).default(500_000)
+  ),
+  AI_USER_MONTHLY_COST_CAP_USD: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.coerce.number().min(0).default(10)
+  ),
   // Mask personal names, TRNs and IBANs before prompts leave the server (R17-26).
   AI_REDACT_PII: z.enum(["true", "false"]).optional(),
 
