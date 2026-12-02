@@ -2,17 +2,23 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { uaeToday } from "../../shared/uae-date";
 import { einvoicingMilestoneSpecs } from "../../server/services/compliance-obligations.service";
-import { EINVOICE_TIMELINE } from "../../server/services/einvoice/scope";
+import { pickEinvoicingBand } from "../../server/services/einvoice/band-resolver";
+import { EINVOICE_TIMELINE, type TurnoverBand } from "../../server/services/einvoice/scope";
 
-const facts = (over: Record<string, string | null> = {}) => ({
+const facts = (
+  over: { einvoiceScope?: string | null; einvoiceGoLiveDate?: string | null } = {}
+) => ({
   einvoiceScope: "b2b" as string | null,
-  einvoiceTurnoverBand: null as string | null,
   einvoiceGoLiveDate: null as string | null,
   ...over,
 });
-const noRevenue = async () => null;
 const byKey = (specs: Array<{ key: string; dueDate: string }>, key: string) =>
   specs.find((s) => s.key === key)?.dueDate;
+const milestones = (
+  band: TurnoverBand | null,
+  year: number,
+  over: Parameters<typeof facts>[0] = {}
+) => einvoicingMilestoneSpecs(facts(over), year, band);
 
 describe("compliance calendar e-invoicing milestones", () => {
   beforeEach(() => {
@@ -21,71 +27,66 @@ describe("compliance calendar e-invoicing milestones", () => {
   });
   afterEach(() => vi.useRealTimers());
 
-  it("uses the stored large band with no CT return: go-live 2027-01-01", async () => {
+  it("large band: go-live 2027-01-01 and the timeline ASP date", () => {
     expect(uaeToday()).toBe("2026-12-02");
-    const specs = await einvoicingMilestoneSpecs(
-      facts({ einvoiceTurnoverBand: "large" }),
-      2027,
-      noRevenue
+    expect(byKey(milestones("large", 2027), "einvoicing:golive")).toBe("2027-01-01");
+    expect(byKey(milestones("large", 2026), "einvoicing:asp")).toBe(
+      EINVOICE_TIMELINE.large.appointAspBy
     );
-    expect(byKey(specs, "einvoicing:golive")).toBe("2027-01-01");
-    const y2026 = await einvoicingMilestoneSpecs(
-      facts({ einvoiceTurnoverBand: "large" }),
-      2026,
-      noRevenue
-    );
-    expect(byKey(y2026, "einvoicing:asp")).toBe(EINVOICE_TIMELINE.large.appointAspBy);
-    expect(byKey(y2026, "einvoicing:asp")).not.toBe("2026-07-31");
   });
 
-  it("standard band gives 2027-07-01 and the timeline ASP date", async () => {
-    const specs = await einvoicingMilestoneSpecs(
-      facts({ einvoiceTurnoverBand: "standard" }),
-      2027,
-      noRevenue
-    );
+  it("standard band gives 2027-07-01 and the timeline ASP date", () => {
+    const specs = milestones("standard", 2027);
     expect(byKey(specs, "einvoicing:golive")).toBe("2027-07-01");
     expect(byKey(specs, "einvoicing:asp")).toBe(EINVOICE_TIMELINE.standard.appointAspBy);
   });
 
-  it("government band uses its own dates", async () => {
-    const specs = await einvoicingMilestoneSpecs(
-      facts({ einvoiceTurnoverBand: "government" }),
-      2027,
-      noRevenue
+  it("government band uses its own dates", () => {
+    expect(byKey(milestones("government", 2027), "einvoicing:golive")).toBe(
+      EINVOICE_TIMELINE.government.goLive
     );
-    expect(byKey(specs, "einvoicing:golive")).toBe(EINVOICE_TIMELINE.government.goLive);
   });
 
-  it("a stored go-live override wins over the band", async () => {
-    const specs = await einvoicingMilestoneSpecs(
-      facts({ einvoiceTurnoverBand: "standard", einvoiceGoLiveDate: "2027-04-15" }),
-      2027,
-      noRevenue
-    );
+  it("a stored go-live override wins over the band", () => {
+    const specs = milestones("standard", 2027, { einvoiceGoLiveDate: "2027-04-15" });
     expect(byKey(specs, "einvoicing:golive")).toBe("2027-04-15");
   });
 
-  it("scope none gives no milestones", async () => {
-    const specs = await einvoicingMilestoneSpecs(
-      facts({ einvoiceScope: "none", einvoiceTurnoverBand: "large" }),
-      2027,
-      noRevenue
-    );
-    expect(specs).toEqual([]);
+  it("scope none gives no milestones", () => {
+    expect(milestones("large", 2027, { einvoiceScope: "none" })).toEqual([]);
+    expect(milestones("large", 2026, { einvoiceScope: "none" })).toEqual([]);
   });
 
-  it("falls back to CT revenue only when no band is stored", async () => {
-    const big = await einvoicingMilestoneSpecs(facts(), 2027, async () => 60_000_000);
-    expect(byKey(big, "einvoicing:golive")).toBe("2027-01-01");
-    const small = await einvoicingMilestoneSpecs(facts(), 2027, async () => 1_000_000);
-    expect(byKey(small, "einvoicing:golive")).toBe("2027-07-01");
-    // A stored band is not overridden by revenue.
-    const stored = await einvoicingMilestoneSpecs(
-      facts({ einvoiceTurnoverBand: "standard" }),
-      2027,
-      async () => 60_000_000
-    );
-    expect(byKey(stored, "einvoicing:golive")).toBe("2027-07-01");
+  it("an unset band gives nothing, or only the override's go-live date", () => {
+    expect(milestones(null, 2027)).toEqual([]);
+    const specs = milestones(null, 2027, { einvoiceGoLiveDate: "2027-03-01" });
+    expect(specs.map((s) => s.key)).toEqual(["einvoicing:golive"]);
+    expect(byKey(specs, "einvoicing:golive")).toBe("2027-03-01");
+  });
+});
+
+describe("pickEinvoicingBand", () => {
+  it("resolves stored, then CT profile, then CT revenue, else unset", () => {
+    expect(
+      pickEinvoicingBand({ storedBand: "government", ctProfileBand: "ge_50m", ctRevenue: 1 })
+    ).toEqual({ band: "government", source: "stored" });
+    expect(pickEinvoicingBand({ ctProfileBand: "ge_50m", ctRevenue: 1 })).toEqual({
+      band: "large",
+      source: "ct_profile",
+    });
+    expect(pickEinvoicingBand({ ctProfileBand: "lt_50m" })).toEqual({
+      band: "standard",
+      source: "ct_profile",
+    });
+    expect(pickEinvoicingBand({ ctRevenue: 60_000_000 })).toEqual({
+      band: "large",
+      source: "ct_revenue",
+    });
+    expect(pickEinvoicingBand({ ctRevenue: 0 })).toEqual({
+      band: "standard",
+      source: "ct_revenue",
+    });
+    expect(pickEinvoicingBand({ ctRevenue: null })).toEqual({ band: null, source: "unset" });
+    expect(pickEinvoicingBand({ storedBand: "bogus" })).toEqual({ band: null, source: "unset" });
   });
 });

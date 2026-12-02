@@ -44,8 +44,8 @@ import {
   type IsoDate,
 } from "./corporate-tax/deadlines";
 import { getCtProfile } from "./corporate-tax/repository";
-import { calendarDateKey } from "@shared/uae-date";
-import { EINVOICE_TIMELINE, bandForRevenue, einvoicingScope } from "./einvoice/scope";
+import { EINVOICE_TIMELINE, einvoicingScope, type TurnoverBand } from "./einvoice/scope";
+import { resolveEinvoicingBand } from "./einvoice/band-resolver";
 
 const log = createLogger("compliance-obligations");
 
@@ -117,7 +117,6 @@ interface CompanyFacts {
    */
   booksStart: IsoDate;
   einvoiceScope: string | null;
-  einvoiceTurnoverBand: string | null;
   einvoiceGoLiveDate: IsoDate | null;
 }
 
@@ -134,7 +133,7 @@ async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null>
   const r = await pool.query(
     `SELECT c.id, c.name, c.trn_vat_number, c.vat_filing_frequency, c.vat_period_start_month,
             c.fiscal_year_start_month, c.corporate_tax_id, c.created_at, c.company_type,
-            c.einvoice_scope, c.einvoice_turnover_band, c.einvoice_go_live_date
+            c.einvoice_scope, c.einvoice_go_live_date::text AS einvoice_go_live_date
        FROM companies c WHERE c.id = $1`,
     [companyId]
   );
@@ -158,8 +157,7 @@ async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null>
     taxRegistrationDate: applicability?.taxRegistrationDate ?? null,
     booksStart: applicability?.booksStart ?? uaeToday(new Date(row.created_at)),
     einvoiceScope: row.einvoice_scope ?? null,
-    einvoiceTurnoverBand: row.einvoice_turnover_band ?? null,
-    einvoiceGoLiveDate: calendarDateKey(row.einvoice_go_live_date) || null,
+    einvoiceGoLiveDate: row.einvoice_go_live_date ? String(row.einvoice_go_live_date) : null,
   };
 }
 
@@ -285,35 +283,24 @@ async function paidPayrollPeriods(companyId: string): Promise<Set<string>> {
   }
 }
 
-async function latestCtRevenue(companyId: string): Promise<number | null> {
-  const r = await pool.query(
-    `SELECT total_revenue FROM corporate_tax_returns
-      WHERE company_id = $1 AND status <> 'void' ORDER BY tax_period_end DESC LIMIT 1`,
-    [companyId]
-  );
-  return r.rows[0] ? Number(r.rows[0].total_revenue) || 0 : null;
-}
-
 /**
  * E-invoicing calendar milestones for one year, derived from einvoicingScope / EINVOICE_TIMELINE
- * (the e-invoicing settings read the same). A stored go-live override wins, then the band date;
- * scope "none" has no milestones; the band falls back to the latest CT return revenue only when
- * no turnover band is stored.
+ * (the e-invoicing settings read the same). The band comes from resolveEinvoicingBand (stored,
+ * CT profile, CT revenue). A stored go-live override wins, then the band date; scope "none" has
+ * no milestones; an unset band has none either, except an override's go-live date (no ASP date).
  */
-export async function einvoicingMilestoneSpecs(
-  facts: Pick<CompanyFacts, "einvoiceScope" | "einvoiceTurnoverBand" | "einvoiceGoLiveDate">,
+export function einvoicingMilestoneSpecs(
+  facts: Pick<CompanyFacts, "einvoiceScope" | "einvoiceGoLiveDate">,
   year: number,
-  loadRevenue: () => Promise<number | null>
-): Promise<ObligationSpec[]> {
+  band: TurnoverBand | null
+): ObligationSpec[] {
   if (facts.einvoiceScope === "none") return [];
-  let band = einvoicingScope({ einvoiceTurnoverBand: facts.einvoiceTurnoverBand }).band;
-  if (!band) band = bandForRevenue((await loadRevenue()) ?? 0);
   const status = einvoicingScope({
     einvoiceScope: facts.einvoiceScope,
     einvoiceTurnoverBand: band,
     einvoiceGoLiveDate: facts.einvoiceGoLiveDate,
   });
-  const label = EINVOICE_TIMELINE[band].label;
+  const label = band ? EINVOICE_TIMELINE[band].label : null;
   const legalSource = "Ministerial Decisions 243/2025 and 244/2025 (confirm with your adviser)";
   const out: ObligationSpec[] = [];
   if (status.appointAspBy?.startsWith(`${year}-`)) {
@@ -330,8 +317,8 @@ export async function einvoicingMilestoneSpecs(
     out.push({
       key: "einvoicing:golive",
       type: "einvoicing_milestone",
-      title: `E-invoicing mandatory (${label.en})`,
-      titleAr: `إلزامية الفوترة الإلكترونية (${label.ar})`,
+      title: label ? `E-invoicing mandatory (${label.en})` : "E-invoicing mandatory",
+      titleAr: label ? `إلزامية الفوترة الإلكترونية (${label.ar})` : "إلزامية الفوترة الإلكترونية",
       dueDate: status.goLiveDate,
       legalSource,
     });
@@ -457,7 +444,9 @@ export async function buildObligationSpecs(
   }
 
   // E-invoicing milestones (MD 243/2025 and MD 244/2025).
-  specs.push(...(await einvoicingMilestoneSpecs(company, year, () => latestCtRevenue(companyId))));
+  specs.push(
+    ...einvoicingMilestoneSpecs(company, year, (await resolveEinvoicingBand(companyId)).band)
+  );
 
   // Payroll / WPS: salaries through WPS by the 15th of the following month.
   if (await hasActiveEmployees(companyId)) {
