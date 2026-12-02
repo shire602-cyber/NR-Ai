@@ -119,7 +119,13 @@ export interface EInvoiceOptions {
    * Where taxExchangeRate came from: the tax-point rate table, the original's exported XML, the
    * original's own tax point, or the stored manual rate.
    */
-  taxExchangeRateSource?: "tax_point" | "original_xml" | "original_supply" | "stored_manual";
+  taxExchangeRateSource?:
+    | "tax_point"
+    | "original_xml"
+    | "original_supply"
+    | "stored_manual"
+    | "booked"
+    | "original_booked";
   originalInvoice?: { number: string; date: Date | string } | null;
   creditNoteReasonCode?: CreditNoteReasonCode | null;
   paymentMeansCode?: PaymentMeansCode | null;
