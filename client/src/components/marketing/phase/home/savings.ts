@@ -4,7 +4,7 @@ import { COMPARATORS, type CompetitorId } from "./competitor-prices";
 /**
  * Savings model. Pure and deterministic; money is integer fils, hours are whole minutes.
  *
- * TODO(owner): confirm assumption values. These are Muhasib's own illustrative assumptions, shown
+ * TODO(owner): confirm assumption values. These are Ticked's own illustrative assumptions, shown
  * in the UI as assumptions (not measured results). Nothing here is a customer statistic.
  */
 export const ASSUMPTIONS = {
@@ -51,7 +51,7 @@ export interface SavingsResult {
     /** Annual subscription price excluding UAE VAT (AED), or null without an AED price. */
     theirsYearAed: number | null;
     oursYearAed: number;
-    /** theirs - ours: positive = Muhasib cheaper, negative = Muhasib dearer; null without a price. */
+    /** theirs - ours: positive = Ticked cheaper, negative = Ticked dearer; null without a price. */
     diffAed: number | null;
   };
 }

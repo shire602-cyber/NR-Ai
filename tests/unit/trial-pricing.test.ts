@@ -330,7 +330,7 @@ describe("/subscription", () => {
     await renderSubscription();
     const link = container.querySelector<HTMLAnchorElement>("a[data-testid=plan-contact-starter]");
     expect(link?.textContent).toBe("Choose Starter");
-    expect(link?.getAttribute("href")).toMatch(/^mailto:support@muhasib\.ai\?subject=/);
+    expect(link?.getAttribute("href")).toMatch(/^mailto:support@ticked.ae?\?subject=/);
     expect(container.querySelector("[data-testid^=plan-upgrade-]")).toBeNull();
     expect(container.querySelector("[data-testid=checkout-contact-note]")).not.toBeNull();
   });

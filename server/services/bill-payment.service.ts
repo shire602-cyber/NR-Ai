@@ -93,6 +93,7 @@ import type {
   RecurringBillCreateInput,
 } from "../../shared/validators/bills";
 import type { Account } from "../../shared/schema";
+import { advanceRunDate } from "../../shared/recurrence-date";
 
 const log = createLogger("bill-payment");
 
@@ -2180,12 +2181,7 @@ export async function prepareDraftFromInbound(companyId: string, actorId: string
 }
 
 function advance(dateIso: string, frequency: string): string {
-  const d = new Date(`${dateIso}T00:00:00.000Z`);
-  if (frequency === "weekly") d.setUTCDate(d.getUTCDate() + 7);
-  else if (frequency === "quarterly") d.setUTCMonth(d.getUTCMonth() + 3);
-  else if (frequency === "yearly") d.setUTCFullYear(d.getUTCFullYear() + 1);
-  else d.setUTCMonth(d.getUTCMonth() + 1);
-  return d.toISOString().slice(0, 10);
+  return advanceRunDate(dateIso, frequency) ?? (advanceRunDate(dateIso, "monthly") as string);
 }
 
 export async function createRecurringBill(

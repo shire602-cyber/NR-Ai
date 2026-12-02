@@ -90,7 +90,7 @@ export interface ChaseConfig {
 }
 
 export interface BulkSendResponse {
-  sent: number;
+  queued: number;
   skipped: number;
   failed: number;
   results: Array<{ invoiceId: string; level: number; status: string; error?: string }>;

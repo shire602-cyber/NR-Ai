@@ -127,6 +127,7 @@ export async function ingestRawMessages(args: {
   // Per-company dedup state, lazily loaded. `blocking` holds hashes of documents that are
   // processed, skipped or still pending; `failed` maps a hash whose OCR failed to its row id,
   // so a re-sent copy is processed again instead of rejected as a duplicate (T-246).
+  // Pending rows older than 24h (T-260) also land in `failed`: storage treats them as retryable.
   const hashCache = new Map<string, { blocking: Set<string>; failed: Map<string, string> }>();
 
   for (const msg of args.raw) {

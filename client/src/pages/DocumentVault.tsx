@@ -31,6 +31,7 @@ import {
 import { freshChunkUrl } from "@/lib/dialogChunk";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { failedResponseMessage } from "@/lib/validation-messages";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { ApiRequestNotSentError, apiRequest, queryClient } from "@/lib/queryClient";
@@ -103,6 +104,7 @@ const DOCUMENT_CATEGORIES = [
 
 export default function DocumentVault() {
   const { t, locale } = useTranslation();
+  const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   const {
     companyId,
@@ -664,13 +666,11 @@ export default function DocumentVault() {
                                   variant="ghost"
                                   aria-label={t["adminDocuments.delete"]}
                                   className="text-destructive hover:text-destructive"
-                                  onClick={() => {
+                                  onClick={async () => {
                                     if (
-                                      confirm(
-                                        locale === "ar"
-                                          ? "هل أنت متأكد من حذف هذا المستند؟"
-                                          : "Are you sure you want to delete this document?"
-                                      )
+                                      await confirm({
+                                        description: t["adminDocuments.deleteConfirm"],
+                                      })
                                     ) {
                                       deleteMutation.mutate(doc.id);
                                     }
@@ -710,6 +710,7 @@ export default function DocumentVault() {
           />
         )}
       </div>
+      {confirmDialog}
     </SettingsLayout>
   );
 }

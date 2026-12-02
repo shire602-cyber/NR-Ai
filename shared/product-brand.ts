@@ -1,4 +1,4 @@
-export const PRODUCT_NAME = "Muhasib.ai";
+export const PRODUCT_NAME = "Ticked";
 
 export const PRODUCT_COLORS = {
   emerald: "#0B6A4A",

@@ -296,7 +296,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // Tax filing
   r("POST", "corporate-tax/returns/*/unfile", "tax.submit"),
   // A4: year-end CT accrual and deferred-tax adjustments post to the GL; returns filed outside
-  // Muhasib set the losses brought forward.
+  // Ticked set the losses brought forward.
   r("POST", "corporate-tax/returns/*/accrue", "ledger.post"),
   r("POST", "companies/*/corporate-tax/deferred-tax", "ledger.post"),
   r("POST", "companies/*/corporate-tax/deferred-tax/*/reverse", "ledger.post"),

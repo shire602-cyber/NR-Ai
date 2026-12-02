@@ -215,7 +215,7 @@ async function raiseSuspiciousLogin(
   if (hasEmailProvider()) {
     void sendEmail(
       user.email,
-      "New sign-in to your Muhasib account",
+      "New sign-in to your Ticked account",
       `We noticed a sign-in from a device (${fp.device}) and network (${fp.network}) we have not seen on your account before. If this was you, no action is needed. If not, change your password and use "Sign out everywhere" in Security settings.`,
       { category: "security", sensitive: true }
     ).catch(() => undefined);

@@ -68,8 +68,8 @@ export function personalWhatsAppStatusPayload() {
     deliveryMode: "personal_link",
     deliveryStatus: "logged_only",
     note: {
-      en: "No WhatsApp provider is connected. Messages open as WhatsApp Web drafts that staff send themselves; Muhasib.ai only logs them and cannot confirm delivery.",
-      ar: "لا يوجد مزود واتساب متصل. تُفتح الرسائل كمسودات في واتساب ويب يرسلها الموظف بنفسه؛ يكتفي Muhasib.ai بتسجيلها ولا يمكنه تأكيد التسليم.",
+      en: "No WhatsApp provider is connected. Messages open as WhatsApp Web drafts that staff send themselves; Ticked only logs them and cannot confirm delivery.",
+      ar: "لا يوجد مزود واتساب متصل. تُفتح الرسائل كمسودات في واتساب ويب يرسلها الموظف بنفسه؛ يكتفي Ticked بتسجيلها ولا يمكنه تأكيد التسليم.",
     },
   };
 }

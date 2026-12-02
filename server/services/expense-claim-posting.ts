@@ -42,16 +42,25 @@ const num = (v: unknown) => {
 export function mapExpenseCategoryToCode(category: string | null | undefined): string {
   const c = (category ?? "").trim().toLowerCase();
   if (!c) return "5050";
-  if (/(travel|flight|hotel|taxi|mileage|fuel|transport|meal|food|entertain)/.test(c))
+  // Word-boundary matches only (T-270): free text such as "Education",
+  // "Coffee" or "uploads" must not hit short tokens like du, fee or ads.
+  if (
+    /\b(travel|flight|airfare|hotel|accommodation|lodging|taxi|uber|careem|parking|visa|mileage|fuel|transport|meal|food|entertain)/.test(
+      c
+    )
+  )
     return "5090";
-  if (/(rent|lease)/.test(c)) return "5010";
-  if (/(util|electric|water|cooling|dewa|sewa)/.test(c)) return "5030";
-  if (/(phone|telephone|internet|mobile|telecom|sim|etisalat|du)/.test(c)) return "5040";
-  if (/(market|advert|promo|campaign|ads?)/.test(c)) return "5060";
-  if (/(legal|consult|account|audit|professional|advisor)/.test(c)) return "5070";
-  if (/(software|saas|subscription|license|licence|app)/.test(c)) return "5080";
-  if (/(office|stationery|supply|supplies|printing|courier|postage)/.test(c)) return "5050";
-  if (/(bank|charge|fee)/.test(c)) return "5110";
+  // Car rental is travel, not premises rent; check it before rent.
+  if (/\b(rent(al)?\s+(a\s+)?(car|vehicle)|(car|vehicle)\s+(rent|hire)|hire\s+(a\s+)?car)/.test(c))
+    return "5090";
+  if (/\b(rent|lease)/.test(c)) return "5010";
+  if (/\b(util|electric|water|cooling|dewa|sewa)/.test(c)) return "5030";
+  if (/\b(phone|telephone|internet|telecom|mobile|etisalat)|\b(sim|du)\b/.test(c)) return "5040";
+  if (/\b(market|advert|promo|campaign)|\bads?\b/.test(c)) return "5060";
+  if (/\b(legal|consult|account|audit|professional|advisor)/.test(c)) return "5070";
+  if (/\b(software|saas|subscription|licen[sc]e)|\bapps?\b/.test(c)) return "5080";
+  if (/\b(office|stationery|suppl|printing|courier|postage)/.test(c)) return "5050";
+  if (/\b(bank|charge|fee)/.test(c)) return "5110";
   return "5050";
 }
 

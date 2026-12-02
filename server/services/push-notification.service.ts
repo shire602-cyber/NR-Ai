@@ -15,7 +15,7 @@ let warned = false;
 export function initWebPush(): boolean {
   const publicKey = process.env.VAPID_PUBLIC_KEY;
   const privateKey = process.env.VAPID_PRIVATE_KEY;
-  const subject = process.env.VAPID_SUBJECT || "mailto:support@muhasib.ai";
+  const subject = process.env.VAPID_SUBJECT || "mailto:support@ticked.ae";
 
   if (!publicKey || !privateKey) {
     if (!warned) log.warn("Web push not configured — VAPID keys not set");

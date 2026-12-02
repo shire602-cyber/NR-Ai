@@ -434,6 +434,7 @@ describe("firm list read states", () => {
     ["BULK_OCR_EMPTY_RESPONSE", "ocrEmptyResponse"],
     ["BULK_OCR_SAVE_FAILED", "ocrSaveFailed"],
     ["BULK_OCR_INVALID_IMAGE", "ocrInvalidImage"],
+    ["BULK_OCR_FAILED", "ocrProcessFailed"],
     ["AI_PROVIDER_UNAVAILABLE", "ocrFailed"],
   ])("BulkOperations: localizes OCR error %s and result counts", async (error, errorKey) => {
     const Page = (await import("../../client/src/pages/firm/BulkOperations")).default;

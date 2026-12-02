@@ -351,7 +351,7 @@ describe("contextForInvoice", () => {
       row,
       { id: "c", name: "Real Co.", phone: "+971501234567" },
       {
-        senderName: "Muhasib",
+        senderName: "Ticked",
         paymentLink: "https://pay.example/x",
       }
     );

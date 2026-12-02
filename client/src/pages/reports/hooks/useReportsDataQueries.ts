@@ -51,6 +51,7 @@ import {
   useServerConsolidatedStatements,
 } from "../groupConsolidationQueries";
 import { useMemo } from "react";
+import { ACTIVITY_LOG_REPORT_CAP } from "../model/activityLogCap";
 import { EMPTY_JOURNAL_ENTRIES, fetchJournalPage, type JournalPage } from "../model/journalPage";
 import { useQuery } from "@tanstack/react-query";
 import type { ReportsWorkspaceStateState } from "./useReportsWorkspaceState";
@@ -758,7 +759,11 @@ export function useReportsDataQueries({
     ActivityLogReportRow[]
   >({
     queryKey: ["/api/companies", selectedCompanyId, "activity-logs"],
-    queryFn: () => apiRequest("GET", `/api/companies/${selectedCompanyId}/activity-logs?limit=200`),
+    queryFn: () =>
+      apiRequest(
+        "GET",
+        `/api/companies/${selectedCompanyId}/activity-logs?limit=${ACTIVITY_LOG_REPORT_CAP}`
+      ),
     ...reportQueryOptions,
     enabled: shouldLoadReportData("audit-trail"),
   });

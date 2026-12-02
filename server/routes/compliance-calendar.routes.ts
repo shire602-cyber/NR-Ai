@@ -198,7 +198,7 @@ export function registerComplianceCalendarRoutes(app: Express) {
       const status = req.body.status as "upcoming" | "completed" | "dismissed";
       if (row.statusDerived) {
         // X4 (J3): a return-derived obligation (VAT / CT) can be marked not applicable — e.g. a
-        // period before the company used Muhasib, filed elsewhere — with an audited note, and
+        // period before the company used Ticked, filed elsewhere — with an audited note, and
         // that can be undone. Completing it still needs the return itself.
         const markNa = status === "dismissed" && row.status !== "completed";
         const undoNa = status === "upcoming" && row.status === "dismissed";

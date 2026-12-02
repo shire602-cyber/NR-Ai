@@ -121,7 +121,7 @@ function wrapPlainTextInHtml(body: string, fromName?: string): string {
     {
       heading: { en: "", ar: "" },
       paragraphs: { en: [escapeHtml(body).replace(/\n/g, "<br>")], ar: [] },
-      brandName: fromName || "Muhasib.ai",
+      brandName: fromName || "Ticked",
       footer: undefined,
     },
     "en"
@@ -320,8 +320,8 @@ export async function sendWelcomeEmail(
 ): Promise<SendEmailResult> {
   const html = renderBilingualEmail(
     {
-      brandName: "Welcome to Muhasib.ai",
-      footer: "Muhasib.ai — Smart Accounting for UAE Businesses",
+      brandName: "Welcome to Ticked",
+      footer: "Ticked — Smart Accounting for UAE Businesses",
       heading: { en: `Dear ${name},`, ar: `عزيزنا ${name}،` },
       paragraphs: {
         en: [
@@ -337,7 +337,7 @@ export async function sendWelcomeEmail(
     },
     "bilingual"
   );
-  return sendOrThrow(to, "Welcome to Muhasib.ai", "Welcome to Muhasib.ai", {
+  return sendOrThrow(to, "Welcome to Ticked", "Welcome to Ticked", {
     html,
     category: "welcome",
   });

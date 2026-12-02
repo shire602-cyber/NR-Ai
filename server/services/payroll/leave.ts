@@ -263,12 +263,20 @@ export async function leaveBalances(
   });
   // Days of a request that fall in calendar year y (a request spanning New Year is
   // prorated, so its days are counted once across the two years).
-  const daysInYear = (typeId: string, status: string, y: number): number => {
+  // `from` (tracked types, for the tracking-start year and any earlier year) drops days before
+  // the tracking date, matching accrual, which starts there; for an earlier year nothing counts.
+  const daysInYear = (
+    typeId: string,
+    status: string,
+    y: number,
+    from: string | null = null
+  ): number => {
     let total = 0;
+    const lo = from && from > `${y}-01-01` ? from : `${y}-01-01`;
     for (const r of reqRows) {
       if (r.typeId !== typeId || r.status !== status) continue;
       const span = daysBetween(utcDate(r.rs), utcDate(r.re)) + 1;
-      const ov = overlapDays(r.rs, r.re, `${y}-01-01`, `${y}-12-31`);
+      const ov = overlapDays(r.rs, r.re, lo, `${y}-12-31`);
       if (ov > 0) total += (r.days * ov) / span;
     }
     return round2(total);
@@ -286,7 +294,7 @@ export async function leaveBalances(
         `${y}-12-31`,
         y === trackingStart ? trackingDate : null
       );
-      const taken = daysInYear(t.id, "approved", y);
+      const taken = daysInYear(t.id, "approved", y, y === trackingStart ? trackingDate : null);
       carry = round2(Math.min(cap, Math.max(0, accrued + carry - taken)));
     }
     return carry;
@@ -294,16 +302,12 @@ export async function leaveBalances(
 
   return types.map((t) => {
     const entitlement = num(t.annual_entitlement_days);
-    const accrued = accruedInYear(
-      t.accrual_method,
-      entitlement,
-      join,
-      asOf,
-      year <= trackingStart && trackedType(t) ? trackingDate : null
-    );
+    // Same cut for accrual, taken and pending: nothing before the tracking date counts.
+    const trackFrom = year <= trackingStart && trackedType(t) ? trackingDate : null;
+    const accrued = accruedInYear(t.accrual_method, entitlement, join, asOf, trackFrom);
     const carried = carriedIn(t);
-    const takenDays = daysInYear(t.id, "approved", year);
-    const pendingDays = daysInYear(t.id, "pending", year);
+    const takenDays = daysInYear(t.id, "approved", year, trackFrom);
+    const pendingDays = daysInYear(t.id, "pending", year, trackFrom);
     return {
       leaveTypeId: t.id,
       code: t.code,

@@ -252,7 +252,7 @@ export async function getPriorCtFacts(
       ORDER BY tax_period_end DESC, created_at DESC`,
     [companyId, LIVE_CT_STATUSES as unknown as string[], periodStart, excludeReturnId ?? null]
   );
-  // A4 (M13, FDL 47/2022 Art. 37): returns filed outside Muhasib (before go-live) carry their
+  // A4 (M13, FDL 47/2022 Art. 37): returns filed outside Ticked (before go-live) carry their
   // losses and disallowed interest forward too; the latest prior period wins, whichever source.
   const ext = await pool.query(
     `SELECT tax_period_end::text AS period_end, total_revenue, loss_carried_forward,

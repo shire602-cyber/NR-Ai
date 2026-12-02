@@ -1,5 +1,5 @@
 {
-  "clientDashboard.yourMuhasibAiClientPortal": "Your Muhasib.ai client portal — everything in one place.",
+  "clientDashboard.yourMuhasibAiClientPortal": "Your Ticked client portal — everything in one place.",
   "clientImport.ifEnabledClientsWithEmail": "If enabled, clients with email addresses will receive invitation links to access their portal.",
   "clientImport.templateDownloadedSuccessfully": "Template downloaded successfully",
   "clientImport.bulkImportClientCompaniesFrom": "Bulk import client companies from Excel spreadsheets",

@@ -171,7 +171,7 @@ describe.each(["en", "ar"] as const)("%s", (locale) => {
     expect(text).not.toMatch(/24\/7|FTA[-\s]?(compliant|approved)/i);
     const einv = items.find((item) => item.dataset.faq === "einvoicing")?.querySelector("p");
     expect(einv?.textContent).toContain(
-      locale === "ar" ? "مشمولة في كل باقات" : "included in every Muhasib plan"
+      locale === "ar" ? "مشمولة في كل باقات" : "included in every Ticked plan"
     );
     expect(einv?.textContent).toContain(
       locale === "ar"

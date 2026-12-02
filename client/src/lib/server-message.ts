@@ -97,8 +97,13 @@ export function valueOpsMessage(
   return renderServerMessage(message, text, t, locale, {
     param: (name, value) => {
       if (name === "status") return statusLabel(value);
-      // VAT engine issue code of an incomplete audit-pack figure; unknown codes show as sent.
-      if (name === "code") return t[`components.srv.valueOps.issue.${value}`] ?? value;
+      // VAT engine issue code of an incomplete audit-pack figure. A code the catalog does not
+      // know shows the localized generic "UNKNOWN" label, never the raw code or English.
+      if (name === "code") {
+        return (
+          t[`components.srv.valueOps.issue.${value}`] ?? t["components.srv.valueOps.issue.UNKNOWN"]
+        );
+      }
       return undefined;
     },
   });

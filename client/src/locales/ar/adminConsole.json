@@ -42,9 +42,9 @@
   "backupRestore.backupRestore": "النسخ الاحتياطي والاستعادة",
   "backupRestore.safeguardYourFinancialRecordsWith": "احمِ سجلاتك المالية بنسخ احتياطية تلقائية",
   "backupRestore.addNotesAboutThisBackup": "أضف ملاحظات حول هذه النسخة الاحتياطية...",
-  "developerSettings.createAndManageApiKeys": "أنشئ مفاتيح API وأدرها للوصول البرمجي إلى Muhasib.ai.",
+  "developerSettings.createAndManageApiKeys": "أنشئ مفاتيح API وأدرها للوصول البرمجي إلى Ticked.",
   "developerSettings.companyAccessForbiddenBody": "اطلب من مالك شركتك أو مسؤولها مراجعة صلاحية وصولك إلى إعدادات المطوّرين.",
-  "developerSettings.storeThisKeySecurelyIt": "احفظ هذا المفتاح في مكان آمن. فهو يتيح الوصول البرمجي إلى حسابك في Muhasib.ai.",
+  "developerSettings.storeThisKeySecurelyIt": "احفظ هذا المفتاح في مكان آمن. فهو يتيح الوصول البرمجي إلى حسابك في Ticked.",
   "developerSettings.thisActionCannotBeUndone": "لا يمكن التراجع عن هذا الإجراء. ستفقد جميع التطبيقات التي تستخدم هذا المفتاح إمكانية الوصول فورًا.",
   "developerSettings.receiveRealTimeNotificationsWhen": "استقبل إشعارات فورية عند حدوث أحداث في حسابك.",
   "developerSettings.noWebhookEndpointsConfiguredAdd": "لم يتم إعداد أي نقاط نهاية للـ webhook. أضف واحدة لبدء استقبال الأحداث.",
@@ -58,7 +58,7 @@
   "developerSettings.noResponse": "لا توجد استجابة",
   "developerSettings.developerSettings": "إعدادات المطورين",
   "developerSettings.unlockApiWebhookAccess": "افتح الوصول إلى API والـ webhooks",
-  "developerSettings.apiKeysAndWebhooksAre": "مفاتيح API والـ webhooks متاحة في خطة المؤسسات. اربط Muhasib.ai بأنظمتك الخاصة.",
+  "developerSettings.apiKeysAndWebhooksAre": "مفاتيح API والـ webhooks متاحة في خطة المؤسسات. اربط Ticked بأنظمتك الخاصة.",
   "developerSettings.manageApiKeysAndWebhook": "أدر مفاتيح API ونقاط نهاية الـ webhook للتكامل مع الخدمات الخارجية.",
   "developerSettings.viewDeliveries": "عرض الإرسالات",
   "developerSettings.copyApiKey": "نسخ مفتاح واجهة برمجة التطبيقات",
@@ -339,6 +339,7 @@
   "activityLog.action.bill.inbound.vendor_credit": "استلام إشعار دائن من مورّد عبر البريد",
   "activityLog.action.bill.payment.void": "إلغاء دفعة فاتورة مورّد",
   "activityLog.action.chase.bulk_sent": "إرسال رسائل متابعة جماعية",
+  "activityLog.action.chase.bulk_queued": "وضع رسائل متابعة جماعية في الطابور",
   "activityLog.action.chase.sent": "إرسال رسالة متابعة",
   "activityLog.action.close.settings_update": "تحديث إعدادات الإقفال",
   "activityLog.action.close.step_sign_off": "اعتماد خطوة إقفال",
@@ -875,5 +876,6 @@
   "activityLog.action.practice_quote_decline": "تم رفض عرض سعر المكتب",
   "activityLog.entity.firm_staff_access_request": "طلب وصول موظف المكتب",
   "activityLog.entity.firm_member_invitation": "دعوة عضو المكتب",
-  "activityLog.entity.practice_quote_request": "طلب عرض سعر المكتب"
+  "activityLog.entity.practice_quote_request": "طلب عرض سعر المكتب",
+  "adminDocuments.deleteConfirm": "هل أنت متأكد من حذف هذا المستند؟"
 }

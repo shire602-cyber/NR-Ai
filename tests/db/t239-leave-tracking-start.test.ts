@@ -119,4 +119,103 @@ describe("T-239 leave tracking start", () => {
     const after = await annual(e.id, "2027-01-20");
     expect(after.carriedInDays).toBe(15);
   });
+
+  // T-257: leave taken counts only from the tracking date in the tracking-start year.
+  async function takeLeave(empId: string, code: string, start: string, end: string, days: number) {
+    const lt = await t.as.get(`${base}/payroll/leave-types`);
+    const type = (lt.body as Array<{ id: string; code: string }>).find((x) => x.code === code)!;
+    const req = await t.as.post(`${base}/payroll/leave-requests`, {
+      employeeId: empId,
+      leaveTypeId: type.id,
+      startDate: start,
+      endDate: end,
+    });
+    expect(req.status, req.text).toBe(201);
+    const dec = await t.as.post(`${base}/payroll/leave-requests/${req.body.id}/decision`, {
+      decision: "approve",
+    });
+    expect(dec.status, dec.text).toBe(200);
+    await h.sql(`UPDATE leave_requests SET days = $2 WHERE id = $1 AND company_id = $3`, [
+      req.body.id,
+      days,
+      t.company.id,
+    ]);
+  }
+
+  it("T-257: a backfilled request before the tracking date is excluded; settlement encashes 2.5", async () => {
+    const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
+    await takeLeave(e.id, "annual", "2026-03-02", "2026-03-11", 10);
+    const b = await annual(e.id, "2026-12-20");
+    expect(b.balanceDays).toBe(2.5);
+    const p = await t.as.post(`${base}/payroll/settlements/preview`, {
+      employeeId: e.id,
+      terminationDate: "2026-12-20",
+      reason: "Resignation",
+    });
+    expect(p.status, p.text).toBe(200);
+    expect(p.body.leaveEncashmentDays).toBe(2.5);
+  });
+
+  it("T-257: leave taken after the tracking date still reduces the balance", async () => {
+    const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
+    await takeLeave(e.id, "annual", "2026-03-02", "2026-03-11", 10);
+    await takeLeave(e.id, "annual", "2026-12-14", "2026-12-14", 1);
+    const b = await annual(e.id, "2026-12-20");
+    expect(b.balanceDays).toBe(1.5);
+  });
+
+  it("T-257: sick leave before the tracking date still counts against the full grant", async () => {
+    const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
+    await takeLeave(e.id, "sick", "2026-03-02", "2026-03-04", 3);
+    const r = await t.as.get(`/api/employees/${e.id}/leave-balances?asOf=2026-12-20`);
+    const sick = (r.body as Bal[]).find((b) => b.code === "sick")!;
+    expect(sick.balanceDays).toBe(12);
+  });
+
+  it("T-254e: pending days after the tracking date are kept, those before it are cut", async () => {
+    const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
+    const lt = await t.as.get(`${base}/payroll/leave-types`);
+    const type = (lt.body as Array<{ id: string; code: string }>).find((x) => x.code === "annual")!;
+    const req = await t.as.post(`${base}/payroll/leave-requests`, {
+      employeeId: e.id,
+      leaveTypeId: type.id,
+      startDate: "2026-11-25",
+      endDate: "2026-12-04",
+    });
+    expect(req.status, req.text).toBe(201);
+    await h.sql(`UPDATE leave_requests SET days = 10 WHERE id = $1 AND company_id = $2`, [
+      req.body.id,
+      t.company.id,
+    ]);
+    const r = await t.as.get(`/api/employees/${e.id}/leave-balances?asOf=2026-12-20`);
+    const a = (r.body as Array<Bal & { pendingDays: number }>).find((b) => b.code === "annual")!;
+    // 10 days over 25 Nov - 4 Dec: only 1-4 Dec (4 of 10 days) fall on or after the tracking date.
+    expect(a.pendingDays).toBe(4);
+  });
+
+  it("T-254e: a year before the tracking year counts no taken leave", async () => {
+    const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
+    await takeLeave(e.id, "annual", "2025-03-03", "2025-03-07", 5);
+    // A pending request in the same prior year is cut as well.
+    const lt = await t.as.get(`${base}/payroll/leave-types`);
+    const type = (lt.body as Array<{ id: string; code: string }>).find((x) => x.code === "annual")!;
+    const pending = await t.as.post(`${base}/payroll/leave-requests`, {
+      employeeId: e.id,
+      leaveTypeId: type.id,
+      startDate: "2025-06-02",
+      endDate: "2025-06-04",
+    });
+    expect(pending.status, pending.text).toBe(201);
+    await h.sql(`UPDATE leave_requests SET days = 3 WHERE id = $1 AND company_id = $2`, [
+      pending.body.id,
+      t.company.id,
+    ]);
+    const b = (await annual(e.id, "2025-12-20")) as Bal & {
+      takenDays: number;
+      pendingDays: number;
+    };
+    expect(b.balanceDays).toBe(0);
+    expect(b.takenDays).toBe(0);
+    expect(b.pendingDays).toBe(0);
+  });
 });
