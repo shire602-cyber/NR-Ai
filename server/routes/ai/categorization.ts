@@ -10,18 +10,19 @@ import {
   verifyCitations,
 } from "../../services/ai/grounding";
 import type { Request, Response } from "express";
-import { aiErrorBody } from "../../services/ai/usage-meter";
 import { categorizationRequestSchema } from "../../../shared/schema";
 import { classifyOcrReceipt } from "../../services/receipt-autopilot.service";
-import { errorMessage, errorStatus, errorStatusCode } from "../../errors";
+
 import { getClassifierConfig } from "../../services/training-data.service";
 import { resolveModel } from "../../services/ai/model-router";
 import { storage } from "../../storage";
-import { AiHandlerContext, log } from "./shared";
+import { errorMessage } from "../../errors";
+import { AiHandlerContext, ProviderCallTracker, log, sendAiError } from "./shared";
 
 /** POST /api/ai/categorize */
 export function handlePostAiCategorize({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
+    const providerCall = new ProviderCallTracker();
     try {
       const validated = categorizationRequestSchema.parse(req.body);
       const userId = req.user!.id;
@@ -82,6 +83,7 @@ export function handlePostAiCategorize({ getAI }: Pick<AiHandlerContext, "getAI"
         .join("\n");
 
       // Use OpenAI to categorize the expense
+      providerCall.begin();
       const completion = await getAI(req, "categorize").chat.completions.create({
         model: resolveModel("categorize"),
         messages: [
@@ -112,6 +114,7 @@ Amount: ${validated.amount} ${validated.currency}`,
         response_format: { type: "json_object" },
         temperature: 0.3,
       });
+      providerCall.end();
 
       const aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
 
@@ -143,10 +146,7 @@ Amount: ${validated.amount} ${validated.currency}`,
       });
     } catch (error: unknown) {
       log.error({ err: error }, "AI categorization error");
-      res.status(errorStatus(error) || errorStatusCode(error) || 500).json({
-        message: errorMessage(error) || "AI categorization failed",
-        ...aiErrorBody(error),
-      });
+      sendAiError(res, error, providerCall);
     }
   };
 }
@@ -162,6 +162,7 @@ export async function handlePostAiParseBankStatement(_req: Request, res: Respons
 /** POST /api/ai/cfo-advice */
 export function handlePostAiCfoAdvice({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
+    const providerCall = new ProviderCallTracker();
     try {
       const { companyId, question } = req.body;
 
@@ -186,6 +187,7 @@ export function handlePostAiCfoAdvice({ getAI }: Pick<AiHandlerContext, "getAI">
         });
       }
 
+      providerCall.begin();
       const completion = await ai.chat.completions.create({
         model: resolveModel("advisory"),
         messages: [
@@ -220,6 +222,7 @@ ${DATA_BLOCK_INSTRUCTION}`,
         temperature: 0.2,
         max_tokens: 800,
       });
+      providerCall.end();
 
       const advice = completion.choices[0].message.content || "";
       const check = verifyCitations(advice, grounding);
@@ -245,10 +248,7 @@ ${DATA_BLOCK_INSTRUCTION}`,
       });
     } catch (error: unknown) {
       log.error({ err: error }, "AI CFO advice error");
-      res.status(errorStatus(error) || errorStatusCode(error) || 500).json({
-        message: errorMessage(error) || "Failed to get AI advice",
-        ...aiErrorBody(error),
-      });
+      sendAiError(res, error, providerCall);
     }
   };
 }
@@ -256,6 +256,7 @@ ${DATA_BLOCK_INSTRUCTION}`,
 /** POST /api/ai/batch-categorize */
 export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
+    const providerCall = new ProviderCallTracker();
     try {
       const { companyId, transactions } = req.body;
       const userId = req.user!.id;
@@ -380,6 +381,7 @@ export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "g
 
       // Only call OpenAI for the remaining low-confidence transactions.
       if (remaining.length > 0) {
+        providerCall.begin();
         const completion = await getAI(req, "categorize").chat.completions.create({
           model: resolveModel("categorize"),
           messages: [
@@ -426,6 +428,7 @@ ${DATA_BLOCK_INSTRUCTION}`,
           response_format: { type: "json_object" },
           temperature: 0.2,
         });
+        providerCall.end();
 
         const aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
 
@@ -459,10 +462,7 @@ ${DATA_BLOCK_INSTRUCTION}`,
       res.json({ classifications: allClassifications });
     } catch (error: unknown) {
       log.error({ err: error }, "Batch categorization error");
-      res.status(errorStatus(error) || errorStatusCode(error) || 500).json({
-        message: errorMessage(error) || "Batch categorization failed",
-        ...aiErrorBody(error),
-      });
+      sendAiError(res, error, providerCall);
     }
   };
 }

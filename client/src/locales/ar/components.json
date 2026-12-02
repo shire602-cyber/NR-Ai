@@ -369,6 +369,7 @@
   "components.srv.firm.bulk.ocrEmptyResponse": "لم تُرجع خدمة التعرّف الضوئي على النص أي نتيجة.",
   "components.srv.firm.bulk.ocrSaveFailed": "تعذّر حفظ الإيصال الممسوح ضوئيًا.",
   "components.srv.firm.bulk.ocrInvalidImage": "تنسيق الصورة غير صالح أو غير مدعوم.",
+  "components.srv.firm.bulk.ocrProcessFailed": "تعذّرت معالجة هذا الإيصال. حاول مرة أخرى.",
   "components.srv.firm.bulk.unreconciledTransactions": "{n, plural, zero {لا معاملات غير مطابقة} one {معاملة واحدة غير مطابقة} two {معاملتان غير مطابقتين} few {# معاملات غير مطابقة} many {# معاملة غير مطابقة} other {# معاملة غير مطابقة}}",
   "components.srv.firm.bulk.vatNotPrepared": "إقرار ضريبة القيمة المضافة غير مجهّز",
   "components.srv.firm.bulk.vatGroupHidden": "فترة ضريبة القيمة المضافة مشمولة بإقرار مجموعة لا يمكنك الوصول إليه",

@@ -420,6 +420,8 @@ router.post(
     }> = [];
 
     for (const item of uploads) {
+      // True while the provider OCR call is in flight: only then is a failure the provider's.
+      let ocrCallFailed = false;
       try {
         signal.throwIfAborted();
         validateBulkOcrMime(item.imageData);
@@ -429,9 +431,11 @@ router.post(
           // upload (cache hit above) never reaches here, so it stays free.
           await waitForStep(assertAiQuota(item.companyId));
           const ocrCtx: AiContext = { companyId: item.companyId, userId, task: "ocr" };
+          ocrCallFailed = true;
           const extracted = await waitForStep(
             runOCR(item.imageData, anthropic, openai, signal, ocrCtx)
           );
+          ocrCallFailed = false;
           const receiptDate = extracted.date ? new Date(extracted.date) : new Date();
           // Resolve the company's own rate (fx.getRate via resolveReceiptRate). No rate: store base
           // 0 with a NULL source so the receipt reads as "rate never resolved", never its face value.
@@ -524,7 +528,10 @@ router.post(
           { err: summarizeOcrProviderError(err), companyId: item.companyId },
           "Bulk OCR item failed"
         );
-        const publicError = publicAiError(err);
+        // A provider failure is the generic 502 text; any other fault is ours (database, rates).
+        const publicError = ocrCallFailed
+          ? publicAiError(err)
+          : { message: "OCR failed", code: "BULK_OCR_FAILED" };
         results.push({
           companyId: item.companyId,
           filename: item.filename,

@@ -74,6 +74,8 @@ function bulkOcrErrorKey(code: unknown): string {
       return "components.srv.firm.bulk.ocrSaveFailed";
     case "BULK_OCR_INVALID_IMAGE":
       return "components.srv.firm.bulk.ocrInvalidImage";
+    case "BULK_OCR_FAILED":
+      return "components.srv.firm.bulk.ocrProcessFailed";
     default:
       return "components.srv.firm.bulk.ocrFailed";
   }

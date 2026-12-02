@@ -3,11 +3,10 @@
 // middleware order) stay in ai.routes.ts.
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "../../services/ai/data-blocks";
 import type { Request, Response } from "express";
-import { aiErrorBody } from "../../services/ai/usage-meter";
-import { errorMessage, errorStatus, errorStatusCode } from "../../errors";
+
 import { resolveModel } from "../../services/ai/model-router";
 import { storage } from "../../storage";
-import { AiHandlerContext, UUID_RE, log } from "./shared";
+import { AiHandlerContext, ProviderCallTracker, UUID_RE, log, sendAiError } from "./shared";
 
 /** Language of the model-written `title` / `description`: the reader's UI language. */
 export function anomalyLanguageInstruction(locale: unknown): string {
@@ -57,6 +56,7 @@ ${DATA_BLOCK_INSTRUCTION}`;
 /** POST /api/ai/detect-anomalies */
 export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
+    const providerCall = new ProviderCallTracker();
     try {
       const { companyId, locale } = req.body;
       const userId = req.user!.id;
@@ -97,6 +97,7 @@ export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "g
         })),
       };
 
+      providerCall.begin();
       const completion = await getAI(req, "advisory").chat.completions.create({
         model: resolveModel("advisory"),
         messages: [
@@ -112,6 +113,7 @@ export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "g
         response_format: { type: "json_object" },
         temperature: 0.1,
       });
+      providerCall.end();
 
       const aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
 
@@ -196,10 +198,7 @@ export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "g
       res.json(aiResponse);
     } catch (error: unknown) {
       log.error({ err: error }, "Anomaly detection error");
-      res.status(errorStatus(error) || errorStatusCode(error) || 500).json({
-        message: errorMessage(error) || "Anomaly detection failed",
-        ...aiErrorBody(error),
-      });
+      sendAiError(res, error, providerCall);
     }
   };
 }
@@ -226,9 +225,7 @@ export const handleGetCompaniesAnomalyAlerts = async (req: Request, res: Respons
 
     res.json(alerts);
   } catch (error: unknown) {
-    res
-      .status(errorStatus(error) || errorStatusCode(error) || 500)
-      .json({ message: errorMessage(error), ...aiErrorBody(error) });
+    sendAiError(res, error);
   }
 };
 
@@ -253,9 +250,7 @@ export const handlePostAnomalyAlertsResolve = async (req: Request, res: Response
     const resolvedAlert = await storage.resolveAnomalyAlert(id, userId, note);
     res.json(resolvedAlert);
   } catch (error: unknown) {
-    res
-      .status(errorStatus(error) || errorStatusCode(error) || 500)
-      .json({ message: errorMessage(error), ...aiErrorBody(error) });
+    sendAiError(res, error);
   }
 };
 
