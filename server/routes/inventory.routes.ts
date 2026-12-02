@@ -181,6 +181,10 @@ export function registerInventoryRoutes(app: Express) {
           "Only stock items carry opening stock"
         );
       }
+      // Opening stock posts a journal against 3040, so it needs ledger.post (T-289).
+      if (opening > 0) {
+        await assertCompanyPermission(actorFromRequest(req), companyId, ["ledger.post"]);
+      }
       const date = openingStockDate ?? today();
       if (opening > 0) await assertPeriodNotLocked(companyId, date);
       // SKU uniqueness per company is enforced by uq_products_company_sku (23505 -> 409).

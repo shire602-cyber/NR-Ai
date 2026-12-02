@@ -257,6 +257,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/fixed-assets/run-depreciation", "ledger.post"),
   r("POST", "fixed-assets/*/depreciate", "ledger.post"),
   r("POST", "fixed-assets/*/dispose", "ledger.post"),
+  // Manual stock movements post real inventory journals (T-289).
+  r("POST", "products/*/movements", "ledger.post"),
 
   // Approvals
   r("POST", "bills/*/approve", "documents.approve"),
