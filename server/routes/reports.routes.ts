@@ -426,6 +426,7 @@ export function registerReportRoutes(app: Express) {
          FROM invoices
         WHERE company_id = $1
           AND status NOT IN ('draft', 'void', 'cancelled')
+          AND COALESCE(invoice_type, 'invoice') <> 'credit_note'
           AND ($2::date IS NULL OR ((date + interval '4 hours')::date) >= $2::date)
           AND ((date + interval '4 hours')::date) <= $3::date`,
       [companyId, from, to]
