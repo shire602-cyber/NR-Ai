@@ -107,7 +107,7 @@ describe("delivery events", () => {
   it("[R16-17] parses SMTP DSNs to the outbox id", () => {
     const id = crypto.randomUUID();
     const evt = parseSmtpDsn(
-      `Original-Message-ID: <outbox-${id}@muhasib.ai>\r\n\r\nAction: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550 no such user`
+      `Original-Message-ID: <outbox-${id}@ticked.ae>\r\n\r\nAction: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550 no such user`
     );
     expect(evt).toMatchObject({ outboxId: id, type: "bounced" });
     expect(evt?.detail).toContain("5.1.1");

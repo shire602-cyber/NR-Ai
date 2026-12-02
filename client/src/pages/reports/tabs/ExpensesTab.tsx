@@ -28,6 +28,7 @@ import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
 import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
+import { LedgerCapNotice } from "../LedgerCapNotice";
 
 export default function ExpensesTab() {
   const { t } = useTranslation();
@@ -37,6 +38,7 @@ export default function ExpensesTab() {
     expenseReport,
     expensesLoading,
     hasFocusedReportSelection,
+    journalHasMore,
     locale,
     reportSectionClass,
     secondaryLoadErrors,
@@ -56,6 +58,9 @@ export default function ExpensesTab() {
           <T k="reportCenter.tabs.sourceBasis" />
         </span>{" "}
         {expenseReport.basis}
+      </div>
+      <div className={reportSectionClass(["expenses-vendor", "expenses-category"])}>
+        <LedgerCapNotice capped={journalHasMore} testId="expenses-cap-notice" />
       </div>
       <div
         className={reportSectionClass(

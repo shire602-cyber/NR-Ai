@@ -11,7 +11,7 @@
   "compliance.closeSubmitReopen": "Submit request",
   "compliance.closeWithdrawSignOff": "Withdraw sign-off",
   "compliance.ctPackAdviserPending": "Adviser review pending for the corporate tax set-up.",
-  "compliance.ctPackDescription": "Workpaper, support for every adjustment and the related-party register for the latest corporate tax return. Muhasib does not file returns with the FTA.",
+  "compliance.ctPackDescription": "Workpaper, support for every adjustment and the related-party register for the latest corporate tax return. Ticked does not file returns with the FTA.",
   "compliance.ctPackDownload": "Download CT pack",
   "compliance.ctPackDue": "due",
   "compliance.ctPackNoReturn": "No corporate tax return prepared yet.",
@@ -163,7 +163,7 @@
   "compliance.vatInputTrn.receipt": "Receipt {reference}",
   "compliance.vatPreview.generateAfter": "You can generate this return after {date}.",
   "compliance.notApplicable": "Not applicable",
-  "compliance.notApplicableHint": "Use this for an obligation that does not apply here, for example a period before you started using Muhasib that was filed elsewhere. The note is kept in the audit trail.",
+  "compliance.notApplicableHint": "Use this for an obligation that does not apply here, for example a period before you started using Ticked that was filed elsewhere. The note is kept in the audit trail.",
   "compliance.notApplicableReason": "Why it does not apply",
   "compliance.markedNotApplicable": "Marked as not applicable",
   "compliance.cancelAction": "Cancel",
@@ -182,7 +182,7 @@
   "compliance.periodsOpenReturn": "Open the VAT return",
   "compliance.vatFlow.recordFiling": "Record filing",
   "compliance.vatFlow.recordFilingTitle": "Record the EmaraTax filing",
-  "compliance.vatFlow.recordFilingHelp": "File this return on EmaraTax yourself, then enter the reference EmaraTax gave you and the day you filed. Muhasib does not send anything to the FTA.",
+  "compliance.vatFlow.recordFilingHelp": "File this return on EmaraTax yourself, then enter the reference EmaraTax gave you and the day you filed. Ticked does not send anything to the FTA.",
   "compliance.vatFlow.emaraTaxReference": "EmaraTax reference number",
   "compliance.vatFlow.filedOn": "Filed on",
   "compliance.vatFlow.filedOnHelp": "After the tax period ended, and not later than today.",
@@ -190,7 +190,7 @@
   "compliance.vatFlow.filedDone": "Return recorded as filed",
   "compliance.vatFlow.filingFailed": "Could not record the filing",
   "compliance.vatFlow.reconciliationOverrideReason": "Explain the difference for the audit log",
-  "compliance.vatFlow.noTransmit": "This is your record of a filing made on EmaraTax. Muhasib did not transmit the return.",
+  "compliance.vatFlow.noTransmit": "This is your record of a filing made on EmaraTax. Ticked did not transmit the return.",
   "compliance.vatFlow.recordPayment": "Record payment",
   "compliance.vatFlow.recordRefund": "Record refund",
   "compliance.vatFlow.recordPaymentTitle": "Record the VAT payment to the FTA",
@@ -251,5 +251,6 @@
   "compliance.vatReturnsLoadFailedTitle": "We couldn't load your VAT returns",
   "compliance.vatReturnsRefreshFailedTitle": "We couldn't refresh your VAT returns",
   "compliance.vatReturnsRefreshFailedBody": "Showing the last loaded returns. Try again to get the latest.",
-  "compliance.vatReturnsUnavailable": "Your VAT returns will appear here once they load."
+  "compliance.vatReturnsUnavailable": "Your VAT returns will appear here once they load.",
+  "compliance.deleteTaskConfirm": "Are you sure you want to delete this task?"
 }

@@ -20,7 +20,7 @@ const FREE_EN = /\bfree (plan|tier)\b|\b(in|for) free\b|\bfree (and|or) starter\
 const FREE_AR = /(الخطة|الباقة|الخطتين) المجاني|المجانية والمبتدئة|خطة مجانية|باقة مجانية/;
 
 // The comparison table states a competitor's public price fact (Zoho Books has a free plan; the
-// rebuild brief requires it, see docs/site-rebuild/REBUILD-BRIEF.md). It says nothing about Muhasib.
+// rebuild brief requires it, see docs/site-rebuild/REBUILD-BRIEF.md). It says nothing about Ticked.
 const COMPETITOR_FACT_KEYS = new Set(["marketing.hxCmpZohoEntry"]);
 
 describe("no free plan copy in the catalogs", () => {

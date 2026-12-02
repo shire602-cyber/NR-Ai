@@ -47,8 +47,8 @@ const localizedHeadings = {
     "Download a sample bilingual UAE tax invoice",
     "حمّل نموذج فاتورة ضريبية إماراتية بالعربية والإنجليزية",
   ],
-  "/about": ["About Muhasib.ai", "عن Muhasib.ai"],
-  "/contact": ["Contact Muhasib.ai", "تواصل مع Muhasib.ai"],
+  "/about": ["About Ticked", "عن Ticked"],
+  "/contact": ["Contact Ticked", "تواصل مع Ticked"],
   "/uae-e-invoicing": [
     "UAE e-invoicing, built into your accounting",
     "الفوترة الإلكترونية في الإمارات، مدمجة في محاسبتك",
@@ -276,7 +276,7 @@ async function crawl(locale) {
           text.replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).match(/\d+/)?.[0]
       );
       // Card order: Starter, Professional, Enterprise, Practice (custom quote, no figure),
-      // Muhasib + Finance Team ("from" monthly), E-invoicing package (yearly). Hard-coded copy of
+      // Ticked + Finance Team ("from" monthly), E-invoicing package (yearly). Hard-coded copy of
       // the seeded defaults in shared/plan-price-defaults.ts (prices are runtime data and this
       // plain .mjs cannot import the TS module); update both together.
       assert.deepEqual(
@@ -435,8 +435,8 @@ try {
   assert.equal(sitemap.status(), 200);
   assert.match(sitemap.headers()["content-type"], /xml/);
   const sitemapText = await sitemap.text();
-  assert.match(sitemapText, /<loc>https:\/\/muhasib\.ai\/en<\/loc>/);
-  assert.match(sitemapText, /<loc>https:\/\/muhasib\.ai\/ar<\/loc>/);
+  assert.match(sitemapText, /<loc>https:\/\/ticked\.ae\/en<\/loc>/);
+  assert.match(sitemapText, /<loc>https:\/\/ticked\.ae\/ar<\/loc>/);
 
   const sampleInvoice = await page.request.head(
     new URL("/samples/muhasib-sample-invoice.pdf", base).href

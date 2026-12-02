@@ -199,7 +199,7 @@ export function renderChaseMessage(
         `A quick reminder that we still need your ${human} for our records (due ${due}).`,
         `Could you upload it whenever convenient? Reply here if you have any questions.`,
         ``,
-        `— Muhasib.ai`,
+        `— Ticked`,
       ].join("\n");
     case "follow_up":
       return [
@@ -208,7 +208,7 @@ export function renderChaseMessage(
         `Following up on your ${human} — it was due ${due} (${daysOverdue} days ago).`,
         `Please upload it at your earliest convenience so we can keep your books current.`,
         ``,
-        `— Muhasib.ai`,
+        `— Ticked`,
       ].join("\n");
     case "urgent":
       return [
@@ -217,7 +217,7 @@ export function renderChaseMessage(
         `Your ${human} is now ${daysOverdue} days overdue (was due ${due}).`,
         `Please upload it within the next 48 hours so we can stay ahead of any FTA filing risk.`,
         ``,
-        `— Muhasib.ai`,
+        `— Ticked`,
       ].join("\n");
     case "final":
       return [
@@ -226,7 +226,7 @@ export function renderChaseMessage(
         `Final notice: your ${human} has been outstanding for ${daysOverdue} days (due ${due}).`,
         `If we do not receive it in the next 24 hours, your account will be flagged as non-compliant and we will need to pause certain services.`,
         ``,
-        `— Muhasib.ai`,
+        `— Ticked`,
       ].join("\n");
   }
 }

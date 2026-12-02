@@ -99,7 +99,7 @@ const bannedLaunchClaims = [
   /Trusted by 500\+ UAE businesses/i,
   /Join 500\+ UAE businesses/i,
   /500\+ UAE businesses/i,
-  /UAE businesses on Muhasib/i,
+  /UAE businesses on Ticked/i,
   /hundreds of UAE businesses/i,
   /In VAT filed last quarter/i,
   /AI categorisation accuracy/i,

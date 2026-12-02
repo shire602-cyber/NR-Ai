@@ -12,7 +12,7 @@
  *   │                                       totals block, 78 mm wide  │
  *   │                                       ▇ Amount due (accent) ▇   │
  *   ├ hairline ───────────────────────────────────────────────────────┤
- *   │ Generated with Muhasib.ai                          Page x of y  │
+ *   │ Generated with Ticked                          Page x of y  │
  *   └─────────────────────────────────────────────────────────────────┘
  *
  * Layout only: callers pass already-computed figures; every amount is printed through the shared
@@ -115,7 +115,7 @@ export class Ledger {
       size: opts.size ?? "A4",
       margin: size.margin,
       bufferPages: true,
-      info: { Creator: "Muhasib.ai", ...opts.info },
+      info: { Creator: "Ticked", ...opts.info },
     }) as PdfDoc;
     preparePdfDocument(this.doc);
     const chunks: Buffer[] = [];
@@ -646,7 +646,7 @@ export class Ledger {
   }
 
   /**
-   * Footer on every page (hairline, "Generated with Muhasib.ai", "Page x of y"), then ends the
+   * Footer on every page (hairline, "Generated with Ticked", "Page x of y"), then ends the
    * document. `beforeEnd` runs after the footer pass (the draft watermark goes there so nothing
    * is drawn over it).
    */
@@ -659,8 +659,7 @@ export class Ledger {
       const fy = this.pageHeight - this.margin - 12;
       this.hairline(fy);
       const page = `${this.locale === "ar" ? `صفحة ${i + 1} من ${range.count}` : `Page ${i + 1} of ${range.count}`}`;
-      const generated =
-        this.locale === "ar" ? "أُنشئ باستخدام Muhasib.ai" : "Generated with Muhasib.ai";
+      const generated = this.locale === "ar" ? "أُنشئ باستخدام Ticked" : "Generated with Ticked";
       text(doc, generated, {
         x: this.margin,
         y: fy + 5,

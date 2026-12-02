@@ -661,7 +661,7 @@ export async function transitionCtReturn(
             extra.provisionEntryId = entryId;
           }
         }
-        extra.manualFiling = "Recorded as filed in EmaraTax by the user; Muhasib does not submit.";
+        extra.manualFiling = "Recorded as filed in EmaraTax by the user; Ticked does not submit.";
         await audit("filed", userId, ctReturn, row, req, extra, tx);
         return row;
       });

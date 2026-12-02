@@ -145,4 +145,17 @@ describe("value programme sentences", () => {
       expect(out, sentence).not.toMatch(LATIN_WORD);
     }
   });
+
+  it("shows the localized generic label for an unknown issue code, never the raw code", () => {
+    const sentence =
+      "Output VAT for 2026-01-01 to 2026-03-31 is incomplete or not available (issue SOMETHING_NEW)";
+    expect(describeValueOpsText(sentence)).not.toBeNull();
+    const inEn = valueOpsMessage(sentence, en, "en");
+    expect(inEn).toContain(en["components.srv.valueOps.issue.UNKNOWN"]);
+    expect(inEn).not.toContain("SOMETHING_NEW");
+    const inAr = valueOpsMessage(sentence, ar, "ar");
+    expect(inAr).toContain(ar["components.srv.valueOps.issue.UNKNOWN"]);
+    expect(inAr).not.toContain("SOMETHING_NEW");
+    expect(inAr).not.toMatch(LATIN_WORD);
+  });
 });

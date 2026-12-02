@@ -59,7 +59,7 @@ it("recognizes only known document URLs and lists localized public pages in the 
   expect(sitemap.status).toBe(200);
   expect(sitemap.headers.get("content-type")).toMatch(/xml/);
   const xml = await sitemap.text();
-  const paths = [...xml.matchAll(/<loc>https:\/\/muhasib\.ai([^<]+)<\/loc>/g)].map(
+  const paths = [...xml.matchAll(/<loc>https:\/\/ticked.ae([^<]+)<\/loc>/g)].map(
     (match) => match[1]
   );
   expect(paths).toEqual(expect.arrayContaining(["/en", "/ar", "/en/product/vat", "/ar/resources"]));

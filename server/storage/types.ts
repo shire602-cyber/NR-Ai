@@ -991,14 +991,18 @@ export interface IStorage {
    * Atomically set chase_level/last_chased_at iff the invoice has not been
    * chased within the last `minSecondsBetween` seconds. Returns true when the
    * caller has won the slot (and may safely send), false otherwise. Prevents
-   * duplicate chases from concurrent requests / double-clicks.
+   * duplicate chases from concurrent requests / double-clicks. When `expectedLastChasedAt` is
+   * given (null = never chased) the claim is also a compare-and-set on last_chased_at.
    */
   tryClaimChaseSlot(
     invoiceId: string,
     level: number,
     now: Date,
-    minSecondsBetween: number
+    minSecondsBetween: number,
+    expectedLastChasedAt?: Date | null
   ): Promise<boolean>;
+  /** Real email_outbox status per outbox id (company-scoped), for chase history. */
+  getChaseOutboxStatuses(companyId: string, outboxIds: string[]): Promise<Map<string, string>>;
   setInvoiceDoNotChase(invoiceId: string, value: boolean): Promise<void>;
 
   getChaseTemplatesForCompany(companyId: string): Promise<ChaseTemplate[]>;

@@ -1,5 +1,5 @@
 /**
- * PWA Utilities for Muhasib.ai
+ * PWA Utilities for Ticked
  *
  * Handles service worker registration, update checks, and install prompt management.
  */

@@ -5,7 +5,7 @@
  *      members. A member covered by the policy who has not enrolled gets 403
  *      MFA_ENROLLMENT_REQUIRED on that company's routes (account routes stay reachable so
  *      they can enrol).
- *   2. Step-up (R17-19): sensitive actions (team role change, backup restore, API key
+ *   2. Step-up (R17-19): sensitive actions (team role change or removal, backup restore and download, platform-admin writes, API key
  *      creation, period unlock, security policy change) need a TOTP verification within
  *      MFA_STEP_UP_WINDOW_MINUTES when the caller has MFA enabled: 403
  *      MFA_STEP_UP_REQUIRED, recovered with POST /api/auth/mfa/step-up. Routes can also use
@@ -52,7 +52,8 @@ const rule = (methods: string, pattern: string, when?: PathRule["when"]): PathRu
 });
 
 function segs(path: string): string[] {
-  return path.split("?")[0].split("/").filter(Boolean);
+  // Express matches literal route segments case-insensitively (same as companyRolePolicy).
+  return path.split("?")[0].toLowerCase().split("/").filter(Boolean);
 }
 
 function matchSegs(pattern: string[], s: string[]): boolean {
@@ -79,6 +80,10 @@ function matchRule(rules: readonly PathRule[], req: Request, path: string): bool
 /** Sensitive actions that need a recent MFA verification (paths relative to /api). */
 export const STEP_UP_RULES: readonly PathRule[] = [
   rule("PUT|PATCH", "companies/*/team/*"),
+  // T-251: member removal, full company backup download, and every platform-admin write.
+  rule("DELETE", "companies/*/team/*"),
+  rule("GET", "backups/*/download"),
+  rule("POST|PUT|PATCH|DELETE", "admin/**"),
   rule("POST", "backups/*/restore"),
   rule("POST", "companies/*/api-keys"),
   rule("POST", "companies/*/period-lock/unlock"),

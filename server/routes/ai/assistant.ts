@@ -15,21 +15,20 @@ import type { Request, Response } from "express";
 import {
   AI_PROVIDER_UNAVAILABLE_MESSAGE,
   AiNotConfiguredError,
-  aiErrorBody,
   publicAiError,
 } from "../../services/ai/usage-meter";
 import { allowedClientModels, resolveModel } from "../../services/ai/model-router";
-import { errorMessage, errorStatus, errorStatusCode } from "../../errors";
 import { getEnv } from "../../config/env";
 import { storage } from "../../storage";
 import { z } from "zod";
-import { AiHandlerContext, log } from "./shared";
+import { AiHandlerContext, ProviderCallTracker, log, sendAiError } from "./shared";
 import { askBody } from "./bodies";
 import { parsedBody } from "../../http/parsed-body";
 
 /** POST /api/ai/nl-gateway */
 export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
+    const providerCall = new ProviderCallTracker();
     try {
       const { companyId, message, locale } = req.body as {
         companyId?: string;
@@ -71,6 +70,7 @@ export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">
         arabic,
       });
 
+      providerCall.begin();
       const response = await ai.chat.completions.create({
         model: resolveModel("nl"),
         messages: [
@@ -80,6 +80,7 @@ export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">
         temperature: 0.2,
         max_tokens: 900,
       });
+      providerCall.end();
 
       const rawAnswer = response.choices[0]?.message?.content || "";
       const { segments, cited, plain } = segmentAnswer(rawAnswer, facts.facts);
@@ -177,12 +178,8 @@ export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">
       });
     } catch (error: unknown) {
       log.error({ err: error }, "NL Gateway error");
-      const publicError = publicAiError(error);
-      res.status(publicError.status).json({
-        message: publicError.message,
-        code: publicError.code,
-        ...(publicError.code === "AI_QUOTA_EXCEEDED" ? { usage: publicError.usage } : {}),
-      });
+      // A database or code fault here is ours (fixed 500); only a failed provider call is a 502.
+      sendAiError(res, error, providerCall);
     }
   };
 }
@@ -545,9 +542,6 @@ export const handleGetAskHistory = async (req: Request, res: Response) => {
     );
   } catch (error: unknown) {
     log.error({ err: error }, "/api/ask/history error");
-    res.status(errorStatus(error) || errorStatusCode(error) || 500).json({
-      message: errorMessage(error) || "Failed to fetch history",
-      ...aiErrorBody(error),
-    });
+    sendAiError(res, error);
   }
 };

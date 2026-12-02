@@ -661,7 +661,7 @@ export function registerAuthRoutes(app: Express): void {
           void sendEmail(
             existingUser.email,
             "Someone tried to create an account with your email",
-            "Someone tried to register a new Muhasib account with this email address. You already have an account: sign in, or use 'Forgot password' if you cannot.",
+            "Someone tried to register a new Ticked account with this email address. You already have an account: sign in, or use 'Forgot password' if you cannot.",
             { category: "security", sensitive: true }
           ).catch(() => undefined);
         }
@@ -1158,7 +1158,7 @@ export function registerAuthRoutes(app: Express): void {
       const genericResponse = {
         message: emailDelivery
           ? "If that email is registered, a reset link has been sent."
-          : "If an account exists, we'll email a reset link once email delivery is set up. Contact support@muhasib.ai for help.",
+          : "If an account exists, we'll email a reset link once email delivery is set up. Contact support@ticked.ae for help.",
         emailDelivery: emailDelivery ? ("available" as const) : ("unavailable" as const),
       };
 

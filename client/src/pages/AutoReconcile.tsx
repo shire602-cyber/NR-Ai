@@ -42,6 +42,26 @@ interface AutoReconcileResult {
   totalUnreconciled: number;
 }
 
+interface ApplyResponse {
+  message?: string;
+  applied?: number;
+  skipped?: number;
+  errors?: string[];
+  results?: Array<{ status: string; code?: string }>;
+}
+
+/** Up to three distinct, localized failure reasons; a code without a catalog string is generic. */
+function applyErrorReasons(results: ApplyResponse["results"], tt: Record<string, string>) {
+  const out = new Set<string>();
+  for (const r of results ?? []) {
+    if (r.status !== "error") continue;
+    out.add(
+      (r.code && tt[`banking.rules.applyError.${r.code}`]) || tt["banking.rules.applyError.generic"]
+    );
+  }
+  return Array.from(out).slice(0, 3);
+}
+
 /** At or above this confidence a suggestion counts as confident. */
 const CONFIDENT = 75;
 
@@ -91,12 +111,25 @@ export function MatchSuggestions({
           matchedId: m.matchedId,
         })),
       }),
-    onSuccess: (data: { message: string; skipped?: number; errors?: string[] }) => {
-      // Failed or skipped lines are reported, never counted as reconciled.
+    onSuccess: (data: ApplyResponse) => {
+      // Failed or skipped lines are reported, never counted as reconciled. The server's English
+      // message and error strings carry raw bank-transaction ids, so the toast is built from the
+      // counts and the error codes instead.
+      const errorCount = data.errors?.length ?? 0;
+      const reasons = applyErrorReasons(data.results, tt);
       toast({
         title: translateNow("toasts.reconciliationApplied"),
-        description: [data.message, ...(data.errors ?? []).slice(0, 3)].join(" · "),
-        variant: data.errors && data.errors.length > 0 ? "destructive" : undefined,
+        description: [
+          formatMessage(tt["banking.rules.applySummary"], {
+            applied: data.applied ?? 0,
+            skipped: data.skipped ?? 0,
+            errors: errorCount,
+          }),
+          ...(errorCount > 0 && reasons.length === 0
+            ? [tt["banking.rules.applyError.generic"]]
+            : reasons),
+        ].join(" · "),
+        variant: errorCount > 0 ? "destructive" : undefined,
       });
       queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "bank-statements"] });
       scan.mutate();

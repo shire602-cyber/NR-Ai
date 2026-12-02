@@ -344,7 +344,7 @@ export function buildReportPdf(company: RenderCompany, reports: RenderedReport[]
         margin: PAGE_MARGIN,
         bufferPages: true,
         autoFirstPage: false,
-        info: { Creator: "Muhasib.ai", Author: company.name },
+        info: { Creator: "Ticked", Author: company.name },
       });
       preparePdfDocument(doc);
       const chunks: Buffer[] = [];
@@ -385,7 +385,7 @@ export function buildReportPdf(company: RenderCompany, reports: RenderedReport[]
         doc.page.margins.bottom = 0;
         const fy = doc.page.height - PAGE_MARGIN - 12;
         hairline(doc, fy);
-        drawText(doc, rtl ? "أُنشئ باستخدام Muhasib.ai" : "Generated with Muhasib.ai", {
+        drawText(doc, rtl ? "أُنشئ باستخدام Ticked" : "Generated with Ticked", {
           x: PAGE_MARGIN,
           y: fy + 5,
           width: width(),

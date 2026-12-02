@@ -450,7 +450,7 @@ async function classifyWithOpenAI(
     fewShotBlock = `\n\nHere are previously accepted categorizations for this company:\n${examples}`;
   }
 
-  const systemPrompt = `You are an expert UAE accountant working with the Muhasib.ai platform. Categorize this bank transaction into the most appropriate account from the company's Chart of Accounts.
+  const systemPrompt = `You are an expert UAE accountant working with the Ticked platform. Categorize this bank transaction into the most appropriate account from the company's Chart of Accounts.
 
 CHART OF ACCOUNTS:
 ${accountList}

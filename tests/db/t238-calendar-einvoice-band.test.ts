@@ -175,6 +175,22 @@ describe("T-238 calendar e-invoicing band", () => {
     expect(scope.suggestedBand).toBe("standard");
   });
 
+  it("T-254b: the amendment tiebreak does not depend on insertion order", async () => {
+    restore = freezeTime("2026-12-02T08:00:00Z");
+    const t = await h.createTenant({ name: "T254border" });
+    const insert = (revenue: number, amendment: number) =>
+      h.sql(
+        `INSERT INTO corporate_tax_returns
+           (company_id, tax_period_start, tax_period_end, total_revenue, status, amendment_number)
+         VALUES ($1, '2025-01-01', '2025-12-31', $2, 'filed', $3)`,
+        [t.company.id, revenue, amendment]
+      );
+    // The amendment (1) goes in first, the original (0) second: the amendment still wins.
+    await insert(40_000_000, 1);
+    await insert(60_000_000, 0);
+    expect(await scopeOf(t)).toMatchObject({ suggestedBand: "standard", bandSource: "ct_revenue" });
+  });
+
   describe("T-259 stale prior-year e-invoicing row", () => {
     const seedEstimateRow = (t: Tenant) =>
       h.sql(
@@ -226,6 +242,52 @@ describe("T-238 calendar e-invoicing band", () => {
       const asp = rows.find((r) => r.event_date.startsWith("2026-10-30"));
       expect(asp, JSON.stringify(rows)).toBeTruthy();
       expect(asp?.description).not.toMatch(/estimate/i);
+    });
+
+    const status = (t: Tenant) =>
+      h.sql<{ status: string; description: string; event_date: string }>(
+        `SELECT status, description, event_date::text AS event_date FROM compliance_calendar
+          WHERE company_id = $1 AND obligation_type = 'einvoicing_milestone'
+          ORDER BY event_date`,
+        [t.company.id]
+      );
+
+    it("T-254b: a go-live row survives a later-year run unchanged", async () => {
+      restore = freezeTime("2027-02-01T08:00:00Z");
+      const t = await h.createTenant({
+        name: "T254golive",
+        companyColumns: { einvoice_scope: "b2b", einvoice_turnover_band: "large" },
+      });
+      const gen = (year: number) =>
+        t.as.post(`/api/companies/${t.company.id}/compliance-calendar/generate`, { year });
+      expect((await gen(2027)).status).toBe(200);
+      const before = await status(t);
+      const golive = before.find((r) => r.event_date.startsWith("2027-01-01"));
+      expect(golive, JSON.stringify(before)).toBeTruthy();
+      expect((await gen(2028)).status).toBe(200);
+      const after = await status(t);
+      expect(after.find((r) => r.event_date.startsWith("2027-01-01"))).toEqual(golive);
+      expect(after).toHaveLength(before.length);
+    });
+
+    it("T-254b: a completed prior-year row is NOT refreshed (user history is kept as is)", async () => {
+      // Deliberate: generateObligations skips completed and dismissed rows, so a row the user
+      // closed keeps its text and date even when the spec changed.
+      restore = freezeTime("2027-02-01T08:00:00Z");
+      const t = await h.createTenant({
+        name: "T254completed",
+        companyColumns: { einvoice_scope: "b2b", einvoice_turnover_band: "large" },
+      });
+      await seedEstimateRow(t);
+      await h.sql(`UPDATE compliance_calendar SET status = 'completed' WHERE company_id = $1`, [
+        t.company.id,
+      ]);
+      await regenerate(t);
+      const rows = await status(t);
+      const asp = rows.find((r) => r.event_date.startsWith("2026-10-30"));
+      expect(asp, JSON.stringify(rows)).toBeTruthy();
+      expect(asp?.status).toBe("completed");
+      expect(asp?.description).toMatch(/estimate/i);
     });
 
     it("keeps a row the user completed", async () => {

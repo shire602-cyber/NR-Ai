@@ -116,7 +116,7 @@ describe("R05-26 usage metering and caps", () => {
   });
 
   it("R05-26 a null company with a user is capped on the user's company-less usage (T-245)", async () => {
-    vi.stubEnv("AI_MONTHLY_TOKEN_CAP", "1000");
+    vi.stubEnv("AI_USER_MONTHLY_TOKEN_CAP", "1000");
     const calls: string[] = [];
     const over: UsageStore = {
       ...memoryStore({}).store,

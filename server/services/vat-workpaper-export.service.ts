@@ -200,7 +200,7 @@ function addTitleBlock(
 ): void {
   const { workpaper, company } = detail;
 
-  const title = sheet.addRow([`Muhasib.ai — ${subtitle}`]);
+  const title = sheet.addRow([`Ticked — ${subtitle}`]);
   title.getCell(1).font = { name: "Calibri", size: 15, bold: true };
   sheet.mergeCells(title.number, 1, title.number, width);
 
@@ -440,12 +440,12 @@ function addVat201Sheet(workbook: ExcelJS.Workbook, detail: WorkpaperDetail): vo
  */
 export async function buildVatWorkpaperWorkbook(detail: WorkpaperDetail): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Muhasib.ai";
-  workbook.lastModifiedBy = "Muhasib.ai";
+  workbook.creator = "Ticked";
+  workbook.lastModifiedBy = "Ticked";
   workbook.created = new Date();
   workbook.modified = new Date();
-  workbook.title = "Muhasib VAT Workpaper";
-  workbook.company = "Muhasib.ai";
+  workbook.title = "Ticked VAT Workpaper";
+  workbook.company = "Ticked";
 
   addWorkpaperSheet(workbook, detail);
   addVat201Sheet(workbook, detail);
@@ -516,9 +516,9 @@ const TEMPLATE_EXAMPLES: string[][] = [
  */
 export async function buildVatWorkpaperTemplateWorkbook(): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Muhasib.ai";
-  workbook.title = "Muhasib VAT Workpaper Template";
-  workbook.company = "Muhasib.ai";
+  workbook.creator = "Ticked";
+  workbook.title = "Ticked VAT Workpaper Template";
+  workbook.company = "Ticked";
 
   const sheet = workbook.addWorksheet("VAT Rows", {
     views: [{ state: "frozen", ySplit: 1 }],
