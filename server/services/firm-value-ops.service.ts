@@ -1,8 +1,11 @@
-import { and, count, desc, eq, gte, inArray, lt, lte, max, sql, sum } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, lt, lte, max, sql } from "drizzle-orm";
 
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
+import { computeVat201, inputVatFils, outputVatFils } from "../tax/vat-engine";
+import { fromFils } from "../../shared/money";
+import { calendarDateKey } from "../../shared/uae-date";
 import { isDueDayPast } from "../../shared/uae-date";
 import { daysUntil, uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../reporting";
@@ -1362,7 +1365,7 @@ export async function buildClientAuditPack(
       ftaReferenceNumber: vatReturns.ftaReferenceNumber,
     })
     .from(vatReturns)
-    .where(eq(vatReturns.companyId, companyId))
+    .where(and(eq(vatReturns.companyId, companyId), activeVatReturnFilter))
     .orderBy(desc(vatReturns.periodEnd))
     .limit(1)) as Array<{
     id: string;
@@ -1374,13 +1377,39 @@ export async function buildClientAuditPack(
     ftaReferenceNumber: string | null;
   }>;
 
-  const periodStart = vat?.periodStart ?? new Date(now.getFullYear(), now.getMonth() - 3, 1);
+  // Period as UAE calendar days: the return's own period, else the last three months to today.
+  const today = uaeToday(now);
+  const periodFrom = vat ? calendarDateKey(vat.periodStart) : addMonths(monthStart(today), -3);
+  const periodTo = vat ? calendarDateKey(vat.periodEnd) : today;
+  // Instants bounding the evidence row counts (not VAT figures).
+  const periodStart = vat?.periodStart ?? uaeDayStart(periodFrom);
   const periodEnd = vat?.periodEnd ?? now;
+
+  // Output, input and net VAT come only from the VAT 201 engine (boxes 12, 13, 14 in fils).
+  // The engine has no per-document "represented" figure, so evidence counts stay row counts.
+  let engineVat: { output: number; input: number; net: number } | null = null;
+  try {
+    const computed = await computeVat201({
+      companyId,
+      from: periodFrom,
+      to: periodTo,
+      allowIncomplete: true,
+    });
+    engineVat = {
+      output: outputVatFils(computed),
+      input: inputVatFils(computed),
+      net: computed.boxesFils.box14PayableTax,
+    };
+  } catch {
+    engineVat = null;
+  }
+  const engineAed = (fils: number | undefined) =>
+    fils === undefined ? "not available" : `AED ${Number(fromFils(fils)).toLocaleString("en-AE")}`;
 
   const [salesEvidence, receiptEvidence, documentEvidence, archivedReturn, unresolvedAnomalies] =
     await Promise.all([
       db
-        .select({ cnt: count(), vat: sum(invoices.vatAmount), total: sum(invoices.total) })
+        .select({ cnt: count() })
         .from(invoices)
         .where(
           and(
@@ -1390,7 +1419,7 @@ export async function buildClientAuditPack(
           )
         ),
       db
-        .select({ cnt: count(), vat: sum(receipts.vatAmount), total: sum(receipts.amount) })
+        .select({ cnt: count() })
         .from(receipts)
         .where(
           and(
@@ -1432,20 +1461,20 @@ export async function buildClientAuditPack(
       status: vat ? ("ready" as const) : ("missing" as const),
       count: vat ? 1 : 0,
       detail: vat
-        ? `${vat.status} return for ${periodStart.toISOString().slice(0, 10)} to ${periodEnd.toISOString().slice(0, 10)}`
+        ? `${vat.status} return for ${periodFrom} to ${periodTo}; output VAT ${engineAed(engineVat?.output)}, input VAT ${engineAed(engineVat?.input)}, net VAT ${engineAed(engineVat?.net)} (VAT engine)`
         : "No VAT return exists for this client",
     },
     {
       label: "Sales invoice evidence",
       status: saleCount > 0 ? ("ready" as const) : ("attention" as const),
       count: saleCount,
-      detail: `AED ${asNumber(salesEvidence[0]?.vat).toLocaleString("en-AE")} output VAT represented`,
+      detail: `${engineAed(engineVat?.output)} output VAT for the period (VAT engine)`,
     },
     {
       label: "Expense receipt evidence",
       status: receiptCount > 0 ? ("ready" as const) : ("attention" as const),
       count: receiptCount,
-      detail: `AED ${asNumber(receiptEvidence[0]?.vat).toLocaleString("en-AE")} input VAT represented`,
+      detail: `${engineAed(engineVat?.input)} input VAT for the period (VAT engine)`,
     },
     {
       label: "Bank statement support",

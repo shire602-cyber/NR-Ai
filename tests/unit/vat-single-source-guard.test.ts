@@ -95,11 +95,6 @@ const ALLOWED: Record<string, Allowance> = {
       "Splits one debit note's own line VAT into recoverable and non-recoverable shares; a document split, not a return.",
     hits: [/^aggregate: /],
   },
-  "server/services/firm-value-ops.service.ts": {
-    reason:
-      "Evidence-pack counts and gross spend (output/input VAT 'represented'); the payable it shows is the stored vat_returns.payableTax.",
-    hits: [/^aggregate: /],
-  },
   "server/services/evidence-center.service.ts": {
     reason:
       "T-083: only the gross purchase-evidence spend (receipt amount + VAT) is an allowed aggregate. Net VAT payable and refund exposure come from computeVat201 (Box 14, fils) and are null when the engine cannot compute the period. The refund line is max(0, -Box 14), read from the engine figure.",
