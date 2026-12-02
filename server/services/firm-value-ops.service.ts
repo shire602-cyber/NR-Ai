@@ -1414,7 +1414,7 @@ export async function buildClientAuditPack(
     if (err instanceof DomainError && err.httpStatus === 422) {
       engineIssueCode = err.code || "UNKNOWN";
     } else {
-      logger.error("audit pack VAT engine failed", { companyId, error: err });
+      logger.error({ companyId, err }, "audit pack VAT engine failed");
       throw err;
     }
   }
