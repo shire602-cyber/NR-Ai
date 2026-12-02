@@ -119,7 +119,9 @@ export interface EInvoiceOptions {
   taxExchangeRate?: string | null;
   /**
    * Where taxExchangeRate came from: the tax-point rate table, the original's exported XML, the
-   * original's own tax point, or the stored manual rate.
+   * original's own tax point, or the stored manual rate. "booked" is the rate frozen on the row of
+   * an AED-base sale or debit note (the one the journal and VAT 201 use); "original_booked" is the
+   * linked original's booked rate, used by a credit note when the original has no recorded XML.
    */
   taxExchangeRateSource?:
     | "tax_point"
