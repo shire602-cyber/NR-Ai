@@ -536,7 +536,7 @@ export const CATEGORISATION_REASON_TEMPLATES: readonly CopyTemplate[] = [
     "Matched rule: {pattern} (applied {applied} times, {accepted} accepted)"
   ),
   T("categorise.operator.notConfigured", "OpenAI not configured — manual categorization required"),
-  T("categorise.operator.error", "AI classification error: {error}"),
+  T("categorise.operator.error", "AI classification failed. It will be retried on the next scan."),
 ];
 
 const categoriseByKey = new Map(CATEGORISATION_REASON_TEMPLATES.map((t) => [t.key, t]));

@@ -868,7 +868,7 @@
   "components.srv.anomaly.baselineSpike": "{account} هذا الشهر ({amount} د.إ) أعلى بمقدار {z} انحراف معياري من متوسطه خلال آخر {months} أشهر (الأشهر ذات النشاط) ({mean} د.إ).",
   "components.srv.categorise.matchedRule": "قاعدة مطابقة: {pattern} (طُبّقت {applied} مرة، وقُبلت {accepted} مرة)",
   "components.srv.categorise.operator.notConfigured": "مزود الذكاء الاصطناعي غير مُعدّ — التصنيف اليدوي مطلوب",
-  "components.srv.categorise.operator.error": "خطأ في تصنيف الذكاء الاصطناعي: {error}",
+  "components.srv.categorise.operator.error": "تعذّر تصنيف الذكاء الاصطناعي. ستُعاد المحاولة في الفحص التالي.",
   "components.srv.valueOps.penalty.title": "منع غرامات التأخر في الإقرارات أو المستندات",
   "components.srv.valueOps.penalty.detail": "{docs} مستندات متأخرة، وموعد الضريبة خلال {days} يومًا",
   "components.srv.valueOps.cash.title": "تحصيل الذمم المدينة المتأخرة",

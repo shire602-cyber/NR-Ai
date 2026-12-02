@@ -85,6 +85,8 @@ interface BankTransactionRow {
   reference: string | null;
   category: string | null;
   is_reconciled: boolean;
+  /** Set when the scan picked up a failed / no-key queue row to classify in place (T-220). */
+  queue_id?: string | null;
 }
 
 interface FewShotExample {
@@ -138,12 +140,19 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
 
   // 1. Find unreconciled bank transactions that are NOT already in ai_gl_queue
   const _unreconciledResult = await pool.query(
-    `SELECT bt.*
+    `SELECT bt.*, q.id AS queue_id
      FROM bank_transactions bt
-     LEFT JOIN ai_gl_queue q ON q.bank_transaction_id = bt.id
+     LEFT JOIN ai_gl_queue q ON q.bank_transaction_id = bt.id AND q.company_id = bt.company_id
      WHERE bt.company_id = $1
        AND bt.is_reconciled = false
-       AND q.id IS NULL
+       AND (
+         q.id IS NULL
+         OR (q.status = 'pending_review'
+             AND q.suggested_account_id IS NULL
+             AND q.ai_confidence = 0
+             AND q.journal_entry_id IS NULL
+             AND q.claimed_at IS NULL)
+       )
      ORDER BY bt.transaction_date DESC`,
     [companyId]
   );
@@ -215,30 +224,18 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
     // 3b. If rule found with confidence > 0.85, use it directly
     if (matchedRule && parseFloat(matchedRule.confidence) > 0.85) {
       const matchedAccount = accounts.find((a) => a.id === matchedRule!.account_id);
-      await pool.query(
-        `INSERT INTO ai_gl_queue
-         (company_id, bank_transaction_id, description, amount, transaction_date,
-          suggested_account_id, suggested_category, ai_confidence, ai_reason,
-          few_shot_examples_used, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [
-          companyId,
-          txn.id,
-          txn.description,
-          Math.abs(txn.amount),
-          txn.transaction_date,
-          matchedRule.account_id,
-          matchedAccount?.type || "expense",
-          matchedRule.confidence,
-          categorisationReasonCopy("categorise.matchedRule", {
-            pattern: matchedRule.merchant_pattern || matchedRule.description_pattern || "",
-            applied: matchedRule.times_applied,
-            accepted: matchedRule.times_accepted,
-          }).text,
-          0,
-          "pending_review",
-        ]
-      );
+      const stored = await saveSuggestion(companyId, txn, {
+        accountId: matchedRule.account_id,
+        category: matchedAccount?.type || "expense",
+        confidence: matchedRule.confidence,
+        reason: categorisationReasonCopy("categorise.matchedRule", {
+          pattern: matchedRule.merchant_pattern || matchedRule.description_pattern || "",
+          applied: matchedRule.times_applied,
+          accepted: matchedRule.times_accepted,
+        }).text,
+        fewShotUsed: 0,
+      });
+      if (!stored) continue;
 
       // Increment times_applied for the rule
       await pool.query(
@@ -252,6 +249,8 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
 
     // 3c. If no high-confidence rule, call OpenAI
     if (!openai) {
+      // An existing no-key row already says so; leave it for the scan after a key is set.
+      if (txn.queue_id) continue;
       // No OpenAI available — store with zero confidence
       await pool.query(
         `INSERT INTO ai_gl_queue
@@ -282,34 +281,23 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
         companyLocale
       );
 
-      await pool.query(
-        `INSERT INTO ai_gl_queue
-         (company_id, bank_transaction_id, description, amount, transaction_date,
-          suggested_account_id, suggested_category, ai_confidence, ai_reason,
-          few_shot_examples_used, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-        [
-          companyId,
-          txn.id,
-          txn.description,
-          Math.abs(txn.amount),
-          txn.transaction_date,
-          result.accountId,
-          result.category,
-          result.confidence,
-          result.reason,
-          fewShotExamples.length,
-          "pending_review",
-        ]
-      );
+      const stored = await saveSuggestion(companyId, txn, {
+        accountId: result.accountId,
+        category: result.category,
+        confidence: result.confidence,
+        reason: result.reason,
+        fewShotUsed: fewShotExamples.length,
+      });
 
-      aiClassified++;
+      if (stored) aiClassified++;
     } catch (err: unknown) {
       // Over the monthly AI cap: stop the scan and surface 429 instead of queueing every row blank.
       if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;
       log.error({ err, txnId: txn.id }, "Failed to classify transaction with OpenAI");
 
-      // Store with zero confidence on error
+      // A row that already failed stays as it is and is tried again on the next scan.
+      if (txn.queue_id) continue;
+      // Store with zero confidence on error; the reason never carries the provider's error text.
       await pool.query(
         `INSERT INTO ai_gl_queue
          (company_id, bank_transaction_id, description, amount, transaction_date,
@@ -322,9 +310,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
           Math.abs(txn.amount),
           txn.transaction_date,
           0,
-          categorisationReasonCopy("categorise.operator.error", {
-            error: errorMessage(err) || "Unknown error",
-          }).text,
+          categorisationReasonCopy("categorise.operator.error").text,
           0,
           "pending_review",
         ]
@@ -338,6 +324,61 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
     ruleMatched,
     aiClassified,
   };
+}
+
+/**
+ * Store a classification for a scanned transaction. A transaction with no queue row gets an INSERT;
+ * a failed / no-key row (txn.queue_id) is UPDATEd in place, only while it is still an unclaimed,
+ * unsuggested pending_review row of this company, so a row a user or the poster took meanwhile is
+ * never overwritten and no second row is created. Writes ai_gl_queue only, never the journal.
+ * Returns false when the guarded UPDATE matched nothing.
+ */
+async function saveSuggestion(
+  companyId: string,
+  txn: BankTransactionRow,
+  s: {
+    accountId: string;
+    category: string;
+    confidence: number | string;
+    reason: string;
+    fewShotUsed: number;
+  }
+): Promise<boolean> {
+  if (txn.queue_id) {
+    const res = await pool.query(
+      `UPDATE ai_gl_queue
+          SET suggested_account_id = $1, suggested_category = $2, ai_confidence = $3,
+              ai_reason = $4, few_shot_examples_used = $5
+        WHERE id = $6 AND company_id = $7
+          AND status = 'pending_review'
+          AND suggested_account_id IS NULL
+          AND journal_entry_id IS NULL
+          AND claimed_at IS NULL`,
+      [s.accountId, s.category, s.confidence, s.reason, s.fewShotUsed, txn.queue_id, companyId]
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+  await pool.query(
+    `INSERT INTO ai_gl_queue
+     (company_id, bank_transaction_id, description, amount, transaction_date,
+      suggested_account_id, suggested_category, ai_confidence, ai_reason,
+      few_shot_examples_used, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+    [
+      companyId,
+      txn.id,
+      txn.description,
+      Math.abs(txn.amount),
+      txn.transaction_date,
+      s.accountId,
+      s.category,
+      s.confidence,
+      s.reason,
+      s.fewShotUsed,
+      "pending_review",
+    ]
+  );
+  return true;
 }
 
 /** Language the model is asked to write the customer-facing reason in. */
