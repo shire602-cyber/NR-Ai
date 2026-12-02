@@ -35,6 +35,7 @@ import { Money } from "@/components/ui/money";
 import { useReportsPageContext } from "../context";
 import { ReportBasisCaption } from "../ReportBasisCaption";
 import { SecondaryQueryError } from "../ReportQueryNotice";
+import { ActivityCapNotice } from "../ActivityCapNotice";
 
 function ConsolidatedTotal({
   report,
@@ -54,6 +55,7 @@ function ConsolidatedTotal({
 export default function CloseTab() {
   const { t, locale } = useTranslation();
   const {
+    auditTrailCapped,
     auditTrailLoading,
     auditTrailPeriodLabel,
     auditTrailReport,
@@ -241,6 +243,7 @@ export default function CloseTab() {
           </div>
         </CardHeader>
         <CardContent className="space-y-6">
+          <ActivityCapNotice capped={auditTrailCapped && !auditTrailLoading} />
           {auditTrailLoading ? (
             <Skeleton className="h-80" />
           ) : (
