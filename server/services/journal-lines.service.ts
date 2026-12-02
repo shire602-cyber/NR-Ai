@@ -19,7 +19,12 @@ import { DomainError } from "../errors";
 import { ACCOUNT_CODES } from "../constants";
 import { resolve } from "../platform/service-registry";
 import type { FxConvert } from "./fx";
-import { loadBaseCurrency, type JournalLineAttributes, type PostJournalLineInput } from "../ledger";
+import {
+  loadBaseCurrency,
+  type JournalLineAttributes,
+  type LedgerTx,
+  type PostJournalLineInput,
+} from "../ledger";
 import { toFils } from "../../shared/money";
 import { UAE_STANDARD_VAT_RATE } from "../../shared/vat-classification";
 import {
@@ -111,7 +116,8 @@ function ctPct(l: JournalLineBody): string | null {
 export async function buildManualJournalLines(
   companyId: string,
   date: string | Date,
-  lines: JournalLineBody[]
+  lines: JournalLineBody[],
+  tx?: LedgerTx
 ): Promise<PostJournalLineInput[]> {
   const needsAccounts = lines.some((l) => l.vatTreatment === "standard" || l.ctTreatment);
   const accounts = needsAccounts
@@ -165,7 +171,8 @@ export async function buildManualJournalLines(
             foreignFils,
             foreign,
             base,
-            dateIso
+            dateIso,
+            tx ? { tx } : undefined
           );
           convertedFils = c.convertedFils;
           exchangeRate = c.rateText;
