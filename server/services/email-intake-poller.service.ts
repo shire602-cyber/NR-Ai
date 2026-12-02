@@ -15,6 +15,7 @@ import {
   AMBIGUOUS_SENDER,
   evaluateSenderGate,
   extractSenderAddress,
+  isDuplicateAttachment,
   matchSenderToCompany,
   normalizeInboundMessage,
   type EmailSourceRef,
@@ -24,6 +25,7 @@ import {
 import { listFirmActiveSourceRefs } from "./email-intake-mapping.service";
 import { extractReceiptToOcr } from "./ocr-extraction.service";
 import { runAutopilot, type OcrReceipt, type AutopilotResult } from "./receipt-autopilot.service";
+import { AiQuotaExceededError } from "./ai/usage-meter";
 
 const log = createLogger("email-intake");
 
@@ -122,8 +124,11 @@ export async function ingestRawMessages(args: {
   const deps = args.deps ?? defaultDeps;
   const refs = args.refs;
   const summary: PollSummary = { ...EMPTY, ran: true, messagesFetched: args.raw.length };
-  // Per-company dedup sets, lazily loaded.
-  const hashCache = new Map<string, Set<string>>();
+  // Per-company dedup state, lazily loaded. `blocking` holds hashes of documents that are
+  // processed, skipped or still pending; `failed` maps a hash whose OCR failed to its row id,
+  // so a re-sent copy is processed again instead of rejected as a duplicate (T-246).
+  // Pending rows older than 24h (T-260) also land in `failed`: storage treats them as retryable.
+  const hashCache = new Map<string, { blocking: Set<string>; failed: Map<string, string> }>();
 
   for (const msg of args.raw) {
     const found = matchSenderToCompany(msg.fromHeader, refs);
@@ -179,45 +184,69 @@ export async function ingestRawMessages(args: {
         status: "received",
       });
 
-      let seen = hashCache.get(normalized.companyId);
-      if (!seen) {
-        seen = new Set(await storage.getEmailIntakeHashesForCompany(normalized.companyId));
-        hashCache.set(normalized.companyId, seen);
+      let dedup = hashCache.get(normalized.companyId);
+      if (!dedup) {
+        dedup = {
+          blocking: new Set(await storage.getEmailIntakeHashesForCompany(normalized.companyId)),
+          failed: new Map(await storage.getFailedEmailIntakeDocumentIds(normalized.companyId)),
+        };
+        hashCache.set(normalized.companyId, dedup);
       }
 
+      const outcomes: AttachmentOutcome[] = [];
       for (const att of normalized.attachments) {
-        const duplicate = seen.has(att.sha256);
-        const doc = await storage.createEmailIntakeDocument({
-          messageId: stored.id,
-          companyId: normalized.companyId,
-          filename: att.filename,
-          mimeType: att.mimeType,
-          byteSize: att.byteSize,
-          sha256: att.sha256,
-          docKind: att.docKind,
-          ocrStatus: duplicate ? "skipped" : "pending",
-          isDuplicate: duplicate,
-        });
-        if (duplicate) {
+        if (isDuplicateAttachment(att.sha256, dedup.blocking)) {
+          // (company_id, sha256) is unique, so a duplicate gets no second row.
           summary.duplicatesSkipped++;
           continue;
         }
-        seen.add(att.sha256);
+        let docId = dedup.failed.get(att.sha256);
+        if (docId) {
+          // A failed row already owns this (company, hash): reuse it rather than insert (the
+          // unique key forbids a second row and a migration is out of scope).
+          await storage.resetEmailIntakeDocumentForRetry(docId, normalized.companyId, {
+            messageId: stored.id,
+            filename: att.filename,
+            mimeType: att.mimeType,
+            byteSize: att.byteSize,
+            docKind: att.docKind,
+          });
+          dedup.failed.delete(att.sha256);
+        } else {
+          const doc = await storage.createEmailIntakeDocument({
+            messageId: stored.id,
+            companyId: normalized.companyId,
+            filename: att.filename,
+            mimeType: att.mimeType,
+            byteSize: att.byteSize,
+            sha256: att.sha256,
+            docKind: att.docKind,
+            ocrStatus: "pending",
+            isDuplicate: false,
+          });
+          docId = doc.id;
+        }
+        dedup.blocking.add(att.sha256);
         summary.documentsStored++;
 
         // P2: OCR + autopilot for processable, non-duplicate attachments. Bytes
         // are still in memory here, so nothing extra is persisted to disk.
-        await processAttachment({
+        const outcome = await processAttachment({
           att,
-          docId: doc.id,
+          docId,
           companyId: normalized.companyId,
           uploadedBy: args.uploadedBy ?? matched.id,
           deps,
           summary,
         });
+        outcomes.push(outcome);
+        if (outcome === "error") {
+          // A failed hash must not block a later copy, even in the same batch.
+          dedup.blocking.delete(att.sha256);
+          dedup.failed.set(att.sha256, docId);
+        }
       }
-      // done vs partially_processed: any pending doc means OCR didn't complete.
-      await storage.updateEmailIntakeMessageStatus(stored.id, "done");
+      await storage.updateEmailIntakeMessageStatus(stored.id, messageStatusFor(outcomes));
       summary.messagesIngested++;
     } catch (err) {
       // Idempotency: a unique-constraint hit on provider_message_id means we
@@ -229,6 +258,19 @@ export async function ingestRawMessages(args: {
 
   log.info(summary, "email intake ingest complete");
   return summary;
+}
+
+type AttachmentOutcome = "done" | "pending" | "error";
+
+/**
+ * done: every attachment finished. partially_processed: some finished, some failed or are waiting
+ * (pending, e.g. AI quota). error: none finished and one failed. processing: only waiting ones.
+ */
+function messageStatusFor(outcomes: AttachmentOutcome[]): string {
+  const unfinished = outcomes.filter((o) => o !== "done");
+  if (unfinished.length === 0) return "done";
+  if (unfinished.length < outcomes.length) return "partially_processed";
+  return unfinished.includes("error") ? "error" : "processing";
 }
 
 /**
@@ -244,11 +286,11 @@ async function processAttachment(args: {
   uploadedBy: string;
   deps: PollDeps;
   summary: PollSummary;
-}): Promise<void> {
+}): Promise<AttachmentOutcome> {
   const { att, docId, companyId, uploadedBy, deps, summary } = args;
   if (!att.processable) {
     await storage.updateEmailIntakeDocument(docId, { ocrStatus: "skipped" });
-    return;
+    return "done";
   }
   try {
     const ocr = await deps.extract({
@@ -259,7 +301,7 @@ async function processAttachment(args: {
     if (!ocr) {
       // No provider configured, or extraction declined — leave for retry/manual.
       await storage.updateEmailIntakeDocument(docId, { ocrStatus: "pending" });
-      return;
+      return "pending";
     }
     const result = await deps.autopilot(companyId, uploadedBy, ocr);
     await storage.updateEmailIntakeDocument(docId, {
@@ -269,8 +311,16 @@ async function processAttachment(args: {
     summary.receiptsCreated++;
     if (result.autoPosted) summary.autoPosted++;
     if (result.queuedForReview) summary.queuedForReview++;
+    return "done";
   } catch (err) {
+    if (err instanceof AiQuotaExceededError) {
+      // Over the monthly AI cap is not a document fault: leave it pending, never failed.
+      log.warn({ docId }, "attachment OCR deferred: AI quota exhausted");
+      await storage.updateEmailIntakeDocument(docId, { ocrStatus: "pending" });
+      return "pending";
+    }
     log.warn({ err, docId }, "attachment OCR/autopilot failed");
     await storage.updateEmailIntakeDocument(docId, { ocrStatus: "error" });
+    return "error";
   }
 }

@@ -37,9 +37,9 @@ describe("F7 Arabic runtime classifier", () => {
       "اربط Stripe أو Shopify",
       "حزمة Google Sheets",
       "palm@example.com",
-      "https://muhasib.ai/help",
+      "https://ticked.ae/help",
       "XLSX · PDF · CSV",
-      "Muhasib",
+      "Ticked",
       "2026-01-01 – 2026-03-31",
     ]) {
       expect(isEnglishLine(line), line).toBe(false);
@@ -70,7 +70,7 @@ describe("F7 lib/hooks string scan", () => {
       'export const a = { label: "Total revenue", id: "total-revenue" };',
       'export const b = { title: "pages.someKey" };',
       "// i18n-ignore: brand name",
-      'export const c = { title: "Muhasib Cloud" };',
+      'export const c = { title: "Ticked Cloud" };',
       "toast({ description: `Saved ${count} rows` });",
     ].join("\n");
     expect(scanLibHookSource(src)).toEqual({ hardcoded: 2, justified: 1, hits: [0, 4] });

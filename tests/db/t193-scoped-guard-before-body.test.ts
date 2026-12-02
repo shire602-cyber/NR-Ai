@@ -21,6 +21,8 @@ interface Call {
   path: (id: string) => string;
   /** company routes take the company id, invoice routes the invoice id. */
   target: "company" | "invoice";
+  /** invalid body to send; defaults to BAD. */
+  body?: Record<string, unknown>;
 }
 
 const BAD = { bogus: 1 };
@@ -96,6 +98,14 @@ const CALLS: Call[] = [
     path: invoice("einvoice/buyer"),
     target: "invoice",
   },
+  {
+    // T-202e: the tenancy guard runs before strictBody (an invalid body must not reveal the row).
+    label: "invoice einvoice transaction",
+    method: "put",
+    path: invoice("einvoice/transaction"),
+    target: "invoice",
+    body: { beneficiaryId: "x" },
+  },
 ];
 
 function stripRequestId(body: Record<string, unknown>) {
@@ -124,8 +134,8 @@ describe.each<Actor>(["member_of_other_company", "firm_admin", "platform_admin"]
       const ids = { company: owner.company.id, invoice: created.body.id as string };
 
       for (const c of CALLS) {
-        const missing = await stranger.as[c.method](c.path(randomUUID()), BAD);
-        const foreign = await stranger.as[c.method](c.path(ids[c.target]), BAD);
+        const missing = await stranger.as[c.method](c.path(randomUUID()), c.body ?? BAD);
+        const foreign = await stranger.as[c.method](c.path(ids[c.target]), c.body ?? BAD);
         expect(foreign.text, c.label).not.toContain(ids[c.target]);
         expect(foreign.status, `${c.label} foreign: ${foreign.text}`).toBe(missing.status);
         expect(stripRequestId(foreign.body), c.label).toEqual(stripRequestId(missing.body));

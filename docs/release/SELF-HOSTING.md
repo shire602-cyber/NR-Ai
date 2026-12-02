@@ -120,7 +120,7 @@ proxy_set_header Host $host; client_max_body_size 25m;` and certbot, still `TRUS
 
 ## 7. Monitoring and logs
 
-- Liveness `GET /health/live`, readiness `GET /health`; point an external uptime monitor (UptimeRobot, Better Stack)
+- Liveness `GET /health/live`, readiness `GET /health/ready` (503 when the database or a configured Redis throttle store fails; on Railway the dashboard healthcheck uses it, see DEPLOY-RUNBOOK); point an external uptime monitor (UptimeRobot, Better Stack)
   at `https://app.example.ae/health/live` with SMS/email alerts, and a second check on `/api/version`.
 - Docker healthchecks plus `restart: unless-stopped` restart crashed containers; `docker ps` shows health.
 - Container logs rotate through the `json-file` driver (20 MB x 10 files in compose). Set the same in

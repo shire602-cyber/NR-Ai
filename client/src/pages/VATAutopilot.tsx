@@ -39,6 +39,7 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Money } from "@/components/ui/money";
+import { ReasonDialog } from "@/components/ReasonDialog";
 import { AlertTriangle, CheckCircle2, Clock, FileText, Send, Loader2, XCircle } from "lucide-react";
 
 // ─── Types matching the server's VAT autopilot service ───────────────────────
@@ -369,6 +370,11 @@ export function VatPeriodsPanel() {
     },
   });
 
+  const [reconRequest, setReconRequest] = useState<{
+    periodId: string;
+    status: VatPeriodStatus;
+  } | null>(null);
+
   const statusMutation = useMutation({
     mutationFn: ({
       periodId,
@@ -396,11 +402,8 @@ export function VatPeriodsPanel() {
         !vars.overrideReason &&
         /VAT control accounts/.test(err?.message || "")
       ) {
-        const reason = window.prompt(t["compliance.autopilotReconPrompt"]);
-        if (reason && reason.trim()) {
-          statusMutation.mutate({ ...vars, overrideReason: reason.trim() });
-          return;
-        }
+        setReconRequest({ periodId: vars.periodId, status: vars.status });
+        return;
       }
       toast({
         title: t["compliance.autopilotStatusFailed"],
@@ -890,6 +893,20 @@ export function VatPeriodsPanel() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ReasonDialog
+        open={reconRequest !== null}
+        onOpenChange={(open) => {
+          if (!open) setReconRequest(null);
+        }}
+        title={t["compliance.autopilotReconTitle"]}
+        description={t["compliance.autopilotReconPrompt"]}
+        label={t["compliance.autopilotReconLabel"]}
+        confirmLabel={t["compliance.autopilotReconConfirm"]}
+        cancelLabel={t["common.cancel"]}
+        onConfirm={(overrideReason) => {
+          if (reconRequest) statusMutation.mutate({ ...reconRequest, overrideReason });
+        }}
+      />
     </div>
   );
 }

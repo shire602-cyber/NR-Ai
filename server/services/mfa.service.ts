@@ -16,7 +16,7 @@ import QRCode from "qrcode";
 import { sql } from "./security/sql";
 import { decryptSecret, encryptSecret } from "./secret-vault";
 
-export const MFA_ISSUER = "Muhasib.ai";
+export const MFA_ISSUER = "Ticked";
 export const RECOVERY_CODE_COUNT = 10;
 const TOTP_TOLERANCE_SECONDS = 30;
 

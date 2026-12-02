@@ -21,7 +21,7 @@
  *
  * EXTERNAL BOUNDARY: this module produces and validates the file. Submitting
  * it to the employer's bank or exchange house (the WPS agent) happens outside
- * Muhasib.ai; individual agents publish their own variants (header rows,
+ * Ticked; individual agents publish their own variants (header rows,
  * card-account formats) that must be confirmed with the agent. Nothing here
  * marks salaries as submitted or paid.
  */

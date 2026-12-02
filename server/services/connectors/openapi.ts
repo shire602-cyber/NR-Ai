@@ -170,7 +170,7 @@ export function buildOpenApiDocument(ops: OpenApiOperation[], scopes: readonly s
   return {
     openapi: "3.0.3",
     info: {
-      title: "Muhasib.ai public API",
+      title: "Ticked public API",
       version: "1.0.0",
       description:
         "Versioned REST API for one company. Authenticate with an API key created in " +

@@ -40,7 +40,7 @@ interface DeferredTaxRow {
 
 /**
  * A4: corporate-tax year end. M13 — tax losses brought forward from returns filed outside
- * Muhasib (before go-live); M2 — the manual deferred-tax adjustment (closing DTA / DTL at 9%).
+ * Ticked (before go-live); M2 — the manual deferred-tax adjustment (closing DTA / DTL at 9%).
  * The year-end current-tax accrual is posted per return (Accrue action in the returns table).
  */
 export function CtYearEndPanel({ companyId }: { companyId: string }) {

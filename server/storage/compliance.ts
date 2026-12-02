@@ -39,7 +39,7 @@ import {
 } from "@shared/schema";
 import { db, type AppDatabase } from "../db";
 import { databaseUtcNow } from "../config/database-time";
-import { and, desc, eq, getTableColumns, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, lt, sql, type SQL } from "drizzle-orm";
 import { CT_SMALL_BUSINESS_RELIEF_REVENUE_CAP } from "../../shared/ct-workpaper";
 import { isScopedIdPair, scopedGet } from "../tenancy";
 import type { AuditLogFilter } from "./types";
@@ -518,7 +518,9 @@ export class ComplianceStorage extends EngagementStorage {
   }
 
   async getActivityLogsByCompany(companyId: string, limit: number = 100): Promise<ActivityLog[]> {
-    const auditCompanyPattern = `%"companyId":"${companyId}"%`;
+    // Audit rows are matched on company_id alone so idx_audit_logs_company_created is used. Every
+    // writer sets company_id, or puts companyId at the top of details where the 0109 insert trigger
+    // fills it (legacy rows were backfilled by 0109), so no LIKE fallback on details is needed.
     const [activityRows, auditRows] = await Promise.all([
       db
         .select()
@@ -529,12 +531,7 @@ export class ComplianceStorage extends EngagementStorage {
       db
         .select()
         .from(auditLogs)
-        .where(
-          or(
-            eq(auditLogs.companyId, companyId),
-            sql`${auditLogs.details} LIKE ${auditCompanyPattern}`
-          )
-        )
+        .where(eq(auditLogs.companyId, companyId))
         .orderBy(desc(auditLogs.createdAt))
         .limit(limit),
     ]);

@@ -12,19 +12,23 @@ import {
 } from "../../services/ai/assistant-facts";
 import { segmentAnswer } from "../../services/ai/assistant-answer";
 import type { Request, Response } from "express";
-import { aiErrorBody } from "../../services/ai/usage-meter";
+import {
+  AI_PROVIDER_UNAVAILABLE_MESSAGE,
+  AiNotConfiguredError,
+  publicAiError,
+} from "../../services/ai/usage-meter";
 import { allowedClientModels, resolveModel } from "../../services/ai/model-router";
-import { errorCode, errorMessage, errorProperty, errorStatus, errorStatusCode } from "../../errors";
 import { getEnv } from "../../config/env";
 import { storage } from "../../storage";
 import { z } from "zod";
-import { AiHandlerContext, log } from "./shared";
+import { AiHandlerContext, ProviderCallTracker, log, sendAiError } from "./shared";
 import { askBody } from "./bodies";
 import { parsedBody } from "../../http/parsed-body";
 
 /** POST /api/ai/nl-gateway */
 export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
+    const providerCall = new ProviderCallTracker();
     try {
       const { companyId, message, locale } = req.body as {
         companyId?: string;
@@ -66,6 +70,7 @@ export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">
         arabic,
       });
 
+      providerCall.begin();
       const response = await ai.chat.completions.create({
         model: resolveModel("nl"),
         messages: [
@@ -75,6 +80,7 @@ export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">
         temperature: 0.2,
         max_tokens: 900,
       });
+      providerCall.end();
 
       const rawAnswer = response.choices[0]?.message?.content || "";
       const { segments, cited, plain } = segmentAnswer(rawAnswer, facts.facts);
@@ -172,10 +178,8 @@ export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">
       });
     } catch (error: unknown) {
       log.error({ err: error }, "NL Gateway error");
-      res.status(errorStatus(error) || errorStatusCode(error) || 500).json({
-        message: errorMessage(error) || "Failed to process query",
-        ...aiErrorBody(error),
-      });
+      // A database or code fault here is ours (fixed 500); only a failed provider call is a 502.
+      sendAiError(res, error, providerCall);
     }
   };
 }
@@ -217,6 +221,21 @@ ${DATA_BLOCK_INSTRUCTION}
 Company: ${input.companyName}`;
 }
 
+/**
+ * Customer-facing error for /api/ask. Quota and not-configured keep their own status; a failed
+ * provider call is a generic 502; anything else is our fault: a fixed 500 INTERNAL_ERROR.
+ */
+function classifyAskError(error: unknown, providerCallFailed: boolean) {
+  const publicError = publicAiError(error);
+  if (publicError.code !== "AI_PROVIDER_UNAVAILABLE" || providerCallFailed) return publicError;
+  return {
+    status: 500,
+    code: "INTERNAL_ERROR" as const,
+    message: "Something went wrong. Try again.",
+    usage: undefined,
+  };
+}
+
 /** POST /api/ask, /api/ai/chat */
 export function handlePostAsk({ getAI, openai }: Pick<AiHandlerContext, "getAI" | "openai">) {
   return async (req: Request, res: Response) => {
@@ -224,6 +243,8 @@ export function handlePostAsk({ getAI, openai }: Pick<AiHandlerContext, "getAI" 
     let fullResponse = "";
     let conversationId: string | undefined;
     let isStreaming = false;
+    // Set when the provider call itself failed; any other failure is ours (500, fixed text).
+    let providerCallFailed = false;
     // Models a client may request: cost-controlled allow-list derived from the router config.
     const allowedModels = allowedClientModels();
     type AskValidated = Omit<z.infer<typeof askBody>, "model"> & { model: string };
@@ -252,10 +273,10 @@ export function handlePostAsk({ getAI, openai }: Pick<AiHandlerContext, "getAI" 
       // "Not configured" is a 503 (service unavailable), never a 500 — an unconfigured AI
       // feature is an expected state, not a server fault.
       if (!openai) {
-        return res.status(503).json({
-          message: "AI service not configured — set OPENAI_API_KEY",
-          code: "AI_NOT_CONFIGURED",
-        });
+        const notConfigured = publicAiError(new AiNotConfiguredError());
+        return res
+          .status(notConfigured.status)
+          .json({ message: notConfigured.message, code: notConfigured.code });
       }
       const ai = getAI(req, "nl");
 
@@ -314,14 +335,13 @@ ${DATA_BLOCK_INSTRUCTION}`;
           // Error occurred during streaming - headers already sent, must use SSE format
           log.error({ err: streamError }, "/api/ask streaming error");
 
-          // Send error as SSE message
-          const streamErrorMessage =
-            errorMessage(streamError) || "An error occurred while streaming the response";
+          // Send error as SSE message: fixed text only, the raw detail stays in the log above
+          const streamPublic = publicAiError(streamError);
+          const streamErrorMessage = streamPublic.message;
           res.write(
             `data: ${JSON.stringify({
               error: true,
-              code:
-                errorCode(streamError) === "AI_QUOTA_EXCEEDED" ? "AI_QUOTA_EXCEEDED" : undefined,
+              code: streamPublic.code,
               message: streamErrorMessage,
               done: true,
             })}\n\n`
@@ -371,33 +391,43 @@ ${DATA_BLOCK_INSTRUCTION}`;
         res.end();
       } else {
         // Non-streaming response
-        const response = await ai.chat.completions.create({
-          model: validated.model,
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userContent },
-          ],
-          temperature: 0.4,
-          max_tokens: 2000,
-        });
+        let response: Awaited<ReturnType<typeof ai.chat.completions.create>>;
+        try {
+          response = await ai.chat.completions.create({
+            model: validated.model,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userContent },
+            ],
+            temperature: 0.4,
+            max_tokens: 2000,
+          });
+        } catch (providerError) {
+          providerCallFailed = true;
+          throw providerError;
+        }
 
         const assistantMessage =
           response.choices[0]?.message?.content || "I could not process your request.";
         const responseTime = Date.now() - startTime;
         const tokensUsed = response.usage?.total_tokens;
 
-        // Store conversation
-        const conversation = await storage.createAiConversation({
-          userId,
-          companyId: validated.companyId || null,
-          prompt: validated.message,
-          response: assistantMessage,
-          model: validated.model,
-          systemPrompt: `tone:${validated.tone}`,
-          responseTime,
-          tokensUsed: tokensUsed || null,
-        });
-        conversationId = conversation.id;
+        // Store conversation. A failed history write must not fail an answer we already have.
+        try {
+          const conversation = await storage.createAiConversation({
+            userId,
+            companyId: validated.companyId || null,
+            prompt: validated.message,
+            response: assistantMessage,
+            model: validated.model,
+            systemPrompt: `tone:${validated.tone}`,
+            responseTime,
+            tokensUsed: tokensUsed || null,
+          });
+          conversationId = conversation.id;
+        } catch (dbError) {
+          log.error({ err: dbError }, "Failed to store conversation");
+        }
 
         res.json({
           response: assistantMessage,
@@ -415,11 +445,13 @@ ${DATA_BLOCK_INSTRUCTION}`;
       // If headers are committed, we cannot send JSON responses - must use SSE format
       if (isStreaming || res.headersSent) {
         // Headers already committed - send error as SSE message
-        const sseErrorMessage = errorMessage(error) || "Failed to process request";
+        const ssePublic = classifyAskError(error, providerCallFailed);
+        const sseErrorMessage = ssePublic.message;
         try {
           res.write(
             `data: ${JSON.stringify({
               error: true,
+              code: ssePublic.code,
               message: sseErrorMessage,
               done: true,
             })}\n\n`
@@ -465,26 +497,12 @@ ${DATA_BLOCK_INSTRUCTION}`;
         });
       }
 
-      // Quota / not-configured errors carry stable codes.
-      const status = errorStatus(error);
-      if (errorCode(error) === "AI_QUOTA_EXCEEDED" || status === 503) {
-        return res
-          .status(status as number)
-          .json({ message: errorMessage(error), ...aiErrorBody(error) });
-      }
-
-      // Handle OpenAI API errors
-      if (status) {
-        const statusCode = status >= 400 && status < 600 ? status : 500;
-        return res.status(statusCode).json({
-          message: errorMessage(error) || "OpenAI API error",
-          error: errorMessage(errorProperty(error, "error")) || errorMessage(error),
-        });
-      }
-
-      res.status(errorStatus(error) || errorStatusCode(error) || 500).json({
-        message: errorMessage(error) || "Failed to process request",
-        ...aiErrorBody(error),
+      // Quota / not-configured keep their own status; any provider failure is a generic 502.
+      const publicError = classifyAskError(error, providerCallFailed);
+      return res.status(publicError.status).json({
+        message: publicError.message,
+        code: publicError.code,
+        ...(publicError.code === "AI_QUOTA_EXCEEDED" ? { usage: publicError.usage } : {}),
       });
     }
   };
@@ -510,12 +528,18 @@ export const handleGetAskHistory = async (req: Request, res: Response) => {
       conversations = await storage.getAiConversationsByUserId(userId, limit);
     }
 
-    res.json(conversations);
+    // Older rows hold raw provider error text: mask it on read.
+    res.json(
+      conversations.map((row) => ({
+        ...row,
+        error: row.error ? AI_PROVIDER_UNAVAILABLE_MESSAGE : row.error,
+        response: row.response?.startsWith("Error:")
+          ? AI_PROVIDER_UNAVAILABLE_MESSAGE
+          : row.response,
+      }))
+    );
   } catch (error: unknown) {
     log.error({ err: error }, "/api/ask/history error");
-    res.status(errorStatus(error) || errorStatusCode(error) || 500).json({
-      message: errorMessage(error) || "Failed to fetch history",
-      ...aiErrorBody(error),
-    });
+    sendAiError(res, error);
   }
 };

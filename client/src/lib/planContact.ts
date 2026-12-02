@@ -10,7 +10,7 @@ import { formatMessage, translateNow } from "@/lib/i18n";
 export function planContactHref(planName?: string): string {
   const key = planName ? "marketing.planContactSubject" : "marketing.planContactSubjectGeneric";
   const text = translateNow(key);
-  const template = text === key ? (planName ? "Muhasib.ai {plan}" : "Muhasib.ai plan") : text;
+  const template = text === key ? (planName ? "Ticked {plan}" : "Ticked plan") : text;
   const subject = planName ? formatMessage(template, { plan: planName }) : template;
   return `mailto:${UPGRADE_CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}`;
 }

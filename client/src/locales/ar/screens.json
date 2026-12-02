@@ -74,6 +74,7 @@
   "screens.billsSearchNoMatchBody": "لا يوجد مورد أو رقم فاتورة يطابق بحثك. جرّب كلمة مختلفة أو امسح البحث.",
   "screens.billNumber": "رقم الفاتورة",
   "screens.paid": "المدفوع",
+  "screens.confirmDeleteBillTitle": "حذف الفاتورة؟",
   "screens.confirmDeleteBill": "هل تريد حذف هذه الفاتورة؟ لا يمكن التراجع عن ذلك.",
   "screens.billsCount": "{count, plural, zero {لا فواتير موردين} one {فاتورة مورّد واحدة} two {فاتورتا مورّد} few {# فواتير موردين} many {# فاتورة مورّد} other {# فاتورة مورّد}}",
   "screens.agingCurrent": "حالية (غير مستحقة بعد)",

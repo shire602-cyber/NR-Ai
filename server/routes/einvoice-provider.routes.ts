@@ -9,7 +9,8 @@ import type { Company } from "../../shared/schema";
 import { companyProviderHealth } from "../services/einvoice/providers/company-provider";
 import { MOF_ASP_REGISTER_URL } from "../services/einvoice/providers/types";
 import { companyTin } from "../services/einvoice/legal-entities";
-import { EINVOICE_TIMELINE, einvoicingScope } from "../services/einvoice/scope";
+import { EINVOICE_TIMELINE } from "../services/einvoice/scope";
+import { resolvedEinvoicingScope } from "../services/einvoice/band-resolver";
 import { reportWindowDays } from "../services/einvoice/tracks";
 
 export function registerEInvoiceProviderRoutes(app: Express) {
@@ -22,11 +23,7 @@ export function registerEInvoiceProviderRoutes(app: Express) {
         | (Company & Record<string, unknown>)
         | undefined;
       if (!company) throw new DomainError("COMPANY_NOT_FOUND", 404);
-      const scope = einvoicingScope({
-        einvoiceScope: (company.einvoiceScope as string | null) ?? null,
-        einvoiceTurnoverBand: (company.einvoiceTurnoverBand as string | null) ?? null,
-        einvoiceGoLiveDate: (company.einvoiceGoLiveDate as string | null) ?? null,
-      });
+      const scope = await resolvedEinvoicingScope(company);
       res.json({
         ...(await companyProviderHealth(company)),
         registerUrl: MOF_ASP_REGISTER_URL,

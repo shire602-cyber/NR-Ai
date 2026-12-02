@@ -45,6 +45,7 @@ import {
   runForCompany,
 } from "../platform/company-automations";
 import { receivableOpenSql } from "../reporting/settlement";
+import { advanceRunDate } from "../../shared/recurrence-date";
 
 const log = createLogger("scheduler");
 
@@ -652,22 +653,8 @@ export function initScheduler() {
  * Advances a date by the given recurring interval.
  */
 function advanceByInterval(date: Date, interval: string): Date {
-  const next = new Date(date);
-  switch (interval) {
-    case "weekly":
-      next.setUTCDate(next.getUTCDate() + 7);
-      break;
-    case "monthly":
-      next.setUTCMonth(next.getUTCMonth() + 1);
-      break;
-    case "quarterly":
-      next.setUTCMonth(next.getUTCMonth() + 3);
-      break;
-    case "yearly":
-      next.setUTCFullYear(next.getUTCFullYear() + 1);
-      break;
-  }
-  return next;
+  const next = advanceRunDate(date.toISOString().slice(0, 10), interval);
+  return next ? new Date(`${next}T00:00:00.000Z`) : new Date(date);
 }
 
 /**

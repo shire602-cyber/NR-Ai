@@ -24,7 +24,7 @@ describe("broken-path sweep text rules", () => {
     for (const line of [
       "Invoices",
       "owner@company.ae",
-      "Visit muhasib.ai/help",
+      "Visit ticked.ae/help",
       "INV-0001",
       "Total AED 1,050.00",
     ]) {

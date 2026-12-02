@@ -25,6 +25,7 @@ import { todayDubai } from "@shared/accounting-date";
 import { type JournalLineKey, journalLine, journalMemo } from "@shared/journal-memo";
 import Decimal from "decimal.js";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { parseEInvoiceTransaction } from "../../shared/validators/sales-documents";
 import { db } from "../db";
 import {
   accounts,
@@ -76,6 +77,7 @@ import {
   getEInvoiceDocument,
   upsertEInvoiceDocument,
 } from "./einvoice/store";
+import { canEditEInvoiceTransaction } from "./einvoice/applicability";
 import { has, resolve } from "../platform/service-registry";
 import type { FxGetRate, RateResult } from "./fx";
 import { salesTaxPointSql } from "../tax/sales-tax-point";
@@ -2142,6 +2144,7 @@ export async function insertCreditNoteDocument(
       source: header.source,
       reverseCharge: original.reverseCharge,
       placeOfSupplyEmirate: original.placeOfSupplyEmirate,
+      einvoiceTransaction: parseEInvoiceTransaction(original.einvoiceTransaction),
       notes: args.reason ?? null,
       restock: args.restock ?? null,
     })
@@ -2319,6 +2322,46 @@ async function remainingCreditLines(tx: LedgerTx, original: Invoice, originalLin
   return { lines, subtotalFils, vatFils };
 }
 
+/**
+ * T-236: a draft credit note copied the original's e-invoice transaction details when it was
+ * created. If the user set them on the original afterwards, the note holds nothing (null), so at
+ * issue it takes the original's current value. There is no override marker, so a note that
+ * already holds a value is never overwritten (it is either the copy or a deliberate PUT). A
+ * changed value drops the stored XML and its hash, as the PUT route does. Nothing already handed
+ * to a provider is touched (canEditEInvoiceTransaction).
+ */
+async function refreshDraftNoteTransaction(tx: LedgerTx, original: Invoice, note: Invoice) {
+  if (parseEInvoiceTransaction(note.einvoiceTransaction)) return;
+  const current = parseEInvoiceTransaction(original.einvoiceTransaction);
+  if (!current) return;
+  const doc = await getEInvoiceDocument(note.companyId, note.id, tx);
+  if (!canEditEInvoiceTransaction(note, doc)) return;
+  await tx
+    .update(invoices)
+    .set({
+      einvoiceTransaction: current,
+      einvoiceXml: null,
+      einvoiceHash: null,
+      einvoiceStatus: "not_generated",
+    })
+    .where(and(eq(invoices.companyId, note.companyId), eq(invoices.id, note.id)));
+  if (doc) {
+    await upsertEInvoiceDocument(
+      note.companyId,
+      note.id,
+      {
+        xmlHash: null,
+        validation: null,
+        validatedAt: null,
+        deliveryStatus: null,
+        reportingStatus: null,
+        reportBy: null,
+      },
+      tx
+    );
+  }
+}
+
 /** Issue a draft credit note: post its mirrored entry and move it to sent. */
 async function issueCreditNoteLocked(
   tx: LedgerTx,
@@ -2369,6 +2412,8 @@ async function issueCreditNoteLocked(
     await creditTaxBalances(tx, original, originalLines, { document: creditNote, lines: cnLines });
   }
   const effectiveMode = cnTotalFils === remaining ? "remaining" : mode;
+
+  await refreshDraftNoteTransaction(tx, original, creditNote);
 
   const issued = await transitionRow<Invoice>(
     tx,
