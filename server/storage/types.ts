@@ -896,7 +896,11 @@ export interface IStorage {
   // AI Conversations
   createAiConversation(conversation: InsertAiConversation): Promise<AiConversation>;
   getAiConversationsByUserId(userId: string, limit?: number): Promise<AiConversation[]>;
-  getAiConversationsByCompanyId(companyId: string, limit?: number): Promise<AiConversation[]>;
+  getAiConversationsByUserAndCompany(
+    userId: string,
+    companyId: string,
+    limit?: number
+  ): Promise<AiConversation[]>;
   getAiConversation(id: string): Promise<AiConversation | undefined>;
   deleteAiConversation(id: string): Promise<void>;
 
