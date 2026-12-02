@@ -1,0 +1,262 @@
+/**
+ * T-243: the scheduled monthly depreciation job catches up months it missed (locked then
+ * unlocked, job down, asset capitalised late), oldest first, through runDepreciation.
+ *
+ *  1. an asset active since August with no schedule rows gets Aug, Sep and Oct; a rerun posts nothing
+ *  2. October locked, then unlocked after November ended: Oct then Nov, dated at month end
+ *  3. a locked September posts nothing and reports period_locked; after the unlock Sep..Nov post
+ *  4. a declining-balance asset's catch-up equals month-by-month runs
+ *  5. an old purchase date is not back-charged before the created_at month; the 12-month cap holds
+ *  6. an asset disposed mid-gap is not charged after disposal
+ */
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { accountByCode, freezeTime, useHarness, type Tenant } from "./harness";
+import { assetWindowStart, monthIndex } from "../../server/services/fixed-assets/catch-up-window";
+
+const h = useHarness();
+const TRN = "100000000000003";
+
+let restore: (() => void) | null = null;
+function setNow(iso: string) {
+  restore?.();
+  restore = freezeTime(`${iso}T08:00:00Z`);
+}
+beforeEach(() => setNow("2026-11-18"));
+afterEach(() => {
+  restore?.();
+  restore = null;
+});
+
+async function tenant(name: string): Promise<Tenant> {
+  return h.createTenant({
+    name,
+    planId: "professional",
+    companyColumns: {
+      trn_vat_number: TRN,
+      emirate: "dubai",
+      vat_filing_frequency: "Quarterly",
+      vat_period_start_month: 1,
+    },
+  });
+}
+
+const base = (t: Tenant) => `/api/companies/${t.company.id}`;
+
+async function asset(t: Tenant, body: Record<string, unknown>, createdAt: string) {
+  const bank = await accountByCode(t, "1020");
+  const a = await t.as.post(`${base(t)}/fixed-assets`, {
+    usefulLifeYears: 5,
+    depreciationMethod: "straight_line",
+    paymentAccountId: bank.id,
+    category: "equipment",
+    assetName: "Rack",
+    purchaseCost: 60_000,
+    ...body,
+  });
+  expect(a.status, a.text).toBe(201);
+  await h.sql(`UPDATE fixed_assets SET created_at = $2::timestamp WHERE id = $1`, [
+    a.body.id,
+    createdAt,
+  ]);
+  return a.body.id as string;
+}
+
+async function schedule(assetId: string) {
+  const rows = await h.sql<{ ym: string; amount: string; d: string }>(
+    `SELECT to_char(make_date(s.period_year, s.period_month, 1), 'YYYY-MM') AS ym,
+            s.amount::text, to_char(je.date, 'YYYY-MM-DD') AS d
+       FROM depreciation_schedules s JOIN journal_entries je ON je.id = s.journal_entry_id
+      WHERE s.asset_id = $1 ORDER BY je.created_at, s.period_year, s.period_month`,
+    [assetId]
+  );
+  return rows.map((r) => ({ ym: r.ym, amount: Number(r.amount), d: r.d }));
+}
+
+async function job(t: Tenant, today: string) {
+  const { runMonthlyDepreciation } = await import("../../server/services/fixed-assets/monthly-job");
+  setNow(today);
+  const [run] = await runMonthlyDepreciation({ companyIds: [t.company.id], today });
+  return run;
+}
+
+async function lockMonth(t: Tenant, periodEnd: string) {
+  await h.sql(
+    `INSERT INTO month_end_close (company_id, period_end, status) VALUES ($1, $2, 'locked')`,
+    [t.company.id, periodEnd]
+  );
+}
+async function unlock(t: Tenant) {
+  await h.sql(`DELETE FROM month_end_close WHERE company_id = $1`, [t.company.id]);
+}
+
+describe("T-243 depreciation catch-up window (pure)", () => {
+  it("starts after the latest row, floors at the purchase month, caps at 12 months back", () => {
+    const last = monthIndex(2026, 10);
+    expect(
+      assetWindowStart({
+        lastScheduleIdx: monthIndex(2026, 7),
+        createdIdx: 0,
+        purchaseIdx: 0,
+        lastEndedIdx: last,
+      })
+    ).toBe(monthIndex(2026, 8));
+    expect(
+      assetWindowStart({
+        lastScheduleIdx: null,
+        createdIdx: monthIndex(2024, 1),
+        purchaseIdx: monthIndex(2024, 1),
+        lastEndedIdx: last,
+      })
+    ).toBe(monthIndex(2025, 10));
+    // Created after the last ended month: still gets the last ended month.
+    expect(
+      assetWindowStart({
+        lastScheduleIdx: null,
+        createdIdx: monthIndex(2026, 12),
+        purchaseIdx: monthIndex(2026, 10),
+        lastEndedIdx: last,
+      })
+    ).toBe(last);
+  });
+});
+
+describe("T-243 the monthly depreciation job catches up", () => {
+  it("[T-243-1] an asset with no schedule rows gets Aug, Sep, Oct; a rerun posts nothing", async () => {
+    const t = await tenant("T243One");
+    const id = await asset(t, { purchaseDate: "2026-08-01" }, "2026-08-05 10:00:00");
+    const first = await job(t, "2026-11-18");
+    expect(first).toMatchObject({
+      status: "posted",
+      posted: 3,
+      months: ["2026-08", "2026-09", "2026-10"],
+    });
+    expect(await schedule(id)).toEqual([
+      { ym: "2026-08", amount: 1000, d: "2026-08-31" },
+      { ym: "2026-09", amount: 1000, d: "2026-09-30" },
+      { ym: "2026-10", amount: 1000, d: "2026-10-31" },
+    ]);
+    const again = await job(t, "2026-11-18");
+    expect(again).toMatchObject({ status: "nothing_due", posted: 0, months: [] });
+    expect(await schedule(id)).toHaveLength(3);
+  });
+
+  it("[T-243-2] October locked then unlocked after November ended posts Oct then Nov", async () => {
+    const t = await tenant("T243Two");
+    const id = await asset(t, { purchaseDate: "2026-08-01" }, "2026-08-05 10:00:00");
+    expect(await job(t, "2026-10-15")).toMatchObject({ months: ["2026-08", "2026-09"] });
+    await lockMonth(t, "2026-10-31");
+    expect(await job(t, "2026-11-18")).toMatchObject({
+      status: "period_locked",
+      posted: 0,
+      lockedMonth: "2026-10",
+    });
+    await unlock(t);
+    expect(await job(t, "2026-12-02")).toMatchObject({
+      status: "posted",
+      posted: 2,
+      months: ["2026-10", "2026-11"],
+    });
+    expect(await schedule(id)).toEqual([
+      { ym: "2026-08", amount: 1000, d: "2026-08-31" },
+      { ym: "2026-09", amount: 1000, d: "2026-09-30" },
+      { ym: "2026-10", amount: 1000, d: "2026-10-31" },
+      { ym: "2026-11", amount: 1000, d: "2026-11-30" },
+    ]);
+  });
+
+  it("[T-243-3] a locked September posts nothing and stops that company; an unlock resumes", async () => {
+    const t = await tenant("T243Three");
+    const other = await tenant("T243ThreeOther");
+    const id = await asset(t, { purchaseDate: "2026-09-01" }, "2026-09-03 10:00:00");
+    const otherId = await asset(other, { purchaseDate: "2026-09-01" }, "2026-09-03 10:00:00");
+    await lockMonth(t, "2026-09-30");
+    const { runMonthlyDepreciation } =
+      await import("../../server/services/fixed-assets/monthly-job");
+    setNow("2026-12-02");
+    const runs = await runMonthlyDepreciation({
+      companyIds: [t.company.id, other.company.id],
+      today: "2026-12-02",
+    });
+    expect(runs.find((r) => r.companyId === t.company.id)).toMatchObject({
+      status: "period_locked",
+      posted: 0,
+      lockedMonth: "2026-09",
+    });
+    // The other company carries on.
+    expect(runs.find((r) => r.companyId === other.company.id)).toMatchObject({
+      status: "posted",
+      months: ["2026-09", "2026-10", "2026-11"],
+    });
+    expect(await schedule(id)).toEqual([]);
+    expect(await schedule(otherId)).toHaveLength(3);
+    await unlock(t);
+    expect(await job(t, "2026-12-02")).toMatchObject({
+      status: "posted",
+      months: ["2026-09", "2026-10", "2026-11"],
+    });
+    expect((await schedule(id)).map((r) => r.ym)).toEqual(["2026-09", "2026-10", "2026-11"]);
+  });
+
+  it("[T-243-4] a declining-balance catch-up equals month-by-month runs", async () => {
+    const caught = await tenant("T243FourCatch");
+    const stepped = await tenant("T243FourStep");
+    const body = { purchaseDate: "2026-08-01", depreciationMethod: "declining_balance" };
+    const a = await asset(caught, body, "2026-08-05 10:00:00");
+    const b = await asset(stepped, body, "2026-08-05 10:00:00");
+    for (const today of ["2026-09-05", "2026-10-05", "2026-11-05", "2026-12-02"]) {
+      await job(stepped, today);
+    }
+    await job(caught, "2026-12-02");
+    const catchUp = await schedule(a);
+    const stepwise = await schedule(b);
+    expect(catchUp.map((r) => r.ym)).toEqual(["2026-08", "2026-09", "2026-10", "2026-11"]);
+    expect(catchUp).toEqual(stepwise);
+    expect(catchUp[1].amount).toBeLessThan(catchUp[0].amount);
+  });
+
+  it("[T-243-5] an old purchase is not back-charged before created_at; the 12-month cap holds", async () => {
+    const t = await tenant("T243Five");
+    const late = await asset(
+      t,
+      { purchaseDate: "2024-01-01", assetName: "Entered late" },
+      "2026-09-10 10:00:00"
+    );
+    const old = await asset(
+      t,
+      { purchaseDate: "2024-01-01", assetName: "Entered long ago" },
+      "2024-01-05 10:00:00"
+    );
+    const run = await job(t, "2026-12-02");
+    expect(run.status).toBe("posted");
+    const lateRows = await schedule(late);
+    expect(lateRows.map((r) => r.ym)).toEqual(["2026-09", "2026-10", "2026-11"]);
+    const oldRows = (await schedule(old)).map((r) => r.ym).sort();
+    // Last ended month is Nov 2026: 12 months back is Nov 2025.
+    expect(oldRows[0]).toBe("2025-11");
+    expect(oldRows[oldRows.length - 1]).toBe("2026-11");
+    expect(oldRows).toHaveLength(13);
+  });
+
+  it("[T-243-6] an asset disposed mid-gap is not charged after disposal", async () => {
+    const t = await tenant("T243Six");
+    const bank = await accountByCode(t, "1020");
+    const id = await asset(t, { purchaseDate: "2026-08-01" }, "2026-08-05 10:00:00");
+    const sold = await t.as.post(`/api/fixed-assets/${id}/dispose`, {
+      disposalDate: "2026-09-15",
+      disposalAmount: 0,
+      proceedsAccountId: bank.id,
+    });
+    expect(sold.status, sold.text).toBeLessThan(300);
+    const before = await schedule(id);
+    const { runMonthlyDepreciation } =
+      await import("../../server/services/fixed-assets/monthly-job");
+    setNow("2026-12-02");
+    expect(
+      await runMonthlyDepreciation({ companyIds: [t.company.id], today: "2026-12-02" })
+    ).toEqual([]);
+    const after = await schedule(id);
+    expect(after).toEqual(before);
+    expect(after.every((r) => r.ym <= "2026-09")).toBe(true);
+    expect(after.every((r) => r.d <= "2026-09-15")).toBe(true);
+  });
+});

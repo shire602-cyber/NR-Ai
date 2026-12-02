@@ -1,20 +1,24 @@
 /**
  * WQ3 (9.11): the scheduled monthly depreciation job `fixedAssets.monthlyDepreciation`.
  *
- * Runs daily (cheap and idempotent) and, for every company with active assets, depreciates the
- * last month that has fully ended through the SAME service as the manual run
- * (`runDepreciation` -> `depreciateInTx` -> the ledger kernel), so every E2 / D2 / C2 rule
+ * Runs daily (cheap and idempotent) and, for every company with active assets, depreciates every
+ * due month up to the last month that has fully ended (T-243: a skipped month is caught up,
+ * oldest first, so declining balance compounds in order) through the SAME service as the manual
+ * run (`runDepreciation` -> `depreciateInTx` -> the ledger kernel), so every E2 / D2 / C2 rule
  * holds unchanged:
  *   - never a future-dated entry (a month is depreciated only after it ends);
  *   - never after disposal (only `active` assets are charged; a disposed asset is skipped);
  *   - one charge per asset and month (depreciation_schedules unique key + the kernel
  *     idempotency key), so a second run posts nothing;
- *   - a locked period is skipped for that company (logged, retried on a later day if unlocked).
+ *   - a locked month stops that company at that month (period_locked, logged); the next daily run
+ *     resumes there after an unlock, and other companies carry on.
+ * Catch-up window per asset (`catch-up-window.ts`): the month after its latest schedule row, else
+ * the Dubai creation month (not before the purchase month); never more than 12 months back.
  *
  * Automations: the job is registered in the platform job registry under its name and listed as
  * the WQ7 automation `monthlyDepreciation` (server/platform/company-automations.ts). The per-company
  * switch `automations.isEnabled(companyId, jobName)` is respected and each company's run is
- * recorded through `automations.recordRun` (last run, result, "n assets depreciated").
+ * recorded through `automations.recordRun` (last run, result, "n assets depreciated", months).
  */
 import { membershipInForceRaw } from "../firm/link-window";
 import { pool } from "../../db";
@@ -24,6 +28,7 @@ import { has, resolve } from "../../platform/service-registry";
 import { listJobs, registerJob } from "../../platform/job-registry";
 import { automationEnabled as companyAutomationEnabled } from "../../platform/company-automations";
 import { isPeriodLocked } from "../period-lock.service";
+import { assetWindowStart, monthFromIndex, monthIndex } from "./catch-up-window";
 import { depreciationPeriodEnd, lastEndedMonth, runDepreciation } from "./index";
 
 const log = createLogger("fixed-assets-job");
@@ -34,10 +39,15 @@ export type AutomationEnabledFn = (companyId: string, jobName: string) => Promis
 
 export interface CompanyDepreciationRun {
   companyId: string;
+  /** The last ended month (the newest month this run may charge). */
   period: { year: number; month: number };
   status: "posted" | "nothing_due" | "period_locked" | "disabled" | "no_actor" | "failed";
   posted: number;
   skipped: number;
+  /** Months (YYYY-MM) that had at least one charge posted, oldest first. */
+  months: string[];
+  /** The locked month (YYYY-MM) the company stopped at, if any. */
+  lockedMonth?: string;
   error?: string;
 }
 
@@ -72,7 +82,9 @@ async function recordRun(run: CompanyDepreciationRun): Promise<void> {
       run.companyId,
       MONTHLY_DEPRECIATION_JOB,
       run.status === "failed" ? "failed" : "ok",
-      run.status === "failed" ? null : { depreciated: run.posted },
+      run.status === "failed"
+        ? null
+        : { depreciated: run.posted, months: run.months, lockedMonth: run.lockedMonth ?? null },
       run.error ?? null
     );
   } catch (err) {
@@ -93,28 +105,60 @@ async function jobActor(companyId: string): Promise<string | null> {
   return (rows[0] as { user_id?: string } | undefined)?.user_id ?? null;
 }
 
-/** Depreciate the last ended month for every company with active assets (or the given ones). */
+interface WindowRow {
+  id: string;
+  company_id: string;
+  last_idx: number | null;
+  created_idx: number | null;
+  purchase_idx: number;
+}
+
+/**
+ * Depreciate every due month up to the last ended one, for every company with active assets (or
+ * the given ones). `runDepreciation` is company-wide per month, so the loop runs month by month
+ * from the company's earliest asset window and passes only the assets whose own window has
+ * started; its per-asset rules (ALREADY_DEPRECIATED, acquisition date, capitalised) stay in force.
+ */
 export async function runMonthlyDepreciation(
   opts: { today?: string; companyIds?: string[] } = {}
 ): Promise<CompanyDepreciationRun[]> {
   const today = opts.today ?? todayIso();
   const period = lastEndedMonth(today);
-  const periodEnd = depreciationPeriodEnd(period.year, period.month);
+  const lastEndedIdx = monthIndex(period.year, period.month);
   const { rows } = await pool.query(
-    `SELECT DISTINCT company_id FROM fixed_assets
-      WHERE status = 'active' AND ($1::uuid[] IS NULL OR company_id = ANY($1::uuid[]))`,
+    `SELECT fa.id, fa.company_id,
+            (SELECT MAX(ds.period_year * 12 + ds.period_month - 1) FROM depreciation_schedules ds
+              WHERE ds.asset_id = fa.id)::int AS last_idx,
+            (EXTRACT(YEAR FROM (fa.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Dubai') * 12
+             + EXTRACT(MONTH FROM (fa.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Dubai') - 1)::int
+              AS created_idx,
+            (EXTRACT(YEAR FROM fa.purchase_date) * 12 + EXTRACT(MONTH FROM fa.purchase_date) - 1)::int
+              AS purchase_idx
+       FROM fixed_assets fa
+      WHERE fa.status = 'active' AND fa.disposal_date IS NULL
+        AND ($1::uuid[] IS NULL OR fa.company_id = ANY($1::uuid[]))
+      ORDER BY fa.company_id, fa.created_at, fa.id`,
     [opts.companyIds ?? null]
   );
+  const byCompany = new Map<string, Array<{ id: string; start: number }>>();
+  for (const r of rows as WindowRow[]) {
+    const list = byCompany.get(r.company_id) ?? [];
+    list.push({
+      id: r.id,
+      start: assetWindowStart({
+        lastScheduleIdx: r.last_idx,
+        createdIdx: r.created_idx ?? r.purchase_idx,
+        purchaseIdx: r.purchase_idx,
+        lastEndedIdx,
+      }),
+    });
+    byCompany.set(r.company_id, list);
+  }
   const out: CompanyDepreciationRun[] = [];
-  for (const { company_id: companyId } of rows as Array<{ company_id: string }>) {
-    const base = { companyId, period, posted: 0, skipped: 0 };
+  for (const [companyId, assets] of byCompany) {
+    const base = { companyId, period, posted: 0, skipped: 0, months: [] as string[] };
     if (!(await automationEnabled(companyId))) {
       out.push({ ...base, status: "disabled" });
-      continue;
-    }
-    if (await isPeriodLocked(companyId, periodEnd)) {
-      log.info({ companyId, periodEnd }, "depreciation period locked; skipped");
-      out.push({ ...base, status: "period_locked" });
       continue;
     }
     const actor = await jobActor(companyId);
@@ -122,28 +166,34 @@ export async function runMonthlyDepreciation(
       out.push({ ...base, status: "no_actor" });
       continue;
     }
+    const run: CompanyDepreciationRun = { ...base, status: "nothing_due" };
     try {
-      const results = await runDepreciation(companyId, period.year, period.month, actor);
-      const posted = results.filter((r) => !r.skipped).length;
-      const run: CompanyDepreciationRun = {
-        ...base,
-        status: posted ? "posted" : "nothing_due",
-        posted,
-        skipped: results.length - posted,
-      };
-      out.push(run);
-      await recordRun(run);
+      const first = Math.min(...assets.map((a) => a.start));
+      for (let idx = first; idx <= lastEndedIdx; idx++) {
+        const { year, month } = monthFromIndex(idx);
+        const ids = new Set(assets.filter((a) => a.start <= idx).map((a) => a.id));
+        if (!ids.size) continue;
+        const periodEnd = depreciationPeriodEnd(year, month);
+        if (await isPeriodLocked(companyId, periodEnd)) {
+          log.info({ companyId, periodEnd }, "depreciation period locked; stopped here");
+          run.lockedMonth = periodEnd.slice(0, 7);
+          break;
+        }
+        const results = await runDepreciation(companyId, year, month, actor, { assetIds: ids });
+        const posted = results.filter((r) => !r.skipped).length;
+        run.posted += posted;
+        run.skipped += results.length - posted;
+        if (posted) run.months.push(periodEnd.slice(0, 7));
+      }
+      run.status = run.lockedMonth ? "period_locked" : run.posted ? "posted" : "nothing_due";
     } catch (err) {
       // One company's failure (a lock taken mid-run, a missing account) never stops the others.
       log.error({ companyId, err: (err as Error).message }, "monthly depreciation failed");
-      const run: CompanyDepreciationRun = {
-        ...base,
-        status: "failed",
-        error: (err as Error).message,
-      };
-      out.push(run);
-      await recordRun(run);
+      run.status = "failed";
+      run.error = (err as Error).message;
     }
+    out.push(run);
+    await recordRun(run);
   }
   return out;
 }
@@ -154,7 +204,7 @@ export function registerFixedAssetJobs(): void {
   registerJob({
     name: MONTHLY_DEPRECIATION_JOB,
     cron: "43 2 * * *",
-    description: "Post last month's depreciation for active fixed assets once the month has ended",
+    description: "Post depreciation for active fixed assets once each month has ended",
     run: async () => {
       const runs = await runMonthlyDepreciation();
       const posted = runs.reduce((s, r) => s + r.posted, 0);
