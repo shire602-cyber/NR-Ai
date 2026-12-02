@@ -10,6 +10,7 @@ import {
   clientNotes,
   emailIntakeDocuments,
   emailIntakeMessages,
+  emailOutbox,
   engagements,
   ftaEmails,
   invoices,
@@ -47,7 +48,7 @@ import {
   type Subscription,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, isNull, lt, not, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, not, or, type SQL } from "drizzle-orm";
 import { ComplianceStorage } from "./compliance";
 
 /**
@@ -480,20 +481,41 @@ export class FirmStorage extends ComplianceStorage {
     invoiceId: string,
     level: number,
     now: Date,
-    minSecondsBetween: number
+    minSecondsBetween: number,
+    expectedLastChasedAt?: Date | null
   ): Promise<boolean> {
     const cutoff = new Date(now.getTime() - Math.max(0, minSecondsBetween) * 1000);
+    const conds = [
+      eq(invoices.id, invoiceId),
+      or(isNull(invoices.lastChasedAt), lt(invoices.lastChasedAt, cutoff)),
+    ];
+    // Compare-and-set (IS NOT DISTINCT FROM semantics): the claim only wins if last_chased_at is
+    // still the value the caller read, so two runs that read the same row cannot both claim it.
+    if (expectedLastChasedAt !== undefined) {
+      conds.push(
+        expectedLastChasedAt === null
+          ? isNull(invoices.lastChasedAt)
+          : eq(invoices.lastChasedAt, expectedLastChasedAt)
+      );
+    }
     const claimed = await db
       .update(invoices)
       .set({ chaseLevel: level, lastChasedAt: now })
-      .where(
-        and(
-          eq(invoices.id, invoiceId),
-          or(isNull(invoices.lastChasedAt), lt(invoices.lastChasedAt, cutoff))
-        )
-      )
+      .where(and(...conds))
       .returning({ id: invoices.id });
     return claimed.length > 0;
+  }
+
+  async getChaseOutboxStatuses(
+    companyId: string,
+    outboxIds: string[]
+  ): Promise<Map<string, string>> {
+    if (outboxIds.length === 0) return new Map();
+    const rows = await db
+      .select({ id: emailOutbox.id, status: emailOutbox.status })
+      .from(emailOutbox)
+      .where(and(eq(emailOutbox.companyId, companyId), inArray(emailOutbox.id, outboxIds)));
+    return new Map(rows.map((r) => [r.id, r.status]));
   }
 
   async setInvoiceDoNotChase(invoiceId: string, value: boolean): Promise<void> {
