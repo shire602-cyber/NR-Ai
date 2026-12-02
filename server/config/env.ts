@@ -32,6 +32,8 @@ const envSchema = z.object({
 
   // === AI / OpenAI ===
   OPENAI_API_KEY: z.string().optional(),
+  // Per-request timeout for OpenAI text calls (ms); capped at 60000 by the client factory.
+  AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().max(60000).optional(),
   // Legacy single-model override. Prefer the per-task variables below (R05-21); when set it
   // only applies to tasks that have no explicit AI_MODEL_<TASK> value.
   AI_MODEL: z.string().optional(),

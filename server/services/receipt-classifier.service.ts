@@ -498,7 +498,25 @@ export async function classifyReceipt(
 
   // OpenAI-only mode: skip internal pipeline.
   if (options.mode === "openai_only") {
-    return await callOpenAIFallback(merchant, lineItems, openai, expenseAccountNames, openaiModel);
+    try {
+      return await callOpenAIFallback(
+        merchant,
+        lineItems,
+        openai,
+        expenseAccountNames,
+        openaiModel
+      );
+    } catch (err: unknown) {
+      // A timeout or provider error must not 500 an upload: low confidence queues for review.
+      log.warn({ err: errorMessage(err) || err, merchant }, "OpenAI-only classification failed");
+      return {
+        category: "Other",
+        accountId: null,
+        confidence: 0.3,
+        method: "openai",
+        reason: "OpenAI classification failed or timed out - defaulted to Other.",
+      };
+    }
   }
 
   // Stage 0 — remembered vendor by supplier TRN (R05-24).
