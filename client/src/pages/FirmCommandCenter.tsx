@@ -361,8 +361,8 @@ export default function FirmCommandCenter() {
       apiRequest("POST", "/api/firm/command-center/batch/chase-payments", { companyIds }),
     onSuccess: (data: { chasedInvoiceCount?: number }) => {
       toast({
-        title: translateNow("toasts.paymentChaseQueued"),
-        description: formatMessage(translateNow("toasts.invoicesQueued"), {
+        title: translateNow("toasts.paymentChaseListed"),
+        description: formatMessage(translateNow("toasts.invoicesListedForFollowUp"), {
           chasedInvoiceCount: data.chasedInvoiceCount ?? 0,
         }),
       });
@@ -382,8 +382,8 @@ export default function FirmCommandCenter() {
     onSuccess: (data: { chasedClientCount?: number }) => {
       refreshAlertList();
       toast({
-        title: translateNow("toasts.documentChaseQueued"),
-        description: formatMessage(translateNow("toasts.clientsNotified"), {
+        title: translateNow("toasts.documentChaseFlagged"),
+        description: formatMessage(translateNow("toasts.clientsFlaggedForDocuments"), {
           chasedClientCount: data.chasedClientCount ?? 0,
         }),
       });

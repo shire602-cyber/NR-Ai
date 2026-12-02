@@ -50,7 +50,9 @@ describe("R2 final-round fixes", () => {
       "formatMoneyParts(amount"
     );
     expect(read("client/src/pages/Pricing.tsx")).toContain("<PlanCard");
-    expect(read("client/src/pages/MuhasibLanding.tsx")).toContain("<PlanCard");
+    expect(read("client/src/components/marketing/phase/home/PricingSection.tsx")).toContain(
+      "<PlanCard"
+    );
     expect(read("client/src/pages/firm/portfolio/helpers.ts")).toContain("formatAedText");
     expect(read("client/src/pages/VATFiling.tsx")).not.toContain("formatCurrency(");
   });

@@ -998,7 +998,9 @@ describe("Durable UAE e-invoice submission queue", () => {
     });
   });
 
-  it("prevents accounting void during a claimed handoff", async () => {
+  it("prevents accounting void during a claimed handoff", async (ctx) => {
+    // Needs a second connection while the first holds the claim; PGlite has one.
+    ctx.skip(!h.concurrencySupported);
     const args = await readyInvoice();
     const { enqueueEInvoiceSubmission, runEInvoiceRetries } =
       await import("../../server/services/einvoice/workflow");
@@ -1039,6 +1041,7 @@ describe("Durable UAE e-invoice submission queue", () => {
       expect(voided.body.code).toBe("EINVOICE_SUBMISSION_IN_PROGRESS");
     } finally {
       release();
+      await worker.catch(() => undefined);
     }
     expect(await worker).toEqual({ attempted: 1, submitted: 1 });
   });

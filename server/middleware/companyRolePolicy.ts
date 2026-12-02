@@ -210,6 +210,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("PATCH", "ai/classifier-config", "settings.company"),
   r("POST", "invoices/*/post", "ledger.post"),
   r("PUT", "invoices/*/einvoice/buyer", "documents.write"),
+  r("PUT", "invoices/*/einvoice/transaction", "documents.write"),
   // Sending an e-invoice through an ASP is an external tax transmission.
   r("POST", "invoices/*/einvoice/submit", "tax.submit"),
   r("POST", "invoices/*/einvoice/resubmit", "tax.submit"),

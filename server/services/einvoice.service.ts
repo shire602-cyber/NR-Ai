@@ -38,10 +38,13 @@ import {
   DEFAULT_CREDIT_NOTE_REASON,
   DOCUMENT_TYPE,
   PEPPOL_SCHEME_UAE_TIN,
+  PREDEFINED_DOMESTIC_ENDPOINT,
+  PREDEFINED_EXPORT_ENDPOINT,
   RCM_GOODS_TYPE_CODES,
   emirateSubentity,
   isPintAeTrn,
   isUaeTin,
+  normalizedVatTrn,
   paymentTermsText,
   tinFromTrn,
   transactionTypeCode,
@@ -117,9 +120,17 @@ export interface EInvoiceOptions {
   taxExchangeRate?: string | null;
   /**
    * Where taxExchangeRate came from: the tax-point rate table, the original's exported XML, the
-   * original's own tax point, or the stored manual rate.
+   * original's own tax point, or the stored manual rate. "booked" is the rate frozen on the row of
+   * an AED-base sale or debit note (the one the journal and VAT 201 use); "original_booked" is the
+   * linked original's booked rate, used by a credit note when the original has no recorded XML.
    */
-  taxExchangeRateSource?: "tax_point" | "original_xml" | "original_supply" | "stored_manual";
+  taxExchangeRateSource?:
+    | "tax_point"
+    | "original_xml"
+    | "original_supply"
+    | "stored_manual"
+    | "booked"
+    | "original_booked";
   originalInvoice?: { number: string; date: Date | string } | null;
   creditNoteReasonCode?: CreditNoteReasonCode | null;
   paymentMeansCode?: PaymentMeansCode | null;
@@ -127,6 +138,10 @@ export interface EInvoiceOptions {
   paidAtIssue?: boolean;
   lineExtras?: EInvoiceLineExtra[];
   transactionFlags?: Partial<Record<TransactionFlag, boolean>>;
+  /** BTAE-01 Beneficiary ID, required with the free trade zone flag (ibr-007-ae). Free text. */
+  beneficiaryId?: string | null;
+  /** BTAE-14 Principal ID (a TRN), required with the disclosed agent flag (ibr-137-ae). */
+  principalId?: string | null;
 }
 
 type InvoiceLike = Invoice & {
@@ -424,6 +439,15 @@ function partyXml(p: EInvoiceParty, role: "seller" | "buyer"): XmlElement {
         null,
         el("cbc:ID", { schemeID: PEPPOL_SCHEME_UAE_TIN }, tinFromTrn(trn))
       ),
+    // ibr-135-ae: a domestic buyer on the predefined 9900000098 endpoint has no TRN, so its
+    // legal registration number is the buyer identifier (IBT-046). The endpoint itself is
+    // never generated here.
+    role === "buyer" &&
+      !trn &&
+      p.legalId &&
+      p.endpointId?.trim() === PREDEFINED_DOMESTIC_ENDPOINT &&
+      // No schemeID: ibr-cl-10 requires an ISO 6523 ICD code and a trade licence has none.
+      el("cac:PartyIdentification", null, el("cbc:ID", null, p.legalId)),
     el("cac:PartyName", null, el("cbc:Name", null, p.name)),
     el(
       "cac:PostalAddress",
@@ -551,6 +575,11 @@ export function generateEInvoiceXML(
     ...(opts.transactionFlags ?? {}),
     marginScheme: categories.includes("N"),
   };
+
+  const beneficiaryId = opts.beneficiaryId?.trim() || null;
+  const rawPrincipal = opts.principalId?.trim() || null;
+  // A valid principal TRN is written without spaces or dashes so ibr-176-ae compares like for like.
+  const principalId = rawPrincipal ? (normalizedVatTrn(rawPrincipal) ?? rawPrincipal) : null;
 
   const issueDate = formatDate(inv.date);
   const issueTime = opts.issueTime ?? calendarTimeKey(inv.date);
@@ -727,6 +756,25 @@ export function generateEInvoiceXML(
   const parties = [
     el("cac:AccountingSupplierParty", null, partyXml(seller, "seller")),
     el("cac:AccountingCustomerParty", null, partyXml(buyer, "buyer")),
+    // UBL 2.1 order after AccountingCustomerParty: BuyerCustomerParty, SellerSupplierParty, Delivery.
+    flags.freeTradeZone &&
+      beneficiaryId &&
+      el(
+        "cac:BuyerCustomerParty",
+        null,
+        el(
+          "cac:Party",
+          null,
+          el("cac:PartyIdentification", null, el("cbc:ID", null, beneficiaryId))
+        )
+      ),
+    flags.disclosedAgent &&
+      principalId &&
+      el(
+        "cac:SellerSupplierParty",
+        null,
+        el("cac:Party", null, el("cac:PartyIdentification", null, el("cbc:ID", null, principalId)))
+      ),
   ];
   // Exports (BTAE-02 XXXXXXX1) must state the deliver-to address (ibr-152-ae).
   const deliverTo =
@@ -1118,8 +1166,24 @@ export function validateForEInvoicing(
   )?.trim();
   const buyerEndpoint = ctx.customer?.endpointId?.trim();
   const buyerScheme = ctx.customer?.endpointScheme?.trim() || PEPPOL_SCHEME_UAE_TIN;
+  // Predefined 0235 endpoints (guideline 10.2.2 / 10.4, see pint-ae-codes.ts): 9900000099 only
+  // for an export, 9900000098 only for a domestic buyer without a TRN. They skip the "starts with
+  // 1" and TRN-match checks; any other 99 value stays EINVOICE_BUYER_ENDPOINT_INVALID.
+  const buyerIsUae = countryCode(ctx.customer?.country) === "AE";
+  const isExportBuyer = !buyerIsUae && categories.includes("Z");
+  const predefinedBuyerEndpoint =
+    buyerEndpoint &&
+    buyerScheme === PEPPOL_SCHEME_UAE_TIN &&
+    (buyerEndpoint === PREDEFINED_EXPORT_ENDPOINT || buyerEndpoint === PREDEFINED_DOMESTIC_ENDPOINT)
+      ? buyerEndpoint
+      : null;
   const buyerEndpointIssue = buyerEndpoint
-    ? uaePeppolEndpointIssue(buyerScheme, buyerEndpoint, tinFromTrn(buyerTrn))
+    ? uaePeppolEndpointIssue(buyerScheme, buyerEndpoint, tinFromTrn(buyerTrn), {
+        // 9900000099 is for an export buyer without a TRN; a buyer with a UAE TRN keeps the
+        // TIN-match check.
+        isExport: isExportBuyer && !buyerTrn,
+        domesticWithoutTrn: buyerIsUae && !buyerTrn,
+      })
     : null;
   if (buyerTrn && !isPintAeTrn(buyerTrn)) {
     add(
@@ -1128,19 +1192,64 @@ export function validateForEInvoicing(
       "Buyer TRN must be 15 digits, start with 1 and end with 03 (ibr-132-ae)"
     );
   }
+  const txFlags = options?.transactionFlags ?? {};
+  if (txFlags.freeTradeZone && !options?.beneficiaryId?.trim()) {
+    add(
+      "invoice.beneficiaryId",
+      "EINVOICE_BENEFICIARY_REQUIRED",
+      "A free trade zone supply needs the Beneficiary ID (BTAE-01, ibr-007-ae)"
+    );
+  }
+  if (
+    txFlags.disclosedAgent &&
+    !(supplierTrn && isPintAeTrn(supplierTrn)) &&
+    !issues.some((i) => i.field === "company.trnVatNumber")
+  ) {
+    // ibr-176-ae compares the seller VAT identifier with the principal: without a valid one the
+    // XML fails that rule, so say it here (an out-of-scope document skips the general TRN check).
+    add(
+      "company.trnVatNumber",
+      "EINVOICE_SUPPLIER_TRN_REQUIRED",
+      "A disclosed agent invoice needs a valid seller TRN (ibr-176-ae)"
+    );
+  }
+  if (txFlags.disclosedAgent) {
+    const principal = options?.principalId?.trim();
+    if (!principal) {
+      add(
+        "invoice.principalId",
+        "EINVOICE_PRINCIPAL_REQUIRED",
+        "A disclosed agent invoice needs the Principal ID (BTAE-14, ibr-137-ae)"
+      );
+    } else if (!normalizedVatTrn(principal)) {
+      add(
+        "invoice.principalId",
+        "EINVOICE_PRINCIPAL_INVALID",
+        "Principal ID must be a 15-digit TRN starting with 1 and ending with 03 (ibr-132-ae)"
+      );
+    } else if (normalizedVatTrn(principal) === normalizedVatTrn(supplierTrn)) {
+      add(
+        "invoice.principalId",
+        "EINVOICE_PRINCIPAL_SAME_AS_SELLER",
+        "Principal ID must differ from the seller VAT identifier (ibr-176-ae)"
+      );
+    }
+  }
   if (!buyerTrn && !buyerEndpoint) {
     add(
       "customer.endpointId",
       BUYER_ENDPOINT_MISSING,
       "Buyer has no electronic address (IBT-049): add the buyer's 15-digit TRN to the invoice " +
         "or customer, or record the customer's Peppol endpoint (scheme 0235 with its 10-digit TIN, " +
-        "or its own Peppol scheme and ID) (PINT-EndpointID)"
+        "or its own Peppol scheme and ID). Without a TRN use the predefined 0235 endpoint " +
+        "9900000098 (domestic buyer) or 9900000099 (export) (PINT-EndpointID)"
     );
   } else if (buyerEndpointIssue === "invalid") {
     add(
       "customer.endpointId",
       "EINVOICE_BUYER_ENDPOINT_INVALID",
-      "Buyer Peppol scheme 0235 requires a 10-digit TIN starting with 1."
+      "Buyer Peppol scheme 0235 requires a 10-digit TIN starting with 1, or the predefined " +
+        "9900000099 (export: non-UAE buyer with a zero-rated line) or 9900000098 (UAE buyer without a TRN)."
     );
   } else if (buyerEndpointIssue === "mismatch") {
     add(
@@ -1148,6 +1257,34 @@ export function validateForEInvoicing(
       BUYER_ENDPOINT_MISMATCH,
       "The buyer's Peppol 0235 endpoint must match the first 10 digits of the buyer's VAT TRN."
     );
+  } else if (predefinedBuyerEndpoint === PREDEFINED_DOMESTIC_ENDPOINT) {
+    // ibr-135-ae: no TRN means IBT-048 is absent, so the buyer identifier (IBT-046) must exist.
+    if (!ctx.customer?.legalId?.trim()) {
+      add(
+        "customer.legalId",
+        "EINVOICE_BUYER_IDENTIFIER_REQUIRED",
+        "A UAE buyer without a TRN needs a buyer identifier (trade licence or other legal registration number) when using the predefined endpoint 9900000098 (ibr-135-ae)"
+      );
+    }
+    // ibr-103-ae: reverse charge needs the buyer's VAT identifier (IBT-048), which has no TRN here.
+    if (categories.includes("AE")) {
+      add(
+        "customer.endpointId",
+        "EINVOICE_REVERSE_CHARGE_BUYER_TRN_REQUIRED",
+        "A reverse-charge invoice needs the buyer's TRN, so the predefined endpoint 9900000098 (buyer without a TRN) cannot be used (ibr-103-ae)"
+      );
+    }
+  }
+  // ibr-152-ae: an export (BTAE-02 exports flag) must state the deliver-to address.
+  if (isExportBuyer) {
+    const c = ctx.customer;
+    if (!c?.address?.trim() || !c.city?.trim() || !c.emirate?.trim()) {
+      add(
+        "customer.address",
+        "EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED",
+        "An export needs the buyer's street, city and state or region as the delivery address (ibr-152-ae)"
+      );
+    }
   }
   if (lines.length === 0) {
     add("lines", "EINVOICE_LINES_REQUIRED", "At least one invoice line is required");

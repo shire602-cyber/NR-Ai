@@ -91,6 +91,72 @@ export const cashSaleEInvoiceBuyerSchema = z
 
 export type CashSaleEInvoiceBuyer = z.output<typeof cashSaleEInvoiceBuyerSchema>;
 
+/**
+ * PUT /api/invoices/:id/einvoice/transaction and the `invoices.einvoice_transaction` column: the
+ * PINT AE transaction type flags (BTAE-02) with the party each one needs. A free trade zone
+ * supply carries the Beneficiary ID (BTAE-01, ibr-007-ae); a disclosed agent invoice carries the
+ * Principal ID (BTAE-14, ibr-137-ae). An id without its flag is refused.
+ */
+export const eInvoiceTransactionSchema = z
+  .object({
+    freeTradeZone: z.boolean().optional(),
+    beneficiaryId: z.string().trim().min(1).max(64).optional(),
+    disclosedAgent: z.boolean().optional(),
+    principalId: z.string().trim().min(1).max(32).optional(),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    if (v.beneficiaryId !== undefined && v.freeTradeZone !== true) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["beneficiaryId"],
+        message: "A beneficiary id needs the free trade zone flag",
+      });
+    }
+    if (v.principalId !== undefined && v.disclosedAgent !== true) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["principalId"],
+        message: "A principal id needs the disclosed agent flag",
+      });
+    }
+  });
+
+export type EInvoiceTransactionBody = z.output<typeof eInvoiceTransactionSchema>;
+
+export type EInvoiceTransaction = {
+  freeTradeZone?: true;
+  beneficiaryId?: string;
+  disclosedAgent?: true;
+  principalId?: string;
+};
+
+/** The stored form: only true flags and the ids that belong to them; null when nothing is set. */
+export function normalizeEInvoiceTransaction(
+  value: z.output<typeof eInvoiceTransactionSchema>
+): EInvoiceTransaction | null {
+  const out: EInvoiceTransaction = {};
+  if (value.freeTradeZone === true) {
+    out.freeTradeZone = true;
+    if (value.beneficiaryId) out.beneficiaryId = value.beneficiaryId;
+  }
+  if (value.disclosedAgent === true) {
+    out.disclosedAgent = true;
+    if (value.principalId) out.principalId = value.principalId;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/**
+ * Read `invoices.einvoice_transaction` (jsonb, never cast): the canonical value, or null when
+ * the column is empty or does not match the schema.
+ */
+export function parseEInvoiceTransaction(value: unknown): EInvoiceTransaction | null {
+  if (value === null || value === undefined) return null;
+  const parsed = eInvoiceTransactionSchema.safeParse(value);
+  return parsed.success ? normalizeEInvoiceTransaction(parsed.data) : null;
+}
+
 export const cashSaleSchema = z
   .object({
     ...invoiceHeaderShape,

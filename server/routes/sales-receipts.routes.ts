@@ -424,10 +424,13 @@ export function registerSalesReceiptRoutes(app: Express) {
           paymentAccountId,
           createdBy: userId,
           tx,
+          // The payment settles at the rate the invoice was booked at, so no FX line appears.
+          paymentExchangeRate: issued.invoice.exchangeRate,
         });
         return {
           invoice: paid.invoice,
           issued: issued.invoice,
+          rateOverride: issued.rateOverride ?? null,
           payment: paid.payment,
           paid,
           einvoiceApplicable: !isB2cCashSale(paid.invoice),
@@ -469,6 +472,7 @@ export function registerSalesReceiptRoutes(app: Express) {
           total: result.invoice.total,
           status: result.invoice.status,
           paymentId: result.payment.id,
+          ...(result.rateOverride ? { rateOverride: result.rateOverride } : {}),
         },
         req,
       });

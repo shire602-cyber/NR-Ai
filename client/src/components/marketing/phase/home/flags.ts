@@ -12,10 +12,6 @@ export const SHOW_PROOF_PLACEHOLDERS: boolean = import.meta.env.DEV === true;
 // the database hosted in the UAE.
 export const SHOW_DATA_RESIDENCY = false;
 
-// TODO(owner): confirm. WhatsApp contact in the footer (needs a real number and the
-// firm-management boundary in AGENTS.md reviewed before any public WhatsApp UI).
-export const SHOW_WHATSAPP = false;
-
 // TODO(owner): confirm. "We help you move, free of charge" on the migration section.
 export const FREE_MIGRATION_HELP = false;
 

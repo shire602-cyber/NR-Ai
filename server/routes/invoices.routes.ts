@@ -86,6 +86,7 @@ import {
   isIssuedStatus,
   issueInvoice,
   issueInvoiceInTx,
+  type IssueRateOverride,
   lockInvoice,
   postInvoiceRevenueJournal,
   resolveCustomerHeader,
@@ -117,6 +118,7 @@ import { removeDraftInvoice } from "../services/invoice-draft-delete.service";
 import { markPaymentReversals } from "../services/payment-reversal-markers";
 import { assertRetentionExpired } from "../services/retention.service";
 import { getRate } from "../services/fx";
+import { parseEInvoiceTransaction } from "../../shared/validators/sales-documents";
 import { documentCurrency, loadBaseCurrency, withLedgerTx, type LedgerTx } from "../ledger";
 import type { SupplyType } from "../../shared/vat-classification";
 
@@ -902,6 +904,7 @@ export function registerInvoiceRoutes(app: Express) {
       }
 
       let updated: Invoice = invoice;
+      let rateOverride: IssueRateOverride | null = null;
       if (status === oldStatus) {
         // No-op transition.
       } else if (status === "sent" || status === "posted") {
@@ -916,6 +919,7 @@ export function registerInvoiceRoutes(app: Express) {
         assertNotFutureDate(invoice.date);
         const result = await issueInvoice(invoice.id, invoice.companyId, userId, status);
         updated = result.invoice;
+        rateOverride = result.rateOverride ?? null;
         if (!result.alreadyIssued) {
           emitDomainEvent("invoice.issued", {
             companyId: invoice.companyId,
@@ -949,7 +953,7 @@ export function registerInvoiceRoutes(app: Express) {
         entityType: "invoice",
         entityId: invoice.id,
         before: { status: oldStatus },
-        after: { status: updated.status },
+        after: { status: updated.status, ...(rateOverride ? { rateOverride } : {}) },
         req,
       });
       if (updated.status !== oldStatus && updated.status === "void") {
@@ -1248,7 +1252,11 @@ export function registerInvoiceRoutes(app: Express) {
       await assertCompanyAccess(req, companyId);
       const body = validated<z.output<typeof debitNoteRequestSchema>>(req);
       const dnDate = toDate(body.date ?? todayDubai());
-      const { invoice: dn, totalFils } = await withLedgerTx(async (tx) => {
+      const {
+        invoice: dn,
+        totalFils,
+        rateOverride,
+      } = await withLedgerTx(async (tx) => {
         const original = await lockInvoice(tx, invoiceId, companyId);
         if (original.invoiceType !== "invoice" || !isIssuedStatus(original.status)) {
           throw new DomainError(
@@ -1286,6 +1294,7 @@ export function registerInvoiceRoutes(app: Express) {
             discountAmount: Number(fromFils(totals.discountFils)),
             reverseCharge: original.reverseCharge,
             placeOfSupplyEmirate: original.placeOfSupplyEmirate,
+            einvoiceTransaction: parseEInvoiceTransaction(original.einvoiceTransaction),
             notes: body.reason ?? null,
             status: "draft",
             invoiceType: "debit_note",
@@ -1295,7 +1304,11 @@ export function registerInvoiceRoutes(app: Express) {
         for (const r of rows) await tx.insert(invoiceLinesTable).values(lineRow(inserted.id, r));
         // A debit note is a tax document. Commit its issuance and revenue with the draft and number.
         const issued = await issueInvoiceInTx(tx, inserted.id, companyId, userId, "sent");
-        return { invoice: issued.invoice, totalFils: totals.totalFils };
+        return {
+          invoice: issued.invoice,
+          totalFils: totals.totalFils,
+          rateOverride: issued.rateOverride ?? null,
+        };
       });
       await recordAudit({
         userId,
@@ -1304,7 +1317,7 @@ export function registerInvoiceRoutes(app: Express) {
         entityType: "invoice",
         entityId: dn.id,
         before: { originalInvoiceId: invoiceId },
-        after: { number: dn.number, total: dn.total },
+        after: { number: dn.number, total: dn.total, ...(rateOverride ? { rateOverride } : {}) },
         req,
       });
       emitDomainEvent("invoice.issued", {

@@ -6,6 +6,7 @@ import { isEmailIntakeEnabled, isEmailIntakeConfigured } from "../services/email
 import { isObjectStorageConfigured, objectStorageBackend } from "../services/fileStorage";
 import { BANK_RECONCILIATION_COPY } from "../../shared/bank-reconciliation-copy";
 import { connectorStatuses } from "../services/connectors/oauth";
+import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
 
 /**
  * The "what do I paste where" surface: each integration with its live
@@ -105,9 +106,7 @@ export function registerIntegrationStatusRoutes(app: Express) {
           key: "tokenEncryption",
           name: "Secret encryption at rest",
           configured: true,
-          detail: process.env.TOKEN_ENCRYPTION_KEY
-            ? "dedicated key"
-            : "derived from SESSION_SECRET",
+          detail: tokenEncryptionKeyConfigured() ? "dedicated key" : "derived from SESSION_SECRET",
           requiredEnv: ["TOKEN_ENCRYPTION_KEY (optional dedicated 32+ char key)"],
           unlocks: "Always on",
         },

@@ -27,6 +27,19 @@ async function issue(
   line: Record<string, unknown>,
   other: Record<string, unknown> = {}
 ): Promise<string> {
+  // T-201b: issue books the official (CBUAE) rate at the tax point. The USD fixture means 3.67,
+  // so seed that as the official rate for the issue date; otherwise it issues at the 3.6725 peg
+  // and the 417 / 4,089.5 revenue tie-out below shifts by the rate difference, not by a bug.
+  if (typeof other.currency === "string" && other.exchangeRate !== undefined) {
+    await h.sql("DELETE FROM exchange_rates WHERE company_id IS NULL AND base_currency = $1", [
+      other.currency,
+    ]);
+    await h.sql(
+      `INSERT INTO exchange_rates (company_id, base_currency, target_currency, rate, date, source)
+       VALUES (NULL, $1, 'AED', $2, $3, 'cbuae')`,
+      [other.currency, other.exchangeRate, date]
+    );
+  }
   const draft = await t.as.post(`/api/companies/${companyId}/invoices`, {
     customerName: "T137 Customer",
     date,
