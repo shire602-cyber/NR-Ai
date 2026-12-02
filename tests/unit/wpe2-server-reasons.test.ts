@@ -123,13 +123,17 @@ describe("value programme sentences", () => {
       "Confirm suggested bank match",
       "VAT return is draft; due 2026-12-28.",
       "Bank statement support",
-      "filed return for 2026-01-01 to 2026-03-31; output VAT AED 75, input VAT AED 20, net VAT AED 55 (current books)",
+      "filed return for 2026-01-01 to 2026-03-31; output VAT AED 75.00, input VAT AED 20.02, net VAT AED 54.98 (current books)",
       "draft return for 2026-01-01 to 2026-03-31; VAT figures are incomplete or not available (issue EMIRATE_MISSING)",
-      "AED 75 output VAT for 2026-01-01 to 2026-03-31 (current books)",
+      "AED 75.00 output VAT for 2026-01-01 to 2026-03-31 (current books)",
       "Output VAT for 2026-01-01 to 2026-03-31 is incomplete or not available (issue EMIRATE_MISSING)",
-      "AED 20 input VAT for 2026-01-01 to 2026-03-31 (current books)",
+      "AED 20.02 input VAT for 2026-01-01 to 2026-03-31 (current books)",
       "Input VAT for 2026-01-01 to 2026-03-31 is incomplete or not available (issue NO_EXCHANGE_RATE)",
-      "current books give net VAT AED 55 but the stored return shows AED 60",
+      "Output VAT for 2026-01-01 to 2026-03-31 is incomplete or not available (issue COMPANY_EMIRATE_MISSING)",
+      "Output VAT for 2026-01-01 to 2026-03-31 is incomplete or not available (issue INVALID_TRN)",
+      "Output VAT for 2026-01-01 to 2026-03-31 is incomplete or not available (issue NO_TRN)",
+      "Output VAT for 2026-01-01 to 2026-03-31 is incomplete or not available (issue INPUT_VAT_NO_SUPPLIER_TRN)",
+      "current books give net VAT AED -1,234.50 but the stored return shows AED 60.00",
     ]) {
       expect(describeValueOpsText(sentence), sentence).not.toBeNull();
       const out = valueOpsMessage(

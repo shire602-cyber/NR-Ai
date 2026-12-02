@@ -7,8 +7,7 @@ import { computeVat201, inputVatFils, outputVatFils } from "../tax/vat-engine";
 import { fromFils, toFils } from "../../shared/money";
 import { DomainError } from "../errors";
 import { createLogger } from "../config/logger";
-import { calendarDateKey } from "../../shared/uae-date";
-import { isDueDayPast } from "../../shared/uae-date";
+import { calendarDateKey, isDueDayPast } from "../../shared/uae-date";
 import { daysUntil, uaeOverdueCutoff, uaeUpcomingWindowEnd } from "../utils/date";
 import { aed, ledgerBalanceCheckByCompany } from "../reporting";
 import { addMonths, monthEnd, monthStart, uaeDayStart, uaeToday } from "../reporting/dates";
@@ -1367,6 +1366,7 @@ export async function buildClientAuditPack(
       dueDate: vatReturns.dueDate,
       payableTax: vatReturns.box14PayableTax,
       ftaReferenceNumber: vatReturns.ftaReferenceNumber,
+      vatGroupId: vatReturns.vatGroupId,
     })
     .from(vatReturns)
     .where(and(eq(vatReturns.companyId, companyId), activeVatReturnFilter))
@@ -1379,6 +1379,7 @@ export async function buildClientAuditPack(
     dueDate: Date;
     payableTax: number;
     ftaReferenceNumber: string | null;
+    vatGroupId: string | null;
   }>;
 
   // Period as UAE calendar days: the return's own period, else the first of the month three
@@ -1418,7 +1419,12 @@ export async function buildClientAuditPack(
       throw err;
     }
   }
-  const aedFigure = (fils: number) => Number(fromFils(fils)).toLocaleString("en-AE");
+  // Two decimals always; a refund (negative net) is "-1,234.50", the sign ahead of the digits.
+  const aedFigure = (fils: number) =>
+    `${fils < 0 ? "-" : ""}${Math.abs(Number(fromFils(fils))).toLocaleString("en-AE", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
 
   const [salesEvidence, receiptEvidence, documentEvidence, archivedReturn, unresolvedAnomalies] =
     await Promise.all([
@@ -1525,8 +1531,16 @@ export async function buildClientAuditPack(
   const reviewerNotes = evidence
     .filter((item) => item.status !== "ready")
     .map((item) => `${item.label}: ${item.detail}`);
-  // The stored return is a snapshot; flag when today's books give a different net VAT.
-  if (vat && engineVat && engineVat.net !== toFils(asNumber(vat.payableTax))) {
+  // The stored return is a snapshot; flag when today's books give a different net VAT. Skipped
+  // for a group return (its stored figure is the group's, the engine figure is this company's)
+  // and for a draft (its stored payable has not been computed yet).
+  if (
+    vat &&
+    engineVat &&
+    !vat.vatGroupId &&
+    vat.status !== "draft" &&
+    engineVat.net !== toFils(asNumber(vat.payableTax))
+  ) {
     reviewerNotes.push(
       `VAT return calculation: current books give net VAT AED ${aedFigure(engineVat.net)} but the stored return shows AED ${aedFigure(toFils(asNumber(vat.payableTax)))}`
     );
@@ -1536,8 +1550,13 @@ export async function buildClientAuditPack(
     company,
     vatReturn: vat
       ? {
-          ...vat,
+          id: vat.id,
+          status: vat.status,
+          periodStart: vat.periodStart,
+          periodEnd: vat.periodEnd,
+          dueDate: vat.dueDate,
           payableTax: asNumber(vat.payableTax),
+          ftaReferenceNumber: vat.ftaReferenceNumber,
         }
       : null,
     evidence,
