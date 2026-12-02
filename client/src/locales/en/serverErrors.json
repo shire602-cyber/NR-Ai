@@ -673,6 +673,7 @@
   "serverErrors.SETTLEMENT_NOT_FOUND": "The settlement could not be found.",
   "serverErrors.SETTLEMENT_NOT_PAYABLE": "This settlement is already paid.",
   "serverErrors.SHEETS_EXPORT_INPUT_REQUIRED": "There is no data to export to Google Sheets.",
+  "serverErrors.SHEETS_EXPORT_TOO_LARGE": "The journal is too large to export to Google Sheets in one go. Use the Excel export instead.",
   "serverErrors.SHEET_URL_REQUIRED": "Paste the link of the Google Sheet to import from.",
   "serverErrors.SIF_NOT_GENERATED": "Generate the SIF file before recording its WPS status.",
   "serverErrors.SIF_PREVALIDATION_FAILED": "The SIF file cannot be generated until the listed problems are fixed.",
