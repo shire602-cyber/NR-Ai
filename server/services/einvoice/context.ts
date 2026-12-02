@@ -175,12 +175,16 @@ function recordedExportRate(xml: string | null, currency: string): string | null
 /**
  * The document-to-AED rate for the PINT AE tax exchange rate, and where it came from.
  *
- * - A sale uses the rate at its own sales tax point, never the ledger journal rate.
+ * - On an AED-base company a sale or debit note uses the invoice row's frozen booked rate
+ *   (`booked`), the same rate posting and VAT 201 use, so the XML AED VAT equals the GL. No rate
+ *   lookup happens at generation time.
  * - A credit note linked to an original of the same currency reuses the rate its ORIGINAL
  *   actually exported (`original_xml`: cac:TaxExchangeRate in the original's persisted XML), so a
  *   full credit exports exactly the VAT the sale exported even if the rate table changed since.
- *   Only when no usable recorded rate exists is the original's own tax point resolved again
- *   (`original_supply`). The credit's own date and journal rate are never used.
+ *   Only when no recorded rate exists is the original's booked rate used (`original_booked`) on an
+ *   AED-base company. The credit's own date and journal rate are never used.
+ * - A non-AED-base company still resolves the rate at the sales tax point (`tax_point`, or
+ *   `original_supply` for a linked credit).
  * - With no rate-table entry the row's stored positive manual rate is used (`stored_manual`): on
  *   an AED ledger it is document-to-AED; on another ledger it is document-to-base and is only used
  *   together with a valid tax-point base-to-AED bridge.
@@ -206,6 +210,17 @@ async function loadTaxExchangeRate(
   if (linked) {
     const recorded = recordedExportRate(linked.einvoiceXml, currency);
     if (recorded) return { rate: recorded, source: "original_xml" };
+  }
+  if (baseCurrency === "AED") {
+    // The booked rate frozen on the row is the one posting and VAT 201 use: no lookup here.
+    if (linked) {
+      const booked = positiveRate(linked.exchangeRate);
+      return booked ? { rate: booked, source: "original_booked" } : { rate: null };
+    }
+    if (invoice.invoiceType !== "credit_note") {
+      const booked = positiveRate(invoice.exchangeRate);
+      return booked ? { rate: booked, source: "booked" } : { rate: null };
+    }
   }
   if (!linked && baseCurrency === "AED" && invoice.invoiceType === "credit_note") {
     // An unlinked credit note keeps the rate stored on it, so its own date cannot introduce an

@@ -8,10 +8,8 @@
  *   - the boxes computeVat201 (server/tax/vat-engine.ts) returns for the period.
  * The credit note must not book any FX gain or loss.
  *
- * OPEN OWNER QUESTION (not decided here): the XML carries the tax-point rate from the rate table
- * (server/services/einvoice/context.ts), the journal carries the booked invoice rate. The last
- * test pins today's behaviour so any change to either side is noticed; it does not say which one
- * VAT 201 should use.
+ * The XML carries the invoice's frozen booked rate (server/services/einvoice/context.ts), the
+ * same rate posting and VAT 201 use, even when the rate table holds a different tax-point rate.
  */
 import { describe, expect, it } from "vitest";
 import { mulRate, toFils } from "../../shared/money";
@@ -289,20 +287,31 @@ describe("PINT AE XML = journal = VAT 201, to the fil", () => {
     }).toEqual({ box1bAmount: 0, box1bVat: 0, box4: 0, box5: 0, due: 0 });
   });
 
-  it("OPEN QUESTION: the XML follows the tax-point rate table, the ledger follows the booked rate", async () => {
-    // Tax-point table 3.6730, booked invoice rate 3.6725: the two sides can diverge by fils.
+  it("[T-201] the XML uses the booked rate, not the tax-point rate table", async () => {
+    // Tax-point table 3.6730, booked invoice rate 3.6725: at 3.673 the VAT would be 3,416 fils.
     const { t, invoiceId } = await setup("3.673");
+    const { computeVat201 } = await import("../../server/tax/vat-engine");
     const inv = figures(await generatedXml(t, invoiceId));
     const gl = await journal(t, invoiceId);
     const glVat = -gl["2020"].net;
-    expect(inv.rate).toBe("3.673"); // XML: table rate at the tax point
-    expect(inv.aedTax).toBe(aed(inv.docTax, "3.673"));
-    expect(glVat).toBe(aed(inv.docTax, RATE)); // ledger: booked rate
-    // Reported, not decided: which of the two VAT 201 should use is the owner's call.
-    console.info(
-      `[open-question] USD tax ${inv.docTax} fils -> XML AED ${inv.aedTax} (rate ${inv.rate}) vs ledger AED ${glVat} (rate ${RATE}); difference ${
-        (inv.aedTax ?? 0) - glVat
-      } fils`
+    expect(inv.rate).toBe(RATE);
+    expect(inv.docTax).toBe(930);
+    expect(inv.aedTax).toBe(3415);
+    expect(glVat).toBe(3415);
+    const b = (await computeVat201({ companyId: t.company.id, ...period() })).boxesFils;
+    expect(b.box1bDubaiVat).toBe(3415);
+    expect(b.box12TotalDueTax).toBe(3415);
+
+    // A full credit exports the same rate and the VAT 201 nets to zero.
+    const note = await t.as.post(
+      `/api/companies/${t.company.id}/invoices/${invoiceId}/credit-note`,
+      { reason: "Full credit" }
     );
+    expect(note.status, note.text).toBe(201);
+    const cn = figures(await generatedXml(t, note.body.id as string));
+    expect(cn.rate).toBe(inv.rate);
+    expect(cn.aedTax).toBe(3415);
+    const after = (await computeVat201({ companyId: t.company.id, ...period() })).boxesFils;
+    expect({ vat: after.box1bDubaiVat, due: after.box12TotalDueTax }).toEqual({ vat: 0, due: 0 });
   });
 });

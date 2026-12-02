@@ -67,7 +67,7 @@ it("exports UAE tax in AED for an invoice issued in the company's USD functional
   expect(Number(text(first(root, "cac:TaxExchangeRate/cbc:CalculationRate")))).toBe(4);
 });
 
-it("[PR174] converts an AED-ledger sale at the earlier supply date's rate", async () => {
+it("[PR174] converts an AED-ledger sale at its booked rate, not the earlier supply date's rate", async () => {
   const seller = await h.createTenant({
     companyColumns: {
       trn_vat_number: "100123456700003",
@@ -129,12 +129,12 @@ it("[PR174] converts an AED-ledger sale at the earlier supply date's rate", asyn
     ])
   ).toEqual([
     ["EUR", "50.00"],
-    ["AED", "200.00"],
+    ["AED", "210.00"],
   ]);
-  expect(Number(text(first(root, "cac:TaxExchangeRate/cbc:CalculationRate")))).toBe(4);
+  expect(Number(text(first(root, "cac:TaxExchangeRate/cbc:CalculationRate")))).toBe(4.2);
 
-  // A full credit dated today (journal rate 4.2) still exports the original supply's rate of 4,
-  // so the credited VAT equals the sale's AED 200 exactly. The ledger keeps rate 4.2.
+  // A full credit dated today follows the rate the original's XML recorded (4.2), so the credited
+  // VAT equals the sale's AED 210 and the journal exactly.
   const credit = await seller.as.post(`${api}/invoices/${invoice.body.id}/credit-note`, {
     date: day(0),
   });
@@ -150,7 +150,7 @@ it("[PR174] converts an AED-ledger sale at the earlier supply date's rate", asyn
   expect(creditPreflight.status, creditPreflight.text).toBe(200);
   expect(creditPreflight.body.applicable).toBe(true);
   expect(creditPreflight.body.valid, creditPreflight.text).toBe(true);
-  expect(creditPreflight.body.taxExchangeRate).toEqual({ rate: "4", source: "original_xml" });
+  expect(creditPreflight.body.taxExchangeRate).toEqual({ rate: "4.2", source: "original_xml" });
   const creditGenerated = await seller.as.post(`${creditPath}/generate-einvoice`, {});
   expect(creditGenerated.status, creditGenerated.text).toBe(200);
   const creditDownload = await seller.as.get(`${creditPath}/einvoice-xml`);
@@ -163,11 +163,10 @@ it("[PR174] converts an AED-ledger sale at the earlier supply date's rate", asyn
     ])
   ).toEqual([
     ["EUR", "50.00"],
-    ["AED", "200.00"],
+    ["AED", "210.00"],
   ]);
-  expect(Number(text(first(creditRoot, "cac:TaxExchangeRate/cbc:CalculationRate")))).toBe(4);
-  // The booked journal keeps its own rate: output VAT reversed is 50 EUR x 4.2 = AED 210, while the
-  // e-invoice states AED 200 (the sale's exported rate). The two are different by design.
+  expect(Number(text(first(creditRoot, "cac:TaxExchangeRate/cbc:CalculationRate")))).toBe(4.2);
+  // The journal reverses output VAT at the booked rate: 50 EUR x 4.2 = AED 210, equal to the XML.
   const journalVat = await h.sql(
     `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::float8 AS vat
        FROM journal_entries je
@@ -228,7 +227,7 @@ it("[PR174] exports an AED-ledger foreign invoice at its stored manual rate when
   expect(JSON.stringify(preflight.body)).not.toContain("EINVOICE_EXCHANGE_RATE_INVALID");
   expect(preflight.body.applicable).toBe(true);
   expect(preflight.body.valid, preflight.text).toBe(true);
-  expect(preflight.body.taxExchangeRate).toEqual({ rate: "4.5", source: "stored_manual" });
+  expect(preflight.body.taxExchangeRate).toEqual({ rate: "4.5", source: "booked" });
   const generated = await seller.as.post(`${path}/generate-einvoice`, {});
   expect(generated.status, generated.text).toBe(200);
   const download = await seller.as.get(`${path}/einvoice-xml`);
