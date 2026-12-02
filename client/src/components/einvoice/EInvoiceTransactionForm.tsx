@@ -102,6 +102,7 @@ export function EInvoiceTransactionForm({
           <label className="flex items-center gap-2 text-small">
             <Switch
               data-testid="einvoice-ftz-switch"
+              touchTarget
               checked={freeTradeZone}
               disabled={locked}
               onCheckedChange={setFreeTradeZone}
@@ -131,6 +132,7 @@ export function EInvoiceTransactionForm({
           <label className="flex items-center gap-2 text-small">
             <Switch
               data-testid="einvoice-agent-switch"
+              touchTarget
               checked={disclosedAgent}
               disabled={locked}
               onCheckedChange={setDisclosedAgent}
