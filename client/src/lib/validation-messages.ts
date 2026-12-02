@@ -11,7 +11,7 @@
  */
 import type { z } from "zod";
 import { bankStatementCopy } from "@shared/bank-statement-copy";
-import { formatMessage, loadNamespaces, t, useI18n } from "./i18n";
+import { formatMessage, loadNamespaces, t, translateNow, useI18n } from "./i18n";
 
 type RawIssue = z.core.$ZodRawIssue;
 type Dict = Record<string, string | undefined>;
@@ -323,6 +323,15 @@ export async function failedResponseMessage(
   await loadNamespaces(useI18n.getState().locale, SERVER_ERROR_NAMESPACES).catch(() => undefined);
   const record = body && typeof body === "object" ? (body as Record<string, unknown>) : undefined;
   return localizeApiError(record) ?? localizeApiErrorByStatus(status, fallback) ?? fallback;
+}
+
+/**
+ * T-241: readable, localised sentence for a failed file download (the body is usually the API's
+ * JSON error, never shown raw). Falls back to the "Download failed" catalog copy.
+ */
+export async function failedDownloadMessage(response: Response): Promise<string> {
+  const body: unknown = await response.json().catch(() => undefined);
+  return failedResponseMessage(response.status, body, translateNow("toasts.downloadFailed"));
 }
 
 /**

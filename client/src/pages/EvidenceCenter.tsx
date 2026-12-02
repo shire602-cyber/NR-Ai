@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import { apiUrl } from "@/lib/api";
+import { failedDownloadMessage } from "@/lib/validation-messages";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -347,7 +348,7 @@ export default function EvidenceCenter() {
     setExportingPack(type);
     try {
       const response = await fetch(apiUrl(href), { credentials: "include" });
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
       const blob = await response.blob();
       const objectUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
