@@ -63,4 +63,59 @@ describe("T-261 fx reads use the ledger transaction", () => {
     );
     expect(Number(je[0].debit)).toBe(350);
   });
+
+  // T-254f: the line builders read accounts, contacts and the base currency on the passed
+  // transaction. Under a pool of ONE connection a read that fell back to the pool would hang while
+  // the transaction holds the connection, and an account created in the uncommitted transaction is
+  // invisible to any other connection.
+  it("buildManualJournalLines reads an account created in the same uncommitted tx", async () => {
+    const t = await h.createTenant();
+    const { withLedgerTx } = await import("../../server/ledger");
+    const { buildManualJournalLines } = await import("../../server/services/journal-lines.service");
+    const { sql } = await import("drizzle-orm");
+    const out = await withLedgerTx(async (tx) => {
+      const res = (await tx.execute(
+        sql`INSERT INTO accounts (company_id, code, name_en, type)
+            VALUES (${t.company.id}, '4999', 'Uncommitted income', 'income') RETURNING id`
+      )) as unknown as { rows?: Array<{ id: string }> } | Array<{ id: string }>;
+      const id = (Array.isArray(res) ? res : res.rows)![0].id;
+      return buildManualJournalLines(
+        t.company.id,
+        dubaiToday(),
+        [{ accountId: id, credit: "100.00", vatTreatment: "standard" }],
+        tx
+      );
+    });
+    // The income line plus its derived output-VAT leg (the VAT account is read in the tx too).
+    expect(out).toHaveLength(2);
+    expect(out[1]).toMatchObject({ systemVat: true });
+  });
+
+  it("buildEntryLines checks the contra account on the passed tx", async () => {
+    const t = await h.createTenant();
+    const { withLedgerTx } = await import("../../server/ledger");
+    const { buildEntryLines } = await import("../../server/services/bank-reconciliation.service");
+    const { sql } = await import("drizzle-orm");
+    const { randomUUID } = await import("node:crypto");
+    const out = await withLedgerTx(async (tx) => {
+      const res = (await tx.execute(
+        sql`INSERT INTO accounts (company_id, code, name_en, type)
+            VALUES (${t.company.id}, '5998', 'Uncommitted expense', 'expense') RETURNING id`
+      )) as unknown as { rows?: Array<{ id: string }> } | Array<{ id: string }>;
+      const id = (Array.isArray(res) ? res : res.rows)![0].id;
+      return buildEntryLines(
+        {
+          companyId: t.company.id,
+          amount: "-50.00",
+          description: "Uncommitted contra",
+          transactionDate: new Date(`${dubaiToday()}T00:00:00.000Z`),
+        } as never,
+        { glAccountId: randomUUID(), currency: "AED", baseCurrency: "AED" } as never,
+        { accountId: id },
+        tx
+      );
+    });
+    expect(out.contraAccountId).toBeTruthy();
+    expect(out.lines).toHaveLength(2);
+  });
 });
