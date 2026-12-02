@@ -65,6 +65,11 @@ export interface UsageStore {
   getLimits(companyId: string): Promise<UsageLimits | null>;
   /** Month-to-date usage of a user's events that carry no company (company_id IS NULL). */
   monthToDateForUser?(userId: string, since: Date): Promise<UsageTotals>;
+  /**
+   * T-253: the ai_usage_limits row (null when the company has none) of every company the user
+   * belongs to, one entry per membership.
+   */
+  listCompanyLimitsForUser?(userId: string): Promise<Array<UsageLimits | null>>;
 }
 
 // ---- errors -------------------------------------------------------------------
@@ -175,6 +180,9 @@ export function estimateTokens(text: string): number {
 
 const DEFAULT_MONTHLY_TOKEN_CAP = 5_000_000;
 const DEFAULT_MONTHLY_COST_CAP_USD = 100;
+// T-253: a company-less request has no company to bill, so it gets a smaller dedicated cap.
+const DEFAULT_USER_MONTHLY_TOKEN_CAP = 500_000;
+const DEFAULT_USER_MONTHLY_COST_CAP_USD = 10;
 
 let store: UsageStore | null = null;
 
@@ -223,6 +231,26 @@ function pgStore(): UsageStore {
         [userId, since]
       );
       return { tokens: Number(r.rows[0]?.tokens ?? 0), costUsd: Number(r.rows[0]?.cost ?? 0) };
+    },
+    async listCompanyLimitsForUser(userId) {
+      const pool = await getPool();
+      const r = await pool.query(
+        `SELECT l.monthly_token_cap, l.monthly_cost_cap_usd
+           FROM company_users cu
+           LEFT JOIN ai_usage_limits l ON l.company_id = cu.company_id
+          WHERE cu.user_id = $1`,
+        [userId]
+      );
+      return r.rows.map((row) =>
+        row.monthly_token_cap === null && row.monthly_cost_cap_usd === null
+          ? null
+          : {
+              monthlyTokenCap:
+                row.monthly_token_cap === null ? null : Number(row.monthly_token_cap),
+              monthlyCostCapUsd:
+                row.monthly_cost_cap_usd === null ? null : Number(row.monthly_cost_cap_usd),
+            }
+      );
     },
     async getLimits(companyId) {
       const pool = await getPool();
@@ -286,9 +314,44 @@ export async function resolveLimits(companyId: string | null): Promise<UsageLimi
   };
 }
 
+function minCap(caps: Array<number | null>): number | null {
+  const set = caps.filter((c): c is number => c !== null);
+  return set.length ? Math.min(...set) : null;
+}
+
+/**
+ * T-253: caps for a user's company-less usage. The smaller of the user env cap and the smallest
+ * effective cap among the user's companies (row, else env company default). Unlimited only when
+ * the user env pair is 0 and every company is unlimited.
+ */
+export async function resolveUserLimits(userId: string): Promise<UsageLimits> {
+  let rows: Array<UsageLimits | null> = [];
+  try {
+    const s = getStore();
+    rows = s.listCompanyLimitsForUser ? await s.listCompanyLimitsForUser(userId) : [];
+  } catch (err) {
+    log.warn({ err: (err as Error).message }, "Could not read company AI limits for user");
+  }
+  const envToken = envNumber("AI_USER_MONTHLY_TOKEN_CAP") ?? DEFAULT_USER_MONTHLY_TOKEN_CAP;
+  const envCost = envNumber("AI_USER_MONTHLY_COST_CAP_USD") ?? DEFAULT_USER_MONTHLY_COST_CAP_USD;
+  const coToken = envNumber("AI_MONTHLY_TOKEN_CAP") ?? DEFAULT_MONTHLY_TOKEN_CAP;
+  const coCost = envNumber("AI_MONTHLY_COST_CAP_USD") ?? DEFAULT_MONTHLY_COST_CAP_USD;
+  const norm = (n: number): number | null => (n === 0 ? null : n);
+  return {
+    monthlyTokenCap: minCap([
+      norm(envToken),
+      ...rows.map((r) => norm(r?.monthlyTokenCap ?? coToken)),
+    ]),
+    monthlyCostCapUsd: minCap([
+      norm(envCost),
+      ...rows.map((r) => norm(r?.monthlyCostCapUsd ?? coCost)),
+    ]),
+  };
+}
+
 /**
  * Throws AiQuotaExceededError (429) when the company has used up its monthly cap. With no
- * company but a user, the same caps apply to that user's company-less events. With neither,
+ * company but a user, the user cap (resolveUserLimits) applies to that user's company-less events. With neither,
  * nothing is enforced (system callers).
  */
 export async function assertAiQuota(
@@ -296,7 +359,9 @@ export async function assertAiQuota(
   userId?: string | null
 ): Promise<void> {
   if (!companyId && !userId) return;
-  const limits = await resolveLimits(companyId ?? null);
+  const limits = companyId
+    ? await resolveLimits(companyId)
+    : await resolveUserLimits(userId as string);
   if (limits.monthlyTokenCap === null && limits.monthlyCostCapUsd === null) return;
   let totals: UsageTotals;
   try {
