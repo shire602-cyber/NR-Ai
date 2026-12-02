@@ -1,5 +1,5 @@
 # ===================================
-# Muhasib.ai Production Dockerfile
+# Ticked Production Dockerfile
 # Multi-stage build for optimal size
 # ===================================
 

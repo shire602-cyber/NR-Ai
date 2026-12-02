@@ -763,7 +763,7 @@ export function registerCorporateTaxRoutes(app: Express) {
     })
   );
 
-  // ─── Returns filed outside Muhasib: losses brought forward (A4: M13) ─────
+  // ─── Returns filed outside Ticked: losses brought forward (A4: M13) ─────
   app.get(
     "/api/companies/:companyId/corporate-tax/external-returns",
     authMiddleware,

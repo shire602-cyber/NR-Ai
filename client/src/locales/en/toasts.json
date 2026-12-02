@@ -28,7 +28,7 @@
   "toasts.addTrnFirst": "Add TRN first",
   "toasts.failedToSubmitVatReturn": "Failed to submit VAT return",
   "toasts.submissionFailed": "Submission failed",
-  "toasts.muhasibDoesNotFileWithTheFta": "Muhasib does not file with the FTA. Submit this return through EmaraTax, then record the FTA reference number against it.",
+  "toasts.muhasibDoesNotFileWithTheFta": "Ticked does not file with the FTA. Submit this return through EmaraTax, then record the FTA reference number against it.",
   "toasts.finalisedForReviewNotYetFiled": "Finalised for review — not yet filed",
   "toasts.failedToUpdateVatReturn": "Failed to update VAT return",
   "toasts.updateFailed": "Update failed",

@@ -301,7 +301,7 @@ describe("Notification access after team removal", () => {
       );
       const oldHtml = renderBilingualEmail(
         {
-          brandName: "Muhasib.ai",
+          brandName: "Ticked",
           heading: { en: "Daily summary", ar: "الملخص اليومي" },
           paragraphs: {
             en: [`<strong>${legacyBankNotice.title}</strong> — ${legacyBankNotice.message}`],

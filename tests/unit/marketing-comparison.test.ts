@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * Competitor comparison table (/compare pages only): the config (every cell has a value or a dash,
- * never "No", Muhasib prices from shared/plans.ts) and the rendered table in English and Arabic,
+ * never "No", Ticked prices from shared/plans.ts) and the rendered table in English and Arabic,
  * with and without the single-competitor focus. Also the homepage "switching" strip that links to
  * those pages without showing a competitor price.
  */
@@ -50,7 +50,7 @@ describe("comparison config", () => {
     }
   });
 
-  it("reads Muhasib prices from shared/plans.ts", () => {
+  it("reads Ticked prices from shared/plans.ts", () => {
     const entry = comparisonRows().find((r) => r.id === "entry")!;
     const top = comparisonRows().find((r) => r.id === "top")!;
     const perMonthOnAnnual = (plan: "starter" | "enterprise") =>
@@ -137,7 +137,7 @@ describe("comparison render", () => {
     const section = container.querySelector("section#compare");
     expect(section?.getAttribute("data-testid")).toBe("section-compare");
     expect(container.querySelector("h2")?.textContent).toBe(
-      "E-invoicing is included in every Muhasib plan."
+      "E-invoicing is included in every Ticked plan."
     );
     const table = container.querySelector("table")!;
     expect(table.querySelector("caption")?.textContent).toBeTruthy();
@@ -295,7 +295,7 @@ describe("comparison render", () => {
   });
 
   describe.each(["en", "ar"] as const)("switching strip (%s)", (locale) => {
-    it("names what Muhasib includes and links to both compare pages, with no prices", async () => {
+    it("names what Ticked includes and links to both compare pages, with no prices", async () => {
       const { SwitchStrip } =
         await import("../../client/src/components/marketing/phase/home/SwitchStrip");
       await act(async () => {

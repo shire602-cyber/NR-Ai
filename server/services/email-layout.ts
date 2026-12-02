@@ -9,7 +9,7 @@
  * - a fluid 600px card (`max-width`, with an Outlook ghost table) that keeps 16px gutters on a
  *   phone, and a bulletproof button (table cell, 48px tall) with the plain link repeated below;
  * - one footer: company line, "automated message" note with the reply address, "Sent with
- *   Muhasib.ai";
+ *   Ticked";
  * - a plain-text alternative built from the same content (`renderEmailText`), so the two parts
  *   never drift apart.
  *

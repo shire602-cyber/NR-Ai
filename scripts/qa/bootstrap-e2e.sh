@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/qa/bootstrap-e2e.sh
 #
-# One-command bootstrap for the Muhasib.ai end-to-end QA test
+# One-command bootstrap for the Ticked end-to-end QA test
 # (docs/qa/2026-06-09-e2e-accountant-cfo-prompt.md).
 #
 # What it does (idempotent — safe to re-run):

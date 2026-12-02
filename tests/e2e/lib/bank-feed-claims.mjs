@@ -3,7 +3,7 @@ const CLAIMS = [
   /\bconnect\s+to\s+(?:my|your|our|the|a)\s+bank\b/gi,
   /\b(?:connect to|sync from)\s+(?:(?:a|your)\s+)?(?:live\s+)?bank\s+feeds?\b/gi,
   /\b(?:live\s+)?bank\s+feeds?\s+(?:(?:are|is|will be)\s+)?(?:now\s+)?(?:connected|available|supported|live|coming\s+(?:soon|later)|launch(?:ing)?\s+soon)\b/gi,
-  /\b(?:we|Muhasib)\s+(?:will|now)\s+(?:support|offer|provide|enable)\s+(?:live\s+)?bank\s+feeds?\b/gi,
+  /\b(?:we|Ticked)\s+(?:will|now)\s+(?:support|offer|provide|enable)\s+(?:live\s+)?bank\s+feeds?\b/gi,
   /(?:اربط|وصل|يمكنك ربط|سنربط|سوف نربط)\s+(?:حسابك\s+(?:البنكي|بالبنك)|بنكك)|(?:زامن|استورد)\s+(?:معاملاتك|حركاتك)\s+البنكية\s+تلقائيا/gu,
   /(?:يتصل|تتصل)\s+(?:مباشرة\s+)?بحساب(?:ي|ك)\s+البنكي/gu,
   /(?:سيتوفر|سندعم)\s+الربط\s+البنكي\s+المباشر|الربط\s+البنكي\s+المباشر\s+(?:متاح|مدعوم|قادم|لاحقا|قريبا)/gu,

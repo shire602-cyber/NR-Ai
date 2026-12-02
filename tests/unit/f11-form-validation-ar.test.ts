@@ -392,13 +392,13 @@ describe("[F11] firm onboarding wizard is fully localised", () => {
       await renderPage(FirmOnboarding, { firmRole: role });
       const seen: string[] = [];
       for (let step = 0; step < 4; step++) {
-        seen.push((document.body.textContent ?? "").replace(/Muhasib\.ai|CSV/g, ""));
+        seen.push((document.body.textContent ?? "").replace(/Ticked|CSV/g, ""));
         const next = byTestId("firm-onboarding-start") ?? byTestId("onboarding-next");
         if (!next) break;
         await click(next);
         await flush(300);
       }
-      seen.push((document.body.textContent ?? "").replace(/Muhasib\.ai|CSV/g, ""));
+      seen.push((document.body.textContent ?? "").replace(/Ticked|CSV/g, ""));
       expect(seen.length).toBeGreaterThanOrEqual(3);
       for (const text of seen) {
         expect(text).toMatch(ARABIC);

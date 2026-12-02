@@ -22,7 +22,7 @@ import { FAF_MAX_DAYS, fafSpanDays } from "@shared/faf-range";
 import { uaeToday } from "@shared/uae-date";
 
 export const FAF_VERSION = "FAFv1.0.0";
-export const FAF_PRODUCT = "Muhasib.ai";
+export const FAF_PRODUCT = "Ticked";
 export const FAF_LABEL = "Generated for upload/inspection — not transmitted to FTA";
 /**
  * S5 (EXTERNAL): the section markers and field names follow the FTA FAF User Guide

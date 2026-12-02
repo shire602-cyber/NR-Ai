@@ -15,7 +15,7 @@ import { usePricesLoaded } from "@/lib/usePriceBook";
 import "./comparison.css";
 
 export interface ComparisonTableProps extends SectionProps {
-  /** Show only Muhasib and this competitor (/compare/wafeq, /compare/zoho); omit for all three. */
+  /** Show only Ticked and this competitor (/compare/wafeq, /compare/zoho); omit for all three. */
   focus?: "wafeq" | "zoho";
 }
 
@@ -27,7 +27,7 @@ const DASH = "-";
  * the trademark disclaimer. It renders only on the /compare pages; rows come from home/comparison.ts.
  */
 export function ComparisonTable({ base, locale, focus }: ComparisonTableProps) {
-  usePricesLoaded(); // the Muhasib price cells read the live price book
+  usePricesLoaded(); // the Ticked price cells read the live price book
   const text = useMarketingText(locale);
   const rich = useMarketingRich(locale);
   const columns = visibleColumns(focus);

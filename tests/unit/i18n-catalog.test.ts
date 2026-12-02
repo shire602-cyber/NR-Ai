@@ -94,7 +94,8 @@ describe("i18n catalogs", () => {
   it("R18-02: no Arabic value is newly identical to English Latin text", () => {
     // Exact key and value: a changed value has to be reviewed again.
     const legitimate: Record<string, string> = {
-      "pageLabels.muhasibAi": "Muhasib.ai", // brand
+      "pageLabels.muhasibAi": "Ticked", // brand
+      "shell.brandName": "Ticked", // brand
       "reportCenter.downloadPdfArabic": "PDF (العربية)", // file format
     };
     // Parameter names are not visible text.

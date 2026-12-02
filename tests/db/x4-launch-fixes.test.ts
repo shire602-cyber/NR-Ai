@@ -390,7 +390,7 @@ describe("[X4][J3] month-end and year-end", () => {
   });
 });
 
-describe("[X4][J3] compliance obligations before the company used Muhasib", () => {
+describe("[X4][J3] compliance obligations before the company used Ticked", () => {
   it("a return-derived obligation can be marked not applicable with a note, and undone", async () => {
     const t = await h.createTenant({
       name: "X4Na",

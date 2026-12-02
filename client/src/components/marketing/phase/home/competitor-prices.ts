@@ -1,6 +1,6 @@
 /**
  * Public list prices of competitors, AED per month, excl. VAT. The ONE place these numbers live
- * (savings calculator and comparison table both read it). Muhasib's own prices are NOT here: read
+ * (savings calculator and comparison table both read it). Ticked's own prices are NOT here: read
  * them from `shared/plans.ts`. Never convert currencies or guess: no AED price means `null`.
  */
 export const COMPETITOR_PRICES = {
@@ -64,7 +64,7 @@ export interface Comparator {
 
 /**
  * The "current software" options. Rule: Wafeq Premium and Zoho Books Professional, each at the
- * cheaper public billing option (yearly / annual), so the comparison never flatters Muhasib.
+ * cheaper public billing option (yearly / annual), so the comparison never flatters Ticked.
  */
 export const COMPARATORS: readonly Comparator[] = [
   {

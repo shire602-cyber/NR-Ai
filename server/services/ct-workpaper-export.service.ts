@@ -44,7 +44,7 @@ function addTitleBlock(
   subtitle: string,
   width: number
 ): void {
-  const title = sheet.addRow([`Muhasib.ai — ${subtitle}`]);
+  const title = sheet.addRow([`Ticked — ${subtitle}`]);
   title.getCell(1).font = { name: "Calibri", size: 15, bold: true };
   sheet.mergeCells(title.number, 1, title.number, width);
 
@@ -119,7 +119,7 @@ function addSupportNotesSheet(
       "Confirm the accounting period before filing.",
       "plain",
     ],
-    ["Return status", String(ctReturn.status), "Status inside Muhasib.ai.", "plain"],
+    ["Return status", String(ctReturn.status), "Status inside Ticked.", "plain"],
     [
       "Workpaper source",
       workpaperSourceLabel(ctReturn),
@@ -678,9 +678,9 @@ export async function buildCtReturnWorkbook(
   company: Pick<Company, "name" | "trnVatNumber"> | null
 ): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Muhasib.ai";
-  workbook.title = "Muhasib Corporate Tax Workpaper";
-  workbook.company = "Muhasib.ai";
+  workbook.creator = "Ticked";
+  workbook.title = "Ticked Corporate Tax Workpaper";
+  workbook.company = "Ticked";
 
   addSupportNotesSheet(workbook, ctReturn, company);
   addWorkpaperSheet(workbook, ctReturn, company);
@@ -704,8 +704,8 @@ const TEMPLATE_EXAMPLES: string[][] = [
 /** Blank CT workpaper template whose rows paste/import back losslessly. */
 export async function buildCtTemplateWorkbook(): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Muhasib.ai";
-  workbook.title = "Muhasib CT Workpaper Template";
+  workbook.creator = "Ticked";
+  workbook.title = "Ticked CT Workpaper Template";
 
   const sheet = workbook.addWorksheet("CT Rows", {
     views: [{ state: "frozen", ySplit: 1 }],

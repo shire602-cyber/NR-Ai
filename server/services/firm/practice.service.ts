@@ -176,8 +176,8 @@ export const FILING_TYPES = ["vat201", "ct", "faf"] as const;
 export type FilingType = (typeof FILING_TYPES)[number];
 
 export const FTA_SUBMISSION_NOTE = {
-  en: "Muhasib.ai does not submit to the FTA. There is no EmaraTax filing API: file on the EmaraTax portal yourself, then record the filing date and FTA reference number here.",
-  ar: "لا يقدّم Muhasib.ai أي إقرار إلى الهيئة الاتحادية للضرائب. لا توجد واجهة برمجية للتقديم عبر EmaraTax: قدّم الإقرار بنفسك عبر بوابة EmaraTax ثم سجّل تاريخ التقديم والرقم المرجعي هنا.",
+  en: "Ticked does not submit to the FTA. There is no EmaraTax filing API: file on the EmaraTax portal yourself, then record the filing date and FTA reference number here.",
+  ar: "لا يقدّم Ticked أي إقرار إلى الهيئة الاتحادية للضرائب. لا توجد واجهة برمجية للتقديم عبر EmaraTax: قدّم الإقرار بنفسك عبر بوابة EmaraTax ثم سجّل تاريخ التقديم والرقم المرجعي هنا.",
 };
 
 export const TRN_VERIFICATION_NOTE = {

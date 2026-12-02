@@ -78,7 +78,7 @@ async function seedStaggerOne(t: Tenant) {
   const row = (await liveVat(t)).find((r) => r.obligationKey === "vat:2026-03-31")!;
   const dis = await t.as.patch(`${cal(t)}/${row.id}`, {
     status: "dismissed",
-    note: "Filed outside Muhasib before onboarding",
+    note: "Filed outside Ticked before onboarding",
   });
   expect(dis.status, dis.text).toBe(200);
   const g = await t.as.post(`/api/companies/${t.company.id}/vat-returns/generate`, {

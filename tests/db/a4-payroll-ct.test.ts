@@ -7,7 +7,7 @@
  *  M14  pension contribution payment per fund (Dr 2032 / Cr bank), capped at the liability
  *  M12  month-end control-account ties (pension, gratuity, AR) open the close step
  *  M2   year-end CT accrual, true-up on filing (period open / locked), deferred tax journal
- *  M13  tax losses brought forward from a return filed outside Muhasib
+ *  M13  tax losses brought forward from a return filed outside Ticked
  *  M1   customer deposit: VAT on receipt, applied to the invoice without double VAT
  *  L1 L3 L4 L5 L6 L8  low findings
  */
@@ -446,7 +446,7 @@ describe("[A4][M2] year-end corporate-tax accrual and the true-up on filing", ()
   });
 });
 
-describe("[A4][M13] tax losses brought forward from a return filed outside Muhasib", () => {
+describe("[A4][M13] tax losses brought forward from a return filed outside Ticked", () => {
   it("a 2024 loss of 100,000 entered by hand reduces 2025 taxable income", async () => {
     const t = await ctBooks("A4Loss");
     const ext = await t.as.post(`/api/companies/${t.company.id}/corporate-tax/external-returns`, {
@@ -468,7 +468,7 @@ describe("[A4][M13] tax losses brought forward from a return filed outside Muhas
     // Taxable 600,000 - 100,000 relief (under the 75% cap) = 500,000 -> (500,000 - 375,000) x 9%.
     expect(computed.body.return.taxPayable).toBe(11_250);
     expect(computed.body.return.lossCarriedForward).toBe(0);
-    // A period already covered by a Muhasib return cannot also be entered as external.
+    // A period already covered by a Ticked return cannot also be entered as external.
     const dup = await t.as.post(`/api/companies/${t.company.id}/corporate-tax/external-returns`, {
       taxPeriodStart: "2025-01-01",
       taxPeriodEnd: "2025-12-31",

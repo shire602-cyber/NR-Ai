@@ -1,5 +1,5 @@
 /**
- * Deferred tax (A4: M2, IAS 12.15-24) and returns filed outside Muhasib (A4: M13).
+ * Deferred tax (A4: M2, IAS 12.15-24) and returns filed outside Ticked (A4: M13).
  *
  * Deferred tax is a MANUAL adjustment journal type. The preparer states the closing deferred tax
  * asset and liability at a reporting date, either directly or from a temporary-difference
@@ -403,7 +403,7 @@ export async function reverseDeferredTax(
   return { id, status: "reversed" };
 }
 
-// ─── Returns filed outside Muhasib (M13) ────────────────────────────────────
+// ─── Returns filed outside Ticked (M13) ────────────────────────────────────
 
 export interface ExternalReturnInput {
   taxPeriodStart: string;
@@ -441,7 +441,7 @@ async function assertNoLiveReturnFor(companyId: string, start: string, end: stri
       "CT_EXTERNAL_RETURN_OVERLAPS",
       409,
       { returnId: r.rows[0].id },
-      "A return for this period already exists in Muhasib; its figures carry forward on their own"
+      "A return for this period already exists in Ticked; its figures carry forward on their own"
     );
   }
 }
@@ -491,7 +491,7 @@ export async function upsertExternalReturn(
         "CT_EXTERNAL_RETURN_EXISTS",
         409,
         undefined,
-        "A return filed outside Muhasib is already recorded for this period end"
+        "A return filed outside Ticked is already recorded for this period end"
       );
     }
     throw err;

@@ -11,7 +11,7 @@
  *
  * A payment cannot exceed what is outstanding for the fund (accrued from approved runs less
  * payments already posted). Reversing a payment reverses its journal. Contributions are paid
- * through the fund's own portal (GPSSA / ADPF): Muhasib only records the payment.
+ * through the fund's own portal (GPSSA / ADPF): Ticked only records the payment.
  */
 import { journalLine, journalMemo } from "@shared/journal-memo";
 import type { Request } from "express";
