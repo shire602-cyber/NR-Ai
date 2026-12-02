@@ -33,6 +33,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useTranslation } from "@/lib/i18n";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { Plus, Search, Calendar, Loader2, ListTodo, MoreHorizontal, Trash2 } from "lucide-react";
@@ -168,6 +169,7 @@ export function TaskListPanel({
   ready: boolean;
 }) {
   const { t, locale } = useTranslation();
+  const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
@@ -585,13 +587,9 @@ export function TaskListPanel({
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
                             <DropdownMenuItem
-                              onClick={() => {
+                              onClick={async () => {
                                 if (
-                                  confirm(
-                                    locale === "ar"
-                                      ? "هل أنت متأكد من الحذف؟"
-                                      : "Are you sure you want to delete?"
-                                  )
+                                  await confirm({ description: t["compliance.deleteTaskConfirm"] })
                                 ) {
                                   deleteMutation.mutate(task.id);
                                 }
@@ -786,6 +784,7 @@ export function TaskListPanel({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </div>
   );
 }

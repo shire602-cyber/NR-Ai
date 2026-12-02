@@ -875,5 +875,6 @@
   "activityLog.action.practice_quote_decline": "Practice quote declined",
   "activityLog.entity.firm_staff_access_request": "Practice staff access request",
   "activityLog.entity.firm_member_invitation": "Practice member invitation",
-  "activityLog.entity.practice_quote_request": "Practice quote request"
+  "activityLog.entity.practice_quote_request": "Practice quote request",
+  "adminDocuments.deleteConfirm": "Are you sure you want to delete this document?"
 }

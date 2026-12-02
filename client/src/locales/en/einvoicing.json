@@ -481,5 +481,7 @@
   "einvoicing.lifecycle.state.partner_linked": "Linked to provider",
   "einvoicing.lifecycle.state.sandbox_verified": "Test sending verified",
   "einvoicing.lifecycle.state.production_enabled": "Live sending enabled",
-  "einvoicing.lifecycle.state.suspended": "Suspended"
+  "einvoicing.lifecycle.state.suspended": "Suspended",
+  "einvoicing.switchOffConfirm": "Switch off e-invoicing? Invoices will not be sent until you set it up again.",
+  "einvoicing.switchOffAction": "Switch off"
 }

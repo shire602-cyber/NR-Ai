@@ -481,5 +481,7 @@
   "einvoicing.lifecycle.state.partner_linked": "مرتبطة بالمزوّد",
   "einvoicing.lifecycle.state.sandbox_verified": "تم التحقق من الإرسال التجريبي",
   "einvoicing.lifecycle.state.production_enabled": "الإرسال الفعلي مفعَّل",
-  "einvoicing.lifecycle.state.suspended": "معلّقة"
+  "einvoicing.lifecycle.state.suspended": "معلّقة",
+  "einvoicing.switchOffConfirm": "إيقاف الفوترة الإلكترونية؟ لن تُرسل الفواتير حتى تعيد إعدادها.",
+  "einvoicing.switchOffAction": "إيقاف"
 }
