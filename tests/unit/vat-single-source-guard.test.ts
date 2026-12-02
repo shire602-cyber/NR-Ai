@@ -141,6 +141,13 @@ const ALLOWED: Record<string, Allowance> = {
       "Totals row of the workpaper export over approved rows, the same rows that feed the engine; not the Box 14 figure.",
     hits: [/^aggregate: /],
   },
+  "server/services/anomaly-detection.service.ts": {
+    reason:
+      "T-273: per-document header-vs-lines consistency check for anomaly alerts (one invoice or bill's line VAT against its header VAT); not a VAT 201 or payable figure.",
+    hits: [
+      /^aggregate: SUM\(CASE WHEN COALESCE\(bl\.reverse_charge, false\) THEN 0 ELSE bl\.vat_amount/,
+    ],
+  },
   "server/services/firm-vat-workspace.service.ts": {
     reason: "reconciliation sum shown beside the engine figure",
     hits: [/^payable: box14Difference: filsToNumber\(workpaperFils - engineFils\),$/],
