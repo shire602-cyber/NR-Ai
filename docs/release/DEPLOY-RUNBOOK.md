@@ -541,6 +541,8 @@ SMOKE_BASE_URL=https://<host> SMOKE_EMAIL=<smoke user> SMOKE_PASSWORD=<password>
   SMOKE_EXPECTED_COMMIT=<short-sha> npm run smoke:prod:routes
 ```
 
+Ongoing monitoring: [UPTIME-WATCHDOG.md](UPTIME-WATCHDOG.md) (5-minute GitHub Actions check that opens a `PRODUCTION DOWN` issue).
+
 The route crawl is read-only and creates no accounting records. Then re-run the section 2b queries on
 production and compare with the rehearsal. Run `npm run security:verify-prod` inside the Railway
 network (SSH) once a key is registered.
