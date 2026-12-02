@@ -80,6 +80,23 @@ describe("Environment Validation", () => {
       }
     };
 
+    it("warns once, and still boots, in production without TOKEN_ENCRYPTION_KEY", async () => {
+      base();
+      process.env.NODE_ENV = "production";
+      process.env.FRONTEND_URL = "https://app.example.com";
+      process.env.REDIS_URL = "redis://localhost:6379";
+      delete process.env.TOKEN_ENCRYPTION_KEY;
+      const r = await run();
+      expect(r.exited).toBe(false);
+      expect(r.output.match(/TOKEN_ENCRYPTION_KEY is unset/g)).toHaveLength(1);
+      expect(r.output).not.toContain("a".repeat(32));
+
+      process.env.TOKEN_ENCRYPTION_KEY = "k".repeat(40);
+      vi.resetModules();
+      const configured = await run();
+      expect(configured.output).not.toContain("TOKEN_ENCRYPTION_KEY");
+    });
+
     it("exits in production without FRONTEND_URL", async () => {
       base();
       process.env.NODE_ENV = "production";

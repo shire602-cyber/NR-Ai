@@ -3,8 +3,12 @@
  *
  * AES-256-GCM. The key comes from TOKEN_ENCRYPTION_KEY (32+ chars) when set,
  * otherwise it is derived from SESSION_SECRET via HKDF so encryption is
- * always on without new deployment configuration. Rotating the source secret
- * invalidates ciphertext encrypted with the previous key.
+ * always on without new deployment configuration. New writes always use
+ * TOKEN_ENCRYPTION_KEY when set. Decryption tries that key first and then the
+ * SESSION_SECRET-derived key, so ciphertext written before the dedicated key
+ * was configured stays readable (AES-GCM authenticates, so a wrong key fails
+ * rather than returning garbage). Rotating SESSION_SECRET or an already-used
+ * TOKEN_ENCRYPTION_KEY still invalidates ciphertext encrypted with the old one.
  *
  * Format: enc:v1:<iv b64>:<tag b64>:<ciphertext b64>
  * decryptSecret passes legacy plaintext (no prefix) through unchanged, so
@@ -15,6 +19,19 @@ import crypto from "node:crypto";
 const PREFIX = "enc:v1:";
 
 let cachedKey: Buffer | null = null;
+let cachedFallbackKey: Buffer | null | undefined;
+
+function derive(source: string): Buffer {
+  return Buffer.from(
+    crypto.hkdfSync(
+      "sha256",
+      source,
+      Buffer.alloc(0),
+      "muhasib-secret-vault-v1",
+      32
+    ) as unknown as ArrayBuffer
+  );
+}
 
 function key(): Buffer {
   if (cachedKey) return cachedKey;
@@ -22,15 +39,20 @@ function key(): Buffer {
   if (!source || source.length < 32) {
     throw new Error("secret-vault requires TOKEN_ENCRYPTION_KEY or SESSION_SECRET (>=32 chars)");
   }
-  cachedKey = crypto.hkdfSync(
-    "sha256",
-    source,
-    Buffer.alloc(0),
-    "muhasib-secret-vault-v1",
-    32
-  ) as unknown as Buffer;
-  cachedKey = Buffer.from(cachedKey);
+  cachedKey = derive(source);
   return cachedKey;
+}
+
+/** SESSION_SECRET-derived key, only when it differs from the primary key (decrypt-only). */
+function fallbackKey(): Buffer | null {
+  if (cachedFallbackKey !== undefined) return cachedFallbackKey;
+  const session = process.env.SESSION_SECRET;
+  if (!process.env.TOKEN_ENCRYPTION_KEY || !session || session.length < 32) {
+    cachedFallbackKey = null;
+  } else {
+    cachedFallbackKey = derive(session);
+  }
+  return cachedFallbackKey;
 }
 
 export function encryptSecret(plain: string | null | undefined): string | null {
@@ -50,12 +72,25 @@ export function decryptSecret(stored: string | null | undefined): string | null 
   if (!ivB64 || !tagB64 || !dataB64) {
     throw new Error("secret-vault: malformed ciphertext");
   }
-  const decipher = crypto.createDecipheriv("aes-256-gcm", key(), Buffer.from(ivB64, "base64"));
-  decipher.setAuthTag(Buffer.from(tagB64, "base64"));
-  return Buffer.concat([
-    decipher.update(Buffer.from(dataB64, "base64")),
-    decipher.final(),
-  ]).toString("utf8");
+  const iv = Buffer.from(ivB64, "base64");
+  const tag = Buffer.from(tagB64, "base64");
+  const data = Buffer.from(dataB64, "base64");
+  const open = (k: Buffer): string => {
+    const decipher = crypto.createDecipheriv("aes-256-gcm", k, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
+  };
+  try {
+    return open(key());
+  } catch (err) {
+    const fallback = fallbackKey();
+    if (!fallback) throw err;
+    try {
+      return open(fallback);
+    } catch {
+      throw err;
+    }
+  }
 }
 
 export function isEncryptedSecret(stored: string | null | undefined): boolean {
@@ -65,4 +100,10 @@ export function isEncryptedSecret(stored: string | null | undefined): boolean {
 /** Test hook: reset the cached key after env mutation. */
 export function __resetSecretVaultForTests(): void {
   cachedKey = null;
+  cachedFallbackKey = undefined;
+}
+
+/** True when a dedicated TOKEN_ENCRYPTION_KEY is set (never exposes the value). */
+export function tokenEncryptionKeyConfigured(): boolean {
+  return !!process.env.TOKEN_ENCRYPTION_KEY?.trim();
 }

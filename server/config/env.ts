@@ -193,6 +193,11 @@ export function validateEnv(options: { scope?: "server" | "migrate" } = {}): Env
       process.stderr.write(`\nProduction environment validation failed:\n\n${list}\n\n`);
       process.exit(1);
     }
+    if (!process.env.TOKEN_ENCRYPTION_KEY?.trim()) {
+      process.stderr.write(
+        "WARNING: TOKEN_ENCRYPTION_KEY is unset. The secret vault is encrypting integration and backup secrets with a key derived from SESSION_SECRET, so rotating SESSION_SECRET later would orphan them. Set a random 32+ character TOKEN_ENCRYPTION_KEY before customers connect integrations.\n"
+      );
+    }
     if (!process.env.AUTH_PUBLIC_URL?.trim()) {
       process.stderr.write(
         "WARNING: AUTH_PUBLIC_URL is unset. Auth links (verification, password reset) may use the wrong public origin.\n"

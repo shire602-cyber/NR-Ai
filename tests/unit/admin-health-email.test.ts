@@ -53,6 +53,22 @@ describe("health email provider status (T-072)", () => {
     expect(body.checks.emailBlockedNoProvider).toBe(3);
   });
 
+  it("reports whether TOKEN_ENCRYPTION_KEY is set, never the value", async () => {
+    state.viewer = { isAdmin: true };
+    const saved = process.env.TOKEN_ENCRYPTION_KEY;
+    try {
+      delete process.env.TOKEN_ENCRYPTION_KEY;
+      expect((await call()).checks.tokenEncryptionKeyConfigured).toBe(false);
+      process.env.TOKEN_ENCRYPTION_KEY = "z".repeat(40);
+      const body = await call();
+      expect(body.checks.tokenEncryptionKeyConfigured).toBe(true);
+      expect(JSON.stringify(body)).not.toContain("z".repeat(40));
+    } finally {
+      if (saved === undefined) delete process.env.TOKEN_ENCRYPTION_KEY;
+      else process.env.TOKEN_ENCRYPTION_KEY = saved;
+    }
+  });
+
   it("reports resend when RESEND_API_KEY is set", async () => {
     state.viewer = { isAdmin: true };
     process.env.RESEND_API_KEY = "re_test";
