@@ -6,7 +6,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import DocumentVault from "../../client/src/pages/DocumentVault";
 import { queryClient } from "../../client/src/lib/queryClient";
-import { loadLocale } from "../../client/src/lib/i18n";
+import { loadLocale, useI18n } from "../../client/src/lib/i18n";
 
 const toast = vi.hoisted(() => vi.fn());
 
@@ -161,5 +161,50 @@ describe("upload dialog", () => {
     await waitFor(() => expect(byId("vault-refresh-error")).not.toBeNull());
     expect(byId("button-upload-first-document")).toBeNull();
     expect(byId("button-upload-document")).not.toBeNull();
+  });
+});
+
+describe("upload refusals (T-240)", () => {
+  async function refuseUpload(locale: "en" | "ar") {
+    await loadLocale("ar");
+    await act(async () => useI18n.getState().setLocale(locale));
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? new Response(JSON.stringify({ code: "FILE_TOO_LARGE", message: "File too large" }), {
+            status: 413,
+            headers: { "content-type": "application/json" },
+          })
+        : new Response("[]", { headers: { "content-type": "application/json" } })
+    );
+    await openDialog();
+    await type(byId<HTMLInputElement>("input-document-name")!, "Licence");
+    const fileInput = byId<HTMLInputElement>("input-document-file")!;
+    Object.defineProperty(fileInput, "files", {
+      configurable: true,
+      value: [new File(["x"], "licence.pdf", { type: "application/pdf" })],
+    });
+    await act(async () => {
+      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await click(byId("button-confirm-upload")!);
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ variant: "destructive" }))
+    );
+    return toast.mock.calls.find(([arg]) => arg?.variant === "destructive")![0]
+      .description as string;
+  }
+
+  afterEach(async () => {
+    await act(async () => useI18n.getState().setLocale("en"));
+  });
+
+  it("shows Arabic copy with no English words for a 413 FILE_TOO_LARGE", async () => {
+    const description = await refuseUpload("ar");
+    expect(description).toMatch(/[؀-ۿ]/);
+    expect(description).not.toMatch(/[A-Za-z]{4,}/);
+  });
+
+  it("shows the English catalog sentence for a 413 FILE_TOO_LARGE", async () => {
+    expect(await refuseUpload("en")).toBe("This file is too large. Upload a file of 2 MB or less.");
   });
 });
