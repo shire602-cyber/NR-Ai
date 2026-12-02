@@ -8,7 +8,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { ApiError, apiRequest, queryClient } from "@/lib/queryClient";
-import { translateNow } from "@/lib/i18n";
+import { translateNow, useTranslation } from "@/lib/i18n";
+import { useConfirm } from "@/components/ConfirmDialog";
 import type {
   AcceptPartnerTermsBody,
   ConfirmEmaraTaxAppointmentBody,
@@ -57,6 +58,8 @@ const STATE_BADGE: Record<
  */
 export function EInvoicingPartnerCard({ companyId }: { companyId: string }) {
   const { toast } = useToast();
+  const { t } = useTranslation();
+  const { confirm: askConfirm, confirmDialog } = useConfirm();
   const [agreedReview, setAgreedReview] = useState<string | null>(null);
   const [appointedReview, setAppointedReview] = useState<string | null>(null);
   const queryKey = ["/api/companies", companyId, "einvoice/partner"];
@@ -242,11 +245,12 @@ export function EInvoicingPartnerCard({ companyId }: { companyId: string }) {
           <Button
             variant="outline"
             disabled={revoke.isPending}
-            onClick={() => {
+            onClick={async () => {
               if (
-                window.confirm(
-                  "Switch off e-invoicing? Invoices will not be sent until you set it up again."
-                )
+                await askConfirm({
+                  description: t["einvoicing.switchOffConfirm"],
+                  confirmLabel: t["einvoicing.switchOffAction"],
+                })
               )
                 revoke.mutate();
             }}
@@ -256,6 +260,7 @@ export function EInvoicingPartnerCard({ companyId }: { companyId: string }) {
           </Button>
         )}
       </CardContent>
+      {confirmDialog}
     </Card>
   );
 }
