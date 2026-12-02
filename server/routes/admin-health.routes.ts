@@ -16,6 +16,7 @@ import { createLogger } from "../config/logger";
 import { getPoolStats, pingDb, pool } from "../db";
 import { activeProviderName } from "../outbox/providers";
 import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
+import { countJobFailuresLast24h } from "../platform/job-registry";
 import { monitoringConfigured, monitoringDsnIgnored } from "../services/monitoring";
 import { ssoStatus } from "./auth.routes";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
@@ -394,6 +395,21 @@ export function createHealthHandler(environment: string) {
     } catch {
       blockedNoProvider = null;
     }
+    // Counts only (T-232). Dead and retrying are current row counts.
+    let emailDead: number | null = null;
+    let emailRetrying: number | null = null;
+    try {
+      const r = await pool.query(
+        `SELECT count(*) FILTER (WHERE status = 'dead')::int AS dead,
+                count(*) FILTER (WHERE status = 'retrying')::int AS retrying
+           FROM email_outbox`
+      );
+      emailDead = Number(r.rows[0]?.dead ?? 0);
+      emailRetrying = Number(r.rows[0]?.retrying ?? 0);
+    } catch {
+      emailDead = null;
+      emailRetrying = null;
+    }
     res.status(code).json({
       status,
       timestamp: new Date().toISOString(),
@@ -414,6 +430,10 @@ export function createHealthHandler(environment: string) {
         pool: getPoolStats(),
         emailProvider: activeProviderName() ?? "none",
         emailBlockedNoProvider: blockedNoProvider,
+        emailDead,
+        emailRetrying,
+        // In-memory per process (job state is not stored): failures in the last 24h since boot.
+        jobsFailed: countJobFailuresLast24h(),
         tokenEncryptionKeyConfigured: tokenEncryptionKeyConfigured(),
         errorTracking: monitoringConfigured() ? "configured" : "logs-only",
         errorTrackingNote: monitoringDsnIgnored()

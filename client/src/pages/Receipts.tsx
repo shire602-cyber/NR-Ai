@@ -1,4 +1,5 @@
 import { DatePicker } from "@/components/ui/date-picker";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { uaeToday } from "@shared/uae-date";
 import {
   useState,
@@ -437,6 +438,7 @@ function CompanyReceipts({
   saveBatch: ReturnType<typeof useReceiptQueue>[2];
 }) {
   const { t, locale } = useTranslation();
+  const { confirm, confirmDialog } = useConfirm();
   // Receipt-capture strings for the confidence/duplicate/TRN additions (en + ar).
   const tr = useCallback((en: string, ar: string) => (locale === "ar" ? ar : en), [locale]);
   const accountLabel = (a?: { nameEn: string; nameAr?: string | null }) =>
@@ -730,10 +732,8 @@ function CompanyReceipts({
     },
   });
 
-  const handleDeleteReceipt = (receipt: any) => {
-    if (
-      window.confirm("Are you sure you want to delete this expense? This action cannot be undone.")
-    ) {
+  const handleDeleteReceipt = async (receipt: any) => {
+    if (await confirm({ description: t["common.confirmDeleteExpense"] })) {
       deleteMutation.mutate(receipt.id);
     }
   };
@@ -3546,6 +3546,7 @@ function CompanyReceipts({
           </Form>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </div>
   );
 }

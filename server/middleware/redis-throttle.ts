@@ -381,6 +381,30 @@ export function configuredThrottleRedis(): ThrottleRedis | null {
   return null;
 }
 
+/**
+ * Readiness probe for the throttle store. Returns null when none is configured
+ * (dev/test), otherwise whether a PING answered within 3 seconds. The limiters
+ * fail closed when the store is down, so readiness must report it too.
+ */
+export async function pingThrottle(): Promise<boolean | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const client = configuredThrottleRedis();
+    if (!client) return null;
+    await Promise.race([
+      client.command("PING"),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), 3000);
+      }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Sorted-set scores use Redis time so Function clock skew cannot shorten a lockout.
 // Each script checks and updates a single bucket atomically.
 const PRUNE = `
