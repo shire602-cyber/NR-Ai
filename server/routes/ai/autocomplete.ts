@@ -3,12 +3,12 @@
 // middleware order) stay in ai.routes.ts.
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "../../services/ai/data-blocks";
 import type { Request, Response } from "express";
-import { aiErrorBody } from "../../services/ai/usage-meter";
 import { classifyOcrReceipt } from "../../services/receipt-autopilot.service";
-import { errorMessage, errorStatus, errorStatusCode } from "../../errors";
+
 import { resolveModel } from "../../services/ai/model-router";
 import { storage } from "../../storage";
-import { AiHandlerContext, log } from "./shared";
+import { errorMessage } from "../../errors";
+import { AiHandlerContext, ProviderCallTracker, log, sendAiError } from "./shared";
 
 /** GET /api/autocomplete/accounts */
 export const handleGetAutocompleteAccounts = async (req: Request, res: Response) => {
@@ -62,9 +62,7 @@ export const handleGetAutocompleteAccounts = async (req: Request, res: Response)
       }))
     );
   } catch (error: unknown) {
-    res
-      .status(errorStatus(error) || errorStatusCode(error) || 500)
-      .json({ message: errorMessage(error), ...aiErrorBody(error) });
+    sendAiError(res, error);
   }
 };
 
@@ -125,9 +123,7 @@ export const handleGetAutocompleteCustomers = async (req: Request, res: Response
       }))
     );
   } catch (error: unknown) {
-    res
-      .status(errorStatus(error) || errorStatusCode(error) || 500)
-      .json({ message: errorMessage(error), ...aiErrorBody(error) });
+    sendAiError(res, error);
   }
 };
 
@@ -194,9 +190,7 @@ export const handleGetAutocompleteMerchants = async (req: Request, res: Response
       }))
     );
   } catch (error: unknown) {
-    res
-      .status(errorStatus(error) || errorStatusCode(error) || 500)
-      .json({ message: errorMessage(error), ...aiErrorBody(error) });
+    sendAiError(res, error);
   }
 };
 
@@ -261,15 +255,14 @@ export const handleGetAutocompleteDescriptions = async (req: Request, res: Respo
       }))
     );
   } catch (error: unknown) {
-    res
-      .status(errorStatus(error) || errorStatusCode(error) || 500)
-      .json({ message: errorMessage(error), ...aiErrorBody(error) });
+    sendAiError(res, error);
   }
 };
 
 /** POST /api/ai/smart-suggest */
 export function handlePostAiSmartSuggest({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
+    const providerCall = new ProviderCallTracker();
     try {
       const { companyId, context, fieldType, currentValue: _currentValue } = req.body;
       const userId = req.user!.id;
@@ -371,12 +364,14 @@ ${wrapUserData("merchant", context.merchant, 200)}${context.category ? `\n${wrap
 
 Respond with just the account name, nothing else.`;
 
+          providerCall.begin();
           const response = await getAI(req, "categorize").chat.completions.create({
             model: resolveModel("categorize"),
             messages: [{ role: "user", content: prompt }],
             temperature: 0.3,
             max_tokens: 50,
           });
+          providerCall.end();
 
           const suggestedName = response.choices[0]?.message?.content?.trim();
           const matchedAccount = expenseAccounts.find(
@@ -418,12 +413,14 @@ ${wrapUserData("merchant", context.merchant, 200)}
 
 Respond with just the category name, nothing else.`;
 
+        providerCall.begin();
         const response = await getAI(req, "categorize").chat.completions.create({
           model: resolveModel("categorize"),
           messages: [{ role: "user", content: prompt }],
           temperature: 0.3,
           max_tokens: 30,
         });
+        providerCall.end();
 
         const suggestedCategory = response.choices[0]?.message?.content?.trim();
         if (
@@ -442,10 +439,7 @@ Respond with just the category name, nothing else.`;
       res.json({ suggestions });
     } catch (error: unknown) {
       log.error({ err: error }, "Smart suggest error");
-      res.status(errorStatus(error) || errorStatusCode(error) || 500).json({
-        message: errorMessage(error) || "Failed to generate suggestions",
-        ...aiErrorBody(error),
-      });
+      sendAiError(res, error, providerCall);
     }
   };
 }
