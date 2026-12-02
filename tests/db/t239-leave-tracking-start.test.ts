@@ -86,6 +86,25 @@ describe("T-239 leave tracking start", () => {
     expect(p.body.leaveEncashmentDays).toBe(2.5);
   });
 
+  it("before the tracking date nothing accrues: a 2026 settlement for a 2027-tracked employee is 0 days", async () => {
+    const e = await employee("2021-01-01", "2027-01-05T08:00:00", "2027-01-05");
+    const p = await t.as.post(`${base}/payroll/settlements/preview`, {
+      employeeId: e.id,
+      terminationDate: "2026-12-31",
+      reason: "Resignation",
+    });
+    expect(p.status, p.text).toBe(200);
+    expect(p.body.leaveEncashmentDays).toBe(0);
+  });
+
+  it("the sick entitlement keeps its full yearly grant in the tracking-start year", async () => {
+    const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
+    const r = await t.as.get(`/api/employees/${e.id}/leave-balances?asOf=2026-12-20`);
+    expect(r.status, r.text).toBe(200);
+    const sick = (r.body as Bal[]).find((b) => b.code === "sick")!;
+    expect(sick.balanceDays).toBe(15);
+  });
+
   it("a PATCH of the provision alone keeps the stored as-of and the carry", async () => {
     const e = await employee("2021-01-01", "2026-01-01T08:00:00", "2026-01-01");
     const before = await annual(e.id, "2027-01-20");

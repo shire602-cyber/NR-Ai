@@ -145,6 +145,8 @@ function accruedInYear(
 ): number {
   const year = Number(asOf.slice(0, 4));
   const yearStart = `${year}-01-01`;
+  // Nothing accrues before leave tracking began (T-239).
+  if (trackFrom && asOf < trackFrom) return 0;
   // Monthly accrual starts at the join date, or at the tracking-start date when leave
   // tracking began later in the year (T-239); both only matter inside their own year.
   let accrualStart = join && join > yearStart ? join : yearStart;
@@ -223,16 +225,16 @@ export async function leaveBalances(
        FROM leave_types WHERE company_id = $1 AND is_active = true ORDER BY code`,
     [companyId]
   );
-  // Leave tracking began no earlier than the join year, the year the employee was
-  // created in the system, or the year of the opening-gratuity as-of date. Leave that
-  // predates go-live is unknown to the system, so no carry is built from it: enter it
-  // as an explicit encashment on the final settlement instead.
   const joinYear = join ? Number(join.slice(0, 4)) : year;
   const openingAsOf = dayOf(emp.opening_as_of);
   // The tracking-start date is the latest of the join, created (Dubai day) and opening
-  // as-of dates. In the tracking-start year every accrual (carry and the in-year balance)
-  // runs only from that date: an employee added on 1 Dec has not earned the whole year in
-  // the system. Leave earned before go-live must be entered as an explicit encashment.
+  // as-of dates. Nothing accrues before it and the tracking-start year accrues only from
+  // it (carry and in-year balance alike), for types that accrue monthly or carry forward.
+  // Leave earned before go-live is unknown to the system: enter it as an explicit
+  // encashment on the final settlement. Entitlement-style types (annual method, no carry,
+  // e.g. sick) keep their full yearly grant.
+  const trackedType = (t: { accrual_method: string; carry_forward_max_days: unknown }): boolean =>
+    t.accrual_method === "monthly" || num(t.carry_forward_max_days) > 0;
   const createdDay = dayOf(emp.created_day);
   const trackingDate = [join, createdDay, openingAsOf].reduce<string | null>(
     (a, d) => (d && (!a || d > a) ? d : a),
@@ -297,7 +299,7 @@ export async function leaveBalances(
       entitlement,
       join,
       asOf,
-      year === trackingStart ? trackingDate : null
+      year <= trackingStart && trackedType(t) ? trackingDate : null
     );
     const carried = carriedIn(t);
     const takenDays = daysInYear(t.id, "approved", year);
