@@ -16,6 +16,7 @@ import {
 } from "../middleware/companyRolePolicy";
 import { strictBody } from "../http/strict-body";
 import { recordAudit } from "../services/audit.service";
+import { revokeApiKeysOfCreator, roleMayHoldApiKeys } from "../services/api-key-revocation";
 import { hashToken } from "../services/auth-tokens.service";
 import { hasEmailProvider, sendEmail } from "../services/email.service";
 import { getEnv } from "../config/env";
@@ -316,6 +317,17 @@ async function mutateTeamMember(req: Request, nextRole: CompanyRole | null) {
     const changed =
       nextRole === null ? await storage.deleteCompanyUser(companyId, memberId, tx) : !!updated;
     if (!changed) throw new DomainError("NOT_FOUND", 404, undefined, "Team member not found");
+    // T-252: keys created by a removed or demoted member stop working with them.
+    if (nextRole === null || !roleMayHoldApiKeys(nextRole)) {
+      await revokeApiKeysOfCreator({
+        companyId,
+        creatorId: member.userId,
+        actorId,
+        reason: nextRole === null ? "member_removed" : "member_demoted",
+        req,
+        tx,
+      });
+    }
     await recordAudit({
       userId: actorId,
       companyId,

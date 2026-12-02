@@ -19,6 +19,7 @@ import crypto from "node:crypto";
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { pq } from "../services/connectors/pq";
 import { createLogger } from "../config/logger";
+import { creatorMayHoldApiKey, revokeApiKeysOfCreator } from "../services/api-key-revocation";
 import { billingEnforced, companyEntitlement, refuseExpiredTrial } from "./featureGate";
 
 const log = createLogger("api-key-auth");
@@ -127,6 +128,7 @@ interface KeyRow {
   expires_at: Date | null;
   revoked_at: Date | null;
   rate_limit_per_minute: number;
+  created_by: string | null;
 }
 
 const apiKeyThrottle = new FixedWindowThrottle("api-key");
@@ -169,7 +171,7 @@ export const apiKeyAuth: RequestHandler = (req: Request, res: Response, next: Ne
     const hash = hashApiKey(secret.toLowerCase());
     const { rows } = await pq<KeyRow>(
       `SELECT id, company_id, name, key_hash, scopes, is_active, expires_at, revoked_at,
-              rate_limit_per_minute
+              rate_limit_per_minute, created_by
          FROM api_keys WHERE key_prefix = $1`,
       [prefix]
     );
@@ -179,6 +181,21 @@ export const apiKeyAuth: RequestHandler = (req: Request, res: Response, next: Ne
     }
     if (key.expires_at && new Date(key.expires_at).getTime() <= Date.now()) {
       return fail(res, 401, "API_KEY_EXPIRED", "This API key has expired");
+    }
+
+    // T-252: the key acts as its creator, so it works only while the creator is still a member
+    // of this company with a role that may create keys. Checked on every request (a direct
+    // membership delete or demotion has no hook), and the key is revoked when the check fails.
+    if (!(await creatorMayHoldApiKey(key.company_id, key.created_by))) {
+      if (key.created_by) {
+        await revokeApiKeysOfCreator({
+          companyId: key.company_id,
+          creatorId: key.created_by,
+          keyId: key.id,
+          reason: "creator_lost_access",
+        }).catch((err: unknown) => log.warn({ err, keyId: key.id }, "api key revoke failed"));
+      }
+      return fail(res, 401, "API_KEY_INVALID", "Invalid or revoked API key");
     }
 
     const retryAfter = await takeRateToken(key.id, key.rate_limit_per_minute);
