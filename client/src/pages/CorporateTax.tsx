@@ -86,6 +86,7 @@ import {
   FilePen,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api";
+import { failedDownloadMessage } from "@/lib/validation-messages";
 import { CtYearEndPanel } from "./corporateTax/CtYearEndPanel";
 
 const ctTr = (locale: string, en: string, ar: string) => (locale === "ar" ? ar : en);
@@ -279,7 +280,7 @@ export default function CorporateTax() {
   const downloadBlob = async (url: string, fallbackName: string) => {
     try {
       const response = await fetch(apiUrl(url), { credentials: "include" });
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
       const blob = await response.blob();
       const disposition = response.headers.get("Content-Disposition") ?? "";
       const filename = disposition.match(/filename="([^"]+)"/)?.[1] ?? fallbackName;
