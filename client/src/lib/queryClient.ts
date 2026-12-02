@@ -26,6 +26,8 @@ import {
   isOverridableSoftLock,
 } from "./period-lock-reason";
 
+import { askStepUp, isStepUpBody } from "./mfa-step-up";
+
 /** Error that carries the HTTP status code — used to decide retry behaviour. */
 export class ApiError extends Error {
   constructor(
@@ -287,12 +289,31 @@ async function requestWithHeaders(
     }
   }
 
+  // T-250: a sensitive route needs a fresh second-factor check: prompt once, replay once. The
+  // step-up may re-issue a Bearer token, so the replay reads the current auth headers.
+  if (res.status === 403 && (await isStepUpResponse(res)) && (await askStepUp())) {
+    const freshAuth = PORTAL_API_PREFIX.test(url) ? authHeaders : getAuthHeaders();
+    const stepUpHeaders = await prepareHeaders(async () =>
+      withExtra(await buildRequestHeaders(method, data, freshAuth))
+    );
+    throwIfOffline();
+    res = await send(stepUpHeaders);
+  }
+
   await throwIfResNotOk(
     res,
     PORTAL_API_PREFIX.test(url) ? new Headers(headers).get("X-Portal-Account") : undefined
   );
   options?.onResponseHeaders?.(res.headers);
   return parseResponseBody(res);
+}
+
+async function isStepUpResponse(res: Response): Promise<boolean> {
+  try {
+    return isStepUpBody(await res.clone().json());
+  } catch {
+    return false;
+  }
 }
 
 async function softLockBody(res: Response): Promise<Record<string, unknown> | undefined> {
@@ -355,7 +376,9 @@ export const getQueryFn: <T>(options: { on401: UnauthorizedBehavior }) => QueryF
  * its dialog and toasts straight away.
  */
 export function refreshAfterWrite(queryKey: readonly unknown[]): void {
-  void queryClient.cancelQueries({ queryKey }).then(() => queryClient.invalidateQueries({ queryKey }));
+  void queryClient
+    .cancelQueries({ queryKey })
+    .then(() => queryClient.invalidateQueries({ queryKey }));
 }
 
 // Don't retry client errors (4xx) — only retry network failures and 5xx
