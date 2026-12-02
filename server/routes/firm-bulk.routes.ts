@@ -59,6 +59,7 @@ import {
 } from "../services/ocr-provider-clients";
 import { AppError, DomainError, errorCode, errorMessage } from "../errors";
 import {
+  AiNotConfiguredError,
   assertAiQuota,
   publicAiError,
   recordAiUsage,
@@ -212,14 +213,16 @@ function bulkOcrCaptureId(image: Buffer): string {
 function validateBulkOcrMime(imageData: string): void {
   const dataUrlMatch = imageData.match(/^data:([^;]+);base64,/);
   if (!dataUrlMatch) {
-    throw Object.assign(
-      new Error("Image must be a data URL with MIME type (e.g. data:image/jpeg;base64,...)"),
-      { status: 400 }
-    );
+    throw new DomainError("BULK_OCR_INVALID_IMAGE", 400, undefined, "Image must be a data URL");
   }
   const declaredMime = dataUrlMatch[1].toLowerCase();
   if (!ALLOWED_OCR_MIME_TYPES.includes(declaredMime)) {
-    throw Object.assign(new Error(`Unsupported image MIME type: ${declaredMime}`), { status: 400 });
+    throw new DomainError(
+      "BULK_OCR_INVALID_IMAGE",
+      400,
+      { mime: declaredMime },
+      "Unsupported image MIME type"
+    );
   }
 }
 
@@ -245,7 +248,8 @@ async function runOCR(
   if (anthropic) {
     try {
       const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/s);
-      if (!match) throw new Error("Invalid image data URL");
+      if (!match)
+        throw new DomainError("BULK_OCR_INVALID_IMAGE", 400, undefined, "Invalid image data URL");
       const mediaType = match[1] as "image/jpeg" | "image/png" | "image/gif" | "image/webp";
       const base64Data = match[2];
       const response = await anthropic.messages.create(
@@ -311,7 +315,8 @@ async function runOCR(
         outputTokens: aiResponse?.usage?.completion_tokens,
       });
       const raw = aiResponse.choices[0]?.message?.content;
-      if (!raw) throw new Error("Empty OpenAI response");
+      if (!raw)
+        throw new DomainError("BULK_OCR_EMPTY_RESPONSE", 502, undefined, "Empty OCR response");
       rawText = raw;
     } catch (err) {
       signal.throwIfAborted();
@@ -320,6 +325,15 @@ async function runOCR(
   }
 
   if (!rawText) {
+    // A coded failure (bad image, empty response) is the caller's to see; provider text is not.
+    const coded = failures
+      .map((f) => f.error)
+      .find(
+        (e): e is DomainError =>
+          e instanceof DomainError &&
+          (e.code === "BULK_OCR_INVALID_IMAGE" || e.code === "BULK_OCR_EMPTY_RESPONSE")
+      );
+    if (coded) throw coded;
     throw new Error(
       failures.length ? formatProviderFailures(failures) : "No OCR API client available"
     );
@@ -389,9 +403,10 @@ router.post(
     });
     const { anthropic, openai } = createOcrClients();
     if (!anthropic && !openai) {
+      const notConfigured = publicAiError(new AiNotConfiguredError());
       return res
-        .status(503)
-        .json({ message: "OCR service unavailable — set ANTHROPIC_API_KEY or OPENAI_API_KEY" });
+        .status(notConfigured.status)
+        .json({ message: notConfigured.message, code: notConfigured.code });
     }
 
     const results: Array<{
@@ -463,7 +478,13 @@ router.post(
               signal
             )
           );
-          if (!saved.receipt) throw new Error("Unable to save bulk OCR receipt");
+          if (!saved.receipt)
+            throw new DomainError(
+              "BULK_OCR_SAVE_FAILED",
+              500,
+              undefined,
+              "Unable to save bulk OCR receipt"
+            );
           receipt = saved.receipt;
         }
         results.push({
@@ -495,10 +516,14 @@ router.post(
             filename: item.filename,
             success: false,
             error: errorMessage(err) || "OCR failed",
+            code: errorCode(err),
           });
           continue;
         }
-        log.error({ err, companyId: item.companyId }, "Bulk OCR item failed");
+        log.error(
+          { err: summarizeOcrProviderError(err), companyId: item.companyId },
+          "Bulk OCR item failed"
+        );
         const publicError = publicAiError(err);
         results.push({
           companyId: item.companyId,

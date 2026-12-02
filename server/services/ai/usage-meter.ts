@@ -78,10 +78,13 @@ export class AiQuotaExceededError extends Error {
   }
 }
 
+/** Provider-neutral text for an unconfigured AI feature: no env var or vendor names. */
+export const AI_NOT_CONFIGURED_MESSAGE = "The AI service is not available on this system.";
+
 export class AiNotConfiguredError extends Error {
   status = 503;
   code = "AI_NOT_CONFIGURED";
-  constructor(message = "AI service not configured — set OPENAI_API_KEY") {
+  constructor(message = AI_NOT_CONFIGURED_MESSAGE) {
     super(message);
     this.name = "AiNotConfiguredError";
   }
@@ -127,7 +130,7 @@ export function publicAiError(err: unknown, fallback?: string): PublicAiError {
     return {
       status: 503,
       code,
-      message: errorMessage(err) || "AI service not configured",
+      message: AI_NOT_CONFIGURED_MESSAGE,
     };
   }
   return {
