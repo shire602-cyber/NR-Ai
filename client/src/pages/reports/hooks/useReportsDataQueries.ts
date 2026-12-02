@@ -759,7 +759,11 @@ export function useReportsDataQueries({
     ActivityLogReportRow[]
   >({
     queryKey: ["/api/companies", selectedCompanyId, "activity-logs"],
-    queryFn: () => apiRequest("GET", `/api/companies/${selectedCompanyId}/activity-logs?limit=${ACTIVITY_LOG_REPORT_CAP}`),
+    queryFn: () =>
+      apiRequest(
+        "GET",
+        `/api/companies/${selectedCompanyId}/activity-logs?limit=${ACTIVITY_LOG_REPORT_CAP}`
+      ),
     ...reportQueryOptions,
     enabled: shouldLoadReportData("audit-trail"),
   });
