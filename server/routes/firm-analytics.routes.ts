@@ -126,10 +126,14 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       const clientCountRows = await db.select({ cnt: count() }).from(companies).where(whereClause);
       const clientCount = Number(clientCountRows[0]?.cnt ?? 0);
 
-      const totalRevenue = revenueByClient.reduce(
-        (acc: number, r: { totalRevenue: string | null }) => acc + Number(r.totalRevenue ?? 0),
-        0
-      );
+      // Total paid revenue over every accessible client. The top-10 list above is capped, so the
+      // average must not be built from it (T-228).
+      const totalRevenueRows = await db
+        .select({ rev: sum(serviceInvoices.total) })
+        .from(serviceInvoices)
+        .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
+        .where(and(eq(serviceInvoices.status, "paid"), whereClause));
+      const totalRevenue = Number(totalRevenueRows[0]?.rev ?? 0);
       const avgRevenuePerClient = clientCount > 0 ? totalRevenue / clientCount : 0;
 
       // Month-over-month growth
