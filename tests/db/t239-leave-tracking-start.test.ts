@@ -1,0 +1,78 @@
+/**
+ * T-239: the leave tracking-start year accrues from the tracking-start date, the
+ * created_at day is read in Dubai time, a later as-of wins, and a PATCH of the opening
+ * provision alone keeps the stored as-of (and so the carry).
+ */
+import { beforeAll, describe, expect, it } from "vitest";
+import { useHarness, type Tenant } from "./harness";
+
+const h = useHarness();
+let t: Tenant;
+let base: string;
+
+interface Bal {
+  code: string;
+  carriedInDays: number;
+  balanceDays: number;
+}
+
+async function employee(joinDate: string, createdUtc: string, asOf: string | null) {
+  const r = await t.as.post(`${base}/employees`, {
+    fullName: `E ${createdUtc} ${asOf}`,
+    nationality: "IN",
+    joinDate,
+    basicSalary: "9000.00",
+    openingGratuityProvision: "0.00",
+  });
+  expect(r.status, r.text).toBe(201);
+  await h.sql(
+    `UPDATE employees SET created_at = $2::timestamp, opening_gratuity_as_of = $3::date WHERE id = $1`,
+    [r.body.id, createdUtc, asOf]
+  );
+  return r.body as { id: string };
+}
+
+async function annual(employeeId: string, asOf: string): Promise<Bal> {
+  const r = await t.as.get(`/api/employees/${employeeId}/leave-balances?asOf=${asOf}`);
+  expect(r.status, r.text).toBe(200);
+  return (r.body as Bal[]).find((b) => b.code === "annual")!;
+}
+
+beforeAll(async () => {
+  t = await h.createTenant({ name: "T239" });
+  base = `/api/companies/${t.company.id}`;
+});
+
+describe("T-239 leave tracking start", () => {
+  it("created 2026-12-31T21:00 UTC is 2027 in Dubai: tracking starts 2027, 2026 carries nothing", async () => {
+    const e = await employee("2021-01-01", "2026-12-31T21:00:00", null);
+    // Tracking starts 2027-01-01 (Dubai), so nothing carries into 2027 ...
+    const b27 = await annual(e.id, "2027-01-20");
+    expect(b27.carriedInDays).toBe(0);
+    // ... and 2027 accrues in full (30, capped at 15) into 2028.
+    const b28 = await annual(e.id, "2028-01-20");
+    expect(b28.carriedInDays).toBe(15);
+  });
+
+  it("an as-of year later than the created year wins", async () => {
+    const e = await employee("2021-01-01", "2025-03-01T08:00:00", "2027-01-05");
+    const b = await annual(e.id, "2027-01-20");
+    expect(b.carriedInDays).toBe(0);
+    expect(b.balanceDays).toBe(2.5);
+  });
+
+  it("a PATCH of the provision alone keeps the stored as-of and the carry", async () => {
+    const e = await employee("2021-01-01", "2026-01-01T08:00:00", "2026-01-01");
+    const before = await annual(e.id, "2027-01-20");
+    expect(before.carriedInDays).toBe(15);
+    const r = await t.as.patch(`/api/employees/${e.id}`, { openingGratuityProvision: "0.00" });
+    expect(r.status, r.text).toBe(200);
+    const [row] = await h.sql<{ d: string }>(
+      `SELECT to_char(opening_gratuity_as_of, 'YYYY-MM-DD') AS d FROM employees WHERE id = $1`,
+      [e.id]
+    );
+    expect(row.d).toBe("2026-01-01");
+    const after = await annual(e.id, "2027-01-20");
+    expect(after.carriedInDays).toBe(15);
+  });
+});
