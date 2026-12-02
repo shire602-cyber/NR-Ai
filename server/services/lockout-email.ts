@@ -67,12 +67,19 @@ export function buildLockoutEmail(
   );
 }
 
-/** The user's language: the locale of their first company, else bilingual. */
+/**
+ * The user's language: "en" or "ar" only when every company of the user has that same locale
+ * (the company list is unordered and includes firm grants, so no single company decides);
+ * otherwise (mixed locales, no company, lookup failure) the bilingual layout.
+ */
 export async function lockoutEmailLanguage(userId: string): Promise<EmailLanguage> {
   try {
     const companies = await storage.getCompaniesByUserId(userId);
-    const locale = (companies[0] as { locale?: string } | undefined)?.locale;
-    if (locale === "ar" || locale === "en") return locale;
+    const locales = new Set(companies.map((c) => (c as { locale?: string }).locale));
+    if (locales.size === 1) {
+      const [locale] = locales;
+      if (locale === "ar" || locale === "en") return locale;
+    }
   } catch {
     // fall through to the bilingual layout
   }

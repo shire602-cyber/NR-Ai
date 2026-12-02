@@ -1622,12 +1622,14 @@ export function registerAuthRoutes(app: Express): void {
       }
       const verdict = await verifySecondFactor(req.user!.id, code);
       if (!verdict.ok) {
-        const after = await mfaLockout.recordFailure(key);
+        // A user without MFA has no codes to guess: no lockout budget, no "wrong codes" email.
+        const after =
+          verdict.code === "MFA_NOT_ENABLED" ? null : await mfaLockout.recordFailure(key);
         await auditSecurityEvent(req, "auth.mfa_challenge_failed", req.user!.id, {
           reason: verdict.code,
           stepUp: true,
         });
-        if (after.lockedNow) await onLockout(req, req.user!.email, req.user, after, "mfa");
+        if (after?.lockedNow) await onLockout(req, req.user!.email, req.user, after, "mfa");
         const status = verdict.code === "MFA_NOT_ENABLED" ? 409 : 400;
         return res.status(status).json({ message: "That code is not valid", code: verdict.code });
       }
