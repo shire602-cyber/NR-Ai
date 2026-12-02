@@ -59,6 +59,9 @@ const reportDeliverySettingsSchema = z
     message: "At least one setting must be provided",
   });
 
+// Retry takes no body; strictBody rejects any stray keys.
+const reportDeliveryRetrySchema = z.object({});
+
 const reportDeliveryRunsQuerySchema = z.object({
   subscriptionId: z.string().trim().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(50).optional(),
@@ -254,6 +257,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.patch(
     "/api/companies/:companyId/report-delivery/preferences/:persona",
     authMiddleware,
+    strictBody(reportDeliveryAutomationPreferenceSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user!.id;
       const { companyId, persona } = req.params;
@@ -267,7 +271,7 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
-      const body = reportDeliveryAutomationPreferenceSchema.parse(req.body);
+      const body = req.body as z.infer<typeof reportDeliveryAutomationPreferenceSchema>;
       const preference = await storage.upsertReportAutomationPreference({
         companyId,
         userId,
@@ -282,6 +286,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.patch(
     "/api/companies/:companyId/report-delivery/subscriptions/:subscriptionId/settings",
     authMiddleware,
+    strictBody(reportDeliverySettingsSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user!.id;
       const { companyId, subscriptionId } = req.params;
@@ -296,7 +301,7 @@ export function registerReportDeliveryRoutes(app: Express) {
         });
       }
 
-      const body = reportDeliverySettingsSchema.parse(req.body);
+      const body = req.body as z.infer<typeof reportDeliverySettingsSchema>;
       if (
         body.channel &&
         mentionsGoogleSheets(body.channel) &&
@@ -415,6 +420,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/report-delivery/runs/:runId/retry",
     authMiddleware,
+    strictBody(reportDeliveryRetrySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user!.id;
       const { companyId, runId } = req.params;
