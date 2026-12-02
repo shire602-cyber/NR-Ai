@@ -22,6 +22,8 @@
  */
 import { membershipInForceRaw } from "../firm/link-window";
 import { pool } from "../../db";
+import { toFils } from "../../../shared/money";
+import { isNonDepreciableCategory } from "../../../shared/validators/fixed-assets";
 import { createLogger } from "../../config/logger";
 import { todayIso } from "../../ledger/normalize";
 import { has, resolve } from "../../platform/service-registry";
@@ -82,9 +84,7 @@ async function recordRun(run: CompanyDepreciationRun): Promise<void> {
       run.companyId,
       MONTHLY_DEPRECIATION_JOB,
       run.status === "failed" ? "failed" : "ok",
-      run.status === "failed"
-        ? null
-        : { depreciated: run.posted, months: run.months, lockedMonth: run.lockedMonth ?? null },
+      { depreciated: run.posted, months: run.months, lockedMonth: run.lockedMonth ?? null },
       run.error ?? null
     );
   } catch (err) {
@@ -108,9 +108,30 @@ async function jobActor(companyId: string): Promise<string | null> {
 interface WindowRow {
   id: string;
   company_id: string;
+  category: string;
+  is_depreciable: boolean | null;
+  useful_life_years: number | null;
+  purchase_cost: string;
+  salvage_value: string | null;
+  revaluation_surplus: string | null;
+  impairment_loss: string | null;
+  accumulated_depreciation: string | null;
   last_idx: number | null;
   created_idx: number | null;
   purchase_idx: number;
+}
+
+/** Mirrors the skip rules of depreciateInTx / depreciationFor that do not depend on the month. */
+function canBeCharged(r: WindowRow): boolean {
+  if (r.is_depreciable === false || isNonDepreciableCategory(r.category)) return false;
+  if (!r.useful_life_years || r.useful_life_years <= 0) return false;
+  const f = (v: string | null) => toFils(v ?? "0");
+  const carrying =
+    f(r.purchase_cost) +
+    f(r.revaluation_surplus) -
+    f(r.accumulated_depreciation) -
+    f(r.impairment_loss);
+  return carrying - f(r.salvage_value) > 0;
 }
 
 /**
@@ -126,7 +147,9 @@ export async function runMonthlyDepreciation(
   const period = lastEndedMonth(today);
   const lastEndedIdx = monthIndex(period.year, period.month);
   const { rows } = await pool.query(
-    `SELECT fa.id, fa.company_id,
+    `SELECT fa.id, fa.company_id, fa.category, fa.is_depreciable, fa.useful_life_years,
+            fa.purchase_cost::text, fa.salvage_value::text, fa.revaluation_surplus::text,
+            fa.impairment_loss::text, fa.accumulated_depreciation::text,
             (SELECT MAX(ds.period_year * 12 + ds.period_month - 1) FROM depreciation_schedules ds
               WHERE ds.asset_id = fa.id)::int AS last_idx,
             (EXTRACT(YEAR FROM (fa.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Dubai') * 12
@@ -136,12 +159,20 @@ export async function runMonthlyDepreciation(
               AS purchase_idx
        FROM fixed_assets fa
       WHERE fa.status = 'active' AND fa.disposal_date IS NULL
+        AND (fa.capitalization_entry_id IS NOT NULL
+             OR (NOT COALESCE(fa.needs_capitalization_je, false) AND EXISTS (
+                  SELECT 1 FROM journal_entries je
+                   WHERE je.company_id = fa.company_id AND je.source IN ('system', 'fixed_asset')
+                     AND je.source_id::text = fa.id::text AND je.status = 'posted')))
         AND ($1::uuid[] IS NULL OR fa.company_id = ANY($1::uuid[]))
       ORDER BY fa.company_id, fa.created_at, fa.id`,
     [opts.companyIds ?? null]
   );
   const byCompany = new Map<string, Array<{ id: string; start: number }>>();
   for (const r of rows as WindowRow[]) {
+    // Skip what depreciateInTx would skip anyway (land, no life, fully depreciated), so such an
+    // asset's old window never makes the loop visit a month for nothing.
+    if (!canBeCharged(r)) continue;
     const list = byCompany.get(r.company_id) ?? [];
     list.push({
       id: r.id,
@@ -168,24 +199,31 @@ export async function runMonthlyDepreciation(
     }
     const run: CompanyDepreciationRun = { ...base, status: "nothing_due" };
     try {
+      // A locked month holds back only the assets whose window includes it (they stay blocked
+      // until an unlock, oldest-first being per asset); the others keep posting in later months.
+      const live = [...assets];
+      let held = 0;
       const first = Math.min(...assets.map((a) => a.start));
       for (let idx = first; idx <= lastEndedIdx; idx++) {
         const { year, month } = monthFromIndex(idx);
-        const ids = new Set(assets.filter((a) => a.start <= idx).map((a) => a.id));
-        if (!ids.size) continue;
+        const due = live.filter((a) => a.start <= idx);
+        if (!due.length) continue;
         const periodEnd = depreciationPeriodEnd(year, month);
         if (await isPeriodLocked(companyId, periodEnd)) {
-          log.info({ companyId, periodEnd }, "depreciation period locked; stopped here");
-          run.lockedMonth = periodEnd.slice(0, 7);
-          break;
+          log.info({ companyId, periodEnd }, "depreciation period locked; assets held back");
+          run.lockedMonth ??= periodEnd.slice(0, 7);
+          for (const a of due) live.splice(live.indexOf(a), 1);
+          held += due.length;
+          continue;
         }
+        const ids = new Set(due.map((a) => a.id));
         const results = await runDepreciation(companyId, year, month, actor, { assetIds: ids });
         const posted = results.filter((r) => !r.skipped).length;
         run.posted += posted;
         run.skipped += results.length - posted;
         if (posted) run.months.push(periodEnd.slice(0, 7));
       }
-      run.status = run.lockedMonth ? "period_locked" : run.posted ? "posted" : "nothing_due";
+      run.status = held ? "period_locked" : run.posted ? "posted" : "nothing_due";
     } catch (err) {
       // One company's failure (a lock taken mid-run, a missing account) never stops the others.
       log.error({ companyId, err: (err as Error).message }, "monthly depreciation failed");
