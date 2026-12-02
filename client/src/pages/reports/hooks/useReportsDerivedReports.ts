@@ -12,6 +12,7 @@ import {
   OverdueCustomerRow,
   PayrollStatusReportRow,
   amountInAed,
+  excludeClosingEntries,
   buildConsolidatedStatementsReport,
   buildDepreciationScheduleReport,
   expenseClaimAmount,
@@ -542,8 +543,10 @@ export function useReportsDerivedReports({
     return new Map(vendorBills.map((bill) => [bill.id, bill.vendor_name || "Unknown bill vendor"]));
   }, [vendorBills]);
   const reportExpenseJournalEntries = useMemo(() => {
-    return journalEntries.filter(
-      (entry) => entry.status === "posted" && journalEntryInDateRange(entry, dateRange)
+    return excludeClosingEntries(
+      journalEntries.filter(
+        (entry) => entry.status === "posted" && journalEntryInDateRange(entry, dateRange)
+      )
     );
   }, [dateRange, journalEntries]);
   const expenseVendorLabel = useCallback(

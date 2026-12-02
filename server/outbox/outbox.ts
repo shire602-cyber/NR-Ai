@@ -24,6 +24,7 @@ import {
   type EmailOutboxStatus,
 } from "../../shared/schema";
 import { createLogger } from "../config/logger";
+import { captureException } from "../services/monitoring";
 import { RETIRED_BANK_NOTIFICATION_PREFIX } from "../../shared/notification-copy";
 import { BANK_RECONCILIATION_COPY } from "../../shared/bank-reconciliation-copy";
 import { refreshQueuedNotificationEmail } from "../services/notification-email-copy";
@@ -396,6 +397,13 @@ async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
       .returning();
     await recordEvent(row.id, dead ? "dead" : "failed", message, transport.name);
     log.warn({ outboxId: row.id, attempts, dead, err: message }, "Email delivery failed");
+    // Counted once, when this attempt moved the row to dead. Only the kind is tagged: the error
+    // may embed the recipient, so captureException is given a bare Error with no message.
+    if (dead && failed) {
+      captureException(new Error("Email outbox row dead"), {
+        messageKind: row.category ?? "unknown",
+      });
+    }
     if (failed) return toResult(failed as EmailOutboxRow);
     const [settled] = await db.select().from(emailOutbox).where(eq(emailOutbox.id, row.id));
     return toResult(settled as EmailOutboxRow);

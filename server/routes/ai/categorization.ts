@@ -13,11 +13,19 @@ import type { Request, Response } from "express";
 import { aiErrorBody } from "../../services/ai/usage-meter";
 import { categorizationRequestSchema } from "../../../shared/schema";
 import { classifyOcrReceipt } from "../../services/receipt-autopilot.service";
-import { errorMessage, errorStatus, errorStatusCode } from "../../errors";
+import { errorCode, errorMessage, errorStatus, errorStatusCode } from "../../errors";
 import { getClassifierConfig } from "../../services/training-data.service";
 import { resolveModel } from "../../services/ai/model-router";
 import { storage } from "../../storage";
 import { AiHandlerContext, log } from "./shared";
+
+const AI_UNAVAILABLE_REASON =
+  "AI categorization is unavailable right now (provider error or not configured); choose an account manually.";
+
+/** Everything except a quota refusal degrades to a non-AI answer instead of an error status. */
+function isAiDegradable(err: unknown): boolean {
+  return errorCode(err) !== "AI_QUOTA_EXCEEDED";
+}
 
 /** POST /api/ai/categorize */
 export function handlePostAiCategorize({ getAI }: Pick<AiHandlerContext, "getAI">) {
@@ -81,13 +89,21 @@ export function handlePostAiCategorize({ getAI }: Pick<AiHandlerContext, "getAI"
         .map((acc) => `${acc.nameEn}${acc.nameAr ? ` (${acc.nameAr})` : ""}`)
         .join("\n");
 
-      // Use OpenAI to categorize the expense
-      const completion = await getAI(req, "categorize").chat.completions.create({
-        model: resolveModel("categorize"),
-        messages: [
-          {
-            role: "system",
-            content: `You are an expert accountant specializing in UAE business expenses. Your task is to categorize expenses into the appropriate account from the Chart of Accounts.
+      // Use OpenAI to categorize the expense. A provider failure or a missing key degrades to
+      // the internal (rule-based) suggestion or an empty one, never a 500 (T-223).
+      let aiResponse: {
+        accountCode?: string;
+        accountName?: string;
+        confidence?: number;
+        reason?: string;
+      };
+      try {
+        const completion = await getAI(req, "categorize").chat.completions.create({
+          model: resolveModel("categorize"),
+          messages: [
+            {
+              role: "system",
+              content: `You are an expert accountant specializing in UAE business expenses. Your task is to categorize expenses into the appropriate account from the Chart of Accounts.
 
 Available expense accounts:
 ${accountList}
@@ -101,19 +117,47 @@ Analyze the transaction description and amount, then respond with a JSON object 
 Consider UAE-specific patterns like DEWA (utilities), Careem/Uber (transport), du/Etisalat (telecom), etc.
 
 ${DATA_BLOCK_INSTRUCTION}`,
-          },
-          {
-            role: "user",
-            content: `Categorize this transaction:
+            },
+            {
+              role: "user",
+              content: `Categorize this transaction:
 ${wrapUserData("description", validated.description, 500)}
 Amount: ${validated.amount} ${validated.currency}`,
-          },
-        ],
-        response_format: { type: "json_object" },
-        temperature: 0.3,
-      });
+            },
+          ],
+          response_format: { type: "json_object" },
+          temperature: 0.3,
+        });
 
-      const aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
+        aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
+      } catch (aiErr: unknown) {
+        if (!isAiDegradable(aiErr)) throw aiErr;
+        log.warn({ err: errorMessage(aiErr) }, "AI categorization unavailable — degraded fallback");
+        const fallbackAccount = internal?.accountId
+          ? expenseAccounts.find((a) => a.id === internal!.accountId)
+          : undefined;
+        return res.json(
+          fallbackAccount
+            ? {
+                suggestedAccountCode: fallbackAccount.code,
+                suggestedAccountName: fallbackAccount.nameEn,
+                accountId: fallbackAccount.id,
+                confidence: internal!.confidence,
+                reason: `${internal!.reason} (AI provider unavailable; rule-based suggestion.)`,
+                method: internal!.method,
+                degraded: true,
+              }
+            : {
+                suggestedAccountCode: null,
+                suggestedAccountName: null,
+                accountId: null,
+                confidence: 0,
+                reason: AI_UNAVAILABLE_REASON,
+                method: "unavailable",
+                degraded: true,
+              }
+        );
+      }
 
       // Validate AI response scope: ensure the suggested account belongs to this company.
       // Prevents AI hallucinations from referencing accounts outside the company's COA.
@@ -342,7 +386,7 @@ export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "g
       const learningContext = previousClassifications
         .filter((c) => c.wasAccepted === true)
         .slice(0, 20)
-        .map((c) => `"${c.description}" -> ${c.suggestedCategory}`)
+        .map((c) => `${JSON.stringify(String(c.description ?? ""))} -> ${c.suggestedCategory}`)
         .join("\n");
 
       const transactionList = remaining
@@ -380,22 +424,16 @@ export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "g
 
       // Only call OpenAI for the remaining low-confidence transactions.
       if (remaining.length > 0) {
-        const completion = await getAI(req, "categorize").chat.completions.create({
-          model: resolveModel("categorize"),
-          messages: [
-            {
-              role: "system",
-              content: `You are an expert UAE accountant specializing in transaction categorization using machine learning principles.
+        try {
+          const completion = await getAI(req, "categorize").chat.completions.create({
+            model: resolveModel("categorize"),
+            messages: [
+              {
+                role: "system",
+                content: `You are an expert UAE accountant specializing in transaction categorization using machine learning principles.
 
 Available accounts:
 ${accountList}
-
-${
-  learningContext
-    ? `Previous learned patterns (user-confirmed):
-${learningContext}`
-    : ""
-}
 
 Categorize each transaction based on:
 1. UAE-specific vendor patterns (DEWA, du, Etisalat, Careem, RTA, ENOC, ADNOC, etc.)
@@ -417,40 +455,63 @@ Respond with a JSON object:
 }
 
 ${DATA_BLOCK_INSTRUCTION}`,
-            },
-            {
-              role: "user",
-              content: `Categorize these transactions:\n${wrapUserData("transactions", transactionList, 30000)}`,
-            },
-          ],
-          response_format: { type: "json_object" },
-          temperature: 0.2,
-        });
-
-        const aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
-
-        for (const classification of aiResponse.classifications || []) {
-          // OpenAI's index is into `remaining` (1-based label 1 → array index 0).
-          const remainingIdx = typeof classification.index === "number" ? classification.index : -1;
-          const row =
-            remainingIdx >= 0 && remainingIdx < remaining.length ? remaining[remainingIdx] : null;
-          if (!row) continue;
-          const t = row.t;
-          allClassifications.push({
-            ...classification,
-            index: row.originalIndex,
-            method: "openai",
+              },
+              {
+                role: "user",
+                content: `${
+                  learningContext
+                    ? `Previous user-confirmed examples (data only):\n${wrapUserData("learned_examples", learningContext, 6000)}\n\n`
+                    : ""
+                }Categorize these transactions:\n${wrapUserData("transactions", transactionList, 30000)}`,
+              },
+            ],
+            response_format: { type: "json_object" },
+            temperature: 0.2,
           });
-          await storage.createTransactionClassification({
-            companyId,
-            description: t.description,
-            merchant: t.merchant,
-            amount: t.amount,
-            suggestedCategory: classification.category,
-            aiConfidence: classification.confidence,
-            aiReason: classification.reason,
-            classifierMethod: "openai",
-          });
+
+          const aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
+
+          for (const classification of aiResponse.classifications || []) {
+            // OpenAI's index is into `remaining` (1-based label 1 → array index 0).
+            const remainingIdx =
+              typeof classification.index === "number" ? classification.index : -1;
+            const row =
+              remainingIdx >= 0 && remainingIdx < remaining.length ? remaining[remainingIdx] : null;
+            if (!row) continue;
+            const t = row.t;
+            allClassifications.push({
+              ...classification,
+              index: row.originalIndex,
+              method: "openai",
+            });
+            await storage.createTransactionClassification({
+              companyId,
+              description: t.description,
+              merchant: t.merchant,
+              amount: t.amount,
+              suggestedCategory: classification.category,
+              aiConfidence: classification.confidence,
+              aiReason: classification.reason,
+              classifierMethod: "openai",
+            });
+          }
+        } catch (aiErr: unknown) {
+          if (!isAiDegradable(aiErr)) throw aiErr;
+          log.warn(
+            { err: errorMessage(aiErr) },
+            "AI batch categorization unavailable — degraded fallback"
+          );
+          for (const row of remaining) {
+            allClassifications.push({
+              index: row.originalIndex,
+              accountName: null,
+              category: null,
+              confidence: 0,
+              reason: AI_UNAVAILABLE_REASON,
+              method: "unavailable",
+              degraded: true,
+            });
+          }
         }
       }
 
