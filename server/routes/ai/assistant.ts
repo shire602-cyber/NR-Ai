@@ -12,9 +12,9 @@ import {
 } from "../../services/ai/assistant-facts";
 import { segmentAnswer } from "../../services/ai/assistant-answer";
 import type { Request, Response } from "express";
-import { aiErrorBody } from "../../services/ai/usage-meter";
+import { aiErrorBody, publicAiError } from "../../services/ai/usage-meter";
 import { allowedClientModels, resolveModel } from "../../services/ai/model-router";
-import { errorCode, errorMessage, errorProperty, errorStatus, errorStatusCode } from "../../errors";
+import { errorMessage, errorStatus, errorStatusCode } from "../../errors";
 import { getEnv } from "../../config/env";
 import { storage } from "../../storage";
 import { z } from "zod";
@@ -314,17 +314,18 @@ ${DATA_BLOCK_INSTRUCTION}`;
           // Error occurred during streaming - headers already sent, must use SSE format
           log.error({ err: streamError }, "/api/ask streaming error");
 
-          // Send error as SSE message
-          const streamErrorMessage =
-            errorMessage(streamError) || "An error occurred while streaming the response";
+          // Send error as SSE message: fixed text only, the raw detail stays in the log above
+          const streamPublic = publicAiError(streamError);
+          const streamErrorMessage = streamPublic.message;
           res.write(
             `data: ${JSON.stringify({
               error: true,
-              code:
-                errorCode(streamError) === "AI_QUOTA_EXCEEDED" ? "AI_QUOTA_EXCEEDED" : undefined,
+              code: streamPublic.code,
               message: streamErrorMessage,
               done: true,
-            })}\n\n`
+            })}
+
+`
           );
           res.end();
 
@@ -415,11 +416,13 @@ ${DATA_BLOCK_INSTRUCTION}`;
       // If headers are committed, we cannot send JSON responses - must use SSE format
       if (isStreaming || res.headersSent) {
         // Headers already committed - send error as SSE message
-        const sseErrorMessage = errorMessage(error) || "Failed to process request";
+        const ssePublic = publicAiError(error);
+        const sseErrorMessage = ssePublic.message;
         try {
           res.write(
             `data: ${JSON.stringify({
               error: true,
+              code: ssePublic.code,
               message: sseErrorMessage,
               done: true,
             })}\n\n`
@@ -465,26 +468,12 @@ ${DATA_BLOCK_INSTRUCTION}`;
         });
       }
 
-      // Quota / not-configured errors carry stable codes.
-      const status = errorStatus(error);
-      if (errorCode(error) === "AI_QUOTA_EXCEEDED" || status === 503) {
-        return res
-          .status(status as number)
-          .json({ message: errorMessage(error), ...aiErrorBody(error) });
-      }
-
-      // Handle OpenAI API errors
-      if (status) {
-        const statusCode = status >= 400 && status < 600 ? status : 500;
-        return res.status(statusCode).json({
-          message: errorMessage(error) || "OpenAI API error",
-          error: errorMessage(errorProperty(error, "error")) || errorMessage(error),
-        });
-      }
-
-      res.status(errorStatus(error) || errorStatusCode(error) || 500).json({
-        message: errorMessage(error) || "Failed to process request",
-        ...aiErrorBody(error),
+      // Quota / not-configured keep their own status; any provider failure is a generic 502.
+      const publicError = publicAiError(error);
+      return res.status(publicError.status).json({
+        message: publicError.message,
+        code: publicError.code,
+        ...(publicError.code === "AI_QUOTA_EXCEEDED" ? { usage: publicError.usage } : {}),
       });
     }
   };

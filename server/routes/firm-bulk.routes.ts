@@ -58,7 +58,12 @@ import {
   summarizeOcrProviderError,
 } from "../services/ocr-provider-clients";
 import { AppError, DomainError, errorCode, errorMessage } from "../errors";
-import { assertAiQuota, recordAiUsage, type AiContext } from "../services/ai/usage-meter";
+import {
+  assertAiQuota,
+  publicAiError,
+  recordAiUsage,
+  type AiContext,
+} from "../services/ai/usage-meter";
 import { zPositiveFils } from "../../shared/validators/invoices";
 import { createInvoiceDraft } from "./invoices.routes";
 import { todayIso } from "../ledger/normalize";
@@ -482,11 +487,25 @@ router.post(
           });
           continue;
         }
+        // Our own validation errors are written for the caller; anything else (provider SDK text,
+        // database errors) is logged and replaced by a fixed message.
+        if (err instanceof AppError || err instanceof DomainError) {
+          results.push({
+            companyId: item.companyId,
+            filename: item.filename,
+            success: false,
+            error: errorMessage(err) || "OCR failed",
+          });
+          continue;
+        }
+        log.error({ err, companyId: item.companyId }, "Bulk OCR item failed");
+        const publicError = publicAiError(err);
         results.push({
           companyId: item.companyId,
           filename: item.filename,
           success: false,
-          error: errorMessage(err) || "OCR failed",
+          error: publicError.message,
+          code: publicError.code,
         });
       }
     }
