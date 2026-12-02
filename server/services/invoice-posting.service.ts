@@ -25,6 +25,7 @@ import { todayDubai } from "@shared/accounting-date";
 import { type JournalLineKey, journalLine, journalMemo } from "@shared/journal-memo";
 import Decimal from "decimal.js";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { parseEInvoiceTransaction } from "../../shared/validators/sales-documents";
 import { db } from "../db";
 import {
   accounts,
@@ -71,8 +72,15 @@ import {
   type SalesDocumentTotals,
 } from "./document-totals.service";
 import { invoiceMachine, settlementStatus } from "./invoice-state-machine";
-import { assertNoOutstandingEInvoiceHandoff } from "./einvoice/store";
+import {
+  assertNoOutstandingEInvoiceHandoff,
+  getEInvoiceDocument,
+  upsertEInvoiceDocument,
+} from "./einvoice/store";
+import { canEditEInvoiceTransaction } from "./einvoice/applicability";
 import { has, resolve } from "../platform/service-registry";
+import type { FxGetRate, RateResult } from "./fx";
+import { salesTaxPointSql } from "../tax/sales-tax-point";
 import { receivableSettlementPartsSql } from "../reporting/settlement";
 
 // W4-B inventory / COGS hooks (provided by server/services/inventory), and C2 the fixed-asset
@@ -743,7 +751,7 @@ export async function issueInvoice(
   companyId: string,
   userId: string,
   target: "sent" | "posted" = "sent"
-): Promise<{ invoice: Invoice; posted: boolean; alreadyIssued: boolean }> {
+): Promise<IssueResult> {
   const result = await withDocumentLock(invoiceId, LOCK_NS.INVOICE_POSTING, (tx) =>
     issueLocked(tx, invoiceId, companyId, userId, target)
   );
@@ -774,9 +782,136 @@ export async function issueInvoiceInTx(
   companyId: string,
   userId: string,
   target: "sent" | "posted" = "sent"
-): Promise<{ invoice: Invoice; posted: boolean; alreadyIssued: boolean }> {
+): Promise<IssueResult> {
   await lockDocumentInTx(tx, invoiceId, LOCK_NS.INVOICE_POSTING);
   return issueLocked(tx, invoiceId, companyId, userId, target);
+}
+
+/** Sources that count as an official (Art 69) rate: the CBUAE or FTA table rows and the peg. */
+const OFFICIAL_RATE_SOURCES_AT_ISSUE: readonly string[] = ["cbuae", "fta", "peg"];
+
+/**
+ * UAE VAT Law Art 69: a foreign-currency supply is converted to AED at the CBUAE rate at the tax
+ * point. At issue (the last moment the draft rate can change) an AED-base sale or debit note
+ * therefore takes the official system rate at the tax point as its booked rate, so the journal,
+ * VAT 201 and the e-invoice XML all use it. A company's own manual rate row never overrides it.
+ * With no official rate, or one older than the proximity window, the draft's typed rate stands
+ * (the usual NO_EXCHANGE_RATE check in postRevenueInTx still refuses a non-positive one).
+ * Runs under the invoice document lock in the issue transaction; replays never reach it.
+ */
+export interface IssueResult {
+  invoice: Invoice;
+  posted: boolean;
+  alreadyIssued: boolean;
+  /** Set when issue replaced the draft's typed rate with the official tax-point rate. */
+  rateOverride?: IssueRateOverride | null;
+}
+
+const SENT_EINVOICE_STATUSES: ReadonlySet<string> = new Set([
+  "queued",
+  "submitted",
+  "accepted",
+  "cleared",
+  "reported",
+]);
+
+export interface IssueRateOverride {
+  from: number;
+  to: number;
+  source: string;
+  rateDate: string;
+}
+
+async function applyTaxPointRateAtIssue(
+  tx: LedgerTx,
+  inv: Invoice
+): Promise<IssueRateOverride | null> {
+  if (inv.invoiceType === "credit_note") return null;
+  const baseCurrency = await loadBaseCurrency(inv.companyId, tx);
+  const currency = documentCurrency(inv.currency, baseCurrency);
+  if (baseCurrency !== "AED" || currency === "AED") return null;
+  const [point] = await tx
+    .select({ taxPoint: sql<string>`(${sql.raw(salesTaxPointSql("invoices"))})::text` })
+    .from(invoices)
+    .where(and(eq(invoices.companyId, inv.companyId), eq(invoices.id, inv.id)));
+  if (!point?.taxPoint) return null;
+  let official: RateResult;
+  try {
+    official = await resolve<FxGetRate>("fx.getRate")(
+      inv.companyId,
+      currency,
+      "AED",
+      point.taxPoint,
+      {
+        tx,
+        officialOnly: true,
+      }
+    );
+  } catch (err) {
+    if (err instanceof DomainError && err.code === "NO_EXCHANGE_RATE") return null;
+    throw err;
+  }
+  if (official.stale || official.scope !== "system") return null;
+  if (!OFFICIAL_RATE_SOURCES_AT_ISSUE.includes(official.source)) return null;
+  if (Number(official.rateText) === Number(inv.exchangeRate)) return null;
+  // Defence in depth: a document that already went to the provider must never have its XML cleared
+  // under it. Drafts cannot reach these states today; this refuses (rolling the issue back) if a
+  // future path lets them.
+  const einvoiceDoc = await getEInvoiceDocument(inv.companyId, inv.id, tx);
+  if (
+    SENT_EINVOICE_STATUSES.has(inv.einvoiceStatus ?? "") ||
+    einvoiceDoc?.providerMessageId ||
+    (einvoiceDoc?.attempts ?? 0) > 0
+  ) {
+    throw new DomainError(
+      "EINVOICE_ALREADY_SUBMITTED",
+      409,
+      { invoiceId: inv.id, einvoiceStatus: inv.einvoiceStatus ?? null },
+      "This invoice's e-invoice was already submitted; the rate at issue cannot change its XML"
+    );
+  }
+  const totalFils = toFils(inv.total, { rounding: "halfUp" });
+  await tx
+    .update(invoices)
+    .set({
+      exchangeRate: Number(official.rateText),
+      baseCurrencyAmount: Number(fromFils(mulRate(totalFils, official.rateText))),
+    })
+    .where(and(eq(invoices.companyId, inv.companyId), eq(invoices.id, inv.id)));
+  // A draft may already hold generated e-invoice XML at the typed rate. It is stale now: clear it
+  // (same fields and document reset as the cash-sale buyer remediation) so it is regenerated at
+  // the booked rate, and so a credit note never reuses it as the original's recorded rate.
+  if (
+    inv.einvoiceXml ||
+    inv.einvoiceHash ||
+    (inv.einvoiceStatus ?? "not_generated") !== "not_generated"
+  ) {
+    await tx
+      .update(invoices)
+      .set({ einvoiceXml: null, einvoiceHash: null, einvoiceStatus: "not_generated" })
+      .where(and(eq(invoices.companyId, inv.companyId), eq(invoices.id, inv.id)));
+    if (einvoiceDoc) {
+      await upsertEInvoiceDocument(
+        inv.companyId,
+        inv.id,
+        {
+          xmlHash: null,
+          validation: null,
+          validatedAt: null,
+          deliveryStatus: null,
+          reportingStatus: null,
+          reportBy: null,
+        },
+        tx
+      );
+    }
+  }
+  return {
+    from: Number(inv.exchangeRate),
+    to: Number(official.rateText),
+    source: official.source,
+    rateDate: official.date,
+  };
 }
 
 async function issueLocked(
@@ -785,7 +920,7 @@ async function issueLocked(
   companyId: string,
   userId: string,
   target: "sent" | "posted"
-): Promise<{ invoice: Invoice; posted: boolean; alreadyIssued: boolean }> {
+): Promise<IssueResult> {
   {
     const inv = await lockInvoice(tx, invoiceId, companyId);
     if (inv.status !== "draft") {
@@ -801,6 +936,7 @@ async function issueLocked(
       );
     }
     await assertSupplierTrnForTaxInvoice(tx, inv);
+    const rateOverride = await applyTaxPointRateAtIssue(tx, inv);
     const row = await transitionRow<Invoice>(
       tx,
       invoices,
@@ -814,7 +950,7 @@ async function issueLocked(
     const posted = (await hasPostedRevenue(tx, companyId, invoiceId))
       ? false
       : await postRevenueInTx(tx, row, userId);
-    return { invoice: row, posted, alreadyIssued: false };
+    return { invoice: row, posted, alreadyIssued: false, rateOverride };
   }
 }
 
@@ -2008,6 +2144,7 @@ export async function insertCreditNoteDocument(
       source: header.source,
       reverseCharge: original.reverseCharge,
       placeOfSupplyEmirate: original.placeOfSupplyEmirate,
+      einvoiceTransaction: parseEInvoiceTransaction(original.einvoiceTransaction),
       notes: args.reason ?? null,
       restock: args.restock ?? null,
     })
@@ -2185,6 +2322,46 @@ async function remainingCreditLines(tx: LedgerTx, original: Invoice, originalLin
   return { lines, subtotalFils, vatFils };
 }
 
+/**
+ * T-236: a draft credit note copied the original's e-invoice transaction details when it was
+ * created. If the user set them on the original afterwards, the note holds nothing (null), so at
+ * issue it takes the original's current value. There is no override marker, so a note that
+ * already holds a value is never overwritten (it is either the copy or a deliberate PUT). A
+ * changed value drops the stored XML and its hash, as the PUT route does. Nothing already handed
+ * to a provider is touched (canEditEInvoiceTransaction).
+ */
+async function refreshDraftNoteTransaction(tx: LedgerTx, original: Invoice, note: Invoice) {
+  if (parseEInvoiceTransaction(note.einvoiceTransaction)) return;
+  const current = parseEInvoiceTransaction(original.einvoiceTransaction);
+  if (!current) return;
+  const doc = await getEInvoiceDocument(note.companyId, note.id, tx);
+  if (!canEditEInvoiceTransaction(note, doc)) return;
+  await tx
+    .update(invoices)
+    .set({
+      einvoiceTransaction: current,
+      einvoiceXml: null,
+      einvoiceHash: null,
+      einvoiceStatus: "not_generated",
+    })
+    .where(and(eq(invoices.companyId, note.companyId), eq(invoices.id, note.id)));
+  if (doc) {
+    await upsertEInvoiceDocument(
+      note.companyId,
+      note.id,
+      {
+        xmlHash: null,
+        validation: null,
+        validatedAt: null,
+        deliveryStatus: null,
+        reportingStatus: null,
+        reportBy: null,
+      },
+      tx
+    );
+  }
+}
+
 /** Issue a draft credit note: post its mirrored entry and move it to sent. */
 async function issueCreditNoteLocked(
   tx: LedgerTx,
@@ -2235,6 +2412,8 @@ async function issueCreditNoteLocked(
     await creditTaxBalances(tx, original, originalLines, { document: creditNote, lines: cnLines });
   }
   const effectiveMode = cnTotalFils === remaining ? "remaining" : mode;
+
+  await refreshDraftNoteTransaction(tx, original, creditNote);
 
   const issued = await transitionRow<Invoice>(
     tx,

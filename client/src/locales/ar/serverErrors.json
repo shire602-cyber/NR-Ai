@@ -22,6 +22,7 @@
   "serverErrors.ACTOR_REQUIRED": "سجّل الدخول مرة أخرى للمتابعة؛ يجب تسجيل هذا الإجراء باسم مستخدم.",
   "serverErrors.ADMIN_REQUIRED": "هذه المنطقة لمسؤولي المنصة فقط.",
   "serverErrors.AI_ACCOUNT_NOT_IN_COA": "اقترح المساعد حسابًا غير موجود في دليل حساباتك. اختر الحساب بنفسك.",
+  "serverErrors.AI_PROVIDER_UNAVAILABLE": "خدمة الذكاء الاصطناعي غير متاحة مؤقتًا. حاول مرة أخرى بعد قليل.",
   "serverErrors.AI_QUESTION_REQUIRED": "اكتب سؤالًا لتطرحه على المساعد.",
   "serverErrors.ALERT_NOT_FOUND": "تعذّر العثور على هذا التنبيه. ربما تمت معالجته بالفعل.",
   "serverErrors.ALLOCATION_EXCEEDS_BALANCE": "المبلغ المطبّق على إحدى الفواتير أكبر من رصيدها المفتوح. خفّضه.",
@@ -260,7 +261,11 @@
   "serverErrors.EINVOICE_TERMS_VERSION_MISMATCH": "تغيّرت شروط الشريك أثناء قراءتها. أعد التحميل وراجع الشروط الجديدة.",
   "serverErrors.EINVOICE_TIN_MISSING": "أدخل رقم التعريف الضريبي للشركة المكوّن من ١٠ أرقام أو رقم التسجيل الضريبي الإماراتي المكوّن من ١٥ رقمًا في إعدادات الشركة أولًا.",
   "serverErrors.EINVOICE_BUYER_ENDPOINT_MISMATCH": "يجب أن يطابق عنوان المشتري على شبكة Peppol بالمخطط 0235 أول 10 أرقام من رقم تسجيله الضريبي.",
+  "serverErrors.EINVOICE_BUYER_IDENTIFIER_REQUIRED": "يحتاج المشتري في الدولة بدون رقم تسجيل ضريبي إلى معرّف مشترٍ (الرخصة التجارية أو رقم تسجيل قانوني آخر) لاستخدام العنوان المحدد مسبقًا 9900000098.",
+  "serverErrors.EINVOICE_REVERSE_CHARGE_BUYER_TRN_REQUIRED": "تتطلب فاتورة الاحتساب العكسي رقم التسجيل الضريبي للمشتري. العنوان المحدد مسبقًا 9900000098 مخصص للمشتري بدون رقم تسجيل ضريبي فقط.",
+  "serverErrors.EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED": "يحتاج التصدير إلى الشارع والمدينة والولاية أو المنطقة للمشتري كعنوان للتسليم.",
   "serverErrors.EINVOICE_BUYER_CHANGE_UNAVAILABLE": "يمكن تغيير بيانات المشتري في الفاتورة الإلكترونية لعملية بيع نقدي مدفوعة فقط، وقبل أي محاولة لإرسال الفاتورة.",
+  "serverErrors.EINVOICE_TRANSACTION_CHANGE_UNAVAILABLE": "يمكن تغيير بيانات المنطقة الحرة أو الوكيل المُفصَح عنه قبل وضع الفاتورة الإلكترونية في قائمة الإرسال أو إرسالها فقط.",
   "serverErrors.EINVOICE_INBOUND_SOURCE_CONFLICT": "يتطابق المورد ورقم المستند الوارد مع مستند مستلَم سابقًا، لكن محتوى ملف XML مختلف.",
   "serverErrors.EINVOICE_PAYMENT_CARD_TYPE_REQUIRED": "راجع سجل الدفع واستخدم نوع البطاقة المؤكّد للفوترة الإلكترونية، سواء كانت بطاقة ائتمان أو بطاقة خصم.",
   "serverErrors.EINVOICE_SUPPLIER_ENDPOINT_MISMATCH": "عنوان الفوترة الإلكترونية للمورّد على الفاتورة لا يطابق رقمك الضريبي المسجّل.",
@@ -673,6 +678,7 @@
   "serverErrors.SETTLEMENT_NOT_FOUND": "تعذّر العثور على التسوية.",
   "serverErrors.SETTLEMENT_NOT_PAYABLE": "هذه التسوية مدفوعة بالفعل.",
   "serverErrors.SHEETS_EXPORT_INPUT_REQUIRED": "لا توجد بيانات لتصديرها إلى Google Sheets.",
+  "serverErrors.SHEETS_EXPORT_TOO_LARGE": "دفتر اليومية كبير جدًا بحيث لا يمكن تصديره إلى Google Sheets دفعة واحدة. استخدم تصدير Excel بدلًا من ذلك.",
   "serverErrors.SHEET_URL_REQUIRED": "الصق رابط جدول Google Sheets المراد الاستيراد منه.",
   "serverErrors.SIF_NOT_GENERATED": "أنشئ ملف SIF قبل تسجيل حالة نظام حماية الأجور.",
   "serverErrors.SIF_PREVALIDATION_FAILED": "لا يمكن إنشاء ملف SIF قبل إصلاح المشكلات المذكورة.",
@@ -1221,5 +1227,9 @@
   "serverErrors.PRACTICE_QUOTE_NOT_FOUND": "لم يتم العثور على طلب عرض السعر هذا.",
   "serverErrors.PRACTICE_QUOTE_STATE": "لا يمكن تنفيذ هذا الإجراء على طلب عرض السعر في حالته الحالية.",
   "serverErrors.PRACTICE_SALES_OWNER_INVALID": "اختر عضوًا نشطًا في الفريق كمسؤول عن المبيعات.",
-  "serverErrors.FIRM_NOT_FOUND": "لم يتم العثور على هذا المكتب."
+  "serverErrors.FIRM_NOT_FOUND": "لم يتم العثور على هذا المكتب.",
+  "serverErrors.EINVOICE_BENEFICIARY_REQUIRED": "يتطلب التوريد في المنطقة الحرة إدخال معرّف المستفيد.",
+  "serverErrors.EINVOICE_PRINCIPAL_REQUIRED": "تتطلب فاتورة الوكيل المعلن إدخال معرّف الأصيل.",
+  "serverErrors.EINVOICE_PRINCIPAL_INVALID": "يجب أن يكون معرّف الأصيل رقم تسجيل ضريبي من 15 رقمًا يبدأ بـ 1 وينتهي بـ 03.",
+  "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "يجب أن يختلف معرّف الأصيل عن رقم التسجيل الضريبي للبائع."
 }

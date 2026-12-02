@@ -57,7 +57,14 @@ import {
   formatProviderFailures,
   summarizeOcrProviderError,
 } from "../services/ocr-provider-clients";
-import { AppError, DomainError, errorMessage } from "../errors";
+import { AppError, DomainError, errorCode, errorMessage } from "../errors";
+import {
+  AiNotConfiguredError,
+  assertAiQuota,
+  publicAiError,
+  recordAiUsage,
+  type AiContext,
+} from "../services/ai/usage-meter";
 import { zPositiveFils } from "../../shared/validators/invoices";
 import { createInvoiceDraft } from "./invoices.routes";
 import { todayIso } from "../ledger/normalize";
@@ -206,22 +213,28 @@ function bulkOcrCaptureId(image: Buffer): string {
 function validateBulkOcrMime(imageData: string): void {
   const dataUrlMatch = imageData.match(/^data:([^;]+);base64,/);
   if (!dataUrlMatch) {
-    throw Object.assign(
-      new Error("Image must be a data URL with MIME type (e.g. data:image/jpeg;base64,...)"),
-      { status: 400 }
-    );
+    throw new DomainError("BULK_OCR_INVALID_IMAGE", 400, undefined, "Image must be a data URL");
   }
   const declaredMime = dataUrlMatch[1].toLowerCase();
   if (!ALLOWED_OCR_MIME_TYPES.includes(declaredMime)) {
-    throw Object.assign(new Error(`Unsupported image MIME type: ${declaredMime}`), { status: 400 });
+    throw new DomainError(
+      "BULK_OCR_INVALID_IMAGE",
+      400,
+      { mime: declaredMime },
+      "Unsupported image MIME type"
+    );
   }
 }
+
+const BULK_OCR_ANTHROPIC_MODEL = "claude-sonnet-4-6";
+const BULK_OCR_OPENAI_MODEL = "gpt-4o";
 
 async function runOCR(
   dataUrl: string,
   anthropic: Anthropic | null,
   openai: OpenAI | null,
-  signal: AbortSignal
+  signal: AbortSignal,
+  ctx: AiContext
 ): Promise<{
   merchant: string;
   date: string;
@@ -235,12 +248,13 @@ async function runOCR(
   if (anthropic) {
     try {
       const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/s);
-      if (!match) throw new Error("Invalid image data URL");
+      if (!match)
+        throw new DomainError("BULK_OCR_INVALID_IMAGE", 400, undefined, "Invalid image data URL");
       const mediaType = match[1] as "image/jpeg" | "image/png" | "image/gif" | "image/webp";
       const base64Data = match[2];
       const response = await anthropic.messages.create(
         {
-          model: "claude-sonnet-4-6",
+          model: BULK_OCR_ANTHROPIC_MODEL,
           max_tokens: 1000,
           messages: [
             {
@@ -257,6 +271,10 @@ async function runOCR(
         },
         { signal }
       );
+      await recordAiUsage(ctx, "anthropic", BULK_OCR_ANTHROPIC_MODEL, {
+        inputTokens: response?.usage?.input_tokens,
+        outputTokens: response?.usage?.output_tokens,
+      });
       const block = response.content[0];
       if (block.type !== "text") throw new Error("Unexpected Anthropic response type");
       rawText = block.text;
@@ -277,7 +295,7 @@ async function runOCR(
     try {
       const aiResponse = await openai.chat.completions.create(
         {
-          model: "gpt-4o",
+          model: BULK_OCR_OPENAI_MODEL,
           messages: [
             {
               role: "user",
@@ -292,8 +310,13 @@ async function runOCR(
         },
         { signal }
       );
+      await recordAiUsage(ctx, "openai", BULK_OCR_OPENAI_MODEL, {
+        inputTokens: aiResponse?.usage?.prompt_tokens,
+        outputTokens: aiResponse?.usage?.completion_tokens,
+      });
       const raw = aiResponse.choices[0]?.message?.content;
-      if (!raw) throw new Error("Empty OpenAI response");
+      if (!raw)
+        throw new DomainError("BULK_OCR_EMPTY_RESPONSE", 502, undefined, "Empty OCR response");
       rawText = raw;
     } catch (err) {
       signal.throwIfAborted();
@@ -302,6 +325,15 @@ async function runOCR(
   }
 
   if (!rawText) {
+    // A coded failure (bad image, empty response) is the caller's to see; provider text is not.
+    const coded = failures
+      .map((f) => f.error)
+      .find(
+        (e): e is DomainError =>
+          e instanceof DomainError &&
+          (e.code === "BULK_OCR_INVALID_IMAGE" || e.code === "BULK_OCR_EMPTY_RESPONSE")
+      );
+    if (coded) throw coded;
     throw new Error(
       failures.length ? formatProviderFailures(failures) : "No OCR API client available"
     );
@@ -371,9 +403,10 @@ router.post(
     });
     const { anthropic, openai } = createOcrClients();
     if (!anthropic && !openai) {
+      const notConfigured = publicAiError(new AiNotConfiguredError());
       return res
-        .status(503)
-        .json({ message: "OCR service unavailable — set ANTHROPIC_API_KEY or OPENAI_API_KEY" });
+        .status(notConfigured.status)
+        .json({ message: notConfigured.message, code: notConfigured.code });
     }
 
     const results: Array<{
@@ -382,6 +415,8 @@ router.post(
       success: boolean;
       receiptId?: string;
       error?: string;
+      code?: string;
+      status?: number;
     }> = [];
 
     for (const item of uploads) {
@@ -390,7 +425,13 @@ router.post(
         validateBulkOcrMime(item.imageData);
         let receipt = await waitForStep(storage.getCapturedReceipt(item.companyId, item.captureId));
         if (!receipt) {
-          const extracted = await waitForStep(runOCR(item.imageData, anthropic, openai, signal));
+          // Monthly AI cap: checked per company before each uncached provider call. A duplicate
+          // upload (cache hit above) never reaches here, so it stays free.
+          await waitForStep(assertAiQuota(item.companyId));
+          const ocrCtx: AiContext = { companyId: item.companyId, userId, task: "ocr" };
+          const extracted = await waitForStep(
+            runOCR(item.imageData, anthropic, openai, signal, ocrCtx)
+          );
           const receiptDate = extracted.date ? new Date(extracted.date) : new Date();
           // Resolve the company's own rate (fx.getRate via resolveReceiptRate). No rate: store base
           // 0 with a NULL source so the receipt reads as "rate never resolved", never its face value.
@@ -437,7 +478,13 @@ router.post(
               signal
             )
           );
-          if (!saved.receipt) throw new Error("Unable to save bulk OCR receipt");
+          if (!saved.receipt)
+            throw new DomainError(
+              "BULK_OCR_SAVE_FAILED",
+              500,
+              undefined,
+              "Unable to save bulk OCR receipt"
+            );
           receipt = saved.receipt;
         }
         results.push({
@@ -450,11 +497,40 @@ router.post(
         if (signal.aborted) {
           return res.status(504).json({ ...ocrTimeoutBody, results });
         }
+        if (errorCode(err) === "AI_QUOTA_EXCEEDED") {
+          results.push({
+            companyId: item.companyId,
+            filename: item.filename,
+            success: false,
+            error: errorMessage(err) || "Monthly AI usage limit reached for this company",
+            code: "AI_QUOTA_EXCEEDED",
+            status: 429,
+          });
+          continue;
+        }
+        // Our own validation errors are written for the caller; anything else (provider SDK text,
+        // database errors) is logged and replaced by a fixed message.
+        if (err instanceof AppError || err instanceof DomainError) {
+          results.push({
+            companyId: item.companyId,
+            filename: item.filename,
+            success: false,
+            error: errorMessage(err) || "OCR failed",
+            code: errorCode(err),
+          });
+          continue;
+        }
+        log.error(
+          { err: summarizeOcrProviderError(err), companyId: item.companyId },
+          "Bulk OCR item failed"
+        );
+        const publicError = publicAiError(err);
         results.push({
           companyId: item.companyId,
           filename: item.filename,
           success: false,
-          error: errorMessage(err) || "OCR failed",
+          error: publicError.message,
+          code: publicError.code,
         });
       }
     }

@@ -23,6 +23,7 @@ import {
   type Invoice,
   type InvoiceLine,
 } from "../../../shared/schema";
+import { parseEInvoiceTransaction } from "../../../shared/validators/sales-documents";
 import type { EInvoiceContext } from "../einvoice-submit.service";
 import {
   countryCode,
@@ -117,12 +118,23 @@ export async function loadEInvoiceContext(
   const lineExtras = await loadLineExtras(company.id, lines, conn);
   const cashSalePayment = await loadCashSalePayment(invoice, company, conn);
   const tax = await loadTaxExchangeRate(invoice, company, original, conn);
+  const transaction = parseEInvoiceTransaction(invoice.einvoiceTransaction);
   return {
     customer,
     originalInvoice,
     ...(lineExtras ? { lineExtras } : {}),
     options: {
       ...cashSalePayment,
+      ...(transaction
+        ? {
+            transactionFlags: {
+              ...(transaction.freeTradeZone ? { freeTradeZone: true } : {}),
+              ...(transaction.disclosedAgent ? { disclosedAgent: true } : {}),
+            },
+            ...(transaction.beneficiaryId ? { beneficiaryId: transaction.beneficiaryId } : {}),
+            ...(transaction.principalId ? { principalId: transaction.principalId } : {}),
+          }
+        : {}),
       taxExchangeRate: tax.rate,
       ...(tax.source ? { taxExchangeRateSource: tax.source } : {}),
     },
@@ -175,15 +187,19 @@ function recordedExportRate(xml: string | null, currency: string): string | null
 /**
  * The document-to-AED rate for the PINT AE tax exchange rate, and where it came from.
  *
- * - A sale uses the rate at its own sales tax point, never the ledger journal rate.
+ * - On an AED-base company a sale or debit note uses the invoice row's frozen booked rate
+ *   (`booked`), the same rate posting and VAT 201 use, so the XML AED VAT equals the GL. No rate
+ *   lookup happens at generation time.
  * - A credit note linked to an original of the same currency reuses the rate its ORIGINAL
  *   actually exported (`original_xml`: cac:TaxExchangeRate in the original's persisted XML), so a
  *   full credit exports exactly the VAT the sale exported even if the rate table changed since.
- *   Only when no usable recorded rate exists is the original's own tax point resolved again
- *   (`original_supply`). The credit's own date and journal rate are never used.
- * - With no rate-table entry the row's stored positive manual rate is used (`stored_manual`): on
- *   an AED ledger it is document-to-AED; on another ledger it is document-to-base and is only used
- *   together with a valid tax-point base-to-AED bridge.
+ *   Only when no recorded rate exists is the original's booked rate used (`original_booked`) on an
+ *   AED-base company. The credit's own date and journal rate are never used.
+ * - A non-AED-base company still resolves the rate at the sales tax point (`tax_point`, or
+ *   `original_supply` for a linked credit).
+ * - On a non-AED ledger with no tax-point document-to-base entry, the row's stored positive rate
+ *   (document-to-base, `stored_manual`) is used only together with a valid tax-point base-to-AED
+ *   bridge. An AED-base company never reaches this branch: it uses the booked rate above.
  *
  * Preflight, generation and enqueue all load this through loadEInvoiceContext, so they agree.
  */
@@ -206,6 +222,17 @@ async function loadTaxExchangeRate(
   if (linked) {
     const recorded = recordedExportRate(linked.einvoiceXml, currency);
     if (recorded) return { rate: recorded, source: "original_xml" };
+  }
+  if (baseCurrency === "AED") {
+    // The booked rate frozen on the row is the one posting and VAT 201 use: no lookup here.
+    if (linked) {
+      const booked = positiveRate(linked.exchangeRate);
+      return booked ? { rate: booked, source: "original_booked" } : { rate: null };
+    }
+    if (invoice.invoiceType !== "credit_note") {
+      const booked = positiveRate(invoice.exchangeRate);
+      return booked ? { rate: booked, source: "booked" } : { rate: null };
+    }
   }
   if (!linked && baseCurrency === "AED" && invoice.invoiceType === "credit_note") {
     // An unlinked credit note keeps the rate stored on it, so its own date cannot introduce an
@@ -238,10 +265,6 @@ async function loadTaxExchangeRate(
   };
   const direct = await rateAtTaxPoint(currency, "AED");
   if (direct) return { rate: new Decimal(direct).toDecimalPlaces(6).toString(), source };
-  if (baseCurrency === "AED") {
-    // No rate-table entry: the stored manual rate on an AED-ledger row is already document-to-AED.
-    return storedRate ? { rate: storedRate, source: "stored_manual" } : { rate: null };
-  }
   if (currency === baseCurrency) return { rate: null };
   // Rates for a non-AED ledger are stored against its base, so cross through it at the same date.
   // A stored document-to-base rate stands in for a missing tax-point one only with a valid

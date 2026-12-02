@@ -159,13 +159,35 @@ export function tinFromTrn(trn: string | null | undefined): string | null {
   return trn && isPintAeTrn(trn) ? trn.slice(0, 10) : null;
 }
 
+/**
+ * Predefined 0235 buyer endpoints (PINT AE 1.0.5, guideline sections 10.2.2 and 10.4; the
+ * section wording is not reproduced in docs/ yet: to be confirmed). The bundled schematron
+ * already exempts both values (ibr-101-ae, ibr-180-ae, ibr-183-ae, see
+ * docs/einvoicing-pint-ae-1.0.5.md). 9900000099 is for an export, 9900000098 for a domestic
+ * buyer without a TRN. They are never auto-filled: the user records them on the customer.
+ */
+export const PREDEFINED_EXPORT_ENDPOINT = "9900000099";
+export const PREDEFINED_DOMESTIC_ENDPOINT = "9900000098";
+
 /** The 0235 participant must identify the same UAE taxpayer as the statutory registration. */
 export function uaePeppolEndpointIssue(
   scheme: string | null | undefined,
   endpoint: string,
-  taxpayerTin: string | null
+  taxpayerTin: string | null,
+  /**
+   * Document context for the predefined endpoints. Without it (saving a customer, frozen XML)
+   * the two predefined values are accepted as-is and checked at preflight. ibr-149-ae lets any
+   * 9XXXXXXXXX through, so the allowlist is exactly these two values.
+   */
+  predefined?: { isExport: boolean; domesticWithoutTrn: boolean }
 ): "invalid" | "mismatch" | null {
   if (scheme !== PEPPOL_SCHEME_UAE_TIN) return null;
+  if (endpoint === PREDEFINED_EXPORT_ENDPOINT) {
+    return !predefined || predefined.isExport ? null : "invalid";
+  }
+  if (endpoint === PREDEFINED_DOMESTIC_ENDPOINT) {
+    return !predefined || predefined.domesticWithoutTrn ? null : "invalid";
+  }
   if (!isUaeTin(endpoint)) return "invalid";
   return taxpayerTin && endpoint !== taxpayerTin ? "mismatch" : null;
 }

@@ -5,12 +5,15 @@ import {
 } from "../services/ai/usage-meter";
 import type { AiTask } from "../services/ai/model-router";
 import type { Express, Request, Response } from "express";
-import OpenAI from "openai";
+import type OpenAI from "openai";
+import { createOpenAI } from "../services/ai/openai-client";
 import { aiStatementImportBody } from "../../shared/validators/banking";
 import { asyncHandler } from "../middleware/errorHandler";
 import { authMiddleware, requireCompanyAccess, requireCustomer } from "../middleware/auth";
 import { buildLimiter, limiterProfiles } from "../middleware/rateLimit";
 import { getEnv } from "../config/env";
+import { NotFoundError } from "../errors";
+import { storage } from "../storage";
 import { strictBody } from "../http/strict-body";
 import {
   aiReconcileBody,
@@ -72,11 +75,11 @@ function createOpenAIClient(): OpenAI | null {
     log.warn("OPENAI_API_KEY not set — AI features will be disabled");
     return null;
   }
-  return new OpenAI({ apiKey });
+  return createOpenAI(apiKey);
 }
 
-/** Company the request is about (body, params or query); only used for metering/quota. */
-function resolveRequestCompanyId(req: Request): string | null {
+/** Company id the client named (body, params or query), if any. */
+function requestedCompanyId(req: Request): string | null {
   const candidate =
     (req.body && typeof req.body === "object"
       ? (req.body as { companyId?: unknown }).companyId
@@ -84,6 +87,39 @@ function resolveRequestCompanyId(req: Request): string | null {
     req.params?.companyId ??
     (typeof req.query?.companyId === "string" ? req.query.companyId : undefined);
   return typeof candidate === "string" && UUID_RE.test(candidate) ? candidate : null;
+}
+
+const resolvedCompany = new WeakMap<Request, Promise<string | null>>();
+
+/**
+ * Company a request is metered against (T-245). A named company must be one the user can
+ * reach (404 otherwise, before any metering); with none named, the user's only company; with
+ * several or none, null, and usage is metered per user.
+ */
+function resolveRequestCompanyId(req: Request): Promise<string | null> {
+  let pending = resolvedCompany.get(req);
+  if (!pending) {
+    pending = (async () => {
+      const userId = req.user?.id;
+      const named = requestedCompanyId(req);
+      if (named) {
+        if (!userId || !(await storage.hasCompanyAccess(userId, named))) {
+          throw new NotFoundError("Company", "COMPANY_NOT_FOUND");
+        }
+        return named;
+      }
+      if (!userId) return null;
+      try {
+        const companies = await storage.getCompaniesByUserId(userId);
+        return companies.length === 1 ? companies[0].id : null;
+      } catch (err) {
+        log.warn({ err: (err as Error).message }, "Could not resolve user company for AI metering");
+        return null;
+      }
+    })();
+    resolvedCompany.set(req, pending);
+  }
+  return pending;
 }
 
 export interface AIRouteDeps {
@@ -109,7 +145,7 @@ export function registerAIRoutes(app: Express, deps: AIRouteDeps = {}) {
   function getAI(req: Request, task: AiTask): MeteredOpenAI {
     if (!openai) throw new AiNotConfiguredError();
     return createMeteredOpenAI(openai, {
-      companyId: resolveRequestCompanyId(req),
+      resolveCompanyId: () => resolveRequestCompanyId(req),
       userId: req.user?.id ?? null,
       task,
     });

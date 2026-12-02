@@ -1,4 +1,5 @@
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { T } from "@/components/layout/T";
 import {
   FormErrorSummary,
@@ -136,6 +137,7 @@ interface Quote {
 
 export default function Quotes() {
   const { t, locale } = useTranslation();
+  const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   const { companyId: selectedCompanyId } = useDefaultCompany();
   const { canAccess, getRequiredTier } = useSubscription();
@@ -915,8 +917,8 @@ export default function Quotes() {
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
                           className="text-destructive focus:text-destructive"
-                          onClick={() => {
-                            if (window.confirm(t["screens.confirmDeleteQuote"])) {
+                          onClick={async () => {
+                            if (await confirm({ description: t["screens.confirmDeleteQuote"] })) {
                               deleteMutation.mutate(quote.id);
                             }
                           }}
@@ -955,6 +957,7 @@ export default function Quotes() {
           />
         </Suspense>
       )}
+      {confirmDialog}
     </div>
   );
 }

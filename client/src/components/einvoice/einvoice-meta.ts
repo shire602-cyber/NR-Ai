@@ -101,6 +101,8 @@ export interface EInvoiceStatusView {
       reportBy: string | null;
       /** T-197a: the report-by date is an estimate, not a statutory deadline. */
       reportByIsEstimate?: boolean;
+      /** Calendar days the estimate counts (1..14); the client falls back to 14. */
+      reportWindowDays?: number;
       /** T-197a: the estimate has passed (neutral; only `overdue` means a statutory miss). */
       estimatePassed?: boolean;
       overdue: boolean;

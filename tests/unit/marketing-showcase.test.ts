@@ -22,7 +22,6 @@ vi.mock("../../client/src/components/marketing/phase/home/flags", () => ({
   get FREE_MIGRATION_HELP() {
     return flags.freeHelp;
   },
-  SHOW_WHATSAPP: false,
   PROVIDER_FEES_CONFIRMED_ZERO: false,
 }));
 

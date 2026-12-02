@@ -180,7 +180,7 @@ describe("DeadlineFinder render", () => {
       "Ministerial Decision 244 of 2025, as amended"
     );
     expect(q('[data-testid="deadline-sources"]').textContent).toContain(
-      "Transactions within the same tax group are excluded for 24 months from 1 January 2027."
+      "Some statutory exclusions apply, which may include certain transactions between members of the same tax group."
     );
     const steps = container.querySelectorAll(".mz-dl-steps li");
     expect(steps[1].textContent).toContain("through EmaraTax and complete onboarding");
