@@ -47,8 +47,21 @@ import {
   type Subscription,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, isNull, lt, ne, or } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, not, or } from "drizzle-orm";
 import { ComplianceStorage } from "./compliance";
+
+/**
+ * T-260: a pending email-intake document (e.g. held by the AI quota) older than this stops
+ * blocking its hash, so a re-sent copy is processed again. Attachment bytes are never stored,
+ * so only a re-send can retry it.
+ */
+export const EMAIL_INTAKE_PENDING_STALE_MS = 24 * 60 * 60 * 1000;
+
+const emailIntakeRetryable = (cutoff: Date) =>
+  or(
+    eq(emailIntakeDocuments.ocrStatus, "error"),
+    and(eq(emailIntakeDocuments.ocrStatus, "pending"), lt(emailIntakeDocuments.createdAt, cutoff))
+  );
 
 export class FirmStorage extends ComplianceStorage {
   // ─── Email document intake (firm-internal pilot) ──────────────
@@ -93,36 +106,32 @@ export class FirmStorage extends ComplianceStorage {
 
   /**
    * Dedup keys for a company: hashes of documents that processed, were skipped or are still
-   * pending. A document whose OCR failed (ocr_status 'error') does not block a new copy.
+   * pending. A document whose OCR failed (ocr_status 'error') or that has been pending for over
+   * EMAIL_INTAKE_PENDING_STALE_MS does not block a new copy.
    */
   async getEmailIntakeHashesForCompany(companyId: string): Promise<string[]> {
+    const cutoff = new Date(Date.now() - EMAIL_INTAKE_PENDING_STALE_MS);
     const rows = await db
       .select({ sha256: emailIntakeDocuments.sha256 })
       .from(emailIntakeDocuments)
-      .where(
-        and(
-          eq(emailIntakeDocuments.companyId, companyId),
-          ne(emailIntakeDocuments.ocrStatus, "error")
-        )
-      );
+      .where(and(eq(emailIntakeDocuments.companyId, companyId), not(emailIntakeRetryable(cutoff))));
     return rows.map((r: { sha256: string }) => r.sha256);
   }
 
-  /** [sha256, row id] of the company's documents whose OCR failed (retryable on re-send). */
+  /** [sha256, row id] of the company's failed or stale-pending documents (retryable on re-send). */
   async getFailedEmailIntakeDocumentIds(companyId: string): Promise<Array<[string, string]>> {
+    const cutoff = new Date(Date.now() - EMAIL_INTAKE_PENDING_STALE_MS);
     const rows = await db
       .select({ sha256: emailIntakeDocuments.sha256, id: emailIntakeDocuments.id })
       .from(emailIntakeDocuments)
-      .where(
-        and(
-          eq(emailIntakeDocuments.companyId, companyId),
-          eq(emailIntakeDocuments.ocrStatus, "error")
-        )
-      );
+      .where(and(eq(emailIntakeDocuments.companyId, companyId), emailIntakeRetryable(cutoff)));
     return rows.map((r: { sha256: string; id: string }) => [r.sha256, r.id]);
   }
 
-  /** Reset a failed document to pending and attach it to the new message (company-scoped). */
+  /**
+   * Reset a failed or stale-pending document to pending and attach it to the new message
+   * (company-scoped). created_at restarts so the new attempt gets its own 24h window.
+   */
   async resetEmailIntakeDocumentForRetry(
     id: string,
     companyId: string,
@@ -130,12 +139,12 @@ export class FirmStorage extends ComplianceStorage {
   ): Promise<boolean> {
     const rows = await db
       .update(emailIntakeDocuments)
-      .set({ ...patch, ocrStatus: "pending", receiptId: null })
+      .set({ ...patch, ocrStatus: "pending", receiptId: null, createdAt: new Date() })
       .where(
         and(
           eq(emailIntakeDocuments.id, id),
           eq(emailIntakeDocuments.companyId, companyId),
-          eq(emailIntakeDocuments.ocrStatus, "error")
+          emailIntakeRetryable(new Date(Date.now() - EMAIL_INTAKE_PENDING_STALE_MS))
         )
       )
       .returning({ id: emailIntakeDocuments.id });
