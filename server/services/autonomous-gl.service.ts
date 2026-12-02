@@ -14,7 +14,7 @@ import { notificationCopy } from "../../shared/server-copy";
 import { sql } from "drizzle-orm";
 import { deleteDraft, postDraft, postJournal, type LedgerTx } from "../ledger";
 import { AI_QUEUE_STILL_OPEN_SQL } from "./ai-gl-queue-sql";
-import { categorisationReasonCopy } from "../../shared/server-copy";
+import { categorisationReasonCopy, safeCategorisationReason } from "../../shared/server-copy";
 import { DomainError, errorCode, errorMessage } from "../errors";
 import {
   applyMatch,
@@ -97,6 +97,8 @@ interface BankTransactionRow {
   is_reconciled: boolean;
   /** Set when the scan picked up a failed / no-key queue row to classify in place (T-220). */
   queue_id?: string | null;
+  /** Model calls already used by that queue row (T-237). */
+  attempts?: number | null;
 }
 
 interface FewShotExample {
@@ -150,7 +152,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
 
   // 1. Find unreconciled bank transactions that are NOT already in ai_gl_queue
   const _unreconciledResult = await pool.query(
-    `SELECT bt.*, q.id AS queue_id
+    `SELECT bt.*, q.id AS queue_id, q.few_shot_examples_used AS attempts
      FROM bank_transactions bt
      LEFT JOIN ai_gl_queue q ON q.bank_transaction_id = bt.id AND q.company_id = bt.company_id
      WHERE bt.company_id = $1
@@ -310,9 +312,14 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
       if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;
       log.error({ err, txnId: txn.id }, "Failed to classify transaction with OpenAI");
 
-      // A row that already failed counts this attempt and gets the fixed reason, guarded like the
-      // success update; it is tried again on a later scan until MAX_CLASSIFY_ATTEMPTS.
+      // Only a real model outcome (unparseable or malformed output) uses up an attempt. Provider
+      // auth/5xx/network/timeout errors and a missing key say nothing about the transaction, so
+      // they leave the count alone and the row is tried again on a later scan. The stored reason
+      // is always a fixed code, never the provider's text (that went to the logger above).
+      const counted = isModelOutputFailure(err);
       if (txn.queue_id) {
+        if (!counted) continue;
+        const attempt = Number(txn.attempts ?? 0) + 1;
         await pool.query(
           `UPDATE ai_gl_queue
               SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1, ai_reason = $1
@@ -321,7 +328,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
               AND suggested_account_id IS NULL
               AND journal_entry_id IS NULL
               AND claimed_at IS NULL`,
-          [categorisationReasonCopy("categorise.operator.error").text, txn.queue_id, companyId]
+          [failureReason(attempt, err), txn.queue_id, companyId]
         );
         continue;
       }
@@ -338,8 +345,8 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
           Math.abs(txn.amount),
           txn.transaction_date,
           0,
-          categorisationReasonCopy("categorise.operator.error").text,
-          1,
+          failureReason(counted ? 1 : 0, err),
+          counted ? 1 : 0,
           "pending_review",
         ]
       );
@@ -410,6 +417,22 @@ async function saveSuggestion(
     ]
   );
   return true;
+}
+
+/** True when the model answered but its output was unusable (not JSON, or not the shape we need). */
+function isModelOutputFailure(err: unknown): boolean {
+  return err instanceof SyntaxError || err instanceof TypeError;
+}
+
+/** Fixed operator reason for a failed classification; never contains the provider's text. */
+function failureReason(attempts: number, err: unknown): string {
+  if (attempts >= MAX_CLASSIFY_ATTEMPTS) {
+    return categorisationReasonCopy("categorise.operator.maxAttemptsReached").text;
+  }
+  if (errorCode(err) === "AI_NOT_CONFIGURED") {
+    return categorisationReasonCopy("categorise.operator.notConfigured").text;
+  }
+  return categorisationReasonCopy("categorise.operator.error").text;
 }
 
 /** Language the model is asked to write the customer-facing reason in. */
@@ -595,7 +618,7 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
         extra: {
           queueItemId: item.id,
           confidence: Number(item.ai_confidence),
-          reason: item.ai_reason,
+          reason: safeCategorisationReason(item.ai_reason),
           description: item.description,
           amount: Number(item.amount),
         },
@@ -1212,7 +1235,7 @@ async function applyClaimedFeedback(
         item.suggested_account_id,
         item.suggested_category,
         parseFloat(item.ai_confidence),
-        item.ai_reason,
+        safeCategorisationReason(item.ai_reason),
       ]
     );
 
@@ -1317,7 +1340,7 @@ async function applyClaimedFeedback(
         item.suggested_account_id,
         item.suggested_category,
         parseFloat(item.ai_confidence),
-        item.ai_reason,
+        safeCategorisationReason(item.ai_reason),
         userAccountId,
       ]
     );

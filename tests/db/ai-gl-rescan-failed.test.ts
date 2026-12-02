@@ -6,11 +6,12 @@
  * The scan writes ai_gl_queue only; it never touches the journal.
  */
 import { describe, expect, it, vi } from "vitest";
+import { describeCategorisationReason } from "../../shared/server-copy";
 import { accountByCode, useHarness, type Tenant } from "./harness";
 
 process.env.OPENAI_API_KEY = "sk-test-t220";
 
-type Mode = "throw" | "ok" | "badAccount" | "badJson";
+type Mode = "throw" | "auth401" | "quota" | "ok" | "badAccount" | "badJson";
 const provider = vi.hoisted(() => ({
   mode: "throw" as Mode,
   accountId: "",
@@ -29,7 +30,18 @@ vi.mock("../../server/services/ai/openai-client", async () => {
             provider.calls++;
             if (provider.onCall) await provider.onCall();
             if (provider.mode === "throw") {
-              throw new Error("upstream 503 secret-provider-detail");
+              throw Object.assign(new Error("upstream 503 secret-provider-detail"), {
+                status: 503,
+              });
+            }
+            if (provider.mode === "auth401") {
+              throw Object.assign(
+                new Error("401 Incorrect API key sk-live-abc123 for openai; check billing"),
+                { status: 401 }
+              );
+            }
+            if (provider.mode === "quota") {
+              throw Object.assign(new Error("monthly cap"), { code: "AI_QUOTA_EXCEEDED" });
             }
             const content =
               provider.mode === "badJson"
@@ -189,11 +201,11 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
     expect(foreign.attempts).toBe(0);
   });
 
-  it("[T-221] a permanently failing row stops being retried after the bound", async () => {
+  it("[T-221] a row whose output is always unusable stops being retried after the bound", async () => {
     const { MAX_CLASSIFY_ATTEMPTS } = await import("../../server/services/autonomous-gl.service");
     const { t, gl, bankId } = await setup("AiGlRescanBound");
     const line = await bankLine(t, "T-221 ALWAYS FAILS", bankId, gl.id);
-    provider.mode = "throw";
+    provider.mode = "badJson";
     provider.calls = 0;
     for (let i = 0; i < MAX_CLASSIFY_ATTEMPTS + 3; i++) await scan(t);
     expect(provider.calls).toBe(MAX_CLASSIFY_ATTEMPTS);
@@ -201,7 +213,10 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0].attempts).toBe(MAX_CLASSIFY_ATTEMPTS);
     expect(rows[0].suggested_account_id).toBeNull();
-    expect(rows[0].ai_reason).not.toContain("secret-provider-detail");
+    // T-237: the attempt that used the last try carries its own reason code.
+    expect(describeCategorisationReason(rows[0].ai_reason)?.key).toBe(
+      "categorise.operator.maxAttemptsReached"
+    );
     const before = provider.calls;
     await scan(t);
     expect(provider.calls).toBe(before);
@@ -238,7 +253,71 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
     });
     const res = await t.as.get(`/api/companies/${t.company.id}/ai-gl/queue?status=pending_review`);
     const item = (res.body as any[]).find((r) => r.bank_transaction_id === line);
-    expect(item.ai_reason_message).not.toBeNull();
-    expect(item.ai_reason_message.key).toBe("categorise.operator.errorLegacy");
+    // T-237: the raw text is masked in the response itself, not only in the message params.
+    expect(item.ai_reason_message.key).toBe("categorise.operator.error");
+    expect(JSON.stringify(item)).not.toMatch(/sk-live|Incorrect API key/);
+  });
+
+  it("[T-237] a provider 401 leaves no provider text in the row, the audit log or the queue JSON, and no attempt is used", async () => {
+    const { t, gl, bankId } = await setup("AiGlLeak401");
+    const line = await bankLine(t, "T-237 AUTH", bankId, gl.id);
+    provider.mode = "auth401";
+    await scan(t);
+    const rows = await queueFor(line);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].attempts).toBe(0);
+    // (Registration's own audit row mentions the billing cycle, so look at the AI rows only.)
+    const audit = await h.sql<any>(
+      `SELECT * FROM audit_logs WHERE company_id = $1 AND action LIKE 'ai_gl%'`,
+      [t.company.id]
+    );
+    const res = await t.as.get(`/api/companies/${t.company.id}/ai-gl/queue`);
+    for (const blob of [JSON.stringify(rows), JSON.stringify(audit), JSON.stringify(res.body)]) {
+      expect(blob).not.toMatch(/sk-|billing|openai/i);
+    }
+  });
+
+  it("[T-237] provider 503 and a missing key leave the attempt count unchanged on an existing row", async () => {
+    const { t, gl, bankId } = await setup("AiGl503");
+    const line = await bankLine(t, "T-237 OUTAGE", bankId, gl.id);
+    provider.mode = "badJson";
+    await scan(t);
+    expect((await queueFor(line))[0].attempts).toBe(1);
+    provider.mode = "throw";
+    await scan(t);
+    await scan(t);
+    const [row] = await queueFor(line);
+    expect(row.attempts).toBe(1);
+    expect(row.status).toBe("pending_review");
+    expect(row.ai_reason).not.toContain("secret-provider-detail");
+  });
+
+  it("[T-237] a quota error stops the scan, leaves the item pending and the count unchanged", async () => {
+    const { t, gl, bankId } = await setup("AiGlQuota");
+    const line = await bankLine(t, "T-237 QUOTA", bankId, gl.id);
+    provider.mode = "badJson";
+    await scan(t);
+    provider.mode = "quota";
+    await expect(scan(t)).rejects.toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
+    const [row] = await queueFor(line);
+    expect(row.status).toBe("pending_review");
+    expect(row.attempts).toBe(1);
+  });
+
+  it("[T-237] bad model output increments the count, and the last attempt gets max_attempts_reached", async () => {
+    const { MAX_CLASSIFY_ATTEMPTS } = await import("../../server/services/autonomous-gl.service");
+    const { t, gl, bankId } = await setup("AiGlCount");
+    const line = await bankLine(t, "T-237 BAD OUTPUT", bankId, gl.id);
+    provider.mode = "badJson";
+    for (let i = 1; i <= MAX_CLASSIFY_ATTEMPTS; i++) {
+      await scan(t);
+      const [row] = await queueFor(line);
+      expect(row.attempts).toBe(i);
+      expect(describeCategorisationReason(row.ai_reason)?.key).toBe(
+        i < MAX_CLASSIFY_ATTEMPTS
+          ? "categorise.operator.error"
+          : "categorise.operator.maxAttemptsReached"
+      );
+    }
   });
 });
