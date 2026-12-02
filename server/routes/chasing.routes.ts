@@ -110,7 +110,8 @@ const CHASE_RACE_LOCKOUT_SECONDS = 30;
 
 /** Chase-history status for an email_outbox status (the row is the source of truth). */
 function chaseStatusFromOutbox(outbox: string): string {
-  if (outbox === "sent" || outbox === "delivered") return "sent";
+  // "sent" stays the manual copy-paste status ("Prepared"); an email the provider took is "emailed".
+  if (outbox === "sent" || outbox === "delivered") return "emailed";
   if (outbox === "blocked_no_provider") return "blocked_no_provider";
   if (
     outbox === "dead" ||
@@ -537,6 +538,28 @@ export function registerChasingRoutes(app: Express) {
             row.invoice.lastChasedAt ? new Date(row.invoice.lastChasedAt) : null
           );
           if (!claimed) {
+            // The mail is already queued and may be delivered. The outbox has no per-row cancel
+            // that is safe here: a concurrent run that read the same last_chased_at shares this
+            // idempotency key, so it holds the same row and cancelling would drop its reminder.
+            // Instead record the chase (level untouched) so the delivered mail has a history row.
+            // A duplicate key means another run owns that row and records it, so skip then.
+            if (!mail.duplicate) {
+              await storage.createPaymentChase({
+                companyId,
+                invoiceId: row.invoice.id,
+                contactId: row.invoice.contactId ?? null,
+                level,
+                method: "email",
+                language,
+                messageText,
+                daysOverdueAtSend: row.daysOverdue,
+                amountAtSend: row.outstanding,
+                status: "queued",
+                sentAt,
+                triggeredBy: userId,
+                meta: JSON.stringify({ outboxId: mail.id }),
+              });
+            }
             results.push({ invoiceId: row.invoice.id, level, status: "skipped_recent_chase" });
             continue;
           }
@@ -607,7 +630,7 @@ export function registerChasingRoutes(app: Express) {
         typeof req.query.sinceDays === "string" ? Number(req.query.sinceDays) : undefined;
       const chases = await storage.getPaymentChasesByCompanyId(companyId, { invoiceId, sinceDays });
       // A queued email chase reports the linked outbox row's real status, not the status it
-      // was created with (queued, sent, blocked_no_provider, failed).
+      // was created with (queued, emailed, blocked_no_provider, failed).
       const outboxIdOf = (meta: string | null): string | null => {
         if (!meta) return null;
         try {

@@ -338,6 +338,7 @@
   "invoices.reminders.colPaid": "السداد",
   "invoices.reminders.status.sent": "مُجهَّز",
   "invoices.reminders.status.queued": "في الطابور",
+  "invoices.reminders.status.emailed": "أُرسل بالبريد",
   "invoices.reminders.status.failed": "فشل",
   "invoices.reminders.status.blocked_no_provider": "محظور: لا يوجد مزوّد بريد",
   "invoices.reminders.status.paid": "مدفوع",

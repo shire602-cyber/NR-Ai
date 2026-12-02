@@ -109,6 +109,9 @@ export const CHASE_FIELDS = [
 ] as const;
 
 /** Badge tone of a sent reminder's status. */
-export function recordStatusTone(status: string): "danger" | "success" | "neutral" {
-  return status === "failed" ? "danger" : status === "paid" ? "success" : "neutral";
+export function recordStatusTone(status: string): "danger" | "success" | "warning" | "neutral" {
+  if (status === "failed") return "danger";
+  if (status === "blocked_no_provider") return "warning";
+  if (status === "paid" || status === "emailed") return "success";
+  return "neutral";
 }

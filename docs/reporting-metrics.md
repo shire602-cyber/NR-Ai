@@ -628,7 +628,11 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   `skipped_outbox_refused`). The key clears when staff retry the row (dead, blocked or retrying
   rows only) or a manual chase moves `last_chased_at` on. Chase claims are compare-and-set on
   `last_chased_at`; `payment_chases.meta` holds `{outboxId}` and `/api/chasing/history` reports
-  the outbox row's real status (queued, sent, blocked_no_provider, failed).
+  the outbox row's real status (queued, emailed, blocked_no_provider, failed); `sent` stays the
+  manual copy-paste status ("Prepared"). Email chase rows created before T-277 have no
+  `meta.outboxId`, so history keeps showing them as `queued` forever (no migration backfills them).
+  A run that loses the claim after queuing the mail records a chase row (level unchanged) rather
+  than cancelling the outbox row, because concurrent runs share one idempotency key.
 - Corporate tax comparison (`corporate-tax-payable`) uses `/corporate-tax/calculate` for the
   current and previous comparison periods; keep it in tax-exposure presets alongside `vat-due` and
   `total-tax-exposure`.

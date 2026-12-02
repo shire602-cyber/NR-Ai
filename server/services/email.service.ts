@@ -69,6 +69,8 @@ export interface SendEmailResult {
   /** Outbox row id. */
   id?: string;
   status: EmailOutboxStatus | "not_queued";
+  /** True when an existing outbox row was returned for the idempotency key (nothing was created). */
+  duplicate?: boolean;
   provider?: string;
   error?: string;
 }
@@ -146,6 +148,7 @@ function fromOutbox(r: OutboxResult): SendEmailResult {
     queued: true,
     id: r.id,
     status: r.status,
+    ...(r.duplicate ? { duplicate: true } : {}),
     ...(r.provider ? { provider: r.provider } : {}),
     ...(r.error ? { error: r.error } : {}),
   };
