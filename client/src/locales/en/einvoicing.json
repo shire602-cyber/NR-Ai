@@ -77,7 +77,7 @@
   "einvoicing.reportByPassed": "Report-by date {date} has passed",
   "einvoicing.reportByEstimated": "Estimated report-by {date}",
   "einvoicing.reportByEstimatePassed": "Estimated report-by date {date} has passed",
-  "einvoicing.reportByEstimateNote": "Estimate: 14 calendar days from the supply or invoice date. The legal period may differ; report as soon as possible.",
+  "einvoicing.reportByEstimateNote": "Estimate: {days} calendar days from the supply or invoice date. The legal period may differ; report as soon as possible.",
   "einvoicing.runValidation": "Run the PINT AE checks before sending.",
   "einvoicing.submissionFailed": "The e-invoice could not be queued. Refresh its status and try again.",
   "einvoicing.issuesTitle": "Not ready for e-invoicing: {count} to fix",

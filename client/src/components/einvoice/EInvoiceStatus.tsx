@@ -435,7 +435,9 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
             date: formatDate(reporting.reportBy, locale),
           }),
           reporting.reportByIsEstimate && !reporting.overdue
-            ? t["einvoicing.reportByEstimateNote"]
+            ? formatMessage(t["einvoicing.reportByEstimateNote"], {
+                days: reporting.reportWindowDays ?? 14,
+              })
             : null,
         ]
           .filter(Boolean)
