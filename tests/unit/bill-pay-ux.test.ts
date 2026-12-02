@@ -29,7 +29,19 @@ vi.mock("../../client/src/lib/i18n", async (importOriginal) => {
   const pages = (await import("../../client/src/locales/ar/pages.json")).default;
   const purchases = (await import("../../client/src/locales/ar/purchases.json")).default;
   const dict = { ...components, ...pages, ...purchases, ...screens } as Record<string, string>;
-  return { ...actual, useTranslation: () => ({ t: dict, locale: uiLocale.value }) };
+  const enDict = {
+    ...(await import("../../client/src/locales/en/components.json")).default,
+    ...(await import("../../client/src/locales/en/pages.json")).default,
+    ...(await import("../../client/src/locales/en/purchases.json")).default,
+    ...(await import("../../client/src/locales/en/screens.json")).default,
+  } as Record<string, string>;
+  return {
+    ...actual,
+    useTranslation: () => ({
+      t: uiLocale.value === "en" ? enDict : dict,
+      locale: uiLocale.value,
+    }),
+  };
 });
 vi.mock("../../client/src/lib/queryClient", () => formHarnessQueryClientMock());
 vi.mock("../../client/src/hooks/useDefaultCompany", () => formHarnessCompanyMock());
@@ -233,8 +245,65 @@ describe("bill pay search", () => {
     30_000
   );
 
+  it.each([
+    ["en", "Delete", "Delete bill?", "Delete this bill? This cannot be undone."],
+    ["ar", "حذف", "حذف الفاتورة؟", "هل تريد حذف هذه الفاتورة؟ لا يمكن التراجع عن ذلك."],
+  ] as const)(
+    "confirms bill delete in an in-app dialog (%s): cancel does nothing, confirm deletes",
+    async (locale, menuText, title, body) => {
+      vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+      resetHarness();
+      const confirmSpy = vi.fn(() => true);
+      vi.stubGlobal("confirm", confirmSpy);
+      uiLocale.value = locale;
+      try {
+        setFixtures({
+          [`/api/companies/${COMPANY_ID}/bills`]: [{ ...AOS_BILL, status: "pending" }],
+        });
+        const { default: BillPay } = await import("../../client/src/pages/BillPay");
+        await renderPage(BillPay);
+        const openDialog = async () => {
+          const trigger = document.querySelector<HTMLElement>(
+            'tbody button[aria-haspopup="menu"]'
+          )!;
+          await act(async () => {
+            trigger.dispatchEvent(
+              new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
+            );
+          });
+          await flush();
+          const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+            (el) => el.textContent?.trim() === menuText
+          )!;
+          expect(item).toBeTruthy();
+          await click(item);
+        };
+
+        await openDialog();
+        const dialog = document.querySelector('[role="alertdialog"]')!;
+        expect(dialog.textContent).toContain(title);
+        expect(dialog.textContent).toContain(body);
+        await click(byTestId("bill-delete-cancel"));
+        expect(apiCalls("DELETE")).toHaveLength(0);
+        expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+
+        await openDialog();
+        await click(byTestId("bill-delete-confirm"));
+        expect(apiCalls("DELETE").filter((c) => c.url === "/api/bills/b1")).toHaveLength(1);
+        expect(confirmSpy).not.toHaveBeenCalled();
+      } finally {
+        uiLocale.value = "ar";
+      }
+    },
+    30_000
+  );
+
   it("has the new keys in English and Arabic", () => {
-    for (const k of ["screens.billsSearchNoMatchTitle", "screens.billsSearchNoMatchBody"]) {
+    for (const k of [
+      "screens.billsSearchNoMatchTitle",
+      "screens.billsSearchNoMatchBody",
+      "screens.confirmDeleteBillTitle",
+    ]) {
       expect((en as Record<string, string>)[k]).toBeTruthy();
       expect((ar as Record<string, string>)[k]).toMatch(/[؀-ۿ]/);
     }
