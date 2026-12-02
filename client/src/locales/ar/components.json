@@ -1047,5 +1047,11 @@
   "components.srv.notification.einvoiceReviewInbound.title": "الفوترة الإلكترونية لشركة {company} تحتاج إلى مراجعة",
   "components.srv.notification.einvoiceReviewInbound.message": "استُلم المستند {number} من {supplier} وحُفظ. يرجى مراجعة الحساب.",
   "components.srv.notification.einvoiceReviewOutbound.title": "الفوترة الإلكترونية لشركة {company} تحتاج إلى انتباه",
-  "components.srv.notification.einvoiceReviewOutbound.message": "الفاتورة الإلكترونية الصادرة {number} بانتظار المراجعة."
+  "components.srv.notification.einvoiceReviewOutbound.message": "الفاتورة الإلكترونية الصادرة {number} بانتظار المراجعة.",
+  "components.stepUp.title": "أكّد هويتك",
+  "components.stepUp.description": "يتطلب هذا الإجراء تحققًا ثنائيًا جديدًا. أدخل الرمز المكوّن من 6 أرقام من تطبيق المصادقة، أو رمز استرداد.",
+  "components.stepUp.codeLabel": "رمز المصادقة أو رمز الاسترداد",
+  "components.stepUp.verify": "تحقق ومتابعة",
+  "components.stepUp.cancel": "إلغاء",
+  "components.stepUp.failed": "تعذّر التحقق من هذا الرمز. حاول مرة أخرى."
 }

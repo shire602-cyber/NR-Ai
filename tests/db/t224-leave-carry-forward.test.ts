@@ -187,11 +187,12 @@ describe("T-224 leave carry-forward", () => {
     const b = await annual(e.id, "2027-01-20");
     expect(b.carriedInDays).toBe(0);
     expect(b.balanceDays).toBe(2.5);
-    // Added in 2026: the 2026 year is tracked and carries 15 into 2027.
-    const e2 = await employee("Imported 2026", "2021-01-01", "2026-03-01");
+    // Added on 2026-12-01: the tracking-start year accrues only from that date (T-239),
+    // 1 month = 2.5 days, not the full 30, so 2027 carries 2.5 (balance 2.5 + 2.5).
+    const e2 = await employee("Imported 2026", "2021-01-01", "2026-12-01");
     const b2 = await annual(e2.id, "2027-01-20");
-    expect(b2.carriedInDays).toBe(15);
-    expect(b2.balanceDays).toBe(17.5);
+    expect(b2.carriedInDays).toBe(2.5);
+    expect(b2.balanceDays).toBe(5);
   });
 
   it("a posted settlement pays the carried days: 17.5 x basic / 30 = 5,250.00", async () => {
