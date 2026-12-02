@@ -163,6 +163,19 @@ function accruedInYear(
   } else if (accrualMethod === "annual") {
     const reached = join ? completedAnniversaries(utcDate(join), utcDate(asOf)).years >= 1 : false;
     accrued = reached || !join ? entitlement : 0;
+    // Tracking began mid-year: the annual grant is prorated by the months from the
+    // tracking date to year end, like the monthly method (T-239). Leave earned before
+    // go-live is not known to the system; enter it as an explicit encashment.
+    if (
+      accrued > 0 &&
+      trackFrom &&
+      trackFrom > yearStart &&
+      trackFrom.slice(0, 4) === String(year)
+    ) {
+      const a = utcDate(trackFrom);
+      const m = 11 - a.getUTCMonth() + 1;
+      accrued = (accrued * Math.min(12, Math.max(0, m))) / 12;
+    }
   }
   return round2(accrued);
 }
@@ -217,8 +230,9 @@ export async function leaveBalances(
   const joinYear = join ? Number(join.slice(0, 4)) : year;
   const openingAsOf = dayOf(emp.opening_as_of);
   // The tracking-start date is the latest of the join, created (Dubai day) and opening
-  // as-of dates; in a tracking-start year that is not the join year, only the months from
-  // that date accrue (an employee added on 1 Dec has not earned the whole year).
+  // as-of dates. In the tracking-start year every accrual (carry and the in-year balance)
+  // runs only from that date: an employee added on 1 Dec has not earned the whole year in
+  // the system. Leave earned before go-live must be entered as an explicit encashment.
   const createdDay = dayOf(emp.created_day);
   const trackingDate = [join, createdDay, openingAsOf].reduce<string | null>(
     (a, d) => (d && (!a || d > a) ? d : a),
@@ -268,7 +282,7 @@ export async function leaveBalances(
         entitlement,
         join,
         `${y}-12-31`,
-        y === trackingStart && y !== joinYear ? trackingDate : null
+        y === trackingStart ? trackingDate : null
       );
       const taken = daysInYear(t.id, "approved", y);
       carry = round2(Math.min(cap, Math.max(0, accrued + carry - taken)));
@@ -278,7 +292,13 @@ export async function leaveBalances(
 
   return types.map((t) => {
     const entitlement = num(t.annual_entitlement_days);
-    const accrued = accruedInYear(t.accrual_method, entitlement, join, asOf);
+    const accrued = accruedInYear(
+      t.accrual_method,
+      entitlement,
+      join,
+      asOf,
+      year === trackingStart ? trackingDate : null
+    );
     const carried = carriedIn(t);
     const takenDays = daysInYear(t.id, "approved", year);
     const pendingDays = daysInYear(t.id, "pending", year);

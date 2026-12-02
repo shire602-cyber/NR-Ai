@@ -61,6 +61,31 @@ describe("T-239 leave tracking start", () => {
     expect(b.balanceDays).toBe(2.5);
   });
 
+  it("joined 2026-02-01, created 2026-12-01: carries 2.5 into 2027, not 15", async () => {
+    const e = await employee("2026-02-01", "2026-12-01T08:00:00", "2026-12-01");
+    const b = await annual(e.id, "2027-01-20");
+    expect(b.carriedInDays).toBe(2.5);
+  });
+
+  it("created 2026-11-16: 2 months = 5.0 carried", async () => {
+    const e = await employee("2021-01-01", "2026-11-16T08:00:00", "2026-11-16");
+    const b = await annual(e.id, "2027-01-20");
+    expect(b.carriedInDays).toBe(5);
+  });
+
+  it("in the tracking-start year the in-year balance accrues from the tracking date", async () => {
+    const e = await employee("2021-01-01", "2026-12-01T08:00:00", "2026-12-01");
+    const b = await annual(e.id, "2026-12-20");
+    expect(b.balanceDays).toBe(2.5);
+    const p = await t.as.post(`${base}/payroll/settlements/preview`, {
+      employeeId: e.id,
+      terminationDate: "2026-12-20",
+      reason: "Resignation",
+    });
+    expect(p.status, p.text).toBe(200);
+    expect(p.body.leaveEncashmentDays).toBe(2.5);
+  });
+
   it("a PATCH of the provision alone keeps the stored as-of and the carry", async () => {
     const e = await employee("2021-01-01", "2026-01-01T08:00:00", "2026-01-01");
     const before = await annual(e.id, "2027-01-20");
