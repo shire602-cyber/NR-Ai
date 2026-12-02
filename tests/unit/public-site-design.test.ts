@@ -47,7 +47,6 @@ const PAGES = {
   MigrationGuides: () => import("../../client/src/pages/MigrationGuides"),
   DemoWorkspace: () => import("../../client/src/pages/DemoWorkspace"),
   Services: () => import("../../client/src/pages/Services"),
-  MuhasibLanding: () => import("../../client/src/pages/MuhasibLanding"),
   Pricing: () => import("../../client/src/pages/Pricing"),
   ForgotPassword: () => import("../../client/src/pages/ForgotPassword"),
   PrivacyPolicy: () => import("../../client/src/pages/PrivacyPolicy"),
@@ -205,14 +204,13 @@ describe("D1 public site", () => {
     }
   });
 
-  it("[D1] the VAT preview adds up: box 14 = output VAT less recoverable input VAT", async () => {
-    await render("MuhasibLanding");
-    const rows = [...container.querySelectorAll("tr")];
-    const box = (id: string) =>
-      rows.find((r) => r.querySelector(".mk-boxid")?.textContent === id)?.textContent ?? "";
-    expect(box("1b")).toContain("17,000.00");
-    expect(box("9")).toContain("5,900.00");
-    expect(box("14")).toContain("11,100.00");
+  it("[D1] the home VAT 201 sample adds up: box 14 = output VAT less recoverable input VAT", async () => {
+    const { vat201Boxes } =
+      await import("../../client/src/components/marketing/phase/home/tour/model");
+    const boxes = vat201Boxes();
+    expect(boxes.box1b.vatFils).toBeGreaterThan(0);
+    expect(boxes.box9.vatFils).toBeGreaterThan(0);
+    expect(boxes.box14.vatFils).toBe(boxes.box1b.vatFils - boxes.box9.vatFils);
   });
 
   it("[D1] the landing page renders fully in Arabic (no stray English copy)", async () => {
@@ -464,22 +462,10 @@ describe("D1 public site", () => {
     }
   );
 
-  it("[D1b] the product preview shows the post-D2 dashboard strip with shared money and status components", async () => {
-    await render("MuhasibLanding");
-    const preview = container.querySelector("figure.mk-app");
-    expect(preview).not.toBeNull();
-    const { t } = await import("../../client/src/lib/i18n");
-    const labels = [...preview!.querySelectorAll(".mk-kpi__label")].map((el) => el.textContent);
-    expect(labels).toEqual([
-      t.en["marketing.previewKpiCash"],
-      t.en["marketing.previewKpiReceivables"],
-      t.en["marketing.previewKpiPayables"],
-      t.en["marketing.previewKpiVat"],
-    ]);
-    // Amounts come from the shared Money component (".money"), not a marketing formatter.
-    expect(preview!.querySelectorAll(".mk-kpi__value .money").length).toBe(4);
-    expect(preview!.querySelector(".mk-kpi__value .money")?.textContent).toContain("212,480.50");
-    // No certification-style badge anywhere on the landing page.
+  it("[D1b] the home page shows no certification-style badge", async () => {
+    const { default: PhaseSite } =
+      await import("../../client/src/components/marketing/phase/PhaseSite");
+    await act(async () => root.render(createElement(PhaseSite)));
     expect(container.textContent).not.toMatch(/UAE Tax Ready/i);
   });
 
