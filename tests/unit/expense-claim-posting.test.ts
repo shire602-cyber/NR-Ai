@@ -13,6 +13,31 @@ describe("mapExpenseCategoryToCode (S-H6)", () => {
     expect(mapExpenseCategoryToCode("Professional fees")).toBe("5070");
     expect(mapExpenseCategoryToCode("office stationery")).toBe("5050");
   });
+  it("matches whole words, not substrings (T-270)", () => {
+    expect(mapExpenseCategoryToCode("Accommodation")).toBe("5090");
+    expect(mapExpenseCategoryToCode("Hotel lodging")).toBe("5090");
+    expect(mapExpenseCategoryToCode("Parking")).toBe("5090");
+    expect(mapExpenseCategoryToCode("Visa fees")).toBe("5090");
+    expect(mapExpenseCategoryToCode("Airfare")).toBe("5090");
+    expect(mapExpenseCategoryToCode("Uber")).toBe("5090");
+    expect(mapExpenseCategoryToCode("Careem")).toBe("5090");
+    expect(mapExpenseCategoryToCode("Rent a car")).toBe("5090");
+    expect(mapExpenseCategoryToCode("Car rental")).toBe("5090");
+    expect(mapExpenseCategoryToCode("Office rent")).toBe("5010");
+    expect(mapExpenseCategoryToCode("Education")).toBe("5050");
+    expect(mapExpenseCategoryToCode("Industrial")).toBe("5050");
+    expect(mapExpenseCategoryToCode("Coffee")).toBe("5050");
+    expect(mapExpenseCategoryToCode("Uploads")).toBe("5050");
+    expect(mapExpenseCategoryToCode("Apparel")).toBe("5050");
+    expect(mapExpenseCategoryToCode("Bank fee")).toBe("5110");
+    expect(mapExpenseCategoryToCode("Office Supplies")).toBe("5050");
+    expect(mapExpenseCategoryToCode("Internet")).toBe("5040");
+    expect(mapExpenseCategoryToCode("Meals")).toBe("5090");
+    expect(mapExpenseCategoryToCode("Client Entertainment")).toBe("5090");
+    expect(mapExpenseCategoryToCode("du")).toBe("5040");
+    expect(mapExpenseCategoryToCode("Google Ads")).toBe("5060");
+    expect(mapExpenseCategoryToCode("App store")).toBe("5080");
+  });
   it("falls back to office supplies for unknown/blank", () => {
     expect(mapExpenseCategoryToCode("")).toBe("5050");
     expect(mapExpenseCategoryToCode(null)).toBe("5050");
