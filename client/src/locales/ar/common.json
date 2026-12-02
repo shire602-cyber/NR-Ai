@@ -1,5 +1,8 @@
 {
   "common.workspaceReadOnly": "مساحة العمل للقراءة فقط.",
+  "common.confirmTitle": "هل أنت متأكد؟",
+  "common.confirmDelete": "حذف",
+  "common.confirmDeleteExpense": "هل تريد حذف هذا المصروف؟ لا يمكن التراجع عن ذلك.",
   "common.cancel": "إلغاء",
   "common.close": "إغلاق",
   "common.loading": "جارٍ التحميل…",
