@@ -28,6 +28,9 @@ const CREDENTIAL_AUTH_PATHS = [
   // W5-E: MFA codes and verification tokens are brute-forceable too.
   "/mfa/verify-login",
   "/mfa/step-up",
+  "/mfa/disable",
+  "/mfa/recovery-codes",
+  "/mfa/enroll/confirm",
   "/verify-email",
 ];
 

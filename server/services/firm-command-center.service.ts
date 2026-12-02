@@ -28,7 +28,6 @@ import {
   notInArray,
   or,
   sql,
-  sum,
 } from "drizzle-orm";
 import {
   addDays,
@@ -763,7 +762,10 @@ export async function buildDashboardSummary(
     firmRevenueAed(companyIds, {}, warnedCurrency),
     firmReceivablesAed(companyIds, warnedCurrency),
     db
-      .select({ liability: sum(vatReturns.box14PayableTax) })
+      // Payable only: a refund (negative box 14) is never netted into the liability total.
+      .select({
+        liability: sql<string>`COALESCE(SUM(GREATEST(${vatReturns.box14PayableTax}, 0)), 0)`,
+      })
       .from(vatReturns)
       .where(and(inArray(vatReturns.companyId, companyIds), vatFilingOutstandingFilter)),
     db

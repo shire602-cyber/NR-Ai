@@ -115,7 +115,29 @@ describe("R05-26 usage metering and caps", () => {
     await expect(assertAiQuota(COMPANY)).resolves.toBeUndefined();
   });
 
-  it("R05-26 quota is not enforced without a company id, and storage failures never block", async () => {
+  it("R05-26 a null company with a user is capped on the user's company-less usage (T-245)", async () => {
+    vi.stubEnv("AI_MONTHLY_TOKEN_CAP", "1000");
+    const calls: string[] = [];
+    const over: UsageStore = {
+      ...memoryStore({}).store,
+      monthToDateForUser: async (userId) => {
+        calls.push(userId);
+        return { tokens: 1000, costUsd: 0 };
+      },
+    };
+    setUsageStore(over);
+    await expect(assertAiQuota(null, "user-1")).rejects.toMatchObject({
+      code: "AI_QUOTA_EXCEEDED",
+    });
+    expect(calls).toEqual(["user-1"]);
+    setUsageStore({
+      ...over,
+      monthToDateForUser: async () => ({ tokens: 999, costUsd: 0 }),
+    });
+    await expect(assertAiQuota(null, "user-1")).resolves.toBeUndefined();
+  });
+
+  it("R05-26 quota is not enforced without a company id or user, and storage failures never block", async () => {
     setUsageStore({
       insert: async () => {
         throw new Error("db down");

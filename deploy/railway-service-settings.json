@@ -8,8 +8,8 @@
     "numReplicas": 1,
     "restartPolicyType": "ON_FAILURE",
     "restartPolicyMaxRetries": 10,
-    "healthcheckPath": "/health/live",
-    "healthcheckTimeout": 300,
+    "healthcheckPath": "/health/ready",
+    "healthcheckTimeout": 120,
     "preDeployCommand": "node dist/migrate.js",
     "startCommand": "node --enable-source-maps dist/index.js"
   },

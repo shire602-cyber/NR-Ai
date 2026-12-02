@@ -43,7 +43,7 @@ import {
   VALID_RECEIPT_CATEGORIES,
 } from "../services/ai/structured-output";
 import { sanityCheckReceipt } from "../services/ai/structured-output";
-import { assertAiQuota, type AiContext } from "../services/ai/usage-meter";
+import { assertAiQuota, publicAiError, type AiContext } from "../services/ai/usage-meter";
 import { inspectUpload, UploadRejectedError } from "../services/upload-guard";
 import { errorCode, errorMessage, errorProperty } from "../errors";
 import { todayDubai } from "@shared/accounting-date";
@@ -365,11 +365,12 @@ export function registerOCRRoutes(app: Express, deps: OcrRouteDeps = {}) {
           }
 
           if (!sanitizedContent) {
-            return res.status(502).json({
-              message: `OCR vision request via ${provider} failed: ${detail}${
-                localOcrErrorDetail ? `. Local OCR fallback failed: ${localOcrErrorDetail}` : ""
-              }`,
-            });
+            if (localOcrErrorDetail)
+              log.error({ localOcrErrorDetail }, "Local OCR fallback failed");
+            const publicError = publicAiError(visionError);
+            return res
+              .status(publicError.status)
+              .json({ message: publicError.message, code: publicError.code });
           }
           // Otherwise fall through to text-based extraction below
         }
@@ -396,9 +397,10 @@ export function registerOCRRoutes(app: Express, deps: OcrRouteDeps = {}) {
           if (fallback) {
             return respondWithResult(fallback, sanitizedContent, fallback._ocrSource);
           }
-          return res.status(502).json({
-            message: `OCR text extraction via ${provider} failed: ${detail}`,
-          });
+          const publicError = publicAiError(textError);
+          return res
+            .status(publicError.status)
+            .json({ message: publicError.message, code: publicError.code });
         }
       }
 

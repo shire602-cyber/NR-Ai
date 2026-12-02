@@ -1469,12 +1469,28 @@ export function registerAuthRoutes(app: Express): void {
     strictBody(mfaDisableSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { password, code } = req.body as z.output<typeof mfaDisableSchema>;
+      const key = `mfa|${req.user!.id}`;
+      const lock = await mfaLockout.status(key);
+      if (lock.locked) {
+        res.setHeader("Retry-After", String(Math.ceil(lock.retryAfterMs / 1000)));
+        return res
+          .status(429)
+          .json(
+            retryAfterBody(
+              "Too many invalid codes.",
+              "ACCOUNT_LOCKED",
+              lock.retryAfterMs,
+              "components.authErrors.codesLocked"
+            )
+          );
+      }
       const user = await storage.getUser(req.user!.id);
       if (!user) return res.status(401).json({ message: "User not found", code: "USER_NOT_FOUND" });
       const passwordOk =
         !isPlaceholderPasswordHash(user.passwordHash) &&
         (await bcrypt.compare(password, user.passwordHash));
       if (!passwordOk) {
+        await mfaLockout.recordFailure(key);
         return res
           .status(400)
           .json({ message: "Current password is incorrect", code: "CURRENT_PASSWORD_INVALID" });
@@ -1498,8 +1514,10 @@ export function registerAuthRoutes(app: Express): void {
       }
       const verdict = await verifySecondFactor(user.id, code);
       if (!verdict.ok) {
+        await mfaLockout.recordFailure(key);
         return res.status(400).json({ message: "That code is not valid", code: verdict.code });
       }
+      await mfaLockout.reset(key);
       await disableMfa(user.id);
       await auditSecurityEvent(req, "mfa.disabled", user.id, { method: verdict.method });
       res.json({ enabled: false });
@@ -1512,10 +1530,27 @@ export function registerAuthRoutes(app: Express): void {
     strictBody(mfaCodeBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { code } = req.body as z.output<typeof mfaCodeBodySchema>;
+      const key = `mfa|${req.user!.id}`;
+      const lock = await mfaLockout.status(key);
+      if (lock.locked) {
+        res.setHeader("Retry-After", String(Math.ceil(lock.retryAfterMs / 1000)));
+        return res
+          .status(429)
+          .json(
+            retryAfterBody(
+              "Too many invalid codes.",
+              "ACCOUNT_LOCKED",
+              lock.retryAfterMs,
+              "components.authErrors.codesLocked"
+            )
+          );
+      }
       const verdict = await verifySecondFactor(req.user!.id, code);
       if (!verdict.ok) {
+        await mfaLockout.recordFailure(key);
         return res.status(400).json({ message: "That code is not valid", code: verdict.code });
       }
+      await mfaLockout.reset(key);
       const recoveryCodes = await regenerateRecoveryCodes(req.user!.id);
       await auditSecurityEvent(req, "mfa.recovery_codes_regenerated", req.user!.id, {});
       res.json({ recoveryCodes });

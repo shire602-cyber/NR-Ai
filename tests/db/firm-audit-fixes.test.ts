@@ -264,4 +264,28 @@ describe("firm audit fixes (2026-11-19)", () => {
     const row1 = after.body.find((s: { id: string }) => s.id === staff.user.id);
     expect(row1.lastLoginAt).toBeTruthy();
   });
+
+  it("[T-247] the command-center VAT liability sums payable returns and never nets a refund", async () => {
+    const owner = await nrOwner();
+    const payable = await createClient(owner, "T247 Payable LLC", {
+      trnVatNumber: "100000000000003",
+    });
+    const refund = await createClient(owner, "T247 Refund LLC", {
+      trnVatNumber: "100000000000003",
+    });
+    for (const [companyId, box14] of [
+      [payable.id, 50000],
+      [refund.id, -50000],
+    ] as const) {
+      await h.sql(
+        `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status,
+                                  box14_payable_tax, created_by)
+         VALUES ($1, '2026-01-01', '2026-03-31', '2026-04-28', 'draft', $2, $3)`,
+        [companyId, box14, owner.user.id]
+      );
+    }
+    const cc = await owner.as.get("/api/firm/command-center/dashboard?skipCache=true");
+    expect(cc.status, cc.text).toBe(200);
+    expect(cc.body.summary.totalVatLiability).toBe(50000);
+  });
 });
