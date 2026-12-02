@@ -126,17 +126,54 @@ export interface LeaveBalance {
   isPaid: boolean;
   entitlementDays: number;
   accruedDays: number;
+  /** Unused days carried in from earlier years (capped at the type's carry_forward_max_days). */
+  carriedInDays: number;
   takenDays: number;
   pendingDays: number;
   balanceDays: number;
 }
 
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+
+/** Entitlement accrued in the leave year that contains `asOf` (days, 2 dp). */
+function accruedInYear(
+  accrualMethod: string,
+  entitlement: number,
+  join: string | null,
+  asOf: string
+): number {
+  const year = Number(asOf.slice(0, 4));
+  const yearStart = `${year}-01-01`;
+  const accrualStart = join && join > yearStart ? join : yearStart;
+  let accrued = 0;
+  if (accrualMethod === "monthly") {
+    let months = 0;
+    if (asOf >= accrualStart) {
+      const a = utcDate(accrualStart);
+      const b = utcDate(asOf);
+      let m = (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth());
+      if (b.getUTCDate() >= a.getUTCDate()) m += 1; // the running month counts once started
+      months = Math.max(0, Math.min(12, m));
+    }
+    accrued = (entitlement * months) / 12;
+  } else if (accrualMethod === "annual") {
+    const reached = join ? completedAnniversaries(utcDate(join), utcDate(asOf)).years >= 1 : false;
+    accrued = reached || !join ? entitlement : 0;
+  }
+  return round2(accrued);
+}
+
 /**
- * Balance for the calendar leave year containing `asOf`: accrued entitlement
- * minus approved days taken. Monthly accrual = entitlement x months served in
- * the year / 12 (from the join date when it falls in the year); annual
- * accrual = the full entitlement once the first service anniversary is
- * reached. Carry-forward from earlier years is not modelled yet.
+ * Balance for the calendar leave year containing `asOf`: this year's accrued
+ * entitlement plus the carry-in from earlier years, minus approved days taken.
+ * Monthly accrual = entitlement x months served in the year / 12 (from the
+ * join date when it falls in the year); annual accrual = the full entitlement
+ * once the first service anniversary is reached.
+ *
+ * Carry-in for year Y = min(carry_forward_max_days, max(0, accrued(Y-1) +
+ * carryIn(Y-1) - approvedTaken(Y-1))), iterated from the join year (T-224).
+ * Types with no carry-forward allowance, and employees with no join date,
+ * carry nothing.
  */
 export async function leaveBalances(
   companyId: string,
@@ -152,15 +189,6 @@ export async function leaveBalances(
   const yearStart = `${year}-01-01`;
   const yearEnd = `${year}-12-31`;
   const join = dayOf(emp.join_date);
-  const accrualStart = join && join > yearStart ? join : yearStart;
-  const monthsServed = (() => {
-    if (asOf < accrualStart) return 0;
-    const a = utcDate(accrualStart);
-    const b = utcDate(asOf);
-    let m = (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + (b.getUTCMonth() - a.getUTCMonth());
-    if (b.getUTCDate() >= a.getUTCDate()) m += 1; // the running month counts once started
-    return Math.max(0, Math.min(12, m));
-  })();
   const types = await q<{
     id: string;
     code: string;
@@ -169,8 +197,10 @@ export async function leaveBalances(
     is_paid: boolean;
     annual_entitlement_days: unknown;
     accrual_method: string;
+    carry_forward_max_days: unknown;
   }>(
-    `SELECT id, code, name_en, name_ar, is_paid, annual_entitlement_days, accrual_method
+    `SELECT id, code, name_en, name_ar, is_paid, annual_entitlement_days, accrual_method,
+            carry_forward_max_days
        FROM leave_types WHERE company_id = $1 AND is_active = true ORDER BY code`,
     [companyId]
   );
@@ -181,15 +211,50 @@ export async function leaveBalances(
       GROUP BY leave_type_id, status`,
     [companyId, employeeId, yearStart, yearEnd]
   );
-  const anniversaryReached = join
-    ? completedAnniversaries(utcDate(join), utcDate(asOf)).years >= 1
-    : false;
+
+  // Approved requests overlapping the earlier years, for the carry-in loop.
+  const joinYear = join ? Number(join.slice(0, 4)) : year;
+  const needsCarry =
+    join !== null && joinYear < year && types.some((t) => num(t.carry_forward_max_days) > 0);
+  const earlier = needsCarry
+    ? await q<{ leave_type_id: string; start_date: unknown; end_date: unknown; days: unknown }>(
+        `SELECT leave_type_id, start_date, end_date, days FROM leave_requests
+          WHERE company_id = $1 AND employee_id = $2 AND status = 'approved'
+            AND start_date <= $4::date AND end_date >= $3::date`,
+        [companyId, employeeId, `${joinYear}-01-01`, `${year - 1}-12-31`]
+      )
+    : [];
+  const earlierRows = earlier.flatMap((r) => {
+    const rs = dayOf(r.start_date);
+    const re = dayOf(r.end_date);
+    return rs && re ? [{ typeId: r.leave_type_id, rs, re, days: num(r.days) }] : [];
+  });
+  const takenInYear = (typeId: string, y: number): number => {
+    let total = 0;
+    for (const r of earlierRows) {
+      if (r.typeId !== typeId) continue;
+      const span = daysBetween(utcDate(r.rs), utcDate(r.re)) + 1;
+      const ov = overlapDays(r.rs, r.re, `${y}-01-01`, `${y}-12-31`);
+      if (ov > 0) total += (r.days * ov) / span; // a request spanning New Year is prorated
+    }
+    return round2(total);
+  };
+  const carriedIn = (t: (typeof types)[number]): number => {
+    const cap = num(t.carry_forward_max_days);
+    if (!join || cap <= 0 || t.accrual_method === "none") return 0;
+    const entitlement = num(t.annual_entitlement_days);
+    let carry = 0;
+    for (let y = joinYear; y < year; y++) {
+      const accrued = accruedInYear(t.accrual_method, entitlement, join, `${y}-12-31`);
+      carry = round2(Math.min(cap, Math.max(0, accrued + carry - takenInYear(t.id, y))));
+    }
+    return carry;
+  };
+
   return types.map((t) => {
     const entitlement = num(t.annual_entitlement_days);
-    let accrued = 0;
-    if (t.accrual_method === "monthly") accrued = (entitlement * monthsServed) / 12;
-    else if (t.accrual_method === "annual") accrued = anniversaryReached || !join ? entitlement : 0;
-    accrued = Math.round(accrued * 100) / 100;
+    const accrued = accruedInYear(t.accrual_method, entitlement, join, asOf);
+    const carried = carriedIn(t);
     const takenDays = num(
       taken.find((x) => x.leave_type_id === t.id && x.status === "approved")?.days
     );
@@ -204,9 +269,10 @@ export async function leaveBalances(
       isPaid: t.is_paid,
       entitlementDays: entitlement,
       accruedDays: accrued,
+      carriedInDays: carried,
       takenDays,
       pendingDays,
-      balanceDays: t.accrual_method === "none" ? 0 : Math.round((accrued - takenDays) * 100) / 100,
+      balanceDays: t.accrual_method === "none" ? 0 : round2(accrued + carried - takenDays),
     };
   });
 }
