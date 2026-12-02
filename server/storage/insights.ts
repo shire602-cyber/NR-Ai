@@ -334,14 +334,15 @@ export class InsightStorage extends OperationsStorage {
       .limit(limit);
   }
 
-  async getAiConversationsByCompanyId(
+  async getAiConversationsByUserAndCompany(
+    userId: string,
     companyId: string,
     limit: number = 50
   ): Promise<AiConversation[]> {
     return await db
       .select()
       .from(aiConversations)
-      .where(eq(aiConversations.companyId, companyId))
+      .where(and(eq(aiConversations.userId, userId), eq(aiConversations.companyId, companyId)))
       .orderBy(desc(aiConversations.createdAt))
       .limit(limit);
   }

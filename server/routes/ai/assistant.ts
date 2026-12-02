@@ -514,7 +514,7 @@ export const handleGetAskHistory = async (req: Request, res: Response) => {
     const userId = req.user!.id;
     const { companyId } = req.query;
     // Validate and parse limit parameter with fallback, matching pattern used elsewhere
-    const limit = parseInt(req.query.limit as string) || 50;
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit as string) || 50));
 
     let conversations;
     if (companyId && typeof companyId === "string") {
@@ -523,19 +523,21 @@ export const handleGetAskHistory = async (req: Request, res: Response) => {
       if (!hasAccess) {
         return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
-      conversations = await storage.getAiConversationsByCompanyId(companyId, limit);
+      conversations = await storage.getAiConversationsByUserAndCompany(userId, companyId, limit);
     } else {
       conversations = await storage.getAiConversationsByUserId(userId, limit);
     }
 
-    // Older rows hold raw provider error text: mask it on read.
+    // Safe shape only: never expose systemPrompt, error or tokensUsed.
+    // Older rows hold raw provider error text in the response: mask it on read.
     res.json(
-      conversations.map((row) => ({
-        ...row,
-        error: row.error ? AI_PROVIDER_UNAVAILABLE_MESSAGE : row.error,
-        response: row.response?.startsWith("Error:")
-          ? AI_PROVIDER_UNAVAILABLE_MESSAGE
-          : row.response,
+      conversations.map((c) => ({
+        id: c.id,
+        companyId: c.companyId,
+        prompt: c.prompt,
+        response: c.response?.startsWith("Error:") ? AI_PROVIDER_UNAVAILABLE_MESSAGE : c.response,
+        model: c.model,
+        createdAt: c.createdAt,
       }))
     );
   } catch (error: unknown) {
