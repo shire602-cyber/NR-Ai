@@ -1727,7 +1727,7 @@ export function reportDeliveryEmailCopy(
     return {
       introFor: " لشركة ",
       attachedHtml: "المرفقات: ملف PDF ومصنف Excel يتضمنان:",
-      attachedText: "المرفقات (PDF وExcel):",
+      attachedText: "المرفقات (ملف PDF ومصنف Excel):",
       openInApp: `تقارير المؤشرات غير المرفقة (افتحوها في ${productName}):`,
       figuresNote: "الأرقام مأخوذة من القيود المرحّلة في دفتر الأستاذ وقت الإرسال.",
       subjectPeriodPrefix: "للفترة ",

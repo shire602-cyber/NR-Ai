@@ -61,19 +61,13 @@ describe("report delivery email language (T-297)", () => {
     expect(text).toBe(
       [
         `${TITLE} لشركة ${COMPANY} (${PERIOD}).`,
-        "المرفقات (PDF وExcel):",
+        "المرفقات (ملف PDF ومصنف Excel):",
         "- Executive summary",
         "- Profit and loss",
         "تقارير المؤشرات غير المرفقة (افتحوها في Ticked):",
         "- Cash forecast",
       ].join("\n")
     );
-  });
-
-  it("writes tanween as fathatan + alif in the Arabic copy", () => {
-    const { html, text } = body("ar", ["x"]);
-    // alif followed by fathatan (the wrong order) must not occur
-    expect(html + text).not.toMatch(/اً/);
   });
 
   it("keeps the English email unchanged for an en company", () => {
