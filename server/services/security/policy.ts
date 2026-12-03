@@ -67,11 +67,16 @@ function matchSegs(pattern: string[], s: string[]): boolean {
   return i === s.length;
 }
 
-function matchRule(rules: readonly PathRule[], req: Request, path: string): boolean {
+/**
+ * Express routes a HEAD request to the matching GET handler, so a HEAD must meet every rule its
+ * GET does (T-363): HEAD is compared as GET here instead of listing it on each read rule.
+ */
+export function matchRule(rules: readonly PathRule[], req: Request, path: string): boolean {
   const s = segs(path);
+  const method = req.method.toUpperCase() === "HEAD" ? "GET" : req.method.toUpperCase();
   return rules.some(
     (r) =>
-      r.methods.includes(req.method.toUpperCase()) &&
+      r.methods.includes(method) &&
       matchSegs(r.pattern, s) &&
       (!r.when || r.when(req))
   );

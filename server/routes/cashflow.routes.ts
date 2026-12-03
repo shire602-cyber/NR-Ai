@@ -7,6 +7,8 @@ import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
 import { pool } from "../db";
+import { scopedGet } from "../tenancy";
+import { bankAccounts } from "../../shared/schema";
 import { assertReportAccess } from "../reporting/http";
 import {
   generateCashFlowForecast,
@@ -171,6 +173,10 @@ export function registerCashFlowRoutes(app: Express) {
       const { companyId } = req.params;
       await assertReportAccess(req, companyId);
       const body = parsedBody<z.infer<typeof scheduledItemBody>>(req);
+      if (body.bankAccountId && !(await scopedGet(bankAccounts, companyId, body.bankAccountId))) {
+        // Same answer for another company's account and an unknown id (no existence oracle).
+        throw new DomainError("BANK_ACCOUNT_NOT_FOUND", 404, undefined, "Bank account not found");
+      }
       const { rows } = await pool.query(
         `INSERT INTO cash_forecast_items
            (company_id, kind, description, amount, due_date, repeat_months, occurrences, bank_account_id, created_by)
