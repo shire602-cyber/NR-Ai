@@ -133,6 +133,35 @@ export async function runDueJournalTemplates(today: string = todayIso()): Promis
         posted++;
         run.posted++;
       } catch (err) {
+        const code = (err as { code?: string }).code;
+        if (code === "PERIOD_LOCKED" || code === "PERIOD_SOFT_LOCKED") {
+          // T-329: a locked month must not stall the template forever. Skip this occurrence
+          // (nothing is posted into the locked period), move to the next one and tell the user.
+          const skipped = current.nextRunOn;
+          const next = advanceRunDate(skipped, current.frequency);
+          const stillActive = !!next && (!current.endOn || next <= current.endOn);
+          await db
+            .update(journalTemplates)
+            .set({
+              nextRunOn: next,
+              isActive: current.isActive && stillActive,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(journalTemplates.id, t.id),
+                sql`${journalTemplates.nextRunOn} = ${skipped}::date`
+              )
+            );
+          const msg = `Template "${t.name}" was not posted for ${skipped}: that period is locked. The occurrence was skipped; post it manually or reopen the period if it is still needed`;
+          run.error = run.error ? `${run.error}; ${msg}` : msg;
+          log.warn(
+            { templateId: t.id, companyId: t.companyId, skipped, code },
+            "journal template occurrence skipped: period locked"
+          );
+          [current] = await db.select().from(journalTemplates).where(eq(journalTemplates.id, t.id));
+          continue;
+        }
         run.error = (err as Error).message;
         log.error({ templateId: t.id, err: (err as Error).message }, "journal template run failed");
         break;

@@ -2267,7 +2267,7 @@ export async function runRecurringBill(
 
 export async function runDueRecurringBills(today = todayDubai()) {
   const due = await pool.query(
-    `SELECT id, company_id FROM recurring_bills WHERE is_active = true AND next_run_on <= $1::date ORDER BY next_run_on LIMIT 500`,
+    `SELECT id, company_id, name, frequency, next_run_on::date::text AS run_on_date FROM recurring_bills WHERE is_active = true AND next_run_on <= $1::date ORDER BY next_run_on LIMIT 500`,
     [today]
   );
   // WQ7: templates of companies that switched "Recurring bills" off in Automations are skipped.
@@ -2290,6 +2290,22 @@ export async function runDueRecurringBills(today = todayDubai()) {
         run.created++;
       }
     } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code === "PERIOD_LOCKED" || code === "PERIOD_SOFT_LOCKED") {
+        // T-329: do not retry a locked date forever. Skip this occurrence, move on, and record it.
+        await pool.query(
+          `UPDATE recurring_bills SET next_run_on = $2 WHERE id = $1 AND is_active AND next_run_on = $3::date`,
+          [row.id, advance(row.run_on_date, row.frequency), row.run_on_date]
+        );
+        const msg = `Recurring bill "${row.name}" was not created for ${row.run_on_date}: that period is locked. The occurrence was skipped; enter it manually or reopen the period if it is still needed`;
+        run.error = run.error ? `${run.error}; ${msg}` : msg;
+        run.failed++;
+        log.warn(
+          { recurringBillId: row.id, skipped: row.run_on_date, code },
+          "Recurring bill occurrence skipped: period locked"
+        );
+        continue;
+      }
       run.failed++;
       run.error = (err as Error).message;
       log.error({ recurringBillId: row.id, err: (err as Error).message }, "Recurring bill failed");
