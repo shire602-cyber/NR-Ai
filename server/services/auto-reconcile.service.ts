@@ -218,10 +218,38 @@ interface CandidatePool {
   cashEntries: Map<string, BankCashCandidateEntry[]>;
   invoices: Array<Invoice & { remainingFils: number }>;
   receipts: Receipt[];
-  bills: Array<{ id: string; label: string; date: Date; remainingFils: number }>;
+  bills: Array<{
+    id: string;
+    label: string;
+    date: Date;
+    remainingFils: number;
+    currency: string | null;
+  }>;
   /** managed bank account id -> GL account id */
   bankGl: Map<string, string>;
   matchedEntryIds: Set<string>;
+  /** Company base currency; a document or bank account with no currency is in it. */
+  baseCurrency: string;
+  /** managed bank account id -> its currency */
+  bankCurrency: Map<string, string>;
+}
+
+/**
+ * T-419: only a document in the bank account's own currency is offered for a line. A base-currency
+ * line against a foreign document needs an explicit document-currency amount and rate, which a
+ * suggestion or the auto-reconcile sweep cannot supply, so cross-currency matches stay manual.
+ */
+function sameCurrency(
+  pool: CandidatePool,
+  txn: BankTransaction,
+  docCurrency: string | null | undefined
+): boolean {
+  const base = pool.baseCurrency.toUpperCase();
+  const bank = (
+    (txn.bankStatementAccountId && pool.bankCurrency.get(txn.bankStatementAccountId)) ||
+    base
+  ).toUpperCase();
+  return (docCurrency || base).toUpperCase() === bank;
 }
 
 const OPEN_INVOICE_STATUSES = new Set(["sent", "posted", "partial", "overdue"]);
@@ -250,7 +278,14 @@ async function loadCandidatePool(
     storage.getBankAccountsByCompanyId(companyId),
   ]);
   const bankGl = new Map<string, string>();
-  for (const b of managedBankAccounts) if (b.glAccountId) bankGl.set(b.id, b.glAccountId);
+  const bankCurrency = new Map<string, string>();
+  for (const b of managedBankAccounts) {
+    if (b.glAccountId) bankGl.set(b.id, b.glAccountId);
+    if (b.currency) bankCurrency.set(b.id, b.currency);
+  }
+  const company = await storage.getCompany(companyId);
+  const baseCurrency =
+    (company as { baseCurrency?: string | null } | undefined)?.baseCurrency || "AED";
 
   const glIds = new Set<string>();
   const amounts = new Set<number>();
@@ -288,7 +323,7 @@ async function loadCandidatePool(
   let bills: CandidatePool["bills"] = [];
   if (has("bills.recordPayment")) {
     const { rows } = await pool.query(
-      `SELECT id, COALESCE(bill_number, '') AS bill_number, vendor_name, bill_date,
+      `SELECT id, COALESCE(bill_number, '') AS bill_number, vendor_name, bill_date, currency,
               ${payableOpenSql("vendor_bills")}::text AS remaining
          FROM vendor_bills
         WHERE company_id = $1 AND status = ANY($2::text[])`,
@@ -302,6 +337,7 @@ async function loadCandidatePool(
         bill_number: string;
         vendor_name: string;
         bill_date: Date;
+        currency: string | null;
         remaining: string;
       }>
     )
@@ -310,6 +346,7 @@ async function loadCandidatePool(
         label: `Bill ${b.bill_number} ${b.vendor_name}`.trim(),
         date: new Date(b.bill_date),
         remainingFils: dbFils(b.remaining),
+        currency: b.currency,
       }))
       .filter((b) => b.remainingFils > 0);
   }
@@ -330,6 +367,8 @@ async function loadCandidatePool(
     bills,
     bankGl,
     matchedEntryIds,
+    baseCurrency,
+    bankCurrency,
   };
 }
 
@@ -398,6 +437,7 @@ function matchTransaction(
     for (const inv of pool.invoices) {
       const key = `inv-${inv.id}`;
       if (usedCandidates?.has(key)) continue;
+      if (!sameCurrency(pool, txn, inv.currency)) continue;
       const invDesc = `Invoice ${inv.number} ${inv.customerName || ""}`.trim();
       const remaining = inv.remainingFils / 100;
       const { score, reasons } = calculateConfidence(
@@ -428,6 +468,7 @@ function matchTransaction(
     for (const bill of pool.bills) {
       const key = `bill-${bill.id}`;
       if (usedCandidates?.has(key)) continue;
+      if (!sameCurrency(pool, txn, bill.currency)) continue;
       const remaining = bill.remainingFils / 100;
       const { score, reasons } = calculateConfidence(
         bankAmount,
@@ -459,6 +500,7 @@ function matchTransaction(
       if (pool.matchedEntryIds.has(receipt.journalEntryId)) continue;
       if (bankGlId && receipt.paymentAccountId && receipt.paymentAccountId !== bankGlId) continue;
       if (!receipt.amount || receipt.amount <= 0) continue;
+      if (!sameCurrency(pool, txn, receipt.currency)) continue;
       const rcptDate = receipt.date ? new Date(receipt.date) : new Date(receipt.createdAt);
       const rcptDesc = `${receipt.merchant || ""} ${receipt.category || ""}`.trim();
       const receiptGross = receipt.amount + (receipt.vatAmount || 0);
