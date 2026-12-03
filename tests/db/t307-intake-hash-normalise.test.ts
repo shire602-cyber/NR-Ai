@@ -2,6 +2,7 @@
  * T-307: email intake hashes the same normalised bytes as the upload and manual autopilot paths
  * (image metadata stripped), so one photo emailed and also submitted by hand is one receipt.
  */
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
 
@@ -56,29 +57,36 @@ const today = () => new Date().toISOString().slice(0, 10);
 // The manual route takes no supplier TRN, so VAT 0 (that one auto-posts).
 const ocr = { merchant: MERCHANT, amount: 100, vatAmount: 0, total: 100, currency: "AED" };
 
-async function emailIt(t: Tenant, jpeg: Buffer, id: string) {
-  const { ingestRawMessages } = await import("../../server/services/email-intake-poller.service");
-  const { runAutopilot } = await import("../../server/services/receipt-autopilot.service");
-  const sender = `${id.toLowerCase()}@client.test`;
+async function mkSource(t: Tenant, sender: string) {
   const [src] = await h.sql<{ id: string }>(
     `INSERT INTO client_email_sources (company_id, firm_id, sender_email, status, created_by)
      VALUES ($1, $2, $3, 'active', $2) RETURNING id`,
     [t.company.id, t.user.id, sender]
   );
-  const refs = [
-    {
-      id: src.id,
-      companyId: t.company.id,
-      senderEmail: sender,
-      status: "active" as const,
-      requireDkimPass: false,
-    },
-  ];
+  return {
+    id: src.id,
+    companyId: t.company.id,
+    senderEmail: sender,
+    status: "active" as const,
+    requireDkimPass: false,
+  };
+}
+
+async function emailIt(
+  t: Tenant,
+  jpeg: Buffer,
+  id: string,
+  existing?: Awaited<ReturnType<typeof mkSource>>
+) {
+  const { ingestRawMessages } = await import("../../server/services/email-intake-poller.service");
+  const { runAutopilot } = await import("../../server/services/receipt-autopilot.service");
+  const sender = `${id.toLowerCase()}@client.test`;
+  const refs = [existing ?? (await mkSource(t, sender))];
   return ingestRawMessages({
     raw: [
       {
         providerMessageId: id,
-        fromHeader: sender,
+        fromHeader: refs[0].senderEmail,
         subject: "Receipt",
         receivedAt: new Date(),
         dkimPass: true,
@@ -100,6 +108,16 @@ const manualBody = (t: Tenant, jpeg: Buffer) => ({
   },
 });
 
+const postedEntries = async (companyId: string) =>
+  Number(
+    (
+      await h.sql<{ n: string }>(
+        "SELECT count(*)::text AS n FROM journal_entries WHERE company_id = $1 AND source = 'receipt'",
+        [companyId]
+      )
+    )[0].n
+  );
+
 const receiptsOf = (companyId: string) =>
   h.sql<{ id: string; content_sha256: string }>(
     "SELECT id, content_sha256 FROM receipts WHERE company_id = $1",
@@ -118,6 +136,7 @@ describe("[T-307] email intake and manual upload share one content hash", () => 
     expect(res.body.alreadyExisted).toBe(true);
     expect(res.body.code).toBe("RECEIPT_ALREADY_CAPTURED");
     expect(await receiptsOf(t.company.id)).toHaveLength(1);
+    expect(await postedEntries(t.company.id)).toBe(1);
   });
 
   it("manual first, then email: one receipt, email creates none", async () => {
@@ -130,5 +149,85 @@ describe("[T-307] email intake and manual upload share one content hash", () => 
     const summary = await emailIt(t, jpeg, "T307B");
     expect(summary.receiptsCreated).toBe(0);
     expect(await receiptsOf(t.company.id)).toHaveLength(1);
+    expect(await postedEntries(t.company.id)).toBe(1);
+  });
+
+  // Rows written before this change hold the raw-bytes hash.
+  async function seedLegacy(
+    t: Tenant,
+    jpeg: Buffer,
+    opts: { messageId: string; messageStatus: string; docStatus?: string }
+  ) {
+    const raw = createHash("sha256").update(jpeg).digest("hex");
+    const ref = await mkSource(t, `${opts.messageId.toLowerCase()}@client.test`);
+    const [rcpt] = await h.sql<{ id: string }>(
+      `INSERT INTO receipts (company_id, merchant, date, amount, vat_amount, currency, uploaded_by, content_sha256)
+       VALUES ($1, $2, now(), 100, 0, 'AED', $3, $4) RETURNING id`,
+      [t.company.id, MERCHANT, t.user.id, raw]
+    );
+    let docId: string | null = null;
+    if (opts.docStatus) {
+      const [msg] = await h.sql<{ id: string }>(
+        `INSERT INTO email_intake_messages (company_id, source_id, provider_message_id, from_email, received_at, status)
+         VALUES ($1, $2, $3, $4, now(), $5) RETURNING id`,
+        [t.company.id, ref.id, opts.messageId, ref.senderEmail, opts.messageStatus]
+      );
+      const [doc] = await h.sql<{ id: string }>(
+        `INSERT INTO email_intake_documents (message_id, company_id, filename, sha256, ocr_status, receipt_id, created_at)
+         VALUES ($1, $2, 'r.jpg', $3, $4, $5, now() - interval '1 hour') RETURNING id`,
+        [msg.id, t.company.id, raw, opts.docStatus, opts.docStatus === "processed" ? rcpt.id : null]
+      );
+      docId = doc.id;
+    }
+    return { ref, receiptId: rcpt.id, docId };
+  }
+  const docsOf = (companyId: string) =>
+    h.sql<{ id: string; receipt_id: string | null }>(
+      "SELECT id, receipt_id FROM email_intake_documents WHERE company_id = $1",
+      [companyId]
+    );
+
+  it("legacy raw-hash doc + receipt: the same photo under a new message id adds nothing", async () => {
+    const t = await autopilotTenant();
+    const jpeg = jpegWithExif();
+    const seed = await seedLegacy(t, jpeg, {
+      messageId: "T307-OLD",
+      messageStatus: "done",
+      docStatus: "processed",
+    });
+    const summary = await emailIt(t, jpeg, "T307C", seed.ref);
+    expect(summary.receiptsCreated).toBe(0);
+    expect(await receiptsOf(t.company.id)).toHaveLength(1);
+    expect(await docsOf(t.company.id)).toHaveLength(1);
+    expect(await postedEntries(t.company.id)).toBe(0);
+  });
+
+  it("legacy raw-hash receipt without a doc: a new message links it and creates no receipt", async () => {
+    const t = await autopilotTenant();
+    const jpeg = jpegWithExif();
+    const seed = await seedLegacy(t, jpeg, { messageId: "T307-NODOC", messageStatus: "done" });
+    const summary = await emailIt(t, jpeg, "T307D", seed.ref);
+    expect(summary.receiptsCreated).toBe(0);
+    expect(await receiptsOf(t.company.id)).toHaveLength(1);
+    const docs = await docsOf(t.company.id);
+    expect(docs).toHaveLength(1);
+    expect(docs[0].receipt_id).toBe(seed.receiptId);
+    expect(await postedEntries(t.company.id)).toBe(0);
+  });
+
+  it("legacy raw-hash doc left in error: the resumed message links the receipt and creates none", async () => {
+    const t = await autopilotTenant();
+    const jpeg = jpegWithExif();
+    const seed = await seedLegacy(t, jpeg, {
+      messageId: "T307E",
+      messageStatus: "partially_processed",
+      docStatus: "error",
+    });
+    await emailIt(t, jpeg, "T307E", seed.ref);
+    expect(await receiptsOf(t.company.id)).toHaveLength(1);
+    const docs = await docsOf(t.company.id);
+    expect(docs).toHaveLength(1);
+    expect(docs[0].receipt_id).toBe(seed.receiptId);
+    expect(await postedEntries(t.company.id)).toBe(0);
   });
 });
