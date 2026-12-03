@@ -53,6 +53,8 @@ describe("T-292 receipt extraction restores every redacted field", () => {
     expect(out.data.supplierTrn).toBe(TRN);
     expect(out.data.lineItems[0].description).toBe(`Service for supplier ${TRN}`);
     expect(JSON.stringify(out.data)).not.toMatch(/\[TRN_\d+\]/);
+    // Sanity checks run on the restored value, so a valid real TRN raises no format issue.
+    expect(out.issues.map((i) => i.code)).not.toContain("TRN_INVALID");
   });
 
   it("leaves the result untouched when redaction is off", async () => {

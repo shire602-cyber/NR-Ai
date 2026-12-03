@@ -258,7 +258,9 @@ export async function extractReceipt(args: {
         signal?.throwIfAborted();
         return call(feedback);
       },
-      sanity: (d) => sanityCheckReceipt(d, { today: args.today }),
+      // Check the real (restored) values, not the placeholders the model saw.
+      sanity: (d) =>
+        sanityCheckReceipt(redactor ? restoreDeep(d, redactor) : d, { today: args.today }),
     });
     const data = redactor ? restoreDeep(result.data, redactor) : result.data;
     // A correction retry that turns an unprinted/zero VAT into a positive figure has computed it,
