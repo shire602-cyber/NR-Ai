@@ -9,7 +9,7 @@ const stored = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 vi.mock("../../server/storage", () => ({
   storage: {
     hasCompanyAccess: vi.fn(async () => true),
-    getInvoicesByCompanyId: vi.fn(async () => [
+    getInvoicesForAnomalyScan: vi.fn(async () => [
       {
         id: "11111111-1111-4111-8111-111111111111",
         number: "INV-2026-00004",
@@ -18,12 +18,12 @@ vi.mock("../../server/storage", () => ({
         date: "2026-11-18",
       },
     ]),
-    getReceiptsByCompanyId: vi.fn(async () => []),
+    getReceiptsForAnomalyScan: vi.fn(async () => []),
     getJournalEntriesByCompanyId: vi.fn(async () => []),
     getInvoice: vi.fn(async () => ({ id: "11111111-1111-4111-8111-111111111111" })),
     getReceipt: vi.fn(async () => undefined),
     getJournalEntry: vi.fn(async () => undefined),
-    createAnomalyAlert: vi.fn(async (data: Record<string, unknown>) => {
+    createAnomalyAlertIfNew: vi.fn(async (data: Record<string, unknown>) => {
       stored.push(data);
       return { id: "alert-1", ...data };
     }),

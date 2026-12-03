@@ -249,7 +249,15 @@ describe("WP-F Ledger PDF family", { timeout: 60_000 }, () => {
 
   it("statements: whole-day counts, formatted dates, a plain balance sentence, page x of y", async () => {
     const pdf = await buildReportPdf(
-      { id: "c1", name: "Najma", legalName: null, trn: null, address: null, locale: "en" },
+      {
+        id: "c1",
+        name: "Najma",
+        legalName: null,
+        trn: null,
+        address: null,
+        locale: "en",
+        currency: "AED",
+      },
       [
         {
           id: "trial-balance",
