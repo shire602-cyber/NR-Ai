@@ -13,6 +13,7 @@
  * A failed run whose outbox messages later go out is reconciled to `sent` on read
  * (refreshReportDeliveryRuns). In-app notifications are an extra signal only.
  */
+import { isGoogleSheetsSharedCredentialEnabled } from "../../integrations/googleSheetsGate";
 import { membershipInForceRaw } from "../firm/link-window";
 import crypto from "crypto";
 import { and, eq, inArray } from "drizzle-orm";
@@ -106,7 +107,7 @@ export async function resolveDeliveryRecipients(
 
 /** Google Sheets is offered only when the integration is configured (capability live). */
 export function googleSheetsDeliveryAvailable(): boolean {
-  return isCapabilityLive("google_sheets");
+  return isGoogleSheetsSharedCredentialEnabled() && isCapabilityLive("google_sheets");
 }
 
 export function channelMentionsGoogleSheets(channel: string | null | undefined): boolean {
