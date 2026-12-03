@@ -357,6 +357,34 @@ describe("R14-18 / R12-12 company groups and eliminations", () => {
     expect(missing.body.code).toBe("CONSOLIDATION_RATE_MISSING");
   });
 
+  it("T-320: with no from, the period starts at the parent's fiscal year so net profit equals current-year earnings", async () => {
+    const { p, s } = await seedAedPair();
+    await h.sql(`UPDATE companies SET fiscal_year_start_month = 4 WHERE id = $1`, [p.company.id]);
+    const g = await createGroup(p);
+    await addMember(p, g.id, s);
+    const url = `/api/company-groups/${g.id}/consolidated-statements?to=2026-12-31`;
+    const r = await p.as.get(url);
+    expect(r.status, r.text).toBe(200);
+    expect(r.body.period.from).toBe("2026-04-01");
+    expect(r.body.period.fiscalYearStart).toBe("2026-04-01");
+    const pl = r.body.consolidated.profitAndLoss;
+    expect(pl.netProfit).not.toBe(0);
+    expect(r.body.consolidated.balanceSheet.equity.currentYearEarnings).toBe(pl.netProfit);
+
+    // Explicit from still wins, and the export uses the same default.
+    const explicit = await p.as.get(`${url}&from=2026-01-01`);
+    expect(explicit.body.period.from).toBe("2026-01-01");
+    const csv = await p.as.get(
+      `/api/company-groups/${g.id}/consolidated-statements/export?to=2026-12-31&format=csv`
+    );
+    expect(csv.status, csv.text).toBe(200);
+    expect(String(csv.headers.get("content-disposition"))).toContain("2026-04-01-2026-12-31");
+
+    // Another tenant's group is a 404.
+    const other = await h.createTenant({ name: "Outsider" });
+    expect((await other.as.get(url)).status).toBe(404);
+  });
+
   it("R14-18: a user without access to one member gets 403; outsiders get 404; adding a company needs its settings permission", async () => {
     const { p, s } = await seedAedPair();
     const g = await createGroup(p);
