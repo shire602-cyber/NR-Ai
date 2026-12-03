@@ -25,8 +25,17 @@ describe("[T-356] webhook delivery history needs settings.company", () => {
       const id = await seedEndpoint(t);
       const res = await t.as.get(`/api/webhooks/${id}/deliveries`);
       expect(res.status, res.text).toBe(403);
+      expect(res.body).toMatchObject({ code: "PERMISSION_DENIED" });
     });
   }
+
+  // T-360: HEAD is gated like GET (it used to fall through to reports.read and run the handler).
+  it("viewer gets 403 on HEAD too", async () => {
+    const t = await h.createTenant({ name: "T360-head", role: "viewer" });
+    const id = await seedEndpoint(t);
+    const res = await t.as.request("HEAD", `/api/webhooks/${id}/deliveries`);
+    expect(res.status).toBe(403);
+  });
 
   it("owner gets 200", async () => {
     const t = await h.createTenant({ name: "T356-owner", role: "owner" });
