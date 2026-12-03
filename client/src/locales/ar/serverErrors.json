@@ -235,6 +235,8 @@
   "serverErrors.EINVOICE_CANCEL_FAILED": "تعذّر إلغاء الفاتورة الإلكترونية. قد لا يدعم مزوّد الخدمة الإلغاء.",
   "serverErrors.EINVOICE_CAPABILITY_UNSUPPORTED": "لا يدعم مزوّد الخدمة هذا الإجراء على الفاتورة الإلكترونية.",
   "serverErrors.EINVOICE_CREDIT_NOTE_REQUIRED": "لا يمكن تصحيح هذه الفاتورة الإلكترونية إلا بإشعار دائن.",
+  "serverErrors.EINVOICE_RESUBMIT_REQUIRED": "لدى مزوّد خدمة الفوترة الإلكترونية هذه الفاتورة. حدّث حالتها، ثم صحّحها وأعد إرسالها بدلًا من إلغائها.",
+  "serverErrors.EINVOICE_PROVIDER_REFERENCE_CONFLICT": "مراجع مزوّد الخدمة في الفاتورة ومستند الفاتورة الإلكترونية غير متطابقة. تواصل مع الدعم لتسويتها.",
   "serverErrors.EINVOICE_CORRECTION_REVISION_UNVERIFIED": "لا يؤكد معرّف المستند لدى المزوّد أي نسخة مصححة تم قبولها.",
   "serverErrors.EINVOICE_INVALID_TRANSITION": "لا يمكن إلغاء فاتورة إلكترونية مقبولة أو مُخلَّصة. أصدر إشعارًا دائنًا بدلًا من ذلك.",
   "serverErrors.EINVOICE_LEGAL_ENTITY_DELINKED": "لم تعد هذه الشركة مرتبطة بمزوّد الفوترة الإلكترونية. أعد الربط.",
