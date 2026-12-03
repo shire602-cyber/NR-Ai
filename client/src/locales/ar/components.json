@@ -1059,5 +1059,6 @@
   "components.stepUp.codeLabel": "رمز المصادقة أو رمز الاسترداد",
   "components.stepUp.verify": "تحقق ومتابعة",
   "components.stepUp.cancel": "إلغاء",
-  "components.stepUp.failed": "تعذّر التحقق من هذا الرمز. حاول مرة أخرى."
+  "components.stepUp.failed": "تعذّر التحقق من هذا الرمز. حاول مرة أخرى.",
+  "components.vwChooseRowFirst": "اختر صف ضريبة لتحديثه أولًا."
 }
