@@ -1406,7 +1406,7 @@ export default function CorporateTax() {
                                 onClick={() =>
                                   transitionMutation.mutate({ id: taxReturn.id, to: "reviewed" })
                                 }
-                                disabled={transitionMutation.isPending}
+                                disabled={nonAedBase || transitionMutation.isPending}
                                 title={t["corporateTax.markReviewed"]}
                                 data-testid={`button-ct-review-${taxReturn.id}`}
                                 {...gateApproval("tax.submit", taxReturn.preparedBy)}
@@ -1421,6 +1421,7 @@ export default function CorporateTax() {
                                   size="sm"
                                   onClick={() => openFileDialog(taxReturn)}
                                   disabled={
+                                    nonAedBase ||
                                     transitionMutation.isPending ||
                                     !ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
                                   }
@@ -1498,7 +1499,7 @@ export default function CorporateTax() {
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => amendMutation.mutate(taxReturn.id)}
-                                disabled={amendMutation.isPending}
+                                disabled={nonAedBase || amendMutation.isPending}
                                 title={t["corporateTax.amend"]}
                                 {...gate("tax.submit")}
                                 data-testid={`button-ct-amend-${taxReturn.id}`}
@@ -1746,7 +1747,10 @@ export default function CorporateTax() {
             </Button>
             <Button
               disabled={
-                transitionMutation.isPending || filingReference.trim().length < 3 || !filedOn
+                nonAedBase ||
+                transitionMutation.isPending ||
+                filingReference.trim().length < 3 ||
+                !filedOn
               }
               onClick={() =>
                 fileTarget &&

@@ -213,3 +213,37 @@ describe("T-406 legacy returns of a company whose base currency is no longer AED
     expect(await ctEntries(t, "corporate_tax")).toHaveLength(1);
   });
 });
+
+describe("T-406 deferred tax on a non-AED base", () => {
+  it("post and preview answer 409 and create no journal, adjustment row or account", async () => {
+    const t = await tenantWithBooks("CtUsdDeferred");
+    const created = await t.as.post(`/api/companies/${t.company.id}/corporate-tax/returns`, FY2025);
+    expect(created.status, created.text).toBe(201);
+    await setBase(t, "USD");
+    const countAccounts = async () =>
+      (
+        await h.sql<{ n: number }>(
+          `SELECT count(*)::int AS n FROM accounts WHERE company_id = $1`,
+          [t.company.id]
+        )
+      )[0].n;
+    const accountsBefore = await countAccounts();
+    const url = `/api/companies/${t.company.id}/corporate-tax/deferred-tax`;
+    const direct = { asOf: "2025-12-31", closingAsset: 5000, closingLiability: 2000 };
+    for (const body of [direct, { asOf: "2025-12-31", fromReturnId: created.body.id }]) {
+      const res = await t.as.post(url, body);
+      expect(res.status, res.text).toBe(409);
+      expect(res.body.code).toBe(CODE);
+    }
+    const preview = await t.as.post(`${url}/preview`, direct);
+    expect(preview.status, preview.text).toBe(409);
+    expect(preview.body.code).toBe(CODE);
+    expect(await ctEntries(t, "deferred_tax")).toHaveLength(0);
+    const adj = await h.sql<{ n: number }>(
+      `SELECT count(*)::int AS n FROM deferred_tax_adjustments WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(adj[0].n).toBe(0);
+    expect(await countAccounts()).toBe(accountsBefore);
+  });
+});

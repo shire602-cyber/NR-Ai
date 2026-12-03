@@ -30,7 +30,7 @@ import { accountTotals } from "../../reporting";
 import { assertPeriodNotLocked } from "../period-lock.service";
 import { storage } from "../../storage";
 import { CT_STANDARD_RATE } from "../../../shared/ct-workpaper";
-import { ensureCtTagAccounts } from "./repository";
+import { assertCtFunctionalCurrencyAed, ensureCtTagAccounts } from "./repository";
 
 export const DEFERRED_TAX_SOURCE = "deferred_tax";
 
@@ -212,6 +212,7 @@ async function scheduleFromReturn(
 }
 
 export async function previewDeferredTax(companyId: string, input: DeferredTaxInput) {
+  await assertCtFunctionalCurrencyAed(companyId);
   const rate = input.taxRate ?? CT_STANDARD_RATE;
   const items =
     input.schedule ??
@@ -245,6 +246,8 @@ export async function postDeferredTax(
   input: DeferredTaxInput,
   req?: Request
 ) {
+  // T-406: refuse before any account is created or row inserted.
+  await assertCtFunctionalCurrencyAed(companyId);
   const p = await previewDeferredTax(companyId, input);
   const { movementAssetFils: da, movementLiabilityFils: dl } = p.fils;
   if (da === 0 && dl === 0) {

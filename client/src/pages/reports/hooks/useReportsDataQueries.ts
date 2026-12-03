@@ -265,6 +265,7 @@ export function useReportsDataQueries({
     data: comparisonPreviousCorporateTaxEstimate,
     isLoading: comparisonPreviousCorporateTaxLoading,
     isError: comparisonPreviousCorporateTaxIsError,
+    error: comparisonPreviousCorporateTaxError,
     refetch: comparisonPreviousCorporateTaxRefetch,
   } = useQuery<CorporateTaxEstimateReport>({
     queryKey: [
@@ -901,7 +902,7 @@ export function useReportsDataQueries({
       comparisonVat: (comparisonCurrentVatIsError || comparisonPreviousVatIsError) ? { retry: () => { if (comparisonCurrentVatIsError) void comparisonCurrentVatRefetch(); if (comparisonPreviousVatIsError) void comparisonPreviousVatRefetch(); } } : null,
       comparisonSalesProductService: (comparisonCurrentSpsIsError || comparisonPreviousSpsIsError) ? { retry: () => { if (comparisonCurrentSpsIsError) void comparisonCurrentSpsRefetch(); if (comparisonPreviousSpsIsError) void comparisonPreviousSpsRefetch(); } } : null,
       comparisonCostCenter: (comparisonCurrentCcIsError || comparisonPreviousCcIsError) ? { retry: () => { if (comparisonCurrentCcIsError) void comparisonCurrentCcRefetch(); if (comparisonPreviousCcIsError) void comparisonPreviousCcRefetch(); } } : null,
-      comparisonCorporateTax: comparisonPreviousCorporateTaxIsError ? { retry: () => void comparisonPreviousCorporateTaxRefetch() } : null,
+      comparisonCorporateTax: comparisonPreviousCorporateTaxIsError && !isCtNotAedError(comparisonPreviousCorporateTaxError) ? { retry: () => void comparisonPreviousCorporateTaxRefetch() } : null,
       consolidatedStatements: consolidatedStatementsIsError ? { retry: () => void consolidatedStatementsRefetch() } : null,
     },
     costCenterProfitability,
