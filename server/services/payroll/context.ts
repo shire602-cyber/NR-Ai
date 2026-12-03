@@ -9,7 +9,9 @@ import { storage } from "../../storage";
 import { getCompanyRole } from "../../middleware/companyRolePolicy";
 import { isNraFirmRole } from "../../../shared/access";
 import { roleHasAnyPermission, type Permission } from "../../../shared/permissions";
-import type { LedgerTx } from "../../ledger";
+import { loadBaseCurrency, type LedgerTx } from "../../ledger";
+import { ledgerQueryable } from "../../ledger/tx";
+import { bankCurrencyOf } from "../fx/bank-currency";
 import { resolveLegalParams, type PayrollLegalParams } from "./legal-params";
 import { q, q1 } from "./sql";
 
@@ -186,5 +188,19 @@ export async function assertPaymentAccount(
       { accountId },
       "Salaries must be paid from a cash or bank account"
     );
+  }
+  // Payroll legs are base-currency only: a foreign bank account would be credited AED with no
+  // foreign tag and its book value would drift from the statement. Cash with no bank row is fine.
+  const bankCur = await bankCurrencyOf(companyId, accountId, ledgerQueryable(tx));
+  if (bankCur) {
+    const baseCurrency = (await loadBaseCurrency(companyId, tx)).toUpperCase();
+    if (bankCur !== baseCurrency) {
+      throw new DomainError(
+        "PAYMENT_ACCOUNT_CURRENCY_MISMATCH",
+        422,
+        { accountId, bankCurrency: bankCur, baseCurrency },
+        `Payroll can only be paid from a ${baseCurrency} bank account`
+      );
+    }
   }
 }

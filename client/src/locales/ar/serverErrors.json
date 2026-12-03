@@ -522,6 +522,7 @@
   "serverErrors.PAYLOAD_TOO_LARGE": "حجم الطلب كبير جدًا. قلّل كمية البيانات أو ارفع ملفًا أصغر.",
   "serverErrors.PAYMENTS_REQUIRES_EXTERNAL": "الدفع عبر الإنترنت غير متاح بعد.",
   "serverErrors.PAYMENT_ACCOUNT_INVALID": "اختر حسابًا نقديًا أو بنكيًا نشطًا لدفعة الضريبة.",
+  "serverErrors.PAYMENT_ACCOUNT_CURRENCY_MISMATCH": "لا يمكن دفع الرواتب إلا من حساب بنكي بعملتك الأساسية.",
   "serverErrors.PAYMENT_ACCOUNT_REQUIRED": "يجب أن يكون حساب الدفع حسابًا نقديًا أو بنكيًا.",
   "serverErrors.PAYMENT_ALREADY_VOIDED": "تم إبطال هذه الدفعة بالفعل.",
   "serverErrors.PAYMENT_BEFORE_TERMINATION": "لا يمكن أن يسبق تاريخ الدفع تاريخ إنهاء الخدمة.",
