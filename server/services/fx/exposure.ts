@@ -6,9 +6,11 @@
  *   `invoice` journal entry; outstanding = total - settlements dated on/before as-of (payments,
  *   issued credit notes and applied customer credits: the one rule in
  *   server/reporting/settlement.ts, D5c).
- * - Payables: vendor bills with a posted `bill` journal entry; outstanding = A/P amount
- *   (subtotal for reverse-charge bills, else total) - bill payments (incl. debit-note and
- *   prepayment applications) dated on/before as-of.
+ * - Payables: vendor bills with a posted `bill` journal entry; outstanding =
+ *   total_amount − bill payments (the settlement rule; incl. debit-note and prepayment
+ *   applications) dated on/before as-of. Unapplied foreign vendor debit notes (the part not yet
+ *   applied to a bill) are negative payable items: they debit 2010 when raised, so the
+ *   remainder is foreign A/P too (same fragment as the aging card, settlement.ts).
  * - Bank: active foreign-currency bank accounts with a GL link; the foreign balance and book
  *   value come from posted journal lines tagged with that currency on the linked GL account.
  *
@@ -24,13 +26,18 @@ import { mulRate, RATE_DECIMALS, sumFils, toFils, filsToNumber } from "../../../
 import { DomainError } from "../../errors";
 import { addDaysIso, getCompanyBaseCurrency, getRate, isoToDate, type RateResult } from "./rates";
 import type { ExchangeRateType } from "../../../shared/schema";
-import { payableSettledSql, receivableSettledSql } from "../../reporting/settlement";
+import {
+  payableSettledSql,
+  receivableSettledSql,
+  UNAPPLIED_DEBIT_NOTE_SQL,
+  unappliedDebitNotesFromSql,
+} from "../../reporting/settlement";
 
 export type ExposureKind = "receivable" | "payable" | "bank";
 
 export interface ExposureItem {
   kind: ExposureKind;
-  entityType: "invoice" | "bill" | "bank_account";
+  entityType: "invoice" | "bill" | "debit_note" | "bank_account";
   entityId: string;
   entityNumber: string;
   counterparty: string;
@@ -122,8 +129,7 @@ export async function computeFxExposure(
 
   const billRows = rowsOf(
     await tx.execute(sql`
-      SELECT b.id, b.bill_number, b.vendor_name, b.currency, b.total_amount, b.subtotal,
-             b.reverse_charge, b.exchange_rate,
+      SELECT b.id, b.bill_number, b.vendor_name, b.currency, b.total_amount, b.exchange_rate,
              ${sql.raw(payableSettledSql("b", asOfSql))} AS paid
         FROM vendor_bills b
        WHERE b.company_id = ${companyId}
@@ -134,6 +140,17 @@ export async function computeFxExposure(
                       WHERE je.company_id = b.company_id AND je.source = 'bill'
                         AND je.source_id = b.id AND je.status = 'posted')
        ORDER BY b.bill_date, b.id`)
+  );
+
+  // Unapplied remainder (document currency) of foreign vendor debit notes, from the settlement.ts
+  // fragment the A/P aging card uses. companyId is escaped as a literal for the raw fragment.
+  const debitNoteRows = rowsOf(
+    await tx.execute(sql`
+      SELECT vn.id, vn.debit_note_number, vn.vendor_name, vn.currency, vn.exchange_rate,
+             ${sql.raw(UNAPPLIED_DEBIT_NOTE_SQL)} AS unapplied
+        ${sql.raw(unappliedDebitNotesFromSql(`'${companyId.replace(/'/g, "''")}'`, asOfSql))}
+         AND UPPER(vn.currency) <> ${base}
+       ORDER BY vn.note_date, vn.id`)
   );
 
   const bankRows = rowsOf(
@@ -258,6 +275,25 @@ export async function computeFxExposure(
     );
   }
 
+  // A vendor debit note debits 2010 in full when raised; what is not yet applied to a bill is a
+  // negative payable. Sign flows through push(): book and current are negative, so a rising rate
+  // is a gain (smaller liability reduction is worth more), summed into totals.payableFils.
+  for (const dn of debitNoteRows) {
+    const unapplied = fils(dn.unapplied);
+    if (unapplied <= 0) continue;
+    await push(
+      "payable",
+      "debit_note",
+      String(dn.id),
+      String(dn.debit_note_number ?? String(dn.id).slice(0, 8)),
+      String(dn.vendor_name ?? ""),
+      String(dn.currency),
+      -unapplied,
+      rateText(dn.exchange_rate),
+      null
+    );
+  }
+
   for (const bank of bankRows) {
     const foreignFils = fils(bank.foreign_balance);
     const bookFils = fils(bank.book_balance);
@@ -307,7 +343,14 @@ export async function computeFxExposure(
 /** Legacy report shape for /reports/fx-gains-losses (major units; payables include bills). */
 export function toGainsLossesReport(exposure: FxExposure) {
   const row = (i: ExposureItem) => ({
-    entityType: i.entityType === "invoice" ? "invoice" : i.entityType === "bill" ? "bill" : "bank",
+    entityType:
+      i.entityType === "invoice"
+        ? "invoice"
+        : i.entityType === "bill"
+          ? "bill"
+          : i.entityType === "debit_note"
+            ? "debit_note"
+            : "bank",
     kind: i.kind,
     entityId: i.entityId,
     entityNumber: i.entityNumber,
