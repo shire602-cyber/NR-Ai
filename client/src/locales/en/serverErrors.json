@@ -1136,6 +1136,7 @@
   "serverErrors.DEBIT_NOTE_ASSET_RECOSTED": "This debit note lowered the cost of a fixed asset. Adjust the asset before voiding the note.",
   "serverErrors.FX_RECONCILIATION_UNSUPPORTED": "This foreign-currency account cannot be reconciled yet because some ledger entries on it have no amount in the account currency. Reconcile it after correcting those entries, or use a base-currency statement.",
   "serverErrors.FAF_RANGE_TOO_LONG": "The FTA audit file covers at most 366 days. Choose a shorter date range.",
+  "serverErrors.FAF_FUNCTIONAL_CURRENCY_NOT_AED": "The FTA audit file is produced in AED only. This company's base currency is not AED, so the file cannot be generated.",
   "serverErrors.INVALID_RANGE": "The start date must be on or before the end date.",
   "serverErrors.ENQUIRY_REJECTED": "We could not accept this enquiry. Please check your details and try again, or contact us directly.",
   "serverErrors.GROWTH_TRN_INVALID": "The tax registration number (TRN) must be 15 digits.",
