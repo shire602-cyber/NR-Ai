@@ -4,6 +4,7 @@
  * validateFilingDate). The guard runs before the claim and before any provision posting.
  */
 import { describe, expect, it } from "vitest";
+import { uaeToday } from "../../shared/uae-date";
 import { postJournalEntry, useHarness } from "./harness";
 
 const h = useHarness();
@@ -87,6 +88,34 @@ describe("T-288 corporate tax: file only after the period ends", () => {
     expect(r.body.code).toBe("CT_PERIOD_NOT_ENDED");
     expect(await status(id)).toBe("reviewed");
     expect(await ctJournalCount(t.company.id, id)).toBe(0);
+  });
+
+  it("[T-290] a period ending today in Dubai answers 422 CT_PERIOD_NOT_ENDED and posts nothing", async () => {
+    const end = uaeToday();
+    const start = addDays(end, -364);
+    const { t, id, base } = await setup("T290Today", start, end);
+
+    const r = await t.as.post(`${base}/transition`, {
+      to: "filed",
+      filingReference: "FTA-T290-TODAY",
+      postProvision: true,
+    });
+    expect(r.status, r.text).toBe(422);
+    expect(r.body.code).toBe("CT_PERIOD_NOT_ENDED");
+    expect(await status(id)).toBe("reviewed");
+    expect(await ctJournalCount(t.company.id, id)).toBe(0);
+  });
+
+  it("[T-290] an ended period filed with no filedOn succeeds", async () => {
+    const { t, id, base } = await setup("T290NoDate", "2025-01-01", "2025-12-31");
+
+    const r = await t.as.post(`${base}/transition`, {
+      to: "filed",
+      filingReference: "FTA-T290-NODATE",
+      postProvision: true,
+    });
+    expect(r.status, r.text).toBe(200);
+    expect(await status(id)).toBe("filed");
   });
 
   it("[T-288] filedOn equal to the period end answers 422 CT_FILING_DATE_BEFORE_PERIOD_END", async () => {
