@@ -1599,6 +1599,24 @@ export async function reinstateWriteOffs(input: {
         )
       )
       .orderBy(desc(invoicePayments.date), desc(invoicePayments.createdAt));
+    // Take the allowance lock once, before any reversal holds the entry-number lock, when any
+    // write-off drew on 1045 (order invoice, allowance, journal; T-412).
+    const entryIds = rows.map((r) => r.journalEntryId).filter((id): id is string => !!id);
+    if (entryIds.length) {
+      const drewRes = await tx.execute(
+        sql`SELECT DISTINCT a.id FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
+             WHERE jl.entry_id IN (${sql.join(
+               entryIds.map((id) => sql`${id}`),
+               sql`, `
+             )}) AND a.company_id = ${input.companyId} AND a.code = ${ALLOWANCE_CODE}`
+      );
+      const drew = ((drewRes as { rows?: unknown[] }).rows ?? drewRes) as Array<{ id: string }>;
+      for (const d of drew) {
+        await tx.execute(
+          sql`SELECT id FROM accounts WHERE id = ${d.id} AND company_id = ${input.companyId} FOR NO KEY UPDATE`
+        );
+      }
+    }
     let open = await invoiceOpenFils(tx, invoice);
     let reinstated = 0;
     let latest: Invoice | null = invoice;
@@ -1654,11 +1672,19 @@ export async function setDoubtfulDebtAllowance(input: {
       sql`SELECT id FROM accounts WHERE id = ${allowance.id} AND company_id = ${input.companyId} FOR NO KEY UPDATE`
     );
     const current = await allowanceFilsInTx(tx, input.companyId, input.date);
-    let delta = input.targetFils - current;
-    // A back-dated release cannot take 1045 below zero on any later day.
+    const delta = input.targetFils - current;
+    // A back-dated release cannot take 1045 below zero on any later day: refuse rather than
+    // partially apply (the response and audit log must state what was actually posted).
     if (delta < 0) {
       const drawable = await allowanceDrawableFilsInTx(tx, input.companyId, input.date);
-      delta = -Math.min(-delta, drawable);
+      if (-delta > drawable) {
+        throw new DomainError(
+          "ALLOWANCE_RELEASE_EXCEEDS_AVAILABLE",
+          409,
+          { availableFils: drawable, available: fromFils(drawable), requested: fromFils(-delta) },
+          "The release is larger than the allowance still available on that date."
+        );
+      }
     }
     if (delta === 0) {
       throw new DomainError(

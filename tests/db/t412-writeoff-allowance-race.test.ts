@@ -153,4 +153,74 @@ describe("T-412 write-off against the allowance is serialised", () => {
     expect(wo.body.fromAllowance + wo.body.toExpense).toBe(600);
     expect(await allowanceFils(t)).toBeGreaterThanOrEqual(0);
   });
+
+  it("a release within the drawable amount succeeds and reports the true balance (any backend)", async () => {
+    const t = await tenant("T412RelOk");
+    const a = await issue(t, 600);
+    expect((await setAllowance(t, 1000)).status).toBe(201);
+    expect((await writeOffAgainstAllowance(t, a.id)).status).toBe(201);
+    // Dated after the write-off: 400 remains, release 400 -> 0 is fully drawable.
+    const rel = await t.as.post(`/api/companies/${t.company.id}/receivables/allowance`, {
+      date: "2026-03-10",
+      targetBalance: 0,
+      memo: "release",
+    });
+    expect(rel.status, rel.text).toBe(201);
+    expect(rel.body.balance).toBe(0);
+    expect(rel.body.change).toBe(-400);
+    expect(await allowanceFils(t)).toBe(0);
+  });
+
+  it("a back-dated release larger than the drawable amount is refused with 409 and posts nothing (any backend)", async () => {
+    const t = await tenant("T412RelCap");
+    const a = await issue(t, 600);
+    expect((await setAllowance(t, 1000)).status).toBe(201);
+    expect((await writeOffAgainstAllowance(t, a.id)).status).toBe(201);
+    const before = await allowanceFils(t);
+    const entries = async () =>
+      Number(
+        (
+          await h.sql<{ n: string }>(
+            `SELECT COUNT(*)::text AS n FROM journal_entries WHERE company_id = $1`,
+            [t.company.id]
+          )
+        )[0].n
+      );
+    const n0 = await entries();
+    // Release to 0 dated 02-20: balance then is 1000 but only 400 survives the 03-01 write-off.
+    const rel = await t.as.post(`/api/companies/${t.company.id}/receivables/allowance`, {
+      date: "2026-02-20",
+      targetBalance: 0,
+      memo: "too big",
+    });
+    expect(rel.status, rel.text).toBe(409);
+    expect(rel.body.code ?? rel.body.error?.code ?? rel.text).toContain(
+      "ALLOWANCE_RELEASE_EXCEEDS_AVAILABLE"
+    );
+    expect(await entries()).toBe(n0);
+    expect(await allowanceFils(t)).toBe(before);
+  });
+
+  it("reinstating two allowance write-off rows of one invoice reverses both (any backend)", async () => {
+    const t = await tenant("T412Multi");
+    const a = await issue(t, 600);
+    expect((await setAllowance(t, 1000)).status).toBe(201);
+    const wo = (date: string, amount: number) =>
+      t.as.post(`/api/companies/${t.company.id}/invoices/${a.id}/write-off`, {
+        date,
+        amount,
+        reason: "Insolvency",
+        against: "allowance",
+      });
+    expect((await wo("2026-03-01", 300)).status).toBe(201);
+    expect((await wo("2026-03-05", 300)).status).toBe(201);
+    expect(await allowanceFils(t)).toBe(40000);
+    const re = await t.as.post(
+      `/api/companies/${t.company.id}/invoices/${a.id}/write-off/reinstate`,
+      { date: "2026-03-20", reason: "Customer paid" }
+    );
+    expect(re.status, re.text).toBeLessThan(300);
+    expect(re.body.reinstated).toBe(600);
+    expect(await allowanceFils(t)).toBe(100000);
+  });
 });
