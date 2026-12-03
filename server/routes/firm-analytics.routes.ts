@@ -12,7 +12,12 @@ import {
   requireFirmPermission,
   requireNrFirm,
 } from "../middleware/rbac";
-import { canAccessFirmClient, listFirmMembers } from "../services/firm/scope";
+import {
+  canAccessFirmClient,
+  firmClientCondition,
+  listFirmMembers,
+  type FirmContext,
+} from "../services/firm/scope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
 import {
@@ -25,6 +30,7 @@ import {
   firmStaffAssignments,
   firmLeads,
   companyUsers,
+  firmMembers,
   receipts,
 } from "../../shared/schema";
 import {
@@ -36,6 +42,10 @@ import {
   desc,
   inArray,
   isNull,
+  isNotNull,
+  ne,
+  not,
+  or,
   gte,
   lt,
   sql,
@@ -56,6 +66,38 @@ function getClientWhereClause(accessibleIds: string[] | null): SQL {
   // Accessible ids are already scoped to the caller's firm (R15-12) and may
   // include linked organisations that are not company_type 'client'.
   return inArray(companies.id, accessibleIds);
+}
+
+/**
+ * SQL predicate on `users`: the user is a lead the caller's firm may see. That is a member of the
+ * firm's roster, a member of one of the firm's clients, or (NR only) NR staff or a platform SaaS
+ * customer, the pool the NR-only saas-prospects feed lists. Anyone else is another tenant's user and
+ * their name and email must not be looked up here.
+ */
+function leadUserVisibleToFirm(ctx: Pick<FirmContext, "firmId" | "isNr">): SQL {
+  const onRoster = sql`exists (${db
+    .select({ one: sql`1` })
+    .from(firmMembers)
+    .where(and(eq(firmMembers.firmId, ctx.firmId), eq(firmMembers.userId, users.id)))})`;
+  const onClient = sql`exists (${db
+    .select({ one: sql`1` })
+    .from(companyUsers)
+    .innerJoin(companies, eq(companies.id, companyUsers.companyId))
+    .where(and(eq(companyUsers.userId, users.id), firmClientCondition(ctx.firmId, ctx.isNr)))})`;
+  const parts: SQL[] = [onRoster, onClient];
+  if (ctx.isNr) {
+    // NR's own legacy staff (users.firm_role) and the platform SaaS prospect pool, minus anyone
+    // who sits on another firm's roster.
+    const onOtherRoster = sql`exists (${db
+      .select({ one: sql`1` })
+      .from(firmMembers)
+      .where(and(ne(firmMembers.firmId, ctx.firmId), eq(firmMembers.userId, users.id)))})`;
+    parts.push(
+      isNotNull(users.firmRole),
+      and(eq(users.userType, "customer"), not(onOtherRoster)) as SQL
+    );
+  }
+  return or(...parts) as SQL;
 }
 
 // ─── Zod schemas ─────────────────────────────────────────────────────────────
@@ -376,7 +418,10 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           companyName: companies.name,
         })
         .from(firmLeads)
-        .leftJoin(users, eq(users.id, firmLeads.userId))
+        .leftJoin(
+          users,
+          and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
+        )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
         .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
         .orderBy(desc(firmLeads.updatedAt));
@@ -447,7 +492,10 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           companyName: companies.name,
         })
         .from(firmLeads)
-        .leftJoin(users, eq(users.id, firmLeads.userId))
+        .leftJoin(
+          users,
+          and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
+        )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
         .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
         .orderBy(desc(firmLeads.updatedAt));
@@ -471,6 +519,15 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
         !(await canAccessFirmClient(firmContextOf(res), parsed.data.companyId))
       ) {
         return res.status(404).json({ message: "Client not found", code: "CLIENT_NOT_FOUND" });
+      }
+
+      const [visibleUser] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, parsed.data.userId), leadUserVisibleToFirm(firmContextOf(res))))
+        .limit(1);
+      if (!visibleUser) {
+        return res.status(404).json({ message: "User not found", code: "USER_NOT_FOUND" });
       }
 
       const [lead] = await db
