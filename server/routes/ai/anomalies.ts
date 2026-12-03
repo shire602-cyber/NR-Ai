@@ -53,6 +53,88 @@ ${anomalyLanguageInstruction(locale)}
 ${DATA_BLOCK_INSTRUCTION}`;
 }
 
+/** Recency window and row caps of the AI anomaly scan (T-326). */
+export const ANOMALY_WINDOW_DAYS = 180;
+export const ANOMALY_MAX_ROWS_PER_KIND = 200;
+/** Serialised payload ceiling, below the 60000 wrapUserData limit so nothing is ever sliced. */
+export const ANOMALY_PAYLOAD_MAX_CHARS = 60_000;
+const ANOMALY_PAYLOAD_BUDGET = 55_000;
+
+const clip = (v: unknown, n = 80) => (typeof v === "string" ? v.slice(0, n) : v);
+
+/**
+ * Serialises the scan input as valid JSON under the payload ceiling. Inputs arrive newest first;
+ * whole records are dropped from the oldest end of the larger list until it fits, so the text is
+ * never cut mid-record.
+ */
+export function buildAnomalyPayload(
+  invoiceRows: Array<{
+    id: string;
+    customerName: string | null;
+    total: unknown;
+    date: unknown;
+    number: string | null;
+  }>,
+  receiptRows: Array<{
+    id: string;
+    merchant: string | null;
+    amount: unknown;
+    date: unknown;
+    category: string | null;
+  }>
+) {
+  let invoices = invoiceRows.map((i) => ({
+    id: i.id,
+    type: "invoice",
+    customerName: clip(i.customerName),
+    amount: i.total,
+    date: i.date,
+    number: i.number,
+  }));
+  let receipts = receiptRows.map((r) => ({
+    id: r.id,
+    type: "receipt",
+    merchant: clip(r.merchant),
+    amount: r.amount,
+    date: r.date,
+    category: clip(r.category),
+  }));
+  let json = JSON.stringify({ invoices, expenses: receipts });
+  while (json.length > ANOMALY_PAYLOAD_BUDGET && (invoices.length || receipts.length)) {
+    const over = Math.max(1, Math.ceil((json.length - ANOMALY_PAYLOAD_BUDGET) / 200));
+    if (invoices.length >= receipts.length) invoices = invoices.slice(0, invoices.length - over);
+    else receipts = receipts.slice(0, receipts.length - over);
+    json = JSON.stringify({ invoices, expenses: receipts });
+  }
+  return {
+    json,
+    invoices: invoiceRows.slice(0, invoices.length),
+    receipts: receiptRows.slice(0, receipts.length),
+  };
+}
+
+/**
+ * Stable key so a re-scan does not duplicate an alert: type + entity when the model named a record
+ * of this company, else type + normalised title.
+ */
+export function anomalyDedupeKey(
+  type: string,
+  entityType: unknown,
+  entityId: string | undefined,
+  title: unknown
+): string {
+  const t = type.trim().toLowerCase();
+  if (entityId && typeof entityType === "string") {
+    return `ai:${t}:${entityType.toLowerCase()}:${entityId.toLowerCase()}`;
+  }
+  const norm = String(title ?? "")
+    .toLowerCase()
+    .replace(/s+/g, " ")
+    .trim()
+    .slice(0, 200);
+  return `ai:${t}:title:${norm}`;
+}
+
 /** POST /api/ai/detect-anomalies */
 export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
@@ -73,29 +155,23 @@ export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "g
         return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
       }
 
-      const invoices = await storage.getInvoicesByCompanyId(companyId);
-      const receipts = await storage.getReceiptsByCompanyId(companyId);
-      const _entries = await storage.getJournalEntriesByCompanyId(companyId);
+      const since = new Date(Date.now() - ANOMALY_WINDOW_DAYS * 86_400_000);
+      const invoices = await storage.getInvoicesForAnomalyScan(
+        companyId,
+        since,
+        ANOMALY_MAX_ROWS_PER_KIND
+      );
+      const receipts = await storage.getReceiptsForAnomalyScan(
+        companyId,
+        since,
+        ANOMALY_MAX_ROWS_PER_KIND
+      );
 
-      // Prepare transaction data for analysis
-      const transactionData = {
-        invoices: invoices.map((i) => ({
-          id: i.id,
-          type: "invoice",
-          customerName: i.customerName,
-          amount: i.total,
-          date: i.date,
-          number: i.number,
-        })),
-        expenses: receipts.map((r) => ({
-          id: r.id,
-          type: "receipt",
-          merchant: r.merchant,
-          amount: r.amount,
-          date: r.date,
-          category: r.category,
-        })),
-      };
+      const {
+        json: transactionJson,
+        invoices: sentInvoices,
+        receipts: sentReceipts,
+      } = buildAnomalyPayload(invoices, receipts);
 
       providerCall.begin();
       const completion = await getAI(req, "advisory").chat.completions.create({
@@ -107,7 +183,8 @@ export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "g
           },
           {
             role: "user",
-            content: `Analyze these transactions for anomalies:\n${wrapUserData("transactions", JSON.stringify(transactionData, null, 2), 60000)}`,
+            content: `Analyze these transactions for anomalies. The data covers only the last ${ANOMALY_WINDOW_DAYS} days, lists the newest records first, leaves out draft, void and cancelled invoices, and is capped at ${ANOMALY_MAX_ROWS_PER_KIND} records of each kind (${sentInvoices.length} invoices and ${sentReceipts.length} receipts are included), so do not report older or missing records as gaps.
+${wrapUserData("transactions", transactionJson, ANOMALY_PAYLOAD_MAX_CHARS)}`,
           },
         ],
         response_format: { type: "json_object" },
@@ -151,14 +228,15 @@ export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "g
       // Broken-path sweep: the model quoted record ids ("Invoice with ID '77cb…'") into text the
       // user reads. Ids are replaced by the document's own reference before anything is stored.
       const refs = new Map<string, string>();
-      for (const i of invoices) refs.set(i.id, i.number || i.customerName || "");
-      for (const r of receipts) {
+      for (const i of sentInvoices) refs.set(i.id, i.number || i.customerName || "");
+      for (const r of sentReceipts) {
         refs.set(
           r.id,
           [r.merchant, r.date ? String(r.date).slice(0, 10) : ""].filter(Boolean).join(" ")
         );
       }
-      for (const anomaly of aiResponse.anomalies || []) {
+      let alertsCreated = 0;
+      for (const anomaly of Array.isArray(aiResponse.anomalies) ? aiResponse.anomalies : []) {
         anomaly.title = replaceRecordIds(anomaly.title, refs);
         anomaly.description = replaceRecordIds(anomaly.description, refs);
         const safeRelatedId = await validateBelongsToCompany(anomaly.entityType, anomaly.entityId);
@@ -182,9 +260,12 @@ export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "g
           );
         }
 
-        await storage.createAnomalyAlert({
+        const type = typeof anomaly.type === "string" ? anomaly.type : "";
+        if (!type || !anomaly.title || !anomaly.description) continue;
+        const created = await storage.createAnomalyAlertIfNew({
+          dedupeKey: anomalyDedupeKey(type, anomaly.entityType, safeRelatedId, anomaly.title),
           companyId,
-          type: anomaly.type,
+          type,
           severity: anomaly.severity,
           title: anomaly.title,
           description: anomaly.description,
@@ -193,9 +274,10 @@ export function handlePostAiDetectAnomalies({ getAI }: Pick<AiHandlerContext, "g
           duplicateOfId: safeDuplicateId,
           aiConfidence: anomaly.confidence,
         });
+        if (created) alertsCreated++;
       }
 
-      res.json(aiResponse);
+      res.json({ ...aiResponse, alertsCreated });
     } catch (error: unknown) {
       log.error({ err: error }, "Anomaly detection error");
       sendAiError(res, error, providerCall);

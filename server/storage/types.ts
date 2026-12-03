@@ -543,6 +543,8 @@ export interface IStorage {
   createAnomalyAlert(alert: InsertAnomalyAlert): Promise<AnomalyAlert>;
   /** Insert unless an alert with the same (company, dedupeKey) exists; undefined when it already did. */
   createAnomalyAlertIfNew(alert: InsertAnomalyAlert): Promise<AnomalyAlert | undefined>;
+  getInvoicesForAnomalyScan(companyId: string, since: Date, limit: number): Promise<Invoice[]>;
+  getReceiptsForAnomalyScan(companyId: string, since: Date, limit: number): Promise<Receipt[]>;
   getAnomalyAlertById(id: string): Promise<AnomalyAlert | undefined>;
   getAnomalyAlertsByCompanyId(companyId: string): Promise<AnomalyAlert[]>;
   getUnresolvedAnomalyAlerts(companyId: string): Promise<AnomalyAlert[]>;
