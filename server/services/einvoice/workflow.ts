@@ -69,6 +69,7 @@ import {
 import { PEPPOL_SCHEME_UAE_TIN } from "./pint-ae-codes";
 import {
   archiveEInvoiceXml,
+  aspMayHoldUncancellable,
   recordedReportingRequired,
   documentSubmissionMetadata,
   documentSubmissionSnapshot,
@@ -1596,6 +1597,14 @@ export async function cancelAndPersist(args: {
         status: 409,
         code: "EINVOICE_SUBMISSION_IN_PROGRESS",
         message: "This document is still being checked or submitted by the e-invoice worker.",
+      };
+    }
+    if (aspMayHoldUncancellable(invoice, current)) {
+      return {
+        ok: false as const,
+        status: 409,
+        code: "EINVOICE_CREDIT_NOTE_REQUIRED",
+        message: "This e-invoice has already reached the service provider; issue a credit note.",
       };
     }
     const result = await cancelEInvoice({ ...args, invoice });

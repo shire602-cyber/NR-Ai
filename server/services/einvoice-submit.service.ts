@@ -487,6 +487,17 @@ export async function cancelEInvoice(args: {
       message: "An accepted or cleared e-invoice cannot be cancelled; issue a credit note.",
     };
   }
+  // T-358: a provider message id proves the ASP may hold the document, whatever status we mapped
+  // since (cancelled or failed with an id can still be delivered). Only a submitted document is
+  // cancelled at the provider; any other state with an id needs a credit note, not a local cancel.
+  if (invoice.einvoiceProviderMessageId && current !== "submitted") {
+    return {
+      ok: false,
+      status: 409,
+      code: "EINVOICE_CREDIT_NOTE_REQUIRED",
+      message: "This e-invoice has already reached the service provider; issue a credit note.",
+    };
+  }
   if (!canTransitionEInvoice(current, "cancelled")) {
     return {
       ok: false,

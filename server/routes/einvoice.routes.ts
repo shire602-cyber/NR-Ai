@@ -60,6 +60,7 @@ import {
 } from "../services/einvoice/validate";
 import {
   getArchiveEntry,
+  aspMayHoldUncancellable,
   getEInvoiceDocument,
   documentProviderEnvironment,
   listArchive,
@@ -789,6 +790,15 @@ export function registerEInvoiceRoutes(app: Express) {
         );
       }
       const document = await getEInvoiceDocument(company.id, invoice.id);
+      // T-358: refuse before resolving a provider; an id outside `submitted` needs a credit note.
+      if (aspMayHoldUncancellable(invoice, document)) {
+        throw new DomainError(
+          "EINVOICE_CREDIT_NOTE_REQUIRED",
+          409,
+          undefined,
+          "This e-invoice has already reached the service provider; issue a credit note."
+        );
+      }
       const provider = await activeProvider(
         company.id,
         invoice.einvoiceProviderMessageId ? (document ?? null) : undefined

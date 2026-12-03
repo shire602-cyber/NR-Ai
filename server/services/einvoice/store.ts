@@ -359,6 +359,22 @@ export async function assertNoDeliveredEInvoice(
   }
 }
 
+/**
+ * T-358: a provider message id (on the invoice row or the document row) means the ASP may hold the
+ * document, whatever status we mapped since. Only a `submitted` document is cancelled at the
+ * provider; with an id in any other state (cancelled, failed, generated...) a local cancel could
+ * strand a document the ASP still has, so the correction is a credit note.
+ */
+export function aspMayHoldUncancellable(
+  invoice: Pick<Invoice, "einvoiceStatus" | "einvoiceProviderMessageId">,
+  document: Pick<EInvoiceDocument, "providerMessageId"> | null | undefined
+): boolean {
+  return (
+    !!(invoice.einvoiceProviderMessageId || document?.providerMessageId) &&
+    invoice.einvoiceStatus !== "submitted"
+  );
+}
+
 export type EInvoiceDocumentPatch = Partial<
   Omit<EInvoiceDocument, "id" | "companyId" | "invoiceId" | "createdAt">
 >;
