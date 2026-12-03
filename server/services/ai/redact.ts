@@ -42,7 +42,13 @@ const ORPHAN_CAP = 12;
 function orphanTailEnd(text: string, from: number, sticky: RegExp): number {
   let end = from;
   for (;;) {
-    const m = /^[ \t\r\n]+(\+?\(?\d[\d().-]*)(?![\w.])/.exec(text.slice(end));
+    // Separator: any whitespace (NBSP included, as in PHONE_RE) and stray ")", "(" or "-".
+    const rest = text.slice(end);
+    let m = /^[\s()-]+(\+?\(?\d+(?:[.-]\d+)*\)?)(?![\w.])/.exec(rest);
+    // A group glued to the next phone ("4321-00971501234567") is too long: take its first chunk.
+    if (m && end + m[0].length - from > ORPHAN_CAP) {
+      m = /^[\s()-]+(\+?\(?\d+\)?)(?![\w.])/.exec(rest);
+    }
     if (!m || DATE_OR_AMOUNT_TOKEN_RE.test(m[1]) || end + m[0].length - from > ORPHAN_CAP) break;
     sticky.lastIndex = end + m[0].length - m[1].length;
     if (sticky.test(text)) break;

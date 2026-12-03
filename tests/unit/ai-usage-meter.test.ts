@@ -443,6 +443,45 @@ describe("R05-21 per-task model routing", () => {
   });
 });
 
+// Phones and separators for the seeded property tests (T-303, T-306): parentheses and hyphens
+// glued to phones, and non-breaking spaces as separators.
+const GEN_PHONES = [
+  "050 123 4567",
+  "050-123-4567",
+  "050.123.4567",
+  "0501234567",
+  "04 123 4567",
+  "(04) 123 4567",
+  "+971 50 123 4567",
+  "+971-50-123-4567",
+  "00971 50 123 4567",
+  "00971501234567",
+  "00 971 50 123 45 67",
+  "+44 20 7946 0958",
+  "055 765 4321",
+  "055 765 4321",
+  "050 123 4567",
+  "(050) 123 4567",
+];
+const GEN_SEPS = [
+  " ",
+  " ",
+  " ",
+  "\n",
+  "/",
+  "-",
+  ",",
+  ", ",
+  " ",
+  " (",
+  ") ",
+  "(",
+  ")",
+  ")-",
+  " -",
+  "- ",
+];
+
 describe("R17-26 PII redaction and R05-25 data blocks", () => {
   it("R17-26 masks TRNs, IBANs, emails, phones and supplied names, and restores them", () => {
     const r = createRedactor({ names: ["Ahmed Al Mansoori"] });
@@ -637,22 +676,8 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     const pick = <T>(xs: T[]): T => xs[rand(xs.length)];
     const dates = ["2026-03-31", "2026-04-01", "31.03.2026", "31-03-2026", "1.4.2026"];
     const amounts = ["105.00", "1234.56", "971.50", "44.20", "91.98", "0.5", "12345678.99"];
-    const phones = [
-      "050 123 4567",
-      "050-123-4567",
-      "050.123.4567",
-      "0501234567",
-      "04 123 4567",
-      "(04) 123 4567",
-      "+971 50 123 4567",
-      "+971-50-123-4567",
-      "00971 50 123 4567",
-      "00971501234567",
-      "00 971 50 123 45 67",
-      "+44 20 7946 0958",
-      "055 765 4321",
-    ];
-    const seps = [" ", " ", " ", "\n", "/", "-", ",", ", "];
+    const phones = GEN_PHONES;
+    const seps = GEN_SEPS;
     const words = ["Paid", "call", "on", "ref"];
     for (let n = 0; n < 20000; n++) {
       let text = "";
@@ -677,6 +702,71 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
           throw new Error(
             `T-303 shows a character T-301 masked at ${i} of ${JSON.stringify(text)}`
           );
+        }
+      }
+    }
+  });
+
+  // T-306: a capped match that ends before ")" or "-", or a non-breaking space between groups,
+  // used to leave the second phone's tail visible.
+  it.each<[string, string[]]>([
+    ["050 123 4567 (04) 123 4567", ["4567", ") 123"]],
+    ["0501234567 (04) 123 4567", ["4567", ") 123"]],
+    ["04 123 4567 (050) 123 4567", ["4567", ") 123"]],
+    ["Mob 050 123 4567 (04) 123 4567 Fax", ["4567", ") 123"]],
+    ["050 123 4567 055-765-4321", ["-765-4321", "765", "4321"]],
+    ["050 123 4567 055 765 4321", ["4321", "765"]],
+  ])("T-306 leaves no phone digit in %j", (text, secrets) => {
+    const r = createRedactor();
+    const masked = r.redact(text);
+    expect(masked).toContain("[PHONE_");
+    for (const s of secrets) expect(masked).not.toContain(s);
+    expect(r.restore(masked)).toBe(text);
+  });
+
+  // T-306 property: every run of 4 or more digits inside a generated phone is masked, wherever
+  // the phone sits among separators (parentheses, hyphens, non-breaking spaces) and other phones.
+  it("T-306 masks every 4-digit run of every generated phone", () => {
+    let seed = 306;
+    const rand = (n: number): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    const pick = <T>(xs: T[]): T => xs[rand(xs.length)];
+    const fillers = ["2026-03-31", "105.00", "Paid", "ref"];
+    for (let n = 0; n < 20000; n++) {
+      let text = "";
+      const spans: Array<[number, number]> = [];
+      const parts = 1 + rand(4);
+      for (let i = 0; i < parts; i++) {
+        if (i > 0) text += pick(GEN_SEPS);
+        const isPhone = rand(4) > 0;
+        const item = isPhone ? pick(GEN_PHONES) : pick(fillers);
+        if (isPhone) spans.push([text.length, text.length + item.length]);
+        text += item;
+      }
+      const r = createRedactor();
+      const out = r.redact(text);
+      const masked = new Array<boolean>(text.length).fill(false);
+      let pos = 0;
+      let at = 0;
+      for (const ph of out.matchAll(/\[PHONE_\d+\]/g)) {
+        pos += (ph.index ?? 0) - at;
+        const value = r.restore(ph[0]);
+        for (let i = pos; i < pos + value.length; i++) masked[i] = true;
+        pos += value.length;
+        at = (ph.index ?? 0) + ph[0].length;
+      }
+      expect(r.restore(out)).toBe(text);
+      for (const [s, e] of spans) {
+        for (const run of text.slice(s, e).matchAll(/\d{4,}/g)) {
+          for (let i = s + (run.index ?? 0); i < s + (run.index ?? 0) + run[0].length; i++) {
+            if (!masked[i]) {
+              throw new Error(`T-306 leaks digit ${i} of ${JSON.stringify(text)}: ${out}`);
+            }
+          }
         }
       }
     }
