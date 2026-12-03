@@ -690,7 +690,7 @@
   "serverErrors.SIF_PREVALIDATION_FAILED": "The SIF file cannot be generated until the listed problems are fixed.",
   "serverErrors.SIGN_OFF_NOT_FOUND": "The sign-off could not be found.",
   "serverErrors.SOURCE_NOT_FOUND": "The source could not be found.",
-  "serverErrors.SPREADSHEET_NOT_FOUND": "That spreadsheet could not be found for your company. Export to a new sheet, or choose a sheet your company exported before.",
+  "serverErrors.SPREADSHEET_NOT_FOUND": "That spreadsheet was not found or is not linked to your company. Export to a new sheet, or use a sheet your company already used.",
   "serverErrors.STALE_EXCHANGE_RATE": "An exchange rate is out of date. Update it on the Exchange rates page.",
   "serverErrors.STATEMENT_TEXT_REQUIRED": "Paste the bank statement text to continue.",
   "serverErrors.STATEMENT_CSV_REQUIRED": "Choose a bank CSV export.",

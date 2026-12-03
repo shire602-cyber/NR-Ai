@@ -690,7 +690,7 @@
   "serverErrors.SIF_PREVALIDATION_FAILED": "لا يمكن إنشاء ملف SIF قبل إصلاح المشكلات المذكورة.",
   "serverErrors.SIGN_OFF_NOT_FOUND": "تعذّر العثور على الاعتماد.",
   "serverErrors.SOURCE_NOT_FOUND": "تعذّر العثور على المصدر.",
-  "serverErrors.SPREADSHEET_NOT_FOUND": "تعذّر العثور على جدول البيانات هذا لشركتك. صدّر إلى جدول جديد، أو اختر جدولًا سبق أن صدّرت إليه شركتك.",
+  "serverErrors.SPREADSHEET_NOT_FOUND": "لم يُعثر على جدول البيانات هذا أو أنه غير مرتبط بشركتك. صدّر إلى جدول جديد، أو استخدم جدولًا سبق أن استخدمته شركتك.",
   "serverErrors.STALE_EXCHANGE_RATE": "أحد أسعار الصرف قديم. حدّثه من صفحة أسعار الصرف.",
   "serverErrors.STATEMENT_TEXT_REQUIRED": "الصق نص كشف الحساب البنكي للمتابعة.",
   "serverErrors.STATEMENT_CSV_REQUIRED": "اختر كشفًا بنكيًا بصيغة CSV.",

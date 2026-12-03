@@ -2,6 +2,7 @@
 // Domain classes are chained with `extends` and composed into DatabaseStorage in
 // server/storage.ts (R20-09); import `storage` from "./storage", not these classes.
 
+import { sheetIdFromUrl } from "../integrations/sheet-id";
 import { firmGrantOutOfForce } from "../services/firm/link-window";
 import {
   apiKeys,
@@ -90,20 +91,34 @@ export class IntegrationStorage extends ContactStorage {
       .orderBy(desc(integrationSyncs.syncedAt));
   }
 
-  /** Cross-company lookup by Sheets id (export id or import URL), for the T-381 ownership check. */
-  async getIntegrationSyncsBySpreadsheetId(spreadsheetId: string): Promise<IntegrationSync[]> {
-    return await db
-      .select()
+  /**
+   * Companies whose sync history recorded this Sheets id (T-381). Exports store `external_id`;
+   * older imports stored only the URL, whose id is read with the same first-match rule the import
+   * route uses and compared by equality. The LIKE is only a prefilter.
+   */
+  async getSpreadsheetOwnerCompanyIds(spreadsheetId: string): Promise<string[]> {
+    const rows = await db
+      .select({
+        companyId: integrationSyncs.companyId,
+        externalId: integrationSyncs.externalId,
+        externalUrl: integrationSyncs.externalUrl,
+      })
       .from(integrationSyncs)
       .where(
         and(
           eq(integrationSyncs.integrationType, "google_sheets"),
           or(
             eq(integrationSyncs.externalId, spreadsheetId),
-            like(integrationSyncs.externalUrl, `%/spreadsheets/d/${spreadsheetId}%`)
+            like(integrationSyncs.externalUrl, `%${spreadsheetId}%`)
           )
         )
       );
+    const owners = new Set<string>();
+    for (const row of rows) {
+      const recorded = row.externalId ?? (row.externalUrl ? sheetIdFromUrl(row.externalUrl) : null);
+      if (recorded === spreadsheetId) owners.add(row.companyId);
+    }
+    return [...owners];
   }
 
   // WhatsApp Configuration
