@@ -82,6 +82,7 @@ import { useOpenInvoiceParam } from "@/hooks/use-open-invoice-param";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { invoiceStatusTargets } from "@/lib/invoice-status";
+import { isAspHeld } from "@/lib/einvoiceVoid";
 import { invoiceDisplayStatus } from "@shared/invoice-balance";
 import { defaultPaymentDate, overdueDaysFor } from "@/lib/invoice-overdue";
 import { statusLabelKey } from "@/components/ui/status-meta";
@@ -1037,6 +1038,13 @@ export default function Invoices() {
   // so part of an invoice can be credited (lines, quantities, VAT per line).
   const requestCreditNote = (invoice: Invoice) =>
     navigate(`/credit-notes/new?invoiceId=${encodeURIComponent(invoice.id)}`);
+
+  // T-359: Void is disabled once the e-invoicing ASP holds the document (server: 409
+  // EINVOICE_VOID_REQUIRES_CREDIT_NOTE); the tooltip points at a credit note instead.
+  const voidTargetProps = (invoice: Invoice, target: string) =>
+    target === "void" && isAspHeld({ ...invoice, doc: einvoiceEvidence[invoice.id]?.doc })
+      ? { disabled: true, title: t["invoices.voidRequiresCreditNote"] }
+      : {};
 
   const handleEditInvoice = async (invoice: Invoice) => {
     try {
@@ -2705,7 +2713,11 @@ export default function Invoices() {
                           </SelectTrigger>
                           <SelectContent>
                             {invoiceStatusTargets(invoice).map((target) => (
-                              <SelectItem key={target} value={target}>
+                              <SelectItem
+                                key={target}
+                                value={target}
+                                {...voidTargetProps(invoice, target)}
+                              >
                                 {t[target]}
                               </SelectItem>
                             ))}
@@ -2871,6 +2883,7 @@ export default function Invoices() {
                                     key={target}
                                     value={target}
                                     data-testid={`status-option-${target}-${invoice.id}`}
+                                    {...voidTargetProps(invoice, target)}
                                   >
                                     {t[target]}
                                   </SelectItem>
