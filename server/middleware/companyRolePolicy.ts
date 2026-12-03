@@ -135,7 +135,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "companies/*/webhooks/**", "settings.company"),
   r("MUT", "webhooks/*/**", "settings.company"),
   // T-356: delivery history carries full event payloads and the customer endpoint's response body.
-  r("GET", "webhooks/*/deliveries", "settings.company"),
+  // T-360: READ (not GET) so HEAD is gated too; a GET spec leaves HEAD on the default reports.read.
+  r("READ", "webhooks/*/deliveries", "settings.company"),
   r("POST", "companies/*/bank-connections/*/import", "documents.write"),
   r("POST", "bank-connections/*/sync", "documents.write"),
   r("MUT", "companies/*/bank-connections/**", "settings.company"),
@@ -168,7 +169,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // metadata), so it is not general reporting data. Same audience as the audit log's finance
   // readers: admins (settings.company), approvers/accountants (documents.approve) and anyone who
   // posts to the ledger. Viewers and employees are refused, matching the denied audit-log API.
-  r("GET", "companies/*/activity-logs", ACTIVITY_READ),
+  r("READ", "companies/*/activity-logs", ACTIVITY_READ),
 
   // STEP5: customer-portal invitations. Anyone who can create documents may invite a customer
   // (the same audience as the portal share link); viewers see the status read-only.
