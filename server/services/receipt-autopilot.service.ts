@@ -26,6 +26,7 @@ import { DomainError } from "../errors";
 import { bankCurrencyOf } from "./fx/bank-currency";
 import { baseCurrencyOf } from "../ledger/currency";
 import { getEnv } from "../config/env";
+import { isFeatureDisabled } from "../config/pilot-exclusions";
 import { createLogger } from "../config/logger";
 import { assertPeriodNotLocked } from "./period-lock.service";
 import { recordAudit } from "./audit.service";
@@ -493,6 +494,10 @@ export async function autoPostManualReceipt(args: {
     journalEntryId: null,
     reason,
   });
+
+  // T-320: the classifier (OpenAI fallback) and the auto-post are AI features; a deployment that
+  // excludes them (DISABLED_FEATURES) saves the receipt and posts nothing.
+  if (isFeatureDisabled("aiAssistant")) return skip("feature_disabled");
 
   const config = await getClassifierConfig(companyId);
   const net = Number(receipt.amount) || 0;
