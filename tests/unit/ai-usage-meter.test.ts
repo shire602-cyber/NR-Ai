@@ -552,31 +552,132 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     expect(r.restore(masked)).toBe(text);
   });
 
-  it("T-303 masks everything the original pattern masked, apart from pure date/amount tokens", () => {
+  // T-303 retry: capped matches that swallowed the start of a second phone, amount-shaped leading
+  // tokens that are really part of the number, and a parenthesised area code after a date.
+  // `secrets` are the phone digits (or tails) that must not survive anywhere in the output.
+  it.each<[string, string[]]>([
+    ["2026-03-31 050 123 4567 055 765 4321", ["4567", "765 4321", "4321"]],
+    ["105.00 04 123 4567 04 123 4568", ["4567", "4568"]],
+    ["2026-03-31 00 971 50 123 45 67", ["67", "45 67"]],
+    ["2026-03-31 2026-04-01-050 123 4567", ["4567", "050 123"]],
+    ["050 123 4567 055 765 4321", ["4567", "765 4321", "4321"]],
+    ["971.50 123 4567", ["971.50", "4567", "123"]],
+    ["44.20 7946 0958", ["44.20", "7946", "0958"]],
+    ["91.98 7654 3210", ["91.98", "7654", "3210"]],
+    ["2026-03-31 (04) 123 4567", ["4567", "123", "04)"]],
+    ["105.00 (04) 123 4567", ["4567", "123", "04)"]],
+  ])("T-303 leaves no digit of the phone in %s", (text, secrets) => {
+    const r = createRedactor();
+    const masked = r.redact(text);
+    expect(masked).toContain("[PHONE_");
+    for (const s of secrets) expect(masked).not.toContain(s);
+    expect(r.restore(masked)).toBe(text);
+  });
+
+  // Property test and arbiter: over seeded random compositions of dates, amounts, phones and
+  // separators, every character the merged T-301 algorithm masked is still masked, unless it
+  // belongs to a whole pure date/amount token (the only thing T-303 may show that T-301 hid).
+  it("T-303 never masks less than T-301, apart from whole pure date/amount tokens", () => {
     const OLD_RE = /(?<![\w.])\+?\d[\d\s().-]{8,16}\d(?![\w.])/g;
-    const DATE_AMOUNT = /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}[.-]\d{1,2}[.-]\d{4}|\d+\.\d{1,2})$/;
-    const inputs = [
-      "2026-03-31 050 123 4567",
-      "1234.56 050 123 4567",
-      "31.03.2026 +971 50 123 4567",
-      "105.00 04 123 4567",
-      "2026-03-31 2026-04-01 050 123 4567",
-      "Paid 105.00 on 2026-03-31, call 050 123 4567",
+    const TOKEN_RE =
+      /^(?:(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[.-](?:0?[1-9]|1[0-2])[.-](?:19|20)\d{2}|(?:0|[1-9]\d{0,8})\.\d{1,2})$/;
+    // Copied from the merged T-301 redactor.
+    const isRun = (match: string, text: string, end: number): boolean => {
+      let tail = end;
+      while (tail < text.length && !/\s/.test(text[tail])) tail++;
+      const tokens = (match + text.slice(end, tail)).trim().split(/\s+/);
+      return tokens.length > 0 && tokens.every((t) => TOKEN_RE.test(t));
+    };
+    const baseMask = (text: string): boolean[] => {
+      const m = new Array<boolean>(text.length).fill(false);
+      for (const x of text.matchAll(OLD_RE)) {
+        const s = x.index ?? 0;
+        if (isRun(x[0], text, s + x[0].length)) continue;
+        for (let i = s; i < s + x[0].length; i++) m[i] = true;
+      }
+      return m;
+    };
+    const newMask = (text: string): boolean[] => {
+      const r = createRedactor();
+      const out = r.redact(text);
+      const m = new Array<boolean>(text.length).fill(false);
+      let pos = 0;
+      let at = 0;
+      for (const ph of out.matchAll(/\[PHONE_\d+\]/g)) {
+        const visible = out.slice(at, ph.index);
+        expect(text.startsWith(visible, pos)).toBe(true);
+        pos += visible.length;
+        const value = r.restore(ph[0]);
+        expect(text.startsWith(value, pos)).toBe(true);
+        for (let i = pos; i < pos + value.length; i++) m[i] = true;
+        pos += value.length;
+        at = (ph.index ?? 0) + ph[0].length;
+      }
+      expect(text.slice(pos)).toBe(out.slice(at));
+      expect(r.restore(out)).toBe(text);
+      return m;
+    };
+    const pureTokenChars = (text: string): boolean[] => {
+      const m = new Array<boolean>(text.length).fill(false);
+      for (const t of text.matchAll(/\S+/g)) {
+        if (!TOKEN_RE.test(t[0])) continue;
+        for (let i = t.index ?? 0; i < (t.index ?? 0) + t[0].length; i++) m[i] = true;
+      }
+      return m;
+    };
+
+    let seed = 303;
+    const rand = (n: number): number => {
+      // mulberry32
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    const pick = <T>(xs: T[]): T => xs[rand(xs.length)];
+    const dates = ["2026-03-31", "2026-04-01", "31.03.2026", "31-03-2026", "1.4.2026"];
+    const amounts = ["105.00", "1234.56", "971.50", "44.20", "91.98", "0.5", "12345678.99"];
+    const phones = [
+      "050 123 4567",
+      "050-123-4567",
+      "050.123.4567",
+      "0501234567",
+      "04 123 4567",
+      "(04) 123 4567",
+      "+971 50 123 4567",
+      "+971-50-123-4567",
+      "00971 50 123 4567",
+      "00971501234567",
+      "00 971 50 123 45 67",
+      "+44 20 7946 0958",
+      "055 765 4321",
     ];
-    for (const text of inputs) {
-      const masked = createRedactor().redact(text);
-      for (const m of text.match(OLD_RE) ?? []) {
-        // Drop the pure date/amount tokens; what is left of the old match must not survive.
-        const rest = m
-          .trim()
-          .split(/\s+/)
-          // The old match can cut a date mid-token ("2026-04"); judge the whole token it came from.
-          .filter(
-            (tok) =>
-              !text.split(/\s+/).some((full) => full.startsWith(tok) && DATE_AMOUNT.test(full))
+    const seps = [" ", " ", " ", "\n", "/", "-", ",", ", "];
+    const words = ["Paid", "call", "on", "ref"];
+    for (let n = 0; n < 20000; n++) {
+      let text = "";
+      const parts = 1 + rand(4);
+      for (let i = 0; i < parts; i++) {
+        const kind = rand(5);
+        const item =
+          kind === 0
+            ? pick(dates)
+            : kind === 1
+              ? pick(amounts)
+              : kind === 4
+                ? pick(words)
+                : pick(phones);
+        text += (i > 0 ? pick(seps) : "") + item;
+      }
+      const base = baseMask(text);
+      const fresh = newMask(text);
+      const pure = pureTokenChars(text);
+      for (let i = 0; i < text.length; i++) {
+        if (base[i] && !fresh[i] && !pure[i] && !/\s/.test(text[i])) {
+          throw new Error(
+            `T-303 shows a character T-301 masked at ${i} of ${JSON.stringify(text)}`
           );
-        if (rest.length > 0) expect(masked).not.toContain(rest.join(" "));
-        for (const tok of rest) if (tok.length >= 4) expect(masked).not.toContain(tok);
+        }
       }
     }
   });

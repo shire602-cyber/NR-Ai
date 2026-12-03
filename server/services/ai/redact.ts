@@ -13,17 +13,56 @@ const PHONE_RE = /(?<![\w.])\+?\d[\d\s().-]{8,16}\d(?![\w.])/g;
 const DATE_OR_AMOUNT_TOKEN_RE =
   /^(?:(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[.-](?:0?[1-9]|1[0-2])[.-](?:19|20)\d{2}|(?:0|[1-9]\d{0,8})\.\d{1,2})$/;
 
+type Range = [number, number];
+
 // The pattern caps a run at 18 characters, so a long run of dates ends mid-token ("2026-03-31
-// 2026-04") and a spaced phone after a date or amount shares one match with it ("2026-03-31
-// 050 123"). Walk the matches, judging each together with the rest of its last token: a run of
-// only dates/amounts stays; a mixed run keeps its leading date/amount tokens and the phone is
-// re-matched from its own first token, so no digit of the phone is left behind. The masked set
-// never shrinks compared with masking every match.
-function redactPhones(text: string, mask: (value: string) => string): string {
+// 2026-04"); judge the match together with the rest of its last token.
+function isDateOrAmountRun(match: string, text: string, end: number): boolean {
+  let tail = end;
+  while (tail < text.length && !/\s/.test(text[tail])) tail++;
+  const tokens = (match + text.slice(end, tail)).trim().split(/\s+/);
+  return tokens.length > 0 && tokens.every((t) => DATE_OR_AMOUNT_TOKEN_RE.test(t));
+}
+
+// Ranges the T-301 algorithm masks: every match that is not a pure date/amount run.
+function baseRanges(text: string): Range[] {
+  const out: Range[] = [];
+  for (const m of text.matchAll(PHONE_RE)) {
+    const s = m.index ?? 0;
+    if (!isDateOrAmountRun(m[0], text, s + m[0].length)) out.push([s, s + m[0].length]);
+  }
+  return out;
+}
+
+const ORPHAN_CAP = 12;
+
+// A capped match can end inside a phone ("050 123 4567 055" of "... 765 4321"); absorb the short
+// digit groups that follow so no tail stays visible. Groups that could be a phone themselves, and
+// pure dates/amounts, are left to the main scan.
+function orphanTailEnd(text: string, from: number, sticky: RegExp): number {
+  let end = from;
+  for (;;) {
+    const m = /^[ \t\r\n]+(\+?\(?\d[\d().-]*)(?![\w.])/.exec(text.slice(end));
+    if (!m || DATE_OR_AMOUNT_TOKEN_RE.test(m[1]) || end + m[0].length - from > ORPHAN_CAP) break;
+    sticky.lastIndex = end + m[0].length - m[1].length;
+    if (sticky.test(text)) break;
+    end += m[0].length;
+  }
+  return end;
+}
+
+// Ranges the new scan masks. A run of only dates/amounts stays; in a mixed run the leading
+// date/amount tokens stay and the phone is re-matched from its own first token, so the capped
+// match cannot leave its tail behind. If that re-match fails the whole original match is masked.
+function phoneRanges(text: string): Range[] {
   const re = new RegExp(PHONE_RE.source, "g");
   const sticky = new RegExp(PHONE_RE.source, "y");
-  let out = "";
-  let last = 0;
+  const out: Range[] = [];
+  const mask = (s: number, e: number) => {
+    const end = orphanTailEnd(text, e, sticky);
+    out.push([s, end]);
+    re.lastIndex = end;
+  };
   let mt: RegExpExecArray | null;
   while ((mt = re.exec(text)) !== null) {
     const start = mt.index;
@@ -39,22 +78,65 @@ function redactPhones(text: string, mask: (value: string) => string): string {
     }
     if (phoneAt < 0) {
       re.lastIndex = tail; // only dates/amounts: keep, resume after the whole last token
-      continue;
-    }
-    if (phoneAt === start) {
-      out += text.slice(last, start) + mask(mt[0]);
-      last = end;
-      continue;
-    }
-    out += text.slice(last, phoneAt);
-    last = phoneAt;
-    sticky.lastIndex = phoneAt;
-    if (sticky.test(text)) {
-      re.lastIndex = phoneAt; // re-match the phone from its own first token
+    } else if (phoneAt === start) {
+      mask(start, end);
     } else {
-      out += mask(text.slice(phoneAt, end));
-      last = end;
+      // Start at the token's first digit (and its "+") so "(04) 123 4567" is found too.
+      let p = phoneAt + Math.max(0, text.slice(phoneAt).search(/\d/));
+      if (text[p - 1] === "+") p--;
+      sticky.lastIndex = p;
+      if (sticky.test(text)) re.lastIndex = p;
+      else mask(start, end);
     }
+  }
+  return out;
+}
+
+// Final masked ranges: the new ranges, plus whatever the T-301 algorithm masked except whole
+// pure date/amount tokens that the new scan leaves visible. Every base-masked character is
+// therefore masked, unless it belongs to such a token.
+function maskedRanges(text: string): Range[] {
+  const fresh = phoneRanges(text);
+  const keep: Range[] = [];
+  for (const t of text.matchAll(/\S+/g)) {
+    const s = t.index ?? 0;
+    const e = s + t[0].length;
+    if (DATE_OR_AMOUNT_TOKEN_RE.test(t[0]) && !fresh.some(([a, b]) => a < e && s < b)) {
+      keep.push([s, e]);
+    }
+  }
+  const all: Range[] = [...fresh];
+  // Whitespace left between a kept token and a masked remainder carries no digits; leave it visible.
+  const pushTrimmed = (s: number, e: number) => {
+    while (s < e && /\s/.test(text[s])) s++;
+    while (e > s && /\s/.test(text[e - 1])) e--;
+    if (e > s) all.push([s, e]);
+  };
+  for (const [bs, be] of baseRanges(text)) {
+    let pos = bs;
+    for (const [ks, ke] of keep) {
+      if (ke <= pos || ks >= be) continue;
+      if (ks > pos) pushTrimmed(pos, ks);
+      pos = Math.max(pos, ke);
+    }
+    if (pos < be) pushTrimmed(pos, be);
+  }
+  all.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const merged: Range[] = [];
+  for (const r of all) {
+    const prev = merged[merged.length - 1];
+    if (prev && r[0] <= prev[1]) prev[1] = Math.max(prev[1], r[1]);
+    else merged.push([r[0], r[1]]);
+  }
+  return merged;
+}
+
+function redactPhones(text: string, mask: (value: string) => string): string {
+  let out = "";
+  let last = 0;
+  for (const [s, e] of maskedRanges(text)) {
+    out += text.slice(last, s) + mask(text.slice(s, e));
+    last = e;
   }
   return out + text.slice(last);
 }
