@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseDisabledFeatures } from "../../shared/pilot-exclusions";
 import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
 
 /**
@@ -111,6 +112,19 @@ const envSchema = z.object({
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
+
+  // T-320: comma list of features this deployment keeps out of reach (UI and API). Blank = none.
+  // Unknown ids stop boot. See shared/pilot-exclusions.ts and docs/platform-rules.md.
+  DISABLED_FEATURES: z
+    .string()
+    .optional()
+    .superRefine((v, ctx) => {
+      try {
+        parseDisabledFeatures(v);
+      } catch (e) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: (e as Error).message });
+      }
+    }),
 
   // === Background jobs ===
   // On by default. Only the exact value "false" stops the cron scheduler and the

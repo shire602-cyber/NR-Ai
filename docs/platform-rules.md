@@ -284,6 +284,28 @@ Offboarding and role downgrades that would leave higher company permissions in p
 
 The owner can list reviewable memberships with `GET /api/companies/:companyId/team/firm-access-review`. Use `POST` on the same path with `membershipId` and a `decision` of `independent` or `revoke`. Confirming independence keeps the company's direct membership. Revoking removes that membership. Retry offboarding after the listed memberships have been reviewed.
 
+## Deployment feature exclusions (T-320, DISABLED_FEATURES)
+
+A supervised pilot can keep features out of reach with the env var `DISABLED_FEATURES` (comma
+list, parsed and validated at boot in `server/config/env.ts`; ids in `shared/pilot-exclusions.ts`;
+blank = no change, an unknown id or `bookkeeping`/`einvoiceCore` stops boot).
+
+- Groups: `aiAssistant` (`/api/ai/*`, `/api/ask*`, AI GL queue, anomalies, forecasts, receipt OCR
+  `ocr/status` + `ocr/process`, firm bulk OCR), `payroll` (employees, payroll runs/items, payslips),
+  `customerPortal` (staff invitations/contacts/accounts, portal login, `/api/portal/<token>/*`,
+  `/api/client-portal/*`), `einvoiceTransmission` (submit, resubmit, refresh-status, cancel,
+  confirm-environment, inbound poll, A-Cube, exchange, lifecycle, ASP partner, provider webhooks,
+  approver links; local drafting, validation, XML preview, settings and archive stay),
+  `documentIntake` (`webhooks/email-intake`, `firm/email-intake/*`, document requirements and chases).
+  Any other plan-feature id also works: the routes the plan gate table names for it are refused.
+- Server: `pilotFeatureExclusionPolicy` (`server/middleware/pilotFeatureExclusions.ts`) is the first
+  middleware on `/api`. It refuses EVERY method with `404 { code: "FEATURE_DISABLED", feature }`
+  (404, like a row of another tenant, so the area looks absent). Background jobs of a disabled
+  feature are not registered (`server/config/pilot-exclusions.ts` JOB_FEATURES).
+- Client: `GET /api/auth/me` carries `disabledFeatures`; nav, command palette, dashboard chips and
+  routes hide/404 through `useDisabledFeatures`.
+- Add a route for a feature to the group table in the middleware when you add one.
+
 ## Recurring invoices: catch-up
 
 - Nothing is backdated and nothing missed is auto-issued. A template that fell behind handles every
