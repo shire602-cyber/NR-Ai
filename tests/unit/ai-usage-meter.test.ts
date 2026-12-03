@@ -724,9 +724,9 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     expect(r.restore(masked)).toBe(text);
   });
 
-  // T-306 property: every run of 4 or more digits inside a generated phone is masked, wherever
+  // T-306 property: every digit of a generated phone is masked, wherever
   // the phone sits among separators (parentheses, hyphens, non-breaking spaces) and other phones.
-  it("T-306 masks every 4-digit run of every generated phone", () => {
+  it("T-306 masks every digit of every generated phone", () => {
     let seed = 306;
     const rand = (n: number): number => {
       seed = (seed + 0x6d2b79f5) | 0;
@@ -761,7 +761,7 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
       }
       expect(r.restore(out)).toBe(text);
       for (const [s, e] of spans) {
-        for (const run of text.slice(s, e).matchAll(/\d{4,}/g)) {
+        for (const run of text.slice(s, e).matchAll(/\d/g)) {
           for (let i = s + (run.index ?? 0); i < s + (run.index ?? 0) + run[0].length; i++) {
             if (!masked[i]) {
               throw new Error(`T-306 leaks digit ${i} of ${JSON.stringify(text)}: ${out}`);
