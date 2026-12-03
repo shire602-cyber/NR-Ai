@@ -50,6 +50,7 @@ import {
 import { db } from "../db";
 import { and, desc, eq, gte, inArray, isNull, lt, not, or, sql, type SQL } from "drizzle-orm";
 import { ComplianceStorage } from "./compliance";
+import { EMAIL_INTAKE_CLAIM_LEASE_MS } from "../services/email-intake";
 
 /**
  * T-260: a pending email-intake document (e.g. held by the AI quota) older than this stops
@@ -57,9 +58,6 @@ import { ComplianceStorage } from "./compliance";
  * so only a re-send can retry it.
  */
 export const EMAIL_INTAKE_PENDING_STALE_MS = 24 * 60 * 60 * 1000;
-
-/** T-293: a pending document younger than this belongs to a live run and cannot be claimed. */
-export const EMAIL_INTAKE_CLAIM_LEASE_MS = 15 * 60 * 1000;
 
 const emailIntakeRetryable = (cutoff: Date): SQL =>
   // Both arms are always defined, so `or(...)` never returns undefined here.

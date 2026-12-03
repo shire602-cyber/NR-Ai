@@ -259,7 +259,8 @@ describe("[T-293] email intake resumes after a partial failure", () => {
     const first = ingestRawMessages({ raw: [payload], refs, deps: slow });
     await inOcr; // first delivery owns the pending document and is inside OCR
     const second = await ingestRawMessages({ raw: [payload], refs, deps });
-    expect(second.messagesIgnored).toBe(1);
+    expect(second.messagesDeferred).toBe(1);
+    expect(second.messagesIgnored).toBe(0);
     expect(second.messagesIngested).toBe(0);
     expect(state.autopilotCalls).toBe(0);
 
@@ -322,5 +323,44 @@ describe("[T-293] email intake resumes after a partial failure", () => {
     expect(out.messagesFailed).toBe(0); // the webhook answers 500 only when this is > 0
     expect(state.autopilotCalls).toBe(0);
     expect(await messages(t.company.id)).toHaveLength(0);
+  });
+  it("(h) a document left fresh pending is deferred, then completed once the lease has passed", async () => {
+    const { ingestRawMessages } =
+      (await import("../../server/services/email-intake-poller.service")) as Svc;
+    const { AiQuotaExceededError } = await import("../../server/services/ai/usage-meter");
+    const { t, refs, msg } = await setup("T293h");
+    const payload = msg("m1", [att("stuck.pdf", "stuck bytes")]);
+    // A first run that stopped with the document pending (no other run is alive).
+    const stopped = {
+      extract: async () => {
+        throw new AiQuotaExceededError("cap", {
+          tokens: 1,
+          costUsd: 1,
+          tokenCap: 1,
+          costCapUsd: 1,
+        });
+      },
+      autopilot: countingDeps().deps.autopilot,
+    };
+    await ingestRawMessages({ raw: [payload], refs, deps: stopped });
+    expect((await docs(t.company.id)).map((d) => d.ocr_status)).toEqual(["pending"]);
+
+    const { deps, state } = receiptDeps(t.company.id, t.user.id);
+    const within = await ingestRawMessages({ raw: [payload], refs, deps });
+    expect(within.messagesDeferred).toBe(1);
+    expect(within.messagesIngested).toBe(0);
+    expect(state.autopilotCalls).toBe(0);
+
+    await h.sql(
+      "UPDATE email_intake_documents SET created_at = now() - interval '20 minutes' WHERE company_id = $1",
+      [t.company.id]
+    );
+    const after = await ingestRawMessages({ raw: [payload], refs, deps });
+    expect(after.messagesDeferred).toBe(0);
+    expect(after.messagesIngested).toBe(1);
+    expect(state.autopilotCalls).toBe(1);
+    expect(await receiptCount(t.company.id)).toBe(1);
+    expect((await messages(t.company.id))[0].status).toBe("done");
+    expect((await docs(t.company.id)).map((d) => d.ocr_status)).toEqual(["processed"]);
   });
 });

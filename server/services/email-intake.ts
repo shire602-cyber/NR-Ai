@@ -137,6 +137,9 @@ export function isProcessableAttachment(a: { mimeType: string; filename: string 
   return /\.(png|jpe?g|webp|heic|tiff?|pdf)$/i.test(a.filename || "");
 }
 
+/** T-293: a pending document younger than this belongs to a live run and cannot be claimed. */
+export const EMAIL_INTAKE_CLAIM_LEASE_MS = 15 * 60 * 1000;
+
 export interface NormalizedIntakeAttachment {
   filename: string;
   mimeType: string;

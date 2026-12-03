@@ -41,6 +41,8 @@ export interface PollSummary {
   messagesFailed: number;
   /** T-293: permanent input errors (e.g. oversize): logged, not retried, webhook still 2xx. */
   messagesRejected: number;
+  /** T-293: a document of the message is claimed by a live run; retry after the lease. */
+  messagesDeferred: number;
   documentsStored: number;
   duplicatesSkipped: number;
   /** Receipts created by the autopilot from ingested documents (P2). */
@@ -56,6 +58,7 @@ const EMPTY: PollSummary = {
   messagesIgnored: 0,
   messagesFailed: 0,
   messagesRejected: 0,
+  messagesDeferred: 0,
   documentsStored: 0,
   duplicatesSkipped: 0,
   receiptsCreated: 0,
@@ -247,6 +250,7 @@ export async function ingestRawMessages(args: {
 
       const outcomes: AttachmentOutcome[] = [];
       let contended = false;
+      let contendedCount = 0;
       for (const att of normalized.attachments) {
         const own = ownDocs.get(att.sha256);
         if (own && (own.ocrStatus === "processed" || own.ocrStatus === "skipped")) {
@@ -270,6 +274,8 @@ export async function ingestRawMessages(args: {
           dedup.failed.delete(att.sha256);
           if (!(await storage.claimEmailIntakeDocument(docId, normalized.companyId))) {
             contended = true;
+            contendedCount++;
+            outcomes.push("pending");
             continue;
           }
           reused = true;
@@ -288,6 +294,8 @@ export async function ingestRawMessages(args: {
           });
           if (!won) {
             contended = true;
+            contendedCount++;
+            outcomes.push("pending");
             continue;
           }
           reused = true;
@@ -326,22 +334,27 @@ export async function ingestRawMessages(args: {
           dedup.failed.set(att.sha256, docId);
         }
       }
-      if (contended) {
-        // Another delivery is still working on a document of this message; its run sets the
-        // final status, so this one must not overwrite it.
-        summary.messagesIgnored++;
-        log.info(
-          { providerMessageId: msg.providerMessageId },
-          "intake message has a document in flight elsewhere; left to the other run"
+      // When every document was left to a live run, that run owns the status; writing here could
+      // overwrite its final `done`. Otherwise this run did work, so record the result (a
+      // contended document counts as pending, so the message cannot be marked done early).
+      if (!contended || outcomes.length > contendedCount) {
+        await storage.updateEmailIntakeMessageStatus(
+          messageRow.id,
+          messageRow.companyId,
+          messageStatusFor(outcomes)
         );
-        continue;
       }
-      await storage.updateEmailIntakeMessageStatus(
-        messageRow.id,
-        messageRow.companyId,
-        messageStatusFor(outcomes)
-      );
-      summary.messagesIngested++;
+      if (contended) {
+        // T-293: a document is still claimed by a live delivery. Not ingested, not ignored:
+        // deferred, so the webhook answers 503 and the provider retries after the lease.
+        summary.messagesDeferred++;
+        log.warn(
+          { providerMessageId: msg.providerMessageId },
+          "intake message has a document in flight elsewhere; deferred for retry"
+        );
+      } else {
+        summary.messagesIngested++;
+      }
     } catch (err) {
       // T-293: a permanent input error (4xx DomainError, e.g. FILE_TOO_LARGE) can never succeed on
       // retry, so it is counted apart and the webhook still answers 2xx. Anything else is
@@ -456,18 +469,27 @@ async function processAttachment(args: {
       await storage.updateEmailIntakeDocument(docId, { ocrStatus: "pending" });
       return "pending";
     }
-    // The receipt records the attachment hash so a resume can find it (see `reused` above).
-    const result = await deps.autopilot(companyId, uploadedBy, {
-      ...ocr,
-      contentSha256: att.sha256,
-    });
+    // Re-check right before creating the receipt, under the same per-(company, hash) lock
+    // createCapturedReceipt takes: an earlier run that outlived the claim lease may have created
+    // it while this one was in OCR. The receipt records the attachment hash so it can be found.
+    if (reused) {
+      const raced = await storage.getReceiptIdByContentSha256Locked(companyId, att.sha256);
+      if (raced) {
+        await storage.updateEmailIntakeDocument(docId, {
+          ocrStatus: "processed",
+          receiptId: raced,
+        });
+        return "done";
+      }
+    }
+    const done = await deps.autopilot(companyId, uploadedBy, { ...ocr, contentSha256: att.sha256 });
     await storage.updateEmailIntakeDocument(docId, {
       ocrStatus: "processed",
-      receiptId: result.receiptId,
+      receiptId: done.receiptId,
     });
     summary.receiptsCreated++;
-    if (result.autoPosted) summary.autoPosted++;
-    if (result.queuedForReview) summary.queuedForReview++;
+    if (done.autoPosted) summary.autoPosted++;
+    if (done.queuedForReview) summary.queuedForReview++;
     return "done";
   } catch (err) {
     if (err instanceof AiQuotaExceededError) {
