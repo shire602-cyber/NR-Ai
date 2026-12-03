@@ -13,6 +13,7 @@ import {
   requireNrFirm,
 } from "../middleware/rbac";
 import {
+  accessibleClientCondition,
   canAccessFirmClient,
   firmClientCondition,
   unlinkedCustomerCondition,
@@ -436,7 +437,22 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
         )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
-        .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
+        .where(
+          and(
+            eq(firmLeads.firmId, firmContextOf(res).firmId),
+            // A lead naming a client is visible only with access to that client.
+            or(
+              isNull(firmLeads.companyId),
+              inArray(
+                firmLeads.companyId,
+                db
+                  .select({ id: companies.id })
+                  .from(companies)
+                  .where(accessibleClientCondition(firmContextOf(res)))
+              )
+            )
+          )
+        )
         .orderBy(desc(firmLeads.updatedAt));
 
       type LeadRow = (typeof leads)[0];
@@ -510,7 +526,22 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
         )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
-        .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
+        .where(
+          and(
+            eq(firmLeads.firmId, firmContextOf(res).firmId),
+            // A lead naming a client is visible only with access to that client.
+            or(
+              isNull(firmLeads.companyId),
+              inArray(
+                firmLeads.companyId,
+                db
+                  .select({ id: companies.id })
+                  .from(companies)
+                  .where(accessibleClientCondition(firmContextOf(res)))
+              )
+            )
+          )
+        )
         .orderBy(desc(firmLeads.updatedAt));
 
       res.json(leads);
