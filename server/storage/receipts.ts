@@ -47,6 +47,44 @@ export class ReceiptStorage extends SalesStorage {
     return receipt;
   }
 
+  /** T-293: the company's receipt created from this exact file content, if any. */
+  async getReceiptIdByContentSha256(
+    companyId: string,
+    contentSha256: string
+  ): Promise<string | undefined> {
+    const [row] = await db
+      .select({ id: receipts.id })
+      .from(receipts)
+      .where(and(eq(receipts.companyId, companyId), eq(receipts.contentSha256, contentSha256)))
+      .orderBy(receipts.createdAt)
+      .limit(1);
+    return row?.id;
+  }
+
+  /**
+   * T-293: like getReceiptIdByContentSha256, but takes the per-(company, content hash) advisory
+   * lock that createCapturedReceipt uses, so the check cannot interleave with a receipt being
+   * inserted under that lock. The lock lasts only for this check (the autopilot creates the
+   * receipt on its own connection and cannot join this transaction).
+   */
+  async getReceiptIdByContentSha256Locked(
+    companyId: string,
+    contentSha256: string
+  ): Promise<string | undefined> {
+    return withLedgerTx(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${companyId}), hashtext(${contentSha256}))`
+      );
+      const [row] = await tx
+        .select({ id: receipts.id })
+        .from(receipts)
+        .where(and(eq(receipts.companyId, companyId), eq(receipts.contentSha256, contentSha256)))
+        .orderBy(receipts.createdAt)
+        .limit(1);
+      return row?.id;
+    });
+  }
+
   async createCapturedReceipt(
     data: InsertReceipt,
     confirmDuplicate: boolean,
