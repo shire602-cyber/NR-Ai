@@ -72,6 +72,7 @@ describe("T-329 recurring journal templates and locked periods", () => {
         date: "2026-02-10",
         memo: "x",
         source: "journal_template",
+        status: "posted",
         lines: [
           { accountId: a.id, debit: "10.00" },
           { accountId: b.id, credit: "10.00" },
@@ -155,22 +156,26 @@ describe("T-329 soft locks and mixed failures", () => {
     // The second template references an account that no longer exists, so posting it fails
     // with something other than a period lock.
     await h.sql(
-      `UPDATE journal_templates SET lines = [accountId:00000000-0000-0000-0000-000000000000,accountId:00000000-0000-0000-0000-000000000000]::jsonb WHERE id = $1`,
+      `UPDATE journal_templates SET lines = '[{"accountId":"00000000-0000-0000-0000-000000000000","debit":"300.00"},{"accountId":"00000000-0000-0000-0000-000000000000","credit":"300.00"}]'::jsonb WHERE id = $1`,
       [failing.id]
     );
     const { lockPeriod } = await import("../../server/services/month-end.service");
     await lockPeriod(t.company.id, "2026-02-28", t.user.id);
     const { runDueJournalTemplates } = await import("../../server/ledger/templates");
     await runDueJournalTemplates("2026-03-15");
-    expect(await nextRun(locked.id)).toBe("2026-03-10");
+    // Feb is skipped, Mar 10 is open and posts, so the next occurrence is Apr 10.
+    expect(await nextRun(locked.id)).toBe("2026-04-10");
     const run = await lastRun(t, "recurringJournals");
     expect(run.last_status).toBe("failed");
     expect(run.last_error).toContain("2026-02-10");
     expect(run.last_error).toMatch(/locked/);
-    // plus the failure message of the second template (anything beyond the skip notice)
-    const marker = "if it is still needed";
-    const rest = (run.last_error ?? "").split(marker)[1] ?? "";
-    expect(rest.replace(/^;s*/, "").length).toBeGreaterThan(0);
+    // plus the failure message of the second template, which comes first (anything that is not
+    // the skip notice); the retryable error must survive the 500-char cut.
+    const skipNotice = /Template "[^"]*" was not posted for 2026-02-10[^;]*/;
+    expect(skipNotice.test(run.last_error ?? "")).toBe(true);
+    const rest = (run.last_error ?? "").replace(skipNotice, "").replace(/^[;\s]+|[;\s]+$/g, "");
+    expect(rest.length).toBeGreaterThan(0);
+    expect(rest).not.toMatch(/locked/);
   });
 });
 

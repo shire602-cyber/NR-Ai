@@ -2296,10 +2296,12 @@ export async function runDueRecurringBills(today = todayDubai()) {
       const code = (err as { code?: string }).code;
       if (code === "PERIOD_LOCKED" || code === "PERIOD_SOFT_LOCKED") {
         // T-329: do not retry a locked date forever. Skip this occurrence, move on, and record it.
-        await pool.query(
+        const advanced = await pool.query(
           `UPDATE recurring_bills SET next_run_on = $2 WHERE id = $1 AND is_active AND next_run_on = $3::date`,
           [row.id, advance(row.run_on_date, row.frequency), row.run_on_date]
         );
+        // Only the runner that advanced the row reports and audits the skip (no double audit).
+        if (!advanced.rowCount) continue;
         const msg = `Recurring bill "${row.name}" was not created for ${row.run_on_date}: that period is locked. The occurrence was skipped; enter it manually or reopen the period if it is still needed`;
         run.skips.push(msg);
         await recordAudit({
@@ -2323,7 +2325,8 @@ export async function runDueRecurringBills(today = todayDubai()) {
   }
   for (const [companyId, run] of runs) {
     // Skip notices and any other failure of the run are kept side by side (T-329).
-    const messages = [...run.skips, ...(run.error ? [run.error] : [])];
+    // The retryable error goes first so it survives the 500-char cut of last_error.
+    const messages = [...(run.error ? [run.error] : []), ...run.skips];
     await automations.recordAutomationRun(
       "recurringBills",
       companyId,

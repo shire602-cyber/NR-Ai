@@ -90,7 +90,7 @@
   "assistant.automationNotScheduled": "غير مجدولة على هذا الخادم",
   "assistant.automationStatus_ok": "اكتملت",
   "assistant.automationStatus_failed": "فشلت",
-  "assistant.automationFailedHint": "أبلغ آخر تشغيل عن مشكلة، وتفاصيلها أدناه. تُعاد محاولة العناصر الفاشلة في التشغيل التالي، أما الموعد الذي تم تخطيه بسبب فترة مقفلة فلا يُعاد؛ تواصل مع الدعم إذا تكرر الفشل.",
+  "assistant.automationFailedHint": "راجع التفاصيل أدناه. تُعاد محاولة التشغيلات الفاشلة في التشغيل التالي ما لم تذكر التفاصيل أنه تم تخطي موعد.",
   "assistant.automationSummary_classified": "{count, plural, zero {لم تُصنَّف أي حركة} one {صُنّفت حركة واحدة} two {صُنّفت حركتان} few {صُنّفت # حركات} many {صُنّفت # حركة} other {صُنّفت # حركة}}",
   "assistant.automationSummary_sent": "{count, plural, zero {لم يُرسل شيء} one {أُرسل واحد} two {أُرسل اثنان} few {أُرسلت #} many {أُرسل #} other {أُرسل #}}",
   "assistant.automationSummary_generated": "{count, plural, zero {لم تُنشأ فواتير} one {أُنشئت فاتورة واحدة} two {أُنشئت فاتورتان} few {أُنشئت # فواتير} many {أُنشئت # فاتورة} other {أُنشئت # فاتورة}}",

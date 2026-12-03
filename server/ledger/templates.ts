@@ -156,7 +156,7 @@ export async function runDueJournalTemplates(today: string = todayIso()): Promis
           const skipped = current.nextRunOn;
           const next = advanceRunDate(skipped, current.frequency);
           const stillActive = !!next && (!current.endOn || next <= current.endOn);
-          await db
+          const advanced = await db
             .update(journalTemplates)
             .set({
               nextRunOn: next,
@@ -168,14 +168,19 @@ export async function runDueJournalTemplates(today: string = todayIso()): Promis
                 eq(journalTemplates.id, t.id),
                 sql`${journalTemplates.nextRunOn} = ${skipped}::date`
               )
+            )
+            .returning({ id: journalTemplates.id });
+          // Only the runner that actually advanced the template reports and audits the skip, so
+          // overlapping runners do not double-audit.
+          if (advanced.length > 0) {
+            const msg = `Template "${t.name}" was not posted for ${skipped}: that period is locked. The occurrence was skipped; post it manually or reopen the period if it is still needed`;
+            run.skips.push(msg);
+            await recordSkipAudit(t, skipped, code);
+            log.warn(
+              { templateId: t.id, companyId: t.companyId, skipped, code },
+              "journal template occurrence skipped: period locked"
             );
-          const msg = `Template "${t.name}" was not posted for ${skipped}: that period is locked. The occurrence was skipped; post it manually or reopen the period if it is still needed`;
-          run.skips.push(msg);
-          await recordSkipAudit(t, skipped, code);
-          log.warn(
-            { templateId: t.id, companyId: t.companyId, skipped, code },
-            "journal template occurrence skipped: period locked"
-          );
+          }
           [current] = await db.select().from(journalTemplates).where(eq(journalTemplates.id, t.id));
           continue;
         }
@@ -188,7 +193,8 @@ export async function runDueJournalTemplates(today: string = todayIso()): Promis
   }
   for (const [companyId, run] of runs) {
     // Skip notices and any other failure of the run are kept side by side (T-329).
-    const messages = [...run.skips, ...(run.error ? [run.error] : [])];
+    // The retryable error goes first so it survives the 500-char cut of last_error.
+    const messages = [...(run.error ? [run.error] : []), ...run.skips];
     await automations.recordAutomationRun(
       "recurringJournals",
       companyId,
