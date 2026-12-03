@@ -23,6 +23,7 @@ import {
   type BalanceSheet,
   type StatementSection,
 } from "../../reporting";
+import { baseCurrencyOf } from "../../ledger/currency";
 import { computeVat201 } from "../../tax/vat-engine";
 import { journalLineText } from "./journal-text";
 import {
@@ -32,7 +33,9 @@ import {
 } from "../../../shared/ct-workpaper";
 import {
   bilingualDate,
+  amountHeader,
   bilingualMoney,
+  currencyLabelAr,
   formatIsoDate,
   label,
   periodLabel,
@@ -43,10 +46,12 @@ import {
   type RenderedReport,
 } from "./model";
 
+/** VAT 201 boxes are filed in AED whatever the functional currency. */
+const VAT_AMOUNT_HEADER: Bilingual = { en: "Amount (AED)", ar: "المبلغ (درهم)" };
+
 const L = {
   account: { en: "Account", ar: "الحساب" },
   code: { en: "Code", ar: "الرمز" },
-  amount: { en: "Amount (AED)", ar: "المبلغ (درهم)" },
   debit: { en: "Debit", ar: "مدين" },
   credit: { en: "Credit", ar: "دائن" },
   balance: { en: "Balance", ar: "الرصيد" },
@@ -96,11 +101,11 @@ export interface StatementPeriod {
   to: string;
 }
 
-const amountColumns = (extra: RenderColumn[] = []): RenderColumn[] => [
+const amountColumns = (currency: string, extra: RenderColumn[] = []): RenderColumn[] => [
   { key: "code", header: L.code, weight: 0.6 },
   { key: "account", header: L.account, weight: 2.6 },
   ...extra,
-  { key: "amount", header: L.amount, numeric: true, weight: 1.2 },
+  { key: "amount", header: amountHeader(currency), numeric: true, weight: 1.2 },
 ];
 
 function heading(text: Bilingual, locale: "en" | "ar"): RenderRow {
@@ -142,18 +147,18 @@ function totalRow(text: Bilingual, amount: number, locale: "en" | "ar"): RenderR
   return { cells: { account: locale === "ar" ? text.ar : text.en, amount }, style: "total" };
 }
 
-function balanceNote(isBalanced: boolean, difference: number): Bilingual {
+function balanceNote(isBalanced: boolean, difference: number, currency: string): Bilingual {
   return isBalanced
     ? { en: "Balanced.", ar: "متوازن." }
     : {
-        en: `Not balanced: difference ${bilingualMoney(difference).en}. Review before relying on it.`,
-        ar: `غير متوازن: الفرق ${bilingualMoney(difference).ar}. راجِع قبل الاعتماد عليه.`,
+        en: `Not balanced: difference ${bilingualMoney(difference, currency).en}. Review before relying on it.`,
+        ar: `غير متوازن: الفرق ${bilingualMoney(difference, currency).ar}. راجِع قبل الاعتماد عليه.`,
       };
 }
 
 export async function loadRenderCompany(companyId: string): Promise<RenderCompany> {
   const { rows } = await pool.query(
-    `SELECT id, name, legal_name, trn_vat_number, business_address, locale
+    `SELECT id, name, legal_name, trn_vat_number, business_address, locale, base_currency
        FROM companies WHERE id = $1`,
     [companyId]
   );
@@ -165,6 +170,7 @@ export async function loadRenderCompany(companyId: string): Promise<RenderCompan
     trn: row.trn_vat_number ?? null,
     address: row.business_address ?? null,
     locale: row.locale === "ar" ? "ar" : "en",
+    currency: baseCurrencyOf({ baseCurrency: row.base_currency }),
   };
 }
 
@@ -222,7 +228,7 @@ export async function renderProfitAndLoss(
     title: STATEMENT_TITLES["profit-loss"],
     period: periodLabel(p.from, p.to, company.locale),
     basis: "ledger",
-    tables: [{ columns: amountColumns(), rows }],
+    tables: [{ columns: amountColumns(company.currency), rows }],
     notes: [],
   };
 }
@@ -274,9 +280,11 @@ export async function renderBalanceSheet(
     title: STATEMENT_TITLES["balance-sheet"],
     period: periodLabel(null, asOf, company.locale),
     basis: "ledger",
-    tables: [{ columns: amountColumns(), rows: balanceSheetRows(bs, company.locale) }],
+    tables: [
+      { columns: amountColumns(company.currency), rows: balanceSheetRows(bs, company.locale) },
+    ],
     notes: [
-      balanceNote(bs.isBalanced, bs.difference),
+      balanceNote(bs.isBalanced, bs.difference, company.currency),
       ...(bs.warnings?.length
         ? [
             {
@@ -327,7 +335,7 @@ export async function renderTrialBalance(
         rows,
       },
     ],
-    notes: [balanceNote(tb.isBalanced, tb.totals.difference)],
+    notes: [balanceNote(tb.isBalanced, tb.totals.difference, company.currency)],
   };
 }
 
@@ -376,7 +384,7 @@ export async function renderCashFlow(
     title: STATEMENT_TITLES["cash-flow"],
     period: periodLabel(p.from, p.to, company.locale),
     basis: "ledger",
-    tables: [{ columns: amountColumns(), rows }],
+    tables: [{ columns: amountColumns(company.currency), rows }],
     notes: [
       cf.cashProof.isBalanced
         ? {
@@ -384,16 +392,16 @@ export async function renderCashFlow(
             ar: "إثبات النقد يطابق حسابات النقد والبنوك.",
           }
         : {
-            en: `Cash proof difference ${bilingualMoney(cf.cashProof.difference).en}.`,
-            ar: `فرق إثبات النقد ${bilingualMoney(cf.cashProof.difference).ar}.`,
+            en: `Cash proof difference ${bilingualMoney(cf.cashProof.difference, company.currency).en}.`,
+            ar: `فرق إثبات النقد ${bilingualMoney(cf.cashProof.difference, company.currency).ar}.`,
           },
       // B2 (NC2): IAS 7.43 disclosure of investing / financing transactions that used no cash.
       ...(cf.nonCashTransactions ?? []).map((n) => ({
-        en: `Non-cash transaction excluded from the statement (IAS 7.43): ${bilingualDate(n.date).en} ${n.entryNumber ?? ""} ${n.memo ?? ""} ${bilingualMoney(n.amount).en}.`.replace(
+        en: `Non-cash transaction excluded from the statement (IAS 7.43): ${bilingualDate(n.date).en} ${n.entryNumber ?? ""} ${n.memo ?? ""} ${bilingualMoney(n.amount, company.currency).en}.`.replace(
           /\s+/g,
           " "
         ),
-        ar: `معاملة غير نقدية مستبعدة من القائمة (معيار المحاسبة الدولي 7.43): ${bilingualDate(n.date).ar} ${n.entryNumber ?? ""} ${bilingualMoney(n.amount).ar}.`.replace(
+        ar: `معاملة غير نقدية مستبعدة من القائمة (معيار المحاسبة الدولي 7.43): ${bilingualDate(n.date).ar} ${n.entryNumber ?? ""} ${bilingualMoney(n.amount, company.currency).ar}.`.replace(
           /\s+/g,
           " "
         ),
@@ -515,7 +523,8 @@ export async function renderGeneralLedger(
 function agingReport(
   kind: "ar-aging" | "ap-aging",
   report: AgingReport,
-  locale: "en" | "ar"
+  locale: "en" | "ar",
+  currency: string
 ): RenderedReport {
   const rows: RenderRow[] = report.rows.map((r) => ({
     cells: {
@@ -590,8 +599,8 @@ function agingReport(
             ar: `أُعيد بناؤه في ${bilingualDate(report.asOf).ar}؛ يطابق حساب الأستاذ ${rec.controlAccountCode ?? ""}.`,
           }
         : {
-            en: `Reconstructed as of ${formatIsoDate(report.asOf)}; differs from GL ${rec.controlAccountCode ?? ""} by ${bilingualMoney(rec.difference).en}.`,
-            ar: `أُعيد بناؤه في ${bilingualDate(report.asOf).ar}؛ يختلف عن حساب الأستاذ بمبلغ ${bilingualMoney(rec.difference).ar}.`,
+            en: `Reconstructed as of ${formatIsoDate(report.asOf)}; differs from GL ${rec.controlAccountCode ?? ""} by ${bilingualMoney(rec.difference, currency).en}.`,
+            ar: `أُعيد بناؤه في ${bilingualDate(report.asOf).ar}؛ يختلف عن حساب الأستاذ بمبلغ ${bilingualMoney(rec.difference, currency).ar}.`,
           },
     ],
   };
@@ -601,7 +610,8 @@ export async function renderAgedReceivables(company: RenderCompany, asOf: string
   return agingReport(
     "ar-aging",
     await agedReceivables({ companyId: company.id, asOf }),
-    company.locale
+    company.locale,
+    company.currency
   );
 }
 
@@ -609,7 +619,8 @@ export async function renderAgedPayables(company: RenderCompany, asOf: string) {
   return agingReport(
     "ap-aging",
     await agedPayables({ companyId: company.id, asOf }),
-    company.locale
+    company.locale,
+    company.currency
   );
 }
 
@@ -822,8 +833,8 @@ export async function renderChangesInEquity(
     notes: [
       e.ties
         ? {
-            en: `Closing equity agrees to the balance sheet (${bilingualMoney(e.balanceSheetTotalEquity).en}).`,
-            ar: `حقوق الملكية الختامية تطابق الميزانية العمومية (${bilingualMoney(e.balanceSheetTotalEquity).ar}).`,
+            en: `Closing equity agrees to the balance sheet (${bilingualMoney(e.balanceSheetTotalEquity, company.currency).en}).`,
+            ar: `حقوق الملكية الختامية تطابق الميزانية العمومية (${bilingualMoney(e.balanceSheetTotalEquity, company.currency).ar}).`,
           }
         : {
             en: "Closing equity does not agree to the balance sheet; review unbalanced entries.",
@@ -862,7 +873,7 @@ export async function renderVatSummary(
       {
         columns: [
           { key: "item", header: L.item, weight: 2.6 },
-          { key: "amount", header: L.amount, numeric: true },
+          { key: "amount", header: VAT_AMOUNT_HEADER, numeric: true },
           { key: "vat", header: { en: "VAT (AED)", ar: "الضريبة (درهم)" }, numeric: true },
         ],
         rows: [
@@ -973,7 +984,7 @@ export interface ExecutiveSummary {
   overduePayables: number;
   vatPayable: number | null;
   vatComplete: boolean;
-  corporateTaxEstimate: number;
+  corporateTaxEstimate: number | null;
   corporateTaxBasis: { from: string; to: string };
   topOverdue: Array<{ number: string | null; name: string; daysPastDue: number; open: number }>;
 }
@@ -997,6 +1008,9 @@ export async function computeExecutiveSummary(
     const vat = await computeVat201({ companyId, from: p.from, to: p.to, allowIncomplete: true });
     vatPayable = vat.boxes.box14PayableTax;
     vatComplete = vat.complete;
+    // A missing FX rate leaves that contribution in functional currency (allowIncomplete), so
+    // Box 14 could be a mixed figure: withhold it rather than show it labelled as AED.
+    if (vat.issues.some((i) => i.code === "NO_EXCHANGE_RATE")) vatPayable = null;
   } catch {
     vatPayable = null;
   }
@@ -1020,7 +1034,8 @@ export async function computeExecutiveSummary(
     overduePayables: overdue(ap),
     vatPayable,
     vatComplete,
-    corporateTaxEstimate: ct.taxPayable,
+    // The AED 375,000 band does not apply to base-currency profit of a non-AED company.
+    corporateTaxEstimate: baseCurrencyOf(settings).toUpperCase() === "AED" ? ct.taxPayable : null,
     corporateTaxBasis: { from: fyStart, to: p.to },
     topOverdue: ar.documents
       .filter((d) => d.daysPastDue > 0 && d.open > 0)
@@ -1039,6 +1054,7 @@ export async function renderExecutiveSummary(
   const kv = (text: Bilingual, value: number | null): RenderRow => ({
     cells: { item: loc === "ar" ? text.ar : text.en, value },
   });
+  const isAed = company.currency.toUpperCase() === "AED";
   return {
     id: "executive-summary",
     title: STATEMENT_TITLES["executive-summary"],
@@ -1048,7 +1064,11 @@ export async function renderExecutiveSummary(
       {
         columns: [
           { key: "item", header: L.item, weight: 2.4 },
-          { key: "value", header: { en: "AED", ar: "درهم" }, numeric: true },
+          {
+            key: "value",
+            header: { en: company.currency, ar: currencyLabelAr(company.currency) },
+            numeric: true,
+          },
         ],
         rows: [
           kv({ en: "Revenue", ar: "الإيرادات" }, s.revenue),
@@ -1058,19 +1078,26 @@ export async function renderExecutiveSummary(
           kv({ en: "Receivables (total)", ar: "الذمم المدينة (الإجمالي)" }, s.receivables),
           kv({ en: "Payables (overdue)", ar: "الذمم الدائنة (المتأخرة)" }, s.overduePayables),
           kv({ en: "Payables (total)", ar: "الذمم الدائنة (الإجمالي)" }, s.payables),
+          // Box 14 is filed and computed in AED (boxesToAed), so a non-AED company's row says so.
           kv(
-            {
-              en: "VAT payable this period (Box 14)",
-              ar: "ضريبة القيمة المضافة المستحقة (المربع 14)",
-            },
+            isAed
+              ? {
+                  en: "VAT payable this period (Box 14)",
+                  ar: "ضريبة القيمة المضافة المستحقة (المربع 14)",
+                }
+              : {
+                  en: "VAT payable this period (Box 14, AED)",
+                  ar: "ضريبة القيمة المضافة المستحقة (المربع 14، درهم)",
+                },
             s.vatPayable
           ),
+          // The CT band is AED 375,000; no AED profit is computed here, so a non-AED company gets no figure.
           kv(
             {
               en: "Corporate tax estimate (fiscal year to date)",
               ar: "تقدير ضريبة الشركات (منذ بداية السنة المالية)",
             },
-            s.corporateTaxEstimate
+            isAed ? s.corporateTaxEstimate : null
           ),
         ],
       },
@@ -1080,7 +1107,14 @@ export async function renderExecutiveSummary(
           { key: "number", header: { en: "Invoice", ar: "الفاتورة" } },
           { key: "name", header: L.name, weight: 2 },
           { key: "days", header: { en: "Days overdue", ar: "أيام التأخير" }, numeric: true },
-          { key: "open", header: { en: "Open (AED)", ar: "المتبقي (درهم)" }, numeric: true },
+          {
+            key: "open",
+            header: {
+              en: `Open (${company.currency})`,
+              ar: `المتبقي (${currencyLabelAr(company.currency)})`,
+            },
+            numeric: true,
+          },
         ],
         rows: s.topOverdue.map((d) => ({
           cells: { number: d.number ?? "", name: d.name, days: d.daysPastDue, open: d.open },
@@ -1088,10 +1122,15 @@ export async function renderExecutiveSummary(
       },
     ],
     notes: [
-      {
-        en: "Corporate tax is an estimate at 9% above AED 375,000 before adjustments and reliefs; it is not a filed liability.",
-        ar: "ضريبة الشركات تقدير بنسبة 9% فوق 375,000 درهم قبل التعديلات والإعفاءات؛ وليست التزامًا مقدّمًا.",
-      },
+      isAed
+        ? {
+            en: "Corporate tax is an estimate at 9% above AED 375,000 before adjustments and reliefs; it is not a filed liability.",
+            ar: "ضريبة الشركات تقدير بنسبة 9% فوق 375,000 درهم قبل التعديلات والإعفاءات؛ وليست التزامًا مقدّمًا.",
+          }
+        : {
+            en: "Corporate tax estimate is unavailable for a non-AED functional currency.",
+            ar: "تقدير ضريبة الشركات غير متاح للشركات التي عملتها الوظيفية ليست الدرهم.",
+          },
       ...(s.vatPayable === null
         ? [
             {

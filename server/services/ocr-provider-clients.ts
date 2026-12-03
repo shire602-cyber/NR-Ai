@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type OpenAI from "openai";
-import { createOpenAI } from "./ai/openai-client";
+import { AI_SDK_MAX_RETRIES, createOpenAI, getAiRequestTimeoutMs } from "./ai/openai-client";
 import { getEnv, type Env } from "../config/env";
 
 export type OcrClients = {
@@ -26,7 +26,13 @@ export function resolveOcrProviderKeys(env: Pick<Env, "ANTHROPIC_API_KEY" | "OPE
 export function createOcrClients(env = getEnv()): OcrClients {
   const { anthropicKey, openaiKey } = resolveOcrProviderKeys(env);
   return {
-    anthropic: anthropicKey ? new Anthropic({ apiKey: anthropicKey }) : null,
+    anthropic: anthropicKey
+      ? new Anthropic({
+          apiKey: anthropicKey,
+          timeout: getAiRequestTimeoutMs(),
+          maxRetries: AI_SDK_MAX_RETRIES,
+        })
+      : null,
     openai: openaiKey ? createOpenAI(openaiKey) : null,
   };
 }
