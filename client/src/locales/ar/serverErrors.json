@@ -671,6 +671,7 @@
   "serverErrors.ROUTE_NOT_FOUND": "هذه الصفحة أو العملية غير موجودة.",
   "serverErrors.RULE_ACCOUNT_IS_BANK": "اختر حسابًا مقابلًا وليس حسابًا بنكيًا.",
   "serverErrors.RULE_ACCOUNT_REQUIRED": "تحتاج القاعدة النشطة إلى حساب في الدليل.",
+  "serverErrors.RULE_REGEX_NOT_ALLOWED": "يستخدم نمط هذه القاعدة ميزات تعبيرات نمطية غير مسموح بها أو أنه معقّد للغاية. استخدم نمطًا أبسط، مثل مطابقة نص عادي.",
   "serverErrors.SAME_ACCOUNT_ENTRY": "اختر حسابًا غير الحساب البنكي نفسه.",
   "serverErrors.SAME_ACTOR_APPROVAL": "لا يمكن لمن أعدّ هذا العنصر أن يعتمده أيضًا.",
   "serverErrors.SAME_CURRENCY": "يجب أن تختلف العملة الأساسية عن العملة المستهدفة.",
