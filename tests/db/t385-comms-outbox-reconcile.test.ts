@@ -125,4 +125,115 @@ describe("T-385 comms outbox reconcile", () => {
     );
     expect(comms).toHaveLength(1);
   });
+
+  it("a cross-tenant row carrying another company's outboxId is never touched", async () => {
+    const owner = await h.createTenant({ name: "T385 xt owner", firmRole: "firm_owner" });
+    const a = await nrClient(owner, "T385 XT A LLC");
+    const b = await nrClient(owner, "T385 XT B LLC");
+    const mailA = await queuedEmail(owner, a, "xta");
+    const [bRow] = await h.sql<{ id: string }>(
+      `INSERT INTO client_communications (company_id, user_id, channel, direction, recipient_email, subject, body, status, template_type, metadata)
+       VALUES ($1, $2, 'email', 'outbound', 'x@example.com', 's', 'b', 'queued', 'custom', $3) RETURNING id`,
+      [b, owner.user.id, JSON.stringify({ outboxId: mailA.id })]
+    );
+    const { setEmailTransportOverride, deliverOutboxMessage } = await import("../../server/outbox");
+    setEmailTransportOverride({ name: "test", send: async () => ({ providerMessageId: "xt-ok" }) });
+    await h.sql(`UPDATE email_outbox SET status = 'queued' WHERE id = $1`, [mailA.id]);
+    await deliverOutboxMessage(mailA.id);
+    expect((await commOf(a, mailA.id)).status).toBe("sent");
+    const [after] = await h.sql<{ status: string }>(
+      `SELECT status FROM client_communications WHERE id = $1`,
+      [bRow.id]
+    );
+    expect(after.status).toBe("queued");
+  });
+
+  it("a bulk VAT reminder row goes queued -> sent once the outbox delivers", async () => {
+    const owner = await h.createTenant({ name: "T385 bulk owner", firmRole: "firm_owner" });
+    const a = await nrClient(owner, "T385 Bulk LLC");
+    const email = `bulk-${randomUUID().slice(0, 8)}@example.com`;
+    await h.sql("UPDATE companies SET contact_email = $1 WHERE id = $2", [email, a]);
+    await h.sql(
+      `INSERT INTO vat_returns (company_id, period_start, period_end, due_date, status, created_by)
+       VALUES ($1, '2026-01-01', '2026-03-31', now() + interval '3 days', 'draft', $2)`,
+      [a, owner.user.id]
+    );
+    const r = await owner.as.post("/api/firm/comms/bulk-remind", { daysAhead: 7 });
+    expect(r.status, r.text).toBe(200);
+    const [ob] = await h.sql<{ id: string; company_id: string | null }>(
+      `SELECT id, company_id FROM email_outbox WHERE to_address = $1`,
+      [email]
+    );
+    expect(ob.company_id).toBe(a);
+    expect((await commOf(a, ob.id)).status).toBe("queued");
+    const { setEmailTransportOverride, deliverOutboxMessage } = await import("../../server/outbox");
+    setEmailTransportOverride({
+      name: "test",
+      send: async () => ({ providerMessageId: "bulk-ok" }),
+    });
+    await h.sql(`UPDATE email_outbox SET status = 'queued' WHERE id = $1`, [ob.id]);
+    await deliverOutboxMessage(ob.id);
+    expect((await commOf(a, ob.id)).status).toBe("sent");
+  });
+
+  it("webhook events: delivered -> delivered, then bounced -> failed; a late sent changes nothing", async () => {
+    const owner = await h.createTenant({ name: "T385 hook owner", firmRole: "firm_owner" });
+    const a = await nrClient(owner, "T385 Hook LLC");
+    const mail = await queuedEmail(owner, a, "hook");
+    const { setEmailTransportOverride, deliverOutboxMessage, applyProviderEvent } =
+      await import("../../server/outbox");
+    const { reconcileClientCommunication } = await import("../../server/outbox/comms-reconcile");
+    setEmailTransportOverride({
+      name: "test",
+      send: async () => ({ providerMessageId: `hk-${mail.id}` }),
+    });
+    await h.sql(`UPDATE email_outbox SET status = 'queued' WHERE id = $1`, [mail.id]);
+    await deliverOutboxMessage(mail.id);
+    expect((await commOf(a, mail.id)).status).toBe("sent");
+
+    await applyProviderEvent({ provider: "resend", outboxId: mail.id, type: "delivered" });
+    expect((await commOf(a, mail.id)).status).toBe("delivered");
+    await reconcileClientCommunication(mail.id, "sent");
+    expect((await commOf(a, mail.id)).status).toBe("delivered");
+
+    await applyProviderEvent({ provider: "resend", outboxId: mail.id, type: "bounced" });
+    expect((await commOf(a, mail.id)).status).toBe("failed");
+    await reconcileClientCommunication(mail.id, "sent");
+    await reconcileClientCommunication(mail.id, "delivered");
+    expect((await commOf(a, mail.id)).status).toBe("failed");
+  });
+
+  it("an enqueue failure logs a failed row and answers 200, not 500", async () => {
+    const owner = await h.createTenant({ name: "T385 enq owner", firmRole: "firm_owner" });
+    const a = await nrClient(owner, "T385 Enq LLC");
+    await h.sql(
+      `CREATE OR REPLACE FUNCTION t385_block_outbox() RETURNS trigger AS $$
+       BEGIN RAISE EXCEPTION 't385 forced enqueue failure'; END $$ LANGUAGE plpgsql`
+    );
+    await h.sql(
+      `CREATE TRIGGER t385_block BEFORE INSERT ON email_outbox
+       FOR EACH ROW WHEN (NEW.subject = 'T385 enqfail') EXECUTE FUNCTION t385_block_outbox()`
+    );
+    try {
+      const r = await owner.as.post("/api/firm/comms/send-email", {
+        companyId: a,
+        recipientEmail: `enq-${randomUUID().slice(0, 8)}@example.com`,
+        subject: "T385 enqfail",
+        body: "Body enq",
+      });
+      expect(r.status, r.text).toBe(200);
+      expect(r.body.success).toBe(false);
+      expect(r.body.deliveryStatus).toBe("failed");
+      const rows = await h.sql<{ status: string }>(
+        `SELECT status FROM client_communications WHERE company_id = $1 AND subject = 'T385 enqfail'`,
+        [a]
+      );
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe("failed");
+      const ob = await h.sql(`SELECT 1 FROM email_outbox WHERE subject = 'T385 enqfail'`);
+      expect(ob).toHaveLength(0);
+    } finally {
+      await h.sql(`DROP TRIGGER IF EXISTS t385_block ON email_outbox`);
+    }
+  });
 });

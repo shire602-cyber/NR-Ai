@@ -5,19 +5,24 @@
  *
  *   outbox sent                    -> 'sent' (sent_at stamped now, from 'queued' only)
  *   outbox delivered               -> 'delivered' (from 'queued' | 'sent')
- *   outbox dead | bounced | complained -> 'failed' (from 'queued' | 'sent')
+ *   outbox dead                    -> 'failed' (from 'queued' | 'sent')
+ *   outbox bounced | complained    -> 'failed' (from 'queued' | 'sent' | 'delivered')
  * Any other outbox status (queued, sending, retrying ...) leaves the row as it is.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { clientCommunications, emailOutbox } from "../../shared/schema";
+import { createLogger } from "../config/logger";
+
+const log = createLogger("comms-reconcile");
 
 const TARGET: Record<string, { to: string; from: string[] } | undefined> = {
   sent: { to: "sent", from: ["queued"] },
   delivered: { to: "delivered", from: ["queued", "sent"] },
   dead: { to: "failed", from: ["queued", "sent"] },
-  bounced: { to: "failed", from: ["queued", "sent"] },
-  complained: { to: "failed", from: ["queued", "sent"] },
+  // A provider can report a bounce or complaint after it first said delivered.
+  bounced: { to: "failed", from: ["queued", "sent", "delivered"] },
+  complained: { to: "failed", from: ["queued", "sent", "delivered"] },
 };
 
 function escapeLike(v: string): string {
@@ -53,5 +58,7 @@ export async function reconcileClientCommunication(
       );
   } catch {
     // The log row is a convenience view; a failed reconcile must never break delivery.
+    // Log the outbox id only (no addresses or content).
+    log.warn({ outboxId }, "Could not reconcile client communication from outbox");
   }
 }
