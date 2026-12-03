@@ -226,6 +226,13 @@ async function vatReturnStates(companyId: string): Promise<Map<string, ReturnSta
   return out;
 }
 
+async function hasVatReturnRows(companyId: string): Promise<boolean> {
+  const r = await pool.query(`SELECT 1 FROM vat_returns WHERE company_id = $1 LIMIT 1`, [
+    companyId,
+  ]);
+  return r.rows.length > 0;
+}
+
 async function ctReturnStates(companyId: string): Promise<Map<string, ReturnStateRow>> {
   const r = await pool.query(
     `SELECT id, ((tax_period_end + interval '4 hours')::date)::text AS period_end, status
@@ -363,7 +370,10 @@ export async function buildObligationSpecs(
   const specs: ObligationSpec[] = [];
 
   // VAT returns by stagger (FDL 8/2017 Art. 64; Exec. Reg. Art. 59).
-  if (isVatRegistered(company)) {
+  // T-407: a company that is not registered gets no new or overdue VAT obligations, but a
+  // return it already has on file (filed or otherwise) stays visible.
+  const vatRegistered = isVatRegistered(company);
+  if (vatRegistered || (await hasVatReturnRows(companyId))) {
     const frequency = normalizeVatFrequency(company.vatFilingFrequency);
     const vat = await vatReturnStates(companyId);
     const vatFrom = obligationsApplyFrom(company.booksStart, company.taxRegistrationDate);
@@ -371,6 +381,7 @@ export async function buildObligationSpecs(
       const state = vat.get(p.periodEnd);
       // X5 (J1 D4): no return for a period before registration / the books (unless one exists).
       if (p.periodEnd < vatFrom && !state) continue;
+      if (!vatRegistered && !state) continue;
       specs.push({
         key: `vat:${p.periodEnd}`,
         type: "vat_return",

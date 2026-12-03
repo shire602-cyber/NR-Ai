@@ -195,6 +195,23 @@ describe("T-407 compliance calendar follows the shared VAT-registration rule", (
     expect(vatCheck?.status).toBe("not_applicable");
   });
 
+  it("[T-407] a Non-registered company keeps an already filed return and gets nothing overdue", async () => {
+    const t = await h.createTenant({
+      name: "CalNonRegFiled",
+      companyColumns: { ...quarterly, tax_registration_type: "Non-registered" },
+    });
+    await h.sql(
+      `INSERT INTO vat_returns
+        (company_id, period_start, period_end, due_date, status, fta_reference_number, created_by)
+       VALUES ($1, '2026-01-01', '2026-03-31 23:59:59.999', '2026-04-28', 'filed', 'ET-T407', $2)`,
+      [t.company.id, t.user.id]
+    );
+    const rows = await vatRows(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ periodEnd: "2026-03-31", status: "completed" });
+    expect(rows.some((r) => r.status === "overdue")).toBe(false);
+  });
+
   it("[T-407] a Standard-registered control still lists its VAT returns", async () => {
     const t = await h.createTenant({
       name: "CalStdReg",
