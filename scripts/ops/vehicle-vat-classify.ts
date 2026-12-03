@@ -97,3 +97,19 @@ export function classifyVehicleBlock(
   const governed = companyRuleCovers(component, companyRules);
   return { oldMatched, newMatched, wronglyBlocked: oldMatched && !newMatched && !governed };
 }
+
+/**
+ * True when some rule explains a reduced recovery on this component: an old or new built-in match
+ * (vehicle or entertainment) or an explicit company rule. A bill below full recovery where no
+ * component is explained is reported as unclassifiable instead of being skipped.
+ */
+export function explainsBlock(
+  component: ComponentText,
+  companyRules: readonly CompanyRuleKey[] = []
+): boolean {
+  return (
+    effective(oldBuiltIn, component) !== null ||
+    effective(newBuiltIn, component) !== null ||
+    companyRuleCovers(component, companyRules)
+  );
+}

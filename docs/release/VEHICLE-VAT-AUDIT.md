@@ -20,11 +20,17 @@ DATABASE_URL=postgres://... npx tsx scripts/ops/vehicle-vat-audit.ts [--company 
 ## What it lists
 
 - Bills with `recoverable_vat_base` below the document VAT (base currency, using the bill
-  exchange rate only when the bill currency differs from the company base currency) whose posted
-  journal debit lines (non-VAT accounts of the bill's current, unreversed journal; this is the
-  account posting actually resolved) or bill category matched the old pattern but not the
-  personal-use rule. A bill below full recovery with no readable journal is listed under
-  `unclassifiable` for hand review; it is never dropped.
+  exchange rate only when the bill currency differs from the company base currency) and no
+  bill-level recovery percentage below 100. Each bill is classified on the union of: the non-VAT
+  debit accounts of its current, unreversed journal; the accounts set on its lines; and the
+  vendor's default expense account when a line has none. Recovery is decided on the line's resolved
+  account, but a stocked product line is then re-debited to Inventory/GRNI/COGS, so the journal
+  alone would miss a stocked line booked on "Motor Vehicles"; the line account catches it. The
+  bill category text is checked as its own component (`matchedByCategory`), and `accounts` lists
+  only accounts whose own code or name matched. The category-to-account map is not replicated (it
+  never targets a vehicle account). A bill below full recovery that no component explains (an old
+  vehicle match, entertainment or a company rule) is listed under `unclassifiable` with a reason
+  for hand review.
 - Posted receipts whose `receipt_vat_treatments` carry the label "Motor vehicle for personal use:
   input VAT blocked (Art. 53)" on any line (not only the first) that matches the same test.
 - Components covered by an explicit company recovery rule are skipped (the company rule governed).

@@ -2,6 +2,7 @@
 // server imports, so tests/db can run them against the harness database.
 import {
   classifyVehicleBlock,
+  explainsBlock,
   type CompanyRuleKey,
   type ComponentText,
 } from "./vehicle-vat-classify";
@@ -24,6 +25,9 @@ export interface AuditRow {
   period: string | null;
   vatBlocked: string;
   currencyNote: string;
+  /** True when the bill/receipt category text alone matched the old pattern. */
+  matchedByCategory: boolean;
+  /** Accounts whose own code or name matched (not the category). */
   accounts: Array<{ id: string | null; code: string | null; name: string | null }>;
   category: string | null;
   /** True when the document also has lines the NEW rule still blocks (genuine personal use). */
@@ -114,10 +118,15 @@ export async function auditBills(
     [companyId, DECLARED_RETURN, NOT_POSTED_BILL]
   );
   if (bills.length === 0) return { rows: [], unclassifiable: [] };
-  // The accounts actually posted: debit lines of each bill's current (unreversed) journal, minus
-  // VAT accounts. This is what resolveLineAccount produced (explicit account, category map,
-  // vendor default, general expense), so no fallback chain is replicated here.
-  const { rows: lines } = await q.query(
+  // Accounts that fed the recovery decision. planBillJournal decides recovery on each LINE's
+  // resolved account (line account, category map, vendor default), but stocked product lines are
+  // then re-debited to Inventory/GRNI/COGS. So classify on the UNION of (a) the non-VAT debit
+  // accounts of the bill's current (unreversed) journal, (b) the non-null bill_line_items.account_id,
+  // and (c) the vendor default expense account when a line has no account of its own. The category
+  // map (CATEGORY_ACCOUNT_CODES) never targets a vehicle account, and the category text itself is
+  // classified as its own component below.
+  const billIds = bills.map((b) => b.id);
+  const { rows: journalAccts } = await q.query(
     `SELECT DISTINCT je.source_id::text AS bill_id, a.id AS account_id, a.code, a.name_en
        FROM journal_entries je
        JOIN journal_lines jl ON jl.entry_id = je.id
@@ -125,35 +134,70 @@ export async function auditBills(
       WHERE je.company_id = $1 AND je.source = 'bill' AND je.source_id = ANY($2::uuid[])
         AND je.status = 'posted' AND je.reversed_by_entry_id IS NULL AND je.entry_kind <> 'reversal'
         AND jl.debit > 0 AND COALESCE(a.is_vat_account, false) = false`,
-    [companyId, bills.map((b) => b.id)]
+    [companyId, billIds]
   );
+  const { rows: lineAccts } = await q.query(
+    `SELECT DISTINCT li.bill_id::text AS bill_id, a.id AS account_id, a.code, a.name_en
+       FROM bill_line_items li
+       JOIN vendor_bills vb ON vb.id = li.bill_id AND vb.company_id = $1
+       JOIN accounts a ON a.id = li.account_id AND a.company_id = vb.company_id
+      WHERE li.bill_id = ANY($2::uuid[])`,
+    [companyId, billIds]
+  );
+  const { rows: defaultAccts } = await q.query(
+    `SELECT DISTINCT vb.id::text AS bill_id, a.id AS account_id, a.code, a.name_en
+       FROM vendor_bills vb
+       JOIN vendors v ON v.id = vb.vendor_id AND v.company_id = vb.company_id
+       JOIN accounts a ON a.id = v.default_expense_account_id AND a.company_id = vb.company_id
+      WHERE vb.company_id = $1 AND vb.id = ANY($2::uuid[])
+        AND EXISTS (SELECT 1 FROM bill_line_items li WHERE li.bill_id = vb.id AND li.account_id IS NULL)`,
+    [companyId, billIds]
+  );
+  const accountsOf = (billId: string) => {
+    const seen = new Map<string, { id: string; code: string; name_en: string }>();
+    for (const l of [...journalAccts, ...lineAccts, ...defaultAccts])
+      if (String(l.bill_id) === String(billId)) seen.set(String(l.account_id), l);
+    return [...seen.values()];
+  };
   const rowsOut: AuditRow[] = [];
   const unclassifiable: UnclassifiableRow[] = [];
   for (const b of bills) {
-    const bLines = lines.filter((l) => String(l.bill_id) === String(b.id));
-    if (bLines.length === 0) {
-      unclassifiable.push({
-        kind: "bill",
-        companyId,
-        documentId: b.id,
-        number: b.bill_number,
-        counterparty: b.vendor_name,
-        date: b.d,
-        vatBlocked: b.blocked,
-        reason: "no posted, unreversed journal debit lines found; check the bill by hand",
-      });
-      continue;
-    }
-    const comps = bLines.map(
+    const comps = accountsOf(b.id).map(
       (l): ComponentText => ({
         category: b.category,
-        accountId: l.account_id,
+        accountId: l.id,
         accountCode: l.code,
         accountName: l.name_en,
       })
     );
+    // The category text on its own (no account): a "motor vehicle" category blocked every line.
+    const categoryComp: ComponentText = { category: b.category, accountId: null };
+    const catResult = classifyVehicleBlock(categoryComp, rules);
     const results = comps.map((c) => classifyVehicleBlock(c, rules));
-    if (!results.some((r) => r.wronglyBlocked)) continue;
+    const byAccount = comps.map(
+      (c, i) =>
+        results[i].wronglyBlocked && classifyVehicleBlock({ ...c, category: null }, []).oldMatched
+    );
+    const matchedByCategory = catResult.wronglyBlocked;
+    if (!matchedByCategory && !byAccount.some(Boolean)) {
+      const explained = [categoryComp, ...comps].some((c) => explainsBlock(c, rules));
+      if (!explained) {
+        unclassifiable.push({
+          kind: "bill",
+          companyId,
+          documentId: b.id,
+          number: b.bill_number,
+          counterparty: b.vendor_name,
+          date: b.d,
+          vatBlocked: b.blocked,
+          reason:
+            comps.length === 0
+              ? "recovery below full but no journal debit, line or default account was found; check the bill by hand"
+              : "recovery below full and no line account, journal account, category or company rule explains it; check the bill by hand",
+        });
+      }
+      continue;
+    }
     rowsOut.push({
       kind: "bill",
       companyId,
@@ -164,15 +208,16 @@ export async function auditBills(
       period: b.d?.slice(0, 7) ?? null,
       vatBlocked: b.blocked,
       currencyNote: `base currency (document currency ${b.currency ?? "AED"}); document-level, not per line`,
+      matchedByCategory,
       accounts: comps
-        .filter((_, i) => results[i].wronglyBlocked)
+        .filter((_, i) => byAccount[i])
         .map((c) => ({
           id: c.accountId ?? null,
           code: c.accountCode ?? null,
           name: c.accountName ?? null,
         })),
       category: b.category,
-      alsoHasLegitimatelyBlockedLines: results.some((r) => r.newMatched),
+      alsoHasLegitimatelyBlockedLines: catResult.newMatched || results.some((r) => r.newMatched),
       periodLocked: b.period_locked,
       inFiledVatReturn: b.return_ids.length > 0,
       vatReturnIds: b.return_ids,
@@ -238,8 +283,14 @@ export async function auditReceipts(
       period: r.d?.slice(0, 7) ?? null,
       vatBlocked: r.blocked,
       currencyNote: `base currency (receipt currency ${r.currency ?? "AED"}); document-level, not per line`,
+      matchedByCategory: classifyVehicleBlock({ category: r.category, accountId: null }, rules)
+        .wronglyBlocked,
       accounts: comps
-        .filter((_: ComponentText, i: number) => results[i].wronglyBlocked)
+        .filter(
+          (c: ComponentText, i: number) =>
+            results[i].wronglyBlocked &&
+            classifyVehicleBlock({ ...c, category: null }, []).oldMatched
+        )
         .map((c: ComponentText) => ({
           id: c.accountId ?? null,
           code: c.accountCode ?? null,
