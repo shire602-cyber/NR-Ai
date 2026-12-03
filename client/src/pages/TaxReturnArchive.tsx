@@ -41,6 +41,7 @@ import { useTranslation } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, getQueryFn } from "@/lib/queryClient";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { classifyLoadError } from "@/lib/loadError";
 import { dateFnsOptions } from "@/lib/date-locale";
 import { Money } from "@/components/ui/money";
@@ -85,6 +86,7 @@ const RETURN_TYPES = [
 export default function TaxReturnArchive() {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
+  const { gate } = useCompanyPermission();
   const {
     companyId,
     isLoading: isLoadingCompany,
@@ -267,7 +269,11 @@ export default function TaxReturnArchive() {
         description={t["compliance.taxArchiveViewAllTaxReturnsFiledWith"]}
         primaryAction={
           companyId ? (
-            <Button onClick={() => setAddDialogOpen(true)} data-testid="button-add-return">
+            <Button
+              onClick={() => setAddDialogOpen(true)}
+              data-testid="button-add-return"
+              {...gate("tax.submit")}
+            >
               <Plus className="w-4 h-4 me-2" />
               {t["corporateTax.externalAdd"]}
             </Button>
@@ -684,7 +690,12 @@ export default function TaxReturnArchive() {
             >
               {locale === "ar" ? "إلغاء" : "Cancel"}
             </Button>
-            <Button onClick={handleSubmit} disabled={isSubmitting} data-testid="button-confirm-add">
+            <Button
+              onClick={handleSubmit}
+              disabled={isSubmitting}
+              data-testid="button-confirm-add"
+              {...gate("tax.submit")}
+            >
               {isSubmitting && <Loader2 className="w-4 h-4 me-2 animate-spin" />}
               {locale === "ar" ? "إضافة" : "Add"}
             </Button>
