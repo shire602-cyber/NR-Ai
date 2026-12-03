@@ -48,6 +48,20 @@ async function draft(t: Tenant, currency?: string): Promise<string> {
   return r.body.id;
 }
 
+async function bankLeg(glId: string) {
+  const r = await h.sql<{
+    foreign_currency: string | null;
+    foreign_credit: string;
+    credit: string;
+  }>(
+    `SELECT foreign_currency, foreign_credit::text AS foreign_credit, credit::text AS credit
+       FROM journal_lines WHERE account_id = $1`,
+    [glId]
+  );
+  expect(r).toHaveLength(1);
+  return r[0];
+}
+
 async function journalCount(t: Tenant): Promise<number> {
   const r = await h.sql<{ n: string }>(
     `SELECT COUNT(*)::text AS n FROM journal_entries WHERE company_id = $1 AND source = 'receipt'`,
@@ -98,6 +112,38 @@ describe("T-392 receipt payment bank currency", () => {
     });
     expect(r.status, r.text).toBe(200);
     expect(await journalCount(t)).toBe(1);
+    const leg = await bankLeg(usd);
+    expect(leg.foreign_currency).toBe("USD");
+    expect(Number(leg.foreign_credit)).toBe(100);
+    expect(Number(leg.credit)).toBe(365);
+  });
+
+  it("posts a USD receipt from an AED bank at the rate with no foreign tag", async () => {
+    const t = await h.createTenant({ name: "T392UsdAed" });
+    const aed = await bank(t, "1093", "AED");
+    const exp = await accountByCode(t, "5010");
+    await rate(t, "USD", 3.65);
+    const id = await draft(t, "USD");
+    const r = await t.as.post(`/api/receipts/${id}/post`, {
+      accountId: exp.id,
+      paymentAccountId: aed,
+    });
+    expect(r.status, r.text).toBe(200);
+    const leg = await bankLeg(aed);
+    expect(leg.foreign_currency).toBeNull();
+    expect(Number(leg.credit)).toBe(365);
+  });
+
+  it("posts an AED receipt paid from a cash account", async () => {
+    const t = await h.createTenant({ name: "T392Cash" });
+    const exp = await accountByCode(t, "5010");
+    const cash = await accountByCode(t, "1020");
+    const id = await draft(t);
+    const r = await t.as.post(`/api/receipts/${id}/post`, {
+      accountId: exp.id,
+      paymentAccountId: cash.id,
+    });
+    expect(r.status, r.text).toBe(200);
   });
 
   it("still posts an AED receipt from an AED bank", async () => {

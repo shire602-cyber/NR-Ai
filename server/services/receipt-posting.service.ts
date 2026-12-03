@@ -237,21 +237,26 @@ export async function planReceiptJournal(
     tx
   );
   const { receiptCurrency, baseCurrency } = quoted;
-  // T-392: a bank account holds one currency, and the payment leg is tagged in the receipt's.
-  // A bank in any other currency would drift from its statement, so refuse it (cash has no bank row).
-  const bankCur = await bankCurrencyOf(
-    receipt.companyId,
-    payment.id,
-    ledgerQueryable(tx as unknown as LedgerTx)
-  );
-  if (bankCur && bankCur.toUpperCase() !== receiptCurrency.toUpperCase()) {
+  // T-392: a bank account holds one currency (cashLegFor contract): the payment leg may use a bank
+  // in the receipt's currency or in the base currency; any other bank would drift from its
+  // statement. Cash (no bank row) is fine.
+  const bankCur = (
+    await bankCurrencyOf(receipt.companyId, payment.id, ledgerQueryable(tx as unknown as LedgerTx))
+  )?.toUpperCase();
+  if (
+    bankCur &&
+    bankCur !== receiptCurrency.toUpperCase() &&
+    bankCur !== baseCurrency.toUpperCase()
+  ) {
     throw new DomainError(
       "PAYMENT_ACCOUNT_CURRENCY_MISMATCH",
       422,
-      { accountId: payment.id, bankCurrency: bankCur, receiptCurrency },
-      `This receipt is in ${receiptCurrency}; pay it from a ${receiptCurrency} bank account or cash`
+      { accountId: payment.id, bankCurrency: bankCur, receiptCurrency, baseCurrency },
+      "Use a bank account in this payment's currency or in your base currency"
     );
   }
+  // A foreign receipt paid from a base-currency bank credits base only: no foreign tag.
+  const paymentInBase = !!bankCur && bankCur === baseCurrency.toUpperCase();
   const isForeign = receiptCurrency !== baseCurrency;
   const fxRate = quoted.rate!;
   const fxSource =
@@ -432,18 +437,13 @@ export async function planReceiptJournal(
     creditBase = debitBase;
     foreignCreditTotal = foreignDebitTotal;
   }
-  lines.push(
-    withFx(
-      {
-        accountId: payment.id,
-        debit: 0,
-        credit: filsToNumber(creditBase),
-        ...merchantLine("receiptPayment"),
-      },
-      0,
-      foreignCreditTotal
-    )
-  );
+  const paymentLine: JournalLineInsert = {
+    accountId: payment.id,
+    debit: 0,
+    credit: filsToNumber(creditBase),
+    ...merchantLine("receiptPayment"),
+  };
+  lines.push(paymentInBase ? paymentLine : withFx(paymentLine, 0, foreignCreditTotal));
 
   const vatBaseSum = sumFils(treatmentLines.map((t) => t.vatBaseFils));
   const types = new Set(treatmentLines.map((t) => t.supplyType));

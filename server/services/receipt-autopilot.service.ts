@@ -22,6 +22,8 @@ import { createMeteredOpenAI } from "./ai/usage-meter";
 import { rememberVendorAccount } from "./vendor-memory.service";
 import { storage } from "../storage";
 import { pool } from "../db";
+import { DomainError } from "../errors";
+import { bankCurrencyOf } from "./fx/bank-currency";
 import { baseCurrencyOf } from "../ledger/currency";
 import { getEnv } from "../config/env";
 import { createLogger } from "../config/logger";
@@ -211,7 +213,7 @@ export async function runAutopilot(
   const expenseAccountId = ruleAccountStillActive
     ? classification.accountId
     : pickExpenseAccountForCategory(expenseAccounts, classification.category);
-  const paymentAccountId = pickPaymentAccount(accounts);
+  const paymentAccountId = pickPaymentAccount(accounts, await foreignBankGlIds(companyId));
 
   // Stage 3 — create the receipt row (always — never lose data).
   const receiptValues = {
@@ -536,7 +538,7 @@ export async function autoPostManualReceipt(args: {
   const expenseAccountId = ruleAccountStillActive
     ? classification.accountId
     : pickExpenseAccountForCategory(expenseAccounts, classification.category);
-  const paymentAccountId = pickPaymentAccount(accounts);
+  const paymentAccountId = pickPaymentAccount(accounts, await foreignBankGlIds(companyId));
 
   const gate = evaluateAutoPostGate({
     autopilotEnabled: config.autopilotEnabled,
@@ -662,6 +664,17 @@ async function autoPostJournalEntry(input: AutoPostInput): Promise<string> {
   } = input;
   const txnDate = new Date(ocr.date);
   await assertPeriodNotLocked(companyId, txnDate);
+  // T-392: autopilot posts base amounts with no foreign tag, so a bank in another currency would
+  // drift from its statement. The caller catches this and leaves the receipt for manual review.
+  const bankCur = await bankCurrencyOf(companyId, paymentAccountId);
+  if (bankCur && bankCur !== autopilotBase(await storage.getCompany(companyId))) {
+    throw new DomainError(
+      "PAYMENT_ACCOUNT_CURRENCY_MISMATCH",
+      422,
+      { accountId: paymentAccountId, bankCurrency: bankCur },
+      "Use a bank account in this payment's currency or in your base currency"
+    );
+  }
 
   const net = round2(Number(ocr.amount) || 0);
   const vat = round2(Number(ocr.vatAmount) || 0);
@@ -778,10 +791,25 @@ function pickExpenseAccountForCategory(
   return (generic || expenseAccounts[0])?.id ?? null;
 }
 
-function pickPaymentAccount(all: Account[]): string | null {
+function autopilotBase(company: Parameters<typeof baseCurrencyOf>[0]): string {
+  return String(baseCurrencyOf(company)).toUpperCase();
+}
+
+/** GL accounts linked to a bank row whose currency is not the company base currency. */
+async function foreignBankGlIds(companyId: string): Promise<Set<string>> {
+  const base = autopilotBase(await storage.getCompany(companyId));
+  const { rows } = await pool.query(
+    `SELECT gl_account_id FROM bank_accounts
+      WHERE company_id = $1 AND gl_account_id IS NOT NULL AND UPPER(currency) <> $2`,
+    [companyId, base]
+  );
+  return new Set(rows.map((r: { gl_account_id: string }) => r.gl_account_id));
+}
+
+function pickPaymentAccount(all: Account[], skip: Set<string> = new Set()): string | null {
   // X5 (J1 D1): header accounts (with sub-accounts) never receive postings.
   const parents = new Set(all.filter((a) => !a.isArchived && a.parentId).map((a) => a.parentId));
-  const accounts = all.filter((a) => !parents.has(a.id));
+  const accounts = all.filter((a) => !parents.has(a.id) && !skip.has(a.id));
   // Prefer cash, then bank.
   const cash = accounts.find(
     (a) => a.type === "asset" && a.isActive && !a.isArchived && /cash/i.test(a.nameEn)
