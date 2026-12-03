@@ -18,6 +18,29 @@ describe("built-in VAT recovery (motor vehicles)", () => {
     expect(resolveRecovery({ category: "motor vehicle personal" }, []).percent).toBe(0);
   });
 
+  it.each([
+    "Car park - private",
+    "Vehicle hire for private event",
+    "Car rental - Private Ltd",
+    "Vehicle insurance - Private Ltd",
+    "Vehicles - not for private use",
+    "Private car park",
+    "Private car parking",
+  ])("does not block non personal-use name %s", (accountName) => {
+    expect(resolveRecovery({ accountName }, []).percent).toBe(100);
+  });
+
+  it.each([
+    "Staff car - personal use",
+    "Private vehicle",
+    "Personal vehicle",
+    "Motor vehicles - personal use",
+    "personal-use vehicle",
+    "Personal use of company car",
+  ])("blocks personal-use name %s", (accountName) => {
+    expect(resolveRecovery({ accountName }, []).percent).toBe(0);
+  });
+
   it("still blocks entertainment", () => {
     expect(resolveRecovery({ accountName: "Client entertainment" }, []).percent).toBe(0);
   });

@@ -45,6 +45,29 @@ const norm = (s: string | null | undefined) =>
     .replace(/[^a-z0-9؀-ۿ]+/g, " ")
     .trim();
 
+// "car park", "car hire", "car rental" are not cars available for personal use.
+const NOT_VEHICLE_TAIL = String.raw`(?!\s+(?:park|parking|hire|rental))`;
+const PERSONAL_VEHICLE_PATTERNS: readonly RegExp[] = [
+  // "private vehicle", "personal use car", "personal use motor vehicle"
+  new RegExp(
+    String.raw`\b(?:personal|private)\s+(?:use\s+)?(?:motor\s+)?(?:vehicles?|cars?)\b${NOT_VEHICLE_TAIL}`
+  ),
+  // "staff car personal use", "motor vehicles for private use" (short gap, "use" required)
+  new RegExp(
+    String.raw`\b(?:vehicles?|cars?)\b${NOT_VEHICLE_TAIL}(?:\s+\w+){0,2}\s+(?:for\s+)?(?:personal|private)\s+use\b`
+  ),
+  // the built-in category name itself: "motor vehicle personal"
+  /\b(?:vehicles?|cars?)\s+personal$/,
+  // "personal use of company car"
+  /\bpersonal\s+use\s+of\s+(?:the\s+)?(?:company\s+)?(?:car|vehicle)s?\b/,
+];
+
+/** True only for a vehicle described as available for personal/private use. */
+function isPersonalUseVehicle(t: string): boolean {
+  if (/\bnot\s+for\b/.test(t)) return false;
+  return PERSONAL_VEHICLE_PATTERNS.some((re) => re.test(t));
+}
+
 /** Built-in keyword match on a category or account name. */
 function builtInMatch(text: string): RecoveryRule | null {
   const t = norm(text);
@@ -53,12 +76,7 @@ function builtInMatch(text: string): RecoveryRule | null {
   // Art. 53 of the Executive Regulation blocks input VAT only on motor vehicles available for
   // personal use, not on every vehicle. A plain "Motor Vehicles" account (default chart 1250) is
   // a business asset and stays recoverable, so a personal/private qualifier is required.
-  if (
-    /\b(personal|private)\s+(use\s+)?(motor\s+)?(vehicles?|cars?)\b|\b(vehicles?|cars?)\b.*\b(personal|private)\b/.test(
-      t
-    )
-  )
-    return DEFAULT_RECOVERY_RULES[1];
+  if (isPersonalUseVehicle(t)) return DEFAULT_RECOVERY_RULES[1];
   return null;
 }
 
