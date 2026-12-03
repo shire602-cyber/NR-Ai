@@ -255,6 +255,7 @@
   "serverErrors.EINVOICE_ENVIRONMENT_ALREADY_VERIFIED": "سبق التحقق من بيئة متابعة مختلفة لهذه الفاتورة.",
   "serverErrors.EINVOICE_ENVIRONMENT_VERIFICATION_UNAVAILABLE": "مزوّد الخدمة الأصلي غير متاح لهذه الشركة في البيئة المحددة.",
   "serverErrors.EINVOICE_SCHEMA_INVALID": "فشل التحقق من صيغة الفاتورة الإلكترونية المُنشأة. راجع بيانات الفاتورة وحاول مرة أخرى.",
+  "serverErrors.EINVOICE_VOID_REQUIRES_CREDIT_NOTE": "تم قبول هذه الفاتورة للفوترة الإلكترونية بالفعل. أصدر إشعار دائن بدلًا من إلغائها.",
   "serverErrors.EINVOICE_SUBMISSION_IN_PROGRESS": "يجري إرسال هذه الفاتورة الإلكترونية الآن. انتظر قليلًا ثم حدّث الصفحة.",
   "serverErrors.EINVOICE_PROVIDER_TIN_MISMATCH": "لم يؤكد مزوّد الفوترة الإلكترونية الرقم الضريبي لهذه الشركة. تحقّق من بيانات المكلّف المرتبط لدى المزوّد.",
   "serverErrors.EINVOICE_TAXPAYER_CHANGED": "تغيّر دافع الضريبة أو مزوّد الفوترة الإلكترونية. أعد تحميل الإعدادات قبل تأكيد التعيين.",

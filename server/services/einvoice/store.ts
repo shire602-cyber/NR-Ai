@@ -315,6 +315,41 @@ export async function assertNoOutstandingEInvoiceHandoff(
   }
 }
 
+/** ASP states in which the FTA/ASP holds the document: only a credit note can correct it. */
+const ASP_HELD_STATUSES: ReadonlySet<string> = new Set(["submitted", "accepted", "cleared"]);
+
+/**
+ * UAE e-invoicing: once the ASP has taken (or accepted) the e-invoice the seller cannot void it;
+ * the correction is a credit note. Rejected, failed-before-submission, queued-locally and
+ * never-generated documents still void. Call under the accounting document lock, before any write.
+ */
+export async function assertNoDeliveredEInvoice(
+  tx: EInvoiceDb,
+  companyId: string,
+  documentType: "invoice" | "credit_note",
+  documentId: string
+) {
+  const [row] = await tx
+    .select({ status: invoices.einvoiceStatus })
+    .from(invoices)
+    .where(and(eq(invoices.companyId, companyId), eq(invoices.id, documentId)))
+    .limit(1);
+  const document = await getEInvoiceDocument(companyId, documentId, tx);
+  const held =
+    ASP_HELD_STATUSES.has(row?.status ?? "") ||
+    ASP_HELD_STATUSES.has(document?.status ?? "") ||
+    document?.deliveryStatus === "delivered" ||
+    document?.reportingStatus === "reported";
+  if (held) {
+    throw new DomainError(
+      "EINVOICE_VOID_REQUIRES_CREDIT_NOTE",
+      409,
+      { documentType, documentId },
+      "This document was already accepted for e-invoicing. Issue a credit note instead of voiding it."
+    );
+  }
+}
+
 export type EInvoiceDocumentPatch = Partial<
   Omit<EInvoiceDocument, "id" | "companyId" | "invoiceId" | "createdAt">
 >;
