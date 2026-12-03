@@ -19,6 +19,7 @@ import { denyClientAccess } from "./firm/shared";
 import { requireFirmRole, getAccessibleCompanyIds } from "../middleware/rbac";
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
+import { deliverOutboxMessage } from "../outbox";
 import { sendEmail, renderTemplate, type SendEmailResult } from "../services/email.service";
 import { createAndEmitNotification } from "../services/socket.service";
 import { notificationCopy, vatReminderEmailCopy } from "../../shared/server-copy";
@@ -286,54 +287,87 @@ export function registerFirmCommsRoutes(app: Express): void {
         .digest("hex");
       const keyPrefix = `firm-email:${contentHash}:`;
       const idempotencyKey = `${keyPrefix}${Math.floor(Date.now() / 60_000)}`;
-      const [unsent] = await db
-        .select({ id: emailOutbox.id, status: emailOutbox.status, provider: emailOutbox.provider })
-        .from(emailOutbox)
-        .where(
-          and(
-            eq(emailOutbox.companyId, validated.companyId),
-            like(emailOutbox.idempotencyKey, `${keyPrefix}%`),
-            inArray(emailOutbox.status, [...UNSENT_OUTBOX_STATUSES])
-          )
-        )
-        .limit(1);
-      const result: SendEmailResult = unsent
-        ? {
-            sent: false,
-            queued: true,
-            id: unsent.id,
-            status: unsent.status as SendEmailResult["status"],
-            provider: unsent.provider ?? undefined,
-            duplicate: true,
-          }
-        : await sendEmail(validated.recipientEmail, subject, body, {
-            fromName: company.name,
-            companyId: validated.companyId,
-            category: "firm_communication",
-            idempotencyKey,
-          });
-      // Mail the outbox still holds (no provider yet, or retrying) is queued, not failed.
-      const heldByOutbox =
-        !result.sent &&
-        result.queued &&
-        (UNSENT_OUTBOX_STATUSES as readonly string[]).includes(result.status);
-      const logStatus = result.sent ? "sent" : heldByOutbox ? "queued" : "failed";
-
-      if (result.duplicate) {
-        // Make sure the duplicate has a log row (the first request may have died before its insert).
-        const [existingComm] = await db
-          .select({ id: clientCommunications.id })
-          .from(clientCommunications)
+      // A transaction-scoped advisory lock on (company, content hash) serialises concurrent
+      // sends of the same content: the minute bucket in the idempotency key can differ across a
+      // minute boundary, so the lookup and the outbox insert must not interleave. The lock is
+      // released at COMMIT, after the outbox row and the log row are visible.
+      const outcome = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtextextended(${`firm-email:${validated.companyId}:${contentHash}`}, 0))`
+        );
+        const [unsent] = await tx
+          .select({
+            id: emailOutbox.id,
+            status: emailOutbox.status,
+            provider: emailOutbox.provider,
+          })
+          .from(emailOutbox)
           .where(
             and(
-              eq(clientCommunications.companyId, validated.companyId),
-              eq(clientCommunications.channel, "email"),
-              sql`${clientCommunications.metadata} LIKE ${`%"outboxId":"${escapeLike(result.id ?? "")}"%`}`
+              eq(emailOutbox.companyId, validated.companyId),
+              like(emailOutbox.idempotencyKey, `${keyPrefix}%`),
+              inArray(emailOutbox.status, [...UNSENT_OUTBOX_STATUSES])
             )
           )
           .limit(1);
-        if (!existingComm && result.id) {
-          await db.insert(clientCommunications).values({
+        const result: SendEmailResult = unsent
+          ? {
+              sent: false,
+              queued: true,
+              id: unsent.id,
+              status: unsent.status as SendEmailResult["status"],
+              provider: unsent.provider ?? undefined,
+              duplicate: true,
+            }
+          : await sendEmail(validated.recipientEmail, subject, body, {
+              fromName: company.name,
+              companyId: validated.companyId,
+              category: "firm_communication",
+              idempotencyKey,
+              // Enqueue under the lock; the delivery attempt runs after COMMIT (below).
+              deliverNow: false,
+              executor: tx as unknown as typeof db,
+            });
+        // Mail the outbox still holds (no provider yet, or retrying) is queued, not failed.
+        const heldByOutbox =
+          !result.sent &&
+          result.queued &&
+          (UNSENT_OUTBOX_STATUSES as readonly string[]).includes(result.status);
+        const logStatus = result.sent ? "sent" : heldByOutbox ? "queued" : "failed";
+
+        if (result.duplicate) {
+          // Make sure the duplicate has a log row (the first request may have died before its insert).
+          const [existingComm] = await tx
+            .select({ id: clientCommunications.id })
+            .from(clientCommunications)
+            .where(
+              and(
+                eq(clientCommunications.companyId, validated.companyId),
+                eq(clientCommunications.channel, "email"),
+                sql`${clientCommunications.metadata} LIKE ${`%"outboxId":"${escapeLike(result.id ?? "")}"%`}`
+              )
+            )
+            .limit(1);
+          if (!existingComm && result.id) {
+            await tx.insert(clientCommunications).values({
+              companyId: validated.companyId,
+              userId,
+              channel: "email",
+              direction: "outbound",
+              recipientEmail: validated.recipientEmail,
+              subject,
+              body,
+              status: logStatus,
+              templateType: validated.templateType ?? "custom",
+              metadata: JSON.stringify({ outboxId: result.id, provider: result.provider }),
+            });
+          }
+          return { comm: null, result, heldByOutbox, logStatus };
+        }
+
+        const [comm] = await tx
+          .insert(clientCommunications)
+          .values({
             companyId: validated.companyId,
             userId,
             channel: "email",
@@ -343,39 +377,54 @@ export function registerFirmCommsRoutes(app: Express): void {
             body,
             status: logStatus,
             templateType: validated.templateType ?? "custom",
-            metadata: JSON.stringify({ outboxId: result.id, provider: result.provider }),
-          });
+            metadata: JSON.stringify({
+              templateId: validated.templateId,
+              invoiceId: validated.invoiceId,
+              provider: result.provider,
+              outboxId: result.id,
+            }),
+          })
+          .returning();
+        return { comm, result, heldByOutbox, logStatus };
+      });
+      let { result, heldByOutbox, logStatus } = outcome;
+      let comm = outcome.comm;
+      // First delivery attempt, after the lock is released. The outbox settles the log row
+      // (queued -> sent / failed) and stamps sent_at; re-read it for the response.
+      if (comm && result.id && !result.duplicate && result.status === "queued") {
+        const delivered = await deliverOutboxMessage(result.id);
+        if (delivered) {
+          result = {
+            ...result,
+            sent: delivered.status === "sent" || delivered.status === "delivered",
+            status: delivered.status,
+            ...(delivered.provider ? { provider: delivered.provider } : {}),
+            ...(delivered.error ? { error: delivered.error } : {}),
+          };
+          heldByOutbox =
+            !result.sent && (UNSENT_OUTBOX_STATUSES as readonly string[]).includes(result.status);
+          logStatus = result.sent ? "sent" : heldByOutbox ? "queued" : "failed";
+          const [fresh] = await db
+            .select()
+            .from(clientCommunications)
+            .where(
+              and(
+                eq(clientCommunications.id, comm.id),
+                eq(clientCommunications.companyId, validated.companyId)
+              )
+            );
+          if (fresh) comm = fresh;
         }
+      }
+      if (!comm) {
         return res.json({
           success: result.sent,
           duplicate: true,
-          deliveryStatus: result.sent ? "sent" : heldByOutbox ? "queued" : "failed",
+          deliveryStatus: logStatus,
           provider: result.provider,
           note: "This email was already submitted; no second copy was created.",
         });
       }
-
-      const [comm] = await db
-        .insert(clientCommunications)
-        .values({
-          companyId: validated.companyId,
-          userId,
-          channel: "email",
-          direction: "outbound",
-          recipientEmail: validated.recipientEmail,
-          subject,
-          body,
-          status: logStatus,
-          templateType: validated.templateType ?? "custom",
-          metadata: JSON.stringify({
-            templateId: validated.templateId,
-            invoiceId: validated.invoiceId,
-            provider: result.provider,
-            outboxId: result.id,
-          }),
-        })
-        .returning();
-
       // Only mail that actually went out is announced; held or failed mail is not.
       if (result.sent) {
         createAndEmitNotification({
@@ -734,6 +783,7 @@ export function registerFirmCommsRoutes(app: Express): void {
             dueDate: target.dueDate,
             periodEnd: target.periodEnd,
             bulkSend: true,
+            ...(result.id ? { outboxId: result.id } : {}),
           }),
         });
 

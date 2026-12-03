@@ -1,5 +1,7 @@
 import { T } from "@/components/layout/T";
 import { commsSendOutcome, queuedBodyKey } from "./commsSendOutcome";
+import { CommStatusBadge } from "./CommStatusBadge";
+import type { CommStatus } from "./commsStatus";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -52,7 +54,6 @@ import {
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 type CommChannel = "email" | "whatsapp" | "sms";
-type CommStatus = "sent" | "delivered" | "read" | "failed";
 
 interface Communication {
   id: string;
@@ -160,20 +161,6 @@ function ChannelIcon({ channel }: { channel: CommChannel }) {
   if (channel === "email") return <Mail className="h-4 w-4 text-info" />;
   if (channel === "whatsapp") return <MessageCircle className="h-4 w-4 text-success" />;
   return <MessageCircle className="h-4 w-4 text-muted-foreground" />;
-}
-
-function CommStatusBadge({ status }: { status: CommStatus }) {
-  const map: Record<
-    CommStatus,
-    { label: string; variant: "default" | "secondary" | "destructive" | "outline" }
-  > = {
-    sent: { label: "Sent", variant: "default" },
-    delivered: { label: "Delivered", variant: "secondary" },
-    read: { label: "Read", variant: "outline" },
-    failed: { label: "Failed", variant: "destructive" },
-  };
-  const { label, variant } = map[status] ?? { label: status, variant: "outline" };
-  return <Badge variant={variant}>{label}</Badge>;
 }
 
 function formatRelativeTime(dateStr: string, t: Record<string, string>, locale: string): string {
