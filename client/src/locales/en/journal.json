@@ -17,6 +17,7 @@
   "journal.reverse": "Reverse",
   "journal.void": "Void",
   "journal.approve": "Approve and post",
+  "journal.approverRoleRequired": "Only an owner, admin, accountant or CFO can approve a journal entry.",
   "journal.reverseTitle": "Reverse journal entry?",
   "journal.reverseDescription": "A new posted entry will offset this one line by line. The original stays posted and is marked as reversed.",
   "journal.reversalDate": "Reversal date",
