@@ -1,4 +1,7 @@
 import { parseDisabledFeatures } from "../../shared/pilot-exclusions";
+import { createLogger } from "./logger";
+
+const log = createLogger("pilot-exclusions");
 
 /**
  * T-320: the features a deployment keeps out of reach (env DISABLED_FEATURES, validated at boot
@@ -14,8 +17,10 @@ export function disabledFeatureIds(): readonly string[] {
   cachedRaw = raw;
   try {
     cachedIds = parseDisabledFeatures(raw);
-  } catch {
-    // Boot validation already refused an invalid value; never throw from a request path.
+  } catch (error) {
+    // Boot validation already refused an invalid value (env.ts), so this means the variable
+    // changed after boot. Fail loudly in the log (once per value), never throw from a request.
+    log.error({ error, raw }, "DISABLED_FEATURES is invalid: no feature is excluded");
     cachedIds = [];
   }
   return cachedIds;

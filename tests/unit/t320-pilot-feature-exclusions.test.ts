@@ -1,13 +1,25 @@
 /** T-320: DISABLED_FEATURES parsing, path matching, job gating and nav hiding. */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { listJobs, registerJob, resetJobs } from "../../server/platform/job-registry";
 import {
   DISABLED_FEATURE_IDS,
+  PILOT_NO_EFFECT_FEATURES,
   DisabledFeaturesError,
   disabledIdForRoute,
   parseDisabledFeatures,
 } from "../../shared/pilot-exclusions";
-import { disabledFeatureForPath } from "../../server/middleware/pilotFeatureExclusions";
-import { jobDisabledByPilot } from "../../server/config/pilot-exclusions";
+import {
+  disabledFeatureForPath,
+  pilotFeatureExclusionPolicy,
+} from "../../server/middleware/pilotFeatureExclusions";
+import { PLAN_FEATURE_RULES } from "../../server/middleware/featureGate";
+import {
+  JOB_FEATURES,
+  disabledFeatureIds,
+  jobDisabledByPilot,
+} from "../../server/config/pilot-exclusions";
 import { hideDisabledGroups } from "../../client/src/components/layout/useNavGroups";
 import { CUSTOMER_GROUPS, NRA_GROUP } from "../../client/src/components/layout/nav-config";
 import { PLAN_FEATURES } from "../../shared/plans";
@@ -41,10 +53,25 @@ describe("T-320 parseDisabledFeatures", () => {
     expect(() => parseDisabledFeatures("bookkeeping")).toThrow(DisabledFeaturesError);
     expect(() => parseDisabledFeatures("einvoiceCore,payroll")).toThrow(/einvoiceCore/);
   });
-  it("offers every non-core plan feature", () => {
+  it("offers every plan feature except the core and the no-effect ids", () => {
     for (const f of PLAN_FEATURES) {
-      expect(DISABLED_FEATURE_IDS.includes(f)).toBe(f !== "bookkeeping" && f !== "einvoiceCore");
+      const refused =
+        f === "bookkeeping" ||
+        f === "einvoiceCore" ||
+        (PILOT_NO_EFFECT_FEATURES as readonly string[]).includes(f);
+      expect(DISABLED_FEATURE_IDS.includes(f)).toBe(!refused);
     }
+    expect(() => parseDisabledFeatures("multiCurrency")).toThrow(DisabledFeaturesError);
+  });
+  it("pins the no-effect list to the plan gate table", () => {
+    // Features with no non-conditional gate rule would be a silent no-op if accepted.
+    const noRule = PLAN_FEATURES.filter(
+      (f) => !PLAN_FEATURE_RULES.some((r) => r.feature === f && !r.when)
+    );
+    for (const f of noRule) expect(PILOT_NO_EFFECT_FEATURES).toContain(f);
+    // multiCurrency has a rule (exchange rates) but those are core reads: refused on purpose.
+    const extra = PILOT_NO_EFFECT_FEATURES.filter((f) => !noRule.includes(f));
+    expect(extra).toEqual(["multiCurrency"]);
   });
 });
 
@@ -90,6 +117,65 @@ describe("T-320 disabledFeatureForPath", () => {
       disabledFeatureForPath("/api/portal/einvoicing-approve/tok", ["customerPortal"])
     ).toBeNull();
   });
+  it("covers bill capture OCR", () => {
+    expect(disabledFeatureForPath("/api/companies/c1/bills/capture", ["aiAssistant"])).toBe(
+      "aiAssistant"
+    );
+    expect(disabledFeatureForPath("/api/companies/c1/bills", ["aiAssistant"])).toBeNull();
+  });
+  it("takes the union of the group table and the plan gate table", () => {
+    // companies/*/anomalies/scan is in the plan table (and the group table); ai-gl only in the group.
+    expect(disabledFeatureForPath("/api/companies/c1/anomalies/scan", ["aiAssistant"])).toBe(
+      "aiAssistant"
+    );
+    expect(disabledFeatureForPath("/api/companies/c1/payroll/sif/validate", ["payroll"])).toBe(
+      "payroll"
+    );
+  });
+  it("matches the pathname for an absolute-form request line", () => {
+    const run = (req: Record<string, unknown>) => {
+      const out: { status?: number; body?: any; next: boolean } = { next: false };
+      const res = {
+        status(s: number) {
+          out.status = s;
+          return res;
+        },
+        json(b: unknown) {
+          out.body = b;
+          return res;
+        },
+      };
+      process.env.DISABLED_FEATURES = "aiAssistant";
+      pilotFeatureExclusionPolicy(req as any, res as any, () => {
+        out.next = true;
+      });
+      delete process.env.DISABLED_FEATURES;
+      return out;
+    };
+    // Express mounted at /api: baseUrl "/api", path "/ai/status", originalUrl the full URL.
+    const abs = run({
+      method: "GET",
+      baseUrl: "/api",
+      path: "/ai/status",
+      originalUrl: "http://example.test/api/ai/status",
+    });
+    expect(abs.status).toBe(404);
+    expect(abs.body.code).toBe("FEATURE_DISABLED");
+    const plain = run({
+      method: "GET",
+      baseUrl: "/api",
+      path: "/ai/status",
+      originalUrl: "/api/ai/status",
+    });
+    expect(plain.status).toBe(404);
+    const open = run({
+      method: "GET",
+      baseUrl: "/api",
+      path: "/companies/c1/invoices",
+      originalUrl: "http://example.test/api/companies/c1/invoices",
+    });
+    expect(open.next).toBe(true);
+  });
   it("uses the plan gate table for a plan-feature id, ignoring method", () => {
     expect(disabledFeatureForPath("/api/companies/c1/fixed-assets", ["fixedAssets"])).toBe(
       "fixedAssets"
@@ -107,6 +193,44 @@ describe("T-320 background jobs", () => {
     expect(jobDisabledByPilot("fx.rateFeed")).toBe(false);
     delete process.env.DISABLED_FEATURES;
     expect(jobDisabledByPilot("einvoice.retry")).toBe(false);
+  });
+  it("registerJob does not register a disabled feature's job", () => {
+    resetJobs();
+    const job = { name: "payroll.expiryAlerts", cron: "0 * * * *", run: () => undefined };
+    process.env.DISABLED_FEATURES = "payroll";
+    registerJob(job);
+    expect(listJobs().map((j) => j.name)).not.toContain("payroll.expiryAlerts");
+    delete process.env.DISABLED_FEATURES;
+    registerJob(job);
+    expect(listJobs().map((j) => j.name)).toContain("payroll.expiryAlerts");
+    resetJobs();
+  });
+  it("every JOB_FEATURES key names a job that exists in the server source", () => {
+    // Source inspection on purpose: jobs register inside route/service modules at boot, and
+    // booting them all needs the full app. A renamed job would otherwise silently un-gate.
+    const files: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) walk(p);
+        else if (p.endsWith(".ts")) files.push(p);
+      }
+    };
+    walk(join(process.cwd(), "server"));
+    const sources = files
+      .filter((f) => !f.endsWith("pilot-exclusions.ts"))
+      .map((f) => readFileSync(f, "utf8"));
+    for (const key of Object.keys(JOB_FEATURES)) {
+      expect(
+        sources.some((s) => s.includes(`"${key}"`)),
+        key
+      ).toBe(true);
+    }
+  }, 120_000);
+  it("logs and excludes nothing when the variable is invalid at request time", () => {
+    process.env.DISABLED_FEATURES = "nope";
+    expect(disabledFeatureIds()).toEqual([]);
+    delete process.env.DISABLED_FEATURES;
   });
 });
 

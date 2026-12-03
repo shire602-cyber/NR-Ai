@@ -2,7 +2,9 @@
  * T-320: DISABLED_FEATURES keeps pilot-excluded features out of reach through the API (every
  * method, reads too) while core bookkeeping keeps working; unset, nothing changes.
  */
+import { request as httpRequest } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { autoPostManualReceipt } from "../../server/services/receipt-autopilot.service";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -56,6 +58,71 @@ describe("T-320 DISABLED_FEATURES set", () => {
     expectDisabled(await t.as.post("/api/ocr/process", {}), "aiAssistant");
     expectDisabled(await t.as.get(`${base()}/ai-gl/queue`), "aiAssistant");
     expectDisabled(await t.as.post(`${base()}/anomalies/scan`, {}), "aiAssistant");
+    // supplier-invoice OCR capture
+    expectDisabled(await t.as.post(`${base()}/bills/capture`, { file: "x" }), "aiAssistant");
+  });
+
+  it("refuses an absolute-form request line (GET http://host/api/ai/status)", async () => {
+    const url = new URL(h.baseUrl);
+    const res = await new Promise<{ status: number; body: any }>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          host: url.hostname,
+          port: url.port,
+          method: "GET",
+          // absolute-form request target: originalUrl is the full URL, the pathname is /api/ai/status
+          path: `http://${url.host}/api/ai/status`,
+          headers: { Authorization: `Bearer ${t.token}`, Host: url.host },
+        },
+        (r) => {
+          let data = "";
+          r.on("data", (c) => (data += c));
+          r.on("end", () => {
+            let body: any = null;
+            try {
+              body = JSON.parse(data);
+            } catch {
+              /* not json */
+            }
+            resolve({ status: r.statusCode ?? 0, body });
+          });
+        }
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    expect(res.status).toBe(404);
+    expect(res.body?.code).toBe("FEATURE_DISABLED");
+  });
+
+  it("autopilot-enabled company: the receipt auto-post is skipped, nothing is posted", async () => {
+    await h.sql(
+      `UPDATE companies SET classifier_config = '{"mode":"hybrid","accuracyThreshold":0.8,"autopilotEnabled":true}'::jsonb WHERE id = $1`,
+      [t.company.id]
+    );
+    const before = await h.sql(
+      `SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1`,
+      [t.company.id]
+    );
+    const result = await autoPostManualReceipt({
+      companyId: t.company.id,
+      uploadedBy: t.user.id,
+      receipt: {
+        id: "00000000-0000-4000-8000-000000000001",
+        merchant: "Cafe",
+        amount: 100,
+        vatAmount: 5,
+        currency: "AED",
+        date: new Date(),
+      },
+      userKeptSuggestion: true,
+    });
+    expect(result).toMatchObject({ autoPosted: false, reason: "feature_disabled" });
+    const after = await h.sql(
+      `SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(after[0].n).toBe(before[0].n);
   });
 
   it("refuses payroll for GET and POST", async () => {

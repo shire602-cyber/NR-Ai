@@ -25,6 +25,7 @@ const GROUP_PATTERNS: Readonly<Record<string, readonly string[]>> = {
     "ocr/status", // receipt OCR / scan / extract (ocr/export-excel is a plain export and stays)
     "ocr/process",
     "firm/bulk/ocr",
+    "companies/*/bills/capture", // supplier-invoice OCR (captureBillFromDocument)
   ],
   payroll: [
     "companies/*/employees/**",
@@ -115,12 +116,11 @@ export function disabledFeatureForPath(
   if (segs.length === 0) return null;
   for (const id of disabled) {
     const patterns = GROUP_PATTERNS[id];
-    if (patterns) {
-      if (CARVE_OUTS[id] && matches(CARVE_OUTS[id], segs)) continue;
-      if (matches(patterns, segs)) return id;
-      continue;
+    if (patterns && !(CARVE_OUTS[id] && matches(CARVE_OUTS[id], segs)) && matches(patterns, segs)) {
+      return id;
     }
-    // A plan-feature id: every route the plan gate table names for it, for every method.
+    // Plan-feature ids (including the groups that are also plan features, as a union with their
+    // own table): every route the plan gate table names for it, for every method.
     for (const rule of PLAN_FEATURE_RULES) {
       if (rule.feature === id && !rule.when && gatePathMatches(rule.pattern, segs)) return id;
     }
@@ -131,7 +131,10 @@ export function disabledFeatureForPath(
 export function pilotFeatureExclusionPolicy(req: Request, res: Response, next: NextFunction): void {
   const disabled = disabledFeatureIds();
   if (disabled.length === 0 || req.method === "OPTIONS") return next();
-  const feature = disabledFeatureForPath(req.originalUrl || req.path, disabled);
+  // baseUrl + path, never originalUrl: an absolute-form request line (GET http://x/api/ai/status)
+  // leaves originalUrl as the full URL, which no pattern would match. Express resolves the route
+  // from the pathname, so this is the path the route table sees.
+  const feature = disabledFeatureForPath(`${req.baseUrl || ""}${req.path}`, disabled);
   if (!feature) return next();
   res.status(404).json({
     message: "This feature is not available in this deployment.",

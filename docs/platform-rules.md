@@ -297,7 +297,15 @@ blank = no change, an unknown id or `bookkeeping`/`einvoiceCore` stops boot).
   confirm-environment, inbound poll, A-Cube, exchange, lifecycle, ASP partner, provider webhooks,
   approver links; local drafting, validation, XML preview, settings and archive stay),
   `documentIntake` (`webhooks/email-intake`, `firm/email-intake/*`, document requirements and chases).
-  Any other plan-feature id also works: the routes the plan gate table names for it are refused.
+  Any other plan-feature id also works: the routes the plan gate table names for it are refused for
+  every method. WARNING: the refusal covers reads too, so ids whose routes core bookkeeping reads
+  (`invoicePayment`, `monthEnd`, `recurringInvoices`, `purchaseOrders`, `expenseClaims`,
+  `costCenters`, `corporateTax`) would 404 those screens; use them only when that is the intent.
+  `quotes`, `creditNotes`, `invoiceTemplates`, `bankImport`, `advancedReports` and `multiCurrency`
+  are refused at boot (no server effect, or core reads). `aiAssistant`, `payroll` and
+  `customerPortal` take the union of the group table and the plan gate table. The supplier-invoice
+  capture (`bills/capture`) and the receipt autopilot auto-post (`autoPostManualReceipt`) are part of
+  `aiAssistant`; `month-end/ai-validation` is deterministic (no provider call) and stays open.
 - Server: `pilotFeatureExclusionPolicy` (`server/middleware/pilotFeatureExclusions.ts`) is the first
   middleware on `/api`. It refuses EVERY method with `404 { code: "FEATURE_DISABLED", feature }`
   (404, like a row of another tenant, so the area looks absent). Background jobs of a disabled

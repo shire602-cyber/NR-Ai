@@ -27,11 +27,29 @@ export type PilotGroupId = (typeof PILOT_GROUP_IDS)[number];
 /** Plan features that make up the core and may never be switched off. */
 export const PILOT_PROTECTED_FEATURES: readonly PlanFeature[] = ["bookkeeping", "einvoiceCore"];
 
+/**
+ * Plan features the server has no route table for (quotes, creditNotes, invoiceTemplates,
+ * bankImport, advancedReports are core-module routes gated as `bookkeeping`) or whose routes are
+ * core reads (multiCurrency: exchange rates every document needs). Disabling them would do nothing
+ * or break bookkeeping, so boot refuses them instead of pretending. A unit test pins this list to
+ * PLAN_FEATURE_RULES.
+ */
+export const PILOT_NO_EFFECT_FEATURES: readonly PlanFeature[] = [
+  "quotes",
+  "creditNotes",
+  "invoiceTemplates",
+  "bankImport",
+  "advancedReports",
+  "multiCurrency",
+];
+
 /** Every id DISABLED_FEATURES accepts. */
 export const DISABLED_FEATURE_IDS: readonly string[] = [
   ...new Set<string>([
     ...PILOT_GROUP_IDS,
-    ...PLAN_FEATURES.filter((f) => !PILOT_PROTECTED_FEATURES.includes(f)),
+    ...PLAN_FEATURES.filter(
+      (f) => !PILOT_PROTECTED_FEATURES.includes(f) && !PILOT_NO_EFFECT_FEATURES.includes(f)
+    ),
   ]),
 ];
 
