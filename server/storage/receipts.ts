@@ -47,6 +47,20 @@ export class ReceiptStorage extends SalesStorage {
     return receipt;
   }
 
+  /** T-293: the company's receipt created from this exact file content, if any. */
+  async getReceiptIdByContentSha256(
+    companyId: string,
+    contentSha256: string
+  ): Promise<string | undefined> {
+    const [row] = await db
+      .select({ id: receipts.id })
+      .from(receipts)
+      .where(and(eq(receipts.companyId, companyId), eq(receipts.contentSha256, contentSha256)))
+      .orderBy(receipts.createdAt)
+      .limit(1);
+    return row?.id;
+  }
+
   async createCapturedReceipt(
     data: InsertReceipt,
     confirmDuplicate: boolean,

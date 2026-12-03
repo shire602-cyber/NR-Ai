@@ -75,6 +75,39 @@ function countingDeps() {
   };
 }
 
+/** Autopilot stand-in that really creates the receipt row (carrying the content hash). */
+function receiptDeps(companyId: string, userId: string) {
+  const state = { autopilotCalls: 0 };
+  return {
+    state,
+    deps: {
+      extract: async () => ocr,
+      autopilot: async (_c: string, _u: string, o: any) => {
+        state.autopilotCalls++;
+        const { storage } = await import("../../server/storage");
+        const r = await storage.createReceipt({
+          companyId,
+          merchant: "Shop",
+          date: new Date("2026-01-02"),
+          amount: 10,
+          vatAmount: 0.5,
+          currency: "AED",
+          uploadedBy: userId,
+          posted: false,
+          contentSha256: o.contentSha256 ?? null,
+        } as any);
+        return { receiptId: r.id, autoPosted: false, queuedForReview: true } as any;
+      },
+    },
+  };
+}
+const receiptCount = (companyId: string) =>
+  h
+    .sql<{
+      n: string;
+    }>("SELECT count(*)::text AS n FROM receipts WHERE company_id = $1", [companyId])
+    .then((r) => Number(r[0].n));
+
 const docs = (companyId: string) =>
   h.sql<{ id: string; ocr_status: string; filename: string; message_id: string }>(
     "SELECT id, ocr_status, filename, message_id FROM email_intake_documents WHERE company_id = $1 ORDER BY filename",
@@ -114,7 +147,8 @@ describe("[T-293] email intake resumes after a partial failure", () => {
     const afterFail = await messages(t.company.id);
     expect(afterFail).toHaveLength(1);
     expect(afterFail[0].status).toBe("error");
-    expect(afterFail[0].error).toContain("connection reset");
+    // a short code, never the raw driver message
+    expect(afterFail[0].error).toBe("INTAKE_FAILED");
     expect(await docs(t.company.id)).toHaveLength(1);
 
     vi.restoreAllMocks();
@@ -202,5 +236,91 @@ describe("[T-293] email intake resumes after a partial failure", () => {
     expect(await messages(t.company.id)).toHaveLength(1);
     expect(await docs(t.company.id)).toHaveLength(1);
     expect(state.autopilotCalls).toBe(1);
+  });
+  it("(e) a re-delivery while the first run is still in OCR does not run the autopilot twice", async () => {
+    const { ingestRawMessages } =
+      (await import("../../server/services/email-intake-poller.service")) as Svc;
+    const { t, refs, msg } = await setup("T293e");
+    const payload = msg("m1", [att("slow.pdf", "slow bytes")]);
+    const { deps, state } = receiptDeps(t.company.id, t.user.id);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const inOcr = new Promise<void>((r) => (entered = r));
+    const slow = {
+      ...deps,
+      extract: async () => {
+        entered();
+        await gate;
+        return ocr;
+      },
+    };
+
+    const first = ingestRawMessages({ raw: [payload], refs, deps: slow });
+    await inOcr; // first delivery owns the pending document and is inside OCR
+    const second = await ingestRawMessages({ raw: [payload], refs, deps });
+    expect(second.messagesIgnored).toBe(1);
+    expect(second.messagesIngested).toBe(0);
+    expect(state.autopilotCalls).toBe(0);
+
+    release();
+    const firstSummary = await first;
+    expect(firstSummary.messagesIngested).toBe(1);
+    expect(state.autopilotCalls).toBe(1);
+    expect(await receiptCount(t.company.id)).toBe(1);
+    const msgs = await messages(t.company.id);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].status).toBe("done");
+    expect((await docs(t.company.id)).map((d) => d.ocr_status)).toEqual(["processed"]);
+  });
+
+  it("(f) a failure after the autopilot is resumed without a second receipt", async () => {
+    const { ingestRawMessages } =
+      (await import("../../server/services/email-intake-poller.service")) as Svc;
+    const { storage } = await import("../../server/storage");
+    const { t, refs, msg } = await setup("T293f");
+    const payload = msg("m1", [att("after.pdf", "after bytes")]);
+    const { deps, state } = receiptDeps(t.company.id, t.user.id);
+
+    const original = storage.updateEmailIntakeDocument.bind(storage);
+    vi.spyOn(storage, "updateEmailIntakeDocument").mockImplementation(async (id, patch) => {
+      if (patch.ocrStatus === "processed") throw new Error("connection reset");
+      return original(id, patch);
+    });
+    await ingestRawMessages({ raw: [payload], refs, deps });
+    expect(state.autopilotCalls).toBe(1);
+    expect(await receiptCount(t.company.id)).toBe(1);
+    expect((await docs(t.company.id)).map((d) => d.ocr_status)).toEqual(["error"]);
+
+    vi.restoreAllMocks();
+    await ingestRawMessages({ raw: [payload], refs, deps });
+    expect(state.autopilotCalls).toBe(1);
+    expect(await receiptCount(t.company.id)).toBe(1);
+    const rows = await h.sql<{ ocr_status: string; receipt_id: string | null }>(
+      "SELECT ocr_status, receipt_id FROM email_intake_documents WHERE company_id = $1",
+      [t.company.id]
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].ocr_status).toBe("processed");
+    expect(rows[0].receipt_id).not.toBeNull();
+    expect((await messages(t.company.id))[0].status).toBe("done");
+  });
+
+  it("(g) an oversized attachment is rejected for good, not counted as a retryable failure", async () => {
+    const { ingestRawMessages } =
+      (await import("../../server/services/email-intake-poller.service")) as Svc;
+    const { MAX_UPLOAD_BYTES } = await import("../../shared/upload-limits");
+    const { t, refs, msg } = await setup("T293g");
+    const { deps, state } = countingDeps();
+    const big = {
+      filename: "big.pdf",
+      mimeType: "application/pdf",
+      content: Buffer.alloc(MAX_UPLOAD_BYTES + 1),
+    };
+    const out = await ingestRawMessages({ raw: [msg("m1", [big as any])], refs, deps });
+    expect(out.messagesRejected).toBe(1);
+    expect(out.messagesFailed).toBe(0); // the webhook answers 500 only when this is > 0
+    expect(state.autopilotCalls).toBe(0);
+    expect(await messages(t.company.id)).toHaveLength(0);
   });
 });

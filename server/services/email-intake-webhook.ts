@@ -56,7 +56,7 @@ interface RawPayloadAttachment {
   data?: string;
 }
 
-/** sha256 over from, subject, raw timestamp and the attachment hashes (NUL-separated). */
+/** sha256 over from, subject, raw timestamp (or body text) and the attachment hashes (NUL-separated). */
 function deriveFallbackMessageId(
   from: string,
   subject: string,
@@ -120,16 +120,33 @@ export function parseInboundEmail(input: unknown): RawInboundMessage[] {
 
   // T-293: an id-less payload gets a deterministic id, so a provider retry of the same email maps
   // to the same message row instead of creating a duplicate (the old fallback was a random UUID).
+  const timestampText =
+    typeof rawTimestamp === "string" || typeof rawTimestamp === "number"
+      ? String(rawTimestamp)
+      : "";
+  // Without a timestamp two distinct emails with the same sender, subject and attachments would
+  // collide, so the body text joins the hash; with neither, only a random id is safe.
+  const bodyText = timestampText
+    ? ""
+    : firstString(
+        payload.text,
+        payload.html,
+        payload.body,
+        payload["body-plain"],
+        payload["stripped-text"],
+        payload.TextBody,
+        payload.HtmlBody
+      );
   const providerMessageId =
     suppliedId ||
-    deriveFallbackMessageId(
-      fromHeader,
-      subject,
-      typeof rawTimestamp === "string" || typeof rawTimestamp === "number"
-        ? String(rawTimestamp)
-        : "",
-      attachments.map((a) => hashAttachment(a.content))
-    );
+    (timestampText || bodyText
+      ? deriveFallbackMessageId(
+          fromHeader,
+          subject,
+          timestampText || `body:${bodyText}`,
+          attachments.map((a) => hashAttachment(a.content))
+        )
+      : crypto.randomUUID());
 
   return [{ providerMessageId, fromHeader, subject, receivedAt, dkimPass, attachments }];
 }

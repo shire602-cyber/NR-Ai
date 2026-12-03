@@ -26,6 +26,7 @@ import { listFirmActiveSourceRefs } from "./email-intake-mapping.service";
 import { extractReceiptToOcr } from "./ocr-extraction.service";
 import { runAutopilot, type OcrReceipt, type AutopilotResult } from "./receipt-autopilot.service";
 import { AiQuotaExceededError } from "./ai/usage-meter";
+import { DomainError } from "../errors";
 import type { EmailIntakeDocument, EmailIntakeMessage } from "../../shared/schema";
 
 const log = createLogger("email-intake");
@@ -38,6 +39,8 @@ export interface PollSummary {
   messagesIgnored: number;
   /** T-293: messages that hit a real error (marked `error`, retried on re-delivery). */
   messagesFailed: number;
+  /** T-293: permanent input errors (e.g. oversize): logged, not retried, webhook still 2xx. */
+  messagesRejected: number;
   documentsStored: number;
   duplicatesSkipped: number;
   /** Receipts created by the autopilot from ingested documents (P2). */
@@ -52,6 +55,7 @@ const EMPTY: PollSummary = {
   messagesIngested: 0,
   messagesIgnored: 0,
   messagesFailed: 0,
+  messagesRejected: 0,
   documentsStored: 0,
   duplicatesSkipped: 0,
   receiptsCreated: 0,
@@ -199,11 +203,21 @@ export async function ingestRawMessages(args: {
           normalized.companyId,
           normalized.providerMessageId
         );
-        if (!existing || !RESUMABLE_STATUSES.has(existing.status)) {
+        if (!existing) {
+          // 23505 but no row for this company: the provider message id collides with another
+          // company's message (the unique key is global). The mail is dropped, so say so loudly.
+          log.error(
+            { providerMessageId: msg.providerMessageId, companyId: normalized.companyId },
+            "intake message id already used by another company; message not ingested"
+          );
+          summary.messagesIgnored++;
+          continue;
+        }
+        if (!RESUMABLE_STATUSES.has(existing.status)) {
           // Finished (done/ignored), or owned by another company: nothing to resume.
           summary.messagesIgnored++;
           log.info(
-            { providerMessageId: msg.providerMessageId, status: existing?.status },
+            { providerMessageId: msg.providerMessageId, status: existing.status },
             "intake message already ingested; skipped"
           );
           continue;
@@ -232,6 +246,7 @@ export async function ingestRawMessages(args: {
       }
 
       const outcomes: AttachmentOutcome[] = [];
+      let contended = false;
       for (const att of normalized.attachments) {
         const own = ownDocs.get(att.sha256);
         if (own && (own.ocrStatus === "processed" || own.ocrStatus === "skipped")) {
@@ -246,23 +261,36 @@ export async function ingestRawMessages(args: {
         }
         const failedDocId = dedup.failed.get(att.sha256);
         let docId: string;
+        let reused = false;
         if (own) {
           // T-293: stored by the earlier attempt but OCR never finished (pending/error): run it
-          // again on the same row. No second row, and documentsStored does not count it twice.
+          // again on the same row, but only if this run wins the claim. A fresh pending row is
+          // still being processed by a concurrent delivery, which owns the message status.
           docId = own.id;
           dedup.failed.delete(att.sha256);
+          if (!(await storage.claimEmailIntakeDocument(docId, normalized.companyId))) {
+            contended = true;
+            continue;
+          }
+          reused = true;
         } else if (failedDocId) {
           // A failed row already owns this (company, hash): reuse it rather than insert (the
-          // unique key forbids a second row and a migration is out of scope).
+          // unique key forbids a second row and a migration is out of scope). The conditional
+          // reset is the claim: no row back means another run took it.
           docId = failedDocId;
-          await storage.resetEmailIntakeDocumentForRetry(docId, normalized.companyId, {
+          dedup.failed.delete(att.sha256);
+          const won = await storage.resetEmailIntakeDocumentForRetry(docId, normalized.companyId, {
             messageId: messageRow.id,
             filename: att.filename,
             mimeType: att.mimeType,
             byteSize: att.byteSize,
             docKind: att.docKind,
           });
-          dedup.failed.delete(att.sha256);
+          if (!won) {
+            contended = true;
+            continue;
+          }
+          reused = true;
         } else {
           const doc = await storage.createEmailIntakeDocument({
             messageId: messageRow.id,
@@ -289,6 +317,7 @@ export async function ingestRawMessages(args: {
           uploadedBy: args.uploadedBy ?? matched.id,
           deps,
           summary,
+          reused,
         });
         outcomes.push(outcome);
         if (outcome === "error") {
@@ -297,28 +326,42 @@ export async function ingestRawMessages(args: {
           dedup.failed.set(att.sha256, docId);
         }
       }
+      if (contended) {
+        // Another delivery is still working on a document of this message; its run sets the
+        // final status, so this one must not overwrite it.
+        summary.messagesIgnored++;
+        log.info(
+          { providerMessageId: msg.providerMessageId },
+          "intake message has a document in flight elsewhere; left to the other run"
+        );
+        continue;
+      }
       await storage.updateEmailIntakeMessageStatus(
         messageRow.id,
-        messageStatusFor(outcomes),
-        null,
-        messageRow.companyId
+        messageRow.companyId,
+        messageStatusFor(outcomes)
       );
       summary.messagesIngested++;
     } catch (err) {
-      // T-293: a real failure (the unique-violation case is handled above). Mark the message
-      // `error` so the provider's retry resumes it, count it, and let the webhook answer 500.
-      summary.messagesFailed++;
+      // T-293: a permanent input error (4xx DomainError, e.g. FILE_TOO_LARGE) can never succeed on
+      // retry, so it is counted apart and the webhook still answers 2xx. Anything else is
+      // transient: the message is marked `error`, counted, and the webhook answers 500.
+      const permanent = isPermanentError(err);
+      if (permanent) summary.messagesRejected++;
+      else summary.messagesFailed++;
       log.error(
-        { err, providerMessageId: msg.providerMessageId, companyId: matched.companyId },
-        "intake message failed; marked error for retry"
+        { err, providerMessageId: msg.providerMessageId, companyId: matched.companyId, permanent },
+        permanent
+          ? "intake message rejected: permanent input error"
+          : "intake message failed; marked error for retry"
       );
       if (stored) {
         try {
           await storage.updateEmailIntakeMessageStatus(
             stored.id,
+            stored.companyId,
             "error",
-            errorText(err),
-            stored.companyId
+            errorCode(err)
           );
         } catch (markErr) {
           log.error({ err: markErr, messageId: stored.id }, "could not mark intake message error");
@@ -344,8 +387,15 @@ function isUniqueViolation(err: unknown): boolean {
   return false;
 }
 
-function errorText(err: unknown): string {
-  return (err instanceof Error ? err.message : String(err)).slice(0, 500);
+/** Short machine code kept on the message row; the detail stays in the logs. */
+function errorCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{1,59}$/.test(code) ? code : "INTAKE_FAILED";
+}
+
+/** Deterministic input errors (validation, oversize): retrying the same payload cannot help. */
+function isPermanentError(err: unknown): boolean {
+  return err instanceof DomainError && err.httpStatus >= 400 && err.httpStatus < 500;
 }
 
 type AttachmentOutcome = "done" | "pending" | "error";
@@ -374,13 +424,28 @@ async function processAttachment(args: {
   uploadedBy: string;
   deps: PollDeps;
   summary: PollSummary;
+  /** True when the row was claimed from an earlier attempt (resume/retry) rather than just created. */
+  reused: boolean;
 }): Promise<AttachmentOutcome> {
-  const { att, docId, companyId, uploadedBy, deps, summary } = args;
+  const { att, docId, companyId, uploadedBy, deps, summary, reused } = args;
   if (!att.processable) {
     await storage.updateEmailIntakeDocument(docId, { ocrStatus: "skipped" });
     return "done";
   }
   try {
+    if (reused) {
+      // T-293: the earlier attempt may have created the receipt and then failed to record it on
+      // the document. The receipt carries the content hash, so link it instead of running the
+      // autopilot (and possibly posting) a second time.
+      const existingReceiptId = await storage.getReceiptIdByContentSha256(companyId, att.sha256);
+      if (existingReceiptId) {
+        await storage.updateEmailIntakeDocument(docId, {
+          ocrStatus: "processed",
+          receiptId: existingReceiptId,
+        });
+        return "done";
+      }
+    }
     const ocr = await deps.extract({
       content: att.content,
       mimeType: att.mimeType,
@@ -391,7 +456,11 @@ async function processAttachment(args: {
       await storage.updateEmailIntakeDocument(docId, { ocrStatus: "pending" });
       return "pending";
     }
-    const result = await deps.autopilot(companyId, uploadedBy, ocr);
+    // The receipt records the attachment hash so a resume can find it (see `reused` above).
+    const result = await deps.autopilot(companyId, uploadedBy, {
+      ...ocr,
+      contentSha256: att.sha256,
+    });
     await storage.updateEmailIntakeDocument(docId, {
       ocrStatus: "processed",
       receiptId: result.receiptId,

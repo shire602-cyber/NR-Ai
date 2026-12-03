@@ -58,6 +58,9 @@ import { ComplianceStorage } from "./compliance";
  */
 export const EMAIL_INTAKE_PENDING_STALE_MS = 24 * 60 * 60 * 1000;
 
+/** T-293: a pending document younger than this belongs to a live run and cannot be claimed. */
+export const EMAIL_INTAKE_CLAIM_LEASE_MS = 15 * 60 * 1000;
+
 const emailIntakeRetryable = (cutoff: Date): SQL =>
   // Both arms are always defined, so `or(...)` never returns undefined here.
   or(
@@ -209,18 +212,42 @@ export class FirmStorage extends ComplianceStorage {
 
   async updateEmailIntakeMessageStatus(
     id: string,
+    companyId: string,
     status: string,
-    error?: string | null,
-    companyId?: string
+    error?: string | null
   ): Promise<void> {
     await db
       .update(emailIntakeMessages)
       .set({ status, error: error ?? null })
+      .where(and(eq(emailIntakeMessages.id, id), eq(emailIntakeMessages.companyId, companyId)));
+  }
+
+  /**
+   * T-293: atomically claim a document for processing. There is no in-flight ocr_status value, so
+   * the claim is a lease on created_at: a row that failed (error) or has been pending longer than
+   * the lease is reset to pending with a fresh created_at, and only the caller whose UPDATE
+   * returns the row may run OCR/autopilot on it. A fresh pending row belongs to a live run.
+   */
+  async claimEmailIntakeDocument(id: string, companyId: string): Promise<boolean> {
+    const lease = new Date(Date.now() - EMAIL_INTAKE_CLAIM_LEASE_MS);
+    const rows = await db
+      .update(emailIntakeDocuments)
+      .set({ ocrStatus: "pending", createdAt: new Date() })
       .where(
-        companyId
-          ? and(eq(emailIntakeMessages.id, id), eq(emailIntakeMessages.companyId, companyId))
-          : eq(emailIntakeMessages.id, id)
-      );
+        and(
+          eq(emailIntakeDocuments.id, id),
+          eq(emailIntakeDocuments.companyId, companyId),
+          or(
+            eq(emailIntakeDocuments.ocrStatus, "error"),
+            and(
+              eq(emailIntakeDocuments.ocrStatus, "pending"),
+              lt(emailIntakeDocuments.createdAt, lease)
+            )
+          )
+        )
+      )
+      .returning({ id: emailIntakeDocuments.id });
+    return rows.length > 0;
   }
 
   // Client Notes (Admin)

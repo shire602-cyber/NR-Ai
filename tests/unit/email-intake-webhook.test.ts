@@ -113,6 +113,15 @@ describe("parseInboundEmail", () => {
     );
   });
 
+  it("[T-293] without a timestamp the body text separates distinct emails", () => {
+    const base = { from: "a@b.com", subject: "S", attachments: [{ content: "QQ==" }] };
+    const id = (extra: object) => parseInboundEmail({ ...base, ...extra })[0].providerMessageId;
+    expect(id({ text: "one" })).toBe(id({ text: "one" }));
+    expect(id({ text: "one" })).not.toBe(id({ text: "two" }));
+    // no timestamp and no body: nothing to tell two emails apart, so the id is random
+    expect(id({})).not.toBe(id({}));
+  });
+
   it("returns [] for a payload with no sender", () => {
     expect(parseInboundEmail({ subject: "no from" })).toEqual([]);
     expect(parseInboundEmail(null)).toEqual([]);
