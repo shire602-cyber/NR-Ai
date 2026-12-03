@@ -5,7 +5,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { FormActions, FormErrorSummary } from "@/components/ui/form-layout";
 import { useTranslation, translateNow } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useForm, useWatch } from "react-hook-form";
@@ -135,6 +135,11 @@ const companySettingsSchema = companyPreferencesSchema.extend({
   corporateTaxId: optionalText,
 });
 
+// T-308: a stored TRN that predates the 100-prefix rule is echoed back untouched. The TRN rule
+// runs only when the field value differs from the stored one, and an unchanged TRN is left out
+// of the PATCH, so saving other settings never fails because of an old TRN.
+const baseCompanySettingsResolver = zodResolver(companySettingsSchema);
+
 type FormValues = z.output<typeof companySettingsSchema>;
 type SubmitValues = z.output<typeof companySettingsSchema>;
 
@@ -173,8 +178,14 @@ export default function CompanySettings() {
     enabled: !!companyId,
   });
 
+  const storedTrnRef = useRef("");
   const form = useForm<FormValues>({
-    resolver: zodResolver(companySettingsSchema),
+    resolver: (values, ctx, opts) =>
+      baseCompanySettingsResolver(
+        values.trnVatNumber === storedTrnRef.current ? { ...values, trnVatNumber: "" } : values,
+        ctx,
+        opts
+      ),
     defaultValues: {
       name: "",
       legalName: "",
@@ -208,6 +219,7 @@ export default function CompanySettings() {
 
   useEffect(() => {
     if (!company) return;
+    storedTrnRef.current = company.trnVatNumber ?? "";
     form.reset({
       name: company.name ?? "",
       legalName: company.legalName ?? "",
@@ -251,9 +263,10 @@ export default function CompanySettings() {
   }, [watchedVatRate, form]);
 
   const updateMutation = useMutation({
-    mutationFn: (data: SubmitValues) =>
+    mutationFn: ({ trnVatNumber, ...data }: SubmitValues) =>
       apiRequest("PATCH", `/api/companies/${companyId}`, {
         ...data,
+        ...(form.getValues("trnVatNumber") === storedTrnRef.current ? {} : { trnVatNumber }),
         taxRegistrationDate: data.taxRegistrationDate
           ? new Date(data.taxRegistrationDate)
           : undefined,

@@ -77,6 +77,8 @@ export interface OcrReceipt {
   contentSha256?: string | null;
   fileMime?: string | null;
   fileSize?: number | null;
+  /** T-302: reuse the company's existing receipt for contentSha256 instead of creating another. */
+  reuseExistingByContentSha256?: boolean;
 }
 
 export interface AutopilotResult {
@@ -93,6 +95,8 @@ export interface AutopilotResult {
   classificationId: string;
   /** Why the receipt was queued although everything else allowed auto-post (shown to the reviewer). */
   reviewNote?: { code: string; message: string };
+  /** T-302: a receipt for this content already existed; nothing was created or posted (classificationId is empty). */
+  alreadyExisted?: boolean;
 }
 
 // =============================================
@@ -210,7 +214,7 @@ export async function runAutopilot(
   const paymentAccountId = pickPaymentAccount(accounts);
 
   // Stage 3 — create the receipt row (always — never lose data).
-  const receipt = await storage.createReceipt({
+  const receiptValues = {
     companyId,
     merchant: merchantSafe.slice(0, 200),
     date: new Date(ocr.date),
@@ -231,7 +235,31 @@ export async function runAutopilot(
     posted: false,
     autoPosted: false,
     classifierMethod: classification.method,
-  });
+  };
+  let receipt: { id: string };
+  if (ocr.reuseExistingByContentSha256 && ocr.contentSha256) {
+    // T-302: email intake may run twice for one attachment (claim lease expired mid-run). Create
+    // under the per-(company, hash) lock; the loser links the winner's receipt and stops, so it
+    // neither duplicates the receipt nor posts a second journal entry.
+    const once = await storage.createReceiptOnceByContentSha256({
+      ...receiptValues,
+      contentSha256: ocr.contentSha256,
+    });
+    if (!once.created) {
+      return {
+        receiptId: once.receiptId,
+        classification,
+        journalEntryId: null,
+        autoPosted: false,
+        queuedForReview: false,
+        classificationId: "",
+        alreadyExisted: true,
+      };
+    }
+    receipt = { id: once.receiptId };
+  } else {
+    receipt = await storage.createReceipt(receiptValues);
+  }
 
   // Stage 4 — log the classification for ML feedback.
   const classificationRow = await storage.createTransactionClassification({

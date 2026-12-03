@@ -1703,3 +1703,44 @@ export function vatReminderEmailCopy(
     ].join("\n"),
   };
 }
+
+/**
+ * T-297: the fixed wording of a report delivery email (subject and body) by the company's
+ * locale. Any locale other than "ar" gets English, worded exactly as before. Values passed in
+ * (plan title, company name, period) are plain text; the caller HTML-escapes them.
+ */
+export function reportDeliveryEmailCopy(
+  locale: string | null | undefined,
+  { productName }: { productName: string }
+): {
+  /** Fixed parts of the intro sentence: `<title><forCompany><company> (<period>).` */
+  introFor: string;
+  attachedHtml: string;
+  attachedText: string;
+  openInApp: string;
+  figuresNote: string;
+  /** Subject segment placed before the period: `<title> – <company> – <periodPrefix><period>`. */
+  subjectPeriodPrefix: string;
+  rtl: boolean;
+} {
+  if (locale === "ar") {
+    return {
+      introFor: " لشركة ",
+      attachedHtml: "المرفقات: ملف PDF ومصنف Excel يتضمنان:",
+      attachedText: "المرفقات (ملف PDF ومصنف Excel):",
+      openInApp: `تقارير المؤشرات غير المرفقة (افتحوها في ${productName}):`,
+      figuresNote: "الأرقام مأخوذة من القيود المرحّلة في دفتر الأستاذ وقت الإرسال.",
+      subjectPeriodPrefix: "للفترة ",
+      rtl: true,
+    };
+  }
+  return {
+    introFor: " for ",
+    attachedHtml: "Attached: a PDF and an Excel workbook with:",
+    attachedText: "Attached (PDF and Excel):",
+    openInApp: `Indicator reports not attached (open them in ${productName}):`,
+    figuresNote: "Figures come from posted ledger entries at the time of sending.",
+    subjectPeriodPrefix: "",
+    rtl: false,
+  };
+}

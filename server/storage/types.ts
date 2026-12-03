@@ -460,6 +460,9 @@ export interface IStorage {
   getReceipt(id: string, companyId: string): Promise<Receipt | undefined>;
   createReceipt(receipt: InsertReceipt, exec?: Pick<AppDatabase, "insert">): Promise<Receipt>;
   getCapturedReceipt(companyId: string, captureId: string): Promise<Receipt | undefined>;
+  createReceiptOnceByContentSha256(
+    data: InsertReceipt & { contentSha256: string }
+  ): Promise<{ receiptId: string; created: boolean }>;
   createCapturedReceipt(
     data: InsertReceipt,
     confirmDuplicate: boolean,

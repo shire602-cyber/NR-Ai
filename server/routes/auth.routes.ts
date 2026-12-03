@@ -74,7 +74,7 @@ import { validate } from "../middleware/validate";
 import { ensureFreeSubscription } from "../middleware/featureGate";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
-import { forgotPasswordSchema, resetPasswordSchema } from "../../shared/validators";
+import { forgotPasswordSchema, resetPasswordSchema, trnSchema } from "../../shared/validators";
 import { zEmail, zText, zUuid } from "../../shared/validators/primitives";
 import {
   parseSignupPlanFromPath,
@@ -443,11 +443,7 @@ const registerBodySchema = z.object({
   email: zEmail,
   password: passwordPolicySchema,
   companyName: zText(200).optional(),
-  trn: z
-    .string()
-    .trim()
-    .regex(/^\d{15}$/, "TRN must be exactly 15 digits")
-    .optional(),
+  trn: trnSchema.optional(),
   phone: zText(40).optional(),
   /** Language the owner signed up in; becomes the company's default locale. */
   locale: z.enum(["en", "ar"]).optional(),

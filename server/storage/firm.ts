@@ -50,6 +50,7 @@ import {
 import { db } from "../db";
 import { and, desc, eq, gte, inArray, isNull, lt, not, or, sql, type SQL } from "drizzle-orm";
 import { ComplianceStorage } from "./compliance";
+import { EMAIL_INTAKE_CLAIM_LEASE_MS } from "../services/email-intake";
 
 /**
  * T-260: a pending email-intake document (e.g. held by the AI quota) older than this stops
@@ -104,6 +105,40 @@ export class FirmStorage extends ComplianceStorage {
   async createEmailIntakeMessage(data: InsertEmailIntakeMessage): Promise<EmailIntakeMessage> {
     const [row] = await db.insert(emailIntakeMessages).values(data).returning();
     return row;
+  }
+
+  /** T-293: the company's existing message for a provider id (resume after a partial failure). */
+  async getEmailIntakeMessageByProviderId(
+    companyId: string,
+    providerMessageId: string
+  ): Promise<EmailIntakeMessage | undefined> {
+    const [row] = await db
+      .select()
+      .from(emailIntakeMessages)
+      .where(
+        and(
+          eq(emailIntakeMessages.companyId, companyId),
+          eq(emailIntakeMessages.providerMessageId, providerMessageId)
+        )
+      )
+      .limit(1);
+    return row;
+  }
+
+  /** T-293: documents already stored for one message (company-scoped), keyed by content hash. */
+  async listEmailIntakeDocumentsForMessage(
+    messageId: string,
+    companyId: string
+  ): Promise<EmailIntakeDocument[]> {
+    return await db
+      .select()
+      .from(emailIntakeDocuments)
+      .where(
+        and(
+          eq(emailIntakeDocuments.messageId, messageId),
+          eq(emailIntakeDocuments.companyId, companyId)
+        )
+      );
   }
 
   /**
@@ -175,13 +210,42 @@ export class FirmStorage extends ComplianceStorage {
 
   async updateEmailIntakeMessageStatus(
     id: string,
+    companyId: string,
     status: string,
     error?: string | null
   ): Promise<void> {
     await db
       .update(emailIntakeMessages)
       .set({ status, error: error ?? null })
-      .where(eq(emailIntakeMessages.id, id));
+      .where(and(eq(emailIntakeMessages.id, id), eq(emailIntakeMessages.companyId, companyId)));
+  }
+
+  /**
+   * T-293: atomically claim a document for processing. There is no in-flight ocr_status value, so
+   * the claim is a lease on created_at: a row that failed (error) or has been pending longer than
+   * the lease is reset to pending with a fresh created_at, and only the caller whose UPDATE
+   * returns the row may run OCR/autopilot on it. A fresh pending row belongs to a live run.
+   */
+  async claimEmailIntakeDocument(id: string, companyId: string): Promise<boolean> {
+    const lease = new Date(Date.now() - EMAIL_INTAKE_CLAIM_LEASE_MS);
+    const rows = await db
+      .update(emailIntakeDocuments)
+      .set({ ocrStatus: "pending", createdAt: new Date() })
+      .where(
+        and(
+          eq(emailIntakeDocuments.id, id),
+          eq(emailIntakeDocuments.companyId, companyId),
+          or(
+            eq(emailIntakeDocuments.ocrStatus, "error"),
+            and(
+              eq(emailIntakeDocuments.ocrStatus, "pending"),
+              lt(emailIntakeDocuments.createdAt, lease)
+            )
+          )
+        )
+      )
+      .returning({ id: emailIntakeDocuments.id });
+    return rows.length > 0;
   }
 
   // Client Notes (Admin)

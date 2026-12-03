@@ -9,6 +9,7 @@
 
 import { formatMoneyAmount } from "../../utils/money-format";
 import { calendarParts } from "../../../shared/uae-date";
+import arabicReportCatalog from "../../../client/src/locales/ar-catalog/reportCatalog.json";
 
 export type RenderLocale = "en" | "ar";
 
@@ -62,6 +63,32 @@ export interface RenderCompany {
   trn: string | null;
   address: string | null;
   locale: RenderLocale;
+}
+
+/** Catalog report name in the render language: the ar-catalog overlay, else the English label. */
+export function deliveryReportName(locale: RenderLocale, reportId: string, englishName: string) {
+  if (locale !== "ar") return englishName;
+  const key = `reportCatalog.report.${reportId}.name`;
+  return (arabicReportCatalog as Record<string, string>)[key] || englishName;
+}
+
+/** Delivery plan title in the render language: the ar-catalog overlay, else the English title. */
+export function deliveryPlanTitle(locale: RenderLocale, planId: string, englishTitle: string) {
+  if (locale !== "ar") return englishTitle;
+  const key = `reportCatalog.delivery.${planId}.title`;
+  return (arabicReportCatalog as Record<string, string>)[key] || englishTitle;
+}
+
+/** Reader-facing label for a report's data basis (the Coverage sheet never shows raw ids). */
+export const DATA_BASIS_LABELS: Record<RenderDataBasis, Bilingual> = {
+  ledger: { en: "Posted ledger", ar: "دفتر الأستاذ" },
+  documents: { en: "Documents", ar: "المستندات" },
+  snapshot_proxy: { en: "Indicator (not ledger)", ar: "مؤشر تقريبي" },
+};
+
+export function dataBasisLabel(locale: RenderLocale, basis: string): string {
+  const entry = (DATA_BASIS_LABELS as Record<string, Bilingual | undefined>)[basis];
+  return entry ? label(locale, entry) : basis;
 }
 
 export function label(locale: RenderLocale, text: Bilingual): string {

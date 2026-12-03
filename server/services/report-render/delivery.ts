@@ -27,12 +27,17 @@ import {
 import { activeProviderName, deliverOutboxMessage, enqueueEmail } from "../../outbox";
 import { isCapabilityLive } from "../../../shared/capabilities";
 import { EMAIL_NOT_SET_UP_RUN_ERROR } from "../../../shared/notification-copy";
-import { renderServerCopy } from "../../../shared/server-copy";
+import { PRODUCT_NAME } from "../../../shared/product-brand";
+import { renderServerCopy, reportDeliveryEmailCopy } from "../../../shared/server-copy";
 import { createLogger } from "../../config/logger";
 import { DomainError } from "../../errors";
 import { getObject, hasDurableObjectStore, putObject } from "../fileStorage";
 import { buildDeliveryPack, deliveryPeriod, type RenderedFile } from "./pack";
 import { STATEMENT_TITLES } from "./statements";
+import { deliveryPlanTitle, deliveryReportName } from "./model";
+
+// Defined in model.ts (pack.ts needs them too); re-exported so existing imports keep working.
+export { deliveryPlanTitle, deliveryReportName };
 
 const log = createLogger("report-delivery-executor");
 
@@ -162,32 +167,44 @@ function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
 
-function emailBody(input: {
-  plan: DeliveryPlanInput;
+/** The email language follows the company locale (as the attachments do); anything but "ar" is English. */
+const emailLocale = (locale: string | null | undefined): "en" | "ar" =>
+  locale === "ar" ? "ar" : "en";
+
+/** Subject of a delivery email in the company locale. */
+export function deliveryEmailSubject(input: {
+  locale: string | null | undefined;
+  planTitle: string;
+  companyName: string;
+  periodLabel: string;
+}): string {
+  const copy = reportDeliveryEmailCopy(input.locale, { productName: PRODUCT_NAME });
+  return `${input.planTitle} – ${input.companyName} – ${copy.subjectPeriodPrefix}${input.periodLabel}`;
+}
+
+/** HTML and plain-text body of a delivery email in the company locale. */
+export function deliveryEmailBody(input: {
+  locale: string | null | undefined;
+  plan: Pick<DeliveryPlanInput, "title">;
   companyName: string;
   periodLabel: string;
   rendered: string[];
   openInApp: string[];
 }): { html: string; text: string } {
+  const copy = reportDeliveryEmailCopy(input.locale, { productName: PRODUCT_NAME });
   const list = (items: string[]) => items.map((i) => `<li>${escapeHtml(i)}</li>`).join("");
-  const html = `<p>${escapeHtml(input.plan.title)} for ${escapeHtml(input.companyName)} (${escapeHtml(
+  const inner = `<p>${escapeHtml(input.plan.title)}${copy.introFor}${escapeHtml(input.companyName)} (${escapeHtml(
     input.periodLabel
   )}).</p>
-<p>Attached: a PDF and an Excel workbook with:</p><ul>${list(input.rendered)}</ul>${
-    input.openInApp.length
-      ? `<p>Indicator reports not attached (open them in Ticked):</p><ul>${list(input.openInApp)}</ul>`
-      : ""
-  }<p>Figures come from posted ledger entries at the time of sending.</p>`;
+<p>${copy.attachedHtml}</p><ul>${list(input.rendered)}</ul>${
+    input.openInApp.length ? `<p>${copy.openInApp}</p><ul>${list(input.openInApp)}</ul>` : ""
+  }<p>${copy.figuresNote}</p>`;
+  const html = copy.rtl ? `<div dir="rtl" lang="ar">${inner}</div>` : inner;
   const text = [
-    `${input.plan.title} for ${input.companyName} (${input.periodLabel}).`,
-    "Attached (PDF and Excel):",
+    `${input.plan.title}${copy.introFor}${input.companyName} (${input.periodLabel}).`,
+    copy.attachedText,
     ...input.rendered.map((r) => `- ${r}`),
-    ...(input.openInApp.length
-      ? [
-          "Indicator reports not attached (open them in Ticked):",
-          ...input.openInApp.map((r) => `- ${r}`),
-        ]
-      : []),
+    ...(input.openInApp.length ? [copy.openInApp, ...input.openInApp.map((r) => `- ${r}`)] : []),
   ].join("\n");
   return { html, text };
 }
@@ -322,12 +339,23 @@ async function executeRun(input: {
   }
 
   const periodText = `${period.from} – ${period.to}`;
-  const body = emailBody({
-    plan,
+  const locale = emailLocale(pack.company.locale);
+  const emailTitle = deliveryPlanTitle(locale, plan.id, plan.title);
+  const subject = deliveryEmailSubject({
+    locale,
+    planTitle: emailTitle,
     companyName: pack.company.name,
     periodLabel: periodText,
-    rendered: pack.statementKinds.map((k) => STATEMENT_TITLES[k].en),
-    openInApp: pack.coverage.filter((c) => c.status === "open_in_app").map((c) => c.name),
+  });
+  const body = deliveryEmailBody({
+    locale,
+    plan: { title: emailTitle },
+    companyName: pack.company.name,
+    periodLabel: periodText,
+    rendered: pack.statementKinds.map((k) => STATEMENT_TITLES[k][locale]),
+    openInApp: pack.coverage
+      .filter((c) => c.status === "open_in_app")
+      .map((c) => deliveryReportName(locale, c.reportId, c.name)),
   });
 
   const outboxIds: string[] = [];
@@ -337,7 +365,7 @@ async function executeRun(input: {
     try {
       const queued = await enqueueEmail({
         to,
-        subject: `${plan.title} – ${pack.company.name} – ${periodText}`,
+        subject,
         html: body.html,
         text: body.text,
         companyId,

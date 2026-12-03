@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@/lib/zod-resolver";
 import { z } from "zod";
+import { isValidUaeTrn, uaeTrnFieldMessage, UAE_TRN_MESSAGE_PREFIX } from "@shared/uae-trn";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,7 +44,16 @@ const registerSchema = z.object({
     .string()
     .trim()
     .optional()
-    .refine((v) => !v || /^[0-9]{15}$/.test(v), "forms.errors.uaeTrn15Digits"),
+    .superRefine((v, ctx) => {
+      if (!v || isValidUaeTrn(v)) return;
+      ctx.addIssue({
+        code: "custom",
+        message:
+          uaeTrnFieldMessage(v) === UAE_TRN_MESSAGE_PREFIX
+            ? "forms.errors.uaeTrnPrefix100"
+            : "forms.errors.uaeTrn15Digits",
+      });
+    }),
 });
 
 type RegisterFormData = z.infer<typeof registerSchema>;

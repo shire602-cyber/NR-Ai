@@ -46,6 +46,7 @@ import { periodContaining } from "../tax/vat-periods";
 import { requirePermission } from "../middleware/companyRolePolicy";
 import { fiscalYearStart, loadCompany } from "../reporting";
 import {
+  GL_TRUNCATED_NOTE,
   STATEMENT_KINDS,
   computeChangesInEquity,
   computeExecutiveSummary,
@@ -748,6 +749,12 @@ export function registerReportRoutes(app: Express) {
         credit: a.creditTotal,
         balance: a.closingBalance,
       });
+    }
+    // The ledger query stopped at its detail limit, so running balances stop reconciling with the
+    // listed lines: say so in the file (last row) and in a header for API callers.
+    if (gl.truncated) {
+      rows.push({ description: ar ? GL_TRUNCATED_NOTE.ar : GL_TRUNCATED_NOTE.en });
+      res.setHeader("X-Report-Truncated", "true");
     }
     await sendTabular(res, format, `general-ledger-${range.from ?? "inception"}-${range.to}`, [
       {

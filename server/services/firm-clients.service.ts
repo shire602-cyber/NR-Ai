@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { normalizeClientServices, type ClientServiceCode } from "@shared/client-services";
 import { isDueDayPast, uaeToday } from "@shared/uae-date";
+import { uaeTrnFieldMessage, validateUaeTrn } from "@shared/uae-trn";
 import { ctFilingDeadline } from "./corporate-tax/deadlines";
 import { addDaysIso, frequencyOf, periodContaining, vatDueDate } from "../tax/vat-periods";
 
@@ -31,7 +32,13 @@ export const zOptionalClientTrn = z.preprocess(
   },
   z
     .string()
-    .regex(/^\d{15}$/, TRN_FORMAT_MESSAGE)
+    .transform((v, ctx) => {
+      // T-308: the one company TRN rule (15 digits starting 100, Arabic-Indic digits folded).
+      const r = validateUaeTrn(v);
+      if (r.valid) return r.trn as string;
+      ctx.addIssue({ code: "custom", message: uaeTrnFieldMessage(v) });
+      return z.NEVER;
+    })
     .optional()
 );
 

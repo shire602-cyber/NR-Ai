@@ -238,6 +238,8 @@ import {
 import { buildReportPdf } from "../../server/services/report-render/pdf";
 import { generalLedger } from "../../server/reporting";
 import { pdfToText } from "./pdf-test-helpers";
+import { reportDeliverySubscriptions } from "../../client/src/lib/reportCatalog";
+import { cadenceKind } from "../../server/services/report-delivery.service";
 import { buildReportWorkbook, guardCell } from "../../server/services/report-render/xlsx";
 import {
   CATALOG_STATEMENT_KIND,
@@ -310,6 +312,27 @@ describe("report-render model helpers", () => {
       from: "2026-03-01",
       to: "2026-03-31",
     });
+  });
+
+  it("classifies the cadence with the scheduler's cadenceKind", () => {
+    const monday = new Date("2026-12-07T08:00:00Z");
+    // Weekly-monday wins over "month-end" in the wording: month to date, not last month.
+    expect(deliveryPeriod("Every Monday and at month-end", monday)).toEqual({
+      from: "2026-12-01",
+      to: "2026-12-07",
+    });
+    expect(deliveryPeriod("Month-end close", monday)).toEqual({
+      from: "2026-12-01",
+      to: "2026-12-07",
+    });
+    for (const sub of reportDeliverySubscriptions) {
+      const kind = cadenceKind(sub.cadence);
+      const expected =
+        kind === "monthly" || kind === "tax-deadline"
+          ? { from: "2026-11-01", to: "2026-11-30" }
+          : { from: "2026-12-01", to: "2026-12-07" };
+      expect(deliveryPeriod(sub.cadence, monday), `${sub.id} (${kind})`).toEqual(expected);
+    }
   });
 });
 
@@ -485,6 +508,37 @@ describe("PDF, XLSX and packs", { timeout: 60_000 }, () => {
       expect(coverage.getRow(2).getCell(1).value).toBe("'=Bad");
       expect(wb.worksheets[0].views[0]?.rightToLeft ?? false).toBe(locale === "ar");
     }
+  });
+
+  it("localizes the delivery workbook Coverage sheet: report name and data basis", async () => {
+    const coverageCells = async (locale: "en" | "ar") => {
+      state.locale = locale;
+      const pack = await buildDeliveryPack({
+        companyId: "c1",
+        title: "Pack",
+        reportIds: ["profit-loss", "fx-gains-losses"],
+        period,
+      });
+      const file = pack.files.find((f) => f.kind === "xlsx")!;
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(file.content);
+      const sheet = wb.getWorksheet(locale === "ar" ? "التغطية" : "Coverage")!;
+      const rows: string[][] = [];
+      sheet.eachRow((row, n) => {
+        if (n > 1) rows.push([1, 2, 3, 4].map((i) => String(row.getCell(i).value ?? "")));
+      });
+      return rows;
+    };
+    const ar = await coverageCells("ar");
+    const arFx = ar.find((r) => r[0].includes("أرباح وخسائر الصرف"))!;
+    expect(arFx[0]).toBe("أرباح وخسائر الصرف");
+    expect(arFx[2]).toBe("مؤشر تقريبي");
+    expect(ar.find((r) => r[0] === "الأرباح والخسائر")![2]).toBe("دفتر الأستاذ");
+    expect(ar.flat().join("|")).not.toMatch(/snapshot_proxy|FX Gains/);
+    const en = await coverageCells("en");
+    const enFx = en.find((r) => r[0] === "FX Gains and Losses")!;
+    expect(enFx[2]).toBe("Indicator (not ledger)");
+    expect(en.flat().join("|")).not.toContain("snapshot_proxy");
   });
 
   it("builds statement files, a delivery pack and the accountant share zip", async () => {

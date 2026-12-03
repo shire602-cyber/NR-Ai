@@ -443,6 +443,45 @@ describe("R05-21 per-task model routing", () => {
   });
 });
 
+// Phones and separators for the seeded property tests (T-303, T-306): parentheses and hyphens
+// glued to phones, and non-breaking spaces as separators.
+const GEN_PHONES = [
+  "050 123 4567",
+  "050-123-4567",
+  "050.123.4567",
+  "0501234567",
+  "04 123 4567",
+  "(04) 123 4567",
+  "+971 50 123 4567",
+  "+971-50-123-4567",
+  "00971 50 123 4567",
+  "00971501234567",
+  "00 971 50 123 45 67",
+  "+44 20 7946 0958",
+  "055 765 4321",
+  "055 765 4321",
+  "050 123 4567",
+  "(050) 123 4567",
+];
+const GEN_SEPS = [
+  " ",
+  " ",
+  " ",
+  "\n",
+  "/",
+  "-",
+  ",",
+  ", ",
+  " ",
+  " (",
+  ") ",
+  "(",
+  ")",
+  ")-",
+  " -",
+  "- ",
+];
+
 describe("R17-26 PII redaction and R05-25 data blocks", () => {
   it("R17-26 masks TRNs, IBANs, emails, phones and supplied names, and restores them", () => {
     const r = createRedactor({ names: ["Ahmed Al Mansoori"] });
@@ -454,6 +493,309 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     expect(masked).toContain("[TRN_1]");
     expect(r.restore(masked)).toContain("Ahmed Al Mansoori");
     expect(r.restore(masked)).toContain("100123456700003");
+  });
+
+  it.each([
+    "+971 50 123 4567",
+    "00971501234567",
+    "050-123-4567",
+    "0501234567",
+    "04 123 4567",
+    "+44 20 7946 0958",
+  ])("T-301 masks the phone number %s", (phone) => {
+    const r = createRedactor();
+    const masked = r.redact(`Call ${phone} today`);
+    expect(masked).toBe("Call [PHONE_1] today");
+    expect(r.restore(masked)).toBe(`Call ${phone} today`);
+  });
+
+  // Numbers an earlier tightening let through: hyphenated/dotted international forms, pairs
+  // separated by "/" and dotted-decimal lookalikes. Each secret must be gone from the output.
+  it.each<[string, string[]]>([
+    ["+91-22-2345-6789", ["+91-22-2345-6789"]],
+    ["+44-20-7946-0958", ["+44-20-7946-0958"]],
+    ["+44.20.7946.0958", ["+44.20.7946.0958"]],
+    ["+33-1-2345-6789", ["+33-1-2345-6789"]],
+    ["91-22-2345-6789", ["91-22-2345-6789"]],
+    ["04-12-3456 789", ["04-12-3456 789"]],
+    ["Tel/Fax: 04-1234567/04-1234568", ["04-1234567", "04-1234568"]],
+    ["0501234567/0557654321", ["0501234567", "0557654321"]],
+    ["04 123 4567/04 123 4568", ["04 123 4567", "04 123 4568"]],
+    ["2026-03-31/0501234567", ["0501234567"]],
+    ["04.123 4567", ["04.123 4567"]],
+    ["050.123 4567", ["050.123 4567"]],
+    ["+971.50 123 4567", ["+971.50 123 4567"]],
+    ["1.800 123 4567", ["1.800 123 4567"]],
+    ["+1.415 555 2671", ["+1.415 555 2671"]],
+    ["050123.4567", ["050123.4567"]],
+    ["2026-03-31 0501234567", ["0501234567"]],
+    ["105.00 0501234567", ["0501234567"]],
+    ["050.123.4567", ["050.123.4567"]],
+    ["971501234567.00", ["971501234567.00"]],
+    ["0501234567.50", ["0501234567.50"]],
+    ["05012345.67", ["05012345.67"]],
+    ["050.12 345.67", ["050.12 345.67"]],
+    ["04.12 345.67", ["04.12 345.67"]],
+    ["(04) 123 4567", ["(04) 123 4567"]],
+  ])("T-301 masks the phone in %s", (text, secrets) => {
+    const r = createRedactor();
+    const masked = r.redact(text);
+    expect(masked).toContain("[PHONE_");
+    for (const s of secrets) expect(masked).not.toContain(s);
+    expect(r.restore(masked)).toBe(text);
+  });
+
+  it("T-301 masks at least everything the original phone pattern masked", () => {
+    const OLD_RE = /(?<![\w.])\+?\d[\d\s().-]{8,16}\d(?![\w.])/g;
+    const positives = [
+      "+971 50 123 4567",
+      "00971501234567",
+      "050-123-4567",
+      "0501234567",
+      "04 123 4567",
+      "+44 20 7946 0958",
+      "+91-22-2345-6789",
+      "050.123.4567",
+      "(04) 123 4567",
+      "2026-03-31 0501234567",
+      "105.00 0501234567",
+      "04.123 4567",
+      "+1.415 555 2671",
+    ];
+    for (const text of positives) {
+      const oldMatches = text.match(OLD_RE) ?? [];
+      expect(oldMatches.length).toBeGreaterThan(0);
+      const masked = createRedactor().redact(text);
+      for (const m of oldMatches) {
+        // The old pattern splits "<date> <phone>" into two matches; a bare date is meant to stay.
+        if (/^\d{4}-\d{2}-\d{2}$|^\d+\.\d{1,2}$/.test(m)) continue;
+        expect(masked).not.toContain(m);
+      }
+    }
+  });
+
+  // T-303: a spaced phone after a date or amount used to share one capped match with it, leaving
+  // the phone's tail visible. No digit of the phone may survive.
+  it.each<[string, string]>([
+    ["2026-03-31 050 123 4567", "2026-03-31 [PHONE_1]"],
+    ["1234.56 050 123 4567", "1234.56 [PHONE_1]"],
+    ["31.03.2026 +971 50 123 4567", "31.03.2026 [PHONE_1]"],
+    ["105.00 04 123 4567", "105.00 [PHONE_1]"],
+    ["2026-03-31 2026-04-01 050 123 4567", "2026-03-31 2026-04-01 [PHONE_1]"],
+    // The comma glued to the date keeps it from being a pure date token, so it stays masked (as before).
+    ["Paid 105.00 on 2026-03-31, call 050 123 4567", "Paid 105.00 on [PHONE_1], call [PHONE_2]"],
+  ])("T-303 masks the whole phone in %s", (text, expected) => {
+    const r = createRedactor();
+    const masked = r.redact(text);
+    expect(masked).toBe(expected);
+    expect(r.restore(masked)).toBe(text);
+  });
+
+  // T-303 retry: capped matches that swallowed the start of a second phone, amount-shaped leading
+  // tokens that are really part of the number, and a parenthesised area code after a date.
+  // `secrets` are the phone digits (or tails) that must not survive anywhere in the output.
+  it.each<[string, string[]]>([
+    ["2026-03-31 050 123 4567 055 765 4321", ["4567", "765 4321", "4321"]],
+    ["105.00 04 123 4567 04 123 4568", ["4567", "4568"]],
+    ["2026-03-31 00 971 50 123 45 67", ["67", "45 67"]],
+    ["2026-03-31 2026-04-01-050 123 4567", ["4567", "050 123"]],
+    ["050 123 4567 055 765 4321", ["4567", "765 4321", "4321"]],
+    ["971.50 123 4567", ["971.50", "4567", "123"]],
+    ["44.20 7946 0958", ["44.20", "7946", "0958"]],
+    ["91.98 7654 3210", ["91.98", "7654", "3210"]],
+    ["2026-03-31 (04) 123 4567", ["4567", "123", "04)"]],
+    ["105.00 (04) 123 4567", ["4567", "123", "04)"]],
+  ])("T-303 leaves no digit of the phone in %s", (text, secrets) => {
+    const r = createRedactor();
+    const masked = r.redact(text);
+    expect(masked).toContain("[PHONE_");
+    for (const s of secrets) expect(masked).not.toContain(s);
+    expect(r.restore(masked)).toBe(text);
+  });
+
+  // Property test and arbiter: over seeded random compositions of dates, amounts, phones and
+  // separators, every character the merged T-301 algorithm masked is still masked, unless it
+  // belongs to a whole pure date/amount token (the only thing T-303 may show that T-301 hid).
+  it("T-303 never masks less than T-301, apart from whole pure date/amount tokens", () => {
+    const OLD_RE = /(?<![\w.])\+?\d[\d\s().-]{8,16}\d(?![\w.])/g;
+    const TOKEN_RE =
+      /^(?:(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[.-](?:0?[1-9]|1[0-2])[.-](?:19|20)\d{2}|(?:0|[1-9]\d{0,8})\.\d{1,2})$/;
+    // Copied from the merged T-301 redactor.
+    const isRun = (match: string, text: string, end: number): boolean => {
+      let tail = end;
+      while (tail < text.length && !/\s/.test(text[tail])) tail++;
+      const tokens = (match + text.slice(end, tail)).trim().split(/\s+/);
+      return tokens.length > 0 && tokens.every((t) => TOKEN_RE.test(t));
+    };
+    const baseMask = (text: string): boolean[] => {
+      const m = new Array<boolean>(text.length).fill(false);
+      for (const x of text.matchAll(OLD_RE)) {
+        const s = x.index ?? 0;
+        if (isRun(x[0], text, s + x[0].length)) continue;
+        for (let i = s; i < s + x[0].length; i++) m[i] = true;
+      }
+      return m;
+    };
+    const newMask = (text: string): boolean[] => {
+      const r = createRedactor();
+      const out = r.redact(text);
+      const m = new Array<boolean>(text.length).fill(false);
+      let pos = 0;
+      let at = 0;
+      for (const ph of out.matchAll(/\[PHONE_\d+\]/g)) {
+        const visible = out.slice(at, ph.index);
+        expect(text.startsWith(visible, pos)).toBe(true);
+        pos += visible.length;
+        const value = r.restore(ph[0]);
+        expect(text.startsWith(value, pos)).toBe(true);
+        for (let i = pos; i < pos + value.length; i++) m[i] = true;
+        pos += value.length;
+        at = (ph.index ?? 0) + ph[0].length;
+      }
+      expect(text.slice(pos)).toBe(out.slice(at));
+      expect(r.restore(out)).toBe(text);
+      return m;
+    };
+    const pureTokenChars = (text: string): boolean[] => {
+      const m = new Array<boolean>(text.length).fill(false);
+      for (const t of text.matchAll(/\S+/g)) {
+        if (!TOKEN_RE.test(t[0])) continue;
+        for (let i = t.index ?? 0; i < (t.index ?? 0) + t[0].length; i++) m[i] = true;
+      }
+      return m;
+    };
+
+    let seed = 303;
+    const rand = (n: number): number => {
+      // mulberry32
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    const pick = <T>(xs: T[]): T => xs[rand(xs.length)];
+    const dates = ["2026-03-31", "2026-04-01", "31.03.2026", "31-03-2026", "1.4.2026"];
+    const amounts = ["105.00", "1234.56", "971.50", "44.20", "91.98", "0.5", "12345678.99"];
+    const phones = GEN_PHONES;
+    const seps = GEN_SEPS;
+    const words = ["Paid", "call", "on", "ref"];
+    for (let n = 0; n < 20000; n++) {
+      let text = "";
+      const parts = 1 + rand(4);
+      for (let i = 0; i < parts; i++) {
+        const kind = rand(5);
+        const item =
+          kind === 0
+            ? pick(dates)
+            : kind === 1
+              ? pick(amounts)
+              : kind === 4
+                ? pick(words)
+                : pick(phones);
+        text += (i > 0 ? pick(seps) : "") + item;
+      }
+      const base = baseMask(text);
+      const fresh = newMask(text);
+      const pure = pureTokenChars(text);
+      for (let i = 0; i < text.length; i++) {
+        if (base[i] && !fresh[i] && !pure[i] && !/\s/.test(text[i])) {
+          throw new Error(
+            `T-303 shows a character T-301 masked at ${i} of ${JSON.stringify(text)}`
+          );
+        }
+      }
+    }
+  });
+
+  // T-306: a capped match that ends before ")" or "-", or a non-breaking space between groups,
+  // used to leave the second phone's tail visible.
+  it.each<[string, string[]]>([
+    ["050 123 4567 (04) 123 4567", ["4567", ") 123"]],
+    ["0501234567 (04) 123 4567", ["4567", ") 123"]],
+    ["04 123 4567 (050) 123 4567", ["4567", ") 123"]],
+    ["Mob 050 123 4567 (04) 123 4567 Fax", ["4567", ") 123"]],
+    ["050 123 4567 055-765-4321", ["-765-4321", "765", "4321"]],
+    ["050 123 4567 055 765 4321", ["4321", "765"]],
+  ])("T-306 leaves no phone digit in %j", (text, secrets) => {
+    const r = createRedactor();
+    const masked = r.redact(text);
+    expect(masked).toContain("[PHONE_");
+    for (const s of secrets) expect(masked).not.toContain(s);
+    expect(r.restore(masked)).toBe(text);
+  });
+
+  // T-306 property: every digit of a generated phone is masked, wherever
+  // the phone sits among separators (parentheses, hyphens, non-breaking spaces) and other phones.
+  it("T-306 masks every digit of every generated phone", () => {
+    let seed = 306;
+    const rand = (n: number): number => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
+    };
+    const pick = <T>(xs: T[]): T => xs[rand(xs.length)];
+    const fillers = ["2026-03-31", "105.00", "Paid", "ref"];
+    for (let n = 0; n < 20000; n++) {
+      let text = "";
+      const spans: Array<[number, number]> = [];
+      const parts = 1 + rand(4);
+      for (let i = 0; i < parts; i++) {
+        if (i > 0) text += pick(GEN_SEPS);
+        const isPhone = rand(4) > 0;
+        const item = isPhone ? pick(GEN_PHONES) : pick(fillers);
+        if (isPhone) spans.push([text.length, text.length + item.length]);
+        text += item;
+      }
+      const r = createRedactor();
+      const out = r.redact(text);
+      const masked = new Array<boolean>(text.length).fill(false);
+      let pos = 0;
+      let at = 0;
+      for (const ph of out.matchAll(/\[PHONE_\d+\]/g)) {
+        pos += (ph.index ?? 0) - at;
+        const value = r.restore(ph[0]);
+        for (let i = pos; i < pos + value.length; i++) masked[i] = true;
+        pos += value.length;
+        at = (ph.index ?? 0) + ph[0].length;
+      }
+      expect(r.restore(out)).toBe(text);
+      for (const [s, e] of spans) {
+        for (const run of text.slice(s, e).matchAll(/\d/g)) {
+          for (let i = s + (run.index ?? 0); i < s + (run.index ?? 0) + run[0].length; i++) {
+            if (!masked[i]) {
+              throw new Error(`T-306 leaks digit ${i} of ${JSON.stringify(text)}: ${out}`);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  it("T-301 numbers repeated phones consistently", () => {
+    const r = createRedactor();
+    const masked = r.redact("0501234567 then 0557654321 then 0501234567");
+    expect(masked).toBe("[PHONE_1] then [PHONE_2] then [PHONE_1]");
+  });
+
+  it.each([
+    "2026-03-31",
+    "31/03/2026",
+    "31-03-2026",
+    "31.03.2026",
+    "12,345.67",
+    "1234567.89",
+    "105.00",
+    "from 2026-03-31 2026-04-01 to",
+  ])("T-301 leaves the date or amount %s visible", (value) => {
+    const r = createRedactor();
+    expect(r.redact(`Due ${value} ok`)).toBe(`Due ${value} ok`);
+    expect(r.count).toBe(0);
+  });
+
+  it("T-301 still treats a TRN as a TRN, not a phone", () => {
+    const r = createRedactor();
+    expect(r.redact("TRN 100123456700003")).toBe("TRN [TRN_1]");
   });
 
   it("R17-26 AI_REDACT_PII=true masks prompts before they reach the provider", async () => {
@@ -469,6 +811,52 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     const sent = JSON.stringify(create.mock.calls[0][0].messages);
     expect(sent).not.toContain("100123456700003");
     expect(res.choices[0].message.content).toContain("100123456700003");
+  });
+
+  const streamEvents: UsageEvent[] = [];
+  async function streamRedacted(deltas: string[], finish = true): Promise<string[]> {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    const mem = memoryStore({});
+    streamEvents.length = 0;
+    streamEvents.push(...mem.events);
+    setUsageStore({ ...mem.store, insert: async (e) => void streamEvents.push(e) });
+    async function* stream() {
+      for (const d of deltas) yield { choices: [{ delta: { content: d } }] };
+      if (finish) yield { choices: [{ delta: {}, finish_reason: "stop" }] };
+      else yield { choices: [], usage: { prompt_tokens: 20, completion_tokens: 7 } };
+    }
+    const create = vi.fn(async () => stream());
+    const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
+      companyId: COMPANY,
+      task: "nl",
+    });
+    const s = await ai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "Check supplier TRN 100123456700003" }],
+      stream: true,
+    });
+    const out: string[] = [];
+    for await (const chunk of s) out.push(chunk.choices[0]?.delta?.content ?? "");
+    return out;
+  }
+
+  it("T-292 a placeholder split across streamed chunks is restored", async () => {
+    const out = await streamRedacted(["TRN is [TR", "N_1", "] ok"]);
+    expect(out.join("")).toBe("TRN is 100123456700003 ok");
+    expect(out.join("")).not.toContain("[TRN");
+    expect(out.every((p) => !p.includes("[TR"))).toBe(true);
+  });
+
+  it("T-292 an unmatched [ that never closes is still emitted at the end", async () => {
+    const out = await streamRedacted(["see item [TRN_", "and then [NA"]);
+    expect(out.join("")).toBe("see item [TRN_and then [NA");
+  });
+
+  it("T-292 a stream that ends with no finish chunk still flushes the tail and records usage", async () => {
+    const out = await streamRedacted(["TRN [TRN_1] and [NA"], false);
+    expect(out.join("")).toBe("TRN 100123456700003 and [NA");
+    expect(streamEvents).toHaveLength(1);
+    expect(streamEvents[0]).toMatchObject({ inputTokens: 20, outputTokens: 7 });
   });
 
   it("R05-25 user strings are wrapped in a data block that cannot be closed from inside", () => {

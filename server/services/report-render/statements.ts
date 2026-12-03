@@ -408,6 +408,12 @@ export async function renderCashFlow(
  */
 export const GL_PDF_LINE_CAP = 4000;
 
+/** Printed on every general ledger output (PDF, Excel, CSV) when the ledger query hit its limit. */
+export const GL_TRUNCATED_NOTE = {
+  en: "Line listing truncated at the general ledger detail limit, in both PDF and Excel. Totals and closing balances include every line; choose a shorter period to list the rest.",
+  ar: "تم اختصار القائمة عند الحد الأقصى لتفاصيل دفتر الأستاذ، في ملفي PDF وExcel. تشمل الإجماليات والأرصدة الختامية جميع البنود؛ اختر فترة أقصر لعرض بقية البنود.",
+} as const;
+
 export async function renderGeneralLedger(
   company: RenderCompany,
   p: StatementPeriod,
@@ -488,14 +494,7 @@ export async function renderGeneralLedger(
     ],
     notes: [
       // The ledger query itself stopped at its limit: no export format has the remaining lines.
-      ...(gl.truncated
-        ? [
-            {
-              en: "Line listing truncated at the general ledger detail limit, in both PDF and Excel. Totals and closing balances include every line; choose a shorter period to list the rest.",
-              ar: "تم اختصار القائمة عند الحد الأقصى لتفاصيل دفتر الأستاذ، في ملفي PDF وExcel. تشمل الإجماليات والأرصدة الختامية جميع البنود؛ اختر فترة أقصر لعرض بقية البنود.",
-            },
-          ]
-        : []),
+      ...(gl.truncated ? [GL_TRUNCATED_NOTE] : []),
       ...(pdfTruncated
         ? [
             gl.truncated

@@ -799,7 +799,12 @@ async function run(browser, lang, device) {
                   mimeType: "text/plain",
                   buffer: Buffer.from("Document belongs to the first supplier."),
                 });
-                assert.equal((await (await upload).json()).companyId, companyId);
+                // T-291: the customer DTO has no ids; check the scope on the stored row.
+                const uploaded = await (await upload).json();
+                const stored = (
+                  await checked(token, "GET", `/api/companies/${companyId}/documents`)
+                ).find((doc) => doc.id === uploaded.id);
+                assert.ok(stored, "upload belongs to the first supplier's company");
                 await selectSupplier(firstBinding);
               }
             : undefined

@@ -6,6 +6,7 @@
  * shared/schema.ts re-exports them, so `@shared/schema` imports keep working.
  */
 import { z } from "zod";
+import { uaeTrnFieldMessage, validateUaeTrn } from "./uae-trn";
 
 // Schema for the QuickBooks-style Company Preferences page (PATCH /api/companies/:id).
 // All fields are optional so the page can be saved partially and so legacy clients
@@ -13,12 +14,18 @@ import { z } from "zod";
 export const companyPreferencesSchema = z.object({
   name: z.string().min(2, "Company name must be at least 2 characters").optional(),
   legalName: z.string().max(200).optional().nullable(),
+  // T-308: 15 digits starting with 100 (spaces, hyphens and Arabic-Indic digits folded); "" clears it.
   trnVatNumber: z
     .string()
-    .regex(/^\d{15}$/u, "TRN must be exactly 15 digits")
+    .transform((v, ctx) => {
+      if (v === "") return null;
+      const r = validateUaeTrn(v);
+      if (r.valid) return r.trn as string;
+      ctx.addIssue({ code: "custom", message: uaeTrnFieldMessage(v) });
+      return z.NEVER;
+    })
     .optional()
-    .nullable()
-    .or(z.literal("").transform(() => null)),
+    .nullable(),
   baseCurrency: z
     .enum(["AED", "USD", "EUR", "GBP", "SAR", "QAR", "KWD", "BHD", "OMR", "INR"]) // common GCC + global currencies
     .optional(),
