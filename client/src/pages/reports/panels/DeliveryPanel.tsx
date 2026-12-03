@@ -9,12 +9,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Link } from "wouter";
 import { SiGooglesheets } from "react-icons/si";
 import { T } from "@/components/layout/T";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { Money } from "@/components/ui/money";
 import { reportWorkspaceHref } from "@/lib/reportCatalog";
 import { useReportsPageContext } from "../context";
 import { DeliverySubscriptionsSection } from "./sections/DeliverySubscriptionsSection";
 
 export default function DeliveryPanel() {
+  const { gate: sheetsGate } = useCompanyPermission();
   const { t } = useTranslation();
   const ct = useCatalogText();
   const {
@@ -448,6 +450,7 @@ export default function DeliveryPanel() {
                       variant="outline"
                       disabled={isExporting || !selectedCompanyId}
                       onClick={() => handleExportWorkspacePackToSheets(workspace)}
+                      {...sheetsGate("settings.company")}
                     >
                       <SiGooglesheets className="me-2 h-4 w-4" aria-hidden />
                       <T k="reportCenter.sendPack" />

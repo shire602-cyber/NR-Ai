@@ -4,7 +4,7 @@ import { FormErrorSummary } from "@/components/ui/form-layout";
 import { PageHeader } from "@/components/ui/page-header";
 import { EditorShell } from "@/components/ui/editor-shell";
 import { useEditorRoute } from "@/hooks/useEditorRoute";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Switch } from "@/components/ui/switch";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
@@ -58,6 +58,8 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Plus, CalendarIcon, Trash2, Download, FileText, Loader2, Ban } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { isAspHeld } from "@/lib/einvoiceVoid";
+import { useEInvoiceListEvidence } from "@/components/einvoice/use-einvoice";
 
 const creditNoteLineSchema = z.object({
   description: z.string().min(1, "forms.errors.descriptionRequired"),
@@ -112,6 +114,8 @@ interface CreditNote {
   total: number;
   currency: string;
   status: string;
+  einvoiceStatus?: string | null;
+  einvoiceProviderMessageId?: string | null;
 }
 
 interface Invoice {
@@ -134,7 +138,24 @@ export default function CreditNotes() {
     enabled: !!selectedCompanyId,
   });
   const [search, setSearch] = useState("");
-  const creditNotes = creditNotesQuery.data ?? [];
+  const creditNotes = useMemo(() => creditNotesQuery.data ?? [], [creditNotesQuery.data]);
+  // T-359: the ASP evidence (delivery/reporting) for the loaded credit notes, 100 ids per request.
+  const evidenceBatches = useMemo(() => {
+    const ids = creditNotes.filter((c) => c.status === "issued").map((c) => c.id);
+    const batches: string[][] = [];
+    for (let i = 0; i < ids.length; i += 100) batches.push(ids.slice(i, i + 100));
+    return batches;
+  }, [creditNotes]);
+  const einvoiceEvidence = useEInvoiceListEvidence(selectedCompanyId, evidenceBatches);
+  const aspHeldIds = useMemo(
+    () =>
+      new Set(
+        creditNotes
+          .filter((c) => isAspHeld({ ...c, doc: einvoiceEvidence[c.id]?.doc }))
+          .map((c) => c.id)
+      ),
+    [creditNotes, einvoiceEvidence]
+  );
   const visibleCreditNotes = creditNotes.filter((c) =>
     matchesDocumentSearch(search, c.number, c.customerName, c.invoiceNumber)
   );
@@ -876,6 +897,12 @@ export default function CreditNotes() {
                         )}
                         {creditNote.status === "issued" && (
                           <DropdownMenuItem
+                            disabled={aspHeldIds.has(creditNote.id)}
+                            title={
+                              aspHeldIds.has(creditNote.id)
+                                ? t["invoices.voidRequiresCreditNote"]
+                                : undefined
+                            }
                             onClick={() =>
                               lifecycleMutation.mutate({ id: creditNote.id, action: "void" })
                             }

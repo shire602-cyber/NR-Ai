@@ -256,6 +256,7 @@
   "serverErrors.EINVOICE_ENVIRONMENT_ALREADY_VERIFIED": "سبق التحقق من بيئة متابعة مختلفة لهذه الفاتورة.",
   "serverErrors.EINVOICE_ENVIRONMENT_VERIFICATION_UNAVAILABLE": "مزوّد الخدمة الأصلي غير متاح لهذه الشركة في البيئة المحددة.",
   "serverErrors.EINVOICE_SCHEMA_INVALID": "فشل التحقق من صيغة الفاتورة الإلكترونية المُنشأة. راجع بيانات الفاتورة وحاول مرة أخرى.",
+  "serverErrors.EINVOICE_VOID_REQUIRES_CREDIT_NOTE": "تم إرسال هذا المستند للفوترة الإلكترونية بالفعل. أصدر إشعار دائن بدلًا من إلغائه.",
   "serverErrors.EINVOICE_SUBMISSION_IN_PROGRESS": "يجري إرسال هذه الفاتورة الإلكترونية الآن. انتظر قليلًا ثم حدّث الصفحة.",
   "serverErrors.EINVOICE_PROVIDER_TIN_MISMATCH": "لم يؤكد مزوّد الفوترة الإلكترونية الرقم الضريبي لهذه الشركة. تحقّق من بيانات المكلّف المرتبط لدى المزوّد.",
   "serverErrors.EINVOICE_TAXPAYER_CHANGED": "تغيّر دافع الضريبة أو مزوّد الفوترة الإلكترونية. أعد تحميل الإعدادات قبل تأكيد التعيين.",
@@ -527,6 +528,7 @@
   "serverErrors.PAYMENT_ACCOUNT_REQUIRED": "يجب أن يكون حساب الدفع حسابًا نقديًا أو بنكيًا.",
   "serverErrors.PAYMENT_ALREADY_VOIDED": "تم إبطال هذه الدفعة بالفعل.",
   "serverErrors.PAYMENT_BEFORE_TERMINATION": "لا يمكن أن يسبق تاريخ الدفع تاريخ إنهاء الخدمة.",
+  "serverErrors.PAYMENT_ACCOUNT_CURRENCY_MISMATCH": "عملة هذا الحساب البنكي لا تطابق عملة هذه الدفعة. اختر حسابًا بعملتك الأساسية.",
   "serverErrors.PAYMENT_CURRENCY_MISMATCH": "عملة الدفعة لا تطابق عملة الفاتورة.",
   "serverErrors.PAYMENT_IS_REVERSAL": "هذه الدفعة عكسٌ لدفعة أخرى ولا يمكن عكسها مرة أخرى.",
   "serverErrors.PAYMENT_REVERSAL_REVIEW_REQUIRED": "راجع ارتباطات الدفعة والقيد المحاسبي قبل عكس هذه المعاملة.",
@@ -1238,5 +1240,6 @@
   "serverErrors.EINVOICE_BENEFICIARY_REQUIRED": "يتطلب التوريد في المنطقة الحرة إدخال معرّف المستفيد.",
   "serverErrors.EINVOICE_PRINCIPAL_REQUIRED": "تتطلب فاتورة الوكيل المعلن إدخال معرّف الأصيل.",
   "serverErrors.EINVOICE_PRINCIPAL_INVALID": "يجب أن يكون معرّف الأصيل رقم تسجيل ضريبي من 15 رقمًا يبدأ بـ 1 وينتهي بـ 03.",
-  "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "يجب أن يختلف معرّف الأصيل عن رقم التسجيل الضريبي للبائع."
+  "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "يجب أن يختلف معرّف الأصيل عن رقم التسجيل الضريبي للبائع.",
+  "serverErrors.CLIENT_NOT_FOUND": "تعذّر العثور على العميل، أو لا تملك صلاحية الوصول إليه."
 }
