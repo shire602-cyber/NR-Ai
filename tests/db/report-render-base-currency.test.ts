@@ -78,8 +78,8 @@ describe("T-364 report render base currency", () => {
     const rows = exec.tables[0].rows.map((r) => r.cells);
     const box14 = rows.find((r) => String(r.item).includes("Box 14"))!;
     expect(box14.item).toBe("VAT payable this period (Box 14, AED)");
-    expect(box14.value).not.toBeNull();
-    expect(box14.value).not.toBe(0);
+    // 2000 x 5% = 100 USD of output VAT at 3.6725.
+    expect(box14.value).toBe(367.25);
     const ctRow = rows.find((r) => String(r.item).startsWith("Corporate tax estimate"))!;
     expect(ctRow.value).toBeNull();
     expect(exec.notes.map((n) => n.en)).toContain(
@@ -105,6 +105,23 @@ describe("T-364 report render base currency", () => {
     const text = flat(await pdfToText(pdf.content));
     expect(text).toContain("Amount (USD)");
     expect(text).not.toContain("AED");
+  });
+
+  it("a EUR company with no EUR->AED rate (USD has the peg fallback) withholds Box 14 and the CT estimate", async () => {
+    const t = await h.createTenant({ name: "EurNoRate", companyColumns: { base_currency: "EUR" } });
+    await seed(t);
+
+    const exec = await rendered(t, "executive-summary");
+    const rows = exec.tables[0].rows.map((r) => r.cells);
+    expect(rows.find((r) => String(r.item).includes("Box 14"))!.value).toBeNull();
+    expect(exec.notes.map((n) => n.en)).toContain("VAT position unavailable for this period.");
+
+    const json = await t.as.get(
+      `/api/companies/${t.company.id}/reports/executive-summary?${PERIOD}`
+    );
+    expect(json.status, json.text).toBe(200);
+    expect(json.body.vatPayable).toBeNull();
+    expect(json.body.corporateTaxEstimate).toBeNull();
   });
 
   it("an AED-base company keeps the AED headers", async () => {

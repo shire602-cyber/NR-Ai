@@ -984,7 +984,7 @@ export interface ExecutiveSummary {
   overduePayables: number;
   vatPayable: number | null;
   vatComplete: boolean;
-  corporateTaxEstimate: number;
+  corporateTaxEstimate: number | null;
   corporateTaxBasis: { from: string; to: string };
   topOverdue: Array<{ number: string | null; name: string; daysPastDue: number; open: number }>;
 }
@@ -1008,6 +1008,9 @@ export async function computeExecutiveSummary(
     const vat = await computeVat201({ companyId, from: p.from, to: p.to, allowIncomplete: true });
     vatPayable = vat.boxes.box14PayableTax;
     vatComplete = vat.complete;
+    // A missing FX rate leaves that contribution in functional currency (allowIncomplete), so
+    // Box 14 could be a mixed figure: withhold it rather than show it labelled as AED.
+    if (vat.issues.some((i) => i.code === "NO_EXCHANGE_RATE")) vatPayable = null;
   } catch {
     vatPayable = null;
   }
@@ -1031,7 +1034,8 @@ export async function computeExecutiveSummary(
     overduePayables: overdue(ap),
     vatPayable,
     vatComplete,
-    corporateTaxEstimate: ct.taxPayable,
+    // The AED 375,000 band does not apply to base-currency profit of a non-AED company.
+    corporateTaxEstimate: baseCurrencyOf(settings).toUpperCase() === "AED" ? ct.taxPayable : null,
     corporateTaxBasis: { from: fyStart, to: p.to },
     topOverdue: ar.documents
       .filter((d) => d.daysPastDue > 0 && d.open > 0)
