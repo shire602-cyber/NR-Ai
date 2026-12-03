@@ -148,6 +148,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
     "/firm/analytics/revenue",
     asyncHandler(async (req: Request, res: Response) => {
       const { id: userId, firmRole } = req.user!;
+      const ctx = firmContextOf(res);
       const accessibleIds = await getAccessibleCompanyIds(
         userId,
         firmRole ?? "",
@@ -168,13 +169,19 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
         .select({
           companyId: serviceInvoices.companyId,
           companyName: companies.name,
-          totalRevenue: sum(serviceInvoices.total),
+          totalRevenue: sum(serviceInvoices.subtotal),
         })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
-        .where(and(eq(serviceInvoices.status, "paid"), whereClause))
+        .where(
+          and(
+            eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
+            whereClause
+          )
+        )
         .groupBy(serviceInvoices.companyId, companies.name)
-        .orderBy(desc(sum(serviceInvoices.total)))
+        .orderBy(desc(sum(serviceInvoices.subtotal)))
         .limit(10);
 
       // Total clients
@@ -184,10 +191,16 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       // Total paid revenue over every accessible client. The top-10 list above is capped, so the
       // average must not be built from it (T-228).
       const totalRevenueRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
-        .where(and(eq(serviceInvoices.status, "paid"), whereClause));
+        .where(
+          and(
+            eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
+            whereClause
+          )
+        );
       const totalRevenue = Number(totalRevenueRows[0]?.rev ?? 0);
       const avgRevenuePerClient = clientCount > 0 ? totalRevenue / clientCount : 0;
 
@@ -197,24 +210,26 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
 
       const currentMonthRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
         .where(
           and(
             eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
             gte(serviceInvoices.paidAt, thirtyDaysAgo),
             whereClause
           )
         );
 
       const priorMonthRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
         .where(
           and(
             eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
             gte(serviceInvoices.paidAt, sixtyDaysAgo),
             lt(serviceInvoices.paidAt, thirtyDaysAgo),
             whereClause

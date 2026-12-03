@@ -1154,23 +1154,30 @@ export function registerFirmPracticeRoutes(app: Express): void {
       asyncHandler(async (req: Request, res: Response) => {
         const ctx = firmContextOf(res);
         const { reason } = parsedBody<{ reason?: string }>(req);
-        const out = await transitionServiceInvoice(ctx, param(req, "id"), action);
-        await recordAudit({
-          userId: ctx.userId,
-          companyId: out.invoice.companyId,
-          action: audit,
-          entityType: "service_invoice",
-          entityId: out.invoice.id,
-          before: { status: out.previousStatus },
-          after: { status: out.invoice.status, total: out.invoice.total },
-          req,
-          extra: {
-            firmId: ctx.firmId,
-            invoiceNumber: out.invoice.invoiceNumber,
-            ...(reason ? { reason } : {}),
-            ...(action === "void" ? { releasedTimeEntries: out.releasedEntries } : {}),
-          },
-        });
+        const out = await transitionServiceInvoice(
+          ctx,
+          param(req, "id"),
+          action,
+          async (result, tx) =>
+            recordAudit({
+              userId: ctx.userId,
+              companyId: result.invoice.companyId,
+              action: audit,
+              entityType: "service_invoice",
+              entityId: result.invoice.id,
+              before: { status: result.previousStatus },
+              after: { status: result.invoice.status, total: result.invoice.total },
+              req,
+              extra: {
+                firmId: ctx.firmId,
+                invoiceNumber: result.invoice.invoiceNumber,
+                ...(reason ? { reason } : {}),
+                ...(action === "void" ? { releasedTimeEntries: result.releasedEntries } : {}),
+              },
+              tx,
+              required: true,
+            })
+        );
         res.json({ invoice: out.invoice, releasedTimeEntries: out.releasedEntries });
       })
     );

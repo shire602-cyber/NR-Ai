@@ -888,7 +888,12 @@ const LIFECYCLE: Record<ServiceInvoiceAction, { from: string[]; to: string }> = 
 export async function transitionServiceInvoice(
   ctx: FirmContext,
   invoiceId: string,
-  action: ServiceInvoiceAction
+  action: ServiceInvoiceAction,
+  /** Runs inside the transaction, so a failure here rolls the transition back (audit evidence). */
+  inTx?: (
+    result: { invoice: ServiceInvoice; previousStatus: string; releasedEntries: number },
+    tx: typeof db
+  ) => Promise<void>
 ): Promise<{ invoice: ServiceInvoice; previousStatus: string; releasedEntries: number }> {
   const rule = LIFECYCLE[action];
   if (!isUuid(invoiceId)) throw new DomainError("SERVICE_INVOICE_NOT_FOUND", 404);
@@ -943,6 +948,12 @@ export async function transitionServiceInvoice(
         .returning({ id: firmTimeEntries.id });
       releasedEntries = released.length;
     }
-    return { invoice: updated as ServiceInvoice, previousStatus: current.status, releasedEntries };
+    const result = {
+      invoice: updated as ServiceInvoice,
+      previousStatus: current.status,
+      releasedEntries,
+    };
+    if (inTx) await inTx(result, tx);
+    return result;
   });
 }
