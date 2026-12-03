@@ -101,7 +101,13 @@ describe("portal overview", () => {
     };
     const doc = await upload(older.id);
     expect(doc.status).toBe(201);
-    expect(await doc.json()).toMatchObject({ companyId: first.company.id, contactId: a.contactId });
+    const uploaded = await doc.json();
+    expect(uploaded).toMatchObject({ name: "Scoped document", source: "customer_portal" });
+    // T-291: the customer DTO carries no ids; the scope is checked on the stored row.
+    const [row] = await h.sql("SELECT company_id, contact_id FROM documents WHERE id = $1", [
+      uploaded.id,
+    ]);
+    expect(row).toMatchObject({ company_id: first.company.id, contact_id: a.contactId });
 
     await h.sql(`UPDATE customer_portal_accounts SET revoked_at = now() WHERE id = $1`, [older.id]);
     const removed = await customer.as.get(`${url}?format=pdf`, { headers });
