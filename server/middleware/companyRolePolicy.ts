@@ -205,6 +205,9 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // T-110: templates post to the GL (run, and the scheduler for posted ones).
   r("MUT", "companies/*/journal-templates/**", "ledger.post"),
   r("MUT", "journal-templates/**", "ledger.post"),
+  // T-295: a rule picks the GL account that auto-match posts to, so editing rules is a posting right.
+  r("MUT", "companies/*/reconciliation-rules/**", "ledger.post"),
+  r("MUT", "reconciliation-rules/**", "ledger.post"),
   // T-110: the receipt autopilot posts receipts; arming it and its thresholds is a company setting.
   r("POST", "ai/autopilot/process", "ledger.post"),
   r("PATCH", "ai/classifier-config", "settings.company"),
