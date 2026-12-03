@@ -447,14 +447,23 @@ export function isPolicyExempt(path: string): boolean {
  */
 export function resolvePermission(method: string, path: string): readonly Permission[] | null {
   if (isPolicyExempt(path) || isSignedProviderCallback(method, path)) return null;
+  const rule = findPolicyRule(method, path);
+  if (rule) return typeof rule.permission === "string" ? [rule.permission] : rule.permission;
+  return READ_METHODS.has(method.toUpperCase()) ? ["reports.read"] : ["documents.write"];
+}
+
+/**
+ * The first POLICY_RULES entry that matches `method path` (path relative to /api), or null when
+ * the request falls to the method default. Exposed for the RBAC fall-through ratchet test; it
+ * does not apply the exempt-path or signed-callback checks (see resolvePermission).
+ */
+export function findPolicyRule(method: string, path: string): PolicyRule | null {
   const m = method.toUpperCase();
   const segs = splitPath(path);
   for (const rule of COMPILED) {
-    if (methodMatches(rule.methods, m) && matchSegments(rule.segs, segs)) {
-      return typeof rule.permission === "string" ? [rule.permission] : rule.permission;
-    }
+    if (methodMatches(rule.methods, m) && matchSegments(rule.segs, segs)) return rule;
   }
-  return READ_METHODS.has(m) ? ["reports.read"] : ["documents.write"];
+  return null;
 }
 
 // ─── Company resolution ──────────────────────────────────────────────────
