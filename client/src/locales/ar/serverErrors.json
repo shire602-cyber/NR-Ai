@@ -194,6 +194,7 @@
   "serverErrors.CT_RETURN_NOT_FILED": "لم يُقدَّم هذا الإقرار بعد.",
   "serverErrors.CT_RETURN_USE_UNFILE": "لا يمكن إرجاع الإقرار المُقدَّم إلا عبر «وضع علامة غير مُقدَّم»، وهو يتطلب سببًا.",
   "serverErrors.CT_RETURN_NOT_FOUND": "تعذّر العثور على إقرار ضريبة الشركات.",
+  "serverErrors.CT_FUNCTIONAL_CURRENCY_NOT_AED": "ضريبة الشركات مدعومة فقط للشركات التي عملتها الأساسية الدرهم الإماراتي.",
   "serverErrors.CT_RETURN_PERIOD_OVERLAP": "تتداخل هذه الفترة مع إقرار ضريبة شركات آخر. عدّل التواريخ.",
   "serverErrors.CT_TAX_TAG_INVALID": "المعاملة الضريبية غير صالحة لهذا الحساب.",
   "serverErrors.CURRENCY_INVALID": "عملة المستند غير معروفة.",
