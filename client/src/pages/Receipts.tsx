@@ -72,6 +72,7 @@ import {
 } from "@/lib/payment-accounts";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/auth";
@@ -439,6 +440,7 @@ function CompanyReceipts({
 }) {
   const { t, locale } = useTranslation();
   const { confirm, confirmDialog } = useConfirm();
+  const { can: canPostLedger, gate } = useCompanyPermission();
   // Receipt-capture strings for the confidence/duplicate/TRN additions (en + ar).
   const tr = useCallback((en: string, ar: string) => (locale === "ar" ? ar : en), [locale]);
   const accountLabel = (a?: { nameEn: string; nameAr?: string | null }) =>
@@ -774,6 +776,8 @@ function CompanyReceipts({
   );
 
   const handlePostExpense = (receipt: any) => {
+    // Posting needs ledger.post on the server; a disabled control must never open the dialog.
+    if (!canPostLedger("ledger.post")) return;
     setPostingReceipt(receipt);
     setSelectedExpenseAccount("");
     const postable = postablePaymentAccounts(accounts ?? []);
@@ -2754,6 +2758,7 @@ function CompanyReceipts({
                             label={t["pages.receiptsPost"]}
                             icon={CheckCircle2}
                             onClick={() => handlePostExpense(receipt)}
+                            {...gate("ledger.post")}
                             data-testid={`button-post-receipt-${receipt.id}`}
                           />
                         )}

@@ -67,6 +67,7 @@ import {
 } from "../services/ai/usage-meter";
 import { zPositiveFils } from "../../shared/validators/invoices";
 import { createInvoiceDraft } from "./invoices.routes";
+import { idempotencyKeyOf } from "../services/billing/invoice-quota";
 import { todayIso } from "../ledger/normalize";
 import { todayDubai } from "@shared/accounting-date";
 
@@ -805,6 +806,9 @@ router.post(
       .where(inArray(companies.id, companyIds));
 
     const date = todayIso();
+    // T-334: an optional Idempotency-Key makes a retry or double-click return each client's
+    // existing draft (no second draft, no second monthly slot). The key is derived per company.
+    const bulkKey = idempotencyKeyOf(req.headers["idempotency-key"]);
 
     const results: Array<{
       companyId: string;
@@ -812,27 +816,32 @@ router.post(
       success: boolean;
       invoiceId?: string;
       invoiceNumber?: string;
+      replayed?: boolean;
       error?: string;
       code?: string;
     }> = [];
 
     for (const company of targetCompanies) {
       try {
-        const { invoice } = await createInvoiceDraft(company.id, {
-          customerName: company.name,
-          customerTrn: undefined,
-          date,
-          currency: DEFAULT_CURRENCY,
-          lines: [
-            {
-              description: serviceDescription,
-              quantity: 1,
-              unitPrice: amount,
-              vatRate,
-              vatSupplyType: vatRate === 0 ? "zero_rated" : "standard_rated",
-            },
-          ],
-        });
+        const { invoice, replayed } = await createInvoiceDraft(
+          company.id,
+          {
+            customerName: company.name,
+            customerTrn: undefined,
+            date,
+            currency: DEFAULT_CURRENCY,
+            lines: [
+              {
+                description: serviceDescription,
+                quantity: 1,
+                unitPrice: amount,
+                vatRate,
+                vatSupplyType: vatRate === 0 ? "zero_rated" : "standard_rated",
+              },
+            ],
+          },
+          { idempotencyKey: bulkKey ? `bulk:${bulkKey}:${company.id}` : undefined }
+        );
 
         results.push({
           companyId: company.id,
@@ -840,6 +849,7 @@ router.post(
           success: true,
           invoiceId: invoice.id,
           invoiceNumber: invoice.number,
+          replayed,
         });
       } catch (err: unknown) {
         results.push({
