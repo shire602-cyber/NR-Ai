@@ -10,6 +10,7 @@ import { assertUploadSize } from "../http/upload-errors";
 // See docs/EMAIL_INTAKE_PILOT.md.
 
 import crypto from "node:crypto";
+import { sniffFileType, stripImageMetadata } from "./upload-guard";
 
 export type EmailSourceStatus = "active" | "paused";
 
@@ -112,6 +113,22 @@ export function hashAttachment(content: Buffer | string): string {
 }
 
 /**
+ * T-307: the bytes the upload and manual autopilot paths store and hash (inspectUpload sniffs the
+ * type, then strips image metadata; PDFs and other types stay raw). Intake must use the same bytes
+ * so one file has one content_sha256 whichever path it arrives by. A corrupt image that cannot be
+ * stripped keeps its raw bytes (the upload path would reject it) so the message is not lost.
+ */
+export function normaliseAttachmentBytes(buf: Buffer): Buffer {
+  const sniffed = sniffFileType(buf);
+  if (!sniffed || !sniffed.mime.startsWith("image/")) return buf;
+  try {
+    return stripImageMetadata(buf, sniffed.mime);
+  } catch {
+    return buf;
+  }
+}
+
+/**
  * A repeat content hash for the same company is a duplicate even when the
  * file arrives in a different email. `seenHashes` contains the hashes of
  * attachments already stored for that company.
@@ -170,8 +187,9 @@ export function normalizeInboundMessage(
   source: EmailSourceRef
 ): NormalizedIntakeMessage {
   const attachments: NormalizedIntakeAttachment[] = raw.attachments.map((a) => {
-    const buf = Buffer.isBuffer(a.content) ? a.content : Buffer.from(a.content, "base64");
-    assertUploadSize(buf.length);
+    const rawBuf = Buffer.isBuffer(a.content) ? a.content : Buffer.from(a.content, "base64");
+    assertUploadSize(rawBuf.length);
+    const buf = normaliseAttachmentBytes(rawBuf);
     return {
       filename: a.filename,
       mimeType: a.mimeType,
