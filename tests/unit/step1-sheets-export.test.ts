@@ -11,6 +11,11 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+// The export item is gated on settings.company (T-339); give the hook a company and an owner role.
+vi.mock("@/hooks/useDefaultCompany", () => ({
+  useDefaultCompany: () => ({ companyId: "c1", company: { id: "c1", name: "Co" } }),
+}));
+
 let container: HTMLDivElement;
 let root: Root;
 let status: unknown = {};
@@ -63,6 +68,16 @@ async function openExportMenu() {
   ]);
   const i18n = await import("../../client/src/lib/i18n");
   queryClient.clear();
+  const [{ companyAccessQueryKey }, { permissionsForRole }] = await Promise.all([
+    import("../../client/src/lib/auth"),
+    import("../../shared/permissions"),
+  ]);
+  queryClient.setQueryData(companyAccessQueryKey("c1"), {
+    role: "owner",
+    permissions: permissionsForRole("owner"),
+    grantableRoles: [],
+    viaFirmAccess: false,
+  });
   const ctx = new Proxy(
     {
       activeReportWorkspaceTab: "reports",

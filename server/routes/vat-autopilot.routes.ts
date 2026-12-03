@@ -31,7 +31,7 @@ import {
   updatePeriodStatus,
   listDueDates,
   computeDueDate,
-  isValidVat201BoxKey,
+  isAdjustableVat201BoxKey,
   type VatPeriod,
 } from "../services/vat-autopilot.service";
 
@@ -58,7 +58,9 @@ const calculateQuerySchema = z.object({
 const adjustmentBodySchema = z.strictObject({
   companyId: zUuid,
   periodId: zUuid,
-  box: z.string().refine(isValidVat201BoxKey, { message: "Unknown VAT 201 box key" }),
+  box: z
+    .string()
+    .refine(isAdjustableVat201BoxKey, { message: "Unknown or derived VAT 201 box key" }),
   amount: z.number().finite().min(-1e12).max(1e12),
   reason: z.string().min(1).max(2000),
 });
