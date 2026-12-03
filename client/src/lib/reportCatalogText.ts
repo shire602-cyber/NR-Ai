@@ -304,7 +304,11 @@ export function createCatalogText(table: Record<string, string>, locale: Locale)
         rollup ? "labelRollup" : "label",
         row.label
       ),
-      signal: catalogText(table, locale, "metric", row.id, "signal", row.signal),
+      // A variant signal with no per-id key (e.g. "VAT only") falls back to the exact-text overlay.
+      signal: (() => {
+        const keyed = catalogText(table, locale, "metric", row.id, "signal", row.signal);
+        return keyed === row.signal ? cx(row.signal) : keyed;
+      })(),
       ...(labelled.currentLabel ? { currentLabel: cx(labelled.currentLabel) } : {}),
       ...(labelled.previousLabel ? { previousLabel: cx(labelled.previousLabel) } : {}),
     };

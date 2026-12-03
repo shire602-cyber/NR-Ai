@@ -23,9 +23,13 @@ import {
  * currency and no conversion is applied. Until a conversion is built, refuse any company whose
  * base currency is not AED rather than apply the AED bands and 9% rate to foreign-currency fils.
  */
+export function isCtFunctionalCurrencyAed(baseCurrency: string): boolean {
+  return baseCurrency.trim().toUpperCase() === "AED";
+}
+
 export async function assertCtFunctionalCurrencyAed(companyId: string): Promise<void> {
   const base = await loadBaseCurrency(companyId);
-  if (base !== "AED") {
+  if (!isCtFunctionalCurrencyAed(base)) {
     throw new DomainError(
       "CT_FUNCTIONAL_CURRENCY_NOT_AED",
       409,

@@ -1292,6 +1292,7 @@
   "reportCatalog.brief.accountant-advisory-management-brief.dimensionBreakdowns.accountant-cost-center.dimension": "مركز التكلفة",
   "reportCatalog.brief.accountant-advisory-management-brief.dimensionBreakdowns.accountant-payroll.dimension": "تشغيل الرواتب",
   "reportCatalog.brief.accountant-advisory-management-brief.dimensionBreakdowns.accountant-entity.dimension": "الكيان",
+  "reportCatalog.ui.vatOnlySignal": "ضريبة القيمة المضافة فقط",
   "reportCatalog.ui.activityLogReviewed": "تمت مراجعة سجل النشاط",
   "reportCatalog.ui.allPostedActivity": "كل النشاط المرحَّل",
   "reportCatalog.ui.assetRegisterReady": "سجل الأصول جاهز",

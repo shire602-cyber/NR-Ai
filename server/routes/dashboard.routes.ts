@@ -13,6 +13,7 @@ import {
   parseReportDate,
   profitAndLoss,
   readRange,
+  reportCurrencyOf,
   type BsCompareTo,
   type StatementLine,
 } from "../reporting";
@@ -176,6 +177,7 @@ export function registerDashboardRoutes(app: Express) {
       };
       const format = readFormat(req.query.format);
       if (format === "json") return res.json(body);
+      const currency = await reportCurrencyOf(companyId);
       const rows: Record<string, unknown>[] = [];
       const add = (label: string, lines: StatementLine[], total: number) => {
         rows.push({ account: label.toUpperCase() });
@@ -200,7 +202,7 @@ export function registerDashboardRoutes(app: Express) {
           columns: [
             { header: "Code", key: "code", width: 10 },
             { header: "Account", key: "account", width: 36 },
-            { header: "Amount (AED)", key: "amount" },
+            { header: `Amount (${currency})`, key: "amount" },
           ],
           rows,
         },

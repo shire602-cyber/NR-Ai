@@ -64,5 +64,8 @@ describe("buildComparisonRows (R20-09)", () => {
     expect(notAed.some((r) => r.id === "corporate-tax-payable")).toBe(false);
     expect(row(notAed, "total-tax-exposure")).toMatchObject({ current: 250, previous: 180 });
     expect(row(base, "total-tax-exposure").current).toBe(550);
+    // T-377: the signal says VAT only when CT is excluded, and VAT plus corporate tax otherwise.
+    expect(row(notAed, "total-tax-exposure").signal).toBe("VAT only");
+    expect(row(base, "total-tax-exposure").signal).toBe("VAT plus corporate tax");
   });
 });

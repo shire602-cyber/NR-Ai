@@ -15,6 +15,7 @@ export const REPORT_UI_TEXT: Record<string, string> = {
   allPostedActivity: "All posted activity",
   assetRegisterReady: "Asset register ready",
   auditTrail: "Audit trail",
+  vatOnlySignal: "VAT only",
   automationExceptionsReviewed: "Automation exceptions reviewed",
   billPayTiming: "Bill pay timing",
   budgetAndCashAlerts: "Budget and cash alerts",
