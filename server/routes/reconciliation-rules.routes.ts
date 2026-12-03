@@ -9,6 +9,7 @@ import { DomainError } from "../errors";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
 import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
+import { actorFromRequest, assertCompanyPermission } from "../services/approval-rules.service";
 import { createLogger } from "../config/logger";
 import {
   reconciliationRuleCreateBody,
@@ -89,6 +90,7 @@ export function registerReconciliationRuleRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     requireFeature("bankImport"),
+    requirePermission("ledger.post"),
     strictBody(reconciliationRuleCreateBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
@@ -124,6 +126,9 @@ export function registerReconciliationRuleRoutes(app: Express) {
     strictBody(reconciliationRuleUpdateBody),
     asyncHandler(async (req: Request, res: Response) => {
       const existing = await ownedRule(req, req.params.id);
+      // A rule posts journals unattended: editing one needs ledger.post even when the central
+      // policy runs in report/off mode.
+      await assertCompanyPermission(actorFromRequest(req), existing.companyId, ["ledger.post"]);
       const body = parsedBody<ReconciliationRuleUpdateBody>(req);
       if (body.accountId) await assertRuleAccount(existing.companyId, body.accountId);
       // A regex value is validated against the effective type.
@@ -157,6 +162,7 @@ export function registerReconciliationRuleRoutes(app: Express) {
     requireFeature("bankImport"),
     asyncHandler(async (req: Request, res: Response) => {
       const existing = await ownedRule(req, req.params.id);
+      await assertCompanyPermission(actorFromRequest(req), existing.companyId, ["ledger.post"]);
       await storage.deleteReconciliationRule(existing.id);
       res.json({ message: "Reconciliation rule deleted" });
     })
