@@ -42,6 +42,8 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { queryReadState } from "@/lib/queryReadState";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
+import { formatMoneyText } from "@/lib/format-money";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { displayTaskTitle } from "./task-title";
 
 type Dict = Record<string, string>;
@@ -71,6 +73,14 @@ interface WipRow {
   wipValue: string;
   billedAmount: string;
   realisationRate: number | null;
+}
+interface ServiceInvoiceRow {
+  id: string;
+  companyId: string;
+  invoiceNumber: string;
+  dueDate: string;
+  total: number;
+  status: string;
 }
 interface LetterRow {
   id: string;
@@ -108,6 +118,13 @@ const TASK_STATUS_KEYS: Dict = {
   done: "firm.statusDone",
   cancelled: "firm.statusCancelled",
 };
+const SERVICE_INVOICE_STATUS_KEYS: Dict = {
+  draft: "firm.invoiceStatusDraft",
+  sent: "firm.invoiceStatusSent",
+  paid: "firm.invoiceStatusPaid",
+  overdue: "firm.invoiceStatusOverdue",
+  void: "firm.invoiceStatusVoid",
+};
 const LINK_STATUS_KEYS: Dict = {
   invited: "firm.linkInvited",
   active: "firm.linkActive",
@@ -116,6 +133,12 @@ const LINK_STATUS_KEYS: Dict = {
 };
 
 const today = () => uaeToday();
+
+// Analytics keys are full paths ("/api/firm/analytics/revenue"), so match by prefix.
+const invalidateFirmAnalytics = () =>
+  queryClient.invalidateQueries({
+    predicate: (q) => String(q.queryKey[0] ?? "").startsWith("/api/firm/analytics"),
+  });
 
 function ClientPicker({
   clients,
@@ -280,8 +303,165 @@ function TasksTab({ t, canWrite, locale }: { t: Dict; canWrite: boolean; locale:
   );
 }
 
-function TimeTab({ t, clients, canWrite }: { t: Dict; clients: FirmClient[]; canWrite: boolean }) {
+function ServiceInvoicesCard({
+  t,
+  clients,
+  canBill,
+  locale,
+  created,
+}: {
+  t: Dict;
+  clients: FirmClient[];
+  canBill: boolean;
+  locale: string;
+  created: { ids: string[]; numbers: string[] };
+}) {
   const notify = useNotify(t);
+  const { confirm, confirmDialog } = useConfirm();
+  const query = useQuery<{ invoices: ServiceInvoiceRow[] }>({
+    queryKey: ["/api/firm/service-invoices"],
+  });
+  const names = new Map(clients.map((c) => [c.id, c.name]));
+  const invoices = query.data?.invoices ?? [];
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/firm/service-invoices"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/firm/wip"] });
+    invalidateFirmAnalytics();
+  };
+  const act = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: "send" | "mark-paid" | "void" }) =>
+      apiRequest("POST", `/api/firm/service-invoices/${id}/${action}`, {}),
+    onSuccess: (_res, { action }) => {
+      notify.ok(
+        t[
+          action === "send"
+            ? "firm.invoiceSent"
+            : action === "mark-paid"
+              ? "firm.invoicePaid"
+              : "firm.invoiceVoided"
+        ]
+      );
+      refresh();
+    },
+    onError: notify.fail,
+  });
+  const voidInvoice = async (inv: ServiceInvoiceRow) => {
+    const ok = await confirm({
+      title: t["firm.voidInvoiceTitle"],
+      description: formatMessage(t["firm.voidInvoiceConfirm"], { number: inv.invoiceNumber }),
+      confirmLabel: t["firm.voidInvoice"],
+    });
+    if (ok) act.mutate({ id: inv.id, action: "void" });
+  };
+  return (
+    <Card data-testid="service-invoices">
+      <CardHeader>
+        <CardTitle>{t["firm.serviceInvoices"]}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {created.numbers.length > 0 && (
+          <p role="status" className="mb-3 text-sm" data-testid="service-invoices-created">
+            {formatMessage(t["firm.invoicesCreatedNotice"], {
+              numbers: created.numbers.join(", "),
+            })}
+          </p>
+        )}
+        <WorkspaceRead query={query} section="service-invoices">
+          {invoices.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t["firm.noServiceInvoices"]}</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t["firm.invoiceNumber"]}</TableHead>
+                  <TableHead>{t["firm.client"]}</TableHead>
+                  <TableHead>{t["firm.invoiceTotal"]}</TableHead>
+                  <TableHead>{t["firm.invoiceStatus"]}</TableHead>
+                  <TableHead>{t["firm.invoiceDue"]}</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {invoices.map((inv) => (
+                  <TableRow
+                    key={inv.id}
+                    data-testid={`service-invoice-${inv.id}`}
+                    data-highlight={created.ids.includes(inv.id) ? "true" : undefined}
+                    className={created.ids.includes(inv.id) ? "bg-primary/10" : undefined}
+                  >
+                    <TableCell>{inv.invoiceNumber}</TableCell>
+                    <TableCell>{names.get(inv.companyId) ?? "—"}</TableCell>
+                    <TableCell>
+                      {formatMoneyText(inv.total, "AED", locale as "en" | "ar")}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline">
+                        {t[SERVICE_INVOICE_STATUS_KEYS[inv.status] ?? ""] ?? inv.status}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>{formatDate(inv.dueDate, locale)}</TableCell>
+                    <TableCell className="space-x-2 rtl:space-x-reverse">
+                      {canBill && inv.status === "draft" && (
+                        <Button
+                          size="sm"
+                          onClick={() => act.mutate({ id: inv.id, action: "send" })}
+                          disabled={act.isPending}
+                        >
+                          {t["firm.sendInvoice"]}
+                        </Button>
+                      )}
+                      {canBill && inv.status === "sent" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => act.mutate({ id: inv.id, action: "mark-paid" })}
+                          disabled={act.isPending}
+                        >
+                          {t["firm.markInvoicePaid"]}
+                        </Button>
+                      )}
+                      {canBill && (inv.status === "draft" || inv.status === "sent") && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void voidInvoice(inv)}
+                          disabled={act.isPending}
+                        >
+                          {t["firm.voidInvoice"]}
+                        </Button>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </WorkspaceRead>
+      </CardContent>
+      {confirmDialog}
+    </Card>
+  );
+}
+
+function TimeTab({
+  t,
+  clients,
+  canWrite,
+  canBill,
+  locale,
+}: {
+  t: Dict;
+  clients: FirmClient[];
+  canWrite: boolean;
+  canBill: boolean;
+  locale: string;
+}) {
+  const notify = useNotify(t);
+  // Invoices created by the last bill-WIP or recurring run: highlighted in the list below.
+  const [created, setCreated] = useState<{ ids: string[]; numbers: string[] }>({
+    ids: [],
+    numbers: [],
+  });
   const [companyId, setCompanyId] = useState("");
   const [entryDate, setEntryDate] = useState(today());
   const [minutes, setMinutes] = useState("60");
@@ -290,7 +470,11 @@ function TimeTab({ t, clients, canWrite }: { t: Dict; clients: FirmClient[]; can
   const query = useQuery<{ clients: WipRow[] }>({
     queryKey: ["/api/firm/wip"],
   });
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["/api/firm/wip"] });
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/firm/wip"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/firm/service-invoices"] });
+    invalidateFirmAnalytics();
+  };
   const log = useMutation({
     mutationFn: () =>
       apiRequest("POST", "/api/firm/time-entries", {
@@ -308,16 +492,26 @@ function TimeTab({ t, clients, canWrite }: { t: Dict; clients: FirmClient[]; can
   });
   const bill = useMutation({
     mutationFn: (id: string) => apiRequest("POST", `/api/firm/clients/${id}/bill-wip`, {}),
-    onSuccess: () => {
+    onSuccess: (res: { invoice?: { id: string; invoiceNumber: string } }) => {
       notify.ok(t["firm.wipBilled"]);
+      if (res?.invoice) {
+        setCreated({ ids: [res.invoice.id], numbers: [res.invoice.invoiceNumber] });
+      }
       refresh();
     },
     onError: notify.fail,
   });
   const recurring = useMutation({
     mutationFn: () => apiRequest("POST", "/api/firm/billing/run-recurring", {}),
-    onSuccess: (res: { created: number }) =>
-      notify.ok(formatMessage(t["firm.recurringBilled"], { count: res.created })),
+    onSuccess: (res: {
+      created: number;
+      invoices?: Array<{ id: string; invoiceNumber: string }>;
+    }) => {
+      notify.ok(formatMessage(t["firm.recurringBilled"], { count: res.created }));
+      const made = res.invoices ?? [];
+      setCreated({ ids: made.map((i) => i.id), numbers: made.map((i) => i.invoiceNumber) });
+      refresh();
+    },
     onError: notify.fail,
   });
   const rows = query.data?.clients ?? [];
@@ -418,6 +612,13 @@ function TimeTab({ t, clients, canWrite }: { t: Dict; clients: FirmClient[]; can
           </WorkspaceRead>
         </CardContent>
       </Card>
+      <ServiceInvoicesCard
+        t={t}
+        clients={clients}
+        canBill={canBill}
+        locale={locale}
+        created={created}
+      />
     </div>
   );
 }
@@ -799,6 +1000,7 @@ export default function PracticeWorkspace() {
   const { can } = useFirmPermissions();
   const canWrite = (membership?.permissions ?? []).some((p) => !p.endsWith(".read"));
   const canLink = can(FIRM_UI_PERMISSIONS.linkClient);
+  const canBill = can(FIRM_UI_PERMISSIONS.manageBilling);
   return (
     <div className="space-y-6">
       <PageHeader
@@ -829,7 +1031,13 @@ export default function PracticeWorkspace() {
           <TasksTab t={dict} canWrite={canWrite} locale={locale} />
         </TabsContent>
         <TabsContent value="time">
-          <TimeTab t={dict} clients={clients} canWrite={canWrite} />
+          <TimeTab
+            t={dict}
+            clients={clients}
+            canWrite={canWrite}
+            canBill={canBill}
+            locale={locale}
+          />
         </TabsContent>
         <TabsContent value="letters">
           <LettersTab t={dict} clients={clients} canWrite={canWrite} />

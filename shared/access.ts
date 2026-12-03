@@ -55,6 +55,7 @@ export const FIRM_UI_PERMISSIONS = {
   createClient: "firm.clients.create",
   linkClient: "firm.clients.link",
   manageStaff: "firm.staff.manage",
+  manageBilling: "firm.billing.manage",
 } as const satisfies Record<string, FirmPermission>;
 
 /** Role → permissions. A permission a role does not list is denied. */
