@@ -82,6 +82,11 @@ const bulkRemindSchema = z.object({
 
 // ─── Route registration ───────────────────────────────────────────────────────
 
+/** Escape LIKE wildcards so an id is matched literally. */
+function escapeLike(v: string): string {
+  return v.replace(/[%_\\]/g, (c) => "\\" + c);
+}
+
 export function registerFirmCommsRoutes(app: Express): void {
   const router = Router();
 
@@ -323,7 +328,7 @@ export function registerFirmCommsRoutes(app: Express): void {
             and(
               eq(clientCommunications.companyId, validated.companyId),
               eq(clientCommunications.channel, "email"),
-              sql`${clientCommunications.metadata}::jsonb ->> 'outboxId' = ${result.id ?? ""}`
+              sql`${clientCommunications.metadata} LIKE ${`%"outboxId":"${escapeLike(result.id ?? "")}"%`}`
             )
           )
           .limit(1);

@@ -1,5 +1,5 @@
 import { T } from "@/components/layout/T";
-import { commsSendOutcome } from "./commsSendOutcome";
+import { commsSendOutcome, queuedBodyKey } from "./commsSendOutcome";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -384,7 +384,7 @@ function ComposeTab() {
         toast({ title: t["firmComms.messageSent"] });
       } else if (outcome === "queued") {
         // The outbox holds the mail and will deliver it; resending would only duplicate it.
-        toast({ title: t["firmComms.queuedForDelivery"], description: res.note });
+        toast({ title: t["firmComms.queuedForDelivery"], description: t[queuedBodyKey(res)] });
       } else {
         toast({
           title: translateNow("toasts.loggedNotSent"),
