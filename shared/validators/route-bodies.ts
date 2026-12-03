@@ -77,10 +77,16 @@ export const receiptCheckSimilarBody = z
   .strict();
 /** POST /api/integrations/whatsapp/log-message */
 export const whatsappLogMessageBody = z
-  .object({ to: zText(40, { min: 1 }), message: zText(10_000, { min: 1 }) })
+  .object({
+    to: zText(40, { min: 1 }),
+    message: zText(10_000, { min: 1 }),
+    companyId: z.string().uuid().optional(),
+  })
   .strict();
 /** PUT /api/integrations/whatsapp/rules */
-export const whatsappRulesBody = z.object({ rules: rows(500) }).strict();
+export const whatsappRulesBody = z
+  .object({ rules: rows(500), companyId: z.string().uuid().optional() })
+  .strict();
 /** Chase-request generation (firm email intake). */
 export const chaseRequestsBody = z
   .object({
