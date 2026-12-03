@@ -279,8 +279,11 @@ describe("report-render model helpers", () => {
   it("formats note dates and money through the shared formatters (B12)", () => {
     expect(formatIsoDateAr("2026-11-18")).toBe("18 نوفمبر 2026");
     expect(bilingualDate("2026-11-17")).toEqual({ en: "17 Nov 2026", ar: "17 نوفمبر 2026" });
-    expect(bilingualMoney(381160.85)).toEqual({ en: "AED 381,160.85", ar: "381,160.85 درهم" });
-    expect(bilingualMoney(-3.5).en).toBe("-AED 3.50");
+    expect(bilingualMoney(381160.85, "AED")).toEqual({
+      en: "AED 381,160.85",
+      ar: "381,160.85 درهم",
+    });
+    expect(bilingualMoney(-3.5, "AED").en).toBe("-AED 3.50");
     expect(bilingualMoney(10, "USD")).toEqual({ en: "USD 10.00", ar: "10.00 USD" });
   });
 

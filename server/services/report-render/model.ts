@@ -4,7 +4,7 @@
  * A statement builder (statements.ts) turns a server/reporting result into a
  * RenderedReport; pdf.ts and xlsx.ts only lay that model out. Figures are never
  * recomputed here: every number comes from server/reporting (integer fils summed in
- * SQL, converted to AED once) or the VAT engine.
+ * SQL, converted to the base currency once) or the VAT engine.
  */
 
 import { formatMoneyAmount } from "../../utils/money-format";
@@ -145,7 +145,7 @@ export function bilingualDate(iso: string): Bilingual {
  * (server/utils/money-format.ts): { en: "AED 4,500.00", ar: "4,500.00 درهم" }.
  * Table cells keep formatAmount; this is only for amounts written into sentences.
  */
-export function bilingualMoney(amount: number, currency = "AED"): Bilingual {
+export function bilingualMoney(amount: number, currency: string): Bilingual {
   const code = currency.toUpperCase();
   return {
     en: formatMoneyAmount(amount, code),

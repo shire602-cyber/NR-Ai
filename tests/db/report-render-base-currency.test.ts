@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import { postJournalEntry, useHarness, type Tenant } from "./harness";
 import { pdfToText } from "../unit/pdf-test-helpers";
 
+const flat = (s: string) => s.replace(/\s+/g, " ");
+
 const h = useHarness();
 const PERIOD = "from=2026-05-01&to=2026-06-30";
 
@@ -35,7 +37,10 @@ async function rendered(t: Tenant, kind: string) {
   );
   expect(r.status, r.text).toBe(200);
   return r.body as {
-    tables: { columns: { header: { en: string; ar: string } }[] }[];
+    tables: {
+      columns: { header: { en: string; ar: string } }[];
+      rows: { cells: Record<string, string | number | null> }[];
+    }[];
     notes: { en: string; ar: string }[];
   };
 }
@@ -46,6 +51,13 @@ const headersAndNotes = (r: Awaited<ReturnType<typeof rendered>>) =>
 describe("T-364 report render base currency", () => {
   it("a USD-base company gets USD headers; no AED or درهم outside the VAT/CT exceptions", async () => {
     const t = await h.createTenant({ name: "UsdRender", companyColumns: { base_currency: "USD" } });
+    const rate = await t.as.post(`/api/companies/${t.company.id}/exchange-rates`, {
+      fromCurrency: "USD",
+      toCurrency: "AED",
+      rate: 3.6725,
+      effectiveDate: "2026-01-01",
+    });
+    expect(rate.status, rate.text).toBe(201);
     await seed(t);
 
     const tb = await rendered(t, "trial-balance");
@@ -62,9 +74,18 @@ describe("T-364 report render base currency", () => {
       en: "Open (USD)",
       ar: "المتبقي (USD)",
     });
-    // The corporate-tax estimate note keeps its statutory AED threshold; headers carry no AED.
-    expect(JSON.stringify(exec.tables.map((tb) => tb.columns))).not.toMatch(/AED|درهم/);
-    expect(exec.notes.some((n) => n.en.includes("AED 375,000"))).toBe(true);
+    // Box 14 is computed in AED: its row says so; the CT estimate is unavailable (null).
+    const rows = exec.tables[0].rows.map((r) => r.cells);
+    const box14 = rows.find((r) => String(r.item).includes("Box 14"))!;
+    expect(box14.item).toBe("VAT payable this period (Box 14, AED)");
+    expect(box14.value).not.toBeNull();
+    expect(box14.value).not.toBe(0);
+    const ctRow = rows.find((r) => String(r.item).startsWith("Corporate tax estimate"))!;
+    expect(ctRow.value).toBeNull();
+    expect(exec.notes.map((n) => n.en)).toContain(
+      "Corporate tax estimate is unavailable for a non-AED functional currency."
+    );
+    expect(exec.notes.some((n) => n.en.includes("AED 375,000"))).toBe(false);
 
     // VAT 201 boxes stay AED.
     const vat = await rendered(t, "vat-summary");
@@ -81,7 +102,7 @@ describe("T-364 report render base currency", () => {
       period: { from: "2026-05-01", to: "2026-06-30" },
       format: "pdf",
     });
-    const text = await pdfToText(pdf.content);
+    const text = flat(await pdfToText(pdf.content));
     expect(text).toContain("Amount (USD)");
     expect(text).not.toContain("AED");
   });
@@ -97,6 +118,11 @@ describe("T-364 report render base currency", () => {
     });
     const exec = await rendered(t, "executive-summary");
     expect(exec.tables[0].columns[1].header).toEqual({ en: "AED", ar: "درهم" });
+    const aedRows = exec.tables[0].rows.map((r) => r.cells);
+    expect(aedRows.some((r) => r.item === "VAT payable this period (Box 14)")).toBe(true);
+    expect(
+      aedRows.find((r) => String(r.item).startsWith("Corporate tax estimate"))!.value
+    ).not.toBeNull();
     expect(exec.tables[1].columns.at(-1)!.header).toEqual({
       en: "Open (AED)",
       ar: "المتبقي (درهم)",

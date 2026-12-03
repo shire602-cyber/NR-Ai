@@ -1050,6 +1050,7 @@ export async function renderExecutiveSummary(
   const kv = (text: Bilingual, value: number | null): RenderRow => ({
     cells: { item: loc === "ar" ? text.ar : text.en, value },
   });
+  const isAed = company.currency.toUpperCase() === "AED";
   return {
     id: "executive-summary",
     title: STATEMENT_TITLES["executive-summary"],
@@ -1073,19 +1074,26 @@ export async function renderExecutiveSummary(
           kv({ en: "Receivables (total)", ar: "الذمم المدينة (الإجمالي)" }, s.receivables),
           kv({ en: "Payables (overdue)", ar: "الذمم الدائنة (المتأخرة)" }, s.overduePayables),
           kv({ en: "Payables (total)", ar: "الذمم الدائنة (الإجمالي)" }, s.payables),
+          // Box 14 is filed and computed in AED (boxesToAed), so a non-AED company's row says so.
           kv(
-            {
-              en: "VAT payable this period (Box 14)",
-              ar: "ضريبة القيمة المضافة المستحقة (المربع 14)",
-            },
+            isAed
+              ? {
+                  en: "VAT payable this period (Box 14)",
+                  ar: "ضريبة القيمة المضافة المستحقة (المربع 14)",
+                }
+              : {
+                  en: "VAT payable this period (Box 14, AED)",
+                  ar: "ضريبة القيمة المضافة المستحقة (المربع 14، درهم)",
+                },
             s.vatPayable
           ),
+          // The CT band is AED 375,000; no AED profit is computed here, so a non-AED company gets no figure.
           kv(
             {
               en: "Corporate tax estimate (fiscal year to date)",
               ar: "تقدير ضريبة الشركات (منذ بداية السنة المالية)",
             },
-            s.corporateTaxEstimate
+            isAed ? s.corporateTaxEstimate : null
           ),
         ],
       },
@@ -1110,10 +1118,15 @@ export async function renderExecutiveSummary(
       },
     ],
     notes: [
-      {
-        en: "Corporate tax is an estimate at 9% above AED 375,000 before adjustments and reliefs; it is not a filed liability.",
-        ar: "ضريبة الشركات تقدير بنسبة 9% فوق 375,000 درهم قبل التعديلات والإعفاءات؛ وليست التزامًا مقدّمًا.",
-      },
+      isAed
+        ? {
+            en: "Corporate tax is an estimate at 9% above AED 375,000 before adjustments and reliefs; it is not a filed liability.",
+            ar: "ضريبة الشركات تقدير بنسبة 9% فوق 375,000 درهم قبل التعديلات والإعفاءات؛ وليست التزامًا مقدّمًا.",
+          }
+        : {
+            en: "Corporate tax estimate is unavailable for a non-AED functional currency.",
+            ar: "تقدير ضريبة الشركات غير متاح للشركات التي عملتها الوظيفية ليست الدرهم.",
+          },
       ...(s.vatPayable === null
         ? [
             {
