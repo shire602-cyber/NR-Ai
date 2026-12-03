@@ -73,6 +73,7 @@
   "serverErrors.BAD_REQUEST": "تعذّر فهم الطلب. أعد تحميل الصفحة وحاول مرة أخرى.",
   "serverErrors.BANK_RETAINED_PAYMENT_REVIEW_REQUIRED": "يوجد دفعة مُبقاة لهذه الحركة البنكية. راجع ارتباطات الدفعة والقيد المحاسبي قبل مطابقتها مجددًا.",
   "serverErrors.BANK_MATCH_REVIEW_REQUIRED": "راجع ارتباطات المطابقة البنكية قبل إلغاء مطابقة هذه المعاملة.",
+  "serverErrors.BANK_MATCH_CURRENCY_MISMATCH": "عملة هذا الحساب البنكي لا تطابق عملة المستند. طابق الحركة مع مستند بعملة الحساب البنكي أو بعملة الأساس.",
   "serverErrors.BANK_ACCOUNT_MISSING": "حساب بنكي مطلوب لهذه الخطوة غير موجود. أضفه من صفحة البنوك ثم حاول مرة أخرى.",
   "serverErrors.BANK_ACCOUNT_NOT_FOUND": "تعذّر العثور على الحساب البنكي.",
   "serverErrors.BANK_ACCOUNT_NOT_LINKED": "ليس لهذا الحساب البنكي حساب في الدليل. اربط حسابًا من صفحة البنوك أولًا.",
