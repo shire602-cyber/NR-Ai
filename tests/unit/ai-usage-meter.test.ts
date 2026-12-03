@@ -471,12 +471,17 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     expect(res.choices[0].message.content).toContain("100123456700003");
   });
 
-  async function streamRedacted(deltas: string[]): Promise<string[]> {
+  const streamEvents: UsageEvent[] = [];
+  async function streamRedacted(deltas: string[], finish = true): Promise<string[]> {
     vi.stubEnv("AI_REDACT_PII", "true");
-    setUsageStore(memoryStore({}).store);
+    const mem = memoryStore({});
+    streamEvents.length = 0;
+    streamEvents.push(...mem.events);
+    setUsageStore({ ...mem.store, insert: async (e) => void streamEvents.push(e) });
     async function* stream() {
       for (const d of deltas) yield { choices: [{ delta: { content: d } }] };
-      yield { choices: [{ delta: {}, finish_reason: "stop" }] };
+      if (finish) yield { choices: [{ delta: {}, finish_reason: "stop" }] };
+      else yield { choices: [], usage: { prompt_tokens: 20, completion_tokens: 7 } };
     }
     const create = vi.fn(async () => stream());
     const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
@@ -503,6 +508,13 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
   it("T-292 an unmatched [ that never closes is still emitted at the end", async () => {
     const out = await streamRedacted(["see item [TRN_", "and then [NA"]);
     expect(out.join("")).toBe("see item [TRN_and then [NA");
+  });
+
+  it("T-292 a stream that ends with no finish chunk still flushes the tail and records usage", async () => {
+    const out = await streamRedacted(["TRN [TRN_1] and [NA"], false);
+    expect(out.join("")).toBe("TRN 100123456700003 and [NA");
+    expect(streamEvents).toHaveLength(1);
+    expect(streamEvents[0]).toMatchObject({ inputTokens: 20, outputTokens: 7 });
   });
 
   it("R05-25 user strings are wrapped in a data block that cannot be closed from inside", () => {

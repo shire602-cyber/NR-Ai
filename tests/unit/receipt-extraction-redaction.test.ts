@@ -57,6 +57,30 @@ describe("T-292 receipt extraction restores every redacted field", () => {
     expect(out.issues.map((i) => i.code)).not.toContain("TRN_INVALID");
   });
 
+  it("re-masks retry feedback so a restored real value never reaches the provider", async () => {
+    const prompts: string[] = [];
+    const { client } = fakeAnthropic((prompt) => {
+      prompts.push(prompt);
+      return {
+        merchant: "Acme Trading",
+        // First answer echoes the masked date; later answers are valid.
+        date: prompts.length === 1 ? "[PHONE_1]" : "2026-11-29",
+        total: 105,
+        currency: "AED",
+        lineItems: [],
+      };
+    });
+    await extractReceipt({
+      clients: { anthropic: client, openai: null },
+      input: { kind: "text", text: "Acme Trading\nDate 29-11-2026\nTotal 105.00 AED" },
+      ctx: { companyId: COMPANY, task: "ocr" },
+      env: { AI_REDACT_PII: "true" },
+    });
+    expect(prompts.length).toBeGreaterThan(1);
+    expect(prompts[1]).toContain("CORRECTION NEEDED");
+    for (const p of prompts) expect(p).not.toContain("29-11-2026");
+  });
+
   it("leaves the result untouched when redaction is off", async () => {
     const { client } = fakeAnthropic(() => ({
       merchant: "Acme Trading",

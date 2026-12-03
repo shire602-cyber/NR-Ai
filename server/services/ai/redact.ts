@@ -89,7 +89,9 @@ export function restoreDeep<T>(value: T, redactor: Pick<Redactor, "restore">): T
 export function placeholderTailLength(text: string): number {
   const idx = text.lastIndexOf("[");
   if (idx < 0) return 0;
-  return /^\[[A-Z]*(?:_\d*)?$/.test(text.slice(idx)) ? text.length - idx : 0;
+  const tail = text.slice(idx);
+  // Longest real placeholder is "[PHONE_1234]" (12 chars); cap so stray text is never held long.
+  return tail.length <= 16 && /^\[[A-Z]*(?:_\d*)?$/.test(tail) ? tail.length : 0;
 }
 
 function isTextPart(part: unknown): part is { type: "text"; text: string } {

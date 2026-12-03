@@ -256,7 +256,8 @@ export async function extractReceipt(args: {
       schema: receiptExtractionSchema,
       call: (feedback) => {
         signal?.throwIfAborted();
-        return call(feedback);
+        // Feedback is built from restored values: re-mask it so no real value reaches the provider.
+        return call(feedback && redactor ? redactor.redact(feedback) : feedback);
       },
       // Check the real (restored) values, not the placeholders the model saw.
       sanity: (d) =>

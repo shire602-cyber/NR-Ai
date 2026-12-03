@@ -693,6 +693,7 @@ async function* meterStream(
   let outputChars = 0;
   let usage: { prompt_tokens?: number; completion_tokens?: number } | null = null;
   // Raw (unrestored) text held back because it may be the start of a placeholder split across chunks.
+  // If the upstream stream throws mid-stream, the held tail is dropped (the error propagates).
   let held = "";
   let lastContentChunk: ChatCompletionChunk | null = null;
   try {
