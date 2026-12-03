@@ -456,6 +456,39 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     expect(r.restore(masked)).toContain("100123456700003");
   });
 
+  it.each([
+    "+971 50 123 4567",
+    "00971501234567",
+    "050-123-4567",
+    "0501234567",
+    "04 123 4567",
+    "+44 20 7946 0958",
+  ])("T-301 masks the phone number %s", (phone) => {
+    const r = createRedactor();
+    const masked = r.redact(`Call ${phone} today`);
+    expect(masked).toBe("Call [PHONE_1] today");
+    expect(r.restore(masked)).toBe(`Call ${phone} today`);
+  });
+
+  it.each([
+    "2026-03-31",
+    "31/03/2026",
+    "31-03-2026",
+    "31.03.2026",
+    "12,345.67",
+    "1234567.89",
+    "from 2026-03-31 2026-04-01 to",
+  ])("T-301 leaves the date or amount %s visible", (value) => {
+    const r = createRedactor();
+    expect(r.redact(`Due ${value} ok`)).toBe(`Due ${value} ok`);
+    expect(r.count).toBe(0);
+  });
+
+  it("T-301 still treats a TRN as a TRN, not a phone", () => {
+    const r = createRedactor();
+    expect(r.redact("TRN 100123456700003")).toBe("TRN [TRN_1]");
+  });
+
   it("R17-26 AI_REDACT_PII=true masks prompts before they reach the provider", async () => {
     vi.stubEnv("AI_REDACT_PII", "true");
     expect(isRedactionEnabled()).toBe(true);

@@ -6,7 +6,11 @@
 const TRN_RE = /\b100[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b|\b\d{15}\b/g;
 const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/g;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
-const PHONE_RE = /(?<![\w.])\+?\d[\d\s().-]{8,16}\d(?![\w.])/g;
+// Phone-like digit runs, minus things that only look like one in accounting text: ISO dates
+// (2026-03-31), day-first dates (31-03-2026, 31.03.2026) and plain decimal amounts (1234567.89).
+// The lookbehind keeps a run that starts inside a longer number (the tail of a date range) out.
+const PHONE_RE =
+  /(?<![\w.])(?<!\d[-./])\+?(?!\d{4}-\d{2}-\d{2}(?!\d)|\d{1,2}[.-]\d{1,2}[.-]\d{4}(?!\d)|\d+\.\d{1,4}(?![\d.]))\d[\d\s().-]{8,16}\d(?![\w.])/g;
 
 export function isRedactionEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env.AI_REDACT_PII === "true";
