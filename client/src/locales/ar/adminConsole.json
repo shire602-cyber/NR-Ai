@@ -127,6 +127,7 @@
   "activityLog.action.auth.logout_all": "تسجيل الخروج من جميع الجلسات",
   "activityLog.action.auth.mfa_challenge_failed": "فشل التحقق بخطوتين",
   "activityLog.action.auth.password_change": "تم تغيير كلمة المرور",
+  "activityLog.action.auth.password_change_failed": "فشل تغيير كلمة المرور (كلمة المرور الحالية غير صحيحة)",
   "activityLog.action.auth.password_reset": "أُعيد تعيين كلمة المرور",
   "activityLog.action.auth.password_reset_requested": "طُلب إعادة تعيين كلمة المرور",
   "activityLog.action.auth.register": "تسجيل مستخدم جديد",
@@ -339,6 +340,7 @@
   "activityLog.action.bill.inbound.vendor_credit": "استلام إشعار دائن من مورّد عبر البريد",
   "activityLog.action.bill.payment.void": "إلغاء دفعة فاتورة مورّد",
   "activityLog.action.chase.bulk_sent": "إرسال رسائل متابعة جماعية",
+  "activityLog.action.chase.bulk_queued": "وضع رسائل متابعة جماعية في الطابور",
   "activityLog.action.chase.sent": "إرسال رسالة متابعة",
   "activityLog.action.close.settings_update": "تحديث إعدادات الإقفال",
   "activityLog.action.close.step_sign_off": "اعتماد خطوة إقفال",
@@ -875,5 +877,6 @@
   "activityLog.action.practice_quote_decline": "تم رفض عرض سعر المكتب",
   "activityLog.entity.firm_staff_access_request": "طلب وصول موظف المكتب",
   "activityLog.entity.firm_member_invitation": "دعوة عضو المكتب",
-  "activityLog.entity.practice_quote_request": "طلب عرض سعر المكتب"
+  "activityLog.entity.practice_quote_request": "طلب عرض سعر المكتب",
+  "adminDocuments.deleteConfirm": "هل أنت متأكد من حذف هذا المستند؟"
 }

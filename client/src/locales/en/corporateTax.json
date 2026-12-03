@@ -65,6 +65,7 @@
   "corporateTax.fileDialogHint": "Ticked does not submit to the FTA. Upload the return in EmaraTax first, then enter the reference EmaraTax gave you. A filed return can no longer be edited.",
   "corporateTax.filingReference": "EmaraTax filing reference",
   "corporateTax.filedOn": "Date filed",
+  "corporateTax.fileNotYet": "Available once the tax period has ended.",
   "corporateTax.fileDialogProvision": "The corporate tax provision will be posted to the ledger on the period end date.",
   "corporateTax.periodLockedProvision": "The period end is in a closed (soft-locked) period. Posting the provision there needs an audited reason.",
   "corporateTax.lockOverrideReason": "Reason for posting into the closed period",

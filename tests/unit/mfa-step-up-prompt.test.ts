@@ -156,6 +156,14 @@ describe("T-250 MFA step-up prompt", () => {
     expect(sensitiveCalls).toBe(1);
   });
 
+  it("T-254e: with no prompter registered fetchWithStepUp returns the original 403", async () => {
+    const res = await fetchWithStepUp(() => fetch("/api/backups/b1/download"));
+    expect(res).not.toBeNull();
+    expect(res!.status).toBe(403);
+    expect((await res!.json()).code).toBe("MFA_STEP_UP_REQUIRED");
+    expect(sensitiveCalls).toBe(1);
+  });
+
   it("shares one dialog and one verification between concurrent requests", async () => {
     await mount();
     const a = apiRequest("POST", "/api/sensitive-a", {});

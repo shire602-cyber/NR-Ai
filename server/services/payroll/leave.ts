@@ -263,8 +263,8 @@ export async function leaveBalances(
   });
   // Days of a request that fall in calendar year y (a request spanning New Year is
   // prorated, so its days are counted once across the two years).
-  // `from` (tracked types in the tracking-start year) drops days before the tracking date,
-  // matching accrual, which starts there.
+  // `from` (tracked types, for the tracking-start year and any earlier year) drops days before
+  // the tracking date, matching accrual, which starts there; for an earlier year nothing counts.
   const daysInYear = (
     typeId: string,
     status: string,
@@ -302,21 +302,12 @@ export async function leaveBalances(
 
   return types.map((t) => {
     const entitlement = num(t.annual_entitlement_days);
-    const accrued = accruedInYear(
-      t.accrual_method,
-      entitlement,
-      join,
-      asOf,
-      year <= trackingStart && trackedType(t) ? trackingDate : null
-    );
+    // Same cut for accrual, taken and pending: nothing before the tracking date counts.
+    const trackFrom = year <= trackingStart && trackedType(t) ? trackingDate : null;
+    const accrued = accruedInYear(t.accrual_method, entitlement, join, asOf, trackFrom);
     const carried = carriedIn(t);
-    const takenDays = daysInYear(
-      t.id,
-      "approved",
-      year,
-      year === trackingStart && trackedType(t) ? trackingDate : null
-    );
-    const pendingDays = daysInYear(t.id, "pending", year);
+    const takenDays = daysInYear(t.id, "approved", year, trackFrom);
+    const pendingDays = daysInYear(t.id, "pending", year, trackFrom);
     return {
       leaveTypeId: t.id,
       code: t.code,

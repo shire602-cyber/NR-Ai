@@ -17,7 +17,7 @@ vi.mock("../../server/middleware/auth", () => ({
 const storage = vi.hoisted(() => ({
   hasCompanyAccess: vi.fn(async () => false),
   getCompany: vi.fn(async () => ({ id: "x" })),
-  getAiConversationsByCompanyId: vi.fn(),
+  getAiConversationsByUserAndCompany: vi.fn(),
   createAiConversation: vi.fn(),
   createClassifierAudit: vi.fn(),
 }));
@@ -64,6 +64,6 @@ describe("T-052 AI routes: another tenant's company is a 404", () => {
     expect(storage.hasCompanyAccess).toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
     expect(storage.createAiConversation).not.toHaveBeenCalled();
-    expect(storage.getAiConversationsByCompanyId).not.toHaveBeenCalled();
+    expect(storage.getAiConversationsByUserAndCompany).not.toHaveBeenCalled();
   });
 });

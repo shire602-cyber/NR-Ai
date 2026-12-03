@@ -17,6 +17,7 @@ import type {
 import type { Pool } from "pg";
 import { errorCode, errorMessage, errorProperty, errorStatus } from "../../errors";
 import { createLogger } from "../../config/logger";
+import { AI_CAP_DEFAULTS, getEnv, type Env } from "../../config/env";
 import { resolveModel, type AiTask } from "./model-router";
 import { createRedactor, isRedactionEnabled, redactMessages } from "./redact";
 
@@ -65,6 +66,18 @@ export interface UsageStore {
   getLimits(companyId: string): Promise<UsageLimits | null>;
   /** Month-to-date usage of a user's events that carry no company (company_id IS NULL). */
   monthToDateForUser?(userId: string, since: Date): Promise<UsageTotals>;
+  /**
+   * T-253: the ai_usage_limits row (null when the company has none) of every company the user
+   * belongs to, one entry per membership. With `ids` (from listCompanyIdsForUser) the entries
+   * line up with that list and membership is not read again.
+   */
+  listCompanyLimitsForUser?(userId: string, ids?: string[]): Promise<Array<UsageLimits | null>>;
+  /** T-265: ids of the companies the user belongs to (same rule as getCompaniesByUserId). */
+  listCompanyIdsForUser?(userId: string): Promise<string[]>;
+  /** T-283: month-to-date usage of many companies in one query (absent id = no usage). */
+  monthToDateForCompanies?(companyIds: string[], since: Date): Promise<Map<string, UsageTotals>>;
+  /** T-283: display name of a company, for the over-cap message; null when unknown. */
+  getCompanyName?(companyId: string): Promise<string | null>;
 }
 
 // ---- errors -------------------------------------------------------------------
@@ -173,9 +186,6 @@ export function estimateTokens(text: string): number {
 
 // ---- store --------------------------------------------------------------------
 
-const DEFAULT_MONTHLY_TOKEN_CAP = 5_000_000;
-const DEFAULT_MONTHLY_COST_CAP_USD = 100;
-
 let store: UsageStore | null = null;
 
 export function setUsageStore(next: UsageStore | null): void {
@@ -224,6 +234,55 @@ function pgStore(): UsageStore {
       );
       return { tokens: Number(r.rows[0]?.tokens ?? 0), costUsd: Number(r.rows[0]?.cost ?? 0) };
     },
+    // Membership is exactly getCompaniesByUserId (direct and in-force firm-grant memberships,
+    // no portal users, no deleted companies), so the AI cap follows the same access rule.
+    async listCompanyIdsForUser(userId) {
+      const { storage } = await import("../../storage");
+      return (await storage.getCompaniesByUserId(userId)).map((c) => c.id);
+    },
+    async monthToDateForCompanies(companyIds, since) {
+      const out = new Map<string, UsageTotals>();
+      if (companyIds.length === 0) return out;
+      const pool = await getPool();
+      const r = await pool.query(
+        `SELECT company_id,
+                COALESCE(SUM(input_tokens + output_tokens),0)::float8 AS tokens,
+                COALESCE(SUM(cost_usd),0)::float8 AS cost
+           FROM ai_usage_events
+          WHERE company_id = ANY($1::uuid[]) AND created_at >= $2
+          GROUP BY company_id`,
+        [companyIds, since]
+      );
+      for (const row of r.rows) {
+        out.set(String(row.company_id), { tokens: Number(row.tokens), costUsd: Number(row.cost) });
+      }
+      return out;
+    },
+    async getCompanyName(companyId) {
+      const pool = await getPool();
+      const r = await pool.query(`SELECT name FROM companies WHERE id = $1`, [companyId]);
+      return r.rows[0]?.name ? String(r.rows[0].name) : null;
+    },
+    async listCompanyLimitsForUser(userId, knownIds) {
+      const ids = knownIds ?? (await this.listCompanyIdsForUser!(userId));
+      if (ids.length === 0) return [];
+      const pool = await getPool();
+      const r = await pool.query(
+        `SELECT company_id, monthly_token_cap, monthly_cost_cap_usd
+           FROM ai_usage_limits WHERE company_id = ANY($1::uuid[])`,
+        [ids]
+      );
+      const byCompany = new Map<string, UsageLimits>();
+      for (const row of r.rows) {
+        if (row.monthly_token_cap === null && row.monthly_cost_cap_usd === null) continue;
+        byCompany.set(String(row.company_id), {
+          monthlyTokenCap: row.monthly_token_cap === null ? null : Number(row.monthly_token_cap),
+          monthlyCostCapUsd:
+            row.monthly_cost_cap_usd === null ? null : Number(row.monthly_cost_cap_usd),
+        });
+      }
+      return ids.map((id) => byCompany.get(id) ?? null);
+    },
     async getLimits(companyId) {
       const pool = await getPool();
       const r = await pool.query(
@@ -251,6 +310,9 @@ const noopStore: UsageStore = {
   },
 };
 
+/** Exported so tests/db can exercise the real Postgres store. */
+export { pgStore as createPgUsageStore };
+
 function getStore(): UsageStore {
   // Unit tests run without the metering tables; they opt in with setUsageStore().
   if (!store) store = process.env.NODE_ENV === "test" ? noopStore : pgStore();
@@ -261,25 +323,26 @@ function monthStart(now = new Date()): Date {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 }
 
-function envNumber(name: string): number | undefined {
-  const raw = process.env[name];
-  if (raw === undefined || raw === "") return undefined;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : undefined;
+/** The validated env, or null when it cannot be read (callers then use AI_CAP_DEFAULTS, never unlimited). */
+function safeEnv(): Env | null {
+  try {
+    return getEnv();
+  } catch (err) {
+    log.warn(
+      { err: (err as Error).message },
+      "Could not read AI cap env; using built-in cap defaults"
+    );
+    return null;
+  }
 }
 
-/** Effective caps: company row, else env, else built-in defaults. 0 means unlimited. */
-export async function resolveLimits(companyId: string | null): Promise<UsageLimits> {
-  let row: UsageLimits | null = null;
-  try {
-    row = companyId ? await getStore().getLimits(companyId) : null;
-  } catch (err) {
-    log.warn({ err: (err as Error).message }, "Could not read ai_usage_limits; using defaults");
-  }
+/** A company's effective caps from its row (or none): row, else env (defaulted). 0 = unlimited. */
+function effectiveCompanyLimits(row: UsageLimits | null): UsageLimits {
+  const env = safeEnv();
   const tokenCap =
-    row?.monthlyTokenCap ?? envNumber("AI_MONTHLY_TOKEN_CAP") ?? DEFAULT_MONTHLY_TOKEN_CAP;
+    row?.monthlyTokenCap ?? env?.AI_MONTHLY_TOKEN_CAP ?? AI_CAP_DEFAULTS.companyTokens;
   const costCap =
-    row?.monthlyCostCapUsd ?? envNumber("AI_MONTHLY_COST_CAP_USD") ?? DEFAULT_MONTHLY_COST_CAP_USD;
+    row?.monthlyCostCapUsd ?? env?.AI_MONTHLY_COST_CAP_USD ?? AI_CAP_DEFAULTS.companyCostUsd;
   return {
     monthlyTokenCap: tokenCap === 0 ? null : tokenCap,
     monthlyCostCapUsd: costCap === 0 ? null : costCap,
@@ -287,8 +350,101 @@ export async function resolveLimits(companyId: string | null): Promise<UsageLimi
 }
 
 /**
+ * Effective caps: company row, else the env value (which carries its own default), else the
+ * built-in AI_CAP_DEFAULTS when the env cannot be read. 0 means unlimited.
+ */
+export async function resolveLimits(companyId: string | null): Promise<UsageLimits> {
+  let row: UsageLimits | null = null;
+  try {
+    row = companyId ? await getStore().getLimits(companyId) : null;
+  } catch (err) {
+    log.warn({ err: (err as Error).message }, "Could not read ai_usage_limits; using defaults");
+  }
+  return effectiveCompanyLimits(row);
+}
+
+function minCap(caps: Array<number | null>): number | null {
+  const set = caps.filter((c): c is number => c !== null);
+  return set.length ? Math.min(...set) : null;
+}
+
+/**
+ * T-253: caps for a user's company-less usage. The smaller of the user env cap and the smallest
+ * effective cap among the user's companies (row, else env company default). Unlimited only when
+ * the user env pair is 0 and every company is unlimited.
+ */
+export async function resolveUserLimits(
+  userId: string,
+  /** The user's company limit rows when the caller already read them (one per company). */
+  knownRows?: Array<UsageLimits | null>
+): Promise<UsageLimits> {
+  let rows: Array<UsageLimits | null> = knownRows ?? [];
+  if (!knownRows) {
+    try {
+      const s = getStore();
+      rows = s.listCompanyLimitsForUser ? await s.listCompanyLimitsForUser(userId) : [];
+    } catch (err) {
+      log.warn({ err: (err as Error).message, userId }, "Could not read company AI limits");
+    }
+  }
+  const env = safeEnv();
+  const company = rows.map(effectiveCompanyLimits);
+  const norm = (n: number): number | null => (n === 0 ? null : n);
+  return {
+    monthlyTokenCap: minCap([
+      norm(env?.AI_USER_MONTHLY_TOKEN_CAP ?? AI_CAP_DEFAULTS.userTokens),
+      ...company.map((l) => l.monthlyTokenCap),
+    ]),
+    monthlyCostCapUsd: minCap([
+      norm(env?.AI_USER_MONTHLY_COST_CAP_USD ?? AI_CAP_DEFAULTS.userCostUsd),
+      ...company.map((l) => l.monthlyCostCapUsd),
+    ]),
+  };
+}
+
+/**
+ * T-283: the first of the user's companies (in id order) that is over its cap, from one
+ * usage query for all of them. A company with no cap (0 / unlimited) never blocks.
+ */
+async function firstCompanyOverCap(
+  ids: string[],
+  rows: Array<UsageLimits | null>
+): Promise<{ id: string; totals: UsageTotals; limits: UsageLimits } | null> {
+  const capped = ids
+    .map((id, i) => ({ id, limits: effectiveCompanyLimits(rows[i] ?? null) }))
+    .filter((c) => c.limits.monthlyTokenCap !== null || c.limits.monthlyCostCapUsd !== null)
+    // Stable order so the company named in the 429 is the same across retries.
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  if (capped.length === 0) return null;
+  const s = getStore();
+  const since = monthStart();
+  const usage = s.monthToDateForCompanies
+    ? await s.monthToDateForCompanies(
+        capped.map((c) => c.id),
+        since
+      )
+    : new Map(
+        await Promise.all(
+          capped.map(async (c) => [c.id, await s.monthToDate(c.id, since)] as const)
+        )
+      );
+  for (const c of capped) {
+    const totals = usage.get(c.id) ?? { tokens: 0, costUsd: 0 };
+    if (isOverCap(totals, c.limits)) return { id: c.id, totals, limits: c.limits };
+  }
+  return null;
+}
+
+function isOverCap(totals: UsageTotals, limits: UsageLimits): boolean {
+  return (
+    (limits.monthlyTokenCap !== null && totals.tokens >= limits.monthlyTokenCap) ||
+    (limits.monthlyCostCapUsd !== null && totals.costUsd >= limits.monthlyCostCapUsd)
+  );
+}
+
+/**
  * Throws AiQuotaExceededError (429) when the company has used up its monthly cap. With no
- * company but a user, the same caps apply to that user's company-less events. With neither,
+ * company but a user, the user cap (resolveUserLimits) applies to that user's company-less events. With neither,
  * nothing is enforced (system callers).
  */
 export async function assertAiQuota(
@@ -296,7 +452,57 @@ export async function assertAiQuota(
   userId?: string | null
 ): Promise<void> {
   if (!companyId && !userId) return;
-  const limits = await resolveLimits(companyId ?? null);
+  let userRows: Array<UsageLimits | null> | undefined;
+  if (!companyId) {
+    // T-265: company-less use is refused while any of the user's companies is over its cap,
+    // so it cannot be used to get around a company budget. T-283: the membership list is read
+    // once and the limits and usage of all companies come from one query each.
+    let ids: string[] = [];
+    let rows: Array<UsageLimits | null> = [];
+    let over: Awaited<ReturnType<typeof firstCompanyOverCap>> = null;
+    try {
+      const s = getStore();
+      ids = s.listCompanyIdsForUser ? await s.listCompanyIdsForUser(userId as string) : [];
+      rows = ids.map(() => null);
+      if (ids.length > 0 && s.listCompanyLimitsForUser) {
+        try {
+          rows = await s.listCompanyLimitsForUser(userId as string, ids);
+        } catch (err) {
+          // Keep the company env defaults in force when only the limit rows cannot be read.
+          log.warn(
+            { err: (err as Error).message, userId },
+            "Could not read company AI limits; using env defaults"
+          );
+        }
+      }
+      over = await firstCompanyOverCap(ids, rows);
+    } catch (err) {
+      // Fail open on the company caps; the user's own cap below still applies.
+      log.warn(
+        { err: (err as Error).message, userId },
+        "Could not read user companies or usage; skipping company check"
+      );
+    }
+    // A store without membership lookup has no rows to reuse; resolveUserLimits reads its own.
+    if (getStore().listCompanyIdsForUser) userRows = rows;
+    if (over) {
+      let label = over.id;
+      try {
+        label = (await getStore().getCompanyName?.(over.id)) || over.id;
+      } catch {
+        // the id is enough to name the company
+      }
+      throw new AiQuotaExceededError(`Monthly AI usage limit reached for company ${label}`, {
+        tokens: over.totals.tokens,
+        costUsd: over.totals.costUsd,
+        tokenCap: over.limits.monthlyTokenCap,
+        costCapUsd: over.limits.monthlyCostCapUsd,
+      });
+    }
+  }
+  const limits = companyId
+    ? await resolveLimits(companyId)
+    : await resolveUserLimits(userId as string, userRows);
   if (limits.monthlyTokenCap === null && limits.monthlyCostCapUsd === null) return;
   let totals: UsageTotals;
   try {

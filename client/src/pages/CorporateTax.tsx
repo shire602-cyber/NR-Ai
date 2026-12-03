@@ -49,6 +49,7 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { AskNajmaButton } from "@/components/firm/AskNajmaButton";
 import { apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
 import { fiscalYearContaining } from "@/lib/fiscal-year";
+import { ctFilingWindow } from "@/lib/ct-filing-window";
 import { formatCurrency } from "@/lib/format";
 import { Money } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page-header";
@@ -1413,8 +1414,15 @@ export default function CorporateTax() {
                                   variant="ghost"
                                   size="sm"
                                   onClick={() => openFileDialog(taxReturn)}
-                                  disabled={transitionMutation.isPending}
-                                  title={t["corporateTax.markFiled"]}
+                                  disabled={
+                                    transitionMutation.isPending ||
+                                    !ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
+                                  }
+                                  title={
+                                    ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
+                                      ? t["corporateTax.markFiled"]
+                                      : t["corporateTax.fileNotYet"]
+                                  }
                                   {...gate("tax.submit")}
                                   data-testid={`button-ct-file-${taxReturn.id}`}
                                 >
@@ -1705,7 +1713,18 @@ export default function CorporateTax() {
               <DatePicker
                 id="ct-filed-on"
                 value={filedOn}
-                onChange={(v) => setFiledOn(v > todayIso ? todayIso : v)}
+                min={
+                  fileTarget
+                    ? ctFilingWindow(fileTarget.taxPeriodEnd, todayIso).earliest
+                    : undefined
+                }
+                max={todayIso}
+                onChange={(v) => {
+                  const earliest = fileTarget
+                    ? ctFilingWindow(fileTarget.taxPeriodEnd, todayIso).earliest
+                    : "";
+                  setFiledOn(v > todayIso ? todayIso : v && v < earliest ? earliest : v);
+                }}
                 data-testid="input-ct-filed-on"
               />
             </div>

@@ -158,6 +158,87 @@ describe("anomalies", () => {
   });
 });
 
+describe("T-273 VAT mismatch uses line-level VAT", () => {
+  let t2: Tenant;
+  const ids: Record<string, string> = {};
+  const line = (
+    invoiceId: string,
+    o: { type: string; net: number; rate: number; margin?: boolean }
+  ) =>
+    h.sql(
+      `INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price, vat_rate, vat_supply_type, net_amount, margin_scheme)
+       VALUES ($1, 'line', 1, $2, $3, $4, $2, $5)`,
+      [invoiceId, o.net, o.rate, o.type, o.margin ?? false]
+    );
+  const billLine = (billId: string, vat: number, reverseCharge = false) =>
+    h.sql(
+      `INSERT INTO bill_line_items (bill_id, description, unit_price, vat_amount, reverse_charge)
+       VALUES ($1, 'line', 1000, $2, $3)`,
+      [billId, vat, reverseCharge]
+    );
+  const flaggedIds = async () => {
+    const scan = await t2.as.post(`/api/companies/${t2.company.id}/anomalies/scan`);
+    expect(scan.status).toBe(200);
+    const r = await t2.as.get(`/api/companies/${t2.company.id}/anomalies`);
+    expect(r.status).toBe(200);
+    return r.body.anomalies
+      .filter((a: any) => a.rule === "vat_rate_mismatch")
+      .map((a: any) => a.relatedId);
+  };
+
+  beforeAll(async () => {
+    t2 = await h.createTenant();
+    const mk = (number: string, subtotal: number, vat: number) =>
+      insertInvoice(h.sql, t2, {
+        number,
+        customer: "Mixed LLC",
+        date: "2026-11-10",
+        due: "2026-12-10",
+        subtotal,
+        vat,
+      });
+    ids.mixed = await mk("M-1", 2000, 50);
+    await line(ids.mixed, { type: "standard_rated", net: 1000, rate: 0.05 });
+    await line(ids.mixed, { type: "zero_rated", net: 1000, rate: 0 });
+    ids.margin = await mk("M-2", 2000, 30);
+    await line(ids.margin, { type: "standard_rated", net: 2000, rate: 0.05, margin: true });
+    ids.wrong = await mk("M-3", 2000, 120);
+    await line(ids.wrong, { type: "standard_rated", net: 1000, rate: 0.05 });
+    await line(ids.wrong, { type: "zero_rated", net: 1000, rate: 0 });
+    const bill = (number: string, subtotal: number, vat: number) =>
+      insertBill(h.sql, t2, {
+        vendor: "Mixed Supplier",
+        number,
+        date: "2026-11-01",
+        due: "2026-12-01",
+        subtotal,
+        vat,
+        vendorTrn: "100123456700003",
+      });
+    ids.billMixed = await bill("B-1", 2000, 50);
+    await billLine(ids.billMixed, 50);
+    await billLine(ids.billMixed, 0);
+    ids.billWrong = await bill("B-2", 2000, 200);
+    await billLine(ids.billWrong, 50);
+    await billLine(ids.billWrong, 0);
+  });
+
+  it("does not flag a mixed standard/zero-rated invoice", async () => {
+    expect(await flaggedIds()).not.toContain(ids.mixed);
+  });
+  it("does not flag a margin-scheme invoice", async () => {
+    expect(await flaggedIds()).not.toContain(ids.margin);
+  });
+  it("flags a standard-rated invoice whose header VAT is wrong", async () => {
+    expect(await flaggedIds()).toContain(ids.wrong);
+  });
+  it("does not flag a mixed-line bill but flags one whose header VAT disagrees with its lines", async () => {
+    const flagged = await flaggedIds();
+    expect(flagged).not.toContain(ids.billMixed);
+    expect(flagged).toContain(ids.billWrong);
+  });
+});
+
 const RSS = `<?xml version="1.0"?>
 <rss version="2.0"><channel><title>FTA</title>
   <item><title>VAT return deadline reminder</title><link>https://tax.gov.ae/news/1</link><guid>fta-1</guid>

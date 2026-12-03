@@ -1048,5 +1048,8 @@
   "pageLabels.newsCategoryCorporateTax": "ضريبة الشركات",
   "pageLabels.newsCategoryCustoms": "الجمارك",
   "pageLabels.newsCategoryLabor": "العمل",
-  "pageLabels.newsCategoryGeneral": "عام"
+  "pageLabels.newsCategoryGeneral": "عام",
+  "pageLabels.receiptReadFailed": "تعذّرت قراءة الإيصال. حاول مرة أخرى.",
+  "pageLabels.receiptSaveFailed": "تعذّر الحفظ",
+  "pageLabels.uploadFailedRetry": "تعذّر رفع الملف. حاول مرة أخرى."
 }

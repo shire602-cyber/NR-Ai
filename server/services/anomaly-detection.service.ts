@@ -361,11 +361,27 @@ async function vatAndTrn(companyId: string, out: Anomaly[], q: Queryable) {
   // UAE standard VAT is 5%; zero-rated and exempt supplies carry no VAT, so only
   // a non-zero VAT amount that is not 5% of the net is a mismatch.
   const tol = THRESHOLDS.VAT_TOLERANCE;
+  // Invoices with line rows are checked against the VAT their standard-rated lines imply
+  // (zero-rated, exempt and out-of-scope lines carry none); margin-scheme invoices are skipped
+  // because VAT is on the margin. Invoices with no line rows fall back to 5% of the subtotal.
   const inv = await q.query(
-    `SELECT id, number, customer_name, subtotal, vat_amount, ((date + interval '4 hours')::date)::text AS d
-       FROM invoices
-      WHERE company_id = $1 AND status NOT IN ('void', 'cancelled', 'draft')
-        AND vat_amount <> 0 AND ABS(vat_amount::numeric - ROUND(subtotal::numeric * 0.05, 2)) > $2`,
+    `SELECT i.id, i.number, i.customer_name, i.subtotal, i.vat_amount,
+            ROUND(CASE WHEN l.n > 0 THEN l.expected ELSE i.subtotal::numeric * 0.05 END, 2) AS expected_vat,
+            ((i.date + interval '4 hours')::date)::text AS d
+       FROM invoices i
+       LEFT JOIN LATERAL (
+         SELECT COUNT(*) AS n,
+                BOOL_OR(COALESCE(il.margin_scheme, false)) AS has_margin,
+                COALESCE(SUM(CASE WHEN COALESCE(il.vat_supply_type, 'standard_rated') = 'standard_rated'
+                  THEN COALESCE(il.net_amount::numeric,
+                                il.quantity::numeric * il.unit_price::numeric - COALESCE(il.discount_amount::numeric, 0))
+                       * il.vat_rate::numeric
+                  ELSE 0 END), 0) AS expected
+           FROM invoice_lines il WHERE il.invoice_id = i.id
+       ) l ON true
+      WHERE i.company_id = $1 AND i.status NOT IN ('void', 'cancelled', 'draft')
+        AND i.vat_amount <> 0 AND COALESCE(l.has_margin, false) = false
+        AND ABS(i.vat_amount::numeric - ROUND(CASE WHEN l.n > 0 THEN l.expected ELSE i.subtotal::numeric * 0.05 END, 2)) > $2`,
     [companyId, tol]
   );
   for (const r of inv.rows) {
@@ -379,7 +395,7 @@ async function vatAndTrn(companyId: string, out: Anomaly[], q: Queryable) {
         customer: r.customer_name,
         vat: money(Number(r.vat_amount)),
         net: money(Number(r.subtotal)),
-        expected: money(Math.round(Number(r.subtotal) * 5) / 100),
+        expected: money(Number(r.expected_vat)),
       }),
       amount: Number(r.vat_amount),
       date: ds(r.d),
@@ -412,13 +428,21 @@ async function vatAndTrn(companyId: string, out: Anomaly[], q: Queryable) {
       dedupeKey: `vat_rate_mismatch:receipt:${r.id}`,
     });
   }
+  // Bills with line rows compare the header VAT with the sum of their non-reverse-charge line
+  // VAT; bills with no line rows fall back to 5% of the subtotal.
   const bills = await q.query(
-    `SELECT id, vendor_name, vendor_trn, subtotal, vat_amount, total_amount,
-            ((bill_date + interval '4 hours')::date)::text AS d
-       FROM vendor_bills
-      WHERE company_id = $1 AND COALESCE(status, 'pending') NOT IN ('void', 'cancelled', 'rejected')
-        AND COALESCE(vat_amount, 0) <> 0 AND COALESCE(reverse_charge, false) = false
-        AND ABS(vat_amount::numeric - ROUND(COALESCE(subtotal, 0)::numeric * 0.05, 2)) > $2`,
+    `SELECT b.id, b.vendor_name, b.vendor_trn, b.subtotal, b.vat_amount, b.total_amount,
+            ((b.bill_date + interval '4 hours')::date)::text AS d
+       FROM vendor_bills b
+       LEFT JOIN LATERAL (
+         SELECT COUNT(*) AS n,
+                COALESCE(SUM(CASE WHEN COALESCE(bl.reverse_charge, false) THEN 0 ELSE bl.vat_amount::numeric END), 0) AS line_vat
+           FROM bill_line_items bl WHERE bl.bill_id = b.id
+       ) l ON true
+      WHERE b.company_id = $1 AND COALESCE(b.status, 'pending') NOT IN ('void', 'cancelled', 'rejected')
+        AND COALESCE(b.vat_amount, 0) <> 0 AND COALESCE(b.reverse_charge, false) = false
+        AND ABS(b.vat_amount::numeric - CASE WHEN l.n > 0 THEN l.line_vat
+                                             ELSE ROUND(COALESCE(b.subtotal, 0)::numeric * 0.05, 2) END) > $2`,
     [companyId, tol]
   );
   for (const r of bills.rows) {

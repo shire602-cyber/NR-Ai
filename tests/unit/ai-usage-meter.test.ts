@@ -1,4 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// getEnv() caches the parsed environment, so the user caps are overridden here per test.
+const envOverride = vi.hoisted(() => ({}) as Record<string, number>);
+const envFail = vi.hoisted(() => ({ on: false }));
+vi.mock("../../server/config/env", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../server/config/env")>();
+  return {
+    ...actual,
+    getEnv: () => {
+      if (envFail.on) throw new Error("env unreadable");
+      return { ...actual.getEnv(), ...envOverride };
+    },
+  };
+});
+
 import {
   AiQuotaExceededError,
   assertAiQuota,
@@ -50,6 +65,8 @@ beforeEach(() => clearPromptCache());
 afterEach(() => {
   setUsageStore(null);
   vi.unstubAllEnvs();
+  envFail.on = false;
+  for (const k of Object.keys(envOverride)) delete envOverride[k];
 });
 
 describe("R05-26 usage metering and caps", () => {
@@ -96,8 +113,8 @@ describe("R05-26 usage metering and caps", () => {
   });
 
   it("R05-26 the monthly cost cap also blocks, and env defaults apply when no row exists", async () => {
-    vi.stubEnv("AI_MONTHLY_COST_CAP_USD", "5");
-    vi.stubEnv("AI_MONTHLY_TOKEN_CAP", "0"); // 0 = unlimited tokens
+    envOverride.AI_MONTHLY_COST_CAP_USD = 5;
+    envOverride.AI_MONTHLY_TOKEN_CAP = 0; // 0 = unlimited tokens
     setUsageStore(memoryStore({ tokens: 9_999_999, costUsd: 5.01 }).store);
     await expect(assertAiQuota(COMPANY)).rejects.toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
     setUsageStore(memoryStore({ tokens: 9_999_999, costUsd: 4.9 }).store);
@@ -105,7 +122,7 @@ describe("R05-26 usage metering and caps", () => {
   });
 
   it("R05-26 a per-company row overrides the env default", async () => {
-    vi.stubEnv("AI_MONTHLY_TOKEN_CAP", "10");
+    envOverride.AI_MONTHLY_TOKEN_CAP = 10;
     setUsageStore(
       memoryStore({
         tokens: 500,
@@ -116,7 +133,7 @@ describe("R05-26 usage metering and caps", () => {
   });
 
   it("R05-26 a null company with a user is capped on the user's company-less usage (T-245)", async () => {
-    vi.stubEnv("AI_MONTHLY_TOKEN_CAP", "1000");
+    envOverride.AI_USER_MONTHLY_TOKEN_CAP = 1000;
     const calls: string[] = [];
     const over: UsageStore = {
       ...memoryStore({}).store,
@@ -135,6 +152,189 @@ describe("R05-26 usage metering and caps", () => {
       monthToDateForUser: async () => ({ tokens: 999, costUsd: 0 }),
     });
     await expect(assertAiQuota(null, "user-1")).resolves.toBeUndefined();
+  });
+
+  it("T-265 company-less use is refused while any of the user's companies is over its cap", async () => {
+    const OVER = "22222222-2222-4222-8222-222222222222";
+    const cap = { monthlyTokenCap: 1000, monthlyCostCapUsd: null };
+    const calls = { ids: 0, limits: 0, usage: 0, perCompany: 0 };
+    const mk = (usedByCompany: Record<string, number>, names?: Record<string, string>) => {
+      const store: UsageStore = {
+        ...memoryStore({}).store,
+        monthToDate: async () => {
+          calls.perCompany++;
+          return { tokens: 0, costUsd: 0 };
+        },
+        monthToDateForUser: async () => ({ tokens: 0, costUsd: 0 }),
+        listCompanyIdsForUser: async () => {
+          calls.ids++;
+          return [COMPANY, OVER];
+        },
+        listCompanyLimitsForUser: async (_u, ids) => {
+          calls.limits++;
+          expect(ids).toEqual([COMPANY, OVER]);
+          return [cap, cap];
+        },
+        monthToDateForCompanies: async (ids) => {
+          calls.usage++;
+          return new Map(ids.map((id) => [id, { tokens: usedByCompany[id] ?? 0, costUsd: 0 }]));
+        },
+        ...(names ? { getCompanyName: async (id: string) => names[id] ?? null } : {}),
+      };
+      return store;
+    };
+    setUsageStore(mk({ [OVER]: 1000 }, { [OVER]: "Over Co" }));
+    const err = await assertAiQuota(null, "user-1").catch((e) => e);
+    expect(err).toBeInstanceOf(AiQuotaExceededError);
+    expect(err.code).toBe("AI_QUOTA_EXCEEDED");
+    expect(err.message).toContain("Over Co");
+    expect(aiErrorBody(err)).toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
+    // One membership read, one limits read, one usage read: not one set per company.
+    expect(calls).toEqual({ ids: 1, limits: 1, usage: 1, perCompany: 0 });
+    // Without a name the message carries the company id.
+    setUsageStore(mk({ [OVER]: 1000 }));
+    expect((await assertAiQuota(null, "user-1").catch((e) => e)).message).toContain(OVER);
+    setUsageStore(mk({ [OVER]: 999 }));
+    await expect(assertAiQuota(null, "user-1")).resolves.toBeUndefined();
+  });
+
+  it("T-283 a company with an unlimited (0) cap never blocks, and the first over-cap company throws", async () => {
+    const OVER = "22222222-2222-4222-8222-222222222222";
+    const THIRD = "33333333-3333-4333-8333-333333333333";
+    const cap = { monthlyTokenCap: 100, monthlyCostCapUsd: null };
+    const unlimited = { monthlyTokenCap: 0, monthlyCostCapUsd: 0 };
+    const asked: string[][] = [];
+    setUsageStore({
+      ...memoryStore({}).store,
+      monthToDateForUser: async () => ({ tokens: 0, costUsd: 0 }),
+      listCompanyIdsForUser: async () => [COMPANY, OVER, THIRD],
+      listCompanyLimitsForUser: async () => [unlimited, cap, cap],
+      monthToDateForCompanies: async (ids) => {
+        asked.push(ids);
+        return new Map([
+          [COMPANY, { tokens: 9_999_999, costUsd: 999 }],
+          [OVER, { tokens: 100, costUsd: 0 }],
+          [THIRD, { tokens: 500, costUsd: 0 }],
+        ]);
+      },
+    });
+    const err = await assertAiQuota(null, "user-1").catch((e) => e);
+    expect(err.code).toBe("AI_QUOTA_EXCEEDED");
+    expect(err.message).toContain(OVER);
+    expect(err.detail).toMatchObject({ tokens: 100, tokenCap: 100 });
+    expect(asked).toEqual([[OVER, THIRD]]);
+  });
+
+  it("T-283 a failing company lookup does not block, but the user's own cap still applies", async () => {
+    envOverride.AI_USER_MONTHLY_TOKEN_CAP = 1000;
+    const mk = (userTokens: number): UsageStore => ({
+      ...memoryStore({}).store,
+      monthToDateForUser: async () => ({ tokens: userTokens, costUsd: 0 }),
+      listCompanyIdsForUser: async () => {
+        throw new Error("membership lookup down");
+      },
+    });
+    setUsageStore(mk(10));
+    await expect(assertAiQuota(null, "user-1")).resolves.toBeUndefined();
+    setUsageStore(mk(1000));
+    await expect(assertAiQuota(null, "user-1")).rejects.toMatchObject({
+      code: "AI_QUOTA_EXCEEDED",
+    });
+  });
+
+  it("T-283 a failing usage query keeps the company limits already read, and the company minimum applies", async () => {
+    const OVER = "22222222-2222-4222-8222-222222222222";
+    const cap = { monthlyTokenCap: 100, monthlyCostCapUsd: null };
+    const mk = (userTokens: number): UsageStore => ({
+      ...memoryStore({}).store,
+      monthToDateForUser: async () => ({ tokens: userTokens, costUsd: 0 }),
+      listCompanyIdsForUser: async () => [COMPANY, OVER],
+      listCompanyLimitsForUser: async () => [cap, cap],
+      monthToDateForCompanies: async () => {
+        throw new Error("usage query down");
+      },
+    });
+    // The company check fails open, but the 100-token company minimum still caps the user.
+    setUsageStore(mk(10));
+    await expect(assertAiQuota(null, "user-1")).resolves.toBeUndefined();
+    setUsageStore(mk(100));
+    await expect(assertAiQuota(null, "user-1")).rejects.toMatchObject({
+      code: "AI_QUOTA_EXCEEDED",
+    });
+  });
+
+  it("T-285 a failing limits-row lookup keeps the company env defaults in force", async () => {
+    envOverride.AI_MONTHLY_TOKEN_CAP = 100;
+    setUsageStore({
+      ...memoryStore({}).store,
+      monthToDateForUser: async () => ({ tokens: 0, costUsd: 0 }),
+      listCompanyIdsForUser: async () => [COMPANY],
+      listCompanyLimitsForUser: async () => {
+        throw new Error("limits lookup down");
+      },
+      monthToDateForCompanies: async (ids) =>
+        new Map(ids.map((id) => [id, { tokens: 500, costUsd: 0 }])),
+    });
+    const err = await assertAiQuota(null, "user-1").catch((e) => e);
+    expect(err.code).toBe("AI_QUOTA_EXCEEDED");
+    expect(err.message).toContain(COMPANY);
+  });
+
+  it("T-285 the company env default also caps the user when the limits-row lookup fails", async () => {
+    envOverride.AI_MONTHLY_TOKEN_CAP = 100;
+    const mk = (userTokens: number): UsageStore => ({
+      ...memoryStore({}).store,
+      monthToDateForUser: async () => ({ tokens: userTokens, costUsd: 0 }),
+      listCompanyIdsForUser: async () => [COMPANY],
+      listCompanyLimitsForUser: async () => {
+        throw new Error("limits lookup down");
+      },
+      monthToDateForCompanies: async () => new Map([[COMPANY, { tokens: 0, costUsd: 0 }]]),
+    });
+    setUsageStore(mk(10));
+    await expect(assertAiQuota(null, "user-1")).resolves.toBeUndefined();
+    setUsageStore(mk(100));
+    await expect(assertAiQuota(null, "user-1")).rejects.toMatchObject({
+      code: "AI_QUOTA_EXCEEDED",
+    });
+  });
+
+  it("T-285 an unreadable env falls back to the built-in cap defaults, never unlimited", async () => {
+    envFail.on = true;
+    const over = { tokens: 9_999_999, costUsd: 999 };
+    setUsageStore({
+      ...memoryStore(over).store,
+      monthToDateForUser: async () => over,
+      listCompanyIdsForUser: async () => [COMPANY],
+      listCompanyLimitsForUser: async () => [null],
+      monthToDateForCompanies: async () => new Map([[COMPANY, over]]),
+    });
+    await expect(assertAiQuota(null, "user-1")).rejects.toMatchObject({
+      code: "AI_QUOTA_EXCEEDED",
+    });
+    await expect(assertAiQuota(COMPANY)).rejects.toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
+    // Under the defaults, usage still goes through.
+    setUsageStore({
+      ...memoryStore({ tokens: 10 }).store,
+      monthToDateForUser: async () => ({ tokens: 10, costUsd: 0 }),
+    });
+    await expect(assertAiQuota(COMPANY)).resolves.toBeUndefined();
+  });
+
+  it("T-283 the company named in the 429 is the lowest id among those over cap", async () => {
+    const A = "11111111-1111-4111-8111-111111111111";
+    const B = "22222222-2222-4222-8222-222222222222";
+    const cap = { monthlyTokenCap: 100, monthlyCostCapUsd: null };
+    setUsageStore({
+      ...memoryStore({}).store,
+      monthToDateForUser: async () => ({ tokens: 0, costUsd: 0 }),
+      listCompanyIdsForUser: async () => [B, A],
+      listCompanyLimitsForUser: async () => [cap, cap],
+      monthToDateForCompanies: async (ids) =>
+        new Map(ids.map((id) => [id, { tokens: 500, costUsd: 0 }])),
+    });
+    const err = await assertAiQuota(null, "user-1").catch((e) => e);
+    expect(err.message).toContain(A);
   });
 
   it("R05-26 quota is not enforced without a company id or user, and storage failures never block", async () => {
