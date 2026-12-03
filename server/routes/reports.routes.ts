@@ -18,7 +18,6 @@ import {
   cashFlow,
   cashFlowBuckets,
   generalLedger,
-  monthEnd,
   parseReportDate,
   profitAndLoss,
   readAsOf,
@@ -45,7 +44,12 @@ import { computeVat201, loadVatCompany } from "../tax/vat-engine";
 import { vatBox1Total } from "../tax/vat-boxes";
 import { periodContaining } from "../tax/vat-periods";
 import { requirePermission } from "../middleware/companyRolePolicy";
-import { fiscalYearStart, loadCompany } from "../reporting";
+import {
+  cashFlowYearLookbackStart,
+  fiscalYearStart,
+  legacyPeriodWindow,
+  loadCompany,
+} from "../reporting";
 import {
   GL_TRUNCATED_NOTE,
   STATEMENT_KINDS,
@@ -123,8 +127,10 @@ export function registerReportRoutes(app: Express) {
         const y = Number(today.slice(0, 4));
         const m = Number(today.slice(5, 7));
         if (period === "month") from = addMonths(`${today.slice(0, 7)}-01`, -6);
-        else if (period === "year") from = `${y - 2}-01-01`;
-        else
+        else if (period === "year") {
+          const company = await loadCompany(companyId);
+          from = cashFlowYearLookbackStart(today, company.fiscalYearStartMonth);
+        } else
           from = addMonths(
             `${y}-${String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, "0")}-01`,
             -12
@@ -511,16 +517,13 @@ export function registerReportRoutes(app: Express) {
     );
   }
 
-  /** Current calendar month/quarter/year window (UAE) for the legacy endpoint. */
-  function currentWindow(period: string): { from: string; to: string } {
-    const today = uaeToday();
-    const y = Number(today.slice(0, 4));
-    const m = Number(today.slice(5, 7));
-    if (period === "month") return { from: `${today.slice(0, 7)}-01`, to: monthEnd(today) };
-    if (period === "year") return { from: `${y}-01-01`, to: `${y}-12-31` };
-    const qm = Math.floor((m - 1) / 3) * 3 + 1;
-    const from = `${y}-${String(qm).padStart(2, "0")}-01`;
-    return { from, to: monthEnd(addMonths(from, 2)) };
+  /** Current month/quarter window, or the company's fiscal year (UAE today) for the legacy endpoint. */
+  async function currentWindow(
+    companyId: string,
+    period: string
+  ): Promise<{ from: string; to: string }> {
+    const fsm = period === "year" ? (await loadCompany(companyId)).fiscalYearStartMonth : 1;
+    return legacyPeriodWindow(period, uaeToday(), fsm);
   }
 
   // Canonical: GET /api/companies/:companyId/reports/comparison?from&to&compareTo&budgetId
@@ -561,7 +564,9 @@ export function registerReportRoutes(app: Express) {
       await assertReportAccess(req, companyId);
       deprecate(res, `/api/companies/${companyId}/reports/comparison`);
       const custom = readRange(req.query as Record<string, unknown>, { defaultTo: uaeToday() });
-      const window = custom.from ? { from: custom.from, to: custom.to } : currentWindow(period);
+      const window = custom.from
+        ? { from: custom.from, to: custom.to }
+        : await currentWindow(companyId, period);
       const compareTo = readCompareTo(
         req.query.compareTo,
         period === "year" ? "prior_year" : "prior_period"
