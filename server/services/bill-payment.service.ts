@@ -25,6 +25,7 @@ import { db, pool } from "../db";
 import { assertRefsOwned } from "../tenancy";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
 import { DomainError } from "../errors";
+import { partiesMatch } from "./credit-party";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { ACCOUNT_CODES } from "../constants";
@@ -1469,6 +1470,20 @@ export async function applyPrepayment(args: {
         "Prepayment and bill currencies differ"
       );
     }
+    // T-341: a prepayment settles only the same vendor's bill (checked before any write).
+    if (
+      !partiesMatch(
+        { id: pre.vendor_id, name: pre.vendor_name },
+        { id: bill.vendor_id, name: bill.vendor_name }
+      )
+    ) {
+      throw new DomainError(
+        "CREDIT_PARTY_MISMATCH",
+        409,
+        undefined,
+        "This prepayment belongs to a different vendor than the bill."
+      );
+    }
     const available = filsOf(pre.amount) - filsOf(pre.amount_applied);
     const remaining = filsOf(bill.total_amount) - (await paidFils(tx, bill.id));
     if (input.amount > available)
@@ -1984,6 +1999,20 @@ export async function applyDebitNote(args: {
         409,
         undefined,
         "Debit note and bill currencies differ"
+      );
+    }
+    // T-328: a debit note settles only the same vendor's bill (checked before any write).
+    if (
+      !partiesMatch(
+        { id: note.vendor_id, name: note.vendor_name },
+        { id: bill.vendor_id, name: bill.vendor_name }
+      )
+    ) {
+      throw new DomainError(
+        "CREDIT_PARTY_MISMATCH",
+        409,
+        undefined,
+        "This debit note belongs to a different vendor than the bill."
       );
     }
     const available = filsOf(note.total_amount) - filsOf(note.amount_applied);

@@ -131,6 +131,10 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM: z.string().optional(),
 
+  // === Google Sheets (shared platform credential, OFF by default) ===
+  // The connector uses one platform credential for every tenant. Only "true" turns it on (T-338).
+  GOOGLE_SHEETS_SHARED_CREDENTIAL_ACK: z.enum(["true", "false"]).optional(),
+
   // === Email document intake (firm-internal pilot — OFF by default) ===
   // Feature flag gating the whole intake feature; only "true" enables it.
   EMAIL_INTAKE_ENABLED: z.enum(["true", "false"]).optional(),

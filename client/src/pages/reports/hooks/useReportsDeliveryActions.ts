@@ -1,5 +1,10 @@
 // Report delivery mutations: save settings, queue (with handoff guard) and retry runs.
 // Stage of the Reports page state; useReportsPage composes the stages in order (R20-09).
+import {
+  deliveryNeedsCompanyMessage,
+  deliveryTitleOrFallback,
+  handoffGapsQueueAgainMessage,
+} from "@/lib/deliveryCopy";
 import { SaveReportDeliverySubscriptionSettingsInput } from "../shared";
 import { translateNow, formatMessage } from "@/lib/i18n";
 import { apiRequest } from "@/lib/queryClient";
@@ -41,7 +46,7 @@ export function useReportsDeliveryActions({
 }: UseReportsDeliveryActionsDeps) {
   const saveReportDeliverySubscriptionSettings = useMutation({
     mutationFn: ({ subscriptionId, ...settings }: SaveReportDeliverySubscriptionSettingsInput) => {
-      if (!selectedCompanyId) throw new Error("Select a company before updating delivery.");
+      if (!selectedCompanyId) throw new Error(deliveryNeedsCompanyMessage("update"));
       return apiRequest(
         "PATCH",
         `/api/companies/${selectedCompanyId}/report-delivery/subscriptions/${subscriptionId}/settings`,
@@ -53,7 +58,7 @@ export function useReportsDeliveryActions({
       if (variables.subscriptionId === editingReportDeliverySubscriptionId) {
         setEditingReportDeliverySubscriptionId(null);
       }
-      const subscriptionTitle = result?.subscription?.title ?? "Report delivery";
+      const subscriptionTitle = deliveryTitleOrFallback(result?.subscription?.title);
       const onlyToggledEnabled =
         variables.enabled !== undefined &&
         variables.cadence === undefined &&
@@ -66,7 +71,7 @@ export function useReportsDeliveryActions({
           ? result?.subscription?.enabled
             ? translateNow("reportCenter.deliveryEnabledToast")
             : translateNow("reportCenter.deliveryPausedToast")
-          : "Report delivery settings saved",
+          : translateNow("reportCenter.deliverySettingsSavedToast"),
         description: formatMessage(translateNow("toasts.nowUsesCompanyDeliverySettings"), {
           subscriptionTitle,
         }),
@@ -88,7 +93,7 @@ export function useReportsDeliveryActions({
       subscriptionId: string;
       acknowledgeHandoffGaps?: boolean;
     }) => {
-      if (!selectedCompanyId) throw new Error("Select a company before queuing delivery.");
+      if (!selectedCompanyId) throw new Error(deliveryNeedsCompanyMessage("queue"));
       return apiRequest(
         "POST",
         `/api/companies/${selectedCompanyId}/report-delivery/subscriptions/${subscriptionId}/queue`,
@@ -99,7 +104,7 @@ export function useReportsDeliveryActions({
       reportDeliveryPlansQuery.refetch();
       reportDeliveryRunsQuery.refetch();
       reportDeliverySchedulerHealthQuery.refetch();
-      const subscriptionTitle = result?.subscription?.title ?? "Report delivery";
+      const subscriptionTitle = deliveryTitleOrFallback(result?.subscription?.title);
       const nextRunLabel = result?.subscription?.nextRunLabel;
       toast({
         title: translateNow("toasts.reportDeliveryQueued"),
@@ -136,9 +141,7 @@ export function useReportsDeliveryActions({
         }));
         toast({
           title: translateNow("toasts.handoffGapsAcknowledged"),
-          description: `${
-            subscription?.title ?? translateNow("reportCenter.thisReportDelivery")
-          } has review gaps in the accountant handoff. Click queue again to send with those gaps acknowledged.`,
+          description: handoffGapsQueueAgainMessage(subscription?.title),
         });
         return;
       }
@@ -168,7 +171,7 @@ export function useReportsDeliveryActions({
   );
   const retryReportDeliveryRun = useMutation({
     mutationFn: (runId: string) => {
-      if (!selectedCompanyId) throw new Error("Select a company before retrying delivery.");
+      if (!selectedCompanyId) throw new Error(deliveryNeedsCompanyMessage("retry"));
       return apiRequest(
         "POST",
         `/api/companies/${selectedCompanyId}/report-delivery/runs/${runId}/retry`
@@ -178,7 +181,7 @@ export function useReportsDeliveryActions({
       reportDeliveryPlansQuery.refetch();
       reportDeliveryRunsQuery.refetch();
       reportDeliverySchedulerHealthQuery.refetch();
-      const subscriptionTitle = result?.subscription?.title ?? "Report delivery";
+      const subscriptionTitle = deliveryTitleOrFallback(result?.subscription?.title);
       toast({
         title: translateNow("toasts.reportDeliveryRetryQueued"),
         description: formatMessage(translateNow("toasts.wasRequeuedAfterRecovery"), {

@@ -82,6 +82,32 @@ export function fiscalYearEnd(iso: IsoDate, startMonth = 1): IsoDate {
   return addDays(addMonths(fiscalYearStart(iso, startMonth), 12), -1);
 }
 
+/**
+ * Window for a legacy relative period preset as of `today`. "year" is the company's fiscal year
+ * containing `today` (a January start gives the calendar year); month and quarter stay calendar.
+ */
+export function legacyPeriodWindow(
+  period: string,
+  today: IsoDate,
+  fiscalYearStartMonth = 1
+): { from: IsoDate; to: IsoDate } {
+  if (period === "month") return { from: monthStart(today), to: monthEnd(today) };
+  if (period === "year") {
+    return {
+      from: fiscalYearStart(today, fiscalYearStartMonth),
+      to: fiscalYearEnd(today, fiscalYearStartMonth),
+    };
+  }
+  const m = Number(today.slice(5, 7));
+  const from = fmt(Number(today.slice(0, 4)), Math.floor((m - 1) / 3) * 3 + 1, 1);
+  return { from, to: monthEnd(addMonths(from, 2)) };
+}
+
+/** Default look-back start for the cash-flow buckets: two fiscal years before the current one. */
+export function cashFlowYearLookbackStart(today: IsoDate, fiscalYearStartMonth = 1): IsoDate {
+  return addMonths(fiscalYearStart(today, fiscalYearStartMonth), -24);
+}
+
 export interface ReportRange {
   from: IsoDate | null;
   to: IsoDate;

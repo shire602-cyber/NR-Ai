@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
+import { syncedReportsLabel } from "@/lib/deliveryCopy";
 import { formatMessage, useTranslation } from "@/lib/i18n";
-import { useCatalogText } from "@/lib/reportCatalogText";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency } from "@/lib/format";
 import { reportSectionHref } from "@/lib/reportCatalog";
@@ -15,7 +15,6 @@ import {
 
 export function ReportWorkspacePartC({ m }: { m: DashboardModel }) {
   const { t } = useTranslation();
-  const ct = useCatalogText();
   const {
     locale,
     selectedCompanyId,
@@ -56,7 +55,7 @@ export function ReportWorkspacePartC({ m }: { m: DashboardModel }) {
                   ? t["dashboard.workspaceSyncingCatalog"]
                   : reportCatalogDiscoveryQuery.isError
                     ? t["components.launchLocalCatalog"]
-                    : ct.cx(`${preferredReportPackReadiness.syncedReadyReports} synced reports`)}
+                    : syncedReportsLabel(preferredReportPackReadiness.syncedReadyReports)}
               </Badge>
               <Badge variant="outline" data-testid="dashboard-report-catalog-pack-count">
                 {formatMessage(t["dashboard.nPacks"], {
