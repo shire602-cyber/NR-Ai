@@ -132,6 +132,7 @@ export function registerBillingRoutes(app: Express) {
           invoicesCreatedThisMonth: row.invoicesCreatedThisMonth ?? 0,
           receiptsCreatedThisMonth: row.receiptsCreatedThisMonth ?? 0,
           aiCreditsUsedThisMonth: row.aiCreditsUsedThisMonth ?? 0,
+          stripeCheckoutCompleted: row.stripeCheckoutCompleted ?? false,
           hasStripeCustomer: Boolean(row.stripeCustomerId),
           hasStripeSubscription: Boolean(row.stripeSubscriptionId),
         },
