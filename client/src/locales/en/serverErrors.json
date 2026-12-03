@@ -670,6 +670,7 @@
   "serverErrors.ROUTE_NOT_FOUND": "This page or action does not exist.",
   "serverErrors.RULE_ACCOUNT_IS_BANK": "Choose a contra account, not a bank account.",
   "serverErrors.RULE_ACCOUNT_REQUIRED": "An active rule needs a ledger account.",
+  "serverErrors.RULE_RUN_BUSY": "Too many rule runs are in progress right now. Try again in a few seconds.",
   "serverErrors.RULE_RUN_BUDGET_EXCEEDED": "Rule run stopped early: the matching work limit for one run was reached. Simplify the heaviest regex rule, then run again.",
   "serverErrors.RULE_RUN_IN_PROGRESS": "A rule run is already in progress for this company. Wait for it to finish.",
   "serverErrors.SAME_ACCOUNT_ENTRY": "Choose an account other than the bank account itself.",

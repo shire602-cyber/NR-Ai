@@ -2186,12 +2186,30 @@ export interface RuleRunResult {
 
 const RULE_RUN_LOCK_NS = 1004;
 const ruleRunsInFlight = new Set<string>();
+let ruleRunsActive = 0;
+let warnedSmallPool = false;
+
+function rulePoolMax(): number {
+  return (pool as unknown as { options?: { max?: number } }).options?.max ?? 10;
+}
 
 /**
- * T-416: one rule run per company at a time. A second concurrent run gets 409
- * RULE_RUN_IN_PROGRESS. The in-process set rejects same-instance repeats cheaply; a Postgres
- * session advisory lock (released in `finally`, and dropped with the connection if that fails)
- * covers other instances.
+ * T-416: the most rule runs this process runs at once, across all companies. Each run pins one
+ * pooled connection for its advisory lock, so a quarter of the pool at most (never below 1)
+ * leaves the rest for the runs' own queries and for every other request.
+ */
+export function ruleRunGlobalCap(): number {
+  return Math.max(1, Math.floor(rulePoolMax() / 4));
+}
+
+/**
+ * T-416: one rule run per company at a time (409 RULE_RUN_IN_PROGRESS) and a global in-process
+ * cap on concurrent runs (429 RULE_RUN_BUSY, checked before a connection is taken). The
+ * in-process set rejects same-instance repeats cheaply; a Postgres session advisory lock
+ * (released in `finally`, and dropped with the connection if that fails) covers other
+ * instances. Session advisory locks need a direct (non-transaction-pooler) database connection;
+ * on Vercel (pool of 2) the guard is skipped and single-flight relies on the Redis-backed
+ * limiter (see docs/release/vercel-uae-production-config.md).
  */
 export async function withRuleRunLock<T>(companyId: string, fn: () => Promise<T>): Promise<T> {
   const busy = () =>
@@ -2202,22 +2220,51 @@ export async function withRuleRunLock<T>(companyId: string, fn: () => Promise<T>
       "A rule run is already in progress for this company"
     );
   if (ruleRunsInFlight.has(companyId)) throw busy();
+  if (ruleRunsActive >= ruleRunGlobalCap())
+    throw new DomainError(
+      "RULE_RUN_BUSY",
+      429,
+      { retryAfterSeconds: 5 },
+      "Too many rule runs are in progress. Try again shortly."
+    );
   ruleRunsInFlight.add(companyId);
+  ruleRunsActive++;
   // Session-level lock on ONE dedicated connection, so the lock and its unlock use the same
   // session (a transaction wrapping the run would hold that connection against the run's own
   // queries). If the unlock fails the connection is destroyed, which drops the lock.
   type LockClient = {
     query: (sql: string, params: unknown[]) => Promise<{ rows?: Array<{ locked?: boolean }> }>;
     release: (destroy?: boolean) => void;
+    on: (event: "error", fn: (err: Error) => void) => unknown;
+    off: (event: "error", fn: (err: Error) => void) => unknown;
   };
   let client: LockClient | null = null;
   let locked = false;
+  let broken = false;
+  // The held client sits idle while the run works; without a listener a dropped connection
+  // would raise an unhandled 'error' event and crash the process.
+  const onClientError = (err: Error) => {
+    broken = true;
+    log.warn(
+      { companyId, code: (err as { code?: string }).code },
+      "Rule run lock connection error"
+    );
+  };
   try {
     // A tiny pool (the PGlite test harness, Vercel's 2) cannot spare a connection for the whole
     // run without starving the run's own queries; there the in-process guard is the only one.
-    const poolMax = (pool as unknown as { options?: { max?: number } }).options?.max ?? 10;
-    if (poolMax < 4) return await fn();
+    if (rulePoolMax() < 4) {
+      if (!warnedSmallPool) {
+        warnedSmallPool = true;
+        log.warn(
+          { poolMax: rulePoolMax() },
+          "Rule run advisory lock skipped: database pool is smaller than 4"
+        );
+      }
+      return await fn();
+    }
     client = (await pool.connect()) as unknown as LockClient;
+    client.on("error", onClientError);
     const res = await client.query("SELECT pg_try_advisory_lock($1, hashtext($2)) AS locked", [
       RULE_RUN_LOCK_NS,
       companyId,
@@ -2226,8 +2273,7 @@ export async function withRuleRunLock<T>(companyId: string, fn: () => Promise<T>
     if (!locked) throw busy();
     return await fn();
   } finally {
-    let broken = false;
-    if (client && locked) {
+    if (client && locked && !broken) {
       try {
         await client.query("SELECT pg_advisory_unlock($1, hashtext($2))", [
           RULE_RUN_LOCK_NS,
@@ -2237,7 +2283,12 @@ export async function withRuleRunLock<T>(companyId: string, fn: () => Promise<T>
         broken = true;
       }
     }
-    client?.release(broken ? true : undefined);
+    if (client) {
+      client.off("error", onClientError);
+      // A broken connection is destroyed, which also drops any session lock it held.
+      client.release(broken ? true : undefined);
+    }
+    ruleRunsActive--;
     ruleRunsInFlight.delete(companyId);
   }
 }
@@ -2251,11 +2302,14 @@ export async function runReconciliationRules(input: {
   stepBudget?: number;
   /** Test seam: replace the event-loop yield (so a test can count yields). */
   yieldFn?: () => Promise<void>;
+  /** Test seam: override RULE_RUN_YIELD_EVERY_STEPS. */
+  yieldEverySteps?: number;
 }): Promise<RuleRunResult> {
   const { companyId, actorId } = input;
   const budget = input.stepBudget ?? RULE_RUN_STEP_BUDGET;
   const meter: RuleStepMeter = { steps: 0 };
   const yieldNow = input.yieldFn ?? yieldToEventLoop;
+  const yieldEverySteps = input.yieldEverySteps ?? RULE_RUN_YIELD_EVERY_STEPS;
   let stepsAtYield = 0;
   const rules: ReconciliationRule[] = (
     await db
@@ -2325,7 +2379,7 @@ export async function runReconciliationRules(input: {
           crossedBy = r.id;
           break;
         }
-        if (meter.steps - stepsAtYield > RULE_RUN_YIELD_EVERY_STEPS) {
+        if (meter.steps - stepsAtYield > yieldEverySteps) {
           await yieldNow();
           stepsAtYield = meter.steps;
         }

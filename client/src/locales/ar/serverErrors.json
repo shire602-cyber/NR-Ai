@@ -670,6 +670,7 @@
   "serverErrors.ROUTE_NOT_FOUND": "هذه الصفحة أو العملية غير موجودة.",
   "serverErrors.RULE_ACCOUNT_IS_BANK": "اختر حسابًا مقابلًا وليس حسابًا بنكيًا.",
   "serverErrors.RULE_ACCOUNT_REQUIRED": "تحتاج القاعدة النشطة إلى حساب في الدليل.",
+  "serverErrors.RULE_RUN_BUSY": "هناك عدد كبير من تشغيلات القواعد قيد التنفيذ حاليًا. حاول مرة أخرى بعد بضع ثوانٍ.",
   "serverErrors.RULE_RUN_BUDGET_EXCEEDED": "توقف تشغيل القواعد مبكرًا: تم بلوغ حد المعالجة المسموح لتشغيل واحد. بسّط أثقل قاعدة تعبير نمطي ثم أعد التشغيل.",
   "serverErrors.RULE_RUN_IN_PROGRESS": "هناك تشغيل للقواعد قيد التنفيذ لهذه الشركة. انتظر حتى ينتهي.",
   "serverErrors.SAME_ACCOUNT_ENTRY": "اختر حسابًا غير الحساب البنكي نفسه.",

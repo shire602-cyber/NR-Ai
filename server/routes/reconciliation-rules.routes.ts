@@ -36,6 +36,14 @@ const ruleRunLimiter = buildLimiter("reconciliation-rule-run", {
   keyGenerator: (req) => `company:${req.params.companyId}`,
 });
 
+/** The payee-memory scan reads history for the company; cap it at 30 a minute per company. */
+const ruleSuggestLimiter = buildLimiter("reconciliation-rule-suggest", {
+  windowMs: 60_000,
+  max: 30,
+  message: "Too many suggestion requests for this company. Please try again shortly.",
+  keyGenerator: (req) => `company:${req.params.companyId}`,
+});
+
 function actor(req: Request): string {
   return (req as Request & { user: { id: string } }).user.id;
 }
@@ -90,6 +98,7 @@ export function registerReconciliationRuleRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     requireFeature("bankImport"),
+    ruleSuggestLimiter,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
@@ -197,7 +206,10 @@ export function registerReconciliationRuleRoutes(app: Express) {
       await assertAccess(req, companyId);
       const result = await withRuleRunLock(companyId, () =>
         runReconciliationRules({ companyId, actorId: actor(req), req })
-      );
+      ).catch((err: unknown) => {
+        if ((err as { code?: string }).code === "RULE_RUN_BUSY") res.setHeader("Retry-After", "5");
+        throw err;
+      });
       logger.info({ companyId, matched: result.matched }, "Reconciliation auto-match completed");
       res.json(result);
     })

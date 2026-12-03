@@ -1778,6 +1778,98 @@ describe("W3-C banking: rules", () => {
     expect(after.status, after.text).toBe(200);
   });
 
+  it("[T-416] ONE long line yields to the event loop by step count (not only by line count)", async () => {
+    const t = await vatTenant();
+    const ba = await bankAccount(t);
+    const expense = await accountByCode(t, "5000");
+    await importCsv(t, ba.id, [["2026-10-01", "word ".repeat(400), "", "-10.00"]]);
+    for (const [i, pattern] of [
+      "(?:\\w+\\s?)+zzz$",
+      "(?:\\w+\\s?)+yyy$",
+      "(?:\\w+\\s?)+xxx$",
+    ].entries()) {
+      const r = await t.as.post(`${base(t)}/reconciliation-rules`, {
+        name: `heavy ${i}`,
+        matchType: "regex",
+        matchValue: pattern,
+        accountId: expense.id,
+        vatTreatment: "none",
+        priority: 10 - i,
+      });
+      expect(r.status, r.text).toBe(201);
+    }
+    const { runReconciliationRules } =
+      await import("../../server/services/bank-reconciliation.service");
+    let yields = 0;
+    const res = await runReconciliationRules({
+      companyId: t.company.id,
+      actorId: t.user.id,
+      // One 2,000-char line costs ~4,000 steps per rule, so a 5,000-step threshold is crossed
+      // inside the single line's rule loop (the line-count yield never fires for one line).
+      yieldEverySteps: 5000,
+      yieldFn: async () => {
+        yields++;
+      },
+    });
+    expect(res.totalUnreconciled).toBe(1);
+    expect(res.errors.filter((e) => e.code === "RULE_RUN_BUDGET_EXCEEDED")).toHaveLength(0);
+    expect(yields).toBeGreaterThanOrEqual(1);
+  });
+
+  it("[T-416] the global cap on concurrent rule runs answers 429 RULE_RUN_BUSY with Retry-After", async () => {
+    const t = await vatTenant();
+    const { withRuleRunLock, ruleRunGlobalCap } =
+      await import("../../server/services/bank-reconciliation.service");
+    const cap = ruleRunGlobalCap();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const holders: Promise<void>[] = [];
+    let startedCount = 0;
+    const allStarted = new Promise<void>((resolve) => {
+      for (let i = 0; i < cap; i++) {
+        holders.push(
+          withRuleRunLock(`cap-test-company-${i}`, async () => {
+            if (++startedCount === cap) resolve();
+            await held;
+          })
+        );
+      }
+    });
+    await allStarted;
+    try {
+      const res = await t.as.post(`${base(t)}/reconciliation-rules/auto-match`, {});
+      expect(res.status, res.text).toBe(429);
+      expect(res.body.code).toBe("RULE_RUN_BUSY");
+      expect(res.headers.get("retry-after")).toBe("5");
+    } finally {
+      release();
+      await Promise.all(holders);
+    }
+    const after = await t.as.post(`${base(t)}/reconciliation-rules/auto-match`, {});
+    expect(after.status, after.text).toBe(200);
+  });
+
+  it("[T-416] another instance holding the Postgres advisory lock gives 409, then 200 once released", async () => {
+    if (h.mode !== "postgres") return;
+    const t = await vatTenant();
+    const other = new pg.Client({ connectionString: h.databaseUrl });
+    await other.connect();
+    try {
+      const got = await other.query("SELECT pg_try_advisory_lock(1004, hashtext($1)) AS locked", [
+        t.company.id,
+      ]);
+      expect(got.rows[0].locked).toBe(true);
+      const blocked = await t.as.post(`${base(t)}/reconciliation-rules/auto-match`, {});
+      expect(blocked.status, blocked.text).toBe(409);
+      expect(blocked.body.code).toBe("RULE_RUN_IN_PROGRESS");
+      await other.query("SELECT pg_advisory_unlock(1004, hashtext($1))", [t.company.id]);
+      const after = await t.as.post(`${base(t)}/reconciliation-rules/auto-match`, {});
+      expect(after.status, after.text).toBe(200);
+    } finally {
+      await other.end();
+    }
+  });
+
   it("[T-416] auto-match is rate limited per company (6 runs a minute)", async () => {
     const t = await vatTenant();
     const statuses: number[] = [];
