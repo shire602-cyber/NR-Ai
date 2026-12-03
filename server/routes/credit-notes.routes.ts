@@ -51,6 +51,8 @@ function toCanonicalCreditNote(invoice: Invoice, originalInvoice?: Invoice) {
     vatAmount: Math.abs(Number(invoice.vatAmount) || 0),
     total: Math.abs(Number(invoice.total) || 0),
     status: canonicalCreditNoteStatus(invoice.status),
+    einvoiceStatus: invoice.einvoiceStatus ?? null,
+    einvoiceProviderMessageId: invoice.einvoiceProviderMessageId ?? null,
     reason: invoice.notes || "Invoice credit note",
     journalEntryId: null,
     createdAt: invoice.createdAt,

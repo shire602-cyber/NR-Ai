@@ -35,6 +35,7 @@ import { T } from "@/components/layout/T";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { evidenceSectionHref } from "@/lib/evidenceLinks";
 import { useReportsPageContext } from "../context";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import ReportsModeTabs from "./ReportsModeTabs";
 import { apiUrl } from "@/lib/api";
 import { format } from "date-fns";
@@ -57,6 +58,7 @@ export default function ReportsHeader() {
   const { data: integrationStatus } = useQuery<{ googleSheets?: { connected?: boolean } }>({
     queryKey: ["/api/integrations/status"],
   });
+  const { gate: sheetsGate } = useCompanyPermission();
   const sheetsConnected = integrationStatus?.googleSheets?.connected !== false;
   const {
     activeReportViewerOption,
@@ -146,6 +148,7 @@ export default function ReportsHeader() {
               <DropdownMenuItem
                 onClick={handleExportGoogleSheets}
                 disabled={!sheetsConnected}
+                {...sheetsGate("settings.company")}
                 data-testid="menu-export-sheets"
               >
                 <SiGooglesheets className="w-4 h-4 me-2" aria-hidden />

@@ -10,13 +10,22 @@ const updateChain = {
   returning: async () => [{ status: "sent" }],
 };
 vi.mock("../../server/db", () => ({
-  db: { update: () => updateChain },
+  db: {
+    update: () => updateChain,
+    // T-361: the subscription creator lookup (none here: the gate is mocked below).
+    select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }),
+  },
   pool: {},
 }));
 vi.mock("../../server/outbox", () => ({
   activeProviderName: vi.fn(() => "resend"),
   deliverOutboxMessage: vi.fn(async () => ({ status: "sent" })),
   enqueueEmail: vi.fn(async () => ({ id: "outbox-1", status: "queued" })),
+}));
+// T-361: this suite is about email wiring, not the sender-verification gate (covered in tests/db).
+vi.mock("../../server/services/security/scheduled-send-gate", () => ({
+  canCompanySendExternalEmail: vi.fn(async () => ({ allowed: true, userId: null })),
+  auditScheduledSendBlocked: vi.fn(async () => undefined),
 }));
 vi.mock("../../server/services/report-render/pack", () => ({
   buildDeliveryPack: vi.fn(),
