@@ -933,7 +933,9 @@ export async function applyCustomerCredit(args: {
     }
     // T-328: a credit settles only the same customer's invoice (checked before any write).
     let creditParty: PartyRef = { id: credit.contactId, name: credit.customerName };
-    if (!hasParty(creditParty) && credit.sourceType === "credit_note" && credit.invoiceId) {
+    // T-341: any party-less credit that points at an invoice (credit note, overpayment) uses
+    // that invoice's customer.
+    if (!hasParty(creditParty) && credit.invoiceId) {
       const [original] = await tx
         .select({ contactId: invoices.contactId, customerName: invoices.customerName })
         .from(invoices)
