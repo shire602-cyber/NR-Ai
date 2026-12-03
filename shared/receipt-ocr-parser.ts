@@ -1,5 +1,6 @@
 import { normalizeForLabelMatching } from "./arabic-text";
 import { uaeToday } from "./uae-date";
+import { validateUaeTrn } from "./uae-trn";
 import { roundHalfUp } from "./money";
 import {
   hasChangeLine,
@@ -89,23 +90,7 @@ export type ParsedReceiptOcr = {
   validationIssues: ValidationIssue[];
 };
 
-/** UAE TRN: exactly 15 digits, FTA-issued numbers start with 100. */
-export function validateUaeTrn(raw: string | null | undefined): {
-  valid: boolean;
-  trn: string | null;
-  issue: string | null;
-} {
-  if (!raw) return { valid: false, trn: null, issue: null };
-  const digits = normalizeForLabelMatching(String(raw)).replace(/[\s-]/g, "");
-  if (!/^\d+$/.test(digits)) return { valid: false, trn: null, issue: "TRN must be numeric" };
-  if (digits.length !== 15) {
-    return { valid: false, trn: null, issue: `TRN must be 15 digits (got ${digits.length})` };
-  }
-  if (!digits.startsWith("100")) {
-    return { valid: false, trn: null, issue: "TRN must start with 100" };
-  }
-  return { valid: true, trn: digits, issue: null };
-}
+export { validateUaeTrn } from "./uae-trn";
 
 const MONTHS: Record<string, number> = {
   jan: 1,
