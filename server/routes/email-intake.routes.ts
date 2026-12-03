@@ -154,6 +154,15 @@ export function registerEmailIntakeRoutes(app: Express) {
         since: new Date(Date.now() - 60 * 60 * 1000),
       });
       log.info({ summary, tasksCreated: tasks.created }, "inbound email webhook processed");
+      // T-293: a message that failed is marked `error`; answer 500 so the provider retries and
+      // the retry resumes it (messages that already finished are skipped on re-delivery).
+      if (summary.messagesFailed > 0) {
+        return res.status(500).json({
+          message: "Email intake failed for one or more messages; retry the delivery",
+          ...summary,
+          tasksCreated: tasks.created,
+        });
+      }
       res.json({ ...summary, tasksCreated: tasks.created });
     })
   );

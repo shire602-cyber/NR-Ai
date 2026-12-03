@@ -26,6 +26,7 @@ import { listFirmActiveSourceRefs } from "./email-intake-mapping.service";
 import { extractReceiptToOcr } from "./ocr-extraction.service";
 import { runAutopilot, type OcrReceipt, type AutopilotResult } from "./receipt-autopilot.service";
 import { AiQuotaExceededError } from "./ai/usage-meter";
+import type { EmailIntakeDocument, EmailIntakeMessage } from "../../shared/schema";
 
 const log = createLogger("email-intake");
 
@@ -35,6 +36,8 @@ export interface PollSummary {
   messagesFetched: number;
   messagesIngested: number;
   messagesIgnored: number;
+  /** T-293: messages that hit a real error (marked `error`, retried on re-delivery). */
+  messagesFailed: number;
   documentsStored: number;
   duplicatesSkipped: number;
   /** Receipts created by the autopilot from ingested documents (P2). */
@@ -48,6 +51,7 @@ const EMPTY: PollSummary = {
   messagesFetched: 0,
   messagesIngested: 0,
   messagesIgnored: 0,
+  messagesFailed: 0,
   documentsStored: 0,
   duplicatesSkipped: 0,
   receiptsCreated: 0,
@@ -171,18 +175,52 @@ export async function ingestRawMessages(args: {
       continue;
     }
 
+    let stored: EmailIntakeMessage | undefined;
     try {
       const normalized = normalizeInboundMessage(msg, matched);
-      const stored = await storage.createEmailIntakeMessage({
-        companyId: normalized.companyId,
-        sourceId: normalized.sourceId,
-        providerMessageId: normalized.providerMessageId,
-        fromEmail: normalized.fromEmail,
-        subject: normalized.subject,
-        receivedAt: normalized.receivedAt,
-        attachmentCount: normalized.attachments.length,
-        status: "received",
-      });
+      // T-293: documents this message already owns (non-empty only when resuming a partial run).
+      const ownDocs = new Map<string, EmailIntakeDocument>();
+      try {
+        stored = await storage.createEmailIntakeMessage({
+          companyId: normalized.companyId,
+          sourceId: normalized.sourceId,
+          providerMessageId: normalized.providerMessageId,
+          fromEmail: normalized.fromEmail,
+          subject: normalized.subject,
+          receivedAt: normalized.receivedAt,
+          attachmentCount: normalized.attachments.length,
+          status: "received",
+        });
+      } catch (insertErr) {
+        // Only a unique violation means "this provider message id exists already". Anything
+        // else is a real failure and falls through to the outer handler.
+        if (!isUniqueViolation(insertErr)) throw insertErr;
+        const existing = await storage.getEmailIntakeMessageByProviderId(
+          normalized.companyId,
+          normalized.providerMessageId
+        );
+        if (!existing || !RESUMABLE_STATUSES.has(existing.status)) {
+          // Finished (done/ignored), or owned by another company: nothing to resume.
+          summary.messagesIgnored++;
+          log.info(
+            { providerMessageId: msg.providerMessageId, status: existing?.status },
+            "intake message already ingested; skipped"
+          );
+          continue;
+        }
+        stored = existing;
+        for (const d of await storage.listEmailIntakeDocumentsForMessage(
+          existing.id,
+          normalized.companyId
+        )) {
+          ownDocs.set(d.sha256, d);
+        }
+        log.warn(
+          { providerMessageId: msg.providerMessageId, status: existing.status },
+          "resuming intake message after a partial failure"
+        );
+      }
+      const messageRow = stored;
 
       let dedup = hashCache.get(normalized.companyId);
       if (!dedup) {
@@ -195,17 +233,30 @@ export async function ingestRawMessages(args: {
 
       const outcomes: AttachmentOutcome[] = [];
       for (const att of normalized.attachments) {
-        if (isDuplicateAttachment(att.sha256, dedup.blocking)) {
+        const own = ownDocs.get(att.sha256);
+        if (own && (own.ocrStatus === "processed" || own.ocrStatus === "skipped")) {
+          // T-293: stored and finished by the earlier attempt of this same message.
+          outcomes.push("done");
+          continue;
+        }
+        if (!own && isDuplicateAttachment(att.sha256, dedup.blocking)) {
           // (company_id, sha256) is unique, so a duplicate gets no second row.
           summary.duplicatesSkipped++;
           continue;
         }
-        let docId = dedup.failed.get(att.sha256);
-        if (docId) {
+        const failedDocId = dedup.failed.get(att.sha256);
+        let docId: string;
+        if (own) {
+          // T-293: stored by the earlier attempt but OCR never finished (pending/error): run it
+          // again on the same row. No second row, and documentsStored does not count it twice.
+          docId = own.id;
+          dedup.failed.delete(att.sha256);
+        } else if (failedDocId) {
           // A failed row already owns this (company, hash): reuse it rather than insert (the
           // unique key forbids a second row and a migration is out of scope).
+          docId = failedDocId;
           await storage.resetEmailIntakeDocumentForRetry(docId, normalized.companyId, {
-            messageId: stored.id,
+            messageId: messageRow.id,
             filename: att.filename,
             mimeType: att.mimeType,
             byteSize: att.byteSize,
@@ -214,7 +265,7 @@ export async function ingestRawMessages(args: {
           dedup.failed.delete(att.sha256);
         } else {
           const doc = await storage.createEmailIntakeDocument({
-            messageId: stored.id,
+            messageId: messageRow.id,
             companyId: normalized.companyId,
             filename: att.filename,
             mimeType: att.mimeType,
@@ -227,7 +278,7 @@ export async function ingestRawMessages(args: {
           docId = doc.id;
         }
         dedup.blocking.add(att.sha256);
-        summary.documentsStored++;
+        if (!own) summary.documentsStored++;
 
         // P2: OCR + autopilot for processable, non-duplicate attachments. Bytes
         // are still in memory here, so nothing extra is persisted to disk.
@@ -246,18 +297,55 @@ export async function ingestRawMessages(args: {
           dedup.failed.set(att.sha256, docId);
         }
       }
-      await storage.updateEmailIntakeMessageStatus(stored.id, messageStatusFor(outcomes));
+      await storage.updateEmailIntakeMessageStatus(
+        messageRow.id,
+        messageStatusFor(outcomes),
+        null,
+        messageRow.companyId
+      );
       summary.messagesIngested++;
     } catch (err) {
-      // Idempotency: a unique-constraint hit on provider_message_id means we
-      // already ingested this email — treat as ignored, not an error.
-      summary.messagesIgnored++;
-      log.warn({ err, providerMessageId: msg.providerMessageId }, "intake message skipped");
+      // T-293: a real failure (the unique-violation case is handled above). Mark the message
+      // `error` so the provider's retry resumes it, count it, and let the webhook answer 500.
+      summary.messagesFailed++;
+      log.error(
+        { err, providerMessageId: msg.providerMessageId, companyId: matched.companyId },
+        "intake message failed; marked error for retry"
+      );
+      if (stored) {
+        try {
+          await storage.updateEmailIntakeMessageStatus(
+            stored.id,
+            "error",
+            errorText(err),
+            stored.companyId
+          );
+        } catch (markErr) {
+          log.error({ err: markErr, messageId: stored.id }, "could not mark intake message error");
+        }
+      }
     }
   }
 
   log.info(summary, "email intake ingest complete");
   return summary;
+}
+
+/** A message in one of these states had an interrupted run; a re-delivery resumes it. */
+const RESUMABLE_STATUSES = new Set(["received", "processing", "error", "partially_processed"]);
+
+/** pg 23505, directly or wrapped (drizzle puts the driver error on `cause`). */
+function isUniqueViolation(err: unknown): boolean {
+  let cur: unknown = err;
+  for (let i = 0; i < 3 && cur && typeof cur === "object"; i++) {
+    if ((cur as { code?: unknown }).code === "23505") return true;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+function errorText(err: unknown): string {
+  return (err instanceof Error ? err.message : String(err)).slice(0, 500);
 }
 
 type AttachmentOutcome = "done" | "pending" | "error";

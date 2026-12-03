@@ -10,7 +10,7 @@
 // mapping are unit-tested without a live provider. See docs/EMAIL_INTAKE_PILOT.md.
 
 import crypto from "node:crypto";
-import type { RawInboundMessage, RawAttachment } from "./email-intake";
+import { hashAttachment, type RawInboundMessage, type RawAttachment } from "./email-intake";
 
 /**
  * Verify a provider HMAC-SHA256 signature over the exact raw request body.
@@ -56,6 +56,20 @@ interface RawPayloadAttachment {
   data?: string;
 }
 
+/** sha256 over from, subject, raw timestamp and the attachment hashes (NUL-separated). */
+function deriveFallbackMessageId(
+  from: string,
+  subject: string,
+  timestamp: string,
+  attachmentHashes: string[]
+): string {
+  const digest = crypto
+    .createHash("sha256")
+    .update([from, subject, timestamp, ...attachmentHashes].join("\0"))
+    .digest("hex");
+  return `derived:${digest}`;
+}
+
 /**
  * Map a provider's inbound-email JSON to RawInboundMessage[]. Defensive about
  * field naming so it tolerates Mailgun/Postmark/SendGrid-style shapes; the
@@ -69,17 +83,17 @@ export function parseInboundEmail(input: unknown): RawInboundMessage[] {
   const fromHeader = firstString(payload.from, payload.sender, payload.From, payload["from_email"]);
   if (!fromHeader) return [];
 
-  const providerMessageId = firstString(
+  const suppliedId = firstString(
     payload.messageId,
     payload.MessageID,
     payload["message-id"],
     payload["Message-Id"],
-    payload.id,
-    crypto.randomUUID()
+    payload.id
   );
 
   const subject = firstString(payload.subject, payload.Subject);
-  const receivedAt = toDate(payload.timestamp ?? payload.receivedAt ?? payload.Date ?? payload.date);
+  const rawTimestamp = payload.timestamp ?? payload.receivedAt ?? payload.Date ?? payload.date;
+  const receivedAt = toDate(rawTimestamp);
 
   // DKIM pass can arrive as a boolean, a verdict object, or an SPF/DKIM string.
   let dkimPass: boolean | undefined;
@@ -103,6 +117,19 @@ export function parseInboundEmail(input: unknown): RawInboundMessage[] {
       };
     })
     .filter((a): a is RawAttachment => a !== null);
+
+  // T-293: an id-less payload gets a deterministic id, so a provider retry of the same email maps
+  // to the same message row instead of creating a duplicate (the old fallback was a random UUID).
+  const providerMessageId =
+    suppliedId ||
+    deriveFallbackMessageId(
+      fromHeader,
+      subject,
+      typeof rawTimestamp === "string" || typeof rawTimestamp === "number"
+        ? String(rawTimestamp)
+        : "",
+      attachments.map((a) => hashAttachment(a.content))
+    );
 
   return [{ providerMessageId, fromHeader, subject, receivedAt, dkimPass, attachments }];
 }

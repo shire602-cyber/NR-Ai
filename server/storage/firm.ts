@@ -106,6 +106,40 @@ export class FirmStorage extends ComplianceStorage {
     return row;
   }
 
+  /** T-293: the company's existing message for a provider id (resume after a partial failure). */
+  async getEmailIntakeMessageByProviderId(
+    companyId: string,
+    providerMessageId: string
+  ): Promise<EmailIntakeMessage | undefined> {
+    const [row] = await db
+      .select()
+      .from(emailIntakeMessages)
+      .where(
+        and(
+          eq(emailIntakeMessages.companyId, companyId),
+          eq(emailIntakeMessages.providerMessageId, providerMessageId)
+        )
+      )
+      .limit(1);
+    return row;
+  }
+
+  /** T-293: documents already stored for one message (company-scoped), keyed by content hash. */
+  async listEmailIntakeDocumentsForMessage(
+    messageId: string,
+    companyId: string
+  ): Promise<EmailIntakeDocument[]> {
+    return await db
+      .select()
+      .from(emailIntakeDocuments)
+      .where(
+        and(
+          eq(emailIntakeDocuments.messageId, messageId),
+          eq(emailIntakeDocuments.companyId, companyId)
+        )
+      );
+  }
+
   /**
    * Dedup keys for a company: hashes of documents that processed, were skipped or are still
    * pending. A document whose OCR failed (ocr_status 'error') or that has been pending for over
@@ -176,12 +210,17 @@ export class FirmStorage extends ComplianceStorage {
   async updateEmailIntakeMessageStatus(
     id: string,
     status: string,
-    error?: string | null
+    error?: string | null,
+    companyId?: string
   ): Promise<void> {
     await db
       .update(emailIntakeMessages)
       .set({ status, error: error ?? null })
-      .where(eq(emailIntakeMessages.id, id));
+      .where(
+        companyId
+          ? and(eq(emailIntakeMessages.id, id), eq(emailIntakeMessages.companyId, companyId))
+          : eq(emailIntakeMessages.id, id)
+      );
   }
 
   // Client Notes (Admin)

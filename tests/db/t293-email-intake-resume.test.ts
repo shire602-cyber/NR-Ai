@@ -1,0 +1,206 @@
+/**
+ * T-293: email intake ingest resumes after a partial failure.
+ *
+ * Before: any error (not only a unique violation) was logged as "already ingested". A DB error after
+ * the message row existed left it `received` with documents missing, and the provider's retry hit
+ * uq_email_intake_messages_provider_msg and was swallowed. An id-less webhook payload also got a
+ * random UUID, so a retry created a second message.
+ *
+ *   (a) storage fails mid-message -> status `error`, messagesFailed counted; the same payload again
+ *       stores every document exactly once, ends `done`, and creates no duplicate receipt.
+ *   (b) an attachment whose OCR failed on the first delivery is processed again on the same row.
+ *   (c) a message that already finished is skipped on re-delivery.
+ *   (d) an id-less payload delivered twice produces one message.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { useHarness } from "./harness";
+
+const h = useHarness();
+
+type Svc = typeof import("../../server/services/email-intake-poller.service");
+
+const att = (name: string, body: string) => ({
+  filename: name,
+  mimeType: "application/pdf",
+  content: Buffer.from(body),
+});
+
+async function setup(label: string) {
+  const t = await h.createTenant({ name: label });
+  const sender = `${label.toLowerCase()}@client.test`;
+  const [src] = await h.sql<{ id: string }>(
+    `INSERT INTO client_email_sources (company_id, firm_id, sender_email, status, created_by)
+     VALUES ($1, $2, $3, 'active', $2) RETURNING id`,
+    [t.company.id, t.user.id, sender]
+  );
+  const refs = [
+    {
+      id: src.id,
+      companyId: t.company.id,
+      senderEmail: sender,
+      status: "active" as const,
+      requireDkimPass: false,
+    },
+  ];
+  const msg = (id: string, attachments: ReturnType<typeof att>[]) => ({
+    providerMessageId: `${label}-${id}`,
+    fromHeader: sender,
+    subject: "Docs",
+    receivedAt: new Date("2026-01-02T10:00:00Z"),
+    dkimPass: true,
+    attachments,
+  });
+  return { t, sender, refs, msg };
+}
+
+const ocr = {
+  merchant: "Shop",
+  amount: 10,
+  vatAmount: 0.5,
+  total: 10.5,
+  currency: "AED",
+  date: "2026-01-02",
+};
+function countingDeps() {
+  const state = { autopilotCalls: 0 };
+  return {
+    state,
+    deps: {
+      extract: async () => ocr,
+      autopilot: async () => {
+        state.autopilotCalls++;
+        return { receiptId: null, autoPosted: false, queuedForReview: true } as any;
+      },
+    },
+  };
+}
+
+const docs = (companyId: string) =>
+  h.sql<{ id: string; ocr_status: string; filename: string; message_id: string }>(
+    "SELECT id, ocr_status, filename, message_id FROM email_intake_documents WHERE company_id = $1 ORDER BY filename",
+    [companyId]
+  );
+const messages = (companyId: string) =>
+  h.sql<{ id: string; status: string; provider_message_id: string; error: string | null }>(
+    "SELECT id, status, provider_message_id, error FROM email_intake_messages WHERE company_id = $1",
+    [companyId]
+  );
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("[T-293] email intake resumes after a partial failure", () => {
+  it("(a) a storage failure after the message insert is resumed by the re-delivery", async () => {
+    const { ingestRawMessages } =
+      (await import("../../server/services/email-intake-poller.service")) as Svc;
+    const { storage } = await import("../../server/storage");
+    const { t, refs, msg } = await setup("T293a");
+    const payload = msg("m1", [att("one.pdf", "bytes one"), att("two.pdf", "bytes two")]);
+    const { deps, state } = countingDeps();
+
+    // The message row and the first document are written; the second document insert fails.
+    const original = storage.createEmailIntakeDocument.bind(storage);
+    let inserts = 0;
+    vi.spyOn(storage, "createEmailIntakeDocument").mockImplementation(async (data) => {
+      inserts++;
+      if (inserts === 2) throw new Error("connection reset");
+      return original(data);
+    });
+
+    const first = await ingestRawMessages({ raw: [payload], refs, deps });
+    expect(first.messagesFailed).toBe(1);
+    expect(first.messagesIngested).toBe(0);
+    const afterFail = await messages(t.company.id);
+    expect(afterFail).toHaveLength(1);
+    expect(afterFail[0].status).toBe("error");
+    expect(afterFail[0].error).toContain("connection reset");
+    expect(await docs(t.company.id)).toHaveLength(1);
+
+    vi.restoreAllMocks();
+    const second = await ingestRawMessages({ raw: [payload], refs, deps });
+    expect(second.messagesFailed).toBe(0);
+    expect(second.messagesIngested).toBe(1);
+
+    const rows = await docs(t.company.id);
+    expect(rows.map((r) => r.filename)).toEqual(["one.pdf", "two.pdf"]);
+    expect(rows.map((r) => r.ocr_status)).toEqual(["processed", "processed"]);
+    const msgs = await messages(t.company.id);
+    expect(msgs).toHaveLength(1);
+    expect(msgs[0].status).toBe("done");
+    expect(rows.every((r) => r.message_id === msgs[0].id)).toBe(true);
+    // one autopilot run per document across both deliveries: no duplicate receipt
+    expect(state.autopilotCalls).toBe(2);
+  });
+
+  it("(b) an attachment whose OCR failed is processed again on the same row", async () => {
+    const { ingestRawMessages } =
+      (await import("../../server/services/email-intake-poller.service")) as Svc;
+    const { t, refs, msg } = await setup("T293b");
+    const payload = msg("m1", [att("only.pdf", "only bytes")]);
+    const failing = {
+      extract: async () => {
+        throw new Error("provider down");
+      },
+      autopilot: countingDeps().deps.autopilot,
+    };
+    const first = await ingestRawMessages({ raw: [payload], refs, deps: failing });
+    expect(first.messagesFailed).toBe(0);
+    const [before] = await docs(t.company.id);
+    expect(before.ocr_status).toBe("error");
+    expect((await messages(t.company.id))[0].status).toBe("error");
+
+    const { deps, state } = countingDeps();
+    const second = await ingestRawMessages({ raw: [payload], refs, deps });
+    expect(second.documentsStored).toBe(0);
+    const rows = await docs(t.company.id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(before.id);
+    expect(rows[0].ocr_status).toBe("processed");
+    expect((await messages(t.company.id))[0].status).toBe("done");
+    expect(state.autopilotCalls).toBe(1);
+  });
+
+  it("(c) a finished message is skipped on re-delivery", async () => {
+    const { ingestRawMessages } =
+      (await import("../../server/services/email-intake-poller.service")) as Svc;
+    const { t, refs, msg } = await setup("T293c");
+    const payload = msg("m1", [att("done.pdf", "done bytes")]);
+    const { deps, state } = countingDeps();
+    await ingestRawMessages({ raw: [payload], refs, deps });
+    const again = await ingestRawMessages({ raw: [payload], refs, deps });
+    expect(again.messagesIgnored).toBe(1);
+    expect(again.messagesIngested).toBe(0);
+    expect(again.messagesFailed).toBe(0);
+    expect(await messages(t.company.id)).toHaveLength(1);
+    expect(await docs(t.company.id)).toHaveLength(1);
+    expect(state.autopilotCalls).toBe(1);
+  });
+
+  it("(d) an id-less payload sent twice produces one message", async () => {
+    const { ingestRawMessages } =
+      (await import("../../server/services/email-intake-poller.service")) as Svc;
+    const { parseInboundEmail } = await import("../../server/services/email-intake-webhook");
+    const { t, sender, refs } = await setup("T293d");
+    const body = {
+      from: sender,
+      subject: "No id",
+      timestamp: "2026-01-02T10:00:00Z",
+      dkim: "pass",
+      attachments: [
+        {
+          filename: "idless.pdf",
+          contentType: "application/pdf",
+          content: Buffer.from("idless bytes").toString("base64"),
+        },
+      ],
+    };
+    const { deps, state } = countingDeps();
+    await ingestRawMessages({ raw: parseInboundEmail(body), refs, deps });
+    const again = await ingestRawMessages({ raw: parseInboundEmail(body), refs, deps });
+    expect(again.messagesIgnored).toBe(1);
+    expect(await messages(t.company.id)).toHaveLength(1);
+    expect(await docs(t.company.id)).toHaveLength(1);
+    expect(state.autopilotCalls).toBe(1);
+  });
+});
