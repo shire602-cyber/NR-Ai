@@ -51,7 +51,6 @@
     "GET /api/payslips/:token/pdf": "Public unauthenticated link; the unguessable token in the URL is the credential, no company role applies.",
     "GET /api/public/invoices/:token": "Public unauthenticated link; the unguessable token in the URL is the credential, no company role applies.",
     "GET /api/public/invoices/:token/pdf": "Public unauthenticated link; the unguessable token in the URL is the credential, no company role applies.",
-    "GET /api/webhooks/:id/deliveries": "Company-scoped read behind authMiddleware; in-handler gating not individually audited in T-383, listed so the guard flags new routes (candidate for a POLICY_RULES entry).",
     "GET /api/webhooks/events": "Company-scoped read behind authMiddleware; in-handler gating not individually audited in T-383, listed so the guard flags new routes (candidate for a POLICY_RULES entry)."
   }
 }
