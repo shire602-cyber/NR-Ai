@@ -82,6 +82,7 @@ import { useOpenInvoiceParam } from "@/hooks/use-open-invoice-param";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { invoiceStatusTargets } from "@/lib/invoice-status";
+import { isAspHeld } from "@/lib/einvoiceVoid";
 import { invoiceDisplayStatus } from "@shared/invoice-balance";
 import { defaultPaymentDate, overdueDaysFor } from "@/lib/invoice-overdue";
 import { statusLabelKey } from "@/components/ui/status-meta";
@@ -1038,6 +1039,13 @@ export default function Invoices() {
   const requestCreditNote = (invoice: Invoice) =>
     navigate(`/credit-notes/new?invoiceId=${encodeURIComponent(invoice.id)}`);
 
+  // T-359: Void is disabled once the e-invoicing ASP holds the document (server: 409
+  // EINVOICE_VOID_REQUIRES_CREDIT_NOTE); the tooltip points at a credit note instead.
+  const voidTargetProps = (invoice: Invoice, target: string) =>
+    target === "void" && isAspHeld({ ...invoice, doc: einvoiceEvidence[invoice.id]?.doc })
+      ? { disabled: true, title: t["invoices.voidRequiresCreditNote"] }
+      : {};
+
   const handleEditInvoice = async (invoice: Invoice) => {
     try {
       const fullInvoice = await apiRequest("GET", `/api/invoices/${invoice.id}`);
@@ -1407,6 +1415,7 @@ export default function Invoices() {
   };
 
   const handleExportGoogleSheets = async () => {
+    if (!canDo("settings.company")) return;
     if (!selectedCompanyId || !filteredInvoices.length) {
       toast({
         variant: "destructive",
@@ -2389,6 +2398,7 @@ export default function Invoices() {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={handleExportGoogleSheets}
+                    {...gate("settings.company")}
                     data-testid="menu-export-invoices-sheets"
                   >
                     <SiGooglesheets aria-hidden />
@@ -2705,7 +2715,11 @@ export default function Invoices() {
                           </SelectTrigger>
                           <SelectContent>
                             {invoiceStatusTargets(invoice).map((target) => (
-                              <SelectItem key={target} value={target}>
+                              <SelectItem
+                                key={target}
+                                value={target}
+                                {...voidTargetProps(invoice, target)}
+                              >
                                 {t[target]}
                               </SelectItem>
                             ))}
@@ -2871,6 +2885,7 @@ export default function Invoices() {
                                     key={target}
                                     value={target}
                                     data-testid={`status-option-${target}-${invoice.id}`}
+                                    {...voidTargetProps(invoice, target)}
                                   >
                                     {t[target]}
                                   </SelectItem>
@@ -3508,11 +3523,15 @@ export default function Invoices() {
                     data-testid={`select-payment-account-${account.id}`}
                   >
                     <span className="min-w-0 [overflow-wrap:anywhere]">
-                      <span className="block font-medium">{accountDisplayName(account, locale)}</span>
+                      <span className="block font-medium">
+                        {accountDisplayName(account, locale)}
+                      </span>
                       <bdi className="block text-sm text-muted-foreground">{account.code}</bdi>
                     </span>
                     {selectedPaymentAccount === account.id && (
-                      <span aria-hidden="true" className="shrink-0 text-primary">✓</span>
+                      <span aria-hidden="true" className="shrink-0 text-primary">
+                        ✓
+                      </span>
                     )}
                   </button>
                 ))}
