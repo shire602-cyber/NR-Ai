@@ -249,6 +249,10 @@ export type NewUserInput = Omit<InsertUser, "password"> & {
   passwordHash?: string;
 };
 
+/** Narrow row shapes of the AI anomaly scan: never image data, OCR text or e-invoice XML. */
+export type AnomalyScanInvoice = Pick<Invoice, "id" | "number" | "customerName" | "total" | "date">;
+export type AnomalyScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date" | "category">;
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -543,8 +547,16 @@ export interface IStorage {
   createAnomalyAlert(alert: InsertAnomalyAlert): Promise<AnomalyAlert>;
   /** Insert unless an alert with the same (company, dedupeKey) exists; undefined when it already did. */
   createAnomalyAlertIfNew(alert: InsertAnomalyAlert): Promise<AnomalyAlert | undefined>;
-  getInvoicesForAnomalyScan(companyId: string, since: Date, limit: number): Promise<Invoice[]>;
-  getReceiptsForAnomalyScan(companyId: string, since: Date, limit: number): Promise<Receipt[]>;
+  getInvoicesForAnomalyScan(
+    companyId: string,
+    since: Date,
+    limit: number
+  ): Promise<AnomalyScanInvoice[]>;
+  getReceiptsForAnomalyScan(
+    companyId: string,
+    since: Date,
+    limit: number
+  ): Promise<AnomalyScanReceipt[]>;
   getAnomalyAlertById(id: string): Promise<AnomalyAlert | undefined>;
   getAnomalyAlertsByCompanyId(companyId: string): Promise<AnomalyAlert[]>;
   getUnresolvedAnomalyAlerts(companyId: string): Promise<AnomalyAlert[]>;

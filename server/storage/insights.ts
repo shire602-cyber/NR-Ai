@@ -20,8 +20,6 @@ import {
   type EcommerceIntegration,
   type EcommerceTransaction,
   type FinancialKpi,
-  type Invoice,
-  type Receipt,
   type InsertAiConversation,
   type InsertAnomalyAlert,
   type InsertBudget,
@@ -36,6 +34,7 @@ import { db } from "../db";
 import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import { encryptSecret } from "../services/secret-vault";
 import { OperationsStorage } from "./operations";
+import type { AnomalyScanInvoice, AnomalyScanReceipt } from "./types";
 
 export class InsightStorage extends OperationsStorage {
   // AI Anomaly Alerts
@@ -60,9 +59,15 @@ export class InsightStorage extends OperationsStorage {
     companyId: string,
     since: Date,
     limit: number
-  ): Promise<Invoice[]> {
+  ): Promise<AnomalyScanInvoice[]> {
     return await db
-      .select()
+      .select({
+        id: invoices.id,
+        number: invoices.number,
+        customerName: invoices.customerName,
+        total: invoices.total,
+        date: invoices.date,
+      })
       .from(invoices)
       .where(
         and(
@@ -71,7 +76,7 @@ export class InsightStorage extends OperationsStorage {
           gte(invoices.date, since)
         )
       )
-      .orderBy(desc(invoices.date))
+      .orderBy(desc(invoices.date), desc(invoices.id))
       .limit(limit);
   }
 
@@ -80,13 +85,19 @@ export class InsightStorage extends OperationsStorage {
     companyId: string,
     since: Date,
     limit: number
-  ): Promise<Receipt[]> {
+  ): Promise<AnomalyScanReceipt[]> {
     const when = sql`coalesce(${receipts.date}, ${receipts.createdAt})`;
     return await db
-      .select()
+      .select({
+        id: receipts.id,
+        merchant: receipts.merchant,
+        amount: receipts.amount,
+        date: receipts.date,
+        category: receipts.category,
+      })
       .from(receipts)
       .where(and(eq(receipts.companyId, companyId), gte(when, since)))
-      .orderBy(desc(when))
+      .orderBy(desc(when), desc(receipts.id))
       .limit(limit);
   }
 

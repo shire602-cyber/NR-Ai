@@ -89,7 +89,7 @@ export function buildAnomalyPayload(
     customerName: clip(i.customerName),
     amount: i.total,
     date: i.date,
-    number: i.number,
+    number: clip(i.number),
   }));
   let receipts = receiptRows.map((r) => ({
     id: r.id,
@@ -100,10 +100,11 @@ export function buildAnomalyPayload(
     category: clip(r.category),
   }));
   let json = JSON.stringify({ invoices, expenses: receipts });
+  // Drop one whole record at a time from the end (oldest) of whichever list is longer, so
+  // neither kind is starved.
   while (json.length > ANOMALY_PAYLOAD_BUDGET && (invoices.length || receipts.length)) {
-    const over = Math.max(1, Math.ceil((json.length - ANOMALY_PAYLOAD_BUDGET) / 200));
-    if (invoices.length >= receipts.length) invoices = invoices.slice(0, invoices.length - over);
-    else receipts = receipts.slice(0, receipts.length - over);
+    if (invoices.length >= receipts.length) invoices = invoices.slice(0, -1);
+    else receipts = receipts.slice(0, -1);
     json = JSON.stringify({ invoices, expenses: receipts });
   }
   return {
@@ -115,7 +116,8 @@ export function buildAnomalyPayload(
 
 /**
  * Stable key so a re-scan does not duplicate an alert: type + entity when the model named a record
- * of this company, else type + normalised title.
+ * of this company, else type + normalised title. The title fallback is best-effort only: it
+ * depends on the model's wording and the reader's locale, so a re-worded title can still repeat.
  */
 export function anomalyDedupeKey(
   type: string,
@@ -129,7 +131,7 @@ export function anomalyDedupeKey(
   }
   const norm = String(title ?? "")
     .toLowerCase()
-    .replace(/s+/g, " ")
+    .replace(/\s+/g, " ")
     .trim()
     .slice(0, 200);
   return `ai:${t}:title:${norm}`;
@@ -260,7 +262,7 @@ ${wrapUserData("transactions", transactionJson, ANOMALY_PAYLOAD_MAX_CHARS)}`,
           );
         }
 
-        const type = typeof anomaly.type === "string" ? anomaly.type : "";
+        const type = typeof anomaly.type === "string" ? anomaly.type.trim() : "";
         if (!type || !anomaly.title || !anomaly.description) continue;
         const created = await storage.createAnomalyAlertIfNew({
           dedupeKey: anomalyDedupeKey(type, anomaly.entityType, safeRelatedId, anomaly.title),
