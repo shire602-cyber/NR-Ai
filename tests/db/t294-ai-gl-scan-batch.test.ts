@@ -153,6 +153,51 @@ describe("T-294 AI GL scan caps model calls", () => {
     expect(await queueCount(t)).toBe(8);
   });
 
+  it("[T-298] failed rescans are capped and counted in remaining beside new lines", async () => {
+    const { scanAndClassifyTransactions, MAX_RESCANS_PER_SCAN } = await loadService();
+    const { t, gl, bankId, expense } = await setup("T298Mixed");
+    provider.accountId = expense.id;
+    const failed = MAX_RESCANS_PER_SCAN + 5;
+    const fresh = 20;
+    const cap = 30;
+    await bankLines(t, "T298 FAILED", failed, bankId, gl.id);
+    // Each failed line already carries the blank queue row an earlier failed scan left behind.
+    await h.sql(
+      `INSERT INTO ai_gl_queue
+         (company_id, bank_transaction_id, description, amount, transaction_date,
+          ai_confidence, ai_reason, few_shot_examples_used, status)
+       SELECT company_id, id, description, 60, transaction_date, 0, 'failed', 1, 'pending_review'
+         FROM bank_transactions WHERE company_id = $1`,
+      [t.company.id]
+    );
+    await bankLines(t, "T298 FRESH", fresh, bankId, gl.id);
+
+    provider.calls = 0;
+    const res = await scanAndClassifyTransactions(t.company.id, { maxModelCalls: cap });
+    expect(res.scanned).toBe(failed + fresh);
+    // 25 retries + 20 new lines want a call; the cap allows 30.
+    expect(provider.calls).toBe(cap);
+    expect(res.aiClassified).toBe(cap);
+    // 5 retries skipped by the rescan cap + 15 lines past the model cap.
+    expect(res.remaining).toBe(failed + fresh - cap);
+
+    const [{ waiting }] = await h.sql<{ waiting: string }>(
+      `SELECT count(*)::text AS waiting FROM bank_transactions bt
+         LEFT JOIN ai_gl_queue q ON q.bank_transaction_id = bt.id AND q.company_id = bt.company_id
+        WHERE bt.company_id = $1 AND q.suggested_account_id IS NULL`,
+      [t.company.id]
+    );
+    expect(Number(waiting)).toBe(res.remaining);
+
+    const [{ retried }] = await h.sql<{ retried: string }>(
+      `SELECT count(*)::text AS retried FROM ai_gl_queue
+        WHERE company_id = $1 AND suggested_account_id IS NOT NULL AND few_shot_examples_used >= 0
+          AND description LIKE 'T298 FAILED%'`,
+      [t.company.id]
+    );
+    expect(Number(retried)).toBeLessThanOrEqual(MAX_RESCANS_PER_SCAN);
+  });
+
   it("[T-294] the scheduler scan skips a soft-deleted company", async () => {
     const { scanAndClassifyAllCompanies } = await loadService();
     const live = await setup("T294Live");

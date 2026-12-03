@@ -43,6 +43,7 @@
   "assistant.filterChecks": "الفحوصات",
   "assistant.scanNow": "افحص الآن",
   "assistant.scanResult": "{count} من حركات البنك لها تصنيف مقترح.",
+  "assistant.scanRemaining": "سيتم تصنيف {remaining} من الحركات الأخرى في الفحص التالي.",
   "assistant.reviewEmptyTitle": "لا شيء للمراجعة",
   "assistant.reviewEmptyBody": "ستظهر هنا اقتراحات حركات البنك والقيود التي تحتاج إلى انتباه.",
   "assistant.kindBank": "حركة بنكية",

@@ -4,6 +4,21 @@
  * and the report it came from.
  */
 
+/**
+ * Toast text for a finished GL scan: the classified count, plus how many lines the scan caps left
+ * for the next one. The caller passes the catalog lookup and formatter so the text stays localized.
+ */
+export function scanToastText(
+  scan: { classified?: number; remaining?: number } | undefined,
+  translate: (key: string) => string,
+  format: (template: string, values: Record<string, number>) => string
+): string {
+  const result = format(translate("assistant.scanResult"), { count: scan?.classified ?? 0 });
+  const remaining = scan?.remaining ?? 0;
+  if (remaining <= 0) return result;
+  return `${result} ${format(translate("assistant.scanRemaining"), { remaining })}`;
+}
+
 export const ASSISTANT_TABS = ["ask", "review", "automations"] as const;
 export type AssistantTab = (typeof ASSISTANT_TABS)[number];
 

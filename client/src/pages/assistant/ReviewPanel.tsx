@@ -33,7 +33,7 @@ import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { categorisationReason, writtenLanguageProps } from "@/lib/server-message";
 import { cn } from "@/lib/utils";
-import { confidenceWord, type ConfidenceWord } from "./model";
+import { confidenceWord, scanToastText, type ConfidenceWord } from "./model";
 
 interface QueueItem {
   id: string;
@@ -112,12 +112,10 @@ export default function ReviewPanel() {
 
   const scan = useMutation({
     mutationFn: () => apiRequest("POST", `/api/companies/${companyId}/ai-gl/scan`),
-    onSuccess: (data: { scan?: { classified?: number } }) => {
+    onSuccess: (data: { scan?: { classified?: number; remaining?: number } }) => {
       toast({
         title: translateNow("toasts.scanComplete2"),
-        description: formatMessage(translateNow("assistant.scanResult"), {
-          count: data?.scan?.classified ?? 0,
-        }),
+        description: scanToastText(data?.scan, translateNow, formatMessage),
       });
       invalidate();
     },
