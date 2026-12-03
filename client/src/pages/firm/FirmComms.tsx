@@ -371,14 +371,18 @@ function ComposeTab() {
         channel === "email" ? "/api/firm/comms/send-email" : "/api/firm/comms/send-whatsapp",
         data
       ),
-    onSuccess: (res: { success: boolean; note?: string }) => {
+    onSuccess: (res: { success: boolean; deliveryStatus?: string; note?: string }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/firm/comms/log"] });
-      if (res.success) {
+      if (res.success && res.deliveryStatus !== "logged") {
         toast({ title: t["firmComms.messageSent"] });
       } else {
+        // The server note is English; show a translated description instead.
         toast({
           title: translateNow("toasts.loggedNotSent"),
-          description: res.note,
+          description:
+            channel === "whatsapp"
+              ? t["firmComms.whatsappBusinessApiIntegrationIs"]
+              : t["firmComms.emailNotDelivered"],
           variant: "destructive",
         });
       }
