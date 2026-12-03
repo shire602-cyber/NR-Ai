@@ -181,16 +181,22 @@ export function payableOpenBaseFilsSql(b: string, opts: SettlementOptions = {}):
   return documentAmountBaseFilsSql(payableOpenSql(b, opts), b);
 }
 
-/** Base-currency fils of unapplied vendor debit notes of company `companyParam`. */
-export function unappliedPayableCreditsFilsSql(
+/** Unapplied remainder of debit note `vn` in its own currency (see unappliedDebitNotesFromSql). */
+export const UNAPPLIED_DEBIT_NOTE_SQL =
+  "GREATEST(COALESCE(vn.total_amount, 0) - COALESCE(apps.applied, 0), 0)";
+
+/**
+ * FROM ... WHERE of the non-void vendor debit notes of company `companyParam`, aliased `vn`, with
+ * applications (`apps.applied`, document currency) joined. Shared by unappliedPayableCreditsFilsSql
+ * and the FX exposure (which needs the per-note remainder).
+ */
+export function unappliedDebitNotesFromSql(
   companyParam: string,
   opts: SettlementOptions = {}
 ): string {
-  const unapplied = "GREATEST(COALESCE(vn.total_amount, 0) - COALESCE(apps.applied, 0), 0)";
   // Aggregate once per company, using the bill indexes. Looking up payments by
   // source_document_id alone would scan bill_payments for every debit note.
-  return `COALESCE((SELECT SUM(${documentAmountBaseFilsSql(unapplied, "vn")})::bigint
-                     FROM vendor_debit_notes vn
+  return `FROM vendor_debit_notes vn
                      LEFT JOIN (
                        SELECT va.source_document_id, SUM(va.amount) AS applied
                          FROM vendor_bills vb
@@ -200,5 +206,14 @@ export function unappliedPayableCreditsFilsSql(
                           AND va.kind IN ('vendor_credit', 'reversal')${upTo("va.payment_date", opts)}
                         GROUP BY va.source_document_id
                      ) apps ON apps.source_document_id = vn.id
-                    WHERE vn.company_id = ${companyParam} AND vn.status <> 'void'${upTo("vn.note_date", opts)}), 0)`;
+                    WHERE vn.company_id = ${companyParam} AND vn.status <> 'void'${upTo("vn.note_date", opts)}`;
+}
+
+/** Base-currency fils of unapplied vendor debit notes of company `companyParam`. */
+export function unappliedPayableCreditsFilsSql(
+  companyParam: string,
+  opts: SettlementOptions = {}
+): string {
+  return `COALESCE((SELECT SUM(${documentAmountBaseFilsSql(UNAPPLIED_DEBIT_NOTE_SQL, "vn")})::bigint
+                     ${unappliedDebitNotesFromSql(companyParam, opts)}), 0)`;
 }
