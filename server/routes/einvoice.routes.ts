@@ -60,6 +60,8 @@ import {
 } from "../services/einvoice/validate";
 import {
   getArchiveEntry,
+  cancelRefusal,
+  hasProviderId,
   getEInvoiceDocument,
   documentProviderEnvironment,
   listArchive,
@@ -780,18 +782,17 @@ export function registerEInvoiceRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { invoice, company } = await loadInvoiceAndCompany(req);
       const { reason } = validated<z.output<typeof cancelBody>>(req);
-      if (invoice.einvoiceStatus === "accepted" || invoice.einvoiceStatus === "cleared") {
-        throw new DomainError(
-          "EINVOICE_CREDIT_NOTE_REQUIRED",
-          409,
-          undefined,
-          "An accepted or cleared e-invoice cannot be cancelled; issue a credit note."
-        );
-      }
       const document = await getEInvoiceDocument(company.id, invoice.id);
+      // T-358: one ordered refusal, before resolving a provider (the ASP may hold the document).
+      const refusal = cancelRefusal(
+        invoice,
+        document,
+        needsLegacySubmissionRecovery(invoice, document)
+      );
+      if (refusal) throw new DomainError(refusal.code, refusal.status, undefined, refusal.message);
       const provider = await activeProvider(
         company.id,
-        invoice.einvoiceProviderMessageId ? (document ?? null) : undefined
+        hasProviderId(invoice.einvoiceProviderMessageId, document) ? (document ?? null) : undefined
       );
       const result = await cancelAndPersist({ invoice, company, provider, reason });
       if (!result.ok) {

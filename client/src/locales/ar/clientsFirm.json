@@ -79,6 +79,7 @@
   "emailIntake.missingPurchases": "مشتريات ناقصة",
   "emailIntake.missingSales": "مبيعات ناقصة",
   "firmComms.whatsappBusinessApiIntegrationIs": "تكامل واجهة واتساب للأعمال قيد الإعداد. ستُسجَّل الرسائل دون تسليمها.",
+  "firmComms.emailNotDelivered": "لم يتم تسليم البريد الإلكتروني. تم تسجيله فقط.",
   "firmComms.messageSent": "تم إرسال الرسالة",
   "firmComms.queuedForDelivery": "في قائمة الانتظار للإرسال",
   "firmComms.queuedDuplicateBody": "تم إرسال هذا البريد الإلكتروني مسبقًا؛ ولم يتم إنشاء نسخة ثانية.",

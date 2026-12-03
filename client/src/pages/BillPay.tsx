@@ -72,6 +72,7 @@ import {
 import { PurchaseAccountOptions } from "@/components/accounts/PurchaseAccountOptions";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
+import { useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { useLocation, useSearch } from "wouter";
 import { InboundCreditNotesCard } from "@/components/bills/InboundCreditNotesCard";
@@ -569,6 +570,8 @@ export default function BillPay() {
   const tabCounts = useMemo(() => billTabCounts(bills, approvalQueue), [bills, approvalQueue]);
 
   // WQ2 (8.2): OCR capture says whether AI reading is enabled at all.
+  // T-320: supplier-invoice capture is OCR; hidden when the deployment excludes AI.
+  const aiDisabled = useDisabledFeatures().includes("aiAssistant");
   const { data: ocrStatus } = useQuery<{ aiConfigured: boolean }>({
     queryKey: ["/api/ocr/status"],
     retry: false,
@@ -1258,7 +1261,7 @@ export default function BillPay() {
           }
           onCaptured={applyCapture}
           result={capture}
-          aiAvailable={ocrStatus?.aiConfigured !== false}
+          aiAvailable={ocrStatus?.aiConfigured !== false && !aiDisabled}
         />
       }
       previewLabel={t["purchases.capture.title"]}
