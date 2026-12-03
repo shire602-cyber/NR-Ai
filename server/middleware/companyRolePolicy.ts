@@ -588,6 +588,7 @@ const REQUIRED_COMPANY_INPUT = new Map<string, "body" | "query">([
   ["GET integrations/ecommerce", "query"],
   ["POST integrations/ecommerce/connect", "body"],
   ["GET integrations/google-sheets/spreadsheets", "query"],
+  ["GET integrations/sync-history", "query"],
   ["GET integrations/ecommerce/transactions", "query"],
   ["GET period-lock/list", "query"],
   ["POST period-lock/unlock", "body"],
