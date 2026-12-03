@@ -471,6 +471,40 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     expect(res.choices[0].message.content).toContain("100123456700003");
   });
 
+  async function streamRedacted(deltas: string[]): Promise<string[]> {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    setUsageStore(memoryStore({}).store);
+    async function* stream() {
+      for (const d of deltas) yield { choices: [{ delta: { content: d } }] };
+      yield { choices: [{ delta: {}, finish_reason: "stop" }] };
+    }
+    const create = vi.fn(async () => stream());
+    const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
+      companyId: COMPANY,
+      task: "nl",
+    });
+    const s = await ai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "Check supplier TRN 100123456700003" }],
+      stream: true,
+    });
+    const out: string[] = [];
+    for await (const chunk of s) out.push(chunk.choices[0]?.delta?.content ?? "");
+    return out;
+  }
+
+  it("T-292 a placeholder split across streamed chunks is restored", async () => {
+    const out = await streamRedacted(["TRN is [TR", "N_1", "] ok"]);
+    expect(out.join("")).toBe("TRN is 100123456700003 ok");
+    expect(out.join("")).not.toContain("[TRN");
+    expect(out.every((p) => !p.includes("[TR"))).toBe(true);
+  });
+
+  it("T-292 an unmatched [ that never closes is still emitted at the end", async () => {
+    const out = await streamRedacted(["see item [TRN_", "and then [NA"]);
+    expect(out.join("")).toBe("see item [TRN_and then [NA");
+  });
+
   it("R05-25 user strings are wrapped in a data block that cannot be closed from inside", () => {
     const wrapped = wrapUserData(
       "question",

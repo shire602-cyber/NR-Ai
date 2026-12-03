@@ -19,7 +19,12 @@ import { errorCode, errorMessage, errorProperty, errorStatus } from "../../error
 import { createLogger } from "../../config/logger";
 import { AI_CAP_DEFAULTS, getEnv, type Env } from "../../config/env";
 import { resolveModel, type AiTask } from "./model-router";
-import { createRedactor, isRedactionEnabled, redactMessages } from "./redact";
+import {
+  createRedactor,
+  isRedactionEnabled,
+  placeholderTailLength,
+  redactMessages,
+} from "./redact";
 
 const log = createLogger("ai-usage");
 
@@ -687,15 +692,38 @@ async function* meterStream(
 ): AsyncGenerator<ChatCompletionChunk> {
   let outputChars = 0;
   let usage: { prompt_tokens?: number; completion_tokens?: number } | null = null;
+  // Raw (unrestored) text held back because it may be the start of a placeholder split across chunks.
+  let held = "";
+  let lastContentChunk: ChatCompletionChunk | null = null;
   try {
     for await (const chunk of upstream) {
       if (chunk?.usage) usage = chunk.usage;
-      const delta = chunk?.choices?.[0]?.delta;
+      const choice = chunk?.choices?.[0];
+      const delta = choice?.delta;
       if (delta && typeof delta.content === "string") {
         outputChars += delta.content.length;
-        if (redactor) delta.content = redactor.restore(delta.content);
+        if (redactor) {
+          const text = held + delta.content;
+          const keep = choice?.finish_reason ? 0 : placeholderTailLength(text);
+          held = keep ? text.slice(text.length - keep) : "";
+          delta.content = redactor.restore(text.slice(0, text.length - keep));
+          lastContentChunk = chunk;
+        }
+      } else if (redactor && held && delta && choice?.finish_reason) {
+        delta.content = redactor.restore(held);
+        held = "";
       }
       yield chunk;
+    }
+    if (redactor && held && lastContentChunk) {
+      // Stream ended with an unfinished "[..." tail: emit it as-is (restored if it completed).
+      const tail = JSON.parse(JSON.stringify(lastContentChunk)) as ChatCompletionChunk;
+      const tailChoice = tail.choices[0];
+      tailChoice.delta.content = redactor.restore(held);
+      tailChoice.finish_reason = null;
+      delete tail.usage;
+      held = "";
+      yield tail;
     }
   } finally {
     await recordAiUsage(ctx, "openai", model, {

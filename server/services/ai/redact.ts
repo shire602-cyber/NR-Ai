@@ -68,6 +68,30 @@ export function createRedactor(opts: { names?: string[] } = {}): Redactor {
   };
 }
 
+/** Restore every string inside a value (objects and arrays recursively); other types pass through. */
+export function restoreDeep<T>(value: T, redactor: Pick<Redactor, "restore">): T {
+  if (typeof value === "string") return redactor.restore(value) as T;
+  if (Array.isArray(value)) return value.map((v) => restoreDeep(v, redactor)) as T;
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = restoreDeep(v, redactor);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+/**
+ * Length of the tail of `text` that could be the start of a placeholder such as `[NAME_1]`
+ * (an unclosed `[` followed only by placeholder characters). 0 when nothing needs holding back.
+ */
+export function placeholderTailLength(text: string): number {
+  const idx = text.lastIndexOf("[");
+  if (idx < 0) return 0;
+  return /^\[[A-Z]*(?:_\d*)?$/.test(text.slice(idx)) ? text.length - idx : 0;
+}
+
 function isTextPart(part: unknown): part is { type: "text"; text: string } {
   return (
     typeof part === "object" &&

@@ -1,0 +1,74 @@
+import { describe, expect, it, vi } from "vitest";
+
+// Quota and usage recording hit the database; this test is about redaction round-trips only.
+vi.mock("../../server/services/ai/usage-meter", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../server/services/ai/usage-meter")>()),
+  assertAiQuota: vi.fn(async () => undefined),
+  recordAiUsage: vi.fn(async () => undefined),
+}));
+
+import { extractReceipt } from "../../server/services/ai/receipt-extraction";
+
+const COMPANY = "11111111-1111-4111-8111-111111111111";
+const TRN = "100123456700003";
+
+function fakeAnthropic(build: (prompt: string) => Record<string, unknown>) {
+  const create = vi.fn(async (params: any) => {
+    const prompt = JSON.stringify(params.messages);
+    return {
+      content: [{ type: "tool_use", name: "extract", input: build(prompt) }],
+      usage: { input_tokens: 10, output_tokens: 5 },
+    };
+  });
+  return { create, client: { messages: { create } } as any };
+}
+
+describe("T-292 receipt extraction restores every redacted field", () => {
+  it("restores supplierTrn, merchant and line-item descriptions from placeholders", async () => {
+    const { create, client } = fakeAnthropic((prompt) => {
+      // The provider only ever sees placeholders.
+      expect(prompt).not.toContain(TRN);
+      expect(prompt).toContain("[TRN_1]");
+      return {
+        merchant: "Acme Trading",
+        supplierTrn: "[TRN_1]",
+        subtotal: 100,
+        vatAmount: 5,
+        total: 105,
+        currency: "AED",
+        lineItems: [
+          { description: "Service for supplier [TRN_1]", quantity: 1, unitPrice: 100, total: 100 },
+        ],
+      };
+    });
+
+    const out = await extractReceipt({
+      clients: { anthropic: client, openai: null },
+      input: { kind: "text", text: `Acme Trading\nTRN ${TRN}\nTotal 105.00 AED` },
+      ctx: { companyId: COMPANY, task: "ocr" },
+      env: { AI_REDACT_PII: "true" },
+    });
+
+    expect(create).toHaveBeenCalled();
+    expect(out.data.supplierTrn).toBe(TRN);
+    expect(out.data.lineItems[0].description).toBe(`Service for supplier ${TRN}`);
+    expect(JSON.stringify(out.data)).not.toMatch(/\[TRN_\d+\]/);
+  });
+
+  it("leaves the result untouched when redaction is off", async () => {
+    const { client } = fakeAnthropic(() => ({
+      merchant: "Acme Trading",
+      supplierTrn: "[TRN_1]",
+      total: 105,
+      currency: "AED",
+      lineItems: [],
+    }));
+    const out = await extractReceipt({
+      clients: { anthropic: client, openai: null },
+      input: { kind: "text", text: `TRN ${TRN}` },
+      ctx: { companyId: COMPANY, task: "ocr" },
+      env: {},
+    });
+    expect(out.data.supplierTrn).toBe("[TRN_1]");
+  });
+});

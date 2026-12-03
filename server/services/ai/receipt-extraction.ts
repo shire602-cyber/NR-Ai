@@ -20,7 +20,7 @@ import { createLogger } from "../../config/logger";
 import { formatProviderFailures, summarizeOcrProviderError } from "../ocr-provider-clients";
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "./data-blocks";
 import { resolveOcrModel } from "./model-router";
-import { createRedactor, isRedactionEnabled } from "./redact";
+import { createRedactor, isRedactionEnabled, restoreDeep } from "./redact";
 import {
   ANTHROPIC_RECEIPT_TOOL,
   VALID_RECEIPT_CATEGORIES,
@@ -260,9 +260,7 @@ export async function extractReceipt(args: {
       },
       sanity: (d) => sanityCheckReceipt(d, { today: args.today }),
     });
-    const data = redactor
-      ? ({ ...result.data, merchant: redactor.restore(result.data.merchant) } as ReceiptExtraction)
-      : result.data;
+    const data = redactor ? restoreDeep(result.data, redactor) : result.data;
     // A correction retry that turns an unprinted/zero VAT into a positive figure has computed it,
     // not read it: force review (VAT_DERIVED) so it can never auto-post an input-VAT claim.
     const issues = [...result.issues];
