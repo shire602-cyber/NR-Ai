@@ -94,7 +94,8 @@ const COST_CENTER_BODY = {
 const COMPANY_BODY = {
   name: "Synthetic Trading Group",
   legalName: "Synthetic Trading L.L.C.",
-  trnVatNumber: "100000000000003",
+  // T-308: an unchanged TRN is left out of the PATCH, so the test edits it to keep it covered.
+  trnVatNumber: "100123456789012",
   baseCurrency: "AED",
   fiscalYearStartMonth: 1,
   defaultVatRate: 0.05,
@@ -756,6 +757,7 @@ describe("[D5b] company settings forms payload unchanged", () => {
     const form = document.querySelector("form")!;
     await type(form.querySelector('[name="name"]'), "Synthetic Trading Group");
     await type(form.querySelector('[name="addressCity"]'), "Abu Dhabi");
+    await type(form.querySelector('[name="trnVatNumber"]'), "100123456789012");
     await type(form.querySelector('[name="websiteUrl"]'), "https://group.synthetic.example");
     await submit(byTestId("button-save-company-settings"));
     expect(body("PATCH", `${C}`)).toStrictEqual(COMPANY_BODY);
