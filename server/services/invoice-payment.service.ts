@@ -35,6 +35,7 @@ import {
 } from "../../shared/schema";
 import { storage } from "../storage";
 import { DomainError } from "../errors";
+import { hasParty, partiesMatch, type PartyRef } from "./credit-party";
 import {
   documentCurrency,
   isForeignCurrency,
@@ -929,6 +930,23 @@ export async function applyCustomerCredit(args: {
         credit: credit.currency,
         invoice: invoice.currency,
       });
+    }
+    // T-328: a credit settles only the same customer's invoice (checked before any write).
+    let creditParty: PartyRef = { id: credit.contactId, name: credit.customerName };
+    if (!hasParty(creditParty) && credit.sourceType === "credit_note" && credit.invoiceId) {
+      const [original] = await tx
+        .select({ contactId: invoices.contactId, customerName: invoices.customerName })
+        .from(invoices)
+        .where(and(eq(invoices.id, credit.invoiceId), eq(invoices.companyId, args.companyId)));
+      if (original) creditParty = { id: original.contactId, name: original.customerName };
+    }
+    if (!partiesMatch(creditParty, { id: invoice.contactId, name: invoice.customerName })) {
+      throw new DomainError(
+        "CREDIT_PARTY_MISMATCH",
+        409,
+        undefined,
+        "This credit belongs to a different customer than the invoice."
+      );
     }
     const remaining = toFils(credit.remaining, { rounding: "halfUp" });
     if (args.amountFils > remaining) {

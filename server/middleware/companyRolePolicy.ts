@@ -208,6 +208,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // T-295: a rule picks the GL account that auto-match posts to, so editing rules is a posting right.
   r("MUT", "companies/*/reconciliation-rules/**", "ledger.post"),
   r("MUT", "reconciliation-rules/**", "ledger.post"),
+  // T-317: templates default to autoIssue and the scheduler issues them as the owner (posting
+  // revenue and VAT, optionally emailing the customer), so every template mutation is a posting right.
+  r("MUT", "companies/*/recurring-invoices/**", "ledger.post"),
+  r("MUT", "recurring-invoices/**", "ledger.post"),
   // T-110: the receipt autopilot posts receipts; arming it and its thresholds is a company setting.
   r("POST", "ai/autopilot/process", "ledger.post"),
   r("PATCH", "ai/classifier-config", "settings.company"),
@@ -252,6 +256,19 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/debit-notes/*/void", "ledger.post"),
   r("POST", "companies/*/fx-revaluations/*/undo", "ledger.post"),
   r("POST", "receipts/*/post", "ledger.post"),
+  // T-333: revising a posted receipt reverses and re-posts its journal; receiving against a PO posts
+  // inventory / GRNI journals; a payment link names the deposit account the payment will post to;
+  // manual company FX rates drive the rate every later posting resolves. None may fall to
+  // documents.write (employee). `receipts/*/split` stays a document write.
+  r("POST", "receipts/*/revise", "ledger.post"),
+  r("POST", "purchase-orders/*/receive", "ledger.post"),
+  r("POST", "companies/*/invoices/*/payment-links", "ledger.post"),
+  r("POST", "companies/*/payment-links/*/cancel", "ledger.post"),
+  r("POST", "companies/*/exchange-rates", "ledger.post"),
+  r("DELETE", "companies/*/exchange-rates/*", "ledger.post"),
+  // T-333: the Google Sheets connector exports the whole GL and imports invoices and expenses (the
+  // company id is in the body). Admin-level, like the other integrations.
+  r("MUT", "integrations/google-sheets/**", "settings.company"),
   r("POST", "companies/*/bills/backfill-gl", "ledger.post"),
   r("POST", "companies/*/month-end/generate-closing-entries", "ledger.post"),
   r("POST", "companies/*/vat-workpapers/*/rows/*/post", "ledger.post"),

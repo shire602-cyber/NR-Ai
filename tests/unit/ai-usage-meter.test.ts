@@ -865,6 +865,92 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     expect(c.choices[0].message.content).toBe("hello");
   });
 
+  it("T-318 a non-cloneable response is metered once and not cached", async () => {
+    const { store, events } = memoryStore({});
+    setUsageStore(store);
+    const create = vi.fn(async (_p: any) => ({
+      choices: [{ message: { content: "hi" } }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+      toJSON: () => ({}),
+    }));
+    const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
+      companyId: COMPANY,
+      task: "nl",
+    });
+    const params = {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+      temperature: 0,
+    } as const;
+    const res = await ai.chat.completions.create({ ...params });
+    expect(res.choices[0].message.content).toBe("hi");
+    expect(events).toHaveLength(1);
+    await ai.chat.completions.create({ ...params });
+    expect(create).toHaveBeenCalledTimes(2); // nothing was cached
+  });
+
+  it("T-318 restores placeholders in tool_call arguments, miss and hit", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    setUsageStore(memoryStore({}).store);
+    const create = vi.fn(async (_p: any) => ({
+      choices: [
+        {
+          message: {
+            content: null,
+            refusal: "no [NAME_1]",
+            tool_calls: [
+              {
+                id: "t",
+                type: "function",
+                function: { name: "pay", arguments: '{"to":"[NAME_1]"}' },
+              },
+            ],
+          },
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    }));
+    const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
+      companyId: COMPANY,
+      task: "nl",
+      redactNames: ["Ahmed Khan"],
+    });
+    const call = () =>
+      ai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: "Payment to Ahmed Khan" }],
+        temperature: 0,
+      });
+    const miss: any = await call();
+    expect(miss.choices[0].message.tool_calls[0].function.arguments).toBe('{"to":"Ahmed Khan"}');
+    expect(miss.choices[0].message.refusal).toBe("no Ahmed Khan");
+    const hit: any = await call();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(hit.choices[0].message.tool_calls[0].function.arguments).toBe('{"to":"Ahmed Khan"}');
+  });
+
+  it("T-318 the cache key covers tools and max_tokens", async () => {
+    setUsageStore(memoryStore({}).store);
+    const { client, create } = fakeOpenAI("hello");
+    const ai = createMeteredOpenAI(client, { companyId: COMPANY, task: "nl" });
+    const base = {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user" as const, content: "hi" }],
+      temperature: 0,
+    };
+    const tool = (name: string) => ({
+      type: "function" as const,
+      function: { name, parameters: {} },
+    });
+    await ai.chat.completions.create({ ...base, tools: [tool("a")] });
+    await ai.chat.completions.create({ ...base, tools: [tool("b")] });
+    await ai.chat.completions.create({ ...base, max_tokens: 10 });
+    await ai.chat.completions.create({ ...base, max_tokens: 20 });
+    expect(create).toHaveBeenCalledTimes(4);
+    await ai.chat.completions.create({ ...base, max_tokens: 20 });
+    expect(create).toHaveBeenCalledTimes(4);
+  });
+
   const streamEvents: UsageEvent[] = [];
   async function streamRedacted(deltas: string[], finish = true): Promise<string[]> {
     vi.stubEnv("AI_REDACT_PII", "true");

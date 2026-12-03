@@ -213,7 +213,7 @@ export function registerFirmCommsRoutes(app: Express): void {
         req.user?.isAdmin === true
       );
       if (accessibleIds !== null && !accessibleIds.includes(validated.companyId)) {
-        return res.status(403).json({ message: "Access denied to this client" });
+        return denyClientAccess(res, validated.companyId);
       }
 
       const [company] = await db
@@ -361,7 +361,7 @@ export function registerFirmCommsRoutes(app: Express): void {
         req.user?.isAdmin === true
       );
       if (accessibleIds !== null && !accessibleIds.includes(validated.companyId)) {
-        return res.status(403).json({ message: "Access denied to this client" });
+        return denyClientAccess(res, validated.companyId);
       }
 
       const [company] = await db

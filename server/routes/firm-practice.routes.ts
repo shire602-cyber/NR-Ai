@@ -28,6 +28,7 @@ import {
   accessibleClientsQuery,
   canAccessFirmClient,
   listAccessibleClientIds,
+  listFirmMemberIds,
   type FirmContext,
 } from "../services/firm/scope";
 import {
@@ -112,6 +113,13 @@ async function requireClient(res: Response, companyId: string): Promise<FirmCont
   const ctx = firmContextOf(res);
   if (!(await canAccessFirmClient(ctx, companyId))) throw new DomainError("CLIENT_NOT_FOUND", 404);
   return ctx;
+}
+
+/** A task may only be assigned to someone on the caller's own firm roster (null = unassigned). */
+async function requireFirmAssignee(ctx: FirmContext, userId: string | null | undefined) {
+  if (!userId) return;
+  const members = await listFirmMemberIds(ctx.firmId, ctx.isNr);
+  if (!members.includes(userId)) throw new DomainError("ASSIGNEE_NOT_FOUND", 404);
 }
 
 function requireAdmin(req: Request): void {
@@ -867,6 +875,7 @@ export function registerFirmPracticeRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const body = parsedBody<z.output<typeof taskCreateSchema>>(req);
       const ctx = await requireClient(res, body.companyId);
+      await requireFirmAssignee(ctx, body.assigneeUserId);
       const [row] = await db
         .insert(firmTasks)
         .values({
@@ -897,6 +906,7 @@ export function registerFirmPracticeRoutes(app: Express): void {
       }
       const taskId = param(req, "taskId");
       const body = parsedBody<z.output<typeof taskPatchSchema>>(req);
+      await requireFirmAssignee(ctx, body.assigneeUserId);
       const [row] = await db
         .update(firmTasks)
         .set({
