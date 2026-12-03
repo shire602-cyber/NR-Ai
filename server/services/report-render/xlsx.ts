@@ -4,7 +4,13 @@
  * "Coverage" sheet that lists reports not rendered server-side.
  */
 import ExcelJS from "exceljs";
-import { bilingualLabel, label, type RenderCompany, type RenderedReport } from "./model";
+import {
+  bilingualLabel,
+  dataBasisLabel,
+  label,
+  type RenderCompany,
+  type RenderedReport,
+} from "./model";
 
 const BRAND = "FF0F172A";
 
@@ -107,7 +113,7 @@ export async function buildReportWorkbook(
           : ar
             ? "تقرير مؤشرات: افتحه في التطبيق"
             : "Indicator report: open in app",
-        guardCell(c.basis),
+        guardCell(dataBasisLabel(loc, c.basis)),
         guardCell(c.link),
       ]);
     }
