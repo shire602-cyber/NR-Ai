@@ -60,7 +60,7 @@ it("[featureGate absolute-form bypass] plan feature gate refuses absolute-form l
   expect(control.status, JSON.stringify(control.body)).toBe(403);
   expect(control.body).toMatchObject({ code: "TIER_LOCKED", feature: "payroll" });
 
-  for (const target of [`http://localhost${path}`, `http://localhost${path}?x=1`]) {
+  for (const target of [`http://localhost${path}`, `http://localhost${path}?x=1`, `${path}#f`]) {
     const res = await raw("POST", target, t.token, {});
     expect(res.status, `${target} ${JSON.stringify(res.body)}`).toBe(403);
     expect(res.body).toMatchObject({ code: "TIER_LOCKED", feature: "payroll" });
