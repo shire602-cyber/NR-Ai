@@ -31,6 +31,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
+import { isJournalApproverRole } from "@shared/permissions";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format";
@@ -96,7 +97,21 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export default function JournalEntryDetail() {
   const { id } = useParams<{ id: string }>();
   const { t, locale } = useTranslation();
-  const { gate, gateApproval } = useCompanyPermission();
+  const { gate, gateApproval, role, known } = useCompanyPermission();
+  // The server's approve route also needs an approver role (APPROVER_ROLE_REQUIRED), which is
+  // narrower than ledger.post (a bookkeeper has it but cannot approve).
+  const approveGate = (makerId: string | null | undefined) => {
+    const base = gateApproval("ledger.post", makerId);
+    if ("disabled" in base) return base;
+    if (known && role && !isJournalApproverRole(role)) {
+      return {
+        disabled: true,
+        title: t["journal.approverRoleRequired"],
+        "data-permission-denied": "true",
+      };
+    }
+    return base;
+  };
   const { toast } = useToast();
   const [reverseDate, setReverseDate] = useState("");
   const [reason, setReason] = useState("");
@@ -429,11 +444,8 @@ export default function JournalEntryDetail() {
               <Button
                 onClick={() => approveMutation.mutate()}
                 data-testid="button-approve-entry"
-                {...gateApproval("ledger.post", entry.createdBy)}
-                disabled={
-                  approveMutation.isPending ||
-                  "disabled" in gateApproval("ledger.post", entry.createdBy)
-                }
+                {...approveGate(entry.createdBy)}
+                disabled={approveMutation.isPending || "disabled" in approveGate(entry.createdBy)}
               >
                 <CheckCircle2 aria-hidden />
                 {t["journal.approve"]}
