@@ -375,6 +375,9 @@ async function prepareBill(
       },
       tx
     );
+    // T-351: a TRN with no matching vendor and no name would leave a party-less bill.
+    if (v && !v.vendorId && !v.vendorName)
+      throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
     if (v) {
       header.vendor_id = v.vendorId;
       header.vendor_name = v.vendorName;
@@ -1450,6 +1453,9 @@ export async function applyPrepayment(args: {
   const advances = await ensureAccountByCode(companyId, VENDOR_ADVANCES_CODE);
   const date = input.date ?? todayDubai();
   return withLedgerTx(async (tx) => {
+    // T-350: lock the bill first, then the prepayment: the same order voidBillPayment uses
+    // (bill, then payment/credit), so a concurrent apply and void cannot deadlock.
+    const bill = await lockBill(tx, input.bill_id, companyId);
     const preRows = await txRows<Record<string, string>>(
       tx,
       `SELECT * FROM vendor_prepayments WHERE id = $1 AND company_id = $2 FOR UPDATE`,
@@ -1457,7 +1463,6 @@ export async function applyPrepayment(args: {
     );
     const pre = preRows[0];
     if (!pre) throw new DomainError("PREPAYMENT_NOT_FOUND", 404);
-    const bill = await lockBill(tx, input.bill_id, companyId);
     if (!PAYABLE_BILL_STATES.includes(String(bill.status) as BillState)) {
       throw new DomainError("BILL_NOT_PAYABLE", 409, { status: bill.status });
     }
@@ -1652,7 +1657,7 @@ export async function createDebitNote(args: {
     readTx
   );
   if (!vendor?.vendorName)
-    throw new DomainError("VENDOR_REQUIRED", 400, undefined, "Vendor is required");
+    throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
   const companyBase = await loadBaseCurrency(companyId, readTx);
   const currency = documentCurrency(input.currency, companyBase);
   const foreign = isForeignCurrency(currency, companyBase);
@@ -1980,6 +1985,8 @@ export async function applyDebitNote(args: {
   const ap = await requireApAccount(companyId);
   const date = input.date ?? todayDubai();
   return withLedgerTx(async (tx) => {
+    // T-350: bill first, then the debit note (same order as voidBillPayment).
+    const bill = await lockBill(tx, input.bill_id, companyId);
     const noteRows = await txRows<Record<string, string>>(
       tx,
       `SELECT * FROM vendor_debit_notes WHERE id = $1 AND company_id = $2 FOR UPDATE`,
@@ -1988,7 +1995,6 @@ export async function applyDebitNote(args: {
     const note = noteRows[0];
     if (!note) throw new DomainError("DEBIT_NOTE_NOT_FOUND", 404);
     if (note.status === "void") throw new DomainError("DEBIT_NOTE_VOID", 409);
-    const bill = await lockBill(tx, input.bill_id, companyId);
     if (!PAYABLE_BILL_STATES.includes(String(bill.status) as BillState)) {
       throw new DomainError("BILL_NOT_PAYABLE", 409, { status: bill.status });
     }
