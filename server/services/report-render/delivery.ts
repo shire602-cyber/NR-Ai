@@ -175,6 +175,13 @@ export function deliveryReportName(locale: "en" | "ar", reportId: string, englis
   return (arabicReportCatalog as Record<string, string>)[key] || englishName;
 }
 
+/** Delivery plan title in the email language: the ar-catalog overlay, else the English title. */
+export function deliveryPlanTitle(locale: "en" | "ar", planId: string, englishTitle: string) {
+  if (locale !== "ar") return englishTitle;
+  const key = `reportCatalog.delivery.${planId}.title`;
+  return (arabicReportCatalog as Record<string, string>)[key] || englishTitle;
+}
+
 /** Subject of a delivery email in the company locale. */
 export function deliveryEmailSubject(input: {
   locale: string | null | undefined;
@@ -344,15 +351,16 @@ async function executeRun(input: {
 
   const periodText = `${period.from} – ${period.to}`;
   const locale = emailLocale(pack.company.locale);
+  const emailTitle = deliveryPlanTitle(locale, plan.id, plan.title);
   const subject = deliveryEmailSubject({
     locale,
-    planTitle: plan.title,
+    planTitle: emailTitle,
     companyName: pack.company.name,
     periodLabel: periodText,
   });
   const body = deliveryEmailBody({
     locale,
-    plan,
+    plan: { title: emailTitle },
     companyName: pack.company.name,
     periodLabel: periodText,
     rendered: pack.statementKinds.map((k) => STATEMENT_TITLES[k][locale]),

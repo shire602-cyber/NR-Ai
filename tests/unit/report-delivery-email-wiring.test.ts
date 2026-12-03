@@ -23,6 +23,9 @@ vi.mock("../../server/services/report-render/pack", () => ({
   deliveryPeriod: vi.fn(() => ({ from: "2026-05-01", to: "2026-05-31" })),
 }));
 
+import { reportCatalog, reportDeliverySubscriptions } from "../../client/src/lib/reportCatalog";
+import arCatalog from "../../client/src/locales/ar-catalog/reportCatalog.json";
+import { buildReportDeliveryPlan } from "../../server/services/report-delivery.service";
 import { enqueueEmail } from "../../server/outbox";
 import { buildDeliveryPack } from "../../server/services/report-render/pack";
 import {
@@ -30,14 +33,12 @@ import {
   executeReportDeliveryRun,
 } from "../../server/services/report-render/delivery";
 
-const plan = {
-  title: "حزمة المالك",
-  persona: "owner",
-  recipients: "owner@example.com",
-  cadence: "monthly",
-  channel: "Email",
-  reports: [{ id: "ar-aging" }],
-} as any;
+const subscription = reportDeliverySubscriptions[0];
+const plan = { ...buildReportDeliveryPlan(subscription), recipients: "owner@example.com" } as any;
+const arTitle = (arCatalog as Record<string, string>)[
+  `reportCatalog.delivery.${subscription.id}.title`
+];
+const REPORT_ID = "invoice-status";
 
 function pack(locale: string, reportId: string, name: string) {
   vi.mocked(buildDeliveryPack).mockResolvedValue({
@@ -53,23 +54,35 @@ describe("report delivery email wiring (T-299)", () => {
   beforeEach(() => vi.mocked(enqueueEmail).mockClear());
 
   it("enqueues an Arabic email through the outbox with the Arabic report name", async () => {
-    pack("ar", "ar-aging", "AR aging");
+    pack("ar", REPORT_ID, "Invoice status");
     await executeReportDeliveryRun({ companyId: "c1", runId: "r1", plan });
     expect(enqueueEmail).toHaveBeenCalledTimes(1);
     const sent = vi.mocked(enqueueEmail).mock.calls[0][0] as any;
     expect(sent.category).toBe("report_delivery");
     expect(sent.subject).toContain("للفترة");
+    expect(sent.subject).toContain(arTitle);
+    expect(sent.subject).not.toContain(subscription.title);
     for (const part of [sent.html, sent.text]) {
-      expect(part).toContain("أعمار الذمم المدينة");
-      expect(part).not.toContain("AR aging");
+      expect(part).toContain("حالة الفواتير");
+      expect(part).not.toContain("Invoice status");
+      expect(part).toContain(arTitle);
+      expect(part).not.toContain(subscription.title);
     }
     expect(sent.text).toContain("المرفقات (ملف PDF ومصنف Excel):");
   });
 
   it("keeps the English label for an English company and for an id without an Arabic name", async () => {
-    pack("en", "ar-aging", "AR aging");
+    pack("en", REPORT_ID, "Invoice status");
     await executeReportDeliveryRun({ companyId: "c1", runId: "r1", plan });
-    expect((vi.mocked(enqueueEmail).mock.calls[0][0] as any).text).toContain("- AR aging");
+    expect((vi.mocked(enqueueEmail).mock.calls[0][0] as any).text).toContain("- Invoice status");
     expect(deliveryReportName("ar", "no-such-report", "Some label")).toBe("Some label");
+  });
+
+  it("has an Arabic overlay name for every report and title for every delivery subscription", () => {
+    const ar = arCatalog as Record<string, string>;
+    for (const r of reportCatalog)
+      expect(ar[`reportCatalog.report.${r.id}.name`], r.id).toBeTruthy();
+    for (const d of reportDeliverySubscriptions)
+      expect(ar[`reportCatalog.delivery.${d.id}.title`], d.id).toBeTruthy();
   });
 });
