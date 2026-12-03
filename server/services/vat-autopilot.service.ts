@@ -26,7 +26,7 @@ import { periodContaining } from "../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "./firm-clients.service";
 import { isFiledReturnStatus, loadVatApplicability, periodApplies } from "./vat-applicability";
 import { computeVat201, type VatComputation } from "../tax/vat-engine";
-import { EMIRATE_BOX_PREFIX, type Vat201Key } from "../tax/vat-boxes";
+import { DERIVED_BOX_KEYS, EMIRATE_BOX_PREFIX, type Vat201Key } from "../tax/vat-boxes";
 import type { VatReconciliation } from "../tax/vat-reconciliation";
 import { assertCompanyTrn } from "../tax/vat-returns.service";
 import {
@@ -543,6 +543,14 @@ export function isValidVat201BoxKey(value: unknown): value is keyof Vat201BoxVal
   return typeof value === "string" && VAT201_BOX_KEY_SET.has(value);
 }
 
+/**
+ * Autopilot adjustment notes may only target input boxes. Derived boxes (totals, Box 12-14) are
+ * computed from the input boxes, so a note against them could never mean anything.
+ */
+export function isAdjustableVat201BoxKey(value: unknown): value is keyof Vat201BoxValues {
+  return isValidVat201BoxKey(value) && !DERIVED_BOX_KEYS.has(value);
+}
+
 // ─── DB orchestration ────────────────────────────────────────────────────────
 
 interface CompanyVatConfig {
@@ -865,8 +873,8 @@ export async function addAdjustment(input: {
   if (!Number.isFinite(input.amount)) {
     throw new Error("Adjustment amount must be a finite number");
   }
-  if (!isValidVat201BoxKey(input.box)) {
-    throw new Error(`Unknown VAT 201 box key: ${input.box}`);
+  if (!isAdjustableVat201BoxKey(input.box)) {
+    throw new Error(`Unknown or derived VAT 201 box key: ${input.box}`);
   }
   const adjustment: SavedAdjustment = {
     id: cryptoRandomId(),

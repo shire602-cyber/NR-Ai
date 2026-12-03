@@ -9,6 +9,13 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
 import { db } from "../db";
 import { firmGrowthOpportunities } from "../../shared/schema";
+import { strictBody } from "../http/strict-body";
+import { DomainError } from "../errors";
+import {
+  updateGrowthOpportunitySchema,
+  type UpdateGrowthOpportunityInput,
+} from "../../shared/validators/firm-growth";
+import { listFirmMemberIds, resolveFirmContext } from "../services/firm/scope";
 import { recordAudit } from "../services/audit.service";
 import { resolveAccessibleClientIds } from "../services/firm-command-center.service";
 import {
@@ -20,17 +27,6 @@ import {
 const logger = createLogger("firm-growth-routes");
 
 const opportunityIdParamSchema = z.object({ id: z.string().guid() });
-
-const updateOpportunitySchema = z.object({
-  status: z.enum(["open", "accepted", "snoozed", "dismissed", "completed"]).optional(),
-  ownerUserId: z.string().guid().nullable().optional(),
-  snoozedUntil: z.string().datetime().nullable().optional(),
-  resolutionNote: z.string().trim().max(2000).nullable().optional(),
-  note: z.string().trim().max(4000).nullable().optional(),
-  actionType: z
-    .enum(["accept", "assign", "snooze", "dismiss", "complete", "note", "script", "reopen"])
-    .optional(),
-});
 
 async function accessibleClientIdsFor(req: Request): Promise<string[]> {
   const { id: userId, firmRole } = req.user!;
@@ -56,11 +52,21 @@ async function requireOpportunityAccess(req: Request, res: Response): Promise<st
 
   const accessible = await accessibleClientIdsFor(req);
   if (!opportunity.companyId || !accessible.includes(opportunity.companyId)) {
-    res.status(403).json({ message: "Access denied to this client opportunity" });
+    // Out-of-scope rows are indistinguishable from missing ones (404, never 403).
+    res.status(404).json({ message: "Growth opportunity not found" });
     return null;
   }
 
   return parsed.data.id;
+}
+
+/** An owner must be on the caller's own firm roster (null = unassigned). */
+async function requireFirmOwner(req: Request, ownerUserId: string | null | undefined) {
+  if (!ownerUserId) return;
+  const { id, firmRole } = req.user!;
+  const ctx = await resolveFirmContext({ id, firmRole: firmRole ?? null, isAdmin: false });
+  const members = ctx ? await listFirmMemberIds(ctx.firmId, ctx.isNr) : [];
+  if (!members.includes(ownerUserId)) throw new DomainError("ASSIGNEE_NOT_FOUND", 404);
 }
 
 export function registerFirmGrowthRoutes(app: Express): void {
@@ -98,33 +104,42 @@ export function registerFirmGrowthRoutes(app: Express): void {
 
   router.patch(
     "/:id",
+    strictBody(updateGrowthOpportunitySchema, { allowServerOwned: ["status"] }),
     asyncHandler(async (req: Request, res: Response) => {
       const opportunityId = await requireOpportunityAccess(req, res);
       if (!opportunityId) return;
 
-      const parsed = updateOpportunitySchema.parse(req.body);
+      const {
+        status,
+        ownerUserId,
+        snoozedUntil,
+        resolutionNote,
+        note,
+        actionType: requestedAction,
+      }: UpdateGrowthOpportunityInput = req.body;
+      await requireFirmOwner(req, ownerUserId);
       const actionType =
-        parsed.actionType ??
-        (parsed.status === "accepted"
+        requestedAction ??
+        (status === "accepted"
           ? "accept"
-          : parsed.status === "dismissed"
+          : status === "dismissed"
             ? "dismiss"
-            : parsed.status === "completed"
+            : status === "completed"
               ? "complete"
-              : parsed.status === "snoozed"
+              : status === "snoozed"
                 ? "snooze"
-                : parsed.ownerUserId !== undefined
+                : ownerUserId !== undefined
                   ? "assign"
                   : "note");
 
       const updatePayload: Parameters<typeof updateGrowthOpportunity>[2] = { actionType };
-      if (parsed.status !== undefined) updatePayload.status = parsed.status;
-      if (parsed.ownerUserId !== undefined) updatePayload.ownerUserId = parsed.ownerUserId;
-      if (parsed.snoozedUntil !== undefined) {
-        updatePayload.snoozedUntil = parsed.snoozedUntil ? new Date(parsed.snoozedUntil) : null;
+      if (status !== undefined) updatePayload.status = status;
+      if (ownerUserId !== undefined) updatePayload.ownerUserId = ownerUserId;
+      if (snoozedUntil !== undefined) {
+        updatePayload.snoozedUntil = snoozedUntil ? new Date(snoozedUntil) : null;
       }
-      if (parsed.resolutionNote !== undefined) updatePayload.resolutionNote = parsed.resolutionNote;
-      if (parsed.note !== undefined) updatePayload.note = parsed.note;
+      if (resolutionNote !== undefined) updatePayload.resolutionNote = resolutionNote;
+      if (note !== undefined) updatePayload.note = note;
 
       const updated = await updateGrowthOpportunity(opportunityId, req.user!.id, updatePayload);
       if (!updated) return res.status(404).json({ message: "Growth opportunity not found" });
