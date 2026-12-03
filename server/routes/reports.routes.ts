@@ -261,6 +261,7 @@ export function registerReportRoutes(app: Express) {
       const today = uaeToday();
       // Effective due day = the aging rule (aging.ts): the Dubai due day, else Dubai invoice day
       // + 30. `eff_due` is computed in `docs`; a NULL due date therefore still ages.
+      const AS_OF = { asOf: "$2::date" };
       const OVD = "eff_due < $2::date";
       const [customerResult, vendorResult] = await Promise.all([
         // Open balances use the one settlement rule (server/reporting/settlement.ts, D5c), the
@@ -270,11 +271,12 @@ export function registerReportRoutes(app: Express) {
           `WITH docs AS (
             SELECT i.customer_name, i.currency, i.total,
                    COALESCE(${localDateSql("i.due_date")}, ${localDateSql("i.date")} + 30) AS eff_due,
-                   ${receivableOpenSql("i")} AS open,
-                   ${receivableOpenBaseFilsSql("i")} AS open_fils
+                   ${receivableOpenSql("i", AS_OF)} AS open,
+                   ${receivableOpenBaseFilsSql("i", AS_OF)} AS open_fils
               FROM invoices i
              WHERE i.company_id = $1 AND ${receivableStatusSql("i")}
                AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'
+               AND ${localDateSql("i.date")} <= $2::date
           )
           SELECT
             customer_name,
@@ -297,11 +299,12 @@ export function registerReportRoutes(app: Express) {
         pool.query(
           `WITH docs AS (
             SELECT b.vendor_name, b.currency, COALESCE(b.total_amount, 0) AS total,
-                   COALESCE(${localDateSql("b.due_date")}, ${localDateSql("b.bill_date")} + 30) AS eff_due,
-                   ${payableOpenSql("b")} AS open,
-                   ${payableOpenBaseFilsSql("b")} AS open_fils
+                   COALESCE(${localDateSql("b.due_date")}, ${localDateSql("b.bill_date")}) AS eff_due,
+                   ${payableOpenSql("b", AS_OF)} AS open,
+                   ${payableOpenBaseFilsSql("b", AS_OF)} AS open_fils
               FROM vendor_bills b
              WHERE b.company_id = $1 AND ${payableStatusSql("b")}
+               AND ${localDateSql("b.bill_date")} <= $2::date
           )
           SELECT
             vendor_name,
