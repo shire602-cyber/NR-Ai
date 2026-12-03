@@ -44,6 +44,7 @@ import { createLogger } from "../config/logger";
 import { hasFirstActionEvent, recordFirstActionSafe } from "./growth/activation-ledger";
 import { ACCOUNT_CODES } from "../constants";
 import { fromFils, mulRate, toFils } from "../../shared/money";
+import { round2 } from "./invoice-lifecycle";
 import {
   accounts as accountsTable,
   companies,
@@ -934,7 +935,7 @@ function assertBankCurrencyMatchesDocument(
  * BASE amount, but invoices.recordPayment / bills.recordPayment take a DOCUMENT-currency amount, so
  * defaulting the amount to the line (USD invoice, AED 1,050.00 line -> "USD 1,050") books the wrong
  * money. The caller must state the document-currency amount; amount x rate must equal the line
- * (within 1 fils of rounding per document, the only slack the posting itself can produce).
+ * (exactly, no tolerance).
  * Returns the rate that will be used for posting. Runs before anything is claimed or posted.
  */
 async function assertForeignAmountMatchesLine(
@@ -953,8 +954,8 @@ async function assertForeignAmountMatchesLine(
       "BANK_MATCH_AMOUNT_REQUIRED",
       422,
       { bankCurrency: bank.currency, documentCurrency: docCurrency, documentType },
-      `This ${bank.baseCurrency} bank line is matched to a ${docCurrency} ${documentType}: send the ` +
-        `amount in ${docCurrency} and the exchange rate.`
+      `This ${bank.baseCurrency} bank line is matched to a ${docCurrency} ${documentType}: record the ` +
+        `payment on the ${documentType} with its exchange rate, then match this bank line to that payment.`
     );
   }
   let rateText: string | null = explicitRate !== undefined ? String(explicitRate) : null;
@@ -984,8 +985,8 @@ async function assertForeignAmountMatchesLine(
   if (!rateText && fallbackRate !== null && fallbackRate !== undefined && Number(fallbackRate) > 0)
     rateText = String(fallbackRate);
   if (!rateText) throw new DomainError("FX_UNAVAILABLE", 422);
-  const baseFils = mulRate(amountFils, rateText);
-  if (Math.abs(baseFils - absFils) > BANK_MATCH_ROUNDING_FILS) {
+  const baseFils = postedCashFils(documentType, amountFils, rateText);
+  if (baseFils !== absFils) {
     throw new DomainError(
       "BANK_MATCH_AMOUNT_MISMATCH",
       409,
@@ -997,8 +998,18 @@ async function assertForeignAmountMatchesLine(
   return rateText;
 }
 
-/** Slack for a document-currency amount x rate versus the base bank line: 1 fils of rounding. */
-const BANK_MATCH_ROUNDING_FILS = 1;
+/**
+ * The base-currency cash leg exactly as the posting path will compute it, so the guard proves the
+ * posted figure: invoices post round2(amount x Number(rate)) in float (storage/sales.ts via
+ * invoice-lifecycle buildPaymentJournalLines); bills post Decimal half-up mulRate (cashLegFor).
+ * There is no tolerance: a 1-fils difference would leave the bank GL leg off the bank line.
+ */
+function postedCashFils(documentType: string, amountFils: number, rateText: string): number {
+  if (documentType === "invoice") {
+    return toFils(round2(Number(fromFils(amountFils)) * Number(rateText)));
+  }
+  return mulRate(amountFils, rateText);
+}
 
 /**
  * Apply one match to a bank line. Returns status "replayed" (and changes nothing) when the line
@@ -1175,7 +1186,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
           422,
           { documentCurrency: cur.toUpperCase(), documentType: type },
           `A split cannot include a ${cur.toUpperCase()} ${type} on a ${bank.baseCurrency} bank line. ` +
-            "Match that document on its own."
+            "Record the payment on that document with its exchange rate, then match this bank line to that payment."
         );
       const rate = await assertForeignAmountMatchesLine(
         companyId,

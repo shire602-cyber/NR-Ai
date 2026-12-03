@@ -188,6 +188,26 @@ describe("T-419 invoice: AED line vs USD invoice", () => {
     expect(await snapshot(t, line.id)).toEqual(before);
   });
 
+  it("refuses amount x rate that is off the line by 1 fils (no tolerance) and posts nothing", async () => {
+    const t = await h.createTenant({ name: "T419InvOffByOne" });
+    await setRate(t, "USD", 3.6725);
+    const invoiceId = await sentInvoice(t);
+    // 1,050 x 3.6725 = 3,856.125 posts as 3,856.13; a 3,856.12 or 3,856.14 line must not match.
+    for (const amountText of ["3856.12", "3856.14"]) {
+      const { line } = await bankLine(t, "AED", amountText, true);
+      const before = await snapshot(t, line.id);
+      const r = await t.as.post(`${base(t)}/bank-statements/${line.id}/match`, {
+        matchedType: "invoice",
+        matchedId: invoiceId,
+        amount: 1050,
+        exchangeRate: 3.6725,
+      });
+      expect(r.status, r.text).toBe(409);
+      expect(r.body.code).toBe("BANK_MATCH_AMOUNT_MISMATCH");
+      expect(await snapshot(t, line.id)).toEqual(before);
+    }
+  });
+
   it("refuses a split that includes the USD invoice (422)", async () => {
     const t = await h.createTenant({ name: "T419InvSplit" });
     await setRate(t, "USD", 3.6725);
@@ -236,6 +256,23 @@ describe("T-419 bill: AED line vs USD bill", () => {
     });
     expect(ok.status, ok.text).toBe(201);
     expect(await bankDebitCredit(t, glAccountId)).toEqual({ debit: 0, credit: 385613 });
+  });
+
+  it("refuses a bill amount x rate that is off the line by 1 fils", async () => {
+    const t = await h.createTenant({ name: "T419BillOffByOne" });
+    await setRate(t, "USD", 3.6725);
+    const billId = await approvedBill(t);
+    const { line } = await bankLine(t, "AED", "3856.14", false);
+    const before = await snapshot(t, line.id);
+    const r = await t.as.post(`${base(t)}/bank-statements/${line.id}/match`, {
+      matchedType: "bill",
+      matchedId: billId,
+      amount: 1050,
+      exchangeRate: 3.6725,
+    });
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.code).toBe("BANK_MATCH_AMOUNT_MISMATCH");
+    expect(await snapshot(t, line.id)).toEqual(before);
   });
 
   it("refuses a EUR bank line against a USD bill (T-374 guard)", async () => {
