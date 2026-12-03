@@ -242,21 +242,42 @@ function isTextPart(part: unknown): part is { type: "text"; text: string } {
   );
 }
 
-/** Redact string `content` of chat messages (plain-string and text-part content). */
+/**
+ * Redact chat messages: plain-string and text-part `content`, plus the arguments of assistant
+ * `tool_calls` / `function_call` (a replayed tool call can carry names and numbers too).
+ */
 export function redactMessages<T extends { content?: unknown }>(
   messages: T[],
   redactor: Redactor
 ): T[] {
   return messages.map((m) => {
-    if (typeof m.content === "string") return { ...m, content: redactor.redact(m.content) };
-    if (Array.isArray(m.content)) {
-      return {
-        ...m,
+    let out: Record<string, unknown> = m as Record<string, unknown>;
+    const set = (patch: Record<string, unknown>) => {
+      out = { ...out, ...patch };
+    };
+    if (typeof m.content === "string") set({ content: redactor.redact(m.content) });
+    else if (Array.isArray(m.content)) {
+      set({
         content: m.content.map((part: unknown) =>
           isTextPart(part) ? { ...part, text: redactor.redact(part.text) } : part
         ),
-      };
+      });
     }
-    return m;
+    const toolCalls = out.tool_calls;
+    if (Array.isArray(toolCalls)) {
+      set({
+        tool_calls: toolCalls.map((call: unknown) => {
+          const fn = (call as { function?: { arguments?: unknown } } | null)?.function;
+          return fn && typeof fn.arguments === "string"
+            ? { ...(call as object), function: { ...fn, arguments: redactor.redact(fn.arguments) } }
+            : call;
+        }),
+      });
+    }
+    const fc = out.function_call as { arguments?: unknown } | null | undefined;
+    if (fc && typeof fc.arguments === "string") {
+      set({ function_call: { ...fc, arguments: redactor.redact(fc.arguments) } });
+    }
+    return out as T;
   });
 }

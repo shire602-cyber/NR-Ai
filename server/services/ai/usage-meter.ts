@@ -38,6 +38,12 @@ export interface AiContext {
   /** Names to mask when AI_REDACT_PII is enabled. */
   redactNames?: string[];
   /**
+   * Lazily loads more names to mask (customers, vendors, contacts of the company). Called at
+   * most once per metered client and only when AI_REDACT_PII is enabled. A failure falls back
+   * to pattern masking (TRN, IBAN, email, phone) plus `redactNames`.
+   */
+  resolveRedactNames?: (companyId: string | null) => Promise<string[]>;
+  /**
    * Resolves the company to meter against when `companyId` is not known up front (route
    * layer: client-supplied id verified for access, else the user's only membership). It may
    * throw (404 for a company the user cannot reach) before any quota read or model call.
@@ -618,6 +624,17 @@ export interface MeteredOpenAI {
  */
 export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): MeteredOpenAI {
   let ctx: AiContext = baseCtx;
+  let resolvedNames: Promise<string[]> | null = null;
+  async function loadRedactNames(): Promise<string[]> {
+    const fixed = ctx.redactNames ?? [];
+    if (!baseCtx.resolveRedactNames) return fixed;
+    resolvedNames ??= baseCtx.resolveRedactNames(ctx.companyId ?? null).catch((err) => {
+      // Never log the names; the error text alone.
+      log.warn({ err: (err as Error).message }, "AI redaction name lookup failed");
+      return [] as string[];
+    });
+    return [...fixed, ...(await resolvedNames)];
+  }
   async function create(
     rawParams: MeteredChatParams | MeteredChatStreamParams
   ): Promise<ChatCompletion | AsyncIterable<ChatCompletionChunk>> {
@@ -629,7 +646,10 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
 
     const model: string = rawParams.model || resolveModel(ctx.task);
     let params = { ...rawParams, model };
-    const redactor = isRedactionEnabled() ? createRedactor({ names: ctx.redactNames }) : null;
+    let redactor: ReturnType<typeof createRedactor> | null = null;
+    if (isRedactionEnabled()) {
+      redactor = createRedactor({ names: await loadRedactNames() });
+    }
     if (redactor && Array.isArray(params.messages)) {
       params = { ...params, messages: redactMessages(params.messages, redactor) };
     }

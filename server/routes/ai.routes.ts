@@ -7,6 +7,7 @@ import type { AiTask } from "../services/ai/model-router";
 import type { Express, Request, Response } from "express";
 import type OpenAI from "openai";
 import { createOpenAI } from "../services/ai/openai-client";
+import { loadCompanyRedactNames } from "../services/ai/redact-names";
 import { aiStatementImportBody } from "../../shared/validators/banking";
 import { asyncHandler } from "../middleware/errorHandler";
 import { authMiddleware, requireCompanyAccess, requireCustomer } from "../middleware/auth";
@@ -148,6 +149,7 @@ export function registerAIRoutes(app: Express, deps: AIRouteDeps = {}) {
       resolveCompanyId: () => resolveRequestCompanyId(req),
       userId: req.user?.id ?? null,
       task,
+      resolveRedactNames: loadCompanyRedactNames,
     });
   }
 
