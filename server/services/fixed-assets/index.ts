@@ -37,6 +37,7 @@ import { createLogger } from "../../config/logger";
 import { fromFils, toFils } from "../../../shared/money";
 import { isNonDepreciableCategory } from "../../../shared/validators/fixed-assets";
 import {
+  loadBaseCurrency,
   postJournal,
   reverseEntry,
   withLedgerTx,
@@ -44,6 +45,8 @@ import {
   type PostJournalLineInput,
 } from "../../ledger";
 import { todayIso } from "../../ledger/normalize";
+import { ledgerQueryable } from "../../ledger/tx";
+import { bankCurrencyOf } from "../fx/bank-currency";
 import { assertAccount, ensureAccountByCode, q } from "../inventory/store";
 import { assertChosenAccountsNotControl } from "../../ledger/control-accounts";
 import { defaultPaymentAccountId, isHeaderAccount } from "../payment-accounts.service";
@@ -202,6 +205,28 @@ export function calcInput(a: AssetRow): AssetCalcInput {
  * header (it has sub-accounts, which the ledger refuses to post to), on the company's default
  * postable cash/bank leaf.
  */
+/**
+ * Register legs are base-currency only: a foreign bank account debited or credited base amounts
+ * with no foreign tag would drift from its statement. Cash with no bank row is fine.
+ */
+async function assertBaseCurrencyBank(
+  tx: LedgerTx,
+  companyId: string,
+  accountId: string
+): Promise<void> {
+  const bankCur = await bankCurrencyOf(companyId, accountId, ledgerQueryable(tx));
+  if (!bankCur) return;
+  const baseCurrency = (await loadBaseCurrency(companyId, tx)).toUpperCase();
+  if (bankCur !== baseCurrency) {
+    throw new DomainError(
+      "PAYMENT_ACCOUNT_CURRENCY_MISMATCH",
+      422,
+      { accountId, bankCurrency: bankCur, baseCurrency },
+      `This payment can only use a ${baseCurrency} bank account`
+    );
+  }
+}
+
 async function defaultDisposalCashAccount(tx: LedgerTx, companyId: string): Promise<string> {
   const cashId = await ensureAccountByCode(tx, companyId, FA_CODES.CASH);
   const executor = tx as unknown as typeof db;
@@ -376,6 +401,7 @@ export async function capitalizeAsset(
       [{ field: "paymentAccountId", accountId: credit }],
       { tx }
     );
+    await assertBaseCurrencyBank(tx, a.company_id, credit);
   }
   const acc = await assetAccounts(tx, a);
   const date = args.date ?? a.purchase_iso;
@@ -1458,6 +1484,7 @@ async function disposeInTx(
         [{ field: "proceedsAccountId", accountId: proceedsAccount }],
         { tx }
       );
+      await assertBaseCurrencyBank(tx, a.company_id, proceedsAccount);
       lines.push({
         accountId: proceedsAccount,
         debitFils: grossFils,
