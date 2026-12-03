@@ -66,6 +66,8 @@ export interface RenderCompany {
   trn: string | null;
   address: string | null;
   locale: RenderLocale;
+  /** The company's functional (base) currency, ISO code. Ledger-derived amounts are in it. */
+  currency: string;
 }
 
 /** Catalog report name in the render language: the ar-catalog overlay, else the English label. */
@@ -143,8 +145,26 @@ export function bilingualDate(iso: string): Bilingual {
  * (server/utils/money-format.ts): { en: "AED 4,500.00", ar: "4,500.00 درهم" }.
  * Table cells keep formatAmount; this is only for amounts written into sentences.
  */
-export function bilingualMoney(amount: number): Bilingual {
-  return { en: formatMoneyAmount(amount), ar: `${formatMoneyAmount(amount, "")} درهم` };
+export function bilingualMoney(amount: number, currency = "AED"): Bilingual {
+  const code = currency.toUpperCase();
+  return {
+    en: formatMoneyAmount(amount, code),
+    ar: `${formatMoneyAmount(amount, "")} ${code === "AED" ? "درهم" : code}`,
+  };
+}
+
+/** Currency word in an Arabic header: "درهم" for AED, the ISO code otherwise. */
+export function currencyLabelAr(currency: string): string {
+  const code = currency.toUpperCase();
+  return code === "AED" ? "درهم" : code;
+}
+
+/** "Amount (USD)" / "المبلغ (درهم)" header for ledger-derived columns in the base currency. */
+export function amountHeader(currency: string): Bilingual {
+  return {
+    en: `Amount (${currency.toUpperCase()})`,
+    ar: `المبلغ (${currencyLabelAr(currency)})`,
+  };
 }
 
 export function periodLabel(from: string | null, to: string, locale: RenderLocale = "en"): string {
