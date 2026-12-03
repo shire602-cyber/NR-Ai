@@ -67,6 +67,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useTranslation, formatMessage, translateNow } from "@/lib/i18n";
 import { isolateLtrText } from "@/lib/format-bidi";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatDate } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Plus, CalendarIcon, Trash2, Edit, Pause, Play, CalendarDays, Search } from "lucide-react";
@@ -139,6 +140,9 @@ export default function RecurringInvoices() {
   const { t: badgeT } = useTranslation(STATUS_NAMESPACES);
   const { toast } = useToast();
   const { companyId: selectedCompanyId } = useDefaultCompany();
+  // A template is issued unattended as the owner: every mutation needs ledger.post (server-enforced).
+  const { can, gate } = useCompanyPermission();
+  const canPostTemplates = can("ledger.post");
   const { routed, editor, toNew, toEdit, toList } = useEditorRoute("/recurring-invoices");
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<RecurringInvoice | null>(null);
@@ -518,6 +522,7 @@ export default function RecurringInvoices() {
             className="sm:min-w-32"
             disabled={createMutation.isPending || updateMutation.isPending}
             data-testid="button-submit-recurring"
+            {...gate("ledger.post")}
           >
             {createMutation.isPending || updateMutation.isPending ? t["forms.saving"] : t.save}
           </Button>
@@ -876,7 +881,7 @@ export default function RecurringInvoices() {
         title={(t as any).recurringInvoices || "Recurring Invoices"}
         description={t["invoices.recurringManageRecurringInvoiceTemplates"]}
         actions={
-          <Button onClick={openNewRecurring}>
+          <Button onClick={openNewRecurring} {...gate("ledger.post")}>
             <Plus className="w-4 h-4" />
             {t["forms.recurring.newTitle"]}
           </Button>
@@ -928,10 +933,12 @@ export default function RecurringInvoices() {
                 icon: CalendarDays,
                 title: t["invoices.recurring.emptyTitle"],
                 description: t["invoices.recurring.emptyBody"],
-                action: {
-                  label: t["invoices.recurring.newAction"],
-                  onClick: openNewRecurring,
-                },
+                action: canPostTemplates
+                  ? {
+                      label: t["invoices.recurring.newAction"],
+                      onClick: openNewRecurring,
+                    }
+                  : undefined,
               }
         }
       >
@@ -978,7 +985,10 @@ export default function RecurringInvoices() {
                     collapseOnMobile
                     menu={
                       <>
-                        <DropdownMenuItem onClick={() => toggleMutation.mutate(item.id)}>
+                        <DropdownMenuItem
+                          onClick={() => toggleMutation.mutate(item.id)}
+                          disabled={!canPostTemplates}
+                        >
                           {item.isActive ? (
                             <>
                               <Pause aria-hidden />
@@ -994,6 +1004,7 @@ export default function RecurringInvoices() {
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
                           onClick={() => setItemToDelete(item.id)}
+                          disabled={!canPostTemplates}
                           className="text-destructive focus:text-destructive"
                         >
                           <Trash2 aria-hidden />
@@ -1006,6 +1017,7 @@ export default function RecurringInvoices() {
                       label={t.edit || "Edit"}
                       icon={Edit}
                       onClick={() => openRecurringEditor(item)}
+                      {...gate("ledger.post")}
                     />
                   </RowActions>
                 </TableCell>

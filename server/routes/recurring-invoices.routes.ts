@@ -13,6 +13,8 @@ import { strictBody } from "../http/strict-body";
 import { DomainError } from "../errors";
 import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
+import { requirePermission } from "../middleware/companyRolePolicy";
+import { actorFromRequest, assertCompanyPermission } from "../services/approval-rules.service";
 import { createLogger } from "../config/logger";
 import {
   createRecurringInvoiceSchema,
@@ -119,6 +121,7 @@ export function registerRecurringInvoiceRoutes(app: Express) {
     "/api/companies/:companyId/recurring-invoices",
     authMiddleware,
     requireCustomer,
+    requirePermission("ledger.post"),
     strictBody(createRecurringInvoiceSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
@@ -158,6 +161,9 @@ export function registerRecurringInvoiceRoutes(app: Express) {
     strictBody(updateRecurringInvoiceSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const existing = await templateForUser(userOf(req), req.params.id);
+      // Generation posts as the owner: editing a template needs ledger.post even when the central
+      // policy runs in report/off mode.
+      await assertCompanyPermission(actorFromRequest(req), existing.companyId, ["ledger.post"]);
       const body = validated<UpdateRecurringInvoiceInput>(req);
       const patch: Partial<RecurringInvoice> = {};
       if (body.customerName !== undefined || body.contactId !== undefined) {
@@ -204,6 +210,7 @@ export function registerRecurringInvoiceRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const existing = await templateForUser(userOf(req), req.params.id);
+      await assertCompanyPermission(actorFromRequest(req), existing.companyId, ["ledger.post"]);
       const item = await storage.updateRecurringInvoice(existing.id, {
         isActive: !existing.isActive,
       });
@@ -218,6 +225,7 @@ export function registerRecurringInvoiceRoutes(app: Express) {
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
       const existing = await templateForUser(userOf(req), req.params.id);
+      await assertCompanyPermission(actorFromRequest(req), existing.companyId, ["ledger.post"]);
       await storage.deleteRecurringInvoice(existing.id);
       log.info({ id: existing.id }, "Deleted recurring invoice");
       res.json({ message: "Recurring invoice deleted successfully" });

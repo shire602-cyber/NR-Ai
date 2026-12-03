@@ -208,6 +208,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // T-295: a rule picks the GL account that auto-match posts to, so editing rules is a posting right.
   r("MUT", "companies/*/reconciliation-rules/**", "ledger.post"),
   r("MUT", "reconciliation-rules/**", "ledger.post"),
+  // T-317: templates default to autoIssue and the scheduler issues them as the owner (posting
+  // revenue and VAT, optionally emailing the customer), so every template mutation is a posting right.
+  r("MUT", "companies/*/recurring-invoices/**", "ledger.post"),
+  r("MUT", "recurring-invoices/**", "ledger.post"),
   // T-110: the receipt autopilot posts receipts; arming it and its thresholds is a company setting.
   r("POST", "ai/autopilot/process", "ledger.post"),
   r("PATCH", "ai/classifier-config", "settings.company"),
