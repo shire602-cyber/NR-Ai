@@ -110,7 +110,7 @@ export async function sendPushNotification(
         {
           method: details.method,
           headers: details.headers as unknown as Record<string, string>,
-          body: details.body ?? undefined,
+          body: details.body ? new Uint8Array(details.body) : undefined,
         },
         { timeoutMs: PUSH_TIMEOUT_MS, maxRedirects: 0 }
       );
