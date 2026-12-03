@@ -3,6 +3,7 @@ import { errorHeading } from "@/lib/error-heading";
 import { translateNow } from "@/lib/i18n";
 import { useContext, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -194,6 +195,8 @@ function toForm(emp: Employee | null): FormState {
 
 export function EmployeesTab({ companyId }: { companyId: string }) {
   const readOnly = useContext(TrialReadOnlyContext);
+  // The server requires payroll.manage for every employee write (approvers cannot).
+  const { gate, can } = useCompanyPermission();
   const { tx } = useHr();
   const { toast } = useToast();
   const key = [`/api/companies/${companyId}/employees`];
@@ -211,7 +214,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
   const [terminating, setTerminating] = useState<Employee | null>(null);
   // X4 (J3): field messages from the server (bad IBAN, duplicate Emirates ID, ...).
   const [serverErrors, setServerErrors] = useState<FieldMessages>({});
-  const gate = useFormGate([
+  const formGate = useFormGate([
     { id: "emp-fullName", label: tx("hr.field.fullName"), invalid: !form.fullName },
   ]);
   const [termDate, setTermDate] = useState("");
@@ -295,6 +298,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         variant="ghost"
         aria-label={tx("hr.edit")}
         disabled={readOnly || e.status === "terminated"}
+        {...gate("payroll.manage")}
         onClick={() => {
           setEditing(e);
           setForm(toForm(e));
@@ -308,6 +312,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         variant="ghost"
         aria-label={tx("hr.terminate")}
         disabled={readOnly || e.status === "terminated"}
+        {...gate("payroll.manage")}
         onClick={() => {
           setTerminating(e);
           setTermDate(uaeToday());
@@ -320,6 +325,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         size="icon"
         variant="ghost"
         disabled={readOnly}
+        {...gate("payroll.manage")}
         aria-label={tx("hr.archive")}
         onClick={() => archive.mutate(e.id)}
       >
@@ -329,6 +335,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         size="icon"
         variant="ghost"
         disabled={readOnly}
+        {...gate("payroll.manage")}
         aria-label={tx("hr.delete")}
         onClick={() => remove.mutate(e.id)}
       >
@@ -361,6 +368,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
             setOpen(true);
           }}
           disabled={readOnly}
+          {...gate("payroll.manage")}
           data-testid="button-add-employee"
         >
           <Plus className="me-2 h-4 w-4" />
@@ -470,7 +478,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
         onOpenChange={(o) => {
           setOpen(o);
           if (!o) {
-            gate.reset();
+            formGate.reset();
             setServerErrors({});
           }
         }}
@@ -485,11 +493,11 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
             className="space-y-6"
             onSubmit={(e) => {
               e.preventDefault();
-              if (save.isPending || !gate.attempt()) return;
+              if (save.isPending || !can("payroll.manage") || !formGate.attempt()) return;
               save.mutate();
             }}
           >
-            <ErrorSummary items={gate.summary} />
+            <ErrorSummary items={formGate.summary} />
             {EMPLOYEE_SECTIONS.map((section) => (
               <FormSection key={section.title} title={tx(section.title)}>
                 <FormGrid>
@@ -550,7 +558,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
                         id={`emp-${f.key}`}
                         label={tx(f.label)}
                         required={f.key === "fullName"}
-                        error={gate.errorFor(`emp-${f.key}`) ?? serverErrors[f.key]}
+                        error={formGate.errorFor(`emp-${f.key}`) ?? serverErrors[f.key]}
                       >
                         <Input
                           type={f.type === "number" ? "text" : (f.type ?? "text")}
@@ -584,7 +592,12 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                 {tx("hr.cancel")}
               </Button>
-              <Button type="submit" className="sm:min-w-32" disabled={readOnly || save.isPending}>
+              <Button
+                type="submit"
+                className="sm:min-w-32"
+                disabled={readOnly || save.isPending}
+                {...gate("payroll.manage")}
+              >
                 {tx("hr.save")}
               </Button>
             </FormActions>
@@ -623,6 +636,7 @@ export function EmployeesTab({ companyId }: { companyId: string }) {
             <Button
               onClick={() => terminate.mutate()}
               disabled={readOnly || !termDate || !termReason || terminate.isPending}
+              {...gate("payroll.manage")}
             >
               {tx("hr.terminate")}
             </Button>

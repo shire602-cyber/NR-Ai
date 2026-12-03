@@ -698,6 +698,8 @@ export async function buildEntryLines(
 
   // Bank side (base currency; foreign amounts kept for a foreign-currency account).
   let bankBase = absForeign;
+  // Rate used to convert the bank leg; also converts the fee (bank-currency fils) below.
+  let bankRateText: string | null = null;
   const bankLine: PostJournalLineInput = {
     accountId: bank.glAccountId,
     description: desc,
@@ -722,6 +724,7 @@ export async function buildEntryLines(
       tx ? { tx } : undefined
     );
     bankBase = mulRate(absForeign, r.rateText);
+    bankRateText = r.rateText;
     bankLine.foreignCurrency = bank.currency;
     bankLine.exchangeRate = r.rateText;
     if (inflow) bankLine.foreignDebit = fromFils(absForeign);
@@ -731,7 +734,17 @@ export async function buildEntryLines(
   else bankLine.creditFils = bankBase;
 
   const lines: PostJournalLineInput[] = [bankLine];
-  const fee = opts.bankFeeFils ?? 0;
+  // T-373: on a foreign-currency bank line the fee is entered in the bank (line) currency, so it
+  // is converted with the same rate as the bank leg; `fee` below is always base-currency fils.
+  const feeInLineCurrency = opts.bankFeeFils ?? 0;
+  if (bankRateText !== null && !inflow && feeInLineCurrency >= absForeign)
+    throw new DomainError(
+      "BANK_FEE_TOO_LARGE",
+      422,
+      undefined,
+      "The bank fee must be less than the amount"
+    );
+  const fee = bankRateText !== null ? mulRate(feeInLineCurrency, bankRateText) : feeInLineCurrency;
   if (fee > 0) {
     const feeAccountId = opts.bankFeeAccountId ?? (await accountIdByCode(companyId, "5110", tx));
     if (!feeAccountId)

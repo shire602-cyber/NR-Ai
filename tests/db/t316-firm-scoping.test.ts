@@ -202,4 +202,20 @@ describe("T-316 firm scoping", () => {
     expect(own.status, own.text).toBe(201);
     expect(own.body.task.assigneeUserId).toBe(staff.user.id);
   });
+
+  it("answers 404 CLIENT_NOT_FOUND for a command-center batch with no accessible company, 200 split for a mix (T-396)", async () => {
+    const { owner, clientId } = await setup();
+    const foreign = await h.createTenant({ name: "T396 foreign tenant" });
+    for (const action of ["vat-calculate", "chase-payments", "chase-documents"]) {
+      const url = `/api/firm/command-center/batch/${action}`;
+      const denied = await owner.as.post(url, { companyIds: [foreign.company.id] });
+      expect(denied.status, `${action} ${denied.text}`).toBe(404);
+      expect(denied.body.code).toBe("CLIENT_NOT_FOUND");
+      expect(denied.body.rejectedCompanyIds).toEqual([foreign.company.id]);
+
+      const mixed = await owner.as.post(url, { companyIds: [clientId, foreign.company.id] });
+      expect(mixed.status, `${action} ${mixed.text}`).toBe(200);
+      expect(mixed.body.rejectedCompanyIds).toEqual([foreign.company.id]);
+    }
+  });
 });
