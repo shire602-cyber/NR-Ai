@@ -290,17 +290,114 @@ const ruleShape = {
   isActive: z.boolean().optional(),
 };
 
-/** A regex that does not compile, or is pathological, is rejected at create time (R06-15). */
+/**
+ * Rule regexes run on the event loop for every tenant, so only a conservative subset is allowed
+ * (R06-15, T-399): literals, escapes, character classes, anchors, "." and quantifiers on single
+ * atoms. Quantified groups, nested quantifiers, backreferences and lookarounds are rejected, and
+ * the number of variable-length quantifiers is capped so backtracking stays polynomial (n^2) on
+ * the 2000-character slice that ruleMatches evaluates.
+ */
+const MAX_PATTERN_LENGTH = 300;
+const MAX_VARIABLE_QUANTIFIERS = 2;
+const MAX_OPTIONAL_QUANTIFIERS = 8;
+const MAX_REPEAT_COUNT = 1000;
+
 export function regexProblem(pattern: string): string | null {
-  if (pattern.length > 300) return "Pattern is too long";
-  // Nested quantifiers such as (a+)+ are catastrophic-backtracking prone.
-  if (/\([^)]*[+*][^)]*\)[+*{]/.test(pattern)) return "Nested quantifiers are not allowed";
+  if (pattern.length > MAX_PATTERN_LENGTH) return "Pattern is too long";
+  const shape = regexShapeProblem(pattern);
+  if (shape) return shape;
   try {
     new RegExp(pattern, "i");
     return null;
   } catch (err) {
     return err instanceof Error ? err.message : "Invalid regular expression";
   }
+}
+
+function regexShapeProblem(p: string): string | null {
+  let depth = 0;
+  let quantifiable = false; // the previous token is a single atom (char, escape, class, ".")
+  let afterGroup = false;
+  let afterQuantifier = false;
+  let lazyUsed = false;
+  let variable = 0;
+  let optional = 0;
+  const quantified = (): string | null => {
+    if (afterGroup) return "Quantifiers on groups are not allowed";
+    if (afterQuantifier) return "Nested quantifiers are not allowed";
+    if (!quantifiable) return "Quantifier has nothing to repeat";
+    return null;
+  };
+  for (let i = 0; i < p.length; i++) {
+    const c = p[i];
+    const wasQuantifier = afterQuantifier;
+    if (c === "?" && wasQuantifier && !lazyUsed) {
+      lazyUsed = true; // lazy modifier, e.g. a+?
+      continue;
+    }
+    afterQuantifier = false;
+    lazyUsed = false;
+    if (c === "\\") {
+      const n = p[i + 1];
+      if (n === undefined) return "Pattern ends with a backslash";
+      if (/[1-9kK]/.test(n)) return "Backreferences are not allowed";
+      if (/[pP]/.test(n)) return "Unicode property escapes are not allowed";
+      i++;
+      quantifiable = !/[bB]/.test(n);
+      afterGroup = false;
+    } else if (c === "[") {
+      let j = i + 1;
+      while (j < p.length && p[j] !== "]") j += p[j] === "\\" ? 2 : 1;
+      if (j >= p.length) return "Unterminated character class";
+      i = j;
+      quantifiable = true;
+      afterGroup = false;
+    } else if (c === "(") {
+      if (p[i + 1] === "?") {
+        if (p.slice(i, i + 3) !== "(?:") return "Lookarounds and named groups are not allowed";
+        i += 2;
+      }
+      depth++;
+      quantifiable = false;
+      afterGroup = false;
+    } else if (c === ")") {
+      if (depth === 0) return "Unbalanced parenthesis";
+      depth--;
+      quantifiable = false;
+      afterGroup = true;
+    } else if (c === "|" || c === "^" || c === "$") {
+      quantifiable = false;
+      afterGroup = false;
+    } else if (c === "+" || c === "*" || c === "?") {
+      const bad = quantified();
+      if (bad) return bad;
+      if (c === "?") optional++;
+      else variable++;
+      afterQuantifier = true;
+    } else if (c === "{") {
+      const m = /^\{(\d+)(?:(,)(\d*))?\}/.exec(p.slice(i));
+      if (!m) {
+        quantifiable = true; // a literal brace
+        afterGroup = false;
+        continue;
+      }
+      const bad = quantified();
+      if (bad) return bad;
+      const lo = Number(m[1]);
+      const hi = m[2] ? (m[3] === "" ? Infinity : Number(m[3])) : lo;
+      if ((hi !== Infinity && hi > MAX_REPEAT_COUNT) || lo > MAX_REPEAT_COUNT)
+        return "Repeat count is too large";
+      if (hi !== lo) variable++;
+      i += m[0].length - 1;
+      afterQuantifier = true;
+    } else {
+      quantifiable = true; // literal or "."
+      afterGroup = false;
+    }
+    if (variable > MAX_VARIABLE_QUANTIFIERS) return "Too many repeating quantifiers";
+    if (optional > MAX_OPTIONAL_QUANTIFIERS) return "Too many optional quantifiers";
+  }
+  return depth === 0 ? null : "Unbalanced parenthesis";
 }
 
 function refineRule(

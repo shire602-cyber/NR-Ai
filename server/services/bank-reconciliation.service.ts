@@ -63,7 +63,7 @@ import {
   type BankTransactionMatch,
   type ReconciliationRule,
 } from "../../shared/schema";
-import type { VatTreatment } from "../../shared/validators/banking";
+import { regexProblem, type VatTreatment } from "../../shared/validators/banking";
 import type {
   ReverseInvoicePaymentInput,
   ReverseInvoicePaymentService,
@@ -2100,6 +2100,8 @@ export function ruleMatches(
     case "starts_with":
       return field.startsWith(want);
     case "regex":
+      // Saved rules predate the allow-list; never run a pattern that would not be accepted today.
+      if (regexProblem(rule.matchValue)) return false;
       try {
         return new RegExp(rule.matchValue, "i").test(value.slice(0, 2000));
       } catch {

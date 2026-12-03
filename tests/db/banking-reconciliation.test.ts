@@ -1649,6 +1649,7 @@ describe("W3-C banking: rules", () => {
     expect((await mk({ matchType: "equals" })).status).toBe(400);
     expect((await mk({ matchType: "regex", matchValue: "([a-z" })).status).toBe(400);
     expect((await mk({ matchType: "regex", matchValue: "(a+)+$" })).status).toBe(400);
+    expect((await mk({ matchType: "regex", matchValue: "(a|aa)+$" })).status).toBe(400);
     expect((await mk({ matchType: "regex", matchValue: "^uber\\s+trip" })).status).toBe(201);
     expect((await mk({ matchType: "exact" })).status).toBe(201);
   });
