@@ -77,7 +77,7 @@ describe("register payloads", () => {
   });
 });
 
-describe("VAT engine and e-invoice use the same rule", () => {
+describe("consumer-side checks stay at 15 digits (never narrower than supplier entry and generation)", () => {
   const bill = (counterpartyTrn: string | null): VatContribution => ({
     sourceType: "bill",
     sourceId: "b1",
@@ -92,13 +92,16 @@ describe("VAT engine and e-invoice use the same rule", () => {
     inLedger: true,
   });
 
-  it("flags input VAT whose supplier TRN is 999999999999999 or 123456789012345", () => {
-    for (const trn of ["999999999999999", BAD]) {
+  it("the engine does not flag a 15-digit supplier TRN without the 100 prefix", () => {
+    for (const trn of ["999999999999999", BAD, "1 2345 6789 0123 45", "١٢٣٤٥٦٧٨٩٠١٢٣٤٥"]) {
+      expect(inputVatWithoutSupplierTrn([bill(trn)]), trn).toEqual([]);
+    }
+  });
+
+  it("the engine flags a malformed (14-digit) or missing supplier TRN", () => {
+    for (const trn of ["10012345678901", "abc", null]) {
       const issues = inputVatWithoutSupplierTrn([bill(trn)]);
-      expect(
-        issues.map((i) => i.code),
-        trn
-      ).toEqual(["INPUT_VAT_NO_SUPPLIER_TRN"]);
+      expect(issues.map((i) => i.code)).toEqual(["INPUT_VAT_NO_SUPPLIER_TRN"]);
     }
   });
 
@@ -106,8 +109,17 @@ describe("VAT engine and e-invoice use the same rule", () => {
     for (const raw of GOOD_FORMS) expect(inputVatWithoutSupplierTrn([bill(raw)]), raw).toEqual([]);
   });
 
-  it("reportingRequired treats only a valid buyer TRN as a business buyer", () => {
-    expect(reportingRequired({ customerTrn: GOOD })).toBe(true);
-    expect(reportingRequired({ customerTrn: BAD })).toBe(false);
+  it("reportingRequired is true for a normalised 15-digit TRN, with or without 100", () => {
+    for (const trn of [GOOD, BAD, "123 4567-8901 2345", "١٢٣٤٥٦٧٨٩٠١٢٣٤٥"]) {
+      expect(reportingRequired({ customerTrn: trn }), trn).toBe(true);
+    }
+    expect(reportingRequired({ customerTrn: "10012345678901" })).toBe(false);
+  });
+
+  it("firm client TRNs use the 100 rule", async () => {
+    const { zOptionalClientTrn } = await import("../../server/services/firm-clients.service");
+    expect(zOptionalClientTrn.safeParse(BAD).success).toBe(false);
+    expect(zOptionalClientTrn.parse("100 1234-5678 9012")).toBe(GOOD);
+    expect(zOptionalClientTrn.parse("")).toBeUndefined();
   });
 });

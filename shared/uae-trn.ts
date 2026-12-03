@@ -38,3 +38,18 @@ export function uaeTrnFieldMessage(raw: string): string {
   const v = validateUaeTrn(raw);
   return v.issue === UAE_TRN_MESSAGE_PREFIX ? UAE_TRN_MESSAGE_PREFIX : UAE_TRN_MESSAGE_LENGTH;
 }
+
+/**
+ * Digits of a TRN with spaces and hyphens stripped and Arabic-Indic digits folded ("" when empty).
+ * Consumer-side checks (VAT engine, e-invoice reporting) build on this so they are never
+ * narrower than what supplier entry points and e-invoice generation accept.
+ */
+export function normaliseTrnDigits(raw: string | null | undefined): string {
+  if (!raw) return "";
+  return normalizeForLabelMatching(String(raw)).replace(/[\s-]/g, "");
+}
+
+/** Consumer-side check: exactly 15 digits after normalising (no 100-prefix requirement). */
+export function isFifteenDigitTrn(raw: string | null | undefined): boolean {
+  return /^\d{15}$/.test(normaliseTrnDigits(raw));
+}

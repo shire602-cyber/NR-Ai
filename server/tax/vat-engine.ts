@@ -23,7 +23,7 @@ import { db } from "../db";
 import { DomainError } from "../errors";
 import { invoiceLines, invoices, type InvoiceLine } from "../../shared/schema";
 import { toFils } from "../../shared/money";
-import { isValidUaeTrn } from "../../shared/uae-trn";
+import { isFifteenDigitTrn } from "../../shared/uae-trn";
 import {
   hasHeaderOnlyBillVat,
   isBillWideReverseCharge,
@@ -330,7 +330,7 @@ export function inputVatWithoutSupplierTrn(contributions: VatContribution[]): Va
   for (const c of contributions) {
     if (c.sourceType !== "bill" && c.sourceType !== "receipt") continue;
     if (!((c.boxes.box9ExpensesVat ?? 0) > 0)) continue;
-    if (isValidUaeTrn(c.counterpartyTrn)) continue;
+    if (isFifteenDigitTrn(c.counterpartyTrn)) continue;
     const key = `${c.sourceType}:${c.sourceId}`;
     if (seen.has(key)) continue;
     seen.add(key);
