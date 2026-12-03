@@ -48,6 +48,7 @@ import { formatMessage, useTranslation } from "@/lib/i18n";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
@@ -257,6 +258,7 @@ function WaitingNotice({ testId, message }: { testId: string; message: string })
 export default function MonthEndClose() {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
+  const { gate } = useCompanyPermission();
   const { companyId, company, isLoading: isLoadingCompany } = useDefaultCompany();
   const fyStartMonth = (company as { fiscalYearStartMonth?: number | null } | null | undefined)
     ?.fiscalYearStartMonth;
@@ -904,7 +906,11 @@ export default function MonthEndClose() {
         {/* Generate Closing Entries */}
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button disabled={closingEntriesMutation.isPending} className="bg-info hover:bg-info">
+            <Button
+              className="bg-info hover:bg-info"
+              {...gate("ledger.post")}
+              disabled={closingEntriesMutation.isPending || "disabled" in gate("ledger.post")}
+            >
               {closingEntriesMutation.isPending ? (
                 <RefreshCw className="h-4 w-4 me-2 animate-spin" />
               ) : (
