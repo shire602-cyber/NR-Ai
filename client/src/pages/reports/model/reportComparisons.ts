@@ -42,6 +42,33 @@ export function reportIdFromSearch(search: string): string | null {
   return readyReportCatalog.some((report) => report.id === reportId) ? reportId : null;
 }
 
+function parseStrictIsoDate(value: string | null): Date | null {
+  const match = value === null ? null : /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
+    ? date
+    : null;
+}
+
+// Dashboard drill-through links carry from/to (period) or asOf (balance sheet). Only the initial
+// date range uses this; the company fiscal-year start is not known here, so asOf starts Jan 1.
+export function dateRangeFromSearch(search: string): DateRange {
+  const empty: DateRange = { from: undefined, to: undefined };
+  const params = new URLSearchParams(search);
+  const asOf = parseStrictIsoDate(params.get("asOf"));
+  if (asOf && !params.has("from") && !params.has("to")) {
+    return { from: new Date(asOf.getFullYear(), 0, 1), to: asOf };
+  }
+  const from = parseStrictIsoDate(params.get("from"));
+  const to = parseStrictIsoDate(params.get("to"));
+  if (!from || !to || from.getTime() > to.getTime()) return empty;
+  return { from, to };
+}
+
 export function personaFilterFromSearch(
   search: string,
   fallbackPersona: ReportPersona | null = null
