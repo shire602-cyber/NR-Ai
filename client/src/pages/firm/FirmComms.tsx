@@ -1,4 +1,5 @@
 import { T } from "@/components/layout/T";
+import { commsSendOutcome } from "./commsSendOutcome";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -371,10 +372,19 @@ function ComposeTab() {
         channel === "email" ? "/api/firm/comms/send-email" : "/api/firm/comms/send-whatsapp",
         data
       ),
-    onSuccess: (res: { success: boolean; note?: string }) => {
+    onSuccess: (res: {
+      success: boolean;
+      note?: string;
+      deliveryStatus?: string;
+      duplicate?: boolean;
+    }) => {
       queryClient.invalidateQueries({ queryKey: ["/api/firm/comms/log"] });
-      if (res.success) {
+      const outcome = commsSendOutcome(res);
+      if (outcome === "sent") {
         toast({ title: t["firmComms.messageSent"] });
+      } else if (outcome === "queued") {
+        // The outbox holds the mail and will deliver it; resending would only duplicate it.
+        toast({ title: t["firmComms.queuedForDelivery"], description: res.note });
       } else {
         toast({
           title: translateNow("toasts.loggedNotSent"),

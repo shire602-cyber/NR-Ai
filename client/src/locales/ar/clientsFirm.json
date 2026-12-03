@@ -80,6 +80,7 @@
   "emailIntake.missingSales": "مبيعات ناقصة",
   "firmComms.whatsappBusinessApiIntegrationIs": "تكامل واجهة واتساب للأعمال قيد الإعداد. ستُسجَّل الرسائل دون تسليمها.",
   "firmComms.messageSent": "تم إرسال الرسالة",
+  "firmComms.queuedForDelivery": "في قائمة الانتظار للإرسال",
   "firmComms.selectAClientFirst": "اختر عميلًا أولًا",
   "firmComms.messageBodyIsRequired": "نص الرسالة مطلوب",
   "firmComms.recipientEmailIsRequired": "البريد الإلكتروني للمستلم مطلوب",

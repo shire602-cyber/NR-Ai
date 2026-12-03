@@ -80,6 +80,7 @@
   "emailIntake.missingSales": "Missing sales",
   "firmComms.whatsappBusinessApiIntegrationIs": "WhatsApp Business API integration is pending. Messages will be logged but not delivered.",
   "firmComms.messageSent": "Message sent",
+  "firmComms.queuedForDelivery": "Queued for delivery",
   "firmComms.selectAClientFirst": "Select a client first",
   "firmComms.messageBodyIsRequired": "Message body is required",
   "firmComms.recipientEmailIsRequired": "Recipient email is required",
