@@ -134,6 +134,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("*", "api-keys/**", "settings.company"),
   r("MUT", "companies/*/webhooks/**", "settings.company"),
   r("MUT", "webhooks/*/**", "settings.company"),
+  // T-356: delivery history carries full event payloads and the customer endpoint's response body.
+  r("GET", "webhooks/*/deliveries", "settings.company"),
   r("POST", "companies/*/bank-connections/*/import", "documents.write"),
   r("POST", "bank-connections/*/sync", "documents.write"),
   r("MUT", "companies/*/bank-connections/**", "settings.company"),
