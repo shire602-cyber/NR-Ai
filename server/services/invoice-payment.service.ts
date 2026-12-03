@@ -1335,7 +1335,14 @@ export async function writeOffInvoice(input: WriteOffInput) {
     const base = toBase(amount, rate);
     const foreign = isForeignCurrency(invoice.currency, baseCurrency);
     const ar = await getArAccount(tx, input.companyId);
-    // Against the allowance: use what is provided, the rest is a direct expense.
+    // Against the allowance: use what is provided, the rest is a direct expense. Lock the allowance
+    // account (same row lock as setDoubtfulDebtAllowance; order: invoice, allowance, journal) so
+    // two concurrent write-offs cannot both read and draw the same balance (T-412).
+    if (allowanceAcct) {
+      await tx.execute(
+        sql`SELECT id FROM accounts WHERE id = ${allowanceAcct.id} AND company_id = ${input.companyId} FOR UPDATE`
+      );
+    }
     const fromAllowance = allowanceAcct
       ? Math.min(base, Math.max(0, await allowanceFilsInTx(tx, input.companyId, input.date)))
       : 0;
