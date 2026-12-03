@@ -29,7 +29,26 @@ export async function canCompanySendExternalEmail(
   companyId: string,
   opts: { creatorUserId?: string | null } = {}
 ): Promise<ScheduledSendDecision> {
-  const userId = opts.creatorUserId || (await storage.resolveCompanyActorUserId(companyId));
+  if (!opts.creatorUserId) {
+    // No creator: any in-force owner who is unrestricted lets the send through, so the outcome
+    // does not depend on which owner a LIMIT 1 lookup happens to return.
+    const owners = await storage.getCompanyOwnerUserIds(companyId);
+    if (owners.length > 0) {
+      let first: ScheduledSendDecision | null = null;
+      for (const ownerId of owners) {
+        const decision = await decisionForUser(ownerId);
+        if (decision.allowed) return decision;
+        first ??= decision;
+      }
+      return first as ScheduledSendDecision;
+    }
+  }
+  return decisionForUser(
+    opts.creatorUserId || (await storage.resolveCompanyActorUserId(companyId))
+  );
+}
+
+async function decisionForUser(userId: string | null): Promise<ScheduledSendDecision> {
   if (!userId) return { allowed: true, userId: null };
   const { rows } = await sql<{ email_verified: boolean; created_at: Date }>(
     `SELECT email_verified, created_at FROM users WHERE id = $1`,

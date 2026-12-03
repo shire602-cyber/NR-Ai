@@ -284,6 +284,7 @@ export interface IStorage {
     userId: string,
     tx?: Pick<AppDatabase, "select">
   ): Promise<CompanyUser | undefined>;
+  getCompanyOwnerUserIds(companyId: string): Promise<string[]>;
   resolveCompanyActorUserId(companyId: string): Promise<string | null>;
   getCompanyUsersByCompanyId(companyId: string): Promise<CompanyUser[]>;
   getReportAutomationPreferences(

@@ -400,6 +400,8 @@ async function dunOne(args: {
       return;
     }
     // T-361: the route gate never sees scheduler sends; an unverified owner may not email customers.
+    // Deliberate trade-off: the blocked level is settled as "skipped" and is not re-sent after the
+    // owner verifies. One audit row per level, and no hourly retry spam while unverified.
     const gate = await canCompanySendExternalEmail(company.id);
     if (!gate.allowed) {
       await auditScheduledSendBlocked({

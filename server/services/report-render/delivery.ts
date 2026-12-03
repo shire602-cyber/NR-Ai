@@ -352,8 +352,7 @@ async function executeRun(input: {
       ...base,
       status: "blocked",
       blockedReason: "email_unverified",
-      errorMessage:
-        "Report email was not sent: verify the account email address, then run it again.",
+      errorMessage: renderServerCopy("reportDelivery.run.emailUnverified"),
     });
   }
 

@@ -827,6 +827,7 @@
   "components.srv.evidence.close.detail.fxMany": "{count} revaluation entries posted",
   "components.srv.evidence.close.detail.fxRun": "{count} account(s) hold foreign-currency balances; run the revaluation",
   "components.srv.reportDelivery.run.emailNotSetUp": "Email isn't set up yet, so nothing was sent. The pack was rendered and can be downloaded.",
+  "components.srv.reportDelivery.run.emailUnverified": "Report email was not sent: verify the account email address, then run it again.",
   "components.srv.reportDelivery.run.noRecipients": "No recipient email address: add addresses to the subscription's recipients setting or give a team member the matching role.",
   "components.srv.reportDelivery.run.failed": "Report delivery failed: {reason}",
   "components.srv.reportDelivery.run.recipientsFailed": "Could not resolve recipients: {reason}",

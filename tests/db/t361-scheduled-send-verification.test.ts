@@ -162,4 +162,38 @@ describe("T-361 scheduled sends respect email verification", () => {
     expect(ok.body.run.status).toBe("sent");
     expect(await outboxFor(ok.body.run.id)).toHaveLength(1);
   });
+
+  it("report delivery: a blocked run does not stall the schedule, and resumes after verification", async () => {
+    const t = await h.createTenant();
+    await enforceVerification();
+    const queue = (body: object = {}) =>
+      t.as.post(`/api/companies/${t.company.id}/report-delivery/subscriptions/${SUB}/queue`, body);
+    const blocked = await queue();
+    expect(blocked.body.run.blockedReason).toBe("email_unverified");
+
+    // No acknowledgement needed: the blocked run is not a handoff gap.
+    await verify(t);
+    const again = await queue();
+    expect(again.status, again.text).toBe(201);
+    expect(again.body.run.status).toBe("sent");
+  });
+
+  it("any unrestricted owner lets the send through (two owners, one unverified)", async () => {
+    const t = await h.createTenant();
+    await enforceVerification();
+    const { canCompanySendExternalEmail } =
+      await import("../../server/services/security/scheduled-send-gate");
+    const rows = await h.sql<{ id: string }>(
+      `INSERT INTO users (id, email, name, password_hash, email_verified, created_at)
+       VALUES (gen_random_uuid(), 'second-owner-t361@example.com', 'Second Owner', 'x', true, now() - interval '90 days')
+       RETURNING id`
+    );
+    await h.sql(
+      `INSERT INTO company_users (id, company_id, user_id, role) VALUES (gen_random_uuid(), $1, $2, 'owner')`,
+      [t.company.id, rows[0].id]
+    );
+    const decision = await canCompanySendExternalEmail(t.company.id);
+    expect(decision.allowed).toBe(true);
+    expect(decision.userId).toBe(rows[0].id);
+  });
 });
