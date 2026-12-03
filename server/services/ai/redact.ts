@@ -11,7 +11,7 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // (1234567.89); anything else is masked, so this never masks less than a bare digit-run match.
 const PHONE_RE = /(?<![\w.])\+?\d[\d\s().-]{8,16}\d(?![\w.])/g;
 const DATE_OR_AMOUNT_TOKEN_RE =
-  /^(?:(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[.-](?:0?[1-9]|1[0-2])[.-](?:19|20)\d{2}|\d+\.\d{1,2})$/;
+  /^(?:(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[.-](?:0?[1-9]|1[0-2])[.-](?:19|20)\d{2}|(?:0|[1-9]\d{0,8})\.\d{1,2})$/;
 
 // The pattern caps a run at 18 characters, so a long run of dates ends mid-token ("2026-03-31
 // 2026-04"); judge the match together with the rest of its last token.
