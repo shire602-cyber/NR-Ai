@@ -10,6 +10,8 @@ import { assertUploadSize } from "../http/upload-errors";
 // See docs/EMAIL_INTAKE_PILOT.md.
 
 import crypto from "node:crypto";
+import { createLogger } from "../config/logger";
+import { sniffFileType, stripImageMetadata } from "./upload-guard";
 
 export type EmailSourceStatus = "active" | "paused";
 
@@ -105,10 +107,39 @@ export function evaluateSenderGate(args: {
   return { ingest: true, reason: "ok" };
 }
 
+const log = createLogger("email-intake");
+
 /** SHA-256 hex of attachment content (dedup key). Accepts Buffer or base64. */
 export function hashAttachment(content: Buffer | string): string {
   const buf = Buffer.isBuffer(content) ? content : Buffer.from(content, "base64");
   return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+/**
+ * T-307: the bytes the upload and manual autopilot paths store and hash (inspectUpload sniffs the
+ * type, then strips image metadata; PDFs and other types stay raw). Intake must use the same bytes
+ * so one file has one content_sha256 whichever path it arrives by. A corrupt image that cannot be
+ * stripped keeps its raw bytes (the upload path would reject it) so the message is not lost.
+ */
+export function normaliseAttachmentBytes(
+  buf: Buffer,
+  ctx?: { filename?: string; providerMessageId?: string }
+): Buffer {
+  const sniffed = sniffFileType(buf);
+  if (!sniffed || !sniffed.mime.startsWith("image/")) return buf;
+  try {
+    return stripImageMetadata(buf, sniffed.mime);
+  } catch (err) {
+    log.warn(
+      {
+        err: (err as Error).message,
+        filename: ctx?.filename,
+        providerMessageId: ctx?.providerMessageId,
+      },
+      "intake attachment metadata strip failed; keeping raw bytes"
+    );
+    return buf;
+  }
 }
 
 /**
@@ -145,6 +176,8 @@ export interface NormalizedIntakeAttachment {
   mimeType: string;
   byteSize: number;
   sha256: string;
+  /** T-307: raw-bytes hash, set only when it differs from sha256 (rows stored before normalising). */
+  legacySha256?: string;
   docKind: DocKind;
   processable: boolean;
   content: Buffer;
@@ -170,13 +203,20 @@ export function normalizeInboundMessage(
   source: EmailSourceRef
 ): NormalizedIntakeMessage {
   const attachments: NormalizedIntakeAttachment[] = raw.attachments.map((a) => {
-    const buf = Buffer.isBuffer(a.content) ? a.content : Buffer.from(a.content, "base64");
-    assertUploadSize(buf.length);
+    const rawBuf = Buffer.isBuffer(a.content) ? a.content : Buffer.from(a.content, "base64");
+    assertUploadSize(rawBuf.length);
+    const buf = normaliseAttachmentBytes(rawBuf, {
+      filename: a.filename,
+      providerMessageId: raw.providerMessageId,
+    });
+    const rawHash = hashAttachment(rawBuf);
+    const sha256 = hashAttachment(buf);
     return {
       filename: a.filename,
       mimeType: a.mimeType,
       byteSize: buf.byteLength,
-      sha256: hashAttachment(buf),
+      sha256,
+      ...(rawHash !== sha256 ? { legacySha256: rawHash } : {}),
       docKind: classifyDocKind(a.filename, a.mimeType),
       processable: isProcessableAttachment(a),
       content: buf,

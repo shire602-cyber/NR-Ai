@@ -252,18 +252,22 @@ export async function ingestRawMessages(args: {
       let contended = false;
       let contendedCount = 0;
       for (const att of normalized.attachments) {
-        const own = ownDocs.get(att.sha256);
+        // T-307: rows stored before the hash was normalised hold the raw-bytes hash; a hit on
+        // either hash is the same file.
+        const hashes = att.legacySha256 ? [att.sha256, att.legacySha256] : [att.sha256];
+        const own = hashes.map((h) => ownDocs.get(h)).find(Boolean);
         if (own && (own.ocrStatus === "processed" || own.ocrStatus === "skipped")) {
           // T-293: stored and finished by the earlier attempt of this same message.
           outcomes.push("done");
           continue;
         }
-        if (!own && isDuplicateAttachment(att.sha256, dedup.blocking)) {
+        if (!own && hashes.some((h) => isDuplicateAttachment(h, dedup.blocking))) {
           // (company_id, sha256) is unique, so a duplicate gets no second row.
           summary.duplicatesSkipped++;
           continue;
         }
-        const failedDocId = dedup.failed.get(att.sha256);
+        const failedKey = hashes.find((h) => dedup.failed.has(h));
+        const failedDocId = failedKey ? dedup.failed.get(failedKey) : undefined;
         let docId: string;
         let reused = false;
         if (own) {
@@ -271,7 +275,7 @@ export async function ingestRawMessages(args: {
           // again on the same row, but only if this run wins the claim. A fresh pending row is
           // still being processed by a concurrent delivery, which owns the message status.
           docId = own.id;
-          dedup.failed.delete(att.sha256);
+          for (const h of hashes) dedup.failed.delete(h);
           if (!(await storage.claimEmailIntakeDocument(docId, normalized.companyId))) {
             contended = true;
             contendedCount++;
@@ -284,7 +288,7 @@ export async function ingestRawMessages(args: {
           // unique key forbids a second row and a migration is out of scope). The conditional
           // reset is the claim: no row back means another run took it.
           docId = failedDocId;
-          dedup.failed.delete(att.sha256);
+          for (const h of hashes) dedup.failed.delete(h);
           const won = await storage.resetEmailIntakeDocumentForRetry(docId, normalized.companyId, {
             messageId: messageRow.id,
             filename: att.filename,
@@ -330,8 +334,9 @@ export async function ingestRawMessages(args: {
         outcomes.push(outcome);
         if (outcome === "error") {
           // A failed hash must not block a later copy, even in the same batch.
-          dedup.blocking.delete(att.sha256);
-          dedup.failed.set(att.sha256, docId);
+          const rowHash = own?.sha256 ?? (failedKey ? failedKey : att.sha256);
+          for (const h of hashes) dedup.blocking.delete(h);
+          dedup.failed.set(rowHash, docId);
         }
       }
       // When every document was left to a live run, that run owns the status; writing here could
@@ -446,11 +451,18 @@ async function processAttachment(args: {
     return "done";
   }
   try {
-    if (reused) {
+    {
       // T-293: the earlier attempt may have created the receipt and then failed to record it on
       // the document. The receipt carries the content hash, so link it instead of running the
-      // autopilot (and possibly posting) a second time.
-      const existingReceiptId = await storage.getReceiptIdByContentSha256(companyId, att.sha256);
+      // autopilot (and possibly posting) a second time. T-307: a receipt stored before hashes
+      // were normalised carries the raw-bytes hash, so look under that one too (any run, not
+      // only a resume: a re-sent photo must not create a second receipt).
+      let existingReceiptId = reused
+        ? await storage.getReceiptIdByContentSha256(companyId, att.sha256)
+        : undefined;
+      if (!existingReceiptId && att.legacySha256) {
+        existingReceiptId = await storage.getReceiptIdByContentSha256(companyId, att.legacySha256);
+      }
       if (existingReceiptId) {
         await storage.updateEmailIntakeDocument(docId, {
           ocrStatus: "processed",
