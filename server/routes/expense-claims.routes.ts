@@ -40,6 +40,8 @@ import {
   withLedgerTx,
   type LedgerTx,
 } from "../ledger";
+import { ledgerQueryable } from "../ledger/tx";
+import { bankCurrencyOf } from "../services/fx/bank-currency";
 import { resolve } from "../platform/service-registry";
 import type { FxConvert } from "../services/fx";
 import { getFxAccounts } from "../services/invoice-posting.service";
@@ -902,16 +904,19 @@ export function registerExpenseClaimRoutes(app: Express) {
         const claimCurrencies = new Set(fxItems.map((i) => i.original_currency));
         const foreignCur =
           fxItems.length > 0 && claimCurrencies.size === 1 ? [...claimCurrencies][0] : null;
-        const bankCur = foreignCur
-          ? (
-              await txRows<{ currency: string }>(
-                tx,
-                `SELECT UPPER(currency) AS currency FROM bank_accounts
-                  WHERE company_id = $1 AND gl_account_id = $2 AND is_active = true LIMIT 1`,
-                [claim.company_id, cash.id]
-              )
-            )[0]?.currency
-          : null;
+        // Every read goes through the tx; inactive bank rows count (bankCurrencyOf).
+        const bankCur = await bankCurrencyOf(claim.company_id, cash.id, ledgerQueryable(tx));
+        if (bankCur) {
+          const baseCurrency = (await loadBaseCurrency(claim.company_id, tx)).toUpperCase();
+          if (bankCur !== baseCurrency && bankCur !== foreignCur?.toUpperCase()) {
+            throw new DomainError(
+              "PAYMENT_ACCOUNT_CURRENCY_MISMATCH",
+              422,
+              { accountId: cash.id, bankCurrency: bankCur, baseCurrency },
+              `This claim can only be paid from a ${baseCurrency} bank account`
+            );
+          }
+        }
         let paymentLines: ReturnType<typeof buildExpenseClaimPaymentLines> =
           buildExpenseClaimPaymentLines({
             payableAccountId: payable.id,

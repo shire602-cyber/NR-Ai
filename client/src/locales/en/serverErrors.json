@@ -165,6 +165,7 @@
   "serverErrors.COUNTERPART_AMOUNT_MISMATCH": "The other transfer line must have the same amount in the opposite direction.",
   "serverErrors.COUNTER_ACCOUNT_REQUIRED": "Choose the account the purchase was paid from (for example the bank).",
   "serverErrors.CREDIT_INSUFFICIENT": "The available credit is not enough for this amount.",
+  "serverErrors.CREDIT_PARTY_MISMATCH": "This credit or debit note belongs to a different customer or vendor than the document you are applying it to.",
   "serverErrors.CREDIT_TOTAL_MISMATCH": "The credit note’s net amount plus VAT does not match the remaining invoice balance.",
   "serverErrors.CSV_EMPTY": "The CSV file is empty.",
   "serverErrors.CSV_HEADER_INVALID": "The CSV header row is not valid. Use the template columns.",
@@ -255,6 +256,7 @@
   "serverErrors.EINVOICE_ENVIRONMENT_ALREADY_VERIFIED": "A different tracking environment was already verified for this invoice.",
   "serverErrors.EINVOICE_ENVIRONMENT_VERIFICATION_UNAVAILABLE": "The original provider is unavailable in the selected environment for this company.",
   "serverErrors.EINVOICE_SCHEMA_INVALID": "The generated e-invoice failed format validation. Review the invoice details and try again.",
+  "serverErrors.EINVOICE_VOID_REQUIRES_CREDIT_NOTE": "This document has already been sent for e-invoicing. Issue a credit note instead of voiding it.",
   "serverErrors.EINVOICE_SUBMISSION_IN_PROGRESS": "This e-invoice is being sent right now. Wait a moment and refresh.",
   "serverErrors.EINVOICE_PROVIDER_TIN_MISMATCH": "The e-invoicing provider did not confirm this company’s TIN. Check the taxpayer linked with your provider.",
   "serverErrors.EINVOICE_TAXPAYER_CHANGED": "The taxpayer or e-invoicing provider changed. Reload the settings before confirming the appointment.",
@@ -331,6 +333,7 @@
   "serverErrors.FX_LOSS_ACCOUNT_MISSING": "The foreign-exchange loss account is missing from your chart of accounts. Add it, then try again.",
   "serverErrors.FX_UNAVAILABLE": "An exchange rate for this date is not available. Add one on the Exchange rates page.",
   "serverErrors.GL_ACCOUNT_INACTIVE": "The ledger account linked to this bank account is inactive. Reactivate it or link another.",
+  "serverErrors.GOOGLE_SHEETS_DISABLED": "Google Sheets is not available on this server.",
   "serverErrors.GOOGLE_SHEETS_NOT_CONFIGURED": "Google Sheets delivery is not set up yet. Choose another delivery method.",
   "serverErrors.GOOGLE_SHEETS_NOT_CONNECTED": "Google Sheets is not connected. Connect it on the Integrations page, then try again.",
   "serverErrors.GROUP_MEMBER_ACCESS_DENIED": "You need access to every company in the group to view it.",
@@ -525,6 +528,7 @@
   "serverErrors.PAYMENT_ACCOUNT_REQUIRED": "The payment account must be a cash or bank account.",
   "serverErrors.PAYMENT_ALREADY_VOIDED": "This payment has already been voided.",
   "serverErrors.PAYMENT_BEFORE_TERMINATION": "The payment date cannot be before the termination date.",
+  "serverErrors.PAYMENT_ACCOUNT_CURRENCY_MISMATCH": "This bank account's currency doesn't match this payment. Choose an account in your base currency.",
   "serverErrors.PAYMENT_CURRENCY_MISMATCH": "The payment currency does not match the invoice currency.",
   "serverErrors.PAYMENT_IS_REVERSAL": "This payment is itself a reversal and cannot be reversed again.",
   "serverErrors.PAYMENT_REVERSAL_REVIEW_REQUIRED": "Review the payment and journal links before reversing this transaction.",
@@ -1236,5 +1240,6 @@
   "serverErrors.EINVOICE_BENEFICIARY_REQUIRED": "A free trade zone supply needs the beneficiary ID.",
   "serverErrors.EINVOICE_PRINCIPAL_REQUIRED": "A disclosed agent invoice needs the principal ID.",
   "serverErrors.EINVOICE_PRINCIPAL_INVALID": "The principal ID must be a 15-digit TRN that starts with 1 and ends with 03.",
-  "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "The principal ID must be different from the seller TRN."
+  "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "The principal ID must be different from the seller TRN.",
+  "serverErrors.CLIENT_NOT_FOUND": "The client could not be found, or you do not have access to it."
 }

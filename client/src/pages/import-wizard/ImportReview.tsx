@@ -11,6 +11,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useTranslation, type Locale } from "@/lib/i18n";
 import type { Issue, Job } from "../ImportWizard";
 import { fixStepKeys, hasNoData, issueText, statusLabel } from "./issues";
@@ -31,6 +32,8 @@ export default function ImportReview({
   isCommitting: boolean;
 }) {
   const { t } = useTranslation();
+  // Server: every /imports route requires ledger.post (server/routes/import.routes.ts guard).
+  const { gate } = useCompanyPermission();
   const fixSteps = job.status === "committed" ? [] : fixStepKeys(job);
   const errors = useMemo(() => job.issues.filter((i) => i.level === "error"), [job]);
   const warnings = useMemo(() => job.issues.filter((i) => i.level === "warning"), [job]);
@@ -133,6 +136,7 @@ export default function ImportReview({
             variant="outline"
             onClick={onValidate}
             disabled={job.status === "committed" || isValidating}
+            {...gate("ledger.post")}
             data-testid="button-import-validate"
           >
             {t[isValidating ? "importWizard.validating" : "importWizard.validate"]}
@@ -140,6 +144,7 @@ export default function ImportReview({
           <Button
             onClick={onCommit}
             disabled={job.status !== "validated" || isCommitting}
+            {...gate("ledger.post")}
             data-testid="button-import-commit"
           >
             {t[isCommitting ? "importWizard.committing" : "importWizard.commit"]}

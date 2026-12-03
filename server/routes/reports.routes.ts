@@ -18,7 +18,6 @@ import {
   cashFlow,
   cashFlowBuckets,
   generalLedger,
-  monthEnd,
   parseReportDate,
   profitAndLoss,
   readAsOf,
@@ -36,8 +35,11 @@ import {
   sendTabular,
 } from "../reporting/http";
 import {
+  localDateSql,
+  payableOpenBaseFilsSql,
   payableOpenSql,
   payableStatusSql,
+  receivableOpenBaseFilsSql,
   receivableOpenSql,
   receivableStatusSql,
 } from "../reporting/settlement";
@@ -45,7 +47,12 @@ import { computeVat201, loadVatCompany } from "../tax/vat-engine";
 import { vatBox1Total } from "../tax/vat-boxes";
 import { periodContaining } from "../tax/vat-periods";
 import { requirePermission } from "../middleware/companyRolePolicy";
-import { fiscalYearStart, loadCompany } from "../reporting";
+import {
+  cashFlowYearLookbackStart,
+  fiscalYearStart,
+  legacyPeriodWindow,
+  loadCompany,
+} from "../reporting";
 import {
   GL_TRUNCATED_NOTE,
   STATEMENT_KINDS,
@@ -123,8 +130,10 @@ export function registerReportRoutes(app: Express) {
         const y = Number(today.slice(0, 4));
         const m = Number(today.slice(5, 7));
         if (period === "month") from = addMonths(`${today.slice(0, 7)}-01`, -6);
-        else if (period === "year") from = `${y - 2}-01-01`;
-        else
+        else if (period === "year") {
+          const company = await loadCompany(companyId);
+          from = cashFlowYearLookbackStart(today, company.fiscalYearStartMonth);
+        } else
           from = addMonths(
             `${y}-${String(Math.floor((m - 1) / 3) * 3 + 1).padStart(2, "0")}-01`,
             -12
@@ -256,18 +265,24 @@ export function registerReportRoutes(app: Express) {
       // check: a document due today is not overdue until the next Dubai day. `today` comes from
       // Node so the cutoff is deterministic (and testable) rather than Postgres NOW().
       const today = uaeToday();
-      const OVD = "(due_date + interval '4 hours')::date < $2::date";
+      // Effective due day = the aging rule (aging.ts): the Dubai due day, else Dubai invoice day
+      // + 30. `eff_due` is computed in `docs`; a NULL due date therefore still ages.
+      const AS_OF = { asOf: "$2::date" };
+      const OVD = "eff_due < $2::date";
       const [customerResult, vendorResult] = await Promise.all([
         // Open balances use the one settlement rule (server/reporting/settlement.ts, D5c), the
         // same as aged receivables / payables: payments, credit notes, applied customer
         // credits; bill payments and debit-note / prepayment applications on approved bills.
         pool.query(
           `WITH docs AS (
-            SELECT i.customer_name, i.currency, i.total, i.due_date,
-                   ${receivableOpenSql("i")} AS open, COALESCE(NULLIF(i.exchange_rate, 0), 1) AS fx
+            SELECT i.customer_name, i.currency, i.total,
+                   COALESCE(${localDateSql("i.due_date")}, ${localDateSql("i.date")} + 30) AS eff_due,
+                   ${receivableOpenSql("i", AS_OF)} AS open,
+                   ${receivableOpenBaseFilsSql("i", AS_OF)} AS open_fils
               FROM invoices i
              WHERE i.company_id = $1 AND ${receivableStatusSql("i")}
                AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'
+               AND ${localDateSql("i.date")} <= $2::date
           )
           SELECT
             customer_name,
@@ -276,10 +291,10 @@ export function registerReportRoutes(app: Express) {
             COALESCE(SUM(total), 0)::float AS total_invoiced,
             COALESCE(SUM(total - open), 0)::float AS paid_amount,
             COALESCE(SUM(open), 0)::float AS open_balance,
-            COALESCE(SUM(open * fx), 0)::float AS open_balance_aed,
+            (COALESCE(SUM(open_fils), 0) / 100.0)::float AS open_balance_aed,
             COALESCE(SUM(open) FILTER (WHERE ${OVD}), 0)::float AS overdue_balance,
-            COALESCE(SUM(open * fx) FILTER (WHERE ${OVD}), 0)::float AS overdue_balance_aed,
-            MAX(CASE WHEN ${OVD} THEN ($2::date - (due_date + interval '4 hours')::date) ELSE 0 END)::int
+            (COALESCE(SUM(open_fils) FILTER (WHERE ${OVD}), 0) / 100.0)::float AS overdue_balance_aed,
+            MAX(CASE WHEN ${OVD} THEN ($2::date - eff_due) ELSE 0 END)::int
               AS max_days_overdue
           FROM docs
           WHERE open > 0
@@ -289,10 +304,13 @@ export function registerReportRoutes(app: Express) {
         ),
         pool.query(
           `WITH docs AS (
-            SELECT b.vendor_name, b.currency, COALESCE(b.total_amount, 0) AS total, b.due_date,
-                   ${payableOpenSql("b")} AS open, COALESCE(NULLIF(b.exchange_rate, 0), 1) AS fx
+            SELECT b.vendor_name, b.currency, COALESCE(b.total_amount, 0) AS total,
+                   COALESCE(${localDateSql("b.due_date")}, ${localDateSql("b.bill_date")}) AS eff_due,
+                   ${payableOpenSql("b", AS_OF)} AS open,
+                   ${payableOpenBaseFilsSql("b", AS_OF)} AS open_fils
               FROM vendor_bills b
              WHERE b.company_id = $1 AND ${payableStatusSql("b")}
+               AND ${localDateSql("b.bill_date")} <= $2::date
           )
           SELECT
             vendor_name,
@@ -301,10 +319,10 @@ export function registerReportRoutes(app: Express) {
             COALESCE(SUM(total), 0)::float AS total_billed,
             COALESCE(SUM(total - open), 0)::float AS paid_amount,
             COALESCE(SUM(open), 0)::float AS open_balance,
-            COALESCE(SUM(open * fx), 0)::float AS open_balance_aed,
+            (COALESCE(SUM(open_fils), 0) / 100.0)::float AS open_balance_aed,
             COALESCE(SUM(open) FILTER (WHERE ${OVD}), 0)::float AS overdue_balance,
-            COALESCE(SUM(open * fx) FILTER (WHERE ${OVD}), 0)::float AS overdue_balance_aed,
-            MAX(CASE WHEN ${OVD} THEN ($2::date - (due_date + interval '4 hours')::date) ELSE 0 END)::int
+            (COALESCE(SUM(open_fils) FILTER (WHERE ${OVD}), 0) / 100.0)::float AS overdue_balance_aed,
+            MAX(CASE WHEN ${OVD} THEN ($2::date - eff_due) ELSE 0 END)::int
               AS max_days_overdue
           FROM docs
           WHERE open > 0
@@ -511,16 +529,13 @@ export function registerReportRoutes(app: Express) {
     );
   }
 
-  /** Current calendar month/quarter/year window (UAE) for the legacy endpoint. */
-  function currentWindow(period: string): { from: string; to: string } {
-    const today = uaeToday();
-    const y = Number(today.slice(0, 4));
-    const m = Number(today.slice(5, 7));
-    if (period === "month") return { from: `${today.slice(0, 7)}-01`, to: monthEnd(today) };
-    if (period === "year") return { from: `${y}-01-01`, to: `${y}-12-31` };
-    const qm = Math.floor((m - 1) / 3) * 3 + 1;
-    const from = `${y}-${String(qm).padStart(2, "0")}-01`;
-    return { from, to: monthEnd(addMonths(from, 2)) };
+  /** Current month/quarter window, or the company's fiscal year (UAE today) for the legacy endpoint. */
+  async function currentWindow(
+    companyId: string,
+    period: string
+  ): Promise<{ from: string; to: string }> {
+    const fsm = period === "year" ? (await loadCompany(companyId)).fiscalYearStartMonth : 1;
+    return legacyPeriodWindow(period, uaeToday(), fsm);
   }
 
   // Canonical: GET /api/companies/:companyId/reports/comparison?from&to&compareTo&budgetId
@@ -561,7 +576,9 @@ export function registerReportRoutes(app: Express) {
       await assertReportAccess(req, companyId);
       deprecate(res, `/api/companies/${companyId}/reports/comparison`);
       const custom = readRange(req.query as Record<string, unknown>, { defaultTo: uaeToday() });
-      const window = custom.from ? { from: custom.from, to: custom.to } : currentWindow(period);
+      const window = custom.from
+        ? { from: custom.from, to: custom.to }
+        : await currentWindow(companyId, period);
       const compareTo = readCompareTo(
         req.query.compareTo,
         period === "year" ? "prior_year" : "prior_period"

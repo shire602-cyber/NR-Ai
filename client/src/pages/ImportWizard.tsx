@@ -24,6 +24,7 @@ import {
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { ApiError, apiRequest, queryClient } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/api";
 import { getAuthHeaders, refreshSession } from "@/lib/auth";
@@ -160,6 +161,8 @@ export default function ImportWizard() {
   // whose number is out of date updates nothing and raises no toast.
   const previewSeq = useRef(0);
   const readSeq = useRef(0);
+  // Server: every /imports route (preview, validate, commit) requires ledger.post.
+  const { gate, can } = useCompanyPermission();
   const preview = useMutation({
     mutationFn: (request: { seq: number; companyId: string; body: Record<string, unknown> }) =>
       apiRequest("POST", `/api/companies/${request.companyId}/imports/preview`, request.body),
@@ -184,7 +187,7 @@ export default function ImportWizard() {
   useLayoutEffect(() => discardPreview, [companyId, discardPreview]);
 
   const runPreview = () => {
-    if (!companyId || !file || file.text === null) return;
+    if (!companyId || !file || file.text === null || !can("ledger.post")) return;
     preview.mutate({
       seq: ++previewSeq.current,
       companyId,
@@ -357,6 +360,7 @@ export default function ImportWizard() {
               <Button
                 onClick={runPreview}
                 disabled={!file || file.text === null || !companyId || preview.isPending}
+                {...gate("ledger.post")}
                 data-testid="button-import-preview"
               >
                 <FileUp className="me-2 h-4 w-4" />

@@ -25,6 +25,7 @@ import { db, pool } from "../db";
 import { assertRefsOwned } from "../tenancy";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
 import { DomainError } from "../errors";
+import { partiesMatch } from "./credit-party";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { ACCOUNT_CODES } from "../constants";
@@ -1469,6 +1470,20 @@ export async function applyPrepayment(args: {
         "Prepayment and bill currencies differ"
       );
     }
+    // T-341: a prepayment settles only the same vendor's bill (checked before any write).
+    if (
+      !partiesMatch(
+        { id: pre.vendor_id, name: pre.vendor_name },
+        { id: bill.vendor_id, name: bill.vendor_name }
+      )
+    ) {
+      throw new DomainError(
+        "CREDIT_PARTY_MISMATCH",
+        409,
+        undefined,
+        "This prepayment belongs to a different vendor than the bill."
+      );
+    }
     const available = filsOf(pre.amount) - filsOf(pre.amount_applied);
     const remaining = filsOf(bill.total_amount) - (await paidFils(tx, bill.id));
     if (input.amount > available)
@@ -1986,6 +2001,20 @@ export async function applyDebitNote(args: {
         "Debit note and bill currencies differ"
       );
     }
+    // T-328: a debit note settles only the same vendor's bill (checked before any write).
+    if (
+      !partiesMatch(
+        { id: note.vendor_id, name: note.vendor_name },
+        { id: bill.vendor_id, name: bill.vendor_name }
+      )
+    ) {
+      throw new DomainError(
+        "CREDIT_PARTY_MISMATCH",
+        409,
+        undefined,
+        "This debit note belongs to a different vendor than the bill."
+      );
+    }
     const available = filsOf(note.total_amount) - filsOf(note.amount_applied);
     const remaining = filsOf(bill.total_amount) - (await paidFils(tx, bill.id));
     if (input.amount > available)
@@ -2267,13 +2296,16 @@ export async function runRecurringBill(
 
 export async function runDueRecurringBills(today = todayDubai()) {
   const due = await pool.query(
-    `SELECT id, company_id FROM recurring_bills WHERE is_active = true AND next_run_on <= $1::date ORDER BY next_run_on LIMIT 500`,
+    `SELECT id, company_id, name, frequency, next_run_on::date::text AS run_on_date FROM recurring_bills WHERE is_active = true AND next_run_on <= $1::date ORDER BY next_run_on LIMIT 500`,
     [today]
   );
   // WQ7: templates of companies that switched "Recurring bills" off in Automations are skipped.
   const automations = await import("../platform/company-automations");
   const off = await automations.companiesWithAutomationOff("recurringBills");
-  const runs = new Map<string, { created: number; failed: number; error: string | null }>();
+  const runs = new Map<
+    string,
+    { created: number; failed: number; error: string | null; skips: string[] }
+  >();
   let created = 0;
   for (const row of due.rows) {
     const companyId = String(row.company_id);
@@ -2282,7 +2314,7 @@ export async function runDueRecurringBills(today = todayDubai()) {
       off.add(companyId);
       continue;
     }
-    const run = runs.get(companyId) ?? { created: 0, failed: 0, error: null };
+    const run = runs.get(companyId) ?? { created: 0, failed: 0, error: null, skips: [] };
     runs.set(companyId, run);
     try {
       if (await runRecurringBill(row.id)) {
@@ -2290,18 +2322,46 @@ export async function runDueRecurringBills(today = todayDubai()) {
         run.created++;
       }
     } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code === "PERIOD_LOCKED" || code === "PERIOD_SOFT_LOCKED") {
+        // T-329: do not retry a locked date forever. Skip this occurrence, move on, and record it.
+        const advanced = await pool.query(
+          `UPDATE recurring_bills SET next_run_on = $2 WHERE id = $1 AND is_active AND next_run_on = $3::date`,
+          [row.id, advance(row.run_on_date, row.frequency), row.run_on_date]
+        );
+        // Only the runner that advanced the row reports and audits the skip (no double audit).
+        if (!advanced.rowCount) continue;
+        const msg = `Recurring bill "${row.name}" was not created for ${row.run_on_date}: that period is locked. The occurrence was skipped; enter it manually or reopen the period if it is still needed`;
+        run.skips.push(msg);
+        await recordAudit({
+          companyId,
+          action: "bill.recurring_occurrence_skipped",
+          entityType: "recurring_bill",
+          entityId: String(row.id),
+          extra: { name: row.name, skippedDate: row.run_on_date, lockCode: code },
+        });
+        run.failed++;
+        log.warn(
+          { recurringBillId: row.id, skipped: row.run_on_date, code },
+          "Recurring bill occurrence skipped: period locked"
+        );
+        continue;
+      }
       run.failed++;
       run.error = (err as Error).message;
       log.error({ recurringBillId: row.id, err: (err as Error).message }, "Recurring bill failed");
     }
   }
   for (const [companyId, run] of runs) {
+    // Skip notices and any other failure of the run are kept side by side (T-329).
+    // The retryable error goes first so it survives the 500-char cut of last_error.
+    const messages = [...(run.error ? [run.error] : []), ...run.skips];
     await automations.recordAutomationRun(
       "recurringBills",
       companyId,
       run.failed > 0 ? "failed" : "ok",
       { created: run.created, failed: run.failed },
-      run.error
+      messages.length ? messages.join("; ") : null
     );
   }
   return created;
