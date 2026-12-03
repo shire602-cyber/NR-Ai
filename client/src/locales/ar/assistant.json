@@ -154,6 +154,8 @@
   "assistant.missingLink.noEntries": "فتح دفتر اليومية",
   "assistant.missing.vatNotSetUp": "رقم التسجيل الضريبي غير موجود في إعدادات شركتك.",
   "assistant.missingLink.vatNotSetUp": "إضافة الرقم الضريبي",
+  "assistant.missing.ctNotAed": "ضريبة الشركات غير متاحة للشركة التي عملتها الأساسية ليست الدرهم الإماراتي.",
+  "assistant.missingLink.ctNotAed": "فتح ضريبة الشركات",
   "assistant.missing.vatIncomplete": "في إقرار ضريبة القيمة المضافة بنود يجب تصحيحها قبل تقديمه.",
   "assistant.missingLink.vatIncomplete": "فتح الإقرار الضريبي",
   "assistant.missing.noOpenInvoices": "لا توجد فواتير بانتظار السداد.",

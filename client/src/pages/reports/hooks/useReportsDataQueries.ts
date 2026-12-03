@@ -1,5 +1,6 @@
 // Report periods and every report data query (statements, tax, comparisons, consolidation, documents, payroll, assets, inventory).
 // Stage of the Reports page state; useReportsPage composes the stages in order (R20-09).
+import { isCtNotAedError } from "@/lib/ct-non-aed";
 import {
   ActivityLogReportRow,
   AdvancedPeriodComparisonRow,
@@ -236,7 +237,7 @@ export function useReportsDataQueries({
     ...reportQueryOptions,
     enabled: shouldLoadWorkflowData,
   });
-  const { data: corporateTaxEstimate, isLoading: corporateTaxLoading, isError: corporateTaxIsError, refetch: corporateTaxRefetch } =
+  const { data: corporateTaxEstimate, isLoading: corporateTaxLoading, isError: corporateTaxIsError, error: corporateTaxError, refetch: corporateTaxRefetch } =
     useQuery<CorporateTaxEstimateReport>({
       queryKey: [
         "/api/companies",
@@ -254,6 +255,8 @@ export function useReportsDataQueries({
       ...reportQueryOptions,
       enabled: shouldLoadReportData("corporate-tax-estimate"),
     });
+  // T-406: a non-AED base currency is refused by the server; show a notice, not Retry or AED 0.
+  const corporateTaxNotAed = corporateTaxIsError && isCtNotAedError(corporateTaxError);
   const corporateTaxStatus = useMemo(
     () => corporateTaxEstimateStatus(corporateTaxEstimate),
     [corporateTaxEstimate]
@@ -884,7 +887,7 @@ export function useReportsDataQueries({
       costCenterProfitability: costCenterProfitabilityIsError ? { retry: () => void costCenterProfitabilityRefetch() } : null,
       billAgingReport: billAgingIsError ? { retry: () => void billAgingRefetch() } : null,
       fxGainsLosses: fxGainsLossesIsError ? { retry: () => void fxGainsLossesRefetch() } : null,
-      corporateTaxEstimate: corporateTaxIsError ? { retry: () => void corporateTaxRefetch() } : null,
+      corporateTaxEstimate: corporateTaxIsError && !corporateTaxNotAed ? { retry: () => void corporateTaxRefetch() } : null,
       salesProductServiceReport: salesProductServiceIsError ? { retry: () => void salesProductServiceRefetch() } : null,
       overdueReport: overdueIsError ? { retry: () => void overdueRefetch() } : null,
       expenseClaimSummary: expenseClaimSummaryIsError ? { retry: () => void expenseClaimSummaryRefetch() } : null,
@@ -923,6 +926,7 @@ export function useReportsDataQueries({
     vatReturnsLoading,
     corporateTaxEstimate,
     corporateTaxLoading,
+    corporateTaxNotAed,
     corporateTaxStatus,
     comparisonPreviousCorporateTaxEstimate,
     comparisonPreviousCorporateTaxLoading,

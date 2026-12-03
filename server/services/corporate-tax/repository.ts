@@ -4,6 +4,7 @@
  */
 import { pool } from "../../db";
 import { DomainError } from "../../errors";
+import { loadBaseCurrency } from "../../ledger/currency";
 import {
   CT_ACCOUNT_TAX_TAGS,
   CT_SMALL_BUSINESS_RELIEF_REVENUE_CAP,
@@ -23,10 +24,7 @@ import {
  * base currency is not AED rather than apply the AED bands and 9% rate to foreign-currency fils.
  */
 export async function assertCtFunctionalCurrencyAed(companyId: string): Promise<void> {
-  const r = await pool.query(`SELECT base_currency FROM companies WHERE id = $1`, [companyId]);
-  const base = String(r.rows[0]?.base_currency ?? "AED")
-    .trim()
-    .toUpperCase();
+  const base = await loadBaseCurrency(companyId);
   if (base !== "AED") {
     throw new DomainError(
       "CT_FUNCTIONAL_CURRENCY_NOT_AED",

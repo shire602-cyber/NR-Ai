@@ -545,6 +545,7 @@ export function registerCorporateTaxRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const ctReturn = await loadReturn(req, req.params.id);
       assertEditable(ctReturn);
+      await assertCtFunctionalCurrencyAed(ctReturn.companyId);
       const { fileName, fileDataBase64 } = req.body as z.output<typeof importFileSchema>;
       if (!/\.xlsx$/i.test(fileName)) {
         return res

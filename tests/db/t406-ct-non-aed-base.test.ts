@@ -110,3 +110,106 @@ describe("T-406 corporate tax refuses a non-AED base currency", () => {
     expect(after[0].n).toBe(before[0].n);
   });
 });
+
+const ctEntries = (t: Tenant, source: string) =>
+  h.sql<{ id: string }>(`SELECT id FROM journal_entries WHERE company_id = $1 AND source = $2`, [
+    t.company.id,
+    source,
+  ]);
+
+async function addMember(t: Tenant, name: string): Promise<Tenant> {
+  const m = await h.createSecondTenant({ name });
+  await h.sql(
+    `INSERT INTO company_users (company_id, user_id, role) VALUES ($1, $2, 'accountant')`,
+    [t.company.id, m.user.id]
+  );
+  return m;
+}
+
+describe("T-406 legacy returns of a company whose base currency is no longer AED", () => {
+  it("filing with postProvision, reviewing, accruing, PATCH and import are 409 and post nothing", async () => {
+    const t = await tenantWithBooks("CtUsdLegacy");
+    const reviewer = await addMember(t, "CtUsdLegacyReviewer");
+    const created = await t.as.post(`/api/companies/${t.company.id}/corporate-tax/returns`, FY2025);
+    expect(created.status, created.text).toBe(201);
+    const base = `/api/corporate-tax/returns/${created.body.id}`;
+    expect((await t.as.post(`${base}/transition`, { to: "computed" })).status).toBe(200);
+
+    await setBase(t, "USD");
+
+    const review = await reviewer.as.post(`${base}/transition`, { to: "reviewed" });
+    expect(review.status, review.text).toBe(409);
+    expect(review.body.code).toBe(CODE);
+
+    const accrue = await t.as.post(`${base}/accrue`, {});
+    expect(accrue.status, accrue.text).toBe(409);
+    expect(accrue.body.code).toBe(CODE);
+    expect(await ctEntries(t, "corporate_tax_accrual")).toHaveLength(0);
+
+    const patch = await t.as.patch(base, { notes: "edit" });
+    expect(patch.status, patch.text).toBe(409);
+    expect(patch.body.code).toBe(CODE);
+
+    const imp = await t.as.post(`${base}/import-file`, {
+      fileName: "workpaper.xlsx",
+      fileDataBase64: "AAAA",
+    });
+    expect(imp.status, imp.text).toBe(409);
+    expect(imp.body.code).toBe(CODE);
+
+    // Review under AED, then the base flips: filing must not post the provision.
+    await setBase(t, "AED");
+    expect((await reviewer.as.post(`${base}/transition`, { to: "reviewed" })).status).toBe(200);
+    await setBase(t, "USD");
+    const filed = await t.as.post(`${base}/transition`, {
+      to: "filed",
+      filingReference: "FTA-REF-406",
+      postProvision: true,
+    });
+    expect(filed.status, filed.text).toBe(409);
+    expect(filed.body.code).toBe(CODE);
+    expect(await ctEntries(t, "corporate_tax")).toHaveLength(0);
+    const row = await h.sql<{ status: string }>(
+      `SELECT status FROM corporate_tax_returns WHERE id = $1`,
+      [created.body.id]
+    );
+    expect(row[0].status).toBe("reviewed");
+  });
+
+  it("amend answers 409; the original stays filed with its provision intact", async () => {
+    const t = await tenantWithBooks("CtUsdAmend");
+    const reviewer = await addMember(t, "CtUsdAmendReviewer");
+    const created = await t.as.post(`/api/companies/${t.company.id}/corporate-tax/returns`, FY2025);
+    const base = `/api/corporate-tax/returns/${created.body.id}`;
+    await t.as.post(`${base}/transition`, { to: "computed" });
+    await reviewer.as.post(`${base}/transition`, { to: "reviewed" });
+    const filed = await t.as.post(`${base}/transition`, {
+      to: "filed",
+      filingReference: "FTA-REF-407",
+      postProvision: true,
+    });
+    expect(filed.status, filed.text).toBe(200);
+    const provisionId = filed.body.provisionEntryId as string;
+    expect(provisionId).toBeTruthy();
+
+    await setBase(t, "USD");
+
+    const amend = await t.as.post(`${base}/amend`, { reason: "Missed add-back" });
+    expect(amend.status, amend.text).toBe(409);
+    expect(amend.body.code).toBe(CODE);
+    const rows = await h.sql<{
+      status: string;
+      provision_entry_id: string | null;
+      reversal: string | null;
+    }>(
+      `SELECT status, provision_entry_id, provision_reversal_entry_id AS reversal
+         FROM corporate_tax_returns WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("filed");
+    expect(rows[0].provision_entry_id).toBe(provisionId);
+    expect(rows[0].reversal).toBeNull();
+    expect(await ctEntries(t, "corporate_tax")).toHaveLength(1);
+  });
+});
