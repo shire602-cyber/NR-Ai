@@ -1415,6 +1415,7 @@ export default function Invoices() {
   };
 
   const handleExportGoogleSheets = async () => {
+    if (!canDo("settings.company")) return;
     if (!selectedCompanyId || !filteredInvoices.length) {
       toast({
         variant: "destructive",
@@ -2397,6 +2398,7 @@ export default function Invoices() {
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     onClick={handleExportGoogleSheets}
+                    {...gate("settings.company")}
                     data-testid="menu-export-invoices-sheets"
                   >
                     <SiGooglesheets aria-hidden />
@@ -3521,11 +3523,15 @@ export default function Invoices() {
                     data-testid={`select-payment-account-${account.id}`}
                   >
                     <span className="min-w-0 [overflow-wrap:anywhere]">
-                      <span className="block font-medium">{accountDisplayName(account, locale)}</span>
+                      <span className="block font-medium">
+                        {accountDisplayName(account, locale)}
+                      </span>
                       <bdi className="block text-sm text-muted-foreground">{account.code}</bdi>
                     </span>
                     {selectedPaymentAccount === account.id && (
-                      <span aria-hidden="true" className="shrink-0 text-primary">✓</span>
+                      <span aria-hidden="true" className="shrink-0 text-primary">
+                        ✓
+                      </span>
                     )}
                   </button>
                 ))}
