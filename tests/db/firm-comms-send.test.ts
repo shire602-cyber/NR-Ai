@@ -174,3 +174,54 @@ describe("T-268 firm comms routes", () => {
     expect(email.status, email.text).toBe(404);
   });
 });
+
+describe("T-371 firm send-email logs outbox-held mail as queued", () => {
+  const tmpl = async (channel: string, isActive: boolean) =>
+    (
+      await h.sql<{ id: string }>(
+        `INSERT INTO communication_templates (name, channel, template_type, subject_template, body_template, is_active)
+         VALUES ('T371 tmpl', $1, 'custom', 'Hello {{companyName}}', 'Body for {{companyName}}', $2) RETURNING id`,
+        [channel, isActive]
+      )
+    )[0].id;
+
+  it("logs queued with an outbox row, and an identical resubmit creates no second row", async () => {
+    const owner = await h.createTenant({ name: "T371 owner", firmRole: "firm_owner" });
+    const email = `t371-${randomUUID().slice(0, 8)}@example.com`;
+    const companyId = await nrClient(owner, "T371 Client LLC", "en", email);
+    const payload = { companyId, recipientEmail: email, subject: "Docs please", body: "Hello" };
+
+    const first = await owner.as.post("/api/firm/comms/send-email", payload);
+    expect(first.status, first.text).toBe(200);
+    expect(first.body.success).toBe(false);
+    expect(first.body.deliveryStatus).toBe("queued");
+    expect(first.body.communication.status).toBe("queued");
+    expect(first.body.note).toMatch(/outbox/i);
+    expect(await outboxCount(email)).toBe(1);
+
+    const again = await owner.as.post("/api/firm/comms/send-email", payload);
+    expect(again.status, again.text).toBe(200);
+    expect(again.body.duplicate).toBe(true);
+    expect(await outboxCount(email)).toBe(1);
+    const logged = await h.sql(
+      "SELECT 1 FROM client_communications WHERE company_id = $1 AND channel = 'email'",
+      [companyId]
+    );
+    expect(logged).toHaveLength(1);
+  });
+
+  it("404s a whatsapp-channel template and an inactive template", async () => {
+    const owner = await h.createTenant({ name: "T371 tmpl owner", firmRole: "firm_owner" });
+    const email = `t371-t-${randomUUID().slice(0, 8)}@example.com`;
+    const companyId = await nrClient(owner, "T371 Tmpl LLC", "en", email);
+    for (const templateId of [await tmpl("whatsapp", true), await tmpl("email", false)]) {
+      const r = await owner.as.post("/api/firm/comms/send-email", {
+        companyId,
+        recipientEmail: email,
+        templateId,
+      });
+      expect(r.status, r.text).toBe(404);
+    }
+    expect(await outboxCount(email)).toBe(0);
+  });
+});
