@@ -256,6 +256,19 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/debit-notes/*/void", "ledger.post"),
   r("POST", "companies/*/fx-revaluations/*/undo", "ledger.post"),
   r("POST", "receipts/*/post", "ledger.post"),
+  // T-333: revising a posted receipt reverses and re-posts its journal; receiving against a PO posts
+  // inventory / GRNI journals; a payment link names the deposit account the payment will post to;
+  // manual company FX rates drive the rate every later posting resolves. None may fall to
+  // documents.write (employee). `receipts/*/split` stays a document write.
+  r("POST", "receipts/*/revise", "ledger.post"),
+  r("POST", "purchase-orders/*/receive", "ledger.post"),
+  r("POST", "companies/*/invoices/*/payment-links", "ledger.post"),
+  r("POST", "companies/*/payment-links/*/cancel", "ledger.post"),
+  r("POST", "companies/*/exchange-rates", "ledger.post"),
+  r("DELETE", "companies/*/exchange-rates/*", "ledger.post"),
+  // T-333: the Google Sheets connector exports the whole GL and imports invoices and expenses (the
+  // company id is in the body). Admin-level, like the other integrations.
+  r("MUT", "integrations/google-sheets/**", "settings.company"),
   r("POST", "companies/*/bills/backfill-gl", "ledger.post"),
   r("POST", "companies/*/month-end/generate-closing-entries", "ledger.post"),
   r("POST", "companies/*/vat-workpapers/*/rows/*/post", "ledger.post"),
