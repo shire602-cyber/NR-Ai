@@ -121,7 +121,7 @@ const ROW_ROUTES: Array<{
     path: /^firm\/pipeline\/leads\/([^/]+)$/,
     table: sql`firm_leads`,
     scope: (ctx: FirmContext) => sql`AND firm_id = ${ctx.firmId}`,
-    methods: ["PUT"],
+    methods: ["PUT", "DELETE"],
     bodyCompany: true,
   },
   {

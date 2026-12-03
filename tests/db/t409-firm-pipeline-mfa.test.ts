@@ -68,14 +68,39 @@ describe("T-409 firm pipeline and email-task MFA gaps", () => {
     expect(put.status, put.text).toBe(403);
     expect(put.body.code).toBe("MFA_ENROLLMENT_REQUIRED");
 
+    // A second unenrolled admin assigned only to the locked client.
+    const mover = await h.createTenant({ name: "T409 Mover Admin", firmRole: "firm_admin" });
+    const moverAssign = await owner.as.post(`/api/firm/clients/${locked}/assign-staff`, {
+      staffUserId: mover.user.id,
+      action: "assign",
+    });
+    expect(moverAssign.status, moverAssign.text).toBe(200);
+    const free = await owner.as.post("/api/firm/pipeline/leads", { userId: owner.user.id });
+    expect(free.status, free.text).toBe(201);
+    const move = await mover.as.put(`/api/firm/pipeline/leads/${free.body.id}`, {
+      companyId: locked,
+    });
+    expect(move.status, move.text).toBe(403);
+    expect(move.body.code).toBe("MFA_ENROLLMENT_REQUIRED");
+    const del = await mover.as.delete(`/api/firm/pipeline/leads/${ids[0]}`);
+    expect(del.status, del.text).toBe(403);
+    expect(del.body.code).toBe("MFA_ENROLLMENT_REQUIRED");
+
+    // An admin without access to the locked client cannot update or delete its lead.
+    const hiddenPut = await actor.as.put(`/api/firm/pipeline/leads/${ids[0]}`, { notes: "y" });
+    expect(hiddenPut.status, hiddenPut.text).toBe(404);
+    const hiddenDel = await actor.as.delete(`/api/firm/pipeline/leads/${ids[0]}`);
+    expect(hiddenDel.status, hiddenDel.text).toBe(404);
+
     // Re-checked after enrolment.
     await enrol(staff.user.id);
     const ok = await staff.as.post("/api/firm/pipeline/leads", {
       userId: owner.user.id,
       companyId: locked,
     });
-    expect([201, 404], ok.text).toContain(ok.status);
-    expect(ok.body.code).not.toBe("MFA_ENROLLMENT_REQUIRED");
+    expect(ok.status, ok.text).toBe(201);
+    const okPut = await staff.as.put(`/api/firm/pipeline/leads/${ids[0]}`, { notes: "x" });
+    expect(okPut.status, okPut.text).toBe(200);
   });
 
   it("applies a direct-member company policy to the email-to-task row route", async () => {
