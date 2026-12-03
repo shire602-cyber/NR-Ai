@@ -6,6 +6,7 @@ import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import DocumentVault from "../../client/src/pages/DocumentVault";
 import { startBootFetch } from "../../client/src/lib/bootFetch";
+import { companyAccessQueryKey } from "../../client/src/lib/auth";
 import { getQueryFn, queryClient } from "../../client/src/lib/queryClient";
 import {
   openVaultFile,
@@ -126,6 +127,15 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   mocks.online.value = true;
   mocks.company.value = { companyId: "c1", isLoading: false, error: null, isPaused: false };
+  // The page gates its actions with useCompanyPermission, which reads this record. Seeding it
+  // (fresh for 60s) keeps that hook from issuing a team/me request these fetch-count and
+  // abort-signal assertions would count.
+  queryClient.setQueryData(companyAccessQueryKey("c1"), {
+    role: "owner",
+    permissions: ["documents.write"],
+    grantableRoles: [],
+    viaFirmAccess: false,
+  });
 });
 
 afterEach(async () => {

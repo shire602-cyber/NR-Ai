@@ -22,6 +22,7 @@
   "exchangeRates.noExposure": "No open foreign-currency exposures for the selected as-of date.",
   "exchangeRates.kind.invoice": "Invoice",
   "exchangeRates.kind.bill": "Bill",
+  "exchangeRates.kind.debit_note": "Debit note",
   "exchangeRates.kind.bank": "Bank account",
   "exchangeRates.converterTitle": "Currency converter",
   "exchangeRates.converterDesc": "Convert amounts using your company's rates (system rates as fallback)",

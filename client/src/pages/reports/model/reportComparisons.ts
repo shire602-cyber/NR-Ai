@@ -18,6 +18,7 @@ import {
 import { formatMessage, translateNow, useI18n } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import { format } from "date-fns";
+import { uaeToday } from "@shared/uae-date";
 import { formatCurrency } from "@/lib/format";
 import type {
   PersonaFilter,
@@ -213,16 +214,19 @@ export function dueWithinDaysAfterRangeEnd<T>(
   });
 }
 
-export function buildComparisonRanges(dateRange: DateRange): {
+export function buildComparisonRanges(
+  dateRange: DateRange,
+  now: Date = new Date()
+): {
   current: ComparisonRange;
   previous: ComparisonRange;
   isCustom: boolean;
 } {
-  const today = startOfLocalDay(new Date());
+  // "Today" is the UAE calendar date (as local-midnight Dates so date-fns formatting keeps it).
+  const [ty, tm, td] = uaeToday(now).split("-").map(Number);
+  const today = new Date(ty, tm - 1, td);
   const currentFrom =
-    dateRange.from && dateRange.to
-      ? startOfLocalDay(dateRange.from)
-      : new Date(today.getFullYear(), today.getMonth(), 1);
+    dateRange.from && dateRange.to ? startOfLocalDay(dateRange.from) : new Date(ty, tm - 1, 1);
   const currentTo = dateRange.from && dateRange.to ? startOfLocalDay(dateRange.to) : today;
   const days = inclusiveDayCount(currentFrom, currentTo);
   const previousTo = addDays(currentFrom, -1);

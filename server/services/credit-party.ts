@@ -14,8 +14,7 @@ export function hasParty(p: PartyRef): boolean {
 export function partiesMatch(a: PartyRef, b: PartyRef): boolean {
   if (!hasParty(a) || !hasParty(b)) return true;
   if (a.id && b.id) return a.id === b.id;
-  const an = norm(a.name);
-  const bn = norm(b.name);
-  if (an === "" || bn === "") return true;
-  return an === bn;
+  // Both sides carry a party here; a one-sided id with a blank name on the other side is a
+  // mismatch, not a legacy row (T-341).
+  return norm(a.name) === norm(b.name);
 }

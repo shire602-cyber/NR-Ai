@@ -526,7 +526,7 @@ export function VatWorkspaceDialog({
 
   const saveRowMutation = useMutation({
     mutationFn: () => {
-      if (!editingRowId) throw new Error("Choose a VAT row to update first");
+      if (!editingRowId) throw new Error(translateNow("components.vwChooseRowFirst"));
       return apiRequest(
         "PATCH",
         `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows/${editingRowId}`,
@@ -553,9 +553,9 @@ export function VatWorkspaceDialog({
 
   const importRowsMutation = useMutation({
     mutationFn: async () => {
-      if (!selectedWorkpaperId) throw new Error("Create or select a VAT workpaper first");
+      if (!selectedWorkpaperId) throw new Error(translateNow("components.vwSelectFirst"));
       const rowsToImport = parseVatPasteRows(pastedVatRows, rowForm.emirate);
-      if (rowsToImport.length === 0) throw new Error("Paste at least one VAT row");
+      if (rowsToImport.length === 0) throw new Error(translateNow("components.vwPasteFirst"));
       for (const row of rowsToImport) {
         await apiRequest("POST", `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows`, row);
       }

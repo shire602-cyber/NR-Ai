@@ -18,6 +18,7 @@ import type { InsertCustomerContact } from "@shared/schema";
 import { contactIdentityFields } from "../../shared/validators/einvoice-identity";
 import { DomainError } from "../errors";
 import { toAsciiDigits } from "../../shared/arabic-text";
+import { validateUaeTrn } from "../../shared/uae-trn";
 import {
   assertBuyerLegalId,
   assertContactDefaults,
@@ -333,19 +334,35 @@ export function registerContactRoutes(app: Express) {
           const existing = await storage.getCustomerContactByEmail(companyId, contact.email);
 
           const rawTrn = clean(contact.trnNumber || contact.trn, 40);
-          const trnNumber = rawTrn ? toAsciiDigits(rawTrn) : null;
+          let trnNumber: string | null = null;
+          if (rawTrn) {
+            const checked = validateUaeTrn(rawTrn);
+            if (!checked.valid) {
+              results.skipped++;
+              results.errors.push(
+                `Row skipped for ${contact.email}: invalid TRN (${checked.issue ?? "TRN must be 15 digits"})`
+              );
+              continue;
+            }
+            trnNumber = checked.trn;
+          }
 
           if (existing) {
-            // Update existing contact
+            // Update existing contact. Optional fields are written only when the row supplied a
+            // value, so re-importing a list without a TRN column never wipes a stored TRN.
+            const phone = clean(contact.phone, 40);
+            const address = clean(contact.address, 300);
+            const city = clean(contact.city, 100);
+            const country = clean(contact.country, 100);
             await storage.updateCustomerContact(
               existing.id,
               {
                 name: clean(contact.name, 200),
-                phone: clean(contact.phone, 40) || null,
-                trnNumber,
-                address: clean(contact.address, 300) || null,
-                city: clean(contact.city, 100) || null,
-                country: clean(contact.country, 100) || "UAE",
+                ...(phone ? { phone } : {}),
+                ...(trnNumber ? { trnNumber } : {}),
+                ...(address ? { address } : {}),
+                ...(city ? { city } : {}),
+                ...(country ? { country } : {}),
               },
               companyId
             );
