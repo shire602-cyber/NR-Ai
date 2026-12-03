@@ -623,3 +623,22 @@ it("T-159: one named account posted in a centre and with no centre spreads the c
   ]);
   await expectEvenCredit(t, "Widget", "Gadget");
 });
+
+it("T-312: malformed dates answer 400, valid ranges and the from/to aliases still work", async () => {
+  const t = await newTenant();
+  await issue(t, [line("Kept", 1, 100)]);
+  const get = (qs: string) => t.as.get(`${base(t)}/reports/sales-product-service?${qs}`);
+  expect((await get("startDate=abc")).status).toBe(400);
+  expect((await get("endDate=2026-13-45")).status).toBe(400);
+  expect((await get("from=nope")).status).toBe(400);
+  expect((await get("to=2026-02-30")).status).toBe(400);
+  const canonical = await get(range);
+  expect(canonical.status, canonical.text).toBe(200);
+  const alias = await get("from=2026-02-01&to=2026-02-28");
+  expect(alias.status, alias.text).toBe(200);
+  expect(alias.body).toEqual(canonical.body);
+  expect(Object.keys(byName(canonical.body))).toEqual(["Kept"]);
+  const open = await get("");
+  expect(open.status, open.text).toBe(200);
+  expect(open.body.period).toEqual({ startDate: null, endDate: null });
+});

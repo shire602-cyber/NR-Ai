@@ -19,6 +19,7 @@ import {
   cashFlowBuckets,
   generalLedger,
   monthEnd,
+  parseReportDate,
   profitAndLoss,
   readAsOf,
   readRange,
@@ -352,20 +353,19 @@ export function registerReportRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user!.id;
       const companyId = req.params.id;
-      const { startDate, endDate, from, to } = req.query as {
-        startDate?: string;
-        endDate?: string;
-        from?: string;
-        to?: string;
-      };
+      const query = req.query as Record<string, unknown>;
 
       // A foreign or unknown company answers the same 404 (T-121), never a 403.
       const hasAccess =
         zUuid.safeParse(companyId).success && (await storage.hasCompanyAccess(userId, companyId));
       if (!hasAccess) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
 
-      const periodStart = startDate ?? from;
-      const periodEnd = endDate ?? to;
+      // Malformed dates answer 400 (parseReportDate), after the tenancy check so a foreign
+      // company stays 404. Open-ended when absent; from/to are aliases of startDate/endDate.
+      const periodStart =
+        parseReportDate(query.startDate, "startDate") ?? parseReportDate(query.from, "from");
+      const periodEnd =
+        parseReportDate(query.endDate, "endDate") ?? parseReportDate(query.to, "to");
       const fromDate = periodStart ? uaeDayStart(periodStart) : undefined;
       const toDate = periodEnd ? uaeDayEnd(periodEnd) : undefined;
 
