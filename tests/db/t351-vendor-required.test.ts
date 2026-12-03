@@ -4,10 +4,13 @@
  * with 422 VENDOR_REQUIRED and no bill row is written.
  */
 import { describe, expect, it } from "vitest";
-import { createBill } from "../../server/services/bill-payment.service";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
+// Imported after the harness starts: the service binds the DB pool at module load, which must
+// see the harness DATABASE_URL (the PGlite fallback included).
+const createBill = async (args: Record<string, unknown>) =>
+  (await import("../../server/services/bill-payment.service")).createBill(args as never);
 const TRN = "100222333400003";
 const base = (t: Tenant) => `/api/companies/${t.company.id}`;
 
@@ -36,6 +39,22 @@ describe("T-351 vendor required", () => {
       companyId: t.company.id,
       actorId: t.user.id,
       input: input({ vendor_trn: TRN }),
+    }).then(
+      () => null,
+      (e: { statusCode?: number; code?: string }) => e
+    );
+    expect(err?.code).toBe("VENDOR_REQUIRED");
+    expect(err?.statusCode).toBe(422);
+    expect(await count(t.company.id)).toBe(before);
+  });
+
+  it("refuses a new bill with no vendor field at all with 422", async () => {
+    const t = await h.createTenant();
+    const before = await count(t.company.id);
+    const err = await createBill({
+      companyId: t.company.id,
+      actorId: t.user.id,
+      input: input({}),
     }).then(
       () => null,
       (e: { statusCode?: number; code?: string }) => e

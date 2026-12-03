@@ -361,6 +361,7 @@ async function prepareBill(
     input[k] !== undefined ? input[k] : fallback;
 
   // Vendor master link (R04-16).
+  let resolvedVendor: Awaited<ReturnType<typeof resolveVendor>> = null;
   if (
     input.vendor_id !== undefined ||
     input.vendor_name !== undefined ||
@@ -375,6 +376,7 @@ async function prepareBill(
       },
       tx
     );
+    resolvedVendor = v;
     // T-351: a TRN with no matching vendor and no name would leave a party-less bill.
     if (v && !v.vendorId && !v.vendorName)
       throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
@@ -384,6 +386,9 @@ async function prepareBill(
       header.vendor_trn = v.vendorTrn;
     }
   }
+  // T-351: a new bill needs a party, including when no vendor field was passed at all.
+  if (!existing && !resolvedVendor?.vendorId && !resolvedVendor?.vendorName)
+    throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
   const billDate =
     (get("bill_date", existing ? isoDateOf(existing.bill_date) : undefined) as string) ?? null;
   if (!billDate) throw new DomainError("BILL_DATE_REQUIRED", 400);
@@ -1269,6 +1274,18 @@ export async function voidBillPayment(args: {
     if (!p) throw new DomainError("PAYMENT_NOT_FOUND", 404);
     if (p.kind === "reversal") throw new DomainError("PAYMENT_IS_REVERSAL", 409);
     if (p.status !== "active") throw new DomainError("PAYMENT_ALREADY_VOIDED", 409);
+    // Lock order on every path: bill -> bill_payments row -> source document (prepayment / debit
+    // note) -> journal-number advisory lock (taken inside reverseBySource / postJournal). The
+    // apply paths lock bill -> source doc -> postJournal, so the source doc must be locked before
+    // the ledger call here or two bills sharing one prepayment can deadlock.
+    if ((p.kind === "prepayment" || p.kind === "vendor_credit") && p.source_document_id) {
+      await txRows(
+        tx,
+        `SELECT id FROM ${p.kind === "prepayment" ? "vendor_prepayments" : "vendor_debit_notes"}
+          WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+        [p.source_document_id, args.companyId]
+      );
+    }
     const reversed = await reverseBySource(
       args.companyId,
       p.kind === "vendor_credit" ? "bill_credit_fx" : BILL_PAYMENT_JE_SOURCE,
@@ -1359,7 +1376,7 @@ export async function createPrepayment(args: {
     vendor_name: input.vendor_name ?? null,
   });
   if (!vendor?.vendorName)
-    throw new DomainError("VENDOR_REQUIRED", 400, undefined, "Vendor is required");
+    throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
   const companyBase = await loadBaseCurrency(companyId);
   const currency = documentCurrency(input.currency, companyBase);
   const foreign = isForeignCurrency(currency, companyBase);

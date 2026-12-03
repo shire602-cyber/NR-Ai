@@ -23,8 +23,10 @@ const tenant = () =>
   });
 
 async function setup(t: Tenant) {
+  // Bills resolve the vendor by TRN, so every setup() on one tenant shares this vendor (a repeat
+  // create is a 409 duplicate).
   const v = await t.as.post(`${base(t)}/vendors`, { name: "Lock Vendor", trn: TRN });
-  expect(v.status, v.text).toBeLessThan(300);
+  expect([200, 201, 409], v.text).toContain(v.status);
   const bank = await accountByCode(t, "1020");
   const b = await t.as.post(`${base(t)}/bills`, {
     vendor_name: "Lock Vendor",
@@ -98,19 +100,57 @@ describe("T-350 bill lock order", () => {
     expect(r.status, r.text).toBe(404);
   });
 
-  it("concurrent apply prepayment and payment void both finish (no deadlock)", async (ctx) => {
+  it("sequential: voiding a prepayment application frees it for another bill", async () => {
+    const t = await tenant();
+    const a = await setup(t);
+    const b = await setup(t);
+    const ap = await applyPre(t, a.preId, a.billId);
+    expect(ap.status, ap.text).toBe(200);
+    const [row] = await h.sql<{ id: string }>(
+      `SELECT id FROM bill_payments WHERE bill_id = $1 AND kind = 'prepayment' AND status = 'active'`,
+      [a.billId]
+    );
+    const vd = await t.as.post(`/api/bills/${a.billId}/payments/${row.id}/void`, {});
+    expect(vd.status, vd.text).toBe(200);
+    const ap2 = await applyPre(t, a.preId, b.billId);
+    expect(ap2.status, ap2.text).toBe(200);
+    const [pre] = await h.sql<{ amount_applied: string }>(
+      `SELECT amount_applied FROM vendor_prepayments WHERE id = $1`,
+      [a.preId]
+    );
+    expect(Number(pre.amount_applied)).toBe(20);
+  });
+
+  it("concurrent: void a prepayment application while applying the same prepayment to another bill", async (ctx) => {
     if (!h.concurrencySupported) ctx.skip();
     const t = await tenant();
     for (let i = 0; i < 4; i++) {
-      const s = await setup(t);
-      const [ap, vd] = await Promise.all([
-        applyPre(t, s.preId, s.billId),
-        t.as.post(`/api/bills/${s.billId}/payments/${s.paymentId}/void`, {}),
+      const a = await setup(t);
+      const b = await setup(t);
+      const first = await applyPre(t, a.preId, a.billId);
+      expect(first.status, first.text).toBe(200);
+      const [row] = await h.sql<{ id: string }>(
+        `SELECT id FROM bill_payments WHERE bill_id = $1 AND kind = 'prepayment' AND status = 'active'`,
+        [a.billId]
+      );
+      const [vd, ap] = await Promise.all([
+        t.as.post(`/api/bills/${a.billId}/payments/${row.id}/void`, {}),
+        applyPre(t, a.preId, b.billId),
       ]);
-      expect([200, 409], ap.text).toContain(ap.status);
       expect([200, 409], vd.text).toContain(vd.status);
-      expect(ap.text).not.toMatch(/deadlock/i);
+      expect([200, 409], ap.text).toContain(ap.status);
       expect(vd.text).not.toMatch(/deadlock/i);
+      expect(ap.text).not.toMatch(/deadlock/i);
+      const [pre] = await h.sql<{ amount_applied: string }>(
+        `SELECT amount_applied FROM vendor_prepayments WHERE id = $1`,
+        [a.preId]
+      );
+      const active = await h.sql<{ amount: string }>(
+        `SELECT amount FROM bill_payments WHERE kind = 'prepayment' AND status = 'active' AND source_document_id = $1`,
+        [a.preId]
+      );
+      const sum = active.reduce((n, r) => n + Number(r.amount), 0);
+      expect(Number(pre.amount_applied)).toBe(sum);
     }
-  }, 60_000);
+  }, 90_000);
 });
