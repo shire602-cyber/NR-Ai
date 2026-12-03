@@ -51,6 +51,13 @@ const lastRun = async (t: Tenant, key: string) =>
     )
   )[0];
 
+const skipAudits = async (t: Tenant, action: string) =>
+  await h.sql<{ resource_id: string; details: Record<string, unknown> }>(
+    `SELECT resource_id, details::jsonb AS details FROM audit_logs
+      WHERE company_id = $1 AND action = $2 ORDER BY created_at`,
+    [t.company.id, action]
+  );
+
 describe("T-329 recurring journal templates and locked periods", () => {
   it("[T-329] postJournal into a hard-locked month throws PERIOD_LOCKED", async () => {
     const t = await h.createTenant({ name: "T329Proof" });
@@ -89,6 +96,16 @@ describe("T-329 recurring journal templates and locked periods", () => {
     expect(run.last_status).toBe("failed");
     expect(run.last_error).toContain("2026-02-10");
     expect(run.last_error).toMatch(/locked/);
+    expect(await skipAudits(t, "journal.template_occurrence_skipped")).toEqual([
+      expect.objectContaining({
+        resource_id: tpl.id,
+        details: expect.objectContaining({
+          companyId: t.company.id,
+          skippedDate: "2026-02-10",
+          lockCode: "PERIOD_LOCKED",
+        }),
+      }),
+    ]);
 
     expect(await runDueJournalTemplates("2026-03-11")).toBe(1);
     expect(await entryDates(t)).toEqual(["2026-03-10"]);
@@ -112,6 +129,48 @@ describe("T-329 recurring journal templates and locked periods", () => {
     expect(run.last_status).toBe("failed");
     expect(run.last_error).toContain("2026-01-10");
     expect(run.last_error).toContain("2026-02-10");
+  });
+});
+
+describe("T-329 soft locks and mixed failures", () => {
+  it("[T-329] a soft-locked due date is skipped like a hard lock (scheduler has no override)", async () => {
+    const t = await h.createTenant({ name: "T329Soft" });
+    const tpl = await newTemplate(t, "2026-02-10");
+    const { lockPeriod } = await import("../../server/services/month-end.service");
+    await lockPeriod(t.company.id, "2026-02-28", t.user.id, { lockType: "soft" });
+    const { runDueJournalTemplates } = await import("../../server/ledger/templates");
+    expect(await runDueJournalTemplates("2026-02-20")).toBe(0);
+    expect(await entryDates(t)).toEqual([]);
+    expect(await nextRun(tpl.id)).toBe("2026-03-10");
+    expect((await lastRun(t, "recurringJournals")).last_error).toContain("2026-02-10");
+    const audits = await skipAudits(t, "journal.template_occurrence_skipped");
+    expect(audits).toHaveLength(1);
+    expect(audits[0].details).toMatchObject({ lockCode: "PERIOD_SOFT_LOCKED" });
+  });
+
+  it("[T-329] a skip followed by a non-lock failure in the same run keeps both messages", async () => {
+    const t = await h.createTenant({ name: "T329Mixed" });
+    const locked = await newTemplate(t, "2026-02-10");
+    const failing = await newTemplate(t, "2026-03-05");
+    // The second template references an account that no longer exists, so posting it fails
+    // with something other than a period lock.
+    await h.sql(
+      `UPDATE journal_templates SET lines = [accountId:00000000-0000-0000-0000-000000000000,accountId:00000000-0000-0000-0000-000000000000]::jsonb WHERE id = $1`,
+      [failing.id]
+    );
+    const { lockPeriod } = await import("../../server/services/month-end.service");
+    await lockPeriod(t.company.id, "2026-02-28", t.user.id);
+    const { runDueJournalTemplates } = await import("../../server/ledger/templates");
+    await runDueJournalTemplates("2026-03-15");
+    expect(await nextRun(locked.id)).toBe("2026-03-10");
+    const run = await lastRun(t, "recurringJournals");
+    expect(run.last_status).toBe("failed");
+    expect(run.last_error).toContain("2026-02-10");
+    expect(run.last_error).toMatch(/locked/);
+    // plus the failure message of the second template (anything beyond the skip notice)
+    const marker = "if it is still needed";
+    const rest = (run.last_error ?? "").split(marker)[1] ?? "";
+    expect(rest.replace(/^;s*/, "").length).toBeGreaterThan(0);
   });
 });
 
@@ -140,6 +199,12 @@ describe("T-329 recurring bills and locked periods", () => {
     const run = await lastRun(t, "recurringBills");
     expect(run.last_status).toBe("failed");
     expect(run.last_error).toContain("2026-02-01");
+    expect(await skipAudits(t, "bill.recurring_occurrence_skipped")).toEqual([
+      expect.objectContaining({
+        resource_id: rb.body.id,
+        details: expect.objectContaining({ skippedDate: "2026-02-01", companyId: t.company.id }),
+      }),
+    ]);
     expect(await runDueRecurringBills("2026-03-02")).toBe(1);
   });
 });

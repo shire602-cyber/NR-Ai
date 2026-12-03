@@ -224,6 +224,12 @@ export default function AutomationsPanel() {
                     <div className="sm:col-span-2">
                       <dt className="sr-only">{t["assistant.automationLastResult"]}</dt>
                       <dd className="text-danger">{t["assistant.automationFailedHint"]}</dd>
+                      <dd
+                        className="mt-1 break-words text-xs text-muted-foreground"
+                        data-testid={`automation-last-error-${row.key}`}
+                      >
+                        {row.lastError}
+                      </dd>
                     </div>
                   ) : null}
                 </dl>

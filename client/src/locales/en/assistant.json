@@ -90,7 +90,7 @@
   "assistant.automationNotScheduled": "Not scheduled on this server",
   "assistant.automationStatus_ok": "Completed",
   "assistant.automationStatus_failed": "Failed",
-  "assistant.automationFailedHint": "The last run stopped with an error. It tries again at the next run; contact support if it keeps failing.",
+  "assistant.automationFailedHint": "The last run reported a problem; details are below. Failed items are retried at the next run, but a skipped locked-period occurrence is not; contact support if it keeps failing.",
   "assistant.automationSummary_classified": "{count, plural, one {# line categorised} other {# lines categorised}}",
   "assistant.automationSummary_sent": "{count, plural, one {# sent} other {# sent}}",
   "assistant.automationSummary_generated": "{count, plural, one {# invoice created} other {# invoices created}}",

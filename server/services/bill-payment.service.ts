@@ -2273,7 +2273,10 @@ export async function runDueRecurringBills(today = todayDubai()) {
   // WQ7: templates of companies that switched "Recurring bills" off in Automations are skipped.
   const automations = await import("../platform/company-automations");
   const off = await automations.companiesWithAutomationOff("recurringBills");
-  const runs = new Map<string, { created: number; failed: number; error: string | null }>();
+  const runs = new Map<
+    string,
+    { created: number; failed: number; error: string | null; skips: string[] }
+  >();
   let created = 0;
   for (const row of due.rows) {
     const companyId = String(row.company_id);
@@ -2282,7 +2285,7 @@ export async function runDueRecurringBills(today = todayDubai()) {
       off.add(companyId);
       continue;
     }
-    const run = runs.get(companyId) ?? { created: 0, failed: 0, error: null };
+    const run = runs.get(companyId) ?? { created: 0, failed: 0, error: null, skips: [] };
     runs.set(companyId, run);
     try {
       if (await runRecurringBill(row.id)) {
@@ -2298,7 +2301,14 @@ export async function runDueRecurringBills(today = todayDubai()) {
           [row.id, advance(row.run_on_date, row.frequency), row.run_on_date]
         );
         const msg = `Recurring bill "${row.name}" was not created for ${row.run_on_date}: that period is locked. The occurrence was skipped; enter it manually or reopen the period if it is still needed`;
-        run.error = run.error ? `${run.error}; ${msg}` : msg;
+        run.skips.push(msg);
+        await recordAudit({
+          companyId,
+          action: "bill.recurring_occurrence_skipped",
+          entityType: "recurring_bill",
+          entityId: String(row.id),
+          extra: { name: row.name, skippedDate: row.run_on_date, lockCode: code },
+        });
         run.failed++;
         log.warn(
           { recurringBillId: row.id, skipped: row.run_on_date, code },
@@ -2312,12 +2322,14 @@ export async function runDueRecurringBills(today = todayDubai()) {
     }
   }
   for (const [companyId, run] of runs) {
+    // Skip notices and any other failure of the run are kept side by side (T-329).
+    const messages = [...run.skips, ...(run.error ? [run.error] : [])];
     await automations.recordAutomationRun(
       "recurringBills",
       companyId,
       run.failed > 0 ? "failed" : "ok",
       { created: run.created, failed: run.failed },
-      run.error
+      messages.length ? messages.join("; ") : null
     );
   }
   return created;
