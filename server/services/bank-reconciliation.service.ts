@@ -2124,8 +2124,7 @@ export function ruleMatches(
       return field === want;
     case "starts_with":
       return field.startsWith(want);
-    case "regex": // Never hand a user pattern to V8: matching is the linear-time NFA (T-399).
-    {
+    case "regex": { // Never hand a user pattern to V8: matching is the linear-time NFA (T-399).
       const c = compiled ?? compileRuleMatcher(rule);
       return c.ok ? c.test(value.slice(0, 2000)) : false;
     }
