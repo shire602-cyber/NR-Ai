@@ -42,7 +42,7 @@ import {
   type WhatsappMessage,
 } from "@shared/schema";
 import { db, type AppDatabase } from "../db";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, like, or, sql } from "drizzle-orm";
 import { ContactStorage } from "./contacts";
 
 export class IntegrationStorage extends ContactStorage {
@@ -88,6 +88,22 @@ export class IntegrationStorage extends ContactStorage {
         )
       )
       .orderBy(desc(integrationSyncs.syncedAt));
+  }
+
+  /** Cross-company lookup by Sheets id (export id or import URL), for the T-381 ownership check. */
+  async getIntegrationSyncsBySpreadsheetId(spreadsheetId: string): Promise<IntegrationSync[]> {
+    return await db
+      .select()
+      .from(integrationSyncs)
+      .where(
+        and(
+          eq(integrationSyncs.integrationType, "google_sheets"),
+          or(
+            eq(integrationSyncs.externalId, spreadsheetId),
+            like(integrationSyncs.externalUrl, `%/spreadsheets/d/${spreadsheetId}%`)
+          )
+        )
+      );
   }
 
   // WhatsApp Configuration

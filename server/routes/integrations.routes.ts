@@ -90,6 +90,31 @@ async function saveSheetImport<Row>(
   });
 }
 
+const SHEET_URL_ID = /\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/;
+
+/** T-381: one 404 for a foreign or unknown sheet, so ids cannot be probed across tenants. */
+function spreadsheetNotFound(res: Response) {
+  return res.status(404).json({ code: "SPREADSHEET_NOT_FOUND", message: "Spreadsheet not found" });
+}
+
+/**
+ * Sheets runs on one platform service account, so an id supplied by a caller is only usable for an
+ * overwrite when this company's own export history recorded it.
+ */
+async function companyOwnsSpreadsheet(companyId: string, spreadsheetId: string): Promise<boolean> {
+  const syncs = await storage.getIntegrationSyncsByType(companyId, "google_sheets");
+  return syncs.some((sync) => sync.externalId === spreadsheetId);
+}
+
+/** An import may read a sheet nobody recorded (the user's own), never one another company recorded. */
+async function spreadsheetBelongsToOtherCompany(
+  companyId: string,
+  spreadsheetId: string
+): Promise<boolean> {
+  const rows = await storage.getIntegrationSyncsBySpreadsheetId(spreadsheetId);
+  return rows.length > 0 && !rows.some((row) => row.companyId === companyId);
+}
+
 export function registerIntegrationRoutes(app: Express) {
   // =====================================
   // Waitlist Routes (Public)
@@ -182,23 +207,6 @@ export function registerIntegrationRoutes(app: Express) {
     })
   );
 
-  // List available Google Sheets spreadsheets
-  app.get(
-    "/api/integrations/google-sheets/spreadsheets",
-    authMiddleware,
-    asyncHandler(async (req: Request, res: Response) => {
-      const isConnected = await googleSheets.isGoogleSheetsConnected();
-      if (!isConnected) {
-        return res
-          .status(400)
-          .json({ code: "GOOGLE_SHEETS_NOT_CONNECTED", message: "Google Sheets not connected" });
-      }
-
-      const spreadsheets = await googleSheets.listSpreadsheets();
-      res.json(spreadsheets);
-    })
-  );
-
   // Export invoices to Google Sheets
   // Customer-only: Export invoices to Google Sheets
   app.post(
@@ -216,6 +224,10 @@ export function registerIntegrationRoutes(app: Express) {
         return res
           .status(400)
           .json({ code: "COMPANY_ID_REQUIRED", message: "Company ID required" });
+      }
+
+      if (spreadsheetId && !(await companyOwnsSpreadsheet(companyId, spreadsheetId))) {
+        return spreadsheetNotFound(res);
       }
 
       const isConnected = await googleSheets.isGoogleSheetsConnected();
@@ -270,6 +282,10 @@ export function registerIntegrationRoutes(app: Express) {
           .json({ code: "COMPANY_ID_REQUIRED", message: "Company ID required" });
       }
 
+      if (spreadsheetId && !(await companyOwnsSpreadsheet(companyId, spreadsheetId))) {
+        return spreadsheetNotFound(res);
+      }
+
       const isConnected = await googleSheets.isGoogleSheetsConnected();
       if (!isConnected) {
         return res
@@ -320,6 +336,10 @@ export function registerIntegrationRoutes(app: Express) {
         return res
           .status(400)
           .json({ code: "COMPANY_ID_REQUIRED", message: "Company ID required" });
+      }
+
+      if (spreadsheetId && !(await companyOwnsSpreadsheet(companyId, spreadsheetId))) {
+        return spreadsheetNotFound(res);
       }
 
       const isConnected = await googleSheets.isGoogleSheetsConnected();
@@ -387,6 +407,10 @@ export function registerIntegrationRoutes(app: Express) {
           .json({ code: "COMPANY_ID_REQUIRED", message: "Company ID required" });
       }
 
+      if (spreadsheetId && !(await companyOwnsSpreadsheet(companyId, spreadsheetId))) {
+        return spreadsheetNotFound(res);
+      }
+
       const isConnected = await googleSheets.isGoogleSheetsConnected();
       if (!isConnected) {
         return res
@@ -442,7 +466,7 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       // Extract spreadsheet ID from URL
-      const match = sheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+      const match = sheetUrl.match(SHEET_URL_ID);
       if (!match) {
         return res
           .status(400)
@@ -450,6 +474,9 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       const spreadsheetId = match[1];
+      if (await spreadsheetBelongsToOtherCompany(companyId, spreadsheetId)) {
+        return spreadsheetNotFound(res);
+      }
 
       // Import invoices from sheet
       const invoices = await googleSheets.importInvoicesFromSheet(spreadsheetId);
@@ -513,7 +540,7 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       // Extract spreadsheet ID from URL
-      const match = sheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+      const match = sheetUrl.match(SHEET_URL_ID);
       if (!match) {
         return res
           .status(400)
@@ -521,6 +548,9 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       const spreadsheetId = match[1];
+      if (await spreadsheetBelongsToOtherCompany(companyId, spreadsheetId)) {
+        return spreadsheetNotFound(res);
+      }
 
       // Import expenses from sheet
       const expenses = await googleSheets.importExpensesFromSheet(spreadsheetId);
