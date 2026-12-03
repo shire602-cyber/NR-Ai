@@ -203,12 +203,24 @@ export async function buildFaf(input: {
     throw new DomainError("FAF_RANGE_TOO_LONG", 400, { maxDays: FAF_MAX_DAYS });
   }
   const [{ rows: companyRows }, vat, gl, accounts] = await Promise.all([
-    pool.query(`SELECT name, legal_name, trn_vat_number FROM companies WHERE id = $1`, [companyId]),
+    pool.query(
+      `SELECT name, legal_name, trn_vat_number, base_currency FROM companies WHERE id = $1`,
+      [companyId]
+    ),
     computeVat201({ companyId, from, to, allowIncomplete: true, includeGroup: false }),
     generalLedger({ companyId, from, to }),
     loadAccounts(companyId),
   ]);
   const company = companyRows[0] ?? {};
+  // Amounts are in the company's functional currency but the file labels every column AED, so a
+  // non-AED company would get e.g. USD figures marked as AED. Refuse rather than mislabel.
+  const baseCurrency =
+    String(company.base_currency ?? "AED")
+      .trim()
+      .toUpperCase() || "AED";
+  if (baseCurrency !== "AED") {
+    throw new DomainError("FAF_FUNCTIONAL_CURRENCY_NOT_AED", 409, { baseCurrency });
+  }
   const accountById = new Map(accounts.map((a) => [a.id, a]));
 
   const supplies: FafSupplyRecord[] = [];
