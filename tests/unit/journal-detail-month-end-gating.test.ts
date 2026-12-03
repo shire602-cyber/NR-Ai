@@ -126,6 +126,14 @@ const closeButton = () =>
 
 const DENIED: CompanyRole[] = ["employee", "viewer"];
 const ALLOWED: CompanyRole[] = ["bookkeeper", "owner"];
+const APPROVER_REASON = {
+  en: "Only an owner, admin, accountant or CFO can approve a journal entry.",
+  ar: "يمكن لمالك الشركة أو المسؤول أو المحاسب أو المدير المالي فقط اعتماد قيد اليومية.",
+};
+const SELF_REASON = {
+  en: "You prepared this item, so another member must approve it.",
+  ar: "أنت من أعدّ هذا البند، لذلك يجب أن يعتمده عضو آخر.",
+};
 
 describe("[T-315] journal detail and month-end gate on ledger.post", () => {
   for (const locale of ["en", "ar"] as const) {
@@ -161,12 +169,58 @@ describe("[T-315] journal detail and month-end gate on ledger.post", () => {
         expect(tid("button-void-entry")!.disabled).toBe(false);
         expect(tid("button-reverse-entry")!.disabled).toBe(false);
         await unmountPage();
-        await render(role, locale, "JournalEntryDetail", "j-draft");
-        expect(tid("button-approve-entry")!.disabled).toBe(false);
-        await unmountPage();
+        if (role === "owner") {
+          await render(role, locale, "JournalEntryDetail", "j-draft");
+          expect(tid("button-approve-entry")!.disabled).toBe(false);
+          await unmountPage();
+        }
         await render(role, locale, "MonthEndClose");
         expect(closeButton()!.disabled).toBe(false);
       }, 30_000);
     }
+  }
+
+  for (const locale of ["en", "ar"] as const) {
+    it(`${locale} bookkeeper: Approve is disabled with the approver-role reason`, async () => {
+      await render("bookkeeper", locale, "JournalEntryDetail", "j-draft");
+      const a = tid("button-approve-entry");
+      expect(a!.disabled).toBe(true);
+      expect(a!.title).toBe(APPROVER_REASON[locale]);
+    }, 30_000);
+
+    for (const role of ["accountant", "admin", "owner"] as const) {
+      it(`${locale} ${role}: Approve is enabled`, async () => {
+        await render(role, locale, "JournalEntryDetail", "j-draft");
+        expect(tid("button-approve-entry")!.disabled).toBe(false);
+      }, 30_000);
+    }
+
+    it(`${locale} creator: sees the self-approval reason`, async () => {
+      entryId = "j-draft";
+      useI18n.getState().setLocale(locale);
+      setFixtures({
+        [C]: COMPANY,
+        [`${C}/team/me`]: {
+          role: "accountant",
+          permissions: permissionsForRole("accountant"),
+          grantableRoles: [],
+          viaFirmAccess: false,
+          userId: "me",
+          soleMember: false,
+        },
+        "/api/journal/j-draft": entry("j-draft", {
+          status: "draft",
+          lifecycleStatus: "draft",
+          approvalStatus: "pending",
+          createdBy: "me",
+        }),
+      });
+      const mod = await import("../../client/src/pages/JournalEntryDetail.tsx");
+      await renderPage(mod.default);
+      await flush(5);
+      const a = tid("button-approve-entry");
+      expect(a!.disabled).toBe(true);
+      expect(a!.title).toBe(SELF_REASON[locale]);
+    }, 30_000);
   }
 });

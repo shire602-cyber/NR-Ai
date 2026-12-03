@@ -38,6 +38,7 @@ import {
 } from "@shared/document-accent";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
 import { companyLogoSrc } from "@/lib/company-logo";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -154,6 +155,10 @@ function DocumentsSettings({
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
   const { toast } = useToast();
+  // The server refuses the branding PATCH and template writes without settings.company.
+  const { gate } = useCompanyPermission();
+  const companyGate = gate("settings.company");
+  const companyDenied = "disabled" in companyGate;
   const templatesKey = ["/api/companies", companyId, "invoice-templates"];
   const templatesQuery = useQuery<InvoiceTemplate[]>({
     queryKey: templatesKey,
@@ -330,7 +335,8 @@ function DocumentsSettings({
                 <div className="flex justify-end">
                   <Button
                     type="submit"
-                    disabled={saveBranding.isPending}
+                    {...companyGate}
+                    disabled={companyDenied || saveBranding.isPending}
                     data-testid="button-save-branding"
                   >
                     {saveBranding.isPending ? t["forms.saving"] : t["pageLabels.saveSettings"]}
@@ -362,7 +368,7 @@ function DocumentsSettings({
                             <Switch
                               checked={Boolean(field.value)}
                               onCheckedChange={field.onChange}
-                              disabled={toggle.missing}
+                              disabled={toggle.missing || companyDenied}
                               data-testid={toggle.testId}
                             />
                           </FormControl>
@@ -386,6 +392,7 @@ function DocumentsSettings({
                           }
                           {...field}
                           value={field.value ?? ""}
+                          disabled={companyDenied}
                           data-testid="input-invoice-title"
                         />
                       </FormControl>
@@ -411,6 +418,7 @@ function DocumentsSettings({
                           rows={3}
                           {...field}
                           value={field.value ?? ""}
+                          disabled={companyDenied}
                           data-testid="textarea-footer-note"
                         />
                       </FormControl>
@@ -441,7 +449,9 @@ function DocumentsSettings({
                 <div className="flex justify-end">
                   <Button
                     onClick={() => saveTemplate.mutate(draft)}
+                    {...companyGate}
                     disabled={
+                      companyDenied ||
                       saveTemplate.isPending ||
                       !templatesLoaded ||
                       !HEX_COLOR.test(draft.primaryColor)
@@ -469,6 +479,7 @@ function DocumentsSettings({
                           role="radio"
                           aria-checked={selected}
                           onClick={() => setDraft({ ...draft, primaryColor: preset.hex })}
+                          disabled={companyDenied}
                           className={cn(
                             "flex min-h-11 items-center gap-2 rounded-md border px-3 text-small transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                             selected
@@ -496,6 +507,7 @@ function DocumentsSettings({
                         className="h-8 w-28 font-mono"
                         dir="ltr"
                         aria-invalid={!HEX_COLOR.test(draft.primaryColor)}
+                        disabled={companyDenied}
                         data-testid="input-accent-hex"
                       />
                     </label>
@@ -512,6 +524,7 @@ function DocumentsSettings({
                       rows={2}
                       value={draft.headerText}
                       onChange={(e) => setDraft({ ...draft, headerText: e.target.value })}
+                      disabled={companyDenied}
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -521,6 +534,7 @@ function DocumentsSettings({
                       rows={2}
                       value={draft.footerText}
                       onChange={(e) => setDraft({ ...draft, footerText: e.target.value })}
+                      disabled={companyDenied}
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -531,6 +545,7 @@ function DocumentsSettings({
                       maxLength={2000}
                       value={draft.termsText}
                       onChange={(e) => setDraft({ ...draft, termsText: e.target.value })}
+                      disabled={companyDenied}
                       data-testid="textarea-terms"
                     />
                   </div>
@@ -542,6 +557,7 @@ function DocumentsSettings({
                       maxLength={1000}
                       value={draft.bankDetails}
                       onChange={(e) => setDraft({ ...draft, bankDetails: e.target.value })}
+                      disabled={companyDenied}
                       data-testid="textarea-bank-details"
                     />
                   </div>
@@ -575,6 +591,8 @@ function TemplateCards({
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
   const { toast } = useToast();
+  const { gate } = useCompanyPermission();
+  const companyGate = gate("settings.company");
   const key = ["/api/companies", companyId, "invoice-templates"];
   const setDefault = useMutation({
     mutationFn: (id: string) => apiRequest("POST", `/api/invoice-templates/${id}/set-default`),
@@ -657,12 +675,13 @@ function TemplateCards({
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => setDefault.mutate(tpl.id)}>
+                  <DropdownMenuItem {...companyGate} onSelect={() => setDefault.mutate(tpl.id)}>
                     <Star aria-hidden />
                     {tt["invoiceDesign.documents.makeDefault"]}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     className="text-destructive"
+                    {...companyGate}
                     onSelect={() => remove.mutate(tpl.id)}
                   >
                     <Trash2 aria-hidden />

@@ -178,7 +178,7 @@ export async function getMonthlyTrends(
         AND ${NOT_CLOSING_SQL}
         AND a.type IN ('income', 'expense')
       GROUP BY 1, 2, 3`,
-      [companyId, from, monthEnd(today)]
+      [companyId, from, today]
     ),
   ]);
   const sectionOf = new Map(accounts.map((a) => [a.id, plSection(a)]));

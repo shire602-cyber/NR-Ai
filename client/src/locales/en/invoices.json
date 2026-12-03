@@ -74,6 +74,7 @@
   "invoices.supplyType": "VAT supply type",
   "invoices.templateBankDetails": "Bank details printed on the invoice",
   "invoices.templateTerms": "Terms printed on the invoice",
+  "invoices.voidRequiresCreditNote": "Sent for e-invoicing. Issue a credit note instead.",
   "invoices.voidCreditNote": "Void credit note",
   "invoices.actionAddPayment": "Record payment",
   "invoices.actionViewPayments": "View payments",

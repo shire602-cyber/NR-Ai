@@ -12,6 +12,7 @@ import { CashBalance } from "@/components/ui/cash-balance";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { loadNamespaces, t as catalogs, useTranslation, type Locale } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { ApiError, apiRequest, queryClient } from "@/lib/queryClient";
 import { FileDown } from "lucide-react";
 import { sectionState } from "./query-states";
@@ -72,6 +73,9 @@ export default function StatementDialogBody({
   const { t, locale } = useTranslation();
   const tr = (k: string) => t[k] ?? k;
   const { toast } = useToast();
+  // Saving a reconciliation is a bank-accounts write: the server requires settings.company.
+  const { gate } = useCompanyPermission();
+  const companyGate = gate("settings.company");
   const knownOffline = useSyncExternalStore(subscribeConnectivity, isKnownOffline);
   // The opening locale's catalog arrives with this chunk; a language switch while open loads the
   // other one. A failure counts only for the locale that is still current.
@@ -217,7 +221,8 @@ export default function StatementDialogBody({
         </Button>
         <Button
           onClick={() => saveMutation.mutate()}
-          disabled={!closing || !periodEnd || saveMutation.isPending}
+          {...companyGate}
+          disabled={"disabled" in companyGate || !closing || !periodEnd || saveMutation.isPending}
         >
           {tr("bankStatement.saveDraft")}
         </Button>

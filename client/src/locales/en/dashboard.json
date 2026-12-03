@@ -224,5 +224,6 @@
   "dashboard.clientDueInDays": "due in {count, plural, one {# day} other {# days}}",
   "dashboard.clientTasksIncomplete": "tasks incomplete",
   "dashboard.clientItemsThisWeek": "items this week",
-  "dashboard.modelPackQueuedFromDashboard": "{title} queued from Dashboard."
+  "dashboard.modelPackQueuedFromDashboard": "{title} queued from Dashboard.",
+  "dashboard.modelRetryRequeuedFromDashboard": "{title} was requeued from Dashboard."
 }
