@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { type ReportLaunchDeliveryPreview } from "@/components/reports/ReportLaunchPicker";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useCatalogText } from "@/lib/reportCatalogText";
+import { buildPackQueuedToast } from "./packQueuedToast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -719,16 +720,7 @@ export function useCustomerDashboardModel() {
     },
     onSuccess: (result: any) => {
       dashboardReportDeliveryRunsQuery.refetch();
-      const subscriptionTitle = result?.subscription?.title ?? "Report delivery";
-      const nextRunLabel = result?.subscription?.nextRunLabel;
-      toast({
-        title: ct.cx("Report pack queued"),
-        description: ct.cx(
-          nextRunLabel
-            ? `${subscriptionTitle} queued for ${nextRunLabel}.`
-            : `${subscriptionTitle} queued from Dashboard.`
-        ),
-      });
+      toast(buildPackQueuedToast(t as Record<string, string>, ct.cx, result));
     },
     onError: (error: any) => {
       toast({
