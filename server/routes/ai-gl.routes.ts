@@ -17,7 +17,7 @@ import { createLogger } from "../config/logger";
 import { buildLimiter, limiterProfiles } from "../middleware/rateLimit";
 import { publicAiError } from "../services/ai/usage-meter";
 import { errorCode } from "../errors";
-import { categorisationReasonCopy, describeCategorisationReason } from "../../shared/server-copy";
+import { describeCategorisationReason } from "../../shared/server-copy";
 
 const log = createLogger("ai-gl-routes");
 
@@ -234,18 +234,8 @@ export function registerAIGLRoutes(app: Express) {
       // Step 2: Auto-post high confidence items
       const postResult = await autoPostHighConfidence(companyId);
 
-      const remainingCopy =
-        scanResult.remaining > 0
-          ? categorisationReasonCopy("categorise.scan.remaining", {
-              remaining: scanResult.remaining,
-            })
-          : null;
-
       res.json({
-        message:
-          `Scanned ${scanResult.scanned} transactions. Classified ${scanResult.classified} (${scanResult.ruleMatched} by rules, ${scanResult.aiClassified} by AI). Drafted ${postResult.posted} for review.` +
-          (remainingCopy ? ` ${remainingCopy.text}` : ""),
-        remainingMessage: remainingCopy?.message ?? null,
+        message: `Scanned ${scanResult.scanned} transactions. Classified ${scanResult.classified} (${scanResult.ruleMatched} by rules, ${scanResult.aiClassified} by AI). Drafted ${postResult.posted} for review.`,
         scan: scanResult,
         autoPost: postResult,
       });

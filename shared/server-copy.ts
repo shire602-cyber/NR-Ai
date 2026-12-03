@@ -547,7 +547,6 @@ export const CATEGORISATION_REASON_TEMPLATES: readonly CopyTemplate[] = [
   ),
   T("categorise.operator.notConfigured", "OpenAI not configured — manual categorization required"),
   T("categorise.operator.error", "AI classification failed. It will be retried on the next scan."),
-  T("categorise.scan.remaining", "{remaining} more lines will be classified on the next scan."),
   // Rows stored before T-220 carry the provider's error text; map them to an operator key so the
   // client hides them (categorisationReason returns null for categorise.operator.*).
   T("categorise.operator.errorLegacy", "AI classification error: {error}"),

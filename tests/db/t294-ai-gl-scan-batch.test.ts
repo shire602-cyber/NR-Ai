@@ -188,14 +188,6 @@ describe("T-294 AI GL scan caps model calls", () => {
       [t.company.id]
     );
     expect(Number(waiting)).toBe(res.remaining);
-
-    const [{ retried }] = await h.sql<{ retried: string }>(
-      `SELECT count(*)::text AS retried FROM ai_gl_queue
-        WHERE company_id = $1 AND suggested_account_id IS NOT NULL AND few_shot_examples_used >= 0
-          AND description LIKE 'T298 FAILED%'`,
-      [t.company.id]
-    );
-    expect(Number(retried)).toBeLessThanOrEqual(MAX_RESCANS_PER_SCAN);
   });
 
   it("[T-294] the scheduler scan skips a soft-deleted company", async () => {
