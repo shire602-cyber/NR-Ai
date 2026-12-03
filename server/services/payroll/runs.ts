@@ -328,6 +328,7 @@ export async function calculateRun(
   const baseCurrency = company?.base_currency || "AED";
 
   return withLedgerTx(async (tx) => {
+    await lockPayrollCompany(tx, companyId);
     const run = await lockRun(tx, runId, companyId);
     if (!CALCULABLE.has(run.status)) {
       throw new DomainError(
@@ -564,7 +565,7 @@ export async function calculateRun(
     // S2 (R04-20): approved expense claims queued for payroll are reimbursed on this run.
     await attachClaimsToRun(tx, companyId, runId);
     const updated = await q1<PayrollRunRow>(
-      `UPDATE payroll_runs SET status = 'calculated', calculated_by = $2, calculated_at = NOW(),
+      `UPDATE payroll_runs SET status = 'calculated', calculated_by = $2, calculated_at = clock_timestamp(),
               sif_file_content = NULL, sif_file_name = NULL, wps_status = 'not_submitted'
         WHERE id = $1 AND status IN ('draft', 'calculated', 'reversed') RETURNING *`,
       [runId, actorId],
@@ -891,30 +892,23 @@ export function payrollAccrualDate(periodStart: string, periodEnd: string, today
 }
 
 /**
+ * T-309 company-wide payroll lock: calculate, approve and unapprove serialise per company, so a
+ * calculation cannot read earlier runs while another transaction is approving them. Must be the
+ * first statement of the transaction; timestamps use clock_timestamp() (NOW() is the start time).
+ */
+async function lockPayrollCompany(tx: LedgerTx, companyId: string): Promise<void> {
+  await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
+}
+
+/**
  * T-309: a run's frozen gratuity accrual is a catch-up to its own period end over what earlier
- * approved/paid runs already booked (accruedGratuity, read at calculation time). Approving out of
- * order, or approving a run calculated before an earlier month was approved/unapproved, books the
+ * approved/paid runs already booked (accruedGratuity, read at calculation time). Approving after a
+ * later month, or a run calculated before an earlier month was approved/unapproved, books the
  * same months twice in GL 2036 (the true-up floors at 0, so nothing corrects it later).
  * All reads use the caller's tx (PGlite pool is 1).
  */
 async function assertGratuityOrderOnApprove(tx: LedgerTx, run: PayrollRunRow): Promise<void> {
   const periodIndex = run.period_year * 12 + run.period_month;
-  const open = await q1<{ id: string }>(
-    `SELECT id FROM payroll_runs
-      WHERE company_id = $1 AND id <> $2 AND status IN ('draft', 'calculated')
-        AND (period_year * 12 + period_month) < $3
-      LIMIT 1`,
-    [run.company_id, run.id, periodIndex],
-    tx
-  );
-  if (open) {
-    throw new DomainError(
-      "PAYROLL_PRIOR_RUN_OPEN",
-      409,
-      { priorRunId: open.id },
-      "An earlier payroll month is still open; approve it before this run"
-    );
-  }
   await assertNoLaterRunApproved(tx, run);
   // Staleness: the calculated basis is not stored, so compare times. Any earlier run approved
   // (approved_at) or unapproved (reversed_at) after this run was calculated changed what
@@ -924,7 +918,8 @@ async function assertGratuityOrderOnApprove(tx: LedgerTx, run: PayrollRunRow): P
     `SELECT pr.id FROM payroll_runs pr, payroll_runs cur
       WHERE cur.id = $2 AND pr.company_id = $1 AND pr.id <> cur.id
         AND (pr.period_year * 12 + pr.period_month) < $3
-        AND (pr.approved_at > cur.calculated_at OR pr.reversed_at > cur.calculated_at)
+        AND (cur.calculated_at IS NULL OR pr.approved_at > cur.calculated_at
+             OR pr.reversed_at > cur.calculated_at)
       LIMIT 1`,
     [run.company_id, run.id, periodIndex],
     tx
@@ -966,6 +961,7 @@ export async function approveRun(
 ): Promise<PayrollRunRow> {
   const settings = await loadPayrollSettings(companyId);
   return withLedgerTx(async (tx) => {
+    await lockPayrollCompany(tx, companyId);
     const run = await lockRun(tx, runId, companyId);
     if (run.status === "approved" || run.status === "paid") {
       throw new DomainError(
@@ -1038,7 +1034,7 @@ export async function approveRun(
       { actorId, tx, req, audit: true }
     );
     const updated = await q1<PayrollRunRow>(
-      `UPDATE payroll_runs SET status = 'approved', approved_by = $2, approved_at = NOW(),
+      `UPDATE payroll_runs SET status = 'approved', approved_by = $2, approved_at = clock_timestamp(),
               journal_entry_id = $3
         WHERE id = $1 AND status = $4 RETURNING *`,
       [runId, actorId, posted.entry.id, run.status],
@@ -1258,6 +1254,7 @@ export async function unapproveRun(
   req?: Request
 ): Promise<PayrollRunRow> {
   return withLedgerTx(async (tx) => {
+    await lockPayrollCompany(tx, companyId);
     const run = await lockRun(tx, runId, companyId);
     if (run.status === "paid") {
       throw new DomainError(
@@ -1277,7 +1274,7 @@ export async function unapproveRun(
       );
     }
     const updated = await q1<PayrollRunRow>(
-      `UPDATE payroll_runs SET status = 'reversed', reversed_by = $2, reversed_at = NOW(),
+      `UPDATE payroll_runs SET status = 'reversed', reversed_by = $2, reversed_at = clock_timestamp(),
               reversal_reason = $3, journal_entry_id = NULL, sif_file_content = NULL
         WHERE id = $1 AND status = 'approved' RETURNING *`,
       [runId, actorId, reason],

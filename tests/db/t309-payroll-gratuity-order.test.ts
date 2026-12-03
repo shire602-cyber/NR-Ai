@@ -65,11 +65,6 @@ describe("T-309 payroll gratuity approval order", () => {
     await calculate(t, jan);
     await calculate(t, feb);
 
-    // Feb first: January is still open.
-    const early = await approve(t, feb);
-    expect(early.status, early.text).toBe(409);
-    expect(early.body.code).toBe("PAYROLL_PRIOR_RUN_OPEN");
-
     const janOk = await approve(t, jan);
     expect(janOk.status, janOk.text).toBe(200);
 
@@ -111,16 +106,102 @@ describe("T-309 payroll gratuity approval order", () => {
   });
 
   it("refuses to approve an earlier month once a later month is approved", async () => {
+    const { gratuityEntitlement } = await import("../../server/services/payroll/calc");
     const t = await setup("T309Later");
-    // February is approved while January has no run (a month with no run does not block).
-    const feb = await createRun(t, 2);
-    await calculate(t, feb);
-    expect((await approve(t, feb)).status).toBe(200);
     const jan = await createRun(t, 1);
+    const feb = await createRun(t, 2);
     await calculate(t, jan);
+    await calculate(t, feb);
+    // A still-calculated January does not block February (an abandoned run must not freeze
+    // payroll); February's catch-up is then the whole entitlement minus the opening provision.
+    expect((await approve(t, feb)).status).toBe(200);
+    const entitlement = gratuityEntitlement({
+      joinDate: new Date("2020-03-01T00:00:00Z"),
+      endDate: new Date("2026-02-28T00:00:00Z"),
+      basicFils: 1_000_000,
+      nationality: "IN",
+    }).totalFils;
+    expect(await gl2036(t)).toBe(entitlement / 100);
+    // January can no longer be approved: that would book its months twice.
     const late = await approve(t, jan);
     expect(late.status, late.text).toBe(409);
     expect(late.body.code).toBe("PAYROLL_LATER_RUN_APPROVED");
+    expect(await gl2036(t)).toBe(entitlement / 100);
+  });
+
+  it("unapproving January after February was calculated makes February stale", async () => {
+    const t = await setup("T309Unapprove");
+    const jan = await createRun(t, 1);
+    const feb = await createRun(t, 2);
+    await calculate(t, jan);
+    expect((await approve(t, jan)).status).toBe(200);
+    await calculate(t, feb);
+    expect((await unapprove(t, jan)).status).toBe(200);
+    const r = await approve(t, feb);
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.code).toBe("PAYROLL_RECALCULATE_REQUIRED");
+  });
+
+  it("a paid later run blocks unapproving and approving an earlier month", async () => {
+    const t = await setup("T309Paid");
+    const jan = await createRun(t, 1);
+    const feb = await createRun(t, 2);
+    await calculate(t, jan);
+    expect((await approve(t, jan)).status).toBe(200);
+    await calculate(t, feb);
+    expect((await approve(t, feb)).status).toBe(200);
+    await h.sql(`UPDATE payroll_runs SET status = 'paid' WHERE id = $1`, [feb]);
+    const r = await unapprove(t, jan);
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.code).toBe("PAYROLL_LATER_RUN_APPROVED");
+  });
+
+  it("a legacy run with no calculated_at must be recalculated", async () => {
+    const t = await setup("T309NullCalc");
+    const jan = await createRun(t, 1);
+    const feb = await createRun(t, 2);
+    await calculate(t, jan);
+    expect((await approve(t, jan)).status).toBe(200);
+    await calculate(t, feb);
+    await h.sql(`UPDATE payroll_runs SET calculated_at = NULL WHERE id = $1`, [feb]);
+    const r = await approve(t, feb);
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.code).toBe("PAYROLL_RECALCULATE_REQUIRED");
+  });
+
+  it("concurrent approve of January and calculate of February never double counts", async () => {
+    // Not a deterministic race: the PGlite pool is 1, so the two requests queue. It pins the
+    // invariant (either February is stale or it was calculated after January's approval) while
+    // the per-company advisory lock (first statement of calculate/approve/unapprove) serialises
+    // them on real Postgres in CI.
+    const { gratuityEntitlement } = await import("../../server/services/payroll/calc");
+    const t = await setup("T309Race");
+    const jan = await createRun(t, 1);
+    const feb = await createRun(t, 2);
+    await calculate(t, jan);
+    await calculate(t, feb);
+    const [a, c] = await Promise.all([
+      approve(t, jan),
+      t.as.post(`/api/payroll-runs/${feb}/calculate`, {}),
+    ]);
+    expect(a.status, a.text).toBe(200);
+    expect(c.status, c.text).toBe(200);
+    // Calculated after (or serialised with) January's approval: approving must either succeed
+    // with the right total or demand a recalculation.
+    let r = await approve(t, feb);
+    if (r.status === 409) {
+      expect(r.body.code).toBe("PAYROLL_RECALCULATE_REQUIRED");
+      await calculate(t, feb);
+      r = await approve(t, feb);
+    }
+    expect(r.status, r.text).toBe(200);
+    const entitlement = gratuityEntitlement({
+      joinDate: new Date("2020-03-01T00:00:00Z"),
+      endDate: new Date("2026-02-28T00:00:00Z"),
+      basicFils: 1_000_000,
+      nationality: "IN",
+    }).totalFils;
+    expect(await gl2036(t)).toBe(entitlement / 100);
   });
 
   it("a reversed January does not block February", async () => {
