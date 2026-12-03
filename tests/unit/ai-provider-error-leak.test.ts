@@ -107,6 +107,9 @@ vi.mock("../../server/storage", () => ({
       { id: "acc-1", code: "5000", type: "expense", nameEn: "Office Supplies", nameAr: null },
     ]),
     getInvoicesByCompanyId: vi.fn(async () => []),
+    getInvoicesForAnomalyScan: vi.fn(async () => []),
+    getReceiptsForAnomalyScan: vi.fn(async () => []),
+    createAnomalyAlertIfNew: vi.fn(async () => undefined),
     getReceiptsByCompanyId: vi.fn(async () => []),
     getJournalEntriesByCompanyId: vi.fn(async () => []),
     getUnreconciledBankTransactions: vi.fn(async () => [

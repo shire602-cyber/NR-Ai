@@ -822,6 +822,7 @@ async function findUnwindBlockers(batch: MigrationBatch): Promise<UnwindBlocker[
     const n = await count(
       `SELECT COUNT(*)::text AS n FROM invoice_payments
         WHERE company_id = $1 AND invoice_id = ANY($2::uuid[]) AND NOT (id = ANY($3::uuid[]))
+          AND invoice_id NOT IN (SELECT id FROM invoices WHERE company_id = $1 AND status = 'void')
           AND (method = '${PAYMENT_REVERSAL_METHOD}' AND reference = ANY($4::text[])) IS NOT TRUE`,
       [companyId, invoiceIds, ownPayments, ownPayments]
     );
@@ -835,24 +836,36 @@ async function findUnwindBlockers(batch: MigrationBatch): Promise<UnwindBlocker[
       [companyId, invoiceIds]
     );
     if (credits > 0) blockers.push({ reason: "invoice_credits", count: credits });
+    // T-331/T-358: voidInvoice refuses an invoice with an e-invoice submission in flight or one the
+    // ASP holds (credit note only); the unwind voids invoices last, so find those here rather than
+    // leave a half-reversed batch. Already-void invoices are skipped (nothing left to void) and
+    // each invoice counts once however many conditions it meets.
+    const live = await pq<{ id: string }>(
+      `SELECT id FROM invoices WHERE company_id = $1 AND id = ANY($2::uuid[]) AND status <> 'void'`,
+      [companyId, invoiceIds]
+    );
     let handoff = 0;
-    for (const id of invoiceIds) {
-      try {
-        await assertNoOutstandingEInvoiceHandoff(companyId, id, db);
-      } catch (err) {
-        if ((err as { code?: string }).code !== "EINVOICE_SUBMISSION_IN_PROGRESS") throw err;
+    for (const { id } of live.rows) {
+      const blocked = async (check: () => Promise<void>, code: string) => {
+        try {
+          await check();
+          return false;
+        } catch (err) {
+          if ((err as { code?: string }).code !== code) throw err;
+          return true;
+        }
+      };
+      if (
+        (await blocked(
+          () => assertNoOutstandingEInvoiceHandoff(companyId, id, db),
+          "EINVOICE_SUBMISSION_IN_PROGRESS"
+        )) ||
+        (await blocked(
+          () => assertNoDeliveredEInvoice(db, companyId, "invoice", id),
+          "EINVOICE_VOID_REQUIRES_CREDIT_NOTE"
+        ))
+      )
         handoff++;
-      }
-    }
-    // T-331: voidInvoice refuses an invoice the ASP holds (credit note only); the unwind voids
-    // invoices last, so find those here rather than leave a half-reversed batch.
-    for (const id of invoiceIds) {
-      try {
-        await assertNoDeliveredEInvoice(db, companyId, "invoice", id);
-      } catch (err) {
-        if ((err as { code?: string }).code !== "EINVOICE_VOID_REQUIRES_CREDIT_NOTE") throw err;
-        handoff++;
-      }
     }
     if (handoff > 0) blockers.push({ reason: "einvoice_handoff", count: handoff });
     const disposals = await count(

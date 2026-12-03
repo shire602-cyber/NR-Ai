@@ -1,6 +1,7 @@
 import type { Request } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../../db";
+import { storage } from "../../storage";
 import { externalPracticesEnabled } from "../firm/link-window";
 import { zUuid } from "../../../shared/validators/primitives";
 import {
@@ -42,7 +43,22 @@ const ALL_CLIENT_ROUTES = new Set([
 
 // These list handlers read client records across the authorized set when no filter is supplied.
 const FILTERED_CLIENT_LISTS = new Set(["firm/tasks", "firm/time-entries"]);
-const ALL_CLIENT_LISTS = new Set(["firm/wip", "firm/service-invoices"]);
+const ALL_CLIENT_LISTS = new Set([
+  "firm/wip",
+  "firm/service-invoices",
+  "firm/health",
+  "firm/health/deadlines",
+  "firm/overview",
+  "firm/bookkeeper-dashboard",
+  "firm/analytics/client-health-summary",
+  "firm/analytics/revenue",
+  "firm/growth-opportunities",
+  "firm/client-links",
+  "firm/pipeline",
+  "firm/pipeline/leads",
+  "firm/email-intake/sources",
+  "firm/staff-requests",
+]);
 
 const ROW_ROUTES = [
   {
@@ -123,7 +139,10 @@ export async function firmMfaTargetCompanies(
   const path = req.path.toLowerCase().split("/").filter(Boolean).join("/");
   const reads = req.method === "GET" || req.method === "HEAD";
   if (preDispatch && reads && /^firm\/clients\/[^/]+\/summary$/.test(path)) return [];
-  const named = /^(?:firm\/clients|firm\/email-intake\/completeness)\/([^/]+)(?:\/|$)/.exec(path);
+  const named =
+    /^(?:firm\/clients|firm\/email-intake\/completeness)\/([^/]+)(?:\/|$)/.exec(path) ??
+    // The message list only; messages/:messageId/task is a row route.
+    (reads ? /^firm\/email-intake\/messages\/([^/]+)$/.exec(path) : null);
   const rowRoute = ROW_ROUTES.find(({ path: pattern }) => pattern.test(path));
   const { companyId, companyIds, items } = (req.body ?? {}) as {
     companyId?: unknown;
@@ -156,7 +175,17 @@ export async function firmMfaTargetCompanies(
   }
   if (named || fromBody) {
     const id = named ? pathId(named[1]) : parsedId(companyId);
-    return id && (await canAccessFirmClient(ctx, id)) ? [id] : [];
+    if (!id) return [];
+    if (await canAccessFirmClient(ctx, id)) return [id];
+    // Only the email-intake handlers authorise with hasCompanyAccess, which also accepts a
+    // direct company_users membership; the MFA policy of that company must apply there. The
+    // firm/clients handlers use canAccessFirmClient only, so a membership (e.g. a grant from
+    // another practice) must not draw an MFA 403 when this practice cannot reach the client.
+    return named &&
+      path.startsWith("firm/email-intake/") &&
+      (await storage.hasCompanyAccess(user.id, id, user.firmRole))
+      ? [id]
+      : [];
   }
 
   if (filteredList && req.query.companyId !== undefined) {

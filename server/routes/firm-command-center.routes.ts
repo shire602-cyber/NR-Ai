@@ -131,7 +131,7 @@ async function requireScopedAlertMfa(req: Request, res: Response, alertId: strin
 }
 
 // Resolve the requested companyIds against the caller's accessible set. On
-// total denial (none accessible) writes a 403 and returns null so callers can
+// total denial (none accessible) writes a 404 CLIENT_NOT_FOUND and returns null so callers can
 // early-return; otherwise returns the allowed/rejected split.
 async function resolveBatchScope(
   req: Request,
@@ -147,8 +147,9 @@ async function resolveBatchScope(
   const accessible = await resolveAccessibleClientIds(userId, firmRole ?? null);
   const { allowedCompanyIds, rejectedCompanyIds } = scopeBatchToAccessible(requested, accessible);
   if (allowedCompanyIds.length === 0) {
-    res.status(403).json({
-      message: "None of the requested companies are accessible",
+    res.status(404).json({
+      message: "Client not found",
+      code: "CLIENT_NOT_FOUND",
       rejectedCompanyIds,
     });
     return null;

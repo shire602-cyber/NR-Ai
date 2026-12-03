@@ -15,6 +15,7 @@ import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { requirePermission } from "../middleware/companyRolePolicy";
 import { actorFromRequest, assertCompanyPermission } from "../services/approval-rules.service";
+import { emailVerificationRefusal } from "../services/security/policy";
 import { createLogger } from "../config/logger";
 import {
   createRecurringInvoiceSchema,
@@ -190,6 +191,15 @@ export function registerRecurringInvoiceRoutes(app: Express) {
       if (body.lines !== undefined) patch.linesJson = canonicalTemplateLines(body.lines);
       const autoSend = patch.autoSend ?? existing.autoSend;
       const sendTo = patch.sendToEmail !== undefined ? patch.sendToEmail : existing.sendToEmail;
+      // T-355: the scheduler emails the stored address, so gate on the effective state, not on
+      // whether this body mentions autoSend.
+      if (autoSend) {
+        const refusal = await emailVerificationRefusal(userOf(req));
+        if (refusal) {
+          res.status(403).json(refusal);
+          return;
+        }
+      }
       if (autoSend && !sendTo) {
         throw new DomainError(
           "VALIDATION_ERROR",
@@ -211,6 +221,13 @@ export function registerRecurringInvoiceRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const existing = await templateForUser(userOf(req), req.params.id);
       await assertCompanyPermission(actorFromRequest(req), existing.companyId, ["ledger.post"]);
+      if (existing.autoSend && !existing.isActive) {
+        const refusal = await emailVerificationRefusal(userOf(req));
+        if (refusal) {
+          res.status(403).json(refusal);
+          return;
+        }
+      }
       const item = await storage.updateRecurringInvoice(existing.id, {
         isActive: !existing.isActive,
       });

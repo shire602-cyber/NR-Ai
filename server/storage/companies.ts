@@ -182,6 +182,22 @@ export class CompanyStorage extends UserStorage {
       : row.companyUser;
   }
 
+  /** In-force owner user ids of a company (T-361 send gate). Empty when it has none. */
+  async getCompanyOwnerUserIds(companyId: string): Promise<string[]> {
+    const rows = await db
+      .select({ userId: companyUsers.userId })
+      .from(companyUsers)
+      .where(
+        and(
+          eq(companyUsers.companyId, companyId),
+          eq(companyUsers.role, "owner"),
+          sql`not ${firmGrantOutOfForce()}`
+        )
+      )
+      .orderBy(companyUsers.userId);
+    return rows.map((r) => r.userId);
+  }
+
   /**
    * Resolve a valid actor user id for a company — used wherever a system /
    * automated action (AI auto-post, scheduled jobs) must satisfy a created_by

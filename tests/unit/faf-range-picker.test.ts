@@ -24,12 +24,12 @@ beforeAll(async () => {
   await loadLocale("ar");
 }, 120_000);
 
-async function mount(from: string, to: string, locale: "en" | "ar") {
+async function mount(from: string, to: string, locale: "en" | "ar", baseCurrency?: string) {
   const node = document.createElement("div");
   const root = createRoot(node);
   useI18n.setState({ locale });
   await act(async () => {
-    root.render(createElement(FtaAuditFileControl, { companyId: "c1", from, to }));
+    root.render(createElement(FtaAuditFileControl, { companyId: "c1", from, to, baseCurrency }));
   });
   return { node, unmount: () => act(async () => root.unmount()) };
 }
@@ -77,4 +77,17 @@ describe("FtaAuditFileControl", () => {
       }
     }
   );
+
+  it("refuses the download for a non-AED base currency and shows the alert (T-408)", async () => {
+    const { node, unmount } = await mount("2024-01-01", "2024-03-31", "en", "usd");
+    try {
+      expect(node.querySelector("a[data-testid=link-fta-audit-file]")).toBeNull();
+      expect(
+        node.querySelector("button[data-testid=link-fta-audit-file]")?.hasAttribute("disabled")
+      ).toBe(true);
+      expect(node.querySelector("[role=alert]")?.textContent).toContain("AED");
+    } finally {
+      await unmount();
+    }
+  });
 });

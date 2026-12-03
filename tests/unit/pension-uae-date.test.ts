@@ -11,6 +11,7 @@ import {
   byTestId,
   click,
   flush,
+  formHarnessCompanyMock,
   formHarnessQueryClientMock,
   pickOption,
   renderPage,
@@ -23,6 +24,7 @@ import { loadLocale } from "../../client/src/lib/i18n";
 import { uaeToday } from "../../shared/uae-date";
 
 vi.mock("../../client/src/lib/queryClient", () => formHarnessQueryClientMock());
+vi.mock("../../client/src/hooks/useDefaultCompany", () => formHarnessCompanyMock());
 
 beforeAll(async () => {
   await loadLocale("en");
