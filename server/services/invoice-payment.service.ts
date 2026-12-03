@@ -1246,6 +1246,38 @@ async function allowanceFilsInTx(tx: LedgerTx, companyId: string, asOf: string):
   return Number(rows[0]?.f ?? 0);
 }
 
+/**
+ * What can be debited from the allowance on `asOf` without any later day's running balance going
+ * negative: min(balance as of `asOf`, lowest running balance on any day >= `asOf`), floored at 0.
+ * A back-dated draw therefore cannot overdraw 1045 from a later write-off's date (T-412).
+ */
+async function allowanceDrawableFilsInTx(
+  tx: LedgerTx,
+  companyId: string,
+  asOf: string
+): Promise<number> {
+  const res = await tx.execute(
+    sql`WITH d AS (
+          SELECT ((je.date + interval '4 hours')::date) AS day,
+                 SUM(ROUND(jl.credit * 100) - ROUND(jl.debit * 100)) AS delta
+            FROM journal_lines jl
+            JOIN journal_entries je ON je.id = jl.entry_id
+            JOIN accounts a ON a.id = jl.account_id
+           WHERE je.company_id = ${companyId} AND je.status = 'posted' AND a.company_id = ${companyId}
+             AND a.code = ${ALLOWANCE_CODE}
+           GROUP BY 1
+        ), r AS (
+          SELECT day, SUM(delta) OVER (ORDER BY day) AS bal FROM d
+        )
+        SELECT LEAST(
+                 COALESCE((SELECT bal FROM r WHERE day <= ${asOf}::date ORDER BY day DESC LIMIT 1), 0),
+                 COALESCE((SELECT MIN(bal) FROM r WHERE day >= ${asOf}::date), 1000000000000)
+               )::text AS f`
+  );
+  const rows = ((res as { rows?: unknown[] }).rows ?? res) as Array<{ f: string }>;
+  return Math.max(0, Number(rows[0]?.f ?? 0));
+}
+
 async function ensureReceivableAccount(companyId: string, code: "5120" | "1045") {
   const found = await storage.getAccountByCode(companyId, code);
   if (found && found.isActive && !found.isArchived) return found;
@@ -1340,11 +1372,11 @@ export async function writeOffInvoice(input: WriteOffInput) {
     // two concurrent write-offs cannot both read and draw the same balance (T-412).
     if (allowanceAcct) {
       await tx.execute(
-        sql`SELECT id FROM accounts WHERE id = ${allowanceAcct.id} AND company_id = ${input.companyId} FOR UPDATE`
+        sql`SELECT id FROM accounts WHERE id = ${allowanceAcct.id} AND company_id = ${input.companyId} FOR NO KEY UPDATE`
       );
     }
     const fromAllowance = allowanceAcct
-      ? Math.min(base, Math.max(0, await allowanceFilsInTx(tx, input.companyId, input.date)))
+      ? Math.min(base, await allowanceDrawableFilsInTx(tx, input.companyId, input.date))
       : 0;
     const writeOffParams = { invoice: invoice.number };
     const [row] = await tx
@@ -1487,6 +1519,19 @@ async function reinstateWriteOffRow(
   }
   let journalEntryId: string | null = null;
   if (writeOff.journalEntryId) {
+    // The reversal re-credits 1045 when the write-off drew on it: take the allowance lock first
+    // (order invoice, allowance, journal) so it cannot deadlock with a write-off (T-412).
+    const drewRes = await tx.execute(
+      sql`SELECT a.id FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
+           WHERE jl.entry_id = ${writeOff.journalEntryId} AND a.company_id = ${input.companyId}
+             AND a.code = ${ALLOWANCE_CODE} LIMIT 1`
+    );
+    const [drew] = ((drewRes as { rows?: unknown[] }).rows ?? drewRes) as Array<{ id: string }>;
+    if (drew) {
+      await tx.execute(
+        sql`SELECT id FROM accounts WHERE id = ${drew.id} AND company_id = ${input.companyId} FOR NO KEY UPDATE`
+      );
+    }
     const { reversal } = await reverseEntry(
       writeOff.journalEntryId,
       {
@@ -1606,10 +1651,15 @@ export async function setDoubtfulDebtAllowance(input: {
   const allowance = await ensureReceivableAccount(input.companyId, ALLOWANCE_CODE);
   return withLedgerTx(async (tx) => {
     await tx.execute(
-      sql`SELECT id FROM accounts WHERE id = ${allowance.id} AND company_id = ${input.companyId} FOR UPDATE`
+      sql`SELECT id FROM accounts WHERE id = ${allowance.id} AND company_id = ${input.companyId} FOR NO KEY UPDATE`
     );
     const current = await allowanceFilsInTx(tx, input.companyId, input.date);
-    const delta = input.targetFils - current;
+    let delta = input.targetFils - current;
+    // A back-dated release cannot take 1045 below zero on any later day.
+    if (delta < 0) {
+      const drawable = await allowanceDrawableFilsInTx(tx, input.companyId, input.date);
+      delta = -Math.min(-delta, drawable);
+    }
     if (delta === 0) {
       throw new DomainError(
         "ALLOWANCE_NO_CHANGE",

@@ -112,4 +112,45 @@ describe("T-412 write-off against the allowance is serialised", () => {
     expect(await allowanceFils(t)).toBeGreaterThanOrEqual(0);
     expect(wo.body.fromAllowance + wo.body.toExpense).toBe(600);
   });
+
+  it("a back-dated write-off cannot overdraw 1045 from a later write-off's date (any backend)", async () => {
+    const t = await tenant("T412Back");
+    const a = await issue(t, 600);
+    const b = await issue(t, 600);
+    expect((await setAllowance(t, 1000)).status).toBe(201);
+    const first = await writeOffAgainstAllowance(t, a.id);
+    expect(first.status, first.text).toBe(201);
+    expect(first.body.fromAllowance).toBe(600);
+    // Dated before the first write-off: 1000 is provided on 02-15, but only 400 survives 03-01.
+    const back = await t.as.post(`/api/companies/${t.company.id}/invoices/${b.id}/write-off`, {
+      date: "2026-02-15",
+      reason: "Insolvency",
+      against: "allowance",
+    });
+    expect(back.status, back.text).toBe(201);
+    expect(back.body.fromAllowance).toBe(400);
+    expect(back.body.toExpense).toBe(200);
+    expect(await allowanceFils(t)).toBe(0);
+  });
+
+  it("a write-off racing a reinstatement of an allowance write-off: no deadlock, 1045 never negative", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    const t = await tenant("T412Reinstate");
+    const a = await issue(t, 600);
+    const b = await issue(t, 600);
+    expect((await setAllowance(t, 1000)).status).toBe(201);
+    const first = await writeOffAgainstAllowance(t, a.id);
+    expect(first.status, first.text).toBe(201);
+    const [wo, re] = await Promise.all([
+      writeOffAgainstAllowance(t, b.id),
+      t.as.post(`/api/companies/${t.company.id}/invoices/${a.id}/write-off/reinstate`, {
+        date: WRITE_OFF_DATE,
+        reason: "Customer paid",
+      }),
+    ]);
+    expect(wo.status, wo.text).toBe(201);
+    expect(re.status, re.text).toBeLessThan(300);
+    expect(wo.body.fromAllowance + wo.body.toExpense).toBe(600);
+    expect(await allowanceFils(t)).toBeGreaterThanOrEqual(0);
+  });
 });
