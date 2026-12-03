@@ -26,6 +26,7 @@ import {
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Money } from "@/components/ui/money";
 import {
@@ -152,6 +153,9 @@ export function AnomalyChecks({ embedded = false }: { embedded?: boolean }) {
     enabled: !!companyId,
   });
 
+  // Server: /anomalies/scan and /anomalies/:id/dismiss have no policy rule, so the default
+  // documents.write applies to both POSTs.
+  const { gate, can } = useCompanyPermission();
   const scanMutation = useMutation({
     mutationFn: () => apiRequest("POST", `/api/companies/${companyId}/anomalies/scan`),
     onSuccess: (scanned: AnomalyResult) => {
@@ -233,8 +237,9 @@ export function AnomalyChecks({ embedded = false }: { embedded?: boolean }) {
   const scanButton = (
     <Button
       variant={embedded ? "outline" : "default"}
-      onClick={() => scanMutation.mutate()}
+      onClick={() => can("documents.write") && scanMutation.mutate()}
       disabled={isFetching}
+      {...gate("documents.write")}
       data-testid="button-run-scan"
     >
       {isFetching ? (
@@ -423,8 +428,9 @@ export function AnomalyChecks({ embedded = false }: { embedded?: boolean }) {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => dismissMutation.mutate(anomaly.id)}
+                      onClick={() => can("documents.write") && dismissMutation.mutate(anomaly.id)}
                       disabled={dismissMutation.isPending}
+                      {...gate("documents.write")}
                       className="shrink-0"
                     >
                       <X className="h-4 w-4 me-1" />

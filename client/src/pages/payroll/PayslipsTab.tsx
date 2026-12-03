@@ -1,6 +1,7 @@
 import { errorHeading } from "@/lib/error-heading";
 import { useContext, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Download, Link2, Mail } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,6 +42,8 @@ interface EmailResult {
 
 export function PayslipsTab({ companyId }: { companyId: string }) {
   const readOnly = useContext(TrialReadOnlyContext);
+  // Emailing payslips and minting a self-service link are payroll-run/item writes: payroll.manage.
+  const { gate } = useCompanyPermission();
   const { tx, locale } = useHr();
   const { toast } = useToast();
   const { data: runs = [] } = useQuery<PayrollRun[]>({
@@ -106,7 +109,11 @@ export function PayslipsTab({ companyId }: { companyId: string }) {
               ))}
             </SelectContent>
           </Select>
-          <Button disabled={readOnly || !runId || email.isPending} onClick={() => email.mutate()}>
+          <Button
+            disabled={readOnly || !runId || email.isPending}
+            onClick={() => email.mutate()}
+            {...gate("payroll.manage")}
+          >
             <Mail className="me-2 h-4 w-4" />
             {tx("hr.emailPayslips")}
           </Button>
@@ -151,6 +158,7 @@ export function PayslipsTab({ companyId }: { companyId: string }) {
                         variant="ghost"
                         aria-label={tx("hr.selfServiceLink")}
                         disabled={readOnly || link.isPending}
+                        {...gate("payroll.manage")}
                         onClick={() => link.mutate(r.id)}
                       >
                         <Link2 className="h-4 w-4" />

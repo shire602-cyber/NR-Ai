@@ -134,6 +134,9 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("*", "api-keys/**", "settings.company"),
   r("MUT", "companies/*/webhooks/**", "settings.company"),
   r("MUT", "webhooks/*/**", "settings.company"),
+  // T-356: delivery history carries full event payloads and the customer endpoint's response body.
+  // T-360: READ (not GET) so HEAD is gated too; a GET spec leaves HEAD on the default reports.read.
+  r("READ", "webhooks/*/deliveries", "settings.company"),
   r("POST", "companies/*/bank-connections/*/import", "documents.write"),
   r("POST", "bank-connections/*/sync", "documents.write"),
   r("MUT", "companies/*/bank-connections/**", "settings.company"),
@@ -166,7 +169,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // metadata), so it is not general reporting data. Same audience as the audit log's finance
   // readers: admins (settings.company), approvers/accountants (documents.approve) and anyone who
   // posts to the ledger. Viewers and employees are refused, matching the denied audit-log API.
-  r("GET", "companies/*/activity-logs", ACTIVITY_READ),
+  r("READ", "companies/*/activity-logs", ACTIVITY_READ),
 
   // STEP5: customer-portal invitations. Anyone who can create documents may invite a customer
   // (the same audience as the portal share link); viewers see the status read-only.
@@ -268,7 +271,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("DELETE", "companies/*/exchange-rates/*", "ledger.post"),
   // T-333: the Google Sheets connector exports the whole GL and imports invoices and expenses (the
   // company id is in the body). Admin-level, like the other integrations.
-  r("MUT", "integrations/google-sheets/**", "settings.company"),
+  r("*", "integrations/google-sheets/**", "settings.company"),
   r("POST", "companies/*/bills/backfill-gl", "ledger.post"),
   r("POST", "companies/*/month-end/generate-closing-entries", "ledger.post"),
   r("POST", "companies/*/vat-workpapers/*/rows/*/post", "ledger.post"),
@@ -447,14 +450,23 @@ export function isPolicyExempt(path: string): boolean {
  */
 export function resolvePermission(method: string, path: string): readonly Permission[] | null {
   if (isPolicyExempt(path) || isSignedProviderCallback(method, path)) return null;
+  const rule = findPolicyRule(method, path);
+  if (rule) return typeof rule.permission === "string" ? [rule.permission] : rule.permission;
+  return READ_METHODS.has(method.toUpperCase()) ? ["reports.read"] : ["documents.write"];
+}
+
+/**
+ * The first POLICY_RULES entry that matches `method path` (path relative to /api), or null when
+ * the request falls to the method default. Exposed for the RBAC fall-through ratchet test; it
+ * does not apply the exempt-path or signed-callback checks (see resolvePermission).
+ */
+export function findPolicyRule(method: string, path: string): PolicyRule | null {
   const m = method.toUpperCase();
   const segs = splitPath(path);
   for (const rule of COMPILED) {
-    if (methodMatches(rule.methods, m) && matchSegments(rule.segs, segs)) {
-      return typeof rule.permission === "string" ? [rule.permission] : rule.permission;
-    }
+    if (methodMatches(rule.methods, m) && matchSegments(rule.segs, segs)) return rule;
   }
-  return READ_METHODS.has(m) ? ["reports.read"] : ["documents.write"];
+  return null;
 }
 
 // ─── Company resolution ──────────────────────────────────────────────────

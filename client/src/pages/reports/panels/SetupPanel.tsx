@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Link } from "wouter";
 import { SiGooglesheets } from "react-icons/si";
 import { T } from "@/components/layout/T";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import {
   productDepthEvidenceCheckpointStatusMeta,
   productDepthStatusMeta,
@@ -24,6 +25,7 @@ import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useCatalogText } from "@/lib/reportCatalogText";
 
 export default function SetupPanel() {
+  const { gate: sheetsGate } = useCompanyPermission();
   const { t } = useTranslation();
   const ct = useCatalogText();
   const {
@@ -959,6 +961,7 @@ export default function SetupPanel() {
                       variant="outline"
                       disabled={isExporting || !selectedCompanyId}
                       onClick={() => handleExportWorkspacePackToSheets(workspace)}
+                      {...sheetsGate("settings.company")}
                       data-testid={`button-export-workspace-pack-sheets-${workspace.persona}`}
                     >
                       <SiGooglesheets className="me-2 h-4 w-4" aria-hidden />

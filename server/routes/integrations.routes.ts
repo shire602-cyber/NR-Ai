@@ -13,6 +13,10 @@ import { claimInvoiceSlot } from "../services/billing/invoice-quota";
 import { storage } from "../storage";
 import * as googleSheets from "../integrations/googleSheets";
 import { sheetIdFromUrl } from "../integrations/sheet-id";
+import {
+  isGoogleSheetsSharedCredentialEnabled,
+  requireGoogleSheetsEnabled,
+} from "../integrations/googleSheetsGate";
 import { loadJournalForSheetsExport } from "../services/sheets-journal-export";
 import type { LedgerTx } from "../ledger/types";
 import { authMiddleware, requireCompanyAccess, requireCustomer } from "../middleware/auth";
@@ -148,6 +152,9 @@ export function registerIntegrationRoutes(app: Express) {
   // Integration Routes
   // =====================================
 
+  // T-338: the connector uses one platform credential, so it is off unless the operator opts in.
+  app.use("/api/integrations/google-sheets", requireGoogleSheetsEnabled);
+
   // Get integration status (R19-09): only integrations with code behind them, each with an
   // honest status. Accounting / POS connectors report `requires_external` until their
   // provider app is registered; their data comes in through the CSV migration import.
@@ -155,10 +162,14 @@ export function registerIntegrationRoutes(app: Express) {
     "/api/integrations/status",
     authMiddleware,
     asyncHandler(async (_req: Request, res: Response) => {
-      const googleSheetsConnected = await googleSheets.isGoogleSheetsConnected();
+      const googleSheetsEnabled = isGoogleSheetsSharedCredentialEnabled();
+      const googleSheetsConnected = googleSheetsEnabled
+        ? await googleSheets.isGoogleSheetsConnected()
+        : false;
       res.json({
         googleSheets: {
           connected: googleSheetsConnected,
+          available: googleSheetsEnabled,
           name: "Google Sheets",
           description: "Export financial data to spreadsheets",
         },
