@@ -15,6 +15,19 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { loadLocale, t, useI18n } from "@/lib/i18n";
 import { StatementDialog } from "@/pages/bank-accounts/StatementDialog";
 
+// The dialog body reads useCompanyPermission (settings.company), which needs an active company; the
+// access query answers [] here (not a real access record), so every permission counts as allowed.
+vi.mock("../../client/src/hooks/useDefaultCompany", () => ({
+  useDefaultCompany: () => ({
+    company: { id: "company-1" },
+    companyId: "company-1",
+    companies: [{ id: "company-1" }],
+    hasNoCompanies: false,
+    isLoading: false,
+    error: null,
+  }),
+}));
+
 // Simulates the Arabic bankStatement catalog chunk failing to load; everything else is real.
 vi.mock("@/locales/ar/bankStatement.json", () => {
   throw new Error("catalog chunk failed");
