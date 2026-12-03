@@ -576,6 +576,15 @@ function gateRelativePath(path: string): string {
     .replace(/^\/api(?=\/|$)/, "");
 }
 
+/**
+ * The request path the gates match on: mount point plus pathname, no query string. Never
+ * `req.originalUrl`: for an absolute-form request line (`GET http://host/api/x`) Express still
+ * routes by pathname but `originalUrl` holds the whole URL, so no gate pattern would match.
+ */
+export function gatePath(req: Pick<Request, "baseUrl" | "path">): string {
+  return `${req.baseUrl || ""}${req.path}`;
+}
+
 function apiSegments(path: string): string[] {
   return gateRelativePath(path).split("/").filter(Boolean);
 }
@@ -722,7 +731,7 @@ function gateCompany(req: Request): Promise<string | null> {
   const memo = memoOf(req);
   memo.company ??= (async () => {
     const { resolveRequestCompany } = await import("./companyRolePolicy");
-    const rel = gateRelativePath(req.originalUrl || req.path);
+    const rel = gateRelativePath(gatePath(req));
     return (
       (await resolveRequestCompany(req, rel)) ??
       (await resolveGroupCompany(rel.split("/").filter(Boolean)))
@@ -866,7 +875,7 @@ export async function planFeaturePolicy(
 ): Promise<void> {
   try {
     if (!billingEnforced()) return next();
-    const fullPath = req.originalUrl || req.path;
+    const fullPath = gatePath(req);
     if (req.method !== "OPTIONS" && !einvoicePackageAllows(fullPath, req.method)) {
       const owner = await gateCompany(req);
       if (owner) {
@@ -936,7 +945,7 @@ export async function usageLimitPolicy(
   next: NextFunction
 ): Promise<void> {
   try {
-    const rule = matchGateRule(USAGE_LIMIT_RULES, req.method, req.originalUrl || req.path, req);
+    const rule = matchGateRule(USAGE_LIMIT_RULES, req.method, gatePath(req), req);
     if (!rule?.metric) return next();
     const companyId = await gateCompany(req);
     if (!companyId) return next();
@@ -1007,7 +1016,7 @@ export async function storageLimitPolicy(
 ): Promise<void> {
   try {
     if (!costCapsEnforced()) return next();
-    const rule = matchGateRule(STORAGE_LIMIT_RULES, req.method, req.originalUrl || req.path, req);
+    const rule = matchGateRule(STORAGE_LIMIT_RULES, req.method, gatePath(req), req);
     if (!rule) return next();
     const companyId = await gateCompany(req);
     if (!companyId) return next();
