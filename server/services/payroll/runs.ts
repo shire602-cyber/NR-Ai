@@ -918,8 +918,8 @@ async function assertGratuityOrderOnApprove(tx: LedgerTx, run: PayrollRunRow): P
     `SELECT pr.id FROM payroll_runs pr, payroll_runs cur
       WHERE cur.id = $2 AND pr.company_id = $1 AND pr.id <> cur.id
         AND (pr.period_year * 12 + pr.period_month) < $3
-        AND (cur.calculated_at IS NULL OR pr.approved_at > cur.calculated_at
-             OR pr.reversed_at > cur.calculated_at)
+        AND (cur.calculated_at IS NULL OR pr.approved_at >= cur.calculated_at
+             OR pr.reversed_at >= cur.calculated_at)
       LIMIT 1`,
     [run.company_id, run.id, periodIndex],
     tx

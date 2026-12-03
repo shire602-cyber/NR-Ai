@@ -154,6 +154,18 @@ describe("T-309 payroll gratuity approval order", () => {
     const r = await unapprove(t, jan);
     expect(r.status, r.text).toBe(409);
     expect(r.body.code).toBe("PAYROLL_LATER_RUN_APPROVED");
+
+    // Approving an earlier, not yet approved month is refused while the later run is paid.
+    const t2 = await setup("T309PaidApprove");
+    const jan2 = await createRun(t2, 1);
+    const feb2 = await createRun(t2, 2);
+    await calculate(t2, jan2);
+    await calculate(t2, feb2);
+    expect((await approve(t2, feb2)).status).toBe(200);
+    await h.sql(`UPDATE payroll_runs SET status = 'paid' WHERE id = $1`, [feb2]);
+    const r2 = await approve(t2, jan2);
+    expect(r2.status, r2.text).toBe(409);
+    expect(r2.body.code).toBe("PAYROLL_LATER_RUN_APPROVED");
   });
 
   it("a legacy run with no calculated_at must be recalculated", async () => {
