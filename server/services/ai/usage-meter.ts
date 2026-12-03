@@ -24,6 +24,7 @@ import {
   isRedactionEnabled,
   placeholderTailLength,
   redactMessages,
+  restoreDeep,
 } from "./redact";
 
 const log = createLogger("ai-usage");
@@ -575,18 +576,20 @@ export function clearPromptCache(): void {
   promptCache.clear();
 }
 
+function stableStringify(value: unknown): string {
+  return JSON.stringify(value, (_k, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+    }
+    return v;
+  });
+}
+
+/** Hash every request param except `stream`, so any param that changes the answer changes the key. */
 function cacheKey(ctx: AiContext, params: Record<string, unknown>): string {
+  const { stream: _stream, ...rest } = params;
   return createHash("sha256")
-    .update(
-      JSON.stringify({
-        c: ctx.companyId ?? null,
-        m: params.model,
-        msgs: params.messages,
-        t: params.temperature ?? null,
-        rf: params.response_format ?? null,
-        mt: params.max_tokens ?? null,
-      })
-    )
+    .update(stableStringify({ c: ctx.companyId ?? null, p: rest }))
     .digest("hex");
 }
 
@@ -663,9 +666,17 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     await recordAiUsage(ctx, "openai", model, { inputTokens, outputTokens });
 
     // Deep copy before restore so the cache never holds restored PII from another prompt.
-    const cached = key ? structuredClone(response) : null;
-    if (redactor && response?.choices) restoreChoices(response, redactor);
+    let cached: ChatCompletion | null = null;
     if (key) {
+      try {
+        cached = structuredClone(response);
+      } catch (err) {
+        // Already metered; a non-cloneable response just skips caching.
+        log.debug({ err: (err as Error).message }, "AI response not cacheable");
+      }
+    }
+    if (redactor && response?.choices) restoreChoices(response, redactor);
+    if (key && cached) {
       if (promptCache.size >= CACHE_MAX) {
         const oldest = promptCache.keys().next().value;
         if (oldest) promptCache.delete(oldest);
@@ -687,9 +698,8 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
 
 function restoreChoices(response: ChatCompletion, redactor: ReturnType<typeof createRedactor>) {
   for (const choice of response.choices) {
-    if (typeof choice?.message?.content === "string") {
-      choice.message.content = redactor.restore(choice.message.content);
-    }
+    // content, tool_calls[].function.arguments, function_call.arguments and refusal.
+    if (choice?.message) choice.message = restoreDeep(choice.message, redactor);
   }
 }
 
