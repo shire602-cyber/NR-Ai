@@ -27,6 +27,8 @@ import {
 import { recoverableShare } from "../tax/vat-boxes";
 import { SUPPLY_TYPES } from "../../shared/validators/primitives";
 import { documentCurrency, loadBaseCurrency, withLedgerTx } from "../ledger";
+import { ledgerQueryable } from "../ledger/tx";
+import { bankCurrencyOf } from "./fx/bank-currency";
 import type { LedgerTx } from "../ledger/types";
 import { has, resolve } from "../platform/service-registry";
 import type { FxGetRate } from "./fx";
@@ -235,6 +237,21 @@ export async function planReceiptJournal(
     tx
   );
   const { receiptCurrency, baseCurrency } = quoted;
+  // T-392: a bank account holds one currency, and the payment leg is tagged in the receipt's.
+  // A bank in any other currency would drift from its statement, so refuse it (cash has no bank row).
+  const bankCur = await bankCurrencyOf(
+    receipt.companyId,
+    payment.id,
+    ledgerQueryable(tx as unknown as LedgerTx)
+  );
+  if (bankCur && bankCur.toUpperCase() !== receiptCurrency.toUpperCase()) {
+    throw new DomainError(
+      "PAYMENT_ACCOUNT_CURRENCY_MISMATCH",
+      422,
+      { accountId: payment.id, bankCurrency: bankCur, receiptCurrency },
+      `This receipt is in ${receiptCurrency}; pay it from a ${receiptCurrency} bank account or cash`
+    );
+  }
   const isForeign = receiptCurrency !== baseCurrency;
   const fxRate = quoted.rate!;
   const fxSource =
