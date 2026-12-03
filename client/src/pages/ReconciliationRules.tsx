@@ -48,6 +48,7 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
+import { serverErrorCopy } from "@/lib/validation-messages";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
@@ -83,7 +84,7 @@ interface AutoMatchResult {
   pendingReview: number;
   totalUnreconciled: number;
   rulesEvaluated: number;
-  errors: Array<{ bankTransactionId: string | null; message: string }>;
+  errors: Array<{ bankTransactionId: string | null; message: string; code?: string }>;
 }
 
 interface RuleSuggestion {
@@ -293,14 +294,19 @@ export function ReconciliationRulesPanel() {
       queryClient.invalidateQueries({
         queryKey: ["/api/companies", selectedCompanyId, "bank-statements"],
       });
+      // T-416: the run stops at its work budget; say so in the user's language.
+      const budgetHit = result.errors?.some((e) => e.code === "RULE_RUN_BUDGET_EXCEEDED");
+      const summary = formatMessage(t["banking.rules.ranResult"], {
+        posted: result.posted,
+        review: result.pendingReview,
+        total: result.totalUnreconciled,
+        errors: result.errors?.length ?? 0,
+      });
       toast({
         title: t["banking.rules.ranTitle"],
-        description: formatMessage(t["banking.rules.ranResult"], {
-          posted: result.posted,
-          review: result.pendingReview,
-          total: result.totalUnreconciled,
-          errors: result.errors?.length ?? 0,
-        }),
+        description: budgetHit
+          ? `${summary} ${serverErrorCopy(locale, "RULE_RUN_BUDGET_EXCEEDED") ?? ""}`.trim()
+          : summary,
       });
     },
     onError: (error: Error) => {

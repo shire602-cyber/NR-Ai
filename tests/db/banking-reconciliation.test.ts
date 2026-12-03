@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
 import { bankStatementCopy, statementRecognized } from "../../shared/bank-statement-copy";
 
@@ -1695,6 +1695,48 @@ describe("W3-C banking: rules", () => {
     const skipped = errs.filter((e) => e.code === "RULE_REGEX_NOT_ALLOWED");
     expect(skipped).toHaveLength(1);
     expect(skipped[0].bankTransactionId).toBeNull();
+  });
+
+  it("[T-416] a rule run stops at the step budget with ONE rule-level error and yields to the event loop", async () => {
+    const t = await vatTenant();
+    const ba = await bankAccount(t);
+    const expense = await accountByCode(t, "5000");
+    const rows: Row[] = [];
+    for (let i = 0; i < 120; i++) rows.push(["2026-10-01", `NOMATCH LINE ${i}`, "", "-10.00"]);
+    await importCsv(t, ba.id, rows);
+    const rule = await t.as.post(`${base(t)}/reconciliation-rules`, {
+      name: "heavy",
+      matchType: "regex",
+      matchValue: "(?:\\w+\\s?)+zzz$",
+      accountId: expense.id,
+      vatTreatment: "none",
+    });
+    expect(rule.status, rule.text).toBe(201);
+    const { runReconciliationRules, RULE_RUN_YIELD_EVERY_LINES } =
+      await import("../../server/services/bank-reconciliation.service");
+
+    // Budget by STEP COUNT: each test costs a few hundred steps, so 2,000 stops the run early.
+    const small = await runReconciliationRules({
+      companyId: t.company.id,
+      actorId: t.user.id,
+      stepBudget: 2000,
+    });
+    const budgetErrors = small.errors.filter((e) => e.code === "RULE_RUN_BUDGET_EXCEEDED");
+    expect(budgetErrors).toHaveLength(1);
+    expect(budgetErrors[0].bankTransactionId).toBeNull();
+    expect(small.matched).toBe(0);
+
+    // A normal budget completes with no budget error and yields every
+    // RULE_RUN_YIELD_EVERY_LINES lines: 120 lines -> at least 2 setImmediate yields.
+    expect(120).toBeGreaterThan(RULE_RUN_YIELD_EVERY_LINES * 2);
+    const spy = vi.spyOn(globalThis, "setImmediate");
+    try {
+      const full = await runReconciliationRules({ companyId: t.company.id, actorId: t.user.id });
+      expect(full.errors.filter((e) => e.code === "RULE_RUN_BUDGET_EXCEEDED")).toHaveLength(0);
+      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 

@@ -670,6 +670,7 @@
   "serverErrors.ROUTE_NOT_FOUND": "هذه الصفحة أو العملية غير موجودة.",
   "serverErrors.RULE_ACCOUNT_IS_BANK": "اختر حسابًا مقابلًا وليس حسابًا بنكيًا.",
   "serverErrors.RULE_ACCOUNT_REQUIRED": "تحتاج القاعدة النشطة إلى حساب في الدليل.",
+  "serverErrors.RULE_RUN_BUDGET_EXCEEDED": "توقف تشغيل القواعد مبكرًا: تم بلوغ حد المعالجة المسموح لتشغيل واحد. بسّط قواعد التعبير النمطي أو أعد التشغيل بعد مطابقة بعض البنود.",
   "serverErrors.SAME_ACCOUNT_ENTRY": "اختر حسابًا غير الحساب البنكي نفسه.",
   "serverErrors.SAME_ACTOR_APPROVAL": "لا يمكن لمن أعدّ هذا العنصر أن يعتمده أيضًا.",
   "serverErrors.SAME_CURRENCY": "يجب أن تختلف العملة الأساسية عن العملة المستهدفة.",

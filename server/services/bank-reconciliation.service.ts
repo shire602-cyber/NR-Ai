@@ -2110,10 +2110,28 @@ export function ruleInvalidReason(rule: Pick<RuleLike, "matchType" | "matchValue
   return c.ok ? null : c.reason;
 }
 
+/**
+ * T-416: work budget for one rule run (or one suggestion pass). Each regex test costs at most
+ * (length + 1) x states NFA steps (T-399) and runs synchronously, so a run that sums `lastSteps()`
+ * and stops at the budget bounds the time the event loop can be held. 10M steps is roughly
+ * 0.5 s of matching on the worst accepted pattern; a normal rule (about 10 states, 100-char
+ * description) costs ~1,000 steps, so 10,000 line x rule regex tests still fit.
+ */
+export const RULE_RUN_STEP_BUDGET = 10_000_000;
+/** Yield to the event loop after this many lines so other tenants' requests are served. */
+export const RULE_RUN_YIELD_EVERY_LINES = 50;
+
+export interface RuleStepMeter {
+  steps: number;
+}
+
+const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
 export function ruleMatches(
   rule: RuleLike,
   txn: { description: string; reference: string | null; amount: number },
-  compiled?: CompiledRule
+  compiled?: CompiledRule,
+  meter?: RuleStepMeter
 ): boolean {
   const dir = rule.direction ?? "any";
   if (dir === "inflow" && !(Number(txn.amount) > 0)) return false;
@@ -2135,7 +2153,10 @@ export function ruleMatches(
     case "regex": {
       // Never hand a user pattern to V8: matching is the linear-time NFA (T-399).
       const c = compiled ?? compileRuleMatcher(rule);
-      return c.ok ? c.test(value.slice(0, 2000)) : false;
+      if (!c.ok) return false;
+      const hit = c.test(value.slice(0, 2000));
+      if (meter) meter.steps += c.lastSteps();
+      return hit;
     }
     default:
       return false;
@@ -2162,8 +2183,12 @@ export async function runReconciliationRules(input: {
   companyId: string;
   actorId: string;
   req?: Request;
+  /** Test seam: override RULE_RUN_STEP_BUDGET. */
+  stepBudget?: number;
 }): Promise<RuleRunResult> {
   const { companyId, actorId } = input;
+  const budget = input.stepBudget ?? RULE_RUN_STEP_BUDGET;
+  const meter: RuleStepMeter = { steps: 0 };
   const rules: ReconciliationRule[] = (
     await db
       .select()
@@ -2212,8 +2237,32 @@ export async function runReconciliationRules(input: {
     }
     runnable.push(r);
   }
+  let lineNo = 0;
   for (const txn of lines) {
-    const rule = runnable.find((r) => ruleMatches(r, txn, usable.get(r.id)));
+    if (lineNo++ % RULE_RUN_YIELD_EVERY_LINES === 0 && lineNo > 1) await yieldToEventLoop();
+    let rule: ReconciliationRule | undefined;
+    if (meter.steps <= budget) {
+      for (const r of runnable) {
+        if (ruleMatches(r, txn, usable.get(r.id), meter)) {
+          rule = r;
+          break;
+        }
+        if (meter.steps > budget) break;
+      }
+    }
+    if (!rule && meter.steps > budget) {
+      out.errors.push({
+        bankTransactionId: null,
+        ruleId: runnable[0]?.id ?? "",
+        code: "RULE_RUN_BUDGET_EXCEEDED",
+        message: "Rule run stopped: the regex work budget for one run was exceeded",
+      });
+      log.warn(
+        { companyId, steps: meter.steps, budget },
+        "Reconciliation rule run budget exceeded"
+      );
+      break;
+    }
     if (!rule) continue;
     try {
       const r = await applyMatch({
@@ -2292,7 +2341,12 @@ export interface RuleSuggestion {
 }
 
 /** Payee memory: payees coded to the same account at least twice and not covered by a rule. */
-export async function suggestRulesFromHistory(companyId: string): Promise<RuleSuggestion[]> {
+export async function suggestRulesFromHistory(
+  companyId: string,
+  opts: { stepBudget?: number } = {}
+): Promise<RuleSuggestion[]> {
+  const budget = opts.stepBudget ?? RULE_RUN_STEP_BUDGET;
+  const meter: RuleStepMeter = { steps: 0 };
   const { rows } = await pool.query(
     `SELECT bt.description, bt.amount::text AS amount, m.account_id, a.code, a.name_en
        FROM bank_transaction_matches m
@@ -2329,22 +2383,32 @@ export async function suggestRulesFromHistory(companyId: string): Promise<RuleSu
     g.occurrences++;
     groups.set(id, g);
   }
-  return [...groups.values()]
-    .filter((g) => g.occurrences >= 2)
-    .filter(
-      (g) =>
-        !rules.some(
-          (r) =>
-            r.matchField === "description" &&
-            ruleMatches(r, {
-              description: g.matchValue,
-              reference: null,
-              amount: g.direction === "inflow" ? 1 : -1,
-            })
+  const uncovered: RuleSuggestion[] = [];
+  let n = 0;
+  for (const g of groups.values()) {
+    if (g.occurrences < 2) continue;
+    if (n++ % RULE_RUN_YIELD_EVERY_LINES === 0 && n > 1) await yieldToEventLoop();
+    if (meter.steps > budget) {
+      log.warn({ companyId, steps: meter.steps, budget }, "Rule suggestion budget exceeded");
+      break;
+    }
+    const covered = rules.some(
+      (r) =>
+        r.matchField === "description" &&
+        ruleMatches(
+          r,
+          {
+            description: g.matchValue,
+            reference: null,
+            amount: g.direction === "inflow" ? 1 : -1,
+          },
+          undefined,
+          meter
         )
-    )
-    .sort((a, b) => b.occurrences - a.occurrences)
-    .slice(0, 25);
+    );
+    if (!covered) uncovered.push(g);
+  }
+  return uncovered.sort((a, b) => b.occurrences - a.occurrences).slice(0, 25);
 }
 
 // ─── Transactions: edit / exclude / delete / import history (R06-22) ────────
