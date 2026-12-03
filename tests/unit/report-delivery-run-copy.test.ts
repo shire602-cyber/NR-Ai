@@ -53,6 +53,14 @@ describe("report delivery run copy", () => {
     expect(localizeReportDeliveryText("Something unknown", ar)).toBe("Something unknown");
   });
 
+  it("localises the unverified-email blocked run message (T-361)", () => {
+    const msg = renderServerCopy("reportDelivery.run.emailUnverified");
+    expect(msg).toContain("verify the account email");
+    const out = localizeReportDeliveryText(msg, ar);
+    expect(out).toMatch(ARABIC);
+    expect(out).not.toContain("verify the account");
+  });
+
   it("the server no longer hand-writes these sentences", () => {
     const delivery = readFileSync(
       join(process.cwd(), "server/services/report-render/delivery.ts"),

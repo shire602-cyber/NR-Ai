@@ -166,6 +166,7 @@ export type MissingKey =
   | "noEntries"
   | "vatNotSetUp"
   | "vatIncomplete"
+  | "ctNotAed"
   | "noOpenInvoices"
   | "noOpenBills"
   | "noBankAccounts"
@@ -176,6 +177,7 @@ export const MISSING_LINKS: Record<MissingKey, string> = {
   noEntries: "/journal",
   vatNotSetUp: "/settings/company",
   vatIncomplete: "/vat-filing",
+  ctNotAed: "/corporate-tax",
   noOpenInvoices: "/invoices",
   noOpenBills: "/bill-pay",
   noBankAccounts: "/bank-accounts",
@@ -382,8 +384,17 @@ export async function buildAssistantFacts(
   const tasks: Array<Promise<void>> = [];
   const guard = (topic: AskTopic, run: () => Promise<void>) =>
     tasks.push(
-      run().catch(() => {
+      run().catch((err: unknown) => {
         if (topic === "vat") miss("vatIncomplete", "The VAT return could not be computed");
+        if (
+          topic === "corporate_tax" &&
+          (err as { code?: string } | null)?.code === "CT_FUNCTIONAL_CURRENCY_NOT_AED"
+        ) {
+          miss(
+            "ctNotAed",
+            "Corporate tax is not available for a company whose base currency is not AED"
+          );
+        }
       })
     );
 

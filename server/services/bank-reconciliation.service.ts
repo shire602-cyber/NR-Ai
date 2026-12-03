@@ -698,6 +698,8 @@ export async function buildEntryLines(
 
   // Bank side (base currency; foreign amounts kept for a foreign-currency account).
   let bankBase = absForeign;
+  // Rate used to convert the bank leg; also converts the fee (bank-currency fils) below.
+  let bankRateText: string | null = null;
   const bankLine: PostJournalLineInput = {
     accountId: bank.glAccountId,
     description: desc,
@@ -722,6 +724,7 @@ export async function buildEntryLines(
       tx ? { tx } : undefined
     );
     bankBase = mulRate(absForeign, r.rateText);
+    bankRateText = r.rateText;
     bankLine.foreignCurrency = bank.currency;
     bankLine.exchangeRate = r.rateText;
     if (inflow) bankLine.foreignDebit = fromFils(absForeign);
@@ -731,7 +734,17 @@ export async function buildEntryLines(
   else bankLine.creditFils = bankBase;
 
   const lines: PostJournalLineInput[] = [bankLine];
-  const fee = opts.bankFeeFils ?? 0;
+  // T-373: on a foreign-currency bank line the fee is entered in the bank (line) currency, so it
+  // is converted with the same rate as the bank leg; `fee` below is always base-currency fils.
+  const feeInLineCurrency = opts.bankFeeFils ?? 0;
+  if (bankRateText !== null && !inflow && feeInLineCurrency >= absForeign)
+    throw new DomainError(
+      "BANK_FEE_TOO_LARGE",
+      422,
+      undefined,
+      "The bank fee must be less than the amount"
+    );
+  const fee = bankRateText !== null ? mulRate(feeInLineCurrency, bankRateText) : feeInLineCurrency;
   if (fee > 0) {
     const feeAccountId = opts.bankFeeAccountId ?? (await accountIdByCode(companyId, "5110", tx));
     if (!feeAccountId)
@@ -886,6 +899,31 @@ async function assertMatchable(txn: BankTransaction): Promise<void> {
       undefined,
       "Restore the line before matching it"
     );
+}
+
+/**
+ * T-374: a bank line is in the bank account's currency, and the statement amount is what the
+ * payment/receipt is recorded for. Following the cashLegFor contract (server/services/fx/
+ * bank-currency.ts): a base-currency bank takes the base amount and a bank in the document's own
+ * currency takes it as-is; a THIRD currency (e.g. a EUR line against a USD invoice) cannot be
+ * recorded from the statement amount alone, so it is refused before anything is posted.
+ */
+function assertBankCurrencyMatchesDocument(
+  bank: ResolvedBank,
+  docCurrency: string | null | undefined,
+  documentType: string
+): void {
+  const base = (bank.baseCurrency || "AED").toUpperCase();
+  const bankCur = (bank.currency || base).toUpperCase();
+  const doc = (docCurrency || base).toUpperCase();
+  if (bankCur === base || bankCur === doc) return;
+  throw new DomainError(
+    "BANK_MATCH_CURRENCY_MISMATCH",
+    409,
+    { bankCurrency: bankCur, documentCurrency: doc, documentType },
+    `This ${bankCur} bank line cannot be matched to a ${doc} ${documentType}. Match it to a ` +
+      `${bankCur} or ${base} document, or use a ${doc} or ${base} bank account.`
+  );
 }
 
 /**
@@ -1063,6 +1101,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
           );
         const inv = await storage.getInvoice(a.id, companyId);
         if (!inv) throw notFound("INVOICE_NOT_FOUND", "Invoice not found");
+        assertBankCurrencyMatchesDocument(bank, inv.currency, "invoice");
       } else {
         if (inflow)
           throw new DomainError(
@@ -1072,10 +1111,11 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
             "A bill can only match money paid out"
           );
         const { rows } = await pool.query(
-          `SELECT id FROM vendor_bills WHERE id = $1 AND company_id = $2`,
+          `SELECT id, currency FROM vendor_bills WHERE id = $1 AND company_id = $2`,
           [a.id, companyId]
         );
         if (!rows[0]) throw notFound("BILL_NOT_FOUND", "Bill not found");
+        assertBankCurrencyMatchesDocument(bank, rows[0].currency, "bill");
       }
     }
     return applyPaymentAllocations(input, txn, bank, allocs, groupId, idem);
@@ -1116,6 +1156,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         undefined,
         "Post the receipt before matching it"
       );
+    assertBankCurrencyMatchesDocument(bank, receipt.currency, "receipt");
     await assertCashSideEntry(
       companyId,
       receipt.journalEntryId,

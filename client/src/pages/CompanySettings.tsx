@@ -566,7 +566,7 @@ export default function CompanySettings() {
                       <div className="w-16 h-16 rounded border overflow-hidden flex-shrink-0 bg-muted">
                         <img
                           src={logoPreview}
-                          alt="Logo preview"
+                          alt={tr["pages.companyLogoPreview"]}
                           className="w-full h-full object-contain"
                         />
                       </div>

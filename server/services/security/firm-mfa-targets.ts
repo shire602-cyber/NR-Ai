@@ -214,9 +214,15 @@ export async function firmMfaTargetCompanies(
     const id = named ? pathId(named[1]) : parsedId(companyId);
     if (!id) return [];
     if (await canAccessFirmClient(ctx, id)) return [id];
-    // Handlers such as email-intake authorise with hasCompanyAccess, which also accepts a
-    // direct company_users membership; the MFA policy of that company must apply as well.
-    return named && (await storage.hasCompanyAccess(user.id, id, user.firmRole)) ? [id] : [];
+    // Only the email-intake handlers authorise with hasCompanyAccess, which also accepts a
+    // direct company_users membership; the MFA policy of that company must apply there. The
+    // firm/clients handlers use canAccessFirmClient only, so a membership (e.g. a grant from
+    // another practice) must not draw an MFA 403 when this practice cannot reach the client.
+    return named &&
+      path.startsWith("firm/email-intake/") &&
+      (await storage.hasCompanyAccess(user.id, id, user.firmRole))
+      ? [id]
+      : [];
   }
 
   if (filteredList && req.query.companyId !== undefined) {

@@ -13,6 +13,7 @@ export function complianceComparisonMetrics({
   comparisonPreviousVat,
   consolidatedMetricSource,
   corporateTaxEstimate,
+  corporateTaxNotAed,
   currentAveragePayrollRunValue,
   currentConsolidatedMargin,
   currentDepreciationEstimate,
@@ -84,6 +85,7 @@ export function complianceComparisonMetrics({
   | "comparisonPreviousVat"
   | "consolidatedMetricSource"
   | "corporateTaxEstimate"
+  | "corporateTaxNotAed"
   | "currentAveragePayrollRunValue"
   | "currentConsolidatedMargin"
   | "currentDepreciationEstimate"
@@ -730,7 +732,10 @@ export function complianceComparisonMetrics({
     }),
   ].filter(
     // Withheld (mixed-currency) fallback totals: drop the four total-based consolidated rows.
-    (metric) => !consolidatedMetricSource.withheld || !withheldConsolidatedMetricIds.has(metric.id)
+    (metric) =>
+      (!consolidatedMetricSource.withheld || !withheldConsolidatedMetricIds.has(metric.id)) &&
+      // T-406: a non-AED base has no corporate tax figure; omit the row rather than show AED 0.
+      !(corporateTaxNotAed && metric.id === "corporate-tax-payable")
   );
 }
 

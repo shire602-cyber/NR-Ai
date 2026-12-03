@@ -265,6 +265,7 @@
   "forms.serverErrors.NOT_FOUND": "تعذّر العثور على العنصر المطلوب.",
   "forms.serverErrors.INVALID_ID": "العنصر المحدد غير صالح.",
   "forms.serverErrors.TIER_LOCKED": "هذه الميزة غير متاحة في باقتك الحالية.",
+  "forms.serverErrors.FEATURE_DISABLED": "هذه الميزة غير متاحة في هذه النسخة من النظام.",
   "forms.serverErrors.AI_QUOTA_EXCEEDED": "تم بلوغ حد استخدام الذكاء الاصطناعي.",
   "forms.serverErrors.USAGE_LIMIT_REACHED": "تم بلوغ حد باقتك.",
   "forms.serverErrors.RATE_LIMITED": "عدد الطلبات كبير جدًا. انتظر قليلًا ثم حاول مرة أخرى.",
