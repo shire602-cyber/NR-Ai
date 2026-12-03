@@ -106,6 +106,12 @@ export const VERIFIED_EMAIL_RULES: readonly PathRule[] = [
   rule("POST", "invoices/*/einvoice/confirm-environment"),
   rule("POST", "credit-notes/*/issue"),
   rule("POST", "companies/*/invoices/*/send-email"),
+  // T-355: every other route that emails a caller-supplied address in the company's name.
+  rule("POST", "quotes/*/send-email"),
+  rule("POST", "companies/*/invoices/*/send-reminder"),
+  rule("POST", "purchase-orders/*/send"),
+  rule("POST", "companies/*/customer-statements/*/email"),
+  rule("POST", "companies/*/einvoicing/approver-links"),
   // STEP5: inviting a customer to the portal sends email in the company's name.
   rule("POST", "companies/*/customer-contacts/*/portal-invitations"),
   rule("POST", "companies/*/portal-invitations/bulk"),
