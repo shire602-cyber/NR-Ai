@@ -178,6 +178,38 @@ describe("T-355 customer-email routes require a verified email address", () => {
     expect(patched.status, patched.text).toBe(200);
   });
 
+  it("a restricted user cannot redirect or re-enable an existing autoSend template", async () => {
+    const { t, recurring } = await fixture();
+    await h.sql(`UPDATE users SET email_verified = true, email_verified_at = now() WHERE id = $1`, [
+      t.user.id,
+    ]);
+    const created = await recurring.create(true);
+    expect(created.status, created.text).toBe(200);
+    const id = created.body.id as string;
+    await h.sql(`UPDATE users SET email_verified = false, email_verified_at = NULL WHERE id = $1`, [
+      t.user.id,
+    ]);
+
+    // No autoSend key in the body: the stored autoSend is what the scheduler acts on.
+    const patched = await t.as.patch(`/api/recurring-invoices/${id}`, {
+      sendToEmail: "attacker@example.test",
+    });
+    expect(patched.status, patched.text).toBe(403);
+    expect(patched.body.code).toBe("EMAIL_VERIFICATION_REQUIRED");
+    const row = await h.sql(`SELECT send_to_email FROM recurring_invoices WHERE id = $1`, [id]);
+    expect(row[0].send_to_email).toBe("rec@example.test");
+
+    // Toggle off is allowed; toggling back on is refused while unverified.
+    const off = await t.as.patch(`/api/recurring-invoices/${id}/toggle`, {});
+    expect(off.status, off.text).toBe(200);
+    expect(off.body.isActive).toBe(false);
+    const on = await t.as.patch(`/api/recurring-invoices/${id}/toggle`, {});
+    expect(on.status, on.text).toBe(403);
+    expect(on.body.code).toBe("EMAIL_VERIFICATION_REQUIRED");
+    const after = await h.sql(`SELECT is_active FROM recurring_invoices WHERE id = $1`, [id]);
+    expect(after[0].is_active).toBe(false);
+  });
+
   it("once the email is verified the same routes pass the gate", async () => {
     const { t, calls, gateOnly, recurring } = await fixture();
     await h.sql(`UPDATE users SET email_verified = true, email_verified_at = now() WHERE id = $1`, [
@@ -193,6 +225,8 @@ describe("T-355 customer-email routes require a verified email address", () => {
     for (const [name, call] of Object.entries(gateOnly)) {
       const r = await call();
       expect(r.body?.code, `${name}: ${r.text}`).not.toBe("EMAIL_VERIFICATION_REQUIRED");
+      // Not "route not found": the request reached its handler.
+      expect(r.body?.code, `${name}: ${r.text}`).not.toBe("ROUTE_NOT_FOUND");
     }
     for (const r of [await recurring.create(true), await recurring.patch(true)]) {
       expect(r.status, r.text).toBe(200);

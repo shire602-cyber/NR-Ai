@@ -91,7 +91,7 @@ export const STEP_UP_RULES: readonly PathRule[] = [
   rule("PUT", "companies/*/security/policy"),
 ];
 
-/** A recurring-invoice template that will email each generated invoice. */
+/** A recurring-invoice create that will email each generated invoice (PATCH is gated in the handler on the effective state). */
 const autoSendRequested = (req: Request) =>
   (req.body as { autoSend?: unknown } | undefined)?.autoSend === true;
 
@@ -102,7 +102,11 @@ const ISSUE_STATUSES = new Set(["sent", "issued", "approved"]);
  *
  * This is a path list: a new route that emails a caller-supplied address needs a rule here.
  * Scheduler-driven sends (the hourly dunning job and scheduled report delivery) are not covered
- * by it; that is a known gap, ticketed separately.
+ * by it; that is a known gap, ticketed separately (T-361). That includes recurring autoSend
+ * invoice generation by the scheduler.
+ *
+ * Recurring-invoice PATCH and toggle are not listed: the handlers gate on the template's effective
+ * autoSend (body merged over the stored row) through `emailVerificationRefusal`.
  */
 export const VERIFIED_EMAIL_RULES: readonly PathRule[] = [
   rule("POST", "companies/*/team/invite"),
@@ -130,7 +134,6 @@ export const VERIFIED_EMAIL_RULES: readonly PathRule[] = [
   rule("POST", "companies/*/report-delivery/subscriptions/*/queue"),
   rule("POST", "companies/*/report-delivery/runs/*/retry"),
   rule("POST", "companies/*/recurring-invoices", autoSendRequested),
-  rule("PATCH", "recurring-invoices/*", autoSendRequested),
   rule("POST", "payroll-runs/*/payslips/email"),
   rule("POST", "companies/*/reminders/run"),
 ];
@@ -266,6 +269,27 @@ export function emailVerificationState(
   };
 }
 
+/** The 403 body for a restricted (unverified, past grace) account. */
+export function emailVerificationRequiredBody(state: EmailVerificationState) {
+  return {
+    message:
+      "Verify your email address to issue documents or invite people. We sent you a link; you can request a new one in Security settings.",
+    code: "EMAIL_VERIFICATION_REQUIRED",
+    details: { graceEndsAt: state.graceEndsAt, resendUrl: "/api/auth/verify-email/resend" },
+  };
+}
+
+/** The refusal body when this user is restricted, else null. For handlers that gate on stored state. */
+export async function emailVerificationRefusal(userId: string) {
+  const sec = await loadUserSecurity(userId);
+  if (!sec) return null;
+  const state = emailVerificationState({
+    emailVerified: sec.email_verified,
+    createdAt: sec.created_at,
+  });
+  return state.restricted ? emailVerificationRequiredBody(state) : null;
+}
+
 // ─── Step-up ───────────────────────────────────────────────────────────────
 
 /** MFA verification time (epoch ms) carried by the request's access token, if any. */
@@ -354,12 +378,7 @@ export async function securityPolicyMiddleware(
         createdAt: sec.created_at,
       });
       if (state.restricted) {
-        res.status(403).json({
-          message:
-            "Verify your email address to issue documents or invite people. We sent you a link; you can request a new one in Security settings.",
-          code: "EMAIL_VERIFICATION_REQUIRED",
-          details: { graceEndsAt: state.graceEndsAt, resendUrl: "/api/auth/verify-email/resend" },
-        });
+        res.status(403).json(emailVerificationRequiredBody(state));
         return;
       }
     }
