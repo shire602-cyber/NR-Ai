@@ -120,6 +120,7 @@ export function useReportsPage() {
     visibleReportDecisionShortcuts,
   } = workspaceSummaryState;
   const {
+    selectedCompany,
     comparisonRanges,
     comparisonCurrentLabel,
     comparisonPreviousLabel,
@@ -448,6 +449,7 @@ export function useReportsPage() {
     salesLoading,
     salesProductServiceLoading,
     saveReportDeliverySubscriptionSettings,
+    selectedCompany,
     selectedCompanyId,
     setActiveTab,
     setDateRange,

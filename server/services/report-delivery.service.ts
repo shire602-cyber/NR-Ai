@@ -414,11 +414,24 @@ export function buildReportDeliveryHandoffReview(input: {
   plan: ReportDeliveryPlan;
   latestRun?: Pick<
     CompanyReportDeliveryRun,
-    "id" | "status" | "readinessStatus" | "errorMessage" | "readyReportCount" | "reportCount"
+    | "id"
+    | "status"
+    | "readinessStatus"
+    | "errorMessage"
+    | "readyReportCount"
+    | "reportCount"
+    | "blockedReason"
   > | null;
 }): ReportDeliveryHandoffReview | null {
   const { plan, latestRun } = input;
-  if (latestRun?.status === "failed" || latestRun?.status === "blocked") {
+  // T-361: a run held back only because the sender's email is unverified is not a delivery gap.
+  // Nothing needs acknowledging; the next window sends once the owner verifies.
+  const awaitingVerification =
+    latestRun?.status === "blocked" && latestRun.blockedReason === "email_unverified";
+  if (
+    !awaitingVerification &&
+    (latestRun?.status === "failed" || latestRun?.status === "blocked")
+  ) {
     return {
       gap: "delivery-gaps",
       message: renderServerCopy("reportDelivery.handoff.title"),

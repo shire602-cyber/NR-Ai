@@ -207,6 +207,7 @@ import { MobileNav } from "@/components/MobileNav";
 import { NotificationBell } from "@/components/NotificationBell";
 import { OfflineIndicator } from "@/components/OfflineIndicator";
 import { RouteGuard } from "@/components/layout/RouteGuard";
+import { PilotRouteGate } from "@/components/layout/PilotRouteGate";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { ActiveCompanyProvider, useActiveCompany } from "@/components/ActiveCompanyProvider";
 import { RTLProvider } from "@/components/RTLProvider";
@@ -572,17 +573,19 @@ function Router() {
     return (
       <PortalRoute>
         <PortalLayout>
-          <Suspense fallback={<PageLoader variant="dashboard" />}>
-            <Switch>
-              <Route path="/client-portal/dashboard" component={PortalDashboard} />
-              <Route path="/client-portal/invoices" component={PortalInvoices} />
-              <Route path="/client-portal/documents" component={PortalDocuments} />
-              <Route path="/client-portal/statements" component={PortalStatements} />
-              <Route path="/client-portal/messages" component={PortalMessages} />
-              <Route path="/client-portal/account" component={PortalAccount} />
-              <Route component={NotFound} />
-            </Switch>
-          </Suspense>
+          <PilotRouteGate>
+            <Suspense fallback={<PageLoader variant="dashboard" />}>
+              <Switch>
+                <Route path="/client-portal/dashboard" component={PortalDashboard} />
+                <Route path="/client-portal/invoices" component={PortalInvoices} />
+                <Route path="/client-portal/documents" component={PortalDocuments} />
+                <Route path="/client-portal/statements" component={PortalStatements} />
+                <Route path="/client-portal/messages" component={PortalMessages} />
+                <Route path="/client-portal/account" component={PortalAccount} />
+                <Route component={NotFound} />
+              </Switch>
+            </Suspense>
+          </PilotRouteGate>
         </PortalLayout>
       </PortalRoute>
     );

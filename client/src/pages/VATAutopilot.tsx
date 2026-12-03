@@ -827,6 +827,13 @@ export function VatPeriodsPanel() {
             <DialogDescription>
               <T k="compliance.autopilotAdjustHint" />
             </DialogDescription>
+            <Link
+              href="/vat-filing?tab=returns"
+              className="text-sm underline"
+              data-testid="link-vat-return-adjustments"
+            >
+              {t["compliance.periodsOpenReturn"]}
+            </Link>
           </DialogHeader>
           <div className="space-y-3">
             <div>

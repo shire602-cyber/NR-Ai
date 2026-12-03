@@ -827,6 +827,7 @@
   "components.srv.evidence.close.detail.fxMany": "تم ترحيل {count} قيود إعادة تقييم",
   "components.srv.evidence.close.detail.fxRun": "{count} حساب/حسابات تحتفظ بأرصدة بعملات أجنبية؛ شغّل إعادة التقييم",
   "components.srv.reportDelivery.run.emailNotSetUp": "لم يُعدّ البريد الإلكتروني بعد، لذلك لم يُرسل شيء. أُنشئت الحزمة ويمكن تنزيلها.",
+  "components.srv.reportDelivery.run.emailUnverified": "لم يتم إرسال التقرير: يجب تأكيد البريد الإلكتروني لمالك الحساب أولًا.",
   "components.srv.reportDelivery.run.noRecipients": "لا يوجد عنوان بريد إلكتروني للمستلم: أضف عناوين في إعداد المستلمين للاشتراك أو امنح أحد أعضاء الفريق الدور المناسب.",
   "components.srv.reportDelivery.run.failed": "فشل إرسال التقرير: {reason}",
   "components.srv.reportDelivery.run.recipientsFailed": "تعذّر تحديد المستلمين: {reason}",
