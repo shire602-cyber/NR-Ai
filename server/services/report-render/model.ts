@@ -19,6 +19,9 @@ export interface Bilingual {
   ar: string;
 }
 
+/** Numeric column keys that hold whole-day counts, not money (PDF prints 12, XLSX formats "0"). */
+export const INTEGER_KEYS: ReadonlySet<string> = new Set(["days"]);
+
 export interface RenderColumn {
   key: string;
   header: Bilingual;
