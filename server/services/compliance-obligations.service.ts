@@ -191,6 +191,8 @@ interface ReturnStateRow {
   period_end: string;
   status: string;
   fta_reference_number?: string | null;
+  /** CT only: some non-void row for this period is filed/paid/amended. */
+  period_filed?: boolean;
 }
 
 async function vatReturnStates(companyId: string): Promise<Map<string, ReturnStateRow>> {
@@ -225,7 +227,13 @@ async function ctReturnStates(companyId: string): Promise<Map<string, ReturnStat
     [companyId]
   );
   const out = new Map<string, ReturnStateRow>();
-  for (const row of r.rows as ReturnStateRow[]) out.set(row.period_end, row);
+  // The latest row (highest amendment_number) stays the related entity, but a draft amendment
+  // must not undo the original filing: the period is filed if ANY non-void row is filed, paid or
+  // amended (cf. effectiveVatFilingStatus for VAT).
+  for (const row of r.rows as ReturnStateRow[]) {
+    const filed = isFiledCt(row.status) || out.get(row.period_end)?.period_filed === true;
+    out.set(row.period_end, { ...row, period_filed: filed });
+  }
   return out;
 }
 
@@ -390,9 +398,13 @@ export async function buildObligationSpecs(
       periodStart: p.periodStart,
       periodEnd: p.periodEnd,
       legalSource: "FDL 47/2022 Art. 53(1) (9 months after the tax period)",
-      completed: state ? isFiledCt(state.status) : false,
+      completed: state ? state.period_filed === true : false,
       relatedEntityId: state?.id ?? null,
-      detail: state ? `Return status: ${state.status}` : "No corporate tax return prepared yet",
+      detail: state
+        ? state.period_filed && !isFiledCt(state.status)
+          ? `Return status: filed; amendment in progress (${state.status})`
+          : `Return status: ${state.status}`
+        : "No corporate tax return prepared yet",
     });
   }
 
