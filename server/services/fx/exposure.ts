@@ -108,13 +108,29 @@ export async function computeFxExposure(
   const rateType: ExchangeRateType = opts.rateType ?? "closing";
   const end = isoToDate(addDaysIso(asOfIso, 1));
   // The one settlement rule (D5c): payments, credit notes and applied credits up to asOf.
-  // asOfIso is validated above as YYYY-MM-DD, so it is safe as a literal.
-  const asOfSql = { asOf: `'${asOfIso}'::date` };
+  // The settlement.ts fragments are plain strings; the tenant and date enter as tokens that
+  // bound() swaps for bound parameters, so no value is ever spliced into the SQL text.
+  const TOKEN_CO = "__MUH_COMPANY_ID__";
+  const TOKEN_ASOF = "__MUH_AS_OF__";
+  const asOfSql = { asOf: TOKEN_ASOF };
+  const bound = (fragment: string) =>
+    sql.join(
+      fragment
+        .split(new RegExp(`(${TOKEN_CO}|${TOKEN_ASOF})`))
+        .map((part) =>
+          part === TOKEN_CO
+            ? sql`${companyId}`
+            : part === TOKEN_ASOF
+              ? sql`${asOfIso}::date`
+              : sql.raw(part)
+        ),
+      sql.raw("")
+    );
 
   const invoiceRows = rowsOf(
     await tx.execute(sql`
       SELECT i.id, i.number, i.customer_name, i.currency, i.total, i.exchange_rate,
-             ${sql.raw(receivableSettledSql("i", asOfSql))} AS paid
+             ${bound(receivableSettledSql("i", asOfSql))} AS paid
         FROM invoices i
        WHERE i.company_id = ${companyId}
          AND UPPER(i.currency) <> ${base}
@@ -130,7 +146,7 @@ export async function computeFxExposure(
   const billRows = rowsOf(
     await tx.execute(sql`
       SELECT b.id, b.bill_number, b.vendor_name, b.currency, b.total_amount, b.exchange_rate,
-             ${sql.raw(payableSettledSql("b", asOfSql))} AS paid
+             ${bound(payableSettledSql("b", asOfSql))} AS paid
         FROM vendor_bills b
        WHERE b.company_id = ${companyId}
          AND UPPER(COALESCE(b.currency, ${base})) <> ${base}
@@ -143,12 +159,12 @@ export async function computeFxExposure(
   );
 
   // Unapplied remainder (document currency) of foreign vendor debit notes, from the settlement.ts
-  // fragment the A/P aging card uses. companyId is escaped as a literal for the raw fragment.
+  // fragment the A/P aging card uses.
   const debitNoteRows = rowsOf(
     await tx.execute(sql`
       SELECT vn.id, vn.debit_note_number, vn.vendor_name, vn.currency, vn.exchange_rate,
              ${sql.raw(UNAPPLIED_DEBIT_NOTE_SQL)} AS unapplied
-        ${sql.raw(unappliedDebitNotesFromSql(`'${companyId.replace(/'/g, "''")}'`, asOfSql))}
+        ${bound(unappliedDebitNotesFromSql(TOKEN_CO, asOfSql))}
          AND UPPER(vn.currency) <> ${base}
        ORDER BY vn.note_date, vn.id`)
   );
