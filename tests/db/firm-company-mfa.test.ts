@@ -333,6 +333,49 @@ describe("Company MFA on firm client actions", () => {
     expect(open.body.snapshot.companyId).toBe(openId);
   });
 
+  it("requires MFA for firm dashboards and inbound email reads over the accessible clients (T-393)", async () => {
+    const { owner, protectedId, openId, setCompanyMfaPolicy } = await createMfaClients("T393");
+    const actor = await h.createTenant({ name: "MFA T393 Firm Admin", firmRole: "firm_admin" });
+    await assignClient(owner, actor, protectedId);
+    await setCompanyMfaPolicy(protectedId, "all", owner.user.id);
+    const listPaths = [
+      "/api/firm/health",
+      "/api/firm/health/deadlines",
+      "/api/firm/overview",
+      "/api/firm/bookkeeper-dashboard",
+      "/api/firm/analytics/client-health-summary",
+      "/api/firm/analytics/revenue",
+      "/api/firm/growth-opportunities",
+    ];
+    const protectedPaths = [...listPaths, `/api/firm/email-intake/messages/${protectedId}`];
+    const gated = await Promise.all(protectedPaths.map((path) => actor.as.get(path)));
+    expect(gated.map(({ status, body }) => [status, body.code, body.details?.companyId])).toEqual(
+      protectedPaths.map(() => [403, "MFA_ENROLLMENT_REQUIRED", protectedId])
+    );
+    const heads = await Promise.all(protectedPaths.map((path) => actor.as.request("HEAD", path)));
+    expect(heads.map(({ status }) => status)).toEqual(protectedPaths.map(() => 403));
+
+    // A client with no policy stays readable for the same user.
+    const other = await h.createTenant({
+      name: "MFA T393 Open Firm Admin",
+      firmRole: "firm_admin",
+    });
+    await assignClient(owner, other, openId);
+    for (const path of [...listPaths, `/api/firm/email-intake/messages/${openId}`]) {
+      const res = await other.as.get(path);
+      expect(res.status, `${path} ${res.text}`).toBe(200);
+    }
+
+    // Once enrolled, the same user reads the protected client.
+    await h.sql("UPDATE users SET mfa_enabled = true WHERE id = $1", [actor.user.id]);
+    const enrolled = await actor.as.get(`/api/firm/email-intake/messages/${protectedId}`);
+    expect(enrolled.status, enrolled.text).toBe(200);
+    for (const path of listPaths) {
+      const res = await actor.as.get(path);
+      expect(res.status, `${path} ${res.text}`).toBe(200);
+    }
+  });
+
   it("refreshes a cached dashboard after assignment loss and scopes its alert counts", async () => {
     const { owner, protectedId, openId, setCompanyMfaPolicy } = await createMfaClients("Cached");
     const actor = await h.createTenant({ name: "MFA Cache Firm Admin", firmRole: "firm_admin" });
