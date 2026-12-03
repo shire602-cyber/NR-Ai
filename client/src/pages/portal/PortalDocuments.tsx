@@ -43,7 +43,23 @@ const CATEGORIES = new Set([
   "other",
 ]);
 
-function fileIcon(mime: string) {
+/** T-291: the safe customer shape of a document (server `portalDocumentDto`). */
+interface PortalDocument {
+  id: string;
+  name: string;
+  nameAr: string | null;
+  category: string;
+  description: string | null;
+  fileName: string;
+  fileSize: number | null;
+  mimeType: string | null;
+  expiryDate: string | null;
+  source: string;
+  createdAt: string;
+  received: boolean;
+}
+
+function fileIcon(mime: string | null) {
   if (mime?.startsWith("image/")) return FileImage;
   if (mime === "application/pdf") return FileText;
   return File;
@@ -65,7 +81,7 @@ export default function PortalDocuments() {
   const [uploading, setUploading] = useState(false);
 
   const documentsQuery = portalQuery("/api/client-portal/documents", supplier);
-  const query = useQuery<any[]>({ ...documentsQuery });
+  const query = useQuery<PortalDocument[]>({ ...documentsQuery });
   const { data: documents, isPaused, isFetching } = query;
   const { error, isLoading, retryPending, retry } = usePortalRetry(documentsQuery.queryKey, query);
 
@@ -158,7 +174,7 @@ export default function PortalDocuments() {
             />
           ) : (
             <ul className="divide-y divide-border">
-              {documents.map((doc: any) => {
+              {documents.map((doc) => {
                 const Icon = fileIcon(doc.mimeType);
                 return (
                   <li key={doc.id} className="flex items-center gap-4 px-5 py-3">
@@ -180,7 +196,7 @@ export default function PortalDocuments() {
                           ]
                         }
                       </StatusBadge>
-                      {doc.uploadedBy && (
+                      {doc.received && (
                         <CheckCircle2
                           className="h-4 w-4 text-success"
                           aria-label={t["portal.doc.received"]}
