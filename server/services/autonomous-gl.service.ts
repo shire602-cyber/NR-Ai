@@ -34,6 +34,13 @@ const log = createLogger("autonomous-gl");
 export const MAX_CLASSIFY_ATTEMPTS = 3;
 /** At most this many failed rows are retried per scan, so one outage cannot fan out a whole backlog. */
 export const MAX_RESCANS_PER_SCAN = 25;
+/**
+ * T-294: at most this many model calls per scan (new lines and rescans together), so one company
+ * with a large import cannot run thousands of sequential calls in one request or scheduler tick.
+ * Rule matches make no model call and are not capped. A line left over has no queue row, so the
+ * next scan picks it up; the scan result reports how many were left as `remaining`.
+ */
+export const MAX_NEW_CLASSIFICATIONS_PER_SCAN = 100;
 
 // =============================================
 // Types
@@ -140,12 +147,18 @@ function createOpenAIClient(companyId: string): OpenAI | null {
  * Scan unreconciled bank transactions and classify them using AI company rules
  * or OpenAI, then store results in the ai_gl_queue.
  */
-export async function scanAndClassifyTransactions(companyId: string): Promise<{
+export async function scanAndClassifyTransactions(
+  companyId: string,
+  options: { maxModelCalls?: number } = {}
+): Promise<{
   scanned: number;
   classified: number;
   ruleMatched: number;
   aiClassified: number;
+  /** Lines the model-call cap left for the next scan (T-294). */
+  remaining: number;
 }> {
+  const maxModelCalls = options.maxModelCalls ?? MAX_NEW_CLASSIFICATIONS_PER_SCAN;
   const openai = createOpenAIClient(companyId);
 
   // 1. Find unreconciled bank transactions that are NOT already in ai_gl_queue
@@ -170,7 +183,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
   const unreconciledTxns: BankTransactionRow[] = _unreconciledResult.rows;
 
   if (unreconciledTxns.length === 0) {
-    return { scanned: 0, classified: 0, ruleMatched: 0, aiClassified: 0 };
+    return { scanned: 0, classified: 0, ruleMatched: 0, aiClassified: 0, remaining: 0 };
   }
 
   // 2. Load company rules and chart of accounts
@@ -210,6 +223,8 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
   let ruleMatched = 0;
   let aiClassified = 0;
   let rescanned = 0;
+  let modelCalls = 0;
+  let remaining = 0;
 
   for (const txn of unreconciledTxns) {
     const descLower = txn.description.toLowerCase();
@@ -287,6 +302,14 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
     // Retry a bounded number of failed rows per scan (the rest wait for the next one).
     if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) continue;
 
+    // T-294: past the cap the line gets no queue row (or keeps its failed one) and waits for the
+    // next scan; rule matches above keep running, so they are never starved.
+    if (modelCalls >= maxModelCalls) {
+      remaining++;
+      continue;
+    }
+    modelCalls++;
+
     try {
       const result = await classifyWithOpenAI(
         openai,
@@ -351,6 +374,7 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
     classified: ruleMatched + aiClassified,
     ruleMatched,
     aiClassified,
+    remaining,
   };
 }
 
@@ -1500,7 +1524,10 @@ export async function getAIGLStats(companyId: string): Promise<{
  */
 export async function scanAndClassifyAllCompanies(): Promise<void> {
   const { rows: companies } = await pool.query(
-    `SELECT DISTINCT company_id FROM bank_transactions WHERE is_reconciled = false`
+    `SELECT DISTINCT bt.company_id
+       FROM bank_transactions bt
+       JOIN companies c ON c.id = bt.company_id
+      WHERE bt.is_reconciled = false AND c.deleted_at IS NULL`
   );
   const companyIds: string[] = companies.map((r) => r.company_id);
   const { runForCompany } = await import("../platform/company-automations");
