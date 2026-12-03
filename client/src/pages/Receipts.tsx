@@ -1683,6 +1683,7 @@ function CompanyReceipts({
   };
 
   const handleExportGoogleSheets = async () => {
+    if (!canPostLedger("settings.company")) return;
     if (!companyId || !canExportReceipts(companyId)) return;
     if (!companyId || !filteredReceipts.length) {
       toast({
@@ -2591,6 +2592,7 @@ function CompanyReceipts({
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={handleExportGoogleSheets}
+                      {...gate("settings.company")}
                       data-testid="menu-export-expenses-sheets"
                     >
                       <SiGooglesheets aria-hidden />

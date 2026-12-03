@@ -1,6 +1,7 @@
 import { errorHeading } from "@/lib/error-heading";
 import { useContext, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { Wallet } from "lucide-react";
@@ -77,6 +78,8 @@ interface Account {
  */
 export function PensionTab({ companyId }: { companyId: string }) {
   const readOnly = useContext(TrialReadOnlyContext);
+  // The server requires payroll.approve to record and reverse a pension payment.
+  const { gate, can } = useCompanyPermission();
   const { tx, locale } = useHr();
   const { toast } = useToast();
   const liabilityKey = [`/api/companies/${companyId}/payroll/pension-liability`];
@@ -110,14 +113,16 @@ export function PensionTab({ companyId }: { companyId: string }) {
     toast({ title: errorHeading(err), description: errorMessage(err), variant: "destructive" });
 
   const pay = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", `/api/companies/${companyId}/payroll/pension-payments`, {
+    mutationFn: () => {
+      if (!can("payroll.approve")) return Promise.reject(new Error("forbidden"));
+      return apiRequest("POST", `/api/companies/${companyId}/payroll/pension-payments`, {
         fund: paying!.fund,
         amount,
         paymentDate: date,
         paymentAccountId: account,
         reference: reference || undefined,
-      }),
+      });
+    },
     onSuccess: () => {
       refresh();
       setPaying(null);
@@ -127,10 +132,16 @@ export function PensionTab({ companyId }: { companyId: string }) {
   });
 
   const reverse = useMutation({
-    mutationFn: (id: string) =>
-      apiRequest("POST", `/api/companies/${companyId}/payroll/pension-payments/${id}/reverse`, {
-        reason: tx("hr.pension.reverseReason"),
-      }),
+    mutationFn: (id: string) => {
+      if (!can("payroll.approve")) return Promise.reject(new Error("forbidden"));
+      return apiRequest(
+        "POST",
+        `/api/companies/${companyId}/payroll/pension-payments/${id}/reverse`,
+        {
+          reason: tx("hr.pension.reverseReason"),
+        }
+      );
+    },
     onSuccess: () => {
       refresh();
       toast({ title: tx("hr.pension.reversed") });
@@ -186,6 +197,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
                         size="sm"
                         variant="outline"
                         disabled={readOnly || !(Number(f.outstanding) > 0)}
+                        {...gate("payroll.approve")}
                         onClick={() => {
                           setPaying(f);
                           setAmount(f.outstanding);
@@ -234,6 +246,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
                           size="sm"
                           variant="ghost"
                           disabled={readOnly || reverse.isPending}
+                          {...gate("payroll.approve")}
                           onClick={() => reverse.mutate(p.id)}
                         >
                           {tx("hr.pension.reverse")}
@@ -262,7 +275,7 @@ export function PensionTab({ companyId }: { companyId: string }) {
             className="space-y-6"
             onSubmit={(e) => {
               e.preventDefault();
-              if (!account || !amount || pay.isPending) return;
+              if (!account || !amount || pay.isPending || !can("payroll.approve")) return;
               pay.mutate();
             }}
           >
@@ -304,7 +317,11 @@ export function PensionTab({ companyId }: { companyId: string }) {
               <Button type="button" variant="outline" onClick={() => setPaying(null)}>
                 {tx("hr.cancel")}
               </Button>
-              <Button type="submit" disabled={readOnly || !account || !amount || pay.isPending}>
+              <Button
+                type="submit"
+                disabled={readOnly || !account || !amount || pay.isPending}
+                {...gate("payroll.approve")}
+              >
                 {tx("hr.pension.pay")}
               </Button>
             </FormActions>
