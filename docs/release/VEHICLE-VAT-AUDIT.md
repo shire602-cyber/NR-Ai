@@ -19,10 +19,14 @@ DATABASE_URL=postgres://... npx tsx scripts/ops/vehicle-vat-audit.ts [--company 
 
 ## What it lists
 
-- Bills with `recoverable_vat_base` below the document VAT (base currency) whose lines (or bill
-  category) matched the old pattern but not the personal-use rule.
-- Receipts whose `receipt_vat_treatments` carry the label "Motor vehicle for personal use: input
-  VAT blocked (Art. 53)" on a line that matches the same test.
+- Bills with `recoverable_vat_base` below the document VAT (base currency, using the bill
+  exchange rate only when the bill currency differs from the company base currency) whose posted
+  journal debit lines (non-VAT accounts of the bill's current, unreversed journal; this is the
+  account posting actually resolved) or bill category matched the old pattern but not the
+  personal-use rule. A bill below full recovery with no readable journal is listed under
+  `unclassifiable` for hand review; it is never dropped.
+- Posted receipts whose `receipt_vat_treatments` carry the label "Motor vehicle for personal use:
+  input VAT blocked (Art. 53)" on any line (not only the first) that matches the same test.
 - Components covered by an explicit company recovery rule are skipped (the company rule governed).
 
 Each row: document id, number, counterparty, date, month period, VAT blocked (stored figures,
@@ -35,3 +39,12 @@ part of the blocked VAT is wrong).
 Fiscal-year hard closes are not checked. After #663 merges, switch the classifier in
 `scripts/ops/vehicle-vat-classify.ts` to import `isPersonalUseVehicle` from
 `server/tax/vat-recovery.ts`.
+
+## Caveats
+
+- The SQL has only been run against the PGlite test harness (`tests/db/t352-vehicle-vat-audit.test.ts`),
+  never against production data. The first run must be on a restored copy or a replica.
+- Classification uses today's account names, bill category and company recovery rules, not the ones
+  in force at posting time. A renamed account or a rule added later can hide or add a row.
+- The summary on stderr prints totals per company in that company's base currency; amounts in
+  different base currencies are never added together.
