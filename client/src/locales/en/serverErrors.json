@@ -235,6 +235,7 @@
   "serverErrors.EINVOICE_CANCEL_FAILED": "The e-invoice could not be cancelled. The service provider may not support cancellation.",
   "serverErrors.EINVOICE_CAPABILITY_UNSUPPORTED": "The service provider does not support this e-invoice action.",
   "serverErrors.EINVOICE_CREDIT_NOTE_REQUIRED": "This e-invoice can only be corrected with a credit note.",
+  "serverErrors.EINVOICE_RESUBMIT_REQUIRED": "The e-invoicing provider has this invoice. Refresh its status, then correct and re-submit it instead of cancelling.",
   "serverErrors.EINVOICE_CORRECTION_REVISION_UNVERIFIED": "The provider document ID does not confirm which corrected version was accepted.",
   "serverErrors.EINVOICE_INVALID_TRANSITION": "An accepted or cleared e-invoice cannot be cancelled. Issue a credit note instead.",
   "serverErrors.EINVOICE_LEGAL_ENTITY_DELINKED": "This company is no longer linked to the e-invoicing provider. Connect it again.",

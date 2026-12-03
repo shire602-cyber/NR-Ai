@@ -9,7 +9,8 @@ import {
   EINVOICE_NOT_REQUIRED_MESSAGE,
   isB2cCashSale,
 } from "./einvoice/applicability";
-import type { Invoice, InvoiceLine, Company } from "../../shared/schema";
+import type { Invoice, InvoiceLine, Company, EInvoiceDocument } from "../../shared/schema";
+import { cancelRefusal } from "./einvoice/store";
 import { filsToNumber } from "../../shared/money";
 import {
   computeEInvoiceAmounts,
@@ -474,30 +475,16 @@ export async function refreshEInvoiceStatus(args: {
 
 export async function cancelEInvoice(args: {
   invoice: Invoice;
+  /** The e-invoice document row, for its provider id and in-progress state. */
+  document?: EInvoiceDocument | null;
+  legacyRecovery?: boolean;
   provider: EInvoiceProvider;
   reason: string;
 }): Promise<{ ok: true; update: EInvoiceUpdate; document: EInvoiceDocumentUpdate } | SubmitErr> {
-  const { invoice, provider, reason } = args;
+  const { invoice, provider, reason, document, legacyRecovery } = args;
   const current = (invoice.einvoiceStatus as string) || "not_generated";
-  if (current === "cleared" || current === "accepted") {
-    return {
-      ok: false,
-      status: 409,
-      code: "EINVOICE_CREDIT_NOTE_REQUIRED",
-      message: "An accepted or cleared e-invoice cannot be cancelled; issue a credit note.",
-    };
-  }
-  // T-358: a provider message id proves the ASP may hold the document, whatever status we mapped
-  // since (cancelled or failed with an id can still be delivered). Only a submitted document is
-  // cancelled at the provider; any other state with an id needs a credit note, not a local cancel.
-  if (invoice.einvoiceProviderMessageId && current !== "submitted") {
-    return {
-      ok: false,
-      status: 409,
-      code: "EINVOICE_CREDIT_NOTE_REQUIRED",
-      message: "This e-invoice has already reached the service provider; issue a credit note.",
-    };
-  }
+  const refusal = cancelRefusal(invoice, document, legacyRecovery);
+  if (refusal) return { ok: false, ...refusal };
   if (!canTransitionEInvoice(current, "cancelled")) {
     return {
       ok: false,
@@ -506,7 +493,8 @@ export async function cancelEInvoice(args: {
       message: `An e-invoice that is ${current} cannot be cancelled.`,
     };
   }
-  if (current === "submitted" && invoice.einvoiceProviderMessageId) {
+  const providerMessageId = invoice.einvoiceProviderMessageId ?? document?.providerMessageId;
+  if (current === "submitted" && providerMessageId) {
     if (!provider.capabilities.cancel) {
       return {
         ok: false,
@@ -515,7 +503,7 @@ export async function cancelEInvoice(args: {
         message: "The configured service provider does not support cancellation.",
       };
     }
-    const r = await provider.cancel(invoice.einvoiceProviderMessageId, reason);
+    const r = await provider.cancel(providerMessageId, reason);
     if (r.status !== "cancelled") {
       return {
         ok: false,

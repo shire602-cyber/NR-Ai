@@ -822,6 +822,7 @@ async function findUnwindBlockers(batch: MigrationBatch): Promise<UnwindBlocker[
     const n = await count(
       `SELECT COUNT(*)::text AS n FROM invoice_payments
         WHERE company_id = $1 AND invoice_id = ANY($2::uuid[]) AND NOT (id = ANY($3::uuid[]))
+          AND invoice_id NOT IN (SELECT id FROM invoices WHERE company_id = $1 AND status = 'void')
           AND (method = '${PAYMENT_REVERSAL_METHOD}' AND reference = ANY($4::text[])) IS NOT TRUE`,
       [companyId, invoiceIds, ownPayments, ownPayments]
     );

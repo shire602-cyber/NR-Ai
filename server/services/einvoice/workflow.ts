@@ -69,7 +69,7 @@ import {
 import { PEPPOL_SCHEME_UAE_TIN } from "./pint-ae-codes";
 import {
   archiveEInvoiceXml,
-  aspMayHoldUncancellable,
+  cancelRefusal,
   recordedReportingRequired,
   documentSubmissionMetadata,
   documentSubmissionSnapshot,
@@ -1584,30 +1584,13 @@ export async function cancelAndPersist(args: {
     if (!invoice)
       return { ok: false as const, status: 404, code: "NOT_FOUND", message: "Invoice not found." };
     const current = await getEInvoiceDocument(invoice.companyId, invoice.id, tx);
-    if (
-      isQueuedEInvoiceDocument(current) ||
-      current?.submitClaimedAt ||
-      current?.nextRetryAt ||
-      current?.deliveryStatus === "needs_link" ||
-      needsLegacySubmissionRecovery(invoice, current) ||
-      (current?.status === "failed" && current.providerMessageId)
-    ) {
-      return {
-        ok: false as const,
-        status: 409,
-        code: "EINVOICE_SUBMISSION_IN_PROGRESS",
-        message: "This document is still being checked or submitted by the e-invoice worker.",
-      };
-    }
-    if (aspMayHoldUncancellable(invoice, current)) {
-      return {
-        ok: false as const,
-        status: 409,
-        code: "EINVOICE_CREDIT_NOTE_REQUIRED",
-        message: "This e-invoice has already reached the service provider; issue a credit note.",
-      };
-    }
-    const result = await cancelEInvoice({ ...args, invoice });
+    const refusal = cancelRefusal(
+      invoice,
+      current,
+      needsLegacySubmissionRecovery(invoice, current)
+    );
+    if (refusal) return { ok: false as const, ...refusal };
+    const result = await cancelEInvoice({ ...args, invoice, document: current });
     if (!result.ok) return result;
     await updateInvoiceInTransaction(tx, invoice, result.update);
     const doc = await applyTracks(
