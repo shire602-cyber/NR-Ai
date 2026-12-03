@@ -108,13 +108,28 @@ export function zScore(
 /** receipts.date is a timestamp; compare on the UAE calendar date. */
 const RECEIPT_DATE_SQL = `((date + interval '4 hours')::date)`;
 
+/**
+ * Base-currency (AED) comparison for foreign-currency rows (T-401). A row in the company's base
+ * currency uses its own amount. A foreign row uses `base_currency_amount` and is excluded when
+ * that is 0 or (receipts) its `exchange_rate_source` is NULL: unresolved FX is never read as 0.
+ * Callers alias `receipts r` / `invoices i` and join `companies c`.
+ */
+const RECEIPT_SAME_CCY = `UPPER(COALESCE(r.currency, c.base_currency)) = UPPER(c.base_currency)`;
+const RECEIPT_BASE_AMT = `(CASE WHEN ${RECEIPT_SAME_CCY} THEN r.amount ELSE r.base_currency_amount END)`;
+const RECEIPT_USABLE = `(${RECEIPT_SAME_CCY} OR (r.base_currency_amount > 0 AND r.exchange_rate_source IS NOT NULL))`;
+const INVOICE_SAME_CCY = `UPPER(i.currency) = UPPER(c.base_currency)`;
+const INVOICE_BASE_AMT = `(CASE WHEN ${INVOICE_SAME_CCY} THEN i.total ELSE i.base_currency_amount END)`;
+const INVOICE_USABLE = `(${INVOICE_SAME_CCY} OR i.base_currency_amount > 0)`;
+
 async function duplicateAmounts(companyId: string, out: Anomaly[], q: Queryable) {
   const receipts = await q.query(
-    `SELECT ${RECEIPT_DATE_SQL}::text AS d, amount, COUNT(*)::int AS n, (array_agg(id ORDER BY created_at))[1] AS first_id,
-            string_agg(COALESCE(merchant, 'Unknown'), ', ') AS merchants
-       FROM receipts
-      WHERE company_id = $1 AND amount >= $2 AND date IS NOT NULL
-      GROUP BY ${RECEIPT_DATE_SQL}, amount HAVING COUNT(*) > 1`,
+    `SELECT ((r.date + interval '4 hours')::date)::text AS d, MIN(${RECEIPT_BASE_AMT}) AS amount,
+            COUNT(*)::int AS n, (array_agg(r.id ORDER BY r.created_at))[1] AS first_id,
+            string_agg(COALESCE(r.merchant, 'Unknown'), ', ') AS merchants
+       FROM receipts r JOIN companies c ON c.id = r.company_id
+      WHERE r.company_id = $1 AND ${RECEIPT_BASE_AMT} >= $2 AND r.date IS NOT NULL AND ${RECEIPT_USABLE}
+      GROUP BY ((r.date + interval '4 hours')::date), UPPER(COALESCE(r.currency, c.base_currency)), r.amount
+     HAVING COUNT(*) > 1`,
     [companyId, THRESHOLDS.MIN_DUPLICATE_AMOUNT]
   );
   for (const r of receipts.rows) {
@@ -137,12 +152,14 @@ async function duplicateAmounts(companyId: string, out: Anomaly[], q: Queryable)
     });
   }
   const invoices = await q.query(
-    `SELECT ((date + interval '4 hours')::date)::text AS d, total, COUNT(*)::int AS n,
-            (array_agg(id ORDER BY created_at))[1] AS first_id,
-            string_agg(customer_name, ', ') AS customers
-       FROM invoices
-      WHERE company_id = $1 AND total >= $2 AND status NOT IN ('void', 'cancelled', 'draft')
-      GROUP BY 1, total HAVING COUNT(*) > 1`,
+    `SELECT ((i.date + interval '4 hours')::date)::text AS d, MIN(${INVOICE_BASE_AMT}) AS total,
+            COUNT(*)::int AS n, (array_agg(i.id ORDER BY i.created_at))[1] AS first_id,
+            string_agg(i.customer_name, ', ') AS customers
+       FROM invoices i JOIN companies c ON c.id = i.company_id
+      WHERE i.company_id = $1 AND ${INVOICE_BASE_AMT} >= $2 AND i.status NOT IN ('void', 'cancelled', 'draft')
+        AND ${INVOICE_USABLE}
+      GROUP BY ((i.date + interval '4 hours')::date), UPPER(i.currency), i.total
+     HAVING COUNT(*) > 1`,
     [companyId, THRESHOLDS.MIN_DUPLICATE_AMOUNT]
   );
   for (const r of invoices.rows) {
@@ -169,11 +186,14 @@ async function duplicateAmounts(companyId: string, out: Anomaly[], q: Queryable)
 async function unusualAmounts(companyId: string, out: Anomaly[], q: Queryable) {
   const receipts = await q.query(
     `WITH s AS (
-       SELECT AVG(amount) AS avg_amt, COUNT(*) AS n FROM receipts WHERE company_id = $1 AND amount > 0
+       SELECT AVG(${RECEIPT_BASE_AMT}) AS avg_amt, COUNT(*) AS n
+         FROM receipts r JOIN companies c ON c.id = r.company_id
+        WHERE r.company_id = $1 AND r.amount > 0 AND ${RECEIPT_USABLE} AND ${RECEIPT_BASE_AMT} > 0
      )
-     SELECT r.id, r.merchant, r.amount, ((r.date + interval '4 hours')::date)::text AS d, s.avg_amt
-       FROM receipts r, s
-      WHERE r.company_id = $1 AND s.n >= $2 AND r.amount > GREATEST(s.avg_amt * $3, $4)`,
+     SELECT r.id, r.merchant, ${RECEIPT_BASE_AMT} AS amount, ((r.date + interval '4 hours')::date)::text AS d, s.avg_amt
+       FROM receipts r JOIN companies c ON c.id = r.company_id, s
+      WHERE r.company_id = $1 AND s.n >= $2 AND ${RECEIPT_USABLE}
+        AND ${RECEIPT_BASE_AMT} > GREATEST(s.avg_amt * $3, $4)`,
     [
       companyId,
       THRESHOLDS.MIN_SAMPLE,
@@ -202,13 +222,15 @@ async function unusualAmounts(companyId: string, out: Anomaly[], q: Queryable) {
   }
   const invoices = await q.query(
     `WITH s AS (
-       SELECT AVG(total) AS avg_amt, COUNT(*) AS n FROM invoices
-        WHERE company_id = $1 AND total > 0 AND status NOT IN ('void', 'cancelled', 'draft')
+       SELECT AVG(${INVOICE_BASE_AMT}) AS avg_amt, COUNT(*) AS n
+         FROM invoices i JOIN companies c ON c.id = i.company_id
+        WHERE i.company_id = $1 AND i.total > 0 AND i.status NOT IN ('void', 'cancelled', 'draft')
+          AND ${INVOICE_USABLE} AND ${INVOICE_BASE_AMT} > 0
      )
-     SELECT i.id, i.number, i.customer_name, i.total, ((i.date + interval '4 hours')::date)::text AS d, s.avg_amt
-       FROM invoices i, s
+     SELECT i.id, i.number, i.customer_name, ${INVOICE_BASE_AMT} AS total, ((i.date + interval '4 hours')::date)::text AS d, s.avg_amt
+       FROM invoices i JOIN companies c ON c.id = i.company_id, s
       WHERE i.company_id = $1 AND s.n >= $2 AND i.status NOT IN ('void', 'cancelled', 'draft')
-        AND i.total > GREATEST(s.avg_amt * $3, $4)`,
+        AND ${INVOICE_USABLE} AND ${INVOICE_BASE_AMT} > GREATEST(s.avg_amt * $3, $4)`,
     [
       companyId,
       THRESHOLDS.MIN_SAMPLE,
@@ -272,8 +294,10 @@ async function weekendEntries(companyId: string, out: Anomaly[], q: Queryable) {
 
 async function roundNumbers(companyId: string, out: Anomaly[], q: Queryable) {
   const { rows } = await q.query(
-    `SELECT id, merchant, amount, ((date + interval '4 hours')::date)::text AS d FROM receipts
-      WHERE company_id = $1 AND amount >= $2 AND MOD(amount::numeric, 1000) = 0`,
+    `SELECT r.id, r.merchant, ${RECEIPT_BASE_AMT} AS amount, ((r.date + interval '4 hours')::date)::text AS d
+       FROM receipts r JOIN companies c ON c.id = r.company_id
+      WHERE r.company_id = $1 AND ${RECEIPT_USABLE} AND ${RECEIPT_BASE_AMT} >= $2
+        AND MOD(${RECEIPT_BASE_AMT}::numeric, 1000) = 0`,
     [companyId, THRESHOLDS.MIN_ROUND_NUMBER_AMOUNT]
   );
   for (const r of rows) {
@@ -296,13 +320,14 @@ async function roundNumbers(companyId: string, out: Anomaly[], q: Queryable) {
 }
 
 async function duplicateVendors(companyId: string, out: Anomaly[], q: Queryable) {
+  const R_DATE = `((r.date + interval '4 hours')::date)`;
   const { rows } = await q.query(
     `SELECT id, merchant, amount, d, gap FROM (
-       SELECT id, merchant, amount, ${RECEIPT_DATE_SQL}::text AS d,
-              ${RECEIPT_DATE_SQL} - LAG(${RECEIPT_DATE_SQL}) OVER (PARTITION BY LOWER(TRIM(merchant)), amount ORDER BY ${RECEIPT_DATE_SQL}) AS gap
-         FROM receipts
-        WHERE company_id = $1 AND merchant IS NOT NULL AND TRIM(merchant) <> ''
-          AND amount >= $2 AND ${RECEIPT_DATE_SQL} IS NOT NULL
+       SELECT r.id, r.merchant, ${RECEIPT_BASE_AMT} AS amount, ${R_DATE}::text AS d,
+              ${R_DATE} - LAG(${R_DATE}) OVER (PARTITION BY LOWER(TRIM(r.merchant)), UPPER(COALESCE(r.currency, c.base_currency)), r.amount ORDER BY ${R_DATE}) AS gap
+         FROM receipts r JOIN companies c ON c.id = r.company_id
+        WHERE r.company_id = $1 AND r.merchant IS NOT NULL AND TRIM(r.merchant) <> ''
+          AND ${RECEIPT_USABLE} AND ${RECEIPT_BASE_AMT} >= $2 AND ${R_DATE} IS NOT NULL
      ) t WHERE gap IS NOT NULL AND ABS(gap) <= $3`,
     [companyId, THRESHOLDS.MIN_DUPLICATE_AMOUNT, THRESHOLDS.DUPLICATE_VENDOR_DAYS]
   );
