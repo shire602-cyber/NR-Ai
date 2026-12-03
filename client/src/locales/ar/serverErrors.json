@@ -525,6 +525,7 @@
   "serverErrors.PAYMENT_ACCOUNT_REQUIRED": "يجب أن يكون حساب الدفع حسابًا نقديًا أو بنكيًا.",
   "serverErrors.PAYMENT_ALREADY_VOIDED": "تم إبطال هذه الدفعة بالفعل.",
   "serverErrors.PAYMENT_BEFORE_TERMINATION": "لا يمكن أن يسبق تاريخ الدفع تاريخ إنهاء الخدمة.",
+  "serverErrors.PAYMENT_ACCOUNT_CURRENCY_MISMATCH": "عملة هذا الحساب البنكي لا تطابق عملة هذه الدفعة. اختر حسابًا بعملتك الأساسية.",
   "serverErrors.PAYMENT_CURRENCY_MISMATCH": "عملة الدفعة لا تطابق عملة الفاتورة.",
   "serverErrors.PAYMENT_IS_REVERSAL": "هذه الدفعة عكسٌ لدفعة أخرى ولا يمكن عكسها مرة أخرى.",
   "serverErrors.PAYMENT_REVERSAL_REVIEW_REQUIRED": "راجع ارتباطات الدفعة والقيد المحاسبي قبل عكس هذه المعاملة.",
