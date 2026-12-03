@@ -6,18 +6,27 @@
  * position set: O(len(input) x states), unanchored search via a start state at every position.
  *
  * Subset: literals, escapes, character classes, ".", "^", "$", \b, \B, quantifiers ? * + {n}
- * {n,m} {n,} on single atoms (lazy "?" suffix accepted, irrelevant for a boolean test), and
- * non-quantified groups ("(...)" and "(?:...)") with alternation. Everything else (quantified
- * groups, backreferences, lookarounds, named groups, property escapes) is rejected.
+ * {n,m} {n,} on atoms and groups (lazy "?" suffix accepted, irrelevant for a boolean test),
+ * groups ("(...)" and "(?:...)") and alternation. Backreferences, lookarounds, named groups and
+ * property escapes are rejected. Quantified groups are safe here: a state is added at most once
+ * per input position, so empty loops terminate and the work stays O(len x states). The compiled
+ * program is capped at MAX_STATES states (repeat counts expand into states).
  * Matching is case-insensitive over UTF-16 code units, like `new RegExp(p, "i")`.
  */
 
 export const MAX_PATTERN_LENGTH = 300;
-export const MAX_REPEAT_COUNT = 1000;
-const MAX_STATES = 20000;
+export const MAX_REPEAT_COUNT = 100;
+export const MAX_STATES = 2000;
 
 export type CompiledRule =
-  | { ok: true; test(input: string): boolean }
+  | {
+      ok: true;
+      test(input: string): boolean;
+      /** NFA state count (<= MAX_STATES). */
+      states: number;
+      /** Work units (state visits) spent by the most recent test(); <= (input.length + 1) * states. */
+      lastSteps(): number;
+    }
   | { ok: false; reason: string };
 
 type Node =
@@ -50,7 +59,6 @@ class Parser {
       const c = p[this.i];
       let node: Node;
       let quantifiable = true;
-      let group = false;
       if (c === "\\") {
         const n = p[this.i + 1];
         if (n === undefined) throw new Reject("Pattern ends with a backslash");
@@ -88,8 +96,6 @@ class Parser {
         if (p[this.i] !== ")") throw new Reject("Unbalanced parenthesis");
         this.i++;
         this.depth--;
-        quantifiable = false;
-        group = true;
       } else if (c === "^" || c === "$") {
         this.i++;
         node = { t: "assert", k: c === "^" ? "bol" : "eol" };
@@ -134,7 +140,6 @@ class Parser {
           }
         }
         if (len > 0) {
-          if (group) throw new Reject("Quantifiers on groups are not allowed");
           if (!quantifiable) throw new Reject("Quantifier has nothing to repeat");
           this.i += len;
           if (p[this.i] === "?") this.i++; // lazy modifier
@@ -168,7 +173,7 @@ class Nfa {
   a: number[] = []; // atom index or assert kind
   out: number[] = [];
   out2: number[] = [];
-  atoms: Array<{ re: RegExp; cache: Int8Array | null }> = [];
+  atoms: Array<{ re: RegExp; cache: Int8Array }> = [];
   private atomIndex = new Map<string, number>();
 
   add(kind: number, a: number, out: number, out2 = -1): number {
@@ -190,7 +195,7 @@ class Nfa {
         throw new Reject("Invalid regular expression");
       }
       idx = this.atoms.length;
-      this.atoms.push({ re, cache: null });
+      this.atoms.push({ re, cache: new Int8Array(256) });
       this.atomIndex.set(src, idx);
     }
     return idx;
@@ -222,10 +227,19 @@ class Nfa {
         const atom = node.atom.t === "atom" ? this.atom(node.atom.src) : -1;
         let cur = next;
         if (node.max === Infinity) {
-          cur = this.add(K_OPTCHAR, atom, -1, next);
-          this.out[cur] = cur;
+          if (atom >= 0) {
+            cur = this.add(K_OPTCHAR, atom, -1, next);
+            this.out[cur] = cur;
+          } else {
+            cur = this.add(K_SPLIT, -1, -1, next);
+            this.out[cur] = this.build(node.atom, cur);
+          }
         } else {
-          for (let k = 0; k < node.max - node.min; k++) cur = this.add(K_OPTCHAR, atom, cur, next);
+          for (let k = 0; k < node.max - node.min; k++)
+            cur =
+              atom >= 0
+                ? this.add(K_OPTCHAR, atom, cur, next)
+                : this.add(K_SPLIT, -1, this.build(node.atom, cur), next);
         }
         for (let k = 0; k < node.min; k++) cur = this.build(node.atom, cur);
         return cur;
@@ -240,12 +254,19 @@ const isWord = (code: number): boolean =>
   code === 95 ||
   (code >= 97 && code <= 122);
 
-function run(nfa: Nfa, start: number, input: string): boolean {
-  const n = nfa.kind.length;
-  const kind = Int8Array.from(nfa.kind);
-  const aux = Int32Array.from(nfa.a);
-  const out = Int32Array.from(nfa.out);
-  const out2 = Int32Array.from(nfa.out2);
+interface Program {
+  kind: Int8Array;
+  aux: Int32Array;
+  out: Int32Array;
+  out2: Int32Array;
+  atoms: Array<{ re: RegExp; cache: Int8Array }>;
+  start: number;
+}
+
+/** Runs the program; `stats.steps` receives the number of state visits. */
+function run(prog: Program, input: string, stats: { steps: number }): boolean {
+  const { kind, aux, out, out2, atoms, start } = prog;
+  const n = kind.length;
   const mark = new Int32Array(n).fill(-1);
   let cur = new Int32Array(n);
   let nxt = new Int32Array(n);
@@ -253,9 +274,10 @@ function run(nfa: Nfa, start: number, input: string): boolean {
   let nxtLen = 0;
   const stack = new Int32Array(2 * n + 4);
   let sp = 0;
+  let steps = 0;
   const len = input.length;
 
-  // Add `s` and its epsilon closure at position `pos` to `nxt` (list for position pos).
+  // Add `s0` and its epsilon closure at position `pos` to `nxt` (list for position pos).
   const addClosure = (s0: number, pos: number): boolean => {
     if (mark[s0] === pos) return false;
     stack[sp++] = s0;
@@ -264,6 +286,7 @@ function run(nfa: Nfa, start: number, input: string): boolean {
       const s = stack[--sp];
       if (mark[s] === pos) continue;
       mark[s] = pos;
+      steps++;
       const k = kind[s];
       if (k === K_SPLIT) {
         stack[sp++] = out2[s];
@@ -288,9 +311,13 @@ function run(nfa: Nfa, start: number, input: string): boolean {
     return matched;
   };
 
+  const finish = (r: boolean): boolean => {
+    stats.steps = steps;
+    return r;
+  };
   for (let pos = 0; pos <= len; pos++) {
     // `nxt` currently holds states reached at `pos`; add the unanchored start.
-    if (addClosure(start, pos)) return true;
+    if (addClosure(start, pos)) return finish(true);
     if (pos === len) break;
     [cur, nxt] = [nxt, cur];
     curLen = nxtLen;
@@ -299,14 +326,16 @@ function run(nfa: Nfa, start: number, input: string): boolean {
     const ch = input[pos];
     for (let x = 0; x < curLen; x++) {
       const s = cur[x];
-      const at = nfa.atoms[aux[s]];
-      const cache = at.cache ?? (at.cache = new Int8Array(65536));
-      let hit = cache[code];
-      if (hit === 0) cache[code] = hit = at.re.test(ch) ? 1 : 2;
-      if (hit === 1 && addClosure(out[s], pos + 1)) return true;
+      const at = atoms[aux[s]];
+      let hit: number;
+      if (code < 256) {
+        hit = at.cache[code];
+        if (hit === 0) at.cache[code] = hit = at.re.test(ch) ? 1 : 2;
+      } else hit = at.re.test(ch) ? 1 : 2;
+      if (hit === 1 && addClosure(out[s], pos + 1)) return finish(true);
     }
   }
-  return false;
+  return finish(false);
 }
 
 /** Compile a rule pattern into a linear-time tester, or say why it is not allowed. */
@@ -319,7 +348,21 @@ export function compileRule(pattern: string): CompiledRule {
     const nfa = new Nfa();
     const match = nfa.add(K_MATCH, -1, -1);
     const start = nfa.build(ast, match);
-    return { ok: true, test: (input: string) => run(nfa, start, input) };
+    const prog: Program = {
+      kind: Int8Array.from(nfa.kind),
+      aux: Int32Array.from(nfa.a),
+      out: Int32Array.from(nfa.out),
+      out2: Int32Array.from(nfa.out2),
+      atoms: nfa.atoms,
+      start,
+    };
+    const stats = { steps: 0 };
+    return {
+      ok: true,
+      test: (input: string) => run(prog, input, stats),
+      states: prog.kind.length,
+      lastSteps: () => stats.steps,
+    };
   } catch (err) {
     if (err instanceof Reject) return { ok: false, reason: err.message };
     throw err;

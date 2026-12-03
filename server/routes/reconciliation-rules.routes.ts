@@ -18,6 +18,7 @@ import {
   type ReconciliationRuleUpdateBody,
 } from "../../shared/validators/banking";
 import {
+  ruleInvalidReason,
   runReconciliationRules,
   suggestRulesFromHistory,
 } from "../services/bank-reconciliation.service";

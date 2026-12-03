@@ -294,7 +294,7 @@ const ruleShape = {
 /**
  * Rule regexes are tenant input, so they never run on V8's backtracking engine (R06-15, T-399).
  * Only the subset accepted by `compileRule` (shared/validators/safe-regex.ts) is allowed: literals,
- * escapes, classes, anchors, "." and quantifiers on single atoms, plus non-quantified groups and
+ * escapes, classes, anchors, "." and quantifiers on atoms and groups, plus groups and
  * alternation. It is matched by a linear-time NFA simulation, O(input x states), so there is no
  * cap on the number of quantifiers.
  */

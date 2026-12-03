@@ -1648,10 +1648,53 @@ describe("W3-C banking: rules", () => {
       });
     expect((await mk({ matchType: "equals" })).status).toBe(400);
     expect((await mk({ matchType: "regex", matchValue: "([a-z" })).status).toBe(400);
-    expect((await mk({ matchType: "regex", matchValue: "(a+)+$" })).status).toBe(400);
-    expect((await mk({ matchType: "regex", matchValue: "(a|aa)+$" })).status).toBe(400);
+    // T-399: quantified groups are safe now (linear-time matcher), so they are accepted;
+    // backreferences, lookarounds and oversized repeats are still rejected.
+    expect((await mk({ matchType: "regex", matchValue: "(a+)+$" })).status).toBe(201);
+    expect((await mk({ matchType: "regex", matchValue: "(a|aa)+$" })).status).toBe(201);
+    expect((await mk({ matchType: "regex", matchValue: "(a)\\1" })).status).toBe(400);
+    expect((await mk({ matchType: "regex", matchValue: "(?=a)b" })).status).toBe(400);
+    expect((await mk({ matchType: "regex", matchValue: "a{101}" })).status).toBe(400);
     expect((await mk({ matchType: "regex", matchValue: "^uber\\s+trip" })).status).toBe(201);
     expect((await mk({ matchType: "exact" })).status).toBe(201);
+  });
+
+  it("[T-399] the rules list reports invalidReason for a saved pattern that no longer compiles", async () => {
+    const t = await vatTenant();
+    const expense = await accountByCode(t, "5000");
+    const ok = await t.as.post(`${base(t)}/reconciliation-rules`, {
+      name: "good",
+      matchType: "regex",
+      matchValue: "^uber\\s+trip",
+      accountId: expense.id,
+      vatTreatment: "none",
+    });
+    expect(ok.status, ok.text).toBe(201);
+    const db = new pg.Client({ connectionString: h.databaseUrl });
+    await db.connect();
+    try {
+      await db.query(
+        `INSERT INTO reconciliation_rules (company_id, name, match_type, match_value, account_id)
+         VALUES ($1, 'legacy', 'regex', '(?=a)b', $2)`,
+        [t.company.id, expense.id]
+      );
+    } finally {
+      await db.end();
+    }
+    const list = await t.as.get(`${base(t)}/reconciliation-rules`);
+    expect(list.status, list.text).toBe(200);
+    const byName = Object.fromEntries(
+      (list.body as Array<{ name: string; invalidReason: string | null }>).map((r) => [r.name, r])
+    );
+    expect(byName.good.invalidReason).toBeNull();
+    expect(byName.legacy.invalidReason).toMatch(/lookaround/i);
+    // The auto-match run skips the invalid rule and reports it once, without a transaction id.
+    const run = await t.as.post(`${base(t)}/reconciliation-rules/auto-match`, {});
+    expect(run.status, run.text).toBe(200);
+    const errs = run.body.errors as Array<{ code: string; bankTransactionId: string | null }>;
+    const skipped = errs.filter((e) => e.code === "RULE_REGEX_NOT_ALLOWED");
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0].bankTransactionId).toBeNull();
   });
 });
 
