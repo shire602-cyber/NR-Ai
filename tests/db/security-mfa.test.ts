@@ -396,6 +396,61 @@ describe("T-254d failed attempts: audit, lockout notice, no oracle", () => {
   });
 });
 
+describe("T-284 correct codes never log a failure; MFA routes sit behind the auth limiter", () => {
+  const failedCount = async (userId: string) =>
+    (
+      await h.sql(
+        `SELECT count(*)::int AS n FROM audit_logs WHERE user_id = $1 AND action = 'auth.mfa_challenge_failed'`,
+        [userId]
+      )
+    )[0].n as number;
+
+  it("[T-284] recovery-codes with a correct code regenerates codes and logs no failure", async () => {
+    const t = await h.createTenant({ name: "MfaRecOk" });
+    const base = Date.now();
+    const { secret } = await enrol(t, base);
+    const ok = await t.as.post("/api/auth/mfa/recovery-codes", { code: codeAt(secret, base, 1) });
+    expect(ok.status, ok.text).toBe(200);
+    expect(ok.body.recoveryCodes).toHaveLength(10);
+    expect(await failedCount(t.user.id)).toBe(0);
+  });
+
+  it("[T-284] disable with a correct password and code succeeds and logs no failure", async () => {
+    const t = await h.createTenant({ name: "MfaDisOk" });
+    const base = Date.now();
+    const { secret } = await enrol(t, base);
+    const ok = await t.as.post("/api/auth/mfa/disable", {
+      password: t.password,
+      code: codeAt(secret, base, 1),
+    });
+    expect(ok.status, ok.text).toBe(200);
+    expect(await failedCount(t.user.id)).toBe(0);
+  });
+
+  it("[T-284] disable by a user without MFA is rate limited (429) by the auth limiter", async () => {
+    const t = await h.createTenant({ name: "NoMfaDisableLimit" });
+    await h.setRateLimits({ auth: 3 });
+    try {
+      for (let i = 0; i < 3; i++) {
+        const r = await t.as.post("/api/auth/mfa/disable", {
+          password: t.password,
+          code: "000000",
+        });
+        expect(r.status, r.text).toBe(400);
+        expect(r.body.code).toBe("MFA_NOT_ENABLED");
+      }
+      const over = await t.as.post("/api/auth/mfa/disable", {
+        password: t.password,
+        code: "000000",
+      });
+      expect(over.status, over.text).toBe(429);
+      expect(over.body.code).toBe("RATE_LIMITED");
+    } finally {
+      await h.resetRateLimits();
+    }
+  });
+});
+
 describe("T-280 a user without MFA has no codes to guess", () => {
   const countRows = async (userId: string, where: string) =>
     (
