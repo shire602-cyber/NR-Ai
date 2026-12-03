@@ -74,6 +74,7 @@
   "invoices.supplyType": "نوع التوريد الضريبي",
   "invoices.templateBankDetails": "التفاصيل البنكية المطبوعة على الفاتورة",
   "invoices.templateTerms": "الشروط المطبوعة على الفاتورة",
+  "invoices.voidRequiresCreditNote": "تم إرساله للفوترة الإلكترونية. أصدر إشعارًا دائنًا بدلًا من ذلك.",
   "invoices.voidCreditNote": "إلغاء الإشعار الدائن",
   "invoices.actionAddPayment": "تسجيل دفعة",
   "invoices.actionViewPayments": "عرض الدفعات",
