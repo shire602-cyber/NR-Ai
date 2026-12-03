@@ -593,6 +593,25 @@ export async function transitionCtReturn(
           "Enter the EmaraTax filing reference"
         );
       }
+      // T-288: a return is filed only after its tax period has ended (as VAT: PERIOD_IN_FUTURE and
+      // validateFilingDate). Checked before the lock check, the claim and any provision posting.
+      const periodEndIso = uaeIsoDate(ctReturn.taxPeriodEnd);
+      if (periodEndIso >= uaeToday()) {
+        throw new DomainError(
+          "CT_PERIOD_NOT_ENDED",
+          422,
+          { periodEnd: periodEndIso },
+          `This tax period has not ended yet (it ends ${periodEndIso}). Mark the return as filed after the period ends.`
+        );
+      }
+      if (input.filedOn && input.filedOn <= periodEndIso) {
+        throw new DomainError(
+          "CT_FILING_DATE_BEFORE_PERIOD_END",
+          422,
+          { periodEnd: periodEndIso, fields: { filedOn: ["File after the tax period ends"] } },
+          "A corporate tax return is filed after its tax period ends"
+        );
+      }
       // The provision is a ledger posting dated period end: check the period lock BEFORE the
       // status changes, so a locked period never leaves a return "filed" without its provision.
       // A soft lock passes with an audited X-Period-Lock-Reason. With a year-end accrual (A4)
