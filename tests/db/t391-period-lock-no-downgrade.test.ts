@@ -91,6 +91,42 @@ describe("T-391 period lock cannot be weakened by re-lock", () => {
     expect(earlier.body.code).toBe("PERIOD_LOCKED");
   });
 
+  it("mixed trade: soft/through re-posted as hard/month and hard/month re-posted as soft/through are both 409 and leave the row unchanged", async () => {
+    const softThrough = await lock(accountant, {
+      periodEnd: "2025-07-31",
+      lockType: "soft",
+      lockScope: "through",
+    });
+    expect(softThrough.status, softThrough.text).toBe(200);
+    const before1 = await lockRow("2025-07-31");
+    const trade1 = await lock(accountant, {
+      periodEnd: "2025-07-31",
+      lockType: "hard",
+      lockScope: "month",
+    });
+    expect(trade1.status, trade1.text).toBe(409);
+    expect(trade1.body.code).toBe("PERIOD_LOCK_WEAKENING");
+    expect(await lockRow("2025-07-31")).toEqual(before1);
+    expect(before1).toMatchObject({ lock_type: "soft", lock_scope: "through" });
+
+    const hardMonth = await lock(accountant, {
+      periodEnd: "2025-06-30",
+      lockType: "hard",
+      lockScope: "month",
+    });
+    expect(hardMonth.status, hardMonth.text).toBe(200);
+    const before2 = await lockRow("2025-06-30");
+    const trade2 = await lock(accountant, {
+      periodEnd: "2025-06-30",
+      lockType: "soft",
+      lockScope: "through",
+    });
+    expect(trade2.status, trade2.text).toBe(409);
+    expect(trade2.body.code).toBe("PERIOD_LOCK_WEAKENING");
+    expect(await lockRow("2025-06-30")).toEqual(before2);
+    expect(before2).toMatchObject({ lock_type: "hard", lock_scope: "month" });
+  });
+
   it("strengthening soft to hard and an identical re-lock succeed", async () => {
     const soft = await lock(accountant, { periodEnd: "2025-10-31", lockType: "soft" });
     expect(soft.status, soft.text).toBe(200);
