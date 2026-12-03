@@ -48,6 +48,7 @@ import { matchesSearchText } from "@shared/arabic-text";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Building2, FileSpreadsheet, Link2, Plus, RotateCcw, Scale, Search } from "lucide-react";
 
@@ -111,6 +112,10 @@ export default function BankAccounts() {
   const tr = (k: string) => t[k] ?? k;
   const { toast } = useToast();
   const { companyId } = useDefaultCompany();
+  // The server refuses bank-account writes (create, relink) without settings.company.
+  const { gate: permGate } = useCompanyPermission();
+  const companyGate = permGate("settings.company");
+  const companyDenied = "disabled" in companyGate;
   const [createOpen, setCreateOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [relinkFor, setRelinkFor] = useState<BankAccount | null>(null);
@@ -225,7 +230,11 @@ export default function BankAccounts() {
         title={tr("banking.accounts.title")}
         description={tr("banking.accounts.description")}
         actions={
-          <Button onClick={() => setCreateOpen(true)} data-testid="button-add-bank-account">
+          <Button
+            onClick={() => setCreateOpen(true)}
+            data-testid="button-add-bank-account"
+            {...companyGate}
+          >
             <Plus className="w-4 h-4" />
             {tr("banking.accounts.add")}
           </Button>
@@ -351,6 +360,7 @@ export default function BankAccounts() {
                       collapseOnMobile
                       menu={
                         <DropdownMenuItem
+                          {...companyGate}
                           onSelect={() => {
                             setRelinkFor(a);
                             setRelinkGl(a.glAccountId ?? "");
@@ -613,7 +623,12 @@ export default function BankAccounts() {
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
                 {tr("banking.common.cancel")}
               </Button>
-              <Button type="submit" className="sm:min-w-32" disabled={createMutation.isPending}>
+              <Button
+                type="submit"
+                className="sm:min-w-32"
+                {...companyGate}
+                disabled={companyDenied || createMutation.isPending}
+              >
                 {createMutation.isPending ? t["forms.saving"] : tr("banking.common.save")}
               </Button>
             </FormActions>
@@ -651,7 +666,11 @@ export default function BankAccounts() {
               <Button type="button" variant="outline" onClick={() => setRelinkFor(null)}>
                 {tr("banking.common.cancel")}
               </Button>
-              <Button type="submit" disabled={!relinkGl || relinkMutation.isPending}>
+              <Button
+                type="submit"
+                {...companyGate}
+                disabled={companyDenied || !relinkGl || relinkMutation.isPending}
+              >
                 {tr("banking.common.save")}
               </Button>
             </FormActions>
