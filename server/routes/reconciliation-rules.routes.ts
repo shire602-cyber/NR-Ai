@@ -68,7 +68,8 @@ export function registerReconciliationRuleRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
-      res.json(await storage.getReconciliationRulesByCompanyId(companyId));
+      const rules = await storage.getReconciliationRulesByCompanyId(companyId);
+      res.json(rules.map((r) => ({ ...r, invalidReason: ruleInvalidReason(r) })));
     })
   );
 

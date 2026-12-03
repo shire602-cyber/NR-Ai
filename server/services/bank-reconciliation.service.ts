@@ -63,7 +63,8 @@ import {
   type BankTransactionMatch,
   type ReconciliationRule,
 } from "../../shared/schema";
-import { regexProblem, type VatTreatment } from "../../shared/validators/banking";
+import { type VatTreatment } from "../../shared/validators/banking";
+import { compileRule, type CompiledRule } from "../../shared/validators/safe-regex";
 import type {
   ReverseInvoicePaymentInput,
   ReverseInvoicePaymentService,
@@ -2078,9 +2079,33 @@ export function ruleFieldValue(
   }
 }
 
+type RuleLike = Pick<ReconciliationRule, "matchField" | "matchType" | "matchValue" | "direction">;
+
+const compiledByRule = new Map<string, CompiledRule>();
+
+/** Compile a rule's regex once (cached by pattern); non-regex rules have nothing to compile. */
+export function compileRuleMatcher(rule: Pick<RuleLike, "matchType" | "matchValue">): CompiledRule {
+  if (rule.matchType !== "regex") return { ok: false, reason: "Not a regex rule" };
+  let c = compiledByRule.get(rule.matchValue);
+  if (!c) {
+    c = compileRule(rule.matchValue);
+    if (compiledByRule.size > 500) compiledByRule.clear();
+    compiledByRule.set(rule.matchValue, c);
+  }
+  return c;
+}
+
+/** Why a saved regex rule cannot run (null when fine or not a regex rule). */
+export function ruleInvalidReason(rule: Pick<RuleLike, "matchType" | "matchValue">): string | null {
+  if (rule.matchType !== "regex") return null;
+  const c = compileRuleMatcher(rule);
+  return c.ok ? null : c.reason;
+}
+
 export function ruleMatches(
-  rule: Pick<ReconciliationRule, "matchField" | "matchType" | "matchValue" | "direction">,
-  txn: { description: string; reference: string | null; amount: number }
+  rule: RuleLike,
+  txn: { description: string; reference: string | null; amount: number },
+  compiled?: CompiledRule
 ): boolean {
   const dir = rule.direction ?? "any";
   if (dir === "inflow" && !(Number(txn.amount) > 0)) return false;
@@ -2099,14 +2124,11 @@ export function ruleMatches(
       return field === want;
     case "starts_with":
       return field.startsWith(want);
-    case "regex":
-      // Saved rules predate the allow-list; never run a pattern that would not be accepted today.
-      if (regexProblem(rule.matchValue)) return false;
-      try {
-        return new RegExp(rule.matchValue, "i").test(value.slice(0, 2000));
-      } catch {
-        return false;
-      }
+    case "regex": // Never hand a user pattern to V8: matching is the linear-time NFA (T-399).
+    {
+      const c = compiled ?? compileRuleMatcher(rule);
+      return c.ok ? c.test(value.slice(0, 2000)) : false;
+    }
     default:
       return false;
   }
@@ -2157,8 +2179,27 @@ export async function runReconciliationRules(input: {
     rulesEvaluated: rules.length,
     errors: [],
   };
+  const usable = new Map<string, CompiledRule>();
+  const runnable: ReconciliationRule[] = [];
+  for (const r of rules) {
+    if (r.matchType === "regex") {
+      const c = compileRuleMatcher(r);
+      if (!c.ok) {
+        out.errors.push({
+          bankTransactionId: "",
+          ruleId: r.id,
+          code: "RULE_REGEX_NOT_ALLOWED",
+          message: `Rule "${r.name}" skipped: ${c.reason}`,
+        });
+        log.warn({ ruleId: r.id, companyId, reason: c.reason }, "Reconciliation rule skipped");
+        continue;
+      }
+      usable.set(r.id, c);
+    }
+    runnable.push(r);
+  }
   for (const txn of lines) {
-    const rule = rules.find((r) => ruleMatches(r, txn));
+    const rule = runnable.find((r) => ruleMatches(r, txn, usable.get(r.id)));
     if (!rule) continue;
     try {
       const r = await applyMatch({
