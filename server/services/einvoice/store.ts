@@ -400,19 +400,6 @@ export function cancelRefusal(
     | undefined,
   legacyRecovery = false
 ): CancelRefusal | null {
-  if (
-    isQueuedEInvoiceDocument(document) ||
-    document?.submitClaimedAt ||
-    document?.nextRetryAt ||
-    document?.deliveryStatus === "needs_link" ||
-    legacyRecovery
-  ) {
-    return {
-      status: 409,
-      code: "EINVOICE_SUBMISSION_IN_PROGRESS",
-      message: "This document is still being checked or submitted by the e-invoice worker.",
-    };
-  }
   const status = invoice.einvoiceStatus ?? "";
   if (
     ASP_ACCEPTED_STATUSES.has(status) ||
@@ -426,6 +413,19 @@ export function cancelRefusal(
       message: "An accepted or cleared e-invoice cannot be cancelled; issue a credit note.",
     };
   }
+  if (
+    isQueuedEInvoiceDocument(document) ||
+    document?.submitClaimedAt ||
+    document?.nextRetryAt ||
+    document?.deliveryStatus === "needs_link" ||
+    legacyRecovery
+  ) {
+    return {
+      status: 409,
+      code: "EINVOICE_SUBMISSION_IN_PROGRESS",
+      message: "This document is still being checked or submitted by the e-invoice worker.",
+    };
+  }
   if (!hasProviderId(invoice.einvoiceProviderMessageId, document)) return null;
   if (status === "rejected" || status === "failed") {
     return {
@@ -433,6 +433,13 @@ export function cancelRefusal(
       code: "EINVOICE_RESUBMIT_REQUIRED",
       message:
         "The e-invoicing provider has this invoice. Refresh its status, then correct and re-submit it instead of cancelling.",
+    };
+  }
+  if (status === "cancelled") {
+    return {
+      status: 409,
+      code: "EINVOICE_INVALID_TRANSITION",
+      message: "An e-invoice that is cancelled cannot be cancelled.",
     };
   }
   if (status !== "submitted") {
@@ -449,7 +456,7 @@ export function cancelRefusal(
   ) {
     return {
       status: 409,
-      code: "EINVOICE_CANCEL_FAILED",
+      code: "EINVOICE_PROVIDER_REFERENCE_CONFLICT",
       message:
         "The provider references on this e-invoice disagree, so it cannot be cancelled here.",
     };

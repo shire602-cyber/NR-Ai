@@ -493,7 +493,7 @@ export async function cancelEInvoice(args: {
       message: `An e-invoice that is ${current} cannot be cancelled.`,
     };
   }
-  const providerMessageId = invoice.einvoiceProviderMessageId ?? document?.providerMessageId;
+  const providerMessageId = invoice.einvoiceProviderMessageId || document?.providerMessageId;
   if (current === "submitted" && providerMessageId) {
     if (!provider.capabilities.cancel) {
       return {

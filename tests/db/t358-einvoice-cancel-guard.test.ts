@@ -112,7 +112,7 @@ const einvStatus = async (id: string) =>
   )[0].s;
 
 const EXPECTED_CODE: Record<string, string> = {
-  cancelled: "EINVOICE_CREDIT_NOTE_REQUIRED",
+  cancelled: "EINVOICE_INVALID_TRANSITION",
   failed: "EINVOICE_RESUBMIT_REQUIRED",
   rejected: "EINVOICE_RESUBMIT_REQUIRED",
 };
@@ -252,6 +252,51 @@ it("T-358: a submitted e-invoice whose id is only on the document row cancels at
   expect(res.ok).toBe(true);
   expect(spy).toHaveBeenCalledWith(MSG, "Customer withdrew the order");
 });
+
+it("T-358: provider ids that disagree on a submitted e-invoice are a reference conflict", async () => {
+  const t = await newTenant();
+  const id = await issueInvoice(t);
+  await h.sql(
+    `UPDATE invoices SET einvoice_status = 'submitted', einvoice_provider_message_id = $2 WHERE id = $1::uuid`,
+    [id, MSG]
+  );
+  await h.sql(
+    `INSERT INTO einvoice_documents (company_id, invoice_id, status, provider_message_id)
+     VALUES ($1::uuid, $2::uuid, 'submitted', $3)`,
+    [t.company.id, id, `${MSG}-other`]
+  );
+  const res = await cancelViaService(t, id);
+  expect(res.ok).toBe(false);
+  expect((res as { code: string }).code).toBe("EINVOICE_PROVIDER_REFERENCE_CONFLICT");
+  expect(await einvStatus(id)).toBe("submitted");
+});
+
+it("T-358: failed with a document-row-only id and no retry needs a re-submit", async () => {
+  const t = await newTenant();
+  const id = await issueInvoice(t);
+  await h.sql(`UPDATE invoices SET einvoice_status = 'failed' WHERE id = $1::uuid`, [id]);
+  await h.sql(
+    `INSERT INTO einvoice_documents (company_id, invoice_id, status, provider_message_id)
+     VALUES ($1::uuid, $2::uuid, 'failed', $3)`,
+    [t.company.id, id, MSG]
+  );
+  const res = await cancelViaService(t, id);
+  expect(res.ok).toBe(false);
+  expect((res as { code: string }).code).toBe("EINVOICE_RESUBMIT_REQUIRED");
+  expect(await einvStatus(id)).toBe("failed");
+});
+
+for (const status of ["accepted", "cleared"]) {
+  it(`T-358: legacy ${status} with no provider id needs a credit note`, async () => {
+    const t = await newTenant();
+    const id = await issueInvoice(t);
+    await h.sql(`UPDATE invoices SET einvoice_status = $2 WHERE id = $1::uuid`, [id, status]);
+    const res = await cancelViaService(t, id);
+    expect(res.ok, status).toBe(false);
+    expect((res as { code: string }).code, status).toBe("EINVOICE_CREDIT_NOTE_REQUIRED");
+    expect(await einvStatus(id)).toBe(status);
+  });
+}
 
 async function batchInvoice(t: Tenant, number: string) {
   const [inv] = await h.sql<{ id: string }>(
