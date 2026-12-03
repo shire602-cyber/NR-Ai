@@ -647,7 +647,13 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     const key = cacheable ? cacheKey(ctx, { ...plainParams }) : null;
     if (key) {
       const hit = promptCache.get(key);
-      if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value as ChatCompletion;
+      if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+        // The cache holds the placeholder (redacted) response; copy it and restore with THIS
+        // call's redactor, since placeholder numbering differs per call.
+        const copy = structuredClone(hit.value) as ChatCompletion;
+        if (redactor && copy?.choices) restoreChoices(copy, redactor);
+        return copy;
+      }
     }
 
     const response = await client.chat.completions.create(plainParams);
@@ -656,19 +662,15 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     const outputTokens = response?.usage?.completion_tokens ?? estimateTokens(content);
     await recordAiUsage(ctx, "openai", model, { inputTokens, outputTokens });
 
-    if (redactor && response?.choices) {
-      for (const choice of response.choices) {
-        if (typeof choice?.message?.content === "string") {
-          choice.message.content = redactor.restore(choice.message.content);
-        }
-      }
-    }
+    // Deep copy before restore so the cache never holds restored PII from another prompt.
+    const cached = key ? structuredClone(response) : null;
+    if (redactor && response?.choices) restoreChoices(response, redactor);
     if (key) {
       if (promptCache.size >= CACHE_MAX) {
         const oldest = promptCache.keys().next().value;
         if (oldest) promptCache.delete(oldest);
       }
-      promptCache.set(key, { at: Date.now(), value: response });
+      promptCache.set(key, { at: Date.now(), value: cached });
     }
     return response;
   }
@@ -681,6 +683,14 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
       },
     },
   };
+}
+
+function restoreChoices(response: ChatCompletion, redactor: ReturnType<typeof createRedactor>) {
+  for (const choice of response.choices) {
+    if (typeof choice?.message?.content === "string") {
+      choice.message.content = redactor.restore(choice.message.content);
+    }
+  }
 }
 
 async function* meterStream(
