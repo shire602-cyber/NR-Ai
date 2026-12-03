@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -18,6 +19,7 @@ export function DashboardHero({ m, empty = false }: { m: DashboardModel; empty?:
   const { t, locale, stats, periodChoice, setPeriodChoice } = m;
   const companyName = m.companyName;
   const tt = t as Record<string, string>;
+  const disabledFeatures = useDisabledFeatures();
   const planCta = useReadOnlyPlanCta();
   const currency = currencyLabel("AED", locale);
   const range = stats ? formatDateRange(stats.period.from, stats.period.to, locale) : "";
@@ -101,12 +103,14 @@ export function DashboardHero({ m, empty = false }: { m: DashboardModel; empty?:
                     {tt["dashboard.quickViewReports"]}
                   </Link>
                 </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link href="/assistant">
-                    <Sparkles aria-hidden />
-                    {tt["dashboard.askAssistant"]}
-                  </Link>
-                </DropdownMenuItem>
+                {!disabledFeatures.includes("aiAssistant") && (
+                  <DropdownMenuItem asChild>
+                    <Link href="/assistant">
+                      <Sparkles aria-hidden />
+                      {tt["dashboard.askAssistant"]}
+                    </Link>
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>

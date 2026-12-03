@@ -373,9 +373,13 @@ function ComposeTab() {
         // The outbox holds the mail and will deliver it; resending would only duplicate it.
         toast({ title: t["firmComms.queuedForDelivery"], description: t[queuedBodyKey(res)] });
       } else {
+        // The server note is English; show a translated description instead.
         toast({
           title: translateNow("toasts.loggedNotSent"),
-          description: res.note,
+          description:
+            channel === "whatsapp"
+              ? t["firmComms.whatsappBusinessApiIntegrationIs"]
+              : t["firmComms.emailNotDelivered"],
           variant: "destructive",
         });
       }

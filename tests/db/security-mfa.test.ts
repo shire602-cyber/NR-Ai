@@ -627,4 +627,25 @@ describe("W5-E company MFA policy and step-up", () => {
     expect([403, 404]).toContain(restore.status);
     if (restore.status === 403) expect(restore.body.code).toBe("MFA_STEP_UP_REQUIRED");
   });
+
+  it("[T-363] HEAD on the backup download is step-up protected exactly like GET", async () => {
+    const owner = await h.createTenant({ name: "StepUpHead", planId: "enterprise" });
+    const created = await owner.as.post(`/api/companies/${owner.company.id}/backups`, { name: "B1" });
+    expect(created.status, created.text).toBe(201);
+    const url = `/api/backups/${created.body.id}/download`;
+    const base = Date.now();
+    const { secret } = await enrol(owner, base);
+
+    const get = await owner.as.get(url);
+    expect(get.status, get.text).toBe(403);
+    expect(get.body.code).toBe("MFA_STEP_UP_REQUIRED");
+    const head = await owner.as.request("HEAD", url);
+    expect(head.status).toBe(403);
+
+    const stepUp = await owner.as.post("/api/auth/mfa/step-up", { code: codeAt(secret, base, 1) });
+    expect(stepUp.status, stepUp.text).toBe(200);
+    const fresh = h.client(stepUp.body.token);
+    expect((await fresh.get(url)).status).toBe(200);
+    expect((await fresh.request("HEAD", url)).status).toBe(200);
+  });
 });

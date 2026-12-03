@@ -1,6 +1,7 @@
 import type { Request } from "express";
 import { sql } from "drizzle-orm";
 import { db } from "../../db";
+import { storage } from "../../storage";
 import { externalPracticesEnabled } from "../firm/link-window";
 import { zUuid } from "../../../shared/validators/primitives";
 import {
@@ -52,6 +53,11 @@ const ALL_CLIENT_LISTS = new Set([
   "firm/analytics/client-health-summary",
   "firm/analytics/revenue",
   "firm/growth-opportunities",
+  "firm/client-links",
+  "firm/pipeline",
+  "firm/pipeline/leads",
+  "firm/email-intake/sources",
+  "firm/staff-requests",
 ]);
 
 const ROW_ROUTES = [
@@ -169,7 +175,17 @@ export async function firmMfaTargetCompanies(
   }
   if (named || fromBody) {
     const id = named ? pathId(named[1]) : parsedId(companyId);
-    return id && (await canAccessFirmClient(ctx, id)) ? [id] : [];
+    if (!id) return [];
+    if (await canAccessFirmClient(ctx, id)) return [id];
+    // Only the email-intake handlers authorise with hasCompanyAccess, which also accepts a
+    // direct company_users membership; the MFA policy of that company must apply there. The
+    // firm/clients handlers use canAccessFirmClient only, so a membership (e.g. a grant from
+    // another practice) must not draw an MFA 403 when this practice cannot reach the client.
+    return named &&
+      path.startsWith("firm/email-intake/") &&
+      (await storage.hasCompanyAccess(user.id, id, user.firmRole))
+      ? [id]
+      : [];
   }
 
   if (filteredList && req.query.companyId !== undefined) {

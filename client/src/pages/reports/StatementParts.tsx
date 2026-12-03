@@ -344,11 +344,13 @@ export function DataBasisBadge({ basis }: { basis: ReportDataBasis | undefined }
  */
 export function StatementsQuickPanel({
   companyId,
+  baseCurrency,
   from,
   to,
   onShowAdvanced,
 }: {
   companyId: string | null | undefined;
+  baseCurrency?: string | null;
   from?: string;
   to?: string;
   onShowAdvanced: () => void;
@@ -384,7 +386,14 @@ export function StatementsQuickPanel({
               <T k="reportCenter.accountantPack" />
             </a>
           </Button>
-          {from && to ? <FtaAuditFileControl companyId={companyId} from={from} to={to} /> : null}
+          {from && to ? (
+            <FtaAuditFileControl
+              companyId={companyId}
+              from={from}
+              to={to}
+              baseCurrency={baseCurrency}
+            />
+          ) : null}
           {/* S4 (R12-09): statements of account per customer / supplier (W4-D service). */}
           <Button asChild size="sm" variant="outline">
             <Link
@@ -416,7 +425,12 @@ export function StatementsQuickPanel({
  * bounded to the same span and an out-of-range selection shows the localized server error copy
  * instead of offering a download that would be rejected.
  */
-export function FtaAuditFileControl(props: { companyId: string; from: string; to: string }) {
+export function FtaAuditFileControl(props: {
+  companyId: string;
+  from: string;
+  to: string;
+  baseCurrency?: string | null;
+}) {
   // Keyed so a change of the page range resets the local inputs without an effect.
   return <FtaAuditFileInputs key={`${props.from}|${props.to}`} {...props} />;
 }
@@ -425,16 +439,23 @@ function FtaAuditFileInputs({
   companyId,
   from,
   to,
+  baseCurrency,
 }: {
   companyId: string;
   from: string;
   to: string;
+  baseCurrency?: string | null;
 }) {
   const { t, locale } = useTranslation();
   const lang = locale === "ar" ? "ar" : "en";
   const [fafFrom, setFafFrom] = useState(from);
   const [fafTo, setFafTo] = useState(to);
-  const code = fafFrom && fafTo ? fafRangeError(fafFrom, fafTo) : "INVALID_RANGE";
+  const nonAed = !!baseCurrency && baseCurrency.trim().toUpperCase() !== "AED";
+  const code = nonAed
+    ? "FAF_FUNCTIONAL_CURRENCY_NOT_AED"
+    : fafFrom && fafTo
+      ? fafRangeError(fafFrom, fafTo)
+      : "INVALID_RANGE";
   const message = code ? serverErrorCopy(lang, code) : undefined;
   const query = toQuery({ from: fafFrom, to: fafTo }).replace(/^&/, "");
   const label = t["reportCenter.ftaAuditFile"];
