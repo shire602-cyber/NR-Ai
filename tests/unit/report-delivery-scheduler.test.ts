@@ -245,6 +245,42 @@ describe("report delivery scheduler", () => {
     );
   });
 
+  it("resumes a subscription whose last run was blocked only by unverified email (T-361)", async () => {
+    vi.mocked(storage.getReportDeliveryRuns).mockResolvedValue([
+      {
+        id: "blocked-run-1",
+        companyId,
+        subscriptionId: "owner-weekly-executive-delivery",
+        status: "blocked",
+        blockedReason: "email_unverified",
+        readinessStatus: "ready",
+        notificationId: null,
+        retriedFromRunId: null,
+        errorMessage:
+          "Report email was not sent: verify the account email address, then run it again.",
+        scheduledFor: new Date("2026-06-15T08:00:00.000Z"),
+        queuedBy: userId,
+        channel: "Google Sheets plus email summary",
+        format: "Management pack workbook",
+        recipients: "Owner",
+        deliveryGuardrail: "Review guardrail",
+        reportCount: 6,
+        readyReportCount: 6,
+        triggerRuleCount: 2,
+        snapshot: {},
+        createdAt: new Date("2026-06-15T09:00:00.000Z"),
+        updatedAt: new Date("2026-06-15T09:00:00.000Z"),
+      },
+    ]);
+
+    const result = await scanDueReportDeliveries(new Date("2026-06-22T09:00:00.000Z"));
+
+    expect(result).toMatchObject({ queuedRuns: 3, skippedHandoff: 0, errors: 0 });
+    expect(storage.createReportDeliveryRun).toHaveBeenCalledWith(
+      expect.objectContaining({ subscriptionId: "owner-weekly-executive-delivery" })
+    );
+  });
+
   it("skips due scheduled sends that need handoff acknowledgement", async () => {
     vi.mocked(storage.getReportDeliveryRuns).mockResolvedValue([
       {
