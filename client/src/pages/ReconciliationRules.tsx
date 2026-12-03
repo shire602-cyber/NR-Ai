@@ -638,6 +638,7 @@ export function ReconciliationRulesPanel() {
                           <DropdownMenuItem
                             className="text-destructive focus:text-destructive"
                             onSelect={() => deleteMutation.mutate(rule.id)}
+                            {...gate("ledger.post")}
                             disabled={deleteMutation.isPending || !canPostRules}
                           >
                             <Trash2 aria-hidden />

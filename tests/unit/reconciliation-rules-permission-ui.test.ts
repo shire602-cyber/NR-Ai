@@ -56,7 +56,7 @@ const rule = {
   createdAt: "2026-01-01",
 };
 
-async function render(role: CompanyRole) {
+async function render(role: CompanyRole, rules: unknown[] = [rule]) {
   const qc = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -67,7 +67,7 @@ async function render(role: CompanyRole) {
     viaFirmAccess: false,
   });
   const rulesKey = ["/api/companies", COMPANY, "reconciliation-rules"];
-  qc.setQueryData(rulesKey, [rule]);
+  qc.setQueryData(rulesKey, rules);
   qc.setQueryData([...rulesKey, "suggestions"], []);
   qc.setQueryData(["/api/companies", COMPANY, "accounts"], []);
   container = document.createElement("div");
@@ -84,22 +84,70 @@ const addButton = () =>
   container.querySelector<HTMLButtonElement>("[data-testid='button-add-rule']")!;
 const editButton = () => container.querySelector<HTMLButtonElement>("tbody button[aria-label]")!;
 const toggle = () => container.querySelector<HTMLButtonElement>("tbody [role='switch']")!;
+const autoMatch = () =>
+  [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+    /run auto-match/i.test(b.textContent ?? "")
+  )!;
+const menuTrigger = () =>
+  container.querySelector<HTMLButtonElement>("tbody button[aria-haspopup='menu']")!;
+
+// The empty-state card body (the toolbar's own Add rule button sits outside it).
+const emptyState = () => container.querySelector<HTMLElement>(".overflow-hidden")!;
+
+async function openMenu() {
+  await act(async () => {
+    menuTrigger().dispatchEvent(
+      new PointerEvent("pointerdown", { bubbles: true, button: 0, ctrlKey: false })
+    );
+  });
+}
+const deleteItem = () =>
+  [...document.body.querySelectorAll<HTMLElement>("[role='menuitem']")].find((el) =>
+    /delete rule/i.test(el.textContent ?? "")
+  );
 
 describe("T-300: reconciliation rule controls follow ledger.post", () => {
-  it("employee: add, edit and toggle are disabled with the permission tooltip", async () => {
+  it("employee: add, edit, toggle and auto-match are disabled with the permission tooltip", async () => {
     await render("employee");
-    for (const el of [addButton(), editButton(), toggle()]) {
+    for (const el of [addButton(), editButton(), toggle(), autoMatch()]) {
       expect(el.disabled).toBe(true);
       expect(el.getAttribute("data-permission-denied")).toBe("true");
     }
     expect(addButton().title).toMatch(/role does not allow|permission/i);
   });
 
+  it("employee: delete is disabled and explains why", async () => {
+    await render("employee");
+    await openMenu();
+    const item = deleteItem();
+    expect(item).toBeTruthy();
+    expect(item!.getAttribute("aria-disabled")).toBe("true");
+    expect(item!.getAttribute("data-permission-denied")).toBe("true");
+    expect(item!.title).toMatch(/role does not allow|permission/i);
+  });
+
+  it("employee: the empty state renders without the create call-to-action", async () => {
+    await render("employee", []);
+    expect(emptyState().textContent).toMatch(/no rules yet/i);
+    expect(emptyState().querySelector("button")).toBeNull();
+  });
+
   it("bookkeeper: the same controls are enabled", async () => {
     await render("bookkeeper");
-    for (const el of [addButton(), editButton(), toggle()]) {
+    for (const el of [addButton(), editButton(), toggle(), autoMatch()]) {
       expect(el.disabled).toBe(false);
       expect(el.getAttribute("data-permission-denied")).toBeNull();
     }
+    await openMenu();
+    const item = deleteItem();
+    expect(item).toBeTruthy();
+    expect(item!.getAttribute("aria-disabled")).toBeNull();
+    expect(item!.getAttribute("data-permission-denied")).toBeNull();
+  });
+
+  it("bookkeeper: the empty state offers the create call-to-action", async () => {
+    await render("bookkeeper", []);
+    expect(emptyState().textContent).toMatch(/no rules yet/i);
+    expect(emptyState().querySelector("button")?.textContent).toMatch(/add rule/i);
   });
 });
