@@ -535,6 +535,52 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     }
   });
 
+  // T-303: a spaced phone after a date or amount used to share one capped match with it, leaving
+  // the phone's tail visible. No digit of the phone may survive.
+  it.each<[string, string]>([
+    ["2026-03-31 050 123 4567", "2026-03-31 [PHONE_1]"],
+    ["1234.56 050 123 4567", "1234.56 [PHONE_1]"],
+    ["31.03.2026 +971 50 123 4567", "31.03.2026 [PHONE_1]"],
+    ["105.00 04 123 4567", "105.00 [PHONE_1]"],
+    ["2026-03-31 2026-04-01 050 123 4567", "2026-03-31 2026-04-01 [PHONE_1]"],
+    // The comma glued to the date keeps it from being a pure date token, so it stays masked (as before).
+    ["Paid 105.00 on 2026-03-31, call 050 123 4567", "Paid 105.00 on [PHONE_1], call [PHONE_2]"],
+  ])("T-303 masks the whole phone in %s", (text, expected) => {
+    const r = createRedactor();
+    const masked = r.redact(text);
+    expect(masked).toBe(expected);
+    expect(r.restore(masked)).toBe(text);
+  });
+
+  it("T-303 masks everything the original pattern masked, apart from pure date/amount tokens", () => {
+    const OLD_RE = /(?<![\w.])\+?\d[\d\s().-]{8,16}\d(?![\w.])/g;
+    const DATE_AMOUNT = /^(?:\d{4}-\d{2}-\d{2}|\d{1,2}[.-]\d{1,2}[.-]\d{4}|\d+\.\d{1,2})$/;
+    const inputs = [
+      "2026-03-31 050 123 4567",
+      "1234.56 050 123 4567",
+      "31.03.2026 +971 50 123 4567",
+      "105.00 04 123 4567",
+      "2026-03-31 2026-04-01 050 123 4567",
+      "Paid 105.00 on 2026-03-31, call 050 123 4567",
+    ];
+    for (const text of inputs) {
+      const masked = createRedactor().redact(text);
+      for (const m of text.match(OLD_RE) ?? []) {
+        // Drop the pure date/amount tokens; what is left of the old match must not survive.
+        const rest = m
+          .trim()
+          .split(/\s+/)
+          // The old match can cut a date mid-token ("2026-04"); judge the whole token it came from.
+          .filter(
+            (tok) =>
+              !text.split(/\s+/).some((full) => full.startsWith(tok) && DATE_AMOUNT.test(full))
+          );
+        if (rest.length > 0) expect(masked).not.toContain(rest.join(" "));
+        for (const tok of rest) if (tok.length >= 4) expect(masked).not.toContain(tok);
+      }
+    }
+  });
+
   it("T-301 numbers repeated phones consistently", () => {
     const r = createRedactor();
     const masked = r.redact("0501234567 then 0557654321 then 0501234567");

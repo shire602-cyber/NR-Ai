@@ -14,12 +14,49 @@ const DATE_OR_AMOUNT_TOKEN_RE =
   /^(?:(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[.-](?:0?[1-9]|1[0-2])[.-](?:19|20)\d{2}|(?:0|[1-9]\d{0,8})\.\d{1,2})$/;
 
 // The pattern caps a run at 18 characters, so a long run of dates ends mid-token ("2026-03-31
-// 2026-04"); judge the match together with the rest of its last token.
-function isDateOrAmountRun(match: string, text: string, end: number): boolean {
-  let tail = end;
-  while (tail < text.length && !/\s/.test(text[tail])) tail++;
-  const tokens = (match + text.slice(end, tail)).trim().split(/\s+/);
-  return tokens.length > 0 && tokens.every((t) => DATE_OR_AMOUNT_TOKEN_RE.test(t));
+// 2026-04") and a spaced phone after a date or amount shares one match with it ("2026-03-31
+// 050 123"). Walk the matches, judging each together with the rest of its last token: a run of
+// only dates/amounts stays; a mixed run keeps its leading date/amount tokens and the phone is
+// re-matched from its own first token, so no digit of the phone is left behind. The masked set
+// never shrinks compared with masking every match.
+function redactPhones(text: string, mask: (value: string) => string): string {
+  const re = new RegExp(PHONE_RE.source, "g");
+  const sticky = new RegExp(PHONE_RE.source, "y");
+  let out = "";
+  let last = 0;
+  let mt: RegExpExecArray | null;
+  while ((mt = re.exec(text)) !== null) {
+    const start = mt.index;
+    const end = start + mt[0].length;
+    let tail = end;
+    while (tail < text.length && !/\s/.test(text[tail])) tail++;
+    let phoneAt = -1; // offset of the first token that is not a date or amount
+    for (const t of text.slice(start, tail).matchAll(/\S+/g)) {
+      if (!DATE_OR_AMOUNT_TOKEN_RE.test(t[0])) {
+        phoneAt = start + (t.index ?? 0);
+        break;
+      }
+    }
+    if (phoneAt < 0) {
+      re.lastIndex = tail; // only dates/amounts: keep, resume after the whole last token
+      continue;
+    }
+    if (phoneAt === start) {
+      out += text.slice(last, start) + mask(mt[0]);
+      last = end;
+      continue;
+    }
+    out += text.slice(last, phoneAt);
+    last = phoneAt;
+    sticky.lastIndex = phoneAt;
+    if (sticky.test(text)) {
+      re.lastIndex = phoneAt; // re-match the phone from its own first token
+    } else {
+      out += mask(text.slice(phoneAt, end));
+      last = end;
+    }
+  }
+  return out + text.slice(last);
 }
 
 export function isRedactionEnabled(env: Record<string, string | undefined> = process.env): boolean {
@@ -68,9 +105,7 @@ export function createRedactor(opts: { names?: string[] } = {}): Redactor {
       out = out.replace(EMAIL_RE, (m) => token("EMAIL", m));
       out = out.replace(IBAN_RE, (m) => token("IBAN", m));
       out = out.replace(TRN_RE, (m) => token("TRN", m));
-      out = out.replace(PHONE_RE, (m, offset: number, whole: string) =>
-        isDateOrAmountRun(m, whole, offset + m.length) ? m : token("PHONE", m)
-      );
+      out = redactPhones(out, (m) => token("PHONE", m));
       return out;
     },
     restore(text: string): string {
