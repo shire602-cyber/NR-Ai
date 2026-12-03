@@ -813,6 +813,58 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     expect(res.choices[0].message.content).toContain("100123456700003");
   });
 
+  it("T-311 cache hit restores the CURRENT call's values, never another prompt's", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    const { store, events } = memoryStore({});
+    setUsageStore(store);
+    // Echo the first placeholder from the (redacted) prompt, like a real model would.
+    const create = vi.fn(async (params: any) => {
+      const ph = /\[NAME_1\]/.exec(JSON.stringify(params.messages))?.[0] ?? "none";
+      return {
+        choices: [{ message: { content: `Paid ${ph}` } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      };
+    });
+    const client = { chat: { completions: { create } } } as any;
+    const call = (name: string) =>
+      createMeteredOpenAI(client, {
+        companyId: COMPANY,
+        task: "nl",
+        redactNames: [name],
+      }).chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: `Payment to ${name}` }],
+        temperature: 0.1,
+      });
+    const first = await call("Ahmed Khan");
+    expect(first.choices[0].message.content).toBe("Paid Ahmed Khan");
+    const second = await call("Fatima Ali");
+    expect(create).toHaveBeenCalledTimes(1); // second was a cache hit
+    expect(second.choices[0].message.content).toBe("Paid Fatima Ali");
+    expect(JSON.stringify(second)).not.toContain("Ahmed");
+    expect(events).toHaveLength(1);
+  });
+
+  it("T-311 cache hits return a copy, not a shared object (redaction off)", async () => {
+    setUsageStore(memoryStore({}).store);
+    const { client, create } = fakeOpenAI("hello");
+    const ai = createMeteredOpenAI(client, { companyId: COMPANY, task: "nl" });
+    const params = {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+      temperature: 0,
+    };
+    const a = await ai.chat.completions.create(params);
+    a.choices[0].message.content = "mutated";
+    const b = await ai.chat.completions.create(params);
+    const c = await ai.chat.completions.create(params);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(b.choices[0].message.content).toBe("hello");
+    expect(b).not.toBe(c);
+    b.choices[0].message.content = "x";
+    expect(c.choices[0].message.content).toBe("hello");
+  });
+
   const streamEvents: UsageEvent[] = [];
   async function streamRedacted(deltas: string[], finish = true): Promise<string[]> {
     vi.stubEnv("AI_REDACT_PII", "true");
