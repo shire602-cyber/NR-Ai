@@ -30,9 +30,22 @@ afterEach(async () => {
   setEmailTransportOverride(null);
 });
 
+type Call = () => Promise<{ status: number; body: any; text: string }>;
+
 interface Fixture {
   t: Tenant;
-  calls: Record<string, () => Promise<{ status: number; body: any; text: string }>>;
+  /** Routes that queue one outbox row of the named category in this fixture. */
+  calls: Record<string, Call>;
+  /**
+   * Routes that must be gated but queue nothing here (no overdue invoice, no subscription, no
+   * approved payroll run). The verified path only asserts they are not EMAIL_VERIFICATION_REQUIRED.
+   */
+  gateOnly: Record<string, Call>;
+  /** Recurring-invoice template calls; only autoSend true is gated. */
+  recurring: {
+    create: (autoSend: boolean) => Promise<any>;
+    patch: (autoSend: boolean) => Promise<any>;
+  };
 }
 
 async function fixture(): Promise<Fixture> {
@@ -76,8 +89,42 @@ async function fixture(): Promise<Fixture> {
   }>;
   await t.as.put(`${base(t)}/einvoicing/partner`, { partner: partners[0].id });
 
+  const ZERO = "00000000-0000-4000-8000-000000000000";
+  // The policy middleware resolves the company from the row id, so this one needs a real row.
+  const run = await h.sql(
+    `INSERT INTO payroll_runs (company_id, period_month, period_year, status)
+     VALUES ($1, 1, 2026, 'draft') RETURNING id`,
+    [t.company.id]
+  );
+  const recurringBody = (autoSend: boolean) => ({
+    contactId: c.body.id,
+    frequency: "monthly",
+    startDate: DATE,
+    autoIssue: true,
+    autoSend,
+    ...(autoSend ? { sendToEmail: "rec@example.test" } : {}),
+    lines: [{ description: "Retainer", quantity: 1, unitPrice: 500, vatRate: 0.05 }],
+  });
+  const template = await t.as.post(`${base(t)}/recurring-invoices`, recurringBody(false));
+  expect(template.status, template.text).toBe(200);
+
   return {
     t,
+    gateOnly: {
+      bulk_send: () => t.as.post(`/api/chasing/bulk-send/${t.company.id}`, {}),
+      report_queue: () => t.as.post(`${base(t)}/report-delivery/subscriptions/${ZERO}/queue`, {}),
+      report_retry: () => t.as.post(`${base(t)}/report-delivery/runs/${ZERO}/retry`, {}),
+      payslips: () => t.as.post(`/api/payroll-runs/${run[0].id}/payslips/email`, {}),
+      reminders_run: () => t.as.post(`${base(t)}/reminders/run`, {}),
+    },
+    recurring: {
+      create: (autoSend) => t.as.post(`${base(t)}/recurring-invoices`, recurringBody(autoSend)),
+      patch: (autoSend) =>
+        t.as.patch(`/api/recurring-invoices/${template.body.id}`, {
+          autoSend,
+          ...(autoSend ? { sendToEmail: "rec@example.test" } : {}),
+        }),
+    },
     calls: {
       quote: () => t.as.post(`/api/quotes/${q.body.id}/send-email`, { to: "q@example.test" }),
       reminder: () =>
@@ -107,17 +154,32 @@ async function queued(t: Tenant) {
 
 describe("T-355 customer-email routes require a verified email address", () => {
   it("an unverified account is refused on every route and nothing is queued", async () => {
-    const { t, calls } = await fixture();
-    for (const [name, call] of Object.entries(calls)) {
+    const { t, calls, gateOnly, recurring } = await fixture();
+    for (const [name, call] of Object.entries({ ...calls, ...gateOnly })) {
       const r = await call();
+      expect(r.status, `${name}: ${r.text}`).toBe(403);
+      expect(r.body.code, name).toBe("EMAIL_VERIFICATION_REQUIRED");
+    }
+    for (const [name, r] of [
+      ["recurring create", await recurring.create(true)],
+      ["recurring patch", await recurring.patch(true)],
+    ] as const) {
       expect(r.status, `${name}: ${r.text}`).toBe(403);
       expect(r.body.code, name).toBe("EMAIL_VERIFICATION_REQUIRED");
     }
     expect(await queued(t)).toEqual([]);
   });
 
+  it("recurring templates without autoSend are not gated for an unverified account", async () => {
+    const { recurring } = await fixture();
+    const created = await recurring.create(false);
+    expect(created.status, created.text).toBe(200);
+    const patched = await recurring.patch(false);
+    expect(patched.status, patched.text).toBe(200);
+  });
+
   it("once the email is verified the same routes pass the gate", async () => {
-    const { t, calls } = await fixture();
+    const { t, calls, gateOnly, recurring } = await fixture();
     await h.sql(`UPDATE users SET email_verified = true, email_verified_at = now() WHERE id = $1`, [
       t.user.id,
     ]);
@@ -126,7 +188,16 @@ describe("T-355 customer-email routes require a verified email address", () => {
       expect(r.body?.code, `${name}: ${r.text}`).not.toBe("EMAIL_VERIFICATION_REQUIRED");
       expect(r.status, `${name}: ${r.text}`).toBeLessThan(300);
     }
-    const rows = await queued(t);
-    expect(rows.length).toBeGreaterThanOrEqual(CATEGORIES.length);
+    // Gate-only routes: assert only that the gate no longer blocks them (their outcome here
+    // depends on data the fixture does not create, so they may legitimately 404/409).
+    for (const [name, call] of Object.entries(gateOnly)) {
+      const r = await call();
+      expect(r.body?.code, `${name}: ${r.text}`).not.toBe("EMAIL_VERIFICATION_REQUIRED");
+    }
+    for (const r of [await recurring.create(true), await recurring.patch(true)]) {
+      expect(r.status, r.text).toBe(200);
+    }
+    const rows = (await queued(t)) as Array<{ category: string }>;
+    expect(new Set(rows.map((r) => r.category))).toEqual(new Set(CATEGORIES));
   });
 });

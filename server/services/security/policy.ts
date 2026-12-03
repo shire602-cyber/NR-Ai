@@ -91,9 +91,19 @@ export const STEP_UP_RULES: readonly PathRule[] = [
   rule("PUT", "companies/*/security/policy"),
 ];
 
+/** A recurring-invoice template that will email each generated invoice. */
+const autoSendRequested = (req: Request) =>
+  (req.body as { autoSend?: unknown } | undefined)?.autoSend === true;
+
 const ISSUE_STATUSES = new Set(["sent", "issued", "approved"]);
 
-/** Document issue and invitation actions gated on email verification. */
+/**
+ * Document issue and invitation actions gated on email verification.
+ *
+ * This is a path list: a new route that emails a caller-supplied address needs a rule here.
+ * Scheduler-driven sends (the hourly dunning job and scheduled report delivery) are not covered
+ * by it; that is a known gap, ticketed separately.
+ */
 export const VERIFIED_EMAIL_RULES: readonly PathRule[] = [
   rule("POST", "companies/*/team/invite"),
   rule("POST", "companies/*/team/invitations/*/resend"),
@@ -116,6 +126,13 @@ export const VERIFIED_EMAIL_RULES: readonly PathRule[] = [
   rule("POST", "companies/*/customer-contacts/*/portal-invitations"),
   rule("POST", "companies/*/portal-invitations/bulk"),
   rule("POST", "companies/*/portal-invitations/*/resend"),
+  rule("POST", "chasing/bulk-send/*"),
+  rule("POST", "companies/*/report-delivery/subscriptions/*/queue"),
+  rule("POST", "companies/*/report-delivery/runs/*/retry"),
+  rule("POST", "companies/*/recurring-invoices", autoSendRequested),
+  rule("PATCH", "recurring-invoices/*", autoSendRequested),
+  rule("POST", "payroll-runs/*/payslips/email"),
+  rule("POST", "companies/*/reminders/run"),
 ];
 
 /** Never subject to the company MFA policy (so a covered user can still enrol). */
