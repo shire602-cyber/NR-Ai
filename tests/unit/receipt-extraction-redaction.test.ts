@@ -63,7 +63,7 @@ describe("T-292 receipt extraction restores every redacted field", () => {
       prompts.push(prompt);
       return {
         merchant: "Acme Trading",
-        // First answer echoes the masked date; later answers are valid.
+        // First answer echoes the masked phone as the date; later answers are valid.
         date: prompts.length === 1 ? "[PHONE_1]" : "2026-11-29",
         total: 105,
         currency: "AED",
@@ -72,13 +72,18 @@ describe("T-292 receipt extraction restores every redacted field", () => {
     });
     await extractReceipt({
       clients: { anthropic: client, openai: null },
-      input: { kind: "text", text: "Acme Trading\nDate 29-11-2026\nTotal 105.00 AED" },
+      input: { kind: "text", text: "Acme Trading\nTel +971 50 123 4567\nTotal 105.00 AED" },
       ctx: { companyId: COMPANY, task: "ocr" },
       env: { AI_REDACT_PII: "true" },
     });
     expect(prompts.length).toBeGreaterThan(1);
     expect(prompts[1]).toContain("CORRECTION NEEDED");
-    for (const p of prompts) expect(p).not.toContain("29-11-2026");
+    // The retry prompt is built from restored data: it must carry the placeholder, not the number.
+    // The original text also carries [PHONE_1], so look only at the feedback after the marker.
+    const feedback = prompts[1].slice(prompts[1].indexOf("CORRECTION NEEDED:"));
+    expect(feedback).toContain("[PHONE_1]");
+    expect(feedback).not.toContain("123 4567");
+    for (const p of prompts) expect(p).not.toContain("123 4567");
   });
 
   it("leaves the result untouched when redaction is off", async () => {

@@ -6,7 +6,21 @@
 const TRN_RE = /\b100[\s-]?\d{4}[\s-]?\d{4}[\s-]?\d{4}\b|\b\d{15}\b/g;
 const IBAN_RE = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b/g;
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+// Phone-like digit runs. A candidate is left visible only when the whole run is made of
+// whitespace-separated dates (2026-03-31, 31-03-2026, 31.03.2026) and plain decimal amounts
+// (1234567.89); anything else is masked, so this never masks less than a bare digit-run match.
 const PHONE_RE = /(?<![\w.])\+?\d[\d\s().-]{8,16}\d(?![\w.])/g;
+const DATE_OR_AMOUNT_TOKEN_RE =
+  /^(?:(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])|(?:0?[1-9]|[12]\d|3[01])[.-](?:0?[1-9]|1[0-2])[.-](?:19|20)\d{2}|(?:0|[1-9]\d{0,8})\.\d{1,2})$/;
+
+// The pattern caps a run at 18 characters, so a long run of dates ends mid-token ("2026-03-31
+// 2026-04"); judge the match together with the rest of its last token.
+function isDateOrAmountRun(match: string, text: string, end: number): boolean {
+  let tail = end;
+  while (tail < text.length && !/\s/.test(text[tail])) tail++;
+  const tokens = (match + text.slice(end, tail)).trim().split(/\s+/);
+  return tokens.length > 0 && tokens.every((t) => DATE_OR_AMOUNT_TOKEN_RE.test(t));
+}
 
 export function isRedactionEnabled(env: Record<string, string | undefined> = process.env): boolean {
   return env.AI_REDACT_PII === "true";
@@ -54,7 +68,9 @@ export function createRedactor(opts: { names?: string[] } = {}): Redactor {
       out = out.replace(EMAIL_RE, (m) => token("EMAIL", m));
       out = out.replace(IBAN_RE, (m) => token("IBAN", m));
       out = out.replace(TRN_RE, (m) => token("TRN", m));
-      out = out.replace(PHONE_RE, (m) => token("PHONE", m));
+      out = out.replace(PHONE_RE, (m, offset: number, whole: string) =>
+        isDateOrAmountRun(m, whole, offset + m.length) ? m : token("PHONE", m)
+      );
       return out;
     },
     restore(text: string): string {
