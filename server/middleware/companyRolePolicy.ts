@@ -134,6 +134,14 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("*", "api-keys/**", "settings.company"),
   r("MUT", "companies/*/webhooks/**", "settings.company"),
   r("MUT", "webhooks/*/**", "settings.company"),
+  // T-398: a delivery row stores the signed event payload (invoice, customer and payment data) and
+  // the endpoint's response body; the list needs the same right as managing the endpoint.
+  r("READ", "webhooks/*/deliveries", "settings.company"),
+  // T-398: sync history carries connector error text and run details (company id in the query).
+  r("READ", "integrations/sync-history", "settings.company"),
+  // T-398: the per-return audit trail lists user ids and before/after details from audit_logs;
+  // same audience as the activity feed (admins, approvers, ledger posters), not viewers.
+  r("READ", "corporate-tax/returns/*/audit", ACTIVITY_READ),
   r("POST", "companies/*/bank-connections/*/import", "documents.write"),
   r("POST", "bank-connections/*/sync", "documents.write"),
   r("MUT", "companies/*/bank-connections/**", "settings.company"),
@@ -150,6 +158,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "companies/*/einvoicing/partner/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/lifecycle/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/exchange/**", "settings.company"),
+  // T-398: the dead-letter list is the operator view whose requeue action needs settings.company.
+  r("READ", "companies/*/einvoicing/exchange/events/**", "settings.company"),
   // Appointment flow uses the /einvoice/ prefix (without the extra 'i').
   r("MUT", "companies/*/einvoice/partner/**", "settings.company"),
   r("*", "companies/*/einvoicing/approver-links/**", "settings.company"),
