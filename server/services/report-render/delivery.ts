@@ -34,7 +34,10 @@ import { DomainError } from "../../errors";
 import { getObject, hasDurableObjectStore, putObject } from "../fileStorage";
 import { buildDeliveryPack, deliveryPeriod, type RenderedFile } from "./pack";
 import { STATEMENT_TITLES } from "./statements";
-import arabicReportCatalog from "../../../client/src/locales/ar-catalog/reportCatalog.json";
+import { deliveryPlanTitle, deliveryReportName } from "./model";
+
+// Defined in model.ts (pack.ts needs them too); re-exported so existing imports keep working.
+export { deliveryPlanTitle, deliveryReportName };
 
 const log = createLogger("report-delivery-executor");
 
@@ -167,20 +170,6 @@ function escapeHtml(s: string): string {
 /** The email language follows the company locale (as the attachments do); anything but "ar" is English. */
 const emailLocale = (locale: string | null | undefined): "en" | "ar" =>
   locale === "ar" ? "ar" : "en";
-
-/** Catalog report name in the email language: the ar-catalog overlay, else the English label. */
-export function deliveryReportName(locale: "en" | "ar", reportId: string, englishName: string) {
-  if (locale !== "ar") return englishName;
-  const key = `reportCatalog.report.${reportId}.name`;
-  return (arabicReportCatalog as Record<string, string>)[key] || englishName;
-}
-
-/** Delivery plan title in the email language: the ar-catalog overlay, else the English title. */
-export function deliveryPlanTitle(locale: "en" | "ar", planId: string, englishTitle: string) {
-  if (locale !== "ar") return englishTitle;
-  const key = `reportCatalog.delivery.${planId}.title`;
-  return (arabicReportCatalog as Record<string, string>)[key] || englishTitle;
-}
 
 /** Subject of a delivery email in the company locale. */
 export function deliveryEmailSubject(input: {

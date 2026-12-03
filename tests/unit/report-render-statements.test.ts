@@ -487,6 +487,37 @@ describe("PDF, XLSX and packs", { timeout: 60_000 }, () => {
     }
   });
 
+  it("localizes the delivery workbook Coverage sheet: report name and data basis", async () => {
+    const coverageCells = async (locale: "en" | "ar") => {
+      state.locale = locale;
+      const pack = await buildDeliveryPack({
+        companyId: "c1",
+        title: "Pack",
+        reportIds: ["profit-loss", "fx-gains-losses"],
+        period,
+      });
+      const file = pack.files.find((f) => f.kind === "xlsx")!;
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(file.content);
+      const sheet = wb.getWorksheet(locale === "ar" ? "التغطية" : "Coverage")!;
+      const rows: string[][] = [];
+      sheet.eachRow((row, n) => {
+        if (n > 1) rows.push([1, 2, 3, 4].map((i) => String(row.getCell(i).value ?? "")));
+      });
+      return rows;
+    };
+    const ar = await coverageCells("ar");
+    const arFx = ar.find((r) => r[0].includes("أرباح وخسائر الصرف"))!;
+    expect(arFx[0]).toBe("أرباح وخسائر الصرف");
+    expect(arFx[2]).toBe("مؤشر تقريبي");
+    expect(ar.find((r) => r[0] === "الأرباح والخسائر")![2]).toBe("دفتر الأستاذ");
+    expect(ar.flat().join("|")).not.toMatch(/snapshot_proxy|FX Gains/);
+    const en = await coverageCells("en");
+    const enFx = en.find((r) => r[0] === "FX Gains and Losses")!;
+    expect(enFx[2]).toBe("Indicator (not ledger)");
+    expect(en.flat().join("|")).not.toContain("snapshot_proxy");
+  });
+
   it("builds statement files, a delivery pack and the accountant share zip", async () => {
     const pdf = await buildStatementFile({
       companyId: "c1",

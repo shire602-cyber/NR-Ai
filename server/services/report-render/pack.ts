@@ -24,7 +24,12 @@ import {
 } from "./statements";
 import { buildReportPdf } from "./pdf";
 import { buildReportWorkbook, type CoverageRow } from "./xlsx";
-import type { RenderCompany, RenderedReport, RenderLocale } from "./model";
+import {
+  deliveryReportName,
+  type RenderCompany,
+  type RenderedReport,
+  type RenderLocale,
+} from "./model";
 
 /** Catalog report id → server-rendered statement. */
 export const CATALOG_STATEMENT_KIND: Record<string, StatementKind> = {
@@ -106,7 +111,7 @@ export async function buildDeliveryPack(input: {
     }
     coverage.push({
       reportId,
-      name: item.name,
+      name: deliveryReportName(company.locale, reportId, item.name),
       status: kind ? "rendered" : "open_in_app",
       basis: reportCatalogDataBasis(reportId),
       link: kind ? null : (item.href ?? `/reports?report=${reportId}`),
