@@ -62,30 +62,6 @@ export class ReceiptStorage extends SalesStorage {
   }
 
   /**
-   * T-293: like getReceiptIdByContentSha256, but takes the per-(company, content hash) advisory
-   * lock that createCapturedReceipt uses, so the check cannot interleave with a receipt being
-   * inserted under that lock. The lock lasts only for this check (the autopilot creates the
-   * receipt on its own connection and cannot join this transaction).
-   */
-  async getReceiptIdByContentSha256Locked(
-    companyId: string,
-    contentSha256: string
-  ): Promise<string | undefined> {
-    return withLedgerTx(async (tx) => {
-      await tx.execute(
-        sql`SELECT pg_advisory_xact_lock(hashtext(${companyId}), hashtext(${contentSha256}))`
-      );
-      const [row] = await tx
-        .select({ id: receipts.id })
-        .from(receipts)
-        .where(and(eq(receipts.companyId, companyId), eq(receipts.contentSha256, contentSha256)))
-        .orderBy(receipts.createdAt)
-        .limit(1);
-      return row?.id;
-    });
-  }
-
-  /**
    * T-302: insert a receipt unless the company already has one for this content hash. Takes the
    * same per-(company, hash) advisory lock as createCapturedReceipt, rechecks under it and inserts
    * in the one short transaction (no OCR/AI inside), so two intake runs that raced past an expired

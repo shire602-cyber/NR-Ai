@@ -11,7 +11,11 @@ import {
   regenerateStoredForecast,
 } from "../../services/cashflow-forecast.service";
 import { UploadRejectedError, inspectUpload } from "../../services/upload-guard";
-import { assertWithinStorageQuota, saveReceiptFile } from "../../services/fileStorage";
+import {
+  assertWithinStorageQuota,
+  deleteReceiptImage,
+  saveReceiptFile,
+} from "../../services/fileStorage";
 import {
   getClassifierConfig,
   getModelStats,
@@ -24,7 +28,7 @@ import {
 } from "../../services/receipt-autopilot.service";
 import { storage } from "../../storage";
 import { z } from "zod";
-import { forecastCashflowBody, sendAiError } from "./shared";
+import { forecastCashflowBody, log, sendAiError } from "./shared";
 import {
   autopilotProcessBody,
   classificationFeedbackBody,
@@ -192,6 +196,12 @@ export const handlePostAiAutopilotProcess = async (req: Request, res: Response) 
     ...(fileFacts ? { reuseExistingByContentSha256: true } : {}),
   });
   if (result.alreadyExisted) {
+    // The receipt already has its file; drop the copy saved for this resubmit (best effort).
+    if (safeImagePath) {
+      await deleteReceiptImage(safeImagePath).catch((err) =>
+        log.warn({ err }, "autopilot: could not remove duplicate receipt file")
+      );
+    }
     // 200 with the existing receipt id and a localized outcome: nothing was created or posted.
     return res.json({ ...result, ...localizedCodeBody(req, "RECEIPT_ALREADY_CAPTURED") });
   }

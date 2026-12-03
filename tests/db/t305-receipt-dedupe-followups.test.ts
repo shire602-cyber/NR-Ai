@@ -86,11 +86,23 @@ describe("[T-305] receipt dedupe follow-ups", () => {
   it("(b) the manual autopilot route returns the existing receipt, localized, without reposting", async () => {
     const t = await autopilotTenant();
     const url = "/api/ai/autopilot/process";
-    const body = { companyId: t.company.id, ocr: { ...ocr, date: today(), imageData: PNG } };
+    // The route takes no supplier TRN, so use a VAT 0 receipt: that one auto-posts (as in t141).
+    const body = {
+      companyId: t.company.id,
+      ocr: {
+        merchant: MERCHANT,
+        amount: 100,
+        vatAmount: 0,
+        total: 100,
+        date: today(),
+        imageData: PNG,
+      },
+    };
 
     const first = await t.as.post(url, body);
     expect(first.status, first.text).toBe(200);
     expect(first.body.alreadyExisted).toBeFalsy();
+    expect(first.body.autoPosted).toBe(true);
 
     const en = await t.as.post(url, body);
     expect(en.status, en.text).toBe(200);
@@ -110,8 +122,6 @@ describe("[T-305] receipt dedupe follow-ups", () => {
     expect(ar.body.message).not.toMatch(/already captured/i);
 
     expect(await receiptsOf(t.company.id)).toHaveLength(1);
-    expect(await entriesFor(t.company.id, first.body.receiptId)).toHaveLength(
-      first.body.journalEntryId ? 1 : 0
-    );
+    expect(await entriesFor(t.company.id, first.body.receiptId)).toHaveLength(1);
   });
 });
