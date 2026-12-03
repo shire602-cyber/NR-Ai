@@ -79,6 +79,7 @@
   "emailIntake.missingPurchases": "Missing purchases",
   "emailIntake.missingSales": "Missing sales",
   "firmComms.whatsappBusinessApiIntegrationIs": "WhatsApp Business API integration is pending. Messages will be logged but not delivered.",
+  "firmComms.emailNotDelivered": "The email was not delivered. It was logged only.",
   "firmComms.messageSent": "Message sent",
   "firmComms.queuedForDelivery": "Queued for delivery",
   "firmComms.queuedDuplicateBody": "This email was already submitted; no second copy was created.",
