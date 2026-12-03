@@ -1470,6 +1470,20 @@ export async function applyPrepayment(args: {
         "Prepayment and bill currencies differ"
       );
     }
+    // T-341: a prepayment settles only the same vendor's bill (checked before any write).
+    if (
+      !partiesMatch(
+        { id: pre.vendor_id, name: pre.vendor_name },
+        { id: bill.vendor_id, name: bill.vendor_name }
+      )
+    ) {
+      throw new DomainError(
+        "CREDIT_PARTY_MISMATCH",
+        409,
+        undefined,
+        "This prepayment belongs to a different vendor than the bill."
+      );
+    }
     const available = filsOf(pre.amount) - filsOf(pre.amount_applied);
     const remaining = filsOf(bill.total_amount) - (await paidFils(tx, bill.id));
     if (input.amount > available)
