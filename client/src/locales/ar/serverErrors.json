@@ -1239,5 +1239,6 @@
   "serverErrors.EINVOICE_BENEFICIARY_REQUIRED": "يتطلب التوريد في المنطقة الحرة إدخال معرّف المستفيد.",
   "serverErrors.EINVOICE_PRINCIPAL_REQUIRED": "تتطلب فاتورة الوكيل المعلن إدخال معرّف الأصيل.",
   "serverErrors.EINVOICE_PRINCIPAL_INVALID": "يجب أن يكون معرّف الأصيل رقم تسجيل ضريبي من 15 رقمًا يبدأ بـ 1 وينتهي بـ 03.",
-  "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "يجب أن يختلف معرّف الأصيل عن رقم التسجيل الضريبي للبائع."
+  "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "يجب أن يختلف معرّف الأصيل عن رقم التسجيل الضريبي للبائع.",
+  "serverErrors.CLIENT_NOT_FOUND": "تعذّر العثور على العميل، أو لا تملك صلاحية الوصول إليه."
 }
