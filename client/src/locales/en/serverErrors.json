@@ -332,6 +332,7 @@
   "serverErrors.FX_LOSS_ACCOUNT_MISSING": "The foreign-exchange loss account is missing from your chart of accounts. Add it, then try again.",
   "serverErrors.FX_UNAVAILABLE": "An exchange rate for this date is not available. Add one on the Exchange rates page.",
   "serverErrors.GL_ACCOUNT_INACTIVE": "The ledger account linked to this bank account is inactive. Reactivate it or link another.",
+  "serverErrors.GOOGLE_SHEETS_DISABLED": "Google Sheets is not available on this server.",
   "serverErrors.GOOGLE_SHEETS_NOT_CONFIGURED": "Google Sheets delivery is not set up yet. Choose another delivery method.",
   "serverErrors.GOOGLE_SHEETS_NOT_CONNECTED": "Google Sheets is not connected. Connect it on the Integrations page, then try again.",
   "serverErrors.GROUP_MEMBER_ACCESS_DENIED": "You need access to every company in the group to view it.",

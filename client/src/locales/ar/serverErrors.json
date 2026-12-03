@@ -332,6 +332,7 @@
   "serverErrors.FX_LOSS_ACCOUNT_MISSING": "حساب خسائر فروق العملة غير موجود في دليل الحسابات. أضفه ثم حاول مرة أخرى.",
   "serverErrors.FX_UNAVAILABLE": "سعر الصرف لهذا التاريخ غير متاح. أضف سعرًا من صفحة أسعار الصرف.",
   "serverErrors.GL_ACCOUNT_INACTIVE": "حساب الدليل المرتبط بهذا الحساب البنكي غير نشط. أعد تفعيله أو اربط حسابًا آخر.",
+  "serverErrors.GOOGLE_SHEETS_DISABLED": "جداول Google غير متاحة على هذا الخادم.",
   "serverErrors.GOOGLE_SHEETS_NOT_CONFIGURED": "التسليم عبر جداول Google غير مفعّل بعد. اختر طريقة تسليم أخرى.",
   "serverErrors.GOOGLE_SHEETS_NOT_CONNECTED": "خدمة Google Sheets غير متصلة. اربطها من صفحة التكاملات ثم حاول مرة أخرى.",
   "serverErrors.GROUP_MEMBER_ACCESS_DENIED": "تحتاج إلى صلاحية الوصول إلى كل شركة في المجموعة لعرضها.",

@@ -268,7 +268,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("DELETE", "companies/*/exchange-rates/*", "ledger.post"),
   // T-333: the Google Sheets connector exports the whole GL and imports invoices and expenses (the
   // company id is in the body). Admin-level, like the other integrations.
-  r("MUT", "integrations/google-sheets/**", "settings.company"),
+  r("*", "integrations/google-sheets/**", "settings.company"),
   r("POST", "companies/*/bills/backfill-gl", "ledger.post"),
   r("POST", "companies/*/month-end/generate-closing-entries", "ledger.post"),
   r("POST", "companies/*/vat-workpapers/*/rows/*/post", "ledger.post"),
@@ -568,6 +568,7 @@ const NON_COMPANY_READS = new Set([
 const REQUIRED_COMPANY_INPUT = new Map<string, "body" | "query">([
   ["GET integrations/ecommerce", "query"],
   ["POST integrations/ecommerce/connect", "body"],
+  ["GET integrations/google-sheets/spreadsheets", "query"],
   ["GET integrations/ecommerce/transactions", "query"],
   ["GET period-lock/list", "query"],
   ["POST period-lock/unlock", "body"],
