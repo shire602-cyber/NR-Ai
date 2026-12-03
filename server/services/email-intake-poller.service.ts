@@ -335,7 +335,7 @@ export async function ingestRawMessages(args: {
         if (outcome === "error") {
           // A failed hash must not block a later copy, even in the same batch.
           const rowHash = own?.sha256 ?? (failedKey ? failedKey : att.sha256);
-          dedup.blocking.delete(rowHash);
+          for (const h of hashes) dedup.blocking.delete(h);
           dedup.failed.set(rowHash, docId);
         }
       }

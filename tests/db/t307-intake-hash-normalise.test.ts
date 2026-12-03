@@ -230,4 +230,21 @@ describe("[T-307] email intake and manual upload share one content hash", () => 
     expect(docs[0].receipt_id).toBe(seed.receiptId);
     expect(await postedEntries(t.company.id)).toBe(0);
   });
+
+  it("legacy raw-hash doc in error: a new message id reuses the stored row and creates no receipt", async () => {
+    const t = await autopilotTenant();
+    const jpeg = jpegWithExif();
+    const seed = await seedLegacy(t, jpeg, {
+      messageId: "T307F-OLD",
+      messageStatus: "error",
+      docStatus: "error",
+    });
+    await emailIt(t, jpeg, "T307F", seed.ref);
+    expect(await receiptsOf(t.company.id)).toHaveLength(1);
+    const docs = await docsOf(t.company.id);
+    expect(docs).toHaveLength(1);
+    expect(docs[0].id).toBe(seed.docId);
+    expect(docs[0].receipt_id).toBe(seed.receiptId);
+    expect(await postedEntries(t.company.id)).toBe(0);
+  });
 });
