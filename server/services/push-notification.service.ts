@@ -2,6 +2,9 @@ import webpush from "web-push";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { errorMessage, errorStatusCode } from "../errors";
+import { OutboundUrlBlockedError, safeOutboundFetch } from "./url-guard";
+
+const PUSH_TIMEOUT_MS = 10_000;
 
 const log = createLogger("push-notification");
 
@@ -97,10 +100,35 @@ export async function sendPushNotification(
     };
 
     try {
-      await webpush.sendNotification(pushSubscription, notificationPayload);
+      // T-357: the endpoint was validated only at subscribe time. Build the encrypted
+      // request with web-push but send it ourselves through safeOutboundFetch, which
+      // re-resolves DNS, rejects internal addresses and pins the connection to the
+      // validated IP (closes DNS rebinding). Redirects are never followed.
+      const details = webpush.generateRequestDetails(pushSubscription, notificationPayload);
+      const res = await safeOutboundFetch(
+        details.endpoint,
+        {
+          method: details.method,
+          headers: details.headers as unknown as Record<string, string>,
+          body: details.body ?? undefined,
+        },
+        { timeoutMs: PUSH_TIMEOUT_MS, maxRedirects: 0 }
+      );
+      if (res.status < 200 || res.status > 299) {
+        throw Object.assign(new Error(`Push endpoint responded with ${res.status}`), {
+          statusCode: res.status,
+        });
+      }
       sent++;
     } catch (error: unknown) {
       failed++;
+      if (error instanceof OutboundUrlBlockedError) {
+        log.warn(
+          { subscriptionId: sub.id, reason: errorMessage(error) },
+          "Push endpoint blocked by outbound guard, skipping"
+        );
+        continue;
+      }
       // If subscription is expired/invalid, deactivate it
       if (errorStatusCode(error) === 404 || errorStatusCode(error) === 410) {
         log.info({ subscriptionId: sub.id }, "Push subscription expired, deactivating");
