@@ -628,17 +628,21 @@ describe("leave (R09-15)", () => {
 
 describe("payslips and GPSSA (R09-16, R09-20)", () => {
   it("R09-16 / R09-20: payslip link, PDF, honest email result, GPSSA CSV", async () => {
-    const run = await createRun(t, 5);
-    await calculate(t, run.id);
-    const items = (await t.as.get(`/api/payroll-runs/${run.id}/items`)).body as Array<{
+    // T-309: runs approve in month order, so this test owns a tenant with no other open months.
+    const pt = await h.createTenant({ name: "PayrollSlips" });
+    await createEmployee(pt, expat);
+    await createEmployee(pt, emirati);
+    const run = await createRun(pt, 5);
+    await calculate(pt, run.id);
+    const items = (await pt.as.get(`/api/payroll-runs/${run.id}/items`)).body as Array<{
       id: string;
     }>;
-    expect((await t.as.post(`/api/payroll-items/${items[0].id}/payslip-link`, {})).status).toBe(
+    expect((await pt.as.post(`/api/payroll-items/${items[0].id}/payslip-link`, {})).status).toBe(
       409
     );
-    expect((await t.as.post(`/api/payroll-runs/${run.id}/approve`, {})).status).toBe(200);
+    expect((await pt.as.post(`/api/payroll-runs/${run.id}/approve`, {})).status).toBe(200);
 
-    const link = await t.as.post(`/api/payroll-items/${items[0].id}/payslip-link`, {});
+    const link = await pt.as.post(`/api/payroll-items/${items[0].id}/payslip-link`, {});
     expect(link.status, link.text).toBe(201);
     const token = String(link.body.url)
       .split("/api/payslips/")[1]
@@ -651,13 +655,13 @@ describe("payslips and GPSSA (R09-16, R09-20)", () => {
     expect(pdf.headers.get("content-type")).toMatch(/application\/pdf/);
     expect((await h.anon.get(`/api/payslips/not-a-real-token-123456789`)).status).toBe(404);
 
-    const mail = await t.as.post(`/api/payroll-runs/${run.id}/payslips/email`, {});
+    const mail = await pt.as.post(`/api/payroll-runs/${run.id}/payslips/email`, {});
     expect(mail.status, mail.text).toBe(200);
     // No email provider in the harness: nothing may claim to be sent.
     expect(mail.body.sent).toBe(0);
     expect(mail.body.results.every((r: { sent: boolean }) => r.sent === false)).toBe(true);
 
-    const csv = await t.as.get(`/api/payroll-runs/${run.id}/gpssa-export`);
+    const csv = await pt.as.get(`/api/payroll-runs/${run.id}/gpssa-export`);
     expect(csv.status).toBe(200);
     expect(csv.text).toContain("Aisha Al Mansoori");
     expect(csv.text).toContain("25000.00,1250.00,3125.00,4375.00");

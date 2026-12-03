@@ -890,6 +890,74 @@ export function payrollAccrualDate(periodStart: string, periodEnd: string, today
   return today < periodEnd ? today : periodEnd;
 }
 
+/**
+ * T-309: a run's frozen gratuity accrual is a catch-up to its own period end over what earlier
+ * approved/paid runs already booked (accruedGratuity, read at calculation time). Approving out of
+ * order, or approving a run calculated before an earlier month was approved/unapproved, books the
+ * same months twice in GL 2036 (the true-up floors at 0, so nothing corrects it later).
+ * All reads use the caller's tx (PGlite pool is 1).
+ */
+async function assertGratuityOrderOnApprove(tx: LedgerTx, run: PayrollRunRow): Promise<void> {
+  const periodIndex = run.period_year * 12 + run.period_month;
+  const open = await q1<{ id: string }>(
+    `SELECT id FROM payroll_runs
+      WHERE company_id = $1 AND id <> $2 AND status IN ('draft', 'calculated')
+        AND (period_year * 12 + period_month) < $3
+      LIMIT 1`,
+    [run.company_id, run.id, periodIndex],
+    tx
+  );
+  if (open) {
+    throw new DomainError(
+      "PAYROLL_PRIOR_RUN_OPEN",
+      409,
+      { priorRunId: open.id },
+      "An earlier payroll month is still open; approve it before this run"
+    );
+  }
+  await assertNoLaterRunApproved(tx, run);
+  // Staleness: the calculated basis is not stored, so compare times. Any earlier run approved
+  // (approved_at) or unapproved (reversed_at) after this run was calculated changed what
+  // accruedGratuity would return now. This over-approximates (a recalculation is harmless) and
+  // can never miss a change, unlike comparing figures that cannot be recovered.
+  const stale = await q1<{ id: string }>(
+    `SELECT pr.id FROM payroll_runs pr, payroll_runs cur
+      WHERE cur.id = $2 AND pr.company_id = $1 AND pr.id <> cur.id
+        AND (pr.period_year * 12 + pr.period_month) < $3
+        AND (pr.approved_at > cur.calculated_at OR pr.reversed_at > cur.calculated_at)
+      LIMIT 1`,
+    [run.company_id, run.id, periodIndex],
+    tx
+  );
+  if (stale) {
+    throw new DomainError(
+      "PAYROLL_RECALCULATE_REQUIRED",
+      409,
+      { priorRunId: stale.id },
+      "An earlier payroll month changed after this run was calculated; recalculate it before approving"
+    );
+  }
+}
+
+async function assertNoLaterRunApproved(tx: LedgerTx, run: PayrollRunRow): Promise<void> {
+  const later = await q1<{ id: string }>(
+    `SELECT id FROM payroll_runs
+      WHERE company_id = $1 AND id <> $2 AND status IN ('approved', 'paid')
+        AND (period_year * 12 + period_month) > $3
+      LIMIT 1`,
+    [run.company_id, run.id, run.period_year * 12 + run.period_month],
+    tx
+  );
+  if (later) {
+    throw new DomainError(
+      "PAYROLL_LATER_RUN_APPROVED",
+      409,
+      { laterRunId: later.id },
+      "A later payroll month is already approved; reverse it first"
+    );
+  }
+}
+
 export async function approveRun(
   runId: string,
   companyId: string,
@@ -916,6 +984,7 @@ export async function approveRun(
       );
     }
     assertTransition(payrollRunMachine, run.status, "approved");
+    await assertGratuityOrderOnApprove(tx, run);
     const preparer = run.calculated_by ?? run.created_by;
     const single =
       settings.allowSingleOwnerApproval && (await companyMemberCount(companyId, tx)) <= 1;
@@ -1199,6 +1268,7 @@ export async function unapproveRun(
       );
     }
     assertTransition(payrollRunMachine, run.status, "reversed");
+    await assertNoLaterRunApproved(tx, run);
     if (run.journal_entry_id) {
       await reverseEntry(
         run.journal_entry_id,
