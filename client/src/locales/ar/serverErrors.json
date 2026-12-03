@@ -560,6 +560,7 @@
   "serverErrors.PENSION_PAYMENT_NOT_FOUND": "تعذّر العثور على دفعة التقاعد.",
   "serverErrors.PENSION_PAYMENT_REVERSED": "تم عكس دفعة التقاعد هذه بالفعل.",
   "serverErrors.PERIOD_IN_FUTURE": "لم تنتهِ هذه الفترة بعد.",
+  "serverErrors.PERIOD_LOCK_WEAKENING": "هذه الفترة مقفلة بالفعل بإحكام أكبر. يجب أن يقوم المالك أو المسؤول بفتح القفل أولاً قبل تطبيق قفل أخف.",
   "serverErrors.PERIOD_NOT_ALIGNED": "التواريخ لا تطابق فترات تقديم ضريبة القيمة المضافة لديك. اختر الفترة كاملة.",
   "serverErrors.PERIOD_NOT_LOCKED": "لم يُعثر على فترة مقفلة لذلك التاريخ.",
   "serverErrors.PERIOD_REQUIRED": "اختر فترة.",

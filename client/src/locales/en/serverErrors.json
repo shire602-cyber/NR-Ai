@@ -560,6 +560,7 @@
   "serverErrors.PENSION_PAYMENT_NOT_FOUND": "The pension payment could not be found.",
   "serverErrors.PENSION_PAYMENT_REVERSED": "This pension payment has already been reversed.",
   "serverErrors.PERIOD_IN_FUTURE": "This period has not ended yet.",
+  "serverErrors.PERIOD_LOCK_WEAKENING": "This period is already locked more strictly. An owner or admin must unlock it first before it can be locked more loosely.",
   "serverErrors.PERIOD_NOT_ALIGNED": "The dates do not match your VAT filing periods. Choose the full period.",
   "serverErrors.PERIOD_NOT_LOCKED": "No locked period was found for that date.",
   "serverErrors.PERIOD_REQUIRED": "Choose a period.",
