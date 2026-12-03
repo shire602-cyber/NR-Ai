@@ -75,7 +75,11 @@ import {
   setUsageStore,
   clearPromptCache,
 } from "../../server/services/ai/usage-meter";
-import { redactMessages, createRedactor } from "../../server/services/ai/redact";
+import {
+  redactMessages,
+  createRedactor,
+  namesPresentInMessages,
+} from "../../server/services/ai/redact";
 
 function echoClient() {
   // Echo the first placeholder like a real model would, so restore can be checked.
@@ -349,5 +353,57 @@ describe("T-402 redactor name matching", () => {
     const masked = r.redact("Ali Trading LLC and Ali");
     expect(masked).toBe("[NAME_1] and [NAME_2]");
     expect(r.restore(masked)).toBe("Ali Trading LLC and Ali");
+  });
+});
+
+describe("T-402 redactor round 2: proclitics, structural-first, whitespace, JSON keys", () => {
+  const roundTrip = (names: string[], text: string) => {
+    const r = createRedactor({ names });
+    const out = r.redact(text);
+    expect(r.restore(out)).toBe(text);
+    return out;
+  };
+
+  it("masks names behind attached Arabic proclitics", () => {
+    expect(roundTrip(["علي"], "رصيد أحمد وعلي")).not.toContain("علي");
+    expect(roundTrip(["محمد أحمد"], "فاتورة لمحمد أحمد بمبلغ 500")).not.toContain("محمد");
+    expect(roundTrip(["شركة النور"], "دفعة لشركة النور")).not.toContain("النور");
+    expect(roundTrip(["شركة النور"], "تعامل بشركة النور")).not.toContain("النور");
+    expect(roundTrip(["علي"], "فبعلي")).not.toContain("علي");
+    expect(roundTrip(["النور"], "للنور")).not.toContain("نور");
+  });
+
+  it("keeps the proclitic outside the placeholder and does not match inside other words", () => {
+    expect(roundTrip(["علي"], "وعلي")).toBe("و[NAME_1]");
+    expect(roundTrip(["علي"], "والي")).toBe("والي");
+  });
+
+  it("masks emails first so a name in the domain or local part leaks nothing", () => {
+    const a = roundTrip(["Acme"], "mail john.smith@acme.com now");
+    expect(a).toBe("mail [EMAIL_1] now");
+    const b = roundTrip(["john"], "mail john.smith@acme.com now");
+    expect(b).toBe("mail [EMAIL_1] now");
+  });
+
+  it("never corrupts placeholders when a customer is named like a placeholder kind", () => {
+    const out = roundTrip(["EMAIL", "NAME"], "a@b.com and NAME");
+    expect(out).toBe("[EMAIL_1] and [NAME_1]");
+  });
+
+  it("tolerates whitespace variants and Arabic diacritics", () => {
+    for (const t of ["Ali  Trading", "Ali\nTrading", "Ali\u00a0Trading"]) {
+      expect(roundTrip(["Ali Trading"], "pay " + t + " now")).toBe("pay [NAME_1] now");
+    }
+    expect(roundTrip(["محمد"], "لـ مُحَمَّد")).not.toContain("حَمَّد");
+    expect(roundTrip(["محمد"], "محـمد")).toBe("[NAME_1]");
+    expect(
+      namesPresentInMessages(["Ali Trading", "محمد"], [{ content: "Ali\nTrading مُحَمَّد" }])
+    ).toEqual(["Ali Trading", "محمد"]);
+    expect(namesPresentInMessages(["النور"], [{ content: "للنور" }])).toEqual(["النور"]);
+  });
+
+  it("leaves quoted JSON keys readable but masks values", () => {
+    const out = roundTrip(["Name", "Total"], '{"name":"Name","total": "Total"}');
+    expect(out).toBe('{"name":"[NAME_1]","total": "[NAME_2]"}');
   });
 });

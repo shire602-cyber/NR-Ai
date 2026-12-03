@@ -164,6 +164,51 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const FULL_PLACEHOLDER_RE = /^\[(?:NAME|EMAIL|IBAN|TRN|PHONE)_\d+\]$/;
+const W = String.raw`\p{L}\p{N}\p{M}`;
+const DIACRITICS = String.raw`\u064B-\u0652\u0670\u0640`;
+const DIACRITIC_RE = new RegExp(`[${DIACRITICS}]`, "gu");
+const ARABIC_LETTER_RE = /[\u0621-\u064A]/;
+
+/** Name as a regex source: tokens joined by \s+, optional Arabic diacritics/tatweel between letters. */
+function nameBody(name: string): string {
+  const tokens = name.replace(DIACRITIC_RE, "").split(/\s+/).filter(Boolean);
+  return tokens
+    .map((t) =>
+      [...t]
+        .map((ch) => escapeRegExp(ch) + (ARABIC_LETTER_RE.test(ch) ? `[${DIACRITICS}]*` : ""))
+        .join("")
+    )
+    .join(String.raw`\s+`);
+}
+
+/**
+ * One alternation, longest name first, matched whole-word in a single pass. Unicode letters,
+ * digits and marks are word characters, except that an attached Arabic proclitic (و ف ب ل ك)
+ * may precede a name that starts with an Arabic letter, and "ل" + "ال..." contracts to "لل...".
+ */
+function buildNameRegex(raw: string[]): RegExp | null {
+  const names = [...new Set(raw.map((n) => n.trim()).filter((n) => n.length >= 3))].sort(
+    (a, b) => b.length - a.length
+  );
+  if (names.length === 0) return null;
+  const plainLeft = String.raw`(?<![${W}])`;
+  const prefixLeft = String.raw`(?:(?<![${W}])|(?<=(?<![${W}])(?:[وف][بلك]?|[بلك])))`;
+  const alts: string[] = [];
+  for (const n of names) {
+    const arabicStart = ARABIC_LETTER_RE.test(n.replace(DIACRITIC_RE, "")[0] ?? "");
+    alts.push((arabicStart ? prefixLeft : plainLeft) + nameBody(n));
+    const bare = n.replace(DIACRITIC_RE, "");
+    if (bare.startsWith("ال") && bare.length > 3) {
+      alts.push(String.raw`(?<=(?<![${W}])ل)` + nameBody(bare.slice(1)));
+    }
+  }
+  return new RegExp(
+    String.raw`\[(?:NAME|EMAIL|IBAN|TRN|PHONE)_\d+\]|(?:${alts.join("|")})(?![${W}])`,
+    "giu"
+  );
+}
+
 export function createRedactor(opts: { names?: string[] } = {}): Redactor {
   const forward = new Map<string, string>();
   const backward = new Map<string, string>();
@@ -180,30 +225,29 @@ export function createRedactor(opts: { names?: string[] } = {}): Redactor {
     return placeholder;
   };
 
-  // One alternation, longest name first, matched whole-word (Unicode letters/digits/marks are
-  // word characters) in a single pass, so a name never matches inside another word ("Tran" in
-  // "transactions") or inside a placeholder this redactor just wrote.
-  const names = [
-    ...new Set((opts.names ?? []).map((n) => n.trim()).filter((n) => n.length >= 3)),
-  ].sort((a, b) => b.length - a.length);
-  const nameRe =
-    names.length > 0
-      ? new RegExp(
-          String.raw`(?<![\p{L}\p{N}\p{M}])(?:${names.map(escapeRegExp).join("|")})(?![\p{L}\p{N}\p{M}])`,
-          "giu"
-        )
-      : null;
+  const nameRe = buildNameRegex(opts.names ?? []);
 
   return {
     redact(text: string): string {
       if (!text) return text;
       let out = text;
-      // Keyed on the exact matched text so restore is byte-exact ("valid" never becomes "vAlid").
-      if (nameRe) out = out.replace(nameRe, (m) => token("NAME", m));
+      // Structural values first so a name inside an email or IBAN cannot split it; names last.
       out = out.replace(EMAIL_RE, (m) => token("EMAIL", m));
       out = out.replace(IBAN_RE, (m) => token("IBAN", m));
       out = out.replace(TRN_RE, (m) => token("TRN", m));
       out = redactPhones(out, (m) => token("PHONE", m));
+      // Keyed on the exact matched text so restore is byte-exact ("valid" never becomes "vAlid").
+      if (nameRe) {
+        out = out.replace(nameRe, (m: string, ...rest: unknown[]) => {
+          const offset = rest[rest.length - 2] as number;
+          const whole = rest[rest.length - 1] as string;
+          // A placeholder already written is returned unchanged.
+          if (FULL_PLACEHOLDER_RE.test(m)) return m;
+          // A quoted JSON key ("name": ...) stays readable; values are still masked.
+          if (/^"\s*:/.test(whole.slice(offset + m.length, offset + m.length + 40))) return m;
+          return token("NAME", m);
+        });
+      }
       return out;
     },
     restore(text: string): string {
@@ -312,13 +356,23 @@ function collectText(messages: unknown[]): string {
   return parts.join("\n");
 }
 
+function normalizeForMatch(t: string): string {
+  return t.toLowerCase().replace(DIACRITIC_RE, "").replace(/\s+/g, " ");
+}
+
 /**
  * Keep only the names that occur in the text that will be sent (case-insensitive substring: a
  * superset of what the whole-word redactor can match), so a company with many thousands of
  * customers and vendors needs no cap and the redactor's pattern stays small.
  */
 export function namesPresentInMessages(names: string[], messages: unknown[]): string[] {
-  const hay = collectText(messages).toLowerCase();
+  const hay = normalizeForMatch(collectText(messages));
   if (!hay) return [];
-  return names.filter((n) => hay.includes(n.trim().toLowerCase()));
+  return names.filter((n) => {
+    const k = normalizeForMatch(n.trim());
+    if (!k) return false;
+    if (hay.includes(k)) return true;
+    // "للنور" for the name "النور": the contracted form drops the alef.
+    return k.startsWith("ال") && hay.includes(k.slice(1));
+  });
 }
