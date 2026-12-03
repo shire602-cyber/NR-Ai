@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 import { DomainError } from "../errors";
+import { isCapabilityLive } from "../../shared/capabilities";
 
 /**
  * The Google Sheets connector authenticates with ONE platform credential (service account or a
@@ -9,6 +10,15 @@ import { DomainError } from "../errors";
  */
 export function isGoogleSheetsSharedCredentialEnabled(): boolean {
   return process.env.GOOGLE_SHEETS_SHARED_CREDENTIAL_ACK === "true";
+}
+
+/**
+ * The ONE predicate for "Google Sheets can be used": the connector is configured (capability
+ * live) AND the operator acknowledged the shared-credential risk. Every availability decision
+ * (routes, delivery channel labels, settings validation, executor) goes through it.
+ */
+export function googleSheetsDeliveryAvailable(): boolean {
+  return isGoogleSheetsSharedCredentialEnabled() && isCapabilityLive("google_sheets");
 }
 
 export function googleSheetsDisabledError(): DomainError {

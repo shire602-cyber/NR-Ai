@@ -13,7 +13,7 @@
  * A failed run whose outbox messages later go out is reconciled to `sent` on read
  * (refreshReportDeliveryRuns). In-app notifications are an extra signal only.
  */
-import { isGoogleSheetsSharedCredentialEnabled } from "../../integrations/googleSheetsGate";
+import { googleSheetsDeliveryAvailable } from "../../integrations/googleSheetsGate";
 import { membershipInForceRaw } from "../firm/link-window";
 import crypto from "crypto";
 import { and, eq, inArray } from "drizzle-orm";
@@ -26,7 +26,6 @@ import {
   type CompanyReportDeliveryRun,
 } from "../../../shared/schema";
 import { activeProviderName, deliverOutboxMessage, enqueueEmail } from "../../outbox";
-import { isCapabilityLive } from "../../../shared/capabilities";
 import { EMAIL_NOT_SET_UP_RUN_ERROR } from "../../../shared/notification-copy";
 import { PRODUCT_NAME } from "../../../shared/product-brand";
 import { renderServerCopy, reportDeliveryEmailCopy } from "../../../shared/server-copy";
@@ -105,10 +104,8 @@ export async function resolveDeliveryRecipients(
   return rows.map((r: { email: string }) => r.email).filter((e: string) => EMAIL_RE.test(e));
 }
 
-/** Google Sheets is offered only when the integration is configured (capability live). */
-export function googleSheetsDeliveryAvailable(): boolean {
-  return isGoogleSheetsSharedCredentialEnabled() && isCapabilityLive("google_sheets");
-}
+// Google Sheets availability: one gated predicate (server/integrations/googleSheetsGate.ts).
+export { googleSheetsDeliveryAvailable };
 
 export function channelMentionsGoogleSheets(channel: string | null | undefined): boolean {
   return /google\s*sheets|\bsheets?\b/i.test(channel ?? "");
