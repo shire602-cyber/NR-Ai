@@ -6,7 +6,7 @@
  * What the engine does (asserted as built, no engine code changed):
  *   - Z export invoice: Dr 1040 / Cr 4060 zero-rated sales, no 2020 output VAT, Box 4 only.
  *   - AE sale (domestic reverse charge, supplier side): the builder emits category AE only for a
- *     sales invoice flagged reverseCharge. The supplier posts Dr 1040 / Cr 4010 with no VAT and
+ *     sales invoice flagged reverseCharge. The supplier posts Dr 1040 / Cr 4020 (Service Revenue, the default for an unlinked line) with no VAT and
  *     reports the value in Box 1 (emirate row) with zero VAT; the recipient self-accounts.
  *   - AE purchase (foreign supplier, import of services): Dr expense + Dr 1050 input VAT /
  *     Cr 2010 / Cr 2020 output VAT, equal amounts, so net VAT is zero. Boxes 3 and 10 carry it.
@@ -242,7 +242,7 @@ describe("T-332 reverse charge (AE): e-invoice XML, GL and VAT 201 tie out", () 
     const sale = await linesOf(s.t.company.id, "invoice", s.aeInvoiceId);
     expect(sale).toEqual([
       ["1040", 25000, 0],
-      ["4010", 0, 25000],
+      ["4020", 0, 25000],
     ]);
     const { xml } = await buildXml(s, s.aeInvoiceId, uaeBuyer, [
       { gtin: "06291234567890", rcmGoodsType: "DL8.48.3.1" },
