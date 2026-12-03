@@ -161,17 +161,11 @@ export async function computeFxExposure(
     if (rateCache.has(cur)) return rateCache.get(cur) ?? null;
     let r: RateResult | null = null;
     try {
-      r = await getRate(
-        companyId,
-        cur,
-        base,
-        asOfIso,
-        {
-          rateType,
-          maxAgeDays: opts.maxAgeDays,
-          tx,
-        }
-      );
+      r = await getRate(companyId, cur, base, asOfIso, {
+        rateType,
+        maxAgeDays: opts.maxAgeDays,
+        tx,
+      });
       if (r.warning) warnings.add(r.warning);
     } catch (err) {
       if (!(err instanceof DomainError) || err.code !== "NO_EXCHANGE_RATE") throw err;
@@ -243,8 +237,13 @@ export async function computeFxExposure(
   }
 
   for (const bill of billRows) {
-    const apAmount = bill.reverse_charge === true ? fils(bill.subtotal) : fils(bill.total_amount);
-    const outstanding = apAmount - fils(bill.paid);
+    // The payable is total_amount for every bill, reverse charge included: computeBillTotals
+    // already nets reverse-charge VAT and withholding out of it, and payableOpenSql
+    // (server/reporting/settlement.ts) and recordBillPayment settle against the same figure.
+    // The old reverse-charge branch used subtotal, so withholding stayed "open" after full payment.
+    // No legacy branch: settlement reads total_amount for legacy bills too, and the exposure
+    // figure must tie to GL 2010 through that one rule.
+    const outstanding = fils(bill.total_amount) - fils(bill.paid);
     if (outstanding <= 0) continue;
     await push(
       "payable",
