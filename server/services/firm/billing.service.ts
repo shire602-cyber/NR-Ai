@@ -799,6 +799,12 @@ export async function runRecurringBilling(
     if (!(fee > 0) || !eng.nextBillingDate) continue;
     const sourceKey = `recurring:${eng.id}:${eng.nextBillingDate}`;
     const invoice = await db.transaction(async (tx: typeof db) => {
+      // Serialise concurrent runs for this firm BEFORE the duplicate check, using the same
+      // per-firm lock as nextServiceInvoiceNumber (re-entrant within this transaction). The
+      // loser then sees the winner's committed invoice and skips instead of hitting 23505.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext('service_invoice_no'), hashtext(${ctx.firmId}))`
+      );
       const [dup] = await tx
         .select({ id: serviceInvoices.id })
         .from(serviceInvoices)
