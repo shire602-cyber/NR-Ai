@@ -15,6 +15,8 @@ process.env.SESSION_SECRET = "harness-session-secret-at-least-32-characters";
 process.env.JWT_SECRET = "harness-jwt-secret-at-least-32-characters-long";
 process.env.PORT = "5199"; // validated by env schema; the harness listens on an ephemeral port
 process.env.LOG_LEVEL = process.env.HARNESS_LOG_LEVEL || "fatal";
+// T-338: Google Sheets is opt-in; suites that exercise its routes run with the operator ACK on.
+process.env.GOOGLE_SHEETS_SHARED_CREDENTIAL_ACK = "true";
 process.env.AUTO_MIGRATE_ON_BOOT = "false";
 process.env.FRONTEND_URL = "http://127.0.0.1";
 process.env.DB_POOL_MAX = process.env.DB_POOL_MAX || "10";

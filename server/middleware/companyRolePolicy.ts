@@ -268,7 +268,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("DELETE", "companies/*/exchange-rates/*", "ledger.post"),
   // T-333: the Google Sheets connector exports the whole GL and imports invoices and expenses (the
   // company id is in the body). Admin-level, like the other integrations.
-  r("MUT", "integrations/google-sheets/**", "settings.company"),
+  r("*", "integrations/google-sheets/**", "settings.company"),
   r("POST", "companies/*/bills/backfill-gl", "ledger.post"),
   r("POST", "companies/*/month-end/generate-closing-entries", "ledger.post"),
   r("POST", "companies/*/vat-workpapers/*/rows/*/post", "ledger.post"),
@@ -447,14 +447,23 @@ export function isPolicyExempt(path: string): boolean {
  */
 export function resolvePermission(method: string, path: string): readonly Permission[] | null {
   if (isPolicyExempt(path) || isSignedProviderCallback(method, path)) return null;
+  const rule = findPolicyRule(method, path);
+  if (rule) return typeof rule.permission === "string" ? [rule.permission] : rule.permission;
+  return READ_METHODS.has(method.toUpperCase()) ? ["reports.read"] : ["documents.write"];
+}
+
+/**
+ * The first POLICY_RULES entry that matches `method path` (path relative to /api), or null when
+ * the request falls to the method default. Exposed for the RBAC fall-through ratchet test; it
+ * does not apply the exempt-path or signed-callback checks (see resolvePermission).
+ */
+export function findPolicyRule(method: string, path: string): PolicyRule | null {
   const m = method.toUpperCase();
   const segs = splitPath(path);
   for (const rule of COMPILED) {
-    if (methodMatches(rule.methods, m) && matchSegments(rule.segs, segs)) {
-      return typeof rule.permission === "string" ? [rule.permission] : rule.permission;
-    }
+    if (methodMatches(rule.methods, m) && matchSegments(rule.segs, segs)) return rule;
   }
-  return READ_METHODS.has(m) ? ["reports.read"] : ["documents.write"];
+  return null;
 }
 
 // ─── Company resolution ──────────────────────────────────────────────────
@@ -568,6 +577,7 @@ const NON_COMPANY_READS = new Set([
 const REQUIRED_COMPANY_INPUT = new Map<string, "body" | "query">([
   ["GET integrations/ecommerce", "query"],
   ["POST integrations/ecommerce/connect", "body"],
+  ["GET integrations/google-sheets/spreadsheets", "query"],
   ["GET integrations/ecommerce/transactions", "query"],
   ["GET period-lock/list", "query"],
   ["POST period-lock/unlock", "body"],

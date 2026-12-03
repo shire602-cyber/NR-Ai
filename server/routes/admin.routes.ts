@@ -19,6 +19,10 @@ import { z } from "zod";
 import { strictBody } from "../http/strict-body";
 import { adminIntegrationStatus } from "../services/admin-integrations";
 import * as googleSheets from "../integrations/googleSheets";
+import {
+  googleSheetsDisabledError,
+  isGoogleSheetsSharedCredentialEnabled,
+} from "../integrations/googleSheetsGate";
 import { parsedBody } from "../http/parsed-body";
 import {
   pricingHistory,
@@ -273,6 +277,7 @@ export function registerAdminRoutes(app: Express): void {
     "/admin/integrations/google-sheets/test",
     strictBody(z.object({}).strict()),
     asyncHandler(async (_req: Request, res: Response) => {
+      if (!isGoogleSheetsSharedCredentialEnabled()) throw googleSheetsDisabledError();
       if (!adminIntegrationStatus().googleSheets.configured) {
         return res.json({ ok: false, code: "not_configured" });
       }
