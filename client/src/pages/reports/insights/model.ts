@@ -2,6 +2,7 @@
 // shell and the legacy /analytics redirect. No React, so unit tests import it directly.
 import type { StatDelta } from "@/components/ui/stat-card";
 import { formatPercentDelta } from "@/lib/format-money";
+import { uaeToday } from "@shared/uae-date";
 
 export const INSIGHTS_VIEWS = ["cash-flow", "ageing", "comparison", "budget"] as const;
 export type InsightsView = (typeof INSIGHTS_VIEWS)[number];
@@ -46,29 +47,40 @@ export interface IsoWindow {
   to: string;
 }
 
-function iso(d: Date): string {
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${day}`;
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
 }
 
-/** Current calendar month / quarter / year containing `today` (the server's windows). */
-export function periodWindow(period: InsightsPeriod, today: Date = new Date()): IsoWindow {
-  const y = today.getFullYear();
-  const m = today.getMonth();
-  if (period === "month") return { from: iso(new Date(y, m, 1)), to: iso(new Date(y, m + 1, 0)) };
+/** UAE calendar date parts of `now` (month 1-12); never the browser's local date. */
+function uaeParts(now: Date): { y: number; m: number } {
+  const [y, m] = uaeToday(now).split("-").map(Number);
+  return { y, m };
+}
+
+/** Last day of month `m` (1-12), by UTC math. */
+function lastDay(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/** Current calendar month / quarter / year containing the UAE date of `now` (the server's windows). */
+export function periodWindow(period: InsightsPeriod, now: Date = new Date()): IsoWindow {
+  const { y, m } = uaeParts(now);
   if (period === "year") return { from: `${y}-01-01`, to: `${y}-12-31` };
-  const q = Math.floor(m / 3) * 3;
-  return { from: iso(new Date(y, q, 1)), to: iso(new Date(y, q + 3, 0)) };
+  const first = period === "month" ? m : Math.floor((m - 1) / 3) * 3 + 1;
+  const last = period === "month" ? m : first + 2;
+  return { from: `${y}-${pad2(first)}-01`, to: `${y}-${pad2(last)}-${pad2(lastDay(y, last))}` };
 }
 
-export function todayIso(): string {
-  return iso(new Date());
+/** Today's UAE calendar date, the date the server and the dashboard use. */
+export function todayIso(now: Date = new Date()): string {
+  return uaeToday(now);
 }
 
-/** First day of the month eleven months before `today`: the trailing-12-month chart window. */
-export function trailingYearStart(today: Date = new Date()): string {
-  return iso(new Date(today.getFullYear(), today.getMonth() - 11, 1));
+/** First day of the month eleven months before the UAE month of `now`: the trailing-12-month chart window. */
+export function trailingYearStart(now: Date = new Date()): string {
+  const { y, m } = uaeParts(now);
+  const idx = y * 12 + (m - 1) - 11;
+  return `${Math.floor(idx / 12)}-${pad2((idx % 12) + 1)}-01`;
 }
 
 export interface ComparisonMetric {

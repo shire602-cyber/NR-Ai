@@ -32,7 +32,7 @@ import {
   receivableSettlementPartsSql,
   receivableStatusSql,
 } from "../../reporting/settlement";
-import { assertNoOutstandingEInvoiceHandoff } from "../einvoice/store";
+import { assertNoDeliveredEInvoice, assertNoOutstandingEInvoiceHandoff } from "../einvoice/store";
 import { db } from "../../db";
 import { transitionRow } from "../../ledger/state-machines";
 import { resolve } from "../../platform/service-registry";
@@ -841,6 +841,16 @@ async function findUnwindBlockers(batch: MigrationBatch): Promise<UnwindBlocker[
         await assertNoOutstandingEInvoiceHandoff(companyId, id, db);
       } catch (err) {
         if ((err as { code?: string }).code !== "EINVOICE_SUBMISSION_IN_PROGRESS") throw err;
+        handoff++;
+      }
+    }
+    // T-331: voidInvoice refuses an invoice the ASP holds (credit note only); the unwind voids
+    // invoices last, so find those here rather than leave a half-reversed batch.
+    for (const id of invoiceIds) {
+      try {
+        await assertNoDeliveredEInvoice(db, companyId, "invoice", id);
+      } catch (err) {
+        if ((err as { code?: string }).code !== "EINVOICE_VOID_REQUIRES_CREDIT_NOTE") throw err;
         handoff++;
       }
     }

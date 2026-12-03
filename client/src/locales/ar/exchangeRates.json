@@ -22,6 +22,7 @@
   "exchangeRates.noExposure": "لا توجد تعرضات قائمة بالعملات الأجنبية في التاريخ المحدد.",
   "exchangeRates.kind.invoice": "فاتورة",
   "exchangeRates.kind.bill": "فاتورة مورد",
+  "exchangeRates.kind.debit_note": "إشعار مدين",
   "exchangeRates.kind.bank": "حساب بنكي",
   "exchangeRates.converterTitle": "محول العملات",
   "exchangeRates.converterDesc": "حوّل المبالغ باستخدام أسعار شركتك (وأسعار النظام كبديل)",

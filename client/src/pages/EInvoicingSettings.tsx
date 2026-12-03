@@ -29,6 +29,7 @@ import {
 import { translateNow, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useActiveCompany } from "@/components/ActiveCompanyProvider";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/api";
@@ -379,6 +380,9 @@ function CompanyEInvoicingSettings({
   const { locale, t } = useTranslation();
   const s: Copy = COPY[locale === "ar" ? "ar" : "en"];
   const { toast } = useToast();
+  // T-390: PUT /einvoicing/settings needs settings.company; viewers see a read-only form.
+  const { gate, can } = useCompanyPermission();
+  const canEdit = can("settings.company");
 
   const settings = useQuery<SettingsView>({
     queryKey: ["/api/companies", companyId, "einvoicing", "settings"],
@@ -481,7 +485,11 @@ function CompanyEInvoicingSettings({
                 <div className="space-y-2">
                   <Label>{s.scope}</Label>
                   <Select value={form.einvoiceScope} onValueChange={set("einvoiceScope")}>
-                    <SelectTrigger data-testid="einvoice-scope" aria-label={s.scope}>
+                    <SelectTrigger
+                      data-testid="einvoice-scope"
+                      aria-label={s.scope}
+                      disabled={!canEdit}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -499,7 +507,11 @@ function CompanyEInvoicingSettings({
                     value={form.einvoiceTurnoverBand}
                     onValueChange={set("einvoiceTurnoverBand")}
                   >
-                    <SelectTrigger data-testid="einvoice-band" aria-label={s.band}>
+                    <SelectTrigger
+                      data-testid="einvoice-band"
+                      aria-label={s.band}
+                      disabled={!canEdit}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -555,6 +567,7 @@ function CompanyEInvoicingSettings({
                   <Label htmlFor="pid">{s.participantId}</Label>
                   <Input
                     id="pid"
+                    disabled={!canEdit}
                     inputMode="numeric"
                     placeholder={view.identity.participantIdFallback ?? ""}
                     value={form.peppolParticipantId}
@@ -565,6 +578,7 @@ function CompanyEInvoicingSettings({
                   <Label htmlFor="scheme">{s.scheme}</Label>
                   <Input
                     id="scheme"
+                    disabled={!canEdit}
                     value={form.peppolScheme}
                     onChange={(e) => set("peppolScheme")(e.target.value)}
                   />
@@ -573,6 +587,7 @@ function CompanyEInvoicingSettings({
                   <Label htmlFor="trade-licence">{s.tradeLicence}</Label>
                   <Input
                     id="trade-licence"
+                    disabled={!canEdit}
                     value={form.tradeLicenceNo}
                     onChange={(e) => set("tradeLicenceNo")(e.target.value)}
                   />
@@ -581,6 +596,7 @@ function CompanyEInvoicingSettings({
                   <Label htmlFor="tla">{s.tradeLicenceAuthority}</Label>
                   <Input
                     id="tla"
+                    disabled={!canEdit}
                     value={form.tradeLicenceAuthority}
                     onChange={(e) => set("tradeLicenceAuthority")(e.target.value)}
                   />
@@ -589,6 +605,7 @@ function CompanyEInvoicingSettings({
                   <Label htmlFor="iban">{s.iban}</Label>
                   <Input
                     id="iban"
+                    disabled={!canEdit}
                     dir="ltr"
                     value={form.einvoicePayeeIban}
                     onChange={(e) => set("einvoicePayeeIban")(e.target.value)}
@@ -601,7 +618,7 @@ function CompanyEInvoicingSettings({
                     onValueChange={set("einvoicePaymentMeansCode")}
                     dir={locale === "ar" ? "rtl" : "ltr"}
                   >
-                    <SelectTrigger aria-label={s.paymentMeans}>
+                    <SelectTrigger aria-label={s.paymentMeans} disabled={!canEdit}>
                       <SelectValue placeholder={t["settingsPages.eInvoiceChooseCardType"]} />
                     </SelectTrigger>
                     <SelectContent>
@@ -615,7 +632,11 @@ function CompanyEInvoicingSettings({
                   </Select>
                 </div>
                 <div className="md:col-span-2">
-                  <Button onClick={() => save.mutate()} disabled={save.isPending || !companyId}>
+                  <Button
+                    onClick={() => save.mutate()}
+                    disabled={save.isPending || !companyId}
+                    {...gate("settings.company")}
+                  >
                     {s.save}
                   </Button>
                 </div>

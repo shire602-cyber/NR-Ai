@@ -14,6 +14,7 @@ import {
   personaFilterFromSearch,
   personaFilters,
   reportDeliveryAutomationCommandLabels,
+  dateRangeFromSearch,
   reportIdFromSearch,
   reportTabFromSearch,
   reportViewerCategoryForReport,
@@ -65,7 +66,9 @@ export function useReportsWorkspaceState() {
   const { companyId: selectedCompanyId, companies: accessibleCompanies = [] } = useDefaultCompany();
   const [, navigate] = useLocation();
   const search = useSearch();
-  const [dateRange, setDateRange] = useState<DateRange>({ from: undefined, to: undefined });
+  const [dateRange, setDateRange] = useState<DateRange>(() =>
+    dateRangeFromSearch(search || (typeof window === "undefined" ? "" : window.location.search))
+  );
   const [isExporting, setIsExporting] = useState(false);
   const [ledgerDetailPage, setLedgerDetailPage] = useState(1);
   const [reportAutomationHealthHistory, setReportAutomationHealthHistory] = useState(() =>
