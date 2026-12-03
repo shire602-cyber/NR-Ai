@@ -83,7 +83,7 @@ describe("T-364 report render base currency", () => {
     const ctRow = rows.find((r) => String(r.item).startsWith("Corporate tax estimate"))!;
     expect(ctRow.value).toBeNull();
     expect(exec.notes.map((n) => n.en)).toContain(
-      "Corporate tax estimate is unavailable for a non-AED functional currency."
+      "Corporate tax estimates need AED figures; this company's books are in USD."
     );
     expect(exec.notes.some((n) => n.en.includes("AED 375,000"))).toBe(false);
 
