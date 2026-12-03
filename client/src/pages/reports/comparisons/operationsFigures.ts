@@ -35,6 +35,7 @@ export function computeOperationsComparisonFigures({
   comparisonPreviousVat,
   consolidatedStatementsReport,
   corporateTaxEstimate,
+  corporateTaxNotAed,
   currentActivityLogs,
   currentBankTransactions,
   currentComparisonDays,
@@ -85,6 +86,7 @@ export function computeOperationsComparisonFigures({
   | "comparisonPreviousVat"
   | "consolidatedStatementsReport"
   | "corporateTaxEstimate"
+  | "corporateTaxNotAed"
   | "currentActivityLogs"
   | "currentBankTransactions"
   | "currentComparisonDays"
@@ -665,11 +667,13 @@ export function computeOperationsComparisonFigures({
     (sum, line) => sum + line.totals.budget,
     0
   );
+  // T-406: with a non-AED base there is no corporate tax figure; exposure is VAT only.
   const currentTotalTaxExposure =
-    (comparisonCurrentVat?.netVATPayable ?? 0) + (corporateTaxEstimate?.taxPayable ?? 0);
+    (comparisonCurrentVat?.netVATPayable ?? 0) +
+    (corporateTaxNotAed ? 0 : (corporateTaxEstimate?.taxPayable ?? 0));
   const previousTotalTaxExposure =
     (comparisonPreviousVat?.netVATPayable ?? 0) +
-    (comparisonPreviousCorporateTaxEstimate?.taxPayable ?? 0);
+    (corporateTaxNotAed ? 0 : (comparisonPreviousCorporateTaxEstimate?.taxPayable ?? 0));
   const currentTaxExposureRate = ratioPercent(
     currentTotalTaxExposure,
     comparisonCurrentProfitLoss?.totalRevenue ?? 0

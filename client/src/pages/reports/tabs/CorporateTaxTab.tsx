@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Link } from "wouter";
+import { CtNonAedNotice } from "@/components/corporate-tax/CtNonAedNotice";
 import { Skeleton } from "@/components/ui/skeleton";
 import { T } from "@/components/layout/T";
 import {
@@ -25,14 +26,20 @@ export default function CorporateTaxTab() {
     corporateTaxBridgeRows,
     corporateTaxEstimate,
     corporateTaxLoading,
+    corporateTaxNotAed,
     corporateTaxPeriodLabel,
     corporateTaxStatus,
     secondaryLoadErrors,
     t,
   } = useReportsPageContext();
+  // T-406: corporate tax is AED-only; a non-AED base currency gets a notice, not zero figures.
+  if (corporateTaxNotAed) return <CtNonAedNotice testId="corporate-tax-tab-non-aed" />;
   return (
     <>
-      <SecondaryQueryError error={secondaryLoadErrors.corporateTaxEstimate} testId="corporate-tax-tab-estimate-error" />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.corporateTaxEstimate}
+        testId="corporate-tax-tab-estimate-error"
+      />
       <div className="grid grid-cols-1 gap-6 md:grid-cols-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2 gap-2">

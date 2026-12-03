@@ -142,22 +142,44 @@ describe("T-361 scheduled sends respect email verification", () => {
     expect(await outboxFor(sent.id)).toHaveLength(1);
   });
 
-  it("report delivery: the run is blocked while the owner is unverified, sent after", async () => {
+  // The manual queue route is itself behind the route gate (T-355: 403 EMAIL_VERIFICATION_REQUIRED
+  // for a restricted owner), so the blocked run is produced by the scheduler tick, which is the
+  // path T-361 gates inside executeReportDeliveryRun. A Monday after 08:00 UTC: the owner weekly
+  // executive pack is due.
+  const MONDAY = new Date("2026-06-22T09:00:00.000Z");
+  const queue = (t: Tenant, body: object = {}) =>
+    t.as.post(`/api/companies/${t.company.id}/report-delivery/subscriptions/${SUB}/queue`, body);
+  const scan = async (now: Date) => {
+    const { scanDueReportDeliveries } =
+      await import("../../server/services/report-delivery-scheduler.service");
+    await scanDueReportDeliveries(now);
+  };
+  const runsFor = (companyId: string) =>
+    h.sql<{ id: string; status: string; blocked_reason: string | null }>(
+      `SELECT id, status, blocked_reason FROM company_report_delivery_runs
+       WHERE company_id = $1 AND subscription_id = $2 ORDER BY created_at`,
+      [companyId, SUB]
+    );
+
+  it("report delivery: the scheduled run is blocked while the owner is unverified, sent after", async () => {
     const t = await h.createTenant();
     await enforceVerification();
-    // A blocked run is a handoff gap: the next manual run must acknowledge it (existing rule).
-    const queue = (body: object = {}) =>
-      t.as.post(`/api/companies/${t.company.id}/report-delivery/subscriptions/${SUB}/queue`, body);
 
-    const blocked = await queue();
-    expect(blocked.status, blocked.text).toBe(201);
-    expect(blocked.body.run.status).toBe("blocked");
-    expect(blocked.body.run.blockedReason).toBe("email_unverified");
-    expect(await outboxFor(blocked.body.run.id)).toEqual([]);
-    expect(await blockedAudits(t.company.id)).toEqual([{ resource_id: blocked.body.run.id }]);
+    await scan(MONDAY);
+    const runs = await runsFor(t.company.id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ status: "blocked", blocked_reason: "email_unverified" });
+    expect(await outboxFor(runs[0].id)).toEqual([]);
+    // The tick also holds back other mail for this unverified owner; assert this run's entry.
+    expect(await blockedAudits(t.company.id)).toContainEqual({ resource_id: runs[0].id });
+
+    // The manual route refuses the restricted owner outright (route gate).
+    const refused = await queue(t);
+    expect(refused.status, refused.text).toBe(403);
+    expect(refused.body.code).toBe("EMAIL_VERIFICATION_REQUIRED");
 
     await verify(t);
-    const ok = await queue({ acknowledgeHandoffGaps: true });
+    const ok = await queue(t, { acknowledgeHandoffGaps: true });
     expect(ok.status, ok.text).toBe(201);
     expect(ok.body.run.status).toBe("sent");
     expect(await outboxFor(ok.body.run.id)).toHaveLength(1);
@@ -166,14 +188,13 @@ describe("T-361 scheduled sends respect email verification", () => {
   it("report delivery: a blocked run does not stall the schedule, and resumes after verification", async () => {
     const t = await h.createTenant();
     await enforceVerification();
-    const queue = (body: object = {}) =>
-      t.as.post(`/api/companies/${t.company.id}/report-delivery/subscriptions/${SUB}/queue`, body);
-    const blocked = await queue();
-    expect(blocked.body.run.blockedReason).toBe("email_unverified");
+    await scan(MONDAY);
+    const [blocked] = await runsFor(t.company.id);
+    expect(blocked.blocked_reason).toBe("email_unverified");
 
     // No acknowledgement needed: the blocked run is not a handoff gap.
     await verify(t);
-    const again = await queue();
+    const again = await queue(t);
     expect(again.status, again.text).toBe(201);
     expect(again.body.run.status).toBe("sent");
   });

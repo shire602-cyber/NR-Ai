@@ -120,6 +120,7 @@ export function useReportsPage() {
     visibleReportDecisionShortcuts,
   } = workspaceSummaryState;
   const {
+    selectedCompany,
     comparisonRanges,
     comparisonCurrentLabel,
     comparisonPreviousLabel,
@@ -143,6 +144,7 @@ export function useReportsPage() {
     billAgingLoading,
     corporateTaxEstimate,
     corporateTaxLoading,
+    corporateTaxNotAed,
     corporateTaxStatus,
     corporateTaxBridgeRows,
     consolidatedStatementsLoading,
@@ -350,6 +352,7 @@ export function useReportsPage() {
     corporateTaxBridgeRows,
     corporateTaxEstimate,
     corporateTaxLoading,
+    corporateTaxNotAed,
     corporateTaxPeriodLabel,
     corporateTaxStatus,
     customerRevenue,
@@ -448,6 +451,7 @@ export function useReportsPage() {
     salesLoading,
     salesProductServiceLoading,
     saveReportDeliverySubscriptionSettings,
+    selectedCompany,
     selectedCompanyId,
     setActiveTab,
     setDateRange,

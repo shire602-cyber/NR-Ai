@@ -81,6 +81,7 @@ type UseReportsComparisonsAndCloseDeps = Pick<
   | "consolidatedStatementsLoading"
   | "consolidatedStatementsReport"
   | "corporateTaxEstimate"
+  | "corporateTaxNotAed"
   | "corporateTaxLoading"
   | "costCenterProfitabilityLoading"
   | "dateRange"
@@ -160,6 +161,7 @@ export function useReportsComparisonsAndClose({
   consolidatedStatementsLoading,
   consolidatedStatementsReport,
   corporateTaxEstimate,
+  corporateTaxNotAed,
   corporateTaxLoading,
   costCenterProfitabilityLoading,
   dateRange,
@@ -270,6 +272,7 @@ export function useReportsComparisonsAndClose({
         },
         cashFlowStatement,
         corporateTaxEstimate: { taxPayable: corporateTaxEstimate?.taxPayable },
+        corporateTaxNotAed,
         depreciationScheduleReport: {
           readyToPostCount: depreciationScheduleReport.readyToPostCount,
           reviewCount: depreciationScheduleReport.reviewCount,
@@ -339,6 +342,7 @@ export function useReportsComparisonsAndClose({
       cashFlowForecast?.projections,
       cashFlowStatement,
       corporateTaxEstimate?.taxPayable,
+      corporateTaxNotAed,
       depreciationScheduleReport.readyToPostCount,
       depreciationScheduleReport.reviewCount,
       depreciationScheduleReport.reviewValueAed,
