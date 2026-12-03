@@ -1059,5 +1059,6 @@
   "components.stepUp.codeLabel": "Authenticator or recovery code",
   "components.stepUp.verify": "Verify and continue",
   "components.stepUp.cancel": "Cancel",
-  "components.stepUp.failed": "That code could not be verified. Try again."
+  "components.stepUp.failed": "That code could not be verified. Try again.",
+  "components.vwChooseRowFirst": "Choose a VAT row to update first."
 }
