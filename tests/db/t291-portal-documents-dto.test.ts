@@ -10,7 +10,6 @@ const h = useHarness();
 const SAFE_KEYS = [
   "category",
   "createdAt",
-  "description",
   "expiryDate",
   "fileName",
   "fileSize",
@@ -23,6 +22,7 @@ const SAFE_KEYS = [
 ];
 
 const INTERNAL_KEYS = [
+  "description",
   "storageKey",
   "fileUrl",
   "sha256",

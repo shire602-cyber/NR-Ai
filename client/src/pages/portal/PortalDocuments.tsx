@@ -49,7 +49,6 @@ interface PortalDocument {
   name: string;
   nameAr: string | null;
   category: string;
-  description: string | null;
   fileName: string;
   fileSize: number | null;
   mimeType: string | null;

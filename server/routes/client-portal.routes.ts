@@ -203,7 +203,6 @@ export function portalDocumentDto(doc: {
   name: string;
   nameAr: string | null;
   category: string;
-  description: string | null;
   fileName: string;
   fileSize: number | null;
   mimeType: string | null;
@@ -217,13 +216,13 @@ export function portalDocumentDto(doc: {
     name: doc.name,
     nameAr: doc.nameAr,
     category: doc.category,
-    description: doc.description,
     fileName: doc.fileName,
     fileSize: doc.fileSize,
     mimeType: doc.mimeType,
     expiryDate: doc.expiryDate,
     source: doc.source,
     createdAt: doc.createdAt,
+    // Currently true for every reachable document; kept only for the existing UI tick.
     received: !!doc.uploadedBy,
   };
 }
