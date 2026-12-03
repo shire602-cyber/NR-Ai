@@ -13,7 +13,8 @@ export function queuedBodyKey(
 }
 
 export function commsSendOutcome(res: CommsSendResponse): "sent" | "queued" | "logged" {
-  if (res.success) return "sent";
+  // A WhatsApp send that was only logged reports success but was never delivered.
+  if (res.success && res.deliveryStatus !== "logged") return "sent";
   if (res.deliveryStatus === "queued") return "queued";
   return "logged";
 }
