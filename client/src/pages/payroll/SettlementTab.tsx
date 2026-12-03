@@ -2,6 +2,7 @@ import { uaeToday } from "@shared/uae-date";
 import { errorHeading } from "@/lib/error-heading";
 import { useContext, useState } from "react";
 import { TrialReadOnlyContext } from "@/lib/trial-access";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -78,6 +79,8 @@ interface SettlementRow {
 
 export function SettlementTab({ companyId }: { companyId: string }) {
   const readOnly = useContext(TrialReadOnlyContext);
+  // The server requires payroll.approve to post and pay a settlement (accountants only hold payroll.manage).
+  const { gate, can } = useCompanyPermission();
   const { tx, locale } = useHr();
   const { toast } = useToast();
   const listKey = [`/api/companies/${companyId}/payroll/settlements`];
@@ -151,8 +154,10 @@ export function SettlementTab({ companyId }: { companyId: string }) {
     onError: fail,
   });
   const post = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", `/api/companies/${companyId}/payroll/settlements`, postBody()),
+    mutationFn: () => {
+      if (!can("payroll.approve")) return Promise.reject(new Error("forbidden"));
+      return apiRequest("POST", `/api/companies/${companyId}/payroll/settlements`, postBody());
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: listKey });
       queryClient.invalidateQueries({ queryKey: [`/api/companies/${companyId}/employees`] });
@@ -163,11 +168,17 @@ export function SettlementTab({ companyId }: { companyId: string }) {
     onError: fail,
   });
   const pay = useMutation({
-    mutationFn: () =>
-      apiRequest("POST", `/api/companies/${companyId}/payroll/settlements/${paying!.id}/pay`, {
-        paymentAccountId: payAccount,
-        paymentDate: payDate,
-      }),
+    mutationFn: () => {
+      if (!can("payroll.approve")) return Promise.reject(new Error("forbidden"));
+      return apiRequest(
+        "POST",
+        `/api/companies/${companyId}/payroll/settlements/${paying!.id}/pay`,
+        {
+          paymentAccountId: payAccount,
+          paymentDate: payDate,
+        }
+      );
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: listKey });
       setPaying(null);
@@ -279,7 +290,11 @@ export function SettlementTab({ companyId }: { companyId: string }) {
               <Calculator className="me-2 h-4 w-4" />
               {tx("hr.preview")}
             </Button>
-            <Button disabled={readOnly || !preview || post.isPending} onClick={() => post.mutate()}>
+            <Button
+              disabled={readOnly || !preview || post.isPending}
+              onClick={() => post.mutate()}
+              {...gate("payroll.approve")}
+            >
               <FileCheck className="me-2 h-4 w-4" />
               {tx("hr.postSettlement")}
             </Button>
@@ -378,6 +393,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
                           size="sm"
                           variant="outline"
                           disabled={readOnly}
+                          {...gate("payroll.approve")}
                           data-testid={`settlement-pay-${s.id}`}
                           onClick={() => {
                             setPaying(s);
@@ -444,6 +460,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
               disabled={readOnly || !payAccount || !payDate || pay.isPending}
               onClick={() => pay.mutate()}
               data-testid="settlement-pay-confirm"
+              {...gate("payroll.approve")}
             >
               {tx("hr.recordPayment")}
             </Button>
