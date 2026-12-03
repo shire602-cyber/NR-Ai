@@ -238,6 +238,8 @@ import {
 import { buildReportPdf } from "../../server/services/report-render/pdf";
 import { generalLedger } from "../../server/reporting";
 import { pdfToText } from "./pdf-test-helpers";
+import { reportDeliverySubscriptions } from "../../client/src/lib/reportCatalog";
+import { cadenceKind } from "../../server/services/report-delivery.service";
 import { buildReportWorkbook, guardCell } from "../../server/services/report-render/xlsx";
 import {
   CATALOG_STATEMENT_KIND,
@@ -310,6 +312,27 @@ describe("report-render model helpers", () => {
       from: "2026-03-01",
       to: "2026-03-31",
     });
+  });
+
+  it("classifies the cadence with the scheduler's cadenceKind", () => {
+    const monday = new Date("2026-12-07T08:00:00Z");
+    // Weekly-monday wins over "month-end" in the wording: month to date, not last month.
+    expect(deliveryPeriod("Every Monday and at month-end", monday)).toEqual({
+      from: "2026-12-01",
+      to: "2026-12-07",
+    });
+    expect(deliveryPeriod("Month-end close", monday)).toEqual({
+      from: "2026-12-01",
+      to: "2026-12-07",
+    });
+    for (const sub of reportDeliverySubscriptions) {
+      const kind = cadenceKind(sub.cadence);
+      const expected =
+        kind === "monthly" || kind === "tax-deadline"
+          ? { from: "2026-11-01", to: "2026-11-30" }
+          : { from: "2026-12-01", to: "2026-12-07" };
+      expect(deliveryPeriod(sub.cadence, monday), `${sub.id} (${kind})`).toEqual(expected);
+    }
   });
 });
 
