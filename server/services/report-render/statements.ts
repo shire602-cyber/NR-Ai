@@ -846,6 +846,36 @@ export async function renderChangesInEquity(
 
 // ─── VAT 201 summary ─────────────────────────────────────────────────────────
 
+/** Source types whose VAT lands on the output side (Boxes 1, 4, 5); the rest feed Boxes 3, 9, 10. */
+const VAT_OUTPUT_SOURCES = new Set([
+  "invoice",
+  "credit_note",
+  "debit_note",
+  "customer_deposit",
+  "customer_deposit_applied",
+  "bad_debt_relief_reversal",
+]);
+
+/**
+ * T-384: which boxes a NO_EXCHANGE_RATE issue leaves unreliable. A document that could not be
+ * converted to AED is left out of (or kept unconverted in) its side's boxes, and the totals that
+ * build on them (12, 13, 14) are wrong too. An issue with no document type blanks both sides.
+ */
+export function vatBoxesWithoutRate(issues: Array<{ code: string; documentType?: string }>): {
+  output: boolean;
+  input: boolean;
+} {
+  let output = false;
+  let input = false;
+  for (const i of issues) {
+    if (i.code !== "NO_EXCHANGE_RATE") continue;
+    if (!i.documentType) output = input = true;
+    else if (VAT_OUTPUT_SOURCES.has(i.documentType)) output = true;
+    else input = true;
+  }
+  return { output, input };
+}
+
 export async function renderVatSummary(
   company: RenderCompany,
   p: StatementPeriod
@@ -857,6 +887,10 @@ export async function renderVatSummary(
     allowIncomplete: true,
   });
   const b = vat.boxes;
+  const blank = vatBoxesWithoutRate(vat.issues);
+  const out = <T>(v: T): T | null => (blank.output ? null : v);
+  const inp = <T>(v: T): T | null => (blank.input ? null : v);
+  const anyBlank = blank.output || blank.input;
   const sum = (keys: string[]) =>
     keys.reduce((s, k) => s + Number((b as Record<string, number>)[k] ?? 0), 0);
   const box1Amount = sum(Object.keys(b).filter((k) => /^box1[a-g].*Amount$/.test(k)));
@@ -882,25 +916,25 @@ export async function renderVatSummary(
               en: "Box 1: standard-rated supplies",
               ar: "المربع 1: التوريدات الخاضعة للنسبة الأساسية",
             },
-            box1Amount,
-            box1Vat
+            out(box1Amount),
+            out(box1Vat)
           ),
           line(
             {
               en: "Box 3: reverse charge supplies",
               ar: "المربع 3: التوريدات الخاضعة للاحتساب العكسي",
             },
-            b.box3ReverseChargeAmount,
-            b.box3ReverseChargeVat
+            inp(b.box3ReverseChargeAmount),
+            inp(b.box3ReverseChargeVat)
           ),
           line(
             { en: "Box 4: zero-rated supplies", ar: "المربع 4: التوريدات الخاضعة للنسبة الصفرية" },
-            b.box4ZeroRatedAmount,
+            out(b.box4ZeroRatedAmount),
             null
           ),
           line(
             { en: "Box 5: exempt supplies", ar: "المربع 5: التوريدات المعفاة" },
-            b.box5ExemptAmount,
+            out(b.box5ExemptAmount),
             null
           ),
           line(
@@ -908,16 +942,16 @@ export async function renderVatSummary(
               en: "Box 9: standard-rated expenses",
               ar: "المربع 9: المصروفات الخاضعة للنسبة الأساسية",
             },
-            b.box9ExpensesAmount,
-            b.box9ExpensesVat
+            inp(b.box9ExpensesAmount),
+            inp(b.box9ExpensesVat)
           ),
           line(
             {
               en: "Box 10: reverse charge recoverable",
               ar: "المربع 10: الاحتساب العكسي القابل للاسترداد",
             },
-            b.box10ReverseChargeAmount,
-            b.box10ReverseChargeVat
+            inp(b.box10ReverseChargeAmount),
+            inp(b.box10ReverseChargeVat)
           ),
           {
             cells: {
@@ -925,7 +959,7 @@ export async function renderVatSummary(
                 company.locale === "ar"
                   ? "المربع 12: إجمالي الضريبة المستحقة"
                   : "Box 12: total due tax",
-              vat: b.box12TotalDueTax,
+              vat: anyBlank ? null : b.box12TotalDueTax,
             },
             style: "subtotal",
           },
@@ -935,7 +969,7 @@ export async function renderVatSummary(
                 company.locale === "ar"
                   ? "المربع 13: الضريبة القابلة للاسترداد"
                   : "Box 13: recoverable tax",
-              vat: b.box13RecoverableTax,
+              vat: inp(b.box13RecoverableTax),
             },
             style: "subtotal",
           },
@@ -945,7 +979,7 @@ export async function renderVatSummary(
                 company.locale === "ar"
                   ? "المربع 14: صافي الضريبة المستحقة"
                   : "Box 14: payable tax",
-              vat: b.box14PayableTax,
+              vat: anyBlank ? null : b.box14PayableTax,
             },
             style: "total",
           },
@@ -962,6 +996,14 @@ export async function renderVatSummary(
             en: `Incomplete: ${vat.issues.filter((i) => i.severity !== "warning").length} document issue(s) must be fixed before filing.`,
             ar: `غير مكتمل: يجب معالجة ${vat.issues.filter((i) => i.severity !== "warning").length} مشكلة في المستندات قبل التقديم.`,
           },
+      ...(anyBlank
+        ? [
+            {
+              en: "Some foreign-currency amounts have no exchange rate and were not converted to AED.",
+              ar: "بعض المبالغ بالعملات الأجنبية ليس لها سعر صرف ولم يتم تحويلها إلى الدرهم الإماراتي.",
+            },
+          ]
+        : []),
       {
         en: "Not filed with the FTA from this report.",
         ar: "لم يتم تقديمه إلى الهيئة الاتحادية للضرائب من هذا التقرير.",

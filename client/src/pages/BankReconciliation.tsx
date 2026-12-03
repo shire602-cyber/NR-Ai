@@ -2198,6 +2198,10 @@ function BankLineActions({
   const [accountId, setAccountId] = useState("");
   const [vatTreatment, setVatTreatment] = useState("none");
   const [bankFee, setBankFee] = useState("");
+  // T-387: the fee is in the bank account's currency (the line currency), not the base currency.
+  const feeCurrency = (
+    bankAccounts.find((a) => a.id === transaction.bankStatementAccountId)?.currency ?? ""
+  ).toUpperCase();
   const [memo, setMemo] = useState("");
   const [draft, setDraft] = useState(false);
   const [allocations, setAllocations] = useState<Array<{ id: string; amount: string }>>([
@@ -2349,7 +2353,17 @@ function BankLineActions({
             </Select>
           </div>
           <div>
-            <Label htmlFor="line-fee">{tr("banking.line.bankFee")}</Label>
+            <Label htmlFor="line-fee">
+              {tr("banking.line.bankFee")}
+              {feeCurrency ? (
+                <>
+                  {" "}
+                  <bdi dir="ltr" data-testid="bank-fee-currency">
+                    ({feeCurrency})
+                  </bdi>
+                </>
+              ) : null}
+            </Label>
             <Input
               id="line-fee"
               inputMode="decimal"

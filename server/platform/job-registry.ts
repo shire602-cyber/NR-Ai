@@ -13,6 +13,7 @@
  */
 import cron from "node-cron";
 import { createLogger } from "../config/logger";
+import { jobDisabledByPilot } from "../config/pilot-exclusions";
 import { captureException } from "../services/monitoring";
 
 const log = createLogger("job-registry");
@@ -60,6 +61,11 @@ export function countJobFailuresLast24h(now: number = Date.now()): number {
 
 /** Register a job. Duplicate names and invalid cron expressions throw. */
 export function registerJob(def: JobDefinition): void {
+  // T-320: a job that belongs to a feature the deployment excludes (DISABLED_FEATURES) never runs.
+  if (jobDisabledByPilot(def.name)) {
+    log.info({ job: def.name }, "Job not registered: its feature is disabled (DISABLED_FEATURES)");
+    return;
+  }
   if (!def.name || !/^[a-z][a-zA-Z0-9]*(?:[.-][a-zA-Z0-9]+)*$/.test(def.name)) {
     throw new Error(`Invalid job name "${def.name}"`);
   }

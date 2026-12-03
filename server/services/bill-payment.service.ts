@@ -361,6 +361,7 @@ async function prepareBill(
     input[k] !== undefined ? input[k] : fallback;
 
   // Vendor master link (R04-16).
+  let resolvedVendor: Awaited<ReturnType<typeof resolveVendor>> = null;
   if (
     input.vendor_id !== undefined ||
     input.vendor_name !== undefined ||
@@ -375,12 +376,19 @@ async function prepareBill(
       },
       tx
     );
+    resolvedVendor = v;
+    // T-351: a TRN with no matching vendor and no name would leave a party-less bill.
+    if (v && !v.vendorId && !v.vendorName)
+      throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
     if (v) {
       header.vendor_id = v.vendorId;
       header.vendor_name = v.vendorName;
       header.vendor_trn = v.vendorTrn;
     }
   }
+  // T-351: a new bill needs a party, including when no vendor field was passed at all.
+  if (!existing && !resolvedVendor?.vendorId && !resolvedVendor?.vendorName)
+    throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
   const billDate =
     (get("bill_date", existing ? isoDateOf(existing.bill_date) : undefined) as string) ?? null;
   if (!billDate) throw new DomainError("BILL_DATE_REQUIRED", 400);
@@ -1266,6 +1274,18 @@ export async function voidBillPayment(args: {
     if (!p) throw new DomainError("PAYMENT_NOT_FOUND", 404);
     if (p.kind === "reversal") throw new DomainError("PAYMENT_IS_REVERSAL", 409);
     if (p.status !== "active") throw new DomainError("PAYMENT_ALREADY_VOIDED", 409);
+    // Lock order on every path: bill -> bill_payments row -> source document (prepayment / debit
+    // note) -> journal-number advisory lock (taken inside reverseBySource / postJournal). The
+    // apply paths lock bill -> source doc -> postJournal, so the source doc must be locked before
+    // the ledger call here or two bills sharing one prepayment can deadlock.
+    if ((p.kind === "prepayment" || p.kind === "vendor_credit") && p.source_document_id) {
+      await txRows(
+        tx,
+        `SELECT id FROM ${p.kind === "prepayment" ? "vendor_prepayments" : "vendor_debit_notes"}
+          WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+        [p.source_document_id, args.companyId]
+      );
+    }
     const reversed = await reverseBySource(
       args.companyId,
       p.kind === "vendor_credit" ? "bill_credit_fx" : BILL_PAYMENT_JE_SOURCE,
@@ -1356,7 +1376,7 @@ export async function createPrepayment(args: {
     vendor_name: input.vendor_name ?? null,
   });
   if (!vendor?.vendorName)
-    throw new DomainError("VENDOR_REQUIRED", 400, undefined, "Vendor is required");
+    throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
   const companyBase = await loadBaseCurrency(companyId);
   const currency = documentCurrency(input.currency, companyBase);
   const foreign = isForeignCurrency(currency, companyBase);
@@ -1450,6 +1470,9 @@ export async function applyPrepayment(args: {
   const advances = await ensureAccountByCode(companyId, VENDOR_ADVANCES_CODE);
   const date = input.date ?? todayDubai();
   return withLedgerTx(async (tx) => {
+    // T-350: lock the bill first, then the prepayment: the same order voidBillPayment uses
+    // (bill, then payment/credit), so a concurrent apply and void cannot deadlock.
+    const bill = await lockBill(tx, input.bill_id, companyId);
     const preRows = await txRows<Record<string, string>>(
       tx,
       `SELECT * FROM vendor_prepayments WHERE id = $1 AND company_id = $2 FOR UPDATE`,
@@ -1457,7 +1480,6 @@ export async function applyPrepayment(args: {
     );
     const pre = preRows[0];
     if (!pre) throw new DomainError("PREPAYMENT_NOT_FOUND", 404);
-    const bill = await lockBill(tx, input.bill_id, companyId);
     if (!PAYABLE_BILL_STATES.includes(String(bill.status) as BillState)) {
       throw new DomainError("BILL_NOT_PAYABLE", 409, { status: bill.status });
     }
@@ -1652,7 +1674,7 @@ export async function createDebitNote(args: {
     readTx
   );
   if (!vendor?.vendorName)
-    throw new DomainError("VENDOR_REQUIRED", 400, undefined, "Vendor is required");
+    throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
   const companyBase = await loadBaseCurrency(companyId, readTx);
   const currency = documentCurrency(input.currency, companyBase);
   const foreign = isForeignCurrency(currency, companyBase);
@@ -1980,6 +2002,8 @@ export async function applyDebitNote(args: {
   const ap = await requireApAccount(companyId);
   const date = input.date ?? todayDubai();
   return withLedgerTx(async (tx) => {
+    // T-350: bill first, then the debit note (same order as voidBillPayment).
+    const bill = await lockBill(tx, input.bill_id, companyId);
     const noteRows = await txRows<Record<string, string>>(
       tx,
       `SELECT * FROM vendor_debit_notes WHERE id = $1 AND company_id = $2 FOR UPDATE`,
@@ -1988,7 +2012,6 @@ export async function applyDebitNote(args: {
     const note = noteRows[0];
     if (!note) throw new DomainError("DEBIT_NOTE_NOT_FOUND", 404);
     if (note.status === "void") throw new DomainError("DEBIT_NOTE_VOID", 409);
-    const bill = await lockBill(tx, input.bill_id, companyId);
     if (!PAYABLE_BILL_STATES.includes(String(bill.status) as BillState)) {
       throw new DomainError("BILL_NOT_PAYABLE", 409, { status: bill.status });
     }

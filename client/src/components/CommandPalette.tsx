@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { routeIsDisabled, useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { useLocation } from "wouter";
 import {
   CommandDialog,
@@ -265,6 +266,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   const { companyId: selectedCompanyId } = useDefaultCompany();
   const { toast } = useToast();
   const { t } = useTranslation();
+  const disabledFeatures = useDisabledFeatures();
   const ct = useCatalogText();
   const px = (key: string, values: Record<string, string | number> = {}) =>
     formatMessage((t as Record<string, string>)[key] ?? key, values);
@@ -622,7 +624,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
     }
   };
 
-  const items: PaletteItem[] = [
+  const allItems: PaletteItem[] = [
     {
       id: "nav-dashboard",
       label: "Dashboard",
@@ -1322,6 +1324,11 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
       href: "/integrations-hub",
     },
   ];
+
+  // T-320: entries for features this deployment excludes (DISABLED_FEATURES) are not offered.
+  const items = disabledFeatures.length
+    ? allItems.filter((item) => !item.href || !routeIsDisabled(item.href, disabledFeatures))
+    : allItems;
 
   const orderedItems = preferredReportWorkflowSearch
     ? items
