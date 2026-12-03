@@ -5,7 +5,9 @@ import type {
   ReceiptReportRow,
 } from "../../client/src/pages/reports/model/reportTypes";
 import { collectInvoiceExportRows } from "../../client/src/lib/invoice-filters";
+import ExcelJS from "exceljs";
 import { describe, expect, it, vi } from "vitest";
+import { buildReportWorkbook } from "../../server/services/report-render/xlsx";
 import { clearCsrfToken } from "../../client/src/lib/csrf";
 import { loadLocale, translateNow, useI18n } from "../../client/src/lib/i18n";
 import {
@@ -162,14 +164,18 @@ describe("report export helpers", () => {
 
   it("rechecks the active company after the workbook response and before downloading", async () => {
     clearCsrfToken();
-    const request = vi.fn()
+    const request = vi
+      .fn()
       .mockResolvedValueOnce(Response.json({ csrfToken: "test-token" }))
       .mockResolvedValueOnce(new Response("workbook"));
     vi.stubGlobal("fetch", request);
     const download = vi.spyOn(URL, "createObjectURL");
-    const assertActive = vi.fn()
+    const assertActive = vi
+      .fn()
       .mockImplementationOnce(() => {})
-      .mockImplementationOnce(() => { throw new Error("Company changed"); });
+      .mockImplementationOnce(() => {
+        throw new Error("Company changed");
+      });
 
     try {
       const sheets = [{ columns: [{ header: "Value", key: "value" }], rows: [{ value: 10 }] }];
@@ -237,67 +243,90 @@ describe("report export helpers", () => {
     },
     {
       label: "a standard workbook",
-      run: () => exportToExcel([{ columns: [{ header: "Value", key: "value" }], rows: [] }], "ledger"),
+      run: () =>
+        exportToExcel([{ columns: [{ header: "Value", key: "value" }], rows: [] }], "ledger"),
       path: "/api/export/excel",
-      body: { sheets: [{ columns: [{ header: "Value", key: "value" }], rows: [] }], filename: "ledger" },
+      body: {
+        sheets: [{ columns: [{ header: "Value", key: "value" }], rows: [] }],
+        filename: "ledger",
+      },
       disposition: 'attachment; filename="ledger-export.xlsx"',
       name: "ledger-export.xlsx",
     },
-  ])("downloads $label from the expected endpoint", async ({ run, path, body, disposition, name }) => {
-    clearCsrfToken();
-    const request = vi.fn()
-      .mockResolvedValueOnce(Response.json({ csrfToken: "test-token" }))
-      .mockResolvedValueOnce(new Response("workbook", {
-        headers: disposition ? { "Content-Disposition": disposition } : {},
-      }));
-    const anchor = { href: "", download: "", click: vi.fn() };
-    const revoke = vi.spyOn(URL, "revokeObjectURL");
-
-    vi.stubGlobal("fetch", request);
-    vi.stubGlobal("document", {
-      createElement: () => anchor,
-      body: { appendChild: vi.fn(), removeChild: vi.fn() },
-    });
-
-    try {
-      await run();
-      expect(request).toHaveBeenNthCalledWith(
-        2,
-        expect.stringContaining(path),
-        expect.objectContaining({ method: "POST", body: JSON.stringify(body) })
-      );
-      expect(anchor.download).toBe(name);
-      expect(anchor.click).toHaveBeenCalledOnce();
-      expect(revoke).toHaveBeenCalledWith(anchor.href);
-    } finally {
+  ])(
+    "downloads $label from the expected endpoint",
+    async ({ run, path, body, disposition, name }) => {
       clearCsrfToken();
-      revoke.mockRestore();
-      vi.unstubAllGlobals();
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ csrfToken: "test-token" }))
+        .mockResolvedValueOnce(
+          new Response("workbook", {
+            headers: disposition ? { "Content-Disposition": disposition } : {},
+          })
+        );
+      const anchor = { href: "", download: "", click: vi.fn() };
+      const revoke = vi.spyOn(URL, "revokeObjectURL");
+
+      vi.stubGlobal("fetch", request);
+      vi.stubGlobal("document", {
+        createElement: () => anchor,
+        body: { appendChild: vi.fn(), removeChild: vi.fn() },
+      });
+
+      try {
+        await run();
+        expect(request).toHaveBeenNthCalledWith(
+          2,
+          expect.stringContaining(path),
+          expect.objectContaining({ method: "POST", body: JSON.stringify(body) })
+        );
+        expect(anchor.download).toBe(name);
+        expect(anchor.click).toHaveBeenCalledOnce();
+        expect(revoke).toHaveBeenCalledWith(anchor.href);
+      } finally {
+        clearCsrfToken();
+        revoke.mockRestore();
+        vi.unstubAllGlobals();
+      }
     }
-  });
+  );
 
   it.each([
-    [() => Response.json({ error: "Workbook unavailable" }, { status: 422 }), "Workbook unavailable"],
-    [() => Response.json({ message: "Try another workbook" }, { status: 422 }), "Try another workbook"],
+    [
+      () => Response.json({ error: "Workbook unavailable" }, { status: 422 }),
+      "Workbook unavailable",
+    ],
+    [
+      () => Response.json({ message: "Try another workbook" }, { status: 422 }),
+      "Try another workbook",
+    ],
     [() => Response.json({}, { status: 418, statusText: "Unavailable" }), "418 Unavailable"],
-    [() => new Response("unavailable", { status: 418, statusText: "Unavailable" }), "418 Unavailable"],
-  ] as const)("reports a rejected workbook response without downloading", async (response, message) => {
-    clearCsrfToken();
-    const request = vi.fn()
-      .mockResolvedValueOnce(Response.json({ csrfToken: "test-token" }))
-      .mockResolvedValueOnce(response());
-    const download = vi.spyOn(URL, "createObjectURL");
-    vi.stubGlobal("fetch", request);
-
-    try {
-      await expect(downloadReceiptsExcel("company")).rejects.toThrow(message);
-      expect(download).not.toHaveBeenCalled();
-    } finally {
+    [
+      () => new Response("unavailable", { status: 418, statusText: "Unavailable" }),
+      "418 Unavailable",
+    ],
+  ] as const)(
+    "reports a rejected workbook response without downloading",
+    async (response, message) => {
       clearCsrfToken();
-      download.mockRestore();
-      vi.unstubAllGlobals();
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ csrfToken: "test-token" }))
+        .mockResolvedValueOnce(response());
+      const download = vi.spyOn(URL, "createObjectURL");
+      vi.stubGlobal("fetch", request);
+
+      try {
+        await expect(downloadReceiptsExcel("company")).rejects.toThrow(message);
+        expect(download).not.toHaveBeenCalled();
+      } finally {
+        clearCsrfToken();
+        download.mockRestore();
+        vi.unstubAllGlobals();
+      }
     }
-  });
+  );
 
   it("builds workbook sheets for advanced cash, aging, comparison, and FX reports", () => {
     const cashSheets = prepareCashFlowStatementForExport([
@@ -1265,4 +1294,42 @@ it("exports the booked receipt payment and captured VAT in EUR", async () => {
   );
   expect(posting?.rows.some(({ metric }) => String(metric).includes("(AED)"))).toBe(false);
   expect(sheets[0].columns).toContainEqual(expect.objectContaining({ header: "Debit (EUR)" }));
+});
+
+describe("server XLSX number formats", () => {
+  it("formats day counts as whole numbers and amounts with two decimals", async () => {
+    const buf = await buildReportWorkbook(
+      { id: "c1", name: "Acme", legalName: null, trn: null, address: null, locale: "en" },
+      [
+        {
+          id: "ar-aging",
+          title: { en: "Overdue", ar: "متأخر" },
+          period: "As of 31 Mar 2026",
+          basis: "ledger",
+          notes: [],
+          tables: [
+            {
+              columns: [
+                { key: "customer", header: { en: "Customer", ar: "العميل" } },
+                { key: "days", header: { en: "Days", ar: "الأيام" }, numeric: true },
+                { key: "amount", header: { en: "Amount", ar: "المبلغ" }, numeric: true },
+              ],
+              rows: [{ cells: { customer: "Beta", days: 12, amount: 1234.5 } }],
+            },
+          ],
+        },
+      ],
+      { title: "Overdue" }
+    );
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf as unknown as ArrayBuffer);
+    let dataRow: ExcelJS.Row | undefined;
+    wb.worksheets[0].eachRow((row) => {
+      if (row.getCell(1).value === "Beta") dataRow = row;
+    });
+    expect(dataRow?.getCell(2).value).toBe(12);
+    expect(dataRow?.getCell(2).numFmt).toBe("0");
+    expect(dataRow?.getCell(3).value).toBe(1234.5);
+    expect(dataRow?.getCell(3).numFmt).toBe("#,##0.00");
+  });
 });
