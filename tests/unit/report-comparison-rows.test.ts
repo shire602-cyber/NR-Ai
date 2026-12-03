@@ -56,4 +56,13 @@ describe("buildComparisonRows (R20-09)", () => {
     expect(row(rows, "vat-due").current).toBe(0);
     expect(rows.every((r) => Number.isFinite(r.current) && Number.isFinite(r.previous))).toBe(true);
   });
+
+  it("T-406: a non-AED base omits the corporate tax row and keeps total exposure to VAT only", () => {
+    const base = buildComparisonRows(input());
+    expect(row(base, "corporate-tax-payable").current).toBe(300);
+    const notAed = buildComparisonRows(input({ corporateTaxNotAed: true }));
+    expect(notAed.some((r) => r.id === "corporate-tax-payable")).toBe(false);
+    expect(row(notAed, "total-tax-exposure")).toMatchObject({ current: 250, previous: 180 });
+    expect(row(base, "total-tax-exposure").current).toBe(550);
+  });
 });

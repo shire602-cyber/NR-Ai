@@ -129,6 +129,8 @@ export interface ComparisonRowsInput {
   corporateTaxEstimate: {
     taxPayable: number | undefined;
   };
+  /** T-406: the server refused corporate tax because the base currency is not AED. */
+  corporateTaxNotAed: boolean;
   /** depreciationScheduleReport.readyToPostCount, depreciationScheduleReport.reviewCount, depreciationScheduleReport.reviewValueAed */
   depreciationScheduleReport: {
     readyToPostCount: number;

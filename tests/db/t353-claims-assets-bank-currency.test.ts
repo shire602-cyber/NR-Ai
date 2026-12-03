@@ -107,6 +107,15 @@ describe("T-353 expense claim payment bank currency", () => {
     const r = await t.as.post(`/api/expense-claims/${id}/mark-paid`, { payment_account_id: usd });
     expect(r.status, r.text).toBe(200);
     expect(await count(t, "expense_claim_payment")).toBe(1);
+    const leg = await h.sql<{ foreign_currency: string | null; foreign_credit: string }>(
+      `SELECT jl.foreign_currency, jl.foreign_credit::text AS foreign_credit
+         FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+        WHERE je.company_id = $1 AND je.source = 'expense_claim_payment' AND jl.account_id = $2`,
+      [t.company.id, usd]
+    );
+    expect(leg).toHaveLength(1);
+    expect(leg[0].foreign_currency).toBe("USD");
+    expect(Number(leg[0].foreign_credit)).toBe(100);
   });
 });
 
@@ -128,6 +137,12 @@ describe("T-353 fixed asset bank currency", () => {
     const usd = await bank(t, "1025", "USD");
     const a = await asset(t, usd);
     expect(a.status, a.text).toBe(422);
+    expect(a.body.code ?? a.body.error?.code).toBe("PAYMENT_ACCOUNT_CURRENCY_MISMATCH");
+    const rows = await h.sql<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM fixed_assets WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(Number(rows[0].n)).toBe(0);
   });
 
   it("refuses disposal proceeds to a USD bank; the asset stays and no disposal journal posts", async () => {
@@ -143,6 +158,7 @@ describe("T-353 fixed asset bank currency", () => {
       vatTreatment: "out_of_scope",
     });
     expect(d.status, d.text).toBe(422);
+    expect(d.body.code ?? d.body.error?.code).toBe("PAYMENT_ACCOUNT_CURRENCY_MISMATCH");
     const row = await h.sql<{ status: string }>(`SELECT status FROM fixed_assets WHERE id = $1`, [
       a.body.id,
     ]);

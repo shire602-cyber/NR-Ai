@@ -154,6 +154,8 @@
   "assistant.missingLink.noEntries": "Open journal",
   "assistant.missing.vatNotSetUp": "Your VAT registration number (TRN) is not in your company settings.",
   "assistant.missingLink.vatNotSetUp": "Add TRN",
+  "assistant.missing.ctNotAed": "Corporate tax is not available for a company whose base currency is not AED.",
+  "assistant.missingLink.ctNotAed": "Open corporate tax",
   "assistant.missing.vatIncomplete": "The VAT return has items to fix before it can be filed.",
   "assistant.missingLink.vatIncomplete": "Open VAT return",
   "assistant.missing.noOpenInvoices": "No invoice is waiting for payment.",
