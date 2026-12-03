@@ -741,7 +741,7 @@ export function complianceComparisonMetrics({
     .map((metric) =>
       // T-377: with CT excluded the exposure is VAT only; do not label it "VAT plus corporate tax".
       corporateTaxNotAed && metric.id === "total-tax-exposure"
-        ? { ...metric, signal: "VAT only" }
+        ? { ...metric, signal: "VAT only", signalField: "signalVatOnly" }
         : metric
     );
 }
