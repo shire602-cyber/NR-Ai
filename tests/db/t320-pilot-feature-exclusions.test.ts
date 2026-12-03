@@ -4,7 +4,6 @@
  */
 import { request as httpRequest } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { autoPostManualReceipt } from "../../server/services/receipt-autopilot.service";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -104,6 +103,8 @@ describe("T-320 DISABLED_FEATURES set", () => {
       `SELECT count(*)::int AS n FROM journal_entries WHERE company_id = $1`,
       [t.company.id]
     );
+    const { autoPostManualReceipt } =
+      await import("../../server/services/receipt-autopilot.service");
     const result = await autoPostManualReceipt({
       companyId: t.company.id,
       uploadedBy: t.user.id,
@@ -135,8 +136,8 @@ describe("T-320 DISABLED_FEATURES set", () => {
   it("refuses the customer portal, staff and portal-user side", async () => {
     expectDisabled(await t.as.get(`${base()}/portal-access/summary`), "customerPortal");
     expectDisabled(await t.as.post("/api/portal/generate-access", {}), "customerPortal");
-    expectDisabled(await t.anon.post("/api/portal/login/request", {}), "customerPortal");
-    expectDisabled(await t.anon.get("/api/portal/sometoken/overview"), "customerPortal");
+    expectDisabled(await h.anon.post("/api/portal/login/request", {}), "customerPortal");
+    expectDisabled(await h.anon.get("/api/portal/sometoken/overview"), "customerPortal");
     expectDisabled(await t.as.get("/api/client-portal/dashboard"), "customerPortal");
   });
 
@@ -156,7 +157,7 @@ describe("T-320 DISABLED_FEATURES set", () => {
       "einvoiceTransmission"
     );
     expectDisabled(
-      await t.anon.post(`/api/webhooks/einvoice/${t.company.id}/inbound`, {}),
+      await h.anon.post(`/api/webhooks/einvoice/${t.company.id}/inbound`, {}),
       "einvoiceTransmission"
     );
     // local drafting is untouched (the invoice does not exist: the route answers, not the gate)
@@ -171,7 +172,7 @@ describe("T-320 DISABLED_FEATURES set", () => {
   it("refuses document and email intake", async () => {
     expectDisabled(await t.as.get("/api/firm/email-intake/status"), "documentIntake");
     expectDisabled(await t.as.post("/api/firm/email-intake/poll", {}), "documentIntake");
-    expectDisabled(await t.anon.post("/api/webhooks/email-intake", {}), "documentIntake");
+    expectDisabled(await h.anon.post("/api/webhooks/email-intake", {}), "documentIntake");
     expectDisabled(await t.as.get(`${base()}/document-requirements`), "documentIntake");
     expectDisabled(await t.as.get(`${base()}/document-chases/queue`), "documentIntake");
   });
