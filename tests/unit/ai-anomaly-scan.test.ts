@@ -29,6 +29,18 @@ describe("anomalyDedupeKey", () => {
     expect(lower).toBe(upper);
   });
 
+  it("gives the same key to 'A duplicates B' and 'B duplicates A'", () => {
+    const a = "aaaaaaaa-3456-4890-8bcd-ef1234567890";
+    const b = "bbbbbbbb-3456-4890-8bcd-ef1234567890";
+    const ab = anomalyDedupeKey("duplicate", "invoice", a, "x", b);
+    const ba = anomalyDedupeKey("duplicate", "invoice", b, "y", a.toUpperCase());
+    expect(ab).toBe(`ai:duplicate:invoice:${a}|${b}`);
+    expect(ba).toBe(ab);
+    expect(anomalyDedupeKey("unusual_amount", "invoice", a, "x", b)).toBe(
+      `ai:unusual_amount:invoice:${a}`
+    );
+  });
+
   it("falls back to the title when there is no entity id", () => {
     expect(anomalyDedupeKey("timing", "receipt", undefined, "Late Night")).toBe(
       "ai:timing:title:late night"

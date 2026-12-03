@@ -1,7 +1,8 @@
 /**
  * T-326: the AI anomaly scan sends a bounded, valid-JSON payload (no draft/void/cancelled
  * invoices, last 180 days, newest first, whole records only), and a re-scan does not duplicate
- * unresolved alerts. Model-returned ids from another tenant are still dropped.
+ * an alert (the unique index on company_id + dedupe_key ignores resolved state, so dedupe is
+ * permanent). Model-returned ids from another tenant are still dropped.
  *
  * The scan writes anomaly_alerts only; it never touches the journal.
  */

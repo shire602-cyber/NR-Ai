@@ -123,10 +123,16 @@ export function anomalyDedupeKey(
   type: string,
   entityType: unknown,
   entityId: string | undefined,
-  title: unknown
+  title: unknown,
+  duplicateOfId?: string
 ): string {
   const t = type.trim().toLowerCase();
   if (entityId && typeof entityType === "string") {
+    // "A duplicates B" and "B duplicates A" are the same finding: key on the sorted pair.
+    if (t === "duplicate" && duplicateOfId) {
+      const pair = [entityId.toLowerCase(), duplicateOfId.toLowerCase()].sort().join("|");
+      return `ai:${t}:${entityType.toLowerCase()}:${pair}`;
+    }
     return `ai:${t}:${entityType.toLowerCase()}:${entityId.toLowerCase()}`;
   }
   const norm = String(title ?? "")
@@ -265,7 +271,13 @@ ${wrapUserData("transactions", transactionJson, ANOMALY_PAYLOAD_MAX_CHARS)}`,
         const type = typeof anomaly.type === "string" ? anomaly.type.trim() : "";
         if (!type || !anomaly.title || !anomaly.description) continue;
         const created = await storage.createAnomalyAlertIfNew({
-          dedupeKey: anomalyDedupeKey(type, anomaly.entityType, safeRelatedId, anomaly.title),
+          dedupeKey: anomalyDedupeKey(
+            type,
+            anomaly.entityType,
+            safeRelatedId,
+            anomaly.title,
+            safeDuplicateId
+          ),
           companyId,
           type,
           severity: anomaly.severity,
