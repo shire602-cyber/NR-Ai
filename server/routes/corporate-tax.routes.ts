@@ -68,6 +68,7 @@ import {
   reverseDeferredTax,
   upsertExternalReturn,
   amendCtReturn,
+  assertCtFunctionalCurrencyAed,
   assertEditable,
   auditCtReturn,
   booksOverrides,
@@ -279,6 +280,8 @@ export function registerCorporateTaxRoutes(app: Express) {
       const userId = req.user!.id;
       await requireAccess(req, companyId);
       const body: CreateCtReturnBody = createCtReturnSchema.parse(req.body);
+      // T-406: refuse before the draft row is inserted.
+      await assertCtFunctionalCurrencyAed(companyId);
 
       // X4 (J3): a draft return is a workpaper, not a ledger posting, so a closed (locked)
       // year must not block it. Only the CT provision posting (at filing) checks the lock.

@@ -43,7 +43,7 @@ import { storage } from "../../storage";
 import { assertDifferentActor, companyHasSingleMember } from "../../middleware/companyRolePolicy";
 import { corporateTaxReturns, type CorporateTaxReturn } from "../../../shared/schema";
 import { computeReturnState, uaeIsoDate, type ComputeOverrides } from "./engine";
-import { ensureCtTagAccounts } from "./repository";
+import { assertCtFunctionalCurrencyAed, ensureCtTagAccounts } from "./repository";
 import { assertPeriodNotLocked, isPeriodLocked } from "../period-lock.service";
 import { uaeToday } from "./deadlines";
 
@@ -410,6 +410,7 @@ export async function accrueCtReturn(
         : "A filed return is settled by its filing; amend it to change the tax"
     );
   }
+  await assertCtFunctionalCurrencyAed(ctReturn.companyId);
   const taxFils = toFilsAed(ctReturn.taxPayable);
   const accruedFils = toFilsAed(ctReturn.accruedTax);
   if (taxFils === accruedFils && (taxFils === 0 || ctReturn.accrualEntryId)) {

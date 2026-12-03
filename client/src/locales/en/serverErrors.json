@@ -193,6 +193,7 @@
   "serverErrors.CT_RETURN_NOT_FILED": "This return has not been filed yet.",
   "serverErrors.CT_RETURN_USE_UNFILE": "A filed return can only go back through \"Mark as not filed\", which asks for a reason.",
   "serverErrors.CT_RETURN_NOT_FOUND": "The corporate tax return could not be found.",
+  "serverErrors.CT_FUNCTIONAL_CURRENCY_NOT_AED": "Corporate tax is only supported for companies whose base currency is AED.",
   "serverErrors.CT_RETURN_PERIOD_OVERLAP": "This period overlaps another corporate tax return. Adjust the dates.",
   "serverErrors.CT_TAX_TAG_INVALID": "The corporate tax treatment is not valid for this account.",
   "serverErrors.CURRENCY_INVALID": "The currency on the document is not recognised.",
