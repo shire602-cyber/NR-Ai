@@ -265,6 +265,7 @@
   "forms.serverErrors.NOT_FOUND": "The item could not be found.",
   "forms.serverErrors.INVALID_ID": "The selected item is not valid.",
   "forms.serverErrors.TIER_LOCKED": "This feature is not available on your plan.",
+  "forms.serverErrors.FEATURE_DISABLED": "This feature is not available in this deployment.",
   "forms.serverErrors.AI_QUOTA_EXCEEDED": "Your AI usage limit has been reached.",
   "forms.serverErrors.USAGE_LIMIT_REACHED": "Your plan limit has been reached.",
   "forms.serverErrors.RATE_LIMITED": "Too many requests. Wait a moment and try again.",

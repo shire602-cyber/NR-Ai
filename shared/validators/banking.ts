@@ -219,7 +219,11 @@ export const bankCreateEntryBody = z
     vatTreatment: z.enum(VAT_TREATMENTS).optional(),
     /** Override the computed 5% VAT (fils); must not exceed the gross. */
     vatAmount: zBankAmountFilsNonNegative.optional(),
-    /** Bank fee contained in (outflow) or deducted from (inflow) the bank line. */
+    /**
+     * Bank fee contained in (outflow) or deducted from (inflow) the bank line. It is in the BANK
+     * ACCOUNT's currency (the line currency, converted with the bank-leg rate), whereas
+     * `vatAmount` and `contraAmount` are in the company BASE currency (T-387).
+     */
     bankFee: zBankAmountFils.optional(),
     bankFeeAccountId: zUuid.optional(),
     /** Contra amount in base currency when it differs from the bank amount (FX difference). */

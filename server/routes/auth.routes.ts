@@ -1,4 +1,5 @@
 import { portalAccountsForUser } from "../services/portal-access.service";
+import { disabledFeatureIds } from "../config/pilot-exclusions";
 import type { Request, Response } from "express";
 import { Router } from "express";
 import type { Express } from "express";
@@ -1385,7 +1386,12 @@ export function registerAuthRoutes(app: Express): void {
       }
       // STEP5: how many customer portals this login can open (drives "Supplier portals").
       const portalAccounts = (await portalAccountsForUser(user.id)).length;
-      res.json({ ...publicUser(user), portalAccounts });
+      // T-320: features this deployment excludes (DISABLED_FEATURES); the client hides them.
+      res.json({
+        ...publicUser(user),
+        portalAccounts,
+        disabledFeatures: [...disabledFeatureIds()],
+      });
     })
   );
 

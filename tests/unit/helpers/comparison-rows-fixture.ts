@@ -62,6 +62,7 @@ export function buildComparisonRowsFixture(
     cashFlowForecast: { currentBalance: undefined, projections: undefined },
     cashFlowStatement: [],
     corporateTaxEstimate: { taxPayable: 300 },
+    corporateTaxNotAed: false,
     depreciationScheduleReport: { readyToPostCount: 2, reviewCount: 1, reviewValueAed: 400 },
     expenseClaims: [],
     fixedAssetRegisterReport: { activeRows: [], reviewCount: 1, reviewValueAed: 900 },
