@@ -524,6 +524,7 @@
   "serverErrors.PAYLOAD_TOO_LARGE": "The request is too large. Reduce the amount of data or upload a smaller file.",
   "serverErrors.PAYMENTS_REQUIRES_EXTERNAL": "Online payment is not available yet.",
   "serverErrors.PAYMENT_ACCOUNT_INVALID": "Choose an active cash or bank account for the VAT payment.",
+  "serverErrors.PAYMENT_ACCOUNT_CURRENCY_MISMATCH": "Payroll can only be paid from a bank account in your base currency.",
   "serverErrors.PAYMENT_ACCOUNT_REQUIRED": "The payment account must be a cash or bank account.",
   "serverErrors.PAYMENT_ALREADY_VOIDED": "This payment has already been voided.",
   "serverErrors.PAYMENT_BEFORE_TERMINATION": "The payment date cannot be before the termination date.",
