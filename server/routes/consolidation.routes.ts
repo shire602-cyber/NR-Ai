@@ -31,7 +31,7 @@ import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
 import { recordAudit } from "../services/audit.service";
-import { parseReportDate, uaeToday, addDays } from "../reporting";
+import { parseReportDate, uaeToday, addDays, fiscalYearStart, loadCompany } from "../reporting";
 import { sendTabular } from "../reporting/http";
 import { registerFxServices } from "../services/fx";
 import { CONSOLIDATION_METHODS, INTERCOMPANY_MAP_KINDS } from "../../shared/schema";
@@ -122,11 +122,20 @@ const userIdOf = (req: Request): string => {
   return id;
 };
 
-/** from/to query (to defaults to today, from to the start of to's calendar year). */
-function readPeriod(req: Request): { from: string; to: string } {
+/**
+ * from/to query (to defaults to today, from to the start of the parent's fiscal year containing
+ * to, the same start the engine uses for current-year earnings).
+ */
+async function readPeriod(
+  req: Request,
+  parentCompanyId: string
+): Promise<{ from: string; to: string }> {
   const to = parseReportDate(req.query.to ?? req.query.endDate, "to") ?? uaeToday();
-  const from =
-    parseReportDate(req.query.from ?? req.query.startDate, "from") ?? `${to.slice(0, 4)}-01-01`;
+  let from = parseReportDate(req.query.from ?? req.query.startDate, "from");
+  if (!from) {
+    const parent = await loadCompany(parentCompanyId);
+    from = fiscalYearStart(to, parent.fiscalYearStartMonth);
+  }
   if (from > to) {
     throw new DomainError(
       "INVALID_REPORT_RANGE",
@@ -356,7 +365,7 @@ export function registerConsolidationRoutes(app: Express): void {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const group = await assertCanViewGroup(req.user!, req.params.groupId);
-      res.json(await consolidatedStatements(group.id, readPeriod(req)));
+      res.json(await consolidatedStatements(group.id, await readPeriod(req, group.parentCompanyId)));
     })
   );
 
@@ -366,7 +375,7 @@ export function registerConsolidationRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const group = await assertCanViewGroup(req.user!, req.params.groupId);
       const format = req.query.format === "csv" ? "csv" : "xlsx";
-      const period = readPeriod(req);
+      const period = await readPeriod(req, group.parentCompanyId);
       const s = await consolidatedStatements(group.id, period);
       await sendTabular(
         res,
