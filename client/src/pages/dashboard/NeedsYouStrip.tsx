@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { uaeToday } from "@shared/uae-date";
+import { useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { canPerform, companyAccessQueryKey, type CompanyAccess } from "@/lib/auth";
 import { useEdgeFade } from "@/components/ui/use-scroll-fade";
@@ -73,8 +74,10 @@ export function NeedsYouStrip({
     staleTime: 60_000,
   });
   const known = !!access.data && Array.isArray(access.data.permissions);
+  const payrollDisabled = useDisabledFeatures().includes("payroll");
   const canReadPayroll =
     known &&
+    !payrollDisabled &&
     (canPerform(access.data, "payroll.manage") || canPerform(access.data, "payroll.approve"));
   const payroll = useQuery<PayrollRunLike[]>({
     queryKey: ["/api/companies", companyId, "payroll-runs"],

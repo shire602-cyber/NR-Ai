@@ -903,6 +903,31 @@ async function assertMatchable(txn: BankTransaction): Promise<void> {
 }
 
 /**
+ * T-374: a bank line is in the bank account's currency, and the statement amount is what the
+ * payment/receipt is recorded for. Following the cashLegFor contract (server/services/fx/
+ * bank-currency.ts): a base-currency bank takes the base amount and a bank in the document's own
+ * currency takes it as-is; a THIRD currency (e.g. a EUR line against a USD invoice) cannot be
+ * recorded from the statement amount alone, so it is refused before anything is posted.
+ */
+function assertBankCurrencyMatchesDocument(
+  bank: ResolvedBank,
+  docCurrency: string | null | undefined,
+  documentType: string
+): void {
+  const base = (bank.baseCurrency || "AED").toUpperCase();
+  const bankCur = (bank.currency || base).toUpperCase();
+  const doc = (docCurrency || base).toUpperCase();
+  if (bankCur === base || bankCur === doc) return;
+  throw new DomainError(
+    "BANK_MATCH_CURRENCY_MISMATCH",
+    409,
+    { bankCurrency: bankCur, documentCurrency: doc, documentType },
+    `This ${bankCur} bank line cannot be matched to a ${doc} ${documentType}. Match it to a ` +
+      `${bankCur} or ${base} document, or use a ${doc} or ${base} bank account.`
+  );
+}
+
+/**
  * Apply one match to a bank line. Returns status "replayed" (and changes nothing) when the line
  * is already matched to the same target or the idempotency key was used before.
  */
@@ -1077,6 +1102,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
           );
         const inv = await storage.getInvoice(a.id, companyId);
         if (!inv) throw notFound("INVOICE_NOT_FOUND", "Invoice not found");
+        assertBankCurrencyMatchesDocument(bank, inv.currency, "invoice");
       } else {
         if (inflow)
           throw new DomainError(
@@ -1086,10 +1112,11 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
             "A bill can only match money paid out"
           );
         const { rows } = await pool.query(
-          `SELECT id FROM vendor_bills WHERE id = $1 AND company_id = $2`,
+          `SELECT id, currency FROM vendor_bills WHERE id = $1 AND company_id = $2`,
           [a.id, companyId]
         );
         if (!rows[0]) throw notFound("BILL_NOT_FOUND", "Bill not found");
+        assertBankCurrencyMatchesDocument(bank, rows[0].currency, "bill");
       }
     }
     return applyPaymentAllocations(input, txn, bank, allocs, groupId, idem);
@@ -1130,6 +1157,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         undefined,
         "Post the receipt before matching it"
       );
+    assertBankCurrencyMatchesDocument(bank, receipt.currency, "receipt");
     await assertCashSideEntry(
       companyId,
       receipt.journalEntryId,

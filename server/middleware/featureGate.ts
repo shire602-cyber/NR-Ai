@@ -550,7 +550,7 @@ function gateMethodMatches(spec: GateMethods, method: string): boolean {
   return spec.split("|").includes(method);
 }
 
-function gatePathMatches(pattern: string, segs: string[]): boolean {
+export function gatePathMatches(pattern: string, segs: string[]): boolean {
   const toks = pattern.split("/");
   let i = 0;
   for (const tok of toks) {
@@ -569,7 +569,7 @@ function gatePathMatches(pattern: string, segs: string[]): boolean {
  * the company resolver lowercases, so the gates lowercase too ("/Api/..." and ".../Payments" are
  * the same route as "/api/.../payments"), and the prefix is stripped case-insensitively.
  */
-function gateRelativePath(path: string): string {
+export function gateRelativePath(path: string): string {
   return path
     .split("?")[0]
     .toLowerCase()
