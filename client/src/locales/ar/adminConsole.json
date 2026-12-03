@@ -878,5 +878,7 @@
   "activityLog.entity.firm_staff_access_request": "طلب وصول موظف المكتب",
   "activityLog.entity.firm_member_invitation": "دعوة عضو المكتب",
   "activityLog.entity.practice_quote_request": "طلب عرض سعر المكتب",
-  "adminDocuments.deleteConfirm": "هل أنت متأكد من حذف هذا المستند؟"
+  "adminDocuments.deleteConfirm": "هل أنت متأكد من حذف هذا المستند؟",
+  "activityLog.action.email.scheduled_send_blocked_unverified": "تخطي بريد مجدول (البريد الإلكتروني للحساب غير مؤكد)",
+  "activityLog.entity.report_delivery_run": "تشغيل تسليم التقرير"
 }
