@@ -131,7 +131,12 @@ async function companyRole(userId: string, companyId: string): Promise<string | 
 }
 
 /** Members need an allowed role; firm staff reaching the company via hasCompanyAccess pass. */
-async function assertRole(req: Request, companyId: string, roles: Set<string>, code: string) {
+async function assertRole(
+  req: Request,
+  companyId: string,
+  roles: ReadonlySet<string>,
+  code: string
+) {
   const role = await companyRole(userIdOf(req), companyId);
   if (role !== null && !roles.has(role)) {
     throw new DomainError(code, 403, { role }, `Role '${role}' cannot do this`);
