@@ -79,7 +79,10 @@ describe("T-292 receipt extraction restores every redacted field", () => {
     expect(prompts.length).toBeGreaterThan(1);
     expect(prompts[1]).toContain("CORRECTION NEEDED");
     // The retry prompt is built from restored data: it must carry the placeholder, not the number.
-    expect(prompts[1]).toContain("[PHONE_1]");
+    // The original text also carries [PHONE_1], so look only at the feedback after the marker.
+    const feedback = prompts[1].slice(prompts[1].indexOf("CORRECTION NEEDED:"));
+    expect(feedback).toContain("[PHONE_1]");
+    expect(feedback).not.toContain("123 4567");
     for (const p of prompts) expect(p).not.toContain("123 4567");
   });
 

@@ -470,6 +470,72 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     expect(r.restore(masked)).toBe(`Call ${phone} today`);
   });
 
+  // Numbers an earlier tightening let through: hyphenated/dotted international forms, pairs
+  // separated by "/" and dotted-decimal lookalikes. Each secret must be gone from the output.
+  it.each<[string, string[]]>([
+    ["+91-22-2345-6789", ["+91-22-2345-6789"]],
+    ["+44-20-7946-0958", ["+44-20-7946-0958"]],
+    ["+44.20.7946.0958", ["+44.20.7946.0958"]],
+    ["+33-1-2345-6789", ["+33-1-2345-6789"]],
+    ["91-22-2345-6789", ["91-22-2345-6789"]],
+    ["04-12-3456 789", ["04-12-3456 789"]],
+    ["Tel/Fax: 04-1234567/04-1234568", ["04-1234567", "04-1234568"]],
+    ["0501234567/0557654321", ["0501234567", "0557654321"]],
+    ["04 123 4567/04 123 4568", ["04 123 4567", "04 123 4568"]],
+    ["2026-03-31/0501234567", ["0501234567"]],
+    ["04.123 4567", ["04.123 4567"]],
+    ["050.123 4567", ["050.123 4567"]],
+    ["+971.50 123 4567", ["+971.50 123 4567"]],
+    ["1.800 123 4567", ["1.800 123 4567"]],
+    ["+1.415 555 2671", ["+1.415 555 2671"]],
+    ["050123.4567", ["050123.4567"]],
+    ["2026-03-31 0501234567", ["0501234567"]],
+    ["105.00 0501234567", ["0501234567"]],
+    ["050.123.4567", ["050.123.4567"]],
+    ["(04) 123 4567", ["(04) 123 4567"]],
+  ])("T-301 masks the phone in %s", (text, secrets) => {
+    const r = createRedactor();
+    const masked = r.redact(text);
+    expect(masked).toContain("[PHONE_");
+    for (const s of secrets) expect(masked).not.toContain(s);
+    expect(r.restore(masked)).toBe(text);
+  });
+
+  it("T-301 masks at least everything the original phone pattern masked", () => {
+    const OLD_RE = /(?<![\w.])\+?\d[\d\s().-]{8,16}\d(?![\w.])/g;
+    const positives = [
+      "+971 50 123 4567",
+      "00971501234567",
+      "050-123-4567",
+      "0501234567",
+      "04 123 4567",
+      "+44 20 7946 0958",
+      "+91-22-2345-6789",
+      "050.123.4567",
+      "(04) 123 4567",
+      "2026-03-31 0501234567",
+      "105.00 0501234567",
+      "04.123 4567",
+      "+1.415 555 2671",
+    ];
+    for (const text of positives) {
+      const oldMatches = text.match(OLD_RE) ?? [];
+      expect(oldMatches.length).toBeGreaterThan(0);
+      const masked = createRedactor().redact(text);
+      for (const m of oldMatches) {
+        // The old pattern splits "<date> <phone>" into two matches; a bare date is meant to stay.
+        if (/^\d{4}-\d{2}-\d{2}$|^\d+\.\d{1,2}$/.test(m)) continue;
+        expect(masked).not.toContain(m);
+      }
+    }
+  });
+
+  it("T-301 numbers repeated phones consistently", () => {
+    const r = createRedactor();
+    const masked = r.redact("0501234567 then 0557654321 then 0501234567");
+    expect(masked).toBe("[PHONE_1] then [PHONE_2] then [PHONE_1]");
+  });
+
   it.each([
     "2026-03-31",
     "31/03/2026",
