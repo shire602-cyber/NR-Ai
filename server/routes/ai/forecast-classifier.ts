@@ -1,5 +1,5 @@
 import { todayDubai } from "@shared/accounting-date";
-import { sizeErrorBody } from "../../http/upload-errors";
+import { localizedCodeBody, sizeErrorBody } from "../../http/upload-errors";
 // Cash-flow forecast, classification feedback, receipt autopilot and classifier config handlers.
 // Handlers moved from ai.routes.ts (R20-09); the route registrations (paths and
 // middleware order) stay in ai.routes.ts.
@@ -11,7 +11,11 @@ import {
   regenerateStoredForecast,
 } from "../../services/cashflow-forecast.service";
 import { UploadRejectedError, inspectUpload } from "../../services/upload-guard";
-import { assertWithinStorageQuota, saveReceiptFile } from "../../services/fileStorage";
+import {
+  assertWithinStorageQuota,
+  deleteReceiptImage,
+  saveReceiptFile,
+} from "../../services/fileStorage";
 import {
   getClassifierConfig,
   getModelStats,
@@ -24,7 +28,7 @@ import {
 } from "../../services/receipt-autopilot.service";
 import { storage } from "../../storage";
 import { z } from "zod";
-import { forecastCashflowBody, sendAiError } from "./shared";
+import { forecastCashflowBody, log, sendAiError } from "./shared";
 import {
   autopilotProcessBody,
   classificationFeedbackBody,
@@ -187,7 +191,20 @@ export const handlePostAiAutopilotProcess = async (req: Request, res: Response) 
     imagePath: safeImagePath,
     imageData: null,
     ...(fileFacts ?? {}),
+    // T-305: a manual submit can race with email intake on the same file; the loser reuses the
+    // existing receipt instead of creating or posting a second one.
+    ...(fileFacts ? { reuseExistingByContentSha256: true } : {}),
   });
+  if (result.alreadyExisted) {
+    // The receipt already has its file; drop the copy saved for this resubmit (best effort).
+    if (safeImagePath) {
+      await deleteReceiptImage(safeImagePath).catch((err) =>
+        log.warn({ err }, "autopilot: could not remove duplicate receipt file")
+      );
+    }
+    // 200 with the existing receipt id and a localized outcome: nothing was created or posted.
+    return res.json({ ...result, ...localizedCodeBody(req, "RECEIPT_ALREADY_CAPTURED") });
+  }
   res.json(result);
 };
 

@@ -614,6 +614,7 @@
   "serverErrors.REALISED_FX_ACCOUNT_MISSING": "حساب فروق العملة المحققة غير موجود في دليل الحسابات. أضفه ثم حاول مرة أخرى.",
   "serverErrors.RECEIPTS_NOT_FOUND": "لا توجد إيصالات تطابق هذه المرشحات.",
   "serverErrors.RECEIPT_ACCOUNTS_REQUIRED": "اختر حساب المصروف وحساب الدفع كليهما.",
+  "serverErrors.RECEIPT_ALREADY_CAPTURED": "تم تسجيل هذا الإيصال مسبقًا، لذلك لم يتم إنشاء أو ترحيل أي شيء جديد.",
   "serverErrors.RECEIPT_AMOUNT_INVALID": "يجب أن يكون مبلغ الإيصال أكبر من صفر.",
   "serverErrors.RECEIPT_CURRENCY_MIXED": "يجب أن تكون كل الفواتير في إيصال واحد بالعملة نفسها.",
   "serverErrors.RECEIPT_CUSTOMER_MISMATCH": "يجب أن تخص كل الفواتير في الإيصال العميل نفسه.",

@@ -7,12 +7,19 @@ import { DomainError } from "../errors";
 
 type SizeErrorCode = "FILE_TOO_LARGE" | "PAYLOAD_TOO_LARGE" | "CONTACT_IMPORT_TOO_LARGE";
 
-export function sizeErrorBody(req: Request, code: SizeErrorCode) {
+type ServerCopyCode = SizeErrorCode | "RECEIPT_ALREADY_CAPTURED";
+
+/** `{ code, message }` with the serverErrors copy in the caller's locale (cookie, then Accept-Language). */
+export function localizedCodeBody(req: Request, code: ServerCopyCode) {
   const locale =
     req.headers.cookie?.match(new RegExp(`(?:^|;\\s*)${LOCALE_COOKIE}=(en|ar)(?:;|$)`))?.[1] ??
     req.acceptsLanguages("en", "ar");
   const catalog = locale === "ar" ? ar : en;
   return { code, message: catalog[`serverErrors.${code}`] };
+}
+
+export function sizeErrorBody(req: Request, code: SizeErrorCode) {
+  return localizedCodeBody(req, code);
 }
 
 export function assertUploadSize(bytes: number): void {
