@@ -90,6 +90,93 @@ it("T-331: a rejected invoice still voids", async () => {
   expect(await statusOf(id)).toBe("void");
 });
 
+const MSG = "acube-doc-1";
+
+for (const status of ["failed", "rejected"]) {
+  it(`T-331: ${status} with a provider message id cannot be voided (ASP holds it)`, async () => {
+    const t = await newTenant();
+    const id = await issueInvoice(t);
+    await seedEInvoice(t, id, status);
+    await h.sql(
+      `UPDATE einvoice_documents SET provider_message_id = $2 WHERE invoice_id = $1::uuid`,
+      [id, MSG]
+    );
+    const res = await voidInvoiceReq(t, id);
+    expect(res.status, res.text).toBe(409);
+    expect(res.body.code).toBe("EINVOICE_VOID_REQUIRES_CREDIT_NOTE");
+    expect(await statusOf(id)).not.toBe("void");
+  });
+}
+
+it("T-331: the invoice row's provider message id alone also blocks the void", async () => {
+  const t = await newTenant();
+  const id = await issueInvoice(t);
+  await seedEInvoice(t, id, "failed");
+  await h.sql(`UPDATE invoices SET einvoice_provider_message_id = $2 WHERE id = $1::uuid`, [
+    id,
+    MSG,
+  ]);
+  const res = await voidInvoiceReq(t, id);
+  expect(res.status, res.text).toBe(409);
+});
+
+it("T-331: failed without a provider message id still voids", async () => {
+  const t = await newTenant();
+  const id = await issueInvoice(t);
+  await seedEInvoice(t, id, "failed");
+  const res = await voidInvoiceReq(t, id);
+  expect(res.status, res.text).toBe(200);
+  expect(await statusOf(id)).toBe("void");
+});
+
+it("T-331: a locally queued invoice still voids", async () => {
+  const t = await newTenant();
+  const id = await issueInvoice(t);
+  await seedEInvoice(t, id, "generated");
+  await h.sql(
+    `UPDATE einvoice_documents SET delivery_status = 'queued' WHERE invoice_id = $1::uuid`,
+    [id]
+  );
+  const res = await voidInvoiceReq(t, id);
+  expect(res.status, res.text).toBe(200);
+  expect(await statusOf(id)).toBe("void");
+});
+
+it("T-331: deliveryStatus=delivered alone blocks the void", async () => {
+  const t = await newTenant();
+  const id = await issueInvoice(t);
+  await seedEInvoice(t, id, "generated");
+  await h.sql(
+    `UPDATE einvoice_documents SET delivery_status = 'delivered' WHERE invoice_id = $1::uuid`,
+    [id]
+  );
+  const res = await voidInvoiceReq(t, id);
+  expect(res.status, res.text).toBe(409);
+  expect(await statusOf(id)).not.toBe("void");
+});
+
+it("T-331: reportingStatus=reported alone blocks the void", async () => {
+  const t = await newTenant();
+  const id = await issueInvoice(t);
+  await seedEInvoice(t, id, "generated");
+  await h.sql(
+    `UPDATE einvoice_documents SET reporting_status = 'reported' WHERE invoice_id = $1::uuid`,
+    [id]
+  );
+  const res = await voidInvoiceReq(t, id);
+  expect(res.status, res.text).toBe(409);
+  expect(await statusOf(id)).not.toBe("void");
+});
+
+it("T-331: only the invoice row status (no document row) blocks the void", async () => {
+  const t = await newTenant();
+  const id = await issueInvoice(t);
+  await h.sql(`UPDATE invoices SET einvoice_status = 'accepted' WHERE id = $1::uuid`, [id]);
+  const res = await voidInvoiceReq(t, id);
+  expect(res.status, res.text).toBe(409);
+  expect(await statusOf(id)).not.toBe("void");
+});
+
 it("T-331: a never-submitted invoice still voids", async () => {
   const t = await newTenant();
   const id = await issueInvoice(t);

@@ -330,22 +330,31 @@ export async function assertNoDeliveredEInvoice(
   documentId: string
 ) {
   const [row] = await tx
-    .select({ status: invoices.einvoiceStatus })
+    .select({
+      status: invoices.einvoiceStatus,
+      providerMessageId: invoices.einvoiceProviderMessageId,
+    })
     .from(invoices)
     .where(and(eq(invoices.companyId, companyId), eq(invoices.id, documentId)))
     .limit(1);
   const document = await getEInvoiceDocument(companyId, documentId, tx);
+  // A provider message id means the ASP received the document, whatever status we mapped since
+  // (failed/rejected can still be delivered later). Conservative: the ASP holds the document, so
+  // even `rejected` with an id blocks; correct it with a credit note. Only `cancelled` frees it.
+  const cancelled = row?.status === "cancelled" || document?.status === "cancelled";
+  const hasProviderId = !!(row?.providerMessageId || document?.providerMessageId);
   const held =
     ASP_HELD_STATUSES.has(row?.status ?? "") ||
     ASP_HELD_STATUSES.has(document?.status ?? "") ||
     document?.deliveryStatus === "delivered" ||
-    document?.reportingStatus === "reported";
+    document?.reportingStatus === "reported" ||
+    (hasProviderId && !cancelled);
   if (held) {
     throw new DomainError(
       "EINVOICE_VOID_REQUIRES_CREDIT_NOTE",
       409,
       { documentType, documentId },
-      "This document was already accepted for e-invoicing. Issue a credit note instead of voiding it."
+      "This document has already been sent for e-invoicing. Issue a credit note instead of voiding it."
     );
   }
 }

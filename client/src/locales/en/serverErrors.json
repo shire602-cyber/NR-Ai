@@ -255,7 +255,7 @@
   "serverErrors.EINVOICE_ENVIRONMENT_ALREADY_VERIFIED": "A different tracking environment was already verified for this invoice.",
   "serverErrors.EINVOICE_ENVIRONMENT_VERIFICATION_UNAVAILABLE": "The original provider is unavailable in the selected environment for this company.",
   "serverErrors.EINVOICE_SCHEMA_INVALID": "The generated e-invoice failed format validation. Review the invoice details and try again.",
-  "serverErrors.EINVOICE_VOID_REQUIRES_CREDIT_NOTE": "This invoice was already accepted for e-invoicing. Issue a credit note instead of voiding it.",
+  "serverErrors.EINVOICE_VOID_REQUIRES_CREDIT_NOTE": "This document has already been sent for e-invoicing. Issue a credit note instead of voiding it.",
   "serverErrors.EINVOICE_SUBMISSION_IN_PROGRESS": "This e-invoice is being sent right now. Wait a moment and refresh.",
   "serverErrors.EINVOICE_PROVIDER_TIN_MISMATCH": "The e-invoicing provider did not confirm this company’s TIN. Check the taxpayer linked with your provider.",
   "serverErrors.EINVOICE_TAXPAYER_CHANGED": "The taxpayer or e-invoicing provider changed. Reload the settings before confirming the appointment.",
