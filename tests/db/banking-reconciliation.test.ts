@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
 import { bankStatementCopy, statementRecognized } from "../../shared/bank-statement-copy";
 
@@ -1702,14 +1702,26 @@ describe("W3-C banking: rules", () => {
     const ba = await bankAccount(t);
     const expense = await accountByCode(t, "5000");
     const rows: Row[] = [];
+    // Cheap-rule hits come first (oldest dates) so the budget stop happens after real matches.
+    for (let i = 0; i < 5; i++) rows.push(["2026-09-01", `PAYROLL BATCH ${i}`, "", "-10.00"]);
     for (let i = 0; i < 120; i++) rows.push(["2026-10-01", `NOMATCH LINE ${i}`, "", "-10.00"]);
     await importCsv(t, ba.id, rows);
+    const cheap = await t.as.post(`${base(t)}/reconciliation-rules`, {
+      name: "cheap",
+      matchType: "contains",
+      matchValue: "PAYROLL",
+      accountId: expense.id,
+      vatTreatment: "none",
+      priority: 100,
+    });
+    expect(cheap.status, cheap.text).toBe(201);
     const rule = await t.as.post(`${base(t)}/reconciliation-rules`, {
       name: "heavy",
       matchType: "regex",
       matchValue: "(?:\\w+\\s?)+zzz$",
       accountId: expense.id,
       vatTreatment: "none",
+      priority: 1,
     });
     expect(rule.status, rule.text).toBe(201);
     const { runReconciliationRules, RULE_RUN_YIELD_EVERY_LINES } =
@@ -1724,19 +1736,56 @@ describe("W3-C banking: rules", () => {
     const budgetErrors = small.errors.filter((e) => e.code === "RULE_RUN_BUDGET_EXCEEDED");
     expect(budgetErrors).toHaveLength(1);
     expect(budgetErrors[0].bankTransactionId).toBeNull();
-    expect(small.matched).toBe(0);
+    expect(budgetErrors[0].ruleId).toBe(rule.body.id);
+    expect(small.matched).toBeGreaterThan(0);
 
-    // A normal budget completes with no budget error and yields every
-    // RULE_RUN_YIELD_EVERY_LINES lines: 120 lines -> at least 2 setImmediate yields.
-    expect(120).toBeGreaterThan(RULE_RUN_YIELD_EVERY_LINES * 2);
-    const spy = vi.spyOn(globalThis, "setImmediate");
+    // The step-based yield: a tiny threshold is not configurable, so count yields on a run whose
+    // line count alone (125 / 50) gives 2; steps add more. Unreconciled lines remain, so rerun.
+    expect(125).toBeGreaterThan(RULE_RUN_YIELD_EVERY_LINES * 2);
+    let yields = 0;
+    const full = await runReconciliationRules({
+      companyId: t.company.id,
+      actorId: t.user.id,
+      yieldFn: async () => {
+        yields++;
+      },
+    });
+    expect(full.errors.filter((e) => e.code === "RULE_RUN_BUDGET_EXCEEDED")).toHaveLength(0);
+    expect(yields).toBeGreaterThanOrEqual(2);
+  });
+
+  it("[T-416] a second concurrent rule run for the company gets 409 RULE_RUN_IN_PROGRESS", async () => {
+    const t = await vatTenant();
+    const { withRuleRunLock } = await import("../../server/services/bank-reconciliation.service");
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let started!: () => void;
+    const running = new Promise<void>((r) => (started = r));
+    const first = withRuleRunLock(t.company.id, async () => {
+      started();
+      await held;
+    });
+    await running;
     try {
-      const full = await runReconciliationRules({ companyId: t.company.id, actorId: t.user.id });
-      expect(full.errors.filter((e) => e.code === "RULE_RUN_BUDGET_EXCEEDED")).toHaveLength(0);
-      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
+      const second = await t.as.post(`${base(t)}/reconciliation-rules/auto-match`, {});
+      expect(second.status, second.text).toBe(409);
+      expect(second.body.code).toBe("RULE_RUN_IN_PROGRESS");
     } finally {
-      spy.mockRestore();
+      release();
+      await first;
     }
+    const after = await t.as.post(`${base(t)}/reconciliation-rules/auto-match`, {});
+    expect(after.status, after.text).toBe(200);
+  });
+
+  it("[T-416] auto-match is rate limited per company (6 runs a minute)", async () => {
+    const t = await vatTenant();
+    const statuses: number[] = [];
+    for (let i = 0; i < 7; i++) {
+      statuses.push((await t.as.post(`${base(t)}/reconciliation-rules/auto-match`, {})).status);
+    }
+    expect(statuses.slice(0, 6).every((s) => s === 200)).toBe(true);
+    expect(statuses[6]).toBe(429);
   });
 });
 

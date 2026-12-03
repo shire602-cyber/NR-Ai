@@ -300,7 +300,7 @@ export function ReconciliationRulesPanel() {
         posted: result.posted,
         review: result.pendingReview,
         total: result.totalUnreconciled,
-        errors: result.errors?.length ?? 0,
+        errors: result.errors?.filter((e) => e.code !== "RULE_RUN_BUDGET_EXCEEDED").length ?? 0,
       });
       toast({
         title: t["banking.rules.ranTitle"],
