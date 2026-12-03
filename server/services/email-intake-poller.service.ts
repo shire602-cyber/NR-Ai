@@ -469,19 +469,9 @@ async function processAttachment(args: {
       await storage.updateEmailIntakeDocument(docId, { ocrStatus: "pending" });
       return "pending";
     }
-    // Re-check right before creating the receipt, under the same per-(company, hash) lock
-    // createCapturedReceipt takes: an earlier run that outlived the claim lease may have created
-    // it while this one was in OCR. The receipt records the attachment hash so it can be found.
-    if (reused) {
-      const raced = await storage.getReceiptIdByContentSha256Locked(companyId, att.sha256);
-      if (raced) {
-        await storage.updateEmailIntakeDocument(docId, {
-          ocrStatus: "processed",
-          receiptId: raced,
-        });
-        return "done";
-      }
-    }
+    // A run that outlived the claim lease may have created the receipt while this one was in OCR:
+    // the locked create below (reuseExistingByContentSha256) returns that receipt, so the document
+    // is linked to it and nothing is posted twice.
     const done = await deps.autopilot(companyId, uploadedBy, {
       ...ocr,
       contentSha256: att.sha256,

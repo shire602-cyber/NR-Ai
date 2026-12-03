@@ -614,6 +614,7 @@
   "serverErrors.REALISED_FX_ACCOUNT_MISSING": "The realised foreign-exchange account is missing from your chart of accounts. Add it, then try again.",
   "serverErrors.RECEIPTS_NOT_FOUND": "No receipts match these filters.",
   "serverErrors.RECEIPT_ACCOUNTS_REQUIRED": "Choose both the expense account and the payment account.",
+  "serverErrors.RECEIPT_ALREADY_CAPTURED": "This receipt was already captured, so nothing new was created or posted.",
   "serverErrors.RECEIPT_AMOUNT_INVALID": "The receipt amount must be greater than zero.",
   "serverErrors.RECEIPT_CURRENCY_MIXED": "All invoices on one receipt must be in the same currency.",
   "serverErrors.RECEIPT_CUSTOMER_MISMATCH": "Every invoice on a receipt must belong to the same customer.",

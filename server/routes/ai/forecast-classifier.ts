@@ -1,5 +1,5 @@
 import { todayDubai } from "@shared/accounting-date";
-import { sizeErrorBody } from "../../http/upload-errors";
+import { localizedCodeBody, sizeErrorBody } from "../../http/upload-errors";
 // Cash-flow forecast, classification feedback, receipt autopilot and classifier config handlers.
 // Handlers moved from ai.routes.ts (R20-09); the route registrations (paths and
 // middleware order) stay in ai.routes.ts.
@@ -187,7 +187,14 @@ export const handlePostAiAutopilotProcess = async (req: Request, res: Response) 
     imagePath: safeImagePath,
     imageData: null,
     ...(fileFacts ?? {}),
+    // T-305: a manual submit can race with email intake on the same file; the loser reuses the
+    // existing receipt instead of creating or posting a second one.
+    ...(fileFacts ? { reuseExistingByContentSha256: true } : {}),
   });
+  if (result.alreadyExisted) {
+    // 200 with the existing receipt id and a localized outcome: nothing was created or posted.
+    return res.json({ ...result, ...localizedCodeBody(req, "RECEIPT_ALREADY_CAPTURED") });
+  }
   res.json(result);
 };
 
