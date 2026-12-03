@@ -482,14 +482,20 @@ async function processAttachment(args: {
         return "done";
       }
     }
-    const done = await deps.autopilot(companyId, uploadedBy, { ...ocr, contentSha256: att.sha256 });
+    const done = await deps.autopilot(companyId, uploadedBy, {
+      ...ocr,
+      contentSha256: att.sha256,
+      reuseExistingByContentSha256: true,
+    });
     await storage.updateEmailIntakeDocument(docId, {
       ocrStatus: "processed",
       receiptId: done.receiptId,
     });
-    summary.receiptsCreated++;
-    if (done.autoPosted) summary.autoPosted++;
-    if (done.queuedForReview) summary.queuedForReview++;
+    if (!done.alreadyExisted) {
+      summary.receiptsCreated++;
+      if (done.autoPosted) summary.autoPosted++;
+      if (done.queuedForReview) summary.queuedForReview++;
+    }
     return "done";
   } catch (err) {
     if (err instanceof AiQuotaExceededError) {
