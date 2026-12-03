@@ -14,6 +14,7 @@
  */
 import type { EInvoiceStatus } from "../einvoice-status";
 import { calendarDateKey, uaeToday } from "../../../shared/uae-date";
+import { isFifteenDigitTrn } from "../../../shared/uae-trn";
 
 export type DeliveryStatus =
   | "not_applicable"
@@ -426,7 +427,7 @@ export function reportingRequired(args: {
   if (args.buyerType === "consumer") return false;
   if (args.buyerType === "business") return args.companyScope !== "b2g";
   if (args.buyerType === "government") return args.companyScope !== "b2b";
-  return !!args.hasBuyerEndpoint || /^\d{15}$/.test(args.customerTrn?.trim() ?? "");
+  return !!args.hasBuyerEndpoint || isFifteenDigitTrn(args.customerTrn);
 }
 
 /**

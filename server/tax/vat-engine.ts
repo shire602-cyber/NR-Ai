@@ -23,6 +23,7 @@ import { db } from "../db";
 import { DomainError } from "../errors";
 import { invoiceLines, invoices, type InvoiceLine } from "../../shared/schema";
 import { toFils } from "../../shared/money";
+import { isFifteenDigitTrn } from "../../shared/uae-trn";
 import {
   hasHeaderOnlyBillVat,
   isBillWideReverseCharge,
@@ -317,8 +318,6 @@ export function blockingIssues(issues: VatIssue[]): VatIssue[] {
   return issues.filter((i) => i.severity !== "warning");
 }
 
-const TRN_PATTERN = /^\d{15}$/;
-
 /**
  * X6a (beat item 6): input VAT recovered on a purchase whose supplier has no valid TRN. Art. 55
  * of the VAT Law only allows recovery against a tax invoice, which carries the supplier's TRN, so
@@ -331,7 +330,7 @@ export function inputVatWithoutSupplierTrn(contributions: VatContribution[]): Va
   for (const c of contributions) {
     if (c.sourceType !== "bill" && c.sourceType !== "receipt") continue;
     if (!((c.boxes.box9ExpensesVat ?? 0) > 0)) continue;
-    if (TRN_PATTERN.test(String(c.counterpartyTrn ?? "").replace(/\s/g, ""))) continue;
+    if (isFifteenDigitTrn(c.counterpartyTrn)) continue;
     const key = `${c.sourceType}:${c.sourceId}`;
     if (seen.has(key)) continue;
     seen.add(key);
