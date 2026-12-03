@@ -120,6 +120,8 @@ more than one provider may stay.
 - `server/services/einvoice-submit.service.ts`: the `ACUBE_*` entries of `TRANSIENT_POLL_CODES`
 - `server/services/einvoice/exchange/status-meanings.ts`: the A-Cube status words and their documented meanings (A2)
 - `server/services/einvoice/exchange/exchange-tracks.ts`: the `ACUBE_*` error codes that mark a validation refusal or an ambiguous dispatch (A2)
+- `server/config/pilot-exclusions.ts`: the `einvoice.acubePoll` entry of `JOB_FEATURES`
+- `server/middleware/pilotFeatureExclusions.ts`: the `companies/*/einvoicing/acube` entries of the `einvoiceTransmission` group
 - `server/services/einvoice/exchange/credential-rotation.ts`: the pinned `ACUBE_SIGNATURE_PUBLIC_KEY_PREVIOUS*` rotation (A2)
 - `shared/capabilities.ts`: the `ACUBE_*` env vars and detection branch
 - `client/src/pages/Pricing.tsx`: the provider name in the e-invoicing feature line (en + ar)

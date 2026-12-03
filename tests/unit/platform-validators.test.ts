@@ -126,14 +126,14 @@ describe("identifier primitives", () => {
 
   it("zTrn is exactly 15 digits", () => {
     expect(ok(zTrn, " 100123456700003 ")).toBe("100123456700003");
-    for (const v of [
-      "10012345670000",
-      "1001234567000031",
-      "10012345670000A",
-      "100-1234-5670-0003",
-    ]) {
+    for (const v of ["10012345670000", "1001234567000031", "10012345670000A"]) {
       bad(zTrn, v);
     }
+    expect(ok(zTrn, "100 1234 5670 0003")).toBe("100123456700003");
+    expect(ok(zTrn, "100-1234-5670-0003")).toBe("100123456700003");
+    expect(ok(zTrn, "١٠٠١٢٣٤٥٦٧٠٠٠٠٣")).toBe("100123456700003");
+    const r = zTrn.safeParse("1001234567000");
+    expect(r.success ? "" : r.error.issues[0].message).toBe("TRN must be exactly 15 digits");
   });
 
   it("zIbanAE checks shape and mod-97", () => {

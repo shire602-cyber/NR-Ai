@@ -140,3 +140,40 @@ describe("T-141 receipt autopilot posts receipts with VAT", () => {
     ]);
   });
 });
+
+describe("T-392 receipt autopilot payment account currency", () => {
+  it("does not auto-post an AED receipt when the only payment account is a USD bank GL", async () => {
+    const t = await autopilotTenant();
+    // Leave a single candidate payment account: a "USD Bank" GL linked to a USD bank row.
+    await h.sql(`UPDATE accounts SET is_active = false WHERE company_id = $1 AND type = 'asset'`, [
+      t.company.id,
+    ]);
+    const gl = await h.sql<{ id: string }>(
+      `INSERT INTO accounts (company_id, code, name_en, type, sub_type, is_active)
+       VALUES ($1, '1094', 'USD Bank', 'asset', 'bank', true) RETURNING id`,
+      [t.company.id]
+    );
+    await h.sql(
+      `INSERT INTO bank_accounts (company_id, name_en, bank_name, currency, gl_account_id)
+       VALUES ($1, 'USD Current', 'FAB', 'USD', $2)`,
+      [t.company.id, gl[0].id]
+    );
+    const { runAutopilot } = await import("../../server/services/receipt-autopilot.service");
+    const result = await runAutopilot(t.company.id, t.user.id, {
+      merchant: MERCHANT,
+      amount: 100,
+      vatAmount: 5,
+      total: 105,
+      currency: "AED",
+      date: today(),
+      supplierTrn: SUPPLIER_TRN,
+    } as never);
+    expect(result.autoPosted).toBe(false);
+    expect(result.journalEntryId).toBeNull();
+    const n = await h.sql<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM journal_entries WHERE company_id = $1 AND source = 'receipt'`,
+      [t.company.id]
+    );
+    expect(Number(n[0].n)).toBe(0);
+  });
+});

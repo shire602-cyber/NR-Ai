@@ -317,6 +317,16 @@ export async function assertNoOutstandingEInvoiceHandoff(
 
 /** ASP states in which the FTA/ASP holds the document: only a credit note can correct it. */
 const ASP_HELD_STATUSES: ReadonlySet<string> = new Set(["submitted", "accepted", "cleared"]);
+/** The subset the provider has already taken in: a cancel cannot unwind these either. */
+const ASP_ACCEPTED_STATUSES: ReadonlySet<string> = new Set(["accepted", "cleared"]);
+
+/** A provider message id on the invoice row or the document row: the ASP received the document. */
+export function hasProviderId(
+  invoiceMessageId: string | null | undefined,
+  document: Pick<EInvoiceDocument, "providerMessageId"> | null | undefined
+): boolean {
+  return !!(invoiceMessageId || document?.providerMessageId);
+}
 
 /**
  * UAE e-invoicing: once the ASP has taken (or accepted) the e-invoice the seller cannot void it;
@@ -342,13 +352,13 @@ export async function assertNoDeliveredEInvoice(
   // (failed/rejected can still be delivered later). Conservative: the ASP holds the document, so
   // even `rejected` with an id blocks; correct it with a credit note. Only `cancelled` frees it.
   const cancelled = row?.status === "cancelled" || document?.status === "cancelled";
-  const hasProviderId = !!(row?.providerMessageId || document?.providerMessageId);
+  const hasId = hasProviderId(row?.providerMessageId, document);
   const held =
     ASP_HELD_STATUSES.has(row?.status ?? "") ||
     ASP_HELD_STATUSES.has(document?.status ?? "") ||
     document?.deliveryStatus === "delivered" ||
     document?.reportingStatus === "reported" ||
-    (hasProviderId && !cancelled);
+    (hasId && !cancelled);
   if (held) {
     throw new DomainError(
       "EINVOICE_VOID_REQUIRES_CREDIT_NOTE",
@@ -357,6 +367,101 @@ export async function assertNoDeliveredEInvoice(
       "This document has already been sent for e-invoicing. Issue a credit note instead of voiding it."
     );
   }
+}
+
+export interface CancelRefusal {
+  status: 409;
+  code: string;
+  message: string;
+}
+
+/**
+ * T-358: the one ordered reason a local e-invoice cancel is refused (null = allowed). Order matters:
+ * work still in progress first, then states the ASP has accepted (credit note), then a provider
+ * message id outside `submitted` (the ASP may hold it: refresh and re-submit, or credit note),
+ * then a submitted document whose invoice and document ids disagree. A `submitted` document with
+ * one consistent id is allowed: the caller cancels it at the provider. The void rules stay separate
+ * (assertNoDeliveredEInvoice blocks `submitted` too). `legacyRecovery` is
+ * needsLegacySubmissionRecovery(invoice, document), passed in because that module imports this one.
+ */
+export function cancelRefusal(
+  invoice: Pick<Invoice, "einvoiceStatus" | "einvoiceProviderMessageId">,
+  document:
+    | Pick<
+        EInvoiceDocument,
+        | "status"
+        | "nextRetryAt"
+        | "submitClaimedAt"
+        | "deliveryStatus"
+        | "reportingStatus"
+        | "providerMessageId"
+      >
+    | null
+    | undefined,
+  legacyRecovery = false
+): CancelRefusal | null {
+  const status = invoice.einvoiceStatus ?? "";
+  if (
+    ASP_ACCEPTED_STATUSES.has(status) ||
+    ASP_ACCEPTED_STATUSES.has(document?.status ?? "") ||
+    document?.deliveryStatus === "delivered" ||
+    document?.reportingStatus === "reported"
+  ) {
+    return {
+      status: 409,
+      code: "EINVOICE_CREDIT_NOTE_REQUIRED",
+      message: "An accepted or cleared e-invoice cannot be cancelled; issue a credit note.",
+    };
+  }
+  if (
+    isQueuedEInvoiceDocument(document) ||
+    document?.submitClaimedAt ||
+    document?.nextRetryAt ||
+    document?.deliveryStatus === "needs_link" ||
+    legacyRecovery
+  ) {
+    return {
+      status: 409,
+      code: "EINVOICE_SUBMISSION_IN_PROGRESS",
+      message: "This document is still being checked or submitted by the e-invoice worker.",
+    };
+  }
+  if (!hasProviderId(invoice.einvoiceProviderMessageId, document)) return null;
+  if (status === "rejected" || status === "failed") {
+    return {
+      status: 409,
+      code: "EINVOICE_RESUBMIT_REQUIRED",
+      message:
+        "The e-invoicing provider has this invoice. Refresh its status, then correct and re-submit it instead of cancelling.",
+    };
+  }
+  if (status === "cancelled") {
+    return {
+      status: 409,
+      code: "EINVOICE_INVALID_TRANSITION",
+      message: "An e-invoice that is cancelled cannot be cancelled.",
+    };
+  }
+  if (status !== "submitted") {
+    return {
+      status: 409,
+      code: "EINVOICE_CREDIT_NOTE_REQUIRED",
+      message: "This e-invoice has already reached the service provider; issue a credit note.",
+    };
+  }
+  if (
+    invoice.einvoiceProviderMessageId &&
+    document?.providerMessageId &&
+    invoice.einvoiceProviderMessageId !== document.providerMessageId
+  ) {
+    return {
+      status: 409,
+      code: "EINVOICE_PROVIDER_REFERENCE_CONFLICT",
+      message:
+        "The provider references on this e-invoice disagree, so it cannot be cancelled here.",
+    };
+  }
+  return null;
 }
 
 export type EInvoiceDocumentPatch = Partial<
