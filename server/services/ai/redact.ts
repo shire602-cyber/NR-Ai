@@ -158,6 +158,8 @@ export interface Redactor {
   readonly count: number;
 }
 
+const PLACEHOLDER_RE = /\[(?:NAME|EMAIL|IBAN|TRN|PHONE)_\d+\]/g;
+
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -178,18 +180,26 @@ export function createRedactor(opts: { names?: string[] } = {}): Redactor {
     return placeholder;
   };
 
-  const names = (opts.names ?? [])
-    .map((n) => n.trim())
-    .filter((n) => n.length >= 3)
-    .sort((a, b) => b.length - a.length);
+  // One alternation, longest name first, matched whole-word (Unicode letters/digits/marks are
+  // word characters) in a single pass, so a name never matches inside another word ("Tran" in
+  // "transactions") or inside a placeholder this redactor just wrote.
+  const names = [
+    ...new Set((opts.names ?? []).map((n) => n.trim()).filter((n) => n.length >= 3)),
+  ].sort((a, b) => b.length - a.length);
+  const nameRe =
+    names.length > 0
+      ? new RegExp(
+          String.raw`(?<![\p{L}\p{N}\p{M}])(?:${names.map(escapeRegExp).join("|")})(?![\p{L}\p{N}\p{M}])`,
+          "giu"
+        )
+      : null;
 
   return {
     redact(text: string): string {
       if (!text) return text;
       let out = text;
-      for (const name of names) {
-        out = out.replace(new RegExp(escapeRegExp(name), "gi"), () => token("NAME", name));
-      }
+      // Keyed on the exact matched text so restore is byte-exact ("valid" never becomes "vAlid").
+      if (nameRe) out = out.replace(nameRe, (m) => token("NAME", m));
       out = out.replace(EMAIL_RE, (m) => token("EMAIL", m));
       out = out.replace(IBAN_RE, (m) => token("IBAN", m));
       out = out.replace(TRN_RE, (m) => token("TRN", m));
@@ -197,9 +207,8 @@ export function createRedactor(opts: { names?: string[] } = {}): Redactor {
       return out;
     },
     restore(text: string): string {
-      let out = text;
-      for (const [placeholder, value] of backward) out = out.split(placeholder).join(value);
-      return out;
+      // Single pass: a restored value is never scanned again for placeholders.
+      return text.replace(PLACEHOLDER_RE, (ph) => backward.get(ph) ?? ph);
     },
     get count() {
       return forward.size;
@@ -280,4 +289,36 @@ export function redactMessages<T extends { content?: unknown }>(
     }
     return out as T;
   });
+}
+
+function collectText(messages: unknown[]): string {
+  const parts: string[] = [];
+  for (const m of messages) {
+    if (!m || typeof m !== "object") continue;
+    const msg = m as Record<string, unknown>;
+    if (typeof msg.content === "string") parts.push(msg.content);
+    else if (Array.isArray(msg.content)) {
+      for (const p of msg.content) if (isTextPart(p)) parts.push(p.text);
+    }
+    if (Array.isArray(msg.tool_calls)) {
+      for (const c of msg.tool_calls) {
+        const a = (c as { function?: { arguments?: unknown } } | null)?.function?.arguments;
+        if (typeof a === "string") parts.push(a);
+      }
+    }
+    const fa = (msg.function_call as { arguments?: unknown } | null | undefined)?.arguments;
+    if (typeof fa === "string") parts.push(fa);
+  }
+  return parts.join("\n");
+}
+
+/**
+ * Keep only the names that occur in the text that will be sent (case-insensitive substring: a
+ * superset of what the whole-word redactor can match), so a company with many thousands of
+ * customers and vendors needs no cap and the redactor's pattern stays small.
+ */
+export function namesPresentInMessages(names: string[], messages: unknown[]): string[] {
+  const hay = collectText(messages).toLowerCase();
+  if (!hay) return [];
+  return names.filter((n) => hay.includes(n.trim().toLowerCase()));
 }

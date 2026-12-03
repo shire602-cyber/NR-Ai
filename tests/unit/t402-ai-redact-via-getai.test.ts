@@ -22,18 +22,24 @@ vi.mock("../../server/storage", () => ({
     hasCompanyAccess: vi.fn(async () => true),
     getCompany: vi.fn(async () => ({ id: COMPANY, name: "Acme LLC" })),
     createAiConversation: vi.fn(async (c: any) => ({ id: "conv-1", ...c })),
-    getCustomerContactsByCompanyId: vi.fn(async () => [
-      { name: CUSTOMER, nameAr: null, contactPerson: null },
-    ]),
   },
 }));
 
+// Customer rows come from customer_contacts (all of them, active or not), vendors from vendors.
+const dbRows = vi.hoisted(() => ({
+  customers: [] as Array<{ name: string; nameAr: string | null; contactPerson: string | null }>,
+  vendors: [] as Array<{ name: string; nameAr: string | null }>,
+  fail: false,
+}));
 vi.mock("../../server/db", () => ({
   pool: { query: vi.fn(async () => ({ rows: [] })) },
   db: {
-    select: () => ({
+    select: (cols: Record<string, unknown>) => ({
       from: () => ({
-        where: () => ({ limit: async () => [{ name: VENDOR, nameAr: null }] }),
+        where: async () => {
+          if (dbRows.fail) throw new Error("db down");
+          return "contactPerson" in cols ? dbRows.customers : dbRows.vendors;
+        },
       }),
     }),
   },
@@ -106,7 +112,12 @@ function appWith(client: any) {
   return app;
 }
 
-beforeEach(() => clearPromptCache());
+beforeEach(() => {
+  clearPromptCache();
+  dbRows.fail = false;
+  dbRows.customers = [{ name: CUSTOMER, nameAr: null, contactPerson: null }];
+  dbRows.vendors = [{ name: VENDOR, nameAr: null }];
+});
 afterEach(() => {
   setUsageStore(null);
   vi.unstubAllEnvs();
@@ -160,7 +171,7 @@ describe("T-402 getAI redacts every prompt when AI_REDACT_PII is on", () => {
 });
 
 describe("T-402 metered client call shapes", () => {
-  it("name resolver output is masked; lookup failure still masks patterns and logs no names", async () => {
+  it("lookup failure refuses the call: the provider is never called and no name is logged", async () => {
     vi.stubEnv("AI_REDACT_PII", "true");
     const { client, create } = echoClient();
     const ai = createMeteredOpenAI(client, {
@@ -170,12 +181,56 @@ describe("T-402 metered client call shapes", () => {
         throw new Error("db down");
       },
     });
+    await expect(
+      ai.chat.completions.create({
+        messages: [{ role: "user", content: `Pay ${CUSTOMER} TRN ${TRN}` }],
+      })
+    ).rejects.toMatchObject({ code: "AI_REDACTION_UNAVAILABLE", status: 503 });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("lookup failure through a route answers 503 AI_REDACTION_UNAVAILABLE", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    dbRows.fail = true;
+    const { client, create } = echoClient();
+    const res = await post(appWith(client), "/api/ai/cfo-advice", {
+      companyId: COMPANY,
+      question: `What does ${CUSTOMER} owe?`,
+    });
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe("AI_REDACTION_UNAVAILABLE");
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("an inactive customer's name (any row of the company) is masked", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    dbRows.customers = [{ name: "Dormant Holdings LLC", nameAr: null, contactPerson: "Sara Khan" }];
+    const { client, create } = echoClient();
+    const res = await post(appWith(client), "/api/ai/cfo-advice", {
+      companyId: COMPANY,
+      question: "Chase Dormant Holdings LLC and ask for Sara Khan",
+    });
+    expect(res.status).toBe(200);
+    const sent = JSON.stringify(create.mock.calls[0][0].messages);
+    expect(sent).not.toContain("Dormant Holdings");
+    expect(sent).not.toContain("Sara Khan");
+  });
+
+  it("more than 2000 names with only a few in the prompt: the few are masked", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    const many = Array.from({ length: 3000 }, (_, i) => `Customer Number ${i + 100000}`);
+    const { client, create } = echoClient();
+    const ai = createMeteredOpenAI(client, {
+      companyId: COMPANY,
+      task: "nl",
+      resolveRedactNames: async () => [...many, "Zeta Traders"],
+    });
     await ai.chat.completions.create({
-      messages: [{ role: "user", content: `Pay ${CUSTOMER} TRN ${TRN}` }],
+      messages: [{ role: "user", content: "Invoice for Zeta Traders and Customer Number 100042" }],
     });
     const sent = JSON.stringify(create.mock.calls[0][0].messages);
-    expect(sent).not.toContain(TRN);
-    expect(sent).toContain(CUSTOMER); // name unknown without the resolver
+    expect(sent).not.toContain("Zeta Traders");
+    expect(sent).not.toContain("Customer Number 100042");
   });
 
   it("resolver is not called when the flag is off", async () => {
@@ -254,5 +309,45 @@ describe("T-402 metered client call shapes", () => {
     ) as any[];
     expect(a.function_call.arguments).toBe("[NAME_1]");
     expect(b.content).toBe("plain");
+  });
+});
+
+describe("T-402 redactor name matching", () => {
+  it("does not mask short names inside ordinary words or JSON keys", () => {
+    const r = createRedactor({ names: ["Tran", "Ali", "Tom", "Cash"] });
+    const text = '{"transactions":[{"valid":true,"customer":"x"}]}';
+    expect(r.redact(text)).toBe(text);
+    expect(r.count).toBe(0);
+  });
+
+  it("masks whole-word names and restores the exact original text", () => {
+    const r = createRedactor({ names: ["Ali"] });
+    const masked = r.redact("ALI paid, ali called, valid is not Ali's? Ali.");
+    expect(masked).not.toMatch(/(?<![a-z])ali(?![a-z])/i);
+    expect(masked).toContain("valid");
+    expect(r.restore(masked)).toBe("ALI paid, ali called, valid is not Ali's? Ali.");
+  });
+
+  it("a name equal to NAME or NAME_1 does not corrupt placeholders", () => {
+    const r = createRedactor({ names: ["NAME", "NAME_1", "Gulf Traders"] });
+    const text = "NAME and NAME_1 bought from Gulf Traders";
+    const masked = r.redact(text);
+    expect(masked).not.toMatch(/\[\[/);
+    expect(masked.match(/\[NAME_\d+\]/g)).toHaveLength(3);
+    expect(r.restore(masked)).toBe(text);
+  });
+
+  it("masks and restores Arabic names", () => {
+    const r = createRedactor({ names: ["أحمد المنصوري"] });
+    const masked = r.redact("الفاتورة لـ أحمد المنصوري مستحقة");
+    expect(masked).not.toContain("أحمد");
+    expect(r.restore(masked)).toBe("الفاتورة لـ أحمد المنصوري مستحقة");
+  });
+
+  it("overlapping names: the longest wins", () => {
+    const r = createRedactor({ names: ["Ali", "Ali Trading LLC"] });
+    const masked = r.redact("Ali Trading LLC and Ali");
+    expect(masked).toBe("[NAME_1] and [NAME_2]");
+    expect(r.restore(masked)).toBe("Ali Trading LLC and Ali");
   });
 });
