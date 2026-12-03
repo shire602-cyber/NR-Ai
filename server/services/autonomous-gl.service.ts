@@ -155,7 +155,7 @@ export async function scanAndClassifyTransactions(
   classified: number;
   ruleMatched: number;
   aiClassified: number;
-  /** Lines the model-call cap left for the next scan (T-294). */
+  /** Lines the model-call cap or the failed-row rescan cap left for the next scan (T-294). */
   remaining: number;
 }> {
   const maxModelCalls = options.maxModelCalls ?? MAX_NEW_CLASSIFICATIONS_PER_SCAN;
@@ -163,7 +163,8 @@ export async function scanAndClassifyTransactions(
 
   // 1. Find unreconciled bank transactions that are NOT already in ai_gl_queue
   const _unreconciledResult = await pool.query(
-    `SELECT bt.*, q.id AS queue_id
+    `SELECT bt.id, bt.company_id, bt.transaction_date, bt.description, bt.amount, bt.reference,
+            q.id AS queue_id
      FROM bank_transactions bt
      LEFT JOIN ai_gl_queue q ON q.bank_transaction_id = bt.id AND q.company_id = bt.company_id
      WHERE bt.company_id = $1
@@ -177,7 +178,7 @@ export async function scanAndClassifyTransactions(
              AND q.claimed_at IS NULL
              AND COALESCE(q.few_shot_examples_used, 0) < $2)
        )
-     ORDER BY bt.transaction_date DESC`,
+     ORDER BY bt.transaction_date DESC, bt.id`,
     [companyId, MAX_CLASSIFY_ATTEMPTS]
   );
   const unreconciledTxns: BankTransactionRow[] = _unreconciledResult.rows;
@@ -300,7 +301,10 @@ export async function scanAndClassifyTransactions(
     }
 
     // Retry a bounded number of failed rows per scan (the rest wait for the next one).
-    if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) continue;
+    if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) {
+      remaining++;
+      continue;
+    }
 
     // T-294: past the cap the line gets no queue row (or keeps its failed one) and waits for the
     // next scan; rule matches above keep running, so they are never starved.
