@@ -50,7 +50,14 @@ function builtInMatch(text: string): RecoveryRule | null {
   const t = norm(text);
   if (!t) return null;
   if (/\bentertain/.test(t) || /ضياف|ترفيه/.test(t)) return DEFAULT_RECOVERY_RULES[0];
-  if (/(motor|personal|private)\s*(vehicle|car)|vehicle.*personal|car.*personal/.test(t))
+  // Art. 53 of the Executive Regulation blocks input VAT only on motor vehicles available for
+  // personal use, not on every vehicle. A plain "Motor Vehicles" account (default chart 1250) is
+  // a business asset and stays recoverable, so a personal/private qualifier is required.
+  if (
+    /\b(personal|private)\s+(use\s+)?(motor\s+)?(vehicles?|cars?)\b|\b(vehicles?|cars?)\b.*\b(personal|private)\b/.test(
+      t
+    )
+  )
     return DEFAULT_RECOVERY_RULES[1];
   return null;
 }
