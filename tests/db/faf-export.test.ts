@@ -123,4 +123,15 @@ describe("W5-A FTA Audit File", () => {
     const missing = await t.as.get(`/api/companies/${t.company.id}/reports/faf`);
     expect(missing.status).toBe(400);
   });
+
+  it("[T-408] refuses the FAF for a company whose base currency is not AED", async () => {
+    const t = await h.createTenant({
+      companyColumns: { trn_vat_number: TRN, base_currency: "USD" },
+    });
+    const r = await t.as.get(
+      `/api/companies/${t.company.id}/reports/faf?from=${PERIOD.from}&to=${PERIOD.to}&format=json`
+    );
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.code).toBe("FAF_FUNCTIONAL_CURRENCY_NOT_AED");
+  });
 });
