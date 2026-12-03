@@ -34,6 +34,7 @@ import { failedResponseMessage } from "@/lib/validation-messages";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { ApiRequestNotSentError, apiRequest, queryClient } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/api";
 import {
@@ -112,11 +113,13 @@ export default function DocumentVault() {
     error: companyError,
     isPaused: isCompanyPaused,
   } = useDefaultCompany();
+  const { gate, can } = useCompanyPermission();
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const uploadDialog = useOnDemandDialog(loadUploadDialog, "DocumentUploadDialog");
   const openUploadDialog = () => {
+    if (!can("documents.write")) return;
     setUploadDialogOpen(true);
     uploadDialog.request();
   };
@@ -407,7 +410,11 @@ export default function DocumentVault() {
           title={locale === "ar" ? "خزنة المستندات" : t["shell.moreDocumentVault"]}
           description={t["documentVault.storeAndManageYourImportant"]}
           actions={
-            <Button onClick={openUploadDialog} data-testid="button-upload-document">
+            <Button
+              onClick={openUploadDialog}
+              data-testid="button-upload-document"
+              {...gate("documents.write")}
+            >
               <Plus className="h-4 w-4" aria-hidden />
               {locale === "ar" ? "رفع مستند" : t["pages.uploadDocument"]}
             </Button>
@@ -472,6 +479,7 @@ export default function DocumentVault() {
                 icon: Plus,
                 onClick: openUploadDialog,
                 testId: "button-upload-first-document",
+                permission: "documents.write",
               }}
             />
           ) : null
@@ -667,6 +675,7 @@ export default function DocumentVault() {
                                   aria-label={t["adminDocuments.delete"]}
                                   className="text-destructive hover:text-destructive"
                                   onClick={async () => {
+                                    if (!can("documents.write")) return;
                                     if (
                                       await confirm({
                                         description: t["adminDocuments.deleteConfirm"],
@@ -676,6 +685,7 @@ export default function DocumentVault() {
                                     }
                                   }}
                                   data-testid={`button-delete-${doc.id}`}
+                                  {...gate("documents.write")}
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </Button>

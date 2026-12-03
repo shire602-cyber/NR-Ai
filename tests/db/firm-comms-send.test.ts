@@ -8,7 +8,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { useHarness, type Tenant } from "./harness";
+import { freezeTime, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 
@@ -172,5 +172,107 @@ describe("T-268 firm comms routes", () => {
       body: "b",
     });
     expect(email.status, email.text).toBe(404);
+  });
+});
+
+describe("T-371 firm send-email logs outbox-held mail as queued", () => {
+  const tmpl = async (channel: string, isActive: boolean) =>
+    (
+      await h.sql<{ id: string }>(
+        `INSERT INTO communication_templates (name, channel, template_type, subject_template, body_template, is_active)
+         VALUES ('T371 tmpl', $1, 'custom', 'Hello {{companyName}}', 'Body for {{companyName}}', $2) RETURNING id`,
+        [channel, isActive]
+      )
+    )[0].id;
+
+  it("logs queued with an outbox row, and an identical resubmit creates no second row", async () => {
+    const owner = await h.createTenant({ name: "T371 owner", firmRole: "firm_owner" });
+    const email = `t371-${randomUUID().slice(0, 8)}@example.com`;
+    const companyId = await nrClient(owner, "T371 Client LLC", "en", email);
+    const payload = { companyId, recipientEmail: email, subject: "Docs please", body: "Hello" };
+
+    const first = await owner.as.post("/api/firm/comms/send-email", payload);
+    expect(first.status, first.text).toBe(200);
+    expect(first.body.success).toBe(false);
+    expect(first.body.deliveryStatus).toBe("queued");
+    expect(first.body.communication.status).toBe("queued");
+    expect(first.body.note).toMatch(/outbox/i);
+    expect(await outboxCount(email)).toBe(1);
+
+    const again = await owner.as.post("/api/firm/comms/send-email", payload);
+    expect(again.status, again.text).toBe(200);
+    expect(again.body.duplicate).toBe(true);
+    expect(await outboxCount(email)).toBe(1);
+    const logged = await h.sql(
+      "SELECT 1 FROM client_communications WHERE company_id = $1 AND channel = 'email'",
+      [companyId]
+    );
+    expect(logged).toHaveLength(1);
+  });
+
+  it("a resend in a later minute while the first mail is still held is a duplicate, and emits no sent notification", async () => {
+    const owner = await h.createTenant({ name: "T371 held owner", firmRole: "firm_owner" });
+    const email = `t371-h-${randomUUID().slice(0, 8)}@example.com`;
+    const companyId = await nrClient(owner, "T371 Held LLC", "en", email);
+    const payload = { companyId, recipientEmail: email, subject: "Held docs", body: "Hello" };
+
+    const first = await owner.as.post("/api/firm/comms/send-email", payload);
+    expect(first.status, first.text).toBe(200);
+    expect(first.body.deliveryStatus).toBe("queued");
+    await new Promise((r) => setTimeout(r, 200));
+    const restore = freezeTime(Date.now() + 5 * 60_000);
+    try {
+      const later = await owner.as.post("/api/firm/comms/send-email", {
+        ...payload,
+        recipientEmail: email.toUpperCase(),
+      });
+      expect(later.status, later.text).toBe(200);
+      expect(later.body.duplicate).toBe(true);
+      expect(later.body.deliveryStatus).toBe("queued");
+    } finally {
+      restore();
+    }
+    expect(await outboxCount(email)).toBe(1);
+    const logged = await h.sql(
+      "SELECT 1 FROM client_communications WHERE company_id = $1 AND channel = 'email'",
+      [companyId]
+    );
+    expect(logged).toHaveLength(1);
+    const notes = await h.sql(
+      "SELECT 1 FROM notifications WHERE user_id = $1 AND related_entity_type = 'communication'",
+      [owner.user.id]
+    );
+    expect(notes).toHaveLength(0);
+  });
+
+  it("refuses a company outside the firm's client list with 404 and sends nothing", async () => {
+    const owner = await h.createTenant({ name: "T371 mine", firmRole: "firm_owner" });
+    // Firm owners share the one NR firm, so the foreign company is an ordinary customer tenant.
+    const other = await h.createTenant({ name: "T371 other" });
+    const email = `t371-x-${randomUUID().slice(0, 8)}@example.com`;
+    const theirs = other.company.id;
+    const r = await owner.as.post("/api/firm/comms/send-email", {
+      companyId: theirs,
+      recipientEmail: email,
+      subject: "s",
+      body: "b",
+    });
+    expect(r.status, r.text).toBe(404);
+    expect(await outboxCount(email)).toBe(0);
+  });
+
+  it("404s a whatsapp-channel template and an inactive template", async () => {
+    const owner = await h.createTenant({ name: "T371 tmpl owner", firmRole: "firm_owner" });
+    const email = `t371-t-${randomUUID().slice(0, 8)}@example.com`;
+    const companyId = await nrClient(owner, "T371 Tmpl LLC", "en", email);
+    for (const templateId of [await tmpl("whatsapp", true), await tmpl("email", false)]) {
+      const r = await owner.as.post("/api/firm/comms/send-email", {
+        companyId,
+        recipientEmail: email,
+        templateId,
+      });
+      expect(r.status, r.text).toBe(404);
+    }
+    expect(await outboxCount(email)).toBe(0);
   });
 });
