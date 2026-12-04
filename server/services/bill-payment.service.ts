@@ -2260,6 +2260,19 @@ export async function prepareDraftFromInbound(companyId: string, actorId: string
   );
 }
 
+/** Whole days from one ISO date to another (UTC calendar days, so no DST drift). */
+function daysBetween(fromIso: string, toIso: string): number {
+  return Math.round(
+    (Date.parse(`${toIso}T00:00:00.000Z`) - Date.parse(`${fromIso}T00:00:00.000Z`)) / 86_400_000
+  );
+}
+
+function addDays(dateIso: string, days: number): string {
+  const d = new Date(`${dateIso}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 function advance(dateIso: string, frequency: string): string {
   return advanceRunDate(dateIso, frequency) ?? (advanceRunDate(dateIso, "monthly") as string);
 }
@@ -2277,13 +2290,29 @@ export async function createRecurringBill(
       accountId: l.account_id,
     }))
   );
+  // T-464: the template keeps an offset (due_in_days), not a fixed due date, so each occurrence
+  // gets its own due date. The template JSON holds it; there is no column.
+  const template: Record<string, unknown> = { ...input.template };
+  if (input.template.due_date && input.template.due_in_days === undefined) {
+    const offset = daysBetween(input.next_run_on, input.template.due_date);
+    if (offset < 0) {
+      throw new DomainError(
+        "RECURRING_BILL_DUE_BEFORE_START",
+        422,
+        undefined,
+        "The due date is before the first run date"
+      );
+    }
+    template.due_in_days = offset;
+  }
+  delete template.due_date;
   const r = await pool.query(
     `INSERT INTO recurring_bills (company_id, name, template, frequency, next_run_on, end_on, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
     [
       companyId,
       input.name,
-      JSON.stringify(input.template),
+      JSON.stringify(template),
       input.frequency,
       input.next_run_on,
       input.end_on ?? null,
@@ -2313,12 +2342,31 @@ export async function runRecurringBill(
   }
   const t = rec.template as Record<string, unknown> & { due_in_days?: number };
   const dueInDays = typeof t.due_in_days === "number" ? t.due_in_days : null;
-  const { due_in_days: _drop, ...template } = t;
+  // T-464: the stored rate is the day the template was saved; resolveDocRate fetches the rate for
+  // runOn (and the run fails and retries when a foreign currency has none).
+  const { due_in_days: _drop, exchange_rate: _staleRate, ...template } = t;
   let due: string | null = (template.due_date as string | null) ?? null;
+  let needsTerms = false;
   if (dueInDays !== null) {
-    const d = new Date(`${runOn}T00:00:00.000Z`);
-    d.setUTCDate(d.getUTCDate() + dueInDays);
-    due = d.toISOString().slice(0, 10);
+    due = addDays(runOn, dueInDays);
+  } else if (due) {
+    // Rows saved before T-464 hold a fixed due date. Keep its offset from the template's own
+    // bill date when it has one; a date before this occurrence falls back to vendor terms.
+    const billDate = typeof template.bill_date === "string" ? template.bill_date : null;
+    if (billDate && daysBetween(billDate, due) >= 0)
+      due = addDays(runOn, daysBetween(billDate, due));
+    else needsTerms = due < runOn;
+  }
+  if (needsTerms) {
+    let days: number | null = null;
+    if (typeof template.vendor_id === "string") {
+      const v = await pool.query(
+        `SELECT payment_terms_days FROM vendors WHERE id = $1 AND company_id = $2`,
+        [template.vendor_id, rec.company_id]
+      );
+      if (v.rows[0]) days = Number(v.rows[0].payment_terms_days);
+    }
+    due = days !== null && days >= 0 ? addDays(runOn, days) : runOn;
   }
   const alreadyClaimed = new Error("Recurring occurrence already claimed");
   try {

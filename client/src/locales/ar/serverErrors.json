@@ -648,6 +648,7 @@
   "serverErrors.RECONCILIATION_DIFFERENCE": "التسوية غير متوازنة بعد. طابق الأسطر المتبقية أو وضّح الفرق.",
   "serverErrors.RECONCILIATION_NOT_FOUND": "تعذّر العثور على التسوية.",
   "serverErrors.RECONCILIATION_SIGNED_OFF": "تم اعتماد هذه التسوية ولا يمكن تغييرها.",
+  "serverErrors.RECURRING_BILL_DUE_BEFORE_START": "لا يمكن أن يكون تاريخ الاستحقاق قبل تاريخ التشغيل الأول.",
   "serverErrors.RECURRING_BILL_NOT_FOUND": "تعذّر العثور على فاتورة المورد المتكررة.",
   "serverErrors.RECURRING_INVOICE_NOT_FOUND": "تعذّر العثور على الفاتورة المتكررة.",
   "serverErrors.REDIRECT_URI_NOT_ALLOWED": "ارفع كشف حسابك البنكي بصيغة CSV، وراجع المطابقات المقترحة، ثم طابقها مع دفاترك",

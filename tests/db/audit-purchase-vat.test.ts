@@ -43,6 +43,23 @@ function registeredTenant() {
   });
 }
 
+/**
+ * T-464: a recurring run no longer reuses the rate stored with the template, so the fixture rate
+ * the matrix compares against is seeded as the company rate for the whole test year.
+ */
+async function registeredTenantWithUsdRate() {
+  const t = await registeredTenant();
+  const res = await t.as.post(`/api/companies/${t.company.id}/exchange-rates`, {
+    fromCurrency: "USD",
+    toCurrency: "AED",
+    rate: 3.675123,
+    effectiveDate: "2025-12-01",
+    confirmLargeMove: true,
+  });
+  expect(res.status, res.text).toBe(201);
+  return t;
+}
+
 async function bill(t: Tenant, fields: Record<string, unknown>) {
   const response = await t.as.post(`/api/companies/${t.company.id}/bills`, {
     vendor_name: "Audit supplier",
@@ -518,7 +535,7 @@ describe("PR 184 bill valuation matrix", () => {
   it.each(cases.map((fixture, index) => ({ ...fixture, index })))(
     "$name / $quantity / $currency",
     async ({ name, lines, header, quantity, currency, index }) => {
-      const t = await (tenant ??= registeredTenant());
+      const t = await (tenant ??= registeredTenantWithUsdRate());
       const date = (step: number) =>
         new Date(Date.UTC(2026, 0, 1 + index * 7 + step)).toISOString().slice(0, 10);
       const lineItems = lines.map((line) => ({ ...line, quantity }));
