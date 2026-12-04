@@ -718,7 +718,7 @@ export class SalesStorage extends LedgerStorage {
         const r = Number(rowsFromResult<{ residual: string }>(residual)[0]?.residual);
         if (Number.isFinite(r) && r > 0) receivableCreditAedOverride = r;
       }
-      if (receivableCreditAedOverride !== null && !fxGainAccountId && !fxLossAccountId) {
+      if (isForeignInvoice && !fxGainAccountId && !fxLossAccountId) {
         const fxRows = await tx
           .select()
           .from(accounts)
