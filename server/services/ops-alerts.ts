@@ -178,20 +178,32 @@ function safeName(error: unknown): string {
   return typeof error;
 }
 
-/** First stack frames only: function name and repo-relative file:line, never the message line. */
+/** A strict V8 frame: optional function, then path:line:col. Anything else is not a frame. */
+const FRAME_LINE = /^at (?:async )?(?:(\S[^()]*?) \()?(?:file:\/\/\/?)?([^()\s]+):(\d+):(\d+)\)?$/;
+
+/**
+ * First stack frames only, parsed: a validated function name plus repo-relative file:line. The
+ * raw line is never emitted, and lines inside the message header (a message can hold newlines and
+ * text that starts with "at ") are skipped.
+ */
 export function safeStackFrames(error: unknown, max = MAX_STACK_FRAMES): string[] {
   if (!(error instanceof Error) || typeof error.stack !== "string") return [];
+  let stack = error.stack;
+  const msg = error.message;
+  if (msg) {
+    const at = stack.indexOf(msg);
+    if (at >= 0) stack = stack.slice(at + msg.length);
+  }
   const frames: string[] = [];
-  for (const line of error.stack.split("\n")) {
-    const t = line.trim();
-    if (!t.startsWith("at ")) continue;
-    const rel = t
-      .replace(/\\/g, "/")
-      .replace(/file:\/\/\/?/g, "")
-      .replace(/(?:[A-Za-z]:)?[\\/][^\s()]*?[\\/](server|shared|node_modules)[\\/]/g, "$1/")
-      .replace(/[A-Za-z]:[\\/][^\s()]*[\\/]/g, "")
-      .replace(/(?:\/[\w.-]+){3,}\//g, "/");
-    frames.push(redactText(rel, 200));
+  for (const line of stack.split("\n")) {
+    const m = FRAME_LINE.exec(line.trim());
+    if (!m) continue;
+    const fn = m[1] && /^[\w$.<>]+$/.test(m[1]) ? m[1] : null;
+    const path = m[2].replace(/\\/g, "/");
+    const cut = /(?:^|\/)((?:server|shared|node_modules)\/.*)$/.exec(path);
+    const file = cut ? cut[1] : (path.split("/").pop() ?? "");
+    if (!/^[\w$@./-]{1,200}$/.test(file)) continue;
+    frames.push(`${fn ? `${fn} ` : ""}${file}:${m[3]}`);
     if (frames.length >= max) break;
   }
   return frames;
@@ -298,7 +310,9 @@ export function renderAlertEmail(
     `Where: ${s.where}`,
     `Revision: ${s.revision}`,
     `Time (UTC): ${s.at}`,
-    s.frames.length ? `Top frames:\n${s.frames.map((f) => `  ${f}`).join("\n")}` : null,
+    s.frames.length
+      ? `Top frames:\n${s.frames.map((f) => `  ${f}`).join("\n")}`
+      : "Top frames: none recognised",
   ].filter((l): l is string => l !== null);
   const text = lines.join("\n");
   const html = `<pre style="font-family:monospace;font-size:13px">${esc(text)}</pre>`;

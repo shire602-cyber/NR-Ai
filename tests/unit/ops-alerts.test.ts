@@ -121,7 +121,41 @@ ${mail.html}`;
     expect(mail.text).toContain("Request id: req-12345678");
     expect(mail.text).toContain("Revision: abc123");
     expect(mail.text).toContain("Time (UTC): 2026-12-04T10:00:00.000Z");
-    expect(s.frames.join("\n")).toContain("server/routes/contacts.ts:10:5");
+    expect(s.frames.join("\n")).toContain("saveContact server/routes/contacts.ts:10");
+  });
+
+  it("does not treat a message line that starts with 'at ' as a stack frame", () => {
+    const leak =
+      "at Fatima Al Mansoori office, call +971 50 123 4567, IBAN AE07 0331 2345 6789 0123 456";
+    const msg = `Failed query: select 1\nparams: Meet\n${leak}\nat Fatima Al Mansoori (office.ts:1:1)`;
+    const e = new Error(msg, { cause: new Error("inner") });
+    e.name = "DrizzleQueryError";
+    e.stack = `DrizzleQueryError: ${msg}\n    at realFn (/srv/app/server/routes/x.ts:5:7)`;
+    const s = summariseForAlert(e, { route: "/api/x" });
+    const mail = renderAlertEmail(s, false);
+    const all = `${mail.subject}\n${mail.text}\n${mail.html}`;
+    for (const v of ["Fatima", "Mansoori", "+971", "123 4567", "AE07", "0331", "office"]) {
+      expect(all, v).not.toContain(v);
+    }
+    expect(s.frames).toEqual(["realFn server/routes/x.ts:5"]);
+  });
+
+  it("reports no frames, not junk, when the stack has no recognisable frame", () => {
+    const e = new Error("x");
+    e.stack = "Error: x\n    at some free text with a phone +971 50 123 4567\n    at <anonymous>";
+    const s = summariseForAlert(e);
+    expect(s.frames).toEqual([]);
+    const mail = renderAlertEmail(s, false);
+    expect(mail.text).toContain("Top frames: none recognised");
+    expect(mail.text).not.toContain("+971");
+    expect(summariseForAlert("plain string").frames).toEqual([]);
+  });
+
+  it("emits only a validated function name", () => {
+    const e = new Error("x");
+    e.stack =
+      "Error: x\n    at new Weird Name (/srv/app/server/a.ts:1:2)\n    at async ok.fn (file:///srv/app/shared/b.ts:3:4)";
+    expect(summariseForAlert(e).frames).toEqual(["server/a.ts:1", "ok.fn shared/b.ts:3"]);
   });
 
   it("allows a message only for the fixed strings, and not when the error has a cause", () => {

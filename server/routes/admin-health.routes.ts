@@ -23,6 +23,7 @@ import {
   monitoringDsnIgnored,
 } from "../services/monitoring";
 import { OPS_TEST_INCIDENT_MESSAGE } from "../services/ops-alerts";
+import { buildLimiter } from "../middleware/rateLimit";
 import { recordAudit } from "../services/audit.service";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -383,6 +384,12 @@ export function registerAdminHealthRoutes(app: Express): void {
   router.post(
     "/admin/monitoring/test-event",
     strictBody(opsTestEventBody),
+    // Loose flood guard for the audit log; the real 3 per hour drill cap counts only queued drills.
+    buildLimiter("admin-monitoring-test-event", {
+      windowMs: 60 * 60 * 1000,
+      max: 30,
+      message: "Too many test incident requests; try again later",
+    }),
     asyncHandler(async (req: Request, res: Response) => {
       const { note } = parsedBody<OpsTestEventBody>(req);
       const incident = new Error(OPS_TEST_INCIDENT_MESSAGE);
