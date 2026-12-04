@@ -1999,6 +1999,23 @@ export async function createVendorCreditFromInbound(args: {
       "Only a supplier credit note becomes a vendor credit; invoices become draft bills"
     );
   }
+  // T-475: an AE line on a note against a reverse-charge bill carries the 5% self-assessed VAT, so
+  // planDebitNoteVat reduces Box 3 / Box 10 with the consideration. A stand-alone note, or one
+  // against a bill that is not reverse charge, has no self-assessed VAT to reduce: AE stays at 0
+  // (the supplier charged none, and standard treatment would wrongly reduce input VAT).
+  let billIsReverseCharge = false;
+  if (args.input.bill_id) {
+    const linked = (
+      await pool.query(
+        `SELECT COALESCE(reverse_charge, false) AS reverse_charge,
+                EXISTS (SELECT 1 FROM bill_line_items l WHERE l.bill_id = b.id
+                  AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge')) AS has_rc_lines
+           FROM vendor_bills b WHERE b.id = $1 AND b.company_id = $2`,
+        [args.input.bill_id, companyId]
+      )
+    ).rows[0] as { reverse_charge: boolean; has_rc_lines: boolean } | undefined;
+    billIsReverseCharge = linked?.reverse_charge === true || linked?.has_rc_lines === true;
+  }
   const lines = parsed.lines
     .map((l, i) => ({ l, i }))
     .filter(({ l }) => Math.abs(l.netFils) > 0)
@@ -2007,7 +2024,7 @@ export async function createVendorCreditFromInbound(args: {
       // A UBL credit note carries positive amounts; the sign is the document type. The schema
       // takes major units (zMoneyFils converts to fils).
       amount: fromFils(Math.abs(l.netFils)),
-      vat_rate: l.category === "S" ? 5 : 0,
+      vat_rate: l.category === "S" || (l.category === "AE" && billIsReverseCharge) ? 5 : 0,
       account_id: args.input.account_ids?.[i] ?? args.input.account_id ?? null,
     }));
   if (lines.length === 0) throw new DomainError("INBOUND_NO_CREDIT_LINES", 422);
