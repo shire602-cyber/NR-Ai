@@ -1,6 +1,6 @@
 /**
  * T-452: a vendor debit note against a bill is capped by what the bill still allows (mirrors the
- * customer side's CREDIT_EXCEEDS_REMAINING), and refused against a draft or void bill. The bill
+ * customer side's CREDIT_EXCEEDS_REMAINING), and refused against a bill that is not posted. The bill
  * row is locked FOR UPDATE first, so two concurrent notes cannot both pass the cap. The concurrent
  * case needs real Postgres (skipped on PGlite).
  */
@@ -23,8 +23,13 @@ const tenant = () =>
   });
 
 // One line of 1,000 + 5% VAT: the bill totals AED 1,050.00.
-async function createBill(t: Tenant, approve: boolean) {
+async function createBill(
+  t: Tenant,
+  approve: boolean,
+  foreign?: { currency: string; rate: string }
+) {
   const b = await t.as.post(`${base(t)}/bills`, {
+    ...(foreign ? { currency: foreign.currency, exchange_rate: foreign.rate } : {}),
     vendor_name: "Cap Vendor",
     vendor_trn: SUPPLIER_TRN,
     bill_number: `B-${Math.random().toString(36).slice(2, 8)}`,
@@ -41,9 +46,10 @@ async function createBill(t: Tenant, approve: boolean) {
 }
 
 // Net 800 + 5% VAT = AED 840.00 payable.
-const postNote = (t: Tenant, billId: string | null, net = 800) =>
+const postNote = (t: Tenant, billId: string | null, net = 800, currency?: string) =>
   t.as.post(`${base(t)}/debit-notes`, {
     ...(billId ? { bill_id: billId } : { vendor_name: "Cap Vendor" }),
+    ...(currency ? { currency } : {}),
     note_date: date,
     reason: "Return",
     lines: [
@@ -102,23 +108,42 @@ describe("T-452 debit note cap against its bill", () => {
     expect(again.status, again.text).toBe(201);
   });
 
-  it("refuses a note against a draft, pending or void bill", async () => {
+  it("refuses a note against a draft, pending, rejected, void or cancelled bill", async () => {
     const t = await tenant();
-    const draftId = await createBill(t, false);
-    const pending = await postNote(t, draftId);
-    expect(pending.status, pending.text).toBe(409);
-    expect(pending.body.code).toBe("DEBIT_NOTE_BILL_NOT_POSTED");
-    await h.sql(`UPDATE vendor_bills SET status = 'draft' WHERE id = $1`, [draftId]);
-    const draft = await postNote(t, draftId);
-    expect(draft.status, draft.text).toBe(409);
-    expect(draft.body.code).toBe("DEBIT_NOTE_BILL_NOT_POSTED");
-
-    const voidId = await createBill(t, true);
-    await h.sql(`UPDATE vendor_bills SET status = 'void' WHERE id = $1`, [voidId]);
-    const voided = await postNote(t, voidId);
-    expect(voided.status, voided.text).toBe(409);
-    expect(voided.body.code).toBe("DEBIT_NOTE_BILL_NOT_POSTED");
+    // A bill that was created but never approved is not posted.
+    const unapprovedId = await createBill(t, false);
+    const unapproved = await postNote(t, unapprovedId);
+    expect(unapproved.status, unapproved.text).toBe(409);
+    expect(unapproved.body.code).toBe("DEBIT_NOTE_BILL_NOT_POSTED");
+    for (const status of ["draft", "pending", "rejected", "void", "cancelled"]) {
+      const billId = await createBill(t, true);
+      await h.sql(`UPDATE vendor_bills SET status = $2 WHERE id = $1`, [billId, status]);
+      const r = await postNote(t, billId);
+      expect(r.status, `${status}: ${r.text}`).toBe(409);
+      expect(r.body.code, status).toBe("DEBIT_NOTE_BILL_NOT_POSTED");
+    }
     expect((await counts(t, null)).entries).toBe(0);
+  });
+
+  it("a linked note with no currency defaults to the bill's currency and is capped", async () => {
+    const t = await tenant();
+    const billId = await createBill(t, true, { currency: "USD", rate: "3.6725" });
+    const first = await postNote(t, billId);
+    expect(first.status, first.text).toBe(201);
+    expect(first.body.currency).toBe("USD");
+    const second = await postNote(t, billId);
+    expect(second.status, second.text).toBe(409);
+    expect(second.body.code).toBe("DEBIT_NOTE_EXCEEDS_BILL");
+  });
+
+  it("a linked note in another currency than its bill is refused with CURRENCY_MISMATCH", async () => {
+    const t = await tenant();
+    const billId = await createBill(t, true, { currency: "USD", rate: "3.6725" });
+    const before = await counts(t, billId);
+    const r = await postNote(t, billId, 800, "AED");
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.code).toBe("CURRENCY_MISMATCH");
+    expect(await counts(t, billId)).toEqual(before);
   });
 
   it("another company's bill is a 404 and a standalone note still posts", async () => {

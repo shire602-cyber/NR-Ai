@@ -52,6 +52,7 @@ import { documentCurrency, isForeignCurrency, loadBaseCurrency } from "../ledger
 import {
   BILL_PAYMENT_JE_SOURCE,
   PAYABLE_BILL_STATES,
+  POSTED_BILL_STATES,
   VENDOR_ADVANCES_CODE,
   billMachine,
   billReference,
@@ -1639,6 +1640,7 @@ export async function createDebitNote(args: {
   let vendorName = input.vendor_name ?? null;
   let vendorId = input.vendor_id ?? null;
   let billVat: DebitNoteBillVat | null = null;
+  let billCurrencyRaw: string | null = null;
   if (input.bill_id) {
     const b = await ledgerQueryable(readTx).query(
       `SELECT vendor_id, vendor_name, currency, exchange_rate, vat_amount,
@@ -1660,6 +1662,7 @@ export async function createDebitNote(args: {
     if (!b.rows[0]) throw new DomainError("BILL_NOT_FOUND", 404);
     vendorName = vendorName ?? b.rows[0].vendor_name;
     vendorId = vendorId ?? b.rows[0].vendor_id;
+    billCurrencyRaw = b.rows[0].currency ?? null;
     // A1 (C2): the note follows the bill's VAT treatment (blocked / partial / reverse charge).
     const br = b.rows[0];
     if (
@@ -1704,7 +1707,19 @@ export async function createDebitNote(args: {
   if (!vendor?.vendorName)
     throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
   const companyBase = await loadBaseCurrency(companyId, readTx);
-  const currency = documentCurrency(input.currency, companyBase);
+  // T-452: a linked note is in its bill's currency. An omitted currency defaults to the bill's
+  // (before the FX rate and VAT plan are computed); a different explicit one is refused, so the
+  // cap below always compares like with like.
+  const billCurrency = input.bill_id ? documentCurrency(billCurrencyRaw, companyBase) : null;
+  const currency = documentCurrency(input.currency, billCurrency ?? companyBase);
+  if (billCurrency && currency !== billCurrency) {
+    throw new DomainError(
+      "CURRENCY_MISMATCH",
+      409,
+      undefined,
+      "Debit note and bill currencies differ"
+    );
+  }
   const foreign = isForeignCurrency(currency, companyBase);
   const rate = await resolveDocRate(
     companyId,
@@ -1768,25 +1783,27 @@ export async function createDebitNote(args: {
       // T-452: bill row first (bills before invoices, same order as applyDebitNote / voidBillPayment),
       // then the cap check under that lock so two concurrent notes cannot both pass it.
       const lockedBill = await lockBill(tx, input.bill_id, companyId);
-      // Draft, pending and rejected bills have no posted A/P yet; void ones have been reversed.
-      if (["draft", "pending", "rejected", "void"].includes(String(lockedBill.status))) {
+      // Only a posted bill (A/P actually booked) can be credited; draft, pending, rejected, void,
+      // cancelled and NULL-status rows are refused.
+      if (!POSTED_BILL_STATES.includes(String(lockedBill.status) as BillState)) {
         throw new DomainError("DEBIT_NOTE_BILL_NOT_POSTED", 409, { status: lockedBill.status });
       }
-      if (documentCurrency(lockedBill.currency, companyBase) === currency) {
-        const used = await txRows<{ fils: string }>(
-          tx,
-          `SELECT COALESCE(SUM(ROUND(total_amount * 100)), 0)::bigint AS fils
-             FROM vendor_debit_notes
-            WHERE bill_id = $1 AND company_id = $2 AND status <> 'void' AND currency = $3`,
-          [lockedBill.id, companyId, currency]
-        );
-        const usedFils = Number(used[0]?.fils ?? 0);
-        const billTotalFils = filsOf(lockedBill.total_amount);
-        if (usedFils + total > billTotalFils) {
-          throw new DomainError("DEBIT_NOTE_EXCEEDS_BILL", 409, {
-            remaining: fromFils(Math.max(0, billTotalFils - usedFils)),
-          });
-        }
+      // The cap is vendor_bills.total_amount, which is the A/P actually posted (net of any
+      // withholding), so a full return of a bill with withholding is capped at that posted A/P.
+      // Intended. Note and bill share a currency (checked above), so no currency filter is needed.
+      const used = await txRows<{ fils: string }>(
+        tx,
+        `SELECT COALESCE(SUM(ROUND(total_amount * 100)), 0)::bigint AS fils
+           FROM vendor_debit_notes
+          WHERE bill_id = $1 AND company_id = $2 AND status <> 'void'`,
+        [lockedBill.id, companyId]
+      );
+      const usedFils = Number(used[0]?.fils ?? 0);
+      const billTotalFils = filsOf(lockedBill.total_amount);
+      if (usedFils + total > billTotalFils) {
+        throw new DomainError("DEBIT_NOTE_EXCEEDS_BILL", 409, {
+          remaining: fromFils(Math.max(0, billTotalFils - usedFils)),
+        });
       }
     }
     const number =
