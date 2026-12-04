@@ -71,7 +71,7 @@ export async function runJournalTemplate(
   const next =
     template.nextRunOn && iso < template.nextRunOn
       ? template.nextRunOn
-      : advanceRunDate(iso, template.frequency);
+      : advanceRunDate(iso, template.frequency, { monthEndSticky: true });
   const stillActive = !!next && (!template.endOn || next <= template.endOn);
   await db
     .update(journalTemplates)
@@ -154,7 +154,7 @@ export async function runDueJournalTemplates(today: string = todayIso()): Promis
           // T-329: a locked month must not stall the template forever. Skip this occurrence
           // (nothing is posted into the locked period), move to the next one and tell the user.
           const skipped = current.nextRunOn;
-          const next = advanceRunDate(skipped, current.frequency);
+          const next = advanceRunDate(skipped, current.frequency, { monthEndSticky: true });
           const stillActive = !!next && (!current.endOn || next <= current.endOn);
           const advanced = await db
             .update(journalTemplates)
