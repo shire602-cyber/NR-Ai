@@ -3,7 +3,7 @@
  * VAT 201 for a fixture company. The file is labelled as not transmitted to the FTA.
  */
 import { describe, expect, it } from "vitest";
-import { postJournalEntry, useHarness } from "./harness";
+import { accountByCode, postJournalEntry, useHarness } from "./harness";
 
 const h = useHarness();
 const TRN = "100000000000003";
@@ -122,6 +122,72 @@ describe("W5-A FTA Audit File", () => {
 
     const missing = await t.as.get(`/api/companies/${t.company.id}/reports/faf`);
     expect(missing.status).toBe(400);
+  });
+
+  it("[T-466] vendor debit-note purchase rows carry the bill's supplier TRN and move no box", async () => {
+    const t = await h.createTenant({
+      companyColumns: {
+        trn_vat_number: TRN,
+        emirate: "dubai",
+        vat_filing_frequency: "Monthly",
+        vat_period_start_month: 1,
+      },
+    });
+    const b = await t.as.post(`/api/companies/${t.company.id}/bills`, {
+      vendor_name: "Supplier LLC",
+      vendor_trn: SUPPLIER_TRN,
+      bill_number: "SUP-DN",
+      bill_date: "2026-08-12",
+      due_date: "2026-09-12",
+      line_items: [{ description: "Supplies", quantity: 1, unit_price: 1000, vat_rate: 5 }],
+    });
+    expect(b.status, b.text).toBe(200);
+    const a = await t.as.post(`/api/bills/${b.body.id}/approve`, {});
+    expect(a.status, a.text).toBe(200);
+
+    const vatUrl = `/api/companies/${t.company.id}/vat/compute?from=${PERIOD.from}&to=${PERIOD.to}`;
+    const before = await t.as.get(vatUrl);
+    expect(before.status, before.text).toBe(200);
+
+    const dn = await t.as.post(`/api/companies/${t.company.id}/debit-notes`, {
+      bill_id: b.body.id,
+      note_date: "2026-08-20",
+      reason: "Discount",
+      lines: [
+        {
+          description: "Discount",
+          amount: 200,
+          vat_rate: 5,
+          account_id: (await accountByCode(t, "5060")).id,
+        },
+      ],
+    });
+    expect([200, 201], dn.text).toContain(dn.status);
+
+    const r = await t.as.get(
+      `/api/companies/${t.company.id}/reports/faf?from=${PERIOD.from}&to=${PERIOD.to}&format=json`
+    );
+    expect(r.status, r.text).toBe(200);
+    const noteRow = r.body.purchases.find(
+      (p: { invoiceNo: string }) => p.invoiceNo === dn.body.debit_note_number
+    );
+    expect(noteRow, JSON.stringify(r.body.purchases)).toBeTruthy();
+    expect(noteRow.supplierTrn).toBe(SUPPLIER_TRN);
+    expect(
+      r.body.purchases.every((p: { supplierTrn: string }) => p.supplierTrn === SUPPLIER_TRN)
+    ).toBe(true);
+
+    // The note still reduces Box 9 (1000 - 200 net, 50 - 10 VAT); only the TRN field is new.
+    const after = await t.as.get(vatUrl);
+    expect(after.status, after.text).toBe(200);
+    expect(before.body.boxes.box9ExpensesAmount).not.toBe(after.body.boxes.box9ExpensesAmount);
+    expect(Number(after.body.boxes.box9ExpensesAmount)).toBe(
+      Number(before.body.boxes.box9ExpensesAmount) - 200
+    );
+    expect(Number(after.body.boxes.box9ExpensesVat)).toBe(
+      Number(before.body.boxes.box9ExpensesVat) - 10
+    );
+    expect(r.body.reconciliation.purchaseVatDifferenceFils).toBe(0);
   });
 
   it("[T-408] refuses the FAF for a company whose base currency is not AED", async () => {
