@@ -676,6 +676,10 @@ describe("PR 184 production bill encodings", () => {
       bill_number: "VAT-MIXED",
       line_items: [domestic, reverseCharge],
     });
+    // T-452: a debit note needs an approved bill (these fixtures are saved as drafts).
+    await h.sql("UPDATE vendor_bills SET status = 'approved' WHERE id = ANY($1::uuid[])", [
+      [reverseChargeBill.id, mixedBill.id],
+    ]);
     const expense = await accountByCode(t, "5000");
     const note = (billId: string) =>
       t.as.post(`/api/companies/${t.company.id}/debit-notes`, {
