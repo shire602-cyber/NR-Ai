@@ -25,7 +25,8 @@ vi.mock("../../server/integrations/googleSheets", () => ({
 }));
 vi.mock("../../server/db", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../server/db")>();
-  const transaction = async (run: (tx: unknown) => Promise<unknown>) => run({ transaction });
+  const transaction = async (run: (tx: unknown) => Promise<unknown>) =>
+    run({ transaction, execute: async () => ({}) });
   return { ...real, db: { ...real.db, transaction } };
 });
 vi.mock("../../server/services/period-lock.service", async (importOriginal) => {
