@@ -2230,9 +2230,13 @@ function BankLineActions({
   const toFilsLocal = (v: string) => Math.round(Number(v || 0) * 100);
   const allocatedFils = allocations.reduce((s, a) => s + toFilsLocal(a.amount), 0);
   const bankFils = Math.round(Math.abs(transaction.amount) * 100);
-  const lineCurrency = feeCurrency;
+  // A missing account currency means the company base currency, as on the server.
+  const baseCurrency = (
+    (useDefaultCompany().company as { baseCurrency?: string | null } | null)?.baseCurrency || "AED"
+  ).toUpperCase();
+  const lineCurrency = feeCurrency || baseCurrency;
   const otherCurrency = (
-    bankAccounts.find((a) => a.id === otherAccount)?.currency ?? ""
+    bankAccounts.find((a) => a.id === otherAccount)?.currency || baseCurrency
   ).toUpperCase();
   const counterparts = transactions.filter(
     (x) =>

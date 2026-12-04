@@ -1444,8 +1444,9 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         return (await getRate(companyId, cur, baseCur, on, { tx })).rateText;
       };
       const thisRate = await rateFor(thisCur, date);
-      const otherRate =
-        thisCur === otherCur && otherDate === date ? thisRate : await rateFor(otherCur, otherDate);
+      // One currency: both legs use the same rate (a per-date rate would book a spurious FX
+      // line). Only a cross-currency counterpart is converted at its own date.
+      const otherRate = thisCur === otherCur ? thisRate : await rateFor(otherCur, otherDate);
       const thisBase = thisRate ? mulRate(absFils, thisRate) : absFils;
       // The other side's amount in ITS currency: the counterpart statement line, an explicit
       // otherAmount, or (one currency) the same amount. Cross-currency never derives it.

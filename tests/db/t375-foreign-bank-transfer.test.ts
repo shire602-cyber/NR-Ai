@@ -12,12 +12,12 @@ const h = useHarness();
 const base = (t: Tenant) => `/api/companies/${t.company.id}`;
 const daysAgo = (n: number) => dubaiIso(new Date(Date.now() - n * 86_400_000));
 
-async function setRate(t: Tenant, from: string, rate: number) {
+async function setRate(t: Tenant, from: string, rate: number, daysBack = 60) {
   const r = await t.as.post(`${base(t)}/exchange-rates`, {
     fromCurrency: from,
     toCurrency: "AED",
     rate,
-    effectiveDate: daysAgo(60),
+    effectiveDate: daysAgo(daysBack),
   });
   expect(r.status, r.text).toBe(201);
 }
@@ -32,8 +32,16 @@ async function bankAccount(t: Tenant, currency: string) {
   return { id: ba.body.id as string, glAccountId: ba.body.glAccountId as string };
 }
 
-async function line(t: Tenant, bankId: string, desc: string, amount: string, inflow: boolean) {
-  const row = inflow ? `${daysAgo(2)},${desc},,${amount}` : `${daysAgo(2)},${desc},${amount},`;
+async function line(
+  t: Tenant,
+  bankId: string,
+  desc: string,
+  amount: string,
+  inflow: boolean,
+  daysBack = 2
+) {
+  const d = daysAgo(daysBack);
+  const row = inflow ? `${d},${desc},,${amount}` : `${d},${desc},${amount},`;
   const imp = await t.as.post(`${base(t)}/bank-statements/import`, {
     bankAccountId: bankId,
     csvContent: `Date,Description,Debit,Credit\n${row}`,
@@ -332,5 +340,25 @@ describe("T-375 foreign-currency bank transfers", () => {
       [[out, inn]]
     );
     expect(rec.map((r) => r.is_reconciled)).toEqual([false, false]);
+  });
+
+  it("same-currency transfer with lines on days with different book rates posts no FX line", async () => {
+    const t = await h.createTenant({ name: "T375SameCcyDates" });
+    await setRate(t, "USD", 3.6725);
+    await setRate(t, "USD", 3.7, 10);
+    const a = await bankAccount(t, "USD");
+    const b = await bankAccount(t, "USD");
+    const out = await line(t, a.id, "USD OUT D", "500.00", false, 20);
+    const inn = await line(t, b.id, "USD IN D", "500.00", true, 5);
+    const r = await t.as.post(`${base(t)}/bank-statements/${out}/match`, {
+      matchedType: "transfer",
+      matchedId: b.id,
+      counterpartTransactionId: inn,
+    });
+    expect(r.status, r.text).toBe(201);
+    const rows = await transferLines(t);
+    expect(rows).toHaveLength(2);
+    expect(rows.some((x) => x.code === "4090" || x.code === "5140")).toBe(false);
+    await balanced(t);
   });
 });
