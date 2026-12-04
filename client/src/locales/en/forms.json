@@ -467,6 +467,7 @@
   "forms.serverErrors.CREDIT_EXCEEDS_REMAINING": "The amount is more than what is left on the credit.",
   "forms.serverErrors.CREDIT_EXCEEDS_INVOICE_BALANCE": "The amount is more than the invoice balance.",
   "forms.serverErrors.ALLOWANCE_NO_CHANGE": "The allowance already has this balance.",
+  "forms.serverErrors.ALLOWANCE_RELEASE_EXCEEDS_AVAILABLE": "The release is larger than the allowance still available on that date.",
   "forms.serverErrors.CHART_OF_ACCOUNTS_MISSING": "A required account is missing from the chart of accounts. Add it in Chart of accounts and try again.",
   "forms.serverErrors.VAT_ACCOUNT_MISSING": "The VAT account is missing from the chart of accounts.",
   "forms.serverErrors.SUPPLIER_TRN_REQUIRED": "Add your company's tax registration number in Company settings before issuing a tax invoice.",

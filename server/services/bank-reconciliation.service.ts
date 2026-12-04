@@ -44,6 +44,7 @@ import { createLogger } from "../config/logger";
 import { hasFirstActionEvent, recordFirstActionSafe } from "./growth/activation-ledger";
 import { ACCOUNT_CODES } from "../constants";
 import { fromFils, mulRate, toFils } from "../../shared/money";
+import { round2 } from "./invoice-lifecycle";
 import {
   accounts as accountsTable,
   companies,
@@ -372,7 +373,7 @@ export async function getMatches(
 
 export type MatchTarget =
   | { kind: "invoice"; id: string; amountFils?: number; exchangeRate?: number }
-  | { kind: "bill"; id: string; amountFils?: number }
+  | { kind: "bill"; id: string; amountFils?: number; exchangeRate?: number }
   | { kind: "journal"; id: string }
   | { kind: "receipt"; id: string }
   | { kind: "transfer"; id: string; counterpartTransactionId?: string }
@@ -517,6 +518,7 @@ type RecordBillPayment = (input: {
   amountFils: number;
   date: string;
   paymentAccountId: string;
+  exchangeRate?: string;
   reference?: string | null;
   notes?: string | null;
   method?: string;
@@ -567,7 +569,8 @@ async function recordBillPaymentFor(
   bank: ResolvedBank,
   billId: string,
   amountFils: number,
-  actorId: string
+  actorId: string,
+  exchangeRate?: string
 ): Promise<{ paymentId: string | null; journalEntryId: string | null }> {
   const record = resolve<RecordBillPayment>("bills.recordPayment");
   try {
@@ -578,6 +581,7 @@ async function recordBillPaymentFor(
       amountFils,
       date: isoDate(txn.transactionDate),
       paymentAccountId: bank.glAccountId,
+      ...(exchangeRate ? { exchangeRate } : {}),
       reference: txn.reference,
       notes: `Reconciled from bank statement: ${txn.description}`.slice(0, 500),
       method: "bank_reconciliation",
@@ -927,6 +931,87 @@ function assertBankCurrencyMatchesDocument(
 }
 
 /**
+ * T-419: a base-currency bank line matched to a foreign-currency document. The line carries the
+ * BASE amount, but invoices.recordPayment / bills.recordPayment take a DOCUMENT-currency amount, so
+ * defaulting the amount to the line (USD invoice, AED 1,050.00 line -> "USD 1,050") books the wrong
+ * money. The caller must state the document-currency amount; amount x rate must equal the line
+ * (exactly, no tolerance).
+ * Returns the rate that will be used for posting. Runs before anything is claimed or posted.
+ */
+async function assertForeignAmountMatchesLine(
+  companyId: string,
+  bank: ResolvedBank,
+  txn: BankTransaction,
+  docCurrency: string,
+  documentType: string,
+  amountFils: number | undefined,
+  explicitRate: number | undefined,
+  fallbackRate: unknown,
+  absFils: number
+): Promise<string> {
+  if (amountFils === undefined) {
+    throw new DomainError(
+      "BANK_MATCH_AMOUNT_REQUIRED",
+      422,
+      { bankCurrency: bank.currency, documentCurrency: docCurrency, documentType },
+      `This ${bank.baseCurrency} bank line is matched to a ${docCurrency} ${documentType}: record the ` +
+        `payment on the ${documentType} with its exchange rate, then match this bank line to that payment.`
+    );
+  }
+  let rateText: string | null = explicitRate !== undefined ? String(explicitRate) : null;
+  if (!rateText) {
+    if (!has("fx.getRate")) throw new DomainError("FX_UNAVAILABLE", 503);
+    const getRate =
+      resolve<
+        (
+          c: string,
+          f: string,
+          t: string,
+          d: string
+        ) => Promise<{ rate: number; rateText: string; stale?: boolean }>
+      >("fx.getRate");
+    try {
+      const r = await getRate(
+        companyId,
+        docCurrency,
+        bank.baseCurrency,
+        isoDate(txn.transactionDate)
+      );
+      if (!r.stale) rateText = r.rateText;
+    } catch {
+      rateText = null;
+    }
+  }
+  if (!rateText && fallbackRate !== null && fallbackRate !== undefined && Number(fallbackRate) > 0)
+    rateText = String(fallbackRate);
+  if (!rateText) throw new DomainError("FX_UNAVAILABLE", 422);
+  const baseFils = postedCashFils(documentType, amountFils, rateText);
+  if (baseFils !== absFils) {
+    throw new DomainError(
+      "BANK_MATCH_AMOUNT_MISMATCH",
+      409,
+      { documentFils: amountFils, rate: rateText, expectedBaseFils: baseFils, bankFils: absFils },
+      `${docCurrency} amount x rate does not equal the ${bank.baseCurrency} bank line. Check the ` +
+        `amount and the exchange rate.`
+    );
+  }
+  return rateText;
+}
+
+/**
+ * The base-currency cash leg exactly as the posting path will compute it, so the guard proves the
+ * posted figure: invoices post round2(amount x Number(rate)) in float (storage/sales.ts via
+ * invoice-lifecycle buildPaymentJournalLines); bills post Decimal half-up mulRate (cashLegFor).
+ * There is no tolerance: a 1-fils difference would leave the bank GL leg off the bank line.
+ */
+function postedCashFils(documentType: string, amountFils: number, rateText: string): number {
+  if (documentType === "invoice") {
+    return toFils(round2(Number(fromFils(amountFils)) * Number(rateText)));
+  }
+  return mulRate(amountFils, rateText);
+}
+
+/**
  * Apply one match to a bank line. Returns status "replayed" (and changes nothing) when the line
  * is already matched to the same target or the idempotency key was used before.
  */
@@ -1005,6 +1090,10 @@ async function isOpeningBalanceTarget(
   return false;
 }
 
+function exceedsBank(): DomainError {
+  return new DomainError("ALLOCATION_EXCEEDS_BANK", 422, undefined, "Amount exceeds the bank line");
+}
+
 async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult> {
   const { companyId, transactionId, actorId, target } = input;
   if (input.idempotencyKey) {
@@ -1079,14 +1168,39 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         "Allocations must add up exactly to the bank amount"
       );
     }
-    if (target.kind !== "split" && total > absFils) {
-      throw new DomainError(
-        "ALLOCATION_EXCEEDS_BANK",
-        422,
-        undefined,
-        "Amount exceeds the bank line"
+    const baseBank =
+      (bank.currency || bank.baseCurrency).toUpperCase() === bank.baseCurrency.toUpperCase();
+    const isForeignDoc = (cur: string | null | undefined) =>
+      baseBank && (cur || bank.baseCurrency).toUpperCase() !== bank.baseCurrency.toUpperCase();
+    const postingRates = new Map<string, string>();
+    /** Foreign doc vs base bank (T-419): the amount is in document currency, so no numeric compare. */
+    const checkForeign = async (
+      a: { id: string; amountFils: number },
+      cur: string,
+      type: string,
+      fallbackRate: unknown
+    ) => {
+      if (target.kind === "split")
+        throw new DomainError(
+          "BANK_MATCH_SPLIT_FOREIGN",
+          422,
+          { documentCurrency: cur.toUpperCase(), documentType: type },
+          `A split cannot include a ${cur.toUpperCase()} ${type} on a ${bank.baseCurrency} bank line. ` +
+            "Record the payment on that document with its exchange rate, then match this bank line to that payment."
+        );
+      const rate = await assertForeignAmountMatchesLine(
+        companyId,
+        bank,
+        txn,
+        cur.toUpperCase(),
+        type,
+        target.amountFils,
+        target.kind === "bill" || target.kind === "invoice" ? target.exchangeRate : undefined,
+        fallbackRate,
+        absFils
       );
-    }
+      postingRates.set(a.id, rate);
+    };
     const ids = new Set<string>();
     for (const a of allocs) {
       if (ids.has(a.id)) throw new DomainError("DUPLICATE_ALLOCATION", 422);
@@ -1102,6 +1216,9 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         const inv = await storage.getInvoice(a.id, companyId);
         if (!inv) throw notFound("INVOICE_NOT_FOUND", "Invoice not found");
         assertBankCurrencyMatchesDocument(bank, inv.currency, "invoice");
+        if (isForeignDoc(inv.currency))
+          await checkForeign(a, inv.currency as string, "invoice", inv.exchangeRate);
+        else if (target.kind !== "split" && total > absFils) throw exceedsBank();
       } else {
         if (inflow)
           throw new DomainError(
@@ -1116,9 +1233,11 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         );
         if (!rows[0]) throw notFound("BILL_NOT_FOUND", "Bill not found");
         assertBankCurrencyMatchesDocument(bank, rows[0].currency, "bill");
+        if (isForeignDoc(rows[0].currency)) await checkForeign(a, rows[0].currency, "bill", null);
+        else if (target.kind !== "split" && total > absFils) throw exceedsBank();
       }
     }
-    return applyPaymentAllocations(input, txn, bank, allocs, groupId, idem);
+    return applyPaymentAllocations(input, txn, bank, allocs, groupId, idem, postingRates);
   }
 
   let plan: PlannedAllocation[] = [];
@@ -1437,11 +1556,12 @@ async function applyPaymentAllocations(
   bank: ResolvedBank,
   allocs: Array<{ type: string; id: string; amountFils: number }>,
   groupId: string,
-  idem: string
+  idem: string,
+  postingRates: Map<string, string> = new Map()
 ): Promise<ApplyMatchResult> {
   const { companyId, actorId } = input;
   const done: PlannedAllocation[] = [];
-  const exchangeRate = input.target.kind === "invoice" ? input.target.exchangeRate : undefined;
+  const explicitRate = input.target.kind === "invoice" ? input.target.exchangeRate : undefined;
   const compensate = async () => {
     for (const a of done.reverse()) {
       try {
@@ -1504,7 +1624,7 @@ async function applyPaymentAllocations(
           a.id,
           a.amountFils,
           actorId,
-          exchangeRate
+          postingRates.has(a.id) ? Number(postingRates.get(a.id)) : explicitRate
         );
         done.push({
           targetType: "invoice",
@@ -1517,7 +1637,15 @@ async function applyPaymentAllocations(
           status: "active",
         });
       } else {
-        const r = await recordBillPaymentFor(companyId, txn, bank, a.id, a.amountFils, actorId);
+        const r = await recordBillPaymentFor(
+          companyId,
+          txn,
+          bank,
+          a.id,
+          a.amountFils,
+          actorId,
+          postingRates.get(a.id)
+        );
         done.push({
           targetType: "bill",
           targetId: a.id,

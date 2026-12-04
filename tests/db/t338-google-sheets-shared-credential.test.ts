@@ -74,23 +74,12 @@ it("T-338: flag off with Google credentials set, delivery never offers or accept
   for (const s of subs.body.subscriptions) expect(s.channel).not.toMatch(/sheets/i);
 });
 
-it("T-338: flag on, listing needs a company the caller belongs to with settings.company", async () => {
+it("T-338/T-381: flag on, the platform-wide spreadsheet listing route no longer exists", async () => {
   vi.stubEnv(FLAG, "true");
-  sheets.listSpreadsheets.mockResolvedValue([{ id: "s1", name: "Sheet" }]);
   const a = await h.createTenant();
-  const b = await h.createSecondTenant();
-
   const own = await a.as.get(
     `/api/integrations/google-sheets/spreadsheets?companyId=${a.company.id}`
   );
-  expect(own.status, own.text).toBe(200);
-
-  const foreign = await b.as.get(
-    `/api/integrations/google-sheets/spreadsheets?companyId=${a.company.id}`
-  );
-  expect([403, 404]).toContain(foreign.status);
-
-  const bare = await b.as.get("/api/integrations/google-sheets/spreadsheets");
-  expect([400, 403, 404]).toContain(bare.status);
-  expect(sheets.listSpreadsheets).toHaveBeenCalledTimes(1);
+  expect(own.status, own.text).toBe(404);
+  expect(sheets.listSpreadsheets).not.toHaveBeenCalled();
 });

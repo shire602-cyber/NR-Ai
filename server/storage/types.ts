@@ -532,6 +532,8 @@ export interface IStorage {
   getIntegrationSyncsByCompanyId(companyId: string): Promise<IntegrationSync[]>;
   getIntegrationSyncsByType(companyId: string, integrationType: string): Promise<IntegrationSync[]>;
 
+  getSpreadsheetOwnerCompanyIds(spreadsheetId: string): Promise<string[]>;
+
   // WhatsApp Configuration
   getWhatsappConfig(companyId: string): Promise<WhatsappConfig | undefined>;
   getWhatsappConfigByPhoneNumberId(phoneNumberId: string): Promise<WhatsappConfig | undefined>;

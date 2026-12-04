@@ -467,6 +467,7 @@
   "forms.serverErrors.CREDIT_EXCEEDS_REMAINING": "المبلغ أكبر من المتبقي في الرصيد.",
   "forms.serverErrors.CREDIT_EXCEEDS_INVOICE_BALANCE": "المبلغ أكبر من رصيد الفاتورة.",
   "forms.serverErrors.ALLOWANCE_NO_CHANGE": "المخصص يحمل هذا الرصيد بالفعل.",
+  "forms.serverErrors.ALLOWANCE_RELEASE_EXCEEDS_AVAILABLE": "قيمة الإفراج أكبر من المخصص المتاح في ذلك التاريخ.",
   "forms.serverErrors.CHART_OF_ACCOUNTS_MISSING": "حساب مطلوب غير موجود في دليل الحسابات. أضفه من دليل الحسابات وحاول مرة أخرى.",
   "forms.serverErrors.VAT_ACCOUNT_MISSING": "حساب ضريبة القيمة المضافة غير موجود في دليل الحسابات.",
   "forms.serverErrors.SUPPLIER_TRN_REQUIRED": "أضف الرقم الضريبي لشركتك في إعدادات الشركة قبل إصدار فاتورة ضريبية.",

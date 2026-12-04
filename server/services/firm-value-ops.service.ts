@@ -3,6 +3,7 @@ import { and, count, desc, eq, gte, inArray, lt, lte, max, sql } from "drizzle-o
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
+import { NR_FIRM_ID } from "./firm/scope";
 import { computeVat201, inputVatFils, outputVatFils } from "../tax/vat-engine";
 import { fromFils, toFils } from "../../shared/money";
 import { DomainError } from "../errors";
@@ -473,7 +474,9 @@ function clientHealthSignals(client: ValueOpsClient): string[] {
 
 export async function buildFirmValueOps(
   companyIds: string[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  // Value ops is NR-only; the service-invoice sums are limited to this firm's own invoices.
+  firmId: string = NR_FIRM_ID
 ): Promise<ValueOpsDashboard> {
   if (companyIds.length === 0) {
     return {
@@ -745,7 +748,7 @@ export async function buildFirmValueOps(
       paidThisMonth: sql<string>`sum(case when ${serviceInvoices.status} = 'paid' and ${serviceInvoices.paidAt} >= ${monthStart} then ${serviceInvoices.total} else 0 end)`,
     })
     .from(serviceInvoices)
-    .where(inArray(serviceInvoices.companyId, companyIds))
+    .where(and(inArray(serviceInvoices.companyId, companyIds), eq(serviceInvoices.firmId, firmId)))
     .groupBy(serviceInvoices.companyId)) as ServiceArRow[];
   const serviceArMap = new Map(serviceArRows.map((r) => [r.companyId, r]));
 
