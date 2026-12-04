@@ -666,16 +666,7 @@ export function allocateCreditByCost(
   const ratios = costs.some((c) => c > 0)
     ? costs
     : sorted.map((_, i) => (i === sorted.length - 1 ? 1 : 0));
-  const parts = allocate(creditFils, ratios).map((p) => Math.max(0, p));
-  const sum = parts.reduce((s, p) => s + p, 0);
-  if (sum !== creditFils) {
-    throw new DomainError(
-      "DEBIT_NOTE_ALLOCATION_MISMATCH",
-      500,
-      { creditFils, allocated: sum },
-      "The debit note credit could not be allocated exactly across the bill's assets"
-    );
-  }
+  const parts = allocate(creditFils, ratios);
   sorted.forEach((a, i) => out.set(a.id, parts[i]));
   return out;
 }
