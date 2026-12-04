@@ -67,6 +67,7 @@ import {
 } from "lucide-react";
 import { accountDisplayName } from "@/lib/account-name";
 import { parseCalendarDate } from "@/lib/format-date";
+import { buildAccountLedgerCsv } from "./account-ledger/csv";
 
 interface LedgerEntry {
   id: string;
@@ -262,30 +263,7 @@ export default function AccountLedger() {
   const handleExportCSV = () => {
     if (!ledger) return;
 
-    const exportEntries = ledger.allEntries || ledger.entries;
-    const headers = ["Date", "Entry #", "Description", "Debit", "Credit", "Balance"];
-    const rows = exportEntries.map((entry) => [
-      format(parseCalendarDate(entry.date), "yyyy-MM-dd"),
-      entry.entryNumber,
-      entryText(entry),
-      entry.debit.toFixed(2),
-      entry.credit.toFixed(2),
-      entry.runningBalance.toFixed(2),
-    ]);
-
-    const csvContent = [
-      [`Account Ledger: ${ledger.account.nameEn}`],
-      [`Opening Balance: ${ledger.openingBalance.toFixed(2)}`],
-      [],
-      headers,
-      ...rows,
-      [],
-      [`Total Debit: ${ledger.totalDebit.toFixed(2)}`],
-      [`Total Credit: ${ledger.totalCredit.toFixed(2)}`],
-      [`Closing Balance: ${ledger.closingBalance.toFixed(2)}`],
-    ]
-      .map((row) => row.join(","))
-      .join("\n");
+    const csvContent = buildAccountLedgerCsv(ledger, entryText);
 
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
