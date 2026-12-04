@@ -84,7 +84,7 @@ async function bankLine(t: Tenant, description: string, bankId: string, glId: st
 
 async function queueFor(lineId: string) {
   return h.sql<any>(
-    `SELECT suggested_account_id, ai_confidence::float8 AS ai_confidence, journal_entry_id
+    `SELECT suggested_account_id, ai_confidence::float8 AS ai_confidence, journal_entry_id, ai_reason
        FROM ai_gl_queue WHERE bank_transaction_id = $1`,
     [lineId]
   );
@@ -195,6 +195,45 @@ describe("T-467 AI GL keeps control accounts out of suggestions", () => {
     expect(row.suggested_account_id).toBe(expense.id);
   });
 
+  it("[T-478] (g) control id with a non-control code is still dropped", async () => {
+    const { t, gl, bankId } = await setup("T478G");
+    const inv = await accountByCode(t, "1070");
+    const line = await bankLine(t, "T-478 MIXED ID CODE", bankId, gl.id, -300);
+    provider.accountId = inv.id;
+    // A non-control code that sorts before 1070, so the first-match lookup of the old code hit it first.
+    provider.accountCode = String(gl.code);
+    try {
+      await scan(t);
+    } finally {
+      provider.accountCode = undefined;
+    }
+    const [row] = await queueFor(line);
+    expect(row.suggested_account_id).toBeNull();
+    expect(row.ai_confidence).toBeLessThanOrEqual(0.3);
+  });
+
+  it("[T-478] (h) a partial control-account name is dropped, not remapped by the fuzzy match", async () => {
+    const { t, gl, bankId } = await setup("T478H");
+    // A child of 1070 is a control account (the parent chain is walked).
+    const inv = await accountByCode(t, "1070");
+    await h.sql(
+      `INSERT INTO accounts (company_id, code, name_en, name_ar, type, parent_id)
+       VALUES ($1, '1071', 'Inventory Control', 'Inventory Control', 'asset', $2)`,
+      [t.company.id, inv.id]
+    );
+    const line = await bankLine(t, "T-478 PARTIAL NAME", bankId, gl.id, -200);
+    provider.accountId = "not-a-uuid";
+    provider.accountName = "Inventory Contr";
+    try {
+      await scan(t);
+    } finally {
+      provider.accountName = "Whatever";
+    }
+    const [row] = await queueFor(line);
+    expect(row.suggested_account_id).toBeNull();
+    expect(row.ai_confidence).toBeLessThanOrEqual(0.3);
+  });
+
   it("[T-467] (f) autoPostHighConfidence demotes control-account and own-bank rows without drafting", async () => {
     const { t, gl, bankId, ar } = await setup("T467F");
     const lineA = await bankLine(t, "T-467 STUCK AR", bankId, gl.id, -50);
@@ -218,6 +257,7 @@ describe("T-467 AI GL keeps control accounts out of suggestions", () => {
       expect(row.suggested_account_id).toBeNull();
       expect(row.ai_confidence).toBeLessThanOrEqual(0.3);
       expect(row.journal_entry_id).toBeNull();
+      expect(row.ai_reason).toBe("Suggested account is a control account; review manually");
     }
     const [{ n }] = await h.sql<{ n: string }>(
       `SELECT count(*)::text AS n FROM journal_entries WHERE company_id = $1 AND source = 'ai_gl'`,
