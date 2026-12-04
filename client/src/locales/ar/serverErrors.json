@@ -212,6 +212,8 @@
   "serverErrors.DATE_MISSING": "لم يُعثر على تاريخ في المستند.",
   "serverErrors.DATE_ORDER_DETECTED": "تمت قراءة التواريخ بترتيب شهر/يوم/سنة بحسب ما رُصد في البيانات.",
   "serverErrors.DEBIT_NOTE_EXCEEDS_ASSET": "يتجاوز الإشعار المدين القيمة الدفترية للأصل في فاتورة المورد.",
+  "serverErrors.DEBIT_NOTE_BILL_NOT_POSTED": "لا يمكن إصدار إشعار مدين على فاتورة مورد غير معتمدة أو مُبطلة.",
+  "serverErrors.DEBIT_NOTE_EXCEEDS_BILL": "مجموع الإشعارات المدينة على هذه الفاتورة سيتجاوز قيمة الفاتورة نفسها.",
   "serverErrors.DEBIT_NOTE_NOT_FOUND": "تعذّر العثور على الإشعار المدين.",
   "serverErrors.DEBIT_NOTE_VOID": "تم إبطال هذا الإشعار المدين.",
   "serverErrors.DECIMAL_SEPARATOR_INFERRED": "استُنتجت الفاصلة العشرية من البيانات. تأكد من صحة المبالغ.",

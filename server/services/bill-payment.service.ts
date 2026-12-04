@@ -1764,6 +1764,31 @@ export async function createDebitNote(args: {
     { product: input.lines.map((l) => l.product_id ?? null) }
   );
   return withLedgerTx(async (tx) => {
+    if (input.bill_id) {
+      // T-452: bill row first (bills before invoices, same order as applyDebitNote / voidBillPayment),
+      // then the cap check under that lock so two concurrent notes cannot both pass it.
+      const lockedBill = await lockBill(tx, input.bill_id, companyId);
+      // Draft, pending and rejected bills have no posted A/P yet; void ones have been reversed.
+      if (["draft", "pending", "rejected", "void"].includes(String(lockedBill.status))) {
+        throw new DomainError("DEBIT_NOTE_BILL_NOT_POSTED", 409, { status: lockedBill.status });
+      }
+      if (documentCurrency(lockedBill.currency, companyBase) === currency) {
+        const used = await txRows<{ fils: string }>(
+          tx,
+          `SELECT COALESCE(SUM(ROUND(total_amount * 100)), 0)::bigint AS fils
+             FROM vendor_debit_notes
+            WHERE bill_id = $1 AND company_id = $2 AND status <> 'void' AND currency = $3`,
+          [lockedBill.id, companyId, currency]
+        );
+        const usedFils = Number(used[0]?.fils ?? 0);
+        const billTotalFils = filsOf(lockedBill.total_amount);
+        if (usedFils + total > billTotalFils) {
+          throw new DomainError("DEBIT_NOTE_EXCEEDS_BILL", 409, {
+            remaining: fromFils(Math.max(0, billTotalFils - usedFils)),
+          });
+        }
+      }
+    }
     const number =
       input.debit_note_number ??
       `DN-${String(await nextDocNumber(tx, companyId, "debit_note")).padStart(4, "0")}`;
