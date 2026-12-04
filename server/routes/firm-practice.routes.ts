@@ -20,6 +20,10 @@ import { recordAudit } from "../services/audit.service";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { zDate } from "../../shared/validators/primitives";
 import {
+  firmTimeEntryRateBody,
+  firmTimeEntryWriteOffBody,
+} from "../../shared/validators/firm-time";
+import {
   serviceInvoiceActionSchema,
   serviceInvoiceVoidSchema,
 } from "../../shared/validators/service-invoices";
@@ -91,8 +95,10 @@ import {
   sendLetter,
   startTimer,
   stopTimer,
+  updateTimeEntryRate,
   wipReport,
   withdrawLetter,
+  writeOffTimeEntry,
 } from "../services/firm/billing.service";
 import {
   FILING_TYPES,
@@ -280,6 +286,8 @@ const timerStartSchema = z.object({
   description: z.string().trim().max(1000).optional(),
   hourlyRate: z.number().nonnegative().max(100000).optional(),
 });
+const timeRateSchema = firmTimeEntryRateBody;
+const timeWriteOffSchema = firmTimeEntryWriteOffBody;
 const billWipSchema = z.object({ invoiceDate: zDate.optional() });
 const recurringSchema = z.object({ asOf: zDate.optional() });
 const filingRecordSchema = z.object({
@@ -1078,6 +1086,60 @@ export function registerFirmPracticeRoutes(app: Express): void {
     requireFirmPermission("firm.time.track"),
     asyncHandler(async (req: Request, res: Response) => {
       res.json({ entry: await stopTimer(firmContextOf(res), param(req, "entryId")) });
+    })
+  );
+
+  // T-432: correct the rate of, or write off, an unbilled entry. Entries are loaded by id within
+  // the caller's firm and client access; a billed entry is a 409. Rate edit: firm.time.track, and
+  // without firm.billing.manage only on the caller's own entry (checked in the service under the
+  // row lock). Write-off needs firm.billing.manage.
+  router.patch(
+    "/firm/time-entries/:entryId/rate",
+    requireFirmPermission("firm.time.track"),
+    strictBody(timeRateSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const ctx = firmContextOf(res);
+      const { hourlyRate } = parsedBody<z.output<typeof timeRateSchema>>(req);
+      const { previousHourlyRate, ...result } = await updateTimeEntryRate(
+        ctx,
+        param(req, "entryId"),
+        hourlyRate
+      );
+      await recordAudit({
+        userId: ctx.userId,
+        companyId: result.entry.companyId,
+        action: "firm_time_entry_rate",
+        entityType: "firm_time_entry",
+        entityId: result.entry.id,
+        req,
+        extra: { firmId: ctx.firmId, previousHourlyRate, hourlyRate },
+      });
+      res.json(result);
+    })
+  );
+
+  router.post(
+    "/firm/time-entries/:entryId/write-off",
+    requireFirmPermission("firm.billing.manage"),
+    strictBody(timeWriteOffSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const ctx = firmContextOf(res);
+      const { entry, writtenOffValueFils } = await writeOffTimeEntry(ctx, param(req, "entryId"));
+      await recordAudit({
+        userId: ctx.userId,
+        companyId: entry.companyId,
+        action: "firm_time_entry_write_off",
+        entityType: "firm_time_entry",
+        entityId: entry.id,
+        req,
+        extra: {
+          firmId: ctx.firmId,
+          minutes: entry.minutes,
+          hourlyRate: Number(entry.hourlyRate ?? 0),
+          writtenOffValueFils,
+        },
+      });
+      res.json({ entry });
     })
   );
 
