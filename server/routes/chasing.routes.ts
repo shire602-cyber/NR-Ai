@@ -782,13 +782,11 @@ export function registerChasingRoutes(app: Express) {
     "/api/chasing/config/:companyId",
     authMiddleware,
     requireCustomer,
+    strictBody(updateConfigSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertCompanyReachable(req.user!, companyId);
-      const parse = updateConfigSchema.safeParse(req.body);
-      if (!parse.success)
-        return res.status(400).json({ message: "Invalid payload", errors: parse.error.issues });
-      const { doNotChaseContactIds, ...rest } = parse.data;
+      const { doNotChaseContactIds, ...rest } = parseStrict(updateConfigSchema, req.body);
       const updated = await storage.upsertChaseConfig(companyId, {
         ...rest,
         ...(doNotChaseContactIds

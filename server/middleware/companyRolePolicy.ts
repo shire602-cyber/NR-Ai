@@ -167,6 +167,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // WQ7: automation switches, document numbering, approval rules and the setup wizard's
   // progress are company settings.
   r("MUT", "companies/*/automations/**", "settings.company"),
+  // T-450: auto-chase config turns hourly dunning email on; templates set its wording. The
+  // per-invoice do-not-chase toggle stays at the default documents.write.
+  r("MUT", "chasing/config/*", "settings.company"),
+  r("MUT", "chasing/templates/**", "settings.company"),
   r("MUT", "companies/*/numbering/**", "settings.company"),
   r("MUT", "companies/*/approval-rules/**", "settings.company"),
   r("MUT", "companies/*/approval-settings", "settings.company"),

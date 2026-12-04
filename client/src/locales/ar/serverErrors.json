@@ -546,6 +546,7 @@
   "serverErrors.PAYMENT_LINK_INACTIVE": "رابط الدفع هذا لم يعد نشطًا.",
   "serverErrors.PAYMENT_LINK_NOT_FOUND": "لا يوجد رابط دفع نشط لهذه الفاتورة.",
   "serverErrors.PAYMENT_LINK_PAID": "تم دفع رابط الدفع هذا بالفعل.",
+  "serverErrors.PAYMENT_NOT_ACTIVE": "تم إبطال أو عكس إحدى الدفعات في هذه المطابقة أثناء حفظها. لم تتم أي مطابقة، فراجع الدفعة ثم أعد المحاولة.",
   "serverErrors.PAYMENT_NOT_FOUND": "تعذّر العثور على الدفعة.",
   "serverErrors.PAYMENT_PROVIDER_REQUIRES_EXTERNAL": "مزوّد الدفع هذا غير متاح بعد.",
   "serverErrors.PAYROLL_ACCOUNTS_MISSING": "حسابات الرواتب غير موجودة في دليل الحسابات. أضفها ثم حاول مرة أخرى.",

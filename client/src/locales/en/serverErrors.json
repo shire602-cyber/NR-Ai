@@ -546,6 +546,7 @@
   "serverErrors.PAYMENT_LINK_INACTIVE": "This payment link is no longer active.",
   "serverErrors.PAYMENT_LINK_NOT_FOUND": "There is no active payment link for this invoice.",
   "serverErrors.PAYMENT_LINK_PAID": "This payment link has already been paid.",
+  "serverErrors.PAYMENT_NOT_ACTIVE": "A payment in this match was voided or reversed while the match was being saved. Nothing was matched; review the payment and try again.",
   "serverErrors.PAYMENT_NOT_FOUND": "The payment could not be found.",
   "serverErrors.PAYMENT_PROVIDER_REQUIRES_EXTERNAL": "This payment provider is not available yet.",
   "serverErrors.PAYROLL_ACCOUNTS_MISSING": "The payroll accounts are missing from your chart of accounts. Add them, then try again.",
