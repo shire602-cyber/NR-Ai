@@ -435,6 +435,12 @@ export function createHealthHandler(environment: string) {
         // In-memory per process (job state is not stored): failures in the last 24h since boot.
         jobsFailed: countJobFailuresLast24h(),
         tokenEncryptionKeyConfigured: tokenEncryptionKeyConfigured(),
+        // "dedicated" = TOKEN_ENCRYPTION_KEY (32+ chars); "derived-fallback" = the vault key is
+        // derived from SESSION_SECRET. Boot does not refuse (production may rely on the fallback).
+        tokenEncryptionKey: tokenEncryptionKeyConfigured() ? "dedicated" : "derived-fallback",
+        tokenEncryptionKeyWarning: tokenEncryptionKeyConfigured()
+          ? undefined
+          : "TOKEN_ENCRYPTION_KEY is not set (or shorter than 32 characters): the secret vault uses a key derived from SESSION_SECRET. Set a dedicated key before real data; see docs/release/DEPLOY-RUNBOOK.md.",
         errorTracking: monitoringConfigured() ? "configured" : "logs-only",
         errorTrackingNote: monitoringDsnIgnored()
           ? "DSN is set but no error forwarder is wired; errors are logged only"

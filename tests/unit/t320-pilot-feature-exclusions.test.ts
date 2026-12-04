@@ -36,8 +36,12 @@ describe("T-320 parseDisabledFeatures", () => {
       "aiAssistant",
     ]);
   });
-  it("accepts the five groups and plan-feature ids", () => {
+  it("accepts the groups and plan-feature ids", () => {
     for (const id of [
+      "smsMessaging",
+      "outboundWebhooks",
+      "thirdPartyConnectors",
+      "socialLogin",
       "aiAssistant",
       "payroll",
       "customerPortal",
@@ -181,6 +185,67 @@ describe("T-320 disabledFeatureForPath", () => {
       "fixedAssets"
     );
     expect(disabledFeatureForPath("/api/companies/c1/invoices", ["multiCurrency"])).toBeNull();
+  });
+});
+
+describe("pilot more exclusions (sms, webhooks, connectors, social login)", () => {
+  const only = (id: string, path: string) => disabledFeatureForPath(path, [id]);
+  it("accepts the new ids as one recommended full pilot value", () => {
+    const full =
+      "aiAssistant,payroll,customerPortal,einvoiceTransmission,documentIntake,smsMessaging,outboundWebhooks,thirdPartyConnectors,socialLogin";
+    expect(parseDisabledFeatures(full)).toHaveLength(9);
+  });
+  it("outboundWebhooks refuses endpoint management but not provider callbacks", () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    for (const p of [
+      "/api/companies/c1/webhooks",
+      "/api/webhooks/events",
+      `/api/webhooks/${id}`,
+      `/api/webhooks/${id}/deliveries`,
+      `/api/webhooks/${id}/test`,
+    ]) {
+      expect(only("outboundWebhooks", p), p).toBe("outboundWebhooks");
+    }
+    for (const p of ["/api/webhooks/einvoice/acube", "/api/webhooks/stripe", "/api/companies/c1"]) {
+      expect(only("outboundWebhooks", p), p).toBeNull();
+    }
+  });
+  it("thirdPartyConnectors refuses e-commerce and Sheets routes, keeps core", () => {
+    for (const p of [
+      "/api/integrations/ecommerce",
+      "/api/integrations/ecommerce/connect",
+      "/api/integrations/ecommerce/x/sync",
+      "/api/integrations/google-sheets/export/invoices",
+      "/api/admin/integrations/google-sheets/test",
+    ]) {
+      expect(only("thirdPartyConnectors", p), p).toBe("thirdPartyConnectors");
+    }
+    expect(only("thirdPartyConnectors", "/api/integrations/status")).toBeNull();
+    expect(only("thirdPartyConnectors", "/api/companies/c1/invoices")).toBeNull();
+  });
+  it("socialLogin refuses OAuth routes and keeps password login", () => {
+    for (const p of [
+      "/api/auth/oauth/providers",
+      "/api/auth/oauth/google/start",
+      "/api/auth/oauth/microsoft/callback",
+    ]) {
+      expect(only("socialLogin", p), p).toBe("socialLogin");
+    }
+    expect(only("socialLogin", "/api/auth/login")).toBeNull();
+    expect(only("socialLogin", "/api/auth/register")).toBeNull();
+  });
+  it("smsMessaging has no route and the webhook retry job is pinned", () => {
+    expect(only("smsMessaging", "/api/companies/c1/reminder-settings")).toBeNull();
+    process.env.DISABLED_FEATURES = "outboundWebhooks";
+    expect(jobDisabledByPilot("webhooks.deliveryRetry")).toBe(true);
+    delete process.env.DISABLED_FEATURES;
+    expect(jobDisabledByPilot("webhooks.deliveryRetry")).toBe(false);
+  });
+  it("hides the connector hub route", () => {
+    expect(disabledIdForRoute("/integrations-hub", ["thirdPartyConnectors"])).toBe(
+      "thirdPartyConnectors"
+    );
+    expect(disabledIdForRoute("/integrations-hub", ["payroll"])).toBeNull();
   });
 });
 

@@ -43,6 +43,7 @@ import { SettingsLoadError } from "@/components/layout/SettingsLoadError";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
+import { useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { UpgradePrompt } from "@/components/UpgradePrompt";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatDateTime, formatTimestampDate } from "@/lib/format-date";
@@ -135,6 +136,8 @@ export default function DeveloperSettings() {
   const { t } = useTranslation();
   const { companyId } = useDefaultCompany();
   const { canAccess, getRequiredTier } = useSubscription();
+  // T-pilot: outbound webhooks can be excluded from a deployment (DISABLED_FEATURES).
+  const webhooksDisabled = useDisabledFeatures().includes("outboundWebhooks");
 
   if (!canAccess("apiAccess")) {
     return (
@@ -169,19 +172,23 @@ export default function DeveloperSettings() {
               <Key className="h-4 w-4" />
               <T k="pages.apiKeys" />
             </TabsTrigger>
-            <TabsTrigger value="webhooks" className="gap-2">
-              <Webhook className="h-4 w-4" />
-              <T k="pageLabels.webhooks" />
-            </TabsTrigger>
+            {!webhooksDisabled && (
+              <TabsTrigger value="webhooks" className="gap-2">
+                <Webhook className="h-4 w-4" />
+                <T k="pageLabels.webhooks" />
+              </TabsTrigger>
+            )}
           </TabsList>
 
           <TabsContent value="api-keys">
             {companyId && <ApiKeysTab companyId={companyId} />}
           </TabsContent>
 
-          <TabsContent value="webhooks">
-            {companyId && <WebhooksTab companyId={companyId} />}
-          </TabsContent>
+          {!webhooksDisabled && (
+            <TabsContent value="webhooks">
+              {companyId && <WebhooksTab companyId={companyId} />}
+            </TabsContent>
+          )}
         </Tabs>
       </div>
     </SettingsLayout>

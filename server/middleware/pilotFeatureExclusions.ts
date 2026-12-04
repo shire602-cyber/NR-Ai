@@ -92,6 +92,28 @@ const GROUP_PATTERNS: Readonly<Record<string, readonly string[]>> = {
     "companies/*/document-chases",
     "companies/*/document-chases/**",
   ],
+  // SMS has no route of its own: the only send is the dunning scheduler's `sms` channel (see
+  // scheduler.service.ts, which checks the flag). The group has no path patterns on purpose.
+  smsMessaging: [],
+  // Endpoint management only; inbound provider callbacks (/api/webhooks/<provider>) never match
+  // the :uuid / events patterns. The delivery worker checks the flag itself (webhook.service.ts).
+  outboundWebhooks: [
+    "companies/*/webhooks",
+    "companies/*/webhooks/**",
+    "webhooks/events",
+    "webhooks/:uuid",
+    "webhooks/:uuid/**",
+  ],
+  // E-commerce connect/sync (Shopify, Stripe payouts) and Google Sheets. The OAuth accounting
+  // and POS connectors (Xero, QuickBooks, Zoho, Foodics, Salla) expose no connect/sync route.
+  thirdPartyConnectors: [
+    "integrations/ecommerce",
+    "integrations/ecommerce/**",
+    "integrations/google-sheets/**",
+    "admin/integrations/google-sheets/**",
+  ],
+  // Google/Microsoft sign-in. Password login (auth/login) is a different path and stays.
+  socialLogin: ["auth/oauth/**"],
 };
 
 /** Patterns matched before a group's own (a path carved out of a broader pattern). */
