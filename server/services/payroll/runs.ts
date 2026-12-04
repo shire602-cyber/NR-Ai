@@ -16,7 +16,7 @@
  *   run and item updates; items end 'approved' (not 'paid' — R09-12).
  * - pay: Dr 2030 Salaries Payable / Cr the chosen cash or bank account; items
  *   'paid'. This RECORDS a payment the user says was made — WPS submission and
- *   the bank transfer itself happen outside Muhasib.ai.
+ *   the bank transfer itself happen outside Ticked.
  * - unapprove: kernel reversal of the accrual entry; unpay: kernel reversal
  *   of the payment entry.
  * - The approver must differ from the preparer (whoever last calculated),
@@ -182,14 +182,15 @@ async function convertToBase(
   baseCurrency: string,
   currency: string,
   amounts: number[],
-  date: string
+  date: string,
+  tx: LedgerTx
 ): Promise<{ converted: number[]; rate: string }> {
   if (currency === baseCurrency) return { converted: amounts, rate: "1" };
   const out: number[] = [];
   let rate = "1";
   for (const a of amounts) {
     // fx.getRate (tenant-scoped) through convert(); 422 NO_EXCHANGE_RATE when missing.
-    const r = await convert(companyId, a, currency, baseCurrency, date);
+    const r = await convert(companyId, a, currency, baseCurrency, date, { tx });
     out.push(r.convertedFils);
     rate = r.rateText;
   }
@@ -327,6 +328,7 @@ export async function calculateRun(
   const baseCurrency = company?.base_currency || "AED";
 
   return withLedgerTx(async (tx) => {
+    await lockPayrollCompany(tx, companyId);
     const run = await lockRun(tx, runId, companyId);
     if (!CALCULABLE.has(run.status)) {
       throw new DomainError(
@@ -388,7 +390,7 @@ export async function calculateRun(
 
     const leave = await leaveDaysInRange(companyId, periodStart, periodEnd, tx);
     const accrued = await accruedGratuity(companyId, runId, periodIndex, tx);
-    // M10: the gratuity earned before this employee's first run in Muhasib is an opening
+    // M10: the gratuity earned before this employee's first run in Ticked is an opening
     // balance (2036 at go-live), not this month's expense. Until it is entered (0 = confirmed
     // nil) the run is refused with the suggested amount, so only the period movement is expensed.
     const goLiveDay = isoDay(addDays(utcDate(periodStart), -1));
@@ -408,7 +410,8 @@ export async function calculateRun(
         baseCurrency,
         currency,
         raw,
-        periodEnd
+        periodEnd,
+        tx
       );
       const join = dayOf(emp.join_date);
       const termination = dayOf(emp.termination_date);
@@ -562,7 +565,7 @@ export async function calculateRun(
     // S2 (R04-20): approved expense claims queued for payroll are reimbursed on this run.
     await attachClaimsToRun(tx, companyId, runId);
     const updated = await q1<PayrollRunRow>(
-      `UPDATE payroll_runs SET status = 'calculated', calculated_by = $2, calculated_at = NOW(),
+      `UPDATE payroll_runs SET status = 'calculated', calculated_by = $2, calculated_at = clock_timestamp(),
               sif_file_content = NULL, sif_file_name = NULL, wps_status = 'not_submitted'
         WHERE id = $1 AND status IN ('draft', 'calculated', 'reversed') RETURNING *`,
       [runId, actorId],
@@ -888,6 +891,68 @@ export function payrollAccrualDate(periodStart: string, periodEnd: string, today
   return today < periodEnd ? today : periodEnd;
 }
 
+/**
+ * T-309 company-wide payroll lock: calculate, approve and unapprove serialise per company, so a
+ * calculation cannot read earlier runs while another transaction is approving them. Must be the
+ * first statement of the transaction; timestamps use clock_timestamp() (NOW() is the start time).
+ */
+async function lockPayrollCompany(tx: LedgerTx, companyId: string): Promise<void> {
+  await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
+}
+
+/**
+ * T-309: a run's frozen gratuity accrual is a catch-up to its own period end over what earlier
+ * approved/paid runs already booked (accruedGratuity, read at calculation time). Approving after a
+ * later month, or a run calculated before an earlier month was approved/unapproved, books the
+ * same months twice in GL 2036 (the true-up floors at 0, so nothing corrects it later).
+ * All reads use the caller's tx (PGlite pool is 1).
+ */
+async function assertGratuityOrderOnApprove(tx: LedgerTx, run: PayrollRunRow): Promise<void> {
+  const periodIndex = run.period_year * 12 + run.period_month;
+  await assertNoLaterRunApproved(tx, run);
+  // Staleness: the calculated basis is not stored, so compare times. Any earlier run approved
+  // (approved_at) or unapproved (reversed_at) after this run was calculated changed what
+  // accruedGratuity would return now. This over-approximates (a recalculation is harmless) and
+  // can never miss a change, unlike comparing figures that cannot be recovered.
+  const stale = await q1<{ id: string }>(
+    `SELECT pr.id FROM payroll_runs pr, payroll_runs cur
+      WHERE cur.id = $2 AND pr.company_id = $1 AND pr.id <> cur.id
+        AND (pr.period_year * 12 + pr.period_month) < $3
+        AND (cur.calculated_at IS NULL OR pr.approved_at >= cur.calculated_at
+             OR pr.reversed_at >= cur.calculated_at)
+      LIMIT 1`,
+    [run.company_id, run.id, periodIndex],
+    tx
+  );
+  if (stale) {
+    throw new DomainError(
+      "PAYROLL_RECALCULATE_REQUIRED",
+      409,
+      { priorRunId: stale.id },
+      "An earlier payroll month changed after this run was calculated; recalculate it before approving"
+    );
+  }
+}
+
+async function assertNoLaterRunApproved(tx: LedgerTx, run: PayrollRunRow): Promise<void> {
+  const later = await q1<{ id: string }>(
+    `SELECT id FROM payroll_runs
+      WHERE company_id = $1 AND id <> $2 AND status IN ('approved', 'paid')
+        AND (period_year * 12 + period_month) > $3
+      LIMIT 1`,
+    [run.company_id, run.id, run.period_year * 12 + run.period_month],
+    tx
+  );
+  if (later) {
+    throw new DomainError(
+      "PAYROLL_LATER_RUN_APPROVED",
+      409,
+      { laterRunId: later.id },
+      "A later payroll month is already approved; reverse it first"
+    );
+  }
+}
+
 export async function approveRun(
   runId: string,
   companyId: string,
@@ -896,6 +961,7 @@ export async function approveRun(
 ): Promise<PayrollRunRow> {
   const settings = await loadPayrollSettings(companyId);
   return withLedgerTx(async (tx) => {
+    await lockPayrollCompany(tx, companyId);
     const run = await lockRun(tx, runId, companyId);
     if (run.status === "approved" || run.status === "paid") {
       throw new DomainError(
@@ -914,6 +980,7 @@ export async function approveRun(
       );
     }
     assertTransition(payrollRunMachine, run.status, "approved");
+    await assertGratuityOrderOnApprove(tx, run);
     const preparer = run.calculated_by ?? run.created_by;
     const single =
       settings.allowSingleOwnerApproval && (await companyMemberCount(companyId, tx)) <= 1;
@@ -967,7 +1034,7 @@ export async function approveRun(
       { actorId, tx, req, audit: true }
     );
     const updated = await q1<PayrollRunRow>(
-      `UPDATE payroll_runs SET status = 'approved', approved_by = $2, approved_at = NOW(),
+      `UPDATE payroll_runs SET status = 'approved', approved_by = $2, approved_at = clock_timestamp(),
               journal_entry_id = $3
         WHERE id = $1 AND status = $4 RETURNING *`,
       [runId, actorId, posted.entry.id, run.status],
@@ -1187,6 +1254,7 @@ export async function unapproveRun(
   req?: Request
 ): Promise<PayrollRunRow> {
   return withLedgerTx(async (tx) => {
+    await lockPayrollCompany(tx, companyId);
     const run = await lockRun(tx, runId, companyId);
     if (run.status === "paid") {
       throw new DomainError(
@@ -1197,6 +1265,7 @@ export async function unapproveRun(
       );
     }
     assertTransition(payrollRunMachine, run.status, "reversed");
+    await assertNoLaterRunApproved(tx, run);
     if (run.journal_entry_id) {
       await reverseEntry(
         run.journal_entry_id,
@@ -1205,7 +1274,7 @@ export async function unapproveRun(
       );
     }
     const updated = await q1<PayrollRunRow>(
-      `UPDATE payroll_runs SET status = 'reversed', reversed_by = $2, reversed_at = NOW(),
+      `UPDATE payroll_runs SET status = 'reversed', reversed_by = $2, reversed_at = clock_timestamp(),
               reversal_reason = $3, journal_entry_id = NULL, sif_file_content = NULL
         WHERE id = $1 AND status = 'approved' RETURNING *`,
       [runId, actorId, reason],

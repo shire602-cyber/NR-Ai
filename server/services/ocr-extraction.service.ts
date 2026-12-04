@@ -27,6 +27,7 @@ import {
   vatWithoutTrnMessage,
 } from "../../shared/receipt-amounts";
 import { extractReceipt, RECEIPT_EXTRACTION_PROMPT } from "./ai/receipt-extraction";
+import { loadCompanyRedactNames } from "./ai/redact-names";
 import { normalizeModelConfidence, type ReceiptExtraction } from "./ai/structured-output";
 import { errorCode } from "../errors";
 import { todayDubai } from "@shared/accounting-date";
@@ -204,6 +205,9 @@ export function normalizeOcrJson(
   };
 }
 
+/** Overall deadline for one extractReceiptToOcr call (all providers and retries). */
+export const EXTRACT_RECEIPT_TIMEOUT_MS = 90_000;
+
 /** Whether any AI provider is configured (extraction is possible). */
 export function isOcrExtractionConfigured(): boolean {
   const { anthropic, openai } = createOcrClients();
@@ -227,11 +231,22 @@ export async function extractReceiptToOcr(args: {
   if (!clients.anthropic && !clients.openai) return null;
 
   const base64 = args.content.toString("base64");
+  const deadline = new AbortController();
+  const timer = setTimeout(
+    () => deadline.abort(new Error("OCR extraction timed out")),
+    EXTRACT_RECEIPT_TIMEOUT_MS
+  );
   try {
     const outcome = await extractReceipt({
       clients,
       input: { kind: "image", base64, mediaType: args.mimeType },
-      ctx: { companyId: args.companyId ?? null, task: "ocr" },
+      ctx: {
+        companyId: args.companyId ?? null,
+        task: "ocr",
+        resolveRedactNames: loadCompanyRedactNames,
+      },
+      // Overall cap across both providers and their retries so a poll lease is never held for long.
+      signal: deadline.signal,
     });
     return normalizeOcrJson(outcome.data, {
       rawText: args.rawText,
@@ -245,6 +260,8 @@ export async function extractReceiptToOcr(args: {
       "OCR extraction failed"
     );
     return null; // PDF with only an OpenAI key, or all configured providers failed.
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -293,7 +310,12 @@ export async function extractBillDocument(args: {
         mediaType: args.mimeType,
         promptAddendum: BILL_EXTRACTION_ADDENDUM,
       },
-      ctx: { companyId: args.companyId, userId: args.userId ?? null, task: "ocr" },
+      ctx: {
+        companyId: args.companyId,
+        userId: args.userId ?? null,
+        task: "ocr",
+        resolveRedactNames: loadCompanyRedactNames,
+      },
       signal: args.signal,
     });
     return { status: "ok", data: outcome.data, issues: outcome.issues.map((i) => i.code) };

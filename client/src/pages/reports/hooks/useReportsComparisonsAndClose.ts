@@ -29,6 +29,7 @@ import {
 } from "@/lib/reportCatalog";
 import { buildComparisonRows } from "../comparisons/buildComparisonRows";
 import { useMemo } from "react";
+import { activityLogsCapped } from "../model/activityLogCap";
 import type { ReportsDataQueriesState } from "./useReportsDataQueries";
 import type { ReportsDerivedReportsState } from "./useReportsDerivedReports";
 import type { ReportsWorkspaceStateState } from "./useReportsWorkspaceState";
@@ -80,6 +81,7 @@ type UseReportsComparisonsAndCloseDeps = Pick<
   | "consolidatedStatementsLoading"
   | "consolidatedStatementsReport"
   | "corporateTaxEstimate"
+  | "corporateTaxNotAed"
   | "corporateTaxLoading"
   | "costCenterProfitabilityLoading"
   | "dateRange"
@@ -159,6 +161,7 @@ export function useReportsComparisonsAndClose({
   consolidatedStatementsLoading,
   consolidatedStatementsReport,
   corporateTaxEstimate,
+  corporateTaxNotAed,
   corporateTaxLoading,
   costCenterProfitabilityLoading,
   dateRange,
@@ -269,6 +272,7 @@ export function useReportsComparisonsAndClose({
         },
         cashFlowStatement,
         corporateTaxEstimate: { taxPayable: corporateTaxEstimate?.taxPayable },
+        corporateTaxNotAed,
         depreciationScheduleReport: {
           readyToPostCount: depreciationScheduleReport.readyToPostCount,
           reviewCount: depreciationScheduleReport.reviewCount,
@@ -338,6 +342,7 @@ export function useReportsComparisonsAndClose({
       cashFlowForecast?.projections,
       cashFlowStatement,
       corporateTaxEstimate?.taxPayable,
+      corporateTaxNotAed,
       depreciationScheduleReport.readyToPostCount,
       depreciationScheduleReport.reviewCount,
       depreciationScheduleReport.reviewValueAed,
@@ -634,6 +639,7 @@ export function useReportsComparisonsAndClose({
       ? reportDateRange(dateRange.from, dateRange.to)
       : reportText("auditLatest", "Latest 200 activity events");
   const auditTrailLoading = activityLogsLoading;
+  const auditTrailCapped = activityLogsCapped(activityLogs.length);
   const monthEndChecklist = useMemo(
     () => monthEndCloseStatus?.checklist ?? [],
     [monthEndCloseStatus?.checklist]
@@ -760,6 +766,7 @@ export function useReportsComparisonsAndClose({
     auditTrailReport,
     auditTrailPeriodLabel,
     auditTrailLoading,
+    auditTrailCapped,
     monthEndChecklist,
     monthEndCompletedChecks,
     monthEndReviewChecks,

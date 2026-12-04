@@ -341,7 +341,7 @@ interface FigureRow {
   id: string;
   label: string;
   value: number;
-  unit: "AED" | "count";
+  unit: string;
 }
 
 function Answer({ answer }: { answer: AskResponse }) {
@@ -418,8 +418,8 @@ function Answer({ answer }: { answer: AskResponse }) {
                   {f.label}
                 </th>
                 <td className="w-40 whitespace-nowrap py-1.5 text-end tabular-nums text-foreground max-[479px]:w-auto max-[479px]:p-0 max-[479px]:text-start max-[479px]:font-medium">
-                  {f.unit === "AED" ? (
-                    <Money amount={f.value} currency="AED" />
+                  {f.unit !== "count" ? (
+                    <Money amount={f.value} currency={f.unit} />
                   ) : (
                     f.value.toLocaleString(numberLocale)
                   )}

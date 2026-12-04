@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   balanced: true,
   vatThrows: false,
   locale: "en",
+  baseCurrency: "AED",
   // PDF font embedding is CPU-heavy; only the PDF layout test renders real PDFs, the pack
   // tests use a stub so this file does not starve parallel suites under coverage.
   realPdf: false,
@@ -42,6 +43,7 @@ vi.mock("../../server/db", () => ({
           trn_vat_number: state.locale === "ar" ? null : "100000000000003",
           business_address: "Dubai",
           locale: state.locale,
+          base_currency: state.baseCurrency,
         },
       ],
     })),
@@ -95,7 +97,10 @@ vi.mock("../../server/reporting", async (importOriginal) => {
   });
   return {
     ...actual,
-    loadCompany: vi.fn(async () => ({ fiscalYearStartMonth: 1 })),
+    loadCompany: vi.fn(async () => ({
+      fiscalYearStartMonth: 1,
+      baseCurrency: state.baseCurrency,
+    })),
     profitAndLoss: vi.fn(async () => ({
       sections: {
         revenue: section(1000),
@@ -238,6 +243,8 @@ import {
 import { buildReportPdf } from "../../server/services/report-render/pdf";
 import { generalLedger } from "../../server/reporting";
 import { pdfToText } from "./pdf-test-helpers";
+import { reportDeliverySubscriptions } from "../../client/src/lib/reportCatalog";
+import { cadenceKind } from "../../server/services/report-delivery.service";
 import { buildReportWorkbook, guardCell } from "../../server/services/report-render/xlsx";
 import {
   CATALOG_STATEMENT_KIND,
@@ -254,6 +261,7 @@ beforeEach(() => {
   state.balanced = true;
   state.vatThrows = false;
   state.locale = "en";
+  state.baseCurrency = "AED";
   state.realPdf = false;
 });
 
@@ -277,8 +285,12 @@ describe("report-render model helpers", () => {
   it("formats note dates and money through the shared formatters (B12)", () => {
     expect(formatIsoDateAr("2026-11-18")).toBe("18 نوفمبر 2026");
     expect(bilingualDate("2026-11-17")).toEqual({ en: "17 Nov 2026", ar: "17 نوفمبر 2026" });
-    expect(bilingualMoney(381160.85)).toEqual({ en: "AED 381,160.85", ar: "381,160.85 درهم" });
-    expect(bilingualMoney(-3.5).en).toBe("-AED 3.50");
+    expect(bilingualMoney(381160.85, "AED")).toEqual({
+      en: "AED 381,160.85",
+      ar: "381,160.85 درهم",
+    });
+    expect(bilingualMoney(-3.5, "AED").en).toBe("-AED 3.50");
+    expect(bilingualMoney(10, "USD")).toEqual({ en: "USD 10.00", ar: "10.00 USD" });
   });
 
   it("guards spreadsheet cells against formula injection", () => {
@@ -310,6 +322,27 @@ describe("report-render model helpers", () => {
       from: "2026-03-01",
       to: "2026-03-31",
     });
+  });
+
+  it("classifies the cadence with the scheduler's cadenceKind", () => {
+    const monday = new Date("2026-12-07T08:00:00Z");
+    // Weekly-monday wins over "month-end" in the wording: month to date, not last month.
+    expect(deliveryPeriod("Every Monday and at month-end", monday)).toEqual({
+      from: "2026-12-01",
+      to: "2026-12-07",
+    });
+    expect(deliveryPeriod("Month-end close", monday)).toEqual({
+      from: "2026-12-01",
+      to: "2026-12-07",
+    });
+    for (const sub of reportDeliverySubscriptions) {
+      const kind = cadenceKind(sub.cadence);
+      const expected =
+        kind === "monthly" || kind === "tax-deadline"
+          ? { from: "2026-11-01", to: "2026-11-30" }
+          : { from: "2026-12-01", to: "2026-12-07" };
+      expect(deliveryPeriod(sub.cadence, monday), `${sub.id} (${kind})`).toEqual(expected);
+    }
   });
 });
 
@@ -446,6 +479,24 @@ describe("statement builders", { timeout: 30_000 }, () => {
     const provisional = await renderStatement("executive-summary", company, period);
     expect(provisional.notes.map((n) => n.en).join(" ")).toMatch(/provisional/);
   });
+
+  it("T-377: a USD-base company gets a null CT estimate and the AED-needed note", async () => {
+    const aedSummary = await computeExecutiveSummary("c1", period);
+    expect(aedSummary.corporateTaxEstimate).not.toBeNull();
+    state.baseCurrency = "USD";
+    const s = await computeExecutiveSummary("c1", period);
+    expect(s.corporateTaxEstimate).toBeNull();
+    const company = await loadRenderCompany("c1");
+    const r = await renderStatement("executive-summary", company, period);
+    const ctRow = r.tables[0].rows.find((row) =>
+      String(row.cells.item).startsWith("Corporate tax estimate")
+    );
+    expect(ctRow?.cells.value).toBeNull();
+    expect(r.notes.map((n) => n.en)).toContain(
+      "Corporate tax estimates need AED figures; this company's books are in USD."
+    );
+    expect(r.notes.some((n) => /9% above AED 375,000/.test(n.en))).toBe(false);
+  });
 });
 
 // PDF font embedding and zip generation are CPU-heavy under coverage instrumentation.
@@ -485,6 +536,37 @@ describe("PDF, XLSX and packs", { timeout: 60_000 }, () => {
       expect(coverage.getRow(2).getCell(1).value).toBe("'=Bad");
       expect(wb.worksheets[0].views[0]?.rightToLeft ?? false).toBe(locale === "ar");
     }
+  });
+
+  it("localizes the delivery workbook Coverage sheet: report name and data basis", async () => {
+    const coverageCells = async (locale: "en" | "ar") => {
+      state.locale = locale;
+      const pack = await buildDeliveryPack({
+        companyId: "c1",
+        title: "Pack",
+        reportIds: ["profit-loss", "fx-gains-losses"],
+        period,
+      });
+      const file = pack.files.find((f) => f.kind === "xlsx")!;
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(file.content);
+      const sheet = wb.getWorksheet(locale === "ar" ? "التغطية" : "Coverage")!;
+      const rows: string[][] = [];
+      sheet.eachRow((row, n) => {
+        if (n > 1) rows.push([1, 2, 3, 4].map((i) => String(row.getCell(i).value ?? "")));
+      });
+      return rows;
+    };
+    const ar = await coverageCells("ar");
+    const arFx = ar.find((r) => r[0].includes("أرباح وخسائر الصرف"))!;
+    expect(arFx[0]).toBe("أرباح وخسائر الصرف");
+    expect(arFx[2]).toBe("مؤشر تقريبي");
+    expect(ar.find((r) => r[0] === "الأرباح والخسائر")![2]).toBe("دفتر الأستاذ");
+    expect(ar.flat().join("|")).not.toMatch(/snapshot_proxy|FX Gains/);
+    const en = await coverageCells("en");
+    const enFx = en.find((r) => r[0] === "FX Gains and Losses")!;
+    expect(enFx[2]).toBe("Indicator (not ledger)");
+    expect(en.flat().join("|")).not.toContain("snapshot_proxy");
   });
 
   it("builds statement files, a delivery pack and the accountant share zip", async () => {

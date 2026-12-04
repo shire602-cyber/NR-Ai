@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { uaeTrnFieldMessage, validateUaeTrn } from "./uae-trn";
 
 /**
  * Common request-shape validators shared between client and server.
@@ -37,12 +38,18 @@ export const currencyCodeSchema = z
   .regex(/^[A-Z]{3}$/, "Currency must be a 3-letter ISO 4217 code");
 
 // ── UAE TRN (Tax Registration Number) ────────────────────────────
-// FTA-issued TRN is 15 digits. Used by company tax setup, contact records,
-// and the customer-facing registration form.
+// FTA-issued TRN is 15 digits starting with 100 (T-308); spaces, hyphens and Arabic-Indic digits
+// are folded and the stored value is the 15 plain digits. Used by company tax setup, contact
+// records, and the customer-facing registration form.
 export const trnSchema = z
   .string()
   .trim()
-  .regex(/^[0-9]{15}$/, "UAE TRN must be exactly 15 digits");
+  .transform((v, ctx) => {
+    const r = validateUaeTrn(v);
+    if (r.valid) return r.trn as string;
+    ctx.addIssue({ code: "custom", message: uaeTrnFieldMessage(v) });
+    return z.NEVER;
+  });
 
 export const optionalTrnSchema = z
   .string()

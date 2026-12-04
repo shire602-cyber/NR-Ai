@@ -18,6 +18,7 @@
  * client can label it in English and Arabic, and the page it can be checked on. When a topic
  * cannot be answered from the books, a `missing` entry says why and links where to fix it.
  */
+import { baseCurrencyOf } from "../../ledger/currency";
 import { buildGroundedContext, UNCONVERTED_RECEIPT_SQL, type GroundingResult } from "./grounding";
 import type { AgingReport, IsoDate, ProfitAndLoss } from "../../reporting";
 import type { VatComputation, VatCompanyConfig } from "../../tax/vat-engine";
@@ -155,7 +156,8 @@ export interface AssistantFact {
   /** English label for the model (never shown as is). */
   label: string;
   value: number;
-  unit: "AED" | "count";
+  /** An ISO currency code (base currency, or AED for corporate tax) or "count". */
+  unit: string;
   params?: FactParams;
   source: FactSourceKey;
   /** The topic this fact answers; `summary` facts are background for any question. */
@@ -166,6 +168,7 @@ export type MissingKey =
   | "noEntries"
   | "vatNotSetUp"
   | "vatIncomplete"
+  | "ctNotAed"
   | "noOpenInvoices"
   | "noOpenBills"
   | "noBankAccounts"
@@ -176,6 +179,7 @@ export const MISSING_LINKS: Record<MissingKey, string> = {
   noEntries: "/journal",
   vatNotSetUp: "/settings/company",
   vatIncomplete: "/vat-filing",
+  ctNotAed: "/corporate-tax",
   noOpenInvoices: "/invoices",
   noOpenBills: "/bill-pay",
   noBankAccounts: "/bank-accounts",
@@ -348,6 +352,8 @@ export async function buildAssistantFacts(
   const intent = detectIntent(question);
   const grounding = await deps.grounding(companyId, now);
   const fiscalStart = grounding.period.start;
+  // Every base-currency figure carries the company's own currency code (T-426).
+  const baseCurrency = baseCurrencyOf({ baseCurrency: grounding.baseCurrency });
 
   const facts: AssistantFact[] = [];
   const missing: AssistantMissing[] = [];
@@ -367,7 +373,7 @@ export async function buildAssistantFacts(
       key: hit[1],
       label: g.label,
       value: g.value,
-      unit: g.unit,
+      unit: g.unit === "count" ? "count" : baseCurrency,
       params: ytd ? { from: grounding.period.start, to: grounding.period.end } : { date: today },
       source: hit[2],
       topic: "summary",
@@ -382,8 +388,17 @@ export async function buildAssistantFacts(
   const tasks: Array<Promise<void>> = [];
   const guard = (topic: AskTopic, run: () => Promise<void>) =>
     tasks.push(
-      run().catch(() => {
+      run().catch((err: unknown) => {
         if (topic === "vat") miss("vatIncomplete", "The VAT return could not be computed");
+        if (
+          topic === "corporate_tax" &&
+          (err as { code?: string } | null)?.code === "CT_FUNCTIONAL_CURRENCY_NOT_AED"
+        ) {
+          miss(
+            "ctNotAed",
+            "Corporate tax is not available for a company whose base currency is not AED"
+          );
+        }
       })
     );
 
@@ -404,7 +419,7 @@ export async function buildAssistantFacts(
           key: "income",
           label: `Income ${range.from} to ${range.to}`,
           value: pl.totalIncome,
-          unit: "AED",
+          unit: baseCurrency,
           params,
           source: "profitLoss",
           topic: "profit",
@@ -413,7 +428,7 @@ export async function buildAssistantFacts(
           key: "expenses",
           label: `Expenses ${range.from} to ${range.to}`,
           value: pl.totalExpenses,
-          unit: "AED",
+          unit: baseCurrency,
           params,
           source: "profitLoss",
           topic: "profit",
@@ -422,7 +437,7 @@ export async function buildAssistantFacts(
           key: "netProfit",
           label: `Net profit ${range.from} to ${range.to}`,
           value: pl.netProfit,
-          unit: "AED",
+          unit: baseCurrency,
           params,
           source: "profitLoss",
           topic: "profit",
@@ -442,7 +457,7 @@ export async function buildAssistantFacts(
             key: "expenseAccount",
             label: `Expense account ${l.accountCode} ${l.accountName}, ${range.from} to ${range.to}`,
             value: l.amount,
-            unit: "AED",
+            unit: baseCurrency,
             params: {
               name: l.accountName,
               nameAr: l.accountNameAr || l.accountName,
@@ -474,7 +489,7 @@ export async function buildAssistantFacts(
         key: "openInvoicesTotal",
         label: `Open invoices total as of ${today}`,
         value: ar.totals.total,
-        unit: "AED",
+        unit: baseCurrency,
         params: { date: today },
         source: "invoices",
         topic,
@@ -492,7 +507,7 @@ export async function buildAssistantFacts(
         key: "overdueInvoicesTotal",
         label: `Overdue invoices total as of ${today}`,
         value: overdue.reduce((s, d) => s + d.open, 0),
-        unit: "AED",
+        unit: baseCurrency,
         params: { date: today },
         source: "invoices",
         topic,
@@ -516,7 +531,7 @@ export async function buildAssistantFacts(
             key: d.daysPastDue > 0 ? "invoiceOverdue" : "invoiceOpen",
             label: `Invoice ${d.number ?? "(no number)"} to ${d.name}, due ${d.dueDate}, ${d.daysPastDue > 0 ? `${d.daysPastDue} days overdue` : "not yet due"}, open amount`,
             value: d.open,
-            unit: "AED",
+            unit: baseCurrency,
             params: { number: d.number ?? "", name: d.name, due: d.dueDate, days: d.daysPastDue },
             source: "invoices",
             topic,
@@ -533,7 +548,7 @@ export async function buildAssistantFacts(
             key: "customerOwes",
             label: `Customer ${r.name} owes (open invoices)`,
             value: r.total,
-            unit: "AED",
+            unit: baseCurrency,
             params: { name: r.name, overdue: round2(r.total - r.current) },
             source: "invoices",
             topic: "customers",
@@ -555,7 +570,7 @@ export async function buildAssistantFacts(
         key: "openBillsTotal",
         label: `Unpaid bills total as of ${today}`,
         value: ap.totals.total,
-        unit: "AED",
+        unit: baseCurrency,
         params: { date: today },
         source: "bills",
         topic: "bills",
@@ -573,7 +588,7 @@ export async function buildAssistantFacts(
         key: "overdueBillsTotal",
         label: `Overdue bills total as of ${today}`,
         value: overdue.reduce((s, d) => s + d.open, 0),
-        unit: "AED",
+        unit: baseCurrency,
         params: { date: today },
         source: "bills",
         topic: "bills",
@@ -587,7 +602,7 @@ export async function buildAssistantFacts(
           key: d.daysPastDue > 0 ? "billOverdue" : "billOpen",
           label: `Bill ${d.number ?? "(no number)"} from ${d.name}, due ${d.dueDate}, ${d.daysPastDue > 0 ? `${d.daysPastDue} days overdue` : "not yet due"}, open amount`,
           value: d.open,
-          unit: "AED",
+          unit: baseCurrency,
           params: { number: d.number ?? "", name: d.name, due: d.dueDate, days: d.daysPastDue },
           source: "bills",
           topic: "bills",
@@ -632,7 +647,7 @@ export async function buildAssistantFacts(
           key: "vatOutput",
           label: `Output VAT (VAT 201 Box 12), ${when}`,
           value: vat.boxes.box12TotalDueTax,
-          unit: "AED",
+          unit: baseCurrency,
           params,
           source: "vat",
           topic: "vat",
@@ -641,7 +656,7 @@ export async function buildAssistantFacts(
           key: "vatInput",
           label: `Recoverable input VAT (VAT 201 Box 13), ${when}`,
           value: vat.boxes.box13RecoverableTax,
-          unit: "AED",
+          unit: baseCurrency,
           params,
           source: "vat",
           topic: "vat",
@@ -650,7 +665,7 @@ export async function buildAssistantFacts(
           key: vat.boxes.box14PayableTax >= 0 ? "vatNet" : "vatRefund",
           label: `${vat.boxes.box14PayableTax >= 0 ? "Net VAT payable" : "Net VAT refundable"} (VAT 201 Box 14), ${when}, due to the FTA by ${vat.period.dueDate}`,
           value: Math.abs(vat.boxes.box14PayableTax),
-          unit: "AED",
+          unit: baseCurrency,
           params,
           source: "vat",
           topic: "vat",
@@ -676,7 +691,7 @@ export async function buildAssistantFacts(
         key: "cashTotal",
         label: `Cash and bank, total balance as of ${today}`,
         value: accounts.reduce((s, a) => s + a.balance, 0),
-        unit: "AED",
+        unit: baseCurrency,
         params: { date: today },
         source: "bank",
         topic: "cash",
@@ -689,7 +704,7 @@ export async function buildAssistantFacts(
           key: "cashAccount",
           label: `Balance of ${a.accountCode} ${a.accountName} as of ${today}`,
           value: a.balance,
-          unit: "AED",
+          unit: baseCurrency,
           params: { name: a.accountName, nameAr: a.accountName, code: a.accountCode, date: today },
           source: "bank",
           topic: "cash",
@@ -725,7 +740,7 @@ export async function buildAssistantFacts(
             ? "Value of converted receipts not posted yet (all dates; excludes the receipts with no exchange rate)"
             : "Value of receipts not posted yet (all dates)",
         value: Number(totals.rows[0]?.total ?? 0),
-        unit: "AED",
+        unit: baseCurrency,
         source: "receipts",
         topic: "receipts",
       });
@@ -744,7 +759,7 @@ export async function buildAssistantFacts(
           key: "unpostedReceipt",
           label: `Unposted receipt from ${r.merchant ?? "(no merchant)"} dated ${r.date ?? "(no date)"}`,
           value: Number(r.amount),
-          unit: "AED",
+          unit: baseCurrency,
           params: { name: String(r.merchant ?? ""), date: String(r.date ?? "") },
           source: "receipts",
           topic: "receipts",
@@ -755,6 +770,15 @@ export async function buildAssistantFacts(
 
   if (wants("corporate_tax")) {
     guard("corporate_tax", async () => {
+      // Corporate tax is AED-only (T-377/T-406): no CT amount is claimed for another base currency.
+      const { isCtFunctionalCurrencyAed } = await import("../corporate-tax/repository");
+      if (!isCtFunctionalCurrencyAed(baseCurrency)) {
+        miss(
+          "ctNotAed",
+          "Corporate tax is not available for a company whose base currency is not AED"
+        );
+        return;
+      }
       const ct = await deps.ctPreview(companyId, fiscalStart, today);
       const params = { from: fiscalStart, to: today };
       add({
@@ -805,7 +829,7 @@ export async function buildAssistantFacts(
 export function renderFactsBlock(f: AssistantFacts): string {
   const lines = f.facts.map(
     (x) =>
-      `[${x.id}] ${x.label}: ${x.unit === "AED" ? `AED ${x.value.toFixed(2)}` : String(x.value)}`
+      `[${x.id}] ${x.label}: ${x.unit === "count" ? String(x.value) : `${x.unit} ${x.value.toFixed(2)}`}`
   );
   const missing = f.missing.map((m) => `- NOT AVAILABLE: ${m.note}`);
   return [...lines, ...missing].join("\n") || "(no figures available)";

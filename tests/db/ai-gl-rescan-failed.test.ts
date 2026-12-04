@@ -334,6 +334,43 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
     const res = await scan(t);
     expect(provider.calls).toBe(3);
     expect(res.stoppedEarly).toBe(true);
+    // The tripped breaker means the 400s were systemic: no item paid an attempt for them.
+    const rows = await h.sql<any>(
+      `SELECT few_shot_examples_used AS attempts FROM ai_gl_queue WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(rows).toHaveLength(3);
+    for (const r of rows) expect(r.attempts).toBe(0);
+    // Later scans keep failing systemically and still never advance any item's attempts.
+    await scan(t);
+    await scan(t);
+    const after = await h.sql<any>(
+      `SELECT few_shot_examples_used AS attempts FROM ai_gl_queue WHERE company_id = $1`,
+      [t.company.id]
+    );
+    for (const r of after) expect(r.attempts).toBe(0);
+  });
+
+  it("[T-237] free rule matching still runs while the breaker is open", async () => {
+    const { t, gl, bankId, expense } = await setup("AiGlBreakerRules");
+    await h.sql(
+      `INSERT INTO ai_company_rules (company_id, merchant_pattern, account_id, confidence, is_active)
+       VALUES ($1, 't-237 ruled', $2, 0.95, true)`,
+      [t.company.id, expense.id]
+    );
+    for (let i = 0; i < 4; i++) await bankLine(t, `T-237 MODEL ${i}`, bankId, gl.id);
+    const ruled: string[] = [];
+    for (let i = 0; i < 3; i++) ruled.push(await bankLine(t, `T-237 RULED ${i}`, bankId, gl.id));
+    provider.mode = "throw";
+    provider.calls = 0;
+    const res = await scan(t);
+    expect(res.stoppedEarly).toBe(true);
+    expect(provider.calls).toBe(3);
+    expect(res.ruleMatched).toBe(3);
+    for (const id of ruled) {
+      const [row] = await queueFor(id);
+      expect(row.suggested_account_id).toBe(expense.id);
+    }
   });
 
   it("[T-237] a 400 from the provider counts as an attempt", async () => {

@@ -16,7 +16,7 @@
 import { pool } from "../../db";
 import { DomainError } from "../../errors";
 import { createLogger } from "../../config/logger";
-import { resolveFirmContext } from "./scope";
+import { listFirmMemberIds, resolveFirmContext } from "./scope";
 
 const log = createLogger("firm-email-tasks");
 
@@ -118,6 +118,12 @@ export async function createTaskFromIntakeMessage(
       undefined,
       "The sender mapping does not belong to an active firm"
     );
+  }
+  if (
+    opts.assigneeUserId &&
+    !(await listFirmMemberIds(ctx.firmId, ctx.isNr)).includes(opts.assigneeUserId)
+  ) {
+    throw new DomainError("ASSIGNEE_NOT_FOUND", 404);
   }
   const sourceKey = emailTaskSourceKey(message.id);
   const received = uaeDate(new Date(message.received_at));

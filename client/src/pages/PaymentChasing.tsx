@@ -83,7 +83,7 @@ export default function PaymentChasing() {
 
   const sendOne = useMutation({
     mutationFn: (invoiceId: string) =>
-      apiRequest("POST", `/api/chasing/send/${invoiceId}`, { method: "email", language: locale }),
+      apiRequest("POST", `/api/chasing/send/${invoiceId}`, { method: "manual", language: locale }),
     onSuccess: (data: { message: string }) => {
       toast({ title: translateNow("toasts.reminderReady") });
       // The message comes back in the language we asked for.
@@ -101,15 +101,14 @@ export default function PaymentChasing() {
   const bulkSend = useMutation<BulkSendResponse, Error, void>({
     mutationFn: () =>
       apiRequest("POST", `/api/chasing/bulk-send/${companyId}`, {
-        method: "email",
         language: locale,
       }),
     onSuccess: (data) => {
       const failed = data.failed ?? 0;
       toast({
         title: failed > 0 ? t["pages.chasingBulkErrors"] : t["pages.chasingBulkQueued"],
-        description: formatMessage(translateNow("toasts.sentSkippedFailed"), {
-          sent: data.sent,
+        description: formatMessage(translateNow("toasts.queuedSkippedFailed"), {
+          queued: data.queued,
           skipped: data.skipped,
           failed,
         }),

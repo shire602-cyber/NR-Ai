@@ -182,15 +182,22 @@ export async function computeAuditReadiness(
     )
   );
 
-  // 4. Unposted documents: draft invoices, unposted receipts, draft journals.
+  // 4. Unposted documents: draft invoices, unposted receipts, draft journals. Voided and
+  // cancelled documents are out of both the numerator and the denominator (T-278), the same
+  // way the reporting layer treats them (NON_RECEIVABLE_INVOICE_STATUSES in settlement.ts).
+  // A journal voided through the ledger's voidEntry keeps status 'posted' but carries
+  // reversal_kind = 'voided'; that entry and its mirror reversal are excluded too (T-286).
   const docs = await pool.query(
     `SELECT
-       (SELECT COUNT(*) FROM invoices WHERE company_id = $1)::int AS inv_total,
+       (SELECT COUNT(*) FROM invoices WHERE company_id = $1 AND status NOT IN ('void', 'cancelled'))::int AS inv_total,
        (SELECT COUNT(*) FROM invoices WHERE company_id = $1 AND status = 'draft')::int AS inv_draft,
        (SELECT COUNT(*) FROM receipts WHERE company_id = $1)::int AS rec_total,
        (SELECT COUNT(*) FROM receipts WHERE company_id = $1 AND posted = false)::int AS rec_unposted,
-       (SELECT COUNT(*) FROM journal_entries WHERE company_id = $1)::int AS je_total,
-       (SELECT COUNT(*) FROM journal_entries WHERE company_id = $1 AND status = 'draft')::int AS je_draft`,
+       (SELECT COUNT(*) FROM journal_entries je WHERE je.company_id = $1 AND je.status NOT IN ('void', 'cancelled')
+          AND COALESCE(je.reversal_kind, '') <> 'voided'
+          AND NOT EXISTS (SELECT 1 FROM journal_entries o WHERE o.id = je.reversed_entry_id AND o.reversal_kind = 'voided'))::int AS je_total,
+       (SELECT COUNT(*) FROM journal_entries je WHERE je.company_id = $1 AND je.status = 'draft'
+          AND COALESCE(je.reversal_kind, '') <> 'voided')::int AS je_draft`,
     [companyId]
   );
   const d = docs.rows[0] ?? {};

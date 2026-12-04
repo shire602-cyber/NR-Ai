@@ -12,12 +12,17 @@ import { createDefaultAccountsForCompany } from "../defaultChartOfAccounts";
 import { db } from "../db";
 import { eq, and, desc, gte, lte, sql, type SQL } from "drizzle-orm";
 import { activityLogs } from "../../shared/schema";
+import { uaeTrnFieldMessage, validateUaeTrn } from "../../shared/uae-trn";
 import { createSpreadsheetBuffer, parseSpreadsheet } from "../services/spreadsheet.service";
 import { errorMessage } from "../errors";
 import { z } from "zod";
 import { strictBody } from "../http/strict-body";
 import { adminIntegrationStatus } from "../services/admin-integrations";
 import * as googleSheets from "../integrations/googleSheets";
+import {
+  googleSheetsDisabledError,
+  isGoogleSheetsSharedCredentialEnabled,
+} from "../integrations/googleSheetsGate";
 import { parsedBody } from "../http/parsed-body";
 import {
   pricingHistory,
@@ -272,6 +277,7 @@ export function registerAdminRoutes(app: Express): void {
     "/admin/integrations/google-sheets/test",
     strictBody(z.object({}).strict()),
     asyncHandler(async (_req: Request, res: Response) => {
+      if (!isGoogleSheetsSharedCredentialEnabled()) throw googleSheetsDisabledError();
       if (!adminIntegrationStatus().googleSheets.configured) {
         return res.json({ ok: false, code: "not_configured" });
       }
@@ -837,6 +843,17 @@ export function registerAdminRoutes(app: Express): void {
             continue;
           }
 
+          // T-308: a TRN, when given, follows the one company TRN rule (reported per row).
+          let importTrn: string | null = null;
+          if (row.trn && String(row.trn).trim() !== "") {
+            const trnCheck = validateUaeTrn(String(row.trn));
+            if (!trnCheck.valid) {
+              results.errors.push({ row, error: uaeTrnFieldMessage(String(row.trn)) });
+              continue;
+            }
+            importTrn = trnCheck.trn;
+          }
+
           // Check if company already exists
           const existingCompany = await storage.getCompanyByName(row.name.trim());
           if (existingCompany) {
@@ -857,7 +874,7 @@ export function registerAdminRoutes(app: Express): void {
             contactPhone: row.phone || null,
             contactEmail: row.email || null,
             websiteUrl: row.website || null,
-            trnVatNumber: row.trn || null,
+            trnVatNumber: importTrn,
           });
 
           results.success.push({

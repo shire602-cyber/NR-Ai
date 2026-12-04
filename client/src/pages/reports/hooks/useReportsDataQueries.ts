@@ -1,5 +1,6 @@
 // Report periods and every report data query (statements, tax, comparisons, consolidation, documents, payroll, assets, inventory).
 // Stage of the Reports page state; useReportsPage composes the stages in order (R20-09).
+import { isCtNotAedError } from "@/lib/ct-non-aed";
 import {
   ActivityLogReportRow,
   AdvancedPeriodComparisonRow,
@@ -51,6 +52,7 @@ import {
   useServerConsolidatedStatements,
 } from "../groupConsolidationQueries";
 import { useMemo } from "react";
+import { ACTIVITY_LOG_REPORT_CAP } from "../model/activityLogCap";
 import { EMPTY_JOURNAL_ENTRIES, fetchJournalPage, type JournalPage } from "../model/journalPage";
 import { useQuery } from "@tanstack/react-query";
 import type { ReportsWorkspaceStateState } from "./useReportsWorkspaceState";
@@ -235,7 +237,7 @@ export function useReportsDataQueries({
     ...reportQueryOptions,
     enabled: shouldLoadWorkflowData,
   });
-  const { data: corporateTaxEstimate, isLoading: corporateTaxLoading, isError: corporateTaxIsError, refetch: corporateTaxRefetch } =
+  const { data: corporateTaxEstimate, isLoading: corporateTaxLoading, isError: corporateTaxIsError, error: corporateTaxError, refetch: corporateTaxRefetch } =
     useQuery<CorporateTaxEstimateReport>({
       queryKey: [
         "/api/companies",
@@ -253,6 +255,8 @@ export function useReportsDataQueries({
       ...reportQueryOptions,
       enabled: shouldLoadReportData("corporate-tax-estimate"),
     });
+  // T-406: a non-AED base currency is refused by the server; show a notice, not Retry or AED 0.
+  const corporateTaxNotAed = corporateTaxIsError && isCtNotAedError(corporateTaxError);
   const corporateTaxStatus = useMemo(
     () => corporateTaxEstimateStatus(corporateTaxEstimate),
     [corporateTaxEstimate]
@@ -261,6 +265,7 @@ export function useReportsDataQueries({
     data: comparisonPreviousCorporateTaxEstimate,
     isLoading: comparisonPreviousCorporateTaxLoading,
     isError: comparisonPreviousCorporateTaxIsError,
+    error: comparisonPreviousCorporateTaxError,
     refetch: comparisonPreviousCorporateTaxRefetch,
   } = useQuery<CorporateTaxEstimateReport>({
     queryKey: [
@@ -758,7 +763,11 @@ export function useReportsDataQueries({
     ActivityLogReportRow[]
   >({
     queryKey: ["/api/companies", selectedCompanyId, "activity-logs"],
-    queryFn: () => apiRequest("GET", `/api/companies/${selectedCompanyId}/activity-logs?limit=200`),
+    queryFn: () =>
+      apiRequest(
+        "GET",
+        `/api/companies/${selectedCompanyId}/activity-logs?limit=${ACTIVITY_LOG_REPORT_CAP}`
+      ),
     ...reportQueryOptions,
     enabled: shouldLoadReportData("audit-trail"),
   });
@@ -879,7 +888,7 @@ export function useReportsDataQueries({
       costCenterProfitability: costCenterProfitabilityIsError ? { retry: () => void costCenterProfitabilityRefetch() } : null,
       billAgingReport: billAgingIsError ? { retry: () => void billAgingRefetch() } : null,
       fxGainsLosses: fxGainsLossesIsError ? { retry: () => void fxGainsLossesRefetch() } : null,
-      corporateTaxEstimate: corporateTaxIsError ? { retry: () => void corporateTaxRefetch() } : null,
+      corporateTaxEstimate: corporateTaxIsError && !corporateTaxNotAed ? { retry: () => void corporateTaxRefetch() } : null,
       salesProductServiceReport: salesProductServiceIsError ? { retry: () => void salesProductServiceRefetch() } : null,
       overdueReport: overdueIsError ? { retry: () => void overdueRefetch() } : null,
       expenseClaimSummary: expenseClaimSummaryIsError ? { retry: () => void expenseClaimSummaryRefetch() } : null,
@@ -893,7 +902,7 @@ export function useReportsDataQueries({
       comparisonVat: (comparisonCurrentVatIsError || comparisonPreviousVatIsError) ? { retry: () => { if (comparisonCurrentVatIsError) void comparisonCurrentVatRefetch(); if (comparisonPreviousVatIsError) void comparisonPreviousVatRefetch(); } } : null,
       comparisonSalesProductService: (comparisonCurrentSpsIsError || comparisonPreviousSpsIsError) ? { retry: () => { if (comparisonCurrentSpsIsError) void comparisonCurrentSpsRefetch(); if (comparisonPreviousSpsIsError) void comparisonPreviousSpsRefetch(); } } : null,
       comparisonCostCenter: (comparisonCurrentCcIsError || comparisonPreviousCcIsError) ? { retry: () => { if (comparisonCurrentCcIsError) void comparisonCurrentCcRefetch(); if (comparisonPreviousCcIsError) void comparisonPreviousCcRefetch(); } } : null,
-      comparisonCorporateTax: comparisonPreviousCorporateTaxIsError ? { retry: () => void comparisonPreviousCorporateTaxRefetch() } : null,
+      comparisonCorporateTax: comparisonPreviousCorporateTaxIsError && !isCtNotAedError(comparisonPreviousCorporateTaxError) ? { retry: () => void comparisonPreviousCorporateTaxRefetch() } : null,
       consolidatedStatements: consolidatedStatementsIsError ? { retry: () => void consolidatedStatementsRefetch() } : null,
     },
     costCenterProfitability,
@@ -918,6 +927,7 @@ export function useReportsDataQueries({
     vatReturnsLoading,
     corporateTaxEstimate,
     corporateTaxLoading,
+    corporateTaxNotAed,
     corporateTaxStatus,
     comparisonPreviousCorporateTaxEstimate,
     comparisonPreviousCorporateTaxLoading,

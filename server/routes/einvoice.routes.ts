@@ -15,7 +15,11 @@ import type { Permission } from "../../shared/permissions";
 import { scopedGet } from "../tenancy";
 import {
   cashSaleEInvoiceBuyerSchema,
+  eInvoiceTransactionSchema,
+  normalizeEInvoiceTransaction,
+  parseEInvoiceTransaction,
   type CashSaleEInvoiceBuyer,
+  type EInvoiceTransactionBody,
 } from "../../shared/validators/sales-documents";
 import { DomainError } from "../errors";
 import {
@@ -46,6 +50,7 @@ import {
   EINVOICE_NOT_REQUIRED_MESSAGE,
   isB2cCashSale,
   canRemediateCashSaleBuyer,
+  canEditEInvoiceTransaction,
 } from "../services/einvoice/applicability";
 import { loadEInvoiceContext } from "../services/einvoice/context";
 import {
@@ -55,6 +60,8 @@ import {
 } from "../services/einvoice/validate";
 import {
   getArchiveEntry,
+  cancelRefusal,
+  hasProviderId,
   getEInvoiceDocument,
   documentProviderEnvironment,
   listArchive,
@@ -67,7 +74,8 @@ import {
   upsertBuyerEndpoint,
   upsertEInvoiceDocument,
 } from "../services/einvoice/store";
-import { EINVOICE_TIMELINE, einvoicingScope } from "../services/einvoice/scope";
+import { EINVOICE_TIMELINE } from "../services/einvoice/scope";
+import { resolvedEinvoicingScope } from "../services/einvoice/band-resolver";
 import { listCompliancePills } from "../services/einvoice/compliance-pills";
 import { computeEInvoiceReadiness } from "../services/einvoice/readiness";
 import { currentOnboardingEntity, getLegalEntity } from "../services/einvoice/legal-entities";
@@ -320,11 +328,7 @@ async function settingsView(company: Company) {
       einvoicePaymentMeansCode: c.einvoicePaymentMeansCode ?? null,
     },
     scope: {
-      ...einvoicingScope({
-        einvoiceScope: c.einvoiceScope as string | null,
-        einvoiceTurnoverBand: c.einvoiceTurnoverBand as string | null,
-        einvoiceGoLiveDate: c.einvoiceGoLiveDate as string | null,
-      }),
+      ...(await resolvedEinvoicingScope(c)),
       timeline: EINVOICE_TIMELINE,
     },
     asp: {
@@ -778,18 +782,17 @@ export function registerEInvoiceRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { invoice, company } = await loadInvoiceAndCompany(req);
       const { reason } = validated<z.output<typeof cancelBody>>(req);
-      if (invoice.einvoiceStatus === "accepted" || invoice.einvoiceStatus === "cleared") {
-        throw new DomainError(
-          "EINVOICE_CREDIT_NOTE_REQUIRED",
-          409,
-          undefined,
-          "An accepted or cleared e-invoice cannot be cancelled; issue a credit note."
-        );
-      }
       const document = await getEInvoiceDocument(company.id, invoice.id);
+      // T-358: one ordered refusal, before resolving a provider (the ASP may hold the document).
+      const refusal = cancelRefusal(
+        invoice,
+        document,
+        needsLegacySubmissionRecovery(invoice, document)
+      );
+      if (refusal) throw new DomainError(refusal.code, refusal.status, undefined, refusal.message);
       const provider = await activeProvider(
         company.id,
-        invoice.einvoiceProviderMessageId ? (document ?? null) : undefined
+        hasProviderId(invoice.einvoiceProviderMessageId, document) ? (document ?? null) : undefined
       );
       const result = await cancelAndPersist({ invoice, company, provider, reason });
       if (!result.ok) {
@@ -1120,6 +1123,66 @@ export function registerEInvoiceRoutes(app: Express) {
         });
       });
       res.json({ buyerType: body.buyerType, contactId });
+    })
+  );
+
+  app.put(
+    "/api/invoices/:id/einvoice/transaction",
+    authMiddleware,
+    requireCustomer,
+    requireInvoiceEInvoiceAccess("documents.write"),
+    strictBody(eInvoiceTransactionSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { invoice: owned, company } = await loadInvoiceAndCompany(req);
+      await assertScopedCompanyPermission(req.user, company.id, "documents.write");
+      const after = normalizeEInvoiceTransaction(validated<EInvoiceTransactionBody>(req));
+      await db.transaction(async (tx) => {
+        const invoice = await lockEInvoiceInvoice(company.id, owned.id, tx);
+        if (!invoice) throw genericNotFound();
+        const doc = await getEInvoiceDocument(company.id, invoice.id, tx);
+        if (!canEditEInvoiceTransaction(invoice, doc)) {
+          throw new DomainError("EINVOICE_TRANSACTION_CHANGE_UNAVAILABLE", 409);
+        }
+        const before = parseEInvoiceTransaction(invoice.einvoiceTransaction);
+        if (JSON.stringify(before) === JSON.stringify(after)) return;
+        await tx
+          .update(invoices)
+          .set({
+            einvoiceTransaction: after,
+            einvoiceXml: null,
+            einvoiceHash: null,
+            einvoiceStatus: "not_generated",
+          })
+          .where(and(eq(invoices.companyId, company.id), eq(invoices.id, invoice.id)));
+        if (doc) {
+          await upsertEInvoiceDocument(
+            company.id,
+            invoice.id,
+            {
+              xmlHash: null,
+              validation: null,
+              validatedAt: null,
+              deliveryStatus: null,
+              reportingStatus: null,
+              reportBy: null,
+            },
+            tx
+          );
+        }
+        await recordAudit({
+          companyId: company.id,
+          userId: userOf(req),
+          action: "einvoice.transaction_updated",
+          entityType: "invoice",
+          entityId: invoice.id,
+          before,
+          after,
+          req,
+          required: true,
+          tx,
+        });
+      });
+      res.json({ transaction: after });
     })
   );
 

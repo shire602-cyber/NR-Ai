@@ -11,7 +11,7 @@
 // account is missing), A-B3 (credit-note dedup / cap).
 
 import { DomainError } from "../errors";
-import { fromFils } from "../../shared/money";
+import { filsToNumber, fromFils, mulRate, toFils } from "../../shared/money";
 import { UAE_STANDARD_VAT_RATE, type SupplyType } from "../../shared/vat-classification";
 import {
   computeSalesDocument,
@@ -43,6 +43,15 @@ export type ReversalAmounts = {
 };
 
 export type Decision = { ok: true } | { ok: false; status: number; code: string; message: string };
+
+/**
+ * T-472: foreign amount x rate to base currency, exact decimal half-up to whole fils (the
+ * bills' mulRate and settlement's numeric ROUND), never float. Returns major units.
+ */
+export function baseAmountHalfUp(amount: number, rate: number): number {
+  if (!(amount > 0) || !(rate > 0)) return 0;
+  return filsToNumber(mulRate(toFils(amount, { rounding: "halfUp" }), rate));
+}
 
 /** Round to 2 decimals, guarding against binary-float drift. */
 export function round2(n: number): number {
@@ -156,8 +165,8 @@ export function computeRealisedFx(args: {
 }): { arClearedAed: number; cashAed: number; realisedGainLoss: number } {
   const inv = args.invoiceRate > 0 ? args.invoiceRate : 1;
   const pay = args.paymentRate > 0 ? args.paymentRate : inv;
-  const arClearedAed = round2(args.appliedForeign * inv);
-  const cashAed = round2(args.appliedForeign * pay);
+  const arClearedAed = baseAmountHalfUp(args.appliedForeign, inv);
+  const cashAed = baseAmountHalfUp(args.appliedForeign, pay);
   return { arClearedAed, cashAed, realisedGainLoss: round2(cashAed - arClearedAed) };
 }
 
@@ -197,9 +206,12 @@ export function buildPaymentJournalLines(args: {
   const arCreditAed =
     args.receivableCreditAedOverride != null && args.receivableCreditAedOverride > 0
       ? round2(args.receivableCreditAedOverride)
-      : round2(args.appliedToReceivable * invRate);
-  const custCreditAed = round2(args.customerCredit * payRate);
-  const bankDebitAed = round2((args.appliedToReceivable + args.customerCredit) * payRate);
+      : baseAmountHalfUp(args.appliedToReceivable, invRate);
+  const custCreditAed = baseAmountHalfUp(args.customerCredit, payRate);
+  const bankDebitAed = baseAmountHalfUp(
+    round2(args.appliedToReceivable + args.customerCredit),
+    payRate
+  );
   const realisedFx = round2(bankDebitAed - arCreditAed - custCreditAed);
 
   if (custCreditAed > 0 && !args.customerCreditAccountId) {

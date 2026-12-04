@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { DatePicker } from "@/components/ui/date-picker";
 import { parseCalendarDate } from "@/lib/format-date";
 import { useTranslation, translateNow, formatMessage } from "@/lib/i18n";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { addDays } from "date-fns";
 import {
@@ -46,6 +47,7 @@ import { T } from "@/components/layout/T";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiUrl } from "@/lib/api";
+import { failedDownloadMessage } from "@/lib/validation-messages";
 import { Money } from "@/components/ui/money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { resolveSelectedId } from "@/lib/selection";
@@ -177,6 +179,7 @@ export default function VatWorkpaperPanel({
   onVatReturnGenerated,
 }: VatWorkpaperPanelProps) {
   const { t, locale } = useTranslation();
+  const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   // T-176: generating a return from a workpaper is tax.submit work on the server (T-134).
   const { gate, canRead } = useCompanyPermission();
@@ -482,7 +485,7 @@ export default function VatWorkpaperPanel({
         apiUrl(`/api/companies/${companyId}/vat-workpapers/${selectedWorkpaperId}/export`),
         { credentials: "include" }
       );
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
       const blob = await response.blob();
       const disposition = response.headers.get("Content-Disposition") ?? "";
       const filename = disposition.match(/filename="([^"]+)"/)?.[1] ?? "vat-workpaper.xlsx";
@@ -1002,8 +1005,8 @@ export default function VatWorkpaperPanel({
                               number: row.invoiceNumber || "",
                             }).trim()}
                             title={t["components.vatWorkpaperRemoveRow"]}
-                            onClick={() => {
-                              if (window.confirm(t["components.vwRemoveConfirm"])) {
+                            onClick={async () => {
+                              if (await confirm({ description: t["components.vwRemoveConfirm"] })) {
                                 deleteRowMutation.mutate(row.id);
                               }
                             }}
@@ -1063,6 +1066,7 @@ export default function VatWorkpaperPanel({
           </div>
         </div>
       </CardContent>
+      {confirmDialog}
     </Card>
   );
 }

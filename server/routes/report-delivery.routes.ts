@@ -9,7 +9,7 @@ import { createAndEmitNotification } from "../services/socket.service";
 import { strictBody } from "../http/strict-body";
 import { requirePermission } from "../middleware/companyRolePolicy";
 import { requireReportCompanyScope } from "../reporting/http";
-import { isCapabilityLive } from "../../shared/capabilities";
+import { googleSheetsDeliveryAvailable } from "../integrations/googleSheetsGate";
 import { activeProviderName } from "../outbox";
 import {
   buildReportDeliveryHandoffReview,
@@ -58,6 +58,9 @@ const reportDeliverySettingsSchema = z
   .refine((value) => Object.values(value).some((field) => field !== undefined), {
     message: "At least one setting must be provided",
   });
+
+// Retry takes no body; strictBody rejects any stray keys.
+const reportDeliveryRetrySchema = z.object({});
 
 const reportDeliveryRunsQuerySchema = z.object({
   subscriptionId: z.string().trim().min(1).optional(),
@@ -254,6 +257,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.patch(
     "/api/companies/:companyId/report-delivery/preferences/:persona",
     authMiddleware,
+    strictBody(reportDeliveryAutomationPreferenceSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user!.id;
       const { companyId, persona } = req.params;
@@ -282,6 +286,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.patch(
     "/api/companies/:companyId/report-delivery/subscriptions/:subscriptionId/settings",
     authMiddleware,
+    strictBody(reportDeliverySettingsSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user!.id;
       const { companyId, subscriptionId } = req.params;
@@ -297,11 +302,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       }
 
       const body = reportDeliverySettingsSchema.parse(req.body);
-      if (
-        body.channel &&
-        mentionsGoogleSheets(body.channel) &&
-        !isCapabilityLive("google_sheets")
-      ) {
+      if (body.channel && mentionsGoogleSheets(body.channel) && !googleSheetsDeliveryAvailable()) {
         return res.status(422).json({
           code: "GOOGLE_SHEETS_NOT_CONFIGURED",
           message:
@@ -415,6 +416,7 @@ export function registerReportDeliveryRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/report-delivery/runs/:runId/retry",
     authMiddleware,
+    strictBody(reportDeliveryRetrySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user!.id;
       const { companyId, runId } = req.params;
@@ -502,7 +504,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const provider = activeProviderName();
       res.json({
         email: { available: !!provider, provider: provider ?? null },
-        googleSheets: { available: isCapabilityLive("google_sheets") },
+        googleSheets: { available: googleSheetsDeliveryAvailable() },
       });
     })
   );

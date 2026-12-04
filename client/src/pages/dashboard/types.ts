@@ -79,8 +79,10 @@ export interface DashboardStats {
     periodTo: string;
     revenue: number;
     expenses: number;
-    taxableIncome: number;
-    estimatedLiability: number;
+    /** Null when the company's books are not in AED (T-377). */
+    taxableIncome: number | null;
+    estimatedLiability: number | null;
+    estimateUnavailable?: { code: string; baseCurrency: string } | null;
   };
   links: Record<
     | "revenue"

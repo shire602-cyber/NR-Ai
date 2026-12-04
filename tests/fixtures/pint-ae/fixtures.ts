@@ -250,3 +250,28 @@ export const debitNoteFixture: PintAeFixture = {
   expectCategories: ["S"],
   expectTypeCode: "380",
 };
+
+/**
+ * T-465: a supplier invoice with one standard-rated line (5% VAT charged: 40.00) and one
+ * reverse-charge (AE) line (25,000.00, no VAT charged). The document is not wholly reverse charge.
+ */
+export const mixedStandardReverseChargeFixture: PintAeFixture = {
+  name: "mixed standard + reverse charge",
+  invoice: invoice({
+    number: "INV-2027-0007",
+    subtotal: 25800,
+    vatAmount: 40,
+    total: 25840,
+  }),
+  lines: [
+    line("Implementation workshop", 1, 800, 0.05, "standard_rated"),
+    line("Gold bullion 999.9 - 100g bar", 1, 25000, 0, "reverse_charge"),
+  ],
+  customer: uaeBuyer,
+  opts: {
+    issueTime: "12:00:00",
+    lineExtras: [{}, { gtin: "06291234567890", rcmGoodsType: "DL8.48.3.1" }],
+  },
+  expectCategories: ["S", "AE"],
+  expectTypeCode: "380",
+};

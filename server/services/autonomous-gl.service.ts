@@ -6,6 +6,7 @@ import { storage } from "../storage";
 import { getEnv } from "../config/env";
 import { resolveModel } from "./ai/model-router";
 import { createMeteredOpenAI } from "./ai/usage-meter";
+import { loadCompanyRedactNames } from "./ai/redact-names";
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "./ai/data-blocks";
 import { createLogger } from "../config/logger";
 import { assertPeriodNotLocked } from "./period-lock.service";
@@ -13,6 +14,7 @@ import { recordAudit } from "./audit.service";
 import { notificationCopy } from "../../shared/server-copy";
 import { sql } from "drizzle-orm";
 import { deleteDraft, postDraft, postJournal, type LedgerTx } from "../ledger";
+import { controlAccountsAmong } from "../ledger/control-accounts";
 import { AI_QUEUE_STILL_OPEN_SQL } from "./ai-gl-queue-sql";
 import { categorisationReasonCopy, safeCategorisationReason } from "../../shared/server-copy";
 import { DomainError, errorCode, errorMessage, errorStatus } from "../errors";
@@ -36,6 +38,13 @@ export const MAX_CLASSIFY_ATTEMPTS = 3;
 export const MAX_RESCANS_PER_SCAN = 25;
 /** A scan stops after this many provider failures in a row that are not the transaction's fault. */
 export const MAX_CONSECUTIVE_PROVIDER_FAILURES = 3;
+/**
+ * T-294: at most this many model calls per scan (new lines and rescans together), so one company
+ * with a large import cannot run thousands of sequential calls in one request or scheduler tick.
+ * Rule matches make no model call and are not capped. A line left over has no queue row, so the
+ * next scan picks it up; the scan result reports how many were left as `remaining`.
+ */
+export const MAX_NEW_CLASSIFICATIONS_PER_SCAN = 100;
 
 // =============================================
 // Types
@@ -133,6 +142,7 @@ function createOpenAIClient(companyId: string): OpenAI | null {
   return createMeteredOpenAI(createOpenAI(apiKey), {
     companyId,
     task: "categorize",
+    resolveRedactNames: loadCompanyRedactNames,
   }) as unknown as OpenAI;
 }
 
@@ -144,19 +154,26 @@ function createOpenAIClient(companyId: string): OpenAI | null {
  * Scan unreconciled bank transactions and classify them using AI company rules
  * or OpenAI, then store results in the ai_gl_queue.
  */
-export async function scanAndClassifyTransactions(companyId: string): Promise<{
+export async function scanAndClassifyTransactions(
+  companyId: string,
+  options: { maxModelCalls?: number } = {}
+): Promise<{
   scanned: number;
   classified: number;
   ruleMatched: number;
   aiClassified: number;
   /** True when the provider-failure circuit breaker stopped the model calls (T-237). */
   stoppedEarly: boolean;
+  /** Lines the model-call cap or the failed-row rescan cap left for the next scan (T-294). */
+  remaining: number;
 }> {
+  const maxModelCalls = options.maxModelCalls ?? MAX_NEW_CLASSIFICATIONS_PER_SCAN;
   const openai = createOpenAIClient(companyId);
 
   // 1. Find unreconciled bank transactions that are NOT already in ai_gl_queue
   const _unreconciledResult = await pool.query(
-    `SELECT bt.*, q.id AS queue_id, q.few_shot_examples_used AS attempts
+    `SELECT bt.id, bt.company_id, bt.transaction_date, bt.description, bt.amount, bt.reference,
+            q.id AS queue_id, q.few_shot_examples_used AS attempts
      FROM bank_transactions bt
      LEFT JOIN ai_gl_queue q ON q.bank_transaction_id = bt.id AND q.company_id = bt.company_id
      WHERE bt.company_id = $1
@@ -170,13 +187,20 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
              AND q.claimed_at IS NULL
              AND COALESCE(q.few_shot_examples_used, 0) < $2)
        )
-     ORDER BY bt.transaction_date DESC`,
+     ORDER BY bt.transaction_date DESC, bt.id`,
     [companyId, MAX_CLASSIFY_ATTEMPTS]
   );
   const unreconciledTxns: BankTransactionRow[] = _unreconciledResult.rows;
 
   if (unreconciledTxns.length === 0) {
-    return { scanned: 0, classified: 0, ruleMatched: 0, aiClassified: 0 };
+    return {
+      scanned: 0,
+      classified: 0,
+      ruleMatched: 0,
+      aiClassified: 0,
+      remaining: 0,
+      stoppedEarly: false,
+    };
   }
 
   // 2. Load company rules and chart of accounts
@@ -194,19 +218,35 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
      ORDER BY code`,
     [companyId]
   );
-  const accounts: ChartOfAccountRow[] = _accountsResult.rows;
+  // T-467: the posting kernel refuses control accounts (A/R, A/P, VAT, stock, payroll) for source
+  // ai_gl, so they never go into the prompt and a rule or answer naming one is not used.
+  const controlIds = new Set(
+    (
+      await controlAccountsAmong(
+        companyId,
+        _accountsResult.rows.map((a: ChartOfAccountRow) => a.id)
+      )
+    ).map((h) => h.accountId)
+  );
+  const fullChart: ChartOfAccountRow[] = _accountsResult.rows;
+  const accounts: ChartOfAccountRow[] = _accountsResult.rows.filter(
+    (a: ChartOfAccountRow) => !controlIds.has(a.id)
+  );
 
   // 3. Load few-shot examples (previously accepted classifications)
   const _fewShotResult = await pool.query(
-    `SELECT tc.description, tc.amount, a.name_en as account_name, a.code as account_code, tc.suggested_category as category
+    `SELECT tc.description, tc.amount, a.id as account_id, a.name_en as account_name, a.code as account_code, tc.suggested_category as category
      FROM transaction_classifications tc
-     JOIN accounts a ON a.id = tc.user_selected_account_id
+     JOIN accounts a ON a.id = tc.user_selected_account_id AND a.company_id = tc.company_id
      WHERE tc.company_id = $1 AND tc.was_accepted = true
      ORDER BY tc.created_at DESC
-     LIMIT 10`,
+     LIMIT 30`,
     [companyId]
   );
-  const fewShotExamples: FewShotExample[] = _fewShotResult.rows;
+  // A control account is never offered as an accepted example (the model would copy it).
+  const fewShotExamples: FewShotExample[] = _fewShotResult.rows
+    .filter((r: { account_id: string }) => !controlIds.has(r.account_id))
+    .slice(0, 10);
 
   // The model writes its reason in the company language, so Arabic companies read Arabic.
   const companyLocale: string =
@@ -216,12 +256,22 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
   let ruleMatched = 0;
   let aiClassified = 0;
   let rescanned = 0;
+  let modelCalls = 0;
+  let remaining = 0;
   let providerFailures = 0;
   let breakerOpen = false;
+  // 400/422 rejections are held back until the streak is understood: a model answer afterwards
+  // (or a scan end with the breaker closed) makes them item-specific and they count; if the
+  // breaker trips they were systemic (wrong model id, bad request shape) and count for nobody.
+  const heldCounted: Array<{ txn: BankTransactionRow; err: unknown }> = [];
+  const flushHeld = async (count: boolean) => {
+    for (const h of heldCounted.splice(0)) await recordFailure(companyId, h.txn, h.err, count);
+  };
   // Once open, only the model call is skipped; rule matches below still run for later rows.
-  const tripBreaker = () => {
+  const tripBreaker = async () => {
     if (breakerOpen || providerFailures < MAX_CONSECUTIVE_PROVIDER_FAILURES) return;
     breakerOpen = true;
+    await flushHeld(false);
     log.warn({ companyId, providerFailures }, "AI provider failing repeatedly; scan stopped early");
   };
 
@@ -231,6 +281,8 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
     // 3a. Check ai_company_rules for matching merchant/description pattern
     let matchedRule: AICompanyRule | null = null;
     for (const rule of rules) {
+      // A rule pointing at a control account is skipped so a later valid rule can still match.
+      if (controlIds.has(rule.account_id)) continue;
       if (rule.merchant_pattern) {
         const pattern = rule.merchant_pattern.toLowerCase();
         if (descLower.includes(pattern)) {
@@ -301,7 +353,18 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
     if (breakerOpen) continue;
 
     // Retry a bounded number of failed rows per scan (the rest wait for the next one).
-    if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) continue;
+    if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) {
+      remaining++;
+      continue;
+    }
+
+    // T-294: past the cap the line gets no queue row (or keeps its failed one) and waits for the
+    // next scan; rule matches above keep running, so they are never starved.
+    if (modelCalls >= maxModelCalls) {
+      remaining++;
+      continue;
+    }
+    modelCalls++;
 
     try {
       const result = await classifyWithOpenAI(
@@ -309,7 +372,9 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
         txn,
         accounts,
         fewShotExamples,
-        companyLocale
+        companyLocale,
+        fullChart,
+        controlIds
       );
 
       const stored = await saveSuggestion(companyId, txn, {
@@ -320,11 +385,16 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
         fewShotUsed: fewShotExamples.length,
       });
 
+      // A model answer: the provider works, so held 400/422 rejections were about their rows.
       providerFailures = 0;
+      await flushHeld(true);
       if (stored) aiClassified++;
     } catch (err: unknown) {
       // Over the monthly AI cap: stop the scan and surface 429 instead of queueing every row blank.
       if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;
+      // T-418: privacy masking is down, so no model call can be made for any line: stop the scan
+      // (every row keeps its state and is tried again next scan) instead of burning attempts.
+      if (errorCode(err) === "AI_REDACTION_UNAVAILABLE") throw err;
       log.error({ err, txnId: txn.id }, "Failed to classify transaction with OpenAI");
 
       // Only a real model outcome (unparseable or malformed output) uses up an attempt. Provider
@@ -334,58 +404,24 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
       const counted = isCountedFailure(err);
       // Circuit breaker: consecutive provider failures (not the row's fault) end the scan, so an
       // outage or a revoked key cannot cost one model call per backlog row.
-      // Only a real model answer (parseable-or-not output) resets the streak: a 400/422 counts as
-      // an attempt for the row but, like a 404 from a wrong model id, says the provider is
-      // refusing our requests, so it still adds to the streak.
-      providerFailures =
-        err instanceof SyntaxError || err instanceof TypeError ? 0 : providerFailures + 1;
-      if (txn.queue_id) {
-        if (counted) {
-          // Count and reason in one statement (CASE on the new count), so concurrent scans can
-          // never leave the last count with a "will be retried" reason.
-          await pool.query(
-            `UPDATE ai_gl_queue
-                SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1,
-                    ai_reason = CASE WHEN COALESCE(few_shot_examples_used, 0) + 1 >= $4
-                                     THEN $5 ELSE $1 END
-              WHERE id = $2 AND company_id = $3
-                AND status = 'pending_review'
-                AND suggested_account_id IS NULL
-                AND journal_entry_id IS NULL
-                AND claimed_at IS NULL`,
-            [
-              categorisationReasonCopy("categorise.operator.error").text,
-              txn.queue_id,
-              companyId,
-              MAX_CLASSIFY_ATTEMPTS,
-              categorisationReasonCopy("categorise.operator.maxAttemptsReached").text,
-            ]
-          );
-        }
-        tripBreaker();
-        continue;
+      // Only a real model answer (parseable-or-not output) resets the streak: a 400/422 says the
+      // provider is refusing our requests, like a 404 from a wrong model id, so it adds to it.
+      const modelAnswered = err instanceof SyntaxError || err instanceof TypeError;
+      providerFailures = modelAnswered ? 0 : providerFailures + 1;
+      if (counted && !modelAnswered) {
+        // A 400/422 may be systemic: hold it until a model answer or the scan end shows it was
+        // about this row, so a tripped breaker never burns an attempt for every queued item.
+        heldCounted.push({ txn, err });
+      } else {
+        await recordFailure(companyId, txn, err, counted);
+        if (modelAnswered) await flushHeld(true);
       }
-      // Store with zero confidence on error; the reason never carries the provider's error text.
-      await pool.query(
-        `INSERT INTO ai_gl_queue
-         (company_id, bank_transaction_id, description, amount, transaction_date,
-          ai_confidence, ai_reason, few_shot_examples_used, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [
-          companyId,
-          txn.id,
-          txn.description,
-          Math.abs(txn.amount),
-          txn.transaction_date,
-          0,
-          failureReason(counted ? 1 : 0, err),
-          counted ? 1 : 0,
-          "pending_review",
-        ]
-      );
-      tripBreaker();
+      await tripBreaker();
     }
   }
+
+  // The scan ended with the breaker closed: held rejections were item-specific after all.
+  await flushHeld(!breakerOpen);
 
   return {
     scanned: unreconciledTxns.length,
@@ -393,7 +429,61 @@ export async function scanAndClassifyTransactions(companyId: string): Promise<{
     ruleMatched,
     aiClassified,
     stoppedEarly: breakerOpen,
+    remaining,
   };
+}
+
+/**
+ * Store one failed classification. A queue row gets its count and reason in one statement (CASE on
+ * the new count), so concurrent scans can never leave the last count with a "will be retried"
+ * reason; a line with no row gets a zero-confidence row. `counted` false leaves attempts alone.
+ * The reason is a fixed code, never the provider's text (that went to the logger).
+ */
+async function recordFailure(
+  companyId: string,
+  txn: BankTransactionRow,
+  err: unknown,
+  counted: boolean
+): Promise<void> {
+  if (txn.queue_id) {
+    if (!counted) return;
+    await pool.query(
+      `UPDATE ai_gl_queue
+          SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1,
+              ai_reason = CASE WHEN COALESCE(few_shot_examples_used, 0) + 1 >= $4
+                               THEN $5 ELSE $1 END
+        WHERE id = $2 AND company_id = $3
+          AND status = 'pending_review'
+          AND suggested_account_id IS NULL
+          AND journal_entry_id IS NULL
+          AND claimed_at IS NULL`,
+      [
+        categorisationReasonCopy("categorise.operator.error").text,
+        txn.queue_id,
+        companyId,
+        MAX_CLASSIFY_ATTEMPTS,
+        categorisationReasonCopy("categorise.operator.maxAttemptsReached").text,
+      ]
+    );
+    return;
+  }
+  await pool.query(
+    `INSERT INTO ai_gl_queue
+     (company_id, bank_transaction_id, description, amount, transaction_date,
+      ai_confidence, ai_reason, few_shot_examples_used, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [
+      companyId,
+      txn.id,
+      txn.description,
+      Math.abs(txn.amount),
+      txn.transaction_date,
+      0,
+      failureReason(counted ? 1 : 0, err),
+      counted ? 1 : 0,
+      "pending_review",
+    ]
+  );
 }
 
 /**
@@ -492,7 +582,9 @@ async function classifyWithOpenAI(
   txn: BankTransactionRow,
   accounts: ChartOfAccountRow[],
   fewShotExamples: FewShotExample[],
-  locale = "en"
+  locale = "en",
+  fullChart: ChartOfAccountRow[] = accounts,
+  controlIds: ReadonlySet<string> = new Set()
 ): Promise<AICategorizationResult> {
   const AI_MODEL = resolveModel("categorize");
 
@@ -516,7 +608,7 @@ async function classifyWithOpenAI(
     fewShotBlock = `\n\nHere are previously accepted categorizations for this company:\n${examples}`;
   }
 
-  const systemPrompt = `You are an expert UAE accountant working with the Muhasib.ai platform. Categorize this bank transaction into the most appropriate account from the company's Chart of Accounts.
+  const systemPrompt = `You are an expert UAE accountant working with the Ticked platform. Categorize this bank transaction into the most appropriate account from the company's Chart of Accounts.
 
 CHART OF ACCOUNTS:
 ${accountList}
@@ -561,6 +653,43 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
   // Validate the accountId exists in the chart of accounts
   const matchedAccount = accounts.find((a) => a.id === parsed.accountId);
   if (!matchedAccount) {
+    // T-467: an answer naming a control account (by id, code or exact name) is not remapped by the
+    // fuzzy fallback below; it is stored with no account and low confidence.
+    const wantExact = String(parsed.accountName || "")
+      .toLowerCase()
+      .trim();
+    const namedControl = fullChart.find(
+      (a) =>
+        controlIds.has(a.id) &&
+        (a.id === parsed.accountId ||
+          (parsed.accountCode != null && String(a.code) === String(parsed.accountCode)) ||
+          (wantExact !== "" && a.name_en.toLowerCase() === wantExact))
+    );
+    // The fuzzy fallback below only sees the filtered chart; also run it over the full chart so a
+    // partial control-account name ("Inventory Contr") is dropped, not remapped to a neighbour.
+    const fuzzyWant = String(parsed.accountName || "")
+      .toLowerCase()
+      .trim();
+    const fuzzyControl =
+      fuzzyWant !== "" && !accounts.some((a) => a.name_en.toLowerCase() === fuzzyWant)
+        ? fullChart.find(
+            (a) =>
+              controlIds.has(a.id) &&
+              (a.name_en.toLowerCase().includes(fuzzyWant) ||
+                fuzzyWant.includes(a.name_en.toLowerCase()))
+          )
+        : undefined;
+    const controlHitAccount = namedControl ?? fuzzyControl;
+    if (controlHitAccount) {
+      log.warn({ txnId: txn.id }, "AI named a control account; suggestion dropped");
+      return {
+        accountId: null,
+        accountName: parsed.accountName || controlHitAccount.name_en,
+        category: parsed.category || "expense",
+        confidence: Math.max(0, Math.min(0.3, Number(parsed.confidence) || 0)),
+        reason: parsed.reason || "AI categorization",
+      };
+    }
     // Try matching by name or code as fallback
     const wantName = (parsed.accountName || "").toLowerCase().trim();
     const byName =
@@ -600,6 +729,9 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
   };
 }
 
+// Stored as plain English; shown unlocalised (it is not a categorise.* copy template).
+const DEMOTED_REASON = "Suggested account is a control account; review manually";
+
 /**
  * Create draft journal entries for high-confidence items from the queue.
  * Creates DRAFT journal entries for items where ai_confidence >= 0.85 and status = 'pending_review'.
@@ -611,9 +743,11 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
   errors: string[];
 }> {
   const _highConfResult = await pool.query(
-    `SELECT q.*, bt.bank_account_id
+    `SELECT q.*, bt.bank_account_id,
+            COALESCE(ba.gl_account_id, bt.bank_account_id) AS line_bank_gl_account_id
      FROM ai_gl_queue q
-     LEFT JOIN bank_transactions bt ON bt.id = q.bank_transaction_id
+     LEFT JOIN bank_transactions bt ON bt.id = q.bank_transaction_id AND bt.company_id = q.company_id
+     LEFT JOIN bank_accounts ba ON ba.id = bt.bank_statement_account_id AND ba.company_id = q.company_id
      WHERE q.company_id = $1
        AND q.ai_confidence >= 0.85
        AND q.status = 'pending_review'
@@ -622,7 +756,34 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
      ORDER BY q.transaction_date`,
     [companyId]
   );
-  const highConfItems: AIGLQueueItem[] = _highConfResult.rows;
+  const candidates: (AIGLQueueItem & { line_bank_gl_account_id?: string | null })[] =
+    _highConfResult.rows;
+
+  // T-467: the kernel refuses control accounts and the line's own bank account for ai_gl. Demote
+  // such rows (this also cleans rows queued before the fix) instead of claiming them to fail.
+  const controlHit = new Set(
+    (
+      await controlAccountsAmong(
+        companyId,
+        candidates.map((c) => c.suggested_account_id as string)
+      )
+    ).map((h) => h.accountId)
+  );
+  const highConfItems: AIGLQueueItem[] = [];
+  for (const c of candidates) {
+    if (
+      controlHit.has(c.suggested_account_id as string) ||
+      (c.line_bank_gl_account_id && c.line_bank_gl_account_id === c.suggested_account_id)
+    ) {
+      await pool.query(
+        `UPDATE ai_gl_queue SET suggested_account_id = NULL, ai_confidence = 0.3, ai_reason = $3
+          WHERE id = $1 AND company_id = $2 AND status = 'pending_review'`,
+        [c.id, companyId, DEMOTED_REASON]
+      );
+      continue;
+    }
+    highConfItems.push(c);
+  }
 
   let posted = 0;
   const errors: string[] = [];
@@ -1566,7 +1727,10 @@ export async function getAIGLStats(companyId: string): Promise<{
  */
 export async function scanAndClassifyAllCompanies(): Promise<void> {
   const { rows: companies } = await pool.query(
-    `SELECT DISTINCT company_id FROM bank_transactions WHERE is_reconciled = false`
+    `SELECT DISTINCT bt.company_id
+       FROM bank_transactions bt
+       JOIN companies c ON c.id = bt.company_id
+      WHERE bt.is_reconciled = false AND c.deleted_at IS NULL`
   );
   const companyIds: string[] = companies.map((r) => r.company_id);
   const { runForCompany } = await import("../platform/company-automations");

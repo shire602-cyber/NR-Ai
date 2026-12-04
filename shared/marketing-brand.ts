@@ -1,6 +1,6 @@
 import { PRODUCT_NAME } from "./product-brand";
 
-const domain = "muhasib.ai";
+const domain = "ticked.ae";
 
 export const MARKETING_BRAND = {
   name: { en: PRODUCT_NAME, ar: PRODUCT_NAME },

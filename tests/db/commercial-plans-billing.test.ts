@@ -381,8 +381,8 @@ describe("W5-B billing", () => {
       [t.company.id]
     );
     expect(mail.map((m) => m.subject)).toEqual([
-      "Payment failed for your Muhasib.ai subscription",
-      "Second notice: your Muhasib.ai payment is still outstanding",
+      "Payment failed for your Ticked subscription",
+      "Second notice: your Ticked payment is still outstanding",
     ]);
   });
 

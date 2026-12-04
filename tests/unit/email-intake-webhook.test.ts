@@ -48,9 +48,7 @@ describe("parseInboundEmail", () => {
       subject: "January invoices",
       timestamp: "2026-01-31T10:00:00Z",
       dkim: { pass: true },
-      attachments: [
-        { filename: "inv-1.pdf", contentType: "application/pdf", content: "QkFTRTY0" },
-      ],
+      attachments: [{ filename: "inv-1.pdf", contentType: "application/pdf", content: "QkFTRTY0" }],
     });
     expect(out).toHaveLength(1);
     const m = out[0];
@@ -89,6 +87,39 @@ describe("parseInboundEmail", () => {
     });
     expect(out[0].attachments).toHaveLength(1);
     expect(out[0].attachments[0].filename).toBe("ok.pdf");
+  });
+
+  it("[T-293] derives a stable id for an id-less payload (same payload, same id)", () => {
+    const payload = {
+      from: "a@b.com",
+      subject: "S",
+      timestamp: "2026-01-31T10:00:00Z",
+      attachments: [{ filename: "x.pdf", content: "QQ==" }],
+    };
+    const a = parseInboundEmail(payload)[0].providerMessageId;
+    const b = parseInboundEmail(payload)[0].providerMessageId;
+    expect(a).toBe(b);
+    expect(a.length).toBeGreaterThan(20);
+    // a different attachment, subject or timestamp is a different message
+    const withOther = parseInboundEmail({ ...payload, attachments: [{ content: "Qg==" }] });
+    expect(withOther[0].providerMessageId).not.toBe(a);
+    expect(parseInboundEmail({ ...payload, subject: "T" })[0].providerMessageId).not.toBe(a);
+    expect(
+      parseInboundEmail({ ...payload, timestamp: "2026-02-01T00:00:00Z" })[0].providerMessageId
+    ).not.toBe(a);
+    // a supplied id still wins
+    expect(parseInboundEmail({ ...payload, messageId: "keep-me" })[0].providerMessageId).toBe(
+      "keep-me"
+    );
+  });
+
+  it("[T-293] without a timestamp the body text separates distinct emails", () => {
+    const base = { from: "a@b.com", subject: "S", attachments: [{ content: "QQ==" }] };
+    const id = (extra: object) => parseInboundEmail({ ...base, ...extra })[0].providerMessageId;
+    expect(id({ text: "one" })).toBe(id({ text: "one" }));
+    expect(id({ text: "one" })).not.toBe(id({ text: "two" }));
+    // no timestamp and no body: nothing to tell two emails apart, so the id is random
+    expect(id({})).not.toBe(id({}));
   });
 
   it("returns [] for a payload with no sender", () => {

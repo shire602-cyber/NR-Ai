@@ -10,6 +10,7 @@ import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 import { formatDateTime } from "@/lib/format-date";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { scanToastText } from "./model";
 
 /** One automation as GET /api/companies/:id/automations returns it (company-automations.ts). */
 export interface AutomationRow {
@@ -94,12 +95,10 @@ export default function AutomationsPanel() {
 
   const categorise = useMutation({
     mutationFn: () => apiRequest("POST", `/api/companies/${companyId}/ai-gl/scan`),
-    onSuccess: (data: { scan?: { classified?: number } }) => {
+    onSuccess: (data: { scan?: { classified?: number; remaining?: number } }) => {
       toast({
         title: translateNow("toasts.scanComplete2"),
-        description: formatMessage(translateNow("assistant.scanResult"), {
-          count: data?.scan?.classified ?? 0,
-        }),
+        description: scanToastText(data?.scan, translateNow, formatMessage),
       });
       void queryClient.invalidateQueries({ queryKey: ["/api/companies", companyId, "ai-gl"] });
     },
@@ -225,6 +224,12 @@ export default function AutomationsPanel() {
                     <div className="sm:col-span-2">
                       <dt className="sr-only">{t["assistant.automationLastResult"]}</dt>
                       <dd className="text-danger">{t["assistant.automationFailedHint"]}</dd>
+                      <dd
+                        className="mt-1 break-words text-xs text-muted-foreground"
+                        data-testid={`automation-last-error-${row.key}`}
+                      >
+                        {row.lastError}
+                      </dd>
                     </div>
                   ) : null}
                 </dl>

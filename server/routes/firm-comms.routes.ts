@@ -5,11 +5,12 @@ import type { Express } from "express";
 import { z } from "zod";
 
 import { db } from "../db";
-import { eq, and, desc, inArray, gte, lte, sql } from "drizzle-orm";
+import { eq, and, desc, inArray, gte, lte, like, sql } from "drizzle-orm";
 import {
   clientCommunications,
   communicationTemplates,
   companies,
+  emailOutbox,
   invoices,
   vatReturns,
 } from "../../shared/schema";
@@ -18,19 +19,23 @@ import { denyClientAccess } from "./firm/shared";
 import { requireFirmRole, getAccessibleCompanyIds } from "../middleware/rbac";
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
-import { sendEmail, renderTemplate } from "../services/email.service";
+import { deliverOutboxMessage } from "../outbox";
+import { sendEmail, renderTemplate, type SendEmailResult } from "../services/email.service";
 import { createAndEmitNotification } from "../services/socket.service";
-import { notificationCopy } from "../../shared/server-copy";
+import { notificationCopy, vatReminderEmailCopy } from "../../shared/server-copy";
 import { recordAudit } from "../services/audit.service";
 import { calendarDateKey } from "../../shared/uae-date";
 import { zUuid } from "../../shared/validators/primitives";
+import { firmSendEmailBody } from "../../shared/validators/firm-comms";
+import { strictBody } from "../http/strict-body";
+import { createHash } from "node:crypto";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 
 /** "30 September 2026": the calendar day of a business date in any server TZ (N1). */
-function longCalendarDate(value: Date | string): string {
+function longCalendarDate(value: Date | string, locale = "en-AE"): string {
   const key = calendarDateKey(value);
   if (!key) return "";
-  return new Date(`${key}T00:00:00Z`).toLocaleDateString("en-AE", {
+  return new Date(`${key}T00:00:00Z`).toLocaleDateString(locale, {
     year: "numeric",
     month: "long",
     day: "numeric",
@@ -40,23 +45,17 @@ function longCalendarDate(value: Date | string): string {
 
 const logger = createLogger("firm-comms-routes");
 
-// ─── Schemas ──────────────────────────────────────────────────────────────────
+/** Thrown inside the send transaction when the outbox row could not be stored. */
+class EnqueueFailedError extends Error {
+  constructor(readonly result: SendEmailResult) {
+    super("enqueue_failed");
+  }
+}
 
-const sendEmailSchema = z
-  .object({
-    companyId: z.string().guid(),
-    recipientEmail: z.string().email(),
-    subject: z.string().min(1).optional(),
-    body: z.string().min(1).optional(),
-    templateType: z
-      .enum(["vat_reminder", "invoice", "document_request", "payment_confirmation", "custom"])
-      .optional(),
-    templateId: z.string().guid().optional(),
-    invoiceId: z.string().guid().optional(),
-  })
-  .refine((d) => (d.subject && d.body) || d.templateId, {
-    message: "Provide subject+body or a templateId",
-  });
+/** Outbox statuses for mail that has not gone out yet. */
+const UNSENT_OUTBOX_STATUSES = ["queued", "sending", "retrying", "blocked_no_provider"] as const;
+
+// ─── Schemas ──────────────────────────────────────────────────────────────────
 
 const sendWhatsAppSchema = z.object({
   companyId: z.string().guid(),
@@ -90,6 +89,11 @@ const bulkRemindSchema = z.object({
 });
 
 // ─── Route registration ───────────────────────────────────────────────────────
+
+/** Escape LIKE wildcards so an id is matched literally. */
+function escapeLike(v: string): string {
+  return v.replace(/[%_\\]/g, (c) => "\\" + c);
+}
 
 export function registerFirmCommsRoutes(app: Express): void {
   const router = Router();
@@ -203,9 +207,10 @@ export function registerFirmCommsRoutes(app: Express): void {
   // ─── POST /api/firm/comms/send-email ──────────────────────────────────────
   router.post(
     "/firm/comms/send-email",
+    strictBody(firmSendEmailBody, { allowServerOwned: ["companyId"] }),
     asyncHandler(async (req: Request, res: Response) => {
       const { id: userId, firmRole } = req.user!;
-      const validated = sendEmailSchema.parse(req.body);
+      const validated = firmSendEmailBody.parse(req.body);
 
       const accessibleIds = await getAccessibleCompanyIds(
         userId,
@@ -213,7 +218,7 @@ export function registerFirmCommsRoutes(app: Express): void {
         req.user?.isAdmin === true
       );
       if (accessibleIds !== null && !accessibleIds.includes(validated.companyId)) {
-        return res.status(403).json({ message: "Access denied to this client" });
+        return denyClientAccess(res, validated.companyId);
       }
 
       const [company] = await db
@@ -237,7 +242,7 @@ export function registerFirmCommsRoutes(app: Express): void {
           .where(eq(communicationTemplates.id, validated.templateId))
           .limit(1);
 
-        if (!tmpl) {
+        if (!tmpl || tmpl.channel !== "email" || !tmpl.isActive) {
           return res.status(404).json({ message: "Template not found" });
         }
 
@@ -279,49 +284,213 @@ export function registerFirmCommsRoutes(app: Express): void {
         return res.status(400).json({ message: "Could not resolve subject or body from template" });
       }
 
-      const result = await sendEmail(validated.recipientEmail, subject, body, {
-        fromName: company.name,
-      });
-
-      const [comm] = await db
-        .insert(clientCommunications)
-        .values({
-          companyId: validated.companyId,
-          userId,
-          channel: "email",
-          direction: "outbound",
-          recipientEmail: validated.recipientEmail,
-          subject,
-          body,
-          status: result.sent ? "sent" : "failed",
-          templateType: validated.templateType ?? "custom",
-          sentAt: new Date(),
-          ...(validated.templateId || validated.invoiceId
+      // Dedupe: (1) mail for the same company, recipient, subject and body that the outbox still
+      // holds unsent is returned as the duplicate, whatever the minute; (2) the minute bucket in
+      // the key only guards a double-click on mail that already went out. Neither stops a
+      // deliberate later resend of mail that was delivered or has dead-lettered.
+      const recipient = validated.recipientEmail.trim().toLowerCase();
+      const contentHash = createHash("sha256")
+        .update(JSON.stringify([validated.companyId, recipient, subject, body]))
+        .digest("hex");
+      const keyPrefix = `firm-email:${contentHash}:`;
+      const idempotencyKey = `${keyPrefix}${Math.floor(Date.now() / 60_000)}`;
+      // A transaction-scoped advisory lock on (company, content hash) serialises concurrent
+      // sends of the same content: the minute bucket in the idempotency key can differ across a
+      // minute boundary, so the lookup and the outbox insert must not interleave. The lock is
+      // released at COMMIT, after the outbox row and the log row are visible.
+      const logMetadata = (r: SendEmailResult) =>
+        JSON.stringify({
+          templateId: validated.templateId,
+          invoiceId: validated.invoiceId,
+          provider: r.provider,
+          outboxId: r.id,
+        });
+      type SendOutcome = {
+        comm: typeof clientCommunications.$inferSelect | null;
+        result: SendEmailResult;
+        heldByOutbox: boolean;
+        logStatus: string;
+      };
+      let outcome: SendOutcome;
+      try {
+        outcome = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`SELECT pg_advisory_xact_lock(hashtextextended(${`firm-email:${validated.companyId}:${contentHash}`}, 0))`
+          );
+          const [unsent] = await tx
+            .select({
+              id: emailOutbox.id,
+              status: emailOutbox.status,
+              provider: emailOutbox.provider,
+            })
+            .from(emailOutbox)
+            .where(
+              and(
+                eq(emailOutbox.companyId, validated.companyId),
+                like(emailOutbox.idempotencyKey, `${keyPrefix}%`),
+                inArray(emailOutbox.status, [...UNSENT_OUTBOX_STATUSES])
+              )
+            )
+            .limit(1);
+          const result: SendEmailResult = unsent
             ? {
-                metadata: JSON.stringify({
-                  templateId: validated.templateId,
-                  invoiceId: validated.invoiceId,
-                  provider: result.provider,
-                }),
+                sent: false,
+                queued: true,
+                id: unsent.id,
+                status: unsent.status as SendEmailResult["status"],
+                provider: unsent.provider ?? undefined,
+                duplicate: true,
               }
-            : {}),
-        })
-        .returning();
+            : await sendEmail(validated.recipientEmail, subject, body, {
+                fromName: company.name,
+                companyId: validated.companyId,
+                category: "firm_communication",
+                idempotencyKey,
+                // Enqueue under the lock; the delivery attempt runs after COMMIT (below).
+                deliverNow: false,
+                executor: tx as unknown as typeof db,
+              });
+          // sendEmail swallows an enqueue error, but a SQL error inside this transaction has
+          // already aborted it: roll back (releasing the lock) and log the failure outside it.
+          if (!unsent && result.status === "not_queued") throw new EnqueueFailedError(result);
+          // Mail the outbox still holds (no provider yet, or retrying) is queued, not failed.
+          const heldByOutbox =
+            !result.sent &&
+            result.queued &&
+            (UNSENT_OUTBOX_STATUSES as readonly string[]).includes(result.status);
+          const logStatus = result.sent ? "sent" : heldByOutbox ? "queued" : "failed";
 
-      createAndEmitNotification({
-        userId,
-        companyId: validated.companyId,
-        type: "communication",
-        ...notificationCopy(
-          "notification.emailSentToClient.title",
-          "notification.emailSentToClient.message",
-          { subject: validated.subject, recipient: validated.recipientEmail }
-        ),
-        priority: "normal",
-        relatedEntityType: "communication",
-        relatedEntityId: comm.id,
-        actionUrl: "/firm/comms",
-      }).catch(() => {});
+          if (result.duplicate) {
+            // Make sure the duplicate has a log row (the first request may have died before its insert).
+            const [existingComm] = await tx
+              .select({ id: clientCommunications.id })
+              .from(clientCommunications)
+              .where(
+                and(
+                  eq(clientCommunications.companyId, validated.companyId),
+                  eq(clientCommunications.channel, "email"),
+                  sql`${clientCommunications.metadata} LIKE ${`%"outboxId":"${escapeLike(result.id ?? "")}"%`}`
+                )
+              )
+              .limit(1);
+            if (!existingComm && result.id) {
+              await tx.insert(clientCommunications).values({
+                companyId: validated.companyId,
+                userId,
+                channel: "email",
+                direction: "outbound",
+                recipientEmail: validated.recipientEmail,
+                subject,
+                body,
+                status: logStatus,
+                templateType: validated.templateType ?? "custom",
+                metadata: JSON.stringify({ outboxId: result.id, provider: result.provider }),
+              });
+            }
+            return { comm: null, result, heldByOutbox, logStatus };
+          }
+
+          const [comm] = await tx
+            .insert(clientCommunications)
+            .values({
+              companyId: validated.companyId,
+              userId,
+              channel: "email",
+              direction: "outbound",
+              recipientEmail: validated.recipientEmail,
+              subject,
+              body,
+              status: logStatus,
+              templateType: validated.templateType ?? "custom",
+              metadata: JSON.stringify({
+                templateId: validated.templateId,
+                invoiceId: validated.invoiceId,
+                provider: result.provider,
+                outboxId: result.id,
+              }),
+            })
+            .returning();
+          return { comm, result, heldByOutbox, logStatus };
+        });
+      } catch (err) {
+        if (!(err instanceof EnqueueFailedError)) throw err;
+        const [failedComm] = await db
+          .insert(clientCommunications)
+          .values({
+            companyId: validated.companyId,
+            userId,
+            channel: "email",
+            direction: "outbound",
+            recipientEmail: validated.recipientEmail,
+            subject,
+            body,
+            status: "failed",
+            templateType: validated.templateType ?? "custom",
+            metadata: logMetadata(err.result),
+          })
+          .returning();
+        outcome = {
+          comm: failedComm,
+          result: err.result,
+          heldByOutbox: false,
+          logStatus: "failed",
+        };
+      }
+      let { result, heldByOutbox, logStatus } = outcome;
+      let comm = outcome.comm;
+      // First delivery attempt, after the lock is released. The outbox settles the log row
+      // (queued -> sent / failed) and stamps sent_at; re-read it for the response.
+      if (comm && result.id && !result.duplicate && result.status === "queued") {
+        const delivered = await deliverOutboxMessage(result.id);
+        if (delivered) {
+          result = {
+            ...result,
+            sent: delivered.status === "sent" || delivered.status === "delivered",
+            status: delivered.status,
+            ...(delivered.provider ? { provider: delivered.provider } : {}),
+            ...(delivered.error ? { error: delivered.error } : {}),
+          };
+          heldByOutbox =
+            !result.sent && (UNSENT_OUTBOX_STATUSES as readonly string[]).includes(result.status);
+          logStatus = result.sent ? "sent" : heldByOutbox ? "queued" : "failed";
+          const [fresh] = await db
+            .select()
+            .from(clientCommunications)
+            .where(
+              and(
+                eq(clientCommunications.id, comm.id),
+                eq(clientCommunications.companyId, validated.companyId)
+              )
+            );
+          if (fresh) comm = fresh;
+        }
+      }
+      if (!comm) {
+        return res.json({
+          success: result.sent,
+          duplicate: true,
+          deliveryStatus: logStatus,
+          provider: result.provider,
+          note: "This email was already submitted; no second copy was created.",
+        });
+      }
+      // Only mail that actually went out is announced; held or failed mail is not.
+      if (result.sent) {
+        createAndEmitNotification({
+          userId,
+          companyId: validated.companyId,
+          type: "communication",
+          ...notificationCopy(
+            "notification.emailSentToClient.title",
+            "notification.emailSentToClient.message",
+            { subject, recipient: validated.recipientEmail }
+          ),
+          priority: "normal",
+          relatedEntityType: "communication",
+          relatedEntityId: comm.id,
+          actionUrl: "/firm/comms",
+        }).catch(() => {});
+      }
 
       await recordAudit({
         userId,
@@ -343,7 +512,11 @@ export function registerFirmCommsRoutes(app: Express): void {
         deliveryStatus: comm.status,
         provider: result.provider,
         communication: comm,
-        ...(result.error ? { note: result.error } : {}),
+        ...(heldByOutbox
+          ? { note: "The email outbox is holding this message and will deliver it later." }
+          : result.error
+            ? { note: result.error }
+            : {}),
       });
     })
   );
@@ -361,7 +534,16 @@ export function registerFirmCommsRoutes(app: Express): void {
         req.user?.isAdmin === true
       );
       if (accessibleIds !== null && !accessibleIds.includes(validated.companyId)) {
-        return res.status(403).json({ message: "Access denied to this client" });
+        return denyClientAccess(res, validated.companyId);
+      }
+
+      const [company] = await db
+        .select({ id: companies.id })
+        .from(companies)
+        .where(eq(companies.id, validated.companyId))
+        .limit(1);
+      if (!company) {
+        return res.status(404).json({ message: "Company not found" });
       }
 
       const [comm] = await db
@@ -526,6 +708,7 @@ export function registerFirmCommsRoutes(app: Express): void {
           companyId: vatReturns.companyId,
           companyName: companies.name,
           contactEmail: companies.contactEmail,
+          locale: companies.locale,
           dueDate: vatReturns.dueDate,
           periodEnd: vatReturns.periodEnd,
           vatStatus: vatReturns.status,
@@ -559,10 +742,55 @@ export function registerFirmCommsRoutes(app: Express): void {
         companyId: string;
         companyName: string;
         sent: boolean;
+        skipped?: "skipped_recent";
         note?: string;
       }[] = [];
 
+      // Dedupe: a company that already got a vat_reminder for this due date in the last 24h
+      // is skipped, so re-running the bulk send does not email every client again.
+      const recentSince = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const recentRows = targets.length
+        ? await db
+            .select({
+              companyId: clientCommunications.companyId,
+              metadata: clientCommunications.metadata,
+            })
+            .from(clientCommunications)
+            .where(
+              and(
+                inArray(
+                  clientCommunications.companyId,
+                  targets.map((t: (typeof targets)[number]) => t.companyId)
+                ),
+                eq(clientCommunications.channel, "email"),
+                eq(clientCommunications.templateType, "vat_reminder"),
+                // Only reminders that went out (or that the outbox still holds) block a resend.
+                inArray(clientCommunications.status, ["sent", "queued"]),
+                gte(clientCommunications.createdAt, recentSince)
+              )
+            )
+        : [];
+      const recentKeys = new Set<string>();
+      for (const row of recentRows as { companyId: string; metadata: string | null }[]) {
+        try {
+          const due = (JSON.parse(row.metadata ?? "{}") as { dueDate?: string }).dueDate;
+          if (due) recentKeys.add(`${row.companyId}|${new Date(due).getTime()}`);
+        } catch {
+          // unreadable metadata cannot match a due date
+        }
+      }
+
       for (const target of targets) {
+        if (recentKeys.has(`${target.companyId}|${new Date(target.dueDate).getTime()}`)) {
+          results.push({
+            companyId: target.companyId,
+            companyName: target.companyName,
+            sent: false,
+            skipped: "skipped_recent",
+            note: "skipped_recent",
+          });
+          continue;
+        }
         if (!target.contactEmail) {
           results.push({
             companyId: target.companyId,
@@ -573,23 +801,23 @@ export function registerFirmCommsRoutes(app: Express): void {
           continue;
         }
 
-        const dueDate = longCalendarDate(target.dueDate);
-        const subject = `VAT Return Reminder — Due ${dueDate}`;
-        const body = [
-          `Dear ${target.companyName},`,
-          "",
-          `This is a reminder that your VAT return is due on ${dueDate}. Please ensure all documents are submitted to our team promptly.`,
-          "",
-          "If you have any questions, please do not hesitate to contact us.",
-          "",
-          "Kind regards,",
-          "NR Accounting Team",
-        ].join("\n");
+        const { subject, body } = vatReminderEmailCopy(target.locale, {
+          companyName: target.companyName,
+          dueDate: longCalendarDate(target.dueDate, target.locale === "ar" ? "ar-AE" : "en-AE"),
+        });
 
         const result = await sendEmail(target.contactEmail, subject, body, {
           fromName: "NR Accounting",
+          // The company id lets the outbox settle the log row below (T-385 reconcile).
+          companyId: target.companyId,
+          category: "firm_communication",
         });
         const sent = result.sent;
+        // Mail the outbox still holds (no provider yet, or retrying) is queued, not failed.
+        const heldByOutbox =
+          !sent &&
+          result.queued &&
+          ["queued", "sending", "retrying", "blocked_no_provider"].includes(result.status);
         const note = result.error;
 
         await db.insert(clientCommunications).values({
@@ -600,13 +828,14 @@ export function registerFirmCommsRoutes(app: Express): void {
           recipientEmail: target.contactEmail,
           subject,
           body,
-          status: sent ? "sent" : "failed",
+          status: sent ? "sent" : heldByOutbox ? "queued" : "failed",
           templateType: "vat_reminder",
           sentAt: new Date(),
           metadata: JSON.stringify({
             dueDate: target.dueDate,
             periodEnd: target.periodEnd,
             bulkSend: true,
+            ...(result.id ? { outboxId: result.id } : {}),
           }),
         });
 
@@ -626,14 +855,16 @@ export function registerFirmCommsRoutes(app: Express): void {
         extra: {
           daysAhead,
           sent: results.filter((r) => r.sent).length,
-          failed: results.filter((r) => !r.sent).length,
+          failed: results.filter((r) => !r.sent && !r.skipped).length,
+          skippedRecent: results.filter((r) => r.skipped).length,
           companyIds: results.map((r) => r.companyId),
         },
       });
 
       res.json({
         sent: results.filter((r) => r.sent).length,
-        failed: results.filter((r) => !r.sent).length,
+        failed: results.filter((r) => !r.sent && !r.skipped).length,
+        skipped_recent: results.filter((r) => r.skipped).length,
         results,
       });
     })

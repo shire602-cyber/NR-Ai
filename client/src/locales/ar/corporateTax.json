@@ -65,6 +65,7 @@
   "corporateTax.fileDialogHint": "لا يقدّم [[brand]] الإقرارات إلى الهيئة الاتحادية للضرائب. ارفع الإقرار في إمارات تاكس أولًا، ثم أدخل المرجع الذي حصلت عليه. لا يمكن تعديل الإقرار بعد تسجيله كمقدَّم.",
   "corporateTax.filingReference": "مرجع التقديم في إمارات تاكس",
   "corporateTax.filedOn": "تاريخ التقديم",
+  "corporateTax.fileNotYet": "متاح بعد انتهاء الفترة الضريبية.",
   "corporateTax.fileDialogProvision": "سيُرحَّل مخصص ضريبة الشركات إلى دفتر الأستاذ بتاريخ نهاية الفترة.",
   "corporateTax.periodLockedProvision": "تاريخ نهاية الفترة يقع ضمن فترة مقفلة (قفل مرن). يتطلب ترحيل المخصص فيها سببًا يُسجَّل في سجل التدقيق.",
   "corporateTax.lockOverrideReason": "سبب الترحيل في الفترة المقفلة",
@@ -101,5 +102,7 @@
   "corporateTax.status": "الحالة",
   "corporateTax.deferredEntry": "{status} · القيد {entry}",
   "corporateTax.deferredReversed": "معكوس",
-  "corporateTax.deferredPostedShort": "مُرحَّل"
+  "corporateTax.deferredPostedShort": "مُرحَّل",
+  "corporateTax.nonAedBaseTitle": "ضريبة الشركات غير متاحة لهذه العملة الأساسية",
+  "corporateTax.nonAedBaseBody": "تُحتسب ضريبة الشركات بالدرهم الإماراتي، والعملة الأساسية لهذه الشركة ليست الدرهم. الاحتساب والإنشاء والسحب من الدفاتر والاستحقاق متوقفة إلى أن يُدعم التحويل إلى الدرهم."
 }

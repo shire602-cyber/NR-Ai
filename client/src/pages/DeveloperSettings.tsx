@@ -41,6 +41,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { SettingsLoadError } from "@/components/layout/SettingsLoadError";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
 import { UpgradePrompt } from "@/components/UpgradePrompt";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -194,6 +195,8 @@ export default function DeveloperSettings() {
 function ApiKeysTab({ companyId }: { companyId: string }) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
+  const { gate, can } = useCompanyPermission();
+  const canManage = can("settings.company");
   const [createOpen, setCreateOpen] = useState(false);
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [showKeyDialog, setShowKeyDialog] = useState(false);
@@ -297,7 +300,11 @@ function ApiKeysTab({ companyId }: { companyId: string }) {
               </a>
             </p>
           </div>
-          <Button onClick={() => setCreateOpen(true)} className="gap-2">
+          <Button
+            onClick={() => canManage && setCreateOpen(true)}
+            className="gap-2"
+            {...gate("settings.company")}
+          >
             <Plus className="h-4 w-4" />
             <T k="pageLabels.createKey" />
           </Button>
@@ -369,8 +376,9 @@ function ApiKeysTab({ companyId }: { companyId: string }) {
                         aria-label={t["pages.active"]}
                         checked={key.isActive}
                         onCheckedChange={(checked) =>
-                          toggleMutation.mutate({ id: key.id, isActive: checked })
+                          canManage && toggleMutation.mutate({ id: key.id, isActive: checked })
                         }
+                        {...gate("settings.company")}
                       />
                     </TableCell>
                     <TableCell data-numeric>
@@ -378,7 +386,8 @@ function ApiKeysTab({ companyId }: { companyId: string }) {
                         variant="ghost"
                         size="icon"
                         aria-label={t["pageLabels.revokeKey"]}
-                        onClick={() => setDeleteId(key.id)}
+                        onClick={() => canManage && setDeleteId(key.id)}
+                        {...gate("settings.company")}
                       >
                         <Trash2 className="h-4 w-4 text-muted-foreground" />
                       </Button>
@@ -444,6 +453,7 @@ function ApiKeysTab({ companyId }: { companyId: string }) {
             </Button>
             <Button
               onClick={() =>
+                canManage &&
                 createMutation.mutate({
                   name: newKeyName,
                   scopes: newKeyScopes,
@@ -523,7 +533,7 @@ function ApiKeysTab({ companyId }: { companyId: string }) {
               <T k="pages.cancel" />
             </AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => deleteId && deleteMutation.mutate(deleteId)}
+              onClick={() => canManage && deleteId && deleteMutation.mutate(deleteId)}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               <T k="pageLabels.revokeKey" />
@@ -549,6 +559,7 @@ function WebhookReplayControl({
   onReplay: () => void;
 }) {
   const { t } = useTranslation();
+  const { gate, can } = useCompanyPermission();
   const reasonId = `webhook-replay-reason-${delivery.id}`;
   const unavailable = delivery.replayEligible !== true;
   const reasons = {
@@ -566,8 +577,9 @@ function WebhookReplayControl({
         title={t["developerSettings.replay"]}
         aria-label={t["developerSettings.replay"]}
         aria-describedby={unavailable ? reasonId : undefined}
-        onClick={onReplay}
+        onClick={() => can("settings.company") && onReplay()}
         disabled={isPending || unavailable}
+        {...gate("settings.company")}
         data-testid={`button-replay-${delivery.id}`}
       >
         <RefreshCw className="h-4 w-4" />
@@ -584,6 +596,8 @@ function WebhookReplayControl({
 function WebhooksTab({ companyId }: { companyId: string }) {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
+  const { gate, can } = useCompanyPermission();
+  const canManage = can("settings.company");
   const [createOpen, setCreateOpen] = useState(false);
   const [showSecretDialog, setShowSecretDialog] = useState(false);
   const [createdSecret, setCreatedSecret] = useState<string | null>(null);
@@ -743,7 +757,11 @@ function WebhooksTab({ companyId }: { companyId: string }) {
               {t["developerSettings.receiveRealTimeNotificationsWhen"]}
             </CardDescription>
           </div>
-          <Button onClick={() => setCreateOpen(true)} className="gap-2">
+          <Button
+            onClick={() => canManage && setCreateOpen(true)}
+            className="gap-2"
+            {...gate("settings.company")}
+          >
             <Plus className="h-4 w-4" />
             <T k="pageLabels.addEndpoint" />
           </Button>
@@ -817,8 +835,9 @@ function WebhooksTab({ companyId }: { companyId: string }) {
                         aria-label={t["pages.active"]}
                         checked={wh.isActive}
                         onCheckedChange={(checked) =>
-                          toggleMutation.mutate({ id: wh.id, isActive: checked })
+                          canManage && toggleMutation.mutate({ id: wh.id, isActive: checked })
                         }
+                        {...gate("settings.company")}
                       />
                     </TableCell>
                     <TableCell>
@@ -856,7 +875,8 @@ function WebhooksTab({ companyId }: { companyId: string }) {
                           }
                           aria-label={t["developerSettings.sendTestEvent"]}
                           disabled={!wh.isActive || testMutation.isPending}
-                          onClick={() => testMutation.mutate(wh.id)}
+                          onClick={() => canManage && testMutation.mutate(wh.id)}
+                          {...(canManage ? {} : gate("settings.company"))}
                         >
                           {testMutation.isPending ? (
                             <RefreshCw className="h-4 w-4 animate-spin" />
@@ -868,7 +888,8 @@ function WebhooksTab({ companyId }: { companyId: string }) {
                           variant="ghost"
                           size="icon"
                           aria-label={t["pageLabels.deleteEndpoint"]}
-                          onClick={() => setDeleteId(wh.id)}
+                          onClick={() => canManage && setDeleteId(wh.id)}
+                          {...gate("settings.company")}
                         >
                           <Trash2 className="h-4 w-4 text-muted-foreground" />
                         </Button>
@@ -929,6 +950,7 @@ function WebhooksTab({ companyId }: { companyId: string }) {
             </Button>
             <Button
               onClick={() =>
+                canManage &&
                 createMutation.mutate({
                   url: newUrl,
                   events: newEvents.join(","),
@@ -1108,7 +1130,7 @@ function WebhooksTab({ companyId }: { companyId: string }) {
               <T k="pages.cancel" />
             </AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => deleteId && deleteMutation.mutate(deleteId)}
+              onClick={() => canManage && deleteId && deleteMutation.mutate(deleteId)}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               <T k="pageLabels.deleteEndpoint" />

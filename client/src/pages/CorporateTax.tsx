@@ -46,9 +46,12 @@ import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { CtNonAedNotice } from "@/components/corporate-tax/CtNonAedNotice";
+import { isNonAedBase } from "@/lib/ct-non-aed";
 import { AskNajmaButton } from "@/components/firm/AskNajmaButton";
 import { apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
 import { fiscalYearContaining } from "@/lib/fiscal-year";
+import { ctFilingWindow } from "@/lib/ct-filing-window";
 import { formatCurrency } from "@/lib/format";
 import { Money } from "@/components/ui/money";
 import { PageHeader } from "@/components/ui/page-header";
@@ -86,6 +89,7 @@ import {
   FilePen,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api";
+import { failedDownloadMessage } from "@/lib/validation-messages";
 import { CtYearEndPanel } from "./corporateTax/CtYearEndPanel";
 
 const ctTr = (locale: string, en: string, ar: string) => (locale === "ar" ? ar : en);
@@ -279,7 +283,7 @@ export default function CorporateTax() {
   const downloadBlob = async (url: string, fallbackName: string) => {
     try {
       const response = await fetch(apiUrl(url), { credentials: "include" });
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
       const blob = await response.blob();
       const disposition = response.headers.get("Content-Disposition") ?? "";
       const filename = disposition.match(/filename="([^"]+)"/)?.[1] ?? fallbackName;
@@ -320,6 +324,8 @@ export default function CorporateTax() {
       }),
   });
   const { company, companyId, isLoading: isLoadingCompany } = useDefaultCompany();
+  // T-406: corporate tax is AED-only; a non-AED base currency gets a notice and no write actions.
+  const nonAedBase = isNonAedBase(company as { baseCurrency?: string | null } | null | undefined);
 
   // Calculator state: defaults to the company's fiscal year (X4/J3), not 1 Jan - 31 Dec.
   const fyStartMonth = (company as { fiscalYearStartMonth?: number } | null | undefined)
@@ -963,6 +969,8 @@ export default function CorporateTax() {
         </CardContent>
       </Card>
 
+      {nonAedBase && <CtNonAedNotice />}
+
       {/* Calculator Card */}
       <Card>
         <CardHeader>
@@ -1003,7 +1011,7 @@ export default function CorporateTax() {
             </div>
             <Button
               onClick={calculate}
-              disabled={isCalculating || !periodStart || !periodEnd}
+              disabled={nonAedBase || isCalculating || !periodStart || !periodEnd}
               className="w-full md:w-auto md:justify-self-end"
             >
               {isCalculating ? (
@@ -1153,7 +1161,7 @@ export default function CorporateTax() {
                 </div>
                 <Button
                   onClick={saveDraft}
-                  disabled={saveDraftMutation.isPending}
+                  disabled={nonAedBase || saveDraftMutation.isPending}
                   {...gate("documents.write")}
                 >
                   {saveDraftMutation.isPending ? (
@@ -1353,7 +1361,7 @@ export default function CorporateTax() {
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => pullFromBooksMutation.mutate(taxReturn.id)}
-                                disabled={pullFromBooksMutation.isPending}
+                                disabled={nonAedBase || pullFromBooksMutation.isPending}
                                 title={t["corporateTax.pullFromBooks"]}
                                 {...gate("documents.write")}
                                 data-testid={`button-ct-pull-${taxReturn.id}`}
@@ -1368,7 +1376,7 @@ export default function CorporateTax() {
                                 onClick={() =>
                                   transitionMutation.mutate({ id: taxReturn.id, to: "computed" })
                                 }
-                                disabled={transitionMutation.isPending}
+                                disabled={nonAedBase || transitionMutation.isPending}
                                 title={t["corporateTax.markComputed"]}
                                 {...gate("documents.write")}
                                 data-testid={`button-ct-compute-${taxReturn.id}`}
@@ -1382,7 +1390,7 @@ export default function CorporateTax() {
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => accrueMutation.mutate(taxReturn.id)}
-                                disabled={accrueMutation.isPending}
+                                disabled={nonAedBase || accrueMutation.isPending}
                                 title={t["corporateTax.accrue"]}
                                 {...gate("ledger.post")}
                                 aria-label={t["corporateTax.accrue"]}
@@ -1398,7 +1406,7 @@ export default function CorporateTax() {
                                 onClick={() =>
                                   transitionMutation.mutate({ id: taxReturn.id, to: "reviewed" })
                                 }
-                                disabled={transitionMutation.isPending}
+                                disabled={nonAedBase || transitionMutation.isPending}
                                 title={t["corporateTax.markReviewed"]}
                                 data-testid={`button-ct-review-${taxReturn.id}`}
                                 {...gateApproval("tax.submit", taxReturn.preparedBy)}
@@ -1412,8 +1420,16 @@ export default function CorporateTax() {
                                   variant="ghost"
                                   size="sm"
                                   onClick={() => openFileDialog(taxReturn)}
-                                  disabled={transitionMutation.isPending}
-                                  title={t["corporateTax.markFiled"]}
+                                  disabled={
+                                    nonAedBase ||
+                                    transitionMutation.isPending ||
+                                    !ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
+                                  }
+                                  title={
+                                    ctFilingWindow(taxReturn.taxPeriodEnd, todayIso).canFile
+                                      ? t["corporateTax.markFiled"]
+                                      : t["corporateTax.fileNotYet"]
+                                  }
                                   {...gate("tax.submit")}
                                   data-testid={`button-ct-file-${taxReturn.id}`}
                                 >
@@ -1483,7 +1499,7 @@ export default function CorporateTax() {
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => amendMutation.mutate(taxReturn.id)}
-                                disabled={amendMutation.isPending}
+                                disabled={nonAedBase || amendMutation.isPending}
                                 title={t["corporateTax.amend"]}
                                 {...gate("tax.submit")}
                                 data-testid={`button-ct-amend-${taxReturn.id}`}
@@ -1704,7 +1720,18 @@ export default function CorporateTax() {
               <DatePicker
                 id="ct-filed-on"
                 value={filedOn}
-                onChange={(v) => setFiledOn(v > todayIso ? todayIso : v)}
+                min={
+                  fileTarget
+                    ? ctFilingWindow(fileTarget.taxPeriodEnd, todayIso).earliest
+                    : undefined
+                }
+                max={todayIso}
+                onChange={(v) => {
+                  const earliest = fileTarget
+                    ? ctFilingWindow(fileTarget.taxPeriodEnd, todayIso).earliest
+                    : "";
+                  setFiledOn(v > todayIso ? todayIso : v && v < earliest ? earliest : v);
+                }}
                 data-testid="input-ct-filed-on"
               />
             </div>
@@ -1720,7 +1747,10 @@ export default function CorporateTax() {
             </Button>
             <Button
               disabled={
-                transitionMutation.isPending || filingReference.trim().length < 3 || !filedOn
+                nonAedBase ||
+                transitionMutation.isPending ||
+                filingReference.trim().length < 3 ||
+                !filedOn
               }
               onClick={() =>
                 fileTarget &&

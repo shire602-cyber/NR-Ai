@@ -14,7 +14,7 @@ import {
   type ReportWorkflowGapFilter,
 } from "../../client/src/lib/reportCatalog";
 import arabicReportCatalog from "../../client/src/locales/ar-catalog/reportCatalog.json";
-import { isCapabilityLive } from "../../shared/capabilities";
+import { googleSheetsDeliveryAvailable } from "../integrations/googleSheetsGate";
 import { EMAIL_NOT_SET_UP_MESSAGE } from "../../shared/notification-copy";
 import { renderServerCopy } from "../../shared/server-copy";
 import type {
@@ -124,37 +124,77 @@ function atUtcHour(date: Date, hour: number): Date {
   );
 }
 
-function nextUtcWeekday(now: Date): Date {
-  let candidate = atUtcHour(addUtcDays(now, 1), 8);
-  while (candidate.getUTCDay() === 0 || candidate.getUTCDay() === 6) {
-    candidate = atUtcHour(addUtcDays(candidate, 1), 8);
+export type ReportDeliveryCadenceKind =
+  | "weekly-monday"
+  | "weekdays"
+  | "daily"
+  | "weekly"
+  | "month-end"
+  | "monthly"
+  | "tax-deadline";
+
+/**
+ * The one place cadence wording becomes a schedule. Keyword order matters: the first
+ * match wins. A cadence that names nothing recognisable is weekly.
+ */
+export function cadenceKind(cadence: string): ReportDeliveryCadenceKind {
+  const normalized = cadence.toLowerCase();
+  if (normalized.includes("weekday")) return "weekdays";
+  if (normalized.includes("monday")) return "weekly-monday";
+  if (normalized.includes("daily")) return "daily";
+  if (normalized.includes("month-end")) return "month-end";
+  if (normalized.includes("monthly")) return "monthly";
+  if (normalized.includes("tax") || normalized.includes("deadline")) return "tax-deadline";
+  return "weekly";
+}
+
+function isUtcMonthEnd(date: Date): boolean {
+  return addUtcDays(date, 1).getUTCDate() === 1;
+}
+
+/** True when `date`'s UTC day is a delivery day for the cadence. */
+function isCadenceDay(kind: ReportDeliveryCadenceKind, date: Date): boolean {
+  const weekday = date.getUTCDay();
+  switch (kind) {
+    case "daily":
+      return true;
+    case "weekdays":
+      return weekday >= 1 && weekday <= 5;
+    case "weekly-monday":
+    case "weekly":
+      return weekday === 1;
+    case "month-end":
+      return isUtcMonthEnd(date);
+    case "monthly":
+      return date.getUTCDate() === 1;
+    case "tax-deadline":
+      return date.getUTCDate() === 15;
   }
-  return candidate;
 }
 
-function nextUtcMonday(now: Date): Date {
-  const day = now.getUTCDay();
-  const daysUntilMonday = (1 - day + 7) % 7 || 7;
-  return atUtcHour(addUtcDays(now, daysUntilMonday), 8);
+function cadenceStartHour(kind: ReportDeliveryCadenceKind): number {
+  return kind === "month-end" ? 17 : 8;
 }
 
-function nextUtcMonthEnd(now: Date): Date {
-  const currentMonthEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 17));
-  if (currentMonthEnd > now) return currentMonthEnd;
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 2, 0, 17));
+/** True while the cadence's delivery window is open (from its start hour to the end of the day). */
+export function cadenceWindowIsDue(cadence: string, now: Date): boolean {
+  const kind = cadenceKind(cadence);
+  return isCadenceDay(kind, now) && now.getUTCHours() >= cadenceStartHour(kind);
 }
 
 export function estimateReportDeliveryNextRun(
   subscription: Pick<ReportDeliverySubscription, "cadence">,
   now = new Date()
 ): Date {
-  const cadence = subscription.cadence.toLowerCase();
-  if (cadence.includes("weekday")) return nextUtcWeekday(now);
-  if (cadence.includes("monday")) return nextUtcMonday(now);
-  if (cadence.includes("daily")) return atUtcHour(addUtcDays(now, 1), 8);
-  if (cadence.includes("month-end") || cadence.includes("monthly")) return nextUtcMonthEnd(now);
-  if (cadence.includes("tax") || cadence.includes("deadline"))
-    return atUtcHour(addUtcDays(now, 14), 8);
+  const kind = cadenceKind(subscription.cadence);
+  const hour = cadenceStartHour(kind);
+  // The first window start strictly after `now`; the longest gap is 31 days (monthly).
+  for (let offset = 0; offset <= 62; offset += 1) {
+    const day = addUtcDays(now, offset);
+    if (!isCadenceDay(kind, day)) continue;
+    const start = atUtcHour(day, hour);
+    if (start > now) return start;
+  }
   return atUtcHour(addUtcDays(now, 7), 8);
 }
 
@@ -179,7 +219,7 @@ export function mentionsGoogleSheets(value: string | null | undefined): boolean 
 export function resolveReportDeliveryChannel(
   subscription: Pick<ReportDeliverySubscription, "googleSheetsCopy">,
   override?: string | null,
-  sheetsLive: boolean = isCapabilityLive("google_sheets")
+  sheetsLive: boolean = googleSheetsDeliveryAvailable()
 ): string {
   const wantsSheets = override ? mentionsGoogleSheets(override) : !!subscription.googleSheetsCopy;
   return wantsSheets && sheetsLive ? EMAIL_AND_SHEETS_DELIVERY_CHANNEL : EMAIL_DELIVERY_CHANNEL;
@@ -374,11 +414,24 @@ export function buildReportDeliveryHandoffReview(input: {
   plan: ReportDeliveryPlan;
   latestRun?: Pick<
     CompanyReportDeliveryRun,
-    "id" | "status" | "readinessStatus" | "errorMessage" | "readyReportCount" | "reportCount"
+    | "id"
+    | "status"
+    | "readinessStatus"
+    | "errorMessage"
+    | "readyReportCount"
+    | "reportCount"
+    | "blockedReason"
   > | null;
 }): ReportDeliveryHandoffReview | null {
   const { plan, latestRun } = input;
-  if (latestRun?.status === "failed" || latestRun?.status === "blocked") {
+  // T-361: a run held back only because the sender's email is unverified is not a delivery gap.
+  // Nothing needs acknowledging; the next window sends once the owner verifies.
+  const awaitingVerification =
+    latestRun?.status === "blocked" && latestRun.blockedReason === "email_unverified";
+  if (
+    !awaitingVerification &&
+    (latestRun?.status === "failed" || latestRun?.status === "blocked")
+  ) {
     return {
       gap: "delivery-gaps",
       message: renderServerCopy("reportDelivery.handoff.title"),

@@ -4,7 +4,14 @@
  * "Coverage" sheet that lists reports not rendered server-side.
  */
 import ExcelJS from "exceljs";
-import { bilingualLabel, label, type RenderCompany, type RenderedReport } from "./model";
+import {
+  bilingualLabel,
+  dataBasisLabel,
+  INTEGER_KEYS,
+  label,
+  type RenderCompany,
+  type RenderedReport,
+} from "./model";
 
 const BRAND = "FF0F172A";
 
@@ -42,7 +49,7 @@ export async function buildReportWorkbook(
   opts: { title: string; coverage?: CoverageRow[] }
 ): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = "Muhasib.ai";
+  wb.creator = "Ticked";
   wb.created = new Date();
   wb.title = opts.title;
   wb.company = company.name;
@@ -73,7 +80,8 @@ export async function buildReportWorkbook(
         const r = ws.addRow(table.columns.map((c) => guardCell(row.cells[c.key])));
         table.columns.forEach((c, i) => {
           const cell = r.getCell(i + 1);
-          if (c.numeric && typeof cell.value === "number") cell.numFmt = "#,##0.00";
+          if (c.numeric && typeof cell.value === "number")
+            cell.numFmt = INTEGER_KEYS.has(c.key) ? "0" : "#,##0.00";
         });
         if (row.style && row.style !== "normal") r.font = { bold: true };
       }
@@ -107,7 +115,7 @@ export async function buildReportWorkbook(
           : ar
             ? "تقرير مؤشرات: افتحه في التطبيق"
             : "Indicator report: open in app",
-        guardCell(c.basis),
+        guardCell(dataBasisLabel(loc, c.basis)),
         guardCell(c.link),
       ]);
     }

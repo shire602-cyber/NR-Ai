@@ -13,6 +13,8 @@
  */
 import cron from "node-cron";
 import { createLogger } from "../config/logger";
+import { jobDisabledByPilot } from "../config/pilot-exclusions";
+import { captureException } from "../services/monitoring";
 
 const log = createLogger("job-registry");
 
@@ -45,8 +47,25 @@ interface JobState {
 
 const jobs = new Map<string, JobState>();
 
+// Failure timestamps are kept in memory only (job state is not persisted), so the count is per
+// process and resets on restart.
+const FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000;
+const failureTimes: number[] = [];
+
+/** Failed job runs in the last 24 hours in this process (counts only). */
+export function countJobFailuresLast24h(now: number = Date.now()): number {
+  const cutoff = now - FAILURE_WINDOW_MS;
+  while (failureTimes.length && failureTimes[0] < cutoff) failureTimes.shift();
+  return failureTimes.length;
+}
+
 /** Register a job. Duplicate names and invalid cron expressions throw. */
 export function registerJob(def: JobDefinition): void {
+  // T-320: a job that belongs to a feature the deployment excludes (DISABLED_FEATURES) never runs.
+  if (jobDisabledByPilot(def.name)) {
+    log.info({ job: def.name }, "Job not registered: its feature is disabled (DISABLED_FEATURES)");
+    return;
+  }
   if (!def.name || !/^[a-z][a-zA-Z0-9]*(?:[.-][a-zA-Z0-9]+)*$/.test(def.name)) {
     throw new Error(`Invalid job name "${def.name}"`);
   }
@@ -92,6 +111,8 @@ export async function runJob(name: string): Promise<JobRunOutcome> {
   } catch (err) {
     log.error({ err, job: name }, "Scheduled job failed");
     state.lastOutcome = "failed";
+    failureTimes.push(Date.now());
+    captureException(err, { jobName: name });
   } finally {
     state.running = false;
     state.lastFinishedAt = new Date();
@@ -119,4 +140,5 @@ export function startRegisteredJobs(schedule: CronScheduleFn = cron.schedule): s
 /** Remove all jobs. Tests only. */
 export function resetJobs(): void {
   jobs.clear();
+  failureTimes.length = 0;
 }

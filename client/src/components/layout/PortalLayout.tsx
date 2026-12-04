@@ -16,6 +16,7 @@ import {
   ShieldOff,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LoadErrorState } from "@/components/ui/load-error-state";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -76,7 +77,11 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
   const mobileNavFade = useEdgeFade(mobileNav);
   useActiveIntoView(mobileNav);
 
-  const { data: boundCompany, error: companyError } = useQuery({
+  const {
+    data: boundCompany,
+    error: companyError,
+    refetch,
+  } = useQuery({
     ...portalQuery("/api/client-portal/company", selection),
     enabled: !selectionRequired,
     staleTime: 5 * 60 * 1000,
@@ -472,9 +477,7 @@ export function PortalLayout({ children }: { children: React.ReactNode }) {
                 {children}
               </PortalAccountScope.Provider>
             ) : companyError ? (
-              <p className="mx-auto max-w-md py-16 text-center" role="alert">
-                {companyError.message}
-              </p>
+              <LoadErrorState scope="portal" error={companyError} onRetry={() => void refetch()} />
             ) : (
               <div className="mx-auto max-w-[960px] space-y-4" role="status" aria-busy="true">
                 <div className="h-8 w-48 animate-pulse rounded-md bg-muted" />

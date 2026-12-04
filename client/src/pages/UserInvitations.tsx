@@ -1,4 +1,5 @@
 import { Link } from "wouter";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { T } from "@/components/layout/T";
 import { useTranslation, translateNow } from "@/lib/i18n";
 import { PageHeader } from "@/components/ui/page-header";
@@ -76,6 +77,7 @@ const loadInviteClientDialog = (retry: string | null): Promise<InviteClientModul
 
 export default function UserInvitations() {
   const { t, locale } = useTranslation();
+  const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   const [searchTerm, setSearchTerm] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -517,6 +519,7 @@ export default function UserInvitations() {
                             <Button
                               variant="ghost"
                               size="icon"
+                              aria-label={t["pages.moreActions"]}
                               data-testid={`button-actions-invite-${invitation.id}`}
                             >
                               <MoreHorizontal className="h-4 w-4" />
@@ -553,8 +556,10 @@ export default function UserInvitations() {
                             )}
                             <DropdownMenuItem
                               className="text-destructive"
-                              onClick={() => {
-                                if (confirm(t["portal.inviteDeleteConfirm"])) {
+                              onClick={async () => {
+                                if (
+                                  await confirm({ description: t["portal.inviteDeleteConfirm"] })
+                                ) {
                                   deleteInvitationMutation.mutate(invitation.id);
                                 }
                               }}
@@ -586,6 +591,7 @@ export default function UserInvitations() {
           </ScrollArea>
         </CardContent>
       </Card>
+      {confirmDialog}
     </div>
   );
 }

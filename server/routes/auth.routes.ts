@@ -1,4 +1,5 @@
 import { portalAccountsForUser } from "../services/portal-access.service";
+import { disabledFeatureIds } from "../config/pilot-exclusions";
 import type { Request, Response } from "express";
 import { Router } from "express";
 import type { Express } from "express";
@@ -68,12 +69,13 @@ import {
   rotateRefreshSession,
 } from "../services/auth-tokens.service";
 import { hasEmailProvider, sendEmail, sendPasswordResetEmail } from "../services/email.service";
+import { sendLockoutEmail, type LockoutSurface } from "../services/lockout-email";
 import { asyncHandler } from "../middleware/errorHandler";
 import { validate } from "../middleware/validate";
 import { ensureFreeSubscription } from "../middleware/featureGate";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
-import { forgotPasswordSchema, resetPasswordSchema } from "../../shared/validators";
+import { forgotPasswordSchema, resetPasswordSchema, trnSchema } from "../../shared/validators";
 import { zEmail, zText, zUuid } from "../../shared/validators/primitives";
 import {
   parseSignupPlanFromPath,
@@ -442,11 +444,7 @@ const registerBodySchema = z.object({
   email: zEmail,
   password: passwordPolicySchema,
   companyName: zText(200).optional(),
-  trn: z
-    .string()
-    .trim()
-    .regex(/^\d{15}$/, "TRN must be exactly 15 digits")
-    .optional(),
+  trn: trnSchema.optional(),
   phone: zText(40).optional(),
   /** Language the owner signed up in; becomes the company's default locale. */
   locale: z.enum(["en", "ar"]).optional(),
@@ -595,25 +593,32 @@ export function registerAuthRoutes(app: Express): void {
     req: Request,
     email: string,
     user: { id: string; email: string } | undefined,
-    status: LockoutStatus
+    status: LockoutStatus,
+    surface: LockoutSurface
   ): Promise<void> {
     const retryAfterSeconds = Math.ceil(status.retryAfterMs / 1000);
     await auditSecurityEvent(req, "auth.lockout", user?.id ?? null, {
       email,
       failures: status.failures,
       retryAfterSeconds,
+      surface,
     });
     if (!user) return;
+    const minutes = Math.ceil(retryAfterSeconds / 60);
+    const copyKey =
+      surface === "login"
+        ? "signInLocked"
+        : surface === "mfa"
+          ? "mfaCodesLocked"
+          : "passwordCheckLocked";
     try {
       await storage.createNotification({
         userId: user.id,
         companyId: null,
         type: "system",
-        ...notificationCopy(
-          "notification.signInLocked.title",
-          "notification.signInLocked.message",
-          { minutes: Math.ceil(retryAfterSeconds / 60) }
-        ),
+        ...notificationCopy(`notification.${copyKey}.title`, `notification.${copyKey}.message`, {
+          minutes,
+        }),
         priority: "high",
         actionUrl: "/settings/security",
       } as Parameters<typeof storage.createNotification>[0]);
@@ -621,11 +626,7 @@ export function registerAuthRoutes(app: Express): void {
       log.warn({ err, userId: user.id }, "Failed to create lockout notification");
     }
     if (hasEmailProvider()) {
-      void sendEmail(
-        user.email,
-        "Failed sign-in attempts on your account",
-        "We paused sign-in to your account after several failed password attempts. If this was not you, reset your password now."
-      ).catch(() => undefined);
+      void sendLockoutEmail(user, surface, minutes).catch(() => undefined);
     }
   }
 
@@ -661,7 +662,7 @@ export function registerAuthRoutes(app: Express): void {
           void sendEmail(
             existingUser.email,
             "Someone tried to create an account with your email",
-            "Someone tried to register a new Muhasib account with this email address. You already have an account: sign in, or use 'Forgot password' if you cannot.",
+            "Someone tried to register a new Ticked account with this email address. You already have an account: sign in, or use 'Forgot password' if you cannot.",
             { category: "security", sensitive: true }
           ).catch(() => undefined);
         }
@@ -767,7 +768,7 @@ export function registerAuthRoutes(app: Express): void {
             failures: after.failures,
           });
         }
-        if (after.lockedNow) await onLockout(req, email.trim().toLowerCase(), user, after);
+        if (after.lockedNow) await onLockout(req, email.trim().toLowerCase(), user, after, "login");
         return res
           .status(401)
           .json({ message: "Invalid credentials", code: "INVALID_CREDENTIALS" });
@@ -833,7 +834,7 @@ export function registerAuthRoutes(app: Express): void {
           reason: verdict.code,
           failures: after.failures,
         });
-        if (after.lockedNow) await onLockout(req, user.email, user, after);
+        if (after.lockedNow) await onLockout(req, user.email, user, after, "mfa");
         return res.status(401).json({
           message: "That code is not valid. Try the current code from your authenticator app.",
           code: verdict.code === "MFA_CODE_REUSED" ? "MFA_CODE_REUSED" : "MFA_CODE_INVALID",
@@ -1158,7 +1159,7 @@ export function registerAuthRoutes(app: Express): void {
       const genericResponse = {
         message: emailDelivery
           ? "If that email is registered, a reset link has been sent."
-          : "If an account exists, we'll email a reset link once email delivery is set up. Contact support@muhasib.ai for help.",
+          : "If an account exists, we'll email a reset link once email delivery is set up. Contact support@ticked.ae for help.",
         emailDelivery: emailDelivery ? ("available" as const) : ("unavailable" as const),
       };
 
@@ -1297,7 +1298,12 @@ export function registerAuthRoutes(app: Express): void {
         !isPlaceholderPasswordHash(user.passwordHash) &&
         (await bcrypt.compare(currentPassword, user.passwordHash));
       if (!ok) {
-        await changePasswordLockout.recordFailure(key);
+        const after = await changePasswordLockout.recordFailure(key);
+        await auditSecurityEvent(req, "auth.password_change_failed", user.id, {
+          reason: "CURRENT_PASSWORD_INVALID",
+          failures: after.failures,
+        });
+        if (after.lockedNow) await onLockout(req, user.email, user, after, "change-password");
         return res
           .status(400)
           .json({ message: "Current password is incorrect", code: "CURRENT_PASSWORD_INVALID" });
@@ -1380,7 +1386,12 @@ export function registerAuthRoutes(app: Express): void {
       }
       // STEP5: how many customer portals this login can open (drives "Supplier portals").
       const portalAccounts = (await portalAccountsForUser(user.id)).length;
-      res.json({ ...publicUser(user), portalAccounts });
+      // T-320: features this deployment excludes (DISABLED_FEATURES); the client hides them.
+      res.json({
+        ...publicUser(user),
+        portalAccounts,
+        disabledFeatures: [...disabledFeatureIds()],
+      });
     })
   );
 
@@ -1469,16 +1480,56 @@ export function registerAuthRoutes(app: Express): void {
     strictBody(mfaDisableSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { password, code } = req.body as z.output<typeof mfaDisableSchema>;
+      const key = `mfa|${req.user!.id}`;
+      // Wrong passwords count on the change-password budget, which only a correct
+      // password clears; a valid second factor elsewhere must not reset it.
+      const pwKey = `cp|${req.user!.id}`;
+      const pwLock = await changePasswordLockout.status(pwKey);
+      if (pwLock.locked) {
+        res.setHeader("Retry-After", String(Math.ceil(pwLock.retryAfterMs / 1000)));
+        return res
+          .status(429)
+          .json(
+            retryAfterBody(
+              "Too many failed attempts. Please wait before trying again.",
+              "ACCOUNT_LOCKED",
+              pwLock.retryAfterMs,
+              "components.authErrors.failedAttemptsLocked"
+            )
+          );
+      }
+      const lock = await mfaLockout.status(key);
+      if (lock.locked) {
+        res.setHeader("Retry-After", String(Math.ceil(lock.retryAfterMs / 1000)));
+        return res
+          .status(429)
+          .json(
+            retryAfterBody(
+              "Too many invalid codes.",
+              "ACCOUNT_LOCKED",
+              lock.retryAfterMs,
+              "components.authErrors.codesLocked"
+            )
+          );
+      }
       const user = await storage.getUser(req.user!.id);
       if (!user) return res.status(401).json({ message: "User not found", code: "USER_NOT_FOUND" });
       const passwordOk =
         !isPlaceholderPasswordHash(user.passwordHash) &&
         (await bcrypt.compare(password, user.passwordHash));
       if (!passwordOk) {
+        const after = await changePasswordLockout.recordFailure(pwKey);
+        await auditSecurityEvent(req, "auth.mfa_challenge_failed", user.id, {
+          reason: "CURRENT_PASSWORD_INVALID",
+          failures: after.failures,
+          disable: true,
+        });
+        if (after.lockedNow) await onLockout(req, user.email, user, after, "change-password");
         return res
           .status(400)
           .json({ message: "Current password is incorrect", code: "CURRENT_PASSWORD_INVALID" });
       }
+      await changePasswordLockout.reset(pwKey);
       const required = await (async () => {
         // A company that requires MFA for this user's role blocks turning it off.
         const companies = await storage.getCompaniesByUserId(user.id);
@@ -1498,8 +1549,20 @@ export function registerAuthRoutes(app: Express): void {
       }
       const verdict = await verifySecondFactor(user.id, code);
       if (!verdict.ok) {
+        // No MFA, no codes to guess: do not count it toward the lockout or send "wrong codes" copy.
+        if (verdict.code === "MFA_NOT_ENABLED") {
+          return res.status(400).json({ message: "That code is not valid", code: verdict.code });
+        }
+        const after = await mfaLockout.recordFailure(key);
+        await auditSecurityEvent(req, "auth.mfa_challenge_failed", user.id, {
+          reason: verdict.code,
+          failures: after.failures,
+          disable: true,
+        });
+        if (after.lockedNow) await onLockout(req, user.email, user, after, "mfa");
         return res.status(400).json({ message: "That code is not valid", code: verdict.code });
       }
+      await mfaLockout.reset(key);
       await disableMfa(user.id);
       await auditSecurityEvent(req, "mfa.disabled", user.id, { method: verdict.method });
       res.json({ enabled: false });
@@ -1512,10 +1575,37 @@ export function registerAuthRoutes(app: Express): void {
     strictBody(mfaCodeBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { code } = req.body as z.output<typeof mfaCodeBodySchema>;
+      const key = `mfa|${req.user!.id}`;
+      const lock = await mfaLockout.status(key);
+      if (lock.locked) {
+        res.setHeader("Retry-After", String(Math.ceil(lock.retryAfterMs / 1000)));
+        return res
+          .status(429)
+          .json(
+            retryAfterBody(
+              "Too many invalid codes.",
+              "ACCOUNT_LOCKED",
+              lock.retryAfterMs,
+              "components.authErrors.codesLocked"
+            )
+          );
+      }
       const verdict = await verifySecondFactor(req.user!.id, code);
       if (!verdict.ok) {
+        // No MFA, no codes to guess: do not count it toward the lockout or send "wrong codes" copy.
+        if (verdict.code === "MFA_NOT_ENABLED") {
+          return res.status(400).json({ message: "That code is not valid", code: verdict.code });
+        }
+        const after = await mfaLockout.recordFailure(key);
+        await auditSecurityEvent(req, "auth.mfa_challenge_failed", req.user!.id, {
+          reason: verdict.code,
+          failures: after.failures,
+          recoveryCodes: true,
+        });
+        if (after.lockedNow) await onLockout(req, req.user!.email, req.user, after, "mfa");
         return res.status(400).json({ message: "That code is not valid", code: verdict.code });
       }
+      await mfaLockout.reset(key);
       const recoveryCodes = await regenerateRecoveryCodes(req.user!.id);
       await auditSecurityEvent(req, "mfa.recovery_codes_regenerated", req.user!.id, {});
       res.json({ recoveryCodes });
@@ -1547,13 +1637,20 @@ export function registerAuthRoutes(app: Express): void {
       }
       const verdict = await verifySecondFactor(req.user!.id, code);
       if (!verdict.ok) {
-        await mfaLockout.recordFailure(key);
+        // A user without MFA has no codes to guess: no lockout budget, no "wrong codes" email,
+        // and no audit row (verifySecondFactor returns before comparing anything, and a looping
+        // caller would otherwise flood audit_logs).
+        if (verdict.code === "MFA_NOT_ENABLED") {
+          return res.status(409).json({ message: "That code is not valid", code: verdict.code });
+        }
+        const after = await mfaLockout.recordFailure(key);
         await auditSecurityEvent(req, "auth.mfa_challenge_failed", req.user!.id, {
           reason: verdict.code,
+          failures: after.failures,
           stepUp: true,
         });
-        const status = verdict.code === "MFA_NOT_ENABLED" ? 409 : 400;
-        return res.status(status).json({ message: "That code is not valid", code: verdict.code });
+        if (after.lockedNow) await onLockout(req, req.user!.email, req.user, after, "mfa");
+        return res.status(400).json({ message: "That code is not valid", code: verdict.code });
       }
       await mfaLockout.reset(key);
       const user = (await storage.getUser(req.user!.id))!;

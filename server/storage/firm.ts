@@ -10,6 +10,7 @@ import {
   clientNotes,
   emailIntakeDocuments,
   emailIntakeMessages,
+  emailOutbox,
   engagements,
   ftaEmails,
   invoices,
@@ -47,8 +48,23 @@ import {
   type Subscription,
 } from "@shared/schema";
 import { db } from "../db";
-import { and, desc, eq, gte, isNull, lt, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lt, not, or, sql, type SQL } from "drizzle-orm";
 import { ComplianceStorage } from "./compliance";
+import { EMAIL_INTAKE_CLAIM_LEASE_MS } from "../services/email-intake";
+
+/**
+ * T-260: a pending email-intake document (e.g. held by the AI quota) older than this stops
+ * blocking its hash, so a re-sent copy is processed again. Attachment bytes are never stored,
+ * so only a re-send can retry it.
+ */
+export const EMAIL_INTAKE_PENDING_STALE_MS = 24 * 60 * 60 * 1000;
+
+const emailIntakeRetryable = (cutoff: Date): SQL =>
+  // Both arms are always defined, so `or(...)` never returns undefined here.
+  or(
+    eq(emailIntakeDocuments.ocrStatus, "error"),
+    and(eq(emailIntakeDocuments.ocrStatus, "pending"), lt(emailIntakeDocuments.createdAt, cutoff))
+  )!;
 
 export class FirmStorage extends ComplianceStorage {
   // ─── Email document intake (firm-internal pilot) ──────────────
@@ -91,13 +107,85 @@ export class FirmStorage extends ComplianceStorage {
     return row;
   }
 
-  /** Dedup keys already stored for a company (for the in-batch duplicate check). */
+  /** T-293: the company's existing message for a provider id (resume after a partial failure). */
+  async getEmailIntakeMessageByProviderId(
+    companyId: string,
+    providerMessageId: string
+  ): Promise<EmailIntakeMessage | undefined> {
+    const [row] = await db
+      .select()
+      .from(emailIntakeMessages)
+      .where(
+        and(
+          eq(emailIntakeMessages.companyId, companyId),
+          eq(emailIntakeMessages.providerMessageId, providerMessageId)
+        )
+      )
+      .limit(1);
+    return row;
+  }
+
+  /** T-293: documents already stored for one message (company-scoped), keyed by content hash. */
+  async listEmailIntakeDocumentsForMessage(
+    messageId: string,
+    companyId: string
+  ): Promise<EmailIntakeDocument[]> {
+    return await db
+      .select()
+      .from(emailIntakeDocuments)
+      .where(
+        and(
+          eq(emailIntakeDocuments.messageId, messageId),
+          eq(emailIntakeDocuments.companyId, companyId)
+        )
+      );
+  }
+
+  /**
+   * Dedup keys for a company: hashes of documents that processed, were skipped or are still
+   * pending. A document whose OCR failed (ocr_status 'error') or that has been pending for over
+   * EMAIL_INTAKE_PENDING_STALE_MS does not block a new copy.
+   */
   async getEmailIntakeHashesForCompany(companyId: string): Promise<string[]> {
+    const cutoff = new Date(Date.now() - EMAIL_INTAKE_PENDING_STALE_MS);
     const rows = await db
       .select({ sha256: emailIntakeDocuments.sha256 })
       .from(emailIntakeDocuments)
-      .where(eq(emailIntakeDocuments.companyId, companyId));
+      .where(and(eq(emailIntakeDocuments.companyId, companyId), not(emailIntakeRetryable(cutoff))));
     return rows.map((r: { sha256: string }) => r.sha256);
+  }
+
+  /** [sha256, row id] of the company's failed or stale-pending documents (retryable on re-send). */
+  async getFailedEmailIntakeDocumentIds(companyId: string): Promise<Array<[string, string]>> {
+    const cutoff = new Date(Date.now() - EMAIL_INTAKE_PENDING_STALE_MS);
+    const rows = await db
+      .select({ sha256: emailIntakeDocuments.sha256, id: emailIntakeDocuments.id })
+      .from(emailIntakeDocuments)
+      .where(and(eq(emailIntakeDocuments.companyId, companyId), emailIntakeRetryable(cutoff)));
+    return rows.map((r: { sha256: string; id: string }) => [r.sha256, r.id]);
+  }
+
+  /**
+   * Reset a failed or stale-pending document to pending and attach it to the new message
+   * (company-scoped). created_at restarts so the new attempt gets its own 24h window.
+   */
+  async resetEmailIntakeDocumentForRetry(
+    id: string,
+    companyId: string,
+    patch: Pick<EmailIntakeDocument, "messageId" | "filename" | "mimeType" | "byteSize" | "docKind">
+  ): Promise<boolean> {
+    const rows = await db
+      .update(emailIntakeDocuments)
+      .set({ ...patch, ocrStatus: "pending", receiptId: null, createdAt: new Date() })
+      .where(
+        and(
+          eq(emailIntakeDocuments.id, id),
+          eq(emailIntakeDocuments.companyId, companyId),
+          emailIntakeRetryable(new Date(Date.now() - EMAIL_INTAKE_PENDING_STALE_MS))
+        )
+      )
+      .returning({ id: emailIntakeDocuments.id });
+    return rows.length > 0;
   }
 
   async createEmailIntakeDocument(data: InsertEmailIntakeDocument): Promise<EmailIntakeDocument> {
@@ -122,13 +210,42 @@ export class FirmStorage extends ComplianceStorage {
 
   async updateEmailIntakeMessageStatus(
     id: string,
+    companyId: string,
     status: string,
     error?: string | null
   ): Promise<void> {
     await db
       .update(emailIntakeMessages)
       .set({ status, error: error ?? null })
-      .where(eq(emailIntakeMessages.id, id));
+      .where(and(eq(emailIntakeMessages.id, id), eq(emailIntakeMessages.companyId, companyId)));
+  }
+
+  /**
+   * T-293: atomically claim a document for processing. There is no in-flight ocr_status value, so
+   * the claim is a lease on created_at: a row that failed (error) or has been pending longer than
+   * the lease is reset to pending with a fresh created_at, and only the caller whose UPDATE
+   * returns the row may run OCR/autopilot on it. A fresh pending row belongs to a live run.
+   */
+  async claimEmailIntakeDocument(id: string, companyId: string): Promise<boolean> {
+    const lease = new Date(Date.now() - EMAIL_INTAKE_CLAIM_LEASE_MS);
+    const rows = await db
+      .update(emailIntakeDocuments)
+      .set({ ocrStatus: "pending", createdAt: new Date() })
+      .where(
+        and(
+          eq(emailIntakeDocuments.id, id),
+          eq(emailIntakeDocuments.companyId, companyId),
+          or(
+            eq(emailIntakeDocuments.ocrStatus, "error"),
+            and(
+              eq(emailIntakeDocuments.ocrStatus, "pending"),
+              lt(emailIntakeDocuments.createdAt, lease)
+            )
+          )
+        )
+      )
+      .returning({ id: emailIntakeDocuments.id });
+    return rows.length > 0;
   }
 
   // Client Notes (Admin)
@@ -428,20 +545,57 @@ export class FirmStorage extends ComplianceStorage {
     invoiceId: string,
     level: number,
     now: Date,
-    minSecondsBetween: number
+    minSecondsBetween: number,
+    expectedLastChasedAt?: Date | null
   ): Promise<boolean> {
     const cutoff = new Date(now.getTime() - Math.max(0, minSecondsBetween) * 1000);
+    const conds = [
+      eq(invoices.id, invoiceId),
+      or(isNull(invoices.lastChasedAt), lt(invoices.lastChasedAt, cutoff)),
+    ];
+    // Compare-and-set (IS NOT DISTINCT FROM semantics): the claim only wins if last_chased_at is
+    // still the value the caller read, so two runs that read the same row cannot both claim it.
+    if (expectedLastChasedAt !== undefined) {
+      conds.push(
+        expectedLastChasedAt === null
+          ? isNull(invoices.lastChasedAt)
+          : eq(invoices.lastChasedAt, expectedLastChasedAt)
+      );
+    }
     const claimed = await db
       .update(invoices)
       .set({ chaseLevel: level, lastChasedAt: now })
-      .where(
-        and(
-          eq(invoices.id, invoiceId),
-          or(isNull(invoices.lastChasedAt), lt(invoices.lastChasedAt, cutoff))
-        )
-      )
+      .where(and(...conds))
       .returning({ id: invoices.id });
     return claimed.length > 0;
+  }
+
+  /** True when a payment_chases row of this company already carries meta.outboxId = outboxId. */
+  async chaseExistsForOutbox(companyId: string, outboxId: string): Promise<boolean> {
+    const escaped = outboxId.replace(/[\\%_]/g, "\\$&");
+    const [row] = await db
+      .select({ id: paymentChases.id })
+      .from(paymentChases)
+      .where(
+        and(
+          eq(paymentChases.companyId, companyId),
+          sql`${paymentChases.meta} LIKE ${`%"outboxId":"${escaped}"%`}`
+        )
+      )
+      .limit(1);
+    return !!row;
+  }
+
+  async getChaseOutboxStatuses(
+    companyId: string,
+    outboxIds: string[]
+  ): Promise<Map<string, string>> {
+    if (outboxIds.length === 0) return new Map();
+    const rows = await db
+      .select({ id: emailOutbox.id, status: emailOutbox.status })
+      .from(emailOutbox)
+      .where(and(eq(emailOutbox.companyId, companyId), inArray(emailOutbox.id, outboxIds)));
+    return new Map(rows.map((r) => [r.id, r.status]));
   }
 
   async setInvoiceDoNotChase(invoiceId: string, value: boolean): Promise<void> {

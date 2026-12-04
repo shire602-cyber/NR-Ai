@@ -31,6 +31,8 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
+import { isJournalApproverRole } from "@shared/permissions";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
@@ -76,6 +78,7 @@ interface JournalEntry {
   sourceId: string | null;
   entryKind: string;
   approvalStatus: string | null;
+  createdBy?: string | null;
   reversedByEntryId: string | null;
   reversalOf: string | null;
   reversedByEntry: { id: string; entryNumber: string; date: string } | null;
@@ -94,6 +97,21 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export default function JournalEntryDetail() {
   const { id } = useParams<{ id: string }>();
   const { t, locale } = useTranslation();
+  const { gate, gateApproval, role, known } = useCompanyPermission();
+  // The server's approve route also needs an approver role (APPROVER_ROLE_REQUIRED), which is
+  // narrower than ledger.post (a bookkeeper has it but cannot approve).
+  const approveGate = (makerId: string | null | undefined) => {
+    const base = gateApproval("ledger.post", makerId);
+    if ("disabled" in base) return base;
+    if (known && role && !isJournalApproverRole(role)) {
+      return {
+        disabled: true,
+        title: t["journal.approverRoleRequired"],
+        "data-permission-denied": "true",
+      };
+    }
+    return base;
+  };
   const { toast } = useToast();
   const [reverseDate, setReverseDate] = useState("");
   const [reason, setReason] = useState("");
@@ -345,7 +363,7 @@ export default function JournalEntryDetail() {
             {canReverse && (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button variant="ghost" data-testid="button-void-entry">
+                  <Button variant="ghost" data-testid="button-void-entry" {...gate("ledger.post")}>
                     <Ban aria-hidden />
                     {t["journal.void"]}
                   </Button>
@@ -372,7 +390,11 @@ export default function JournalEntryDetail() {
             {canReverse && (
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button variant="outline" data-testid="button-reverse-entry">
+                  <Button
+                    variant="outline"
+                    data-testid="button-reverse-entry"
+                    {...gate("ledger.post")}
+                  >
                     <RotateCcw aria-hidden />
                     {t["journal.reverse"]}
                   </Button>
@@ -421,8 +443,9 @@ export default function JournalEntryDetail() {
             {canApprove && (
               <Button
                 onClick={() => approveMutation.mutate()}
-                disabled={approveMutation.isPending}
                 data-testid="button-approve-entry"
+                {...approveGate(entry.createdBy)}
+                disabled={approveMutation.isPending || "disabled" in approveGate(entry.createdBy)}
               >
                 <CheckCircle2 aria-hidden />
                 {t["journal.approve"]}

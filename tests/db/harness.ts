@@ -31,7 +31,7 @@ import { HARNESS_DB_PREFIX, createDatabase, databaseUrl, dropDatabase, repoRoot 
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
-export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+export type HttpMethod = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface ApiResponse<T = any> {
   status: number;

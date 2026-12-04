@@ -44,8 +44,17 @@
   "banking.rules.offlineBody": "تحقق من اتصالك بالإنترنت. سيتم تحميل القواعد عند عودة الاتصال.",
   "banking.rules.waitingTitle": "في انتظار إعادة المحاولة",
   "banking.rules.waitingBody": "ستُعاد محاولة التحميل عند عودتك إلى علامة التبويب هذه.",
+  "banking.rules.invalidPattern": "النمط غير مدعوم، سيتم تخطي القاعدة",
   "banking.rules.matchValuePlaceholder": "مثال: RENT أو ^SALARY.*",
   "banking.rules.category": "التصنيف (اختياري)",
   "banking.rules.categoryPlaceholder": "مثال: إيجار، رواتب، مرافق",
-  "banking.rules.memo": "ملاحظة (اختياري)"
+  "banking.rules.memo": "ملاحظة (اختياري)",
+  "banking.rules.applySummary": "تمت تسوية {applied}، وتم تخطي {skipped}، وفشل {errors}.",
+  "banking.rules.applyError.generic": "تعذر تطبيق المطابقة.",
+  "banking.rules.applyError.ALREADY_RECONCILED": "تمت تسوية هذا السطر مسبقًا.",
+  "banking.rules.applyError.COUNTERPART_ALREADY_RECONCILED": "تمت تسوية السجل المطابق مسبقًا.",
+  "banking.rules.applyError.CURRENCY_MISMATCH": "العملتان غير متطابقتين.",
+  "banking.rules.applyError.OVERPAYMENT": "الدفعة أكبر من المبلغ المستحق.",
+  "banking.rules.applyError.PAYMENT_EXCEEDS_BALANCE": "الدفعة أكبر من الرصيد المفتوح.",
+  "banking.rules.applyError.BANK_MATCH_AMOUNT_REQUIRED": "سطر البنك هذا بعملتك الأساسية لكن المستند بعملة أجنبية. طابقه من نافذة المطابقة الخاصة بسطر البنك مع تحديد سعر الصرف."
 }

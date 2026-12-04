@@ -203,11 +203,11 @@
       "gzipBytes": 4695
     },
     "banking.js": {
-      "bytes": 21354,
+      "bytes": 25185,
       "gzipBytes": 6381
     },
     "BankReconciliation.js": {
-      "bytes": 70183,
+      "bytes": 77813,
       "gzipBytes": 16932
     },
     "bankStatement.js": {
@@ -611,7 +611,7 @@
       "gzipBytes": 1832
     },
     "EInvoiceStatus.js": {
-      "bytes": 20288,
+      "bytes": 23983,
       "gzipBytes": 5982
     },
     "EInvoiceTrackingNotice.js": {
@@ -1247,7 +1247,7 @@
       "gzipBytes": 717
     },
     "PracticeWorkspace.js": {
-      "bytes": 17223,
+      "bytes": 20706,
       "gzipBytes": 4390
     },
     "preview.js": {

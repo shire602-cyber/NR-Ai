@@ -162,13 +162,22 @@ function rethrowDuplicate(err: unknown): never {
  * (`openingGratuityAsOf`, default today); clearing it (null) clears the date, so the first
  * payroll run asks for it again.
  */
-function withOpeningGratuityDate(values: Record<string, unknown>): void {
+function withOpeningGratuityDate(
+  values: Record<string, unknown>,
+  stored?: { opening_gratuity_as_of?: unknown }
+): void {
   if (!("openingGratuityProvision" in values) || values.openingGratuityProvision === undefined) {
     return;
   }
   if (values.openingGratuityProvision === null) {
     values.openingGratuityAsOf = null;
   } else if (!values.openingGratuityAsOf) {
+    // On PATCH an existing as-of is kept (re-defaulting it to today would move leave
+    // tracking start forward and wipe the carry-forward, T-239).
+    if (stored?.opening_gratuity_as_of) {
+      delete values.openingGratuityAsOf;
+      return;
+    }
     values.openingGratuityAsOf = new Date(Date.now() + 4 * 3600_000).toISOString().slice(0, 10);
   }
 }
@@ -274,7 +283,7 @@ export async function updateEmployee(
   const sets: string[] = [];
   const params: unknown[] = [];
   const patch: Record<string, unknown> = { ...body };
-  withOpeningGratuityDate(patch);
+  withOpeningGratuityDate(patch, current);
   for (const [k, v] of Object.entries(patch)) {
     if (v === undefined || !EMPLOYEE_COLUMNS[k]) continue;
     // NOT NULL columns cannot be cleared; null resets them to the default.

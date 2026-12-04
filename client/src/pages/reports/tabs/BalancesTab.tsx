@@ -53,16 +53,37 @@ export default function BalancesTab() {
     reportSectionClass,
     secondaryLoadErrors,
     dateRange,
+    selectedCompany,
     selectedCompanyId,
   } = useReportsPageContext();
+  const baseCurrency = selectedCompany?.baseCurrency || "AED";
+  const payableCurrency = payableAgingSummary.reportCurrency ?? baseCurrency;
   return (
     <>
-      <SecondaryQueryError error={secondaryLoadErrors.fixedAssets} testId="balances-tab-fixed-assets-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.inventoryProducts} testId="balances-tab-inventory-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.bankTransactions} testId="balances-tab-bank-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.billAgingReport} testId="balances-tab-bill-aging-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.balanceSummaries} testId="balances-tab-summaries-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.fixedAssetSummary} testId="balances-tab-fixed-asset-summary-error" />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.fixedAssets}
+        testId="balances-tab-fixed-assets-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.inventoryProducts}
+        testId="balances-tab-inventory-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.bankTransactions}
+        testId="balances-tab-bank-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.billAgingReport}
+        testId="balances-tab-bill-aging-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.balanceSummaries}
+        testId="balances-tab-summaries-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.fixedAssetSummary}
+        testId="balances-tab-fixed-asset-summary-error"
+      />
       <div
         className={reportSectionClass(
           [...BALANCE_STRIP_REPORT_IDS],
@@ -81,7 +102,7 @@ export default function BalancesTab() {
               <Skeleton className="h-8 w-32" />
             ) : (
               <div className="tabular-nums text-kpi">
-                <Money amount={balanceReport.customerOpenAed} currency={"AED"} />
+                <Money amount={balanceReport.customerOpenAed} currency={baseCurrency} />
               </div>
             )}
           </CardContent>
@@ -99,7 +120,7 @@ export default function BalancesTab() {
             ) : (
               <div className="space-y-1">
                 <div className="tabular-nums text-kpi">
-                  <Money amount={balanceReport.customerOverdueAed} currency={"AED"} />
+                  <Money amount={balanceReport.customerOverdueAed} currency={baseCurrency} />
                 </div>
                 <div className="text-xs text-muted-foreground">
                   {formatMessage(t["reportCenter.overdueCustomersCount"], {
@@ -123,7 +144,7 @@ export default function BalancesTab() {
             ) : (
               <div className="space-y-1">
                 <div className="tabular-nums text-kpi">
-                  <Money amount={balanceReport.vendorOpenAed} currency={"AED"} />
+                  <Money amount={balanceReport.vendorOpenAed} currency={baseCurrency} />
                 </div>
                 <div className="text-xs text-muted-foreground">
                   {formatMessage(t["reportCenter.vendorOpenBalanceHint"], {
@@ -146,7 +167,7 @@ export default function BalancesTab() {
               <Skeleton className="h-8 w-32" />
             ) : (
               <div className="tabular-nums text-kpi">
-                <Money amount={balanceReport.netBalanceAed} currency={"AED"} />
+                <Money amount={balanceReport.netBalanceAed} currency={baseCurrency} />
               </div>
             )}
           </CardContent>
@@ -189,7 +210,7 @@ export default function BalancesTab() {
                     <T k="reportCenter.current" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={payableAgingSummary.current} currency={"AED"} />
+                    <Money amount={payableAgingSummary.current} currency={payableCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
@@ -197,13 +218,13 @@ export default function BalancesTab() {
                     <T k="reportCenter.overdue" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={payableAgingSummary.overdue} currency={"AED"} />
+                    <Money amount={payableAgingSummary.overdue} currency={payableCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
                   <div className="text-xs text-muted-foreground">{t["analytics.bucketOver90"]}</div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={payableAgingSummary.over90} currency={"AED"} />
+                    <Money amount={payableAgingSummary.over90} currency={payableCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
@@ -246,7 +267,7 @@ export default function BalancesTab() {
                           <TableCell className="font-medium">{t[bucket.labelKey]}</TableCell>
                           <TableCell data-numeric>{formatInteger(bucket.count, locale)}</TableCell>
                           <TableCell data-numeric className=" font-medium">
-                            <Money amount={bucket.amount} currency={"AED"} />
+                            <Money amount={bucket.amount} currency={payableCurrency} />
                           </TableCell>
                         </TableRow>
                       ))}
@@ -294,7 +315,7 @@ export default function BalancesTab() {
                               <Money amount={row.openBalance} currency={row.currency} />
                             </div>
                             <div className="text-xs text-muted-foreground">
-                              <Money amount={row.openBalanceAed} currency={"AED"} />
+                              <Money amount={row.openBalanceAed} currency={baseCurrency} />
                             </div>
                           </TableCell>
                           <TableCell data-numeric>
@@ -302,7 +323,7 @@ export default function BalancesTab() {
                               <Money amount={row.overdueBalance} currency={row.currency} />
                             </div>
                             <div className="text-xs text-muted-foreground">
-                              <Money amount={row.overdueBalanceAed} currency={"AED"} />
+                              <Money amount={row.overdueBalanceAed} currency={baseCurrency} />
                             </div>
                           </TableCell>
                           <TableCell data-numeric>
@@ -386,7 +407,7 @@ export default function BalancesTab() {
                             <Money amount={row.openBalance} currency={row.currency} />
                           </div>
                           <div className="text-xs text-muted-foreground">
-                            <Money amount={row.openBalanceAed} currency={"AED"} />
+                            <Money amount={row.openBalanceAed} currency={baseCurrency} />
                           </div>
                         </TableCell>
                         <TableCell data-numeric>
@@ -394,7 +415,7 @@ export default function BalancesTab() {
                             <Money amount={row.overdueBalance} currency={row.currency} />
                           </div>
                           <div className="text-xs text-muted-foreground">
-                            <Money amount={row.overdueBalanceAed} currency={"AED"} />
+                            <Money amount={row.overdueBalanceAed} currency={baseCurrency} />
                           </div>
                         </TableCell>
                         <TableCell data-numeric>
@@ -473,7 +494,7 @@ export default function BalancesTab() {
                             <Money amount={row.openBalance} currency={row.currency} />
                           </div>
                           <div className="text-xs text-muted-foreground">
-                            <Money amount={row.openBalanceAed} currency={"AED"} />
+                            <Money amount={row.openBalanceAed} currency={baseCurrency} />
                           </div>
                         </TableCell>
                         <TableCell data-numeric>
@@ -481,7 +502,7 @@ export default function BalancesTab() {
                             <Money amount={row.overdueBalance} currency={row.currency} />
                           </div>
                           <div className="text-xs text-muted-foreground">
-                            <Money amount={row.overdueBalanceAed} currency={"AED"} />
+                            <Money amount={row.overdueBalanceAed} currency={baseCurrency} />
                           </div>
                         </TableCell>
                         <TableCell data-numeric>
@@ -537,7 +558,10 @@ export default function BalancesTab() {
                     <T k="reportCenter.stockValue" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={inventoryValuationReport.totalStockValueAed} currency={"AED"} />
+                    <Money
+                      amount={inventoryValuationReport.totalStockValueAed}
+                      currency={baseCurrency}
+                    />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
@@ -623,10 +647,10 @@ export default function BalancesTab() {
                           {product.currentStock.toLocaleString(locale)}
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={product.unitCost} currency={"AED"} />
+                          <Money amount={product.unitCost} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric className=" font-medium">
-                          <Money amount={product.stockValueAed} currency={"AED"} />
+                          <Money amount={product.stockValueAed} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>{product.movementCount}</TableCell>
                       </TableRow>
@@ -697,7 +721,7 @@ export default function BalancesTab() {
                   <div className="tabular-nums text-2xl font-semibold">
                     <Money
                       amount={inventoryMovementReport.totalMovementValueAed}
-                      currency={"AED"}
+                      currency={baseCurrency}
                     />
                   </div>
                 </div>
@@ -731,7 +755,7 @@ export default function BalancesTab() {
                           </div>
                         </div>
                         <div className="text-end tabular-nums">
-                          <Money amount={row.valueAed} currency={"AED"} />
+                          <Money amount={row.valueAed} currency={baseCurrency} />
                         </div>
                       </div>
                     ))}
@@ -788,11 +812,11 @@ export default function BalancesTab() {
                           </TableCell>
                           <TableCell data-numeric>
                             {movement.unitCost
-                              ? formatCurrency(movement.unitCost, "AED", locale)
+                              ? formatCurrency(movement.unitCost, baseCurrency, locale)
                               : "-"}
                           </TableCell>
                           <TableCell data-numeric className=" font-medium">
-                            <Money amount={movement.valueAed} currency={"AED"} />
+                            <Money amount={movement.valueAed} currency={baseCurrency} />
                           </TableCell>
                           <TableCell className="text-muted-foreground">
                             {movement.reference
@@ -848,7 +872,7 @@ export default function BalancesTab() {
                   <div className="tabular-nums text-2xl font-semibold">
                     <Money
                       amount={depreciationScheduleReport.periodDepreciationAed}
-                      currency={"AED"}
+                      currency={baseCurrency}
                     />
                   </div>
                 </div>
@@ -859,7 +883,7 @@ export default function BalancesTab() {
                   <div className="tabular-nums text-2xl font-semibold">
                     <Money
                       amount={depreciationScheduleReport.annualDepreciationAed}
-                      currency={"AED"}
+                      currency={baseCurrency}
                     />
                   </div>
                 </div>
@@ -916,13 +940,13 @@ export default function BalancesTab() {
                         </TableCell>
                         <TableCell>{reportCodeLabel(row.method)}</TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.remainingDepreciable} currency={"AED"} />
+                          <Money amount={row.remainingDepreciable} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric className=" font-medium">
-                          <Money amount={row.monthlyDepreciation} currency={"AED"} />
+                          <Money amount={row.monthlyDepreciation} currency={baseCurrency} />
                         </TableCell>
                         <TableCell data-numeric>
-                          <Money amount={row.projectedNetBookValue} currency={"AED"} />
+                          <Money amount={row.projectedNetBookValue} currency={baseCurrency} />
                         </TableCell>
                         <TableCell>
                           <Badge variant={depreciationStatusVariant(row.status)} dot>
@@ -986,7 +1010,7 @@ export default function BalancesTab() {
                     <T k="reportCenter.assetCost" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={fixedAssetRegisterReport.totalCost} currency={"AED"} />
+                    <Money amount={fixedAssetRegisterReport.totalCost} currency={baseCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
@@ -994,7 +1018,10 @@ export default function BalancesTab() {
                     <T k="reportCenter.netBookValue" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={fixedAssetRegisterReport.totalNetBookValue} currency={"AED"} />
+                    <Money
+                      amount={fixedAssetRegisterReport.totalNetBookValue}
+                      currency={baseCurrency}
+                    />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
@@ -1058,13 +1085,13 @@ export default function BalancesTab() {
                             </Badge>
                           </TableCell>
                           <TableCell data-numeric>
-                            <Money amount={asset.purchaseCost} currency={"AED"} />
+                            <Money amount={asset.purchaseCost} currency={baseCurrency} />
                           </TableCell>
                           <TableCell data-numeric>
-                            <Money amount={asset.accumulatedDepreciation} currency={"AED"} />
+                            <Money amount={asset.accumulatedDepreciation} currency={baseCurrency} />
                           </TableCell>
                           <TableCell data-numeric className=" font-medium">
-                            <Money amount={asset.netBookValue} currency={"AED"} />
+                            <Money amount={asset.netBookValue} currency={baseCurrency} />
                           </TableCell>
                         </TableRow>
                       ))}
@@ -1097,7 +1124,7 @@ export default function BalancesTab() {
                             </div>
                           </div>
                           <div className="text-end tabular-nums">
-                            <Money amount={category.totalNetBookValue} currency={"AED"} />
+                            <Money amount={category.totalNetBookValue} currency={baseCurrency} />
                           </div>
                         </div>
                       ))

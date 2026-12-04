@@ -20,28 +20,14 @@ import { createLogger } from "../config/logger";
 import { listJobs, registerJob } from "../platform/job-registry";
 import { postJournal, reverseEntry } from "./kernel";
 import { parseLedgerDate, todayIso } from "./normalize";
+import { addDaysIso, advanceRunDate } from "../../shared/recurrence-date";
 import { rowsOf } from "./tx";
 import type { PostJournalLineInput, PostJournalResult } from "./types";
 
 const log = createLogger("ledger-jobs");
 
-export function addDaysIso(iso: string, days: number): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
-
-/** Next run date; month-based steps clamp to the month end (31 Jan -> 28/29 Feb). */
-export function advanceRunDate(iso: string, frequency: string): string | null {
-  const [y, m, d] = iso.split("-").map(Number);
-  const months =
-    frequency === "monthly" ? 1 : frequency === "quarterly" ? 3 : frequency === "yearly" ? 12 : 0;
-  if (frequency === "weekly") return addDaysIso(iso, 7);
-  if (!months) return null;
-  const target = new Date(Date.UTC(y, m - 1 + months, 1));
-  const dim = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
-  target.setUTCDate(Math.min(d, dim));
-  return target.toISOString().slice(0, 10);
-}
+// Pure date helpers live in shared/recurrence-date.ts; re-exported for existing importers.
+export { addDaysIso, advanceRunDate };
 
 interface TemplateLine {
   accountId: string;
@@ -49,6 +35,27 @@ interface TemplateLine {
   credit?: string | number | null;
   description?: string | null;
   costCenterId?: string | null;
+}
+
+/**
+ * T-453: the template's anchor day-of-month is the largest day among its posted entries dated on
+ * the last day of their month (31 for a template that ran 31 Jan and was clamped to 28 Feb). It
+ * only matters when the current run date is itself a month end (see advanceRunDate), so back-dated
+ * manual runs, re-dated drafts and edited next-run dates cannot move the schedule. With no such
+ * entry the day of `fallbackIso` (the current run date) is used. Company-scoped lookup on
+ * idx_journal_entries_company_source.
+ */
+async function templateAnchorDay(template: JournalTemplate, fallbackIso: string): Promise<number> {
+  const res = await db.execute(sql`
+    SELECT max(extract(day FROM date))::int AS anchor_day
+      FROM journal_entries
+     WHERE company_id = ${template.companyId}
+       AND source = 'journal_template'
+       AND source_id = ${template.id}
+       AND date = (date_trunc('month', date) + interval '1 month - 1 day')::date
+  `);
+  const day = rowsOf<{ anchor_day: number | null }>(res)[0]?.anchor_day;
+  return day ?? Number(fallbackIso.slice(8, 10));
 }
 
 /** Post one occurrence of a template dated `runDate` (idempotent per date). */
@@ -85,7 +92,9 @@ export async function runJournalTemplate(
   const next =
     template.nextRunOn && iso < template.nextRunOn
       ? template.nextRunOn
-      : advanceRunDate(iso, template.frequency);
+      : advanceRunDate(iso, template.frequency, {
+          anchorDay: await templateAnchorDay(template, iso),
+        });
   const stillActive = !!next && (!template.endOn || next <= template.endOn);
   await db
     .update(journalTemplates)
@@ -100,6 +109,22 @@ export async function runJournalTemplate(
   return result;
 }
 
+/**
+ * T-329: a skipped occurrence is a fact a human must act on, and company_automation_settings
+ * keeps only the last run (500 chars), so write one durable audit row per skip.
+ */
+async function recordSkipAudit(t: JournalTemplate, skippedDate: string, code: string) {
+  const { recordAudit } = await import("../services/audit.service");
+  await recordAudit({
+    userId: t.createdBy,
+    companyId: t.companyId,
+    action: "journal.template_occurrence_skipped",
+    entityType: "journal_template",
+    entityId: t.id,
+    extra: { templateName: t.name, skippedDate, lockCode: code },
+  });
+}
+
 /** Job body: run every due template occurrence up to today (bounded catch-up). */
 export async function runDueJournalTemplates(today: string = todayIso()): Promise<number> {
   let posted = 0;
@@ -112,14 +137,14 @@ export async function runDueJournalTemplates(today: string = todayIso()): Promis
   // WQ7: templates of companies that switched "Recurring journals" off in Automations are skipped.
   const automations = await import("../platform/company-automations");
   const off = await automations.companiesWithAutomationOff("recurringJournals");
-  const runs = new Map<string, { posted: number; error: string | null }>();
+  const runs = new Map<string, { posted: number; error: string | null; skips: string[] }>();
   for (const t of due) {
     if (off.has(String(t.companyId))) continue;
     if (!runs.has(t.companyId) && !(await automations.automationWritesAllowed(t.companyId))) {
       off.add(t.companyId);
       continue;
     }
-    const run = runs.get(t.companyId) ?? { posted: 0, error: null };
+    const run = runs.get(t.companyId) ?? { posted: 0, error: null, skips: [] };
     runs.set(t.companyId, run);
     // T-126: the scheduler posts as the template's creator, so the creator must still hold
     // ledger.post here (demoted, removed or never entitled, e.g. an employee-made template from
@@ -147,6 +172,43 @@ export async function runDueJournalTemplates(today: string = todayIso()): Promis
         posted++;
         run.posted++;
       } catch (err) {
+        const code = (err as { code?: string }).code;
+        if (code === "PERIOD_LOCKED" || code === "PERIOD_SOFT_LOCKED") {
+          // T-329: a locked month must not stall the template forever. Skip this occurrence
+          // (nothing is posted into the locked period), move to the next one and tell the user.
+          const skipped = current.nextRunOn;
+          const next = advanceRunDate(skipped, current.frequency, {
+            anchorDay: await templateAnchorDay(current, skipped),
+          });
+          const stillActive = !!next && (!current.endOn || next <= current.endOn);
+          const advanced = await db
+            .update(journalTemplates)
+            .set({
+              nextRunOn: next,
+              isActive: current.isActive && stillActive,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(journalTemplates.id, t.id),
+                sql`${journalTemplates.nextRunOn} = ${skipped}::date`
+              )
+            )
+            .returning({ id: journalTemplates.id });
+          // Only the runner that actually advanced the template reports and audits the skip, so
+          // overlapping runners do not double-audit.
+          if (advanced.length > 0) {
+            const msg = `Template "${t.name}" was not posted for ${skipped}: that period is locked. The occurrence was skipped; post it manually or reopen the period if it is still needed`;
+            run.skips.push(msg);
+            await recordSkipAudit(t, skipped, code);
+            log.warn(
+              { templateId: t.id, companyId: t.companyId, skipped, code },
+              "journal template occurrence skipped: period locked"
+            );
+          }
+          [current] = await db.select().from(journalTemplates).where(eq(journalTemplates.id, t.id));
+          continue;
+        }
         run.error = (err as Error).message;
         log.error({ templateId: t.id, err: (err as Error).message }, "journal template run failed");
         break;
@@ -155,12 +217,15 @@ export async function runDueJournalTemplates(today: string = todayIso()): Promis
     }
   }
   for (const [companyId, run] of runs) {
+    // Skip notices and any other failure of the run are kept side by side (T-329).
+    // The retryable error goes first so it survives the 500-char cut of last_error.
+    const messages = [...(run.error ? [run.error] : []), ...run.skips];
     await automations.recordAutomationRun(
       "recurringJournals",
       companyId,
-      run.error ? "failed" : "ok",
+      messages.length ? "failed" : "ok",
       { posted: run.posted },
-      run.error
+      messages.length ? messages.join("; ") : null
     );
   }
   return posted;

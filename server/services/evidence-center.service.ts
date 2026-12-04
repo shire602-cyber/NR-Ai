@@ -1891,8 +1891,8 @@ export async function buildEvidenceRefundPackWorkbook(
   center: EvidenceCenterResponse
 ): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Muhasib.ai";
-  workbook.lastModifiedBy = "Muhasib.ai";
+  workbook.creator = "Ticked";
+  workbook.lastModifiedBy = "Ticked";
   workbook.created = new Date(center.generatedAt);
   workbook.modified = new Date();
   workbook.company = center.company.name;
@@ -2413,7 +2413,7 @@ export async function buildCtEvidencePack(companyId: string): Promise<CtEvidence
     adviserReviewPending: profile.adviserReviewPending,
     workbookFilename: `ct-evidence-pack-${slug}-${periodEnd || "no-return"}.xlsx`,
     filingNotice:
-      "Evidence pack for review. Muhasib does not file or submit corporate tax returns to the FTA.",
+      "Evidence pack for review. Ticked does not file or submit corporate tax returns to the FTA.",
   };
 }
 

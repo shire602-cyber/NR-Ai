@@ -20,7 +20,7 @@ import {
   vatCohortFromPeriodStart,
   zOptionalClientTrn,
 } from "../../services/firm-clients.service";
-import { and, count, desc, eq, inArray, max } from "drizzle-orm";
+import { and, count, desc, eq, inArray, max, sql } from "drizzle-orm";
 import {
   bankTransactions,
   engagements,
@@ -615,6 +615,7 @@ export async function upsertClientServicePlan(
   companyId: string,
   userId: string,
   services: readonly ClientServiceCode[],
+  firmId: string,
   exec: Pick<AppDatabase, "select" | "insert" | "update"> = db
 ): Promise<ClientServicePlan> {
   const normalizedServices = normalizeClientServices(services);
@@ -635,6 +636,8 @@ export async function upsertClientServicePlan(
         engagementType,
         servicesIncluded: servicePayload,
         accountManagerId: existing.accountManagerId ?? userId,
+        // T-449: fill a missing firm, never overwrite one that is already set.
+        firmId: sql`COALESCE(${engagements.firmId}, ${firmId})`,
         updatedAt: new Date(),
       })
       .where(eq(engagements.id, existing.id))
@@ -646,6 +649,7 @@ export async function upsertClientServicePlan(
     .insert(engagements)
     .values({
       companyId,
+      firmId,
       accountManagerId: userId,
       engagementType,
       status: "active",

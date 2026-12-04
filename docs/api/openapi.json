@@ -1,7 +1,7 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "Muhasib.ai public API",
+    "title": "Ticked public API",
     "version": "1.0.0",
     "description": "Versioned REST API for one company. Authenticate with an API key created in Developer Settings: `Authorization: ApiKey muh_...` or `X-API-Key: muh_...`. Each key is bound to one company, carries scopes and has a per-minute rate limit. Money amounts are decimal AED strings or numbers with at most 2 decimals."
   },
@@ -138,7 +138,6 @@
                   },
                   "customerTrn": {
                     "type": "string",
-                    "pattern": "^\\d{15}$",
                     "nullable": true
                   },
                   "customerAddress": {
@@ -572,7 +571,6 @@
                   },
                   "trnNumber": {
                     "type": "string",
-                    "pattern": "^\\d{15}$",
                     "nullable": true
                   },
                   "address": {

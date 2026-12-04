@@ -12,6 +12,7 @@ import {
   OverdueCustomerRow,
   PayrollStatusReportRow,
   amountInAed,
+  excludeClosingEntries,
   buildConsolidatedStatementsReport,
   buildDepreciationScheduleReport,
   expenseClaimAmount,
@@ -505,8 +506,9 @@ export function useReportsDerivedReports({
       over90: payableAgingBuckets[4]?.amount ?? 0,
       total: payableAgingBuckets.reduce((sum, bucket) => sum + bucket.amount, 0),
       billCount: payableAgingBuckets.reduce((sum, bucket) => sum + bucket.count, 0),
+      reportCurrency: billAgingReport?.reportCurrency,
     };
-  }, [payableAgingBuckets]);
+  }, [payableAgingBuckets, billAgingReport]);
   const agingExportSheets = useMemo(
     () => prepareAgingReportsForExport({ receivables: agingReport, payables: billAgingReport }),
     [agingReport, billAgingReport]
@@ -542,8 +544,10 @@ export function useReportsDerivedReports({
     return new Map(vendorBills.map((bill) => [bill.id, bill.vendor_name || "Unknown bill vendor"]));
   }, [vendorBills]);
   const reportExpenseJournalEntries = useMemo(() => {
-    return journalEntries.filter(
-      (entry) => entry.status === "posted" && journalEntryInDateRange(entry, dateRange)
+    return excludeClosingEntries(
+      journalEntries.filter(
+        (entry) => entry.status === "posted" && journalEntryInDateRange(entry, dateRange)
+      )
     );
   }, [dateRange, journalEntries]);
   const expenseVendorLabel = useCallback(

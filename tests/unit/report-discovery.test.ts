@@ -2874,7 +2874,10 @@ describe("report discoverability", () => {
     expect(exportSource).toContain("Month-End Checklist");
     expect(reportsSource).toContain("auditTrailReport");
     expect(reportsSource).toContain("Audit trail");
-    expect(reportsSource).toContain("/activity-logs?limit=200");
+    // T-226: the page size moved into ACTIVITY_LOG_REPORT_CAP (shared with the cap notice), so the
+    // request URL is built from the constant; assert the URL shape and the constant's value of 200.
+    expect(reportsSource).toContain("/activity-logs?limit=${ACTIVITY_LOG_REPORT_CAP}");
+    expect(reportsSource).toContain("export const ACTIVITY_LOG_REPORT_CAP = 200;");
     expect(reportsSource).toContain("prepareAuditTrailForExport");
     expect(exportSource).toContain("Audit Trail Summary");
     expect(exportSource).toContain("Audit Trail Detail");

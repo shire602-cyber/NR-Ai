@@ -9,6 +9,7 @@ import { DomainError } from "../errors";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
 import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
+import { actorFromRequest, assertCompanyPermission } from "../services/approval-rules.service";
 import { createLogger } from "../config/logger";
 import {
   reconciliationRuleCreateBody,
@@ -17,12 +18,31 @@ import {
   type ReconciliationRuleUpdateBody,
 } from "../../shared/validators/banking";
 import {
+  ruleInvalidReason,
   runReconciliationRules,
+  withRuleRunLock,
   suggestRulesFromHistory,
 } from "../services/bank-reconciliation.service";
+import { buildLimiter } from "../middleware/rateLimit";
 import { z } from "zod";
 
 const logger = createLogger("reconciliation-rules-routes");
+
+/** T-416: a rule run is heavy; cap it per company (not per user) at 6 runs a minute. */
+const ruleRunLimiter = buildLimiter("reconciliation-rule-run", {
+  windowMs: 60_000,
+  max: 6,
+  message: "Too many rule runs for this company. Please try again shortly.",
+  keyGenerator: (req) => `company:${req.params.companyId}`,
+});
+
+/** The payee-memory scan reads history for the company; cap it at 30 a minute per company. */
+const ruleSuggestLimiter = buildLimiter("reconciliation-rule-suggest", {
+  windowMs: 60_000,
+  max: 30,
+  message: "Too many suggestion requests for this company. Please try again shortly.",
+  keyGenerator: (req) => `company:${req.params.companyId}`,
+});
 
 function actor(req: Request): string {
   return (req as Request & { user: { id: string } }).user.id;
@@ -67,7 +87,8 @@ export function registerReconciliationRuleRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
-      res.json(await storage.getReconciliationRulesByCompanyId(companyId));
+      const rules = await storage.getReconciliationRulesByCompanyId(companyId);
+      res.json(rules.map((r) => ({ ...r, invalidReason: ruleInvalidReason(r) })));
     })
   );
 
@@ -77,6 +98,7 @@ export function registerReconciliationRuleRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     requireFeature("bankImport"),
+    ruleSuggestLimiter,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
@@ -89,6 +111,7 @@ export function registerReconciliationRuleRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     requireFeature("bankImport"),
+    requirePermission("ledger.post"),
     strictBody(reconciliationRuleCreateBody),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
@@ -124,6 +147,9 @@ export function registerReconciliationRuleRoutes(app: Express) {
     strictBody(reconciliationRuleUpdateBody),
     asyncHandler(async (req: Request, res: Response) => {
       const existing = await ownedRule(req, req.params.id);
+      // A rule posts journals unattended: editing one needs ledger.post even when the central
+      // policy runs in report/off mode.
+      await assertCompanyPermission(actorFromRequest(req), existing.companyId, ["ledger.post"]);
       const body = parsedBody<ReconciliationRuleUpdateBody>(req);
       if (body.accountId) await assertRuleAccount(existing.companyId, body.accountId);
       // A regex value is validated against the effective type.
@@ -157,6 +183,7 @@ export function registerReconciliationRuleRoutes(app: Express) {
     requireFeature("bankImport"),
     asyncHandler(async (req: Request, res: Response) => {
       const existing = await ownedRule(req, req.params.id);
+      await assertCompanyPermission(actorFromRequest(req), existing.companyId, ["ledger.post"]);
       await storage.deleteReconciliationRule(existing.id);
       res.json({ message: "Reconciliation rule deleted" });
     })
@@ -172,11 +199,17 @@ export function registerReconciliationRuleRoutes(app: Express) {
     requireCustomer,
     requireFeature("bankImport"),
     requirePermission("ledger.post"),
+    ruleRunLimiter,
     strictBody(z.object({}).strict()),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
-      const result = await runReconciliationRules({ companyId, actorId: actor(req), req });
+      const result = await withRuleRunLock(companyId, () =>
+        runReconciliationRules({ companyId, actorId: actor(req), req })
+      ).catch((err: unknown) => {
+        if ((err as { code?: string }).code === "RULE_RUN_BUSY") res.setHeader("Retry-After", "5");
+        throw err;
+      });
       logger.info({ companyId, matched: result.matched }, "Reconciliation auto-match completed");
       res.json(result);
     })

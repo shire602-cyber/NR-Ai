@@ -1,4 +1,5 @@
 import { T } from "@/components/layout/T";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { PageHeader } from "@/components/ui/page-header";
 import { useState } from "react";
 import { DatePicker } from "@/components/ui/date-picker";
@@ -44,6 +45,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest, getQueryFn, queryClient } from "@/lib/queryClient";
 import {
   costCenterDisplayName,
@@ -122,6 +124,8 @@ function costCenterLoader<T>() {
 
 export default function CostCenters() {
   const { t, locale } = useTranslation();
+  const { gate, can } = useCompanyPermission();
+  const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   const { companyId, company, isLoading: isLoadingCompany } = useDefaultCompany();
   const { canAccess, getRequiredTier } = useSubscription();
@@ -262,6 +266,7 @@ export default function CostCenters() {
   // The Add (null) or Edit (row) target is set right away, so the latest click wins and a retry
   // keeps it; the form renders once its chunk is there.
   const openDialog = (costCenter: CostCenter | null) => {
+    if (!can("documents.write")) return;
     setEditingCostCenter(costCenter);
     setDialogOpen(true);
     formDialog.request();
@@ -368,7 +373,11 @@ export default function CostCenters() {
               <Download aria-hidden />
               <T k="pages.export" />
             </Button>
-            <Button onClick={() => openDialog(null)}>
+            <Button
+              onClick={() => openDialog(null)}
+              data-testid="button-add-cost-center"
+              {...gate("documents.write")}
+            >
               <Plus aria-hidden />
               <T k="pageLabels.addCostCenter" />
             </Button>
@@ -721,8 +730,14 @@ export default function CostCenters() {
                         menu={
                           <DropdownMenuItem
                             className="text-destructive focus:text-destructive"
-                            onSelect={() => {
-                              if (window.confirm(t["costCenters.confirmDeleteCostCenter"])) {
+                            {...gate("documents.write")}
+                            onSelect={async () => {
+                              if (!can("documents.write")) return;
+                              if (
+                                await confirm({
+                                  description: t["costCenters.confirmDeleteCostCenter"],
+                                })
+                              ) {
                                 deleteMutation.mutate(center.id);
                               }
                             }}
@@ -736,6 +751,8 @@ export default function CostCenters() {
                           label={t.edit}
                           icon={Edit}
                           onClick={() => openDialog(center)}
+                          data-testid={`button-edit-cost-center-${center.id}`}
+                          {...gate("documents.write")}
                         />
                       </RowActions>
                     </TableCell>
@@ -813,6 +830,7 @@ export default function CostCenters() {
           onSubmit={handleSubmit}
         />
       )}
+      {confirmDialog}
     </div>
   );
 }

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/table";
 import { MoneyCell } from "@/components/ui/money";
 import { formatMessage, useTranslation } from "@/lib/i18n";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { loadFailure } from "./screenState";
@@ -40,12 +41,14 @@ interface DeferredTaxRow {
 
 /**
  * A4: corporate-tax year end. M13 — tax losses brought forward from returns filed outside
- * Muhasib (before go-live); M2 — the manual deferred-tax adjustment (closing DTA / DTL at 9%).
+ * Ticked (before go-live); M2 — the manual deferred-tax adjustment (closing DTA / DTL at 9%).
  * The year-end current-tax accrual is posted per return (Accrue action in the returns table).
  */
 export function CtYearEndPanel({ companyId }: { companyId: string }) {
   const { t } = useTranslation();
   const { toast } = useToast();
+  // T-390: external returns need tax.submit, the deferred-tax journal needs ledger.post.
+  const { gate } = useCompanyPermission();
   const extKey = [`/api/companies/${companyId}/corporate-tax/external-returns`];
   const dtKey = [`/api/companies/${companyId}/corporate-tax/deferred-tax`];
   const externalQuery = useQuery<ExternalReturn[]>({ queryKey: extKey });
@@ -147,7 +150,13 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              if (ext.start && ext.end && !addExternal.isPending) addExternal.mutate();
+              if (
+                ext.start &&
+                ext.end &&
+                !addExternal.isPending &&
+                !("disabled" in gate("tax.submit"))
+              )
+                addExternal.mutate();
             }}
           >
             <FormGrid>
@@ -181,7 +190,11 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
                 />
               </Field>
             </FormGrid>
-            <Button type="submit" disabled={!ext.start || !ext.end || addExternal.isPending}>
+            <Button
+              type="submit"
+              disabled={!ext.start || !ext.end || addExternal.isPending}
+              {...gate("tax.submit")}
+            >
               {t["corporateTax.externalAdd"]}
             </Button>
           </form>
@@ -210,6 +223,7 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
                           variant="ghost"
                           onClick={() => removeExternal.mutate(r.id)}
                           disabled={removeExternal.isPending}
+                          {...gate("tax.submit")}
                         >
                           {t["corporateTax.remove"]}
                         </Button>
@@ -229,7 +243,8 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
             className="space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              if (dt.asOf && !postDeferred.isPending) postDeferred.mutate();
+              if (dt.asOf && !postDeferred.isPending && !("disabled" in gate("ledger.post")))
+                postDeferred.mutate();
             }}
           >
             <FormGrid>
@@ -260,7 +275,11 @@ export function CtYearEndPanel({ companyId }: { companyId: string }) {
                 />
               </Field>
             </FormGrid>
-            <Button type="submit" disabled={!dt.asOf || postDeferred.isPending}>
+            <Button
+              type="submit"
+              disabled={!dt.asOf || postDeferred.isPending}
+              {...gate("ledger.post")}
+            >
               {t["corporateTax.deferredPost"]}
             </Button>
           </form>

@@ -29,6 +29,7 @@ import {
 import { translateNow, useTranslation } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useActiveCompany } from "@/components/ActiveCompanyProvider";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/api";
@@ -61,6 +62,10 @@ const COPY = {
     bandLarge: "Revenue AED 50m or more (go-live 1 Jan 2027)",
     bandStandard: "Revenue below AED 50m (go-live 1 Jul 2027)",
     bandGovernment: "Government entity (go-live 1 Oct 2027)",
+    bandSuggested:
+      "Not set. Your corporate tax data suggests this band; the calendar shows estimated dates. Choose a band and save to confirm it.",
+    bandSuggestedLarge: "Suggested: revenue AED 50m or more",
+    bandSuggestedStandard: "Suggested: revenue below AED 50m",
     goLiveOverride: "Go-live date override",
     goLive: "Go-live",
     appointBy: "Appoint an ASP by",
@@ -147,6 +152,10 @@ const COPY = {
     bandLarge: "إيرادات 50 مليون درهم أو أكثر (التطبيق 1 يناير 2027)",
     bandStandard: "إيرادات أقل من 50 مليون درهم (التطبيق 1 يوليو 2027)",
     bandGovernment: "جهة حكومية (التطبيق 1 أكتوبر 2027)",
+    bandSuggested:
+      "غير محددة. تشير بياناتك الضريبية إلى هذه الشريحة، ويعرض التقويم تواريخ تقديرية. اختر شريحة واحفظ لتأكيدها.",
+    bandSuggestedLarge: "مقترحة: إيرادات 50 مليون درهم أو أكثر",
+    bandSuggestedStandard: "مقترحة: إيرادات أقل من 50 مليون درهم",
     goLiveOverride: "تاريخ تطبيق مخصص",
     goLive: "موعد التطبيق",
     appointBy: "تعيين مزود الخدمة قبل",
@@ -246,6 +255,7 @@ interface SettingsView {
   scope: {
     scope: string | null;
     band: string | null;
+    suggestedBand?: string | null;
     goLiveDate: string | null;
     appointAspBy: string | null;
     mandatory: boolean;
@@ -370,6 +380,9 @@ function CompanyEInvoicingSettings({
   const { locale, t } = useTranslation();
   const s: Copy = COPY[locale === "ar" ? "ar" : "en"];
   const { toast } = useToast();
+  // T-390: PUT /einvoicing/settings needs settings.company; viewers see a read-only form.
+  const { gate, can } = useCompanyPermission();
+  const canEdit = can("settings.company");
 
   const settings = useQuery<SettingsView>({
     queryKey: ["/api/companies", companyId, "einvoicing", "settings"],
@@ -472,7 +485,11 @@ function CompanyEInvoicingSettings({
                 <div className="space-y-2">
                   <Label>{s.scope}</Label>
                   <Select value={form.einvoiceScope} onValueChange={set("einvoiceScope")}>
-                    <SelectTrigger data-testid="einvoice-scope" aria-label={s.scope}>
+                    <SelectTrigger
+                      data-testid="einvoice-scope"
+                      aria-label={s.scope}
+                      disabled={!canEdit}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -490,7 +507,11 @@ function CompanyEInvoicingSettings({
                     value={form.einvoiceTurnoverBand}
                     onValueChange={set("einvoiceTurnoverBand")}
                   >
-                    <SelectTrigger data-testid="einvoice-band" aria-label={s.band}>
+                    <SelectTrigger
+                      data-testid="einvoice-band"
+                      aria-label={s.band}
+                      disabled={!canEdit}
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -500,6 +521,14 @@ function CompanyEInvoicingSettings({
                       <SelectItem value="government">{s.bandGovernment}</SelectItem>
                     </SelectContent>
                   </Select>
+                  {!view?.scope.band && view?.scope.suggestedBand ? (
+                    <p className="text-xs text-muted-foreground" data-testid="einvoice-band-hint">
+                      {view.scope.suggestedBand === "large"
+                        ? s.bandSuggestedLarge
+                        : s.bandSuggestedStandard}
+                      . {s.bandSuggested}
+                    </p>
+                  ) : null}
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="golive">{s.goLiveOverride}</Label>
@@ -538,6 +567,7 @@ function CompanyEInvoicingSettings({
                   <Label htmlFor="pid">{s.participantId}</Label>
                   <Input
                     id="pid"
+                    disabled={!canEdit}
                     inputMode="numeric"
                     placeholder={view.identity.participantIdFallback ?? ""}
                     value={form.peppolParticipantId}
@@ -548,6 +578,7 @@ function CompanyEInvoicingSettings({
                   <Label htmlFor="scheme">{s.scheme}</Label>
                   <Input
                     id="scheme"
+                    disabled={!canEdit}
                     value={form.peppolScheme}
                     onChange={(e) => set("peppolScheme")(e.target.value)}
                   />
@@ -556,6 +587,7 @@ function CompanyEInvoicingSettings({
                   <Label htmlFor="trade-licence">{s.tradeLicence}</Label>
                   <Input
                     id="trade-licence"
+                    disabled={!canEdit}
                     value={form.tradeLicenceNo}
                     onChange={(e) => set("tradeLicenceNo")(e.target.value)}
                   />
@@ -564,6 +596,7 @@ function CompanyEInvoicingSettings({
                   <Label htmlFor="tla">{s.tradeLicenceAuthority}</Label>
                   <Input
                     id="tla"
+                    disabled={!canEdit}
                     value={form.tradeLicenceAuthority}
                     onChange={(e) => set("tradeLicenceAuthority")(e.target.value)}
                   />
@@ -572,6 +605,7 @@ function CompanyEInvoicingSettings({
                   <Label htmlFor="iban">{s.iban}</Label>
                   <Input
                     id="iban"
+                    disabled={!canEdit}
                     dir="ltr"
                     value={form.einvoicePayeeIban}
                     onChange={(e) => set("einvoicePayeeIban")(e.target.value)}
@@ -584,7 +618,7 @@ function CompanyEInvoicingSettings({
                     onValueChange={set("einvoicePaymentMeansCode")}
                     dir={locale === "ar" ? "rtl" : "ltr"}
                   >
-                    <SelectTrigger aria-label={s.paymentMeans}>
+                    <SelectTrigger aria-label={s.paymentMeans} disabled={!canEdit}>
                       <SelectValue placeholder={t["settingsPages.eInvoiceChooseCardType"]} />
                     </SelectTrigger>
                     <SelectContent>
@@ -598,7 +632,11 @@ function CompanyEInvoicingSettings({
                   </Select>
                 </div>
                 <div className="md:col-span-2">
-                  <Button onClick={() => save.mutate()} disabled={save.isPending || !companyId}>
+                  <Button
+                    onClick={() => save.mutate()}
+                    disabled={save.isPending || !companyId}
+                    {...gate("settings.company")}
+                  >
                     {s.save}
                   </Button>
                 </div>

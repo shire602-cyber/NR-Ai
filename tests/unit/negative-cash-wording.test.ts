@@ -490,3 +490,53 @@ describe("P2 dashboard cash position KPI", () => {
     });
   }
 });
+
+describe("T-377 dashboard corporate tax hint for a non-AED base", () => {
+  const series = { series: [] as number[], delta: undefined };
+  const model = (corporateTax: unknown, locale: "en" | "ar") =>
+    ({
+      t: catalogs[locale],
+      stats: {
+        cashPosition: 10,
+        cashRunway: null,
+        revenue: 0,
+        expenses: 0,
+        otherIncome: 0,
+        outstanding: 0,
+        outstandingPayables: 0,
+        dpo: null,
+        margin: null,
+        prior: { margin: null },
+        vat: { vatAccountBalance: 0 },
+        corporateTax,
+        links: {},
+      },
+      statsLoading: false,
+      recentInvoices: [],
+      invoicesLoading: false,
+      sparks: { revenue: series, expenses: series, profit: series },
+      profit: 0,
+    }) as any;
+
+  for (const locale of ["en", "ar"] as const) {
+    it(`shows a note with the currency, not 0 or NaN (${locale})`, async () => {
+      useI18n.setState({ locale });
+      await renderPage(DashboardOverview, {
+        m: model(
+          {
+            estimatedLiability: null,
+            taxableIncome: null,
+            estimateUnavailable: { code: "CT_FUNCTIONAL_CURRENCY_NOT_AED", baseCurrency: "USD" },
+          },
+          locale
+        ),
+      });
+      const hint = byTestId("tile-corporate-tax")!;
+      expect(hint.textContent).toContain("USD");
+      expect(hint.textContent).not.toMatch(/NaN|\b0\.00\b/);
+      expect(hint.querySelector(".money")).toBeNull();
+      if (locale === "en") expect(hint.textContent).toContain("need AED figures");
+      await unmountPage();
+    });
+  }
+});

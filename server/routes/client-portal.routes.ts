@@ -193,6 +193,40 @@ export function portalMessageDto(
   };
 }
 
+/**
+ * T-291 (S5-SEC-6): what a customer sees of a vault document: no storage key, file url, hash,
+ * staff user id, tags, reminder state, version, or company/contact ids. `received` says the file
+ * has an uploader (the portal shows a tick).
+ */
+export function portalDocumentDto(doc: {
+  id: string;
+  name: string;
+  nameAr: string | null;
+  category: string;
+  fileName: string;
+  fileSize: number | null;
+  mimeType: string | null;
+  expiryDate: Date | null;
+  source: string;
+  createdAt: Date;
+  uploadedBy: string | null;
+}) {
+  return {
+    id: doc.id,
+    name: doc.name,
+    nameAr: doc.nameAr,
+    category: doc.category,
+    fileName: doc.fileName,
+    fileSize: doc.fileSize,
+    mimeType: doc.mimeType,
+    expiryDate: doc.expiryDate,
+    source: doc.source,
+    createdAt: doc.createdAt,
+    // Currently true for every reachable document; kept only for the existing UI tick.
+    received: !!doc.uploadedBy,
+  };
+}
+
 export function registerClientPortalRoutes(app: Express): void {
   const chain: RequestHandler[] = [
     authMiddleware as RequestHandler,
@@ -394,7 +428,8 @@ export function registerClientPortalRoutes(app: Express): void {
     ...chain,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, contact } = scopeOf(req);
-      res.json(await listVaultDocuments(companyId, { contactId: contact.id }));
+      const docs = await listVaultDocuments(companyId, { contactId: contact.id });
+      res.json(docs.map(portalDocumentDto));
     })
   );
 
@@ -420,7 +455,7 @@ export function registerClientPortalRoutes(app: Express): void {
         source: "customer_portal",
         note: meta.note ?? null,
       });
-      res.status(201).json(doc);
+      res.status(201).json(portalDocumentDto(doc));
     })
   );
 

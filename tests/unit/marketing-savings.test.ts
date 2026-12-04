@@ -67,7 +67,7 @@ describe("savings model", () => {
     );
   });
 
-  it("keeps a negative software difference negative (Muhasib dearer)", () => {
+  it("keeps a negative software difference negative (Ticked dearer)", () => {
     const zoho = computeSavings({ ...DEFAULTS, comparator: "zoho", plan: "enterprise" });
     expect(zoho.software.theirsYearAed).toBe(1080);
     expect(zoho.software.diffAed).toBe(1080 - planPrice("enterprise", "yearly"));
@@ -158,7 +158,7 @@ describe("savings render", () => {
     expect(byId("savings-software").textContent).toContain("Annual subscription cost (excl. VAT)");
     expect(byId("savings-theirs").textContent).toBe("AED 2,400");
     expect(byId("savings-ours").textContent).toBe("AED 950");
-    expect(byId("savings-diff").textContent).toBe("Muhasib costs AED 1,450 less per year.");
+    expect(byId("savings-diff").textContent).toBe("Ticked costs AED 1,450 less per year.");
     expect(container.querySelector("[aria-live=polite]")).not.toBeNull();
     expect(container.textContent).toContain("Estimate");
 
@@ -189,9 +189,9 @@ describe("savings render", () => {
     expect(byId("savings-software").textContent).toContain("US dollars");
     setValue(software, "zoho");
     expect(byId("savings-theirs").textContent).toBe("AED 1,080");
-    // At the new prices Muhasib Professional is below Zoho; the "more" branch is covered by the
+    // At the new prices Ticked Professional is below Zoho; the "more" branch is covered by the
     // model test above (Enterprise against Zoho).
-    expect(byId("savings-diff").textContent).toBe("Muhasib costs AED 130 less per year.");
+    expect(byId("savings-diff").textContent).toBe("Ticked costs AED 130 less per year.");
   });
 
   it("lists assumptions, sources, penalty context and the trial CTA", async () => {

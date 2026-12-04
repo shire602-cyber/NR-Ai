@@ -34,6 +34,20 @@ describe("F07 B: foreign receipts", () => {
     expect(net(lines)).toEqual({ BANK: 3680, AR: -3672.5, GAIN: -7.5 });
   });
 
+  it("(T-472) USD 86.00 at 3.6725 posts the half-up bank leg 315.84, not float 315.83", () => {
+    const built = buildPaymentJournalLines({
+      appliedToReceivable: 86,
+      customerCredit: 0,
+      invoiceRate: 3.6725,
+      paymentRate: 3.6725,
+      paymentAccountId: ids.bank,
+      receivableAccountId: ids.ar,
+    });
+    if (!built.ok) throw new Error(built.message);
+    expect(built.realisedFx).toBe(0);
+    expect(net(built.lines)).toEqual({ BANK: 315.84, AR: -315.84 });
+  });
+
   it("(b) full payment at 3.6600: bank 3,660.00, A/R cleared 3,672.50, FX loss 12.50", () => {
     const { lines, realisedFx } = receipt(1000, 3.66);
     expect(realisedFx).toBe(-12.5);

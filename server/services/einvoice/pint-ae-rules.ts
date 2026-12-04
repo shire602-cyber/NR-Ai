@@ -347,14 +347,19 @@ export const PINT_AE_RULES: readonly Rule[] = [
     id: "ibr-132-ae",
     flag: "fatal",
     message: "VAT identifier must be a TRN: 15 digits, starting with 1 and ending with 03.",
-    check: (c) =>
-      [c.seller, c.buyer]
+    check: (c) => [
+      ...[c.seller, c.buyer]
         .filter((p): p is XNode => !!p)
         .flatMap((p) => all(p, "cac:PartyTaxScheme"))
         .filter((t) => textAt(t, "cac:TaxScheme/cbc:ID") === "VAT")
         .flatMap((t) =>
           fail(!/^1\d{12}03$/.test(textAt(t, "cbc:CompanyID") ?? ""), "PartyTaxScheme")
         ),
+      // The XSLT also applies this rule to the disclosed-agent Principal ID (BTAE-14).
+      ...all(c.root, "cac:SellerSupplierParty/cac:Party/cac:PartyIdentification/cbc:ID").flatMap(
+        (id) => fail(!/^1\d{12}03$/.test(id.textContent?.trim() ?? ""), "PartyIdentification")
+      ),
+    ],
   },
   {
     id: "ibr-134-ae",

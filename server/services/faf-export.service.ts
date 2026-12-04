@@ -22,7 +22,7 @@ import { FAF_MAX_DAYS, fafSpanDays } from "@shared/faf-range";
 import { uaeToday } from "@shared/uae-date";
 
 export const FAF_VERSION = "FAFv1.0.0";
-export const FAF_PRODUCT = "Muhasib.ai";
+export const FAF_PRODUCT = "Ticked";
 export const FAF_LABEL = "Generated for upload/inspection — not transmitted to FTA";
 /**
  * S5 (EXTERNAL): the section markers and field names follow the FTA FAF User Guide
@@ -202,13 +202,25 @@ export async function buildFaf(input: {
   if (fafSpanDays(from, to) > FAF_MAX_DAYS) {
     throw new DomainError("FAF_RANGE_TOO_LONG", 400, { maxDays: FAF_MAX_DAYS });
   }
-  const [{ rows: companyRows }, vat, gl, accounts] = await Promise.all([
-    pool.query(`SELECT name, legal_name, trn_vat_number FROM companies WHERE id = $1`, [companyId]),
+  const { rows: companyRows } = await pool.query(
+    `SELECT name, legal_name, trn_vat_number, base_currency FROM companies WHERE id = $1`,
+    [companyId]
+  );
+  const company = companyRows[0] ?? {};
+  // Amounts are in the company's functional currency but the file labels every column AED, so a
+  // non-AED company would get e.g. USD figures marked as AED. Refuse before loading the ledger.
+  const baseCurrency =
+    String(company.base_currency ?? "AED")
+      .trim()
+      .toUpperCase() || "AED";
+  if (baseCurrency !== "AED") {
+    throw new DomainError("FAF_FUNCTIONAL_CURRENCY_NOT_AED", 409, { baseCurrency });
+  }
+  const [vat, gl, accounts] = await Promise.all([
     computeVat201({ companyId, from, to, allowIncomplete: true, includeGroup: false }),
     generalLedger({ companyId, from, to }),
     loadAccounts(companyId),
   ]);
-  const company = companyRows[0] ?? {};
   const accountById = new Map(accounts.map((a) => [a.id, a]));
 
   const supplies: FafSupplyRecord[] = [];

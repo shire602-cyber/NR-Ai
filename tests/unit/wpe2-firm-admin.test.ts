@@ -258,7 +258,7 @@ describe("value programmes", () => {
     const strip = (s: string) =>
       s
         .replace(
-          /Al Noor Trading LLC|Oasis Consulting FZ-LLC|AED|NRA|WhatsApp|CFO|VAT|AI|TRN|Muhasib/g,
+          /Al Noor Trading LLC|Oasis Consulting FZ-LLC|AED|NRA|WhatsApp|CFO|VAT|AI|TRN|Ticked/g,
           ""
         )
         .replace(/translate="no"/g, "");

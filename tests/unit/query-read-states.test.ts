@@ -431,9 +431,11 @@ describe("firm list read states", () => {
   });
 
   it.each([
-    ["Anthropic: provider unavailable; OpenAI: Empty OpenAI response", "ocrEmptyResponse"],
-    ["Unable to save bulk OCR receipt", "ocrSaveFailed"],
-    ["Unrecognized provider error", "ocrFailed"],
+    ["BULK_OCR_EMPTY_RESPONSE", "ocrEmptyResponse"],
+    ["BULK_OCR_SAVE_FAILED", "ocrSaveFailed"],
+    ["BULK_OCR_INVALID_IMAGE", "ocrInvalidImage"],
+    ["BULK_OCR_FAILED", "ocrProcessFailed"],
+    ["AI_PROVIDER_UNAVAILABLE", "ocrFailed"],
   ])("BulkOperations: localizes OCR error %s and result counts", async (error, errorKey) => {
     const Page = (await import("../../client/src/pages/firm/BulkOperations")).default;
     const { t, useI18n } = await import("../../client/src/lib/i18n");
@@ -445,7 +447,7 @@ describe("firm list read states", () => {
         results: [
           JSON.parse(String(init?.body)).items[0].filename === "good.png"
             ? { success: true, receiptId: "r-1" }
-            : { success: false, error },
+            : { success: false, error: "Server text", code: error },
         ],
       },
     });

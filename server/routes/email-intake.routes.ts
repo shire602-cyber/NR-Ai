@@ -29,6 +29,7 @@ import { computeCompletenessGaps, type BankLine } from "../services/intake-compl
 import { createChaseRequestsFromGaps } from "../services/intake-chasing";
 import { verifyInboundSignature, parseInboundEmail } from "../services/email-intake-webhook";
 import { ingestRawMessages } from "../services/email-intake-poller.service";
+import { EMAIL_INTAKE_CLAIM_LEASE_MS } from "../services/email-intake";
 import { getEnv } from "../config/env";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -154,6 +155,25 @@ export function registerEmailIntakeRoutes(app: Express) {
         since: new Date(Date.now() - 60 * 60 * 1000),
       });
       log.info({ summary, tasksCreated: tasks.created }, "inbound email webhook processed");
+      // T-293: a message that failed is marked `error`; answer 500 so the provider retries and
+      // the retry resumes it (messages that already finished are skipped on re-delivery).
+      if (summary.messagesFailed > 0) {
+        return res.status(500).json({
+          message: "Email intake failed for one or more messages; retry the delivery",
+          ...summary,
+          tasksCreated: tasks.created,
+        });
+      }
+      // A document is claimed by a live delivery: answer 503 so the provider retries after the
+      // claim lease (a 200 would end the retries and could strand the document as pending).
+      if (summary.messagesDeferred > 0) {
+        res.setHeader("Retry-After", String(Math.ceil(EMAIL_INTAKE_CLAIM_LEASE_MS / 1000)));
+        return res.status(503).json({
+          message: "Email intake is still processing this message; retry the delivery later",
+          ...summary,
+          tasksCreated: tasks.created,
+        });
+      }
       res.json({ ...summary, tasksCreated: tasks.created });
     })
   );

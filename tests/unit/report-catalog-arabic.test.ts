@@ -25,6 +25,7 @@ import {
   GENERATED_TEXT_KEYS,
   catalogText,
   catalogTextByEnglish,
+  createCatalogText,
   catalogTextKey,
 } from "../../client/src/lib/reportCatalogText";
 import { REPORT_PATTERNS, REPORT_UI_TEXT } from "../../client/src/lib/reportCatalogGenerated";
@@ -137,6 +138,12 @@ describe("F14 report catalog Arabic overlay", () => {
       if (metric.id.startsWith("consolidated-")) {
         valid.add(`reportCatalog.metric.${metric.id}.labelRollup`);
       }
+    }
+    // Variant signals (a row sets signalField) keep their own overlay key.
+    for (const m of sourceFile(
+      "client/src/pages/reports/comparisons/complianceMetrics.ts"
+    ).matchAll(/signalField:\s*"(\w+)"/g)) {
+      valid.add(`reportCatalog.metric.total-tax-exposure.${m[1]}`);
     }
     for (const id of Object.keys(REPORT_UI_TEXT)) valid.add(`reportCatalog.ui.${id}`);
     for (const pattern of REPORT_PATTERNS) valid.add(`reportCatalog.pat.${pattern.id}`);
@@ -268,6 +275,18 @@ describe("F14 report catalog Arabic overlay", () => {
     expect(catalogTextByEnglish(en, "en", workspace.focus)).toBe(workspace.focus);
     expect(catalogTextByEnglish(ar, "ar", "Totally unknown sentence")).toBe(
       "Totally unknown sentence"
+    );
+  });
+
+  it("T-377: the VAT-only exposure signal has its own Arabic variant", () => {
+    const ar = t.ar as Record<string, string>;
+    const ct = createCatalogText(ar, "ar");
+    const base = { id: "total-tax-exposure", label: "Total tax exposure" };
+    expect(ct.metric({ ...base, signal: "VAT only", signalField: "signalVatOnly" }).signal).toBe(
+      "ضريبة القيمة المضافة فقط"
+    );
+    expect(ct.metric({ ...base, signal: "VAT plus corporate tax" }).signal).toBe(
+      overlay["reportCatalog.metric.total-tax-exposure.signal"]
     );
   });
 

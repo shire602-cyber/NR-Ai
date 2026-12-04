@@ -43,7 +43,7 @@ import { storage } from "../../storage";
 import { assertDifferentActor, companyHasSingleMember } from "../../middleware/companyRolePolicy";
 import { corporateTaxReturns, type CorporateTaxReturn } from "../../../shared/schema";
 import { computeReturnState, uaeIsoDate, type ComputeOverrides } from "./engine";
-import { ensureCtTagAccounts } from "./repository";
+import { assertCtFunctionalCurrencyAed, ensureCtTagAccounts } from "./repository";
 import { assertPeriodNotLocked, isPeriodLocked } from "../period-lock.service";
 import { uaeToday } from "./deadlines";
 
@@ -410,6 +410,7 @@ export async function accrueCtReturn(
         : "A filed return is settled by its filing; amend it to change the tax"
     );
   }
+  await assertCtFunctionalCurrencyAed(ctReturn.companyId);
   const taxFils = toFilsAed(ctReturn.taxPayable);
   const accruedFils = toFilsAed(ctReturn.accruedTax);
   if (taxFils === accruedFils && (taxFils === 0 || ctReturn.accrualEntryId)) {
@@ -563,6 +564,8 @@ export async function transitionCtReturn(
       break;
     }
     case "reviewed": {
+      // T-406: a return whose figures came from non-AED books cannot be reviewed.
+      await assertCtFunctionalCurrencyAed(ctReturn.companyId);
       // filed -> reviewed exists in the machine only for unfileCtReturn (reverses the provision,
       // clears the filing reference, audits a reason). The generic route must not reach it.
       if (ctReturn.status !== "computed") {
@@ -584,6 +587,9 @@ export async function transitionCtReturn(
       break;
     }
     case "filed": {
+      // T-406: legacy non-AED returns hold a stored taxPayable produced without conversion;
+      // filing (and its provision posting) is refused. Void, paid and unfile stay open.
+      await assertCtFunctionalCurrencyAed(ctReturn.companyId);
       const reference = (input.filingReference ?? "").trim();
       if (reference.length < 3) {
         throw new DomainError(
@@ -591,6 +597,25 @@ export async function transitionCtReturn(
           422,
           undefined,
           "Enter the EmaraTax filing reference"
+        );
+      }
+      // T-288: a return is filed only after its tax period has ended (as VAT: PERIOD_IN_FUTURE and
+      // validateFilingDate). Checked before the lock check, the claim and any provision posting.
+      const periodEndIso = uaeIsoDate(ctReturn.taxPeriodEnd);
+      if (periodEndIso >= uaeToday()) {
+        throw new DomainError(
+          "CT_PERIOD_NOT_ENDED",
+          422,
+          { periodEnd: periodEndIso },
+          `This tax period has not ended yet (it ends ${periodEndIso}). Mark the return as filed after the period ends.`
+        );
+      }
+      if (input.filedOn && input.filedOn <= periodEndIso) {
+        throw new DomainError(
+          "CT_FILING_DATE_BEFORE_PERIOD_END",
+          422,
+          { periodEnd: periodEndIso, fields: { filedOn: ["File after the tax period ends"] } },
+          "A corporate tax return is filed after its tax period ends"
         );
       }
       // The provision is a ledger posting dated period end: check the period lock BEFORE the
@@ -661,7 +686,7 @@ export async function transitionCtReturn(
             extra.provisionEntryId = entryId;
           }
         }
-        extra.manualFiling = "Recorded as filed in EmaraTax by the user; Muhasib does not submit.";
+        extra.manualFiling = "Recorded as filed in EmaraTax by the user; Ticked does not submit.";
         await audit("filed", userId, ctReturn, row, req, extra, tx);
         return row;
       });
@@ -800,6 +825,8 @@ export async function amendCtReturn(
   recomputePending?: boolean;
 }> {
   assertTransition(ctReturnMachine, original.status, "amended");
+  // T-406: refuse before the claim and reversal commit (the later recompute failure is swallowed).
+  await assertCtFunctionalCurrencyAed(original.companyId);
   // T-148: the claim on the original, the copy, the reversal and both audit rows are one
   // transaction. The claim goes first (row lock, 409 for a stale caller). The recompute of the new
   // draft reads through the pool, so it runs after the commit.

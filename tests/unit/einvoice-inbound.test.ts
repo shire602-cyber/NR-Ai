@@ -12,7 +12,11 @@ import {
   verifyInboundSignature,
 } from "../../server/services/einvoice/inbound";
 import { generateEInvoiceXML } from "../../server/services/einvoice.service";
-import { PINT_AE_FIXTURES, fixtureCompany } from "../fixtures/pint-ae/fixtures";
+import {
+  PINT_AE_FIXTURES,
+  fixtureCompany,
+  mixedStandardReverseChargeFixture,
+} from "../fixtures/pint-ae/fixtures";
 import { einvoicingScope, bandForRevenue } from "../../server/services/einvoice/scope";
 
 const secret = "s".repeat(32);
@@ -83,6 +87,32 @@ describe("R04-23 inbound UBL → draft bill input", () => {
     expect(parsed.lines.every((l) => l.vatRate === 5 && l.supplyType === "standard_rated")).toBe(
       true
     );
+  });
+
+  it("T-465: a mixed S + AE document is not bill-wide reverse charge; each line keeps its supply type", () => {
+    const m = mixedStandardReverseChargeFixture;
+    const mixed = generateEInvoiceXML(m.invoice, m.lines, fixtureCompany, m.customer, m.opts).xml;
+    const raw = toInboundBill(parseInboundUbl(mixed));
+    expect(raw.reverseCharge).toBe(false);
+    expect(raw.lines.map((l) => [l.supplyType, l.vatRate])).toEqual([
+      ["standard_rated", 5],
+      ["reverse_charge", 5],
+    ]);
+    expect(inboundBillSchema.parse(raw).reverseCharge).toBe(false);
+  });
+
+  it("T-465: an all-AE document is bill-wide reverse charge", () => {
+    const rc = PINT_AE_FIXTURES.find((x) => x.name === "reverse charge")!;
+    const xml2 = generateEInvoiceXML(
+      rc.invoice,
+      rc.lines,
+      fixtureCompany,
+      rc.customer,
+      rc.opts
+    ).xml;
+    const raw = toInboundBill(parseInboundUbl(xml2));
+    expect(raw.lines.every((l) => l.supplyType === "reverse_charge")).toBe(true);
+    expect(raw.reverseCharge).toBe(true);
   });
 
   it("rejects malformed or non-UBL documents with a 400 code", () => {

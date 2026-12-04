@@ -1,6 +1,7 @@
 // Storage interface (IStorage) and the argument/result types it uses.
 // Part of server/storage.ts (split per domain, R20-09); import from "./storage".
 
+import type { AccountLedgerOptions, AccountLedgerResult } from "../reporting/account-ledger";
 import type { LedgerTx } from "../ledger/types";
 import type {
   MigrationBatch,
@@ -249,6 +250,10 @@ export type NewUserInput = Omit<InsertUser, "password"> & {
   passwordHash?: string;
 };
 
+/** Narrow row shapes of the AI anomaly scan: never image data, OCR text or e-invoice XML. */
+export type AnomalyScanInvoice = Pick<Invoice, "id" | "number" | "customerName" | "total" | "date">;
+export type AnomalyScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date" | "category">;
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -284,7 +289,9 @@ export interface IStorage {
     userId: string,
     tx?: Pick<AppDatabase, "select">
   ): Promise<CompanyUser | undefined>;
+  getCompanyOwnerUserIds(companyId: string): Promise<string[]>;
   resolveCompanyActorUserId(companyId: string): Promise<string | null>;
+  resolveCompanySendGateUserId(companyId: string): Promise<string | null>;
   getCompanyUsersByCompanyId(companyId: string): Promise<CompanyUser[]>;
   getReportAutomationPreferences(
     companyId: string,
@@ -367,49 +374,8 @@ export interface IStorage {
   >;
   getAccountLedger(
     accountId: string,
-    options?: {
-      dateStart?: Date;
-      dateEnd?: Date;
-      search?: string;
-      limit?: number;
-      offset?: number;
-    }
-  ): Promise<{
-    entries: {
-      id: string;
-      date: Date;
-      entryNumber: string;
-      description: string;
-      debit: number;
-      credit: number;
-      runningBalance: number;
-      journalEntryId: string;
-      journalLineId: string;
-      memo: string | null;
-      source: string;
-      status: string;
-    }[];
-    allEntries: {
-      id: string;
-      date: Date;
-      entryNumber: string;
-      description: string;
-      debit: number;
-      credit: number;
-      runningBalance: number;
-      journalEntryId: string;
-      journalLineId: string;
-      memo: string | null;
-      source: string;
-      status: string;
-    }[];
-    account: Account;
-    openingBalance: number;
-    totalDebit: number;
-    totalCredit: number;
-    closingBalance: number;
-    totalCount: number;
-  }>;
+    options?: AccountLedgerOptions
+  ): Promise<AccountLedgerResult & { account: Account }>;
 
   // Journal Entries
   getJournalEntry(id: string, companyId: string): Promise<JournalEntry | undefined>;
@@ -460,6 +426,9 @@ export interface IStorage {
   getReceipt(id: string, companyId: string): Promise<Receipt | undefined>;
   createReceipt(receipt: InsertReceipt, exec?: Pick<AppDatabase, "insert">): Promise<Receipt>;
   getCapturedReceipt(companyId: string, captureId: string): Promise<Receipt | undefined>;
+  createReceiptOnceByContentSha256(
+    data: InsertReceipt & { contentSha256: string }
+  ): Promise<{ receiptId: string; created: boolean }>;
   createCapturedReceipt(
     data: InsertReceipt,
     confirmDuplicate: boolean,
@@ -524,6 +493,11 @@ export interface IStorage {
   getIntegrationSyncsByCompanyId(companyId: string): Promise<IntegrationSync[]>;
   getIntegrationSyncsByType(companyId: string, integrationType: string): Promise<IntegrationSync[]>;
 
+  getSpreadsheetOwnerCompanyIds(
+    spreadsheetId: string,
+    exec?: Pick<AppDatabase, "select">
+  ): Promise<string[]>;
+
   // WhatsApp Configuration
   getWhatsappConfig(companyId: string): Promise<WhatsappConfig | undefined>;
   getWhatsappConfigByPhoneNumberId(phoneNumberId: string): Promise<WhatsappConfig | undefined>;
@@ -540,6 +514,16 @@ export interface IStorage {
   createAnomalyAlert(alert: InsertAnomalyAlert): Promise<AnomalyAlert>;
   /** Insert unless an alert with the same (company, dedupeKey) exists; undefined when it already did. */
   createAnomalyAlertIfNew(alert: InsertAnomalyAlert): Promise<AnomalyAlert | undefined>;
+  getInvoicesForAnomalyScan(
+    companyId: string,
+    since: Date,
+    limit: number
+  ): Promise<AnomalyScanInvoice[]>;
+  getReceiptsForAnomalyScan(
+    companyId: string,
+    since: Date,
+    limit: number
+  ): Promise<AnomalyScanReceipt[]>;
   getAnomalyAlertById(id: string): Promise<AnomalyAlert | undefined>;
   getAnomalyAlertsByCompanyId(companyId: string): Promise<AnomalyAlert[]>;
   getUnresolvedAnomalyAlerts(companyId: string): Promise<AnomalyAlert[]>;
@@ -895,8 +879,16 @@ export interface IStorage {
 
   // AI Conversations
   createAiConversation(conversation: InsertAiConversation): Promise<AiConversation>;
-  getAiConversationsByUserId(userId: string, limit?: number): Promise<AiConversation[]>;
-  getAiConversationsByCompanyId(companyId: string, limit?: number): Promise<AiConversation[]>;
+  getAiConversationsByUserId(
+    userId: string,
+    limit?: number,
+    accessibleCompanyIds?: string[]
+  ): Promise<AiConversation[]>;
+  getAiConversationsByUserAndCompany(
+    userId: string,
+    companyId: string,
+    limit?: number
+  ): Promise<AiConversation[]>;
   getAiConversation(id: string): Promise<AiConversation | undefined>;
   deleteAiConversation(id: string): Promise<void>;
 
@@ -987,14 +979,20 @@ export interface IStorage {
    * Atomically set chase_level/last_chased_at iff the invoice has not been
    * chased within the last `minSecondsBetween` seconds. Returns true when the
    * caller has won the slot (and may safely send), false otherwise. Prevents
-   * duplicate chases from concurrent requests / double-clicks.
+   * duplicate chases from concurrent requests / double-clicks. When `expectedLastChasedAt` is
+   * given (null = never chased) the claim is also a compare-and-set on last_chased_at.
    */
   tryClaimChaseSlot(
     invoiceId: string,
     level: number,
     now: Date,
-    minSecondsBetween: number
+    minSecondsBetween: number,
+    expectedLastChasedAt?: Date | null
   ): Promise<boolean>;
+  /** Whether a chase row (company-scoped) already records this outbox id in meta.outboxId. */
+  chaseExistsForOutbox(companyId: string, outboxId: string): Promise<boolean>;
+  /** Real email_outbox status per outbox id (company-scoped), for chase history. */
+  getChaseOutboxStatuses(companyId: string, outboxIds: string[]): Promise<Map<string, string>>;
   setInvoiceDoNotChase(invoiceId: string, value: boolean): Promise<void>;
 
   getChaseTemplatesForCompany(companyId: string): Promise<ChaseTemplate[]>;

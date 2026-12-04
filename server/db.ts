@@ -1405,6 +1405,26 @@ export async function pingDb(): Promise<{ ok: boolean; latencyMs: number; error?
   }
 }
 
+/**
+ * T-451: newest migration the Drizzle ledger records, as its `created_at` (the journal `when` the
+ * migrator stored). `ledger: false` when drizzle.__drizzle_migrations does not exist. Read-only;
+ * used by the readiness probe (server/migration-readiness.ts).
+ */
+export async function getLatestAppliedMigrationMillis(): Promise<{
+  ledger: boolean;
+  latest: number | null;
+}> {
+  if (!(await tableExists("drizzle", "__drizzle_migrations"))) {
+    return { ledger: false, latest: null };
+  }
+  const rows = await queryRows<{ latest: string | number | null }>(
+    sql`SELECT MAX("created_at") AS "latest" FROM "drizzle"."__drizzle_migrations"`
+  );
+  const raw = rows[0]?.latest;
+  const latest = raw === null || raw === undefined ? null : Number(raw);
+  return { ledger: true, latest: Number.isFinite(latest) ? latest : null };
+}
+
 /** Snapshot of pool state — total/idle/waiting connections. */
 export function getPoolStats(): {
   driver: "pg" | "neon";

@@ -31,6 +31,7 @@ vi.mock("../../server/storage", () => ({
       return row;
     }),
     getEmailIntakeHashesForCompany: vi.fn(async () => Array.from(db.hashes)),
+    getFailedEmailIntakeDocumentIds: vi.fn(async () => []),
     createEmailIntakeDocument: vi.fn(async (d: any) => {
       const row = { id: `doc-${db.docs.length + 1}`, ...d };
       db.docs.push(row);
@@ -62,6 +63,16 @@ vi.mock("../../server/storage", () => ({
       const row = { id: `r-${db.receipts.length + 1}`, ...r };
       db.receipts.push(row);
       return row;
+    }),
+    // T-302: find by (company, content hash), else insert (the real one does this under an advisory lock).
+    createReceiptOnceByContentSha256: vi.fn(async (r: any) => {
+      const found = db.receipts.find(
+        (x) => x.companyId === r.companyId && x.contentSha256 === r.contentSha256
+      );
+      if (found) return { receiptId: found.id, created: false };
+      const row = { id: `r-${db.receipts.length + 1}`, ...r };
+      db.receipts.push(row);
+      return { receiptId: row.id, created: true };
     }),
     createTransactionClassification: vi.fn(async (c: any) => {
       const row = { id: `c-${db.classifications.length + 1}`, ...c };

@@ -1201,17 +1201,20 @@ export async function generalLedger(
   }
 }
 
-interface GeneralLedgerArgs {
+export interface GeneralLedgerArgs {
   companyId: string;
   from?: IsoDate | null;
   to: IsoDate;
   accountIds?: string[] | null;
   includeClosing?: boolean;
   includeEmpty?: boolean;
+  /** Detail-line cap; defaults to GL_LINE_LIMIT. A seam for tests, never raised in production. */
+  lineLimit?: number;
 }
 
 async function generalLedgerOn(args: GeneralLedgerArgs, q: Queryable): Promise<GeneralLedger> {
   const { companyId, to } = args;
+  const lineLimit = args.lineLimit ?? GL_LINE_LIMIT;
   const from = args.from ?? null;
   const company = await loadCompany(companyId, q);
   let accounts = await loadAccounts(companyId, q);
@@ -1246,12 +1249,12 @@ async function generalLedgerOn(args: GeneralLedgerArgs, q: Queryable): Promise<G
       : new Map();
   const lines = await ledgerLines(
     companyId,
-    { from, to, accountIds: ids, includeClosing: args.includeClosing, limit: GL_LINE_LIMIT + 1 },
+    { from, to, accountIds: ids, includeClosing: args.includeClosing, limit: lineLimit + 1 },
     q
   );
-  const truncated = lines.length > GL_LINE_LIMIT;
+  const truncated = lines.length > lineLimit;
   const linesByAccount = new Map<string, typeof lines>();
-  for (const l of lines.slice(0, GL_LINE_LIMIT)) {
+  for (const l of lines.slice(0, lineLimit)) {
     const list = linesByAccount.get(l.accountId) ?? [];
     list.push(l);
     linesByAccount.set(l.accountId, list);
