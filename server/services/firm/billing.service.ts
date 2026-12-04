@@ -905,8 +905,8 @@ export type ServiceInvoiceAction = "send" | "mark-paid" | "void";
 
 const LIFECYCLE: Record<ServiceInvoiceAction, { from: string[]; to: string }> = {
   send: { from: ["draft"], to: "sent" },
-  "mark-paid": { from: ["sent"], to: "paid" },
-  void: { from: ["draft", "sent"], to: "void" },
+  "mark-paid": { from: ["sent", "overdue"], to: "paid" },
+  void: { from: ["draft", "sent", "overdue"], to: "void" },
 };
 
 /**

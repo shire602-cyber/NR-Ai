@@ -51,10 +51,14 @@ describe("[T-389] cashflow item bank account ownership", () => {
     const none = await a.as.post(url, item());
     expect(none.status, none.text).toBe(201);
 
-    const rows = await h.sql<{ n: string }>(
-      `SELECT COUNT(*)::text AS n FROM cash_forecast_items WHERE company_id = $1`,
+    const rows = await h.sql<{ bank_account_id: string | null }>(
+      `SELECT bank_account_id FROM cash_forecast_items WHERE company_id = $1`,
       [a.company.id]
     );
-    expect(Number(rows[0].n)).toBe(2);
+    expect(rows).toHaveLength(2);
+    // The own account is stored as given, the item without one stores NULL, and the rejected
+    // foreign/unknown ids left no row behind.
+    expect(rows.filter((r) => r.bank_account_id === ownId)).toHaveLength(1);
+    expect(rows.filter((r) => r.bank_account_id === null)).toHaveLength(1);
   });
 });

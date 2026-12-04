@@ -297,4 +297,83 @@ describe("T-368 service invoice lifecycle", () => {
     const rows = await h.sql(`SELECT id FROM service_invoices WHERE company_id = $1`, [cid]);
     expect(rows).toHaveLength(1);
   });
+
+  /** An overdue service invoice, inserted directly (nothing in the app sets "overdue" yet). */
+  async function overdueInvoice(owner: Tenant, companyId: string) {
+    const { resolveFirmContext } = await import("../../server/services/firm/scope");
+    const firmId = (await resolveFirmContext({ id: owner.user.id }))!.firmId;
+    const [eng] = await h.sql<{ id: string }>(
+      `INSERT INTO engagements (company_id, firm_id, start_date) VALUES ($1, $2, now()) RETURNING id`,
+      [companyId, firmId]
+    );
+    const [row] = await h.sql<{ id: string }>(
+      `INSERT INTO service_invoices (engagement_id, company_id, firm_id, invoice_number, invoice_date, due_date, subtotal, total, status)
+       VALUES ($1, $2, $3, $4, now(), now(), 100, 105, 'overdue') RETURNING id`,
+      [eng.id, companyId, firmId, `SI-OD-${Math.random().toString(36).slice(2, 8)}`]
+    );
+    return row.id;
+  }
+
+  it("an overdue invoice can be marked paid and can be voided (T-386)", async () => {
+    const owner = await nrOwner();
+    const cid = await createClient(owner, "Overdue Client");
+    const payId = await overdueInvoice(owner, cid);
+    const paid = await act(owner, payId, "mark-paid");
+    expect(paid.status, paid.text).toBe(200);
+    expect(paid.body.invoice.status).toBe("paid");
+    const [row] = await h.sql<{ paid_amount: string; total: string }>(
+      `SELECT paid_amount, total FROM service_invoices WHERE id = $1`,
+      [payId]
+    );
+    expect(Number(row.paid_amount)).toBe(Number(row.total));
+
+    const voidId = await overdueInvoice(owner, cid);
+    const voided = await act(owner, voidId, "void", { reason: "Written off" });
+    expect(voided.status, voided.text).toBe(200);
+    expect(voided.body.invoice.status).toBe("void");
+
+    // An overdue invoice is not re-sent.
+    const resendId = await overdueInvoice(owner, cid);
+    expect((await act(owner, resendId, "send")).status).toBe(409);
+    expect(await statusOf(resendId)).toBe("overdue");
+  });
+
+  it("rolls the transition back when the audit write fails inside the transaction (T-386)", async () => {
+    const owner = await nrOwner();
+    const cid = await createClient(owner, "Rollback Client");
+    const inv = await timeInvoice(owner, cid);
+    const { resolveFirmContext } = await import("../../server/services/firm/scope");
+    const { transitionServiceInvoice } = await import("../../server/services/firm/billing.service");
+    const ctx = (await resolveFirmContext({ id: owner.user.id }))!;
+    const failingAudit = async () => {
+      throw new Error("audit write failed");
+    };
+
+    // void also releases the billed time entries in the same transaction: all of it rolls back.
+    await expect(transitionServiceInvoice(ctx, inv.id, "void", failingAudit)).rejects.toThrow(
+      "audit write failed"
+    );
+    expect(await statusOf(inv.id)).toBe("draft");
+    const billed = await h.sql<{ status: string; service_invoice_id: string | null }>(
+      `SELECT status, service_invoice_id FROM firm_time_entries WHERE company_id = $1`,
+      [cid]
+    );
+    expect(billed).toHaveLength(2);
+    for (const e of billed) {
+      expect(e.status).toBe("billed");
+      expect(e.service_invoice_id).toBe(inv.id);
+    }
+
+    expect((await act(owner, inv.id, "send")).status).toBe(200);
+    await expect(transitionServiceInvoice(ctx, inv.id, "mark-paid", failingAudit)).rejects.toThrow(
+      "audit write failed"
+    );
+    expect(await statusOf(inv.id)).toBe("sent");
+    const [row] = await h.sql<{ paid_amount: string | null; paid_at: Date | null }>(
+      `SELECT paid_amount, paid_at FROM service_invoices WHERE id = $1`,
+      [inv.id]
+    );
+    expect(Number(row.paid_amount ?? 0)).toBe(0);
+    expect(row.paid_at).toBeNull();
+  });
 });

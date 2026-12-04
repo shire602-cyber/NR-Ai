@@ -21,7 +21,7 @@ const invoice = (id: string, status: string) => ({
   total: 1050,
   status,
 });
-const invoices = ["draft", "sent", "paid", "void"].map((s) => invoice(s, s));
+const invoices = ["draft", "sent", "overdue", "paid", "void"].map((s) => invoice(s, s));
 const pageText = () => document.body.textContent ?? "";
 const rowButtons = (status: string) =>
   [...document.querySelectorAll(`[data-testid="service-invoice-${status}"] button`)].map(
@@ -80,6 +80,8 @@ describe("T-369 service invoices in the practice workspace", () => {
     await openTimeTab();
     expect(rowText("draft")).toContain("SI-draft");
     expect(rowText("draft")).toContain(client.name);
+    // The formatter wraps the number in bidi isolates; compare the visible text.
+    expect(rowText("draft").replace(/[⁦-⁩]/g, "")).toContain("AED 1,050.00");
     expect(pageText()).toContain(copy["firm.invoiceStatusPaid"]);
     expect(buttonByText(new RegExp(`^${copy["firm.sendInvoice"]}$`))).toBeFalsy();
     expect(buttonByText(new RegExp(`^${copy["firm.markInvoicePaid"]}$`))).toBeFalsy();
@@ -97,6 +99,10 @@ describe("T-369 service invoices in the practice workspace", () => {
     expect(has("sent", copy["firm.sendInvoice"])).toBe(false);
     expect(has("sent", copy["firm.markInvoicePaid"])).toBe(true);
     expect(has("sent", copy["firm.voidInvoice"])).toBe(true);
+    // An overdue invoice can still be paid or voided (T-386), but not re-sent.
+    expect(has("overdue", copy["firm.sendInvoice"])).toBe(false);
+    expect(has("overdue", copy["firm.markInvoicePaid"])).toBe(true);
+    expect(has("overdue", copy["firm.voidInvoice"])).toBe(true);
     for (const status of ["paid", "void"]) {
       expect(has(status, copy["firm.sendInvoice"])).toBe(false);
       expect(has(status, copy["firm.markInvoicePaid"])).toBe(false);

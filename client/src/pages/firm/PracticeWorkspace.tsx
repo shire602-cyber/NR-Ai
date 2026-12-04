@@ -313,12 +313,15 @@ function ServiceInvoicesCard({
   canBill,
   locale,
   created,
+  onRowActed,
 }: {
   t: Dict;
   clients: FirmClient[];
   canBill: boolean;
   locale: string;
   created: { ids: string[]; numbers: string[] };
+  /** Called after a lifecycle action succeeds on a row, so its "just created" highlight clears. */
+  onRowActed: (id: string) => void;
 }) {
   const notify = useNotify(t);
   const { confirm, confirmDialog } = useConfirm();
@@ -335,7 +338,8 @@ function ServiceInvoicesCard({
   const act = useMutation({
     mutationFn: ({ id, action }: { id: string; action: "send" | "mark-paid" | "void" }) =>
       apiRequest("POST", `/api/firm/service-invoices/${id}/${action}`, {}),
-    onSuccess: (_res, { action }) => {
+    onSuccess: (_res, { id, action }) => {
+      onRowActed(id);
       notify.ok(
         t[
           action === "send"
@@ -404,36 +408,41 @@ function ServiceInvoicesCard({
                       </Badge>
                     </TableCell>
                     <TableCell>{formatDate(inv.dueDate, locale)}</TableCell>
-                    <TableCell className="space-x-2 rtl:space-x-reverse">
-                      {canBill && inv.status === "draft" && (
-                        <Button
-                          size="sm"
-                          onClick={() => act.mutate({ id: inv.id, action: "send" })}
-                          disabled={act.isPending}
-                        >
-                          {t["firm.sendInvoice"]}
-                        </Button>
-                      )}
-                      {canBill && inv.status === "sent" && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => act.mutate({ id: inv.id, action: "mark-paid" })}
-                          disabled={act.isPending}
-                        >
-                          {t["firm.markInvoicePaid"]}
-                        </Button>
-                      )}
-                      {canBill && (inv.status === "draft" || inv.status === "sent") && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => void voidInvoice(inv)}
-                          disabled={act.isPending}
-                        >
-                          {t["firm.voidInvoice"]}
-                        </Button>
-                      )}
+                    <TableCell>
+                      <div className="flex flex-wrap gap-2">
+                        {canBill && inv.status === "draft" && (
+                          <Button
+                            size="sm"
+                            onClick={() => act.mutate({ id: inv.id, action: "send" })}
+                            disabled={act.isPending}
+                          >
+                            {t["firm.sendInvoice"]}
+                          </Button>
+                        )}
+                        {canBill && (inv.status === "sent" || inv.status === "overdue") && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => act.mutate({ id: inv.id, action: "mark-paid" })}
+                            disabled={act.isPending}
+                          >
+                            {t["firm.markInvoicePaid"]}
+                          </Button>
+                        )}
+                        {canBill &&
+                          (inv.status === "draft" ||
+                            inv.status === "sent" ||
+                            inv.status === "overdue") && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => void voidInvoice(inv)}
+                              disabled={act.isPending}
+                            >
+                              {t["firm.voidInvoice"]}
+                            </Button>
+                          )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 ))}
@@ -629,6 +638,11 @@ function TimeTab({
         canBill={canBill}
         locale={locale}
         created={created}
+        onRowActed={(id) =>
+          setCreated((prev) =>
+            prev.ids.includes(id) ? { ...prev, ids: prev.ids.filter((x) => x !== id) } : prev
+          )
+        }
       />
     </div>
   );
