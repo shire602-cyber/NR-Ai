@@ -132,6 +132,15 @@ describe("T-243 depreciation catch-up window (pure)", () => {
         opening: true,
       })
     ).toBe(monthIndex(2026, 9));
+    // Created in December, last ended month November: the opening floor is not pulled back to Nov.
+    expect(
+      assetWindowStart({
+        createdIdx: monthIndex(2026, 12),
+        purchaseIdx: monthIndex(2026, 1),
+        lastEndedIdx: nov,
+        opening: true,
+      })
+    ).toBe(monthIndex(2026, 12));
   });
 });
 
@@ -339,12 +348,32 @@ describe("T-243 the monthly depreciation job catches up", () => {
     });
     expect(res.status, res.text).toBe(201);
     const id = res.body.created[0] as string;
-    // Created 18 Nov 2026 (frozen clock): October is covered by the opening accumulated figure.
+    // Created 3 Nov 2026: October is covered by the opening accumulated figure, so the job on
+    // 2 Dec charges November only (the creation month), never October.
     await h.sql(`UPDATE fixed_assets SET created_at = '2026-11-03 10:00:00' WHERE id = $1`, [id]);
     const run = await job(t, "2026-12-02");
     expect(run).toMatchObject({ status: "posted", posted: 1, months: ["2026-11"] });
     expect((await schedule(id)).map((r) => r.ym)).toEqual(["2026-11"]);
     expect(run.beyondWindowMonths).toBeUndefined();
+  });
+
+  it("[T-243-15] an opening import is not charged for its creation month before that month ends", async () => {
+    const t = await tenant("T243Fifteen");
+    const res = await t.as.post(`${base(t)}/fixed-assets/import`, {
+      csv: "assetName,category,purchaseDate,purchaseCost,usefulLifeYears,accumulatedDepreciation\nDesk,Furniture,2026-01-05,800,5,100\n",
+      openingBalance: true,
+    });
+    expect(res.status, res.text).toBe(201);
+    const id = res.body.created[0] as string;
+    await h.sql(`UPDATE fixed_assets SET created_at = '2026-11-03 10:00:00' WHERE id = $1`, [id]);
+    // 18 Nov: October ended but is covered by the opening figure; November has not ended.
+    const early = await job(t, "2026-11-18");
+    expect(early).toMatchObject({ status: "nothing_due", posted: 0 });
+    expect(await schedule(id)).toEqual([]);
+    // 2 Dec: only November posts.
+    const run = await job(t, "2026-12-02");
+    expect(run).toMatchObject({ status: "posted", posted: 1, months: ["2026-11"] });
+    expect((await schedule(id)).map((r) => r.ym)).toEqual(["2026-11"]);
   });
 
   it("[T-243-4] a declining-balance catch-up equals month-by-month runs", async () => {
