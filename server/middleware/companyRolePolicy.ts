@@ -313,6 +313,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "purchase-orders/*/approve", "documents.approve"),
   r("POST", "expense-claims/*/approve", "documents.approve"),
   r("POST", "expense-claims/*/reject", "documents.approve"),
+  r("POST", "expense-claims/*/reject-approved", "documents.approve"),
   r("POST", "budget-plans/*/approve", "documents.approve"),
   r("POST", "companies/*/receipts/*/review-decision", "documents.approve"),
   r("POST", "companies/*/ai-gl/queue/*/*", "documents.approve"),
