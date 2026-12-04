@@ -565,12 +565,10 @@ export async function reverseInvoicePayment(
           inArray(bankTransactionMatches.status, ["active", "pending"]),
           or(
             eq(bankTransactionMatches.paymentId, payment.id),
+            // Any target type: applyMatch also records journal-target matches whose
+            // journal_entry_id is this payment's entry with payment_id NULL (T-441).
             payment.journalEntryId
-              ? and(
-                  eq(bankTransactionMatches.targetType, "invoice"),
-                  eq(bankTransactionMatches.targetId, payment.invoiceId),
-                  eq(bankTransactionMatches.journalEntryId, payment.journalEntryId)
-                )
+              ? eq(bankTransactionMatches.journalEntryId, payment.journalEntryId)
               : undefined
           )
         )
