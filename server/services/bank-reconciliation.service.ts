@@ -1728,14 +1728,19 @@ async function assertPaymentsStillActive(
       undefined,
       "A payment in this match was voided or reversed before the match was saved."
     );
+  // An allocation without a payment id cannot be proven live: refuse instead of skipping it.
+  if (done.some((a) => (a.targetType === "bill" || a.targetType === "invoice") && !a.paymentId))
+    throw notActive();
 
+  let lockedBillIds: string[] = [];
   if (billIds.length > 0) {
-    await tx
+    const lockedBills = await tx
       .select({ id: vendorBills.id })
       .from(vendorBills)
       .where(and(inArray(vendorBills.id, billIds), eq(vendorBills.companyId, companyId)))
       .orderBy(asc(vendorBills.id))
       .for("update");
+    lockedBillIds = lockedBills.map((b) => b.id);
   }
   if (invoiceIds.length > 0) {
     await tx
@@ -1749,7 +1754,13 @@ async function assertPaymentsStillActive(
     const rows = await tx
       .select({ id: billPayments.id, status: billPayments.status })
       .from(billPayments)
-      .where(inArray(billPayments.id, billPaymentIds))
+      // bill_payments has no company_id: anchor on the company's bills locked above.
+      .where(
+        and(
+          inArray(billPayments.id, billPaymentIds),
+          inArray(billPayments.billId, lockedBillIds.length > 0 ? lockedBillIds : [""])
+        )
+      )
       .orderBy(asc(billPayments.id))
       .for("update");
     if (rows.length !== billPaymentIds.length || rows.some((r) => r.status !== "active"))
@@ -1822,6 +1833,12 @@ async function applyPaymentAllocations(
           );
         }
       } catch (err) {
+        // PAYMENT_ALREADY_VOIDED is the expected outcome when the guard fired because the payment
+        // was already voided: nothing is left to reverse.
+        if ((err as { code?: string }).code === "PAYMENT_ALREADY_VOIDED") {
+          log.info({ allocation: a }, "Compensation skipped: payment already voided");
+          continue;
+        }
         log.error(
           { err: (err as Error).message, allocation: a },
           "Compensation after failed match failed"
