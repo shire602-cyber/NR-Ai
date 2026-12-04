@@ -422,6 +422,7 @@
   "activityLog.action.vat_return.reconciliation_override": "VAT reconciliation difference overridden",
   "activityLog.action.vendor_prepayment.create": "Vendor prepayment created",
   "activityLog.action.payroll.settlement_pay": "Final settlement paid",
+  "activityLog.action.payroll.settlement_reversed": "Final settlement reversed",
   "activityLog.action.customer_deposit.create": "Recorded a customer deposit",
   "activityLog.action.corporate_tax.deferred_tax_posted": "Posted a deferred tax adjustment",
   "activityLog.action.corporate_tax.deferred_tax_reversed": "Reversed a deferred tax adjustment",
