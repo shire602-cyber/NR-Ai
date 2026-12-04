@@ -701,6 +701,7 @@
   "serverErrors.SERVER_OWNED_FIELD": "One of the fields cannot be set from here.",
   "serverErrors.SERVICE_UNAVAILABLE": "This service is temporarily unavailable. Try again in a moment.",
   "serverErrors.SESSION_REVOKED": "Your session was ended. Sign in again.",
+  "serverErrors.SETTLEMENT_BANK_MATCHED": "This settlement is matched to a bank statement line. Unmatch the line in bank reconciliation first, then reverse the settlement.",
   "serverErrors.SETTLEMENT_CHANGED": "This settlement changed while you were working. Reload it and try again.",
   "serverErrors.SETTLEMENT_NOT_FOUND": "The settlement could not be found.",
   "serverErrors.SETTLEMENT_NOT_PAYABLE": "This settlement is already paid.",

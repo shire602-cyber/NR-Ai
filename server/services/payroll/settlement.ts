@@ -21,7 +21,6 @@ import { DomainError } from "../../errors";
 import { emitDomainEventInTx } from "../../platform/event-outbox";
 import { recordAudit } from "../audit.service";
 import { postJournal, reverseEntry, withLedgerTx, type PostJournalLineInput } from "../../ledger";
-import { uaeToday } from "../../reporting/dates";
 import { fromFils, toFils } from "../../../shared/money";
 import { addDays, calculateSettlement, isoDay, utcDate, type SettlementResult } from "./calc";
 import {
@@ -219,8 +218,13 @@ export async function postSettlement(
     );
   }
   return withLedgerTx(async (tx) => {
-    const emp = await q1<{ status: string }>(
-      `SELECT status FROM employees WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+    const emp = await q1<{
+      status: string;
+      termination_date: unknown;
+      termination_reason: string | null;
+    }>(
+      `SELECT status, termination_date, termination_reason FROM employees
+        WHERE id = $1 AND company_id = $2 FOR UPDATE`,
       [p.employee.id, companyId],
       tx
     );
@@ -270,7 +274,15 @@ export async function postSettlement(
         fromFils(p.result.otherAdditionsFils),
         fromFils(p.result.deductionsFils),
         fromFils(p.result.netFils),
-        JSON.stringify(describeSettlement(p)),
+        // T-485: the employee's state before termination, so a reversal can restore it.
+        JSON.stringify({
+          ...describeSettlement(p),
+          priorEmployee: {
+            status: emp.status,
+            terminationDate: dayOf(emp.termination_date) ?? null,
+            terminationReason: emp.termination_reason ?? null,
+          },
+        }),
         body.paymentAccountId ? "paid" : "posted",
         body.paymentAccountId ?? null,
         actorId,
@@ -432,9 +444,9 @@ export async function paySettlement(
 /**
  * T-485: reverse a final settlement. A paid settlement has its payment journal reversed first,
  * then the accrual journal; the settlement becomes `reversed` and the employee is reactivated
- * (the prior status is not stored, so the employee returns as `active` with the termination
- * date and reason cleared). Reversals are dated today, or the original's date when that is
- * later; a locked period refuses with the ledger's period error.
+ * (the employee returns to the status stored in the settlement breakdown at post time, or
+ * `active` for older rows). Reversals use the kernel's undated rule (the original date when its
+ * period is open, else today); a locked period refuses with the ledger's period error.
  */
 export async function reverseSettlement(
   companyId: string,
@@ -450,8 +462,9 @@ export async function reverseSettlement(
       employee_id: string;
       journal_entry_id: string | null;
       payment_journal_entry_id: string | null;
+      breakdown: unknown;
     }>(
-      `SELECT id, status, employee_id, journal_entry_id, payment_journal_entry_id
+      `SELECT id, status, employee_id, journal_entry_id, payment_journal_entry_id, breakdown
          FROM payroll_settlements WHERE id = $1 AND company_id = $2 FOR UPDATE`,
       [settlementId, companyId],
       tx
@@ -465,22 +478,31 @@ export async function reverseSettlement(
         "This settlement has already been reversed"
       );
     }
-    const today = uaeToday();
-    const reverseOne = async (entryId: string) => {
-      const orig = await q1<{ d: string }>(
-        `SELECT to_char(date, 'YYYY-MM-DD') AS d FROM journal_entries
-          WHERE id = $1 AND company_id = $2`,
-        [entryId, companyId],
+    // A settlement journal matched to a bank line is released only by unmatching that line.
+    const matchedIds = [s.journal_entry_id, s.payment_journal_entry_id].filter(
+      (x): x is string => !!x
+    );
+    if (matchedIds.length > 0) {
+      const claims = await q<{ id: string }>(
+        `SELECT id FROM bank_transaction_matches
+          WHERE company_id = $1 AND status IN ('active', 'pending')
+            AND journal_entry_id IN (${matchedIds.map((_, i) => `$${i + 2}`).join(", ")}) LIMIT 1`,
+        [companyId, ...matchedIds],
         tx
       );
-      const date = orig && orig.d > today ? orig.d : today;
+      if (claims.length > 0) {
+        throw new DomainError(
+          "SETTLEMENT_BANK_MATCHED",
+          409,
+          undefined,
+          "This settlement is matched to a bank statement line. Unmatch the line first."
+        );
+      }
+    }
+    const reverseOne = async (entryId: string) => {
       await reverseEntry(
         entryId,
-        {
-          date,
-          allowFutureDate: date > today,
-          reason: `End-of-service settlement reversed: ${reason}`,
-        },
+        { reason: `End-of-service settlement reversed: ${reason}` },
         { actorId, req, companyId, tx, audit: true }
       );
     };
@@ -491,15 +513,29 @@ export async function reverseSettlement(
     if (s.journal_entry_id) await reverseOne(s.journal_entry_id);
     const updated = await q1(
       `UPDATE payroll_settlements SET status = 'reversed'
-        WHERE id = $1 AND status <> 'reversed' RETURNING *`,
-      [s.id],
+        WHERE id = $1 AND company_id = $2 AND status <> 'reversed' RETURNING *`,
+      [s.id, companyId],
       tx
     );
     if (!updated) throw new DomainError("SETTLEMENT_CHANGED", 409, undefined, "Reload and retry");
+    const bd = (s.breakdown ?? {}) as {
+      priorEmployee?: {
+        status?: string;
+        terminationDate?: string | null;
+        terminationReason?: string | null;
+      };
+    };
+    const prior = bd.priorEmployee;
     await q(
-      `UPDATE employees SET status = 'active', termination_date = NULL, termination_reason = NULL
+      `UPDATE employees SET status = $3, termination_date = $4::date, termination_reason = $5
         WHERE id = $1 AND company_id = $2`,
-      [s.employee_id, companyId],
+      [
+        s.employee_id,
+        companyId,
+        prior?.status && prior.status !== "terminated" ? prior.status : "active",
+        prior?.terminationDate ?? null,
+        prior?.terminationReason ?? null,
+      ],
       tx
     );
     await recordAudit({
