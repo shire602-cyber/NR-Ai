@@ -112,3 +112,36 @@ describe("T-426 assistant fact units", () => {
     expect(ct.every((x) => x.unit === "AED")).toBe(true);
   });
 });
+
+describe("T-435: prose amounts in the company's base currency are recognised", () => {
+  const usdFacts = [
+    { id: "F1", value: 1200, unit: "USD" },
+    { id: "F2", value: 5, unit: "count" as const },
+  ];
+  const moneyOf = (text: string, facts: Parameters<typeof segmentAnswer>[1]) =>
+    segmentAnswer(text, facts).segments.filter((s) => s.type === "money");
+
+  it("an uncited 'USD 1,200' is read as a USD amount (so the figures table can match it)", () => {
+    expect(moneyOf("You earned USD 1,200 this month.", usdFacts)).toEqual([
+      { type: "money", value: 1200, currency: "USD" },
+    ]);
+    expect(moneyOf("You earned 1,200.00 USD this month.", usdFacts)).toEqual([
+      { type: "money", value: 1200, currency: "USD" },
+    ]);
+  });
+
+  it("a cited figure still passes and yields one amount", () => {
+    const { segments, cited } = segmentAnswer("Income was USD 1,200 [F1].", usdFacts);
+    expect(cited).toEqual(["F1"]);
+    expect(segments.filter((s) => s.type === "money")).toEqual([
+      { type: "money", value: 1200, currency: "USD" },
+    ]);
+  });
+
+  it("AED behaviour is unchanged, and other 3-letter words are not amounts", () => {
+    expect(moneyOf("Profit is AED 55.5.", usdFacts)).toEqual([
+      { type: "money", value: 55.5, currency: "AED" },
+    ]);
+    expect(moneyOf("VAT 201 is due; SAR 10 is not base.", usdFacts)).toEqual([]);
+  });
+});
