@@ -261,6 +261,33 @@ describe("outbound webhook delivery", () => {
     expect(bad.status).toBe(400);
   });
 
+  it("non-canonical uuid spellings cannot bypass the gate, and 404 in the handler when enabled", async () => {
+    const { tt, endpointId } = await endpoint();
+    const bare = endpointId.replace(/-/g, "");
+    const braced = `{${endpointId}}`;
+    const encodedBraced = encodeURIComponent(braced);
+    process.env.DISABLED_FEATURES = "outboundWebhooks";
+    for (const id of [bare, encodedBraced, bare.toUpperCase()]) {
+      expectDisabled(await tt.as.get(`/api/webhooks/${id}`), "outboundWebhooks");
+      expectDisabled(await tt.as.post(`/api/webhooks/${id}/test`, {}), "outboundWebhooks");
+      expectDisabled(
+        await tt.as.post(`/api/webhooks/${id}/deliveries/${bare}/replay`, {}),
+        "outboundWebhooks"
+      );
+    }
+    const rows = await h.sql(`SELECT id FROM webhook_deliveries WHERE webhook_endpoint_id = $1`, [
+      endpointId,
+    ]);
+    expect(rows).toEqual([]);
+    delete process.env.DISABLED_FEATURES;
+    const plain = await tt.as.get(`/api/webhooks/${bare}/deliveries`);
+    // Refused before or in the handler (a central uuid param check answers 400, the handler 404).
+    expect([400, 404]).toContain(plain.status);
+    expect(plain.body?.code).not.toBe("FEATURE_DISABLED");
+    const ok = await tt.as.get(`/api/webhooks/${endpointId}/deliveries`);
+    expect(ok.status).toBe(200);
+  });
+
   it("an already queued delivery is not sent by the retry worker while disabled", async () => {
     const svc = await import("../../server/services/webhook.service");
     const { tt, endpointId } = await endpoint();

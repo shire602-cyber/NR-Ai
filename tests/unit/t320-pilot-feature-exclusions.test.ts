@@ -16,6 +16,7 @@ import {
 } from "../../server/middleware/pilotFeatureExclusions";
 import {
   PLAN_FEATURE_RULES,
+  UUID_SEG,
   gateSegments,
   matchGateRule,
 } from "../../server/middleware/featureGate";
@@ -256,6 +257,36 @@ describe("pilot more exclusions (sms, webhooks, connectors, social login)", () =
     // a plan-gate :uuid rule (fixedAssets via the plan table is not :uuid; use matchGateRule)
     const rule = matchGateRule(PLAN_FEATURE_RULES, "PUT", `/api/webhooks/${enc}`);
     expect(rule?.feature).toBe("webhooks");
+  });
+  it("UUID_SEG accepts every spelling Postgres accepts for a uuid", () => {
+    const hex = "0123456789abcdef0123456789abcdef";
+    for (const id of [
+      hex,
+      hex.toUpperCase(),
+      `{${hex}}`,
+      "01234567-89ab-cdef-0123-456789abcdef",
+      "0123-4567-89ab-cdef-0123-4567-89ab-cdef",
+      "01234567-89abcdef-01234567-89abcdef",
+      `{01234567-89ab-cdef-0123-456789abcdef}`,
+    ]) {
+      expect(UUID_SEG.test(id), id).toBe(true);
+    }
+    for (const word of [
+      "stripe",
+      "einvoice",
+      "email-intake",
+      "events",
+      `{${hex}`,
+      `${hex}}`,
+      hex + "0",
+    ]) {
+      expect(UUID_SEG.test(word), word).toBe(false);
+    }
+    const bare = "00000000000040008000000000000001";
+    expect(disabledFeatureForPath(`/api/webhooks/${bare}/test`, ["outboundWebhooks"])).toBe(
+      "outboundWebhooks"
+    );
+    expect(disabledFeatureForPath("/api/webhooks/stripe", ["outboundWebhooks"])).toBeNull();
   });
   it("flags malformed percent sequences and the middleware answers 400", () => {
     expect(gateSegments("/api/webhooks/%zz").malformed).toBe(true);

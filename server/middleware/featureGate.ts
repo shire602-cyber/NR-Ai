@@ -541,7 +541,13 @@ export const USAGE_LIMIT_RULES: readonly GateRule[] = [
   { methods: "POST", pattern: "companies/*/team", metric: "team_members" },
 ];
 
-const UUID_SEG = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/**
+ * Every spelling Postgres accepts for a uuid (the handler's `WHERE id = $1` finds the row for any
+ * of them): 32 hex digits, a hyphen allowed after any group of four, optionally wrapped in one
+ * balanced pair of braces, either case. A gate that only knew the canonical form was bypassable.
+ */
+export const UUID_SEG =
+  /^(?:[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}|\{[0-9a-f]{4}(?:-?[0-9a-f]{4}){7}\})$/i;
 
 function gateMethodMatches(spec: GateMethods, method: string): boolean {
   if (spec === "*") return true;
