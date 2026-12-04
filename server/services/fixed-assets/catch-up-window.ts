@@ -19,19 +19,33 @@ export interface AssetWindowInput {
   purchaseIdx: number;
   /** The last month that has fully ended. */
   lastEndedIdx: number;
+  /**
+   * Capitalised by a register import with an opening balance: its accumulated depreciation
+   * already covers every month before the creation month.
+   */
+  opening?: boolean;
 }
 
 /**
- * The first month the job may ever charge for an asset (its window floor): the later of the Dubai
- * creation month and the purchase month, never past the last ended month (a new asset still gets
- * that month), and never more than CATCH_UP_MAX_MONTHS months back (so never before
- * lastEnded - 11). It does not depend on which months already have a schedule row: the months
- * still owed are re-derived from depreciation_schedules on every run (`dueMonths`), so a month
- * skipped because its period was locked stays owed after later months were posted.
+ * The first month ever owed for an asset, independent of the run date (so a month that stays
+ * locked never drops out because time passed): the later of the purchase month and the month
+ * before the creation month (a purchase made late in a month and entered early in the next still
+ * owes the purchase month); for an opening-balance import the creation month itself, because the
+ * opening accumulated depreciation covers the months before it.
+ */
+export function assetFloor(w: AssetWindowInput): number {
+  return Math.max(w.purchaseIdx, w.opening ? w.createdIdx : w.createdIdx - 1);
+}
+
+/**
+ * The first month the job charges: the floor, but never more than CATCH_UP_MAX_MONTHS months back
+ * (so never before lastEnded - 11). It does not depend on which months already have a schedule
+ * row: the months still owed are re-derived from depreciation_schedules on every run
+ * (`dueMonths`), so a month skipped because its period was locked stays owed after later months
+ * were posted. Owed months older than the cap are counted by the caller (`beyondWindow`).
  */
 export function assetWindowStart(w: AssetWindowInput): number {
-  const first = Math.min(Math.max(w.createdIdx, w.purchaseIdx), w.lastEndedIdx);
-  return Math.max(first, w.purchaseIdx, w.lastEndedIdx - (CATCH_UP_MAX_MONTHS - 1));
+  return Math.max(assetFloor(w), w.lastEndedIdx - (CATCH_UP_MAX_MONTHS - 1));
 }
 
 /** Months in [start, lastEndedIdx] that have no depreciation_schedules row, oldest first. */

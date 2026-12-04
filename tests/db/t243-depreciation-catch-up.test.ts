@@ -112,14 +112,26 @@ describe("T-243 depreciation catch-up window (pure)", () => {
     ).toBe(monthIndex(2025, 11));
     // 12 charged months at most: Nov 2025 .. Oct 2026.
     expect(last - monthIndex(2025, 11) + 1).toBe(12);
-    // Created after the last ended month: still gets the last ended month.
+    // The floor does not move with the run date: purchase Nov, created Dec owes Nov in Dec and in Jan.
+    const nov = monthIndex(2026, 11);
+    for (const lastEndedIdx of [nov, monthIndex(2026, 12)]) {
+      expect(
+        assetWindowStart({
+          createdIdx: monthIndex(2026, 12),
+          purchaseIdx: nov,
+          lastEndedIdx,
+        })
+      ).toBe(nov);
+    }
+    // An opening-balance import starts at its creation month.
     expect(
       assetWindowStart({
-        createdIdx: monthIndex(2026, 12),
-        purchaseIdx: monthIndex(2026, 10),
+        createdIdx: monthIndex(2026, 9),
+        purchaseIdx: monthIndex(2024, 1),
         lastEndedIdx: last,
+        opening: true,
       })
-    ).toBe(last);
+    ).toBe(monthIndex(2026, 9));
   });
 });
 
@@ -279,6 +291,62 @@ describe("T-243 the monthly depreciation job catches up", () => {
     expect(await job(t, "2026-12-02")).toMatchObject({ posted: 0, status: "period_locked" });
   });
 
+  it("[T-243-12] purchase Nov, created Dec, Nov locked: reported in Dec and in Jan; unlock posts it once", async () => {
+    const t = await tenant("T243Twelve");
+    const id = await asset(t, { purchaseDate: "2026-11-20" }, "2026-12-03 10:00:00");
+    await lockMonth(t, "2026-11-30");
+    const dec = await job(t, "2026-12-05");
+    expect(dec).toMatchObject({
+      status: "period_locked",
+      posted: 0,
+      skippedLockedMonths: [{ assetId: id, months: ["2026-11"] }],
+    });
+    // January: December has ended and posts; November (still locked) is still reported.
+    const jan = await job(t, "2027-01-05");
+    expect(jan).toMatchObject({
+      status: "period_locked",
+      months: ["2026-12"],
+      skippedLockedMonths: [{ assetId: id, months: ["2026-11"] }],
+    });
+    await unlock(t);
+    const run = await job(t, "2027-01-05");
+    expect(run).toMatchObject({ status: "posted", posted: 1, months: ["2026-11"] });
+    expect((await schedule(id)).map((r) => r.ym).sort()).toEqual(["2026-11", "2026-12"]);
+    expect(await job(t, "2027-01-05")).toMatchObject({ status: "nothing_due", posted: 0 });
+    expect(await schedule(id)).toHaveLength(2);
+  });
+
+  it("[T-243-13] months older than the 12-month window are reported, not dropped", async () => {
+    const t = await tenant("T243Thirteen");
+    const id = await asset(
+      t,
+      { purchaseDate: "2024-01-01", assetName: "Old" },
+      "2024-01-05 10:00:00"
+    );
+    const first = await job(t, "2026-12-02");
+    // Last ended Nov 2026: Dec 2025 .. Nov 2026 post; Jan 2024 .. Nov 2025 (23 months) are beyond.
+    expect(first.beyondWindowMonths).toEqual([{ assetId: id, count: 23, oldest: "2024-01" }]);
+    const again = await job(t, "2026-12-02");
+    expect(again).toMatchObject({ status: "nothing_due", posted: 0 });
+    expect(again.beyondWindowMonths).toEqual([{ assetId: id, count: 23, oldest: "2024-01" }]);
+  });
+
+  it("[T-243-14] an opening-balance import is charged from its creation month, not the month before", async () => {
+    const t = await tenant("T243Fourteen");
+    const res = await t.as.post(`${base(t)}/fixed-assets/import`, {
+      csv: "assetName,category,purchaseDate,purchaseCost,usefulLifeYears,accumulatedDepreciation\nDesk,Furniture,2026-01-05,800,5,100\n",
+      openingBalance: true,
+    });
+    expect(res.status, res.text).toBe(201);
+    const id = res.body.created[0] as string;
+    // Created 18 Nov 2026 (frozen clock): October is covered by the opening accumulated figure.
+    await h.sql(`UPDATE fixed_assets SET created_at = '2026-11-03 10:00:00' WHERE id = $1`, [id]);
+    const run = await job(t, "2026-12-02");
+    expect(run).toMatchObject({ status: "posted", posted: 1, months: ["2026-11"] });
+    expect((await schedule(id)).map((r) => r.ym)).toEqual(["2026-11"]);
+    expect(run.beyondWindowMonths).toBeUndefined();
+  });
+
   it("[T-243-4] a declining-balance catch-up equals month-by-month runs", async () => {
     const caught = await tenant("T243FourCatch");
     const stepped = await tenant("T243FourStep");
@@ -311,12 +379,14 @@ describe("T-243 the monthly depreciation job catches up", () => {
     const run = await job(t, "2026-12-02");
     expect(run.status).toBe("posted");
     const lateRows = await schedule(late);
-    expect(lateRows.map((r) => r.ym)).toEqual(["2026-09", "2026-10", "2026-11"]);
+    // Floor is the month before creation (a purchase made late in a month is entered in the next).
+    expect(lateRows.map((r) => r.ym).sort()).toEqual(["2026-08", "2026-09", "2026-10", "2026-11"]);
     const oldRows = (await schedule(old)).map((r) => r.ym).sort();
     // Last ended month is Nov 2026: at most 12 charged months, so Dec 2025 .. Nov 2026.
     expect(oldRows[0]).toBe("2025-12");
     expect(oldRows[oldRows.length - 1]).toBe("2026-11");
     expect(oldRows).toHaveLength(12);
+    expect(run.beyondWindowMonths).toEqual([{ assetId: old, count: 23, oldest: "2024-01" }]);
   });
 
   it("[T-243-6] an asset disposed mid-gap is not charged after disposal", async () => {
