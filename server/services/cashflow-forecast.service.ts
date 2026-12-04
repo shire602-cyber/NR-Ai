@@ -38,6 +38,8 @@ import {
 } from "../reporting";
 import { computeCtLiability } from "../../shared/ct-workpaper";
 import { UAE_CT_EXEMPTION_THRESHOLD } from "../constants";
+import { baseCurrencyOf } from "../ledger/currency";
+import { isCtFunctionalCurrencyAed } from "./corporate-tax/repository";
 import type { CashFlowForecast } from "../../shared/schema";
 
 const db: Queryable = pool as unknown as Queryable;
@@ -323,6 +325,8 @@ async function loadPayrollLiabilities(companyId: string, today: IsoDate, to: Iso
 
 async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
   const out: ForecastItem[] = [];
+  /** Base currency when a due CT estimate was withheld because it is not AED (T-377). */
+  let ctWithheldBase: string | null = null;
   const [accounts, totals, fy] = await Promise.all([
     loadAccounts(companyId),
     accountTotals(companyId, { to: today }),
@@ -387,7 +391,10 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
     }
   }
 
-  if (ctRows.length > 0) {
+  if (ctRows.length > 0 && !isCtFunctionalCurrencyAed(baseCurrencyOf(fy))) {
+    // T-377: CT bands and rate are AED; no estimate is projected from non-AED ledger profit.
+    ctWithheldBase = baseCurrencyOf(fy);
+  } else if (ctRows.length > 0) {
     const ytdFrom = fiscalYearStart(today, fy.fiscalYearStartMonth);
     const pl = await profitAndLoss({ companyId, from: ytdFrom, to: today });
     const ct = computeCtLiability({
@@ -413,7 +420,7 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
       });
     }
   }
-  return out;
+  return { items: out, ctWithheldBase };
 }
 
 async function resolveCashAccounts(companyId: string, today: IsoDate, accountIds: string[]) {
@@ -467,9 +474,8 @@ export async function generateCashFlowForecast(
     cashForecastCopy("cashForecast.assumeNoExtrapolation"),
   ];
   if (delay > 0) assumptionCopy.push(cashForecastCopy("cashForecast.assumeDelay", { days: delay }));
-  const assumptions = assumptionCopy.map((c) => c.text);
 
-  const [accts, ar, ap, scheduled, recurring, payroll, taxes, payrollLiabilities] =
+  const [accts, ar, ap, scheduled, recurring, payroll, taxDues, payrollLiabilities] =
     await Promise.all([
       resolveCashAccounts(companyId, today, opts.accountIds ?? []),
       agedReceivables({ companyId, asOf: today }),
@@ -523,7 +529,12 @@ export async function generateCashFlowForecast(
     const date = delay > 0 ? addDays(r.date, delay) : r.date;
     if (date <= horizonEnd) items.push({ ...r, date });
   }
-  items.push(...scheduled, ...payroll, ...payrollLiabilities, ...taxes);
+  items.push(...scheduled, ...payroll, ...payrollLiabilities, ...taxDues.items);
+  if (taxDues.ctWithheldBase) {
+    assumptionCopy.push(
+      cashForecastCopy("cashForecast.assumeCtNeedsAed", { currency: taxDues.ctWithheldBase })
+    );
+  }
   for (const a of opts.adjustments ?? []) {
     items.push({
       kind: "what_if",
@@ -628,7 +639,7 @@ export async function generateCashFlowForecast(
     insights,
     insightMessages: insightCopy.map((c) => c.message),
     insufficientData,
-    assumptions,
+    assumptions: assumptionCopy.map((c) => c.text),
     assumptionMessages: assumptionCopy.map((c) => c.message),
     summary: {
       receivablesOpen: ar.totals.total,
