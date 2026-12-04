@@ -3,6 +3,10 @@ import { storage } from "../storage";
 import { authMiddleware } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { z } from "zod";
+import { notifySupport } from "../services/support-inbox";
+import { createLogger } from "../config/logger";
+
+const logger = createLogger("feedback");
 
 export function registerFeedbackRoutes(app: Express) {
   // =====================================
@@ -41,6 +45,32 @@ export function registerFeedbackRoutes(app: Express) {
         status: "new",
         allowContact: validated.allowContact,
         contactEmail: validated.contactEmail,
+      });
+
+      // Notify the support inbox: ids and category, plus only what the user typed.
+      let companyIds: string[] = [];
+      try {
+        companyIds = (await storage.getCompaniesByUserId(userId!)).map((c) => c.id).slice(0, 5);
+      } catch (err) {
+        logger.error({ err: (err as Error)?.message }, "Could not resolve company for feedback");
+      }
+      await notifySupport({
+        subject: `Product feedback ${feedback.id} (${validated.feedbackType})`,
+        category: "support-feedback",
+        idempotencyKey: `support-feedback:${feedback.id}`,
+        replyTo: validated.allowContact ? (validated.contactEmail ?? null) : null,
+        companyId: companyIds.length === 1 ? companyIds[0] : null,
+        relatedEntityType: "user_feedback",
+        relatedEntityId: feedback.id,
+        lines: [
+          `Feedback id: ${feedback.id}`,
+          `Type: ${validated.feedbackType}`,
+          `Category: ${validated.category ?? "-"}`,
+          `Company id: ${companyIds.join(", ") || "-"}`,
+          `User id: ${userId}`,
+          ...(validated.title ? [`Title: ${validated.title}`] : []),
+          `Message: ${validated.message}`,
+        ],
       });
 
       res.json(feedback);
