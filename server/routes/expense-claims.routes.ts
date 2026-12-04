@@ -1254,6 +1254,14 @@ export function registerExpenseClaimRoutes(app: Express) {
           );
           reversalEntryId = reversal.id;
         }
+        // The payroll evidence checks passed: drop the payroll queue so a rejected claim never
+        // lingers on a run or in the next attach.
+        await txRows(
+          tx,
+          `UPDATE expense_claims SET reimburse_via_payroll = false, payroll_run_id = NULL
+            WHERE id = $1 AND company_id = $2`,
+          [claim.id, claim.company_id]
+        );
         await recordAudit({
           userId: actor.id,
           companyId: claim.company_id,

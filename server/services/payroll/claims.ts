@@ -263,17 +263,29 @@ export async function markRunClaimsPaid(
   return rows.map((r) => r.id);
 }
 
-/** unpay: the payment journal was reversed, so the run's claims are owed again. */
+/**
+ * unpay: the payment journal was reversed, so the claims that run actually paid are owed again.
+ * A claim only linked to the run (paid by its own live expense_claim_payment entry, or not on any
+ * of the run's payslips) is left alone.
+ */
 export async function reopenRunClaims(
   tx: LedgerTx,
   companyId: string,
   runId: string
 ): Promise<string[]> {
   const rows = await q<{ id: string }>(
-    `UPDATE expense_claims SET status = 'approved', paid_at = NULL, paid_by = NULL,
+    `UPDATE expense_claims ec SET status = 'approved', paid_at = NULL, paid_by = NULL,
             payment_account_id = NULL, payment_reference = NULL
-      WHERE company_id = $1 AND payroll_run_id = $2 AND status = 'paid'
-      RETURNING id`,
+      WHERE ec.company_id = $1 AND ec.payroll_run_id = $2 AND ec.status = 'paid'
+        AND EXISTS (SELECT 1 FROM payroll_items pi
+                     WHERE pi.payroll_run_id = $2 AND pi.employee_id = ec.employee_id
+                       AND pi.expense_reimbursement > 0)
+        AND NOT EXISTS (
+          SELECT 1 FROM journal_entries je
+           WHERE je.company_id = ec.company_id AND je.source = 'expense_claim_payment'
+             AND je.source_id = ec.id AND je.status = 'posted'
+             AND je.reversed_by_entry_id IS NULL AND je.entry_kind <> 'reversal')
+      RETURNING ec.id`,
     [companyId, runId],
     tx
   );
