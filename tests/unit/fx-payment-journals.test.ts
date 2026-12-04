@@ -68,3 +68,61 @@ describe("F07 B: foreign receipts", () => {
     expect(liab - cash).toBe(-100); // < 0 → debit FX loss 1.00 (fxLine in invoice-payment.service)
   });
 });
+
+describe("T-483 receivableResidualCapAed", () => {
+  // EUR at 0.5: a EUR 0.01 payment converts to hu(0.5) = AED 0.01 on both bank and A/R.
+  const build = (cap: number | null | undefined, applied = 0.01, credit = 0) =>
+    buildPaymentJournalLines({
+      appliedToReceivable: applied,
+      customerCredit: credit,
+      invoiceRate: 0.5,
+      paymentRate: 0.5,
+      paymentAccountId: ids.bank,
+      receivableAccountId: ids.ar,
+      customerCreditAccountId: ids.credit,
+      fxGainAccountId: ids.gain,
+      fxLossAccountId: ids.loss,
+      receivableResidualCapAed: cap,
+    });
+  const ok = (r: ReturnType<typeof build>) => {
+    if (!r.ok) throw new Error(r.message);
+    return r;
+  };
+
+  it("no cap given: unchanged (A/R 0.01, no FX)", () => {
+    const r = ok(build(undefined));
+    expect(net(r.lines)).toEqual({ BANK: 0.01, AR: -0.01 });
+    expect(r.realisedFx).toBe(0);
+  });
+
+  it("residual 0: A/R stays as a zero-base (foreign-only) leg, the 0.01 goes to FX gain", () => {
+    const r = ok(build(0));
+    expect(r.realisedFx).toBe(0.01);
+    expect(net(r.lines)).toEqual({ BANK: 0.01, AR: 0, GAIN: -0.01 });
+    expect(r.lines.find((l) => l.accountId === ids.ar)).toMatchObject({ debit: 0, credit: 0 });
+  });
+
+  it("a negative residual is treated as 0", () => {
+    expect(ok(build(-0.01)).realisedFx).toBe(0.01);
+  });
+
+  it("cap binds at a positive amount (A/R 0.03 vs residual 0.02, FX gain 0.01)", () => {
+    // EUR 0.06 at 0.5 -> A/R 0.03; the ledger holds only 0.02.
+    const r = ok(build(0.02, 0.06));
+    expect(net(r.lines)).toEqual({ BANK: 0.03, AR: -0.02, GAIN: -0.01 });
+  });
+
+  it("a residual above the computed credit never raises the A/R leg", () => {
+    expect(net(ok(build(5)).lines)).toEqual({ BANK: 0.01, AR: -0.01 });
+  });
+
+  it("a shortfall above 5 fils is not rounding: no cap (no silent FX gain)", () => {
+    // A/R would be 0.50 (EUR 1.00 at 0.5) against a residual of 0.
+    const r = ok(build(0, 1));
+    expect(net(r.lines)).toEqual({ BANK: 0.5, AR: -0.5 });
+    expect(r.realisedFx).toBe(0);
+    // exactly 5 fils still caps
+    const edge = ok(build(0, 0.1));
+    expect(net(edge.lines)).toEqual({ BANK: 0.05, AR: 0, GAIN: -0.05 });
+  });
+});
