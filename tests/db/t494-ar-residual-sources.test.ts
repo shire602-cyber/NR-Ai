@@ -178,4 +178,27 @@ describe("T-494 A/R residual covers every source", () => {
     expect(await net1040(t)).toEqual({ base: 0, foreign: 0 });
     expect((await openOf(invoiceId)).open).toBe(0);
   }, 120_000);
+
+  it("write-off, reinstated, then the full payment: closes at 0 in base and EUR", async () => {
+    const t = await h.createTenant({ name: "T494Reinstate" });
+    await withRate(t);
+    const invoiceId = await sentInvoice(t, 0.03); // A/R 2 fils
+    const wo = await t.as.post(`${base(t)}/invoices/${invoiceId}/write-off`, {
+      date: daysAgo(5),
+      reason: "Uncollectable",
+      amount: 0.01,
+    });
+    expect(wo.status, wo.text).toBe(201);
+    const re = await t.as.post(`${base(t)}/invoices/${invoiceId}/write-off/reinstate`, {
+      date: daysAgo(3),
+      reason: "Customer resumed payment",
+    });
+    expect(re.status, re.text).toBe(200);
+    expect(await net1040(t)).toEqual({ base: 2, foreign: 3 });
+    await (
+      await payer(t, invoiceId)
+    )(0.03);
+    expect(await net1040(t)).toEqual({ base: 0, foreign: 0 });
+    expect((await openOf(invoiceId)).open).toBe(0);
+  });
 });

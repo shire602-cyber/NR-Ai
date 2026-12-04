@@ -16,15 +16,19 @@ import type { LedgerTx } from "../ledger";
 
 /** Base shortfall (fils) always treated as rate rounding, however few settlements there were. */
 export const RESIDUAL_CAP_BASE_FILS = 5;
+/** Hard ceiling on the shortfall the cap may absorb, however many settlements there were. */
+export const MAX_SHORTFALL_FILS = 100;
 
 /**
- * Largest A/R shortfall (fils) that still counts as rounding: 5 fils plus 1 fil per earlier
- * settlement (each half-up conversion of a part payment, credit application or credit note can be
- * out by up to a fil against the invoice's single booking conversion). Beyond it the ledger is
+ * Largest A/R shortfall (fils) that still counts as rounding: 5 fils plus half a fil per earlier
+ * currency-converting settlement (each half-up conversion of a part payment, credit application or
+ * credit note is out by at most half a fil against the invoice's single booking conversion),
+ * never more than 100 fils. Beyond it the ledger is
  * missing A/R for another reason and the cap must not hide it as FX.
  */
 export function maxResidualShortfallFils(priorSettlements: number): number {
-  return RESIDUAL_CAP_BASE_FILS + Math.max(0, Math.trunc(priorSettlements));
+  const n = Math.max(0, Math.trunc(priorSettlements));
+  return Math.min(MAX_SHORTFALL_FILS, RESIDUAL_CAP_BASE_FILS + Math.ceil(n / 2));
 }
 
 export async function loadInvoiceArResidual(
@@ -49,12 +53,14 @@ export async function loadInvoiceArResidual(
     )
     SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::text AS residual,
            ((SELECT COUNT(*) FROM invoice_payments
-              WHERE invoice_id = ${invoiceId} AND company_id = ${companyId})
+              WHERE invoice_id = ${invoiceId} AND company_id = ${companyId} AND amount > 0
+                AND method NOT IN ('payment_reversal', 'write_off_reinstatement'))
           + (SELECT COUNT(*) FROM customer_credit_allocations
               WHERE invoice_id = ${invoiceId} AND company_id = ${companyId} AND kind = 'apply')
           + (SELECT COUNT(*) FROM invoices
               WHERE original_invoice_id = ${invoiceId} AND company_id = ${companyId}
-                AND invoice_type = 'credit_note'))::text AS n
+                AND invoice_type = 'credit_note'
+                AND status NOT IN ('draft', 'void', 'cancelled')))::text AS n
       FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
      WHERE jl.account_id = ${receivableAccountId}
        AND je.company_id = ${companyId} AND je.status = 'posted'

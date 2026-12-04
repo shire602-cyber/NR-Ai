@@ -6,9 +6,11 @@ import {
 import { buildPaymentJournalLines } from "../../server/services/invoice-lifecycle";
 
 describe("T-494 residual rounding bound", () => {
-  it("is 5 fils plus 1 per earlier settlement", () => {
+  it("is 5 fils plus half a fil per earlier settlement, capped at 100", () => {
     expect(maxResidualShortfallFils(0)).toBe(5);
-    expect(maxResidualShortfallFils(12)).toBe(17);
+    expect(maxResidualShortfallFils(12)).toBe(11);
+    expect(maxResidualShortfallFils(13)).toBe(12);
+    expect(maxResidualShortfallFils(1000)).toBe(100);
     expect(maxResidualShortfallFils(-3)).toBe(5);
   });
 
@@ -18,7 +20,7 @@ describe("T-494 residual rounding bound", () => {
     expect(capApplyArBaseFils({ ...base, arBaseFils: 1, residualFils: null })).toBe(1);
     expect(capApplyArBaseFils({ ...base, arBaseFils: 50, residualFils: 10 })).toBe(50);
     expect(
-      capApplyArBaseFils({ ...base, arBaseFils: 50, residualFils: 10, priorSettlements: 40 })
+      capApplyArBaseFils({ ...base, arBaseFils: 50, residualFils: 10, priorSettlements: 80 })
     ).toBe(10);
   });
 
@@ -43,7 +45,7 @@ describe("T-494 residual rounding bound", () => {
     const ar = (r: ReturnType<typeof buildPaymentJournalLines>) =>
       r.ok ? r.lines.find((l) => l.accountId === "ar")?.credit : null;
     expect(ar(buildPaymentJournalLines(args))).toBe(0.44);
-    expect(ar(buildPaymentJournalLines({ ...args, receivableResidualMaxShortfallAed: 0.17 }))).toBe(
+    expect(ar(buildPaymentJournalLines({ ...args, receivableResidualMaxShortfallAed: 0.11 }))).toBe(
       0.38
     );
   });
