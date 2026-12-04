@@ -117,6 +117,13 @@ describe("T-pilot-ops-alerts", () => {
     const again = await admin.as.post("/api/admin/monitoring/test-event", {});
     expect(again.status, again.text).toBe(202);
     expect(again.body.outboxId).not.toBe(ok.body.outboxId);
+
+    // Drills have their own cap of 3 per hour; the 409 above did not count toward it.
+    const third = await admin.as.post("/api/admin/monitoring/test-event", {});
+    expect(third.status, third.text).toBe(202);
+    const fourth = await admin.as.post("/api/admin/monitoring/test-event", {});
+    expect(fourth.status).toBe(429);
+    expect(fourth.body.code).toBe("ALERT_RATE_CAPPED");
   });
 
   it("alerts once for a forced 5xx and not again for the same error within 15 minutes", async () => {

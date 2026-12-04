@@ -16,6 +16,7 @@ const log = createLogger("ops-alerts");
 export const OPS_ALERT_CATEGORY = "ops-alert";
 export const OPS_ALERT_FINGERPRINT_WINDOW_MS = 15 * 60 * 1000;
 export const OPS_ALERT_GLOBAL_CAP_PER_HOUR = 20;
+export const OPS_ALERT_DRILL_CAP_PER_HOUR = 3;
 const MAX_RECIPIENTS = 5;
 const MAX_FINGERPRINTS = 500;
 const MAX_STACK_FRAMES = 3;
@@ -30,11 +31,12 @@ export interface OpsAlertContext {
   fatal?: boolean;
   jobName?: string;
   messageKind?: string;
+  code?: string;
 }
 
 export interface OpsAlertOptions {
-  /** Skip the per-fingerprint window (the controlled test incident). The global cap still applies. */
-  bypassFingerprintThrottle?: boolean;
+  /** The controlled test incident: skips the fingerprint window, uses its own hourly cap. */
+  drill?: boolean;
   /** Marks the alert as a drill in the subject and body. */
   test?: boolean;
 }
@@ -43,7 +45,7 @@ export type OpsAlertOutcome =
   | { status: "queued"; outboxIds: string[] }
   | { status: "inactive"; reason: "no_recipients" | "no_provider" }
   | { status: "skipped"; reason: "self_alert" }
-  | { status: "throttled"; reason: "fingerprint" | "global_cap" }
+  | { status: "throttled"; reason: "fingerprint" | "global_cap" | "drill_cap" }
   | { status: "failed" };
 
 /** Parse OPS_ALERT_EMAIL: trimmed, lower-cased, deduped, plausible addresses only. */
@@ -70,28 +72,48 @@ export function opsAlertPathActive(env: NodeJS.ProcessEnv = process.env): boolea
  * request limiter keyed by client; an alert has no request, so this is a per-process LRU plus an
  * hourly cap. The outbox idempotency key adds a cross-process per-window dedupe.
  */
+export interface ThrottleToken {
+  fingerprint: string;
+  at: number;
+  drill: boolean;
+  prev: number | undefined;
+}
+
 export class AlertThrottle {
   private readonly seen = new Map<string, number>();
   private globalTimes: number[] = [];
+  private drillTimes: number[] = [];
 
   constructor(
     private readonly windowMs = OPS_ALERT_FINGERPRINT_WINDOW_MS,
     private readonly globalCap = OPS_ALERT_GLOBAL_CAP_PER_HOUR,
-    private readonly maxFingerprints = MAX_FINGERPRINTS
+    private readonly maxFingerprints = MAX_FINGERPRINTS,
+    private readonly drillCap = OPS_ALERT_DRILL_CAP_PER_HOUR
   ) {}
 
-  /** Records the alert when allowed. */
+  /**
+   * Records the alert when allowed. A drill skips the fingerprint window and counts against its
+   * own small hourly cap, never the real-alert cap. Call release(token) when the alert is not
+   * queued after all.
+   */
   tryAcquire(
     fingerprint: string,
     now = Date.now(),
-    bypassFingerprint = false
-  ): { ok: true } | { ok: false; reason: "fingerprint" | "global_cap" } {
-    this.globalTimes = this.globalTimes.filter((t) => now - t < 60 * 60 * 1000);
-    if (!bypassFingerprint) {
-      const last = this.seen.get(fingerprint);
-      if (last !== undefined && now - last < this.windowMs) {
-        return { ok: false, reason: "fingerprint" };
-      }
+    drill = false
+  ):
+    | { ok: true; token: ThrottleToken }
+    | { ok: false; reason: "fingerprint" | "global_cap" | "drill_cap" } {
+    const hour = 60 * 60 * 1000;
+    this.globalTimes = this.globalTimes.filter((t) => now - t < hour);
+    this.drillTimes = this.drillTimes.filter((t) => now - t < hour);
+    if (drill) {
+      if (this.drillTimes.length >= this.drillCap) return { ok: false, reason: "drill_cap" };
+      this.drillTimes.push(now);
+      return { ok: true, token: { fingerprint, at: now, drill: true, prev: undefined } };
+    }
+    const last = this.seen.get(fingerprint);
+    if (last !== undefined && now - last < this.windowMs) {
+      return { ok: false, reason: "fingerprint" };
     }
     if (this.globalTimes.length >= this.globalCap) return { ok: false, reason: "global_cap" };
     this.globalTimes.push(now);
@@ -102,12 +124,23 @@ export class AlertThrottle {
       if (oldest === undefined) break;
       this.seen.delete(oldest);
     }
-    return { ok: true };
+    return { ok: true, token: { fingerprint, at: now, drill: false, prev: last } };
+  }
+
+  /** Give back the slot of an alert that was never queued, so a DB blip cannot silence the next one. */
+  release(token: ThrottleToken): void {
+    const list = token.drill ? this.drillTimes : this.globalTimes;
+    const at = list.indexOf(token.at);
+    if (at >= 0) list.splice(at, 1);
+    if (token.drill) return;
+    if (token.prev === undefined) this.seen.delete(token.fingerprint);
+    else this.seen.set(token.fingerprint, token.prev);
   }
 
   reset(): void {
     this.seen.clear();
     this.globalTimes = [];
+    this.drillTimes = [];
   }
 }
 
@@ -179,11 +212,25 @@ export interface OpsAlertSummary {
   severity: "critical" | "error";
   errorName: string;
   message: string;
+  code: string | null;
+  requestId: string | null;
   where: string;
   frames: string[];
   revision: string;
   at: string;
   fingerprint: string;
+}
+
+/**
+ * The only messages that may appear in an alert: fixed strings written in this codebase. Any other
+ * message can embed SQL parameters (drizzle's "Failed query: ... params: ..."), provider replies or
+ * user input, and no pattern-based scrub catches all of that. Detail stays in the server log.
+ */
+export const OPS_TEST_INCIDENT_MESSAGE = "Controlled test incident (no action needed)";
+const STATIC_MESSAGES = new Set([OPS_TEST_INCIDENT_MESSAGE, "Email outbox row dead"]);
+
+function hasCause(error: unknown): boolean {
+  return error instanceof Error && (error as { cause?: unknown }).cause !== undefined;
 }
 
 /** What the email says. Pure, so redaction is testable without a database. */
@@ -212,7 +259,15 @@ export function summariseForAlert(
   return {
     severity: context.fatal || context.source ? "critical" : "error",
     errorName,
-    message: redactText(rawMessage),
+    message: STATIC_MESSAGES.has(rawMessage) && !hasCause(error) ? rawMessage : "",
+    code:
+      typeof context.code === "string" && /^[A-Z][A-Z0-9_]{2,60}$/.test(context.code)
+        ? context.code
+        : null,
+    requestId:
+      typeof context.requestId === "string" && /^[A-Za-z0-9-]{8,64}$/.test(context.requestId)
+        ? context.requestId
+        : null,
     where,
     frames: safeStackFrames(error),
     revision: alertRevision(env),
@@ -238,6 +293,8 @@ export function renderAlertEmail(
     `Severity: ${s.severity}`,
     `Error: ${s.errorName}`,
     s.message ? `Message: ${s.message}` : null,
+    s.code ? `Code: ${s.code}` : null,
+    s.requestId ? `Request id: ${s.requestId}` : null,
     `Where: ${s.where}`,
     `Revision: ${s.revision}`,
     `Time (UTC): ${s.at}`,
@@ -268,33 +325,34 @@ export async function forwardOpsAlert(
     if (activeProviderName() === null) return { status: "inactive", reason: "no_provider" };
 
     const summary = summariseForAlert(error, context);
-    const got = throttle.tryAcquire(
-      summary.fingerprint,
-      Date.now(),
-      options.bypassFingerprintThrottle
-    );
+    const got = throttle.tryAcquire(summary.fingerprint, Date.now(), options.drill === true);
     if (!got.ok) return { status: "throttled", reason: got.reason };
-
-    const { subject, text, html } = renderAlertEmail(summary, options.test === true);
-    // Lazy: the outbox imports monitoring, so a static import here would be a cycle.
-    const { enqueueEmail } = await import("../outbox/outbox");
-    const bucket = Math.floor(Date.now() / OPS_ALERT_FINGERPRINT_WINDOW_MS);
-    const unique = options.bypassFingerprintThrottle ? randomUUID() : String(bucket);
-    const outboxIds: string[] = [];
-    for (const to of recipients) {
-      const row = await enqueueEmail({
-        to,
-        subject,
-        html,
-        text,
-        category: OPS_ALERT_CATEGORY,
-        fromName: "Ticked alerts",
-        idempotencyKey: `ops-alert:${summary.fingerprint}:${unique}:${to}`,
-        maxAttempts: 4,
-      });
-      outboxIds.push(row.id);
+    const token = got.token;
+    try {
+      const { subject, text, html } = renderAlertEmail(summary, options.test === true);
+      // Lazy: the outbox imports monitoring, so a static import here would be a cycle.
+      const { enqueueEmail } = await import("../outbox/outbox");
+      const bucket = Math.floor(Date.now() / OPS_ALERT_FINGERPRINT_WINDOW_MS);
+      const unique = options.drill ? randomUUID() : String(bucket);
+      const outboxIds: string[] = [];
+      for (const to of recipients) {
+        const row = await enqueueEmail({
+          to,
+          subject,
+          html,
+          text,
+          category: OPS_ALERT_CATEGORY,
+          fromName: "Ticked alerts",
+          idempotencyKey: `ops-alert:${summary.fingerprint}:${unique}:${to}`,
+          maxAttempts: 4,
+        });
+        outboxIds.push(row.id);
+      }
+      return { status: "queued", outboxIds };
+    } catch (err) {
+      throttle.release(token);
+      throw err;
     }
-    return { status: "queued", outboxIds };
   } catch (err) {
     log.error({ err: err instanceof Error ? err.message : String(err) }, "Ops alert not queued");
     return { status: "failed" };

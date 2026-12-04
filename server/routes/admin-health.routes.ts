@@ -22,11 +22,11 @@ import {
   monitoringConfigured,
   monitoringDsnIgnored,
 } from "../services/monitoring";
+import { OPS_TEST_INCIDENT_MESSAGE } from "../services/ops-alerts";
 import { recordAudit } from "../services/audit.service";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { opsTestEventBody, type OpsTestEventBody } from "../../shared/validators/admin";
-import { buildLimiter } from "../middleware/rateLimit";
 import { ssoStatus } from "./auth.routes";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../../shared/schema";
@@ -377,25 +377,20 @@ export function registerAdminHealthRoutes(app: Express): void {
   // =========================================
   // POST /api/admin/monitoring/test-event (P08)
   // Controlled incident: proves an app error reaches the OPS_ALERT_EMAIL operators. 409 when the
-  // alert path is not active, so a drill can never pass falsely. 3 per hour (invalid bodies are
-  // refused before they count).
+  // alert path is not active, so a drill can never pass falsely. 3 drills per hour, counted only
+  // when an alert is queued (inactive and capped answers do not burn it).
   // =========================================
   router.post(
     "/admin/monitoring/test-event",
     strictBody(opsTestEventBody),
-    buildLimiter("admin-monitoring-test-event", {
-      windowMs: 60 * 60 * 1000,
-      max: 3,
-      message: "Too many test incidents; try again in an hour",
-    }),
     asyncHandler(async (req: Request, res: Response) => {
       const { note } = parsedBody<OpsTestEventBody>(req);
-      const incident = new Error("Controlled test incident (no action needed)");
+      const incident = new Error(OPS_TEST_INCIDENT_MESSAGE);
       incident.name = "OpsTestIncident";
       const outcome = await captureExceptionAndAlert(
         incident,
         { requestId: req.id, method: req.method, route: "/api/admin/monitoring/test-event" },
-        { bypassFingerprintThrottle: true, test: true }
+        { drill: true, test: true }
       );
       await recordAudit({
         userId: req.user!.id,
@@ -424,7 +419,7 @@ export function registerAdminHealthRoutes(app: Express): void {
       }
       if (outcome.status === "throttled") {
         res.status(429).json({
-          message: "The hourly alert cap was reached; no test alert was queued",
+          message: "The hourly test-incident cap was reached; no test alert was queued",
           code: "ALERT_RATE_CAPPED",
         });
         return;

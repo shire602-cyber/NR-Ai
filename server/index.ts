@@ -255,6 +255,12 @@ process.on("unhandledRejection", (reason) => {
 
 process.on("uncaughtException", (error) => {
   log.fatal({ error }, "Uncaught exception");
+  // Stop taking new connections while the alert is queued; in-flight requests are cut by the exit.
+  try {
+    httpServer?.close();
+  } catch {
+    // not listening yet
+  }
   // Give the alert email a moment to reach the outbox before the process exits (the poller sends
   // it on the next boot if delivery does not finish).
   void Promise.race([

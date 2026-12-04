@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   AlertThrottle,
   OPS_ALERT_FINGERPRINT_WINDOW_MS,
+  OPS_TEST_INCIDENT_MESSAGE,
   parseOpsAlertRecipients,
   redactText,
   renderAlertEmail,
@@ -18,19 +19,32 @@ describe("ops alert throttle", () => {
     expect(t.tryAcquire("a", t0 + OPS_ALERT_FINGERPRINT_WINDOW_MS + 1).ok).toBe(true);
   });
 
-  it("caps the total per hour, even when the fingerprint window is bypassed", () => {
+  it("caps the total per hour for real alerts", () => {
     const t = new AlertThrottle(OPS_ALERT_FINGERPRINT_WINDOW_MS, 3);
     const t0 = 5_000_000;
     for (let i = 0; i < 3; i++) expect(t.tryAcquire(`f${i}`, t0 + i).ok).toBe(true);
     expect(t.tryAcquire("f9", t0 + 10)).toEqual({ ok: false, reason: "global_cap" });
-    expect(t.tryAcquire("f0", t0 + 10, true)).toEqual({ ok: false, reason: "global_cap" });
     expect(t.tryAcquire("f9", t0 + 60 * 60 * 1000 + 5).ok).toBe(true);
   });
 
-  it("bypassing the fingerprint window lets a repeat through under the cap", () => {
-    const t = new AlertThrottle();
-    expect(t.tryAcquire("x", 1).ok).toBe(true);
+  it("drills skip the fingerprint window and never use the real-alert cap", () => {
+    const t = new AlertThrottle(OPS_ALERT_FINGERPRINT_WINDOW_MS, 1, 500, 2);
+    expect(t.tryAcquire("x", 1, true).ok).toBe(true);
     expect(t.tryAcquire("x", 2, true).ok).toBe(true);
+    expect(t.tryAcquire("x", 3, true)).toEqual({ ok: false, reason: "drill_cap" });
+    // the real cap (1) is still untouched
+    expect(t.tryAcquire("real", 4).ok).toBe(true);
+    expect(t.tryAcquire("real2", 5)).toEqual({ ok: false, reason: "global_cap" });
+  });
+
+  it("releasing a slot restores the fingerprint and the global count", () => {
+    const t = new AlertThrottle(OPS_ALERT_FINGERPRINT_WINDOW_MS, 1);
+    const a = t.tryAcquire("a", 1);
+    if (!a.ok) throw new Error("expected a slot");
+    expect(t.tryAcquire("a", 2).ok).toBe(false);
+    t.release(a.token);
+    const again = t.tryAcquire("a", 3);
+    expect(again.ok).toBe(true); // same fingerprint and the single global slot are free again
   });
 
   it("evicts the least recently used fingerprint beyond the bound", () => {
@@ -53,49 +67,83 @@ describe("ops alert recipients", () => {
   });
 });
 
-describe("ops alert redaction", () => {
-  const secretBearer = "Bearer abcdefghijklmnopqrstuvwxyz0123456789";
-  const err = new Error(
-    `insert failed for jane.doe@customer.ae iban AE070331234567890123456 ${secretBearer} at https://x.test/cb?token=SECRET123`
-  );
-  err.stack = [
-    `Error: insert failed for jane.doe@customer.ae`,
-    `    at saveInvoice (C:\\Users\\someone\\Projects\\app\\server\\routes\\invoices.ts:10:5)`,
-    `    at /home/runner/work/app/app/server/storage/x.ts:20:1`,
-    `    at third (/srv/app/node_modules/express/lib/router.js:1:1)`,
-    `    at fourth (/srv/app/server/never.ts:9:9)`,
-  ].join("\n");
+describe("ops alert content", () => {
+  const params =
+    "Fatima Al Mansoori, +971 50 123 4567, AE07 0331 2345 6789 0123 456, 4111-1111-1111-1111, 100 2345 6789 0003";
+  function drizzleLike() {
+    const e = new Error(
+      `Failed query: insert into contacts (name, phone) values ($1, $2)
+params: ${params}, password=Hunter2!x, https://app.test/reset/abc123`
+    );
+    e.name = "DrizzleQueryError";
+    (e as { cause?: unknown }).cause = new Error(`duplicate key for ${params}`);
+    e.stack = [
+      `DrizzleQueryError: Failed query ... params: ${params}`,
+      String.raw`    at saveContact (C:\Users\someone\app\server\routes\contacts.ts:10:5)`,
+      "    at second (/srv/app/server/storage/x.ts:20:1)",
+    ].join("\n");
+    return e;
+  }
 
-  it("keeps no address, token, long number, query string or user path in the email", () => {
+  it("never puts the error message, params or secrets in the subject or body", () => {
     const s = summariseForAlert(
-      err,
-      { method: "POST", route: "/api/x" },
+      drizzleLike(),
+      { method: "POST", route: "/api/contacts", requestId: "req-12345678", code: "INTERNAL_ERROR" },
       new Date("2026-12-04T10:00:00Z"),
-      {
-        COMMIT_SHA: "abc123",
-      } as NodeJS.ProcessEnv
+      { COMMIT_SHA: "abc123" } as NodeJS.ProcessEnv
     );
     const mail = renderAlertEmail(s, false);
-    const all = `${mail.subject}\n${mail.text}\n${mail.html}`;
-    expect(all).not.toContain("jane.doe");
-    expect(all).not.toContain("customer.ae");
-    expect(all).not.toContain("AE0703");
-    expect(all).not.toContain("abcdefghijklmnop");
-    expect(all).not.toContain("SECRET123");
-    expect(all).not.toContain("someone");
-    expect(all).not.toContain("/home/runner");
-    expect(all).not.toContain("never.ts"); // only the first 3 frames
-    expect(s.frames).toHaveLength(3);
+    const all = `${mail.subject}
+${mail.text}
+${mail.html}`;
+    for (const leak of [
+      "Fatima",
+      "Mansoori",
+      "+971",
+      "50 123",
+      "AE07",
+      "0331",
+      "4111",
+      "100 2345",
+      "Hunter2",
+      "password",
+      "reset/abc",
+      "/reset/",
+      "Failed query",
+      "someone",
+      "insert into",
+    ]) {
+      expect(all, leak).not.toContain(leak);
+    }
+    expect(mail.text).toContain("Error: DrizzleQueryError");
+    expect(mail.text).toContain("Where: POST /api/contacts");
+    expect(mail.text).toContain("Code: INTERNAL_ERROR");
+    expect(mail.text).toContain("Request id: req-12345678");
     expect(mail.text).toContain("Revision: abc123");
     expect(mail.text).toContain("Time (UTC): 2026-12-04T10:00:00.000Z");
-    expect(mail.text).toContain("POST /api/x");
+    expect(s.frames.join("\n")).toContain("server/routes/contacts.ts:10:5");
   });
 
-  it("does not echo a non-Error value or a hostile error name", () => {
+  it("allows a message only for the fixed strings, and not when the error has a cause", () => {
+    expect(summariseForAlert(new Error(OPS_TEST_INCIDENT_MESSAGE)).message).toBe(
+      OPS_TEST_INCIDENT_MESSAGE
+    );
+    expect(summariseForAlert(new Error("Email outbox row dead")).message).toBe(
+      "Email outbox row dead"
+    );
+    expect(summariseForAlert(new Error("boom for jane@x.test")).message).toBe("");
+    const withCause = new Error(OPS_TEST_INCIDENT_MESSAGE, { cause: new Error("x") });
+    expect(summariseForAlert(withCause).message).toBe("");
+    expect(summariseForAlert({ secret: "s3cr3t-value" }).message).toBe("");
+  });
+
+  it("ignores a hostile error name, code and request id", () => {
     const e = new Error("x");
     e.name = "<script>alert(1)</script>";
-    expect(summariseForAlert(e).errorName).toBe("Error");
-    expect(summariseForAlert({ secret: "s3cr3t-value" }).message).toBe("");
+    const s = summariseForAlert(e, { code: "bad code <b>", requestId: "a b" });
+    expect(s.errorName).toBe("Error");
+    expect(s.code).toBeNull();
+    expect(s.requestId).toBeNull();
   });
 
   it("labels a drill and fingerprints by error name plus where", () => {
@@ -105,7 +153,7 @@ describe("ops alert redaction", () => {
     const b = summariseForAlert(e, { jobName: "j2" });
     expect(a.fingerprint).not.toBe(b.fingerprint);
     expect(a.where).toBe("job:j1");
-    expect(renderAlertEmail(a, true).subject).toMatch(/^\[TEST\] /);
+    expect(renderAlertEmail(a, true).subject.startsWith("[TEST] ")).toBe(true);
   });
 
   it("redactText caps length", () => {
