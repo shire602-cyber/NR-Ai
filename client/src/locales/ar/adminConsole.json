@@ -423,6 +423,7 @@
   "activityLog.action.vat_return.reconciliation_override": "تجاوز فرق مطابقة ضريبة القيمة المضافة",
   "activityLog.action.vendor_prepayment.create": "إنشاء دفعة مقدمة لمورّد",
   "activityLog.action.payroll.settlement_pay": "سُدّدت تسوية نهاية الخدمة",
+  "activityLog.action.payroll.settlement_reversed": "عُكست تسوية نهاية الخدمة",
   "activityLog.action.customer_deposit.create": "سجّل دفعة مقدمة من عميل",
   "activityLog.action.corporate_tax.deferred_tax_posted": "رحّل تسوية ضريبة مؤجلة",
   "activityLog.action.corporate_tax.deferred_tax_reversed": "عكس تسوية ضريبة مؤجلة",
