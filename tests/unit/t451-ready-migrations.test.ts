@@ -116,6 +116,7 @@ describe("T-451 /health/ready migration check", () => {
     applied.mockResolvedValue({ ledger: true, latest: 0 });
     const res = await fetch((await start()) + "/health/ready");
     expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "ok", checks: { migrations: "skipped" } });
     expect(applied).not.toHaveBeenCalled();
   });
 

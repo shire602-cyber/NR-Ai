@@ -22,7 +22,7 @@ import { getLatestAppliedMigrationMillis } from "./db";
  * Fails open (reports "unknown", logs one warning) when the ledger table or the journal cannot be
  * read, so a misconfiguration cannot take production down on its own.
  */
-export type MigrationReadiness = "ok" | "pending" | "unknown";
+export type MigrationReadiness = "ok" | "pending" | "unknown" | "skipped";
 
 const log = createLogger("migration-readiness");
 const CACHE_TTL_MS = 60_000;
@@ -84,7 +84,9 @@ async function compute(deps: MigrationReadinessDeps): Promise<MigrationReadiness
     }
     return applied.latest !== null && applied.latest >= journalLatest ? "ok" : "pending";
   } catch (err) {
-    warnOnce(err instanceof Error ? err.name : "check failed");
+    const code = (err as { code?: unknown } | null)?.code;
+    const name = err instanceof Error ? err.name : "check failed";
+    warnOnce(typeof code === "string" || typeof code === "number" ? `${name} ${code}` : name);
     return "unknown";
   }
 }
@@ -93,7 +95,7 @@ async function compute(deps: MigrationReadinessDeps): Promise<MigrationReadiness
 export async function checkMigrationsApplied(
   deps: MigrationReadinessDeps = defaultDeps
 ): Promise<MigrationReadiness> {
-  if (skipRequested()) return "ok";
+  if (skipRequested()) return "skipped";
   if (cache && deps.now() - cache.at < CACHE_TTL_MS) return cache.value;
   if (inFlight) return inFlight;
   inFlight = compute(deps)
