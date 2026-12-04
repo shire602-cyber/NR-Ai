@@ -2544,6 +2544,16 @@ export async function voidCreditNote(
       );
       return row ?? fresh;
     }
+    // Lock order matches applyCustomerCredit/refundCustomerCredit: original
+    // invoice, then the credit rows, and only afterwards the journal advisory
+    // lock (taken by reverseBySource). The credits are read after locking.
+    if (cn.originalInvoiceId) await lockInvoice(tx, cn.originalInvoiceId, companyId);
+    await tx.execute(
+      sql`SELECT id FROM customer_credits
+           WHERE company_id = ${companyId} AND source_type = 'credit_note'
+             AND source_id = ${creditNoteId}
+           ORDER BY id FOR UPDATE`
+    );
     const credits = await tx
       .select()
       .from(customerCredits)
