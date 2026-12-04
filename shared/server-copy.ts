@@ -549,6 +549,7 @@ export const CATEGORISATION_REASON_TEMPLATES: readonly CopyTemplate[] = [
     "categorise.matchedRule",
     "Matched rule: {pattern} (applied {applied} times, {accepted} accepted)"
   ),
+  T("categorise.controlAccount", "Suggested account is a control account; review manually"),
   T("categorise.operator.notConfigured", "OpenAI not configured — manual categorization required"),
   T("categorise.operator.error", "AI classification failed. It will be retried on the next scan."),
   // Rows stored before T-220 carry the provider's error text; map them to an operator key so the

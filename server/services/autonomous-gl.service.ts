@@ -627,8 +627,8 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
   };
 }
 
-// Stored as plain English; shown unlocalised (it is not a categorise.* copy template).
-const DEMOTED_REASON = "Suggested account is a control account; review manually";
+// Stored as the English sentence; the route maps it to categorise.controlAccount for the client.
+const DEMOTED_REASON = categorisationReasonCopy("categorise.controlAccount").text;
 
 /**
  * Create draft journal entries for high-confidence items from the queue.
