@@ -756,10 +756,11 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
   };
 }
 
+/** True only for text that parses to a non-null, non-array JSON object (what json_object mode promises). */
 function isParseableJson(text: string): boolean {
   try {
-    JSON.parse(text);
-    return true;
+    const v: unknown = JSON.parse(text);
+    return v !== null && typeof v === "object" && !Array.isArray(v);
   } catch {
     return false;
   }

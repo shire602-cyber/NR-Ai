@@ -17,6 +17,7 @@ const provider = vi.hoisted(() => ({
   accountId: "",
   calls: 0,
   onCall: undefined as undefined | (() => Promise<void>),
+  seq: [] as Mode[],
 }));
 
 vi.mock("../../server/services/ai/openai-client", async () => {
@@ -28,6 +29,7 @@ vi.mock("../../server/services/ai/openai-client", async () => {
         completions: {
           create: async () => {
             provider.calls++;
+            if (provider.seq.length) provider.mode = provider.seq.shift()!;
             if (provider.onCall) await provider.onCall();
             if (provider.mode === "throw") {
               throw Object.assign(new Error("upstream 503 secret-provider-detail"), {
@@ -81,12 +83,18 @@ async function setup(name: string) {
   return { t, gl, bankId: bank.id, expense: await accountByCode(t, "5000") };
 }
 
-async function bankLine(t: Tenant, description: string, bankId: string, glId: string) {
+async function bankLine(
+  t: Tenant,
+  description: string,
+  bankId: string,
+  glId: string,
+  date = "2026-10-05"
+) {
   const [line] = await h.sql<{ id: string }>(
     `INSERT INTO bank_transactions
        (company_id, bank_statement_account_id, bank_account_id, transaction_date, description, amount)
-     VALUES ($1, $2, $3, '2026-10-05', $4, -60) RETURNING id`,
-    [t.company.id, bankId, glId, description]
+     VALUES ($1, $2, $3, $5, $4, -60) RETURNING id`,
+    [t.company.id, bankId, glId, description, date]
   );
   return line.id;
 }
@@ -312,6 +320,8 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
     const res = await scan(t);
     expect(provider.calls).toBe(MAX_CONSECUTIVE_PROVIDER_FAILURES);
     expect(res.stoppedEarly).toBe(true);
+    // T-493: the three rows the open breaker skipped are reported as left for the next scan.
+    expect(res.remaining).toBe(3);
     // Only the three rows that were tried have a queue row: attempts 0, "will be retried".
     const rows = await queued();
     expect(rows).toHaveLength(3);
@@ -373,14 +383,72 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
     }
   });
 
-  it("[T-237] a 400 from the provider counts as an attempt", async () => {
-    const { t, gl, bankId } = await setup("AiGl400");
+  it("[T-237] a 400 counts as an attempt once a model answer was seen in the run", async () => {
+    const { t, gl, bankId, expense } = await setup("AiGl400");
+    provider.accountId = expense.id;
     const line = await bankLine(t, "T-237 CONTEXT OVERFLOW", bankId, gl.id);
     provider.mode = "bad400";
     await scan(t);
-    expect((await queueFor(line))[0].attempts).toBe(1);
+    // T-493: a run where every call 400s says nothing about the row.
+    expect((await queueFor(line))[0].attempts).toBe(0);
+    // A fresh row is tried first and answered, so the later 400 on the failed row now counts.
+    await bankLine(t, "T-493 FRESH ANSWERED", bankId, gl.id);
+    provider.seq = ["ok", "bad400"];
     await scan(t);
-    expect((await queueFor(line))[0].attempts).toBe(2);
+    expect((await queueFor(line))[0].attempts).toBe(1);
+  });
+
+  it("[T-493] failed rows are tried after fresh ones, so they cannot starve a capped scan", async () => {
+    const { t, gl, bankId, expense } = await setup("AiGlOrder");
+    provider.accountId = expense.id;
+    const failed = await bankLine(t, "T-493 OLD FAILED", bankId, gl.id, "2026-10-09");
+    await seedQueue(t, failed, "pending_review");
+    const fresh = await bankLine(t, "T-493 FRESH", bankId, gl.id, "2026-10-01");
+    provider.mode = "ok";
+    const { scanAndClassifyTransactions } =
+      await import("../../server/services/autonomous-gl.service");
+    const res = await scanAndClassifyTransactions(t.company.id, { maxModelCalls: 1 });
+    expect(res.aiClassified).toBe(1);
+    expect((await queueFor(fresh))[0].suggested_account_id).toBe(expense.id);
+    expect((await queueFor(failed))[0].suggested_account_id).toBeNull();
+    expect(res.remaining).toBe(1);
+  });
+
+  it("[T-493] a failed flush of held rejections does not insert the saved row a second time", async () => {
+    const { t, gl, bankId, expense } = await setup("AiGlFlushOnce");
+    provider.accountId = expense.id;
+    await h.sql(
+      `CREATE OR REPLACE FUNCTION t493_boom() RETURNS trigger AS $$
+       BEGIN
+         IF NEW.description = 'T-493 FLUSH BOOM' THEN RAISE EXCEPTION 't493 boom'; END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql`
+    );
+    await h.sql(
+      `CREATE TRIGGER t493_boom_trg BEFORE INSERT ON ai_gl_queue
+       FOR EACH ROW EXECUTE FUNCTION t493_boom()`
+    );
+    await bankLine(t, "T-493 FLUSH BOOM", bankId, gl.id, "2026-10-09");
+    const good = await bankLine(t, "T-493 SAVED ONCE", bankId, gl.id, "2026-10-01");
+    provider.seq = ["bad400", "ok"];
+    await scan(t).catch(() => undefined);
+    expect(await queueFor(good)).toHaveLength(1);
+  });
+
+  it("[T-493] an exit by exception still settles the held rejections", async () => {
+    const { t, gl, bankId, expense } = await setup("AiGlFinally");
+    provider.accountId = expense.id;
+    const lines = [
+      await bankLine(t, "T-493 F1", bankId, gl.id, "2026-10-01"),
+      await bankLine(t, "T-493 F2", bankId, gl.id, "2026-10-02"),
+    ];
+    for (const l of lines) await seedQueue(t, l, "pending_review");
+    await bankLine(t, "T-493 FRESH", bankId, gl.id, "2026-10-03");
+    // fresh answered, one failed row 400s (held), the next call hits the monthly cap and throws.
+    provider.seq = ["ok", "bad400", "quota"];
+    await expect(scan(t)).rejects.toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
+    const attempts = (await Promise.all(lines.map(queueFor))).map((r) => r[0].attempts);
+    expect(attempts.reduce((a: number, b: number) => a + b, 0)).toBe(1);
   });
 
   it("[T-237] classification-feedback masks a legacy raw provider reason", async () => {

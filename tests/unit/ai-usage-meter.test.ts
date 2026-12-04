@@ -401,6 +401,24 @@ describe("R05-26 usage metering and caps", () => {
     expect(good.create).toHaveBeenCalledTimes(1);
   });
 
+  it("T-493 JSON-mode answers that are null, a string or an array are not cached", async () => {
+    for (const text of ["null", '"hello"', "[1,2]", "42"]) {
+      const { store } = memoryStore({});
+      setUsageStore(store);
+      const bad = fakeOpenAI(text);
+      const params = {
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: `categorize ${text}` }],
+        temperature: 0.2,
+        response_format: { type: "json_object" as const },
+      };
+      const ai = createMeteredOpenAI(bad.client, { companyId: COMPANY, task: "categorize" });
+      await ai.chat.completions.create(params);
+      await ai.chat.completions.create(params);
+      expect(bad.create, text).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("R05-26 streamed calls are metered after the stream is consumed", async () => {
     const { store, events } = memoryStore({});
     setUsageStore(store);
