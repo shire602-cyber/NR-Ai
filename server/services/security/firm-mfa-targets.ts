@@ -1,5 +1,5 @@
 import type { Request } from "express";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { db } from "../../db";
 import { storage } from "../../storage";
 import { externalPracticesEnabled } from "../firm/link-window";
@@ -22,6 +22,7 @@ const BODY_COMPANY_ROUTES = new Set([
   "firm/comms/send-email",
   "firm/comms/send-whatsapp",
   "firm/email-intake/sources",
+  "firm/pipeline/leads",
 ]);
 
 const COMPANY_LIST_ROUTES = new Set([
@@ -60,7 +61,14 @@ const ALL_CLIENT_LISTS = new Set([
   "firm/staff-requests",
 ]);
 
-const ROW_ROUTES = [
+const ROW_ROUTES: Array<{
+  path: RegExp;
+  table: SQL;
+  scope: (ctx: FirmContext) => SQL;
+  directMember?: boolean;
+  bodyCompany?: boolean;
+  methods?: string[];
+}> = [
   {
     path: /^firm\/tasks\/([^/]+)$/,
     table: sql`firm_tasks`,
@@ -110,6 +118,16 @@ const ROW_ROUTES = [
     path: /^firm\/email-intake\/messages\/([^/]+)\/task$/,
     table: sql`email_intake_messages`,
     scope: () => sql``,
+    // The handler authorises with hasCompanyAccess, which also accepts a direct membership.
+    directMember: true,
+  },
+  {
+    // The stored company is gated as well as any companyId in the body.
+    path: /^firm\/pipeline\/leads\/([^/]+)$/,
+    table: sql`firm_leads`,
+    scope: (ctx: FirmContext) => sql`AND firm_id = ${ctx.firmId}`,
+    methods: ["PUT", "DELETE"],
+    bodyCompany: true,
   },
   {
     path: /^firm\/email-intake\/sources\/([^/]+)$/,
@@ -148,7 +166,9 @@ export async function firmMfaTargetCompanies(
     /^(?:firm\/clients|firm\/email-intake\/completeness)\/([^/]+)(?:\/|$)/.exec(path) ??
     // The message list only; messages/:messageId/task is a row route.
     (reads ? /^firm\/email-intake\/messages\/([^/]+)$/.exec(path) : null);
-  const rowRoute = ROW_ROUTES.find(({ path: pattern }) => pattern.test(path));
+  const rowRoute = ROW_ROUTES.find(
+    ({ path: pattern, methods }) => pattern.test(path) && (!methods || methods.includes(req.method))
+  );
   const { companyId, companyIds, items } = (req.body ?? {}) as {
     companyId?: unknown;
     companyIds?: unknown;
@@ -176,7 +196,24 @@ export async function firmMfaTargetCompanies(
       WHERE id = ${id} ${rowRoute.scope(ctx)}
         AND company_id IN (${accessibleClientsQuery(ctx)})
     `);
-    return result.rows.map(({ company_id }) => company_id);
+    const targets = result.rows.map(({ company_id }) => company_id);
+    if (rowRoute.bodyCompany) {
+      // The company named in the body is a target too (a lead may be re-pointed).
+      const bodyId = parsedId(companyId);
+      if (bodyId && !targets.includes(bodyId) && (await canAccessFirmClient(ctx, bodyId)))
+        targets.push(bodyId);
+    }
+    if (targets.length === 0 && rowRoute.directMember) {
+      // Same direct company_users fallback as the named routes.
+      const stored = await db.execute<{ company_id: string }>(sql`
+        SELECT company_id FROM ${rowRoute.table} WHERE id = ${id} ${rowRoute.scope(ctx)}
+      `);
+      for (const { company_id } of stored.rows) {
+        if (await storage.hasCompanyAccess(user.id, company_id, user.firmRole))
+          targets.push(company_id);
+      }
+    }
+    return targets;
   }
   if (named || fromBody) {
     const id = named ? pathId(named[1]) : parsedId(companyId);
