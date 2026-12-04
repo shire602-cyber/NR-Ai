@@ -45,6 +45,7 @@ import {
 } from "./scope";
 import { uaeToday } from "@shared/uae-date";
 import { advanceRunDate } from "@shared/recurrence-date";
+import { cycleFrequency } from "./billing-cycle";
 
 export const SERVICE_VAT_RATE = "0.05";
 
@@ -795,9 +796,7 @@ export async function billWip(
 }
 
 function advance(dateIso: string, cycle: string | null): string {
-  const frequency =
-    cycle === "quarterly" ? "quarterly" : cycle === "annually" ? "yearly" : "monthly";
-  return advanceRunDate(dateIso, frequency) as string;
+  return advanceRunDate(dateIso, cycleFrequency(cycle)) as string;
 }
 
 /** Invoice due active engagements for the caller's authorized set of clients. */

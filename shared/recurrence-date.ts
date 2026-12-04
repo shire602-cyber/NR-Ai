@@ -9,7 +9,15 @@ export function addDaysIso(iso: string, days: number): string {
 export function advanceRunDate(iso: string, frequency: string): string | null {
   const [y, m, d] = iso.split("-").map(Number);
   const months =
-    frequency === "monthly" ? 1 : frequency === "quarterly" ? 3 : frequency === "yearly" ? 12 : 0;
+    frequency === "monthly"
+      ? 1
+      : frequency === "quarterly"
+        ? 3
+        : frequency === "semiannual"
+          ? 6
+          : frequency === "yearly"
+            ? 12
+            : 0;
   if (frequency === "weekly") return addDaysIso(iso, 7);
   if (!months) return null;
   const target = new Date(Date.UTC(y, m - 1 + months, 1));
