@@ -249,6 +249,10 @@ export type NewUserInput = Omit<InsertUser, "password"> & {
   passwordHash?: string;
 };
 
+/** Narrow row shapes of the AI anomaly scan: never image data, OCR text or e-invoice XML. */
+export type AnomalyScanInvoice = Pick<Invoice, "id" | "number" | "customerName" | "total" | "date">;
+export type AnomalyScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date" | "category">;
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -284,6 +288,7 @@ export interface IStorage {
     userId: string,
     tx?: Pick<AppDatabase, "select">
   ): Promise<CompanyUser | undefined>;
+  getCompanyOwnerUserIds(companyId: string): Promise<string[]>;
   resolveCompanyActorUserId(companyId: string): Promise<string | null>;
   getCompanyUsersByCompanyId(companyId: string): Promise<CompanyUser[]>;
   getReportAutomationPreferences(
@@ -527,6 +532,8 @@ export interface IStorage {
   getIntegrationSyncsByCompanyId(companyId: string): Promise<IntegrationSync[]>;
   getIntegrationSyncsByType(companyId: string, integrationType: string): Promise<IntegrationSync[]>;
 
+  getSpreadsheetOwnerCompanyIds(spreadsheetId: string): Promise<string[]>;
+
   // WhatsApp Configuration
   getWhatsappConfig(companyId: string): Promise<WhatsappConfig | undefined>;
   getWhatsappConfigByPhoneNumberId(phoneNumberId: string): Promise<WhatsappConfig | undefined>;
@@ -543,6 +550,16 @@ export interface IStorage {
   createAnomalyAlert(alert: InsertAnomalyAlert): Promise<AnomalyAlert>;
   /** Insert unless an alert with the same (company, dedupeKey) exists; undefined when it already did. */
   createAnomalyAlertIfNew(alert: InsertAnomalyAlert): Promise<AnomalyAlert | undefined>;
+  getInvoicesForAnomalyScan(
+    companyId: string,
+    since: Date,
+    limit: number
+  ): Promise<AnomalyScanInvoice[]>;
+  getReceiptsForAnomalyScan(
+    companyId: string,
+    since: Date,
+    limit: number
+  ): Promise<AnomalyScanReceipt[]>;
   getAnomalyAlertById(id: string): Promise<AnomalyAlert | undefined>;
   getAnomalyAlertsByCompanyId(companyId: string): Promise<AnomalyAlert[]>;
   getUnresolvedAnomalyAlerts(companyId: string): Promise<AnomalyAlert[]>;

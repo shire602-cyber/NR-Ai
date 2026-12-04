@@ -35,6 +35,7 @@ import {
 } from "../../shared/schema";
 import { storage } from "../storage";
 import { DomainError } from "../errors";
+import { hasParty, partiesMatch, type PartyRef } from "./credit-party";
 import {
   documentCurrency,
   isForeignCurrency,
@@ -930,6 +931,25 @@ export async function applyCustomerCredit(args: {
         invoice: invoice.currency,
       });
     }
+    // T-328: a credit settles only the same customer's invoice (checked before any write).
+    let creditParty: PartyRef = { id: credit.contactId, name: credit.customerName };
+    // T-341: any party-less credit that points at an invoice (credit note, overpayment) uses
+    // that invoice's customer.
+    if (!hasParty(creditParty) && credit.invoiceId) {
+      const [original] = await tx
+        .select({ contactId: invoices.contactId, customerName: invoices.customerName })
+        .from(invoices)
+        .where(and(eq(invoices.id, credit.invoiceId), eq(invoices.companyId, args.companyId)));
+      if (original) creditParty = { id: original.contactId, name: original.customerName };
+    }
+    if (!partiesMatch(creditParty, { id: invoice.contactId, name: invoice.customerName })) {
+      throw new DomainError(
+        "CREDIT_PARTY_MISMATCH",
+        409,
+        undefined,
+        "This credit belongs to a different customer than the invoice."
+      );
+    }
     const remaining = toFils(credit.remaining, { rounding: "halfUp" });
     if (args.amountFils > remaining) {
       throw new DomainError("CREDIT_EXCEEDS_REMAINING", 409, { remaining: fromFils(remaining) });
@@ -1226,6 +1246,38 @@ async function allowanceFilsInTx(tx: LedgerTx, companyId: string, asOf: string):
   return Number(rows[0]?.f ?? 0);
 }
 
+/**
+ * What can be debited from the allowance on `asOf` without any later day's running balance going
+ * negative: min(balance as of `asOf`, lowest running balance on any day >= `asOf`), floored at 0.
+ * A back-dated draw therefore cannot overdraw 1045 from a later write-off's date (T-412).
+ */
+async function allowanceDrawableFilsInTx(
+  tx: LedgerTx,
+  companyId: string,
+  asOf: string
+): Promise<number> {
+  const res = await tx.execute(
+    sql`WITH d AS (
+          SELECT ((je.date + interval '4 hours')::date) AS day,
+                 SUM(ROUND(jl.credit * 100) - ROUND(jl.debit * 100)) AS delta
+            FROM journal_lines jl
+            JOIN journal_entries je ON je.id = jl.entry_id
+            JOIN accounts a ON a.id = jl.account_id
+           WHERE je.company_id = ${companyId} AND je.status = 'posted' AND a.company_id = ${companyId}
+             AND a.code = ${ALLOWANCE_CODE}
+           GROUP BY 1
+        ), r AS (
+          SELECT day, SUM(delta) OVER (ORDER BY day) AS bal FROM d
+        )
+        SELECT LEAST(
+                 COALESCE((SELECT bal FROM r WHERE day <= ${asOf}::date ORDER BY day DESC LIMIT 1), 0),
+                 COALESCE((SELECT MIN(bal) FROM r WHERE day >= ${asOf}::date), 1000000000000)
+               )::text AS f`
+  );
+  const rows = ((res as { rows?: unknown[] }).rows ?? res) as Array<{ f: string }>;
+  return Math.max(0, Number(rows[0]?.f ?? 0));
+}
+
 async function ensureReceivableAccount(companyId: string, code: "5120" | "1045") {
   const found = await storage.getAccountByCode(companyId, code);
   if (found && found.isActive && !found.isArchived) return found;
@@ -1315,9 +1367,16 @@ export async function writeOffInvoice(input: WriteOffInput) {
     const base = toBase(amount, rate);
     const foreign = isForeignCurrency(invoice.currency, baseCurrency);
     const ar = await getArAccount(tx, input.companyId);
-    // Against the allowance: use what is provided, the rest is a direct expense.
+    // Against the allowance: use what is provided, the rest is a direct expense. Lock the allowance
+    // account (same row lock as setDoubtfulDebtAllowance; order: invoice, allowance, journal) so
+    // two concurrent write-offs cannot both read and draw the same balance (T-412).
+    if (allowanceAcct) {
+      await tx.execute(
+        sql`SELECT id FROM accounts WHERE id = ${allowanceAcct.id} AND company_id = ${input.companyId} FOR NO KEY UPDATE`
+      );
+    }
     const fromAllowance = allowanceAcct
-      ? Math.min(base, Math.max(0, await allowanceFilsInTx(tx, input.companyId, input.date)))
+      ? Math.min(base, await allowanceDrawableFilsInTx(tx, input.companyId, input.date))
       : 0;
     const writeOffParams = { invoice: invoice.number };
     const [row] = await tx
@@ -1460,6 +1519,19 @@ async function reinstateWriteOffRow(
   }
   let journalEntryId: string | null = null;
   if (writeOff.journalEntryId) {
+    // The reversal re-credits 1045 when the write-off drew on it: take the allowance lock first
+    // (order invoice, allowance, journal) so it cannot deadlock with a write-off (T-412).
+    const drewRes = await tx.execute(
+      sql`SELECT a.id FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
+           WHERE jl.entry_id = ${writeOff.journalEntryId} AND a.company_id = ${input.companyId}
+             AND a.code = ${ALLOWANCE_CODE} LIMIT 1`
+    );
+    const [drew] = ((drewRes as { rows?: unknown[] }).rows ?? drewRes) as Array<{ id: string }>;
+    if (drew) {
+      await tx.execute(
+        sql`SELECT id FROM accounts WHERE id = ${drew.id} AND company_id = ${input.companyId} FOR NO KEY UPDATE`
+      );
+    }
     const { reversal } = await reverseEntry(
       writeOff.journalEntryId,
       {
@@ -1527,6 +1599,24 @@ export async function reinstateWriteOffs(input: {
         )
       )
       .orderBy(desc(invoicePayments.date), desc(invoicePayments.createdAt));
+    // Take the allowance lock once, before any reversal holds the entry-number lock, when any
+    // write-off drew on 1045 (order invoice, allowance, journal; T-412).
+    const entryIds = rows.map((r) => r.journalEntryId).filter((id): id is string => !!id);
+    if (entryIds.length) {
+      const drewRes = await tx.execute(
+        sql`SELECT DISTINCT a.id FROM journal_lines jl JOIN accounts a ON a.id = jl.account_id
+             WHERE jl.entry_id IN (${sql.join(
+               entryIds.map((id) => sql`${id}`),
+               sql`, `
+             )}) AND a.company_id = ${input.companyId} AND a.code = ${ALLOWANCE_CODE}`
+      );
+      const drew = ((drewRes as { rows?: unknown[] }).rows ?? drewRes) as Array<{ id: string }>;
+      for (const d of drew) {
+        await tx.execute(
+          sql`SELECT id FROM accounts WHERE id = ${d.id} AND company_id = ${input.companyId} FOR NO KEY UPDATE`
+        );
+      }
+    }
     let open = await invoiceOpenFils(tx, invoice);
     let reinstated = 0;
     let latest: Invoice | null = invoice;
@@ -1579,10 +1669,23 @@ export async function setDoubtfulDebtAllowance(input: {
   const allowance = await ensureReceivableAccount(input.companyId, ALLOWANCE_CODE);
   return withLedgerTx(async (tx) => {
     await tx.execute(
-      sql`SELECT id FROM accounts WHERE id = ${allowance.id} AND company_id = ${input.companyId} FOR UPDATE`
+      sql`SELECT id FROM accounts WHERE id = ${allowance.id} AND company_id = ${input.companyId} FOR NO KEY UPDATE`
     );
     const current = await allowanceFilsInTx(tx, input.companyId, input.date);
     const delta = input.targetFils - current;
+    // A back-dated release cannot take 1045 below zero on any later day: refuse rather than
+    // partially apply (the response and audit log must state what was actually posted).
+    if (delta < 0) {
+      const drawable = await allowanceDrawableFilsInTx(tx, input.companyId, input.date);
+      if (-delta > drawable) {
+        throw new DomainError(
+          "ALLOWANCE_RELEASE_EXCEEDS_AVAILABLE",
+          409,
+          { availableFils: drawable, available: fromFils(drawable), requested: fromFils(-delta) },
+          "The release is larger than the allowance still available on that date."
+        );
+      }
+    }
     if (delta === 0) {
       throw new DomainError(
         "ALLOWANCE_NO_CHANGE",

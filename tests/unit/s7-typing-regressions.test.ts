@@ -44,6 +44,8 @@ vi.mock("../../server/storage", () => ({
       return { id: `r-${created.receipts.length}`, ...input };
     }),
     createIntegrationSync: vi.fn(async () => ({})),
+    // T-381: the sheet has no prior owner, so the import is allowed for this company.
+    getSpreadsheetOwnerCompanyIds: vi.fn(async () => [] as string[]),
   },
 }));
 

@@ -17,8 +17,8 @@ async function insertPaid(
   total: number
 ) {
   await h.sql(
-    `INSERT INTO service_invoices (engagement_id, company_id, firm_id, invoice_number, invoice_date, due_date, total, status, paid_at)
-     VALUES ($1, $2, $3, $4, now(), now(), $5, 'paid', now())`,
+    `INSERT INTO service_invoices (engagement_id, company_id, firm_id, invoice_number, invoice_date, due_date, subtotal, total, status, paid_at)
+     VALUES ($1, $2, $3, $4, now(), now(), $5, $5, 'paid', now())`,
     [engagementId, companyId, firmId, number, total]
   );
 }

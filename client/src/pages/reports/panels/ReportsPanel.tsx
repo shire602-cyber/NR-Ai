@@ -32,6 +32,7 @@ export default function ReportsPanel() {
     openReportViewerOption,
     reportViewerGroups,
     reportWorkspacePanelClass,
+    selectedCompany,
     selectedCompanyId,
     setActiveTab,
     setReportWorkspaceTab,
@@ -43,6 +44,7 @@ export default function ReportsPanel() {
         {!hasFocusedReportSelection ? (
           <StatementsQuickPanel
             companyId={selectedCompanyId}
+            baseCurrency={selectedCompany?.baseCurrency}
             from={dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined}
             to={dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined}
             onShowAdvanced={() => setReportWorkspaceTab("home")}

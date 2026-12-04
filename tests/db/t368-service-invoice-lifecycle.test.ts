@@ -205,7 +205,30 @@ describe("T-368 service invoice lifecycle", () => {
     const row = (
       after.body.revenueByClient as Array<{ companyId: string; totalRevenue: unknown }>
     ).find((r) => r.companyId === cid);
-    expect(Number(row?.totalRevenue)).toBe(840);
+    // Revenue excludes VAT: the 800 subtotal, not the 840 total.
+    expect(Number(row?.totalRevenue)).toBe(800);
+  });
+
+  it("revenue ignores a paid invoice another firm issued to a shared client", async () => {
+    const owner = await nrOwner();
+    const cid = await createClient(owner, "Shared Client");
+    const [otherFirm] = await h.sql<{ id: string }>(
+      `INSERT INTO firms (name, slug, status) VALUES ($1, $2, 'active') RETURNING id`,
+      ["Old Firm", `si-old-${Date.now()}`]
+    );
+    const [eng] = await h.sql<{ id: string }>(
+      `INSERT INTO engagements (company_id, firm_id, start_date) VALUES ($1, $2, now()) RETURNING id`,
+      [cid, otherFirm.id]
+    );
+    await h.sql(
+      `INSERT INTO service_invoices (engagement_id, company_id, firm_id, invoice_number, invoice_date, due_date, subtotal, total, status, paid_amount, paid_at)
+       VALUES ($1, $2, $3, 'SI-OLDFIRM', now(), now(), 500, 525, 'paid', 525, now())`,
+      [eng.id, cid, otherFirm.id]
+    );
+    const res = await owner.as.get("/api/firm/analytics/revenue");
+    expect(res.status, res.text).toBe(200);
+    const rows = res.body.revenueByClient as Array<{ companyId: string }>;
+    expect(rows.find((r) => r.companyId === cid)).toBeUndefined();
   });
 
   it("void of a time-based invoice releases its time entries back to WIP, atomically", async () => {

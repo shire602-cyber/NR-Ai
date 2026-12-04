@@ -14,7 +14,7 @@ import {
   type ReportWorkflowGapFilter,
 } from "../../client/src/lib/reportCatalog";
 import arabicReportCatalog from "../../client/src/locales/ar-catalog/reportCatalog.json";
-import { isCapabilityLive } from "../../shared/capabilities";
+import { googleSheetsDeliveryAvailable } from "../integrations/googleSheetsGate";
 import { EMAIL_NOT_SET_UP_MESSAGE } from "../../shared/notification-copy";
 import { renderServerCopy } from "../../shared/server-copy";
 import type {
@@ -219,7 +219,7 @@ export function mentionsGoogleSheets(value: string | null | undefined): boolean 
 export function resolveReportDeliveryChannel(
   subscription: Pick<ReportDeliverySubscription, "googleSheetsCopy">,
   override?: string | null,
-  sheetsLive: boolean = isCapabilityLive("google_sheets")
+  sheetsLive: boolean = googleSheetsDeliveryAvailable()
 ): string {
   const wantsSheets = override ? mentionsGoogleSheets(override) : !!subscription.googleSheetsCopy;
   return wantsSheets && sheetsLive ? EMAIL_AND_SHEETS_DELIVERY_CHANNEL : EMAIL_DELIVERY_CHANNEL;
@@ -414,11 +414,24 @@ export function buildReportDeliveryHandoffReview(input: {
   plan: ReportDeliveryPlan;
   latestRun?: Pick<
     CompanyReportDeliveryRun,
-    "id" | "status" | "readinessStatus" | "errorMessage" | "readyReportCount" | "reportCount"
+    | "id"
+    | "status"
+    | "readinessStatus"
+    | "errorMessage"
+    | "readyReportCount"
+    | "reportCount"
+    | "blockedReason"
   > | null;
 }): ReportDeliveryHandoffReview | null {
   const { plan, latestRun } = input;
-  if (latestRun?.status === "failed" || latestRun?.status === "blocked") {
+  // T-361: a run held back only because the sender's email is unverified is not a delivery gap.
+  // Nothing needs acknowledging; the next window sends once the owner verifies.
+  const awaitingVerification =
+    latestRun?.status === "blocked" && latestRun.blockedReason === "email_unverified";
+  if (
+    !awaitingVerification &&
+    (latestRun?.status === "failed" || latestRun?.status === "blocked")
+  ) {
     return {
       gap: "delivery-gaps",
       message: renderServerCopy("reportDelivery.handoff.title"),

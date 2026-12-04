@@ -1,5 +1,6 @@
 import { firmGrantCeiling, firmGrantOutOfForce } from "../services/firm/link-window";
 import { capCompanyRoleAtLevel } from "../../shared/access";
+import { JOURNAL_APPROVER_ROLES } from "../../shared/permissions";
 import { MAX_UPLOAD_BYTES } from "../../shared/upload-limits";
 import type { Express, Request, Response } from "express";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
@@ -81,7 +82,7 @@ import { assertPeriodNotLocked } from "../services/period-lock.service";
 const log = createLogger("journal");
 
 /** Roles that may approve (check) another user's manual journal. */
-const APPROVER_ROLES = new Set(["owner", "admin", "accountant", "cfo"]);
+const APPROVER_ROLES = JOURNAL_APPROVER_ROLES;
 /** Roles that may change the maker-checker threshold. */
 const SETTINGS_ROLES = new Set(["owner", "admin", "cfo"]);
 const MAX_ATTACHMENT_BYTES = MAX_UPLOAD_BYTES;
@@ -130,7 +131,12 @@ async function companyRole(userId: string, companyId: string): Promise<string | 
 }
 
 /** Members need an allowed role; firm staff reaching the company via hasCompanyAccess pass. */
-async function assertRole(req: Request, companyId: string, roles: Set<string>, code: string) {
+async function assertRole(
+  req: Request,
+  companyId: string,
+  roles: ReadonlySet<string>,
+  code: string
+) {
   const role = await companyRole(userIdOf(req), companyId);
   if (role !== null && !roles.has(role)) {
     throw new DomainError(code, 403, { role }, `Role '${role}' cannot do this`);
