@@ -201,6 +201,9 @@ export function useReportsComparisonsAndClose({
   const comparisonRows = useMemo<ComparisonMetricRow[]>(
     () =>
       buildComparisonRows({
+        reportCurrency:
+          comparisonCurrentProfitLoss?.reportCurrency ??
+          comparisonCurrentBalanceSheet?.reportCurrency,
         comparisonCurrentProfitLoss: {
           netProfit: comparisonCurrentProfitLoss?.netProfit,
           totalExpenses: comparisonCurrentProfitLoss?.totalExpenses,
@@ -303,6 +306,8 @@ export function useReportsComparisonsAndClose({
         vendorBills,
       }),
     [
+      comparisonCurrentProfitLoss?.reportCurrency,
+      comparisonCurrentBalanceSheet?.reportCurrency,
       comparisonCurrentProfitLoss?.netProfit,
       comparisonCurrentProfitLoss?.totalExpenses,
       comparisonCurrentProfitLoss?.totalRevenue,
