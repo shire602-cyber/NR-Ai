@@ -37,6 +37,23 @@ interface TemplateLine {
   costCenterId?: string | null;
 }
 
+/**
+ * T-453: the template's anchor day-of-month is the day of its first run (the earliest entry it
+ * posted; no column stores a start date). Until it has run, `fallbackIso` (the current next run
+ * date) supplies the day. Company-scoped lookup on idx_journal_entries_company_source.
+ */
+async function templateAnchorDay(template: JournalTemplate, fallbackIso: string): Promise<number> {
+  const res = await db.execute(sql`
+    SELECT to_char(min(date), 'YYYY-MM-DD') AS first_on
+      FROM journal_entries
+     WHERE company_id = ${template.companyId}
+       AND source = 'journal_template'
+       AND source_id = ${template.id}
+  `);
+  const first = rowsOf<{ first_on: string | null }>(res)[0]?.first_on ?? fallbackIso;
+  return Number(first.slice(8, 10));
+}
+
 /** Post one occurrence of a template dated `runDate` (idempotent per date). */
 export async function runJournalTemplate(
   template: JournalTemplate,
@@ -71,7 +88,9 @@ export async function runJournalTemplate(
   const next =
     template.nextRunOn && iso < template.nextRunOn
       ? template.nextRunOn
-      : advanceRunDate(iso, template.frequency, { monthEndSticky: true });
+      : advanceRunDate(iso, template.frequency, {
+          anchorDay: await templateAnchorDay(template, iso),
+        });
   const stillActive = !!next && (!template.endOn || next <= template.endOn);
   await db
     .update(journalTemplates)
@@ -154,7 +173,9 @@ export async function runDueJournalTemplates(today: string = todayIso()): Promis
           // T-329: a locked month must not stall the template forever. Skip this occurrence
           // (nothing is posted into the locked period), move to the next one and tell the user.
           const skipped = current.nextRunOn;
-          const next = advanceRunDate(skipped, current.frequency, { monthEndSticky: true });
+          const next = advanceRunDate(skipped, current.frequency, {
+            anchorDay: await templateAnchorDay(current, skipped),
+          });
           const stillActive = !!next && (!current.endOn || next <= current.endOn);
           const advanced = await db
             .update(journalTemplates)
