@@ -378,6 +378,22 @@ describe("T-488 period-close routes are gated centrally", () => {
       const denied = await employee.as.put(`/api/companies/${owner.company.id}/${path}`, {});
       expect(denied.status, path).toBe(403);
       expect(denied.body.code, path).toBe("PERMISSION_DENIED");
+      // Only the central policy deny carries details.permission; a handler-level
+      // assertCompanyPermission would not, so this proves the central rule fired.
+      expect(denied.body.details?.permission, path).toBe("settings.company");
     }
+  });
+
+  it("an accountant passes the policy layer on year-end close", async () => {
+    const owner = await h.createTenant({ name: "CloseAcctOwner" });
+    const accountant = await memberOf(owner, "accountant", "closeacct");
+    const res = await accountant.as.post(
+      `/api/companies/${owner.company.id}/month-end/year-end-close`,
+      {
+        fiscalYearEnd: "2025-12-31",
+      }
+    );
+    expect(res.status).not.toBe(403);
+    expect(res.status).toBeLessThan(500);
   });
 });
