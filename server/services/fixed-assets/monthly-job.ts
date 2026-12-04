@@ -12,9 +12,12 @@
  *     idempotency key), so a second run posts nothing;
  *   - a locked month (a month lock, a "through" close or a closed fiscal year) is skipped per asset
  *     and the open months after it are still charged; the skipped months are reported as
- *     `skippedLockedMonths` (status period_locked) for an accountant to post by hand.
- * Catch-up window per asset (`catch-up-window.ts`): the month after its latest schedule row, else
- * the Dubai creation month (not before the purchase month); never more than 12 months back.
+ *     `skippedLockedMonths` (status period_locked). Nothing is remembered between runs: the owed
+ *     months are re-derived from depreciation_schedules, so a locked month is reported on every
+ *     run until it is posted (the period is unlocked) or leaves the 12-month window.
+ * Window per asset (`catch-up-window.ts`): from the Dubai creation month (not before the purchase
+ * month) to the last ended month, never more than 12 months back; every month in it without a
+ * schedule row is owed.
  *
  * Automations: the job is registered in the platform job registry under its name and listed as
  * the WQ7 automation `monthlyDepreciation` (server/platform/company-automations.ts). The per-company
@@ -31,7 +34,7 @@ import { has, resolve } from "../../platform/service-registry";
 import { listJobs, registerJob } from "../../platform/job-registry";
 import { automationEnabled as companyAutomationEnabled } from "../../platform/company-automations";
 import { isPeriodLocked } from "../period-lock.service";
-import { assetWindowStart, monthFromIndex, monthIndex } from "./catch-up-window";
+import { assetWindowStart, dueMonths, monthFromIndex, monthIndex } from "./catch-up-window";
 import { depreciationPeriodEnd, lastEndedMonth, runDepreciation } from "./index";
 
 const log = createLogger("fixed-assets-job");
@@ -124,7 +127,7 @@ interface WindowRow {
   revaluation_surplus: string | null;
   impairment_loss: string | null;
   accumulated_depreciation: string | null;
-  last_idx: number | null;
+  sched_idxs: number[] | null;
   created_idx: number | null;
   purchase_idx: number;
 }
@@ -158,8 +161,8 @@ export async function runMonthlyDepreciation(
     `SELECT fa.id, fa.company_id, fa.category, fa.is_depreciable, fa.useful_life_years,
             fa.purchase_cost::text, fa.salvage_value::text, fa.revaluation_surplus::text,
             fa.impairment_loss::text, fa.accumulated_depreciation::text,
-            (SELECT MAX(ds.period_year * 12 + ds.period_month - 1) FROM depreciation_schedules ds
-              WHERE ds.asset_id = fa.id)::int AS last_idx,
+            (SELECT COALESCE(array_agg(ds.period_year * 12 + ds.period_month - 1), '{}')
+               FROM depreciation_schedules ds WHERE ds.asset_id = fa.id)::int[] AS sched_idxs,
             (EXTRACT(YEAR FROM (fa.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Dubai') * 12
              + EXTRACT(MONTH FROM (fa.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Dubai') - 1)::int
               AS created_idx,
@@ -176,21 +179,22 @@ export async function runMonthlyDepreciation(
       ORDER BY fa.company_id, fa.created_at, fa.id`,
     [opts.companyIds ?? null]
   );
-  const byCompany = new Map<string, Array<{ id: string; start: number }>>();
+  const byCompany = new Map<string, Array<{ id: string; due: Set<number> }>>();
   for (const r of rows as WindowRow[]) {
     // Skip what depreciateInTx would skip anyway (land, no life, fully depreciated), so such an
     // asset's old window never makes the loop visit a month for nothing.
     if (!canBeCharged(r)) continue;
     const list = byCompany.get(r.company_id) ?? [];
-    list.push({
-      id: r.id,
-      start: assetWindowStart({
-        lastScheduleIdx: r.last_idx,
-        createdIdx: r.created_idx ?? r.purchase_idx,
-        purchaseIdx: r.purchase_idx,
-        lastEndedIdx,
-      }),
+    // Owed months are re-derived from depreciation_schedules on every run (no stored skip list):
+    // each month of the asset's window without a row, so a locked month stays owed.
+    const start = assetWindowStart({
+      createdIdx: r.created_idx ?? r.purchase_idx,
+      purchaseIdx: r.purchase_idx,
+      lastEndedIdx,
     });
+    const due = dueMonths(start, lastEndedIdx, r.sched_idxs ?? []);
+    // An asset with nothing owed stays listed so its company still reports "nothing_due".
+    list.push({ id: r.id, due: new Set(due) });
     byCompany.set(r.company_id, list);
   }
   const out: CompanyDepreciationRun[] = [];
@@ -207,14 +211,14 @@ export async function runMonthlyDepreciation(
     }
     const run: CompanyDepreciationRun = { ...base, status: "nothing_due" };
     try {
-      // A locked month is skipped (never retried: a close covers every earlier date too) and the
-      // open months after it are charged. Skipped months are reported per asset so an
-      // accountant can post them by hand.
+      // A locked month is skipped and the open months around it are charged. A skipped month has
+      // no schedule row, so the next run finds it owed again and reports it again until it is
+      // posted (period unlocked) or ages out of the 12-month window; no state is kept in memory.
       const skipped = new Map<string, string[]>();
-      const first = Math.min(...assets.map((a) => a.start));
+      const first = Math.min(...assets.flatMap((a) => [...a.due]));
       for (let idx = first; idx <= lastEndedIdx; idx++) {
         const { year, month } = monthFromIndex(idx);
-        const due = assets.filter((a) => a.start <= idx);
+        const due = assets.filter((a) => a.due.has(idx));
         if (!due.length) continue;
         const periodEnd = depreciationPeriodEnd(year, month);
         if (await isPeriodLocked(companyId, periodEnd)) {

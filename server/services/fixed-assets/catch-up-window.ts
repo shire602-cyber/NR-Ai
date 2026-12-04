@@ -14,8 +14,6 @@ export function monthFromIndex(idx: number): { year: number; month: number } {
 }
 
 export interface AssetWindowInput {
-  /** The asset's latest depreciation_schedules month, or null when it has none. */
-  lastScheduleIdx: number | null;
   /** Dubai month of fixed_assets.created_at. */
   createdIdx: number;
   purchaseIdx: number;
@@ -24,15 +22,26 @@ export interface AssetWindowInput {
 }
 
 /**
- * The first month to charge. After a schedule row: the next month. With none: the later of the
- * Dubai creation month and the purchase month, but never past the last ended month (a new asset
- * still gets that month, as the single-month job always did). Never more than
- * CATCH_UP_MAX_MONTHS months (so never before lastEnded - 11).
+ * The first month the job may ever charge for an asset (its window floor): the later of the Dubai
+ * creation month and the purchase month, never past the last ended month (a new asset still gets
+ * that month), and never more than CATCH_UP_MAX_MONTHS months back (so never before
+ * lastEnded - 11). It does not depend on which months already have a schedule row: the months
+ * still owed are re-derived from depreciation_schedules on every run (`dueMonths`), so a month
+ * skipped because its period was locked stays owed after later months were posted.
  */
 export function assetWindowStart(w: AssetWindowInput): number {
-  const first =
-    w.lastScheduleIdx !== null
-      ? w.lastScheduleIdx + 1
-      : Math.min(Math.max(w.createdIdx, w.purchaseIdx), w.lastEndedIdx);
+  const first = Math.min(Math.max(w.createdIdx, w.purchaseIdx), w.lastEndedIdx);
   return Math.max(first, w.purchaseIdx, w.lastEndedIdx - (CATCH_UP_MAX_MONTHS - 1));
+}
+
+/** Months in [start, lastEndedIdx] that have no depreciation_schedules row, oldest first. */
+export function dueMonths(
+  start: number,
+  lastEndedIdx: number,
+  scheduled: Iterable<number>
+): number[] {
+  const have = new Set(scheduled);
+  const out: number[] = [];
+  for (let i = start; i <= lastEndedIdx; i++) if (!have.has(i)) out.push(i);
+  return out;
 }
