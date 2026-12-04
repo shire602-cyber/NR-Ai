@@ -1,14 +1,13 @@
 /**
  * T-459: pins what happens when an inbound e-invoice supplier credit note is converted against a
- * bill in another currency (USD bill, EUR credit note) through
- * POST /api/companies/:companyId/bills/inbound/:inboundId/vendor-credit.
+ * bill through POST /api/companies/:companyId/bills/inbound/:inboundId/vendor-credit.
  *
- * Pinned CURRENT behaviour: createVendorCreditFromInbound passes the credit note's own currency
- * (parsed.currency) to createDebitNote and the route's bill_id links it to the bill. Nothing
- * defaults the note to the bill's currency or refuses the mismatch (T-452 / PR #765 had not
- * landed on the base branch when this was written), so the debit note is created in EUR against
- * a USD bill. This is a finding, not a desired outcome: when T-452 lands, this test is expected
- * to fail and must be updated to the new contract (409 CURRENCY_MISMATCH or bill-currency note).
+ * Contract (after T-452 / PR #765): createVendorCreditFromInbound passes the credit note's own
+ * currency (parsed.currency) to createDebitNote, which refuses a linked note whose currency
+ * differs from the bill's (409 CURRENCY_MISMATCH). A EUR credit note against a USD bill is
+ * therefore refused at conversion: no vendor_debit_notes row, and the inbound document stays
+ * 'received' (unconverted) so it can be retried. A credit note in the bill's own currency
+ * converts (201) and is linked to the bill.
  */
 import crypto from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -38,7 +37,7 @@ function sign(raw: Buffer, ts: string, companyId: string): string {
   return `sha256=${mac}`;
 }
 
-async function setup() {
+async function setup(noteCurrency: string, noteRate: number) {
   process.env.EINVOICE_INBOUND_WEBHOOK_SECRET = SECRET;
   const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
   const bill = await t.as.post(`/api/companies/${t.company.id}/bills`, {
@@ -57,7 +56,7 @@ async function setup() {
   const f = PINT_AE_FIXTURES.find((x) => x.name === "credit note") as PintAeFixture;
   const customer = { ...f.customer, trn: BUYER_TRN, endpointId: BUYER_TRN.slice(0, 10) };
   const { xml } = generateEInvoiceXML(
-    { ...f.invoice, currency: "EUR", exchangeRate: 4 },
+    { ...f.invoice, currency: noteCurrency, exchangeRate: noteRate },
     f.lines,
     fixtureCompany,
     customer,
@@ -78,48 +77,52 @@ async function setup() {
 }
 
 describe("T-459 inbound supplier credit note currency vs the linked bill", () => {
-  it("[T-459] a EUR credit note linked to a USD bill is booked in EUR today (finding: no bill-currency default, no refusal)", async () => {
-    const { t, billId, inboundId } = await setup();
+  it("[T-459] a EUR credit note linked to a USD bill is refused (409 CURRENCY_MISMATCH), creates no note and stays retryable", async () => {
+    const { t, billId, inboundId } = await setup("EUR", 4);
+    const url = `/api/companies/${t.company.id}/bills/inbound/${inboundId}/vendor-credit`;
+    const conv = await t.as.post(url, { bill_id: billId });
+    expect(conv.status, conv.text).toBe(409);
+    expect(conv.body.code).toBe("CURRENCY_MISMATCH");
+
+    const notes = await h.sql<{ id: string }>(
+      `SELECT id FROM vendor_debit_notes WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(notes).toHaveLength(0);
+
+    // The inbound document was not claimed: still 'received', no note linked.
+    const inbound = await h.sql<{ status: string; debit_note_id: string | null }>(
+      `SELECT status, debit_note_id FROM einvoice_inbound_documents WHERE id = $1`,
+      [inboundId]
+    );
+    expect(inbound[0].status).toBe("received");
+    expect(inbound[0].debit_note_id).toBeNull();
+
+    // Retryable: the same call is refused for the same reason, not as already converted.
+    const retry = await t.as.post(url, { bill_id: billId });
+    expect(retry.status, retry.text).toBe(409);
+    expect(retry.body.code).toBe("CURRENCY_MISMATCH");
+  });
+
+  it("[T-459] a credit note in the bill's own currency (USD) converts, returns 201 and links to the bill", async () => {
+    const { t, billId, inboundId } = await setup("USD", 3.67);
     const conv = await t.as.post(
       `/api/companies/${t.company.id}/bills/inbound/${inboundId}/vendor-credit`,
       { bill_id: billId }
     );
     expect(conv.status, conv.text).toBe(201);
-
-    const notes = await h.sql<{ currency: string; bill_id: string; rate: string }>(
-      `SELECT currency, bill_id, exchange_rate::text AS rate
-         FROM vendor_debit_notes WHERE company_id = $1`,
+    const notes = await h.sql<{ currency: string; bill_id: string }>(
+      `SELECT currency, bill_id FROM vendor_debit_notes WHERE company_id = $1`,
       [t.company.id]
     );
     expect(notes).toHaveLength(1);
-    const bills = await h.sql<{ currency: string }>(
-      `SELECT currency FROM vendor_bills WHERE id = $1`,
-      [billId]
-    );
-    expect(bills[0].currency).toBe("USD");
-    // Pinned: the note keeps the credit note's own currency and is linked to the USD bill.
     expect(notes[0].bill_id).toBe(billId);
-    expect(notes[0].currency).toBe("EUR");
-    expect(Number(notes[0].rate)).toBe(4);
-  });
-
-  it("[T-459] applying that EUR note to the USD bill is refused with CURRENCY_MISMATCH (409)", async () => {
-    const { t, billId, inboundId } = await setup();
-    const conv = await t.as.post(
-      `/api/companies/${t.company.id}/bills/inbound/${inboundId}/vendor-credit`,
-      { bill_id: billId }
+    expect(notes[0].currency).toBe("USD");
+    const inbound = await h.sql<{ status: string; debit_note_id: string | null }>(
+      `SELECT status, debit_note_id FROM einvoice_inbound_documents WHERE id = $1`,
+      [inboundId]
     );
-    expect(conv.status, conv.text).toBe(201);
-    const noteId = (
-      await h.sql<{ id: string }>(`SELECT id FROM vendor_debit_notes WHERE company_id = $1`, [
-        t.company.id,
-      ])
-    )[0].id;
-    const apply = await t.as.post(`/api/companies/${t.company.id}/debit-notes/${noteId}/apply`, {
-      bill_id: billId,
-      amount: 100,
-    });
-    expect(apply.status, apply.text).toBe(409);
-    expect(apply.body.code).toBe("CURRENCY_MISMATCH");
+    expect(inbound[0].status).toBe("credit_created");
+    expect(inbound[0].debit_note_id).not.toBeNull();
   });
 });
