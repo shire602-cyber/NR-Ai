@@ -502,7 +502,6 @@ export async function buildFirmValueOps(
 
   const ninetyDaysAgo = new Date(now.getTime() - 90 * 86_400_000);
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000);
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
   const companyRows = (await db
     .select({
@@ -749,12 +748,11 @@ export async function buildFirmValueOps(
     engagementMap.set(companyId, { monthlyFee: normaliseMrrFils(rows) / 100 });
   }
 
-  type ServiceArRow = { companyId: string; openAr: string | null; paidThisMonth: string | null };
+  type ServiceArRow = { companyId: string; openAr: string | null };
   const serviceArRows = (await db
     .select({
       companyId: serviceInvoices.companyId,
       openAr: sql<string>`sum(case when ${serviceInvoices.status} in ('sent', 'overdue') then ${serviceInvoices.total} - coalesce(${serviceInvoices.paidAmount}, 0) else 0 end)`,
-      paidThisMonth: sql<string>`sum(case when ${serviceInvoices.status} = 'paid' and ${serviceInvoices.paidAt} >= ${monthStart} then ${serviceInvoices.total} else 0 end)`,
     })
     .from(serviceInvoices)
     .where(and(inArray(serviceInvoices.companyId, companyIds), eq(serviceInvoices.firmId, firmId)))

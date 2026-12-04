@@ -8,8 +8,8 @@ import { accountByCode, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 
-async function paidInvoice(t: Tenant) {
-  const bank = await accountByCode(t, "1020");
+async function paidInvoice(t: Tenant, paymentAccountId?: string) {
+  const bank = paymentAccountId ? { id: paymentAccountId } : await accountByCode(t, "1020");
   const c = await t.as.post(`/api/companies/${t.company.id}/invoices`, {
     customerName: "Guard Customer LLC",
     date: "2026-01-10",
@@ -126,5 +126,48 @@ describe("T-441 reversal guard and journal-target bank matches", () => {
     });
     const s = await state(a.journalId);
     expect(s.je.reversed_by_entry_id).toBeNull();
+  });
+
+  it("refuses the void when the journal match is created through the real match route", async () => {
+    const t = await h.createTenant();
+    const base = `/api/companies/${t.company.id}`;
+    // A bank account whose GL account is the payment account, so the payment journal is cash-side.
+    const ba = await t.as.post(`${base}/bank-accounts`, {
+      nameEn: "Main current",
+      bankName: "Emirates NBD",
+      currency: "AED",
+    });
+    expect(ba.status, ba.text).toBe(201);
+    const a = await paidInvoice(t, ba.body.glAccountId as string);
+    const imp = await t.as.post(`${base}/bank-statements/import`, {
+      bankAccountId: ba.body.id,
+      csvContent: ["Date,Description,Debit,Credit", "2026-09-01,GUARD DEPOSIT,,1050.00"].join("\n"),
+      acknowledgeAmbiguity: true,
+    });
+    expect(imp.status, imp.text).toBe(201);
+    const list = await t.as.get(`${base}/bank-statements/transactions?bankAccountId=${ba.body.id}`);
+    expect(list.status, list.text).toBe(200);
+    const lineId = (list.body as Array<{ id: string }>)[0].id;
+
+    const before = await state(a.journalId);
+    const m = await t.as.post(`${base}/bank-statements/${lineId}/match`, {
+      matchedType: "journal",
+      matchedId: a.journalId,
+    });
+    expect(m.status, m.text).toBe(201);
+    const [match] = await h.sql<{ target_type: string; payment_id: string | null }>(
+      `SELECT target_type, payment_id FROM bank_transaction_matches WHERE journal_entry_id = $1 AND status = 'active'`,
+      [a.journalId]
+    );
+    expect(match.target_type).toBe("journal");
+
+    await expect(voidPayment(t, a.paymentId)).rejects.toMatchObject({
+      code: "PAYMENT_REVERSAL_REVIEW_REQUIRED",
+      statusCode: 409,
+    });
+    expect(await state(a.journalId)).toEqual(before);
+
+    const un = await t.as.delete(`${base}/bank-statements/${lineId}/match`);
+    expect(un.status, un.text).toBe(200);
   });
 });
