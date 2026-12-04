@@ -1439,7 +1439,7 @@ export async function writeOffInvoice(input: WriteOffInput) {
       });
     }
     if (base === 0 && foreignCode) {
-      // Foreign-only: the document amount is written off with no base left to move.
+      // Foreign-only (also against the allowance: its foreign debit sits on 5120, base 0): the document amount is written off with no base left to move.
       lines.push({
         accountId: expense.id,
         ...journalLine("badDebtWriteOff", writeOffParams),

@@ -53,6 +53,19 @@ async function payer(t: Tenant, invoiceId: string) {
   };
 }
 
+/** Balance of one account (debit positive): base fils. */
+async function net(t: Tenant, code: string) {
+  const [r] = await h.sql<{ base: string }>(
+    `SELECT COALESCE(SUM(ROUND(jl.debit * 100) - ROUND(jl.credit * 100)), 0)::text AS base
+       FROM journal_lines jl
+       JOIN journal_entries je ON je.id = jl.entry_id
+       JOIN accounts a ON a.id = jl.account_id
+      WHERE a.code = $2 AND je.status = 'posted' AND je.company_id = $1`,
+    [t.company.id, code]
+  );
+  return { base: Number(r.base) };
+}
+
 /** Balance of 1040 for the tenant: base fils and EUR cents (debit positive). */
 async function net1040(t: Tenant) {
   const [r] = await h.sql<{ base: string; foreign: string }>(
@@ -100,6 +113,12 @@ describe("T-500 write-off and credit-note A/R legs are capped at the ledger resi
     });
     expect(re.status, re.text).toBe(200);
     expect(await net1040(t)).toEqual({ base: 0, foreign: 1 });
+    const reopened = await openOf(invoiceId);
+    expect(reopened.open).toBeCloseTo(0.01, 5);
+    expect(reopened.status).toBe("partial");
+    await pay(0.01);
+    expect(await net1040(t)).toEqual({ base: 0, foreign: 0 });
+    expect((await openOf(invoiceId)).open).toBe(0);
   });
 
   it("an ordinary write-off with no rounding is unchanged", async () => {
@@ -141,5 +160,86 @@ describe("T-500 write-off and credit-note A/R legs are capped at the ledger resi
     expect(cn.status, cn.text).toBe(201);
     expect(await net1040(t)).toEqual({ base: 0, foreign: 0 });
     expect((await openOf(invoiceId)).open).toBe(0);
+    // The 1-fil rounding difference lands on realised FX gain (4090), which is not a supply.
+    expect((await net(t, "4090")).base).toBe(-1);
+    // VAT 201 and sales-by-product see only the document: the zero-rated invoice and its full
+    // credit cancel to 0 in Box 4, with nothing in Box 1 and no missing-emirate issue.
+    const { computeVat201 } = await import("../../server/tax/vat-engine");
+    const vat = await computeVat201({
+      companyId: t.company.id,
+      from: daysAgo(40),
+      to: daysAgo(-1),
+      allowIncomplete: true,
+    });
+    const b = vat.boxesFils;
+    expect(b.box4ZeroRatedAmount).toBe(0);
+    expect(b.box1bDubaiAmount + b.box1bDubaiAdj + b.box1bDubaiVat).toBe(0);
+    expect(vat.issues.filter((i) => i.code === "EMIRATE_MISSING")).toEqual([]);
+    const { salesByProductService } = await import("../../server/reporting/sales-by-product");
+    const report = await salesByProductService(t.company.id, {});
+    expect(report.totals.amountAed).toBe(0);
+    expect(report.totals.vatAed).toBe(0);
+  });
+
+  it("credit note with VAT where the residual exceeds the converted amount: loss on 5140, revenue and VAT debits equal the document", async () => {
+    const t = await h.createTenant({ name: "T500CreditNoteLoss" });
+    const R = 0.4;
+    const rr = await t.as.post(`${base(t)}/exchange-rates`, {
+      fromCurrency: "EUR",
+      toCurrency: "AED",
+      rate: R,
+      effectiveDate: daysAgo(60),
+    });
+    expect(rr.status, rr.text).toBe(201);
+    const inv = await t.as.post(`${base(t)}/invoices`, {
+      customerName: "Globex",
+      date: daysAgo(30),
+      currency: "EUR",
+      exchangeRate: R,
+      lines: [{ description: "Work", quantity: 1, unitPrice: 0.3, vatRate: 5 }],
+    });
+    expect(inv.status, inv.text).toBe(200);
+    const invoiceId = inv.body.id as string;
+    const s = await t.as.patch(`/api/invoices/${invoiceId}/status`, { status: "sent" });
+    expect(s.status, s.text).toBe(200);
+    // EUR 0.32 total -> A/R 13 fils; revenue 12, VAT 1.
+    const bank = await accountByCode(t, "1020");
+    const p = await t.as.post(`${base(t)}/invoices/${invoiceId}/payments`, {
+      date: daysAgo(1),
+      amount: 0.06,
+      exchangeRate: R,
+      paymentAccountId: bank.id,
+    });
+    expect(p.status, p.text).toBe(201);
+    expect(await net1040(t)).toEqual({ base: 11, foreign: 26 });
+    const cn = await t.as.post(`${base(t)}/invoices/${invoiceId}/credit-note`, {});
+    expect(cn.status, cn.text).toBe(201);
+    // Open EUR 0.26 converts to 10 fils against a residual of 11: the A/R leg clears the residual.
+    expect(await net1040(t)).toEqual({ base: 0, foreign: 0 });
+    expect((await net(t, "5140")).base).toBe(1);
+    expect((await net(t, "4090")).base).toBe(0);
+    const [rev] = await h.sql<{ b: string; f: string }>(
+      `SELECT COALESCE(SUM(ROUND(jl.debit * 100)), 0)::text AS b,
+              COALESCE(SUM(ROUND(COALESCE(jl.foreign_debit, 0) * 100)), 0)::text AS f
+         FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+        WHERE a.type = 'income' AND je.company_id = $1 AND je.source = 'invoice'
+          AND je.source_id <> $2`,
+      [t.company.id, invoiceId]
+    );
+    expect({ base: Number(rev.b), foreign: Number(rev.f) }).toEqual({ base: 12, foreign: 30 });
+    const [vatDebit] = await h.sql<{ b: string; f: string }>(
+      `SELECT COALESCE(SUM(ROUND(jl.debit * 100)), 0)::text AS b,
+              COALESCE(SUM(ROUND(COALESCE(jl.foreign_debit, 0) * 100)), 0)::text AS f
+         FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+        WHERE a.code = '2020' AND je.company_id = $1 AND je.source = 'invoice'
+          AND je.source_id <> $2`,
+      [t.company.id, invoiceId]
+    );
+    expect({ base: Number(vatDebit.b), foreign: Number(vatDebit.f) }).toEqual({
+      base: 1,
+      foreign: 2,
+    });
   });
 });

@@ -701,7 +701,12 @@ async function collectInvoices(
           row.source_id,
           (postedRemainderVat.get(row.source_id) ?? 0) + fils(row.net)
         );
-      } else if (row.type === "income") {
+      } else if (
+        row.type === "income" &&
+        // Realised FX is never a supply (T-500: a capped credit-note A/R leg posts its rounding there).
+        row.code !== SALES_CODES.FX_GAIN &&
+        row.code !== SALES_CODES.FX_LOSS
+      ) {
         const family = POSTED_ROLE_FAMILY[revenueRoleForCode(String(row.code))];
         const byFamily = postedRemainderNet.get(row.source_id) ?? new Map<Vat201Family, number>();
         byFamily.set(family, (byFamily.get(family) ?? 0) + fils(row.net));
