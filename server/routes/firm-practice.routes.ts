@@ -19,6 +19,14 @@ import { DomainError } from "../errors";
 import { recordAudit } from "../services/audit.service";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { zDate } from "../../shared/validators/primitives";
+import {
+  firmTimeEntryRateBody,
+  firmTimeEntryWriteOffBody,
+} from "../../shared/validators/firm-time";
+import {
+  serviceInvoiceActionSchema,
+  serviceInvoiceVoidSchema,
+} from "../../shared/validators/service-invoices";
 import { FIRM_ROLES, LINK_ACCESS_LEVELS, firmRoleHasPermission } from "../../shared/access";
 import { db } from "../db";
 import { and, eq, inArray } from "drizzle-orm";
@@ -78,6 +86,8 @@ import {
   listLettersForClient,
   listLettersForFirm,
   listServiceInvoices,
+  transitionServiceInvoice,
+  type ServiceInvoiceAction,
   listTimeEntries,
   logTime,
   respondToLetter,
@@ -85,8 +95,10 @@ import {
   sendLetter,
   startTimer,
   stopTimer,
+  updateTimeEntryRate,
   wipReport,
   withdrawLetter,
+  writeOffTimeEntry,
 } from "../services/firm/billing.service";
 import {
   FILING_TYPES,
@@ -274,6 +286,8 @@ const timerStartSchema = z.object({
   description: z.string().trim().max(1000).optional(),
   hourlyRate: z.number().nonnegative().max(100000).optional(),
 });
+const timeRateSchema = firmTimeEntryRateBody;
+const timeWriteOffSchema = firmTimeEntryWriteOffBody;
 const billWipSchema = z.object({ invoiceDate: zDate.optional() });
 const recurringSchema = z.object({ asOf: zDate.optional() });
 const filingRecordSchema = z.object({
@@ -1075,6 +1089,60 @@ export function registerFirmPracticeRoutes(app: Express): void {
     })
   );
 
+  // T-432: correct the rate of, or write off, an unbilled entry. Entries are loaded by id within
+  // the caller's firm and client access; a billed entry is a 409. Rate edit: firm.time.track, and
+  // without firm.billing.manage only on the caller's own entry (checked in the service under the
+  // row lock). Write-off needs firm.billing.manage.
+  router.patch(
+    "/firm/time-entries/:entryId/rate",
+    requireFirmPermission("firm.time.track"),
+    strictBody(timeRateSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const ctx = firmContextOf(res);
+      const { hourlyRate } = parsedBody<z.output<typeof timeRateSchema>>(req);
+      const { previousHourlyRate, ...result } = await updateTimeEntryRate(
+        ctx,
+        param(req, "entryId"),
+        hourlyRate
+      );
+      await recordAudit({
+        userId: ctx.userId,
+        companyId: result.entry.companyId,
+        action: "firm_time_entry_rate",
+        entityType: "firm_time_entry",
+        entityId: result.entry.id,
+        req,
+        extra: { firmId: ctx.firmId, previousHourlyRate, hourlyRate },
+      });
+      res.json(result);
+    })
+  );
+
+  router.post(
+    "/firm/time-entries/:entryId/write-off",
+    requireFirmPermission("firm.billing.manage"),
+    strictBody(timeWriteOffSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const ctx = firmContextOf(res);
+      const { entry, writtenOffValueFils } = await writeOffTimeEntry(ctx, param(req, "entryId"));
+      await recordAudit({
+        userId: ctx.userId,
+        companyId: entry.companyId,
+        action: "firm_time_entry_write_off",
+        entityType: "firm_time_entry",
+        entityId: entry.id,
+        req,
+        extra: {
+          firmId: ctx.firmId,
+          minutes: entry.minutes,
+          hourlyRate: Number(entry.hourlyRate ?? 0),
+          writtenOffValueFils,
+        },
+      });
+      res.json({ entry });
+    })
+  );
+
   router.get(
     "/firm/wip",
     asyncHandler(async (_req: Request, res: Response) => {
@@ -1113,6 +1181,69 @@ export function registerFirmPracticeRoutes(app: Express): void {
       res.json({ invoices: await listServiceInvoices(ctx, await listAccessibleClientIds(ctx)) });
     })
   );
+
+  // T-368: send / mark-paid / void. Practice-side records only (no ledger, no e-invoicing).
+  const serviceInvoiceActions: Array<{
+    path: string;
+    action: ServiceInvoiceAction;
+    schema: typeof serviceInvoiceActionSchema | typeof serviceInvoiceVoidSchema;
+    audit: string;
+  }> = [
+    {
+      path: "send",
+      action: "send",
+      schema: serviceInvoiceActionSchema,
+      audit: "service_invoice_sent",
+    },
+    {
+      path: "mark-paid",
+      action: "mark-paid",
+      schema: serviceInvoiceActionSchema,
+      audit: "service_invoice_paid",
+    },
+    {
+      path: "void",
+      action: "void",
+      schema: serviceInvoiceVoidSchema,
+      audit: "service_invoice_voided",
+    },
+  ];
+  for (const { path, action, schema, audit } of serviceInvoiceActions) {
+    router.post(
+      `/firm/service-invoices/:id/${path}`,
+      requireFirmPermission("firm.billing.manage"),
+      strictBody(schema),
+      asyncHandler(async (req: Request, res: Response) => {
+        const ctx = firmContextOf(res);
+        const { reason } = parsedBody<{ reason?: string }>(req);
+        const out = await transitionServiceInvoice(
+          ctx,
+          param(req, "id"),
+          action,
+          async (result, tx) =>
+            recordAudit({
+              userId: ctx.userId,
+              companyId: result.invoice.companyId,
+              action: audit,
+              entityType: "service_invoice",
+              entityId: result.invoice.id,
+              before: { status: result.previousStatus },
+              after: { status: result.invoice.status, total: result.invoice.total },
+              req,
+              extra: {
+                firmId: ctx.firmId,
+                invoiceNumber: result.invoice.invoiceNumber,
+                ...(reason ? { reason } : {}),
+                ...(action === "void" ? { releasedTimeEntries: result.releasedEntries } : {}),
+              },
+              tx,
+              required: true,
+            })
+        );
+        res.json({ invoice: out.invoice, releasedTimeEntries: out.releasedEntries });
+      })
+    );
+  }
 
   // ─── FTA filing packs (manual filing; no EmaraTax API) ───────────────────
   router.get(

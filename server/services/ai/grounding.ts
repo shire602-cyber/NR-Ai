@@ -7,6 +7,7 @@
 // directly. Each figure gets a stable id (F1, F2, ...) so answers can cite it and the response can
 // carry a citations block.
 
+import { baseCurrencyOf } from "../../ledger/currency";
 import { round2 } from "../financial-statements";
 import type { AgingReport, BalanceSheet, IsoDate, ProfitAndLoss } from "../../reporting";
 import type { QueryResultRow } from "pg";
@@ -15,13 +16,16 @@ export interface GroundedFigure {
   id: string;
   label: string;
   value: number;
-  unit: "AED" | "count";
+  /** An ISO currency code (the company's base currency) for money, or "count". */
+  unit: string;
   /** Where the figure comes from (shown to the user as the citation). */
   source: string;
 }
 
 export interface GroundingResult {
   companyName: string | null;
+  /** The company's base currency: the unit of every money figure here. */
+  baseCurrency: string;
   period: { start: string; end: string };
   figures: GroundedFigure[];
   /** Human-readable list of things we could not compute (drives "insufficient data"). */
@@ -84,10 +88,13 @@ export async function buildGroundedContext(
 
   // The balance sheet carries the company's fiscal-year start for this as-of date.
   const [company, bs, ar] = await Promise.all([
-    deps.query(`SELECT name FROM companies WHERE id = $1`, [companyId]),
+    deps.query(`SELECT name, base_currency FROM companies WHERE id = $1`, [companyId]),
     deps.balanceSheet({ companyId, asOf }),
     deps.agedReceivables({ companyId, asOf }),
   ]);
+  const baseCurrency = baseCurrencyOf({
+    baseCurrency: company.rows[0]?.base_currency as string | undefined,
+  });
   const start = bs.fiscalYearStart;
   const period = { start, end: asOf };
   const [pl, receipts] = await Promise.all([
@@ -106,9 +113,9 @@ export async function buildGroundedContext(
   if (plLines === 0) {
     missing.push(`No posted journal entries in ${period.start} to ${period.end}`);
   } else {
-    add("Revenue (fiscal year to date)", pl.totalIncome, "AED", plFrom);
-    add("Expenses (fiscal year to date)", pl.totalExpenses, "AED", plFrom);
-    add("Net profit (fiscal year to date)", pl.netProfit, "AED", plFrom);
+    add("Revenue (fiscal year to date)", pl.totalIncome, baseCurrency, plFrom);
+    add("Expenses (fiscal year to date)", pl.totalExpenses, baseCurrency, plFrom);
+    add("Net profit (fiscal year to date)", pl.netProfit, baseCurrency, plFrom);
   }
 
   const bsFrom = `Balance sheet (posted ledger) as of ${period.end}`;
@@ -118,15 +125,15 @@ export async function buildGroundedContext(
     bs.liabilities.current.lines.length +
     bs.liabilities.nonCurrent.lines.length;
   if (bsLines > 0) {
-    add("Total assets", bs.totalAssets, "AED", bsFrom);
-    add("Total liabilities", bs.totalLiabilities, "AED", bsFrom);
+    add("Total assets", bs.totalAssets, baseCurrency, bsFrom);
+    add("Total liabilities", bs.totalLiabilities, baseCurrency, bsFrom);
   } else {
     missing.push("No posted balance-sheet activity");
   }
 
   if (ar.documents.length > 0) {
     const arFrom = `Aged receivables as of ${period.end} (net of payments and credit notes)`;
-    add("Open receivables (AED)", ar.totals.total, "AED", arFrom);
+    add(`Open receivables (${baseCurrency})`, ar.totals.total, baseCurrency, arFrom);
     add("Open invoices count", ar.documents.length, "count", arFrom);
   }
 
@@ -138,10 +145,10 @@ export async function buildGroundedContext(
     const unconverted = Number(rc.unconverted ?? 0);
     add(
       unconverted > 0
-        ? "Unposted receipt value (AED, converted receipts only)"
-        : "Unposted receipt value (AED)",
+        ? `Unposted receipt value (${baseCurrency}, converted receipts only)`
+        : `Unposted receipt value (${baseCurrency})`,
       Number(rc.unposted_value),
-      "AED",
+      baseCurrency,
       rcFrom
     );
     if (unconverted > 0) {
@@ -152,6 +159,7 @@ export async function buildGroundedContext(
   const hasLedgerFigures = figures.some((f) => /^(Revenue|Expenses|Net profit)/.test(f.label));
   return {
     companyName: (company.rows[0]?.name as string | undefined) ?? null,
+    baseCurrency,
     period,
     figures,
     missing,
@@ -163,7 +171,7 @@ export async function buildGroundedContext(
 export function renderFiguresBlock(g: GroundingResult): string {
   const lines = g.figures.map(
     (f) =>
-      `[${f.id}] ${f.label}: ${f.unit === "AED" ? "AED " : ""}${f.value.toLocaleString("en-US")} (source: ${f.source})`
+      `[${f.id}] ${f.label}: ${f.unit === "count" ? "" : `${f.unit} `}${f.value.toLocaleString("en-US")} (source: ${f.source})`
   );
   const missing = g.missing.map((m) => `- MISSING: ${m}`);
   return [...lines, ...missing].join("\n") || "(no figures available)";

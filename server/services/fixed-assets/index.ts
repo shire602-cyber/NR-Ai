@@ -34,9 +34,10 @@ import { db, pool } from "../../db";
 import { DomainError } from "../../errors";
 import { runReportReads, type Queryable } from "../../reporting/ledger-query";
 import { createLogger } from "../../config/logger";
-import { fromFils, toFils } from "../../../shared/money";
+import { allocate, fromFils, toFils } from "../../../shared/money";
 import { isNonDepreciableCategory } from "../../../shared/validators/fixed-assets";
 import {
+  loadBaseCurrency,
   postJournal,
   reverseEntry,
   withLedgerTx,
@@ -44,6 +45,8 @@ import {
   type PostJournalLineInput,
 } from "../../ledger";
 import { todayIso } from "../../ledger/normalize";
+import { ledgerQueryable } from "../../ledger/tx";
+import { bankCurrencyOf } from "../fx/bank-currency";
 import { assertAccount, ensureAccountByCode, q } from "../inventory/store";
 import { assertChosenAccountsNotControl } from "../../ledger/control-accounts";
 import { defaultPaymentAccountId, isHeaderAccount } from "../payment-accounts.service";
@@ -202,6 +205,28 @@ export function calcInput(a: AssetRow): AssetCalcInput {
  * header (it has sub-accounts, which the ledger refuses to post to), on the company's default
  * postable cash/bank leaf.
  */
+/**
+ * Register legs are base-currency only: a foreign bank account debited or credited base amounts
+ * with no foreign tag would drift from its statement. Cash with no bank row is fine.
+ */
+async function assertBaseCurrencyBank(
+  tx: LedgerTx,
+  companyId: string,
+  accountId: string
+): Promise<void> {
+  const bankCur = await bankCurrencyOf(companyId, accountId, ledgerQueryable(tx));
+  if (!bankCur) return;
+  const baseCurrency = (await loadBaseCurrency(companyId, tx)).toUpperCase();
+  if (bankCur !== baseCurrency) {
+    throw new DomainError(
+      "PAYMENT_ACCOUNT_CURRENCY_MISMATCH",
+      422,
+      { accountId, bankCurrency: bankCur, baseCurrency },
+      `This payment can only use a ${baseCurrency} bank account`
+    );
+  }
+}
+
 async function defaultDisposalCashAccount(tx: LedgerTx, companyId: string): Promise<string> {
   const cashId = await ensureAccountByCode(tx, companyId, FA_CODES.CASH);
   const executor = tx as unknown as typeof db;
@@ -376,6 +401,7 @@ export async function capitalizeAsset(
       [{ field: "paymentAccountId", accountId: credit }],
       { tx }
     );
+    await assertBaseCurrencyBank(tx, a.company_id, credit);
   }
   const acc = await assetAccounts(tx, a);
   const date = args.date ?? a.purchase_iso;
@@ -624,6 +650,28 @@ async function recostedFils(tx: LedgerTx, assetId: string): Promise<number> {
 }
 
 /**
+ * T-454: split a debit-note credit across assets pro rata to cost, in integer fils, by largest
+ * remainder (`allocate`), so the parts always sum exactly to `creditFils` and none is negative.
+ * Ties go to the lower asset id. When no asset has a cost the whole credit goes to the last one
+ * by id (the carrying-amount check then decides).
+ */
+export function allocateCreditByCost(
+  creditFils: number,
+  assets: ReadonlyArray<{ id: string; costFils: number }>
+): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!assets.length || creditFils <= 0) return out;
+  const sorted = [...assets].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const costs = sorted.map((a) => Math.max(0, a.costFils));
+  const ratios = costs.some((c) => c > 0)
+    ? costs
+    : sorted.map((_, i) => (i === sorted.length - 1 ? 1 : 0));
+  const parts = allocate(creditFils, ratios);
+  sorted.forEach((a, i) => out.set(a.id, parts[i]));
+  return out;
+}
+
+/**
  * B2 (NM2, IAS 16.16(a) / 16.23): a supplier debit note that credits a fixed-asset cost account
  * of a bill reduces the cost of the asset that bill capitalised, so the register keeps tying to
  * the GL. The credit goes to the bill's asset on that account linked to the line (by bill line id, name only for legacy rows), else the
@@ -674,18 +722,11 @@ export async function recostBillAssetsForDebitNote(
       onAccount.find((a) => !!a.source_bill_line_id && lineIds.has(a.source_bill_line_id)) ??
       onAccount.find((a) => a.asset_name === c.description.slice(0, 255));
     const targets = named ? [named] : onAccount;
-    const totalCost = targets.reduce((s, a) => s + f(a.purchase_cost), 0);
-    let rest = c.creditFils;
-    targets.forEach((a, i) => {
-      const part =
-        i === targets.length - 1
-          ? rest
-          : totalCost > 0
-            ? Math.round((c.creditFils * f(a.purchase_cost)) / totalCost)
-            : 0;
-      rest -= part;
-      touched.set(a.id, (touched.get(a.id) ?? 0) + part);
-    });
+    const parts = allocateCreditByCost(
+      c.creditFils,
+      targets.map((a) => ({ id: a.id, costFils: f(a.purchase_cost) }))
+    );
+    for (const [id, part] of parts) touched.set(id, (touched.get(id) ?? 0) + part);
   }
   const out: string[] = [];
   for (const a of assets) {
@@ -1458,6 +1499,7 @@ async function disposeInTx(
         [{ field: "proceedsAccountId", accountId: proceedsAccount }],
         { tx }
       );
+      await assertBaseCurrencyBank(tx, a.company_id, proceedsAccount);
       lines.push({
         accountId: proceedsAccount,
         debitFils: grossFils,

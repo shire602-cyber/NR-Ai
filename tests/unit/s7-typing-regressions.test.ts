@@ -25,7 +25,8 @@ vi.mock("../../server/integrations/googleSheets", () => ({
 }));
 vi.mock("../../server/db", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../server/db")>();
-  const transaction = async (run: (tx: unknown) => Promise<unknown>) => run({ transaction });
+  const transaction = async (run: (tx: unknown) => Promise<unknown>) =>
+    run({ transaction, execute: async () => ({}) });
   return { ...real, db: { ...real.db, transaction } };
 });
 vi.mock("../../server/services/period-lock.service", async (importOriginal) => {
@@ -44,6 +45,8 @@ vi.mock("../../server/storage", () => ({
       return { id: `r-${created.receipts.length}`, ...input };
     }),
     createIntegrationSync: vi.fn(async () => ({})),
+    // T-381: the sheet has no prior owner, so the import is allowed for this company.
+    getSpreadsheetOwnerCompanyIds: vi.fn(async () => [] as string[]),
   },
 }));
 

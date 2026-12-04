@@ -113,8 +113,29 @@ export function registerBillingRoutes(app: Express) {
         receiptsCreatedThisMonth: 0,
         aiCreditsUsedThisMonth: 0,
       };
+      // Explicit projection (T-405): this route is open to every company role, so the raw
+      // subscriptions row (Stripe ids, internal limit columns) must not be returned. The client
+      // only needs to know whether a Stripe customer / subscription exists.
+      const row = subscription as Partial<Awaited<ReturnType<typeof storage.getSubscription>>> & {
+        planId: string;
+        status: string;
+      };
       res.set("Cache-Control", "private, no-store").json({
-        subscription,
+        subscription: {
+          id: row.id ?? null,
+          planId: row.planId,
+          planName: row.planName ?? null,
+          status: row.status,
+          billingCycle: row.billingCycle ?? null,
+          currentPeriodEnd: row.currentPeriodEnd ?? null,
+          cancelAtPeriodEnd: row.cancelAtPeriodEnd ?? false,
+          invoicesCreatedThisMonth: row.invoicesCreatedThisMonth ?? 0,
+          receiptsCreatedThisMonth: row.receiptsCreatedThisMonth ?? 0,
+          aiCreditsUsedThisMonth: row.aiCreditsUsedThisMonth ?? 0,
+          stripeCheckoutCompleted: row.stripeCheckoutCompleted ?? false,
+          hasStripeCustomer: Boolean(row.stripeCustomerId),
+          hasStripeSubscription: Boolean(row.stripeSubscriptionId),
+        },
         limits: ent?.limits ?? getTierLimits(subscription.planId),
         entitlement: ent
           ? {

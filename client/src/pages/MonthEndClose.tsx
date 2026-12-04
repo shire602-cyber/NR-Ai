@@ -1,6 +1,7 @@
 import { closeChecklistStatus } from "@/pages/month-end/closeStatus";
 import { YearEndFailure } from "@/pages/month-end/YearEndFailure";
 import { errorHeading } from "@/lib/error-heading";
+import { defaultLockType } from "@/pages/month-end/lockDefaults";
 import { T } from "@/components/layout/T";
 import { PageHeader } from "@/components/ui/page-header";
 import {
@@ -423,7 +424,9 @@ export default function MonthEndClose() {
   });
 
   // Lock form state (R08-05 / R02-19): lock type, checklist override + reason.
-  const [lockType, setLockType] = useState<"soft" | "hard">("soft");
+  const [lockTypeChoice, setLockTypeChoice] = useState<"soft" | "hard" | null>(null);
+  const lockType = lockTypeChoice ?? defaultLockType(historyData, periodDates.periodEnd);
+  const setLockType = setLockTypeChoice;
   const lockScope = `${companyId}:${period}`;
   const [lockOverrideScope, setLockOverrideScope] = useState<string | null>(null);
   if (lockOverrideScope !== null && lockOverrideScope !== lockScope) {

@@ -67,6 +67,7 @@ import {
 } from "lucide-react";
 import { accountDisplayName } from "@/lib/account-name";
 import { parseCalendarDate } from "@/lib/format-date";
+import { buildAccountLedgerCsv, LEDGER_TRUNCATED_NOTE_EN } from "./account-ledger/csv";
 
 interface LedgerEntry {
   id: string;
@@ -97,6 +98,8 @@ interface LedgerResponse {
   totalCredit: number;
   closingBalance: number;
   totalCount: number;
+  /** True when allEntries was cut at the server's cap (the totals still cover every line). */
+  truncated?: boolean;
 }
 
 export default function AccountLedger() {
@@ -262,30 +265,7 @@ export default function AccountLedger() {
   const handleExportCSV = () => {
     if (!ledger) return;
 
-    const exportEntries = ledger.allEntries || ledger.entries;
-    const headers = ["Date", "Entry #", "Description", "Debit", "Credit", "Balance"];
-    const rows = exportEntries.map((entry) => [
-      format(parseCalendarDate(entry.date), "yyyy-MM-dd"),
-      entry.entryNumber,
-      entryText(entry),
-      entry.debit.toFixed(2),
-      entry.credit.toFixed(2),
-      entry.runningBalance.toFixed(2),
-    ]);
-
-    const csvContent = [
-      [`Account Ledger: ${ledger.account.nameEn}`],
-      [`Opening Balance: ${ledger.openingBalance.toFixed(2)}`],
-      [],
-      headers,
-      ...rows,
-      [],
-      [`Total Debit: ${ledger.totalDebit.toFixed(2)}`],
-      [`Total Credit: ${ledger.totalCredit.toFixed(2)}`],
-      [`Closing Balance: ${ledger.closingBalance.toFixed(2)}`],
-    ]
-      .map((row) => row.join(","))
-      .join("\n");
+    const csvContent = buildAccountLedgerCsv(ledger, entryText, ledger.truncated);
 
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
@@ -369,6 +349,10 @@ export default function AccountLedger() {
       doc.text(`Total Debit: AED ${ledger.totalDebit.toFixed(2)}`, 14, yPos);
       doc.text(`Total Credit: AED ${ledger.totalCredit.toFixed(2)}`, 90, yPos);
       doc.text(`Closing Balance: AED ${ledger.closingBalance.toFixed(2)}`, 14, yPos + 6);
+      if (ledger.truncated) {
+        doc.setFont("helvetica", "normal");
+        doc.text(LEDGER_TRUNCATED_NOTE_EN, 14, yPos + 12);
+      }
 
       doc.save(
         `ledger_${ledger.account.nameEn.replace(/\s+/g, "_")}_${format(new Date(), "yyyyMMdd")}.pdf`
@@ -520,6 +504,12 @@ export default function AccountLedger() {
       {refreshPaused ? (
         <Alert tone="warning" data-testid="warning-ledger-paused">
           {t["accountLedger.pausedRefresh"]}
+        </Alert>
+      ) : null}
+
+      {ledger?.truncated ? (
+        <Alert tone="warning" data-testid="warning-ledger-truncated">
+          {t["pageLabels.ledgerTruncated"]}
         </Alert>
       ) : null}
 

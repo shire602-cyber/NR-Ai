@@ -102,5 +102,7 @@
   "corporateTax.status": "الحالة",
   "corporateTax.deferredEntry": "{status} · القيد {entry}",
   "corporateTax.deferredReversed": "معكوس",
-  "corporateTax.deferredPostedShort": "مُرحَّل"
+  "corporateTax.deferredPostedShort": "مُرحَّل",
+  "corporateTax.nonAedBaseTitle": "ضريبة الشركات غير متاحة لهذه العملة الأساسية",
+  "corporateTax.nonAedBaseBody": "تُحتسب ضريبة الشركات بالدرهم الإماراتي، والعملة الأساسية لهذه الشركة ليست الدرهم. الاحتساب والإنشاء والسحب من الدفاتر والاستحقاق متوقفة إلى أن يُدعم التحويل إلى الدرهم."
 }

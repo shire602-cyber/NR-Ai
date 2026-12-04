@@ -1,6 +1,7 @@
 // Storage interface (IStorage) and the argument/result types it uses.
 // Part of server/storage.ts (split per domain, R20-09); import from "./storage".
 
+import type { AccountLedgerOptions, AccountLedgerResult } from "../reporting/account-ledger";
 import type { LedgerTx } from "../ledger/types";
 import type {
   MigrationBatch,
@@ -249,6 +250,10 @@ export type NewUserInput = Omit<InsertUser, "password"> & {
   passwordHash?: string;
 };
 
+/** Narrow row shapes of the AI anomaly scan: never image data, OCR text or e-invoice XML. */
+export type AnomalyScanInvoice = Pick<Invoice, "id" | "number" | "customerName" | "total" | "date">;
+export type AnomalyScanReceipt = Pick<Receipt, "id" | "merchant" | "amount" | "date" | "category">;
+
 export interface IStorage {
   // Users
   getUser(id: string): Promise<User | undefined>;
@@ -284,7 +289,9 @@ export interface IStorage {
     userId: string,
     tx?: Pick<AppDatabase, "select">
   ): Promise<CompanyUser | undefined>;
+  getCompanyOwnerUserIds(companyId: string): Promise<string[]>;
   resolveCompanyActorUserId(companyId: string): Promise<string | null>;
+  resolveCompanySendGateUserId(companyId: string): Promise<string | null>;
   getCompanyUsersByCompanyId(companyId: string): Promise<CompanyUser[]>;
   getReportAutomationPreferences(
     companyId: string,
@@ -367,49 +374,8 @@ export interface IStorage {
   >;
   getAccountLedger(
     accountId: string,
-    options?: {
-      dateStart?: Date;
-      dateEnd?: Date;
-      search?: string;
-      limit?: number;
-      offset?: number;
-    }
-  ): Promise<{
-    entries: {
-      id: string;
-      date: Date;
-      entryNumber: string;
-      description: string;
-      debit: number;
-      credit: number;
-      runningBalance: number;
-      journalEntryId: string;
-      journalLineId: string;
-      memo: string | null;
-      source: string;
-      status: string;
-    }[];
-    allEntries: {
-      id: string;
-      date: Date;
-      entryNumber: string;
-      description: string;
-      debit: number;
-      credit: number;
-      runningBalance: number;
-      journalEntryId: string;
-      journalLineId: string;
-      memo: string | null;
-      source: string;
-      status: string;
-    }[];
-    account: Account;
-    openingBalance: number;
-    totalDebit: number;
-    totalCredit: number;
-    closingBalance: number;
-    totalCount: number;
-  }>;
+    options?: AccountLedgerOptions
+  ): Promise<AccountLedgerResult & { account: Account }>;
 
   // Journal Entries
   getJournalEntry(id: string, companyId: string): Promise<JournalEntry | undefined>;
@@ -527,6 +493,11 @@ export interface IStorage {
   getIntegrationSyncsByCompanyId(companyId: string): Promise<IntegrationSync[]>;
   getIntegrationSyncsByType(companyId: string, integrationType: string): Promise<IntegrationSync[]>;
 
+  getSpreadsheetOwnerCompanyIds(
+    spreadsheetId: string,
+    exec?: Pick<AppDatabase, "select">
+  ): Promise<string[]>;
+
   // WhatsApp Configuration
   getWhatsappConfig(companyId: string): Promise<WhatsappConfig | undefined>;
   getWhatsappConfigByPhoneNumberId(phoneNumberId: string): Promise<WhatsappConfig | undefined>;
@@ -543,6 +514,16 @@ export interface IStorage {
   createAnomalyAlert(alert: InsertAnomalyAlert): Promise<AnomalyAlert>;
   /** Insert unless an alert with the same (company, dedupeKey) exists; undefined when it already did. */
   createAnomalyAlertIfNew(alert: InsertAnomalyAlert): Promise<AnomalyAlert | undefined>;
+  getInvoicesForAnomalyScan(
+    companyId: string,
+    since: Date,
+    limit: number
+  ): Promise<AnomalyScanInvoice[]>;
+  getReceiptsForAnomalyScan(
+    companyId: string,
+    since: Date,
+    limit: number
+  ): Promise<AnomalyScanReceipt[]>;
   getAnomalyAlertById(id: string): Promise<AnomalyAlert | undefined>;
   getAnomalyAlertsByCompanyId(companyId: string): Promise<AnomalyAlert[]>;
   getUnresolvedAnomalyAlerts(companyId: string): Promise<AnomalyAlert[]>;

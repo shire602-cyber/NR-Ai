@@ -361,7 +361,7 @@ describe("PR156 plan load states", () => {
             subscription: {
               ...bodies.subscription.subscription,
               planId,
-              stripeSubscriptionId: "sub_existing",
+              hasStripeSubscription: true,
             },
             entitlement: { ...bodies.subscription.entitlement, planId },
           });

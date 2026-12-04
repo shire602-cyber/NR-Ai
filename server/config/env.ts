@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseDisabledFeatures } from "../../shared/pilot-exclusions";
 import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
 
 /**
@@ -112,6 +113,19 @@ const envSchema = z.object({
     .default("false")
     .transform((v) => v === "true"),
 
+  // T-320: comma list of features this deployment keeps out of reach (UI and API). Blank = none.
+  // Unknown ids stop boot. See shared/pilot-exclusions.ts and docs/platform-rules.md.
+  DISABLED_FEATURES: z
+    .string()
+    .optional()
+    .superRefine((v, ctx) => {
+      try {
+        parseDisabledFeatures(v);
+      } catch (e) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: (e as Error).message });
+      }
+    }),
+
   // === Background jobs ===
   // On by default. Only the exact value "false" stops the cron scheduler and the
   // outbox pollers (staging sets it so Railway can sleep the idle service).
@@ -130,6 +144,10 @@ const envSchema = z.object({
   // === Email / Resend (preferred over SMTP when set) ===
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM: z.string().optional(),
+
+  // === Google Sheets (shared platform credential, OFF by default) ===
+  // The connector uses one platform credential for every tenant. Only "true" turns it on (T-338).
+  GOOGLE_SHEETS_SHARED_CREDENTIAL_ACK: z.enum(["true", "false"]).optional(),
 
   // === Email document intake (firm-internal pilot — OFF by default) ===
   // Feature flag gating the whole intake feature; only "true" enables it.

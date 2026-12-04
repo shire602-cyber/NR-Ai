@@ -26,6 +26,7 @@
  */
 import { pool } from "../db";
 import { describeLegalSource, type CopyDescriptor } from "@shared/server-copy";
+import { isVatRegistered as sharedIsVatRegistered } from "@shared/vat-registration";
 import { createLogger } from "../config/logger";
 import { emitDomainEvent } from "../platform/domain-events";
 import { has, provide } from "../platform/service-registry";
@@ -104,6 +105,7 @@ interface CompanyFacts {
   name: string;
   trnVatNumber: string | null;
   vatFilingFrequency: string | null;
+  taxRegistrationType: string | null;
   vatPeriodStartMonth: number;
   fiscalYearStartMonth: number;
   corporateTaxId: string | null;
@@ -133,7 +135,8 @@ async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null>
   const r = await pool.query(
     `SELECT c.id, c.name, c.trn_vat_number, c.vat_filing_frequency, c.vat_period_start_month,
             c.fiscal_year_start_month, c.corporate_tax_id, c.created_at, c.company_type,
-            c.einvoice_scope, c.einvoice_go_live_date::text AS einvoice_go_live_date
+            c.einvoice_scope, c.einvoice_go_live_date::text AS einvoice_go_live_date,
+            c.tax_registration_type
        FROM companies c WHERE c.id = $1`,
     [companyId]
   );
@@ -145,6 +148,7 @@ async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null>
     name: row.name,
     trnVatNumber: row.trn_vat_number ?? null,
     vatFilingFrequency: row.vat_filing_frequency ?? null,
+    taxRegistrationType: row.tax_registration_type ?? null,
     // Same stagger the filing route and the VAT workspace use (NR group month for grouped clients).
     vatPeriodStartMonth: resolveNrClientVatPeriodStartMonth(
       row.name,
@@ -162,6 +166,9 @@ async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null>
 }
 
 function isVatRegistered(c: CompanyFacts): boolean {
+  // T-407: the shared rule first (a "Non-registered" company files no VAT return even with a
+  // stored TRN or frequency); then the calendar's own nuance (needs a TRN or a frequency).
+  if (!sharedIsVatRegistered(c)) return false;
   return Boolean((c.trnVatNumber ?? "").trim() || (c.vatFilingFrequency ?? "").trim());
 }
 
@@ -191,6 +198,8 @@ interface ReturnStateRow {
   period_end: string;
   status: string;
   fta_reference_number?: string | null;
+  /** CT only: some non-void row for this period is filed/paid/amended. */
+  period_filed?: boolean;
 }
 
 async function vatReturnStates(companyId: string): Promise<Map<string, ReturnStateRow>> {
@@ -217,6 +226,13 @@ async function vatReturnStates(companyId: string): Promise<Map<string, ReturnSta
   return out;
 }
 
+async function hasVatReturnRows(companyId: string): Promise<boolean> {
+  const r = await pool.query(`SELECT 1 FROM vat_returns WHERE company_id = $1 LIMIT 1`, [
+    companyId,
+  ]);
+  return r.rows.length > 0;
+}
+
 async function ctReturnStates(companyId: string): Promise<Map<string, ReturnStateRow>> {
   const r = await pool.query(
     `SELECT id, ((tax_period_end + interval '4 hours')::date)::text AS period_end, status
@@ -225,7 +241,13 @@ async function ctReturnStates(companyId: string): Promise<Map<string, ReturnStat
     [companyId]
   );
   const out = new Map<string, ReturnStateRow>();
-  for (const row of r.rows as ReturnStateRow[]) out.set(row.period_end, row);
+  // The latest row (highest amendment_number) stays the related entity, but a draft amendment
+  // must not undo the original filing: the period is filed if ANY non-void row is filed, paid or
+  // amended (cf. effectiveVatFilingStatus for VAT).
+  for (const row of r.rows as ReturnStateRow[]) {
+    const filed = isFiledCt(row.status) || out.get(row.period_end)?.period_filed === true;
+    out.set(row.period_end, { ...row, period_filed: filed });
+  }
   return out;
 }
 
@@ -348,7 +370,10 @@ export async function buildObligationSpecs(
   const specs: ObligationSpec[] = [];
 
   // VAT returns by stagger (FDL 8/2017 Art. 64; Exec. Reg. Art. 59).
-  if (isVatRegistered(company)) {
+  // T-407: a company that is not registered gets no new or overdue VAT obligations, but a
+  // return it already has on file (filed or otherwise) stays visible.
+  const vatRegistered = isVatRegistered(company);
+  if (vatRegistered || (await hasVatReturnRows(companyId))) {
     const frequency = normalizeVatFrequency(company.vatFilingFrequency);
     const vat = await vatReturnStates(companyId);
     const vatFrom = obligationsApplyFrom(company.booksStart, company.taxRegistrationDate);
@@ -356,6 +381,7 @@ export async function buildObligationSpecs(
       const state = vat.get(p.periodEnd);
       // X5 (J1 D4): no return for a period before registration / the books (unless one exists).
       if (p.periodEnd < vatFrom && !state) continue;
+      if (!vatRegistered && !state) continue;
       specs.push({
         key: `vat:${p.periodEnd}`,
         type: "vat_return",
@@ -390,9 +416,13 @@ export async function buildObligationSpecs(
       periodStart: p.periodStart,
       periodEnd: p.periodEnd,
       legalSource: "FDL 47/2022 Art. 53(1) (9 months after the tax period)",
-      completed: state ? isFiledCt(state.status) : false,
+      completed: state ? state.period_filed === true : false,
       relatedEntityId: state?.id ?? null,
-      detail: state ? `Return status: ${state.status}` : "No corporate tax return prepared yet",
+      detail: state
+        ? state.period_filed && !isFiledCt(state.status)
+          ? `Return status: filed; amendment in progress (${state.status})`
+          : `Return status: ${state.status}`
+        : "No corporate tax return prepared yet",
     });
   }
 

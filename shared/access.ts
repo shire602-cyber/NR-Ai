@@ -1,3 +1,5 @@
+import { normalizeCompanyRole } from "./permissions";
+
 /**
  * Canonical firm access model — single source of truth shared by the server
  * middleware (requireNraAccess / requireFirmAccess) and the client UI
@@ -55,6 +57,7 @@ export const FIRM_UI_PERMISSIONS = {
   createClient: "firm.clients.create",
   linkClient: "firm.clients.link",
   manageStaff: "firm.staff.manage",
+  manageBilling: "firm.billing.manage",
 } as const satisfies Record<string, FirmPermission>;
 
 /** Role → permissions. A permission a role does not list is denied. */
@@ -126,13 +129,23 @@ export function companyRoleForLink(
   return COMPANY_ROLE_RANK[own] <= COMPANY_ROLE_RANK[ceiling] ? own : ceiling;
 }
 
-/** Cap a stored company role at a link level. Roles outside viewer/bookkeeper/accountant are left alone. */
+/**
+ * Cap a stored company role at a link level. A practice-created membership can never be above
+ * what the client owner allowed, so `owner`, `admin` and any role this code does not know are
+ * capped at the ceiling too (T-430). The stored role is normalised first (`readonly` is viewer,
+ * unknown text is employee), so a viewer is never raised. `approver` and `employee` are not
+ * comparable with bookkeeper/accountant: under a `view` ceiling they become viewer (strictly
+ * lower); under the other ceilings they are kept, and the Team role PUT refuses to set them on
+ * a practice-created membership. With no level (a direct membership) the role is unchanged.
+ */
 export function capCompanyRoleAtLevel(role: string, level: string | null | undefined): string {
   if (!(level && (LINK_ACCESS_LEVELS as readonly string[]).includes(level))) return role;
-  if (!(role in COMPANY_ROLE_RANK)) return role;
   const ceiling = ACCESS_LEVEL_CEILING[level as LinkAccessLevel];
-  return COMPANY_ROLE_RANK[role as keyof typeof COMPANY_ROLE_RANK] <= COMPANY_ROLE_RANK[ceiling]
-    ? role
+  const own = normalizeCompanyRole(role);
+  if (own === "approver" || own === "employee") return ceiling === "viewer" ? "viewer" : own;
+  if (!Object.prototype.hasOwnProperty.call(COMPANY_ROLE_RANK, own)) return ceiling;
+  return COMPANY_ROLE_RANK[own as keyof typeof COMPANY_ROLE_RANK] <= COMPANY_ROLE_RANK[ceiling]
+    ? own
     : ceiling;
 }
 

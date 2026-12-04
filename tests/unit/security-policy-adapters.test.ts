@@ -71,6 +71,7 @@ import {
   EMAIL_VERIFICATION_ROLLOUT_AT,
   STEP_UP_RULES,
   VERIFIED_EMAIL_RULES,
+  matchRule,
   emailVerificationState,
   getCompanyMfaPolicy,
   hasRecentMfa,
@@ -412,5 +413,33 @@ describe("requireRecentMfa", () => {
     expect(fresh.next).toHaveBeenCalledWith();
     const none = await call(mockReq("POST", "/x", { user: { id: "n" } } as Partial<Request>));
     expect(none.next).toHaveBeenCalledWith();
+  });
+});
+
+describe("[T-363] HEAD meets every rule its GET does", () => {
+  const sample = (pattern: string[]) =>
+    "/" + pattern.map((t) => (t === "**" ? "x/y" : t === "*" ? "x" : t)).join("/");
+
+  for (const [name, rules] of [
+    ["STEP_UP_RULES", STEP_UP_RULES],
+    ["VERIFIED_EMAIL_RULES", VERIFIED_EMAIL_RULES],
+  ] as const) {
+    const reads = rules.filter((r) => r.methods.includes("GET"));
+    it(`${name}: every GET rule also matches HEAD`, () => {
+      for (const r of reads) {
+        const path = sample(r.pattern);
+        expect(matchRule(rules, mockReq("GET", path), path), path).toBe(true);
+        expect(matchRule(rules, mockReq("HEAD", path), path), path).toBe(true);
+      }
+    });
+  }
+
+  it("the backup download is covered for HEAD, and HEAD does not widen other rules", () => {
+    const dl = "/backups/b1/download";
+    expect(matchRule(STEP_UP_RULES, mockReq("HEAD", dl), dl)).toBe(true);
+    expect(matchRule(STEP_UP_RULES, mockReq("head", dl), dl)).toBe(true);
+    const restore = "/backups/b1/restore";
+    expect(matchRule(STEP_UP_RULES, mockReq("HEAD", restore), restore)).toBe(false);
+    expect(matchRule(STEP_UP_RULES, mockReq("HEAD", "/admin/x"), "/admin/x")).toBe(false);
   });
 });

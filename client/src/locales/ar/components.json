@@ -339,6 +339,7 @@
   "components.srv.cashForecast.assumeBills": "تُسدَّد فواتير الموردين المفتوحة في تاريخ استحقاقها؛ وتُفترض الفواتير المتأخرة مسدّدة اليوم.",
   "components.srv.cashForecast.assumeNoExtrapolation": "لا تُستقرأ متوسطات أسبوعية تاريخية: تُسقط المستندات والبنود المجدولة فقط.",
   "components.srv.cashForecast.assumeDelay": "تتأخر جميع المقبوضات {days} يومًا.",
+  "components.srv.cashForecast.assumeCtNeedsAed": "تقديرات ضريبة الشركات تتطلب أرقامًا بالدرهم الإماراتي؛ دفاتر هذه الشركة بعملة {currency}، لذلك لا تُتوقَّع أي دفعة لضريبة الشركات.",
   "components.srv.cashForecast.item.invoice": "فاتورة {number} – {name}",
   "components.srv.cashForecast.item.bill": "فاتورة مورد {number} – {name}",
   "components.srv.cashForecast.item.recurringInvoice": "فاتورة متكررة – {name}",
@@ -827,6 +828,7 @@
   "components.srv.evidence.close.detail.fxMany": "تم ترحيل {count} قيود إعادة تقييم",
   "components.srv.evidence.close.detail.fxRun": "{count} حساب/حسابات تحتفظ بأرصدة بعملات أجنبية؛ شغّل إعادة التقييم",
   "components.srv.reportDelivery.run.emailNotSetUp": "لم يُعدّ البريد الإلكتروني بعد، لذلك لم يُرسل شيء. أُنشئت الحزمة ويمكن تنزيلها.",
+  "components.srv.reportDelivery.run.emailUnverified": "لم يتم إرسال التقرير: يجب تأكيد البريد الإلكتروني لمالك الحساب أولًا.",
   "components.srv.reportDelivery.run.noRecipients": "لا يوجد عنوان بريد إلكتروني للمستلم: أضف عناوين في إعداد المستلمين للاشتراك أو امنح أحد أعضاء الفريق الدور المناسب.",
   "components.srv.reportDelivery.run.failed": "فشل إرسال التقرير: {reason}",
   "components.srv.reportDelivery.run.recipientsFailed": "تعذّر تحديد المستلمين: {reason}",
@@ -1059,5 +1061,6 @@
   "components.stepUp.codeLabel": "رمز المصادقة أو رمز الاسترداد",
   "components.stepUp.verify": "تحقق ومتابعة",
   "components.stepUp.cancel": "إلغاء",
-  "components.stepUp.failed": "تعذّر التحقق من هذا الرمز. حاول مرة أخرى."
+  "components.stepUp.failed": "تعذّر التحقق من هذا الرمز. حاول مرة أخرى.",
+  "components.vwChooseRowFirst": "اختر صف ضريبة لتحديثه أولًا."
 }

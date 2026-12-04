@@ -27,6 +27,10 @@ import { isCapabilityLive } from "../../shared/capabilities";
 import { generateInvoicePDF } from "./pdf-invoice.service";
 import { resolveEmailLanguage } from "./email-layout";
 import { buildReminderEmail, sendEmail, sendInvoiceEmail } from "./email.service";
+import {
+  auditScheduledSendBlocked,
+  canCompanySendExternalEmail,
+} from "./security/scheduled-send-gate";
 import { registerOutboxJob, type OutgoingAttachment } from "../outbox";
 import { registerGrowthTaskJob } from "./growth/task-generator";
 import { registerEventOutboxJob } from "../platform/event-outbox";
@@ -393,6 +397,25 @@ async function dunOne(args: {
     if (!contact.email) {
       await settleLog(logId, { status: "failed", error: "Customer has no email address" });
       summary.failed++;
+      return;
+    }
+    // T-361: the route gate never sees scheduler sends; an unverified owner may not email customers.
+    // Deliberate trade-off: the blocked level is settled as "skipped" and is not re-sent after the
+    // owner verifies. One audit row per level, and no hourly retry spam while unverified.
+    const gate = await canCompanySendExternalEmail(company.id);
+    if (!gate.allowed) {
+      await auditScheduledSendBlocked({
+        companyId: company.id,
+        decision: gate,
+        source: "dunning",
+        entityType: "invoice",
+        entityId: inv.id,
+      });
+      await settleLog(logId, {
+        status: "skipped",
+        error: "Sender email address is not verified",
+      });
+      summary.skipped++;
       return;
     }
     const language = resolveEmailLanguage(setting.language, contact.preferredLanguage);
@@ -1093,6 +1116,21 @@ async function finishGeneratedInvoice(
     return {
       status: "issued_not_sent",
       message: `Issued ${invoice.number}; not emailed: the template has no recipient`,
+    };
+  }
+  // T-361: the invoice is issued as before; only the customer email waits for a verified sender.
+  const gate = await canCompanySendExternalEmail(template.companyId);
+  if (!gate.allowed) {
+    await auditScheduledSendBlocked({
+      companyId: template.companyId,
+      decision: gate,
+      source: "recurring_invoice",
+      entityType: "invoice",
+      entityId: invoice.id,
+    });
+    return {
+      status: "issued_not_sent",
+      message: `Issued ${invoice.number}; not emailed: verify the account email address to send invoices`,
     };
   }
   try {

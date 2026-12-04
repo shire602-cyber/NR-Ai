@@ -10,6 +10,8 @@ process.env.SESSION_SECRET = "test-session-secret-at-least-32-characters-long";
 process.env.JWT_SECRET = "test-jwt-secret-at-least-32-characters-long-unique";
 process.env.PORT = "5001";
 process.env.LOG_LEVEL = "error"; // Suppress logs during tests
+// T-338: Google Sheets is opt-in; suites that exercise its routes run with the operator ACK on.
+process.env.GOOGLE_SHEETS_SHARED_CREDENTIAL_ACK = "true";
 
 // zod 3-compatible validation messages, as installed by the server entry (R17-27).
 import "../shared/zod-config";

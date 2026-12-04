@@ -5,7 +5,11 @@ import { has } from "../platform/service-registry";
 import { PAYABLE_BILL_STATES } from "./bill-posting.service";
 import type { BankTransaction, Invoice, Receipt } from "../../shared/schema";
 import type { BankCashCandidateEntry } from "../storage/types";
-import { payableOpenSql, receivableOpenSql } from "../reporting/settlement";
+import {
+  documentAmountBaseFilsSql,
+  payableOpenSql,
+  receivableOpenSql,
+} from "../reporting/settlement";
 import {
   applyMatch,
   dbFils,
@@ -26,6 +30,22 @@ export interface ReconcileMatch {
   matchedDescription?: string;
   matchedAmount?: number;
   matchedDate?: string;
+  /**
+   * T-429: set on a suggestion for a foreign-currency invoice/bill offered to a base-currency
+   * line (the line equals the document's open balance at its booking rate). It is never counted
+   * as an auto-match and cannot be applied without the document amount and rate: the UI routes it
+   * to the single-document match (POST .../bank-statements/:id/match with amount + exchangeRate).
+   * `matchedAmount` is the base-currency figure compared with the line.
+   * Applying a flagged suggestion must send amount = documentOpenAmount and exchangeRate =
+   * documentBookingRate; without them applyMatch fails with BANK_MATCH_AMOUNT_REQUIRED.
+   */
+  foreignDocument?: boolean;
+  requiresRate?: boolean;
+  documentCurrency?: string;
+  /** Open balance in the document's own currency. */
+  documentOpenAmount?: number;
+  /** Booking rate the base-currency figure uses (1 document unit = rate base units). */
+  documentBookingRate?: number;
 }
 
 export interface AutoReconcileResult {
@@ -216,12 +236,62 @@ interface CandidatePool {
    * absolute amount equals some statement line's amount (bounded in SQL, never the whole ledger).
    */
   cashEntries: Map<string, BankCashCandidateEntry[]>;
-  invoices: Array<Invoice & { remainingFils: number }>;
+  invoices: Array<Invoice & { remainingFils: number; openBaseFils: number }>;
   receipts: Receipt[];
-  bills: Array<{ id: string; label: string; date: Date; remainingFils: number }>;
+  bills: Array<{
+    id: string;
+    label: string;
+    date: Date;
+    remainingFils: number;
+    /** Open balance in base-currency fils at the bill's booking rate (settlement.ts). */
+    openBaseFils: number;
+    /** Stored booking rate; null when missing or 0 (a foreign bill with none is not offered). */
+    rate: number | null;
+    currency: string | null;
+  }>;
   /** managed bank account id -> GL account id */
   bankGl: Map<string, string>;
   matchedEntryIds: Set<string>;
+  /** Company base currency; a document or bank account with no currency is in it. */
+  baseCurrency: string;
+  /** managed bank account id -> its currency */
+  bankCurrency: Map<string, string>;
+}
+
+/**
+ * T-419: a document in the bank account's own currency is offered for a line like any other. A
+ * base-currency line against a foreign document needs an explicit document-currency amount and
+ * rate, which a suggestion cannot supply, so it is only ever a flagged suggestion (T-429,
+ * isForeignDocOnBaseLine) and never an auto-match.
+ */
+function sameCurrency(
+  pool: CandidatePool,
+  txn: BankTransaction,
+  docCurrency: string | null | undefined
+): boolean {
+  const base = pool.baseCurrency.toUpperCase();
+  const bank = (
+    (txn.bankStatementAccountId && pool.bankCurrency.get(txn.bankStatementAccountId)) ||
+    base
+  ).toUpperCase();
+  return (docCurrency || base).toUpperCase() === bank;
+}
+
+/**
+ * T-429: a foreign-currency document against a base-currency bank line. A third-currency line
+ * (neither base nor the document's currency) is never offered; the match service refuses it.
+ */
+function isForeignDocOnBaseLine(
+  pool: CandidatePool,
+  txn: BankTransaction,
+  docCurrency: string | null | undefined
+): boolean {
+  const base = pool.baseCurrency.toUpperCase();
+  const bank = (
+    (txn.bankStatementAccountId && pool.bankCurrency.get(txn.bankStatementAccountId)) ||
+    base
+  ).toUpperCase();
+  return bank === base && (docCurrency || base).toUpperCase() !== base;
 }
 
 const OPEN_INVOICE_STATUSES = new Set(["sent", "posted", "partial", "overdue"]);
@@ -250,7 +320,14 @@ async function loadCandidatePool(
     storage.getBankAccountsByCompanyId(companyId),
   ]);
   const bankGl = new Map<string, string>();
-  for (const b of managedBankAccounts) if (b.glAccountId) bankGl.set(b.id, b.glAccountId);
+  const bankCurrency = new Map<string, string>();
+  for (const b of managedBankAccounts) {
+    if (b.glAccountId) bankGl.set(b.id, b.glAccountId);
+    if (b.currency) bankCurrency.set(b.id, b.currency);
+  }
+  const company = await storage.getCompany(companyId);
+  const baseCurrency =
+    (company as { baseCurrency?: string | null } | undefined)?.baseCurrency || "AED";
 
   const glIds = new Set<string>();
   const amounts = new Set<number>();
@@ -273,24 +350,47 @@ async function loadCandidatePool(
 
   // Remaining balance under the one settlement rule (server/reporting/settlement.ts, D5c):
   // payments, issued credit notes and applied customer credits.
+  // The open balance is computed once per invoice (LATERAL) and the base figure derives from it;
+  // only invoices in an open status are read.
   const { rows: openRows } = await pool.query(
-    `SELECT i.id, ${receivableOpenSql("i")}::text AS open FROM invoices i WHERE i.company_id = $1`,
-    [companyId]
+    `SELECT i.id, o.bal::text AS open,
+            ${documentAmountBaseFilsSql("o.bal", "i")}::text AS open_base
+       FROM invoices i
+      CROSS JOIN LATERAL (SELECT ${receivableOpenSql("i")} AS bal) o
+      WHERE i.company_id = $1 AND i.status = ANY($2::text[])
+        AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'`,
+    [companyId, [...OPEN_INVOICE_STATUSES]]
   );
   const open = new Map<string, number>(
-    (openRows as Array<{ id: string; open: string }>).map((r) => [r.id, dbFils(r.open)])
+    (openRows as Array<{ id: string; open: string; open_base: string }>).map((r) => [
+      r.id,
+      dbFils(r.open),
+    ])
+  );
+  const openBase = new Map<string, number>(
+    (openRows as Array<{ id: string; open: string; open_base: string }>).map((r) => [
+      r.id,
+      Number(r.open_base),
+    ])
   );
   const openInvoices = invoices
     .filter((inv) => OPEN_INVOICE_STATUSES.has(inv.status) && inv.invoiceType !== "credit_note")
-    .map((inv) => ({ ...inv, remainingFils: open.get(inv.id) ?? 0 }))
+    .map((inv) => ({
+      ...inv,
+      remainingFils: open.get(inv.id) ?? 0,
+      openBaseFils: openBase.get(inv.id) ?? 0,
+    }))
     .filter((inv) => inv.remainingFils > 0);
 
   let bills: CandidatePool["bills"] = [];
   if (has("bills.recordPayment")) {
     const { rows } = await pool.query(
-      `SELECT id, COALESCE(bill_number, '') AS bill_number, vendor_name, bill_date,
-              ${payableOpenSql("vendor_bills")}::text AS remaining
+      `SELECT vendor_bills.id, COALESCE(bill_number, '') AS bill_number, vendor_name, bill_date,
+              currency, NULLIF(exchange_rate, 0)::float8 AS rate,
+              o.bal::text AS remaining,
+              ${documentAmountBaseFilsSql("o.bal", "vendor_bills")}::text AS remaining_base
          FROM vendor_bills
+        CROSS JOIN LATERAL (SELECT ${payableOpenSql("vendor_bills")} AS bal) o
         WHERE company_id = $1 AND status = ANY($2::text[])`,
       // Only bills a payment can be recorded against (approved / overdue / partial): a bill
       // still pending approval is not a payable yet, and applying it would 409 BILL_NOT_PAYABLE.
@@ -302,7 +402,10 @@ async function loadCandidatePool(
         bill_number: string;
         vendor_name: string;
         bill_date: Date;
+        currency: string | null;
+        rate: number | null;
         remaining: string;
+        remaining_base: string;
       }>
     )
       .map((b) => ({
@@ -310,6 +413,9 @@ async function loadCandidatePool(
         label: `Bill ${b.bill_number} ${b.vendor_name}`.trim(),
         date: new Date(b.bill_date),
         remainingFils: dbFils(b.remaining),
+        openBaseFils: Number(b.remaining_base),
+        rate: b.rate !== null && Number(b.rate) > 0 ? Number(b.rate) : null,
+        currency: b.currency,
       }))
       .filter((b) => b.remainingFils > 0);
   }
@@ -330,6 +436,8 @@ async function loadCandidatePool(
     bills,
     bankGl,
     matchedEntryIds,
+    baseCurrency,
+    bankCurrency,
   };
 }
 
@@ -398,8 +506,16 @@ function matchTransaction(
     for (const inv of pool.invoices) {
       const key = `inv-${inv.id}`;
       if (usedCandidates?.has(key)) continue;
+      const sameCcy = sameCurrency(pool, txn, inv.currency);
+      const foreign = !sameCcy && isForeignDocOnBaseLine(pool, txn, inv.currency);
+      if (!sameCcy && !foreign) continue;
+      // T-429: a foreign document is offered only when its open balance at the booking rate is
+      // exactly the line (no 1%/5% tolerance: the match service demands the exact figure).
+      if (foreign && inv.openBaseFils !== bankFils) continue;
+      // No stored booking rate (null or 0): the base figure would silently use rate 1.
+      if (foreign && !(Number(inv.exchangeRate) > 0)) continue;
       const invDesc = `Invoice ${inv.number} ${inv.customerName || ""}`.trim();
-      const remaining = inv.remainingFils / 100;
+      const remaining = (foreign ? inv.openBaseFils : inv.remainingFils) / 100;
       const { score, reasons } = calculateConfidence(
         bankAmount,
         remaining,
@@ -418,6 +534,15 @@ function matchTransaction(
           matchedDescription: invDesc,
           matchedAmount: remaining,
           matchedDate: iso(inv.date),
+          ...(foreign
+            ? {
+                foreignDocument: true,
+                requiresRate: true,
+                documentCurrency: (inv.currency || "").toUpperCase(),
+                documentOpenAmount: inv.remainingFils / 100,
+                documentBookingRate: Number(inv.exchangeRate),
+              }
+            : {}),
         });
       }
     }
@@ -428,7 +553,12 @@ function matchTransaction(
     for (const bill of pool.bills) {
       const key = `bill-${bill.id}`;
       if (usedCandidates?.has(key)) continue;
-      const remaining = bill.remainingFils / 100;
+      const sameCcy = sameCurrency(pool, txn, bill.currency);
+      const foreign = !sameCcy && isForeignDocOnBaseLine(pool, txn, bill.currency);
+      if (!sameCcy && !foreign) continue;
+      if (foreign && bill.openBaseFils !== bankFils) continue;
+      if (foreign && bill.rate === null) continue;
+      const remaining = (foreign ? bill.openBaseFils : bill.remainingFils) / 100;
       const { score, reasons } = calculateConfidence(
         bankAmount,
         remaining,
@@ -447,6 +577,15 @@ function matchTransaction(
           matchedDescription: bill.label,
           matchedAmount: remaining,
           matchedDate: bill.date.toISOString(),
+          ...(foreign
+            ? {
+                foreignDocument: true,
+                requiresRate: true,
+                documentCurrency: (bill.currency || "").toUpperCase(),
+                documentOpenAmount: bill.remainingFils / 100,
+                documentBookingRate: bill.rate ?? undefined,
+              }
+            : {}),
         });
       }
     }
@@ -459,6 +598,7 @@ function matchTransaction(
       if (pool.matchedEntryIds.has(receipt.journalEntryId)) continue;
       if (bankGlId && receipt.paymentAccountId && receipt.paymentAccountId !== bankGlId) continue;
       if (!receipt.amount || receipt.amount <= 0) continue;
+      if (!sameCurrency(pool, txn, receipt.currency)) continue;
       const rcptDate = receipt.date ? new Date(receipt.date) : new Date(receipt.createdAt);
       const rcptDesc = `${receipt.merchant || ""} ${receipt.category || ""}`.trim();
       const receiptGross = receipt.amount + (receipt.vatAmount || 0);
@@ -485,7 +625,12 @@ function matchTransaction(
     }
   }
 
-  candidates.sort((a, b) => b.confidence - a.confidence);
+  // A flagged foreign document is never ahead of an applicable candidate, whatever its score, so
+  // it cannot take the single scan slot (limit 1) or the top of the dialog list.
+  candidates.sort(
+    (a, b) =>
+      Number(!!a.foreignDocument) - Number(!!b.foreignDocument) || b.confidence - a.confidence
+  );
   return candidates.slice(0, limit);
 }
 
@@ -538,9 +683,12 @@ export async function autoReconcileTransactions(companyId: string): Promise<Auto
 
   return {
     matches,
-    autoMatchedCount: matches.filter((m) => m.confidence >= AUTO_MATCH_THRESHOLD).length,
+    // T-429: a flagged foreign-document suggestion is never an auto-match, whatever its score.
+    autoMatchedCount: matches.filter(
+      (m) => m.confidence >= AUTO_MATCH_THRESHOLD && !m.foreignDocument
+    ).length,
     manualReviewCount: matches.filter(
-      (m) => m.confidence < AUTO_MATCH_THRESHOLD && m.confidence > 0
+      (m) => m.confidence > 0 && (m.confidence < AUTO_MATCH_THRESHOLD || m.foreignDocument)
     ).length,
     totalUnreconciled: unreconciledTxns.length,
   };

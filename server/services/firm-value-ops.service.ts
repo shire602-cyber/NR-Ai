@@ -3,6 +3,9 @@ import { and, count, desc, eq, gte, inArray, lt, lte, max, sql } from "drizzle-o
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
+import { NR_FIRM_ID } from "./firm/scope";
+import { normaliseMrrFils } from "./firm/mrr";
+import { loadFirmMrrEngagements, type FirmMrrEngagementRow } from "./firm/mrr-population";
 import { computeVat201, inputVatFils, outputVatFils } from "../tax/vat-engine";
 import { fromFils, toFils } from "../../shared/money";
 import { DomainError } from "../errors";
@@ -25,7 +28,6 @@ import {
   complianceTasks,
   documentRequirements,
   documents,
-  engagements,
   invoices,
   receipts,
   serviceInvoices,
@@ -473,7 +475,9 @@ function clientHealthSignals(client: ValueOpsClient): string[] {
 
 export async function buildFirmValueOps(
   companyIds: string[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  // Value ops is NR-only; the service-invoice sums are limited to this firm's own invoices.
+  firmId: string = NR_FIRM_ID
 ): Promise<ValueOpsDashboard> {
   if (companyIds.length === 0) {
     return {
@@ -498,7 +502,6 @@ export async function buildFirmValueOps(
 
   const ninetyDaysAgo = new Date(now.getTime() - 90 * 86_400_000);
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000);
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
   const companyRows = (await db
     .select({
@@ -726,26 +729,33 @@ export async function buildFirmValueOps(
 
   const trialMap = await ledgerBalanceCheckByCompany(companyIds);
 
-  type EngagementRow = { companyId: string; monthlyFee: number | null };
-  const engagementRows = (await db
-    .select({
-      companyId: engagements.companyId,
-      monthlyFee: sql<number | null>`max(${engagements.monthlyFee})`,
-    })
-    .from(engagements)
-    .where(and(inArray(engagements.companyId, companyIds), eq(engagements.status, "active")))
-    .groupBy(engagements.companyId)) as EngagementRow[];
-  const engagementMap = new Map(engagementRows.map((r) => [r.companyId, r]));
+  // Per-company monthly fee is the cycle-normalised MRR (T-394, services/firm/mrr.ts) over all of
+  // the company's active engagements.
+  // One population for every MRR figure (T-442, services/firm/mrr-population.ts): this firm's own
+  // active engagements on non-deleted companies of any type.
+  const engagementFeeRows = await loadFirmMrrEngagements(firmId, companyIds);
+  const engagementRowsByCompany = new Map<string, FirmMrrEngagementRow[]>();
+  for (const r of engagementFeeRows) {
+    const list = engagementRowsByCompany.get(r.companyId);
+    if (list) list.push(r);
+    else engagementRowsByCompany.set(r.companyId, [r]);
+  }
+  // Per-company fee: every active engagement normalised together, rounded half-up once (T-431).
+  // A company is "priced" only when the normalised fee is above zero, so a fee on an unknown or
+  // one-off cycle stays unpriced, exactly as in totalMRR.
+  const engagementMap = new Map<string, { monthlyFee: number }>();
+  for (const [companyId, rows] of engagementRowsByCompany) {
+    engagementMap.set(companyId, { monthlyFee: normaliseMrrFils(rows) / 100 });
+  }
 
-  type ServiceArRow = { companyId: string; openAr: string | null; paidThisMonth: string | null };
+  type ServiceArRow = { companyId: string; openAr: string | null };
   const serviceArRows = (await db
     .select({
       companyId: serviceInvoices.companyId,
       openAr: sql<string>`sum(case when ${serviceInvoices.status} in ('sent', 'overdue') then ${serviceInvoices.total} - coalesce(${serviceInvoices.paidAmount}, 0) else 0 end)`,
-      paidThisMonth: sql<string>`sum(case when ${serviceInvoices.status} = 'paid' and ${serviceInvoices.paidAt} >= ${monthStart} then ${serviceInvoices.total} else 0 end)`,
     })
     .from(serviceInvoices)
-    .where(inArray(serviceInvoices.companyId, companyIds))
+    .where(and(inArray(serviceInvoices.companyId, companyIds), eq(serviceInvoices.firmId, firmId)))
     .groupBy(serviceInvoices.companyId)) as ServiceArRow[];
   const serviceArMap = new Map(serviceArRows.map((r) => [r.companyId, r]));
 
@@ -761,6 +771,7 @@ export async function buildFirmValueOps(
     .groupBy(clientCommunications.companyId)) as CommAggRow[];
   const commMap = new Map(commRows.map((r) => [r.companyId, r]));
 
+  const projectedNraMonthlyRevenue = normaliseMrrFils(engagementFeeRows) / 100;
   const clients: ValueOpsClient[] = companyRows.map((company) => {
     const invoice = invoiceMap.get(company.id);
     const receipt = receiptMap.get(company.id);
@@ -1173,7 +1184,12 @@ export async function buildFirmValueOps(
         (sumCount, c) => sumCount + c.workload.whatsappQueueItems,
         0
       ),
-      projectedNraMonthlyRevenue: clients.reduce((sumAed, c) => sumAed + c.money.nraMonthlyFee, 0),
+      // Normalised over the firm's own active engagements on non-deleted companies of any type
+      // (the shared population, services/firm/mrr-population.ts) and rounded half-up ONCE on the
+      // total. It therefore equals /api/firm/analytics/revenue totalMRR exactly (T-394/T-431/
+      // T-442), including linked customer-type organisations that the clients list omits; it is
+      // not a sum of the per-client rounded figures.
+      projectedNraMonthlyRevenue,
       nraServiceAr: clients.reduce((sumAed, c) => sumAed + c.money.nraServiceAr, 0),
       migrationBlockers: clients.filter((c) => c.scores.migrationReadiness < 75).length,
     },

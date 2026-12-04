@@ -9,7 +9,7 @@ import { createAndEmitNotification } from "../services/socket.service";
 import { strictBody } from "../http/strict-body";
 import { requirePermission } from "../middleware/companyRolePolicy";
 import { requireReportCompanyScope } from "../reporting/http";
-import { isCapabilityLive } from "../../shared/capabilities";
+import { googleSheetsDeliveryAvailable } from "../integrations/googleSheetsGate";
 import { activeProviderName } from "../outbox";
 import {
   buildReportDeliveryHandoffReview,
@@ -302,11 +302,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       }
 
       const body = reportDeliverySettingsSchema.parse(req.body);
-      if (
-        body.channel &&
-        mentionsGoogleSheets(body.channel) &&
-        !isCapabilityLive("google_sheets")
-      ) {
+      if (body.channel && mentionsGoogleSheets(body.channel) && !googleSheetsDeliveryAvailable()) {
         return res.status(422).json({
           code: "GOOGLE_SHEETS_NOT_CONFIGURED",
           message:
@@ -508,7 +504,7 @@ export function registerReportDeliveryRoutes(app: Express) {
       const provider = activeProviderName();
       res.json({
         email: { available: !!provider, provider: provider ?? null },
-        googleSheets: { available: isCapabilityLive("google_sheets") },
+        googleSheets: { available: googleSheetsDeliveryAvailable() },
       });
     })
   );

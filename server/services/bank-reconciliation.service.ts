@@ -22,9 +22,10 @@
  * bank_transaction_matches with an idempotency key. Journals are written only via server/ledger.
  */
 import { journalLine, journalMemo } from "@shared/journal-memo";
+import Decimal from "decimal.js";
 import { randomUUID } from "node:crypto";
 import type { Request } from "express";
-import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { DomainError } from "../errors";
 import { storage } from "../storage";
@@ -44,6 +45,7 @@ import { createLogger } from "../config/logger";
 import { hasFirstActionEvent, recordFirstActionSafe } from "./growth/activation-ledger";
 import { ACCOUNT_CODES } from "../constants";
 import { fromFils, mulRate, toFils } from "../../shared/money";
+import { baseAmountHalfUp } from "./invoice-lifecycle";
 import {
   accounts as accountsTable,
   companies,
@@ -51,6 +53,8 @@ import {
   bankImportBatches,
   bankTransactionMatches,
   bankTransactions,
+  billPayments,
+  vendorBills,
   invoicePayments,
   invoices,
   journalEntries,
@@ -63,12 +67,13 @@ import {
   type BankTransactionMatch,
   type ReconciliationRule,
 } from "../../shared/schema";
-import type { VatTreatment } from "../../shared/validators/banking";
+import { type VatTreatment } from "../../shared/validators/banking";
+import { compileRule, type CompiledRule } from "../../shared/validators/safe-regex";
 import type {
   ReverseInvoicePaymentInput,
   ReverseInvoicePaymentService,
 } from "./invoice-payment.service";
-import { receivableOpenSql } from "../reporting/settlement";
+import { PAYMENT_REVERSAL_METHOD, receivableOpenSql } from "../reporting/settlement";
 
 const log = createLogger("bank-reconciliation");
 
@@ -372,10 +377,16 @@ export async function getMatches(
 
 export type MatchTarget =
   | { kind: "invoice"; id: string; amountFils?: number; exchangeRate?: number }
-  | { kind: "bill"; id: string; amountFils?: number }
+  | { kind: "bill"; id: string; amountFils?: number; exchangeRate?: number }
   | { kind: "journal"; id: string }
   | { kind: "receipt"; id: string }
-  | { kind: "transfer"; id: string; counterpartTransactionId?: string }
+  | {
+      kind: "transfer";
+      id: string;
+      counterpartTransactionId?: string;
+      /** T-375: the amount in the OTHER bank account's currency (fils); cross-currency only. */
+      otherAmountFils?: number;
+    }
   | {
       kind: "split";
       allocations: Array<{ type: "invoice" | "bill"; id: string; amountFils: number }>;
@@ -397,6 +408,13 @@ export interface CreateEntryOptions {
   costCenterId?: string | null;
   postingMode?: "posted" | "draft";
 }
+
+/**
+ * T-375 (interim, chief call): the largest gap, as a percentage of this side's base value, allowed
+ * between the two legs of a cross-currency transfer before it is refused. Bounds the rate implied
+ * by a user-supplied counterpart amount so a typo cannot book a large realised FX gain or loss.
+ */
+const TRANSFER_MAX_RATE_DEVIATION_PCT = 5;
 
 export interface ApplyMatchInput {
   companyId: string;
@@ -433,7 +451,13 @@ async function assertCashSideEntry(
   bankGlAccountId: string,
   absFils: number,
   inflow: boolean,
-  what: "journal" | "receipt"
+  what: "journal" | "receipt",
+  /**
+   * T-375: the bank's own currency and the company base. On a foreign-currency bank the statement
+   * amount is in the bank currency, so the entry's FOREIGN amounts on that GL account (tagged with
+   * the bank currency) must net to it; the base net is the converted value and cannot be compared.
+   */
+  currencies?: { bankCurrency: string; baseCurrency: string }
 ): Promise<void> {
   const [entry] = await db
     .select()
@@ -449,16 +473,46 @@ async function assertCashSideEntry(
     );
   if (entry.reversedByEntryId || entry.entryKind === "reversal")
     throw new DomainError("JOURNAL_REVERSED", 422, undefined, "The entry has been reversed");
-  const lines: Array<{ accountId: string; debit: number; credit: number }> = await db
+  const lines: Array<{
+    accountId: string;
+    debit: number;
+    credit: number;
+    foreignCurrency: string | null;
+    foreignDebit: number | null;
+    foreignCredit: number | null;
+  }> = await db
     .select({
       accountId: journalLines.accountId,
       debit: journalLines.debit,
       credit: journalLines.credit,
+      foreignCurrency: journalLines.foreignCurrency,
+      foreignDebit: journalLines.foreignDebit,
+      foreignCredit: journalLines.foreignCredit,
     })
     .from(journalLines)
     .where(eq(journalLines.entryId, entryId));
   const onBank = lines.filter((l) => l.accountId === bankGlAccountId);
-  const net = onBank.reduce((s, l) => s + dbFils(l.debit) - dbFils(l.credit), 0);
+  const foreignBank =
+    !!currencies && currencies.bankCurrency.toUpperCase() !== currencies.baseCurrency.toUpperCase();
+  // Foreign bank: only lines tagged with the bank's currency count, in that currency. A non-zero
+  // line without that tag cannot be valued in the bank currency (mirrors the statement
+  // reconciliation check), so the entry is refused.
+  const untagged =
+    foreignBank &&
+    onBank.some(
+      (l) =>
+        (dbFils(l.debit) !== 0 || dbFils(l.credit) !== 0) &&
+        (l.foreignCurrency || "").toUpperCase() !== currencies.bankCurrency.toUpperCase()
+    );
+  const net = untagged
+    ? 0 // never equals the (non-zero) expected net
+    : foreignBank
+      ? onBank
+          .filter(
+            (l) => (l.foreignCurrency || "").toUpperCase() === currencies.bankCurrency.toUpperCase()
+          )
+          .reduce((s, l) => s + dbFils(l.foreignDebit) - dbFils(l.foreignCredit), 0)
+      : onBank.reduce((s, l) => s + dbFils(l.debit) - dbFils(l.credit), 0);
   const expected = inflow ? absFils : -absFils;
   if (net !== expected) {
     throw new DomainError(
@@ -517,6 +571,7 @@ type RecordBillPayment = (input: {
   amountFils: number;
   date: string;
   paymentAccountId: string;
+  exchangeRate?: string;
   reference?: string | null;
   notes?: string | null;
   method?: string;
@@ -530,6 +585,7 @@ type ReverseBillPayment = (input: {
   actorId: string;
   reason: string;
   tx?: LedgerTx;
+  allowBankMatched?: boolean;
 }) => Promise<unknown>;
 
 async function recordInvoicePaymentFor(
@@ -567,7 +623,8 @@ async function recordBillPaymentFor(
   bank: ResolvedBank,
   billId: string,
   amountFils: number,
-  actorId: string
+  actorId: string,
+  exchangeRate?: string
 ): Promise<{ paymentId: string | null; journalEntryId: string | null }> {
   const record = resolve<RecordBillPayment>("bills.recordPayment");
   try {
@@ -578,6 +635,7 @@ async function recordBillPaymentFor(
       amountFils,
       date: isoDate(txn.transactionDate),
       paymentAccountId: bank.glAccountId,
+      ...(exchangeRate ? { exchangeRate } : {}),
       reference: txn.reference,
       notes: `Reconciled from bank statement: ${txn.description}`.slice(0, 500),
       method: "bank_reconciliation",
@@ -632,6 +690,7 @@ async function reverseBillPayment(
     actorId,
     reason,
     tx,
+    allowBankMatched: true, // T-437: this is the unmatch / rollback seam itself
   });
 }
 
@@ -698,6 +757,8 @@ export async function buildEntryLines(
 
   // Bank side (base currency; foreign amounts kept for a foreign-currency account).
   let bankBase = absForeign;
+  // Rate used to convert the bank leg; also converts the fee (bank-currency fils) below.
+  let bankRateText: string | null = null;
   const bankLine: PostJournalLineInput = {
     accountId: bank.glAccountId,
     description: desc,
@@ -722,6 +783,7 @@ export async function buildEntryLines(
       tx ? { tx } : undefined
     );
     bankBase = mulRate(absForeign, r.rateText);
+    bankRateText = r.rateText;
     bankLine.foreignCurrency = bank.currency;
     bankLine.exchangeRate = r.rateText;
     if (inflow) bankLine.foreignDebit = fromFils(absForeign);
@@ -731,7 +793,17 @@ export async function buildEntryLines(
   else bankLine.creditFils = bankBase;
 
   const lines: PostJournalLineInput[] = [bankLine];
-  const fee = opts.bankFeeFils ?? 0;
+  // T-373: on a foreign-currency bank line the fee is entered in the bank (line) currency, so it
+  // is converted with the same rate as the bank leg; `fee` below is always base-currency fils.
+  const feeInLineCurrency = opts.bankFeeFils ?? 0;
+  if (bankRateText !== null && !inflow && feeInLineCurrency >= absForeign)
+    throw new DomainError(
+      "BANK_FEE_TOO_LARGE",
+      422,
+      undefined,
+      "The bank fee must be less than the amount"
+    );
+  const fee = bankRateText !== null ? mulRate(feeInLineCurrency, bankRateText) : feeInLineCurrency;
   if (fee > 0) {
     const feeAccountId = opts.bankFeeAccountId ?? (await accountIdByCode(companyId, "5110", tx));
     if (!feeAccountId)
@@ -889,6 +961,112 @@ async function assertMatchable(txn: BankTransaction): Promise<void> {
 }
 
 /**
+ * T-374: a bank line is in the bank account's currency, and the statement amount is what the
+ * payment/receipt is recorded for. Following the cashLegFor contract (server/services/fx/
+ * bank-currency.ts): a base-currency bank takes the base amount and a bank in the document's own
+ * currency takes it as-is; a THIRD currency (e.g. a EUR line against a USD invoice) cannot be
+ * recorded from the statement amount alone, so it is refused before anything is posted.
+ */
+function assertBankCurrencyMatchesDocument(
+  bank: ResolvedBank,
+  docCurrency: string | null | undefined,
+  documentType: string
+): void {
+  const base = (bank.baseCurrency || "AED").toUpperCase();
+  const bankCur = (bank.currency || base).toUpperCase();
+  const doc = (docCurrency || base).toUpperCase();
+  if (bankCur === base || bankCur === doc) return;
+  throw new DomainError(
+    "BANK_MATCH_CURRENCY_MISMATCH",
+    409,
+    { bankCurrency: bankCur, documentCurrency: doc, documentType },
+    `This ${bankCur} bank line cannot be matched to a ${doc} ${documentType}. Match it to a ` +
+      `${bankCur} or ${base} document, or use a ${doc} or ${base} bank account.`
+  );
+}
+
+/**
+ * T-419: a base-currency bank line matched to a foreign-currency document. The line carries the
+ * BASE amount, but invoices.recordPayment / bills.recordPayment take a DOCUMENT-currency amount, so
+ * defaulting the amount to the line (USD invoice, AED 1,050.00 line -> "USD 1,050") books the wrong
+ * money. The caller must state the document-currency amount; amount x rate must equal the line
+ * (exactly, no tolerance).
+ * Returns the rate that will be used for posting. Runs before anything is claimed or posted.
+ */
+async function assertForeignAmountMatchesLine(
+  companyId: string,
+  bank: ResolvedBank,
+  txn: BankTransaction,
+  docCurrency: string,
+  documentType: string,
+  amountFils: number | undefined,
+  explicitRate: number | undefined,
+  fallbackRate: unknown,
+  absFils: number
+): Promise<string> {
+  if (amountFils === undefined) {
+    throw new DomainError(
+      "BANK_MATCH_AMOUNT_REQUIRED",
+      422,
+      { bankCurrency: bank.currency, documentCurrency: docCurrency, documentType },
+      `This ${bank.baseCurrency} bank line is matched to a ${docCurrency} ${documentType}: record the ` +
+        `payment on the ${documentType} with its exchange rate, then match this bank line to that payment.`
+    );
+  }
+  let rateText: string | null = explicitRate !== undefined ? String(explicitRate) : null;
+  if (!rateText) {
+    if (!has("fx.getRate")) throw new DomainError("FX_UNAVAILABLE", 503);
+    const getRate =
+      resolve<
+        (
+          c: string,
+          f: string,
+          t: string,
+          d: string
+        ) => Promise<{ rate: number; rateText: string; stale?: boolean }>
+      >("fx.getRate");
+    try {
+      const r = await getRate(
+        companyId,
+        docCurrency,
+        bank.baseCurrency,
+        isoDate(txn.transactionDate)
+      );
+      if (!r.stale) rateText = r.rateText;
+    } catch {
+      rateText = null;
+    }
+  }
+  if (!rateText && fallbackRate !== null && fallbackRate !== undefined && Number(fallbackRate) > 0)
+    rateText = String(fallbackRate);
+  if (!rateText) throw new DomainError("FX_UNAVAILABLE", 422);
+  const baseFils = postedCashFils(documentType, amountFils, rateText);
+  if (baseFils !== absFils) {
+    throw new DomainError(
+      "BANK_MATCH_AMOUNT_MISMATCH",
+      409,
+      { documentFils: amountFils, rate: rateText, expectedBaseFils: baseFils, bankFils: absFils },
+      `${docCurrency} amount x rate does not equal the ${bank.baseCurrency} bank line. Check the ` +
+        `amount and the exchange rate.`
+    );
+  }
+  return rateText;
+}
+
+/**
+ * The base-currency cash leg exactly as the posting path will compute it, so the guard proves the
+ * posted figure: invoices post the exact decimal half-up product (T-472, storage/sales.ts via
+ * invoice-lifecycle buildPaymentJournalLines); bills post the same half-up mulRate (cashLegFor).
+ * There is no tolerance: a 1-fils difference would leave the bank GL leg off the bank line.
+ */
+function postedCashFils(documentType: string, amountFils: number, rateText: string): number {
+  if (documentType === "invoice") {
+    return toFils(baseAmountHalfUp(Number(fromFils(amountFils)), Number(rateText)));
+  }
+  return mulRate(amountFils, rateText);
+}
+
+/**
  * Apply one match to a bank line. Returns status "replayed" (and changes nothing) when the line
  * is already matched to the same target or the idempotency key was used before.
  */
@@ -967,6 +1145,10 @@ async function isOpeningBalanceTarget(
   return false;
 }
 
+function exceedsBank(): DomainError {
+  return new DomainError("ALLOCATION_EXCEEDS_BANK", 422, undefined, "Amount exceeds the bank line");
+}
+
 async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult> {
   const { companyId, transactionId, actorId, target } = input;
   if (input.idempotencyKey) {
@@ -1041,14 +1223,39 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         "Allocations must add up exactly to the bank amount"
       );
     }
-    if (target.kind !== "split" && total > absFils) {
-      throw new DomainError(
-        "ALLOCATION_EXCEEDS_BANK",
-        422,
-        undefined,
-        "Amount exceeds the bank line"
+    const baseBank =
+      (bank.currency || bank.baseCurrency).toUpperCase() === bank.baseCurrency.toUpperCase();
+    const isForeignDoc = (cur: string | null | undefined) =>
+      baseBank && (cur || bank.baseCurrency).toUpperCase() !== bank.baseCurrency.toUpperCase();
+    const postingRates = new Map<string, string>();
+    /** Foreign doc vs base bank (T-419): the amount is in document currency, so no numeric compare. */
+    const checkForeign = async (
+      a: { id: string; amountFils: number },
+      cur: string,
+      type: string,
+      fallbackRate: unknown
+    ) => {
+      if (target.kind === "split")
+        throw new DomainError(
+          "BANK_MATCH_SPLIT_FOREIGN",
+          422,
+          { documentCurrency: cur.toUpperCase(), documentType: type },
+          `A split cannot include a ${cur.toUpperCase()} ${type} on a ${bank.baseCurrency} bank line. ` +
+            "Record the payment on that document with its exchange rate, then match this bank line to that payment."
+        );
+      const rate = await assertForeignAmountMatchesLine(
+        companyId,
+        bank,
+        txn,
+        cur.toUpperCase(),
+        type,
+        target.amountFils,
+        target.kind === "bill" || target.kind === "invoice" ? target.exchangeRate : undefined,
+        fallbackRate,
+        absFils
       );
-    }
+      postingRates.set(a.id, rate);
+    };
     const ids = new Set<string>();
     for (const a of allocs) {
       if (ids.has(a.id)) throw new DomainError("DUPLICATE_ALLOCATION", 422);
@@ -1063,6 +1270,10 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
           );
         const inv = await storage.getInvoice(a.id, companyId);
         if (!inv) throw notFound("INVOICE_NOT_FOUND", "Invoice not found");
+        assertBankCurrencyMatchesDocument(bank, inv.currency, "invoice");
+        if (isForeignDoc(inv.currency))
+          await checkForeign(a, inv.currency as string, "invoice", inv.exchangeRate);
+        else if (target.kind !== "split" && total > absFils) throw exceedsBank();
       } else {
         if (inflow)
           throw new DomainError(
@@ -1072,13 +1283,16 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
             "A bill can only match money paid out"
           );
         const { rows } = await pool.query(
-          `SELECT id FROM vendor_bills WHERE id = $1 AND company_id = $2`,
+          `SELECT id, currency FROM vendor_bills WHERE id = $1 AND company_id = $2`,
           [a.id, companyId]
         );
         if (!rows[0]) throw notFound("BILL_NOT_FOUND", "Bill not found");
+        assertBankCurrencyMatchesDocument(bank, rows[0].currency, "bill");
+        if (isForeignDoc(rows[0].currency)) await checkForeign(a, rows[0].currency, "bill", null);
+        else if (target.kind !== "split" && total > absFils) throw exceedsBank();
       }
     }
-    return applyPaymentAllocations(input, txn, bank, allocs, groupId, idem);
+    return applyPaymentAllocations(input, txn, bank, allocs, groupId, idem, postingRates);
   }
 
   let plan: PlannedAllocation[] = [];
@@ -1086,7 +1300,10 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
   let counterpart: BankTransaction | null = null;
 
   if (target.kind === "journal") {
-    await assertCashSideEntry(companyId, target.id, bank.glAccountId, absFils, inflow, "journal");
+    await assertCashSideEntry(companyId, target.id, bank.glAccountId, absFils, inflow, "journal", {
+      bankCurrency: bank.currency,
+      baseCurrency: bank.baseCurrency,
+    });
     plan = [
       {
         targetType: "journal",
@@ -1116,13 +1333,15 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         undefined,
         "Post the receipt before matching it"
       );
+    assertBankCurrencyMatchesDocument(bank, receipt.currency, "receipt");
     await assertCashSideEntry(
       companyId,
       receipt.journalEntryId,
       bank.glAccountId,
       absFils,
       inflow,
-      "receipt"
+      "receipt",
+      { bankCurrency: bank.currency, baseCurrency: bank.baseCurrency }
     );
     plan = [
       {
@@ -1159,18 +1378,18 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         undefined,
         "Both bank accounts use the same GL account"
       );
-    if ((other.currency || bank.baseCurrency) !== bank.currency)
-      throw new DomainError(
-        "TRANSFER_CURRENCY_MISMATCH",
-        422,
-        undefined,
-        "Transfers must be in one currency"
-      );
+    // T-375: transfers between accounts of different currencies are allowed; each foreign side
+    // posts at its own rate and any base difference goes to realised FX gain/loss.
+    const baseCur = bank.baseCurrency.toUpperCase();
+    const thisCur = (bank.currency || baseCur).toUpperCase();
+    const otherCur = (other.currency || baseCur).toUpperCase();
     if (target.counterpartTransactionId) {
       counterpart = await loadTxn(companyId, target.counterpartTransactionId);
       if (counterpart.bankStatementAccountId !== other.id)
         throw new DomainError("COUNTERPART_ACCOUNT_MISMATCH", 422);
-      if (dbFils(counterpart.amount) !== -dbFils(txn.amount))
+      const cpFils = dbFils(counterpart.amount);
+      const sameCur = thisCur === otherCur;
+      if (sameCur ? cpFils !== -dbFils(txn.amount) : cpFils === 0 || cpFils > 0 !== !inflow)
         throw new DomainError(
           "COUNTERPART_AMOUNT_MISMATCH",
           422,
@@ -1180,13 +1399,130 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
       if (counterpart.isReconciled) throw new DomainError("COUNTERPART_ALREADY_RECONCILED", 409);
       await assertPeriodNotLocked(companyId, counterpart.transactionDate);
     }
+    // T-375: across currencies the other side's amount is never made up from the book rate: it
+    // comes from the counterpart statement line or an explicit otherAmount.
+    if (
+      thisCur !== otherCur &&
+      !counterpart &&
+      !(target.otherAmountFils !== undefined && target.otherAmountFils > 0)
+    )
+      throw new DomainError(
+        "TRANSFER_COUNTERPART_REQUIRED",
+        422,
+        { bankCurrency: thisCur, otherCurrency: otherCur },
+        "A transfer between accounts of different currencies needs the counterpart statement line or the amount in the other account's currency"
+      );
+    if (
+      counterpart &&
+      thisCur !== otherCur &&
+      target.otherAmountFils !== undefined &&
+      target.otherAmountFils !== Math.abs(dbFils(counterpart.amount))
+    )
+      throw new DomainError(
+        "COUNTERPART_AMOUNT_MISMATCH",
+        422,
+        undefined,
+        "The amount in the other currency does not equal the counterpart line"
+      );
     const otherGl = other.glAccountId;
     const cp = counterpart;
     ledgerWork = async (tx) => {
+      // T-375: each side is measured in its own bank currency and converted at that currency's
+      // rate on the line date (fx.getRate, tenant-scoped); a base-currency side needs no rate.
+      const date = isoDate(txn.transactionDate);
+      // The counterpart side is converted at the counterpart line's own date (statements can post
+      // the two legs on different days); without a counterpart it uses this line's date.
+      const otherDate = cp ? isoDate(cp.transactionDate) : date;
+      const rateFor = async (cur: string, on: string): Promise<string | null> => {
+        if (cur === baseCur) return null;
+        if (!has("fx.getRate")) throw new DomainError("FX_UNAVAILABLE", 503);
+        const getRate =
+          resolve<
+            (
+              c: string,
+              f: string,
+              t: string,
+              d: string,
+              o?: { tx?: LedgerTx }
+            ) => Promise<{ rate: number; rateText: string }>
+          >("fx.getRate");
+        return (await getRate(companyId, cur, baseCur, on, { tx })).rateText;
+      };
+      const thisRate = await rateFor(thisCur, date);
+      // One currency: both legs use the same rate (a per-date rate would book a spurious FX
+      // line). Only a cross-currency counterpart is converted at its own date.
+      const otherRate = thisCur === otherCur ? thisRate : await rateFor(otherCur, otherDate);
+      const thisBase = thisRate ? mulRate(absFils, thisRate) : absFils;
+      // The other side's amount in ITS currency: the counterpart statement line, an explicit
+      // otherAmount, or (one currency) the same amount. Cross-currency never derives it.
+      const otherFils = cp
+        ? Math.abs(dbFils(cp.amount))
+        : thisCur === otherCur
+          ? absFils
+          : (target.otherAmountFils as number);
+      const otherBase = otherRate ? mulRate(otherFils, otherRate) : otherFils;
+      if (thisCur !== otherCur) {
+        const diff = Math.abs(otherBase - thisBase);
+        if (diff * 100 > thisBase * TRANSFER_MAX_RATE_DEVIATION_PCT) {
+          throw new DomainError(
+            "COUNTERPART_AMOUNT_MISMATCH",
+            422,
+            {
+              impliedRate: new Decimal(thisBase).div(otherFils).toFixed(6),
+              bookRate: otherRate ?? "1",
+              thisBaseFils: thisBase,
+              otherBaseFils: otherBase,
+            },
+            "The counterpart amount implies an exchange rate too far from the book rate"
+          );
+        }
+      }
+      const memoDesc = txn.description.slice(0, 500);
+      const sideLine = (
+        accountId: string,
+        debit: boolean,
+        fils: number,
+        baseFils: number,
+        cur: string,
+        rate: string | null
+      ): PostJournalLineInput => ({
+        accountId,
+        description: memoDesc,
+        ...(debit ? { debitFils: baseFils } : { creditFils: baseFils }),
+        ...(rate
+          ? {
+              foreignCurrency: cur,
+              exchangeRate: rate,
+              ...(debit ? { foreignDebit: fromFils(fils) } : { foreignCredit: fromFils(fils) }),
+            }
+          : {}),
+      });
+      const lines: PostJournalLineInput[] = [
+        sideLine(bank.glAccountId, inflow, absFils, thisBase, thisCur, thisRate),
+        sideLine(otherGl, !inflow, otherFils, otherBase, otherCur, otherRate),
+      ];
+      // Money in (debits) vs money out (credits) in base: the difference is realised FX.
+      const debitBase = inflow ? thisBase : otherBase;
+      const creditBase = inflow ? otherBase : thisBase;
+      const fxDiff = debitBase - creditBase;
+      if (fxDiff !== 0) {
+        const isGain = fxDiff > 0;
+        const fxAccountId = await accountIdByCode(
+          companyId,
+          isGain ? ACCOUNT_CODES.FX_GAIN : ACCOUNT_CODES.FX_LOSS,
+          tx
+        );
+        if (!fxAccountId) throw new DomainError("FX_ACCOUNT_MISSING", 422);
+        lines.push(
+          isGain
+            ? { accountId: fxAccountId, creditFils: fxDiff, ...journalLine("fxDifference") }
+            : { accountId: fxAccountId, debitFils: -fxDiff, ...journalLine("fxDifference") }
+        );
+      }
       const entry = await postJournal(
         {
           companyId,
-          date: isoDate(txn.transactionDate),
+          date,
           ...journalMemo(inflow ? "transferFrom" : "transferTo", {
             account: other.nameEn,
             description: txn.description,
@@ -1195,30 +1531,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
           sourceId: txn.id,
           idempotencyKey: `bankmatch:${groupId}`,
           status: "posted",
-          lines: [
-            inflow
-              ? {
-                  accountId: bank.glAccountId,
-                  debitFils: absFils,
-                  description: txn.description.slice(0, 500),
-                }
-              : {
-                  accountId: bank.glAccountId,
-                  creditFils: absFils,
-                  description: txn.description.slice(0, 500),
-                },
-            inflow
-              ? {
-                  accountId: otherGl,
-                  creditFils: absFils,
-                  description: txn.description.slice(0, 500),
-                }
-              : {
-                  accountId: otherGl,
-                  debitFils: absFils,
-                  description: txn.description.slice(0, 500),
-                },
-          ],
+          lines,
         },
         { actorId, tx, audit: true }
       );
@@ -1253,7 +1566,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
           matchGroupId: groupId,
           targetType: "transfer",
           targetId: txn.bankStatementAccountId,
-          amount: Number(fromFils(absFils)),
+          amount: Number(fromFils(otherFils)),
           journalEntryId: entry.entry.id,
           accountId: bank.glAccountId,
           createdJournal: false,
@@ -1389,6 +1702,98 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
   };
 }
 
+/**
+ * T-440: inside the match-insert transaction, lock the bills, invoices and payment rows this match
+ * is about to claim and refuse (409 PAYMENT_NOT_ACTIVE) unless every payment is still live. A bill
+ * payment is live when status = 'active'; an invoice payment when its row exists and has no
+ * payment_reversal row (same-day voids delete the row). Caller has already locked the bank line.
+ */
+async function assertPaymentsStillActive(
+  tx: LedgerTx,
+  companyId: string,
+  done: PlannedAllocation[]
+): Promise<void> {
+  const ids = (type: string, pick: (a: PlannedAllocation) => string | null) =>
+    [...new Set(done.filter((a) => a.targetType === type).map(pick))]
+      .filter((x): x is string => !!x)
+      .sort();
+  const billIds = ids("bill", (a) => a.targetId);
+  const invoiceIds = ids("invoice", (a) => a.targetId);
+  const billPaymentIds = ids("bill", (a) => a.paymentId);
+  const invoicePaymentIds = ids("invoice", (a) => a.paymentId);
+  const notActive = () =>
+    new DomainError(
+      "PAYMENT_NOT_ACTIVE",
+      409,
+      undefined,
+      "A payment in this match was voided or reversed before the match was saved."
+    );
+  // An allocation without a payment id cannot be proven live: refuse instead of skipping it.
+  if (done.some((a) => (a.targetType === "bill" || a.targetType === "invoice") && !a.paymentId))
+    throw notActive();
+
+  let lockedBillIds: string[] = [];
+  if (billIds.length > 0) {
+    const lockedBills = await tx
+      .select({ id: vendorBills.id })
+      .from(vendorBills)
+      .where(and(inArray(vendorBills.id, billIds), eq(vendorBills.companyId, companyId)))
+      .orderBy(asc(vendorBills.id))
+      .for("update");
+    lockedBillIds = lockedBills.map((b) => b.id);
+  }
+  if (invoiceIds.length > 0) {
+    await tx
+      .select({ id: invoices.id })
+      .from(invoices)
+      .where(and(inArray(invoices.id, invoiceIds), eq(invoices.companyId, companyId)))
+      .orderBy(asc(invoices.id))
+      .for("update");
+  }
+  if (billPaymentIds.length > 0) {
+    const rows = await tx
+      .select({ id: billPayments.id, status: billPayments.status })
+      .from(billPayments)
+      // bill_payments has no company_id: anchor on the company's bills locked above.
+      .where(
+        and(
+          inArray(billPayments.id, billPaymentIds),
+          inArray(billPayments.billId, lockedBillIds.length > 0 ? lockedBillIds : [""])
+        )
+      )
+      .orderBy(asc(billPayments.id))
+      .for("update");
+    if (rows.length !== billPaymentIds.length || rows.some((r) => r.status !== "active"))
+      throw notActive();
+  }
+  if (invoicePaymentIds.length > 0) {
+    const rows = await tx
+      .select({ id: invoicePayments.id })
+      .from(invoicePayments)
+      .where(
+        and(
+          inArray(invoicePayments.id, invoicePaymentIds),
+          eq(invoicePayments.companyId, companyId)
+        )
+      )
+      .orderBy(asc(invoicePayments.id))
+      .for("update");
+    if (rows.length !== invoicePaymentIds.length) throw notActive();
+    const reversed = await tx
+      .select({ id: invoicePayments.id })
+      .from(invoicePayments)
+      .where(
+        and(
+          eq(invoicePayments.companyId, companyId),
+          eq(invoicePayments.method, PAYMENT_REVERSAL_METHOD),
+          inArray(invoicePayments.reference, invoicePaymentIds)
+        )
+      )
+      .limit(1);
+    if (reversed.length > 0) throw notActive();
+  }
+}
+
 /** Invoice / bill allocations: each payment posts through its own module, then the line is locked in. */
 async function applyPaymentAllocations(
   input: ApplyMatchInput,
@@ -1396,11 +1801,12 @@ async function applyPaymentAllocations(
   bank: ResolvedBank,
   allocs: Array<{ type: string; id: string; amountFils: number }>,
   groupId: string,
-  idem: string
+  idem: string,
+  postingRates: Map<string, string> = new Map()
 ): Promise<ApplyMatchResult> {
   const { companyId, actorId } = input;
   const done: PlannedAllocation[] = [];
-  const exchangeRate = input.target.kind === "invoice" ? input.target.exchangeRate : undefined;
+  const explicitRate = input.target.kind === "invoice" ? input.target.exchangeRate : undefined;
   const compensate = async () => {
     for (const a of done.reverse()) {
       try {
@@ -1427,6 +1833,12 @@ async function applyPaymentAllocations(
           );
         }
       } catch (err) {
+        // PAYMENT_ALREADY_VOIDED is the expected outcome when the guard fired because the payment
+        // was already voided: nothing is left to reverse.
+        if ((err as { code?: string }).code === "PAYMENT_ALREADY_VOIDED") {
+          log.info({ allocation: a }, "Compensation skipped: payment already voided");
+          continue;
+        }
         log.error(
           { err: (err as Error).message, allocation: a },
           "Compensation after failed match failed"
@@ -1463,7 +1875,7 @@ async function applyPaymentAllocations(
           a.id,
           a.amountFils,
           actorId,
-          exchangeRate
+          postingRates.has(a.id) ? Number(postingRates.get(a.id)) : explicitRate
         );
         done.push({
           targetType: "invoice",
@@ -1476,7 +1888,15 @@ async function applyPaymentAllocations(
           status: "active",
         });
       } else {
-        const r = await recordBillPaymentFor(companyId, txn, bank, a.id, a.amountFils, actorId);
+        const r = await recordBillPaymentFor(
+          companyId,
+          txn,
+          bank,
+          a.id,
+          a.amountFils,
+          actorId,
+          postingRates.get(a.id)
+        );
         done.push({
           targetType: "bill",
           targetId: a.id,
@@ -1490,6 +1910,11 @@ async function applyPaymentAllocations(
       }
     }
     const result = await withLedgerTx(async (tx) => {
+      // T-440: lock order bank line -> bills -> invoices -> payment rows (void and unmatch take
+      // bill/invoice -> payment row). A void that committed between the payment transaction and
+      // here is refused; one that starts later sees our committed active match (T-437/T-441).
+      await lockTxn(tx, companyId, txn.id);
+      await assertPaymentsStillActive(tx, companyId, done);
       const inserted: BankTransactionMatch[] = [];
       for (const [i, a] of done.entries()) {
         const [row] = await tx
@@ -1874,6 +2299,55 @@ async function lockUnmatchGroup(
   return { txn, group, bankLines: new Map(locked.map((line) => [line.id, line])) };
 }
 
+/**
+ * T-410: take every bill and invoice row of the group FOR UPDATE, ordered by id, before any
+ * ledger call. Payment/void paths lock the document first and the journal second (the journal
+ * lock is taken inside postJournal / reverseEntry); unmatch must use that same order or it can
+ * deadlock against a concurrent payment or void on the same document.
+ */
+async function lockUnmatchDocuments(
+  tx: LedgerTx,
+  companyId: string,
+  group: BankTransactionMatch[]
+): Promise<void> {
+  // Legacy bill matches can have a payment but no target id: the payment names the bill.
+  const legacyPaymentIds = group
+    .filter((m) => m.targetType === "bill" && !m.targetId && m.paymentId)
+    .map((m) => m.paymentId!);
+  const legacyBillIds: string[] = [];
+  if (legacyPaymentIds.length > 0) {
+    const found = await tx.execute(
+      sql`SELECT DISTINCT p.bill_id AS id
+            FROM bill_payments p JOIN vendor_bills b ON b.id = p.bill_id
+           WHERE b.company_id = ${companyId}
+             AND p.id IN (${sql.join(
+               legacyPaymentIds.map((id) => sql`${id}`),
+               sql`, `
+             )})`
+    );
+    for (const row of found.rows as Array<{ id: string }>) legacyBillIds.push(row.id);
+  }
+  const idsOf = (type: string) =>
+    [
+      ...new Set([
+        ...group.filter((m) => m.targetType === type && m.targetId).map((m) => m.targetId!),
+        ...(type === "bill" ? legacyBillIds : []),
+      ]),
+    ]
+      .sort()
+      .map((id) => sql`${id}`);
+  const lock = async (table: "vendor_bills" | "invoices", ids: ReturnType<typeof sql>[]) => {
+    if (ids.length === 0) return;
+    await tx.execute(
+      sql`SELECT id FROM ${sql.raw(table)}
+           WHERE company_id = ${companyId} AND id IN (${sql.join(ids, sql`, `)})
+           ORDER BY id FOR UPDATE`
+    );
+  };
+  await lock("vendor_bills", idsOf("bill"));
+  await lock("invoices", idsOf("invoice"));
+}
+
 export async function unmatchTransaction(input: {
   companyId: string;
   transactionId: string;
@@ -1910,6 +2384,7 @@ export async function unmatchTransaction(input: {
       dates,
       txnIds
     );
+    await lockUnmatchDocuments(tx, companyId, group);
     const invoiceActions = new Map<string, InvoiceUnmatchAction>();
     for (const m of group) {
       if (m.targetType === "invoice") {
@@ -2078,9 +2553,65 @@ export function ruleFieldValue(
   }
 }
 
+type RuleLike = Pick<ReconciliationRule, "matchField" | "matchType" | "matchValue" | "direction">;
+
+const compiledByRule = new Map<string, CompiledRule>();
+let compiledCacheStates = 0;
+/** Bound the cache by total NFA states (each state is a few typed-array bytes), not just count. */
+const MAX_CACHED_STATES = 100_000;
+
+/** Compile a rule's regex once (cached by pattern); non-regex rules have nothing to compile. */
+export function compileRuleMatcher(rule: Pick<RuleLike, "matchType" | "matchValue">): CompiledRule {
+  if (rule.matchType !== "regex") return { ok: false, reason: "Not a regex rule" };
+  let c = compiledByRule.get(rule.matchValue);
+  if (!c) {
+    c = compileRule(rule.matchValue);
+    const cost = c.ok ? c.states : 1;
+    if (compiledByRule.size >= 500 || compiledCacheStates + cost > MAX_CACHED_STATES) {
+      compiledByRule.clear();
+      compiledCacheStates = 0;
+    }
+    compiledByRule.set(rule.matchValue, c);
+    compiledCacheStates += cost;
+  }
+  return c;
+}
+
+/** Why a saved regex rule cannot run (null when fine or not a regex rule). */
+export function ruleInvalidReason(rule: Pick<RuleLike, "matchType" | "matchValue">): string | null {
+  if (rule.matchType !== "regex") return null;
+  const c = compileRuleMatcher(rule);
+  return c.ok ? null : c.reason;
+}
+
+/**
+ * T-416: work budget for one rule run (or one suggestion pass). Each regex test costs at most
+ * (length + 1) x states NFA steps (T-399) and runs synchronously, so a run that sums `lastSteps()`
+ * and stops at the budget bounds the total work. 10M steps is roughly 0.5-0.7 s of matching on
+ * the worst accepted pattern with ASCII text and 1.0-1.35 s with Arabic (non-Latin) text; a
+ * normal rule (about 10 states, 100-char description) costs ~1,000 steps, so 10,000 line x rule
+ * regex tests still fit. Because one accepted rule can cost ~1M steps on a single 2000-char
+ * line, the run also yields every RULE_RUN_YIELD_EVERY_STEPS steps, not only every N lines, so
+ * the event loop is never held for more than a fraction of the budget.
+ */
+export const RULE_RUN_STEP_BUDGET = 10_000_000;
+/** Yield to the event loop after this many lines so other tenants' requests are served. */
+export const RULE_RUN_YIELD_EVERY_LINES = 50;
+/** ...and after this many regex steps since the last yield (inner rule loop). */
+export const RULE_RUN_YIELD_EVERY_STEPS = 250_000;
+
+export interface RuleStepMeter {
+  steps: number;
+}
+
+export const yieldToEventLoop = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve));
+
 export function ruleMatches(
-  rule: Pick<ReconciliationRule, "matchField" | "matchType" | "matchValue" | "direction">,
-  txn: { description: string; reference: string | null; amount: number }
+  rule: RuleLike,
+  txn: { description: string; reference: string | null; amount: number },
+  compiled?: CompiledRule,
+  meter?: RuleStepMeter
 ): boolean {
   const dir = rule.direction ?? "any";
   if (dir === "inflow" && !(Number(txn.amount) > 0)) return false;
@@ -2099,12 +2630,14 @@ export function ruleMatches(
       return field === want;
     case "starts_with":
       return field.startsWith(want);
-    case "regex":
-      try {
-        return new RegExp(rule.matchValue, "i").test(value.slice(0, 2000));
-      } catch {
-        return false;
-      }
+    case "regex": {
+      // Never hand a user pattern to V8: matching is the linear-time NFA (T-399).
+      const c = compiled ?? compileRuleMatcher(rule);
+      if (!c.ok) return false;
+      const hit = c.test(value.slice(0, 2000));
+      if (meter) meter.steps += c.lastSteps();
+      return hit;
+    }
     default:
       return false;
   }
@@ -2116,7 +2649,122 @@ export interface RuleRunResult {
   pendingReview: number;
   totalUnreconciled: number;
   rulesEvaluated: number;
-  errors: Array<{ bankTransactionId: string; ruleId: string; code: string; message: string }>;
+  /** `bankTransactionId` is null for rule-level errors (a rule skipped before any line is read). */
+  errors: Array<{
+    bankTransactionId: string | null;
+    ruleId: string | null;
+    code: string;
+    message: string;
+  }>;
+}
+
+const RULE_RUN_LOCK_NS = 1004;
+const ruleRunsInFlight = new Set<string>();
+let ruleRunsActive = 0;
+let warnedSmallPool = false;
+
+function rulePoolMax(): number {
+  return (pool as unknown as { options?: { max?: number } }).options?.max ?? 10;
+}
+
+/**
+ * T-416: the most rule runs this process runs at once, across all companies. Each run pins one
+ * pooled connection for its advisory lock, so a quarter of the pool at most (never below 1)
+ * leaves the rest for the runs' own queries and for every other request.
+ */
+export function ruleRunGlobalCap(): number {
+  return Math.max(1, Math.floor(rulePoolMax() / 4));
+}
+
+/**
+ * T-416: one rule run per company at a time (409 RULE_RUN_IN_PROGRESS) and a global in-process
+ * cap on concurrent runs (429 RULE_RUN_BUSY, checked before a connection is taken). The
+ * in-process set rejects same-instance repeats cheaply; a Postgres session advisory lock
+ * (released in `finally`, and dropped with the connection if that fails) covers other
+ * instances. Session advisory locks need a direct (non-transaction-pooler) database connection;
+ * on Vercel (pool of 2) the guard is skipped and single-flight relies on the Redis-backed
+ * limiter (see docs/release/vercel-uae-production-config.md).
+ */
+export async function withRuleRunLock<T>(companyId: string, fn: () => Promise<T>): Promise<T> {
+  const busy = () =>
+    new DomainError(
+      "RULE_RUN_IN_PROGRESS",
+      409,
+      undefined,
+      "A rule run is already in progress for this company"
+    );
+  if (ruleRunsInFlight.has(companyId)) throw busy();
+  if (ruleRunsActive >= ruleRunGlobalCap())
+    throw new DomainError(
+      "RULE_RUN_BUSY",
+      429,
+      { retryAfterSeconds: 5 },
+      "Too many rule runs are in progress. Try again shortly."
+    );
+  ruleRunsInFlight.add(companyId);
+  ruleRunsActive++;
+  // Session-level lock on ONE dedicated connection, so the lock and its unlock use the same
+  // session (a transaction wrapping the run would hold that connection against the run's own
+  // queries). If the unlock fails the connection is destroyed, which drops the lock.
+  type LockClient = {
+    query: (sql: string, params: unknown[]) => Promise<{ rows?: Array<{ locked?: boolean }> }>;
+    release: (destroy?: boolean) => void;
+    on: (event: "error", fn: (err: Error) => void) => unknown;
+    off: (event: "error", fn: (err: Error) => void) => unknown;
+  };
+  let client: LockClient | null = null;
+  let locked = false;
+  let broken = false;
+  // The held client sits idle while the run works; without a listener a dropped connection
+  // would raise an unhandled 'error' event and crash the process.
+  const onClientError = (err: Error) => {
+    broken = true;
+    log.warn(
+      { companyId, code: (err as { code?: string }).code },
+      "Rule run lock connection error"
+    );
+  };
+  try {
+    // A tiny pool (the PGlite test harness, Vercel's 2) cannot spare a connection for the whole
+    // run without starving the run's own queries; there the in-process guard is the only one.
+    if (rulePoolMax() < 4) {
+      if (!warnedSmallPool) {
+        warnedSmallPool = true;
+        log.warn(
+          { poolMax: rulePoolMax() },
+          "Rule run advisory lock skipped: database pool is smaller than 4"
+        );
+      }
+      return await fn();
+    }
+    client = (await pool.connect()) as unknown as LockClient;
+    client.on("error", onClientError);
+    const res = await client.query("SELECT pg_try_advisory_lock($1, hashtext($2)) AS locked", [
+      RULE_RUN_LOCK_NS,
+      companyId,
+    ]);
+    locked = !!res.rows?.[0]?.locked;
+    if (!locked) throw busy();
+    return await fn();
+  } finally {
+    if (client && locked && !broken) {
+      try {
+        await client.query("SELECT pg_advisory_unlock($1, hashtext($2))", [
+          RULE_RUN_LOCK_NS,
+          companyId,
+        ]);
+      } catch {
+        broken = true;
+      }
+    }
+    if (client) {
+      client.off("error", onClientError);
+      // A broken connection is destroyed, which also drops any session lock it held.
+      client.release(broken ? true : undefined);
+    }
+    ruleRunsActive--;
+    ruleRunsInFlight.delete(companyId);
+  }
 }
 
 /** Apply active rules to unreconciled lines: each hit creates a real entry or a review draft. */
@@ -2124,8 +2772,19 @@ export async function runReconciliationRules(input: {
   companyId: string;
   actorId: string;
   req?: Request;
+  /** Test seam: override RULE_RUN_STEP_BUDGET. */
+  stepBudget?: number;
+  /** Test seam: replace the event-loop yield (so a test can count yields). */
+  yieldFn?: () => Promise<void>;
+  /** Test seam: override RULE_RUN_YIELD_EVERY_STEPS. */
+  yieldEverySteps?: number;
 }): Promise<RuleRunResult> {
   const { companyId, actorId } = input;
+  const budget = input.stepBudget ?? RULE_RUN_STEP_BUDGET;
+  const meter: RuleStepMeter = { steps: 0 };
+  const yieldNow = input.yieldFn ?? yieldToEventLoop;
+  const yieldEverySteps = input.yieldEverySteps ?? RULE_RUN_YIELD_EVERY_STEPS;
+  let stepsAtYield = 0;
   const rules: ReconciliationRule[] = (
     await db
       .select()
@@ -2146,7 +2805,9 @@ export async function runReconciliationRules(input: {
         isNull(bankTransactions.deletedAt),
         isNull(bankTransactions.excludedAt)
       )
-    );
+    )
+    // Oldest first, so a budget stop leaves the newest lines for the next run.
+    .orderBy(asc(bankTransactions.transactionDate), asc(bankTransactions.id));
   const out: RuleRunResult = {
     matched: 0,
     posted: 0,
@@ -2155,8 +2816,62 @@ export async function runReconciliationRules(input: {
     rulesEvaluated: rules.length,
     errors: [],
   };
+  const usable = new Map<string, CompiledRule>();
+  const runnable: ReconciliationRule[] = [];
+  for (const r of rules) {
+    if (r.matchType === "regex") {
+      const c = compileRuleMatcher(r);
+      if (!c.ok) {
+        out.errors.push({
+          bankTransactionId: null,
+          ruleId: r.id,
+          code: "RULE_REGEX_NOT_ALLOWED",
+          message: `Rule "${r.name}" skipped: ${c.reason}`,
+        });
+        log.warn({ ruleId: r.id, companyId, reason: c.reason }, "Reconciliation rule skipped");
+        continue;
+      }
+      usable.set(r.id, c);
+    }
+    runnable.push(r);
+  }
+  let lineNo = 0;
   for (const txn of lines) {
-    const rule = rules.find((r) => ruleMatches(r, txn));
+    if (lineNo++ % RULE_RUN_YIELD_EVERY_LINES === 0 && lineNo > 1) {
+      await yieldNow();
+      stepsAtYield = meter.steps;
+    }
+    let rule: ReconciliationRule | undefined;
+    let crossedBy: string | null = null;
+    if (meter.steps <= budget) {
+      for (const r of runnable) {
+        if (ruleMatches(r, txn, usable.get(r.id), meter)) {
+          rule = r;
+          break;
+        }
+        if (meter.steps > budget) {
+          crossedBy = r.id;
+          break;
+        }
+        if (meter.steps - stepsAtYield > yieldEverySteps) {
+          await yieldNow();
+          stepsAtYield = meter.steps;
+        }
+      }
+    }
+    if (!rule && meter.steps > budget) {
+      out.errors.push({
+        bankTransactionId: null,
+        ruleId: crossedBy,
+        code: "RULE_RUN_BUDGET_EXCEEDED",
+        message: "Rule run stopped: the regex work budget for one run was exceeded",
+      });
+      log.warn(
+        { companyId, steps: meter.steps, budget },
+        "Reconciliation rule run budget exceeded"
+      );
+      break;
+    }
     if (!rule) continue;
     try {
       const r = await applyMatch({
@@ -2235,7 +2950,12 @@ export interface RuleSuggestion {
 }
 
 /** Payee memory: payees coded to the same account at least twice and not covered by a rule. */
-export async function suggestRulesFromHistory(companyId: string): Promise<RuleSuggestion[]> {
+export async function suggestRulesFromHistory(
+  companyId: string,
+  opts: { stepBudget?: number } = {}
+): Promise<RuleSuggestion[]> {
+  const budget = opts.stepBudget ?? RULE_RUN_STEP_BUDGET;
+  const meter: RuleStepMeter = { steps: 0 };
   const { rows } = await pool.query(
     `SELECT bt.description, bt.amount::text AS amount, m.account_id, a.code, a.name_en
        FROM bank_transaction_matches m
@@ -2272,22 +2992,32 @@ export async function suggestRulesFromHistory(companyId: string): Promise<RuleSu
     g.occurrences++;
     groups.set(id, g);
   }
-  return [...groups.values()]
-    .filter((g) => g.occurrences >= 2)
-    .filter(
-      (g) =>
-        !rules.some(
-          (r) =>
-            r.matchField === "description" &&
-            ruleMatches(r, {
-              description: g.matchValue,
-              reference: null,
-              amount: g.direction === "inflow" ? 1 : -1,
-            })
+  const uncovered: RuleSuggestion[] = [];
+  let n = 0;
+  for (const g of groups.values()) {
+    if (g.occurrences < 2) continue;
+    if (n++ % RULE_RUN_YIELD_EVERY_LINES === 0 && n > 1) await yieldToEventLoop();
+    if (meter.steps > budget) {
+      log.warn({ companyId, steps: meter.steps, budget }, "Rule suggestion budget exceeded");
+      break;
+    }
+    const covered = rules.some(
+      (r) =>
+        r.matchField === "description" &&
+        ruleMatches(
+          r,
+          {
+            description: g.matchValue,
+            reference: null,
+            amount: g.direction === "inflow" ? 1 : -1,
+          },
+          undefined,
+          meter
         )
-    )
-    .sort((a, b) => b.occurrences - a.occurrences)
-    .slice(0, 25);
+    );
+    if (!covered) uncovered.push(g);
+  }
+  return uncovered.sort((a, b) => b.occurrences - a.occurrences).slice(0, 25);
 }
 
 // ─── Transactions: edit / exclude / delete / import history (R06-22) ────────

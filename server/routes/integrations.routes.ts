@@ -7,11 +7,18 @@ import {
   sheetsImportBody,
 } from "../../shared/validators/route-bodies";
 import { parseIsoDate } from "../../shared/validators/primitives";
+import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { ValidationError, errorCode } from "../errors";
 import { claimInvoiceSlot } from "../services/billing/invoice-quota";
 import { storage } from "../storage";
 import * as googleSheets from "../integrations/googleSheets";
+import { sheetIdFromUrl } from "../integrations/sheet-id";
+import { readSheet } from "../integrations/sheet-read";
+import {
+  isGoogleSheetsSharedCredentialEnabled,
+  requireGoogleSheetsEnabled,
+} from "../integrations/googleSheetsGate";
 import { loadJournalForSheetsExport } from "../services/sheets-journal-export";
 import type { LedgerTx } from "../ledger/types";
 import { authMiddleware, requireCompanyAccess, requireCustomer } from "../middleware/auth";
@@ -42,52 +49,91 @@ function sheetImportDate(value: string, kind: SheetImportKind): string {
   return date;
 }
 
+class SpreadsheetNotFoundError extends Error {}
+
 async function saveSheetImport<Row>(
   input: {
     companyId: string;
     sheetUrl: string;
+    spreadsheetId: string;
     dataType: SheetImportKind;
     rows: Row[];
     dateOf: (row: Row) => string;
   },
   create: (row: Row, date: Date, tx: LedgerTx) => Promise<unknown>
-): Promise<number> {
-  const { companyId, sheetUrl, dataType, rows, dateOf } = input;
-  return db.transaction(async (tx) => {
-    await lockPeriodPolicy(tx, companyId, "shared");
-    const prepared = rows.map((row) => ({ row, date: sheetImportDate(dateOf(row), dataType) }));
-    for (const date of new Set(prepared.map((entry) => entry.date))) {
-      await assertPeriodNotLocked(companyId, date, tx);
-    }
-
-    let createdCount = 0;
-    for (const { row, date } of prepared) {
-      try {
-        // Keep the import's row-level failure handling without aborting the outer transaction.
-        await tx.transaction((rowTx) => create(row, new Date(date), rowTx));
-        createdCount++;
-      } catch (err) {
-        // A plan refusal is not a bad row: it stops the import (and rolls it back) instead of
-        // silently skipping the rows the plan does not allow.
-        if (["INVOICE_LIMIT_REACHED", "PLAN_REQUIRED"].includes(errorCode(err) ?? "")) throw err;
-        log.warn({ dataType }, "Could not save spreadsheet import row");
+): Promise<number | null> {
+  const { companyId, sheetUrl, spreadsheetId, dataType, rows, dateOf } = input;
+  return db
+    .transaction(async (tx) => {
+      // T-397: serialise claims on one sheet id, so two companies cannot both pass the ownership
+      // check and then both record the sheet. The lock is released at COMMIT/ROLLBACK.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"sheets:" + spreadsheetId}))`);
+      const owners = await storage.getSpreadsheetOwnerCompanyIds(spreadsheetId, tx);
+      if (owners.length > 0 && !owners.includes(companyId)) throw new SpreadsheetNotFoundError();
+      await lockPeriodPolicy(tx, companyId, "shared");
+      const prepared = rows.map((row) => ({ row, date: sheetImportDate(dateOf(row), dataType) }));
+      for (const date of new Set(prepared.map((entry) => entry.date))) {
+        await assertPeriodNotLocked(companyId, date, tx);
       }
-    }
 
-    await storage.createIntegrationSync(
-      {
-        companyId,
-        integrationType: "google_sheets",
-        syncType: "import",
-        dataType,
-        status: "completed",
-        recordCount: createdCount,
-        externalUrl: sheetUrl,
-      },
-      tx
-    );
-    return createdCount;
-  });
+      let createdCount = 0;
+      for (const { row, date } of prepared) {
+        try {
+          // Keep the import's row-level failure handling without aborting the outer transaction.
+          await tx.transaction((rowTx) => create(row, new Date(date), rowTx));
+          createdCount++;
+        } catch (err) {
+          // A plan refusal is not a bad row: it stops the import (and rolls it back) instead of
+          // silently skipping the rows the plan does not allow.
+          if (["INVOICE_LIMIT_REACHED", "PLAN_REQUIRED"].includes(errorCode(err) ?? "")) throw err;
+          log.warn({ dataType }, "Could not save spreadsheet import row");
+        }
+      }
+
+      await storage.createIntegrationSync(
+        {
+          companyId,
+          integrationType: "google_sheets",
+          syncType: "import",
+          dataType,
+          status: "completed",
+          recordCount: createdCount,
+          externalId: spreadsheetId,
+          externalUrl: sheetUrl,
+        },
+        tx
+      );
+      return createdCount;
+    })
+    .catch((err) => {
+      if (err instanceof SpreadsheetNotFoundError) return null;
+      throw err;
+    });
+}
+
+/** T-381: one 404 for a foreign or unknown sheet, so ids cannot be probed across tenants. */
+function spreadsheetNotFound(res: Response) {
+  return res.status(404).json({ code: "SPREADSHEET_NOT_FOUND", message: "Spreadsheet not found" });
+}
+
+/**
+ * Sheets runs on one platform service account, so an id supplied by a caller is only usable for an
+ * overwrite when this company's own export history recorded it.
+ */
+async function companyOwnsSpreadsheet(companyId: string, spreadsheetId: string): Promise<boolean> {
+  const syncs = await storage.getIntegrationSyncsByType(companyId, "google_sheets");
+  // T-397: only this company's own exports grant write rights. A sheet it merely imported from
+  // may belong to another tenant, so an import row never authorises an overwrite.
+  return syncs.some((sync) => sync.syncType === "export" && sync.externalId === spreadsheetId);
+}
+
+/** An import may read a sheet nobody recorded (the user's own), never one another company recorded. */
+async function spreadsheetBelongsToOtherCompany(
+  companyId: string,
+  spreadsheetId: string
+): Promise<boolean> {
+  const owners = await storage.getSpreadsheetOwnerCompanyIds(spreadsheetId);
+  return owners.length > 0 && !owners.includes(companyId);
 }
 
 export function registerIntegrationRoutes(app: Express) {
@@ -122,6 +168,9 @@ export function registerIntegrationRoutes(app: Express) {
   // Integration Routes
   // =====================================
 
+  // T-338: the connector uses one platform credential, so it is off unless the operator opts in.
+  app.use("/api/integrations/google-sheets", requireGoogleSheetsEnabled);
+
   // Get integration status (R19-09): only integrations with code behind them, each with an
   // honest status. Accounting / POS connectors report `requires_external` until their
   // provider app is registered; their data comes in through the CSV migration import.
@@ -129,10 +178,14 @@ export function registerIntegrationRoutes(app: Express) {
     "/api/integrations/status",
     authMiddleware,
     asyncHandler(async (_req: Request, res: Response) => {
-      const googleSheetsConnected = await googleSheets.isGoogleSheetsConnected();
+      const googleSheetsEnabled = isGoogleSheetsSharedCredentialEnabled();
+      const googleSheetsConnected = googleSheetsEnabled
+        ? await googleSheets.isGoogleSheetsConnected()
+        : false;
       res.json({
         googleSheets: {
           connected: googleSheetsConnected,
+          available: googleSheetsEnabled,
           name: "Google Sheets",
           description: "Export financial data to spreadsheets",
         },
@@ -182,23 +235,6 @@ export function registerIntegrationRoutes(app: Express) {
     })
   );
 
-  // List available Google Sheets spreadsheets
-  app.get(
-    "/api/integrations/google-sheets/spreadsheets",
-    authMiddleware,
-    asyncHandler(async (req: Request, res: Response) => {
-      const isConnected = await googleSheets.isGoogleSheetsConnected();
-      if (!isConnected) {
-        return res
-          .status(400)
-          .json({ code: "GOOGLE_SHEETS_NOT_CONNECTED", message: "Google Sheets not connected" });
-      }
-
-      const spreadsheets = await googleSheets.listSpreadsheets();
-      res.json(spreadsheets);
-    })
-  );
-
   // Export invoices to Google Sheets
   // Customer-only: Export invoices to Google Sheets
   app.post(
@@ -216,6 +252,10 @@ export function registerIntegrationRoutes(app: Express) {
         return res
           .status(400)
           .json({ code: "COMPANY_ID_REQUIRED", message: "Company ID required" });
+      }
+
+      if (spreadsheetId && !(await companyOwnsSpreadsheet(companyId, spreadsheetId))) {
+        return spreadsheetNotFound(res);
       }
 
       const isConnected = await googleSheets.isGoogleSheetsConnected();
@@ -270,6 +310,10 @@ export function registerIntegrationRoutes(app: Express) {
           .json({ code: "COMPANY_ID_REQUIRED", message: "Company ID required" });
       }
 
+      if (spreadsheetId && !(await companyOwnsSpreadsheet(companyId, spreadsheetId))) {
+        return spreadsheetNotFound(res);
+      }
+
       const isConnected = await googleSheets.isGoogleSheetsConnected();
       if (!isConnected) {
         return res
@@ -320,6 +364,10 @@ export function registerIntegrationRoutes(app: Express) {
         return res
           .status(400)
           .json({ code: "COMPANY_ID_REQUIRED", message: "Company ID required" });
+      }
+
+      if (spreadsheetId && !(await companyOwnsSpreadsheet(companyId, spreadsheetId))) {
+        return spreadsheetNotFound(res);
       }
 
       const isConnected = await googleSheets.isGoogleSheetsConnected();
@@ -387,6 +435,10 @@ export function registerIntegrationRoutes(app: Express) {
           .json({ code: "COMPANY_ID_REQUIRED", message: "Company ID required" });
       }
 
+      if (spreadsheetId && !(await companyOwnsSpreadsheet(companyId, spreadsheetId))) {
+        return spreadsheetNotFound(res);
+      }
+
       const isConnected = await googleSheets.isGoogleSheetsConnected();
       if (!isConnected) {
         return res
@@ -442,22 +494,29 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       // Extract spreadsheet ID from URL
-      const match = sheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-      if (!match) {
+      const spreadsheetId = sheetIdFromUrl(sheetUrl);
+      if (!spreadsheetId) {
         return res
           .status(400)
           .json({ code: "INVALID_SHEETS_URL", message: "Invalid Google Sheets URL" });
       }
 
-      const spreadsheetId = match[1];
+      if (await spreadsheetBelongsToOtherCompany(companyId, spreadsheetId)) {
+        return spreadsheetNotFound(res);
+      }
 
       // Import invoices from sheet
-      const invoices = await googleSheets.importInvoicesFromSheet(spreadsheetId);
+      const invoices = await readSheet(() => googleSheets.importInvoicesFromSheet(spreadsheetId), {
+        operation: "import-invoices",
+        spreadsheetId,
+      });
+      if (!invoices) return spreadsheetNotFound(res);
 
       const createdCount = await saveSheetImport(
         {
           companyId,
           sheetUrl,
+          spreadsheetId,
           dataType: "invoices",
           rows: invoices,
           dateOf: (row) => row.issueDate,
@@ -481,6 +540,8 @@ export function registerIntegrationRoutes(app: Express) {
           );
         }
       );
+
+      if (createdCount === null) return spreadsheetNotFound(res);
 
       res.json({
         message: "Invoices imported successfully",
@@ -513,20 +574,33 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       // Extract spreadsheet ID from URL
-      const match = sheetUrl.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-      if (!match) {
+      const spreadsheetId = sheetIdFromUrl(sheetUrl);
+      if (!spreadsheetId) {
         return res
           .status(400)
           .json({ code: "INVALID_SHEETS_URL", message: "Invalid Google Sheets URL" });
       }
 
-      const spreadsheetId = match[1];
+      if (await spreadsheetBelongsToOtherCompany(companyId, spreadsheetId)) {
+        return spreadsheetNotFound(res);
+      }
 
       // Import expenses from sheet
-      const expenses = await googleSheets.importExpensesFromSheet(spreadsheetId);
+      const expenses = await readSheet(() => googleSheets.importExpensesFromSheet(spreadsheetId), {
+        operation: "import-expenses",
+        spreadsheetId,
+      });
+      if (!expenses) return spreadsheetNotFound(res);
 
       const createdCount = await saveSheetImport(
-        { companyId, sheetUrl, dataType: "expenses", rows: expenses, dateOf: (row) => row.date },
+        {
+          companyId,
+          sheetUrl,
+          spreadsheetId,
+          dataType: "expenses",
+          rows: expenses,
+          dateOf: (row) => row.date,
+        },
         (expenseData, date, tx) =>
           storage.createReceipt(
             {
@@ -543,6 +617,8 @@ export function registerIntegrationRoutes(app: Express) {
             tx
           )
       );
+
+      if (createdCount === null) return spreadsheetNotFound(res);
 
       res.json({
         message: "Expenses imported successfully",

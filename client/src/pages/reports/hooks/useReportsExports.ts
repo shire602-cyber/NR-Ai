@@ -24,6 +24,7 @@ import {
   type ExportData,
 } from "@/lib/export";
 import { format } from "date-fns";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import type { ReportsWorkspaceStateState } from "./useReportsWorkspaceState";
 import type { ReportsComparisonsAndCloseState } from "./useReportsComparisonsAndClose";
 import type { ReportsDerivedReportsState } from "./useReportsDerivedReports";
@@ -102,6 +103,7 @@ export function useReportsExports({
   trialBalance,
   vatSummary,
 }: UseReportsExportsDeps) {
+  const { can: canExportSheets } = useCompanyPermission();
   const handleExportWorkspacePack = async (
     workspace: ReportsWorkspaceSummariesState["workspaceSummaries"][number]
   ) => {
@@ -131,7 +133,7 @@ export function useReportsExports({
   const handleExportWorkspacePackToSheets = async (
     workspace: ReportsWorkspaceSummariesState["workspaceSummaries"][number]
   ) => {
-    if (!selectedCompanyId) return;
+    if (!selectedCompanyId || !canExportSheets("settings.company")) return;
 
     setIsExporting(true);
     const dateRangeTitle =
@@ -294,7 +296,7 @@ export function useReportsExports({
     }
   };
   const handleExportGoogleSheets = async () => {
-    if (!selectedCompanyId) return;
+    if (!selectedCompanyId || !canExportSheets("settings.company")) return;
     // F03: same guard as Excel — refuse when the active report's data failed to load.
     const gsReportKeyMap: Record<string, keyof typeof reportLoadErrors> = {
       pl: "pl",

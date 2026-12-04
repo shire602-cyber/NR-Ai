@@ -282,6 +282,7 @@ async function provisionFirmClient(
     company.id,
     ctx.userId,
     services ?? DEFAULT_CLIENT_SERVICE_CODES,
+    ctx.firmId,
     tx
   );
 
@@ -371,7 +372,7 @@ export const handlePutFirmClients = async (req: Request, res: Response) => {
       : company;
   const servicePlan =
     serviceScope !== undefined
-      ? await upsertClientServicePlan(companyId, userId, serviceScope)
+      ? await upsertClientServicePlan(companyId, userId, serviceScope, firmContextOf(res).firmId)
       : ((await loadActiveServicePlans([companyId])).get(companyId) ??
         servicePlanFromEngagement(undefined));
 

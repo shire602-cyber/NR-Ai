@@ -5,6 +5,7 @@
  *    name/email of anyone else;
  *  - send-email / send-whatsapp to an inaccessible client is a 404, not a 403.
  */
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { useHarness } from "./harness";
 
@@ -201,5 +202,35 @@ describe("T-316 firm scoping", () => {
     const own = await owner.as.post(url(messageIds[1]), { assigneeUserId: staff.user.id });
     expect(own.status, own.text).toBe(201);
     expect(own.body.task.assigneeUserId).toBe(staff.user.id);
+  });
+
+  it("answers 404 CLIENT_NOT_FOUND for a command-center batch with no accessible company, 200 split for a mix (T-396)", async () => {
+    const { owner, staff, clientId } = await setup();
+    const foreign = await h.createTenant({ name: "T396 foreign tenant" });
+    for (const action of ["vat-calculate", "chase-payments", "chase-documents"]) {
+      const url = `/api/firm/command-center/batch/${action}`;
+      const denied = await owner.as.post(url, { companyIds: [foreign.company.id] });
+      expect(denied.status, `${action} ${denied.text}`).toBe(404);
+      expect(denied.body.code).toBe("CLIENT_NOT_FOUND");
+      expect(denied.body.rejectedCompanyIds).toEqual([foreign.company.id]);
+
+      const mixed = await owner.as.post(url, { companyIds: [clientId, foreign.company.id] });
+      expect(mixed.status, `${action} ${mixed.text}`).toBe(200);
+      expect(mixed.body.rejectedCompanyIds).toEqual([foreign.company.id]);
+
+      // An unassigned firm_admin never reaches the client scope: firm.bulk.run is firm_owner
+      // only, so the role gate answers first (403 on the permission, not on the client).
+      const unassigned = await staff.as.post(url, { companyIds: [clientId] });
+      expect(unassigned.status, `${action} ${unassigned.text}`).toBe(403);
+      expect(unassigned.body.code).toBe("FIRM_PERMISSION_DENIED");
+      expect(unassigned.body.rejectedCompanyIds).toBeUndefined();
+
+      // Parity: a random uuid is the same 404 CLIENT_NOT_FOUND as another tenant's company.
+      const randomId = randomUUID();
+      const unknown = await owner.as.post(url, { companyIds: [randomId] });
+      expect(unknown.status, `${action} ${unknown.text}`).toBe(404);
+      expect(unknown.body.code).toBe("CLIENT_NOT_FOUND");
+      expect(unknown.body.rejectedCompanyIds).toEqual([randomId]);
+    }
   });
 });

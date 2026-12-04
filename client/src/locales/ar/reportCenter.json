@@ -292,7 +292,7 @@
   "reportCenter.openBillPay": "فتح دفع الفواتير",
   "reportCenter.openBills": "الفواتير المفتوحة",
   "reportCenter.agingBuckets": "فئات الأعمار",
-  "reportCenter.billCountAndOpenAedBalanceBy": "عدد الفواتير والرصيد المفتوح بالدرهم حسب فئة تاريخ الاستحقاق.",
+  "reportCenter.billCountAndOpenAedBalanceBy": "عدد الفواتير والرصيد المفتوح بعملة الأساس حسب فئة تاريخ الاستحقاق.",
   "reportCenter.bucket": "الفئة",
   "reportCenter.bills": "فواتير الموردين",
   "reportCenter.vendor": "المورد",
@@ -1011,5 +1011,10 @@
   "reportCenter.ledgerCap.kpi": "أحدث {count} قيد فقط",
   "reportCenter.activityCap.notice": "يعرض هذا القسم أحدث {count} حدث نشاط فقط. لا تشمل الأعداد والجداول أدناه الأحداث الأقدم.",
   "reportCenter.activityCap.history": "افتح السجل الكامل للاطلاع على جميع الأحداث.",
-  "reportCenter.basisCaptionPrefix": "الأساس:"
+  "reportCenter.basisCaptionPrefix": "الأساس:",
+  "reportCenter.deliveryNeedsCompanyUpdate": "اختر شركة قبل تحديث التسليم.",
+  "reportCenter.deliveryNeedsCompanyQueue": "اختر شركة قبل إضافة التسليم إلى الطابور.",
+  "reportCenter.deliveryNeedsCompanyRetry": "اختر شركة قبل إعادة محاولة التسليم.",
+  "reportCenter.deliverySettingsSavedToast": "تم حفظ إعدادات تسليم التقارير",
+  "reportCenter.deliveryHandoffGapsQueueAgain": "{title} فيه ثغرات مراجعة في تسليم المحاسب. اضغط على الإضافة إلى الطابور مرة أخرى للإرسال مع الإقرار بهذه الثغرات."
 }

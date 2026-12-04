@@ -29,6 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { formatDate } from "@/lib/format-date";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
@@ -127,6 +128,10 @@ export function AutomaticEmailRules({ companyId }: { companyId?: string }) {
   const tt = t as Record<string, string>;
   const { toast } = useToast();
   const [createOpen, setCreateOpen] = useState(false);
+  // The server refuses reminder-rule writes (create, update) without settings.company.
+  const { gate } = useCompanyPermission();
+  const companyGate = gate("settings.company");
+  const companyDenied = "disabled" in companyGate;
 
   // W4-D (R16-08): honest delivery state; without an email provider nothing is emailed.
   const { data: emailStatus } = useQuery<{ configured: boolean }>({
@@ -196,7 +201,8 @@ export function AutomaticEmailRules({ companyId }: { companyId?: string }) {
             variant="outline"
             size="sm"
             onClick={() => setCreateOpen(true)}
-            disabled={settingsFailed}
+            {...companyGate}
+            disabled={companyDenied || settingsFailed}
             data-testid="button-create-reminder"
           >
             <Plus aria-hidden />
@@ -254,7 +260,10 @@ export function AutomaticEmailRules({ companyId }: { companyId?: string }) {
                   <ReminderLanguageSelect
                     id={`select-reminder-language-${rule.id}`}
                     value={rule.language}
-                    disabled={updateRule.isPending && updateRule.variables?.id === rule.id}
+                    disabled={
+                      companyDenied ||
+                      (updateRule.isPending && updateRule.variables?.id === rule.id)
+                    }
                     onChange={(language) => updateRule.mutate({ id: rule.id, language })}
                   />
                   <Switch
@@ -263,6 +272,7 @@ export function AutomaticEmailRules({ companyId }: { companyId?: string }) {
                       updateRule.mutate({ id: rule.id, isEnabled: checked })
                     }
                     aria-label={tt[`invoices.reminders.type.${rule.reminderType}`]}
+                    {...companyGate}
                     data-testid={`switch-enable-${rule.id}`}
                   />
                 </div>
@@ -289,6 +299,9 @@ function CreateRuleDialog({
   const tt = t as Record<string, string>;
   const { toast } = useToast();
   const [rule, setRule] = useState(BLANK_RULE);
+  const { gate } = useCompanyPermission();
+  const companyGate = gate("settings.company");
+  const companyDenied = "disabled" in companyGate;
   const fields: TokenField[] = useMemo(
     () => EMAIL_FIELDS.map((key) => ({ key, label: tt[FIELD_LABEL_KEY[key]] })),
     [tt]
@@ -447,7 +460,8 @@ function CreateRuleDialog({
           </Button>
           <Button
             onClick={() => create.mutate(rule)}
-            disabled={!rule.reminderType || create.isPending}
+            {...companyGate}
+            disabled={companyDenied || !rule.reminderType || create.isPending}
             data-testid="button-save-reminder"
           >
             {tt["invoices.reminders.createRule"]}

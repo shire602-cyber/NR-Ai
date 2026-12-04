@@ -1509,6 +1509,14 @@ function CompanyReceipts({
             });
           }
 
+          // Saved but held from auto-post: say why (same copy as the review issue).
+          if (created?.reviewNote?.code === "VAT_NO_TRN") {
+            toast({
+              title: tr("Held for review", "أُوقف للمراجعة"),
+              description: t["pageLabels.receiptIssueVatNoTrn"],
+            });
+          }
+
           // Record the human decision on the AI extraction for audit (non-fatal).
           if (created?.id && receipt.data!.confidenceBand) {
             apiRequest(
@@ -1683,6 +1691,7 @@ function CompanyReceipts({
   };
 
   const handleExportGoogleSheets = async () => {
+    if (!canPostLedger("settings.company")) return;
     if (!companyId || !canExportReceipts(companyId)) return;
     if (!companyId || !filteredReceipts.length) {
       toast({
@@ -2591,6 +2600,7 @@ function CompanyReceipts({
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={handleExportGoogleSheets}
+                      {...gate("settings.company")}
                       data-testid="menu-export-expenses-sheets"
                     >
                       <SiGooglesheets aria-hidden />

@@ -190,6 +190,34 @@ describe("firm workspace load failure", () => {
     }
   );
 
+  it("offers Bill WIP only when some unbilled minutes are rated", async () => {
+    const row = (unratedMinutes: number) => ({
+      clients: [
+        {
+          companyId: client.id,
+          companyName: client.name,
+          unbilledMinutes: 75,
+          unratedMinutes,
+          wipValue: "0.00",
+          billedAmount: "0.00",
+          realisationRate: null,
+        },
+      ],
+    });
+    const billLabel = new RegExp(`^${copy["firm.billWip"]}$`);
+    reads.set("/api/firm/wip", vi.fn().mockResolvedValue(row(75)));
+    await renderTab(copy["firm.tabTime"]);
+    await flushUntil(() => pageText().includes(copy["firm.unratedMinutes"]));
+    expect(buttonByText(billLabel)).toBeNull();
+    await unmountPage();
+    queryClient.clear();
+
+    reads.set("/api/firm/wip", vi.fn().mockResolvedValue(row(15)));
+    await renderTab(copy["firm.tabTime"]);
+    await flushUntil(() => buttonByText(billLabel) !== null);
+    expect(buttonByText(billLabel)).not.toBeNull();
+  });
+
   it("clears cached engagement letters and their actions after a 404", async () => {
     const title = "Northwind engagement";
     const sendLabel = new RegExp(`^${copy["firm.sendLetter"]}$`);
