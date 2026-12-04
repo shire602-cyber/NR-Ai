@@ -265,11 +265,12 @@ describe("T-430 approver and employee on practice-created memberships", () => {
       subType: "operating_expense",
     });
     expect(accounts.status).toBe(403);
-    const pay = await staff.as.post(
-      `/api/companies/${t.company.id}/bills/${randomUUID()}/payments`,
-      { amount: 1 }
+    const [bill] = await h.sql<{ id: string }>(
+      `INSERT INTO vendor_bills (company_id, vendor_name, bill_date) VALUES ($1, 'T430 vendor', now()) RETURNING id`,
+      [t.company.id]
     );
-    expect([403, 404]).toContain(pay.status);
+    const pay = await staff.as.post(`/api/bills/${bill.id}/payments`, { amount: 1 });
+    expect(pay.status, pay.text).toBe(403);
   });
 });
 

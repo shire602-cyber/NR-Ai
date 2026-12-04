@@ -375,12 +375,10 @@ export class CompanyStorage extends UserStorage {
     }
     if (data.role === "approver" || data.role === "employee") {
       // T-430: neither role is comparable with the link ceiling, so a practice-created
-      // membership (link ceiling not null) cannot hold them.
-      const [row] = await tx
-        .select({ ceiling: firmGrantCeiling() })
-        .from(companyUsers)
-        .where(scope);
-      if (row?.ceiling) throw new DomainError("ROLE_NOT_GRANTABLE", 422);
+      // membership cannot hold them (same origin test as the owner check above).
+      if (await hasFirmCreatedCompanyMembership(companyId, member.userId, tx)) {
+        throw new DomainError("ROLE_NOT_GRANTABLE", 422);
+      }
     }
     const [updated] = await tx.update(companyUsers).set(data).where(scope).returning();
     return updated;
