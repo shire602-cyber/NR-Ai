@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { advanceRunDate } from "../../shared/recurrence-date";
+import { cycleFrequency } from "../../server/services/firm/billing-cycle";
 import { cycleMonths, normaliseMrr, normaliseMrrFils } from "../../server/services/firm/mrr";
 
 describe("T-394 MRR billing-cycle normalisation", () => {
@@ -43,5 +45,46 @@ describe("T-394 MRR billing-cycle normalisation", () => {
     // 0.06 annually = 0.5 fil: half-up -> 1 fil.
     expect(normaliseMrrFils([{ fee: 0.06, billingCycle: "annually" }])).toBe(1);
     expect(normaliseMrrFils([{ fee: 0.05, billingCycle: "annually" }])).toBe(0);
+  });
+
+  it("T-431 an unknown cycle with a positive fee is not priced MRR", () => {
+    expect(normaliseMrrFils([{ fee: 500, billingCycle: "weird" }])).toBe(0);
+    expect(normaliseMrrFils([{ fee: 500, billingCycle: "monthly" }])).toBeGreaterThan(0);
+  });
+});
+
+describe("T-431 one billing-cycle mapping for MRR and recurring billing", () => {
+  const cycles = [
+    "monthly",
+    "quarterly",
+    "semi_annual",
+    "semi-annual",
+    "semiannual",
+    "half_yearly",
+    "annual",
+    "annually",
+    "yearly",
+    "Annually ",
+    null,
+    "",
+    "one_off",
+    "fixed",
+    "weird",
+  ];
+
+  it("billing advances by the same months MRR divides by, for every cycle", () => {
+    for (const c of cycles) {
+      // Unrecognised cycles are not MRR; billing keeps advancing them monthly.
+      const expected = cycleMonths(c) ?? 1;
+      const next = advanceRunDate("2026-01-01", cycleFrequency(c)) as string;
+      const advanced = Number(next.slice(0, 4)) * 12 + Number(next.slice(5, 7)) - (2026 * 12 + 1);
+      expect(advanced, String(c)).toBe(expected);
+    }
+  });
+
+  it("clamps month ends for semi-annual, annual and monthly steps", () => {
+    expect(advanceRunDate("2026-08-31", cycleFrequency("semi_annual"))).toBe("2027-02-28");
+    expect(advanceRunDate("2026-02-28", cycleFrequency("yearly"))).toBe("2027-02-28");
+    expect(advanceRunDate("2026-01-31", cycleFrequency("monthly"))).toBe("2026-02-28");
   });
 });

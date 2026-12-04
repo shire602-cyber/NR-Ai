@@ -206,6 +206,18 @@ describe("T-402 metered client call shapes", () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it("T-434 no resolvable company answers 400 COMPANY_REQUIRED on /api/ask and /api/ai/chat", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    const { client, create } = echoClient();
+    for (const path of ["/api/ask", "/api/ai/chat"]) {
+      // user-1 names no company and the storage mock has no companies for them
+      const res = await post(appWith(client), path, { message: `What does ${CUSTOMER} owe?` });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("COMPANY_REQUIRED");
+    }
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("an inactive customer's name (any row of the company) is masked", async () => {
     vi.stubEnv("AI_REDACT_PII", "true");
     dbRows.customers = [{ name: "Dormant Holdings LLC", nameAr: null, contactPerson: "Sara Khan" }];

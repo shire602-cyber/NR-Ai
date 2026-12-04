@@ -845,6 +845,71 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     expect(events).toHaveLength(1);
   });
 
+  it("T-434 a restored name with quotes keeps JSON content and tool-call arguments valid", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    setUsageStore(memoryStore({}).store);
+    const name = 'Al "Noor" Trading \\ LLC';
+    const create = vi.fn(async (params: any) => {
+      const ph = /\[NAME_1\]/.exec(JSON.stringify(params.messages))?.[0] ?? "none";
+      return {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({ vendor: ph, note: `Paid ${ph}` }),
+              tool_calls: [
+                { id: "t1", type: "function", function: { name: "f", arguments: `{"v":"${ph}"}` } },
+              ],
+            },
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      };
+    });
+    const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
+      companyId: COMPANY,
+      task: "nl",
+      redactNames: [name],
+    });
+    const res = await ai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: `Payment to ${name}` }],
+    });
+    const msg: any = res.choices[0].message;
+    expect(JSON.parse(msg.content)).toEqual({ vendor: name, note: `Paid ${name}` });
+    expect(JSON.parse(msg.tool_calls[0].function.arguments)).toEqual({ v: name });
+  });
+
+  it("T-434 restores placeholder object keys, and leaves JSON without placeholders byte-identical", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    setUsageStore(memoryStore({}).store);
+    const name = "Ahmed Khan";
+    const verbatim = '{ "amount": 1.50,  "big": 12345678901234567890 }';
+    let reply = "";
+    const create = vi.fn(async (params: any) => {
+      const ph = /\[NAME_1\]/.exec(JSON.stringify(params.messages))?.[0] ?? "none";
+      return {
+        choices: [{ message: { content: reply.replace("PH", ph) } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      };
+    });
+    const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
+      companyId: COMPANY,
+      task: "nl",
+      redactNames: [name],
+    });
+    const call = () =>
+      ai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: `Payment to ${name}` }],
+      });
+    reply = '{"PH": 500}';
+    expect(JSON.parse((await call()).choices[0].message.content as string)).toEqual({
+      [name]: 500,
+    });
+    reply = verbatim;
+    expect((await call()).choices[0].message.content).toBe(verbatim);
+  });
+
   it("T-311 cache hits return a copy, not a shared object (redaction off)", async () => {
     setUsageStore(memoryStore({}).store);
     const { client, create } = fakeOpenAI("hello");

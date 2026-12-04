@@ -68,6 +68,24 @@ vi.mock("../../server/db", () => ({
 
 vi.mock("../../server/storage", () => ({ storage: {} }));
 
+// T-434: capture warn calls (real logger otherwise) to prove what the classifier logs.
+const warns = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+vi.mock("../../server/config/logger", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../server/config/logger")>();
+  return {
+    ...actual,
+    createLogger: (context: string) => {
+      const real = actual.createLogger(context);
+      const origWarn = real.warn.bind(real);
+      real.warn = ((...args: unknown[]) => {
+        warns.calls.push(args);
+        return (origWarn as (...a: unknown[]) => void)(...args);
+      }) as typeof real.warn;
+      return real;
+    },
+  };
+});
+
 vi.mock("../../server/config/env", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../server/config/env")>();
   return { ...actual, getEnv: () => ({ ...actual.getEnv(), OPENAI_API_KEY: "sk-test-key" }) };
@@ -98,7 +116,15 @@ import {
 } from "../../server/services/receipt-autopilot.service";
 import { extractReceipt } from "../../server/services/ai/receipt-extraction";
 import { loadCompanyRedactNames } from "../../server/services/ai/redact-names";
-import { clearPromptCache, setUsageStore } from "../../server/services/ai/usage-meter";
+import {
+  clearPromptCache,
+  createMeteredOpenAI,
+  setUsageStore,
+} from "../../server/services/ai/usage-meter";
+import {
+  __clearRedactNameCacheForTests,
+  __redactNameCacheSizeForTests,
+} from "../../server/services/receipt-autopilot.service";
 
 /** Echoes the first placeholder (or the plain name when unmasked) inside a JSON answer. */
 function firstName(prompt: string): string {
@@ -145,6 +171,8 @@ beforeEach(() => {
   clearPromptCache();
   setUsageStore(null);
   provider.create.mockReset();
+  __clearRedactNameCacheForTests();
+  warns.calls = [];
   dbRows.fail = false;
   dbRows.lookups = [];
   dbRows.queueInserts = [];
@@ -229,6 +257,75 @@ describe("T-418 receipt autopilot classifier", () => {
     expect(res.category).toBe("Other");
   });
 
+  it("T-434 looks the names up once per company across receipts, not once per receipt", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    __setOpenAIForTests({ chat: { completions: { create: provider.create } } } as any);
+    provider.create.mockImplementation(async (p: any) => receiptAnswer(p));
+    await classify();
+    const afterFirst = dbRows.lookups.length;
+    expect(afterFirst).toBeGreaterThan(0);
+    await classify();
+    await classify();
+    expect(dbRows.lookups).toHaveLength(afterFirst);
+    // A different company is a separate cache entry.
+    await classifyOcrReceipt(
+      "33333333-3333-4333-8333-333333333333",
+      { merchant: VENDOR, amount: 1, lineItems: [] as any },
+      { config: { accuracyThreshold: 0.8, mode: "openai_only" }, accounts: [] }
+    );
+    expect(dbRows.lookups).toHaveLength(afterFirst * 2);
+  });
+
+  it("T-434 name cache drops expired entries and is capped (oldest evicted)", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    __setOpenAIForTests({ chat: { completions: { create: provider.create } } } as any);
+    provider.create.mockImplementation(async (p: any) => receiptAnswer(p));
+    const now = vi.spyOn(Date, "now");
+    const base = 1_800_000_000_000;
+    now.mockReturnValue(base);
+    await classify();
+    const lookupsAfterFirst = dbRows.lookups.length;
+    expect(__redactNameCacheSizeForTests()).toBe(1);
+    // Past the TTL the entry is replaced by a fresh lookup, not served stale.
+    now.mockReturnValue(base + 61_000);
+    await classify();
+    expect(dbRows.lookups.length).toBe(lookupsAfterFirst * 2);
+    expect(__redactNameCacheSizeForTests()).toBe(1);
+    // 600 distinct companies never hold more than 500 entries.
+    for (let i = 0; i < 600; i++) {
+      await classifyOcrReceipt(
+        `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        { merchant: VENDOR, amount: 1, lineItems: [] as any },
+        { config: { accuracyThreshold: 0.8, mode: "openai_only" }, accounts: [] }
+      );
+    }
+    expect(__redactNameCacheSizeForTests()).toBe(500);
+    now.mockRestore();
+  });
+
+  it("T-434 a failed lookup is not cached: the next receipt retries", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    __setOpenAIForTests({ chat: { completions: { create: provider.create } } } as any);
+    provider.create.mockImplementation(async (p: any) => receiptAnswer(p));
+    dbRows.fail = true;
+    await classify();
+    expect(provider.create).not.toHaveBeenCalled();
+    dbRows.fail = false;
+    await classify();
+    expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("T-434 the warn log carries the refusal reason and never the merchant", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    dbRows.fail = true;
+    __setOpenAIForTests({ chat: { completions: { create: provider.create } } } as any);
+    await classify();
+    const logged = JSON.stringify(warns.calls);
+    expect(logged).toContain("OpenAI-only classification failed");
+    expect(logged).toMatch(/redaction/i); // the AiRedactionUnavailableError message
+    expect(logged).not.toContain(VENDOR);
+  });
+
   it("flag off: the prompt is unchanged", async () => {
     vi.stubEnv("AI_REDACT_PII", "false");
     __setOpenAIForTests({ chat: { completions: { create: provider.create } } } as any);
@@ -238,6 +335,29 @@ describe("T-418 receipt autopilot classifier", () => {
     expect(sent).toContain(VENDOR);
     expect(sent).not.toContain("[NAME_");
     expect(dbRows.lookups).toHaveLength(0);
+  });
+});
+
+describe("T-434 redact-names fails closed without a company", () => {
+  it("refuses a null company id instead of returning an empty (unmasked) list", async () => {
+    await expect(loadCompanyRedactNames(null)).rejects.toThrow(/company id/i);
+    expect(dbRows.lookups).toHaveLength(0);
+  });
+
+  it("a null company id sends nothing to the provider through the metered client", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    const ai = createMeteredOpenAI({ chat: { completions: { create: provider.create } } } as any, {
+      companyId: null,
+      task: "nl",
+      resolveRedactNames: loadCompanyRedactNames,
+    });
+    await expect(
+      ai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: `Pay ${VENDOR}` }],
+      })
+    ).rejects.toMatchObject({ code: "COMPANY_REQUIRED", statusCode: 400 });
+    expect(provider.create).not.toHaveBeenCalled();
   });
 });
 

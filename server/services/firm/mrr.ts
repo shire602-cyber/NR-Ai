@@ -19,34 +19,10 @@
  * before calling this helper.
  */
 import { toFils } from "../../../shared/money";
+import { cycleMonths } from "./billing-cycle";
 
-/** Months covered by one billing cycle, or null when the cycle is not recurring/recognised. */
-export function cycleMonths(cycle: string | null | undefined): number | null {
-  if (cycle == null || cycle.trim() === "") return 1;
-  switch (
-    cycle
-      .trim()
-      .toLowerCase()
-      .replace(/[\s-]+/g, "_")
-  ) {
-    case "monthly":
-      return 1;
-    case "quarterly":
-      return 3;
-    case "semi_annual":
-    case "semi_annually":
-    case "semiannual":
-    case "half_yearly":
-      return 6;
-    case "annual":
-    case "annually":
-    case "yearly":
-      return 12;
-    default:
-      // one_off / fixed / unknown: not recurring revenue.
-      return null;
-  }
-}
+// The cycle mapping lives in billing-cycle.ts (shared with recurring billing's advance()).
+export { cycleMonths };
 
 export interface MrrFeeInput {
   /** Fee per billing cycle in major units (AED). */
