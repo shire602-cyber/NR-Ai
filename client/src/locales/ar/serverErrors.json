@@ -22,6 +22,7 @@
   "serverErrors.ACTOR_REQUIRED": "سجّل الدخول مرة أخرى للمتابعة؛ يجب تسجيل هذا الإجراء باسم مستخدم.",
   "serverErrors.ADMIN_REQUIRED": "هذه المنطقة لمسؤولي المنصة فقط.",
   "serverErrors.AI_ACCOUNT_NOT_IN_COA": "اقترح المساعد حسابًا غير موجود في دليل حساباتك. اختر الحساب بنفسك.",
+  "serverErrors.AI_REDACTION_UNAVAILABLE": "خدمة الذكاء الاصطناعي غير متاحة مؤقتًا لأنه تعذر تطبيق إخفاء البيانات الخاصة. حاول مرة أخرى بعد قليل.",
   "serverErrors.AI_PROVIDER_UNAVAILABLE": "خدمة الذكاء الاصطناعي غير متاحة مؤقتًا. حاول مرة أخرى بعد قليل.",
   "serverErrors.AI_QUESTION_REQUIRED": "اكتب سؤالًا لتطرحه على المساعد.",
   "serverErrors.ALERT_NOT_FOUND": "تعذّر العثور على هذا التنبيه. ربما تمت معالجته بالفعل.",

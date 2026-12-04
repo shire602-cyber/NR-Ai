@@ -22,6 +22,7 @@
   "serverErrors.ACTOR_REQUIRED": "Sign in again to continue; this action must be recorded against a user.",
   "serverErrors.ADMIN_REQUIRED": "This area is for platform administrators only.",
   "serverErrors.AI_ACCOUNT_NOT_IN_COA": "The assistant suggested an account that is not in your chart of accounts. Choose the account yourself.",
+  "serverErrors.AI_REDACTION_UNAVAILABLE": "The AI service is temporarily unavailable because privacy masking could not be applied. Try again shortly.",
   "serverErrors.AI_PROVIDER_UNAVAILABLE": "The AI service is temporarily unavailable. Try again shortly.",
   "serverErrors.AI_QUESTION_REQUIRED": "Type a question to ask the assistant.",
   "serverErrors.ALERT_NOT_FOUND": "This alert could not be found. It may have been resolved already.",

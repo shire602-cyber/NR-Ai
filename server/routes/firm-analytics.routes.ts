@@ -13,6 +13,7 @@ import {
   requireNrFirm,
 } from "../middleware/rbac";
 import {
+  accessibleClientCondition,
   canAccessFirmClient,
   firmClientCondition,
   unlinkedCustomerCondition,
@@ -114,6 +115,20 @@ function leadUserVisibleToFirm(ctx: Pick<FirmContext, "firmId" | "isNr">): SQL {
 }
 
 // ─── Zod schemas ─────────────────────────────────────────────────────────────
+
+// Leads of this firm; one naming a client is visible only with access to that client.
+function leadAccessible(ctx: FirmContext): SQL {
+  return and(
+    eq(firmLeads.firmId, ctx.firmId),
+    or(
+      isNull(firmLeads.companyId),
+      inArray(
+        firmLeads.companyId,
+        db.select({ id: companies.id }).from(companies).where(accessibleClientCondition(ctx))
+      )
+    )
+  ) as SQL;
+}
 
 const createLeadSchema = z.object({
   userId: z.string().guid(),
@@ -451,7 +466,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
         )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
-        .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
+        .where(leadAccessible(firmContextOf(res)))
         .orderBy(desc(firmLeads.updatedAt));
 
       type LeadRow = (typeof leads)[0];
@@ -525,7 +540,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
         )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
-        .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
+        .where(leadAccessible(firmContextOf(res)))
         .orderBy(desc(firmLeads.updatedAt));
 
       res.json(leads);
@@ -598,7 +613,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       const [updated] = await db
         .update(firmLeads)
         .set(updateData as Partial<typeof firmLeads.$inferInsert>)
-        .where(and(eq(firmLeads.id, id), eq(firmLeads.firmId, firmContextOf(res).firmId)))
+        .where(and(eq(firmLeads.id, id), leadAccessible(firmContextOf(res))))
         .returning();
 
       if (!updated) return res.status(404).json({ message: "Lead not found" });
@@ -617,7 +632,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       }
       const [deleted] = await db
         .delete(firmLeads)
-        .where(and(eq(firmLeads.id, id), eq(firmLeads.firmId, firmContextOf(res).firmId)))
+        .where(and(eq(firmLeads.id, id), leadAccessible(firmContextOf(res))))
         .returning({ id: firmLeads.id });
 
       if (!deleted) return res.status(404).json({ message: "Lead not found" });
