@@ -16,8 +16,8 @@ import { sql } from "drizzle-orm";
 import { deleteDraft, postDraft, postJournal, type LedgerTx } from "../ledger";
 import { controlAccountsAmong } from "../ledger/control-accounts";
 import { AI_QUEUE_STILL_OPEN_SQL } from "./ai-gl-queue-sql";
-import { categorisationReasonCopy } from "../../shared/server-copy";
-import { DomainError, errorCode, errorMessage } from "../errors";
+import { categorisationReasonCopy, safeCategorisationReason } from "../../shared/server-copy";
+import { DomainError, errorCode, errorMessage, errorStatus } from "../errors";
 import {
   applyMatch,
   confirmPendingEntry,
@@ -36,6 +36,8 @@ const log = createLogger("autonomous-gl");
 export const MAX_CLASSIFY_ATTEMPTS = 3;
 /** At most this many failed rows are retried per scan, so one outage cannot fan out a whole backlog. */
 export const MAX_RESCANS_PER_SCAN = 25;
+/** A scan stops after this many provider failures in a row that are not the transaction's fault. */
+export const MAX_CONSECUTIVE_PROVIDER_FAILURES = 3;
 /**
  * T-294: at most this many model calls per scan (new lines and rescans together), so one company
  * with a large import cannot run thousands of sequential calls in one request or scheduler tick.
@@ -106,6 +108,8 @@ interface BankTransactionRow {
   is_reconciled: boolean;
   /** Set when the scan picked up a failed / no-key queue row to classify in place (T-220). */
   queue_id?: string | null;
+  /** Model calls already used by that queue row (T-237). */
+  attempts?: number | null;
 }
 
 interface FewShotExample {
@@ -158,6 +162,8 @@ export async function scanAndClassifyTransactions(
   classified: number;
   ruleMatched: number;
   aiClassified: number;
+  /** True when the provider-failure circuit breaker stopped the model calls (T-237). */
+  stoppedEarly: boolean;
   /** Lines the model-call cap or the failed-row rescan cap left for the next scan (T-294). */
   remaining: number;
 }> {
@@ -167,7 +173,7 @@ export async function scanAndClassifyTransactions(
   // 1. Find unreconciled bank transactions that are NOT already in ai_gl_queue
   const _unreconciledResult = await pool.query(
     `SELECT bt.id, bt.company_id, bt.transaction_date, bt.description, bt.amount, bt.reference,
-            q.id AS queue_id
+            q.id AS queue_id, q.few_shot_examples_used AS attempts
      FROM bank_transactions bt
      LEFT JOIN ai_gl_queue q ON q.bank_transaction_id = bt.id AND q.company_id = bt.company_id
      WHERE bt.company_id = $1
@@ -187,7 +193,14 @@ export async function scanAndClassifyTransactions(
   const unreconciledTxns: BankTransactionRow[] = _unreconciledResult.rows;
 
   if (unreconciledTxns.length === 0) {
-    return { scanned: 0, classified: 0, ruleMatched: 0, aiClassified: 0, remaining: 0 };
+    return {
+      scanned: 0,
+      classified: 0,
+      ruleMatched: 0,
+      aiClassified: 0,
+      remaining: 0,
+      stoppedEarly: false,
+    };
   }
 
   // 2. Load company rules and chart of accounts
@@ -245,6 +258,22 @@ export async function scanAndClassifyTransactions(
   let rescanned = 0;
   let modelCalls = 0;
   let remaining = 0;
+  let providerFailures = 0;
+  let breakerOpen = false;
+  // 400/422 rejections are held back until the streak is understood: a model answer afterwards
+  // (or a scan end with the breaker closed) makes them item-specific and they count; if the
+  // breaker trips they were systemic (wrong model id, bad request shape) and count for nobody.
+  const heldCounted: Array<{ txn: BankTransactionRow; err: unknown }> = [];
+  const flushHeld = async (count: boolean) => {
+    for (const h of heldCounted.splice(0)) await recordFailure(companyId, h.txn, h.err, count);
+  };
+  // Once open, only the model call is skipped; rule matches below still run for later rows.
+  const tripBreaker = async () => {
+    if (breakerOpen || providerFailures < MAX_CONSECUTIVE_PROVIDER_FAILURES) return;
+    breakerOpen = true;
+    await flushHeld(false);
+    log.warn({ companyId, providerFailures }, "AI provider failing repeatedly; scan stopped early");
+  };
 
   for (const txn of unreconciledTxns) {
     const descLower = txn.description.toLowerCase();
@@ -321,6 +350,8 @@ export async function scanAndClassifyTransactions(
       continue;
     }
 
+    if (breakerOpen) continue;
+
     // Retry a bounded number of failed rows per scan (the rest wait for the next one).
     if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) {
       remaining++;
@@ -354,6 +385,9 @@ export async function scanAndClassifyTransactions(
         fewShotUsed: fewShotExamples.length,
       });
 
+      // A model answer: the provider works, so held 400/422 rejections were about their rows.
+      providerFailures = 0;
+      await flushHeld(true);
       if (stored) aiClassified++;
     } catch (err: unknown) {
       // Over the monthly AI cap: stop the scan and surface 429 instead of queueing every row blank.
@@ -363,49 +397,93 @@ export async function scanAndClassifyTransactions(
       if (errorCode(err) === "AI_REDACTION_UNAVAILABLE") throw err;
       log.error({ err, txnId: txn.id }, "Failed to classify transaction with OpenAI");
 
-      // A row that already failed counts this attempt and gets the fixed reason, guarded like the
-      // success update; it is tried again on a later scan until MAX_CLASSIFY_ATTEMPTS.
-      if (txn.queue_id) {
-        await pool.query(
-          `UPDATE ai_gl_queue
-              SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1, ai_reason = $1
-            WHERE id = $2 AND company_id = $3
-              AND status = 'pending_review'
-              AND suggested_account_id IS NULL
-              AND journal_entry_id IS NULL
-              AND claimed_at IS NULL`,
-          [categorisationReasonCopy("categorise.operator.error").text, txn.queue_id, companyId]
-        );
-        continue;
+      // Only a real model outcome (unparseable or malformed output) uses up an attempt. Provider
+      // auth/5xx/network/timeout errors and a missing key say nothing about the transaction, so
+      // they leave the count alone and the row is tried again on a later scan. The stored reason
+      // is always a fixed code, never the provider's text (that went to the logger above).
+      const counted = isCountedFailure(err);
+      // Circuit breaker: consecutive provider failures (not the row's fault) end the scan, so an
+      // outage or a revoked key cannot cost one model call per backlog row.
+      // Only a real model answer (parseable-or-not output) resets the streak: a 400/422 says the
+      // provider is refusing our requests, like a 404 from a wrong model id, so it adds to it.
+      const modelAnswered = err instanceof SyntaxError || err instanceof TypeError;
+      providerFailures = modelAnswered ? 0 : providerFailures + 1;
+      if (counted && !modelAnswered) {
+        // A 400/422 may be systemic: hold it until a model answer or the scan end shows it was
+        // about this row, so a tripped breaker never burns an attempt for every queued item.
+        heldCounted.push({ txn, err });
+      } else {
+        await recordFailure(companyId, txn, err, counted);
+        if (modelAnswered) await flushHeld(true);
       }
-      // Store with zero confidence on error; the reason never carries the provider's error text.
-      await pool.query(
-        `INSERT INTO ai_gl_queue
-         (company_id, bank_transaction_id, description, amount, transaction_date,
-          ai_confidence, ai_reason, few_shot_examples_used, status)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [
-          companyId,
-          txn.id,
-          txn.description,
-          Math.abs(txn.amount),
-          txn.transaction_date,
-          0,
-          categorisationReasonCopy("categorise.operator.error").text,
-          1,
-          "pending_review",
-        ]
-      );
+      await tripBreaker();
     }
   }
+
+  // The scan ended with the breaker closed: held rejections were item-specific after all.
+  await flushHeld(!breakerOpen);
 
   return {
     scanned: unreconciledTxns.length,
     classified: ruleMatched + aiClassified,
     ruleMatched,
     aiClassified,
+    stoppedEarly: breakerOpen,
     remaining,
   };
+}
+
+/**
+ * Store one failed classification. A queue row gets its count and reason in one statement (CASE on
+ * the new count), so concurrent scans can never leave the last count with a "will be retried"
+ * reason; a line with no row gets a zero-confidence row. `counted` false leaves attempts alone.
+ * The reason is a fixed code, never the provider's text (that went to the logger).
+ */
+async function recordFailure(
+  companyId: string,
+  txn: BankTransactionRow,
+  err: unknown,
+  counted: boolean
+): Promise<void> {
+  if (txn.queue_id) {
+    if (!counted) return;
+    await pool.query(
+      `UPDATE ai_gl_queue
+          SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1,
+              ai_reason = CASE WHEN COALESCE(few_shot_examples_used, 0) + 1 >= $4
+                               THEN $5 ELSE $1 END
+        WHERE id = $2 AND company_id = $3
+          AND status = 'pending_review'
+          AND suggested_account_id IS NULL
+          AND journal_entry_id IS NULL
+          AND claimed_at IS NULL`,
+      [
+        categorisationReasonCopy("categorise.operator.error").text,
+        txn.queue_id,
+        companyId,
+        MAX_CLASSIFY_ATTEMPTS,
+        categorisationReasonCopy("categorise.operator.maxAttemptsReached").text,
+      ]
+    );
+    return;
+  }
+  await pool.query(
+    `INSERT INTO ai_gl_queue
+     (company_id, bank_transaction_id, description, amount, transaction_date,
+      ai_confidence, ai_reason, few_shot_examples_used, status)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [
+      companyId,
+      txn.id,
+      txn.description,
+      Math.abs(txn.amount),
+      txn.transaction_date,
+      0,
+      failureReason(counted ? 1 : 0, err),
+      counted ? 1 : 0,
+      "pending_review",
+    ]
+  );
 }
 
 /**
@@ -464,6 +542,30 @@ async function saveSuggestion(
     ]
   );
   return true;
+}
+
+/**
+ * True when the failure is the model's outcome for this transaction and so uses an attempt:
+ * output that is not JSON or not the shape we need, or a client-side 4xx the provider rejected the
+ * request with (400/422, e.g. context overflow). Auth (401/403), 404 (wrong model id), timeout/
+ * rate-limit (408/429), 5xx and network errors are the provider's state, not the row's, and are
+ * not counted.
+ */
+function isCountedFailure(err: unknown): boolean {
+  if (err instanceof SyntaxError || err instanceof TypeError) return true;
+  const status = errorStatus(err);
+  return status === 400 || status === 422;
+}
+
+/** Fixed operator reason for a failed classification; never contains the provider's text. */
+function failureReason(attempts: number, err: unknown): string {
+  if (attempts >= MAX_CLASSIFY_ATTEMPTS) {
+    return categorisationReasonCopy("categorise.operator.maxAttemptsReached").text;
+  }
+  if (errorCode(err) === "AI_NOT_CONFIGURED") {
+    return categorisationReasonCopy("categorise.operator.notConfigured").text;
+  }
+  return categorisationReasonCopy("categorise.operator.error").text;
 }
 
 /** Language the model is asked to write the customer-facing reason in. */
@@ -720,7 +822,7 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
         extra: {
           queueItemId: item.id,
           confidence: Number(item.ai_confidence),
-          reason: item.ai_reason,
+          reason: safeCategorisationReason(item.ai_reason),
           description: item.description,
           amount: Number(item.amount),
         },
@@ -1337,7 +1439,7 @@ async function applyClaimedFeedback(
         item.suggested_account_id,
         item.suggested_category,
         parseFloat(item.ai_confidence),
-        item.ai_reason,
+        safeCategorisationReason(item.ai_reason),
       ]
     );
 
@@ -1442,7 +1544,7 @@ async function applyClaimedFeedback(
         item.suggested_account_id,
         item.suggested_category,
         parseFloat(item.ai_confidence),
-        item.ai_reason,
+        safeCategorisationReason(item.ai_reason),
         userAccountId,
       ]
     );
