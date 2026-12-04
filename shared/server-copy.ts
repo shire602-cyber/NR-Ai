@@ -747,6 +747,10 @@ export const CASH_FORECAST_TEMPLATES: readonly CopyTemplate[] = [
     "No historical weekly averages are extrapolated: only documents and scheduled items are projected."
   ),
   T("cashForecast.assumeDelay", "All receipts are delayed by {days} day(s)."),
+  T(
+    "cashForecast.assumeCtNeedsAed",
+    "Corporate tax estimates need AED figures; this company's books are in {currency}, so no corporate tax payment is projected."
+  ),
 ];
 
 /** Forecast line descriptions and notes (parsed on read; user data stays in the params). */

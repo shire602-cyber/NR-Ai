@@ -65,6 +65,7 @@ interface ReconciliationRule {
   matchField: string;
   matchType: string;
   matchValue: string;
+  invalidReason?: string | null;
   accountId: string | null;
   vatTreatment: string;
   requireReview: boolean;
@@ -82,7 +83,7 @@ interface AutoMatchResult {
   pendingReview: number;
   totalUnreconciled: number;
   rulesEvaluated: number;
-  errors: Array<{ bankTransactionId: string; message: string }>;
+  errors: Array<{ bankTransactionId: string | null; message: string }>;
 }
 
 interface RuleSuggestion {
@@ -615,6 +616,16 @@ export function ReconciliationRulesPanel() {
                           {rule.matchValue}
                         </span>
                       </div>
+                      {rule.invalidReason ? (
+                        <div
+                          className="text-caption text-destructive"
+                          data-testid={`rule-invalid-${rule.id}`}
+                        >
+                          <T k="banking.rules.invalidPattern" />
+                          {": "}
+                          <span dir="ltr">{rule.invalidReason}</span>
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell dir="auto">{rule.category || "—"}</TableCell>
                     <TableCell className="text-end tabular-nums">
