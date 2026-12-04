@@ -650,6 +650,7 @@
   "serverErrors.RECONCILIATION_DIFFERENCE": "The reconciliation does not balance yet. Match the remaining lines or explain the difference.",
   "serverErrors.RECONCILIATION_NOT_FOUND": "The reconciliation could not be found.",
   "serverErrors.RECONCILIATION_SIGNED_OFF": "This reconciliation is signed off and cannot be changed.",
+  "serverErrors.RECURRING_BILL_DUE_BEFORE_START": "The due date cannot be before the first run date.",
   "serverErrors.RECURRING_BILL_NOT_FOUND": "The recurring bill could not be found.",
   "serverErrors.RECURRING_INVOICE_NOT_FOUND": "The recurring invoice could not be found.",
   "serverErrors.REDIRECT_URI_NOT_ALLOWED": "Upload a CSV exported from your bank, review suggested matches, and reconcile against your books",
