@@ -551,8 +551,11 @@ export async function reverseInvoicePayment(
       );
     }
 
-    // Check globally unique IDs without a tenant filter so corrupted links cannot hide a claim.
-    // A legacy allocation can claim the exact invoice/journal even with a missing or wrong payment ID.
+    // Bank-match guard: look for any active or pending bank match that claims this payment, without
+    // a tenant filter so a corrupted link cannot hide a claim. A match claims it either by
+    // bank_transaction_matches.payment_id = payment.id, or by journal_entry_id =
+    // payment.journal_entry_id for any target type (applyMatch records journal-target matches with
+    // payment_id NULL, T-441).
     const claims = await tx
       .select({
         match: bankTransactionMatches,
