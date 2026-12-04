@@ -14,6 +14,7 @@ import { recordAudit } from "./audit.service";
 import { notificationCopy } from "../../shared/server-copy";
 import { sql } from "drizzle-orm";
 import { deleteDraft, postDraft, postJournal, type LedgerTx } from "../ledger";
+import { controlAccountsAmong } from "../ledger/control-accounts";
 import { AI_QUEUE_STILL_OPEN_SQL } from "./ai-gl-queue-sql";
 import { categorisationReasonCopy } from "../../shared/server-copy";
 import { DomainError, errorCode, errorMessage } from "../errors";
@@ -204,7 +205,19 @@ export async function scanAndClassifyTransactions(
      ORDER BY code`,
     [companyId]
   );
-  const accounts: ChartOfAccountRow[] = _accountsResult.rows;
+  // T-467: the posting kernel refuses control accounts (A/R, A/P, VAT, stock, payroll) for source
+  // ai_gl, so they never go into the prompt and a rule or answer naming one is not used.
+  const controlIds = new Set(
+    (
+      await controlAccountsAmong(
+        companyId,
+        _accountsResult.rows.map((a: ChartOfAccountRow) => a.id)
+      )
+    ).map((h) => h.accountId)
+  );
+  const accounts: ChartOfAccountRow[] = _accountsResult.rows.filter(
+    (a: ChartOfAccountRow) => !controlIds.has(a.id)
+  );
 
   // 3. Load few-shot examples (previously accepted classifications)
   const _fewShotResult = await pool.query(
@@ -250,6 +263,9 @@ export async function scanAndClassifyTransactions(
         }
       }
     }
+
+    // A rule pointing at a control account falls through to the model (or review).
+    if (matchedRule && controlIds.has(matchedRule.account_id)) matchedRule = null;
 
     // 3b. If rule found with confidence > 0.85, use it directly
     if (matchedRule && parseFloat(matchedRule.confidence) > 0.85) {
