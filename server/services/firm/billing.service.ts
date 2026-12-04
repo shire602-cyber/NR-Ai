@@ -325,11 +325,19 @@ export async function respondToLetter(
       const values = {
         monthlyFee: Number(sent.feeAmount),
         billingCycle: sent.billingCycle ?? "monthly",
-        nextBillingDate: uaeToday(now),
         updatedAt: now,
       };
       if (existing) {
-        await tx.update(engagements).set(values).where(eq(engagements.id, existing.id));
+        // T-395: an existing schedule is never reset by a new or renewed letter (a reset to today
+        // double-bills or skips a cycle in runRecurringBilling). Only an engagement with no date
+        // gets the initial one. A cycle change keeps the date; the next run advances by the new cycle.
+        await tx
+          .update(engagements)
+          .set({
+            ...values,
+            nextBillingDate: sql`COALESCE(${engagements.nextBillingDate}, ${uaeToday(now)})`,
+          })
+          .where(eq(engagements.id, existing.id));
         engagementId = existing.id;
       } else {
         const [eng] = await tx
@@ -340,6 +348,7 @@ export async function respondToLetter(
             engagementType: "full_service",
             status: "active",
             startDate: now,
+            nextBillingDate: uaeToday(now),
             ...values,
           })
           .returning({ id: engagements.id });
