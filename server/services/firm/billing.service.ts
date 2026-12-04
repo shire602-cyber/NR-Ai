@@ -582,9 +582,26 @@ export function entryValueFils(minutes: number, hourlyRate: number | string): nu
   return Math.floor((2 * rateFils * minutes + 60) / 120);
 }
 
-/** A time entry can be billed only with a positive rate (integer fils > 0). */
-function isRated(hourlyRate: number | string | null | undefined): boolean {
-  return toFils(hourlyRate ?? 0) > 0;
+type TimeEntryValueInput = Pick<FirmTimeEntry, "status" | "billable" | "minutes" | "hourlyRate">;
+
+/**
+ * T-432: the one definition of open (unbilled) billable time. Only a logged, billable entry has
+ * WIP value; its value is minutes / 60 x rate in integer fils, 0 when it has no rate. billWip,
+ * the WIP report and the unrated count all read this, so they cannot drift apart.
+ */
+export function billableTimeValueFils(e: TimeEntryValueInput): number {
+  if (e.status !== "logged" || !e.billable) return 0;
+  return entryValueFils(e.minutes, e.hourlyRate);
+}
+
+/** Open billable time that can be put on an invoice (value > 0). */
+export function isBillableTimeEntry(e: TimeEntryValueInput): boolean {
+  return billableTimeValueFils(e) > 0;
+}
+
+/** Open billable time that cannot be billed yet because it has no rate. */
+export function isUnratedTimeEntry(e: TimeEntryValueInput): boolean {
+  return e.status === "logged" && e.billable && billableTimeValueFils(e) === 0;
 }
 
 export interface WipRow {
@@ -627,7 +644,7 @@ export async function wipReport(ctx: FirmContext, companyIds: string[]): Promise
     const logged = rows.filter((r) => r.status === "logged");
     const billed = rows.filter((r) => r.status === "billed");
     const written = rows.filter((r) => r.status === "written_off");
-    const wip = sumFils(logged.map((r) => entryValueFils(r.minutes, r.hourlyRate)));
+    const wip = sumFils(logged.map(billableTimeValueFils));
     const billedStd = sumFils(billed.map((r) => entryValueFils(r.minutes, r.hourlyRate)));
     const writtenStd = sumFils(written.map((r) => entryValueFils(r.minutes, r.hourlyRate)));
     const billedAmt = sumFils(billed.map((r) => toFils(r.billedAmount ?? 0)));
@@ -636,9 +653,7 @@ export async function wipReport(ctx: FirmContext, companyIds: string[]): Promise
       companyId,
       companyName: name,
       unbilledMinutes: logged.reduce((a, r) => a + r.minutes, 0),
-      unratedMinutes: logged
-        .filter((r) => !isRated(r.hourlyRate))
-        .reduce((a, r) => a + r.minutes, 0),
+      unratedMinutes: logged.filter(isUnratedTimeEntry).reduce((a, r) => a + r.minutes, 0),
       wipValue: fromFils(wip),
       billedMinutes: billed.reduce((a, r) => a + r.minutes, 0),
       billedStandardValue: fromFils(billedStd),
@@ -744,6 +759,66 @@ async function insertServiceInvoice(
   return invoice;
 }
 
+const EDITABLE_STATUS_ERRORS: Record<string, string> = {
+  billed: "TIME_ENTRY_ALREADY_BILLED",
+  written_off: "TIME_ENTRY_WRITTEN_OFF",
+  running: "TIME_ENTRY_RUNNING",
+};
+
+/**
+ * T-432: load a time entry of the caller's firm and client for correction, row-locked. A missing
+ * entry, another firm's entry or a client the caller cannot reach is a 404; an entry that is not
+ * open (billed, written off, running) is a 409. Practice-side only: no journal entries.
+ */
+async function lockEditableTimeEntry(
+  tx: typeof db,
+  ctx: FirmContext,
+  entryId: string
+): Promise<FirmTimeEntry> {
+  if (!isUuid(entryId)) throw new DomainError("TIME_ENTRY_NOT_FOUND", 404);
+  const [entry] = await tx
+    .select()
+    .from(firmTimeEntries)
+    .where(and(eq(firmTimeEntries.id, entryId), eq(firmTimeEntries.firmId, ctx.firmId)))
+    .for("update")
+    .limit(1);
+  if (!entry || !(await canAccessFirmClient(ctx, entry.companyId, tx))) {
+    throw new DomainError("TIME_ENTRY_NOT_FOUND", 404);
+  }
+  const blocked = EDITABLE_STATUS_ERRORS[entry.status];
+  if (blocked) throw new DomainError(blocked, 409);
+  return entry;
+}
+
+/** Correct the hourly rate of an unbilled entry; its value is recomputed from minutes x rate. */
+export async function updateTimeEntryRate(ctx: FirmContext, entryId: string, hourlyRate: number) {
+  return db.transaction(async (tx: typeof db) => {
+    await lockEditableTimeEntry(tx, ctx, entryId);
+    const [row] = await tx
+      .update(firmTimeEntries)
+      .set({ hourlyRate: Number(fromFils(toFils(hourlyRate))), updatedAt: new Date() })
+      .where(eq(firmTimeEntries.id, entryId))
+      .returning();
+    return { entry: row, valueFils: billableTimeValueFils(row) };
+  });
+}
+
+/**
+ * Write off an unbilled entry. The row is kept for audit (minutes and rate untouched) but is no
+ * longer billable, so it drops out of WIP, the unrated count and realisation.
+ */
+export async function writeOffTimeEntry(ctx: FirmContext, entryId: string) {
+  return db.transaction(async (tx: typeof db) => {
+    await lockEditableTimeEntry(tx, ctx, entryId);
+    const [row] = await tx
+      .update(firmTimeEntries)
+      .set({ status: "written_off", billable: false, updatedAt: new Date() })
+      .where(eq(firmTimeEntries.id, entryId))
+      .returning();
+    return row;
+  });
+}
+
 /** Bill every unbilled billable logged entry of a client into one service invoice. */
 export async function billWip(
   ctx: FirmContext,
@@ -765,13 +840,11 @@ export async function billWip(
       .for("update");
     if (entries.length === 0) throw new DomainError("NO_UNBILLED_TIME", 409);
     const all = entries as FirmTimeEntry[];
-    const rated = all.filter((e) => entryValueFils(e.minutes, e.hourlyRate) > 0);
+    const rated = all.filter(isBillableTimeEntry);
     if (rated.length === 0) throw new DomainError("NO_BILLABLE_RATE", 409);
-    const unratedMinutes = all
-      .filter((e) => !isRated(e.hourlyRate))
-      .reduce((a, e) => a + e.minutes, 0);
+    const unratedMinutes = all.filter(isUnratedTimeEntry).reduce((a, e) => a + e.minutes, 0);
     const lines = rated.map((e) => {
-      const amountFils = entryValueFils(e.minutes, e.hourlyRate);
+      const amountFils = billableTimeValueFils(e);
       return {
         description: `${e.entryDate} ${e.description ?? "Professional services"} (${e.minutes} min)`,
         quantity: Math.round((e.minutes / 60) * 100) / 100,

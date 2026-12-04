@@ -1258,5 +1258,9 @@
   "serverErrors.EINVOICE_PRINCIPAL_INVALID": "يجب أن يكون معرّف الأصيل رقم تسجيل ضريبي من 15 رقمًا يبدأ بـ 1 وينتهي بـ 03.",
   "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "يجب أن يختلف معرّف الأصيل عن رقم التسجيل الضريبي للبائع.",
   "serverErrors.CLIENT_NOT_FOUND": "تعذّر العثور على العميل، أو لا تملك صلاحية الوصول إليه.",
-  "serverErrors.NO_BILLABLE_RATE": "سجلات الوقت غير المفوترة لهذا العميل بلا سعر، لذا لا يمكن فوترتها."
+  "serverErrors.NO_BILLABLE_RATE": "سجلات الوقت غير المفوترة لهذا العميل بلا سعر، لذا لا يمكن فوترتها.",
+  "serverErrors.TIME_ENTRY_NOT_FOUND": "تعذّر العثور على سجل الوقت، أو لا تملك صلاحية الوصول إليه.",
+  "serverErrors.TIME_ENTRY_ALREADY_BILLED": "تمت فوترة سجل الوقت هذا، لذا لا يمكن تعديله بعد الآن.",
+  "serverErrors.TIME_ENTRY_WRITTEN_OFF": "تم شطب سجل الوقت هذا من قبل.",
+  "serverErrors.TIME_ENTRY_RUNNING": "سجل الوقت هذا ما زال قيد التشغيل. أوقف المؤقت أولاً."
 }
