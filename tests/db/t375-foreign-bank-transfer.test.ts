@@ -119,6 +119,7 @@ describe("T-375 foreign-currency bank transfers", () => {
     const r = await t.as.post(`${base(t)}/bank-statements/${out}/match`, {
       matchedType: "transfer",
       matchedId: aed.id,
+      otherAmount: 3672.5,
     });
     expect(r.status, r.text).toBe(201);
     const rows = await transferLines(t);
@@ -225,5 +226,111 @@ describe("T-375 foreign-currency bank transfers", () => {
     expect(ok.status, ok.text).toBe(201);
     void aed;
     await balanced(t);
+  });
+
+  it("refuses a cross-currency transfer with no counterpart and no otherAmount", async () => {
+    const t = await h.createTenant({ name: "T375NoCounterpart" });
+    await setRate(t, "USD", 3.6725);
+    const aed = await bankAccount(t, "AED");
+    const usd = await bankAccount(t, "USD");
+    const out = await line(t, usd.id, "NO CP", "1000.00", false);
+    const r = await t.as.post(`${base(t)}/bank-statements/${out}/match`, {
+      matchedType: "transfer",
+      matchedId: aed.id,
+    });
+    expect(r.status, r.text).toBe(422);
+    expect(r.body.code).toBe("TRANSFER_COUNTERPART_REQUIRED");
+    expect(await transferLines(t)).toHaveLength(0);
+  });
+
+  it("refuses an implied rate far from the book rate", async () => {
+    const t = await h.createTenant({ name: "T375Bound" });
+    await setRate(t, "USD", 3.6725);
+    const aed = await bankAccount(t, "AED");
+    const usd = await bankAccount(t, "USD");
+    const out = await line(t, aed.id, "AED OUT", "1000.00", false);
+    const inn = await line(t, usd.id, "USD IN", "1000.00", true);
+    const r = await t.as.post(`${base(t)}/bank-statements/${out}/match`, {
+      matchedType: "transfer",
+      matchedId: usd.id,
+      counterpartTransactionId: inn,
+    });
+    expect(r.status, r.text).toBe(422);
+    expect(r.body.code).toBe("COUNTERPART_AMOUNT_MISMATCH");
+    expect(r.body.details?.bookRate ?? r.body.bookRate).toBeDefined();
+    expect(await transferLines(t)).toHaveLength(0);
+  });
+
+  it("refuses an entry line on a foreign bank GL that lacks the bank-currency tag", async () => {
+    const t = await h.createTenant({ name: "T375Untagged" });
+    await setRate(t, "USD", 3.6725);
+    const usd = await bankAccount(t, "USD");
+    const expense = await accountByCode(t, "5110");
+    const je = await t.as.post(`${base(t)}/journal`, {
+      date: daysAgo(3),
+      description: "mixed",
+      status: "posted",
+      lines: [
+        { accountId: expense.id, debit: 4672.5, credit: 0 },
+        {
+          accountId: usd.glAccountId,
+          debit: 0,
+          credit: 3672.5,
+          foreignCurrency: "USD",
+          foreignCredit: 1000,
+          exchangeRate: 3.6725,
+        },
+        { accountId: usd.glAccountId, debit: 0, credit: 1000 },
+      ],
+    });
+    expect(je.status, je.text).toBe(200);
+    const l = await line(t, usd.id, "MIXED", "1000.00", false);
+    const bad = await t.as.post(`${base(t)}/bank-statements/${l}/match`, {
+      matchedType: "journal",
+      matchedId: je.body.id,
+    });
+    expect(bad.status, bad.text).toBe(422);
+    expect(bad.body.code).toBe("JOURNAL_NOT_CASH_SIDE");
+  });
+
+  it("unmatching a cross-currency transfer nets bank GLs and FX to zero and reopens both lines", async () => {
+    const t = await h.createTenant({ name: "T375Unmatch" });
+    await setRate(t, "USD", 3.6725);
+    await setRate(t, "EUR", 4.0);
+    const usd = await bankAccount(t, "USD");
+    const eur = await bankAccount(t, "EUR");
+    const out = await line(t, usd.id, "U OUT", "1000.00", false);
+    const inn = await line(t, eur.id, "E IN", "900.00", true);
+    const m = await t.as.post(`${base(t)}/bank-statements/${out}/match`, {
+      matchedType: "transfer",
+      matchedId: eur.id,
+      counterpartTransactionId: inn,
+    });
+    expect(m.status, m.text).toBe(201);
+    for (const side of [out, inn]) {
+      const u = await t.as.delete(`${base(t)}/bank-statements/${side}/match`);
+      // The second side is already unmatched by the first (one match group).
+      expect([200, 201, 404, 409, 422]).toContain(u.status);
+      if (side === out) expect(u.status, u.text).toBeLessThan(300);
+    }
+    const nets = await h.sql<{ code: string; base: string; fx: string }>(
+      `SELECT a.code, ROUND(SUM(jl.debit - jl.credit) * 100)::text AS base,
+              ROUND(SUM(jl.foreign_debit - jl.foreign_credit) * 100)::text AS fx
+         FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+        WHERE je.company_id = $1 AND (a.id = ANY($2) OR a.code IN ('4090', '5140'))
+        GROUP BY a.code`,
+      [t.company.id, [usd.glAccountId, eur.glAccountId]]
+    );
+    expect(nets.length).toBeGreaterThan(0);
+    for (const n of nets) {
+      expect(Number(n.base), n.code).toBe(0);
+      expect(Number(n.fx ?? 0), n.code).toBe(0);
+    }
+    const rec = await h.sql<{ is_reconciled: boolean }>(
+      `SELECT is_reconciled FROM bank_transactions WHERE id = ANY($1)`,
+      [[out, inn]]
+    );
+    expect(rec.map((r) => r.is_reconciled)).toEqual([false, false]);
   });
 });

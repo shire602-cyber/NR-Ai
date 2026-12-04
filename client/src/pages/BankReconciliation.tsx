@@ -2230,13 +2230,21 @@ function BankLineActions({
   const toFilsLocal = (v: string) => Math.round(Number(v || 0) * 100);
   const allocatedFils = allocations.reduce((s, a) => s + toFilsLocal(a.amount), 0);
   const bankFils = Math.round(Math.abs(transaction.amount) * 100);
+  const lineCurrency = feeCurrency;
+  const otherCurrency = (
+    bankAccounts.find((a) => a.id === otherAccount)?.currency ?? ""
+  ).toUpperCase();
   const counterparts = transactions.filter(
     (x) =>
       x.bankStatementAccountId === otherAccount &&
       !x.isReconciled &&
       // A pending Unmatch shows its row as unreconciled before the server has agreed.
       !isRowBusy(x.id) &&
-      Math.round(x.amount * 100) === -Math.round(transaction.amount * 100)
+      // Same currency: the equal opposite amount. Across currencies the amounts differ, so any
+      // opposite-sign line of the other account is offered (the server bounds the implied rate).
+      (otherCurrency !== lineCurrency
+        ? Math.sign(x.amount) === -Math.sign(transaction.amount)
+        : Math.round(x.amount * 100) === -Math.round(transaction.amount * 100))
   );
 
   const done = (title: string) => {

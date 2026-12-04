@@ -377,7 +377,13 @@ export type MatchTarget =
   | { kind: "bill"; id: string; amountFils?: number; exchangeRate?: number }
   | { kind: "journal"; id: string }
   | { kind: "receipt"; id: string }
-  | { kind: "transfer"; id: string; counterpartTransactionId?: string }
+  | {
+      kind: "transfer";
+      id: string;
+      counterpartTransactionId?: string;
+      /** T-375: the amount in the OTHER bank account's currency (fils); cross-currency only. */
+      otherAmountFils?: number;
+    }
   | {
       kind: "split";
       allocations: Array<{ type: "invoice" | "bill"; id: string; amountFils: number }>;
@@ -399,6 +405,13 @@ export interface CreateEntryOptions {
   costCenterId?: string | null;
   postingMode?: "posted" | "draft";
 }
+
+/**
+ * T-375 (interim, chief call): the largest gap, as a percentage of this side's base value, allowed
+ * between the two legs of a cross-currency transfer before it is refused. Bounds the rate implied
+ * by a user-supplied counterpart amount so a typo cannot book a large realised FX gain or loss.
+ */
+const TRANSFER_MAX_RATE_DEVIATION_PCT = 5;
 
 export interface ApplyMatchInput {
   companyId: string;
@@ -478,14 +491,25 @@ async function assertCashSideEntry(
   const onBank = lines.filter((l) => l.accountId === bankGlAccountId);
   const foreignBank =
     !!currencies && currencies.bankCurrency.toUpperCase() !== currencies.baseCurrency.toUpperCase();
-  // Foreign bank: only lines tagged with the bank's currency count, in that currency.
-  const net = foreignBank
-    ? onBank
-        .filter(
-          (l) => (l.foreignCurrency || "").toUpperCase() === currencies.bankCurrency.toUpperCase()
-        )
-        .reduce((s, l) => s + dbFils(l.foreignDebit) - dbFils(l.foreignCredit), 0)
-    : onBank.reduce((s, l) => s + dbFils(l.debit) - dbFils(l.credit), 0);
+  // Foreign bank: only lines tagged with the bank's currency count, in that currency. A non-zero
+  // line without that tag cannot be valued in the bank currency (mirrors the statement
+  // reconciliation check), so the entry is refused.
+  const untagged =
+    foreignBank &&
+    onBank.some(
+      (l) =>
+        (dbFils(l.debit) !== 0 || dbFils(l.credit) !== 0) &&
+        (l.foreignCurrency || "").toUpperCase() !== currencies.bankCurrency.toUpperCase()
+    );
+  const net = untagged
+    ? 0 // never equals the (non-zero) expected net
+    : foreignBank
+      ? onBank
+          .filter(
+            (l) => (l.foreignCurrency || "").toUpperCase() === currencies.bankCurrency.toUpperCase()
+          )
+          .reduce((s, l) => s + dbFils(l.foreignDebit) - dbFils(l.foreignCredit), 0)
+      : onBank.reduce((s, l) => s + dbFils(l.debit) - dbFils(l.credit), 0);
   const expected = inflow ? absFils : -absFils;
   if (net !== expected) {
     throw new DomainError(
@@ -1370,13 +1394,41 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
       if (counterpart.isReconciled) throw new DomainError("COUNTERPART_ALREADY_RECONCILED", 409);
       await assertPeriodNotLocked(companyId, counterpart.transactionDate);
     }
+    // T-375: across currencies the other side's amount is never made up from the book rate: it
+    // comes from the counterpart statement line or an explicit otherAmount.
+    if (
+      thisCur !== otherCur &&
+      !counterpart &&
+      !(target.otherAmountFils !== undefined && target.otherAmountFils > 0)
+    )
+      throw new DomainError(
+        "TRANSFER_COUNTERPART_REQUIRED",
+        422,
+        { bankCurrency: thisCur, otherCurrency: otherCur },
+        "A transfer between accounts of different currencies needs the counterpart statement line or the amount in the other account's currency"
+      );
+    if (
+      counterpart &&
+      thisCur !== otherCur &&
+      target.otherAmountFils !== undefined &&
+      target.otherAmountFils !== Math.abs(dbFils(counterpart.amount))
+    )
+      throw new DomainError(
+        "COUNTERPART_AMOUNT_MISMATCH",
+        422,
+        undefined,
+        "The amount in the other currency does not equal the counterpart line"
+      );
     const otherGl = other.glAccountId;
     const cp = counterpart;
     ledgerWork = async (tx) => {
       // T-375: each side is measured in its own bank currency and converted at that currency's
       // rate on the line date (fx.getRate, tenant-scoped); a base-currency side needs no rate.
       const date = isoDate(txn.transactionDate);
-      const rateFor = async (cur: string): Promise<string | null> => {
+      // The counterpart side is converted at the counterpart line's own date (statements can post
+      // the two legs on different days); without a counterpart it uses this line's date.
+      const otherDate = cp ? isoDate(cp.transactionDate) : date;
+      const rateFor = async (cur: string, on: string): Promise<string | null> => {
         if (cur === baseCur) return null;
         if (!has("fx.getRate")) throw new DomainError("FX_UNAVAILABLE", 503);
         const getRate =
@@ -1389,23 +1441,36 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
               o?: { tx?: LedgerTx }
             ) => Promise<{ rate: number; rateText: string }>
           >("fx.getRate");
-        return (await getRate(companyId, cur, baseCur, date, { tx })).rateText;
+        return (await getRate(companyId, cur, baseCur, on, { tx })).rateText;
       };
-      const thisRate = await rateFor(thisCur);
-      const otherRate = thisCur === otherCur ? thisRate : await rateFor(otherCur);
+      const thisRate = await rateFor(thisCur, date);
+      const otherRate =
+        thisCur === otherCur && otherDate === date ? thisRate : await rateFor(otherCur, otherDate);
       const thisBase = thisRate ? mulRate(absFils, thisRate) : absFils;
-      // The other side's amount in ITS currency: the counterpart statement line when given,
-      // the same amount for one currency, else the base value converted at the other rate.
-      let otherFils: number;
-      if (cp) otherFils = Math.abs(dbFils(cp.amount));
-      else if (thisCur === otherCur) otherFils = absFils;
-      else if (!otherRate) otherFils = thisBase;
-      else
-        otherFils = new Decimal(thisBase)
-          .div(otherRate)
-          .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
-          .toNumber();
+      // The other side's amount in ITS currency: the counterpart statement line, an explicit
+      // otherAmount, or (one currency) the same amount. Cross-currency never derives it.
+      const otherFils = cp
+        ? Math.abs(dbFils(cp.amount))
+        : thisCur === otherCur
+          ? absFils
+          : (target.otherAmountFils as number);
       const otherBase = otherRate ? mulRate(otherFils, otherRate) : otherFils;
+      if (thisCur !== otherCur) {
+        const diff = Math.abs(otherBase - thisBase);
+        if (diff * 100 > thisBase * TRANSFER_MAX_RATE_DEVIATION_PCT) {
+          throw new DomainError(
+            "COUNTERPART_AMOUNT_MISMATCH",
+            422,
+            {
+              impliedRate: new Decimal(thisBase).div(otherFils).toFixed(6),
+              bookRate: otherRate ?? "1",
+              thisBaseFils: thisBase,
+              otherBaseFils: otherBase,
+            },
+            "The counterpart amount implies an exchange rate too far from the book rate"
+          );
+        }
+      }
       const memoDesc = txn.description.slice(0, 500);
       const sideLine = (
         accountId: string,
