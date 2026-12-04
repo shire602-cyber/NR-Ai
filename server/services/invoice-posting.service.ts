@@ -80,6 +80,7 @@ import {
 } from "./einvoice/store";
 import { canEditEInvoiceTransaction } from "./einvoice/applicability";
 import { has, resolve } from "../platform/service-registry";
+import { capApplyArBaseFils, loadInvoiceArResidual } from "./invoice-ar-residual";
 import type { FxGetRate, RateResult } from "./fx";
 import { salesTaxPointSql } from "../tax/sales-tax-point";
 import { receivableSettlementPartsSql } from "../reporting/settlement";
@@ -1822,8 +1823,27 @@ async function postCreditNoteInTx(args: {
   );
   const arDocFils = Math.min(openBeforeFils, creditDocFils);
   const excessDocFils = creditDocFils - arDocFils;
-  const arBase = excessDocFils === 0 ? debitBase : Math.min(debitBase, toBase(arDocFils, rate));
+  let arBase = excessDocFils === 0 ? debitBase : Math.min(debitBase, toBase(arDocFils, rate));
   const excessBase = debitBase - arBase;
+  // T-500: on a foreign invoice the A/R credit is capped at (and on a full clearance equals) the
+  // ledger residual, like a payment (T-483); the difference lands on realised FX so the entry
+  // still balances and 1040 never goes below the document it carries.
+  let cnFxDiff = 0;
+  if (foreign && arDocFils > 0) {
+    const { residualAed, priorSettlements } = await loadInvoiceArResidual(tx, {
+      companyId,
+      invoiceId: original.id,
+      receivableAccountId: arId,
+    });
+    const capped = capApplyArBaseFils({
+      arBaseFils: arBase,
+      residualFils: residualAed == null ? null : Math.round(residualAed * 100),
+      settlesInFull: arDocFils === openBeforeFils,
+      priorSettlements,
+    });
+    cnFxDiff = arBase - capped;
+    arBase = capped;
+  }
 
   const fx = (docFils: number, side: "debit" | "credit") =>
     foreign
@@ -1853,6 +1873,14 @@ async function postCreditNoteInTx(args: {
       ...journalLine("reduceReceivable", { ref: creditNote.number }),
       ...(foreign && arDocFils > 0 ? fx(arDocFils, "credit") : {}),
     });
+  }
+  if (cnFxDiff !== 0) {
+    const fxAcc = await getFxAccounts(tx, companyId);
+    jl.push(
+      cnFxDiff > 0
+        ? { accountId: fxAcc.gain, creditFils: cnFxDiff, ...journalLine("realisedFxGain", {}) }
+        : { accountId: fxAcc.loss, debitFils: -cnFxDiff, ...journalLine("realisedFxLoss", {}) }
+    );
   }
   let customerCreditId: string | null = null;
   let liabilityId: string | null = null;

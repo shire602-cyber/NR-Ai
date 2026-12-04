@@ -1383,9 +1383,26 @@ export async function writeOffInvoice(input: WriteOffInput) {
     }
     const baseCurrency = await loadBaseCurrency(input.companyId, tx);
     const rate = invoiceRate(invoice, baseCurrency);
-    const base = toBase(amount, rate);
+    let base = toBase(amount, rate);
     const foreign = isForeignCurrency(invoice.currency, baseCurrency);
     const ar = await getArAccount(tx, input.companyId);
+    // T-500: a write-off settles the invoice like a payment, so its A/R leg is capped at the ledger
+    // residual (and clears it exactly on a full write-off); the expense debit follows the same
+    // base amount. When the base residual is already spent the entry is foreign-only.
+    if (foreign) {
+      const { residualAed, priorSettlements } = await loadInvoiceArResidual(tx, {
+        companyId: input.companyId,
+        invoiceId: invoice.id,
+        receivableAccountId: ar,
+      });
+      base = capApplyArBaseFils({
+        arBaseFils: base,
+        residualFils: residualAed == null ? null : Math.round(residualAed * 100),
+        settlesInFull: amount === open,
+        priorSettlements,
+      });
+    }
+    const foreignCode = foreign ? documentCurrency(invoice.currency, baseCurrency) : null;
     // Against the allowance: use what is provided, the rest is a direct expense. Lock the allowance
     // account (same row lock as setDoubtfulDebtAllowance; order: invoice, allowance, journal) so
     // two concurrent write-offs cannot both read and draw the same balance (T-412).
@@ -1421,7 +1438,16 @@ export async function writeOffInvoice(input: WriteOffInput) {
         ...journalLine("badDebtWriteOffAllowanceUsed", writeOffParams),
       });
     }
-    if (base - fromAllowance > 0) {
+    if (base === 0 && foreignCode) {
+      // Foreign-only (also against the allowance: its foreign debit sits on 5120, base 0): the document amount is written off with no base left to move.
+      lines.push({
+        accountId: expense.id,
+        ...journalLine("badDebtWriteOff", writeOffParams),
+        foreignCurrency: foreignCode,
+        foreignDebit: fromFils(amount),
+        exchangeRate: rate,
+      });
+    } else if (base - fromAllowance > 0) {
       lines.push({
         accountId: expense.id,
         debitFils: base - fromAllowance,
@@ -1450,6 +1476,7 @@ export async function writeOffInvoice(input: WriteOffInput) {
         source: WRITE_OFF_SOURCE,
         sourceId: invoice.id,
         idempotencyKey: `${WRITE_OFF_SOURCE}:${row.id}`,
+        allowForeignOnlyLines: foreign,
         lines,
       },
       { actorId: input.userId, tx }

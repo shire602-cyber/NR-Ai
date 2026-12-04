@@ -396,7 +396,8 @@ export function normalizeEntry(
     input.allowForeignOnlyLines &&
     (input.source === "invoice" ||
       input.source === "payment" ||
-      input.source === "customer_credit") &&
+      input.source === "customer_credit" ||
+      input.source === "invoice_write_off") &&
     status === "posted";
   const lines = input.lines.map((l, i) => normalizeLine(l, i, rounding, allowForeignOnly));
   const totals = assertLinesBalanced(lines, {

@@ -8,7 +8,7 @@ once the workflow is on `main`.
 
 - `GET <PROD_URL>/health/ready` returns 200 and `GET <PROD_URL>/api/version` returns JSON with
   `status: "ok"`. 20 s timeout, 2 retries 30 s apart. `PROD_URL` is a repository variable
-  (default `https://nr-ai-production.up.railway.app`).
+  (default `https://ticked.ae`).
 - A response carrying `x-railway-fallback` means Railway's edge has no service attached
   ("Application not found"); the reason is reported as `railway-no-service`.
 - Optional: set repository variable `STAGING_URL` to also check staging. Staging failures are
