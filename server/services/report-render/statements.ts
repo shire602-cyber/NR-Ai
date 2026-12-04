@@ -1170,8 +1170,8 @@ export async function renderExecutiveSummary(
             ar: "ضريبة الشركات تقدير بنسبة 9% فوق 375,000 درهم قبل التعديلات والإعفاءات؛ وليست التزامًا مقدّمًا.",
           }
         : {
-            en: "Corporate tax estimate is unavailable for a non-AED functional currency.",
-            ar: "تقدير ضريبة الشركات غير متاح للشركات التي عملتها الوظيفية ليست الدرهم.",
+            en: `Corporate tax estimates need AED figures; this company's books are in ${company.currency}.`,
+            ar: `تقديرات ضريبة الشركات تتطلب أرقامًا بالدرهم الإماراتي؛ دفاتر هذه الشركة بعملة ${currencyLabelAr(company.currency)}.`,
           },
       ...(s.vatPayable === null
         ? [

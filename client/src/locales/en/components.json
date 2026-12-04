@@ -339,6 +339,7 @@
   "components.srv.cashForecast.assumeBills": "Open vendor bills are paid on their due date; overdue bills are assumed paid today.",
   "components.srv.cashForecast.assumeNoExtrapolation": "No historical weekly averages are extrapolated: only documents and scheduled items are projected.",
   "components.srv.cashForecast.assumeDelay": "All receipts are delayed by {days} day(s).",
+  "components.srv.cashForecast.assumeCtNeedsAed": "Corporate tax estimates need AED figures; this company's books are in {currency}, so no corporate tax payment is projected.",
   "components.srv.cashForecast.item.invoice": "Invoice {number} – {name}",
   "components.srv.cashForecast.item.bill": "Bill {number} – {name}",
   "components.srv.cashForecast.item.recurringInvoice": "Recurring invoice – {name}",

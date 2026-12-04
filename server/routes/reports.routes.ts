@@ -22,6 +22,7 @@ import {
   profitAndLoss,
   readAsOf,
   readRange,
+  reportCurrencyOf,
   salesByProductService,
   trialBalance,
   uaeToday,
@@ -182,6 +183,8 @@ export function registerReportRoutes(app: Express) {
             ? await agedReceivables({ companyId, asOf })
             : await agedPayables({ companyId, asOf });
         if (format === "json") return res.json(report);
+        // T-377: amounts are in the company's base currency, not always AED.
+        const currency = await reportCurrencyOf(companyId);
         await sendTabular(res, format, `aged-${kind}-${asOf}`, [
           {
             sheetName: kind === "receivables" ? "Aged receivables" : "Aged payables",
@@ -192,7 +195,7 @@ export function registerReportRoutes(app: Express) {
               { header: "31-60", key: "days60" },
               { header: "61-90", key: "days90" },
               { header: "90+", key: "over90" },
-              { header: "Total (AED)", key: "total" },
+              { header: `Total (${currency})`, key: "total" },
             ],
             rows: [
               ...report.rows.map((r) => ({ ...r })),
@@ -488,7 +491,7 @@ export function registerReportRoutes(app: Express) {
     const avg = (s: { count: number; valueFils: number }) =>
       s.count ? Math.round(s.valueFils / s.count) / 100 : 0;
     return {
-      reportCurrency: "AED",
+      reportCurrency: await reportCurrencyOf(companyId),
       basis: compareTo,
       current: { from: current.from, to: current.to, ...pickTotals(pl) },
       previous: { from: cmp.from, to: cmp.to, label: cmp.label, ...cmp.totals },
@@ -620,6 +623,7 @@ export function registerReportRoutes(app: Express) {
         columns: (columns as "total" | "monthly" | "quarterly" | undefined) ?? "total",
       });
       if (format === "json") return res.json(pl);
+      const currency = await reportCurrencyOf(companyId);
       const rows: Record<string, unknown>[] = [];
       const add = (
         label: string,
@@ -668,7 +672,7 @@ export function registerReportRoutes(app: Express) {
           columns: [
             { header: "Code", key: "code", width: 10 },
             { header: "Account", key: "account", width: 36 },
-            { header: "Amount (AED)", key: "amount" },
+            { header: `Amount (${currency})`, key: "amount" },
             ...(pl.comparison ? [{ header: pl.comparison.label, key: "comparison" }] : []),
           ],
           rows,

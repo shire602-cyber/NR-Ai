@@ -4,6 +4,7 @@ import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
 import { NR_FIRM_ID } from "./firm/scope";
+import { normaliseMrr } from "./firm/mrr";
 import { computeVat201, inputVatFils, outputVatFils } from "../tax/vat-engine";
 import { fromFils, toFils } from "../../shared/money";
 import { DomainError } from "../errors";
@@ -729,16 +730,25 @@ export async function buildFirmValueOps(
 
   const trialMap = await ledgerBalanceCheckByCompany(companyIds);
 
-  type EngagementRow = { companyId: string; monthlyFee: number | null };
-  const engagementRows = (await db
+  // Per-company monthly fee is the cycle-normalised MRR (T-394, services/firm/mrr.ts). The largest
+  // active engagement per company is kept (as before this change), now compared on a monthly basis.
+  type EngagementRow = { companyId: string; fee: number | null; billingCycle: string | null };
+  const engagementFeeRows = (await db
     .select({
       companyId: engagements.companyId,
-      monthlyFee: sql<number | null>`max(${engagements.monthlyFee})`,
+      fee: engagements.monthlyFee,
+      billingCycle: engagements.billingCycle,
     })
     .from(engagements)
-    .where(and(inArray(engagements.companyId, companyIds), eq(engagements.status, "active")))
-    .groupBy(engagements.companyId)) as EngagementRow[];
-  const engagementMap = new Map(engagementRows.map((r) => [r.companyId, r]));
+    .where(
+      and(inArray(engagements.companyId, companyIds), eq(engagements.status, "active"))
+    )) as EngagementRow[];
+  const engagementMap = new Map<string, { monthlyFee: number }>();
+  for (const r of engagementFeeRows) {
+    const monthlyFee = normaliseMrr([r]);
+    const prev = engagementMap.get(r.companyId);
+    if (!prev || monthlyFee > prev.monthlyFee) engagementMap.set(r.companyId, { monthlyFee });
+  }
 
   type ServiceArRow = { companyId: string; openAr: string | null; paidThisMonth: string | null };
   const serviceArRows = (await db
