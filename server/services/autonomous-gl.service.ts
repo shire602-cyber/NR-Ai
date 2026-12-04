@@ -14,6 +14,7 @@ import { recordAudit } from "./audit.service";
 import { notificationCopy } from "../../shared/server-copy";
 import { sql } from "drizzle-orm";
 import { deleteDraft, postDraft, postJournal, type LedgerTx } from "../ledger";
+import { controlAccountsAmong } from "../ledger/control-accounts";
 import { AI_QUEUE_STILL_OPEN_SQL } from "./ai-gl-queue-sql";
 import { categorisationReasonCopy } from "../../shared/server-copy";
 import { DomainError, errorCode, errorMessage } from "../errors";
@@ -204,19 +205,35 @@ export async function scanAndClassifyTransactions(
      ORDER BY code`,
     [companyId]
   );
-  const accounts: ChartOfAccountRow[] = _accountsResult.rows;
+  // T-467: the posting kernel refuses control accounts (A/R, A/P, VAT, stock, payroll) for source
+  // ai_gl, so they never go into the prompt and a rule or answer naming one is not used.
+  const controlIds = new Set(
+    (
+      await controlAccountsAmong(
+        companyId,
+        _accountsResult.rows.map((a: ChartOfAccountRow) => a.id)
+      )
+    ).map((h) => h.accountId)
+  );
+  const fullChart: ChartOfAccountRow[] = _accountsResult.rows;
+  const accounts: ChartOfAccountRow[] = _accountsResult.rows.filter(
+    (a: ChartOfAccountRow) => !controlIds.has(a.id)
+  );
 
   // 3. Load few-shot examples (previously accepted classifications)
   const _fewShotResult = await pool.query(
-    `SELECT tc.description, tc.amount, a.name_en as account_name, a.code as account_code, tc.suggested_category as category
+    `SELECT tc.description, tc.amount, a.id as account_id, a.name_en as account_name, a.code as account_code, tc.suggested_category as category
      FROM transaction_classifications tc
-     JOIN accounts a ON a.id = tc.user_selected_account_id
+     JOIN accounts a ON a.id = tc.user_selected_account_id AND a.company_id = tc.company_id
      WHERE tc.company_id = $1 AND tc.was_accepted = true
      ORDER BY tc.created_at DESC
-     LIMIT 10`,
+     LIMIT 30`,
     [companyId]
   );
-  const fewShotExamples: FewShotExample[] = _fewShotResult.rows;
+  // A control account is never offered as an accepted example (the model would copy it).
+  const fewShotExamples: FewShotExample[] = _fewShotResult.rows
+    .filter((r: { account_id: string }) => !controlIds.has(r.account_id))
+    .slice(0, 10);
 
   // The model writes its reason in the company language, so Arabic companies read Arabic.
   const companyLocale: string =
@@ -235,6 +252,8 @@ export async function scanAndClassifyTransactions(
     // 3a. Check ai_company_rules for matching merchant/description pattern
     let matchedRule: AICompanyRule | null = null;
     for (const rule of rules) {
+      // A rule pointing at a control account is skipped so a later valid rule can still match.
+      if (controlIds.has(rule.account_id)) continue;
       if (rule.merchant_pattern) {
         const pattern = rule.merchant_pattern.toLowerCase();
         if (descLower.includes(pattern)) {
@@ -322,7 +341,9 @@ export async function scanAndClassifyTransactions(
         txn,
         accounts,
         fewShotExamples,
-        companyLocale
+        companyLocale,
+        fullChart,
+        controlIds
       );
 
       const stored = await saveSuggestion(companyId, txn, {
@@ -459,7 +480,9 @@ async function classifyWithOpenAI(
   txn: BankTransactionRow,
   accounts: ChartOfAccountRow[],
   fewShotExamples: FewShotExample[],
-  locale = "en"
+  locale = "en",
+  fullChart: ChartOfAccountRow[] = accounts,
+  controlIds: ReadonlySet<string> = new Set()
 ): Promise<AICategorizationResult> {
   const AI_MODEL = resolveModel("categorize");
 
@@ -528,6 +551,43 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
   // Validate the accountId exists in the chart of accounts
   const matchedAccount = accounts.find((a) => a.id === parsed.accountId);
   if (!matchedAccount) {
+    // T-467: an answer naming a control account (by id, code or exact name) is not remapped by the
+    // fuzzy fallback below; it is stored with no account and low confidence.
+    const wantExact = String(parsed.accountName || "")
+      .toLowerCase()
+      .trim();
+    const namedControl = fullChart.find(
+      (a) =>
+        controlIds.has(a.id) &&
+        (a.id === parsed.accountId ||
+          (parsed.accountCode != null && String(a.code) === String(parsed.accountCode)) ||
+          (wantExact !== "" && a.name_en.toLowerCase() === wantExact))
+    );
+    // The fuzzy fallback below only sees the filtered chart; also run it over the full chart so a
+    // partial control-account name ("Inventory Contr") is dropped, not remapped to a neighbour.
+    const fuzzyWant = String(parsed.accountName || "")
+      .toLowerCase()
+      .trim();
+    const fuzzyControl =
+      fuzzyWant !== "" && !accounts.some((a) => a.name_en.toLowerCase() === fuzzyWant)
+        ? fullChart.find(
+            (a) =>
+              controlIds.has(a.id) &&
+              (a.name_en.toLowerCase().includes(fuzzyWant) ||
+                fuzzyWant.includes(a.name_en.toLowerCase()))
+          )
+        : undefined;
+    const controlHitAccount = namedControl ?? fuzzyControl;
+    if (controlHitAccount) {
+      log.warn({ txnId: txn.id }, "AI named a control account; suggestion dropped");
+      return {
+        accountId: null,
+        accountName: parsed.accountName || controlHitAccount.name_en,
+        category: parsed.category || "expense",
+        confidence: Math.max(0, Math.min(0.3, Number(parsed.confidence) || 0)),
+        reason: parsed.reason || "AI categorization",
+      };
+    }
     // Try matching by name or code as fallback
     const wantName = (parsed.accountName || "").toLowerCase().trim();
     const byName =
@@ -567,6 +627,9 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
   };
 }
 
+// Stored as plain English; shown unlocalised (it is not a categorise.* copy template).
+const DEMOTED_REASON = "Suggested account is a control account; review manually";
+
 /**
  * Create draft journal entries for high-confidence items from the queue.
  * Creates DRAFT journal entries for items where ai_confidence >= 0.85 and status = 'pending_review'.
@@ -578,9 +641,11 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
   errors: string[];
 }> {
   const _highConfResult = await pool.query(
-    `SELECT q.*, bt.bank_account_id
+    `SELECT q.*, bt.bank_account_id,
+            COALESCE(ba.gl_account_id, bt.bank_account_id) AS line_bank_gl_account_id
      FROM ai_gl_queue q
-     LEFT JOIN bank_transactions bt ON bt.id = q.bank_transaction_id
+     LEFT JOIN bank_transactions bt ON bt.id = q.bank_transaction_id AND bt.company_id = q.company_id
+     LEFT JOIN bank_accounts ba ON ba.id = bt.bank_statement_account_id AND ba.company_id = q.company_id
      WHERE q.company_id = $1
        AND q.ai_confidence >= 0.85
        AND q.status = 'pending_review'
@@ -589,7 +654,34 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
      ORDER BY q.transaction_date`,
     [companyId]
   );
-  const highConfItems: AIGLQueueItem[] = _highConfResult.rows;
+  const candidates: (AIGLQueueItem & { line_bank_gl_account_id?: string | null })[] =
+    _highConfResult.rows;
+
+  // T-467: the kernel refuses control accounts and the line's own bank account for ai_gl. Demote
+  // such rows (this also cleans rows queued before the fix) instead of claiming them to fail.
+  const controlHit = new Set(
+    (
+      await controlAccountsAmong(
+        companyId,
+        candidates.map((c) => c.suggested_account_id as string)
+      )
+    ).map((h) => h.accountId)
+  );
+  const highConfItems: AIGLQueueItem[] = [];
+  for (const c of candidates) {
+    if (
+      controlHit.has(c.suggested_account_id as string) ||
+      (c.line_bank_gl_account_id && c.line_bank_gl_account_id === c.suggested_account_id)
+    ) {
+      await pool.query(
+        `UPDATE ai_gl_queue SET suggested_account_id = NULL, ai_confidence = 0.3, ai_reason = $3
+          WHERE id = $1 AND company_id = $2 AND status = 'pending_review'`,
+        [c.id, companyId, DEMOTED_REASON]
+      );
+      continue;
+    }
+    highConfItems.push(c);
+  }
 
   let posted = 0;
   const errors: string[] = [];

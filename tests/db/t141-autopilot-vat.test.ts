@@ -141,6 +141,107 @@ describe("T-141 receipt autopilot posts receipts with VAT", () => {
   });
 });
 
+describe("T-468 manual receipt auto-post checks the supplier TRN when the receipt has VAT", () => {
+  async function run(t: Tenant, vatAmount: number, supplierTrn: string | null) {
+    const { autoPostManualReceipt } =
+      await import("../../server/services/receipt-autopilot.service");
+    const [row] = await h.sql<{ id: string }>(
+      `INSERT INTO receipts (company_id, merchant, date, amount, vat_amount, currency, supplier_trn, uploaded_by)
+       VALUES ($1, $2, now(), 100, $3, 'AED', $4, $5) RETURNING id`,
+      [t.company.id, MERCHANT, vatAmount, supplierTrn, t.user.id]
+    );
+    const result = await autoPostManualReceipt({
+      companyId: t.company.id,
+      uploadedBy: t.user.id,
+      receipt: {
+        id: row.id,
+        merchant: MERCHANT,
+        amount: 100,
+        vatAmount,
+        currency: "AED",
+        date: new Date(),
+        supplierTrn,
+      },
+      userKeptSuggestion: true,
+    });
+    const n = await h.sql<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM journal_entries WHERE company_id = $1`,
+      [t.company.id]
+    );
+    return { result, entries: Number(n[0].n) };
+  }
+
+  it("skips VAT with no supplier TRN and creates no journal entry", async () => {
+    const t = await autopilotTenant();
+    const { result, entries } = await run(t, 5, null);
+    expect(result).toMatchObject({ autoPosted: false, reason: "vat_without_trn" });
+    expect(entries).toBe(0);
+  });
+
+  it("skips VAT when the supplier TRN is the company's own", async () => {
+    const t = await autopilotTenant();
+    await h.sql(`UPDATE companies SET trn_vat_number = $2 WHERE id = $1`, [
+      t.company.id,
+      SUPPLIER_TRN,
+    ]);
+    const { result, entries } = await run(t, 5, SUPPLIER_TRN);
+    expect(result).toMatchObject({ autoPosted: false, reason: "vat_without_trn" });
+    expect(entries).toBe(0);
+  });
+
+  it("posts VAT with a valid supplier TRN", async () => {
+    const t = await autopilotTenant();
+    const { result } = await run(t, 5, SUPPLIER_TRN);
+    expect(result, JSON.stringify(result)).toMatchObject({ autoPosted: true, reason: "posted" });
+  });
+
+  it("posts a VAT 0 receipt with no TRN", async () => {
+    const t = await autopilotTenant();
+    const { result } = await run(t, 0, null);
+    expect(result, JSON.stringify(result)).toMatchObject({ autoPosted: true, reason: "posted" });
+  });
+});
+
+describe("T-474 POST /receipts says why a VAT receipt was held from auto-post", () => {
+  async function upload(t: Tenant, supplierTrn: string | null) {
+    const res = await t.as.post(`/api/companies/${t.company.id}/receipts`, {
+      date: today(),
+      merchant: MERCHANT,
+      amount: 100,
+      vatAmount: 5,
+      category: "Office Supplies",
+      suggestedCategory: "Office Supplies",
+      classifierMethod: "rule",
+      ...(supplierTrn ? { supplierTrn } : {}),
+    });
+    expect(res.status, res.text).toBe(200);
+    const n = await h.sql<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM journal_entries WHERE company_id = $1`,
+      [t.company.id]
+    );
+    return { body: res.body, entries: Number(n[0].n) };
+  }
+
+  it("auto-posts a VAT receipt with a valid supplier TRN and adds no review note", async () => {
+    const t = await autopilotTenant();
+    const { body, entries } = await upload(t, SUPPLIER_TRN);
+    expect(body).toMatchObject({ posted: true, autoPosted: true });
+    expect(body.journalEntryId).toBeTruthy();
+    expect(body.reviewNote).toBeUndefined();
+    expect(entries).toBe(1);
+  });
+
+  it("holds a VAT receipt with no supplier TRN, returns VAT_NO_TRN and posts nothing", async () => {
+    const t = await autopilotTenant();
+    const { body, entries } = await upload(t, null);
+    expect(body.posted).not.toBe(true);
+    expect(body.autoPosted).not.toBe(true);
+    expect(body.reviewNote).toMatchObject({ code: "VAT_NO_TRN" });
+    expect(body.reviewNote.message).toContain("valid supplier TRN");
+    expect(entries).toBe(0);
+  });
+});
+
 describe("T-392 receipt autopilot payment account currency", () => {
   it("does not auto-post an AED receipt when the only payment account is a USD bank GL", async () => {
     const t = await autopilotTenant();

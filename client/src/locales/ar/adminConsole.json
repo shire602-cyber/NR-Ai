@@ -885,5 +885,8 @@
   "activityLog.entity.practice_quote_request": "طلب عرض سعر المكتب",
   "adminDocuments.deleteConfirm": "هل أنت متأكد من حذف هذا المستند؟",
   "activityLog.action.email.scheduled_send_blocked_unverified": "تخطي بريد مجدول (البريد الإلكتروني للحساب غير مؤكد)",
-  "activityLog.entity.report_delivery_run": "تشغيل تسليم التقرير"
+  "activityLog.entity.report_delivery_run": "تشغيل تسليم التقرير",
+  "activityLog.action.firm_time_entry_rate": "تغيير سعر الفوترة لسجل الوقت",
+  "activityLog.action.firm_time_entry_write_off": "شطب سجل الوقت",
+  "activityLog.entity.firm_time_entry": "سجل الوقت"
 }

@@ -102,6 +102,8 @@
   "banking.suggest.acceptConfident": "قبول الموثوقة ({count})",
   "banking.suggest.accept": "قبول",
   "banking.suggest.skip": "تخطي",
+  "banking.suggest.foreignHint": "المستند بعملة {currency} بمبلغ {amount}. طابقه من نافذة المطابقة الخاصة بسطر البنك مع تحديد سعر الصرف.",
+  "banking.suggest.foreignDoc": "المستند: {currency} {amount}",
   "banking.suggest.confidence": "تطابق {value}%",
   "banking.suggest.type.journal_entry": "قيد يومية",
   "banking.suggest.type.invoice": "فاتورة",
