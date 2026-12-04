@@ -14,6 +14,7 @@ import { claimInvoiceSlot } from "../services/billing/invoice-quota";
 import { storage } from "../storage";
 import * as googleSheets from "../integrations/googleSheets";
 import { sheetIdFromUrl } from "../integrations/sheet-id";
+import { readSheet } from "../integrations/sheet-read";
 import {
   isGoogleSheetsSharedCredentialEnabled,
   requireGoogleSheetsEnabled,
@@ -124,26 +125,6 @@ async function companyOwnsSpreadsheet(companyId: string, spreadsheetId: string):
   // T-397: only this company's own exports grant write rights. A sheet it merely imported from
   // may belong to another tenant, so an import row never authorises an overwrite.
   return syncs.some((sync) => sync.syncType === "export" && sync.externalId === spreadsheetId);
-}
-
-/**
- * T-397: Google answers 403/404 for a sheet the platform account cannot see. Report it as the
- * same not-found as a foreign sheet instead of a 500 with the raw provider message.
- */
-function isSheetUnreachable(err: unknown): boolean {
-  const e = err as { code?: unknown; status?: unknown; response?: { status?: unknown } };
-  return [e?.code, e?.status, e?.response?.status].some(
-    (v) => v === 403 || v === 404 || v === "403" || v === "404"
-  );
-}
-
-async function readSheet<T>(read: () => Promise<T>): Promise<T | null> {
-  try {
-    return await read();
-  } catch (err) {
-    if (isSheetUnreachable(err)) return null;
-    throw err;
-  }
 }
 
 /** An import may read a sheet nobody recorded (the user's own), never one another company recorded. */
@@ -525,7 +506,10 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       // Import invoices from sheet
-      const invoices = await readSheet(() => googleSheets.importInvoicesFromSheet(spreadsheetId));
+      const invoices = await readSheet(() => googleSheets.importInvoicesFromSheet(spreadsheetId), {
+        operation: "import-invoices",
+        spreadsheetId,
+      });
       if (!invoices) return spreadsheetNotFound(res);
 
       const createdCount = await saveSheetImport(
@@ -602,7 +586,10 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       // Import expenses from sheet
-      const expenses = await readSheet(() => googleSheets.importExpensesFromSheet(spreadsheetId));
+      const expenses = await readSheet(() => googleSheets.importExpensesFromSheet(spreadsheetId), {
+        operation: "import-expenses",
+        spreadsheetId,
+      });
       if (!expenses) return spreadsheetNotFound(res);
 
       const createdCount = await saveSheetImport(
