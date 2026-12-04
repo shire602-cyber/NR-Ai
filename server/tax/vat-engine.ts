@@ -691,6 +691,9 @@ async function collectInvoices(
         WHERE je.company_id = $1 AND je.source = 'invoice' AND je.source_id = ANY($2::uuid[])
           AND (je.memo_key IN ('creditNoteReversal', 'creditNotePartial') OR je.memo_key IS NULL)
           AND je.status = 'posted' AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL
+          -- T-500: the realised-FX rounding line of a capped credit note is never a supply (keyed by
+          -- line, not account: an invoice line may point its revenue at 4090).
+          AND jl.line_key IS DISTINCT FROM 'realisedFxGain'
         GROUP BY je.source_id, a.code, a.type, a.is_vat_account`,
       [companyId, foreignCreditIds]
     );
@@ -701,12 +704,7 @@ async function collectInvoices(
           row.source_id,
           (postedRemainderVat.get(row.source_id) ?? 0) + fils(row.net)
         );
-      } else if (
-        row.type === "income" &&
-        // Realised FX is never a supply (T-500: a capped credit-note A/R leg posts its rounding there).
-        row.code !== SALES_CODES.FX_GAIN &&
-        row.code !== SALES_CODES.FX_LOSS
-      ) {
+      } else if (row.type === "income") {
         const family = POSTED_ROLE_FAMILY[revenueRoleForCode(String(row.code))];
         const byFamily = postedRemainderNet.get(row.source_id) ?? new Map<Vat201Family, number>();
         byFamily.set(family, (byFamily.get(family) ?? 0) + fils(row.net));

@@ -242,4 +242,45 @@ describe("T-500 write-off and credit-note A/R legs are capped at the ledger resi
       foreign: 2,
     });
   });
+
+  it("a line whose revenue account is 4090 is still credited in VAT 201 and sales-by-product", async () => {
+    const t = await h.createTenant({ name: "T500Revenue4090" });
+    await withRate(t);
+    const a4090 = (await accountByCode(t, "4090")).id;
+    const inv = await t.as.post(`${base(t)}/invoices`, {
+      customerName: "Globex",
+      date: daysAgo(30),
+      currency: "EUR",
+      exchangeRate: RATE,
+      placeOfSupplyEmirate: "dubai",
+      lines: [
+        { description: "Std", quantity: 1, unitPrice: 20, vatRate: 5, revenueAccountId: a4090 },
+        {
+          description: "Zero",
+          quantity: 1,
+          unitPrice: 10,
+          vatRate: 0,
+          vatSupplyType: "zero_rated",
+        },
+      ],
+    });
+    expect(inv.status, inv.text).toBe(200);
+    const s = await t.as.patch(`/api/invoices/${inv.body.id}/status`, { status: "sent" });
+    expect(s.status, s.text).toBe(200);
+    const range = { companyId: t.company.id, from: daysAgo(40), to: daysAgo(-1) };
+    const { computeVat201 } = await import("../../server/tax/vat-engine");
+    const before = await computeVat201({ ...range, allowIncomplete: true });
+    expect(before.boxesFils.box1bDubaiAmount).toBe(1000);
+    expect(before.boxesFils.box4ZeroRatedAmount).toBe(500);
+    const cn = await t.as.post(`${base(t)}/invoices/${inv.body.id}/credit-note`, {});
+    expect(cn.status, cn.text).toBe(201);
+    const after = await computeVat201({ ...range, allowIncomplete: true });
+    const b = after.boxesFils;
+    expect(b.box1bDubaiAmount + b.box1bDubaiAdj + b.box1bDubaiVat).toBe(0);
+    expect(b.box4ZeroRatedAmount).toBe(0);
+    const { salesByProductService } = await import("../../server/reporting/sales-by-product");
+    const report = await salesByProductService(t.company.id, {});
+    expect(report.totals.creditNoteCount).toBe(1);
+    expect(report.totals.amountAed).toBe(0);
+  });
 });
