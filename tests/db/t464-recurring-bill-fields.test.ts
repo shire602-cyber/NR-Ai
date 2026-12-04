@@ -112,6 +112,39 @@ describe("T-464 recurring bill due date and FX rate per occurrence", () => {
     expect((await make({})).due_date).toBe("2026-03-01");
   });
 
+  it("[T-477] a legacy row with only a vendor name takes that vendor's terms", async () => {
+    const t = await h.createTenant({ name: "T477Name" });
+    await usdRate(t, 3.67, "2026-01-01");
+    await h.sql(
+      `INSERT INTO vendors (company_id, name, payment_terms_days) VALUES ($1, 'Named Vendor', 30)`,
+      [t.company.id]
+    );
+    const rec = await t.as.post(
+      `${base(t)}/recurring-bills`,
+      usdTemplate({ due_date: undefined, vendor_name: "Named Vendor" }, "2026-03-01")
+    );
+    expect(rec.status, rec.text).toBe(201);
+    await h.sql(
+      `UPDATE recurring_bills SET template = template || '{"due_date":"2026-01-31"}'::jsonb WHERE id = $1`,
+      [rec.body.id]
+    );
+    const run = await t.as.post(`${base(t)}/recurring-bills/${rec.body.id}/run`, {});
+    expect(run.status, run.text).toBe(200);
+    expect((await billsOf(t, rec.body.id))[0].due_date).toBe("2026-03-31");
+  });
+
+  it("[T-477] a template exchange rate is not stored or returned", async () => {
+    const t = await h.createTenant({ name: "T477Rate" });
+    const rec = await t.as.post(`${base(t)}/recurring-bills`, usdTemplate());
+    expect(rec.status, rec.text).toBe(201);
+    expect(rec.body.template).not.toHaveProperty("exchange_rate");
+    const row = await h.sql<{ has: boolean }>(
+      `SELECT template ? 'exchange_rate' AS has FROM recurring_bills WHERE id = $1`,
+      [rec.body.id]
+    );
+    expect(row[0].has).toBe(false);
+  });
+
   // USD has the AED peg as a built-in rate, so a currency with no peg (EUR) proves the failure path.
   it("[T-464] a foreign occurrence with no rate does not post and stays due", async () => {
     const t = await h.createTenant({ name: "T464NoRate" });
