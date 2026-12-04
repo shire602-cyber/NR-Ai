@@ -45,7 +45,7 @@ import { createLogger } from "../config/logger";
 import { hasFirstActionEvent, recordFirstActionSafe } from "./growth/activation-ledger";
 import { ACCOUNT_CODES } from "../constants";
 import { fromFils, mulRate, toFils } from "../../shared/money";
-import { round2 } from "./invoice-lifecycle";
+import { baseAmountHalfUp } from "./invoice-lifecycle";
 import {
   accounts as accountsTable,
   companies,
@@ -1055,13 +1055,13 @@ async function assertForeignAmountMatchesLine(
 
 /**
  * The base-currency cash leg exactly as the posting path will compute it, so the guard proves the
- * posted figure: invoices post round2(amount x Number(rate)) in float (storage/sales.ts via
- * invoice-lifecycle buildPaymentJournalLines); bills post Decimal half-up mulRate (cashLegFor).
+ * posted figure: invoices post the exact decimal half-up product (T-472, storage/sales.ts via
+ * invoice-lifecycle buildPaymentJournalLines); bills post the same half-up mulRate (cashLegFor).
  * There is no tolerance: a 1-fils difference would leave the bank GL leg off the bank line.
  */
 function postedCashFils(documentType: string, amountFils: number, rateText: string): number {
   if (documentType === "invoice") {
-    return toFils(round2(Number(fromFils(amountFils)) * Number(rateText)));
+    return toFils(baseAmountHalfUp(Number(fromFils(amountFils)), Number(rateText)));
   }
   return mulRate(amountFils, rateText);
 }
