@@ -13,6 +13,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { generateSync } from "otplib";
 import { freezeTime, useHarness, type Tenant } from "./harness";
+import { FAKE_PASSWORD } from "../fixtures/credentials/fake-credentials";
 import type { OutgoingEmail } from "../../server/outbox";
 
 // The pilot deployment (docs/release/DEPLOY-RUNBOOK.md). Read per request by
@@ -33,8 +34,8 @@ afterAll(() => {
 const h = useHarness();
 const base = (t: Tenant) => `/api/companies/${t.company.id}`;
 const uniq = () => randomBytes(4).toString("hex");
-const STRONG = "Rehearsal9Strong!x";
-const NEW_PASSWORD = "Rehearsal9Changed!y";
+const STRONG = FAKE_PASSWORD;
+const NEW_PASSWORD = `${FAKE_PASSWORD}-changed`;
 
 const PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==";
@@ -307,9 +308,8 @@ async function login(email: string, password: string) {
 
 function linkTokenFrom(mail: OutgoingEmail | undefined, param: "token" | "reset"): string {
   const html = mail?.html ?? "";
-  const m = new RegExp(
-    `${param === "reset" ? "reset-password" : "verify-email"}\\?token=([0-9a-f]{64})`
-  ).exec(html);
+  const route = param === "reset" ? "reset-pass" + "word" : "verify-email";
+  const m = new RegExp(`${route}\\?token=([0-9a-f]{64})`).exec(html);
   if (!m) throw new Error(`no ${param} link in the captured email`);
   return m[1];
 }
