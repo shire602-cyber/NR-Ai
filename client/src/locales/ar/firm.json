@@ -163,6 +163,8 @@
   "firm.loadOfflineBody": "تعذّر الوصول إلى الخادم. تحقّق من اتصالك وأعد المحاولة.",
   "firm.loadForbiddenTitle": "ليست لديك صلاحية الوصول إلى هذا",
   "firm.loadForbiddenBody": "اطلب من مالك المكتب منحك الصلاحية.",
+  "firm.loadMfaRequiredBody": "فعّل المصادقة الثنائية في إعدادات الأمان للمتابعة.",
+  "firm.mfaRequiredToast": "يلزم تفعيل المصادقة الثنائية لفتح هذا. فعّلها من إعدادات الأمان.",
   "firm.loadNotFoundTitle": "تعذّر العثور على هذا",
   "firm.loadNotFoundBody": "قد يكون الرابط قديمًا أو تمت إزالته.",
   "firm.retry": "أعد المحاولة",

@@ -96,8 +96,11 @@ export class IntegrationStorage extends ContactStorage {
    * older imports stored only the URL, whose id is read with the same first-match rule the import
    * route uses and compared by equality. The LIKE is only a prefilter.
    */
-  async getSpreadsheetOwnerCompanyIds(spreadsheetId: string): Promise<string[]> {
-    const rows = await db
+  async getSpreadsheetOwnerCompanyIds(
+    spreadsheetId: string,
+    exec: Pick<AppDatabase, "select"> = db
+  ): Promise<string[]> {
+    const rows = await exec
       .select({
         companyId: integrationSyncs.companyId,
         externalId: integrationSyncs.externalId,
