@@ -95,7 +95,7 @@ describe("Settings screens when the load fails", () => {
         "Ask your company owner or administrator to review your access to Developer Settings.",
       accountGuidance:
         "This feature is unavailable for your account type. Contact support if you think you should have access.",
-      mfaGuidance: "Enable two-factor authentication in Security settings to continue.",
+      mfaGuidance: "Turn on two-factor authentication in Security settings to continue.",
       fallbackGuidance:
         "Access to these settings was denied. Contact support if you think you should have access.",
     },

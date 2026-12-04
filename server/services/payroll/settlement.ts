@@ -20,7 +20,7 @@ import type { Request } from "express";
 import { DomainError } from "../../errors";
 import { emitDomainEventInTx } from "../../platform/event-outbox";
 import { recordAudit } from "../audit.service";
-import { postJournal, withLedgerTx, type PostJournalLineInput } from "../../ledger";
+import { postJournal, reverseEntry, withLedgerTx, type PostJournalLineInput } from "../../ledger";
 import { fromFils, toFils } from "../../../shared/money";
 import { addDays, calculateSettlement, isoDay, utcDate, type SettlementResult } from "./calc";
 import {
@@ -218,8 +218,13 @@ export async function postSettlement(
     );
   }
   return withLedgerTx(async (tx) => {
-    const emp = await q1<{ status: string }>(
-      `SELECT status FROM employees WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+    const emp = await q1<{
+      status: string;
+      termination_date: unknown;
+      termination_reason: string | null;
+    }>(
+      `SELECT status, termination_date, termination_reason FROM employees
+        WHERE id = $1 AND company_id = $2 FOR UPDATE`,
       [p.employee.id, companyId],
       tx
     );
@@ -269,7 +274,15 @@ export async function postSettlement(
         fromFils(p.result.otherAdditionsFils),
         fromFils(p.result.deductionsFils),
         fromFils(p.result.netFils),
-        JSON.stringify(describeSettlement(p)),
+        // T-485: the employee's state before termination, so a reversal can restore it.
+        JSON.stringify({
+          ...describeSettlement(p),
+          priorEmployee: {
+            status: emp.status,
+            terminationDate: dayOf(emp.termination_date) ?? null,
+            terminationReason: emp.termination_reason ?? null,
+          },
+        }),
         body.paymentAccountId ? "paid" : "posted",
         body.paymentAccountId ?? null,
         actorId,
@@ -421,6 +434,118 @@ export async function paySettlement(
       entityType: "employee",
       entityId: s.employee_id,
       after: { settlementId: s.id, paymentJournalEntryId: paymentEntryId, net: s.net_amount },
+      req,
+      tx,
+    });
+    return updated;
+  });
+}
+
+/**
+ * T-485: reverse a final settlement. A paid settlement has its payment journal reversed first,
+ * then the accrual journal; the settlement becomes `reversed` and the employee is reactivated
+ * (the employee returns to the status stored in the settlement breakdown at post time, or
+ * `active` for older rows). Reversals use the kernel's undated rule (the original date when its
+ * period is open, else today); a locked period refuses with the ledger's period error.
+ */
+export async function reverseSettlement(
+  companyId: string,
+  settlementId: string,
+  actorId: string,
+  reason: string,
+  req?: Request
+) {
+  return withLedgerTx(async (tx) => {
+    const s = await q1<{
+      id: string;
+      status: string;
+      employee_id: string;
+      journal_entry_id: string | null;
+      payment_journal_entry_id: string | null;
+      breakdown: unknown;
+    }>(
+      `SELECT id, status, employee_id, journal_entry_id, payment_journal_entry_id, breakdown
+         FROM payroll_settlements WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+      [settlementId, companyId],
+      tx
+    );
+    if (!s) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+    if (s.status === "reversed") {
+      throw new DomainError(
+        "SETTLEMENT_REVERSED",
+        409,
+        undefined,
+        "This settlement has already been reversed"
+      );
+    }
+    // A settlement journal matched to a bank line is released only by unmatching that line.
+    const matchedIds = [s.journal_entry_id, s.payment_journal_entry_id].filter(
+      (x): x is string => !!x
+    );
+    if (matchedIds.length > 0) {
+      const claims = await q<{ id: string }>(
+        `SELECT id FROM bank_transaction_matches
+          WHERE company_id = $1 AND status IN ('active', 'pending')
+            AND journal_entry_id IN (${matchedIds.map((_, i) => `$${i + 2}`).join(", ")}) LIMIT 1`,
+        [companyId, ...matchedIds],
+        tx
+      );
+      if (claims.length > 0) {
+        throw new DomainError(
+          "SETTLEMENT_BANK_MATCHED",
+          409,
+          undefined,
+          "This settlement is matched to a bank statement line. Unmatch the line first."
+        );
+      }
+    }
+    const reverseOne = async (entryId: string) => {
+      await reverseEntry(
+        entryId,
+        { reason: `End-of-service settlement reversed: ${reason}` },
+        { actorId, req, companyId, tx, audit: true }
+      );
+    };
+    // Payment first (it clears 2030), then the accrual.
+    if (s.status === "paid" && s.payment_journal_entry_id) {
+      await reverseOne(s.payment_journal_entry_id);
+    }
+    if (s.journal_entry_id) await reverseOne(s.journal_entry_id);
+    const updated = await q1(
+      `UPDATE payroll_settlements SET status = 'reversed'
+        WHERE id = $1 AND company_id = $2 AND status <> 'reversed' RETURNING *`,
+      [s.id, companyId],
+      tx
+    );
+    if (!updated) throw new DomainError("SETTLEMENT_CHANGED", 409, undefined, "Reload and retry");
+    const bd = (s.breakdown ?? {}) as {
+      priorEmployee?: {
+        status?: string;
+        terminationDate?: string | null;
+        terminationReason?: string | null;
+      };
+    };
+    const prior = bd.priorEmployee;
+    await q(
+      `UPDATE employees SET status = $3, termination_date = $4::date, termination_reason = $5
+        WHERE id = $1 AND company_id = $2`,
+      [
+        s.employee_id,
+        companyId,
+        prior?.status && prior.status !== "terminated" ? prior.status : "active",
+        prior?.terminationDate ?? null,
+        prior?.terminationReason ?? null,
+      ],
+      tx
+    );
+    await recordAudit({
+      userId: actorId,
+      companyId,
+      action: "payroll.settlement_reversed",
+      entityType: "employee",
+      entityId: s.employee_id,
+      before: { settlementId: s.id, status: s.status },
+      after: { settlementId: s.id, status: "reversed", reason },
       req,
       tx,
     });

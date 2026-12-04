@@ -36,6 +36,7 @@ import {
   accessibleClientCondition,
   accessibleClientsQuery,
   canAccessFirmClient,
+  isUuid,
   lockFirmClientAccess,
   lockFirmTimerUser,
   resolveFirmContext,
@@ -44,6 +45,7 @@ import {
 } from "./scope";
 import { uaeToday } from "@shared/uae-date";
 import { advanceRunDate } from "@shared/recurrence-date";
+import { cycleFrequency } from "./billing-cycle";
 
 export const SERVICE_VAT_RATE = "0.05";
 
@@ -317,18 +319,39 @@ export async function respondToLetter(
           and(
             eq(engagements.companyId, companyId),
             eq(engagements.firmId, sent.firmId),
-            eq(engagements.status, "active")
+            // T-439: status is active | on_hold | terminated. A paused (on_hold) engagement is
+            // still the client's engagement; only a terminated one is closed for good.
+            inArray(engagements.status, ["active", "on_hold"])
           )
+        )
+        // Deterministic when duplicate rows exist: active before on_hold, newest, then id.
+        .orderBy(
+          sql`CASE WHEN ${engagements.status} = 'active' THEN 0 ELSE 1 END`,
+          desc(engagements.createdAt),
+          desc(engagements.id)
         )
         .limit(1);
       const values = {
         monthlyFee: Number(sent.feeAmount),
         billingCycle: sent.billingCycle ?? "monthly",
-        nextBillingDate: uaeToday(now),
         updatedAt: now,
       };
       if (existing) {
-        await tx.update(engagements).set(values).where(eq(engagements.id, existing.id));
+        // T-395: an existing schedule is never reset by a new or renewed letter (a reset to today
+        // double-bills or skips a cycle in runRecurringBilling). Only an engagement with no date
+        // gets the initial one. A cycle change keeps the date; the next run advances by the new cycle.
+        await tx
+          .update(engagements)
+          .set({
+            ...values,
+            // T-439: accepting a fee letter resumes a paused engagement (recurring billing only
+            // runs for active engagements, so keeping it on_hold would silently ignore the letter).
+            status: "active",
+            // A resumed (on_hold) engagement restarts from today: keeping its old date would bill
+            // every held period at the new fee. SET expressions read the old row, so this is race-safe.
+            nextBillingDate: sql`CASE WHEN ${engagements.status} = 'on_hold' THEN GREATEST(COALESCE(${engagements.nextBillingDate}, ${uaeToday(now)}::date), ${uaeToday(now)}::date) ELSE COALESCE(${engagements.nextBillingDate}, ${uaeToday(now)}::date) END`,
+          })
+          .where(eq(engagements.id, existing.id));
         engagementId = existing.id;
       } else {
         const [eng] = await tx
@@ -339,6 +362,7 @@ export async function respondToLetter(
             engagementType: "full_service",
             status: "active",
             startDate: now,
+            nextBillingDate: uaeToday(now),
             ...values,
           })
           .returning({ id: engagements.id });
@@ -558,10 +582,34 @@ export function entryValueFils(minutes: number, hourlyRate: number | string): nu
   return Math.floor((2 * rateFils * minutes + 60) / 120);
 }
 
+type TimeEntryValueInput = Pick<FirmTimeEntry, "status" | "billable" | "minutes" | "hourlyRate">;
+
+/**
+ * T-432: the one definition of open (unbilled) billable time. Only a logged, billable entry has
+ * WIP value; its value is minutes / 60 x rate in integer fils, 0 when it has no rate. billWip,
+ * the WIP report and the unrated count all read this, so they cannot drift apart.
+ */
+export function billableTimeValueFils(e: TimeEntryValueInput): number {
+  if (e.status !== "logged" || !e.billable) return 0;
+  return entryValueFils(e.minutes, e.hourlyRate);
+}
+
+/** Open billable time that can be put on an invoice (value > 0). */
+export function isBillableTimeEntry(e: TimeEntryValueInput): boolean {
+  return billableTimeValueFils(e) > 0;
+}
+
+/** Open billable time that cannot be billed yet because it has no rate. */
+export function isUnratedTimeEntry(e: TimeEntryValueInput): boolean {
+  return e.status === "logged" && e.billable && billableTimeValueFils(e) === 0;
+}
+
 export interface WipRow {
   companyId: string;
   companyName: string;
   unbilledMinutes: number;
+  /** Logged billable minutes with no rate (0/null): they stay unbilled until a rate is set. */
+  unratedMinutes: number;
   wipValue: string;
   billedMinutes: number;
   billedStandardValue: string;
@@ -582,7 +630,8 @@ export async function wipReport(ctx: FirmContext, companyIds: string[]): Promise
       and(
         eq(firmTimeEntries.firmId, ctx.firmId),
         inArray(firmTimeEntries.companyId, companyIds),
-        eq(firmTimeEntries.billable, true)
+        // Written-off rows are no longer billable but stay in the realisation denominator.
+        or(eq(firmTimeEntries.billable, true), eq(firmTimeEntries.status, "written_off"))
       )
     );
   const byCompany = new Map<string, { name: string; rows: FirmTimeEntry[] }>();
@@ -596,15 +645,19 @@ export async function wipReport(ctx: FirmContext, companyIds: string[]): Promise
     const logged = rows.filter((r) => r.status === "logged");
     const billed = rows.filter((r) => r.status === "billed");
     const written = rows.filter((r) => r.status === "written_off");
-    const wip = sumFils(logged.map((r) => entryValueFils(r.minutes, r.hourlyRate)));
+    const wip = sumFils(logged.map(billableTimeValueFils));
     const billedStd = sumFils(billed.map((r) => entryValueFils(r.minutes, r.hourlyRate)));
     const writtenStd = sumFils(written.map((r) => entryValueFils(r.minutes, r.hourlyRate)));
     const billedAmt = sumFils(billed.map((r) => toFils(r.billedAmount ?? 0)));
+    // A client whose only rows are zero-value write-offs (unrated entries written off) has
+    // nothing to report: leave it out rather than show an all-zero row.
+    if (logged.length === 0 && billed.length === 0 && writtenStd === 0) continue;
     const denom = billedStd + writtenStd;
     out.push({
       companyId,
       companyName: name,
-      unbilledMinutes: logged.reduce((a, r) => a + r.minutes, 0),
+      unbilledMinutes: logged.filter((r) => r.billable).reduce((a, r) => a + r.minutes, 0),
+      unratedMinutes: logged.filter(isUnratedTimeEntry).reduce((a, r) => a + r.minutes, 0),
       wipValue: fromFils(wip),
       billedMinutes: billed.reduce((a, r) => a + r.minutes, 0),
       billedStandardValue: fromFils(billedStd),
@@ -710,6 +763,88 @@ async function insertServiceInvoice(
   return invoice;
 }
 
+const EDITABLE_STATUS_ERRORS: Record<string, string> = {
+  billed: "TIME_ENTRY_ALREADY_BILLED",
+  written_off: "TIME_ENTRY_WRITTEN_OFF",
+  running: "TIME_ENTRY_RUNNING",
+};
+
+/**
+ * T-432: load a time entry of the caller's firm and client for correction, row-locked. A missing
+ * entry, another firm's entry or a client the caller cannot reach is a 404; an entry that is not
+ * open (billed, written off, running) is a 409. Practice-side only: no journal entries.
+ */
+async function lockEditableTimeEntry(
+  tx: typeof db,
+  ctx: FirmContext,
+  entryId: string,
+  opts: { ownEntryOnlyWithoutBilling?: boolean } = {}
+): Promise<FirmTimeEntry> {
+  if (!isUuid(entryId)) throw new DomainError("TIME_ENTRY_NOT_FOUND", 404);
+  const [entry] = await tx
+    .select()
+    .from(firmTimeEntries)
+    .where(and(eq(firmTimeEntries.id, entryId), eq(firmTimeEntries.firmId, ctx.firmId)))
+    .for("update")
+    .limit(1);
+  if (!entry || !(await canAccessFirmClient(ctx, entry.companyId, tx))) {
+    throw new DomainError("TIME_ENTRY_NOT_FOUND", 404);
+  }
+  // Staff with only firm.time.track may correct their own entries; billing managers any entry
+  // they can reach. Checked under the row lock; a colleague's entry is a 404.
+  if (
+    opts.ownEntryOnlyWithoutBilling &&
+    !ctx.platformAdmin &&
+    !firmRoleHasPermission(ctx.role, "firm.billing.manage") &&
+    entry.userId !== ctx.userId
+  ) {
+    throw new DomainError("TIME_ENTRY_NOT_FOUND", 404);
+  }
+  const blocked = EDITABLE_STATUS_ERRORS[entry.status];
+  if (blocked) throw new DomainError(blocked, 409);
+  return entry;
+}
+
+/** Correct the hourly rate of an unbilled entry; its value is recomputed from minutes x rate. */
+export async function updateTimeEntryRate(ctx: FirmContext, entryId: string, hourlyRate: number) {
+  const rateFils = toFils(hourlyRate);
+  if (!(rateFils > 0)) throw new DomainError("INVALID_HOURLY_RATE", 400);
+  return db.transaction(async (tx: typeof db) => {
+    const before = await lockEditableTimeEntry(tx, ctx, entryId, {
+      ownEntryOnlyWithoutBilling: true,
+    });
+    const [row] = await tx
+      .update(firmTimeEntries)
+      .set({ hourlyRate: Number(fromFils(rateFils)), updatedAt: new Date() })
+      .where(eq(firmTimeEntries.id, entryId))
+      .returning();
+    return {
+      entry: row,
+      valueFils: billableTimeValueFils(row),
+      previousHourlyRate: Number(before.hourlyRate ?? 0),
+    };
+  });
+}
+
+/**
+ * Write off an unbilled billable entry. The row is kept for audit (minutes and rate untouched) but
+ * is no longer billable, so it drops out of WIP and the unrated count. A rated write-off stays in
+ * the realisation denominator (writtenStd = minutes x rate of written-off rows), lowering
+ * realisation. A non-billable entry is never written off (409 TIME_ENTRY_NOT_BILLABLE).
+ */
+export async function writeOffTimeEntry(ctx: FirmContext, entryId: string) {
+  return db.transaction(async (tx: typeof db) => {
+    const entry = await lockEditableTimeEntry(tx, ctx, entryId);
+    if (!entry.billable) throw new DomainError("TIME_ENTRY_NOT_BILLABLE", 409);
+    const [row] = await tx
+      .update(firmTimeEntries)
+      .set({ status: "written_off", billable: false, updatedAt: new Date() })
+      .where(eq(firmTimeEntries.id, entryId))
+      .returning();
+    return { entry: row, writtenOffValueFils: entryValueFils(entry.minutes, entry.hourlyRate) };
+  });
+}
+
 /** Bill every unbilled billable logged entry of a client into one service invoice. */
 export async function billWip(
   ctx: FirmContext,
@@ -730,8 +865,12 @@ export async function billWip(
       )
       .for("update");
     if (entries.length === 0) throw new DomainError("NO_UNBILLED_TIME", 409);
-    const lines = (entries as FirmTimeEntry[]).map((e) => {
-      const amountFils = entryValueFils(e.minutes, e.hourlyRate);
+    const all = entries as FirmTimeEntry[];
+    const rated = all.filter(isBillableTimeEntry);
+    if (rated.length === 0) throw new DomainError("NO_BILLABLE_RATE", 409);
+    const unratedMinutes = all.filter(isUnratedTimeEntry).reduce((a, e) => a + e.minutes, 0);
+    const lines = rated.map((e) => {
+      const amountFils = billableTimeValueFils(e);
       return {
         description: `${e.entryDate} ${e.description ?? "Professional services"} (${e.minutes} min)`,
         quantity: Math.round((e.minutes / 60) * 100) / 100,
@@ -764,14 +903,12 @@ export async function billWip(
         })
         .where(eq(firmTimeEntries.id, l.entryId));
     }
-    return { invoice, entriesBilled: lines.length };
+    return { invoice, entriesBilled: lines.length, unratedMinutes };
   });
 }
 
 function advance(dateIso: string, cycle: string | null): string {
-  const frequency =
-    cycle === "quarterly" ? "quarterly" : cycle === "annually" ? "yearly" : "monthly";
-  return advanceRunDate(dateIso, frequency) as string;
+  return advanceRunDate(dateIso, cycleFrequency(cycle)) as string;
 }
 
 /** Invoice due active engagements for the caller's authorized set of clients. */
@@ -799,6 +936,12 @@ export async function runRecurringBilling(
     if (!(fee > 0) || !eng.nextBillingDate) continue;
     const sourceKey = `recurring:${eng.id}:${eng.nextBillingDate}`;
     const invoice = await db.transaction(async (tx: typeof db) => {
+      // Serialise concurrent runs for this firm BEFORE the duplicate check, using the same
+      // per-firm lock as nextServiceInvoiceNumber (re-entrant within this transaction). The
+      // loser then sees the winner's committed invoice and skips instead of hitting 23505.
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext('service_invoice_no'), hashtext(${ctx.firmId}))`
+      );
       const [dup] = await tx
         .select({ id: serviceInvoices.id })
         .from(serviceInvoices)
@@ -853,4 +996,100 @@ export async function listServiceInvoices(ctx: FirmContext, companyIds: string[]
       and(eq(serviceInvoices.firmId, ctx.firmId), inArray(serviceInvoices.companyId, companyIds))
     )
     .orderBy(desc(serviceInvoices.invoiceDate));
+}
+
+// ─── Service invoice lifecycle (T-368) ───────────────────────────────────────
+
+export type ServiceInvoiceAction = "send" | "mark-paid" | "void";
+
+const LIFECYCLE: Record<ServiceInvoiceAction, { from: string[]; to: string }> = {
+  send: { from: ["draft"], to: "sent" },
+  "mark-paid": { from: ["sent", "overdue"], to: "paid" },
+  void: { from: ["draft", "sent", "overdue"], to: "void" },
+};
+
+/**
+ * Move a firm service invoice along draft -> sent -> paid, or draft|sent -> void. Practice-side
+ * record only: nothing is posted to the ledger and nothing goes to e-invoicing.
+ *
+ * The transition is one conditional UPDATE ... WHERE status IN (expected) RETURNING, so two
+ * concurrent calls cannot both win; the loser gets 409 INVALID_STATUS_TRANSITION. The invoice
+ * must belong to the firm and to a client the caller can access, otherwise 404.
+ *
+ * Void releases the time entries billed on it (status back to "logged") in the same transaction.
+ * It keeps the row, including its source_key, so runRecurringBilling's source_key duplicate
+ * check (taken under the per-firm advisory lock) still finds it and never issues a second
+ * invoice for the same engagement period. Invoice numbers count rows, so they are not reused.
+ */
+export async function transitionServiceInvoice(
+  ctx: FirmContext,
+  invoiceId: string,
+  action: ServiceInvoiceAction,
+  /** Runs inside the transaction, so a failure here rolls the transition back (audit evidence). */
+  inTx?: (
+    result: { invoice: ServiceInvoice; previousStatus: string; releasedEntries: number },
+    tx: typeof db
+  ) => Promise<void>
+): Promise<{ invoice: ServiceInvoice; previousStatus: string; releasedEntries: number }> {
+  const rule = LIFECYCLE[action];
+  if (!isUuid(invoiceId)) throw new DomainError("SERVICE_INVOICE_NOT_FOUND", 404);
+  return db.transaction(async (tx: typeof db) => {
+    const scope = and(
+      eq(serviceInvoices.id, invoiceId),
+      eq(serviceInvoices.firmId, ctx.firmId),
+      inArray(serviceInvoices.companyId, accessibleClientsQuery(ctx))
+    );
+    // Row lock: serialises with a concurrent transition and gives the audit its "before" status.
+    const [current] = await tx
+      .select({ status: serviceInvoices.status })
+      .from(serviceInvoices)
+      .where(scope)
+      .for("update");
+    if (!current) throw new DomainError("SERVICE_INVOICE_NOT_FOUND", 404);
+    const now = new Date();
+    const set: Partial<typeof serviceInvoices.$inferInsert> = { status: rule.to, updatedAt: now };
+    if (action === "mark-paid") {
+      set.paidAmount = sql`${serviceInvoices.total}` as unknown as number;
+      set.paidAt = now;
+    }
+    const [updated] = await tx
+      .update(serviceInvoices)
+      .set(set)
+      .where(and(scope, inArray(serviceInvoices.status, rule.from)))
+      .returning();
+    if (!updated) {
+      throw new DomainError("INVALID_STATUS_TRANSITION", 409, {
+        status: current.status,
+        action,
+        allowedFrom: rule.from,
+      });
+    }
+    let releasedEntries = 0;
+    if (action === "void") {
+      const released = await tx
+        .update(firmTimeEntries)
+        .set({
+          status: "logged",
+          serviceInvoiceId: null,
+          billedAmount: null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(firmTimeEntries.serviceInvoiceId, invoiceId),
+            eq(firmTimeEntries.firmId, ctx.firmId),
+            eq(firmTimeEntries.status, "billed")
+          )
+        )
+        .returning({ id: firmTimeEntries.id });
+      releasedEntries = released.length;
+    }
+    const result = {
+      invoice: updated as ServiceInvoice,
+      previousStatus: current.status,
+      releasedEntries,
+    };
+    if (inTx) await inTx(result, tx);
+    return result;
+  });
 }

@@ -134,6 +134,14 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("*", "api-keys/**", "settings.company"),
   r("MUT", "companies/*/webhooks/**", "settings.company"),
   r("MUT", "webhooks/*/**", "settings.company"),
+  // T-356: delivery history carries full event payloads and the customer endpoint's response body.
+  // T-360: READ (not GET) so HEAD is gated too; a GET spec leaves HEAD on the default reports.read.
+  r("READ", "webhooks/*/deliveries", "settings.company"),
+  // T-398: sync history carries connector error text and run details (company id in the query).
+  r("READ", "integrations/sync-history", "settings.company"),
+  // T-398: the per-return audit trail lists user ids and before/after details from audit_logs;
+  // same audience as the activity feed (admins, approvers, ledger posters), not viewers.
+  r("READ", "corporate-tax/returns/*/audit", ACTIVITY_READ),
   r("POST", "companies/*/bank-connections/*/import", "documents.write"),
   r("POST", "bank-connections/*/sync", "documents.write"),
   r("MUT", "companies/*/bank-connections/**", "settings.company"),
@@ -150,6 +158,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "companies/*/einvoicing/partner/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/lifecycle/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/exchange/**", "settings.company"),
+  // T-398: the dead-letter list is the operator view whose requeue action needs settings.company.
+  r("READ", "companies/*/einvoicing/exchange/events/**", "settings.company"),
   // Appointment flow uses the /einvoice/ prefix (without the extra 'i').
   r("MUT", "companies/*/einvoice/partner/**", "settings.company"),
   r("*", "companies/*/einvoicing/approver-links/**", "settings.company"),
@@ -157,6 +167,16 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // WQ7: automation switches, document numbering, approval rules and the setup wizard's
   // progress are company settings.
   r("MUT", "companies/*/automations/**", "settings.company"),
+  // T-450: auto-chase config turns hourly dunning email on; templates set its wording. The
+  // per-invoice do-not-chase toggle stays at the default documents.write.
+  r("MUT", "chasing/config/*", "settings.company"),
+  r("MUT", "chasing/templates/**", "settings.company"),
+  // T-455: sending dunning email to customers (one invoice, or every overdue one) is the same
+  // act as the invoice send-reminder route, which sits at documents.write; stated explicitly.
+  r("POST", "chasing/send/*", "documents.write"),
+  r("POST", "chasing/bulk-send/*", "documents.write"),
+  // T-463: the per-invoice do-not-chase toggle (a PATCH on one invoice) is stated explicitly too.
+  r("PATCH", "chasing/invoice/*/do-not-chase", "documents.write"),
   r("MUT", "companies/*/numbering/**", "settings.company"),
   r("MUT", "companies/*/approval-rules/**", "settings.company"),
   r("MUT", "companies/*/approval-settings", "settings.company"),
@@ -166,7 +186,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // metadata), so it is not general reporting data. Same audience as the audit log's finance
   // readers: admins (settings.company), approvers/accountants (documents.approve) and anyone who
   // posts to the ledger. Viewers and employees are refused, matching the denied audit-log API.
-  r("GET", "companies/*/activity-logs", ACTIVITY_READ),
+  r("READ", "companies/*/activity-logs", ACTIVITY_READ),
 
   // STEP5: customer-portal invitations. Anyone who can create documents may invite a customer
   // (the same audience as the portal share link); viewers see the status read-only.
@@ -196,6 +216,14 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // Period lock / unlock
   r("POST", "companies/*/month-end/lock-period", "period.lock"),
   r("POST", "period-lock/unlock", "period.unlock"),
+  // T-488: the canonical unlock and the year-end close routes. Roles match the handlers (unlock and
+  // reopen: owner/admin; close: owner/admin/accountant; close settings: owner/admin); the handlers
+  // keep their own checks (reason, hard-close, firm staff) as defence in depth.
+  r("POST", "companies/*/period-lock/unlock", "period.unlock"),
+  r("POST", "companies/*/month-end/year-end-close", "period.lock"),
+  r("POST", "companies/*/month-end/year-end-close/reopen", "period.unlock"),
+  r("PUT", "companies/*/month-end/settings", "settings.company"),
+  r("PUT", "companies/*/inventory/settings", "settings.company"),
 
   // Ledger posting and chart of accounts
   r("MUT", "companies/*/accounts/**", "ledger.post"),
@@ -208,6 +236,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // T-295: a rule picks the GL account that auto-match posts to, so editing rules is a posting right.
   r("MUT", "companies/*/reconciliation-rules/**", "ledger.post"),
   r("MUT", "reconciliation-rules/**", "ledger.post"),
+  // T-317: templates default to autoIssue and the scheduler issues them as the owner (posting
+  // revenue and VAT, optionally emailing the customer), so every template mutation is a posting right.
+  r("MUT", "companies/*/recurring-invoices/**", "ledger.post"),
+  r("MUT", "recurring-invoices/**", "ledger.post"),
   // T-110: the receipt autopilot posts receipts; arming it and its thresholds is a company setting.
   r("POST", "ai/autopilot/process", "ledger.post"),
   r("PATCH", "ai/classifier-config", "settings.company"),
@@ -252,6 +284,19 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "companies/*/debit-notes/*/void", "ledger.post"),
   r("POST", "companies/*/fx-revaluations/*/undo", "ledger.post"),
   r("POST", "receipts/*/post", "ledger.post"),
+  // T-333: revising a posted receipt reverses and re-posts its journal; receiving against a PO posts
+  // inventory / GRNI journals; a payment link names the deposit account the payment will post to;
+  // manual company FX rates drive the rate every later posting resolves. None may fall to
+  // documents.write (employee). `receipts/*/split` stays a document write.
+  r("POST", "receipts/*/revise", "ledger.post"),
+  r("POST", "purchase-orders/*/receive", "ledger.post"),
+  r("POST", "companies/*/invoices/*/payment-links", "ledger.post"),
+  r("POST", "companies/*/payment-links/*/cancel", "ledger.post"),
+  r("POST", "companies/*/exchange-rates", "ledger.post"),
+  r("DELETE", "companies/*/exchange-rates/*", "ledger.post"),
+  // T-333: the Google Sheets connector exports the whole GL and imports invoices and expenses (the
+  // company id is in the body). Admin-level, like the other integrations.
+  r("*", "integrations/google-sheets/**", "settings.company"),
   r("POST", "companies/*/bills/backfill-gl", "ledger.post"),
   r("POST", "companies/*/month-end/generate-closing-entries", "ledger.post"),
   r("POST", "companies/*/vat-workpapers/*/rows/*/post", "ledger.post"),
@@ -268,6 +313,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("POST", "purchase-orders/*/approve", "documents.approve"),
   r("POST", "expense-claims/*/approve", "documents.approve"),
   r("POST", "expense-claims/*/reject", "documents.approve"),
+  r("POST", "expense-claims/*/reject-approved", "documents.approve"),
   r("POST", "budget-plans/*/approve", "documents.approve"),
   r("POST", "companies/*/receipts/*/review-decision", "documents.approve"),
   r("POST", "companies/*/ai-gl/queue/*/*", "documents.approve"),
@@ -281,6 +327,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // Payment release
   r("POST", "bills/*/payments", "payments.release"),
   r("POST", "expense-claims/*/mark-paid", "payments.release"),
+  r("POST", "expense-claims/*/unpay", "payments.release"),
 
   // Payroll (salary data is not general reporting data)
   r("POST", "payroll-runs/*/approve", "payroll.approve"),
@@ -291,6 +338,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "employees/**", "payroll.manage"),
   // E2 (J3-r2): booking the opening gratuity provision posts Dr 3040 / Cr 2036.
   r("POST", "companies/*/payroll/opening-gratuity/book", "payroll.manage"),
+  // T-485: reversing a final settlement reverses ledger journals and reactivates the employee.
+  r("POST", "companies/*/payroll/settlements/*/reverse", "payroll.approve"),
   r("*", "companies/*/payroll/**", PAYROLL_READ),
   r("*", "companies/*/payroll-runs/**", PAYROLL_READ),
   r("*", "payroll-runs/**", PAYROLL_READ),
@@ -430,14 +479,23 @@ export function isPolicyExempt(path: string): boolean {
  */
 export function resolvePermission(method: string, path: string): readonly Permission[] | null {
   if (isPolicyExempt(path) || isSignedProviderCallback(method, path)) return null;
+  const rule = findPolicyRule(method, path);
+  if (rule) return typeof rule.permission === "string" ? [rule.permission] : rule.permission;
+  return READ_METHODS.has(method.toUpperCase()) ? ["reports.read"] : ["documents.write"];
+}
+
+/**
+ * The first POLICY_RULES entry that matches `method path` (path relative to /api), or null when
+ * the request falls to the method default. Exposed for the RBAC fall-through ratchet test; it
+ * does not apply the exempt-path or signed-callback checks (see resolvePermission).
+ */
+export function findPolicyRule(method: string, path: string): PolicyRule | null {
   const m = method.toUpperCase();
   const segs = splitPath(path);
   for (const rule of COMPILED) {
-    if (methodMatches(rule.methods, m) && matchSegments(rule.segs, segs)) {
-      return typeof rule.permission === "string" ? [rule.permission] : rule.permission;
-    }
+    if (methodMatches(rule.methods, m) && matchSegments(rule.segs, segs)) return rule;
   }
-  return READ_METHODS.has(m) ? ["reports.read"] : ["documents.write"];
+  return null;
 }
 
 // ─── Company resolution ──────────────────────────────────────────────────

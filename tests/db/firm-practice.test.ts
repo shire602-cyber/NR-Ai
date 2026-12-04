@@ -1217,10 +1217,26 @@ describe("W5-D firm practice management", () => {
         [companyId, userId]
       );
       expect(membership.role).toBe("accountant");
-      const updated = await client.as.put(`/api/companies/${companyId}/team/${membership.id}`, {
+      // T-430: the Team PUT now refuses approver/employee on a practice-created membership, so
+      // the legacy stored role is written directly (as older Team edits left it).
+      const refused = await client.as.put(`/api/companies/${companyId}/team/${membership.id}`, {
         role,
       });
-      expect(updated.status, updated.text).toBe(200);
+      expect(refused.status, refused.text).toBe(422);
+      await h.sql("UPDATE company_users SET role = $2 WHERE id = $1", [membership.id, role]);
+      await h.sql(
+        `INSERT INTO audit_logs (company_id, user_id, action, resource_type, resource_id, details)
+         VALUES ($1, $2, 'team.role_change', 'company_user', $3, $4)`,
+        [
+          companyId,
+          client.user.id,
+          membership.id,
+          JSON.stringify({
+            before: { userId, role: "accountant" },
+            after: { userId, role },
+          }),
+        ]
+      );
       // Recreate the erroneous flag written by older Team edits on this membership.
       await h.sql(
         "UPDATE firm_company_grants SET created_membership = false WHERE company_id = $1 AND user_id = $2",

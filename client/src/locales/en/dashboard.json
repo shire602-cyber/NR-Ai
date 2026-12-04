@@ -76,6 +76,7 @@
   "dashboard.payablesHint": "DPO {days} days",
   "dashboard.payablesHintNone": "Approved bills not yet paid",
   "dashboard.vatHint": "Corporate tax est. {amount}",
+  "dashboard.ctNeedsAed": "Corporate tax est. —. Corporate tax estimates need AED figures; this company's books are in {currency}.",
   "dashboard.budgetColBudget": "Budget",
   "dashboard.budgetColActual": "Actual",
   "dashboard.budgetColVariance": "Variance",
@@ -223,5 +224,7 @@
   "dashboard.clientUpcomingDeadline": "Upcoming deadline",
   "dashboard.clientDueInDays": "due in {count, plural, one {# day} other {# days}}",
   "dashboard.clientTasksIncomplete": "tasks incomplete",
-  "dashboard.clientItemsThisWeek": "items this week"
+  "dashboard.clientItemsThisWeek": "items this week",
+  "dashboard.modelPackQueuedFromDashboard": "{title} queued from Dashboard.",
+  "dashboard.modelRetryRequeuedFromDashboard": "{title} was requeued from Dashboard."
 }

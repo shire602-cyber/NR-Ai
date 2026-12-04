@@ -43,6 +43,16 @@ up to 3 MiB to accommodate base64 and metadata. The signed inbound email webhook
 space. The app returns HTTP 413 for oversized uploads within Vercel's 4.5 MB request ceiling.
 [Vercel Function limits](https://vercel.com/docs/functions/limitations)
 
+## Bank rule runs
+
+The bank rule run (`POST .../reconciliation-rules/auto-match`) is single-flight per company. On
+Vercel the database pool holds 2 connections, so the session advisory lock that serialises runs
+across instances is skipped (it needs a pool of at least 4); single-flight there relies on the
+Redis-backed rate limiter plus the per-instance guard. Session advisory locks also require a
+direct (non-transaction-pooler) database connection; behind a transaction pooler they would
+not hold. Concurrent runs per process are capped at a quarter of the pool (HTTP 429
+`RULE_RUN_BUSY` with `Retry-After`).
+
 ## Release prerequisites
 
 - Confirm UAE residency, database reachability and TLS, and the Redis and object storage data

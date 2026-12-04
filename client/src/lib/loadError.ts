@@ -20,11 +20,21 @@ export function classifyLoadError(error: unknown): LoadErrorKind {
   return "offline";
 }
 
+/** A 403 that only the signed-in user can fix, by turning on two-factor authentication. */
+export function isMfaEnrollmentRequired(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 403 &&
+    error.body?.code === "MFA_ENROLLMENT_REQUIRED"
+  );
+}
+
 /** Translated one-sentence cause for a failed query or mutation (for toasts); never `error.message`. */
 export function loadErrorMessage(
   error: unknown,
   t: Record<string, string | undefined>
 ): string | undefined {
+  if (isMfaEnrollmentRequired(error)) return t["firm.mfaRequiredToast"];
   const kind = classifyLoadError(error);
   return {
     offline: t["firm.loadOfflineBody"],

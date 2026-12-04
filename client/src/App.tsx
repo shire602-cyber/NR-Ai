@@ -22,6 +22,7 @@ import { isAppSectionPath } from "@/components/layout/app-sections";
 import { ErrorBoundary, SectionBoundary } from "@/components/ErrorBoundary";
 import { formatMessage, useI18n, useTranslation } from "@/lib/i18n";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useRouteAnnouncer } from "@/hooks/useRouteAnnouncer";
 import { useFirmAccess } from "@/components/FirmRouteAccess";
 import { Button } from "@/components/ui/button";
 import { Building2, ArrowLeft, Search } from "lucide-react";
@@ -169,10 +170,12 @@ function PageLoader({
   return <PageSkeleton variant={variant ?? "list"} />;
 }
 
-function MinimalPageLoader() {
+export function MinimalPageLoader() {
+  const { t } = useTranslation();
   return (
-    <div className="flex items-center justify-center h-64" aria-busy="true">
-      <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+    <div role="status" className="flex items-center justify-center h-64" aria-busy="true">
+      <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" aria-hidden="true" />
+      <span className="sr-only">{t["shell.pageLoading"]}</span>
     </div>
   );
 }
@@ -207,6 +210,7 @@ import { MobileNav } from "@/components/MobileNav";
 import { NotificationBell } from "@/components/NotificationBell";
 import { OfflineIndicator } from "@/components/OfflineIndicator";
 import { RouteGuard } from "@/components/layout/RouteGuard";
+import { PilotRouteGate } from "@/components/layout/PilotRouteGate";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { ActiveCompanyProvider, useActiveCompany } from "@/components/ActiveCompanyProvider";
 import { RTLProvider } from "@/components/RTLProvider";
@@ -299,6 +303,8 @@ function ProtectedLayout({
   const isFirmRoute = pathname === "/firm" || pathname.startsWith("/firm/");
   // Discard client-specific page state (including unsaved forms) on a company switch.
   const pageKey = isFirmRoute ? location : JSON.stringify([location, company?.id]);
+  // Title and focus follow each in-app navigation (WCAG 2.4.2, 2.4.3).
+  useRouteAnnouncer(pageKey);
 
   useEffect(() => {
     // R18-08: the redirect is deterministic per-user state, not a per-session flag. While the
@@ -572,17 +578,19 @@ function Router() {
     return (
       <PortalRoute>
         <PortalLayout>
-          <Suspense fallback={<PageLoader variant="dashboard" />}>
-            <Switch>
-              <Route path="/client-portal/dashboard" component={PortalDashboard} />
-              <Route path="/client-portal/invoices" component={PortalInvoices} />
-              <Route path="/client-portal/documents" component={PortalDocuments} />
-              <Route path="/client-portal/statements" component={PortalStatements} />
-              <Route path="/client-portal/messages" component={PortalMessages} />
-              <Route path="/client-portal/account" component={PortalAccount} />
-              <Route component={NotFound} />
-            </Switch>
-          </Suspense>
+          <PilotRouteGate>
+            <Suspense fallback={<PageLoader variant="dashboard" />}>
+              <Switch>
+                <Route path="/client-portal/dashboard" component={PortalDashboard} />
+                <Route path="/client-portal/invoices" component={PortalInvoices} />
+                <Route path="/client-portal/documents" component={PortalDocuments} />
+                <Route path="/client-portal/statements" component={PortalStatements} />
+                <Route path="/client-portal/messages" component={PortalMessages} />
+                <Route path="/client-portal/account" component={PortalAccount} />
+                <Route component={NotFound} />
+              </Switch>
+            </Suspense>
+          </PilotRouteGate>
         </PortalLayout>
       </PortalRoute>
     );

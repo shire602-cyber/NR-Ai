@@ -379,6 +379,46 @@ describe("R05-26 usage metering and caps", () => {
     expect(create).toHaveBeenCalledTimes(2);
   });
 
+  it("T-237 a JSON-mode answer that does not parse is not cached, a good one still is", async () => {
+    const { store } = memoryStore({});
+    setUsageStore(store);
+    const bad = fakeOpenAI("this is not json");
+    const params = {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "categorize DEWA" }],
+      temperature: 0.2,
+      response_format: { type: "json_object" as const },
+    };
+    const ai = createMeteredOpenAI(bad.client, { companyId: COMPANY, task: "categorize" });
+    await ai.chat.completions.create(params);
+    await ai.chat.completions.create(params);
+    expect(bad.create).toHaveBeenCalledTimes(2);
+
+    const good = fakeOpenAI('{"ok":true}');
+    const ai2 = createMeteredOpenAI(good.client, { companyId: COMPANY, task: "categorize" });
+    await ai2.chat.completions.create(params);
+    await ai2.chat.completions.create(params);
+    expect(good.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("T-493 JSON-mode answers that are null, a string or an array are not cached", async () => {
+    for (const text of ["null", '"hello"', "[1,2]", "42"]) {
+      const { store } = memoryStore({});
+      setUsageStore(store);
+      const bad = fakeOpenAI(text);
+      const params = {
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: `categorize ${text}` }],
+        temperature: 0.2,
+        response_format: { type: "json_object" as const },
+      };
+      const ai = createMeteredOpenAI(bad.client, { companyId: COMPANY, task: "categorize" });
+      await ai.chat.completions.create(params);
+      await ai.chat.completions.create(params);
+      expect(bad.create, text).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("R05-26 streamed calls are metered after the stream is consumed", async () => {
     const { store, events } = memoryStore({});
     setUsageStore(store);
@@ -811,6 +851,209 @@ describe("R17-26 PII redaction and R05-25 data blocks", () => {
     const sent = JSON.stringify(create.mock.calls[0][0].messages);
     expect(sent).not.toContain("100123456700003");
     expect(res.choices[0].message.content).toContain("100123456700003");
+  });
+
+  it("T-311 cache hit restores the CURRENT call's values, never another prompt's", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    const { store, events } = memoryStore({});
+    setUsageStore(store);
+    // Echo the first placeholder from the (redacted) prompt, like a real model would.
+    const create = vi.fn(async (params: any) => {
+      const ph = /\[NAME_1\]/.exec(JSON.stringify(params.messages))?.[0] ?? "none";
+      return {
+        choices: [{ message: { content: `Paid ${ph}` } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      };
+    });
+    const client = { chat: { completions: { create } } } as any;
+    const call = (name: string) =>
+      createMeteredOpenAI(client, {
+        companyId: COMPANY,
+        task: "nl",
+        redactNames: [name],
+      }).chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: `Payment to ${name}` }],
+        temperature: 0.1,
+      });
+    const first = await call("Ahmed Khan");
+    expect(first.choices[0].message.content).toBe("Paid Ahmed Khan");
+    const second = await call("Fatima Ali");
+    expect(create).toHaveBeenCalledTimes(1); // second was a cache hit
+    expect(second.choices[0].message.content).toBe("Paid Fatima Ali");
+    expect(JSON.stringify(second)).not.toContain("Ahmed");
+    expect(events).toHaveLength(1);
+  });
+
+  it("T-434 a restored name with quotes keeps JSON content and tool-call arguments valid", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    setUsageStore(memoryStore({}).store);
+    const name = 'Al "Noor" Trading \\ LLC';
+    const create = vi.fn(async (params: any) => {
+      const ph = /\[NAME_1\]/.exec(JSON.stringify(params.messages))?.[0] ?? "none";
+      return {
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({ vendor: ph, note: `Paid ${ph}` }),
+              tool_calls: [
+                { id: "t1", type: "function", function: { name: "f", arguments: `{"v":"${ph}"}` } },
+              ],
+            },
+          },
+        ],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      };
+    });
+    const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
+      companyId: COMPANY,
+      task: "nl",
+      redactNames: [name],
+    });
+    const res = await ai.chat.completions.create({
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: `Payment to ${name}` }],
+    });
+    const msg: any = res.choices[0].message;
+    expect(JSON.parse(msg.content)).toEqual({ vendor: name, note: `Paid ${name}` });
+    expect(JSON.parse(msg.tool_calls[0].function.arguments)).toEqual({ v: name });
+  });
+
+  it("T-434 restores placeholder object keys, and leaves JSON without placeholders byte-identical", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    setUsageStore(memoryStore({}).store);
+    const name = "Ahmed Khan";
+    const verbatim = '{ "amount": 1.50,  "big": 12345678901234567890 }';
+    let reply = "";
+    const create = vi.fn(async (params: any) => {
+      const ph = /\[NAME_1\]/.exec(JSON.stringify(params.messages))?.[0] ?? "none";
+      return {
+        choices: [{ message: { content: reply.replace("PH", ph) } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      };
+    });
+    const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
+      companyId: COMPANY,
+      task: "nl",
+      redactNames: [name],
+    });
+    const call = () =>
+      ai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: `Payment to ${name}` }],
+      });
+    reply = '{"PH": 500}';
+    expect(JSON.parse((await call()).choices[0].message.content as string)).toEqual({
+      [name]: 500,
+    });
+    reply = verbatim;
+    expect((await call()).choices[0].message.content).toBe(verbatim);
+  });
+
+  it("T-311 cache hits return a copy, not a shared object (redaction off)", async () => {
+    setUsageStore(memoryStore({}).store);
+    const { client, create } = fakeOpenAI("hello");
+    const ai = createMeteredOpenAI(client, { companyId: COMPANY, task: "nl" });
+    const params = {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+      temperature: 0,
+    };
+    const a = await ai.chat.completions.create(params);
+    a.choices[0].message.content = "mutated";
+    const b = await ai.chat.completions.create(params);
+    const c = await ai.chat.completions.create(params);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(b.choices[0].message.content).toBe("hello");
+    expect(b).not.toBe(c);
+    b.choices[0].message.content = "x";
+    expect(c.choices[0].message.content).toBe("hello");
+  });
+
+  it("T-318 a non-cloneable response is metered once and not cached", async () => {
+    const { store, events } = memoryStore({});
+    setUsageStore(store);
+    const create = vi.fn(async (_p: any) => ({
+      choices: [{ message: { content: "hi" } }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+      toJSON: () => ({}),
+    }));
+    const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
+      companyId: COMPANY,
+      task: "nl",
+    });
+    const params = {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "hi" }],
+      temperature: 0,
+    } as const;
+    const res = await ai.chat.completions.create({ ...params });
+    expect(res.choices[0].message.content).toBe("hi");
+    expect(events).toHaveLength(1);
+    await ai.chat.completions.create({ ...params });
+    expect(create).toHaveBeenCalledTimes(2); // nothing was cached
+  });
+
+  it("T-318 restores placeholders in tool_call arguments, miss and hit", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    setUsageStore(memoryStore({}).store);
+    const create = vi.fn(async (_p: any) => ({
+      choices: [
+        {
+          message: {
+            content: null,
+            refusal: "no [NAME_1]",
+            tool_calls: [
+              {
+                id: "t",
+                type: "function",
+                function: { name: "pay", arguments: '{"to":"[NAME_1]"}' },
+              },
+            ],
+          },
+        },
+      ],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    }));
+    const ai = createMeteredOpenAI({ chat: { completions: { create } } } as any, {
+      companyId: COMPANY,
+      task: "nl",
+      redactNames: ["Ahmed Khan"],
+    });
+    const call = () =>
+      ai.chat.completions.create({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: "Payment to Ahmed Khan" }],
+        temperature: 0,
+      });
+    const miss: any = await call();
+    expect(miss.choices[0].message.tool_calls[0].function.arguments).toBe('{"to":"Ahmed Khan"}');
+    expect(miss.choices[0].message.refusal).toBe("no Ahmed Khan");
+    const hit: any = await call();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(hit.choices[0].message.tool_calls[0].function.arguments).toBe('{"to":"Ahmed Khan"}');
+  });
+
+  it("T-318 the cache key covers tools and max_tokens", async () => {
+    setUsageStore(memoryStore({}).store);
+    const { client, create } = fakeOpenAI("hello");
+    const ai = createMeteredOpenAI(client, { companyId: COMPANY, task: "nl" });
+    const base = {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user" as const, content: "hi" }],
+      temperature: 0,
+    };
+    const tool = (name: string) => ({
+      type: "function" as const,
+      function: { name, parameters: {} },
+    });
+    await ai.chat.completions.create({ ...base, tools: [tool("a")] });
+    await ai.chat.completions.create({ ...base, tools: [tool("b")] });
+    await ai.chat.completions.create({ ...base, max_tokens: 10 });
+    await ai.chat.completions.create({ ...base, max_tokens: 20 });
+    expect(create).toHaveBeenCalledTimes(4);
+    await ai.chat.completions.create({ ...base, max_tokens: 20 });
+    expect(create).toHaveBeenCalledTimes(4);
   });
 
   const streamEvents: UsageEvent[] = [];

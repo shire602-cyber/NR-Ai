@@ -48,6 +48,7 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
+import { serverErrorCopy } from "@/lib/validation-messages";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
@@ -65,6 +66,7 @@ interface ReconciliationRule {
   matchField: string;
   matchType: string;
   matchValue: string;
+  invalidReason?: string | null;
   accountId: string | null;
   vatTreatment: string;
   requireReview: boolean;
@@ -82,7 +84,7 @@ interface AutoMatchResult {
   pendingReview: number;
   totalUnreconciled: number;
   rulesEvaluated: number;
-  errors: Array<{ bankTransactionId: string; message: string }>;
+  errors: Array<{ bankTransactionId: string | null; message: string; code?: string }>;
 }
 
 interface RuleSuggestion {
@@ -292,14 +294,19 @@ export function ReconciliationRulesPanel() {
       queryClient.invalidateQueries({
         queryKey: ["/api/companies", selectedCompanyId, "bank-statements"],
       });
+      // T-416: the run stops at its work budget; say so in the user's language.
+      const budgetHit = result.errors?.some((e) => e.code === "RULE_RUN_BUDGET_EXCEEDED");
+      const summary = formatMessage(t["banking.rules.ranResult"], {
+        posted: result.posted,
+        review: result.pendingReview,
+        total: result.totalUnreconciled,
+        errors: result.errors?.filter((e) => e.code !== "RULE_RUN_BUDGET_EXCEEDED").length ?? 0,
+      });
       toast({
         title: t["banking.rules.ranTitle"],
-        description: formatMessage(t["banking.rules.ranResult"], {
-          posted: result.posted,
-          review: result.pendingReview,
-          total: result.totalUnreconciled,
-          errors: result.errors?.length ?? 0,
-        }),
+        description: budgetHit
+          ? `${summary} ${serverErrorCopy(locale, "RULE_RUN_BUDGET_EXCEEDED") ?? ""}`.trim()
+          : summary,
       });
     },
     onError: (error: Error) => {
@@ -615,6 +622,16 @@ export function ReconciliationRulesPanel() {
                           {rule.matchValue}
                         </span>
                       </div>
+                      {rule.invalidReason ? (
+                        <div
+                          className="text-caption text-destructive"
+                          data-testid={`rule-invalid-${rule.id}`}
+                        >
+                          <T k="banking.rules.invalidPattern" />
+                          {": "}
+                          <span dir="ltr">{rule.invalidReason}</span>
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell dir="auto">{rule.category || "—"}</TableCell>
                     <TableCell className="text-end tabular-nums">

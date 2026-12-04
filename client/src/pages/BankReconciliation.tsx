@@ -18,6 +18,18 @@ import { MatchSuggestions } from "./AutoReconcile";
 import { translateMatchReasons } from "./auto-reconcile-match-reasons";
 import { bankRowWriteKey, hasBankRowWriteInFlight } from "./bank-row-writes";
 import { ReconciliationRulesPanel } from "./ReconciliationRules";
+import { DocumentMatchPanel } from "./bank-reconciliation/ForeignDocMatch";
+import {
+  ForeignSuggestionMatchDialog,
+  MatchWithRateButton,
+} from "./bank-reconciliation/ForeignSuggestionMatch";
+import { canMatchWithRate } from "./bank-reconciliation/foreign-match-logic";
+import {
+  matchErrorText,
+  splitEligibleDocuments,
+  transferNeedsOtherAmount,
+} from "./bank-reconciliation/foreign-match-logic";
+import { TransferOtherAmount } from "./bank-reconciliation/TransferOtherAmount";
 import {
   Select,
   SelectContent,
@@ -124,6 +136,11 @@ interface MatchSuggestion {
   matchedDescription?: string;
   matchedAmount?: number;
   matchedDate?: string;
+  /** T-429: foreign-currency document offered to a base-currency line (match it with a rate). */
+  foreignDocument?: boolean;
+  documentCurrency?: string;
+  documentOpenAmount?: number;
+  documentBookingRate?: number;
 }
 
 interface ReportData {
@@ -331,6 +348,8 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
   // E3 (J1-r3): lines with a suggested match from the last "Find matches" search (null = none run).
   const [scanSuggested, setScanSuggested] = useState<number | null>(null);
   const [matchDialogOpen, setMatchDialogOpen] = useState(false);
+  // T-458: a flagged foreign-currency suggestion being matched with a rate.
+  const [rateSuggestion, setRateSuggestion] = useState<MatchSuggestion | null>(null);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<BankTransaction | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -671,7 +690,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
       toast({
         variant: "destructive",
         title: translateNow("toasts.reconciliationFailed"),
-        description: error?.message,
+        description: matchErrorText(error, (k) => translateNow(k)),
       });
     },
     onSettled: refreshAfterLastRowWrite,
@@ -1553,29 +1572,45 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                             {formatDate(s.matchedDate)}
                           </p>
                         )}
+                        {s.foreignDocument && (
+                          <p className="text-xs text-muted-foreground mt-1">
+                            {formatMessage(t["banking.suggest.foreignDoc"], {
+                              currency: s.documentCurrency ?? "",
+                              amount: (s.documentOpenAmount ?? 0).toFixed(2),
+                            })}
+                          </p>
+                        )}
                         {translateMatchReasons(s.matchReason, t) && (
                           <p className="text-xs text-muted-foreground mt-1 italic">
                             {translateMatchReasons(s.matchReason, t)}
                           </p>
                         )}
                         <div className="mt-2 flex justify-end">
-                          <button
-                            type="button"
-                            aria-label={`${t["pageLabels.clickToMatch"]} · ${s.matchedDescription || s.matchedId} · ${s.matchedAmount != null ? formatCurrency(s.matchedAmount) : "—"}`}
-                            disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
-                            className="rounded-md border px-2 py-1 text-xs after:absolute after:inset-0 after:rounded-lg"
-                            onClick={() => {
-                              const id = selectedTransaction?.id;
-                              if (!id) return;
-                              startMatch({
-                                transactionId: id,
-                                matchedId: s.matchedId,
-                                matchedType: s.matchedType,
-                              });
-                            }}
-                          >
-                            <T k="pageLabels.clickToMatch" />
-                          </button>
+                          {canMatchWithRate(s) ? (
+                            <MatchWithRateButton
+                              testId={`button-match-rate-${s.matchedId}`}
+                              disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
+                              onClick={() => setRateSuggestion(s)}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`${t["pageLabels.clickToMatch"]} · ${s.matchedDescription || s.matchedId} · ${s.matchedAmount != null ? formatCurrency(s.matchedAmount) : "—"}`}
+                              disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
+                              className="rounded-md border px-2 py-1 text-xs after:absolute after:inset-0 after:rounded-lg"
+                              onClick={() => {
+                                const id = selectedTransaction?.id;
+                                if (!id) return;
+                                startMatch({
+                                  transactionId: id,
+                                  matchedId: s.matchedId,
+                                  matchedType: s.matchedType,
+                                });
+                              }}
+                            >
+                              <T k="pageLabels.clickToMatch" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1602,6 +1637,30 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
             </div>
           </div>
 
+          {rateSuggestion && dialogLine && companyId && (
+            <ForeignSuggestionMatchDialog
+              open
+              onOpenChange={(o) => {
+                if (!o) setRateSuggestion(null);
+              }}
+              companyId={companyId}
+              transactionId={dialogLine.id}
+              lineAmount={dialogLine.amount}
+              lineCurrency={(
+                (companies as Array<{ id: string; baseCurrency?: string }> | undefined)?.find(
+                  (c) => c.id === companyId
+                )?.baseCurrency || "AED"
+              ).toUpperCase()}
+              suggestion={rateSuggestion}
+              canSubmit={() => canWriteRow(dialogLine.id, false)}
+              onDone={() => {
+                setRateSuggestion(null);
+                setMatchDialogOpen(false);
+                setSelectedTransaction(null);
+              }}
+            />
+          )}
+
           {dialogLine && !dialogLine.isReconciled && !isRowBusy(dialogLine.id) && companyId && (
             <BankLineActions
               companyId={companyId}
@@ -1610,6 +1669,11 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
               isRowBusy={isRowBusy}
               canUseCounterpart={(id) => canWriteRow(id, false)}
               bankAccounts={bankAccounts ?? []}
+              baseCurrency={
+                (companies as Array<{ id: string; baseCurrency?: string }> | undefined)
+                  ?.find((c) => c.id === companyId)
+                  ?.baseCurrency?.toUpperCase() || "AED"
+              }
               transactions={transactions ?? []}
               onDone={() => {
                 setMatchDialogOpen(false);
@@ -2164,13 +2228,14 @@ interface GlAccountOption {
 
 interface OpenDocument {
   id: string;
+  currency?: string;
   number?: string;
   customerName?: string;
   total?: number;
   status?: string;
 }
 
-type LineMode = "entry" | "split" | "transfer" | "exclude";
+type LineMode = "entry" | "document" | "split" | "transfer" | "exclude";
 
 function BankLineActions({
   companyId,
@@ -2180,9 +2245,11 @@ function BankLineActions({
   canSubmit,
   isRowBusy,
   canUseCounterpart,
+  baseCurrency,
   onDone,
 }: {
   companyId: string;
+  baseCurrency: string;
   transaction: BankTransaction;
   canSubmit: () => boolean;
   isRowBusy: (id: string) => boolean;
@@ -2195,9 +2262,17 @@ function BankLineActions({
   const tr = (k: string) => t[k] ?? k;
   const { toast } = useToast();
   const [mode, setMode] = useState<LineMode>("entry");
+  // The line is in its bank account's currency (the company base currency without one).
+  const lineCurrency = (
+    bankAccounts.find((a) => a.id === transaction.bankStatementAccountId)?.currency || baseCurrency
+  ).toUpperCase();
   const [accountId, setAccountId] = useState("");
   const [vatTreatment, setVatTreatment] = useState("none");
   const [bankFee, setBankFee] = useState("");
+  // T-387: the fee is in the bank account's currency (the line currency), not the base currency.
+  const feeCurrency = (
+    bankAccounts.find((a) => a.id === transaction.bankStatementAccountId)?.currency ?? ""
+  ).toUpperCase();
   const [memo, setMemo] = useState("");
   const [draft, setDraft] = useState(false);
   const [allocations, setAllocations] = useState<Array<{ id: string; amount: string }>>([
@@ -2205,6 +2280,7 @@ function BankLineActions({
   ]);
   const [otherAccount, setOtherAccount] = useState("");
   const [counterpart, setCounterpart] = useState("none");
+  const [otherAmount, setOtherAmount] = useState("");
   const [reason, setReason] = useState("");
 
   const inflow = transaction.amount > 0;
@@ -2220,20 +2296,35 @@ function BankLineActions({
   const contraAccounts = (glAccounts ?? []).filter(
     (a) => a.isActive && !(a.type === "asset" && a.subType === "bank")
   );
-  const openInvoices = (invoices ?? []).filter((i) =>
+  const openInvoicesAll = (invoices ?? []).filter((i) =>
     ["sent", "posted", "partial", "overdue"].includes(i.status ?? "")
   );
+  // T-421: a split never takes a document in another currency (BANK_MATCH_SPLIT_FOREIGN).
+  const openInvoices = splitEligibleDocuments(openInvoicesAll, lineCurrency);
+  const excludedForeign = openInvoicesAll.length - openInvoices.length;
   const toFilsLocal = (v: string) => Math.round(Number(v || 0) * 100);
   const allocatedFils = allocations.reduce((s, a) => s + toFilsLocal(a.amount), 0);
   const bankFils = Math.round(Math.abs(transaction.amount) * 100);
+  // A missing account currency means the company base currency, as on the server.
+  const otherCurrency = (
+    bankAccounts.find((a) => a.id === otherAccount)?.currency || baseCurrency
+  ).toUpperCase();
   const counterparts = transactions.filter(
     (x) =>
       x.bankStatementAccountId === otherAccount &&
       !x.isReconciled &&
       // A pending Unmatch shows its row as unreconciled before the server has agreed.
       !isRowBusy(x.id) &&
-      Math.round(x.amount * 100) === -Math.round(transaction.amount * 100)
+      // Same currency: the equal opposite amount. Across currencies the amounts differ, so any
+      // opposite-sign line of the other account is offered (the server bounds the implied rate).
+      (otherCurrency !== lineCurrency
+        ? Math.sign(x.amount) === -Math.sign(transaction.amount)
+        : Math.round(x.amount * 100) === -Math.round(transaction.amount * 100))
   );
+
+  const needsOtherAmount =
+    !!otherAccount && transferNeedsOtherAmount(lineCurrency, otherCurrency, counterpart);
+  const otherAmountValid = /^\d+(\.\d{1,2})?$/.test(otherAmount.trim()) && Number(otherAmount) > 0;
 
   const done = (title: string) => {
     toast({ title });
@@ -2245,7 +2336,7 @@ function BankLineActions({
     toast({
       variant: "destructive",
       title: tr("banking.common.error"),
-      description: error?.message,
+      description: matchErrorText(error, tr),
     });
   const base = `/api/companies/${companyId}/bank-statements/${transaction.id}`;
 
@@ -2277,6 +2368,8 @@ function BankLineActions({
         matchedType: "transfer",
         matchedId: otherAccount,
         ...(counterpart !== "none" ? { counterpartTransactionId: counterpart } : {}),
+        // T-433: decimal amount in the other account's currency; the server converts to fils.
+        ...(needsOtherAmount ? { otherAmount: otherAmount.trim() } : {}),
       }),
     onSuccess: () => done(tr("banking.line.matched")),
     onError,
@@ -2295,6 +2388,7 @@ function BankLineActions({
 
   const modes: Array<[LineMode, string]> = [
     ["entry", "banking.line.createEntry"],
+    ["document", "banking.line.matchDocument"],
     ...(inflow ? ([["split", "banking.line.split"]] as Array<[LineMode, string]>) : []),
     ["transfer", "banking.line.transfer"],
     ["exclude", "banking.line.exclude"],
@@ -2349,7 +2443,17 @@ function BankLineActions({
             </Select>
           </div>
           <div>
-            <Label htmlFor="line-fee">{tr("banking.line.bankFee")}</Label>
+            <Label htmlFor="line-fee">
+              {tr("banking.line.bankFee")}
+              {feeCurrency ? (
+                <>
+                  {" "}
+                  <bdi dir="ltr" data-testid="bank-fee-currency">
+                    ({feeCurrency})
+                  </bdi>
+                </>
+              ) : null}
+            </Label>
             <Input
               id="line-fee"
               inputMode="decimal"
@@ -2378,8 +2482,24 @@ function BankLineActions({
         </div>
       )}
 
+      {mode === "document" && (
+        <DocumentMatchPanel
+          companyId={companyId}
+          transactionId={transaction.id}
+          lineAmount={transaction.amount}
+          lineCurrency={lineCurrency}
+          canSubmit={canSubmit}
+          onDone={onDone}
+        />
+      )}
+
       {mode === "split" && (
         <div className="space-y-2">
+          {excludedForeign > 0 && (
+            <p className="text-xs text-muted-foreground" data-testid="split-foreign-excluded">
+              {formatMessage(tr("banking.match.splitExcluded"), { count: excludedForeign })}
+            </p>
+          )}
           {allocations.map((a, i) => (
             <div key={i} className="grid grid-cols-3 gap-2">
               <Select
@@ -2472,15 +2592,27 @@ function BankLineActions({
               </SelectContent>
             </Select>
           </div>
+          {needsOtherAmount && (
+            <TransferOtherAmount
+              currency={otherCurrency}
+              value={otherAmount}
+              onChange={setOtherAmount}
+            />
+          )}
           <div className="sm:col-span-2 flex justify-end">
             <Button
               size="sm"
+              data-testid="button-apply-transfer"
               onClick={() => {
                 // The picked counterpart can become busy or reconciled after it was chosen.
                 if (counterpart !== "none" && !canUseCounterpart(counterpart)) return;
                 submit(transferMutation);
               }}
-              disabled={!otherAccount || transferMutation.isPending}
+              disabled={
+                !otherAccount ||
+                transferMutation.isPending ||
+                (needsOtherAmount && !otherAmountValid)
+              }
             >
               {tr("banking.line.applyTransfer")}
             </Button>

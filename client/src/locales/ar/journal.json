@@ -17,6 +17,7 @@
   "journal.reverse": "عكس",
   "journal.void": "إلغاء",
   "journal.approve": "موافقة وترحيل",
+  "journal.approverRoleRequired": "يمكن لمالك الشركة أو المسؤول أو المحاسب أو المدير المالي فقط اعتماد قيد اليومية.",
   "journal.reverseTitle": "عكس قيد اليومية؟",
   "journal.reverseDescription": "سيتم إنشاء قيد مرحّل جديد يقابل هذا القيد بندًا بندًا. يبقى القيد الأصلي مرحّلًا ويُعلَّم بأنه معكوس.",
   "journal.reversalDate": "تاريخ العكس",

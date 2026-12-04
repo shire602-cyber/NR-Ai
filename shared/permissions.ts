@@ -21,6 +21,22 @@ export const COMPANY_ROLES = [
 ] as const;
 export type CompanyRole = (typeof COMPANY_ROLES)[number];
 
+/**
+ * Roles that may approve (check) another user's manual journal. Shared by the server's approve
+ * route (APPROVER_ROLE_REQUIRED) and the client's Approve button so the two cannot disagree.
+ * Plain strings: "cfo" is a legacy stored role that normalises elsewhere.
+ */
+export const JOURNAL_APPROVER_ROLES: ReadonlySet<string> = new Set([
+  "owner",
+  "admin",
+  "accountant",
+  "cfo",
+]);
+
+export function isJournalApproverRole(role: string | null | undefined): boolean {
+  return !!role && JOURNAL_APPROVER_ROLES.has(role);
+}
+
 export const PERMISSIONS = [
   "reports.read",
   "documents.write",

@@ -56,4 +56,38 @@ describe("buildComparisonRows (R20-09)", () => {
     expect(row(rows, "vat-due").current).toBe(0);
     expect(rows.every((r) => Number.isFinite(r.current) && Number.isFinite(r.previous))).toBe(true);
   });
+
+  it("T-406: a non-AED base omits the corporate tax row and keeps total exposure to VAT only", () => {
+    const base = buildComparisonRows(input());
+    expect(row(base, "corporate-tax-payable").current).toBe(300);
+    const notAed = buildComparisonRows(input({ corporateTaxNotAed: true }));
+    expect(notAed.some((r) => r.id === "corporate-tax-payable")).toBe(false);
+    expect(row(notAed, "total-tax-exposure")).toMatchObject({ current: 250, previous: 180 });
+    expect(row(base, "total-tax-exposure").current).toBe(550);
+    // T-377: the signal says VAT only when CT is excluded, and VAT plus corporate tax otherwise.
+    expect(row(notAed, "total-tax-exposure").signal).toBe("VAT only");
+    expect(row(base, "total-tax-exposure").signal).toBe("VAT plus corporate tax");
+  });
+  it("T-489: money rows carry the report currency; tax rows, percentages and days do not", () => {
+    const aed = buildComparisonRows(input());
+    const usd = buildComparisonRows(input({ reportCurrency: "USD" }));
+    for (const id of ["revenue", "net-profit", "open-receivables", "burn-rate"]) {
+      expect(row(aed, id).currency).toBe("AED");
+      expect(row(usd, id).currency).toBe("USD");
+    }
+    for (const id of ["vat-due", "corporate-tax-payable", "total-tax-exposure"]) {
+      expect(row(usd, id).currency).toBe("AED");
+    }
+    // Only the currency label changes: figures, and every non-money row, are identical.
+    expect(usd.map((r) => ({ ...r, currency: "" }))).toEqual(
+      aed.map((r) => ({ ...r, currency: "" }))
+    );
+    for (const r of aed.filter(
+      (x) => x.currency === "%" || x.currency === "days" || x.currency === "count"
+    )) {
+      expect(row(usd, r.id).currency).toBe(r.currency);
+    }
+    expect(aed.some((r) => r.currency === "%")).toBe(true);
+    expect(usd.some((r) => r.currency === "USD")).toBe(true);
+  });
 });

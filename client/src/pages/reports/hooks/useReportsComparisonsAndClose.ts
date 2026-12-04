@@ -81,6 +81,7 @@ type UseReportsComparisonsAndCloseDeps = Pick<
   | "consolidatedStatementsLoading"
   | "consolidatedStatementsReport"
   | "corporateTaxEstimate"
+  | "corporateTaxNotAed"
   | "corporateTaxLoading"
   | "costCenterProfitabilityLoading"
   | "dateRange"
@@ -160,6 +161,7 @@ export function useReportsComparisonsAndClose({
   consolidatedStatementsLoading,
   consolidatedStatementsReport,
   corporateTaxEstimate,
+  corporateTaxNotAed,
   corporateTaxLoading,
   costCenterProfitabilityLoading,
   dateRange,
@@ -199,6 +201,9 @@ export function useReportsComparisonsAndClose({
   const comparisonRows = useMemo<ComparisonMetricRow[]>(
     () =>
       buildComparisonRows({
+        reportCurrency:
+          comparisonCurrentProfitLoss?.reportCurrency ??
+          comparisonCurrentBalanceSheet?.reportCurrency,
         comparisonCurrentProfitLoss: {
           netProfit: comparisonCurrentProfitLoss?.netProfit,
           totalExpenses: comparisonCurrentProfitLoss?.totalExpenses,
@@ -270,6 +275,7 @@ export function useReportsComparisonsAndClose({
         },
         cashFlowStatement,
         corporateTaxEstimate: { taxPayable: corporateTaxEstimate?.taxPayable },
+        corporateTaxNotAed,
         depreciationScheduleReport: {
           readyToPostCount: depreciationScheduleReport.readyToPostCount,
           reviewCount: depreciationScheduleReport.reviewCount,
@@ -300,6 +306,8 @@ export function useReportsComparisonsAndClose({
         vendorBills,
       }),
     [
+      comparisonCurrentProfitLoss?.reportCurrency,
+      comparisonCurrentBalanceSheet?.reportCurrency,
       comparisonCurrentProfitLoss?.netProfit,
       comparisonCurrentProfitLoss?.totalExpenses,
       comparisonCurrentProfitLoss?.totalRevenue,
@@ -339,6 +347,7 @@ export function useReportsComparisonsAndClose({
       cashFlowForecast?.projections,
       cashFlowStatement,
       corporateTaxEstimate?.taxPayable,
+      corporateTaxNotAed,
       depreciationScheduleReport.readyToPostCount,
       depreciationScheduleReport.reviewCount,
       depreciationScheduleReport.reviewValueAed,

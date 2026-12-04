@@ -409,6 +409,7 @@ export default function Admin() {
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label={t["pageLabels.editUser"]}
                             data-testid={`button-view-user-${user.id}`}
                             onClick={() => setEditingUser(user)}
                           >
@@ -545,6 +546,7 @@ export default function Admin() {
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label={t["pageLabels.editCompany"]}
                             data-testid={`button-view-company-${company.id}`}
                             onClick={() => setEditingCompany(company)}
                           >

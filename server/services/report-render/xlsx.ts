@@ -7,6 +7,7 @@ import ExcelJS from "exceljs";
 import {
   bilingualLabel,
   dataBasisLabel,
+  INTEGER_KEYS,
   label,
   type RenderCompany,
   type RenderedReport,
@@ -79,7 +80,8 @@ export async function buildReportWorkbook(
         const r = ws.addRow(table.columns.map((c) => guardCell(row.cells[c.key])));
         table.columns.forEach((c, i) => {
           const cell = r.getCell(i + 1);
-          if (c.numeric && typeof cell.value === "number") cell.numFmt = "#,##0.00";
+          if (c.numeric && typeof cell.value === "number")
+            cell.numFmt = INTEGER_KEYS.has(c.key) ? "0" : "#,##0.00";
         });
         if (row.style && row.style !== "normal") r.font = { bold: true };
       }

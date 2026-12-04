@@ -22,8 +22,10 @@ import { resolveModel, type AiTask } from "./model-router";
 import {
   createRedactor,
   isRedactionEnabled,
+  namesPresentInMessages,
   placeholderTailLength,
   redactMessages,
+  restoreDeep,
 } from "./redact";
 
 const log = createLogger("ai-usage");
@@ -36,6 +38,12 @@ export interface AiContext {
   task: AiTask;
   /** Names to mask when AI_REDACT_PII is enabled. */
   redactNames?: string[];
+  /**
+   * Lazily loads more names to mask (customers, vendors, contacts of the company). Called at
+   * most once per metered client and only when AI_REDACT_PII is enabled. A failure refuses the
+   * call (AiRedactionUnavailableError): nothing is sent unmasked.
+   */
+  resolveRedactNames?: (companyId: string | null) => Promise<string[]>;
   /**
    * Resolves the company to meter against when `companyId` is not known up front (route
    * layer: client-supplied id verified for access, else the user's only membership). It may
@@ -107,6 +115,9 @@ export class AiQuotaExceededError extends Error {
 /** Provider-neutral text for an unconfigured AI feature: no env var or vendor names. */
 export const AI_NOT_CONFIGURED_MESSAGE = "The AI service is not available on this system.";
 
+export const AI_REDACTION_UNAVAILABLE_MESSAGE =
+  "The AI service is temporarily unavailable because privacy masking could not be applied. Try again shortly.";
+
 export class AiNotConfiguredError extends Error {
   status = 503;
   code = "AI_NOT_CONFIGURED";
@@ -116,11 +127,22 @@ export class AiNotConfiguredError extends Error {
   }
 }
 
+/** Redaction is on but the names to mask could not be loaded: the prompt is not sent. */
+export class AiRedactionUnavailableError extends Error {
+  status = 503;
+  code = "AI_REDACTION_UNAVAILABLE";
+  constructor(message = AI_REDACTION_UNAVAILABLE_MESSAGE) {
+    super(message);
+    this.name = "AiRedactionUnavailableError";
+  }
+}
+
 /** Body fields for an AI error response: stable code for 503/429. */
 export function aiErrorBody(error: unknown): { code?: string; usage?: unknown } {
   if (errorCode(error) === "AI_QUOTA_EXCEEDED") {
     return { code: "AI_QUOTA_EXCEEDED", usage: errorProperty(error, "detail") };
   }
+  if (errorCode(error) === "AI_REDACTION_UNAVAILABLE") return { code: "AI_REDACTION_UNAVAILABLE" };
   if (errorStatus(error) === 503) return { code: "AI_NOT_CONFIGURED" };
   return {};
 }
@@ -131,7 +153,12 @@ export const AI_PROVIDER_UNAVAILABLE_MESSAGE =
 
 export interface PublicAiError {
   status: number;
-  code: "AI_QUOTA_EXCEEDED" | "AI_NOT_CONFIGURED" | "AI_PROVIDER_UNAVAILABLE";
+  code:
+    | "AI_QUOTA_EXCEEDED"
+    | "AI_NOT_CONFIGURED"
+    | "AI_REDACTION_UNAVAILABLE"
+    | "COMPANY_REQUIRED"
+    | "AI_PROVIDER_UNAVAILABLE";
   message: string;
   usage?: unknown;
 }
@@ -158,6 +185,13 @@ export function publicAiError(err: unknown, fallback?: string): PublicAiError {
       code,
       message: AI_NOT_CONFIGURED_MESSAGE,
     };
+  }
+  if (code === "AI_REDACTION_UNAVAILABLE") {
+    return { status: 503, code, message: AI_REDACTION_UNAVAILABLE_MESSAGE };
+  }
+  // Redaction is on and no company could be resolved: the caller must name one (not an outage).
+  if (code === "COMPANY_REQUIRED") {
+    return { status: 400, code, message: "Company ID required" };
   }
   return {
     status: 502,
@@ -575,18 +609,20 @@ export function clearPromptCache(): void {
   promptCache.clear();
 }
 
+function stableStringify(value: unknown): string {
+  return JSON.stringify(value, (_k, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return Object.fromEntries(Object.entries(v).sort(([x], [y]) => (x < y ? -1 : x > y ? 1 : 0)));
+    }
+    return v;
+  });
+}
+
+/** Hash every request param except `stream`, so any param that changes the answer changes the key. */
 function cacheKey(ctx: AiContext, params: Record<string, unknown>): string {
+  const { stream: _stream, ...rest } = params;
   return createHash("sha256")
-    .update(
-      JSON.stringify({
-        c: ctx.companyId ?? null,
-        m: params.model,
-        msgs: params.messages,
-        t: params.temperature ?? null,
-        rf: params.response_format ?? null,
-        mt: params.max_tokens ?? null,
-      })
-    )
+    .update(stableStringify({ c: ctx.companyId ?? null, p: rest }))
     .digest("hex");
 }
 
@@ -615,6 +651,24 @@ export interface MeteredOpenAI {
  */
 export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): MeteredOpenAI {
   let ctx: AiContext = baseCtx;
+  let resolvedNames: Promise<string[]> | null = null;
+  async function loadRedactNames(messages: unknown[]): Promise<string[]> {
+    const fixed = ctx.redactNames ?? [];
+    if (!baseCtx.resolveRedactNames) return namesPresentInMessages(fixed, messages);
+    resolvedNames ??= baseCtx.resolveRedactNames(ctx.companyId ?? null);
+    let loaded: string[];
+    try {
+      loaded = await resolvedNames;
+    } catch (err) {
+      resolvedNames = null; // retry on the next call
+      // No company to look names up for: a client error (400), not a temporary outage.
+      if (errorCode(err) === "COMPANY_REQUIRED") throw err;
+      // Fail closed. Never log the names; the error text alone.
+      log.warn({ err: (err as Error).message }, "AI redaction name lookup failed");
+      throw new AiRedactionUnavailableError();
+    }
+    return namesPresentInMessages([...fixed, ...loaded], messages);
+  }
   async function create(
     rawParams: MeteredChatParams | MeteredChatStreamParams
   ): Promise<ChatCompletion | AsyncIterable<ChatCompletionChunk>> {
@@ -626,7 +680,12 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
 
     const model: string = rawParams.model || resolveModel(ctx.task);
     let params = { ...rawParams, model };
-    const redactor = isRedactionEnabled() ? createRedactor({ names: ctx.redactNames }) : null;
+    let redactor: ReturnType<typeof createRedactor> | null = null;
+    if (isRedactionEnabled()) {
+      redactor = createRedactor({
+        names: await loadRedactNames(Array.isArray(params.messages) ? params.messages : []),
+      });
+    }
     if (redactor && Array.isArray(params.messages)) {
       params = { ...params, messages: redactMessages(params.messages, redactor) };
     }
@@ -647,7 +706,13 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     const key = cacheable ? cacheKey(ctx, { ...plainParams }) : null;
     if (key) {
       const hit = promptCache.get(key);
-      if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value as ChatCompletion;
+      if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+        // The cache holds the placeholder (redacted) response; copy it and restore with THIS
+        // call's redactor, since placeholder numbering differs per call.
+        const copy = structuredClone(hit.value) as ChatCompletion;
+        if (redactor && copy?.choices) restoreChoices(copy, redactor);
+        return copy;
+      }
     }
 
     const response = await client.chat.completions.create(plainParams);
@@ -656,19 +721,27 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     const outputTokens = response?.usage?.completion_tokens ?? estimateTokens(content);
     await recordAiUsage(ctx, "openai", model, { inputTokens, outputTokens });
 
-    if (redactor && response?.choices) {
-      for (const choice of response.choices) {
-        if (typeof choice?.message?.content === "string") {
-          choice.message.content = redactor.restore(choice.message.content);
-        }
+    // Deep copy before restore so the cache never holds restored PII from another prompt.
+    let cached: ChatCompletion | null = null;
+    if (key) {
+      try {
+        cached = structuredClone(response);
+      } catch (err) {
+        // Already metered; a non-cloneable response just skips caching.
+        log.debug({ err: (err as Error).message }, "AI response not cacheable");
       }
     }
-    if (key) {
+    // A JSON-mode answer the caller cannot parse must not be cached: a retry would be served the
+    // same bad text and burn the caller's attempt count on one real model call.
+    const unparseableJson =
+      plainParams.response_format?.type === "json_object" && !isParseableJson(content);
+    if (redactor && response?.choices) restoreChoices(response, redactor);
+    if (key && cached && !unparseableJson) {
       if (promptCache.size >= CACHE_MAX) {
         const oldest = promptCache.keys().next().value;
         if (oldest) promptCache.delete(oldest);
       }
-      promptCache.set(key, { at: Date.now(), value: response });
+      promptCache.set(key, { at: Date.now(), value: cached });
     }
     return response;
   }
@@ -681,6 +754,65 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
       },
     },
   };
+}
+
+/** True only for text that parses to a non-null, non-array JSON object (what json_object mode promises). */
+function isParseableJson(text: string): boolean {
+  try {
+    const v: unknown = JSON.parse(text);
+    return v !== null && typeof v === "object" && !Array.isArray(v);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restore one string field. A string that holds a JSON object/array (json_object answers, tool-call
+ * arguments) is parsed first, restored deeply and re-serialised: restoring raw JSON text would
+ * break it when a restored name contains a quote or backslash. Anything else is restored as text.
+ */
+function restoreJsonAware(text: string, redactor: ReturnType<typeof createRedactor>): string {
+  const plain = redactor.restore(text);
+  // No placeholder: return the model's text untouched (re-serialising would compact whitespace,
+  // turn 1.50 into 1.5, lose big-integer digits and collapse duplicate keys).
+  if (plain === text) return text;
+  const t = text.trimStart();
+  if (t.startsWith("{") || t.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed !== null && typeof parsed === "object") {
+        return JSON.stringify(restoreKeysAndValues(parsed, redactor));
+      }
+    } catch {
+      // Not JSON (a placeholder like "[NAME_1] paid" starts with "["): restore as plain text.
+    }
+  }
+  return plain;
+}
+
+/** restoreDeep for values plus object keys (a placeholder can be a key, e.g. {"[NAME_1]": 500}). */
+function restoreKeysAndValues(
+  value: unknown,
+  redactor: { restore(text: string): string }
+): unknown {
+  if (typeof value === "string") return redactor.restore(value);
+  if (Array.isArray(value)) return value.map((v) => restoreKeysAndValues(v, redactor));
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[redactor.restore(k)] = restoreKeysAndValues(v, redactor);
+    }
+    return out;
+  }
+  return value;
+}
+
+function restoreChoices(response: ChatCompletion, redactor: ReturnType<typeof createRedactor>) {
+  const jsonAware = { restore: (s: string) => restoreJsonAware(s, redactor) };
+  for (const choice of response.choices) {
+    // content, tool_calls[].function.arguments, function_call.arguments and refusal.
+    if (choice?.message) choice.message = restoreDeep(choice.message, jsonAware);
+  }
 }
 
 async function* meterStream(

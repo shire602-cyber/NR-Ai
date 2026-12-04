@@ -26,6 +26,7 @@ import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -43,7 +44,15 @@ import {
 type Lang = "en" | "ar";
 
 /** English / العربية segmented switch. */
-function LanguageSwitch({ value, onChange }: { value: Lang; onChange: (lang: Lang) => void }) {
+function LanguageSwitch({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: Lang;
+  onChange: (lang: Lang) => void;
+  disabled?: boolean;
+}) {
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
   return (
@@ -57,6 +66,7 @@ function LanguageSwitch({ value, onChange }: { value: Lang; onChange: (lang: Lan
           type="button"
           role="radio"
           aria-checked={value === lang}
+          disabled={disabled}
           onClick={() => onChange(lang)}
           className={cn(
             "min-h-8 rounded px-3 text-caption font-medium transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -76,6 +86,9 @@ export function ScheduleTab({ companyId }: { companyId?: string }) {
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
   const { toast } = useToast();
+  // T-450: config and template writes need settings.company; the server answers 403 otherwise.
+  const { can, gate } = useCompanyPermission();
+  const canEditConfig = can("settings.company");
   const [editing, setEditing] = useState<ReminderTemplate | null>(null);
 
   const configQuery = useQuery<ChaseConfig>({
@@ -190,6 +203,7 @@ export function ScheduleTab({ companyId }: { companyId?: string }) {
                   id="switch-auto-chase"
                   checked={config?.autoChaseEnabled ?? false}
                   onCheckedChange={(v) => saveConfig.mutate({ autoChaseEnabled: v })}
+                  {...gate("settings.company")}
                   data-testid="switch-auto-chase"
                 />
               </div>
@@ -219,6 +233,7 @@ export function ScheduleTab({ companyId }: { companyId?: string }) {
                       if (n !== frequency) saveConfig.mutate({ chaseFrequencyDays: n });
                     }}
                     data-testid="input-frequency"
+                    {...gate("settings.company")}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -226,6 +241,7 @@ export function ScheduleTab({ companyId }: { companyId?: string }) {
                   <Select
                     value={String(maxLevel)}
                     onValueChange={(v) => saveConfig.mutate({ maxLevel: Number(v) })}
+                    disabled={!canEditConfig}
                   >
                     <SelectTrigger data-testid="select-max-level">
                       <SelectValue />
@@ -245,6 +261,7 @@ export function ScheduleTab({ companyId }: { companyId?: string }) {
                     <LanguageSwitch
                       value={defaultLang}
                       onChange={(lang) => saveConfig.mutate({ defaultLanguage: lang })}
+                      disabled={!canEditConfig}
                     />
                   </div>
                 </div>
@@ -323,6 +340,7 @@ function ReminderStep({
 }) {
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
+  const { gate } = useCompanyPermission();
   const [lang, setLang] = useState<Lang>(defaultLang);
   const tpl = templateFor(level, lang);
   const custom = tpl?.companyId === companyId;
@@ -365,6 +383,7 @@ function ReminderStep({
                   size="sm"
                   onClick={() => onEdit({ ...tpl })}
                   data-testid={`button-edit-template-${level}-${lang}`}
+                  {...gate("settings.company")}
                 >
                   <Pencil aria-hidden />
                   {tt["invoices.reminders.editMessage"]}
@@ -424,6 +443,7 @@ function TemplateEditorDialog({
   onClose: () => void;
   onSave: (tpl: ReminderTemplate) => void;
 }) {
+  const { can } = useCompanyPermission();
   const { t } = useTranslation();
   const tt = t as Record<string, string>;
   const known = new Set(fields.map((f) => f.key));
@@ -493,7 +513,7 @@ function TemplateEditorDialog({
           </Button>
           <Button
             onClick={() => template && onSave(template)}
-            disabled={saving || !template?.body?.trim()}
+            disabled={saving || !template?.body?.trim() || !can("settings.company")}
             data-testid="button-save-template"
           >
             {saving ? tt["invoices.reminders.saving"] : tt["invoices.reminders.save"]}

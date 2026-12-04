@@ -292,7 +292,7 @@
   "reportCenter.openBillPay": "Open bill pay",
   "reportCenter.openBills": "Open bills",
   "reportCenter.agingBuckets": "Aging buckets",
-  "reportCenter.billCountAndOpenAedBalanceBy": "Bill count and open AED balance by due-date bucket.",
+  "reportCenter.billCountAndOpenAedBalanceBy": "Bill count and open base-currency balance by due-date bucket.",
   "reportCenter.bucket": "Bucket",
   "reportCenter.bills": "Bills",
   "reportCenter.vendor": "Vendor",
@@ -1011,5 +1011,10 @@
   "reportCenter.ledgerCap.kpi": "Most recent {count} entries only",
   "reportCenter.activityCap.notice": "Showing only the most recent {count} activity events. Older events are not included in the counts and tables below.",
   "reportCenter.activityCap.history": "Open the full history to see all events.",
-  "reportCenter.basisCaptionPrefix": "Basis:"
+  "reportCenter.basisCaptionPrefix": "Basis:",
+  "reportCenter.deliveryNeedsCompanyUpdate": "Select a company before updating delivery.",
+  "reportCenter.deliveryNeedsCompanyQueue": "Select a company before queuing delivery.",
+  "reportCenter.deliveryNeedsCompanyRetry": "Select a company before retrying delivery.",
+  "reportCenter.deliverySettingsSavedToast": "Report delivery settings saved",
+  "reportCenter.deliveryHandoffGapsQueueAgain": "{title} has review gaps in the accountant handoff. Click queue again to send with those gaps acknowledged."
 }

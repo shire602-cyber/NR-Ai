@@ -11,7 +11,7 @@
 // account is missing), A-B3 (credit-note dedup / cap).
 
 import { DomainError } from "../errors";
-import { fromFils } from "../../shared/money";
+import { filsToNumber, fromFils, mulRate, toFils } from "../../shared/money";
 import { UAE_STANDARD_VAT_RATE, type SupplyType } from "../../shared/vat-classification";
 import {
   computeSalesDocument,
@@ -43,6 +43,15 @@ export type ReversalAmounts = {
 };
 
 export type Decision = { ok: true } | { ok: false; status: number; code: string; message: string };
+
+/**
+ * T-472: foreign amount x rate to base currency, exact decimal half-up to whole fils (the
+ * bills' mulRate and settlement's numeric ROUND), never float. Returns major units.
+ */
+export function baseAmountHalfUp(amount: number, rate: number): number {
+  if (!(amount > 0) || !(rate > 0)) return 0;
+  return filsToNumber(mulRate(toFils(amount, { rounding: "halfUp" }), rate));
+}
 
 /** Round to 2 decimals, guarding against binary-float drift. */
 export function round2(n: number): number {
@@ -156,10 +165,13 @@ export function computeRealisedFx(args: {
 }): { arClearedAed: number; cashAed: number; realisedGainLoss: number } {
   const inv = args.invoiceRate > 0 ? args.invoiceRate : 1;
   const pay = args.paymentRate > 0 ? args.paymentRate : inv;
-  const arClearedAed = round2(args.appliedForeign * inv);
-  const cashAed = round2(args.appliedForeign * pay);
+  const arClearedAed = baseAmountHalfUp(args.appliedForeign, inv);
+  const cashAed = baseAmountHalfUp(args.appliedForeign, pay);
   return { arClearedAed, cashAed, realisedGainLoss: round2(cashAed - arClearedAed) };
 }
+
+/** T-483: the largest A/R shortfall (AED) that counts as rate rounding and may be capped. */
+const RESIDUAL_CAP_MAX_SHORTFALL_AED = 0.05;
 
 /**
  * Build the balanced journal legs for an invoice payment, including A-B12
@@ -188,18 +200,37 @@ export function buildPaymentJournalLines(args: {
    *  full — the exact residual on the ledger, so rate rounding on earlier
    *  credits / part-payments never leaves a fils on A/R (goes to FX). */
   receivableCreditAedOverride?: number | null;
+  /** T-483: the A/R left on the ledger for the invoice (base currency, never negative). The A/R
+   *  credit is capped here so rounded-up part payments cannot push 1040 negative; the
+   *  difference lands on realised FX. */
+  receivableResidualCapAed?: number | null;
 }):
   | { ok: true; lines: JournalLine[]; realisedFx: number }
   | { ok: false; code: string; message: string } {
   const invRate = args.invoiceRate > 0 ? args.invoiceRate : 1;
   const payRate = args.paymentRate > 0 ? args.paymentRate : invRate;
   const lineParams = { ref: args.ref ?? "payment" };
-  const arCreditAed =
+  const arCreditUncapped =
     args.receivableCreditAedOverride != null && args.receivableCreditAedOverride > 0
       ? round2(args.receivableCreditAedOverride)
-      : round2(args.appliedToReceivable * invRate);
-  const custCreditAed = round2(args.customerCredit * payRate);
-  const bankDebitAed = round2((args.appliedToReceivable + args.customerCredit) * payRate);
+      : baseAmountHalfUp(args.appliedToReceivable, invRate);
+  // T-483: cap only a rounding-sized shortfall (<= 5 fils). A larger gap means the ledger is
+  // missing A/R for some other reason (e.g. no invoice journal); keep the uncapped credit then,
+  // so the payment never silently turns into FX gain.
+  const residualCap =
+    args.receivableResidualCapAed != null
+      ? round2(Math.max(args.receivableResidualCapAed, 0))
+      : null;
+  const capApplied =
+    residualCap != null &&
+    arCreditUncapped > residualCap &&
+    round2(arCreditUncapped - residualCap) <= RESIDUAL_CAP_MAX_SHORTFALL_AED;
+  const arCreditAed = capApplied && residualCap != null ? residualCap : arCreditUncapped;
+  const custCreditAed = baseAmountHalfUp(args.customerCredit, payRate);
+  const bankDebitAed = baseAmountHalfUp(
+    round2(args.appliedToReceivable + args.customerCredit),
+    payRate
+  );
   const realisedFx = round2(bankDebitAed - arCreditAed - custCreditAed);
 
   if (custCreditAed > 0 && !args.customerCreditAccountId) {
@@ -231,13 +262,18 @@ export function buildPaymentJournalLines(args: {
       credit: 0,
       ...journalLine("paymentCashReceived", lineParams),
     },
-    {
+  ];
+  // T-483: a capped A/R credit can be 0 (ledger residual already cleared). The leg is then kept
+  // as a foreign-only line (zero base, foreign credit) so 1040's currency balance still clears;
+  // the ledger accepts it through allowForeignOnlyLines (credit-note precedent).
+  if (arCreditAed > 0 || (capApplied && args.appliedToReceivable > 0)) {
+    lines.push({
       accountId: args.receivableAccountId,
       debit: 0,
       credit: arCreditAed,
       ...journalLine("paymentClearAr", lineParams),
-    },
-  ];
+    });
+  }
   if (custCreditAed > 0 && args.customerCreditAccountId) {
     lines.push({
       accountId: args.customerCreditAccountId,

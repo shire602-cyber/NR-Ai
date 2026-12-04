@@ -1,6 +1,7 @@
 import type { Request } from "express";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import { db } from "../../db";
+import { storage } from "../../storage";
 import { externalPracticesEnabled } from "../firm/link-window";
 import { zUuid } from "../../../shared/validators/primitives";
 import {
@@ -21,6 +22,7 @@ const BODY_COMPANY_ROUTES = new Set([
   "firm/comms/send-email",
   "firm/comms/send-whatsapp",
   "firm/email-intake/sources",
+  "firm/pipeline/leads",
 ]);
 
 const COMPANY_LIST_ROUTES = new Set([
@@ -42,9 +44,31 @@ const ALL_CLIENT_ROUTES = new Set([
 
 // These list handlers read client records across the authorized set when no filter is supplied.
 const FILTERED_CLIENT_LISTS = new Set(["firm/tasks", "firm/time-entries"]);
-const ALL_CLIENT_LISTS = new Set(["firm/wip", "firm/service-invoices"]);
+const ALL_CLIENT_LISTS = new Set([
+  "firm/wip",
+  "firm/service-invoices",
+  "firm/health",
+  "firm/health/deadlines",
+  "firm/overview",
+  "firm/bookkeeper-dashboard",
+  "firm/analytics/client-health-summary",
+  "firm/analytics/revenue",
+  "firm/growth-opportunities",
+  "firm/client-links",
+  "firm/pipeline",
+  "firm/pipeline/leads",
+  "firm/email-intake/sources",
+  "firm/staff-requests",
+]);
 
-const ROW_ROUTES = [
+const ROW_ROUTES: Array<{
+  path: RegExp;
+  table: SQL;
+  scope: (ctx: FirmContext) => SQL;
+  directMember?: boolean;
+  bodyCompany?: boolean;
+  methods?: string[];
+}> = [
   {
     path: /^firm\/tasks\/([^/]+)$/,
     table: sql`firm_tasks`,
@@ -58,6 +82,11 @@ const ROW_ROUTES = [
   {
     path: /^firm\/engagement-letters\/([^/]+)\/(?:send|withdraw)$/,
     table: sql`firm_engagement_letters`,
+    scope: (ctx: FirmContext) => sql`AND firm_id = ${ctx.firmId}`,
+  },
+  {
+    path: /^firm\/service-invoices\/([^/]+)\/(?:send|mark-paid|void)$/,
+    table: sql`service_invoices`,
     scope: (ctx: FirmContext) => sql`AND firm_id = ${ctx.firmId}`,
   },
   {
@@ -89,6 +118,16 @@ const ROW_ROUTES = [
     path: /^firm\/email-intake\/messages\/([^/]+)\/task$/,
     table: sql`email_intake_messages`,
     scope: () => sql``,
+    // The handler authorises with hasCompanyAccess, which also accepts a direct membership.
+    directMember: true,
+  },
+  {
+    // The stored company is gated as well as any companyId in the body.
+    path: /^firm\/pipeline\/leads\/([^/]+)$/,
+    table: sql`firm_leads`,
+    scope: (ctx: FirmContext) => sql`AND firm_id = ${ctx.firmId}`,
+    methods: ["PUT", "DELETE"],
+    bodyCompany: true,
   },
   {
     path: /^firm\/email-intake\/sources\/([^/]+)$/,
@@ -123,8 +162,13 @@ export async function firmMfaTargetCompanies(
   const path = req.path.toLowerCase().split("/").filter(Boolean).join("/");
   const reads = req.method === "GET" || req.method === "HEAD";
   if (preDispatch && reads && /^firm\/clients\/[^/]+\/summary$/.test(path)) return [];
-  const named = /^(?:firm\/clients|firm\/email-intake\/completeness)\/([^/]+)(?:\/|$)/.exec(path);
-  const rowRoute = ROW_ROUTES.find(({ path: pattern }) => pattern.test(path));
+  const named =
+    /^(?:firm\/clients|firm\/email-intake\/completeness)\/([^/]+)(?:\/|$)/.exec(path) ??
+    // The message list only; messages/:messageId/task is a row route.
+    (reads ? /^firm\/email-intake\/messages\/([^/]+)$/.exec(path) : null);
+  const rowRoute = ROW_ROUTES.find(
+    ({ path: pattern, methods }) => pattern.test(path) && (!methods || methods.includes(req.method))
+  );
   const { companyId, companyIds, items } = (req.body ?? {}) as {
     companyId?: unknown;
     companyIds?: unknown;
@@ -152,11 +196,38 @@ export async function firmMfaTargetCompanies(
       WHERE id = ${id} ${rowRoute.scope(ctx)}
         AND company_id IN (${accessibleClientsQuery(ctx)})
     `);
-    return result.rows.map(({ company_id }) => company_id);
+    const targets = result.rows.map(({ company_id }) => company_id);
+    if (rowRoute.bodyCompany) {
+      // The company named in the body is a target too (a lead may be re-pointed).
+      const bodyId = parsedId(companyId);
+      if (bodyId && !targets.includes(bodyId) && (await canAccessFirmClient(ctx, bodyId)))
+        targets.push(bodyId);
+    }
+    if (targets.length === 0 && rowRoute.directMember) {
+      // Same direct company_users fallback as the named routes.
+      const stored = await db.execute<{ company_id: string }>(sql`
+        SELECT company_id FROM ${rowRoute.table} WHERE id = ${id} ${rowRoute.scope(ctx)}
+      `);
+      for (const { company_id } of stored.rows) {
+        if (await storage.hasCompanyAccess(user.id, company_id, user.firmRole))
+          targets.push(company_id);
+      }
+    }
+    return targets;
   }
   if (named || fromBody) {
     const id = named ? pathId(named[1]) : parsedId(companyId);
-    return id && (await canAccessFirmClient(ctx, id)) ? [id] : [];
+    if (!id) return [];
+    if (await canAccessFirmClient(ctx, id)) return [id];
+    // Only the email-intake handlers authorise with hasCompanyAccess, which also accepts a
+    // direct company_users membership; the MFA policy of that company must apply there. The
+    // firm/clients handlers use canAccessFirmClient only, so a membership (e.g. a grant from
+    // another practice) must not draw an MFA 403 when this practice cannot reach the client.
+    return named &&
+      path.startsWith("firm/email-intake/") &&
+      (await storage.hasCompanyAccess(user.id, id, user.firmRole))
+      ? [id]
+      : [];
   }
 
   if (filteredList && req.query.companyId !== undefined) {

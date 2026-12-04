@@ -67,6 +67,8 @@ import {
 } from "lucide-react";
 import { accountDisplayName } from "@/lib/account-name";
 import { parseCalendarDate } from "@/lib/format-date";
+import { buildAccountLedgerCsv, LEDGER_TRUNCATED_NOTE_EN } from "./account-ledger/csv";
+import { buildLedgerParams } from "./account-ledger/request";
 
 interface LedgerEntry {
   id: string;
@@ -97,6 +99,8 @@ interface LedgerResponse {
   totalCredit: number;
   closingBalance: number;
   totalCount: number;
+  /** True when allEntries was cut at the server's cap (the totals still cover every line). */
+  truncated?: boolean;
 }
 
 export default function AccountLedger() {
@@ -112,6 +116,8 @@ export default function AccountLedger() {
   const [dateRange, setDateRange] = useState<DateRange>({ from: undefined, to: undefined });
   const [dateFilterResetCount, setDateFilterResetCount] = useState(0);
   const [isExporting, setIsExporting] = useState(false);
+  // Filters of an export whose full set was cut at the server cap; a filter change clears the note.
+  const [truncatedFor, setTruncatedFor] = useState<string | null>(null);
   const [reversalDialogOpen, setReversalDialogOpen] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<LedgerEntry | null>(null);
   const [reversalReason, setReversalReason] = useState("");
@@ -122,16 +128,15 @@ export default function AccountLedger() {
   // and filter state of an empty search. A search with any visible character is sent as typed.
   const search = searchQuery.trim() === "" ? "" : searchQuery;
 
+  const exportKey = JSON.stringify([dateRange.from?.getTime(), dateRange.to?.getTime(), search]);
   const filters = { dateRange, searchQuery: search, currentPage };
   const query = useQuery<LedgerResponse>({
     queryKey: ["/api/accounts", accountId, "ledger", filters],
     queryFn: async ({ signal }) => {
-      const params = new URLSearchParams();
-      if (dateRange.from) params.set("dateStart", format(dateRange.from, "yyyy-MM-dd"));
-      if (dateRange.to) params.set("dateEnd", format(dateRange.to, "yyyy-MM-dd"));
-      if (search) params.set("search", search);
-      params.set("limit", String(entriesPerPage));
-      params.set("offset", String((currentPage - 1) * entriesPerPage));
+      const params = buildLedgerParams(
+        { dateFrom: dateRange.from, dateTo: dateRange.to, search },
+        { kind: "page", page: currentPage, perPage: entriesPerPage }
+      );
 
       const url = `/api/accounts/${accountId}/ledger?${params.toString()}`;
       const response = await fetch(apiUrl(url), {
@@ -259,33 +264,44 @@ export default function AccountLedger() {
     }
   };
 
-  const handleExportCSV = () => {
-    if (!ledger) return;
+  // Page views never read the full set. Only an export asks for it (`export=1`, capped server-side)
+  // and keeps the result just long enough to build the file.
+  const fetchExportLedger = async (): Promise<LedgerResponse> => {
+    const params = buildLedgerParams(
+      { dateFrom: dateRange.from, dateTo: dateRange.to, search },
+      { kind: "export" }
+    );
+    const response = await fetch(apiUrl(`/api/accounts/${accountId}/ledger?${params.toString()}`), {
+      headers: { "Content-Type": "application/json", ...getAuthHeaders() },
+      credentials: "include",
+    });
+    if (!response.ok) throw new Error("Failed to fetch ledger");
+    const full: LedgerResponse = await response.json();
+    setTruncatedFor(full.truncated ? exportKey : null);
+    return full;
+  };
 
-    const exportEntries = ledger.allEntries || ledger.entries;
-    const headers = ["Date", "Entry #", "Description", "Debit", "Credit", "Balance"];
-    const rows = exportEntries.map((entry) => [
-      format(parseCalendarDate(entry.date), "yyyy-MM-dd"),
-      entry.entryNumber,
-      entryText(entry),
-      entry.debit.toFixed(2),
-      entry.credit.toFixed(2),
-      entry.runningBalance.toFixed(2),
-    ]);
+  const exportFailed = (error: unknown) =>
+    toast({
+      title: locale === "ar" ? "فشل التصدير" : "Export failed",
+      description: error instanceof Error ? error.message : undefined,
+      variant: "destructive",
+    });
 
-    const csvContent = [
-      [`Account Ledger: ${ledger.account.nameEn}`],
-      [`Opening Balance: ${ledger.openingBalance.toFixed(2)}`],
-      [],
-      headers,
-      ...rows,
-      [],
-      [`Total Debit: ${ledger.totalDebit.toFixed(2)}`],
-      [`Total Credit: ${ledger.totalCredit.toFixed(2)}`],
-      [`Closing Balance: ${ledger.closingBalance.toFixed(2)}`],
-    ]
-      .map((row) => row.join(","))
-      .join("\n");
+  const handleExportCSV = async () => {
+    if (!ledger || !accountId) return;
+    setIsExporting(true);
+    let full: LedgerResponse;
+    try {
+      full = await fetchExportLedger();
+    } catch (error) {
+      exportFailed(error);
+      return;
+    } finally {
+      setIsExporting(false);
+    }
+
+    const csvContent = buildAccountLedgerCsv(full, entryText, full.truncated);
 
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const link = document.createElement("a");
@@ -299,11 +315,12 @@ export default function AccountLedger() {
     });
   };
 
-  const handleExportPDF = () => {
-    if (!ledger) return;
+  const handleExportPDF = async () => {
+    if (!ledger || !accountId) return;
     setIsExporting(true);
 
     try {
+      const full = await fetchExportLedger();
       const doc = new jsPDF();
       const pageWidth = doc.internal.pageSize.getWidth();
 
@@ -339,7 +356,7 @@ export default function AccountLedger() {
       doc.setFont("helvetica", "normal");
       doc.setFontSize(8);
 
-      const exportEntries = ledger.allEntries || ledger.entries;
+      const exportEntries = full.allEntries || full.entries;
       exportEntries.forEach((entry) => {
         if (yPos > 280) {
           doc.addPage();
@@ -369,6 +386,10 @@ export default function AccountLedger() {
       doc.text(`Total Debit: AED ${ledger.totalDebit.toFixed(2)}`, 14, yPos);
       doc.text(`Total Credit: AED ${ledger.totalCredit.toFixed(2)}`, 90, yPos);
       doc.text(`Closing Balance: AED ${ledger.closingBalance.toFixed(2)}`, 14, yPos + 6);
+      if (full.truncated) {
+        doc.setFont("helvetica", "normal");
+        doc.text(LEDGER_TRUNCATED_NOTE_EN, 14, yPos + 12);
+      }
 
       doc.save(
         `ledger_${ledger.account.nameEn.replace(/\s+/g, "_")}_${format(new Date(), "yyyyMMdd")}.pdf`
@@ -487,7 +508,7 @@ export default function AccountLedger() {
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem
-                  onSelect={handleExportCSV}
+                  onSelect={() => void handleExportCSV()}
                   disabled={!ledger || isExporting}
                   data-testid="button-export-csv"
                 >
@@ -495,7 +516,7 @@ export default function AccountLedger() {
                   {t["screens.exportCsv"]}
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onSelect={handleExportPDF}
+                  onSelect={() => void handleExportPDF()}
                   disabled={!ledger || isExporting}
                   data-testid="button-export-pdf"
                 >
@@ -520,6 +541,12 @@ export default function AccountLedger() {
       {refreshPaused ? (
         <Alert tone="warning" data-testid="warning-ledger-paused">
           {t["accountLedger.pausedRefresh"]}
+        </Alert>
+      ) : null}
+
+      {truncatedFor === exportKey ? (
+        <Alert tone="warning" data-testid="warning-ledger-truncated">
+          {t["pageLabels.ledgerTruncated"]}
         </Alert>
       ) : null}
 
@@ -667,11 +694,14 @@ export default function AccountLedger() {
           totalPages > 1 && ledger && currentPage <= totalPages ? (
             <>
               <span>
-                {formatMessage(t["screens.showingRange"], {
-                  from: (currentPage - 1) * entriesPerPage + 1,
-                  to: Math.min(currentPage * entriesPerPage, ledger.totalCount),
-                  total: ledger.totalCount,
-                })}
+                {formatMessage(
+                  t[hasFilters ? "screens.showingRangeFiltered" : "screens.showingRange"],
+                  {
+                    from: (currentPage - 1) * entriesPerPage + 1,
+                    to: Math.min(currentPage * entriesPerPage, ledger.totalCount),
+                    total: ledger.totalCount,
+                  }
+                )}
               </span>
               <div className="flex items-center gap-2">
                 <Button

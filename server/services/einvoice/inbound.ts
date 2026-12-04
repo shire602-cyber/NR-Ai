@@ -244,7 +244,9 @@ const major = (f: number) => (f / 100).toFixed(2);
 
 /** Raw input for service "bills.prepareDraftFromInbound" (validated there by inboundBillSchema). */
 export function toInboundBill(p: ParsedInboundDocument) {
-  const reverseCharge = p.lines.some((l) => l.category === "AE");
+  // Bill-wide reverse charge rewrites every standard-rated line, so it is only safe when
+  // every line is AE. Mixed documents keep per-line supplyType (T-465).
+  const reverseCharge = p.lines.length > 0 && p.lines.every((l) => l.category === "AE");
   return {
     vendorName: p.supplierName.slice(0, 255),
     vendorTrn: p.supplierTrn && /^\d{15}$/.test(p.supplierTrn) ? p.supplierTrn : null,

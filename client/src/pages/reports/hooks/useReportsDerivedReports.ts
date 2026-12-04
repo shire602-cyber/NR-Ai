@@ -506,8 +506,9 @@ export function useReportsDerivedReports({
       over90: payableAgingBuckets[4]?.amount ?? 0,
       total: payableAgingBuckets.reduce((sum, bucket) => sum + bucket.amount, 0),
       billCount: payableAgingBuckets.reduce((sum, bucket) => sum + bucket.count, 0),
+      reportCurrency: billAgingReport?.reportCurrency,
     };
-  }, [payableAgingBuckets]);
+  }, [payableAgingBuckets, billAgingReport]);
   const agingExportSheets = useMemo(
     () => prepareAgingReportsForExport({ receivables: agingReport, payables: billAgingReport }),
     [agingReport, billAgingReport]

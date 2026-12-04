@@ -344,3 +344,40 @@ describe("J4: status transitions need the posting permission", () => {
     expect((await viewer.as.get(`/api/companies/${a.company.id}/audit-log`)).status).toBe(403);
   });
 });
+
+describe("T-488 period-close routes are gated centrally", () => {
+  const routes = (companyId: string) =>
+    (
+      [
+        ["/period-lock/unlock", { period: "2025-08", reason: "T-488 policy check" }],
+        ["/month-end/year-end-close", { fiscalYearEnd: "2025-12-31" }],
+        ["/month-end/year-end-close/reopen", { fiscalYearEnd: "2025-12-31", reason: "T-488" }],
+      ] as const
+    ).map(([suffix, body]) => ({ url: `/api/companies/${companyId}${suffix}`, body }));
+
+  it("employee and viewer get 403 PERMISSION_DENIED; the owner passes the policy layer", async () => {
+    const owner = await h.createTenant({ name: "CloseRbacOwner" });
+    const employee = await memberOf(owner, "employee", "closeemp");
+    const viewer = await memberOf(owner, "viewer", "closeview");
+    for (const route of routes(owner.company.id)) {
+      for (const who of [employee, viewer]) {
+        const denied = await who.as.post(route.url, route.body);
+        expect(denied.status, route.url).toBe(403);
+        expect(denied.body.code, route.url).toBe("PERMISSION_DENIED");
+      }
+      const allowed = await owner.as.post(route.url, route.body);
+      expect(allowed.status, route.url).not.toBe(403);
+      expect(allowed.status, route.url).toBeLessThan(500);
+    }
+  });
+
+  it("settings routes refuse employees centrally", async () => {
+    const owner = await h.createTenant({ name: "CloseSettingsOwner" });
+    const employee = await memberOf(owner, "employee", "setemp");
+    for (const path of ["month-end/settings", "inventory/settings"]) {
+      const denied = await employee.as.put(`/api/companies/${owner.company.id}/${path}`, {});
+      expect(denied.status, path).toBe(403);
+      expect(denied.body.code, path).toBe("PERMISSION_DENIED");
+    }
+  });
+});

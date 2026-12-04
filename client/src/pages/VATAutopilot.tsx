@@ -40,6 +40,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Money } from "@/components/ui/money";
 import { ReasonDialog } from "@/components/ReasonDialog";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { AlertTriangle, CheckCircle2, Clock, FileText, Send, Loader2, XCircle } from "lucide-react";
 
 // ─── Types matching the server's VAT autopilot service ───────────────────────
@@ -252,6 +253,7 @@ export default function VATAutopilot() {
 
 export function VatPeriodsPanel() {
   const readOnly = useContext(TrialReadOnlyContext);
+  const { gate } = useCompanyPermission();
   const { t, locale } = useTranslation();
   const { companyId, isLoading: companyLoading } = useDefaultCompany();
   const { toast } = useToast();
@@ -699,6 +701,7 @@ export function VatPeriodsPanel() {
                 variant="outline"
                 onClick={() => setAdjustmentOpen(true)}
                 disabled={readOnly || !currentPeriodId}
+                {...gate("tax.submit")}
               >
                 <T k="pageLabels.addManualAdjustment" />
               </Button>
@@ -710,6 +713,7 @@ export function VatPeriodsPanel() {
                   }
                   disabled={readOnly || statusMutation.isPending}
                   data-testid="button-mark-ready"
+                  {...gate("tax.submit")}
                 >
                   <CheckCircle2 className="h-4 w-4 me-2" />
                   <T k="pageLabels.markReady" />
@@ -823,6 +827,13 @@ export function VatPeriodsPanel() {
             <DialogDescription>
               <T k="compliance.autopilotAdjustHint" />
             </DialogDescription>
+            <Link
+              href="/vat-filing?tab=returns"
+              className="text-sm underline"
+              data-testid="link-vat-return-adjustments"
+            >
+              {t["compliance.periodsOpenReturn"]}
+            </Link>
           </DialogHeader>
           <div className="space-y-3">
             <div>
@@ -885,6 +896,7 @@ export function VatPeriodsPanel() {
                 adjustmentMutation.isPending
               }
               data-testid="button-save-adjustment"
+              {...gate("tax.submit")}
             >
               {adjustmentMutation.isPending && <Loader2 className="h-4 w-4 me-2 animate-spin" />}
               <FileText className="h-4 w-4 me-2" />

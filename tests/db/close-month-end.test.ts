@@ -438,6 +438,15 @@ describe("year-end close", () => {
       });
       expect(reopen.status, reopen.text).toBe(200);
       expect(await lockRow()).toEqual(originalLock);
+      // T-391: re-locking may not narrow the surviving through lock; for hard/month lift it with an
+      // owner unlock (reason required) first, then the requested lock applies.
+      if (weaker.lockType === "hard" && weaker.lockScope === "month") {
+        const unlock = await tenant.as.post(`${companyUrl}/period-lock/unlock`, {
+          periodEnd: end,
+          reason: "Restatement unlock before relock",
+        });
+        expect(unlock.status, unlock.text).toBe(200);
+      }
       const ordinaryLock = await tenant.as.post(`${url}/lock-period`, {
         periodEnd: end,
         ...weaker,

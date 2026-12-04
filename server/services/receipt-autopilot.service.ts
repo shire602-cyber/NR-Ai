@@ -19,11 +19,15 @@ import { journalLine, journalMemo } from "@shared/journal-memo";
 import type OpenAI from "openai";
 import { createOpenAI } from "./ai/openai-client";
 import { createMeteredOpenAI } from "./ai/usage-meter";
+import { loadCompanyRedactNames } from "./ai/redact-names";
 import { rememberVendorAccount } from "./vendor-memory.service";
 import { storage } from "../storage";
 import { pool } from "../db";
+import { DomainError } from "../errors";
+import { bankCurrencyOf } from "./fx/bank-currency";
 import { baseCurrencyOf } from "../ledger/currency";
 import { getEnv } from "../config/env";
+import { isFeatureDisabled } from "../config/pilot-exclusions";
 import { createLogger } from "../config/logger";
 import { assertPeriodNotLocked } from "./period-lock.service";
 import { recordAudit } from "./audit.service";
@@ -103,6 +107,37 @@ export interface AutopilotResult {
 // OpenAI client
 // =============================================
 
+// T-434: names are looked up once per company for a run (a batch of receipts), not once per
+// receipt. Short TTL so a new customer or vendor is picked up by the next run; a failed lookup is
+// never cached (the next receipt retries, and the failed one is refused, fail closed).
+const NAME_CACHE_TTL_MS = 60_000;
+const NAME_CACHE_MAX = 500;
+const nameCache = new Map<string, { at: number; names: Promise<string[]> }>();
+function cachedRedactNames(companyId: string | null): Promise<string[]> {
+  if (!companyId) return loadCompanyRedactNames(companyId); // refuses (fail closed)
+  const hit = nameCache.get(companyId);
+  if (hit) {
+    if (Date.now() - hit.at < NAME_CACHE_TTL_MS) return hit.names;
+    nameCache.delete(companyId); // expired
+  }
+  if (nameCache.size >= NAME_CACHE_MAX) {
+    const oldest = nameCache.keys().next().value; // Map keeps insertion order
+    if (oldest !== undefined) nameCache.delete(oldest);
+  }
+  const names = loadCompanyRedactNames(companyId);
+  nameCache.set(companyId, { at: Date.now(), names });
+  names.catch(() => {
+    if (nameCache.get(companyId)?.names === names) nameCache.delete(companyId);
+  });
+  return names;
+}
+export function __redactNameCacheSizeForTests(): number {
+  return nameCache.size;
+}
+export function __clearRedactNameCacheForTests(): void {
+  nameCache.clear();
+}
+
 let _openai: OpenAI | null | undefined;
 function getOpenAI(companyId?: string | null): OpenAI | null {
   if (_openai === undefined) {
@@ -111,7 +146,11 @@ function getOpenAI(companyId?: string | null): OpenAI | null {
   }
   if (!_openai) return null;
   // Every classification call is quota-checked and recorded in ai_usage_events (R05-26).
-  return createMeteredOpenAI(_openai, { companyId, task: "categorize" }) as unknown as OpenAI;
+  return createMeteredOpenAI(_openai, {
+    companyId,
+    task: "categorize",
+    resolveRedactNames: cachedRedactNames,
+  }) as unknown as OpenAI;
 }
 
 // Test-only seam — lets unit tests inject a fake OpenAI client without
@@ -211,7 +250,7 @@ export async function runAutopilot(
   const expenseAccountId = ruleAccountStillActive
     ? classification.accountId
     : pickExpenseAccountForCategory(expenseAccounts, classification.category);
-  const paymentAccountId = pickPaymentAccount(accounts);
+  const paymentAccountId = pickPaymentAccount(accounts, await foreignBankGlIds(companyId));
 
   // Stage 3 — create the receipt row (always — never lose data).
   const receiptValues = {
@@ -301,10 +340,11 @@ export async function runAutopilot(
   // normalizeOcrJson (POST /api/ai/autopilot/process) are covered too.
   // The company's own TRN (printed as the buyer on a B2B invoice) is not the supplier's.
   const company = await storage.getCompany(companyId);
-  const supplierTrnUsable =
-    validateUaeTrn(ocr.supplierTrn ?? null).valid &&
-    !isOwnTrn(ocr.supplierTrn, company?.trnVatNumber ?? null);
-  const vatWithoutTrn = vatAmount > 0 && !supplierTrnUsable;
+  const vatWithoutTrn = vatNeedsSupplierTrn(
+    vatAmount,
+    ocr.supplierTrn ?? null,
+    company?.trnVatNumber ?? null
+  );
   const shouldAutoPost =
     config.autopilotEnabled &&
     !vatWithoutTrn &&
@@ -455,6 +495,21 @@ export async function recordClassificationFeedback(
 // Manual-upload auto-post
 // =============================================
 
+/**
+ * True when a receipt carries VAT but has no usable supplier TRN (empty, invalid, or the
+ * company's own TRN). Such a VAT figure is never booked unattended. Shared by the autopilot and
+ * the manual-upload auto-post so both queue the same receipts.
+ */
+export function vatNeedsSupplierTrn(
+  vat: number,
+  supplierTrn: string | null | undefined,
+  companyTrn: string | null | undefined
+): boolean {
+  if (!(vat > 0)) return false;
+  const usable = validateUaeTrn(supplierTrn ?? null).valid && !isOwnTrn(supplierTrn, companyTrn);
+  return !usable;
+}
+
 export interface ManualReceiptForAutoPost {
   id: string;
   merchant: string | null;
@@ -464,6 +519,8 @@ export interface ManualReceiptForAutoPost {
   currency: string | null;
   /** Stored receipts may have no date; null falls back to the epoch as before. */
   date: Date | string | null;
+  /** Supplier TRN stored on the receipt; required for an input-VAT claim to auto-post. */
+  supplierTrn?: string | null;
 }
 
 export interface ManualAutoPostResult {
@@ -492,6 +549,10 @@ export async function autoPostManualReceipt(args: {
     reason,
   });
 
+  // T-320: the classifier (OpenAI fallback) and the auto-post are AI features; a deployment that
+  // excludes them (DISABLED_FEATURES) saves the receipt and posts nothing.
+  if (isFeatureDisabled("aiAssistant")) return skip("feature_disabled");
+
   const config = await getClassifierConfig(companyId);
   const net = Number(receipt.amount) || 0;
   const vat = Number(receipt.vatAmount) || 0;
@@ -502,8 +563,10 @@ export async function autoPostManualReceipt(args: {
   if (!config.autopilotEnabled) return skip("autopilot_disabled");
   if (!userKeptSuggestion) return skip("user_overrode_category");
   if (!(net > 0)) return skip("non_positive_amount");
-  if (currency !== "AED" || baseCurrencyOf(await storage.getCompany(companyId)) !== "AED")
-    return skip("non_aed");
+  const company = await storage.getCompany(companyId);
+  if (currency !== "AED" || baseCurrencyOf(company) !== "AED") return skip("non_aed");
+  if (vatNeedsSupplierTrn(vat, receipt.supplierTrn, company?.trnVatNumber ?? null))
+    return skip("vat_without_trn");
 
   const accounts = await storage.getAccountsByCompanyId(companyId);
   const expenseAccounts = accounts.filter(
@@ -536,7 +599,7 @@ export async function autoPostManualReceipt(args: {
   const expenseAccountId = ruleAccountStillActive
     ? classification.accountId
     : pickExpenseAccountForCategory(expenseAccounts, classification.category);
-  const paymentAccountId = pickPaymentAccount(accounts);
+  const paymentAccountId = pickPaymentAccount(accounts, await foreignBankGlIds(companyId));
 
   const gate = evaluateAutoPostGate({
     autopilotEnabled: config.autopilotEnabled,
@@ -662,6 +725,17 @@ async function autoPostJournalEntry(input: AutoPostInput): Promise<string> {
   } = input;
   const txnDate = new Date(ocr.date);
   await assertPeriodNotLocked(companyId, txnDate);
+  // T-392: autopilot posts base amounts with no foreign tag, so a bank in another currency would
+  // drift from its statement. The caller catches this and leaves the receipt for manual review.
+  const bankCur = await bankCurrencyOf(companyId, paymentAccountId);
+  if (bankCur && bankCur !== autopilotBase(await storage.getCompany(companyId))) {
+    throw new DomainError(
+      "PAYMENT_ACCOUNT_CURRENCY_MISMATCH",
+      422,
+      { accountId: paymentAccountId, bankCurrency: bankCur },
+      "Use a bank account in this payment's currency or in your base currency"
+    );
+  }
 
   const net = round2(Number(ocr.amount) || 0);
   const vat = round2(Number(ocr.vatAmount) || 0);
@@ -778,10 +852,25 @@ function pickExpenseAccountForCategory(
   return (generic || expenseAccounts[0])?.id ?? null;
 }
 
-function pickPaymentAccount(all: Account[]): string | null {
+function autopilotBase(company: Parameters<typeof baseCurrencyOf>[0]): string {
+  return String(baseCurrencyOf(company)).toUpperCase();
+}
+
+/** GL accounts linked to a bank row whose currency is not the company base currency. */
+async function foreignBankGlIds(companyId: string): Promise<Set<string>> {
+  const base = autopilotBase(await storage.getCompany(companyId));
+  const { rows } = await pool.query(
+    `SELECT gl_account_id FROM bank_accounts
+      WHERE company_id = $1 AND gl_account_id IS NOT NULL AND UPPER(currency) <> $2`,
+    [companyId, base]
+  );
+  return new Set(rows.map((r: { gl_account_id: string }) => r.gl_account_id));
+}
+
+function pickPaymentAccount(all: Account[], skip: Set<string> = new Set()): string | null {
   // X5 (J1 D1): header accounts (with sub-accounts) never receive postings.
   const parents = new Set(all.filter((a) => !a.isArchived && a.parentId).map((a) => a.parentId));
-  const accounts = all.filter((a) => !parents.has(a.id));
+  const accounts = all.filter((a) => !parents.has(a.id) && !skip.has(a.id));
   // Prefer cash, then bank.
   const cash = accounts.find(
     (a) => a.type === "asset" && a.isActive && !a.isArchived && /cash/i.test(a.nameEn)

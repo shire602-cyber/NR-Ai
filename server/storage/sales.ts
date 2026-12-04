@@ -665,11 +665,15 @@ export class SalesStorage extends LedgerStorage {
       const invRate =
         Number(lockedInvoice.exchange_rate) > 0 ? Number(lockedInvoice.exchange_rate) : 1;
       const payRate = hasPaymentRate ? Number(input.paymentExchangeRate) : invRate;
-      // Resolve FX gain/loss accounts only when a differing payment rate could
-      // produce realised FX (avoids a lookup on the common same-rate path).
+      // Resolve FX gain/loss accounts only when realised FX is possible: a differing payment
+      // rate, or an overpayment (T-479). With a customer credit the bank, A/R and 2055 legs are
+      // each rounded half-up on their own, so at the SAME rate they can differ by 1 fil and the
+      // residual lands on FX gain/loss. Without a credit, bank and A/R are the one rounded figure.
+      // (The settles-in-full override below also loads them, but only when the ledger A/R residual
+      // is positive; this makes the lookup independent of that.)
       let fxGainAccountId: string | null = null;
       let fxLossAccountId: string | null = null;
-      if (hasPaymentRate && Math.abs(payRate - invRate) > 1e-9) {
+      if ((hasPaymentRate && Math.abs(payRate - invRate) > 1e-9) || allocation.customerCredit > 0) {
         const fxRows = await tx
           .select()
           .from(accounts)
@@ -686,11 +690,13 @@ export class SalesStorage extends LedgerStorage {
       // exact A/R residual on the ledger (foreign invoices: rounding on earlier
       // credit notes / part payments would otherwise leave a fils behind).
       let receivableCreditAedOverride: number | null = null;
+      // T-483: the A/R credit never exceeds what the ledger still holds for this invoice.
+      let receivableResidualCapAed: number | null = null;
       const settlesInFull = remainingD.minus(allocation.appliedToReceivable).abs().lte(0.005);
       // W5-C (R14-19): foreign means "not the company's functional currency".
       const companyBase = await loadBaseCurrency(input.companyId, tx);
       const isForeignInvoice = isForeignCurrency(lockedInvoice.currency, companyBase);
-      if (settlesInFull && isForeignInvoice) {
+      if (isForeignInvoice) {
         const residual = await tx.execute(sql`
           WITH docs AS (
             SELECT je.id FROM journal_entries je
@@ -712,9 +718,14 @@ export class SalesStorage extends LedgerStorage {
                   OR (je.source = 'reversal' AND je.source_id IN (SELECT id FROM docs)))
         `);
         const r = Number(rowsFromResult<{ residual: string }>(residual)[0]?.residual);
-        if (Number.isFinite(r) && r > 0) receivableCreditAedOverride = r;
+        if (Number.isFinite(r)) {
+          if (settlesInFull && r > 0) receivableCreditAedOverride = r;
+          // T-483: rounded-up part payments can leave a residual below the next converted
+          // credit (or 0): cap the A/R leg there; the difference goes to realised FX.
+          receivableResidualCapAed = Math.max(r, 0);
+        }
       }
-      if (receivableCreditAedOverride !== null && !fxGainAccountId && !fxLossAccountId) {
+      if (isForeignInvoice && !fxGainAccountId && !fxLossAccountId) {
         const fxRows = await tx
           .select()
           .from(accounts)
@@ -729,6 +740,7 @@ export class SalesStorage extends LedgerStorage {
       }
       const built = buildPaymentJournalLines({
         receivableCreditAedOverride,
+        receivableResidualCapAed,
         appliedToReceivable: allocation.appliedToReceivable,
         customerCredit: allocation.customerCredit,
         invoiceRate: invRate,
@@ -795,8 +807,10 @@ export class SalesStorage extends LedgerStorage {
           source: "payment",
           sourceId: input.invoiceId,
           allowFutureDate: true,
+          // T-483: the A/R leg may be foreign-only (zero base) when the base residual is spent.
+          allowForeignOnlyLines: !!foreignCur,
           lines: built.lines.map((l) => {
-            const isAr = l.accountId === input.receivableAccountId && l.credit > 0;
+            const isAr = l.accountId === input.receivableAccountId && l.debit === 0;
             // W5-C (R14-16): the cash leg carries the foreign amount received so a
             // foreign-currency bank account reports its balance in its own currency.
             const isCash = l.accountId === input.paymentAccountId && l.debit > 0;

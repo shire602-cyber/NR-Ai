@@ -109,6 +109,18 @@ export const expenseClaimMarkPaidSchema = z.object({
 });
 export type ExpenseClaimMarkPaidInput = z.output<typeof expenseClaimMarkPaidSchema>;
 
+/** T-486: undo a manual mark-paid (reverses the payment journal; the claim is owed again). */
+export const expenseClaimUnpaySchema = z.object({
+  reason: zText(500, { min: 1 }),
+});
+export type ExpenseClaimUnpayInput = z.output<typeof expenseClaimUnpaySchema>;
+
+/** T-487: send an approved, unpaid claim back to rejected (reverses the approval journal). */
+export const expenseClaimRejectApprovedSchema = z.object({
+  reason: zText(500, { min: 1 }),
+});
+export type ExpenseClaimRejectApprovedInput = z.output<typeof expenseClaimRejectApprovedSchema>;
+
 /** S2 (R04-20): reimburse an approved claim on the employee's next payroll run. */
 export const expenseClaimPayrollSchema = z
   .object({

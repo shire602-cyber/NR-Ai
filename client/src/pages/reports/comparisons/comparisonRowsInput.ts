@@ -23,6 +23,8 @@ import type {
  * builder reads exactly the values the memo tracks.
  */
 export interface ComparisonRowsInput {
+  /** Report (base) currency of the statements; money rows are labelled with it (default AED). */
+  reportCurrency?: string;
   /** comparisonCurrentProfitLoss?.netProfit, comparisonCurrentProfitLoss?.totalExpenses, comparisonCurrentProfitLoss?.totalRevenue */
   comparisonCurrentProfitLoss: {
     netProfit: number | undefined;
@@ -129,6 +131,8 @@ export interface ComparisonRowsInput {
   corporateTaxEstimate: {
     taxPayable: number | undefined;
   };
+  /** T-406: the server refused corporate tax because the base currency is not AED. */
+  corporateTaxNotAed: boolean;
   /** depreciationScheduleReport.readyToPostCount, depreciationScheduleReport.reviewCount, depreciationScheduleReport.reviewValueAed */
   depreciationScheduleReport: {
     readyToPostCount: number;

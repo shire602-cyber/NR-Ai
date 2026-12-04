@@ -73,6 +73,7 @@ import {
 } from "./document-totals.service";
 import { invoiceMachine, settlementStatus } from "./invoice-state-machine";
 import {
+  assertNoDeliveredEInvoice,
   assertNoOutstandingEInvoiceHandoff,
   getEInvoiceDocument,
   upsertEInvoiceDocument,
@@ -1002,6 +1003,7 @@ export async function voidInvoice(
       return { invoice: inv, reversedEntryIds: [] };
     }
     await assertNoOutstandingEInvoiceHandoff(companyId, invoiceId, tx);
+    await assertNoDeliveredEInvoice(tx, companyId, "invoice", invoiceId);
     // B1 (NH3): the invoice that billed an asset disposal carries the disposal's receivable and
     // VAT; voiding it alone would leave the disposal moving proceeds that were never invoiced.
     const disposal = await tx.execute(sql`
@@ -2527,6 +2529,7 @@ export async function voidCreditNote(
     const fresh = await lockInvoice(tx, creditNoteId, companyId);
     if (fresh.status === "void") return fresh;
     await assertNoOutstandingEInvoiceHandoff(companyId, creditNoteId, tx);
+    await assertNoDeliveredEInvoice(tx, companyId, "credit_note", creditNoteId);
     if (fresh.status === "draft") {
       const row = await transitionRow<Invoice>(
         tx,
@@ -2541,6 +2544,16 @@ export async function voidCreditNote(
       );
       return row ?? fresh;
     }
+    // Lock order matches applyCustomerCredit/refundCustomerCredit: original
+    // invoice, then the credit rows, and only afterwards the journal advisory
+    // lock (taken by reverseBySource). The credits are read after locking.
+    if (cn.originalInvoiceId) await lockInvoice(tx, cn.originalInvoiceId, companyId);
+    await tx.execute(
+      sql`SELECT id FROM customer_credits
+           WHERE company_id = ${companyId} AND source_type = 'credit_note'
+             AND source_id = ${creditNoteId}
+           ORDER BY id FOR UPDATE`
+    );
     const credits = await tx
       .select()
       .from(customerCredits)

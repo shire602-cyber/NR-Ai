@@ -394,6 +394,16 @@ describe("AS1 facts are selected by topic and period", () => {
       deps: stubDeps({ computeVat201: vi.fn(async () => Promise.reject(new Error("db down"))) }),
     });
     expect(broken.missing.map((m) => m.key)).toContain("vatIncomplete");
+    // T-406: the corporate tax refusal for a non-AED base is a named gap, not an empty answer.
+    const notAed = await buildAssistantFacts(COMPANY, "How much corporate tax do I owe?", {
+      now: NOW,
+      deps: stubDeps({
+        ctPreview: vi.fn(async () =>
+          Promise.reject(Object.assign(new Error("x"), { code: "CT_FUNCTIONAL_CURRENCY_NOT_AED" }))
+        ) as never,
+      }),
+    });
+    expect(notAed.missing.map((m) => m.key)).toContain("ctNotAed");
     const other = await buildAssistantFacts(COMPANY, "Tell me a joke", {
       now: NOW,
       deps: stubDeps(),

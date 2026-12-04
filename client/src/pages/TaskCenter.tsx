@@ -35,6 +35,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { useTranslation } from "@/lib/i18n";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest, refreshAfterWrite } from "@/lib/queryClient";
 import { Plus, Search, Calendar, Loader2, ListTodo, MoreHorizontal, Trash2 } from "lucide-react";
 import {
@@ -169,6 +170,7 @@ export function TaskListPanel({
   ready: boolean;
 }) {
   const { t, locale } = useTranslation();
+  const { gate, can } = useCompanyPermission();
   const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
@@ -295,6 +297,7 @@ export function TaskListPanel({
   };
 
   const handleSubmit = async () => {
+    if (!can("documents.write")) return;
     if (!newTask.title || !newTask.dueDate) {
       toast({
         variant: "destructive",
@@ -389,7 +392,11 @@ export function TaskListPanel({
               />
             </div>
             <div className="flex gap-2">
-              <Button onClick={() => setAddDialogOpen(true)} data-testid="button-add-task">
+              <Button
+                onClick={() => setAddDialogOpen(true)}
+                data-testid="button-add-task"
+                {...gate("documents.write")}
+              >
                 <Plus className="w-4 h-4 me-2" />
                 {t["pages.taskCenterNewTask"]}
               </Button>
@@ -454,7 +461,11 @@ export function TaskListPanel({
             <div className="text-center py-12 text-muted-foreground" data-testid="task-list-empty">
               <ListTodo className="w-12 h-12 mx-auto mb-4 opacity-50" />
               <p>{t["pages.taskCenterNoTasksFound"]}</p>
-              <Button variant="ghost" onClick={() => setAddDialogOpen(true)}>
+              <Button
+                variant="ghost"
+                onClick={() => setAddDialogOpen(true)}
+                {...gate("documents.write")}
+              >
                 {t["pages.taskCenterCreateYourFirstTask"]}
               </Button>
             </div>
@@ -484,7 +495,9 @@ export function TaskListPanel({
                       checked={task.status === "completed"}
                       disabled={task.statusDerived === true}
                       title={task.statusDerived ? t["compliance.statusFollowsReturn"] : undefined}
+                      {...gate("documents.write")}
                       onCheckedChange={(checked) => {
+                        if (!can("documents.write")) return;
                         if (task.generated) {
                           obligationMutation.mutate({
                             id: task.id,
@@ -570,6 +583,7 @@ export function TaskListPanel({
                           size="sm"
                           variant="ghost"
                           data-testid={`button-task-na-${task.id}`}
+                          {...gate("documents.write")}
                           onClick={() => {
                             setNaNote("");
                             setNaTask(task);
@@ -581,13 +595,15 @@ export function TaskListPanel({
                       {!task.generated && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button size="icon" variant="ghost">
+                            <Button size="icon" variant="ghost" aria-label={t["pages.moreActions"]}>
                               <MoreHorizontal className="w-4 h-4" />
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
                             <DropdownMenuItem
+                              {...gate("documents.write")}
                               onClick={async () => {
+                                if (!can("documents.write")) return;
                                 if (
                                   await confirm({ description: t["compliance.deleteTaskConfirm"] })
                                 ) {
@@ -768,9 +784,12 @@ export function TaskListPanel({
               {t["compliance.cancelAction"]}
             </Button>
             <Button
-              disabled={naNote.trim().length < 3 || obligationMutation.isPending}
+              disabled={
+                naNote.trim().length < 3 || obligationMutation.isPending || !can("documents.write")
+              }
               onClick={() =>
                 naTask &&
+                can("documents.write") &&
                 obligationMutation.mutate({
                   id: naTask.id,
                   status: "dismissed",

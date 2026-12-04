@@ -13,6 +13,7 @@
  * A failed run whose outbox messages later go out is reconciled to `sent` on read
  * (refreshReportDeliveryRuns). In-app notifications are an extra signal only.
  */
+import { googleSheetsDeliveryAvailable } from "../../integrations/googleSheetsGate";
 import { membershipInForceRaw } from "../firm/link-window";
 import crypto from "crypto";
 import { and, eq, inArray } from "drizzle-orm";
@@ -20,17 +21,21 @@ import { db, pool } from "../../db";
 import {
   companyReportDeliveryArtifacts,
   companyReportDeliveryRuns,
+  companyReportDeliverySubscriptions,
   emailOutbox,
   type CompanyReportDeliveryArtifact,
   type CompanyReportDeliveryRun,
 } from "../../../shared/schema";
 import { activeProviderName, deliverOutboxMessage, enqueueEmail } from "../../outbox";
-import { isCapabilityLive } from "../../../shared/capabilities";
 import { EMAIL_NOT_SET_UP_RUN_ERROR } from "../../../shared/notification-copy";
 import { PRODUCT_NAME } from "../../../shared/product-brand";
 import { renderServerCopy, reportDeliveryEmailCopy } from "../../../shared/server-copy";
 import { createLogger } from "../../config/logger";
 import { DomainError } from "../../errors";
+import {
+  auditScheduledSendBlocked,
+  canCompanySendExternalEmail,
+} from "../security/scheduled-send-gate";
 import { getObject, hasDurableObjectStore, putObject } from "../fileStorage";
 import { buildDeliveryPack, deliveryPeriod, type RenderedFile } from "./pack";
 import { STATEMENT_TITLES } from "./statements";
@@ -49,7 +54,11 @@ export type ReportDeliveryRunStatus =
   | "blocked"
   | "cancelled";
 
-export type ReportDeliveryBlockedReason = "no_email_provider" | "no_recipients" | "handoff_review";
+export type ReportDeliveryBlockedReason =
+  | "no_email_provider"
+  | "no_recipients"
+  | "handoff_review"
+  | "email_unverified";
 
 /** The slice of a delivery plan the executor needs (see report-delivery.service). */
 export interface DeliveryPlanInput {
@@ -104,10 +113,8 @@ export async function resolveDeliveryRecipients(
   return rows.map((r: { email: string }) => r.email).filter((e: string) => EMAIL_RE.test(e));
 }
 
-/** Google Sheets is offered only when the integration is configured (capability live). */
-export function googleSheetsDeliveryAvailable(): boolean {
-  return isCapabilityLive("google_sheets");
-}
+// Google Sheets availability: one gated predicate (server/integrations/googleSheetsGate.ts).
+export { googleSheetsDeliveryAvailable };
 
 export function channelMentionsGoogleSheets(channel: string | null | undefined): boolean {
   return /google\s*sheets|\bsheets?\b/i.test(channel ?? "");
@@ -313,6 +320,37 @@ async function executeRun(input: {
       status: "blocked",
       blockedReason: "no_email_provider",
       errorMessage: EMAIL_NOT_SET_UP_RUN_ERROR,
+    });
+  }
+
+  // T-361: scheduled and manual runs email customers/recipients in the company's name, so they
+  // follow the route gate. The subscription's creator is checked, else the company owner.
+  const [subscription] = await db
+    .select({ createdBy: companyReportDeliverySubscriptions.createdBy })
+    .from(companyReportDeliverySubscriptions)
+    .where(
+      and(
+        eq(companyReportDeliverySubscriptions.companyId, companyId),
+        eq(companyReportDeliverySubscriptions.subscriptionId, plan.id)
+      )
+    )
+    .limit(1);
+  const gate = await canCompanySendExternalEmail(companyId, {
+    creatorUserId: subscription?.createdBy ?? null,
+  });
+  if (!gate.allowed) {
+    await auditScheduledSendBlocked({
+      companyId,
+      decision: gate,
+      source: "report_delivery",
+      entityType: "report_delivery_run",
+      entityId: runId,
+    });
+    return updateRun(companyId, runId, {
+      ...base,
+      status: "blocked",
+      blockedReason: "email_unverified",
+      errorMessage: renderServerCopy("reportDelivery.run.emailUnverified"),
     });
   }
 
