@@ -62,6 +62,7 @@ import {
   expenseClaimCreateSchema,
   expenseClaimMarkPaidSchema,
   expenseClaimPayrollSchema,
+  expenseClaimRejectApprovedSchema,
   expenseClaimRejectSchema,
   expenseClaimReviewSchema,
   expenseClaimSettingsSchema,
@@ -71,6 +72,7 @@ import {
   type ExpenseClaimItemInput,
   type ExpenseClaimMarkPaidInput,
   type ExpenseClaimPayrollInput,
+  type ExpenseClaimRejectApprovedInput,
   type ExpenseClaimUnpayInput,
   type ExpenseClaimUpdateInput,
 } from "../../shared/validators/expense-claims";
@@ -95,7 +97,8 @@ const claimMachine = defineMachine<ClaimState>({
   transitions: {
     draft: ["submitted"],
     submitted: ["approved", "rejected"],
-    approved: ["paid"],
+    // T-487: reject-approved reverses the approval journal (only while unpaid).
+    approved: ["paid", "rejected"],
     // T-486: unpay reverses the payment journal and re-opens the claim.
     paid: ["approved"],
   },
@@ -1125,6 +1128,147 @@ export function registerExpenseClaimRoutes(app: Express) {
       const fresh = (await pool.query(`SELECT * FROM expense_claims WHERE id = $1`, [claim.id]))
         .rows[0];
       res.json({ ...fresh, reversal_entry_id: out.reversalEntryId });
+    })
+  );
+
+  // ── Reject an approved, unpaid claim (T-487): reverse the approval accrual ────
+  app.post(
+    "/api/expense-claims/:id/reject-approved",
+    authMiddleware,
+    requireCustomer,
+    strictBody(expenseClaimRejectApprovedSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const claim = await loadClaim(req);
+      const actor = actorFromRequest(req);
+      await assertCompanyPermission(actor, claim.company_id, ["documents.approve"]);
+      const { reason } = parsedBody<ExpenseClaimRejectApprovedInput>(req);
+      if (claim.status === "paid") {
+        throw new DomainError(
+          "CLAIM_PAID",
+          409,
+          { status: claim.status },
+          "This claim is paid; unpay it before rejecting"
+        );
+      }
+      const out = await withLedgerTx(async (tx) => {
+        const row = await transitionRow(
+          tx,
+          expenseClaimsTable,
+          claim.id,
+          "approved",
+          "rejected",
+          { reviewedBy: actor.id, reviewedAt: new Date(), reviewNotes: reason },
+          { machine: claimMachine, where: eq(expenseClaimsTable.companyId, claim.company_id) }
+        );
+        if (!row) {
+          // Replay: a claim already rejected here has a reversed approval entry; return it.
+          const done = await txRows<{ id: string; reversal: string }>(
+            tx,
+            `SELECT je.id, je.reversed_by_entry_id AS reversal FROM journal_entries je
+              WHERE je.company_id = $1 AND je.source = 'expense_claim' AND je.source_id = $2
+                AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NOT NULL
+              LIMIT 1`,
+            [claim.company_id, claim.id]
+          );
+          if (claim.status === "rejected" && done.length > 0) {
+            return { replay: true, approvalEntryId: done[0].id, reversalEntryId: done[0].reversal };
+          }
+          const cur = await txRows<{ status: string }>(
+            tx,
+            `SELECT status FROM expense_claims WHERE id = $1 AND company_id = $2`,
+            [claim.id, claim.company_id]
+          );
+          if (cur[0]?.status === "paid") throw new DomainError("CLAIM_PAID", 409);
+          throw new DomainError(
+            "CLAIM_NOT_APPROVED",
+            409,
+            { status: cur[0]?.status ?? claim.status },
+            "Only approved claims can be rejected after approval"
+          );
+        }
+        // Evidence from the ledger, not payroll_run_id: a live payment entry (manual or payroll)
+        // means the claim is settled, whatever its status says.
+        const paid = await txRows<{ id: string; source: string }>(
+          tx,
+          `SELECT id, source FROM journal_entries
+            WHERE company_id = $1 AND status = 'posted' AND reversed_by_entry_id IS NULL
+              AND entry_kind <> 'reversal'
+              AND ((source = 'expense_claim_payment' AND source_id = $2)
+                OR (source = 'payroll_payment' AND source_id IN
+                     (SELECT payroll_run_id FROM expense_claims WHERE id = $2 AND company_id = $1)))
+            LIMIT 1`,
+          [claim.company_id, claim.id]
+        );
+        if (paid.length > 0) {
+          if (paid[0].source === "payroll_payment") {
+            throw new DomainError(
+              "CLAIM_PAID_VIA_PAYROLL",
+              409,
+              undefined,
+              "This claim was reimbursed through payroll; unpay the payroll run instead"
+            );
+          }
+          throw new DomainError(
+            "CLAIM_PAYMENT_EXISTS",
+            409,
+            { journalEntryId: paid[0].id },
+            "This claim already has a live payment entry; unpay it first"
+          );
+        }
+        // A claim still queued on a live payroll run is paid by that run's salary payment.
+        await assertClaimNotOnPayroll(tx, claim.company_id, claim.id);
+        const live = await txRows<{ id: string }>(
+          tx,
+          `SELECT id FROM journal_entries
+            WHERE company_id = $1 AND source = 'expense_claim' AND source_id = $2
+              AND status = 'posted' AND reversed_by_entry_id IS NULL AND entry_kind <> 'reversal'`,
+          [claim.company_id, claim.id]
+        );
+        if (live.length > 1) {
+          throw new DomainError("CLAIM_APPROVAL_ENTRY_AMBIGUOUS", 409);
+        }
+        let reversalEntryId: string | null = null;
+        if (live.length === 1) {
+          // T-437 pattern: an entry matched to a bank line is released by unmatching it.
+          const matched = await txRows<{ id: string }>(
+            tx,
+            `SELECT id FROM bank_transaction_matches
+              WHERE company_id = $1 AND journal_entry_id = $2 AND status IN ('active', 'pending')
+              LIMIT 1`,
+            [claim.company_id, live[0].id]
+          );
+          if (matched.length > 0) {
+            throw new DomainError(
+              "PAYMENT_BANK_MATCHED",
+              409,
+              undefined,
+              "This entry is matched to a bank statement line. Unmatch the line first."
+            );
+          }
+          // Undated: the kernel picks the date and enforces period locks. reverseEntry allows
+          // one reversal per entry, so a replay cannot post twice.
+          const { reversal } = await reverseEntry(
+            live[0].id,
+            { reason },
+            { actorId: actor.id, companyId: claim.company_id, tx }
+          );
+          reversalEntryId = reversal.id;
+        }
+        await recordAudit({
+          userId: actor.id,
+          companyId: claim.company_id,
+          action: "expense_claim.reject_approved",
+          entityType: "expense_claim",
+          entityId: claim.id,
+          after: { approvalEntryId: live[0]?.id ?? null, reversalEntryId, reason },
+          req,
+          tx,
+        });
+        return { replay: false, approvalEntryId: live[0]?.id ?? null, reversalEntryId };
+      });
+      const fresh = (await pool.query(`SELECT * FROM expense_claims WHERE id = $1`, [claim.id]))
+        .rows[0];
+      res.json({ ...fresh, reversal_entry_id: out.reversalEntryId, replay: out.replay });
     })
   );
 
