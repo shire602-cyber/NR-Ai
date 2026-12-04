@@ -97,3 +97,20 @@ export function matchErrorText(error: unknown, tr: (k: string) => string): strin
     ? tr(`banking.match.err.${code}`)
     : (error as Error | undefined)?.message;
 }
+
+/** The fields of a flagged suggestion this dialog needs. */
+export interface ForeignSuggestion {
+  matchedType: string;
+  matchedId: string;
+  matchedDescription?: string;
+  foreignDocument?: boolean;
+  documentCurrency?: string;
+  documentOpenAmount?: number;
+  documentBookingRate?: number;
+}
+
+/** True when the suggestion can open the single-document flow. */
+export const canMatchWithRate = (s: ForeignSuggestion) =>
+  !!s.foreignDocument &&
+  (s.matchedType === "invoice" || s.matchedType === "bill") &&
+  !!s.documentCurrency;

@@ -9,11 +9,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
+import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { formatDate } from "@/lib/format-date";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
 import { translateMatchReasons } from "./auto-reconcile-match-reasons";
 import { hasBankRowWriteInFlight } from "./bank-row-writes";
+import {
+  ForeignSuggestionMatchDialog,
+  MatchWithRateButton,
+} from "./bank-reconciliation/ForeignSuggestionMatch";
+import { canMatchWithRate } from "./bank-reconciliation/foreign-match-logic";
 
 /**
  * Bank reconciliation → Suggestions (spec 3.9; the former /auto-reconcile page). "Find matches"
@@ -99,6 +105,10 @@ export function MatchSuggestions({
   const { gate, can } = useCompanyPermission();
   const [result, setResult] = useState<AutoReconcileResult | null>(null);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  // T-458: the flagged suggestion being matched with a rate in the single-document dialog.
+  const [rateMatch, setRateMatch] = useState<ReconcileMatch | null>(null);
+  const { company } = useDefaultCompany();
+  const baseCurrency = (company as { baseCurrency?: string } | null)?.baseCurrency || "AED";
 
   const scan = useMutation({
     mutationFn: async () => apiRequest("POST", `/api/companies/${companyId}/auto-reconcile`),
@@ -320,6 +330,13 @@ export function MatchSuggestions({
               >
                 {tt["banking.suggest.skip"]}
               </Button>
+              {canMatchWithRate(match) && (
+                <MatchWithRateButton
+                  testId={`button-match-rate-${match.bankTransactionId}`}
+                  disabled={!can("ledger.post")}
+                  onClick={() => setRateMatch(match)}
+                />
+              )}
               <Button
                 size="sm"
                 variant="outline"
@@ -334,6 +351,23 @@ export function MatchSuggestions({
           </li>
         ))}
       </ul>
+      {rateMatch && companyId && (
+        <ForeignSuggestionMatchDialog
+          open
+          onOpenChange={(o) => {
+            if (!o) setRateMatch(null);
+          }}
+          companyId={companyId}
+          transactionId={rateMatch.bankTransactionId}
+          lineAmount={rateMatch.bankAmount ?? 0}
+          lineCurrency={baseCurrency.toUpperCase()}
+          suggestion={rateMatch}
+          canSubmit={() =>
+            can("ledger.post") && !hasBankRowWriteInFlight(companyId, rateMatch.bankTransactionId)
+          }
+          onDone={() => scan.mutate()}
+        />
+      )}
     </Card>
   );
 }
