@@ -1,0 +1,302 @@
+// Operator alert forwarder (P08): turns a captured error into an email to the people named in
+// OPS_ALERT_EMAIL, through the durable outbox (nothing is sent without a provider). No third-party
+// error processor is involved.
+//
+// Rules: never throws into the caller, never alerts on its own alert emails, throttles per
+// fingerprint and globally, and only puts a redacted summary in the body (no request data, no
+// recipient addresses, no stack lines beyond the first few, no secrets).
+
+import { createHash, randomUUID } from "node:crypto";
+import { createLogger } from "../config/logger";
+import { activeProviderName } from "../outbox/providers";
+
+const log = createLogger("ops-alerts");
+
+/** Outbox category of every alert email (also the recursion guard). */
+export const OPS_ALERT_CATEGORY = "ops-alert";
+export const OPS_ALERT_FINGERPRINT_WINDOW_MS = 15 * 60 * 1000;
+export const OPS_ALERT_GLOBAL_CAP_PER_HOUR = 20;
+const MAX_RECIPIENTS = 5;
+const MAX_FINGERPRINTS = 500;
+const MAX_STACK_FRAMES = 3;
+
+export interface OpsAlertContext {
+  requestId?: string | null;
+  method?: string;
+  route?: string;
+  operational?: boolean;
+  unhandled?: boolean;
+  source?: "unhandledRejection" | "uncaughtException";
+  fatal?: boolean;
+  jobName?: string;
+  messageKind?: string;
+}
+
+export interface OpsAlertOptions {
+  /** Skip the per-fingerprint window (the controlled test incident). The global cap still applies. */
+  bypassFingerprintThrottle?: boolean;
+  /** Marks the alert as a drill in the subject and body. */
+  test?: boolean;
+}
+
+export type OpsAlertOutcome =
+  | { status: "queued"; outboxIds: string[] }
+  | { status: "inactive"; reason: "no_recipients" | "no_provider" }
+  | { status: "skipped"; reason: "self_alert" }
+  | { status: "throttled"; reason: "fingerprint" | "global_cap" }
+  | { status: "failed" };
+
+/** Parse OPS_ALERT_EMAIL: trimmed, lower-cased, deduped, plausible addresses only. */
+export function parseOpsAlertRecipients(raw: string | undefined | null): string[] {
+  if (!raw) return [];
+  const seen = new Set<string>();
+  for (const part of raw.split(",")) {
+    const a = part.trim().toLowerCase();
+    if (/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(a)) seen.add(a);
+    if (seen.size >= MAX_RECIPIENTS) break;
+  }
+  return [...seen];
+}
+
+/** True only when a recipient is named and a mail provider exists (otherwise nothing could arrive). */
+export function opsAlertPathActive(env: NodeJS.ProcessEnv = process.env): boolean {
+  return parseOpsAlertRecipients(env.OPS_ALERT_EMAIL).length > 0 && activeProviderName() !== null;
+}
+
+// ─── Throttle ───────────────────────────────────────────────────────────────
+
+/**
+ * In-process throttle. The repo's shared throttle store (Redis, via buildLimiter) is an HTTP
+ * request limiter keyed by client; an alert has no request, so this is a per-process LRU plus an
+ * hourly cap. The outbox idempotency key adds a cross-process per-window dedupe.
+ */
+export class AlertThrottle {
+  private readonly seen = new Map<string, number>();
+  private globalTimes: number[] = [];
+
+  constructor(
+    private readonly windowMs = OPS_ALERT_FINGERPRINT_WINDOW_MS,
+    private readonly globalCap = OPS_ALERT_GLOBAL_CAP_PER_HOUR,
+    private readonly maxFingerprints = MAX_FINGERPRINTS
+  ) {}
+
+  /** Records the alert when allowed. */
+  tryAcquire(
+    fingerprint: string,
+    now = Date.now(),
+    bypassFingerprint = false
+  ): { ok: true } | { ok: false; reason: "fingerprint" | "global_cap" } {
+    this.globalTimes = this.globalTimes.filter((t) => now - t < 60 * 60 * 1000);
+    if (!bypassFingerprint) {
+      const last = this.seen.get(fingerprint);
+      if (last !== undefined && now - last < this.windowMs) {
+        return { ok: false, reason: "fingerprint" };
+      }
+    }
+    if (this.globalTimes.length >= this.globalCap) return { ok: false, reason: "global_cap" };
+    this.globalTimes.push(now);
+    this.seen.delete(fingerprint); // re-insert last so Map order is recency order
+    this.seen.set(fingerprint, now);
+    while (this.seen.size > this.maxFingerprints) {
+      const oldest = this.seen.keys().next().value;
+      if (oldest === undefined) break;
+      this.seen.delete(oldest);
+    }
+    return { ok: true };
+  }
+
+  reset(): void {
+    this.seen.clear();
+    this.globalTimes = [];
+  }
+}
+
+const throttle = new AlertThrottle();
+
+/** Tests only. */
+export function resetOpsAlertThrottle(): void {
+  throttle.reset();
+}
+
+// ─── Redaction ──────────────────────────────────────────────────────────────
+
+/** Strips what must not leave the process in an alert: addresses, tokens, numbers, URL queries. */
+export function redactText(input: string, max = 160): string {
+  return input
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[^\s@<>"']+@[^\s@<>"']+/g, "[email]")
+    .replace(/\b(?:Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, "[token]")
+    .replace(/\b(?:sk|pk|rk|re|whsec|ghp|xox[a-z])_?[A-Za-z0-9_-]{8,}\b/g, "[token]")
+    .replace(/https?:\/\/[^\s)'"]+/gi, (u) => `${u.split(/[?#]/)[0]}`)
+    .replace(/\b[A-Za-z0-9_-]{24,}\b/g, "[token]")
+    .replace(/\b[A-Za-z]{0,4}\d{6,}[A-Za-z0-9]*\b/g, "[number]")
+    .replace(/\b(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{14,}\b/g, "[id]")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+    .slice(0, max);
+}
+
+function safeName(error: unknown): string {
+  if (error instanceof Error) {
+    const n = error.name;
+    if (/^[A-Za-z][A-Za-z0-9_$]{0,59}$/.test(n)) return n;
+    return "Error";
+  }
+  return typeof error;
+}
+
+/** First stack frames only: function name and repo-relative file:line, never the message line. */
+export function safeStackFrames(error: unknown, max = MAX_STACK_FRAMES): string[] {
+  if (!(error instanceof Error) || typeof error.stack !== "string") return [];
+  const frames: string[] = [];
+  for (const line of error.stack.split("\n")) {
+    const t = line.trim();
+    if (!t.startsWith("at ")) continue;
+    const rel = t
+      .replace(/\\/g, "/")
+      .replace(/file:\/\/\/?/g, "")
+      .replace(/(?:[A-Za-z]:)?[\\/][^\s()]*?[\\/](server|shared|node_modules)[\\/]/g, "$1/")
+      .replace(/[A-Za-z]:[\\/][^\s()]*[\\/]/g, "")
+      .replace(/(?:\/[\w.-]+){3,}\//g, "/");
+    frames.push(redactText(rel, 200));
+    if (frames.length >= max) break;
+  }
+  return frames;
+}
+
+export function alertRevision(env: NodeJS.ProcessEnv = process.env): string {
+  // Same sources as GET /api/version.
+  return (
+    env.VERCEL_GIT_COMMIT_SHA ||
+    env.RAILWAY_GIT_COMMIT_SHA ||
+    env.COMMIT_SHA ||
+    env.APP_VERSION ||
+    "unknown"
+  );
+}
+
+export interface OpsAlertSummary {
+  severity: "critical" | "error";
+  errorName: string;
+  message: string;
+  where: string;
+  frames: string[];
+  revision: string;
+  at: string;
+  fingerprint: string;
+}
+
+/** What the email says. Pure, so redaction is testable without a database. */
+export function summariseForAlert(
+  error: unknown,
+  context: OpsAlertContext = {},
+  now = new Date(),
+  env: NodeJS.ProcessEnv = process.env
+): OpsAlertSummary {
+  const errorName = safeName(error);
+  const rawMessage =
+    error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const where = context.jobName
+    ? `job:${redactText(context.jobName, 80)}`
+    : context.messageKind
+      ? `outbox:${redactText(context.messageKind, 60)}`
+      : context.source
+        ? `process:${context.source}`
+        : context.route
+          ? `${context.method ? `${redactText(context.method, 10)} ` : ""}${redactText(context.route, 120)}`
+          : "unknown";
+  const fingerprint = createHash("sha256")
+    .update(`${errorName}|${where}`)
+    .digest("hex")
+    .slice(0, 16);
+  return {
+    severity: context.fatal || context.source ? "critical" : "error",
+    errorName,
+    message: redactText(rawMessage),
+    where,
+    frames: safeStackFrames(error),
+    revision: alertRevision(env),
+    at: now.toISOString(),
+    fingerprint,
+  };
+}
+
+const esc = (s: string) =>
+  s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+export function renderAlertEmail(
+  s: OpsAlertSummary,
+  test: boolean
+): { subject: string; text: string; html: string } {
+  const prefix = test ? "[TEST] " : "";
+  const subject = `${prefix}[${s.severity.toUpperCase()}] ${s.errorName} at ${s.where}`.slice(
+    0,
+    200
+  );
+  const lines = [
+    test ? "This is a controlled test incident. No action is needed." : null,
+    `Severity: ${s.severity}`,
+    `Error: ${s.errorName}`,
+    s.message ? `Message: ${s.message}` : null,
+    `Where: ${s.where}`,
+    `Revision: ${s.revision}`,
+    `Time (UTC): ${s.at}`,
+    s.frames.length ? `Top frames:\n${s.frames.map((f) => `  ${f}`).join("\n")}` : null,
+  ].filter((l): l is string => l !== null);
+  const text = lines.join("\n");
+  const html = `<pre style="font-family:monospace;font-size:13px">${esc(text)}</pre>`;
+  return { subject, text, html };
+}
+
+// ─── Forwarder ──────────────────────────────────────────────────────────────
+
+/**
+ * Queue an alert email for a captured error. Never throws: every failure is logged (not captured,
+ * so a failing alert cannot trigger another alert).
+ */
+export async function forwardOpsAlert(
+  error: unknown,
+  context: OpsAlertContext = {},
+  options: OpsAlertOptions = {}
+): Promise<OpsAlertOutcome> {
+  try {
+    // An alert email that itself dies must not raise another alert.
+    if (context.messageKind === OPS_ALERT_CATEGORY)
+      return { status: "skipped", reason: "self_alert" };
+    const recipients = parseOpsAlertRecipients(process.env.OPS_ALERT_EMAIL);
+    if (recipients.length === 0) return { status: "inactive", reason: "no_recipients" };
+    if (activeProviderName() === null) return { status: "inactive", reason: "no_provider" };
+
+    const summary = summariseForAlert(error, context);
+    const got = throttle.tryAcquire(
+      summary.fingerprint,
+      Date.now(),
+      options.bypassFingerprintThrottle
+    );
+    if (!got.ok) return { status: "throttled", reason: got.reason };
+
+    const { subject, text, html } = renderAlertEmail(summary, options.test === true);
+    // Lazy: the outbox imports monitoring, so a static import here would be a cycle.
+    const { enqueueEmail } = await import("../outbox/outbox");
+    const bucket = Math.floor(Date.now() / OPS_ALERT_FINGERPRINT_WINDOW_MS);
+    const unique = options.bypassFingerprintThrottle ? randomUUID() : String(bucket);
+    const outboxIds: string[] = [];
+    for (const to of recipients) {
+      const row = await enqueueEmail({
+        to,
+        subject,
+        html,
+        text,
+        category: OPS_ALERT_CATEGORY,
+        fromName: "Ticked alerts",
+        idempotencyKey: `ops-alert:${summary.fingerprint}:${unique}:${to}`,
+        maxAttempts: 4,
+      });
+      outboxIds.push(row.id);
+    }
+    return { status: "queued", outboxIds };
+  } catch (err) {
+    log.error({ err: err instanceof Error ? err.message : String(err) }, "Ops alert not queued");
+    return { status: "failed" };
+  }
+}

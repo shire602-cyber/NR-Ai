@@ -17,7 +17,16 @@ import { getPoolStats, pingDb, pool } from "../db";
 import { activeProviderName } from "../outbox/providers";
 import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
 import { countJobFailuresLast24h } from "../platform/job-registry";
-import { monitoringConfigured, monitoringDsnIgnored } from "../services/monitoring";
+import {
+  captureExceptionAndAlert,
+  monitoringConfigured,
+  monitoringDsnIgnored,
+} from "../services/monitoring";
+import { recordAudit } from "../services/audit.service";
+import { strictBody } from "../http/strict-body";
+import { parsedBody } from "../http/parsed-body";
+import { opsTestEventBody, type OpsTestEventBody } from "../../shared/validators/admin";
+import { buildLimiter } from "../middleware/rateLimit";
 import { ssoStatus } from "./auth.routes";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../../shared/schema";
@@ -365,6 +374,68 @@ export function registerAdminHealthRoutes(app: Express): void {
     })
   );
 
+  // =========================================
+  // POST /api/admin/monitoring/test-event (P08)
+  // Controlled incident: proves an app error reaches the OPS_ALERT_EMAIL operators. 409 when the
+  // alert path is not active, so a drill can never pass falsely. 3 per hour (invalid bodies are
+  // refused before they count).
+  // =========================================
+  router.post(
+    "/admin/monitoring/test-event",
+    strictBody(opsTestEventBody),
+    buildLimiter("admin-monitoring-test-event", {
+      windowMs: 60 * 60 * 1000,
+      max: 3,
+      message: "Too many test incidents; try again in an hour",
+    }),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { note } = parsedBody<OpsTestEventBody>(req);
+      const incident = new Error("Controlled test incident (no action needed)");
+      incident.name = "OpsTestIncident";
+      const outcome = await captureExceptionAndAlert(
+        incident,
+        { requestId: req.id, method: req.method, route: "/api/admin/monitoring/test-event" },
+        { bypassFingerprintThrottle: true, test: true }
+      );
+      await recordAudit({
+        userId: req.user!.id,
+        action: "ops.test_incident",
+        entityType: "monitoring",
+        entityId: outcome.status === "queued" ? outcome.outboxIds[0] : null,
+        req,
+        extra: { outcome: outcome.status, note: note ?? null },
+      });
+      if (outcome.status === "queued") {
+        res.status(202).json({
+          status: "queued",
+          outboxId: outcome.outboxIds[0],
+          outboxIds: outcome.outboxIds,
+        });
+        return;
+      }
+      if (outcome.status === "inactive") {
+        res.status(409).json({
+          message:
+            "The alert path is not active: set OPS_ALERT_EMAIL and configure an email provider (RESEND_API_KEY or SMTP_HOST)",
+          code: "ALERT_PATH_INACTIVE",
+          reason: outcome.reason,
+        });
+        return;
+      }
+      if (outcome.status === "throttled") {
+        res.status(429).json({
+          message: "The hourly alert cap was reached; no test alert was queued",
+          code: "ALERT_RATE_CAPPED",
+        });
+        return;
+      }
+      res.status(500).json({
+        message: "The test alert could not be queued; see the server log",
+        code: "ALERT_NOT_QUEUED",
+      });
+    })
+  );
+
   // Mount under /api
   app.use("/api", router);
 }
@@ -435,9 +506,10 @@ export function createHealthHandler(environment: string) {
         // In-memory per process (job state is not stored): failures in the last 24h since boot.
         jobsFailed: countJobFailuresLast24h(),
         tokenEncryptionKeyConfigured: tokenEncryptionKeyConfigured(),
-        errorTracking: monitoringConfigured() ? "configured" : "logs-only",
+        // "email" = OPS_ALERT_EMAIL is set and a mail provider exists (P08).
+        errorTracking: monitoringConfigured() ? "email" : "logs-only",
         errorTrackingNote: monitoringDsnIgnored()
-          ? "DSN is set but no error forwarder is wired; errors are logged only"
+          ? "A DSN is set but nothing consumes it; only OPS_ALERT_EMAIL forwards errors"
           : undefined,
       },
     });

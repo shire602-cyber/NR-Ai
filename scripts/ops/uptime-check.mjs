@@ -8,7 +8,7 @@
 import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-export const DEFAULT_URL = "https://nr-ai-production.up.railway.app";
+export const DEFAULT_URL = "https://ticked.ae";
 const TIMEOUT_MS = 20_000;
 const RETRIES = 2;
 const RETRY_DELAY_MS = 30_000;
