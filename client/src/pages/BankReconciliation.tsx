@@ -20,6 +20,11 @@ import { bankRowWriteKey, hasBankRowWriteInFlight } from "./bank-row-writes";
 import { ReconciliationRulesPanel } from "./ReconciliationRules";
 import { DocumentMatchPanel } from "./bank-reconciliation/ForeignDocMatch";
 import {
+  ForeignSuggestionMatchDialog,
+  MatchWithRateButton,
+} from "./bank-reconciliation/ForeignSuggestionMatch";
+import { canMatchWithRate } from "./bank-reconciliation/foreign-match-logic";
+import {
   matchErrorText,
   splitEligibleDocuments,
   transferNeedsOtherAmount,
@@ -135,6 +140,7 @@ interface MatchSuggestion {
   foreignDocument?: boolean;
   documentCurrency?: string;
   documentOpenAmount?: number;
+  documentBookingRate?: number;
 }
 
 interface ReportData {
@@ -342,6 +348,8 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
   // E3 (J1-r3): lines with a suggested match from the last "Find matches" search (null = none run).
   const [scanSuggested, setScanSuggested] = useState<number | null>(null);
   const [matchDialogOpen, setMatchDialogOpen] = useState(false);
+  // T-458: a flagged foreign-currency suggestion being matched with a rate.
+  const [rateSuggestion, setRateSuggestion] = useState<MatchSuggestion | null>(null);
   const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [selectedTransaction, setSelectedTransaction] = useState<BankTransaction | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -1578,23 +1586,31 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                           </p>
                         )}
                         <div className="mt-2 flex justify-end">
-                          <button
-                            type="button"
-                            aria-label={`${t["pageLabels.clickToMatch"]} · ${s.matchedDescription || s.matchedId} · ${s.matchedAmount != null ? formatCurrency(s.matchedAmount) : "—"}`}
-                            disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
-                            className="rounded-md border px-2 py-1 text-xs after:absolute after:inset-0 after:rounded-lg"
-                            onClick={() => {
-                              const id = selectedTransaction?.id;
-                              if (!id) return;
-                              startMatch({
-                                transactionId: id,
-                                matchedId: s.matchedId,
-                                matchedType: s.matchedType,
-                              });
-                            }}
-                          >
-                            <T k="pageLabels.clickToMatch" />
-                          </button>
+                          {canMatchWithRate(s) ? (
+                            <MatchWithRateButton
+                              testId={`button-match-rate-${s.matchedId}`}
+                              disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
+                              onClick={() => setRateSuggestion(s)}
+                            />
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`${t["pageLabels.clickToMatch"]} · ${s.matchedDescription || s.matchedId} · ${s.matchedAmount != null ? formatCurrency(s.matchedAmount) : "—"}`}
+                              disabled={!selectedTransaction || isRowBusy(selectedTransaction.id)}
+                              className="rounded-md border px-2 py-1 text-xs after:absolute after:inset-0 after:rounded-lg"
+                              onClick={() => {
+                                const id = selectedTransaction?.id;
+                                if (!id) return;
+                                startMatch({
+                                  transactionId: id,
+                                  matchedId: s.matchedId,
+                                  matchedType: s.matchedType,
+                                });
+                              }}
+                            >
+                              <T k="pageLabels.clickToMatch" />
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1620,6 +1636,30 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
               )}
             </div>
           </div>
+
+          {rateSuggestion && dialogLine && companyId && (
+            <ForeignSuggestionMatchDialog
+              open
+              onOpenChange={(o) => {
+                if (!o) setRateSuggestion(null);
+              }}
+              companyId={companyId}
+              transactionId={dialogLine.id}
+              lineAmount={dialogLine.amount}
+              lineCurrency={(
+                (companies as Array<{ id: string; baseCurrency?: string }> | undefined)?.find(
+                  (c) => c.id === companyId
+                )?.baseCurrency || "AED"
+              ).toUpperCase()}
+              suggestion={rateSuggestion}
+              canSubmit={() => canWriteRow(dialogLine.id, false)}
+              onDone={() => {
+                setRateSuggestion(null);
+                setMatchDialogOpen(false);
+                setSelectedTransaction(null);
+              }}
+            />
+          )}
 
           {dialogLine && !dialogLine.isReconciled && !isRowBusy(dialogLine.id) && companyId && (
             <BankLineActions
