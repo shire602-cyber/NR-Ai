@@ -277,6 +277,10 @@ export async function reopenRunClaims(
     `UPDATE expense_claims ec SET status = 'approved', paid_at = NULL, paid_by = NULL,
             payment_account_id = NULL, payment_reference = NULL
       WHERE ec.company_id = $1 AND ec.payroll_run_id = $2 AND ec.status = 'paid'
+        -- Payslip evidence is per employee. Exact for a normal attach, which is all-or-nothing per
+        -- employee (attachClaimsToRun sums every owed claim of an employee into one item). A
+        -- legacy stale link on a second claim of a reimbursed employee is the one edge it cannot
+        -- tell apart; the live-payment check below still protects manually paid claims.
         AND EXISTS (SELECT 1 FROM payroll_items pi
                      WHERE pi.payroll_run_id = $2 AND pi.employee_id = ec.employee_id
                        AND pi.expense_reimbursement > 0)

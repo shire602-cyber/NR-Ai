@@ -83,9 +83,18 @@ describe("T-492 reopenRunClaims", () => {
       emp.body.id,
     ]);
 
+    // A third paid claim linked to the run but with no reimbursement payslip item for its employee
+    // (no live payment entry either): nothing shows the run paid it.
+    const stray = await approved(t);
+    await h.sql(
+      `UPDATE expense_claims SET status = 'paid', payroll_run_id = $2, employee_id = NULL WHERE id = $1`,
+      [stray, runId]
+    );
+
     const unpay = await t.as.post(`/api/payroll-runs/${runId}/unpay`, { reason: "Wrong bank" });
     expect(unpay.status, unpay.text).toBe(200);
     expect(await status(viaPayroll)).toBe("approved");
     expect(await status(manual)).toBe("paid");
+    expect(await status(stray)).toBe("paid");
   });
 });
