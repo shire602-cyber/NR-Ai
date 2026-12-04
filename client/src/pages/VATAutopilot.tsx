@@ -39,6 +39,8 @@ import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Money } from "@/components/ui/money";
+import { ReasonDialog } from "@/components/ReasonDialog";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { AlertTriangle, CheckCircle2, Clock, FileText, Send, Loader2, XCircle } from "lucide-react";
 
 // ─── Types matching the server's VAT autopilot service ───────────────────────
@@ -251,6 +253,7 @@ export default function VATAutopilot() {
 
 export function VatPeriodsPanel() {
   const readOnly = useContext(TrialReadOnlyContext);
+  const { gate } = useCompanyPermission();
   const { t, locale } = useTranslation();
   const { companyId, isLoading: companyLoading } = useDefaultCompany();
   const { toast } = useToast();
@@ -369,6 +372,11 @@ export function VatPeriodsPanel() {
     },
   });
 
+  const [reconRequest, setReconRequest] = useState<{
+    periodId: string;
+    status: VatPeriodStatus;
+  } | null>(null);
+
   const statusMutation = useMutation({
     mutationFn: ({
       periodId,
@@ -396,11 +404,8 @@ export function VatPeriodsPanel() {
         !vars.overrideReason &&
         /VAT control accounts/.test(err?.message || "")
       ) {
-        const reason = window.prompt(t["compliance.autopilotReconPrompt"]);
-        if (reason && reason.trim()) {
-          statusMutation.mutate({ ...vars, overrideReason: reason.trim() });
-          return;
-        }
+        setReconRequest({ periodId: vars.periodId, status: vars.status });
+        return;
       }
       toast({
         title: t["compliance.autopilotStatusFailed"],
@@ -696,6 +701,7 @@ export function VatPeriodsPanel() {
                 variant="outline"
                 onClick={() => setAdjustmentOpen(true)}
                 disabled={readOnly || !currentPeriodId}
+                {...gate("tax.submit")}
               >
                 <T k="pageLabels.addManualAdjustment" />
               </Button>
@@ -707,6 +713,7 @@ export function VatPeriodsPanel() {
                   }
                   disabled={readOnly || statusMutation.isPending}
                   data-testid="button-mark-ready"
+                  {...gate("tax.submit")}
                 >
                   <CheckCircle2 className="h-4 w-4 me-2" />
                   <T k="pageLabels.markReady" />
@@ -820,6 +827,13 @@ export function VatPeriodsPanel() {
             <DialogDescription>
               <T k="compliance.autopilotAdjustHint" />
             </DialogDescription>
+            <Link
+              href="/vat-filing?tab=returns"
+              className="text-sm underline"
+              data-testid="link-vat-return-adjustments"
+            >
+              {t["compliance.periodsOpenReturn"]}
+            </Link>
           </DialogHeader>
           <div className="space-y-3">
             <div>
@@ -882,6 +896,7 @@ export function VatPeriodsPanel() {
                 adjustmentMutation.isPending
               }
               data-testid="button-save-adjustment"
+              {...gate("tax.submit")}
             >
               {adjustmentMutation.isPending && <Loader2 className="h-4 w-4 me-2 animate-spin" />}
               <FileText className="h-4 w-4 me-2" />
@@ -890,6 +905,20 @@ export function VatPeriodsPanel() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ReasonDialog
+        open={reconRequest !== null}
+        onOpenChange={(open) => {
+          if (!open) setReconRequest(null);
+        }}
+        title={t["compliance.autopilotReconTitle"]}
+        description={t["compliance.autopilotReconPrompt"]}
+        label={t["compliance.autopilotReconLabel"]}
+        confirmLabel={t["compliance.autopilotReconConfirm"]}
+        cancelLabel={t["common.cancel"]}
+        onConfirm={(overrideReason) => {
+          if (reconRequest) statusMutation.mutate({ ...reconRequest, overrideReason });
+        }}
+      />
     </div>
   );
 }

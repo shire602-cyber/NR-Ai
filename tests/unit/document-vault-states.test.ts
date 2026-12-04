@@ -6,6 +6,7 @@ import { onlineManager, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import DocumentVault from "../../client/src/pages/DocumentVault";
 import { startBootFetch } from "../../client/src/lib/bootFetch";
+import { companyAccessQueryKey } from "../../client/src/lib/auth";
 import { getQueryFn, queryClient } from "../../client/src/lib/queryClient";
 import {
   openVaultFile,
@@ -107,6 +108,14 @@ async function click(id: string) {
   });
 }
 
+// The confirm dialog is portaled, so it is queried on document.body.
+async function clickDeleteAndConfirm() {
+  await click(`button-delete-${FILE_ID}`);
+  await act(async () => {
+    document.body.querySelector<HTMLElement>('[data-testid="button-confirm-accept"]')!.click();
+  });
+}
+
 beforeAll(async () => {
   (globalThis as unknown as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   await loadLocale("en");
@@ -118,6 +127,15 @@ beforeEach(() => {
   vi.stubGlobal("fetch", fetchMock);
   mocks.online.value = true;
   mocks.company.value = { companyId: "c1", isLoading: false, error: null, isPaused: false };
+  // The page gates its actions with useCompanyPermission, which reads this record. Seeding it
+  // (fresh for 60s) keeps that hook from issuing a team/me request these fetch-count and
+  // abort-signal assertions would count.
+  queryClient.setQueryData(companyAccessQueryKey("c1"), {
+    role: "owner",
+    permissions: ["documents.write"],
+    grantableRoles: [],
+    viaFirmAccess: false,
+  });
 });
 
 afterEach(async () => {
@@ -249,7 +267,7 @@ describe("list states", () => {
 
 describe("delete", () => {
   beforeEach(() => {
-    vi.stubGlobal("confirm", () => true);
+    // T-242: the delete asks through the in-app dialog (useConfirm); window.confirm is never used.
     queryClient.setQueryData(KEY, [row]);
   });
 
@@ -257,7 +275,7 @@ describe("delete", () => {
     mocks.online.value = false;
     await render();
     onlineManager.setOnline(false);
-    await click(`button-delete-${FILE_ID}`);
+    await clickDeleteAndConfirm();
     await waitFor(() =>
       expect(mocks.toast).toHaveBeenCalledWith(
         expect.objectContaining({ title: t.en["documentVault.deleteFailedTitle"] })
@@ -284,7 +302,7 @@ describe("delete", () => {
       return json({ message: "no" }, status);
     });
     await render();
-    await click(`button-delete-${FILE_ID}`);
+    await clickDeleteAndConfirm();
     await waitFor(() =>
       expect(mocks.toast).toHaveBeenCalledWith(
         expect.objectContaining({ description: t.en["documentVault.deleteUnconfirmedBody"] })
@@ -304,7 +322,7 @@ describe("delete", () => {
       init?.method === "DELETE" ? new Response(null, { status: 204 }) : refetched
     );
     await render();
-    await click(`button-delete-${FILE_ID}`);
+    await clickDeleteAndConfirm();
     await waitFor(() => expect(queryClient.isFetching({ queryKey: KEY })).toBe(1));
     expect(byId(`row-document-${FILE_ID}`)).not.toBeNull();
     expect(byId("button-upload-first-document")).toBeNull();
@@ -330,7 +348,7 @@ describe("delete", () => {
     });
     await waitFor(() => expect(byId("vault-refresh-error")).not.toBeNull());
 
-    await click(`button-delete-${FILE_ID}`);
+    await clickDeleteAndConfirm();
     await waitFor(() => expect(byId("vault-refresh-paused")).not.toBeNull());
     expect(queryClient.getQueryState(KEY)).toMatchObject({
       status: "error",
@@ -369,7 +387,7 @@ describe("delete", () => {
       void queryClient.refetchQueries({ queryKey: KEY });
     });
     await waitFor(() => expect(signals).toHaveLength(1));
-    await click(`button-delete-${FILE_ID}`);
+    await clickDeleteAndConfirm();
     await waitFor(() => expect(byId("button-upload-first-document")).not.toBeNull());
     expect(signals[0].aborted).toBe(true);
     expect(signals).toHaveLength(2);

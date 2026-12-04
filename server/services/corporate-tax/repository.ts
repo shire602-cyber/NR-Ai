@@ -4,6 +4,7 @@
  */
 import { pool } from "../../db";
 import { DomainError } from "../../errors";
+import { loadBaseCurrency } from "../../ledger/currency";
 import {
   CT_ACCOUNT_TAX_TAGS,
   CT_SMALL_BUSINESS_RELIEF_REVENUE_CAP,
@@ -16,6 +17,27 @@ import {
   loadAccounts,
   type CtLineTreatmentTotal,
 } from "../../reporting";
+
+/**
+ * T-406: corporate tax is computed in AED, but the books are read in the company's functional
+ * currency and no conversion is applied. Until a conversion is built, refuse any company whose
+ * base currency is not AED rather than apply the AED bands and 9% rate to foreign-currency fils.
+ */
+export function isCtFunctionalCurrencyAed(baseCurrency: string): boolean {
+  return baseCurrency.trim().toUpperCase() === "AED";
+}
+
+export async function assertCtFunctionalCurrencyAed(companyId: string): Promise<void> {
+  const base = await loadBaseCurrency(companyId);
+  if (!isCtFunctionalCurrencyAed(base)) {
+    throw new DomainError(
+      "CT_FUNCTIONAL_CURRENCY_NOT_AED",
+      409,
+      { baseCurrency: base },
+      "Corporate tax is only supported for companies whose base currency is AED."
+    );
+  }
+}
 
 /** Statuses that represent the live return for a period (not superseded or voided). */
 export const LIVE_CT_STATUSES = ["draft", "computed", "reviewed", "filed", "paid"] as const;
@@ -252,7 +274,7 @@ export async function getPriorCtFacts(
       ORDER BY tax_period_end DESC, created_at DESC`,
     [companyId, LIVE_CT_STATUSES as unknown as string[], periodStart, excludeReturnId ?? null]
   );
-  // A4 (M13, FDL 47/2022 Art. 37): returns filed outside Muhasib (before go-live) carry their
+  // A4 (M13, FDL 47/2022 Art. 37): returns filed outside Ticked (before go-live) carry their
   // losses and disallowed interest forward too; the latest prior period wins, whichever source.
   const ext = await pool.query(
     `SELECT tax_period_end::text AS period_end, total_revenue, loss_carried_forward,
@@ -531,6 +553,7 @@ export async function readCtBooks(
   from: string,
   to: string
 ): Promise<CtBooksSnapshot> {
+  await assertCtFunctionalCurrencyAed(companyId);
   const [accounts, totals, taggedRows, lineTreatments] = await Promise.all([
     loadAccounts(companyId),
     accountTotals(companyId, { from, to }),

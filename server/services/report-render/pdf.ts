@@ -23,6 +23,7 @@ import {
   formatAmount,
   formatIsoDate,
   formatIsoDateAr,
+  INTEGER_KEYS,
   label,
   type Bilingual,
   type RenderColumn,
@@ -46,8 +47,6 @@ const CELL_PAD = 4;
 
 /** Columns whose values are identifiers or dates: sized to their content, never wrapped. */
 const COMPACT_KEYS = new Set(["date", "entry", "code", "number"]);
-/** Numeric columns that hold whole-day counts, not money. */
-const INTEGER_KEYS = new Set(["days"]);
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -344,7 +343,7 @@ export function buildReportPdf(company: RenderCompany, reports: RenderedReport[]
         margin: PAGE_MARGIN,
         bufferPages: true,
         autoFirstPage: false,
-        info: { Creator: "Muhasib.ai", Author: company.name },
+        info: { Creator: "Ticked", Author: company.name },
       });
       preparePdfDocument(doc);
       const chunks: Buffer[] = [];
@@ -385,7 +384,7 @@ export function buildReportPdf(company: RenderCompany, reports: RenderedReport[]
         doc.page.margins.bottom = 0;
         const fy = doc.page.height - PAGE_MARGIN - 12;
         hairline(doc, fy);
-        drawText(doc, rtl ? "أُنشئ باستخدام Muhasib.ai" : "Generated with Muhasib.ai", {
+        drawText(doc, rtl ? "أُنشئ باستخدام Ticked" : "Generated with Ticked", {
           x: PAGE_MARGIN,
           y: fy + 5,
           width: width(),

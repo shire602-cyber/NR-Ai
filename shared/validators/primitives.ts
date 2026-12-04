@@ -16,6 +16,7 @@ import "../zod-config";
 import { z } from "zod";
 import { uaeToday } from "../uae-date";
 import { MoneyError, fromFils, toFils, type ToFilsOptions } from "../money";
+import { normaliseTrnDigits } from "../uae-trn";
 
 // ─── Money ────────────────────────────────────────────────────
 
@@ -177,11 +178,14 @@ export const zUuid = z
   .guid("Must be a UUID")
   .transform((s) => s.toLowerCase());
 
-/** UAE Tax Registration Number: exactly 15 digits. */
+/**
+ * UAE Tax Registration Number: exactly 15 digits. Spaces, hyphens and Arabic-Indic digits are
+ * folded first (same rule as the company TRN, shared/uae-trn.ts), so stored values are ASCII.
+ */
 export const zTrn = z
   .string()
-  .trim()
-  .regex(/^\d{15}$/, "TRN must be exactly 15 digits");
+  .transform((s) => normaliseTrnDigits(s))
+  .pipe(z.string().regex(/^\d{15}$/, "TRN must be exactly 15 digits"));
 
 /** ISO 13616 mod-97 check over an IBAN (already upper-case, no spaces). */
 export function ibanMod97Valid(iban: string): boolean {

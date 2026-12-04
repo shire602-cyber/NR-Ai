@@ -1,4 +1,5 @@
 import { DatePicker } from "@/components/ui/date-picker";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { uaeToday } from "@shared/uae-date";
 import {
   useState,
@@ -63,6 +64,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
+import { failedResponseMessage } from "@/lib/validation-messages";
 import {
   defaultPaymentAccountId,
   postablePaymentAccounts,
@@ -70,6 +72,7 @@ import {
 } from "@/lib/payment-accounts";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/api";
 import { getAuthHeaders } from "@/lib/auth";
@@ -436,6 +439,8 @@ function CompanyReceipts({
   saveBatch: ReturnType<typeof useReceiptQueue>[2];
 }) {
   const { t, locale } = useTranslation();
+  const { confirm, confirmDialog } = useConfirm();
+  const { can: canPostLedger, gate } = useCompanyPermission();
   // Receipt-capture strings for the confidence/duplicate/TRN additions (en + ar).
   const tr = useCallback((en: string, ar: string) => (locale === "ar" ? ar : en), [locale]);
   const accountLabel = (a?: { nameEn: string; nameAr?: string | null }) =>
@@ -729,10 +734,8 @@ function CompanyReceipts({
     },
   });
 
-  const handleDeleteReceipt = (receipt: any) => {
-    if (
-      window.confirm("Are you sure you want to delete this expense? This action cannot be undone.")
-    ) {
+  const handleDeleteReceipt = async (receipt: any) => {
+    if (await confirm({ description: t["common.confirmDeleteExpense"] })) {
       deleteMutation.mutate(receipt.id);
     }
   };
@@ -773,6 +776,8 @@ function CompanyReceipts({
   );
 
   const handlePostExpense = (receipt: any) => {
+    // Posting needs ledger.post on the server; a disabled control must never open the dialog.
+    if (!canPostLedger("ledger.post")) return;
     setPostingReceipt(receipt);
     setSelectedExpenseAccount("");
     const postable = postablePaymentAccounts(accounts ?? []);
@@ -1186,12 +1191,16 @@ function CompanyReceipts({
                   )
                 : normaliseOcrError(
                     response.status,
-                    body?.message || `Backend OCR returned ${response.status}`
+                    await failedResponseMessage(
+                      response.status,
+                      body,
+                      body?.message || t["pageLabels.receiptReadFailed"]
+                    )
                   );
           } catch {
             backendErrorMessage = normaliseOcrError(
               response.status,
-              `Backend OCR returned ${response.status}`
+              await failedResponseMessage(response.status, null, t["pageLabels.receiptReadFailed"])
             );
           }
           console.warn("[OCR] Backend returned error:", response.status, backendErrorMessage);
@@ -1500,6 +1509,14 @@ function CompanyReceipts({
             });
           }
 
+          // Saved but held from auto-post: say why (same copy as the review issue).
+          if (created?.reviewNote?.code === "VAT_NO_TRN") {
+            toast({
+              title: tr("Held for review", "أُوقف للمراجعة"),
+              description: t["pageLabels.receiptIssueVatNoTrn"],
+            });
+          }
+
           // Record the human decision on the AI extraction for audit (non-fatal).
           if (created?.id && receipt.data!.confidenceBand) {
             apiRequest(
@@ -1530,7 +1547,7 @@ function CompanyReceipts({
           const isDuplicate = error?.status === 409;
           const errorMessage = isDuplicate
             ? tr("This file has already been uploaded.", "تم رفع هذا الملف من قبل.")
-            : error?.message || "Failed to save to database";
+            : error?.message || t["pageLabels.receiptSaveFailed"];
           if (!firstSaveError) firstSaveError = errorMessage;
 
           // Mark this receipt as failed to save
@@ -1674,6 +1691,7 @@ function CompanyReceipts({
   };
 
   const handleExportGoogleSheets = async () => {
+    if (!canPostLedger("settings.company")) return;
     if (!companyId || !canExportReceipts(companyId)) return;
     if (!companyId || !filteredReceipts.length) {
       toast({
@@ -2166,7 +2184,9 @@ function CompanyReceipts({
                         {receipt.status === "save_error" && (
                           <div className="flex flex-wrap items-center gap-2 text-danger">
                             <XCircle className="w-4 h-4" />
-                            <span className="text-sm">{receipt.error || "Failed to save"}</span>
+                            <span className="text-sm">
+                              {receipt.error || t["pageLabels.receiptSaveFailed"]}
+                            </span>
                             {receipt.duplicate && receipt.data && (
                               <Button
                                 variant="outline"
@@ -2580,6 +2600,7 @@ function CompanyReceipts({
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onClick={handleExportGoogleSheets}
+                      {...gate("settings.company")}
                       data-testid="menu-export-expenses-sheets"
                     >
                       <SiGooglesheets aria-hidden />
@@ -2747,6 +2768,7 @@ function CompanyReceipts({
                             label={t["pages.receiptsPost"]}
                             icon={CheckCircle2}
                             onClick={() => handlePostExpense(receipt)}
+                            {...gate("ledger.post")}
                             data-testid={`button-post-receipt-${receipt.id}`}
                           />
                         )}
@@ -3539,6 +3561,7 @@ function CompanyReceipts({
           </Form>
         </DialogContent>
       </Dialog>
+      {confirmDialog}
     </div>
   );
 }

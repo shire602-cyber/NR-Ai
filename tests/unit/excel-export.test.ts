@@ -228,7 +228,7 @@ describe("excel-export.service", () => {
       ])
     );
     const [arabic, sanitized] = wb.worksheets;
-    expect(wb.title).toBe("Muhasib Export");
+    expect(wb.title).toBe("Ticked Export");
     expect(arabic.name).toBe("Sheet 1");
     expect(arabic.views[0].rightToLeft).toBe(true);
     expect(arabic.getCell("A1").alignment.horizontal).toBe("right");

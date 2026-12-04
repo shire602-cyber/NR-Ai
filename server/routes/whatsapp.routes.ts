@@ -31,6 +31,7 @@ const messageIdSchema = z.object({ messageId: z.string().guid() });
 const messageStatusUpdateSchema = z.object({
   status: z.enum(["sent_unverified", "failed"]),
   errorMessage: z.string().max(1000).optional(),
+  companyId: z.string().guid().optional(),
 });
 
 async function resolveCompanyId(req: Request, requestedCompanyId?: string): Promise<string | null> {
@@ -46,6 +47,12 @@ async function resolveCompanyId(req: Request, requestedCompanyId?: string): Prom
 
   const companies = await storage.getCompaniesByUserId(userId);
   return companies[0]?.id ?? null;
+}
+
+/** `?companyId` as a string, or undefined; a malformed value is treated as inaccessible (404). */
+function optionalCompanyQuery(req: Request): string | undefined {
+  const raw = req.query.companyId;
+  return typeof raw === "string" && raw ? raw : undefined;
 }
 
 function sessionExpiry(): Date {
@@ -68,8 +75,8 @@ export function personalWhatsAppStatusPayload() {
     deliveryMode: "personal_link",
     deliveryStatus: "logged_only",
     note: {
-      en: "No WhatsApp provider is connected. Messages open as WhatsApp Web drafts that staff send themselves; Muhasib.ai only logs them and cannot confirm delivery.",
-      ar: "لا يوجد مزود واتساب متصل. تُفتح الرسائل كمسودات في واتساب ويب يرسلها الموظف بنفسه؛ يكتفي Muhasib.ai بتسجيلها ولا يمكنه تأكيد التسليم.",
+      en: "No WhatsApp provider is connected. Messages open as WhatsApp Web drafts that staff send themselves; Ticked only logs them and cannot confirm delivery.",
+      ar: "لا يوجد مزود واتساب متصل. تُفتح الرسائل كمسودات في واتساب ويب يرسلها الموظف بنفسه؛ يكتفي Ticked بتسجيلها ولا يمكنه تأكيد التسليم.",
     },
   };
 }
@@ -89,24 +96,26 @@ export function registerWhatsAppRoutes(app: Express) {
   app.post(
     "/api/integrations/whatsapp/log-message",
     authMiddleware,
-    strictBody(whatsappLogMessageBody),
+    strictBody(whatsappLogMessageBody, { allowServerOwned: ["companyId"] }),
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user?.id;
       if (!userId) {
         return res.status(401).json({ message: "Unauthorized" });
       }
 
-      const { to, message } = parsedBody<{ to: string; message: string }>(req);
+      const {
+        to,
+        message,
+        companyId: requestedCompanyId,
+      } = parsedBody<{ to: string; message: string; companyId?: string }>(req);
       if (!to || !message) {
         return res.status(400).json({ message: "Phone number and message are required" });
       }
 
-      const companies = await storage.getCompaniesByUserId(userId);
-      if (companies.length === 0) {
-        return res.status(404).json({ message: "No company found" });
+      const companyId = await resolveCompanyId(req, requestedCompanyId);
+      if (!companyId) {
+        return res.status(404).json({ message: "No accessible company found" });
       }
-
-      const companyId = companies[0].id;
 
       const waMessageId = `personal_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
@@ -136,12 +145,10 @@ export function registerWhatsAppRoutes(app: Express) {
         return res.status(401).json({ message: "Unauthorized" });
       }
 
-      const companies = await storage.getCompaniesByUserId(userId);
-      if (companies.length === 0) {
-        return res.status(404).json({ message: "No company found" });
+      const companyId = await resolveCompanyId(req, optionalCompanyQuery(req));
+      if (!companyId) {
+        return res.status(404).json({ message: "No accessible company found" });
       }
-
-      const companyId = companies[0].id;
       // Firm access authorizes the route. History availability follows the company being read.
       if (billingEnforced() && (await companyTrialLocked(companyId))) {
         return refuseExpiredTrial(res, companyId);
@@ -162,9 +169,9 @@ export function registerWhatsAppRoutes(app: Express) {
 
       const { messageId } = messageIdSchema.parse(req.params);
       const validated = messageStatusUpdateSchema.parse(req.body);
-      const companies = await storage.getCompaniesByUserId(userId);
-      if (companies.length === 0) {
-        return res.status(404).json({ message: "No company found" });
+      const companyId = await resolveCompanyId(req, validated.companyId);
+      if (!companyId) {
+        return res.status(404).json({ message: "No accessible company found" });
       }
 
       const now = new Date();
@@ -178,7 +185,7 @@ export function registerWhatsAppRoutes(app: Express) {
         .where(
           and(
             eq(whatsappMessages.id, messageId),
-            eq(whatsappMessages.companyId, companies[0].id),
+            eq(whatsappMessages.companyId, companyId),
             eq(whatsappMessages.direction, "outbound")
           )
         )
@@ -496,24 +503,25 @@ export function registerWhatsAppRoutes(app: Express) {
   app.post(
     "/api/integrations/whatsapp/save-rules",
     authMiddleware,
-    strictBody(whatsappRulesBody),
+    strictBody(whatsappRulesBody, { allowServerOwned: ["companyId"] }),
     asyncHandler(async (req: Request, res: Response) => {
       const userId = req.user?.id;
       if (!userId) {
         return res.status(401).json({ message: "Unauthorized" });
       }
 
-      const { rules } = parsedBody<{ rules: Array<Record<string, unknown>> }>(req);
+      const { rules, companyId: requestedCompanyId } = parsedBody<{
+        rules: Array<Record<string, unknown>>;
+        companyId?: string;
+      }>(req);
       if (!Array.isArray(rules)) {
         return res.status(400).json({ message: "Rules must be an array" });
       }
 
-      const companies = await storage.getCompaniesByUserId(userId);
-      if (companies.length === 0) {
-        return res.status(404).json({ message: "No company found" });
+      const companyId = await resolveCompanyId(req, requestedCompanyId);
+      if (!companyId) {
+        return res.status(404).json({ message: "No accessible company found" });
       }
-
-      const companyId = companies[0].id;
 
       // Store rules as a JSON setting (upsert)
       const key = `whatsapp.rules.${companyId}`;
@@ -543,12 +551,10 @@ export function registerWhatsAppRoutes(app: Express) {
         return res.status(401).json({ message: "Unauthorized" });
       }
 
-      const companies = await storage.getCompaniesByUserId(userId);
-      if (companies.length === 0) {
-        return res.status(404).json({ message: "No company found" });
+      const companyId = await resolveCompanyId(req, optionalCompanyQuery(req));
+      if (!companyId) {
+        return res.status(404).json({ message: "No accessible company found" });
       }
-
-      const companyId = companies[0].id;
       const setting = await storage.getAdminSettingByKey(`whatsapp.rules.${companyId}`);
 
       if (setting) {

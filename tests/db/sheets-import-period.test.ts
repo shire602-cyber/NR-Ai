@@ -45,7 +45,7 @@ function setRows(kind: ImportKind, dates: string[]) {
 function importFromSheet(tenant: Tenant, kind: ImportKind) {
   return tenant.as.post(`/api/integrations/google-sheets/import/${kind}`, {
     companyId: tenant.company.id,
-    sheetUrl: "https://docs.google.com/spreadsheets/d/offline-fixture/edit",
+    sheetUrl: `https://docs.google.com/spreadsheets/d/offline-fixture-${tenant.company.id}/edit`,
   });
 }
 

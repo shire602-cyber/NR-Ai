@@ -24,6 +24,7 @@ import cookieParser from "cookie-parser";
 import { getEnv } from "./config/env";
 import { authCookieBaseOptions } from "./config/cookies";
 import { applySecurityMiddleware } from "./middleware/security";
+import { pingThrottle } from "./middleware/redis-throttle";
 import { requestId } from "./middleware/requestId";
 import { requestLogger } from "./middleware/requestLogger";
 import {
@@ -35,6 +36,7 @@ import { csrfProtection, csrfTokenHandler, csrfErrorHandler } from "./middleware
 import { registerRoutes } from "./routes";
 import { startOcrDeadline } from "./http/ocr-deadline";
 import { pingDb, pool } from "./db";
+import { checkMigrationsApplied } from "./migration-readiness";
 import { createHealthHandler } from "./routes/admin-health.routes";
 import "./auth";
 
@@ -163,12 +165,19 @@ export async function createApp({ vercel = false } = {}) {
   // Readiness probe — process is up and can reach the database. Minimal details
   // only; full internals stay behind authenticated operational routes.
   app.get(["/health/ready", "/readyz"], async (_req, res) => {
-    const ping = await pingDb();
-    res.status(ping.ok ? 200 : 503).json({
-      status: ping.ok ? "ok" : "degraded",
+    const [ping, throttle] = await Promise.all([pingDb(), pingThrottle()]);
+    // T-451: schema must be at the journal's newest migration (cached 60 s, fails open).
+    const migrations = ping.ok ? await checkMigrationsApplied() : "unknown";
+    const ok = ping.ok && throttle !== false && migrations !== "pending";
+    res.status(ok ? 200 : 503).json({
+      status: ok ? "ok" : "degraded",
       checks: {
         database: ping.ok ? "ok" : "error",
         databaseLatencyMs: ping.latencyMs,
+        // Omitted when unknown (ledger/journal unreadable): the check fails open.
+        ...(migrations === "unknown" ? {} : { migrations }),
+        // Only present when a shared throttle store is configured.
+        ...(throttle === null ? {} : { throttle: throttle ? "ok" : "error" }),
       },
     });
   });

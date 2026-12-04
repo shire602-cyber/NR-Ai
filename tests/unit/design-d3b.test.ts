@@ -61,7 +61,7 @@ describe("D3b design pass: screens", () => {
     expect(src).toContain('data-testid="vat-filing-checklist"');
     // E2: the step copy moved to the catalog (rendered in tests/unit/e2-launch-ui.test.ts).
     expect(src).toContain('t["compliance.vatFlow.filedStep"]');
-    expect(src).toContain("Muhasib does not transmit anything to the FTA.");
+    expect(src).toContain("Ticked does not transmit anything to the FTA.");
   });
 
   it("report center: indicator badge is neutral and statements are a hairline list", () => {

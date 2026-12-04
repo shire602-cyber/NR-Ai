@@ -1,6 +1,7 @@
 import { closeChecklistStatus } from "@/pages/month-end/closeStatus";
 import { YearEndFailure } from "@/pages/month-end/YearEndFailure";
 import { errorHeading } from "@/lib/error-heading";
+import { defaultLockType } from "@/pages/month-end/lockDefaults";
 import { T } from "@/components/layout/T";
 import { PageHeader } from "@/components/ui/page-header";
 import {
@@ -48,6 +49,7 @@ import { formatMessage, useTranslation } from "@/lib/i18n";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
@@ -257,6 +259,7 @@ function WaitingNotice({ testId, message }: { testId: string; message: string })
 export default function MonthEndClose() {
   const { t, locale } = useTranslation();
   const { toast } = useToast();
+  const { gate } = useCompanyPermission();
   const { companyId, company, isLoading: isLoadingCompany } = useDefaultCompany();
   const fyStartMonth = (company as { fiscalYearStartMonth?: number | null } | null | undefined)
     ?.fiscalYearStartMonth;
@@ -421,7 +424,9 @@ export default function MonthEndClose() {
   });
 
   // Lock form state (R08-05 / R02-19): lock type, checklist override + reason.
-  const [lockType, setLockType] = useState<"soft" | "hard">("soft");
+  const [lockTypeChoice, setLockTypeChoice] = useState<"soft" | "hard" | null>(null);
+  const lockType = lockTypeChoice ?? defaultLockType(historyData, periodDates.periodEnd);
+  const setLockType = setLockTypeChoice;
   const lockScope = `${companyId}:${period}`;
   const [lockOverrideScope, setLockOverrideScope] = useState<string | null>(null);
   if (lockOverrideScope !== null && lockOverrideScope !== lockScope) {
@@ -904,7 +909,11 @@ export default function MonthEndClose() {
         {/* Generate Closing Entries */}
         <AlertDialog>
           <AlertDialogTrigger asChild>
-            <Button disabled={closingEntriesMutation.isPending} className="bg-info hover:bg-info">
+            <Button
+              className="bg-info hover:bg-info"
+              {...gate("ledger.post")}
+              disabled={closingEntriesMutation.isPending || "disabled" in gate("ledger.post")}
+            >
               {closingEntriesMutation.isPending ? (
                 <RefreshCw className="h-4 w-4 me-2 animate-spin" />
               ) : (

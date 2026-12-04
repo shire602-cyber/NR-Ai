@@ -73,10 +73,12 @@ import {
 } from "./document-totals.service";
 import { invoiceMachine, settlementStatus } from "./invoice-state-machine";
 import {
+  assertNoDeliveredEInvoice,
   assertNoOutstandingEInvoiceHandoff,
   getEInvoiceDocument,
   upsertEInvoiceDocument,
 } from "./einvoice/store";
+import { canEditEInvoiceTransaction } from "./einvoice/applicability";
 import { has, resolve } from "../platform/service-registry";
 import type { FxGetRate, RateResult } from "./fx";
 import { salesTaxPointSql } from "../tax/sales-tax-point";
@@ -1001,6 +1003,7 @@ export async function voidInvoice(
       return { invoice: inv, reversedEntryIds: [] };
     }
     await assertNoOutstandingEInvoiceHandoff(companyId, invoiceId, tx);
+    await assertNoDeliveredEInvoice(tx, companyId, "invoice", invoiceId);
     // B1 (NH3): the invoice that billed an asset disposal carries the disposal's receivable and
     // VAT; voiding it alone would leave the disposal moving proceeds that were never invoiced.
     const disposal = await tx.execute(sql`
@@ -2321,6 +2324,46 @@ async function remainingCreditLines(tx: LedgerTx, original: Invoice, originalLin
   return { lines, subtotalFils, vatFils };
 }
 
+/**
+ * T-236: a draft credit note copied the original's e-invoice transaction details when it was
+ * created. If the user set them on the original afterwards, the note holds nothing (null), so at
+ * issue it takes the original's current value. There is no override marker, so a note that
+ * already holds a value is never overwritten (it is either the copy or a deliberate PUT). A
+ * changed value drops the stored XML and its hash, as the PUT route does. Nothing already handed
+ * to a provider is touched (canEditEInvoiceTransaction).
+ */
+async function refreshDraftNoteTransaction(tx: LedgerTx, original: Invoice, note: Invoice) {
+  if (parseEInvoiceTransaction(note.einvoiceTransaction)) return;
+  const current = parseEInvoiceTransaction(original.einvoiceTransaction);
+  if (!current) return;
+  const doc = await getEInvoiceDocument(note.companyId, note.id, tx);
+  if (!canEditEInvoiceTransaction(note, doc)) return;
+  await tx
+    .update(invoices)
+    .set({
+      einvoiceTransaction: current,
+      einvoiceXml: null,
+      einvoiceHash: null,
+      einvoiceStatus: "not_generated",
+    })
+    .where(and(eq(invoices.companyId, note.companyId), eq(invoices.id, note.id)));
+  if (doc) {
+    await upsertEInvoiceDocument(
+      note.companyId,
+      note.id,
+      {
+        xmlHash: null,
+        validation: null,
+        validatedAt: null,
+        deliveryStatus: null,
+        reportingStatus: null,
+        reportBy: null,
+      },
+      tx
+    );
+  }
+}
+
 /** Issue a draft credit note: post its mirrored entry and move it to sent. */
 async function issueCreditNoteLocked(
   tx: LedgerTx,
@@ -2371,6 +2414,8 @@ async function issueCreditNoteLocked(
     await creditTaxBalances(tx, original, originalLines, { document: creditNote, lines: cnLines });
   }
   const effectiveMode = cnTotalFils === remaining ? "remaining" : mode;
+
+  await refreshDraftNoteTransaction(tx, original, creditNote);
 
   const issued = await transitionRow<Invoice>(
     tx,
@@ -2484,6 +2529,7 @@ export async function voidCreditNote(
     const fresh = await lockInvoice(tx, creditNoteId, companyId);
     if (fresh.status === "void") return fresh;
     await assertNoOutstandingEInvoiceHandoff(companyId, creditNoteId, tx);
+    await assertNoDeliveredEInvoice(tx, companyId, "credit_note", creditNoteId);
     if (fresh.status === "draft") {
       const row = await transitionRow<Invoice>(
         tx,
@@ -2498,6 +2544,16 @@ export async function voidCreditNote(
       );
       return row ?? fresh;
     }
+    // Lock order matches applyCustomerCredit/refundCustomerCredit: original
+    // invoice, then the credit rows, and only afterwards the journal advisory
+    // lock (taken by reverseBySource). The credits are read after locking.
+    if (cn.originalInvoiceId) await lockInvoice(tx, cn.originalInvoiceId, companyId);
+    await tx.execute(
+      sql`SELECT id FROM customer_credits
+           WHERE company_id = ${companyId} AND source_type = 'credit_note'
+             AND source_id = ${creditNoteId}
+           ORDER BY id FOR UPDATE`
+    );
     const credits = await tx
       .select()
       .from(customerCredits)

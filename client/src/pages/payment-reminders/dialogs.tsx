@@ -166,7 +166,7 @@ export function BulkResultsDialog({
           <DialogDescription>
             {results &&
               formatMessage(tt["invoices.reminders.bulkSummary"], {
-                sent: results.sent,
+                queued: results.queued,
                 skipped: results.skipped,
                 failed: results.failed,
               })}
@@ -202,7 +202,11 @@ export function BulkResultsDialog({
                   )}
                   <StatusBadge
                     tone={
-                      r.status === "sent" ? "success" : r.status === "failed" ? "danger" : "neutral"
+                      r.status === "queued"
+                        ? "success"
+                        : r.status === "failed"
+                          ? "danger"
+                          : "neutral"
                     }
                   >
                     {tt[`invoices.reminders.result.${r.status}`] ??

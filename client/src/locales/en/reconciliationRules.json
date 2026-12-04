@@ -44,8 +44,17 @@
   "banking.rules.offlineBody": "Check your internet connection. Rules will load when you are back online.",
   "banking.rules.waitingTitle": "Waiting to retry",
   "banking.rules.waitingBody": "Loading will retry when you return to this tab.",
+  "banking.rules.invalidPattern": "Pattern not supported, rule is skipped",
   "banking.rules.matchValuePlaceholder": "e.g. RENT or ^SALARY.*",
   "banking.rules.category": "Category (optional)",
   "banking.rules.categoryPlaceholder": "e.g. Rent, Salary, Utilities",
-  "banking.rules.memo": "Memo (optional)"
+  "banking.rules.memo": "Memo (optional)",
+  "banking.rules.applySummary": "{applied} reconciled, {skipped} skipped, {errors} failed.",
+  "banking.rules.applyError.generic": "The match could not be applied.",
+  "banking.rules.applyError.ALREADY_RECONCILED": "This line was already reconciled.",
+  "banking.rules.applyError.COUNTERPART_ALREADY_RECONCILED": "The matching record was already reconciled.",
+  "banking.rules.applyError.CURRENCY_MISMATCH": "The currencies do not match.",
+  "banking.rules.applyError.OVERPAYMENT": "The payment is more than the amount due.",
+  "banking.rules.applyError.PAYMENT_EXCEEDS_BALANCE": "The payment is more than the open balance.",
+  "banking.rules.applyError.BANK_MATCH_AMOUNT_REQUIRED": "This bank line is in your base currency but the document is in a foreign currency. Match it from the bank line's match dialog with an exchange rate."
 }

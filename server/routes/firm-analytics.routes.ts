@@ -12,19 +12,30 @@ import {
   requireFirmPermission,
   requireNrFirm,
 } from "../middleware/rbac";
-import { canAccessFirmClient, listFirmMembers } from "../services/firm/scope";
+import {
+  accessibleClientCondition,
+  canAccessFirmClient,
+  firmClientCondition,
+  unlinkedCustomerCondition,
+  listFirmMembers,
+  type FirmContext,
+} from "../services/firm/scope";
+import { normaliseMrr } from "../services/firm/mrr";
+import { loadFirmMrrEngagements } from "../services/firm/mrr-population";
 import { asyncHandler } from "../middleware/errorHandler";
+import { strictBody } from "../http/strict-body";
+import { parsedBody } from "../http/parsed-body";
 import { db } from "../db";
 import {
   companies,
   users,
   invoices,
   vatReturns,
-  engagements,
   serviceInvoices,
   firmStaffAssignments,
   firmLeads,
   companyUsers,
+  firmMembers,
   receipts,
 } from "../../shared/schema";
 import {
@@ -36,15 +47,19 @@ import {
   desc,
   inArray,
   isNull,
+  isNotNull,
+  ne,
+  not,
+  or,
   gte,
   lt,
-  or,
   sql,
   notInArray,
   type SQL,
 } from "drizzle-orm";
 import { createLogger } from "../config/logger";
 import { uaeOverdueCutoff } from "../utils/date";
+import { firmReceivablesAed } from "../services/firm/receivables.service";
 
 const logger = createLogger("firm-analytics-routes");
 
@@ -58,7 +73,63 @@ function getClientWhereClause(accessibleIds: string[] | null): SQL {
   return inArray(companies.id, accessibleIds);
 }
 
+/**
+ * SQL predicate on `users`: the user belongs to at least one platform customer company (one that
+ * is not any firm's client; unlinkedCustomerCondition). This is NR's SaaS prospect pool. Owners
+ * of another firm's client companies are not in it.
+ */
+function platformCustomerUser(): SQL {
+  return sql`exists (${db
+    .select({ one: sql`1` })
+    .from(companyUsers)
+    .innerJoin(companies, eq(companies.id, companyUsers.companyId))
+    .where(and(eq(companyUsers.userId, users.id), unlinkedCustomerCondition()))})`;
+}
+
+/**
+ * SQL predicate on `users`: the user is a lead the caller's firm may see. That is a member of the
+ * firm's roster, a member of one of the firm's clients, or (NR only) NR staff or a platform SaaS
+ * customer, the pool the NR-only saas-prospects feed lists. Anyone else is another tenant's user and
+ * their name and email must not be looked up here.
+ */
+function leadUserVisibleToFirm(ctx: Pick<FirmContext, "firmId" | "isNr">): SQL {
+  const onRoster = sql`exists (${db
+    .select({ one: sql`1` })
+    .from(firmMembers)
+    .where(and(eq(firmMembers.firmId, ctx.firmId), eq(firmMembers.userId, users.id)))})`;
+  const onClient = sql`exists (${db
+    .select({ one: sql`1` })
+    .from(companyUsers)
+    .innerJoin(companies, eq(companies.id, companyUsers.companyId))
+    .where(and(eq(companyUsers.userId, users.id), firmClientCondition(ctx.firmId, ctx.isNr)))})`;
+  const parts: SQL[] = [onRoster, onClient];
+  if (ctx.isNr) {
+    // NR's own legacy staff (users.firm_role) and the platform SaaS prospect pool, minus anyone
+    // who sits on another firm's roster.
+    const onOtherRoster = sql`exists (${db
+      .select({ one: sql`1` })
+      .from(firmMembers)
+      .where(and(ne(firmMembers.firmId, ctx.firmId), eq(firmMembers.userId, users.id)))})`;
+    parts.push(isNotNull(users.firmRole), and(platformCustomerUser(), not(onOtherRoster)) as SQL);
+  }
+  return or(...parts) as SQL;
+}
+
 // ─── Zod schemas ─────────────────────────────────────────────────────────────
+
+// Leads of this firm; one naming a client is visible only with access to that client.
+function leadAccessible(ctx: FirmContext): SQL {
+  return and(
+    eq(firmLeads.firmId, ctx.firmId),
+    or(
+      isNull(firmLeads.companyId),
+      inArray(
+        firmLeads.companyId,
+        db.select({ id: companies.id }).from(companies).where(accessibleClientCondition(ctx))
+      )
+    )
+  ) as SQL;
+}
 
 const createLeadSchema = z.object({
   userId: z.string().guid(),
@@ -93,6 +164,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
     "/firm/analytics/revenue",
     asyncHandler(async (req: Request, res: Response) => {
       const { id: userId, firmRole } = req.user!;
+      const ctx = firmContextOf(res);
       const accessibleIds = await getAccessibleCompanyIds(
         userId,
         firmRole ?? "",
@@ -100,36 +172,49 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       );
       const whereClause = getClientWhereClause(accessibleIds);
 
-      // Total MRR: sum of active engagement monthly fees
-      const mrrRows = await db
-        .select({ totalMrr: sum(engagements.monthlyFee) })
-        .from(engagements)
-        .innerJoin(companies, eq(companies.id, engagements.companyId))
-        .where(and(eq(engagements.status, "active"), whereClause));
-      const mrrRow = mrrRows[0];
+      // Total MRR: active engagement fees normalised to a month by billing cycle (T-394; see
+      // services/firm/mrr.ts for the definition and rounding).
+      const mrrRows = await loadFirmMrrEngagements(ctx.firmId, accessibleIds);
+      const totalMrr = normaliseMrr(mrrRows);
 
       // Revenue by client (top 10)
       const revenueByClient = await db
         .select({
           companyId: serviceInvoices.companyId,
           companyName: companies.name,
-          totalRevenue: sum(serviceInvoices.total),
+          totalRevenue: sum(serviceInvoices.subtotal),
         })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
-        .where(and(eq(serviceInvoices.status, "paid"), whereClause))
+        .where(
+          and(
+            eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
+            whereClause
+          )
+        )
         .groupBy(serviceInvoices.companyId, companies.name)
-        .orderBy(desc(sum(serviceInvoices.total)))
+        .orderBy(desc(sum(serviceInvoices.subtotal)))
         .limit(10);
 
       // Total clients
       const clientCountRows = await db.select({ cnt: count() }).from(companies).where(whereClause);
       const clientCount = Number(clientCountRows[0]?.cnt ?? 0);
 
-      const totalRevenue = revenueByClient.reduce(
-        (acc: number, r: { totalRevenue: string | null }) => acc + Number(r.totalRevenue ?? 0),
-        0
-      );
+      // Total paid revenue over every accessible client. The top-10 list above is capped, so the
+      // average must not be built from it (T-228).
+      const totalRevenueRows = await db
+        .select({ rev: sum(serviceInvoices.subtotal) })
+        .from(serviceInvoices)
+        .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
+        .where(
+          and(
+            eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
+            whereClause
+          )
+        );
+      const totalRevenue = Number(totalRevenueRows[0]?.rev ?? 0);
       const avgRevenuePerClient = clientCount > 0 ? totalRevenue / clientCount : 0;
 
       // Month-over-month growth
@@ -138,24 +223,26 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
 
       const currentMonthRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
         .where(
           and(
             eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
             gte(serviceInvoices.paidAt, thirtyDaysAgo),
             whereClause
           )
         );
 
       const priorMonthRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
         .where(
           and(
             eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
             gte(serviceInvoices.paidAt, sixtyDaysAgo),
             lt(serviceInvoices.paidAt, thirtyDaysAgo),
             whereClause
@@ -168,7 +255,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
         priorRev > 0 ? Math.round(((currentRev - priorRev) / priorRev) * 100) : 0;
 
       res.json({
-        totalMRR: Number(mrrRow?.totalMrr ?? 0),
+        totalMRR: totalMrr,
         revenueByClient: revenueByClient.map(
           (r: { companyId: string; companyName: string; totalRevenue: string | null }) => ({
             companyId: r.companyId,
@@ -271,24 +358,15 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
 
       const overdueCutoff = uaeOverdueCutoff();
 
-      type InvRow = { companyId: string; cnt: number; maxDue: Date | null };
+      type InvRow = { companyId: string; cnt: number };
       type VatRow = { companyId: string; cnt: number };
 
-      const overdueInvoices: InvRow[] = (await db
-        .select({
-          companyId: invoices.companyId,
-          cnt: count(),
-          maxDue: max(invoices.dueDate),
-        })
-        .from(invoices)
-        .where(
-          and(
-            inArray(invoices.companyId, clientIds),
-            or(eq(invoices.status, "sent"), eq(invoices.status, "partial")),
-            lt(invoices.dueDate, overdueCutoff)
-          )
-        )
-        .groupBy(invoices.companyId)) as InvRow[];
+      // Overdue invoices: the settlement rule (paid, credited and voided invoices are not open;
+      // a missing due date is invoice date + 30), shared with the firm A/R screens.
+      const receivables = await firmReceivablesAed(clientIds);
+      const overdueInvoices: InvRow[] = [...receivables.values()]
+        .filter((r) => r.overdueCount > 0)
+        .map((r) => ({ companyId: r.companyId, cnt: r.overdueCount }));
 
       const overdueVat: VatRow[] = (await db
         .select({
@@ -381,9 +459,12 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           companyName: companies.name,
         })
         .from(firmLeads)
-        .leftJoin(users, eq(users.id, firmLeads.userId))
+        .leftJoin(
+          users,
+          and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
+        )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
-        .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
+        .where(leadAccessible(firmContextOf(res)))
         .orderBy(desc(firmLeads.updatedAt));
 
       type LeadRow = (typeof leads)[0];
@@ -452,9 +533,12 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           companyName: companies.name,
         })
         .from(firmLeads)
-        .leftJoin(users, eq(users.id, firmLeads.userId))
+        .leftJoin(
+          users,
+          and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
+        )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
-        .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
+        .where(leadAccessible(firmContextOf(res)))
         .orderBy(desc(firmLeads.updatedAt));
 
       res.json(leads);
@@ -465,29 +549,33 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
   router.post(
     "/firm/pipeline/leads",
     requireFirmPermission("firm.leads.manage"),
+    strictBody(createLeadSchema, { allowServerOwned: ["companyId"] }),
     asyncHandler(async (req: Request, res: Response) => {
-      const parsed = createLeadSchema.safeParse(req.body);
-      if (!parsed.success) {
-        return res.status(400).json({ message: "Validation error", errors: parsed.error.issues });
+      const body = parsedBody<z.output<typeof createLeadSchema>>(req);
+
+      if (body.companyId && !(await canAccessFirmClient(firmContextOf(res), body.companyId))) {
+        return res.status(404).json({ message: "Client not found", code: "CLIENT_NOT_FOUND" });
       }
 
-      if (
-        parsed.data.companyId &&
-        !(await canAccessFirmClient(firmContextOf(res), parsed.data.companyId))
-      ) {
-        return res.status(404).json({ message: "Client not found", code: "CLIENT_NOT_FOUND" });
+      const [visibleUser] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.id, body.userId), leadUserVisibleToFirm(firmContextOf(res))))
+        .limit(1);
+      if (!visibleUser) {
+        return res.status(404).json({ message: "User not found", code: "USER_NOT_FOUND" });
       }
 
       const [lead] = await db
         .insert(firmLeads)
         .values({
           firmId: firmContextOf(res).firmId,
-          userId: parsed.data.userId,
-          companyId: parsed.data.companyId ?? null,
-          stage: parsed.data.stage,
-          source: parsed.data.source,
-          notes: parsed.data.notes ?? null,
-          score: parsed.data.score,
+          userId: body.userId,
+          companyId: body.companyId ?? null,
+          stage: body.stage,
+          source: body.source,
+          notes: body.notes ?? null,
+          score: body.score,
         })
         .returning();
 
@@ -499,36 +587,31 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
   router.put(
     "/firm/pipeline/leads/:id",
     requireFirmPermission("firm.leads.manage"),
+    strictBody(updateLeadSchema, { allowServerOwned: ["companyId"] }),
     asyncHandler(async (req: Request, res: Response) => {
       const { id } = req.params;
       if (!z.string().guid().safeParse(id).success) {
         return res.status(400).json({ message: "Invalid lead id", code: "INVALID_ID" });
       }
-      const parsed = updateLeadSchema.safeParse(req.body);
-      if (!parsed.success) {
-        return res.status(400).json({ message: "Validation error", errors: parsed.error.issues });
-      }
+      const body = parsedBody<z.output<typeof updateLeadSchema>>(req);
 
-      if (
-        parsed.data.companyId &&
-        !(await canAccessFirmClient(firmContextOf(res), parsed.data.companyId))
-      ) {
+      if (body.companyId && !(await canAccessFirmClient(firmContextOf(res), body.companyId))) {
         return res.status(404).json({ message: "Client not found", code: "CLIENT_NOT_FOUND" });
       }
 
       const updateData: Record<string, unknown> = {
-        ...parsed.data,
+        ...body,
         updatedAt: new Date(),
       };
 
-      if (parsed.data.stage === "converted") {
+      if (body.stage === "converted") {
         updateData.convertedAt = new Date();
       }
 
       const [updated] = await db
         .update(firmLeads)
         .set(updateData as Partial<typeof firmLeads.$inferInsert>)
-        .where(and(eq(firmLeads.id, id), eq(firmLeads.firmId, firmContextOf(res).firmId)))
+        .where(and(eq(firmLeads.id, id), leadAccessible(firmContextOf(res))))
         .returning();
 
       if (!updated) return res.status(404).json({ message: "Lead not found" });
@@ -547,7 +630,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       }
       const [deleted] = await db
         .delete(firmLeads)
-        .where(and(eq(firmLeads.id, id), eq(firmLeads.firmId, firmContextOf(res).firmId)))
+        .where(and(eq(firmLeads.id, id), leadAccessible(firmContextOf(res))))
         .returning({ id: firmLeads.id });
 
       if (!deleted) return res.status(404).json({ message: "Lead not found" });
@@ -573,10 +656,14 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           name: users.name,
           lastLogin: users.lastLoginAt,
           createdAt: users.createdAt,
-          companyCount: count(companyUsers.companyId),
+          companyCount: count(companies.id),
         })
         .from(users)
-        .leftJoin(companyUsers, eq(companyUsers.userId, users.id))
+        .innerJoin(companyUsers, eq(companyUsers.userId, users.id))
+        .innerJoin(
+          companies,
+          and(eq(companies.id, companyUsers.companyId), unlinkedCustomerCondition())
+        )
         .where(
           and(
             eq(users.userType, "customer"),
@@ -585,7 +672,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           )
         )
         .groupBy(users.id, users.email, users.name, users.lastLoginAt, users.createdAt)
-        .having(sql`count(${companyUsers.companyId}) >= 1`);
+        .having(sql`count(${companies.id}) >= 1`);
 
       type ProspectRow = (typeof prospects)[0];
 
@@ -594,7 +681,8 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           const companyRows = await db
             .select({ id: companyUsers.companyId })
             .from(companyUsers)
-            .where(eq(companyUsers.userId, p.userId));
+            .innerJoin(companies, eq(companies.id, companyUsers.companyId))
+            .where(and(eq(companyUsers.userId, p.userId), unlinkedCustomerCondition()));
           const companyIds = companyRows.map((r: { id: string }) => r.id);
 
           let transactionCount = 0;

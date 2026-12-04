@@ -20,7 +20,7 @@ import { createLogger } from "../../config/logger";
 import { formatProviderFailures, summarizeOcrProviderError } from "../ocr-provider-clients";
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "./data-blocks";
 import { resolveOcrModel } from "./model-router";
-import { createRedactor, isRedactionEnabled } from "./redact";
+import { createRedactor, isRedactionEnabled, namesPresentInMessages, restoreDeep } from "./redact";
 import {
   ANTHROPIC_RECEIPT_TOOL,
   VALID_RECEIPT_CATEGORIES,
@@ -31,7 +31,12 @@ import {
   sanityCheckReceipt,
   type ReceiptExtraction,
 } from "./structured-output";
-import { assertAiQuota, recordAiUsage, type AiContext } from "./usage-meter";
+import {
+  AiRedactionUnavailableError,
+  assertAiQuota,
+  recordAiUsage,
+  type AiContext,
+} from "./usage-meter";
 import { errorCode, errorMessage, errorStatus } from "../../errors";
 
 const log = createLogger("receipt-extraction");
@@ -240,7 +245,21 @@ export async function extractReceipt(args: {
   let input = args.input;
   let redactor: ReturnType<typeof createRedactor> | null = null;
   if (input.kind === "text" && isRedactionEnabled(args.env)) {
-    redactor = createRedactor({ names: ctx.redactNames });
+    // T-418: the company's customer/vendor names (ctx.resolveRedactNames, scoped by companyId),
+    // kept only when they occur in this text. A lookup failure refuses the call before any
+    // provider is contacted.
+    let names = ctx.redactNames ?? [];
+    if (ctx.resolveRedactNames) {
+      try {
+        const loaded = await ctx.resolveRedactNames(ctx.companyId ?? null);
+        names = namesPresentInMessages([...names, ...loaded], [{ content: input.text }]);
+      } catch (err) {
+        if (errorCode(err) === "COMPANY_REQUIRED") throw err;
+        log.warn({ err: errorMessage(err) }, "AI redaction name lookup failed");
+        throw new AiRedactionUnavailableError();
+      }
+    }
+    redactor = createRedactor({ names });
     input = { ...input, kind: "text", text: redactor.redact(input.text) };
   }
 
@@ -256,13 +275,14 @@ export async function extractReceipt(args: {
       schema: receiptExtractionSchema,
       call: (feedback) => {
         signal?.throwIfAborted();
-        return call(feedback);
+        // Feedback is built from restored values: re-mask it so no real value reaches the provider.
+        return call(feedback && redactor ? redactor.redact(feedback) : feedback);
       },
-      sanity: (d) => sanityCheckReceipt(d, { today: args.today }),
+      // Check the real (restored) values, not the placeholders the model saw.
+      sanity: (d) =>
+        sanityCheckReceipt(redactor ? restoreDeep(d, redactor) : d, { today: args.today }),
     });
-    const data = redactor
-      ? ({ ...result.data, merchant: redactor.restore(result.data.merchant) } as ReceiptExtraction)
-      : result.data;
+    const data = redactor ? restoreDeep(result.data, redactor) : result.data;
     // A correction retry that turns an unprinted/zero VAT into a positive figure has computed it,
     // not read it: force review (VAT_DERIVED) so it can never auto-post an input-VAT claim.
     const issues = [...result.issues];

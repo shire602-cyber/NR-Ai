@@ -165,6 +165,62 @@ describe("W4-A compliance calendar (R08-03, R08-21)", () => {
   });
 });
 
+describe("T-407 compliance calendar follows the shared VAT-registration rule", () => {
+  async function vatRows(t: Tenant) {
+    restore = freezeTime("2026-06-01T08:00:00Z");
+    const gen = await t.as.post(`/api/companies/${t.company.id}/compliance-calendar/generate`, {
+      year: 2026,
+    });
+    expect(gen.status, gen.text).toBe(200);
+    const list = await t.as.get(
+      `/api/companies/${t.company.id}/compliance-calendar?from=2026-01-01&to=2026-12-31&generate=false`
+    );
+    expect(list.status, list.text).toBe(200);
+    return (list.body as Array<Record<string, string>>).filter(
+      (r) => r.obligationType === "vat_return"
+    );
+  }
+
+  it("[T-407] a Non-registered company with a stored TRN and frequency gets no VAT returns", async () => {
+    const t = await h.createTenant({
+      name: "CalNonReg",
+      companyColumns: { ...quarterly, tax_registration_type: "Non-registered" },
+    });
+    expect(await vatRows(t)).toHaveLength(0);
+    const o = await t.as.get(`/api/companies/${t.company.id}/compliance/overview`);
+    expect(o.status, o.text).toBe(200);
+    const vatCheck = (o.body.auditReadiness.checks as Array<{ key: string; status: string }>).find(
+      (c) => c.key === "vat_returns"
+    );
+    expect(vatCheck?.status).toBe("not_applicable");
+  });
+
+  it("[T-407] a Non-registered company keeps an already filed return and gets nothing overdue", async () => {
+    const t = await h.createTenant({
+      name: "CalNonRegFiled",
+      companyColumns: { ...quarterly, tax_registration_type: "Non-registered" },
+    });
+    await h.sql(
+      `INSERT INTO vat_returns
+        (company_id, period_start, period_end, due_date, status, fta_reference_number, created_by)
+       VALUES ($1, '2026-01-01', '2026-03-31 23:59:59.999', '2026-04-28', 'filed', 'ET-T407', $2)`,
+      [t.company.id, t.user.id]
+    );
+    const rows = await vatRows(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ periodEnd: "2026-03-31", status: "completed" });
+    expect(rows.some((r) => r.status === "overdue")).toBe(false);
+  });
+
+  it("[T-407] a Standard-registered control still lists its VAT returns", async () => {
+    const t = await h.createTenant({
+      name: "CalStdReg",
+      companyColumns: { ...quarterly, tax_registration_type: "Standard" },
+    });
+    expect(await vatRows(t)).toHaveLength(4);
+  });
+});
+
 describe("W4-A compliance calendar endpoints (R15-10, R13-34)", () => {
   it("[R15-10] reads are company-scoped; only owner/accountant (or firm) write; firm links hidden", async () => {
     const t = await h.createTenant({ name: "CalAcl" });

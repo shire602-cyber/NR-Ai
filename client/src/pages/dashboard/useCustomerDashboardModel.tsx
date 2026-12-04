@@ -1,8 +1,14 @@
 import { useMemo, useState } from "react";
+import {
+  deliveryNeedsCompanyMessage,
+  deliveryTitleOrFallback,
+  retryRequeuedFromDashboardMessage,
+} from "@/lib/deliveryCopy";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { type ReportLaunchDeliveryPreview } from "@/components/reports/ReportLaunchPicker";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useCatalogText } from "@/lib/reportCatalogText";
+import { buildPackQueuedToast } from "./packQueuedToast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useToast } from "@/hooks/use-toast";
 import {
@@ -710,7 +716,7 @@ export function useCustomerDashboardModel() {
       subscriptionId: string;
       acknowledgeHandoffGaps?: boolean;
     }) => {
-      if (!selectedCompanyId) throw new Error("Select a company before queuing delivery.");
+      if (!selectedCompanyId) throw new Error(deliveryNeedsCompanyMessage("queue"));
       return apiRequest(
         "POST",
         `/api/companies/${selectedCompanyId}/report-delivery/subscriptions/${subscriptionId}/queue`,
@@ -719,16 +725,7 @@ export function useCustomerDashboardModel() {
     },
     onSuccess: (result: any) => {
       dashboardReportDeliveryRunsQuery.refetch();
-      const subscriptionTitle = result?.subscription?.title ?? "Report delivery";
-      const nextRunLabel = result?.subscription?.nextRunLabel;
-      toast({
-        title: ct.cx("Report pack queued"),
-        description: ct.cx(
-          nextRunLabel
-            ? `${subscriptionTitle} queued for ${nextRunLabel}.`
-            : `${subscriptionTitle} queued from Dashboard.`
-        ),
-      });
+      toast(buildPackQueuedToast(t as Record<string, string>, ct.cx, result));
     },
     onError: (error: any) => {
       toast({
@@ -741,7 +738,7 @@ export function useCustomerDashboardModel() {
 
   const retryDashboardReportDeliveryRun = useMutation({
     mutationFn: (runId: string) => {
-      if (!selectedCompanyId) throw new Error("Select a company before retrying delivery.");
+      if (!selectedCompanyId) throw new Error(deliveryNeedsCompanyMessage("retry"));
       return apiRequest(
         "POST",
         `/api/companies/${selectedCompanyId}/report-delivery/runs/${runId}/retry`
@@ -749,10 +746,10 @@ export function useCustomerDashboardModel() {
     },
     onSuccess: (result: any) => {
       dashboardReportDeliveryRunsQuery.refetch();
-      const subscriptionTitle = result?.subscription?.title ?? "Report delivery";
+      const subscriptionTitle = deliveryTitleOrFallback(result?.subscription?.title);
       toast({
         title: ct.cx("Report delivery retry queued"),
-        description: ct.cx(`${subscriptionTitle} was requeued from Dashboard.`),
+        description: retryRequeuedFromDashboardMessage(subscriptionTitle),
       });
     },
     onError: (error: any) => {

@@ -95,11 +95,6 @@ const ALLOWED: Record<string, Allowance> = {
       "Splits one debit note's own line VAT into recoverable and non-recoverable shares; a document split, not a return.",
     hits: [/^aggregate: /],
   },
-  "server/services/firm-value-ops.service.ts": {
-    reason:
-      "Evidence-pack counts and gross spend (output/input VAT 'represented'); the payable it shows is the stored vat_returns.payableTax.",
-    hits: [/^aggregate: /],
-  },
   "server/services/evidence-center.service.ts": {
     reason:
       "T-083: only the gross purchase-evidence spend (receipt amount + VAT) is an allowed aggregate. Net VAT payable and refund exposure come from computeVat201 (Box 14, fils) and are null when the engine cannot compute the period. The refund line is max(0, -Box 14), read from the engine figure.",
@@ -145,6 +140,13 @@ const ALLOWED: Record<string, Allowance> = {
     reason:
       "Totals row of the workpaper export over approved rows, the same rows that feed the engine; not the Box 14 figure.",
     hits: [/^aggregate: /],
+  },
+  "server/services/anomaly-detection.service.ts": {
+    reason:
+      "T-273: per-document header-vs-lines consistency check for anomaly alerts (one invoice or bill's line VAT against its header VAT); not a VAT 201 or payable figure.",
+    hits: [
+      /^aggregate: SUM\(CASE WHEN COALESCE\(bl\.reverse_charge, false\) THEN 0 ELSE bl\.vat_amount/,
+    ],
   },
   "server/services/firm-vat-workspace.service.ts": {
     reason: "reconciliation sum shown beside the engine figure",

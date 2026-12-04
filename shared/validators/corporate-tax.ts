@@ -243,7 +243,7 @@ export type DeferredTaxBody = z.output<typeof deferredTaxSchema>;
 
 export const deferredTaxReverseSchema = z.object({ reason: zText(1000, { min: 3 }) }).strict();
 
-/** A4 (M13): a corporate-tax return filed outside Muhasib (before go-live). */
+/** A4 (M13): a corporate-tax return filed outside Ticked (before go-live). */
 export const ctExternalReturnSchema = z
   .object({
     taxPeriodStart: zDateIn({ min: "2023-01-01", maxDaysAhead: 0 }),

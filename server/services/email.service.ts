@@ -69,6 +69,8 @@ export interface SendEmailResult {
   /** Outbox row id. */
   id?: string;
   status: EmailOutboxStatus | "not_queued";
+  /** True when an existing outbox row was returned for the idempotency key (nothing was created). */
+  duplicate?: boolean;
   provider?: string;
   error?: string;
 }
@@ -88,6 +90,8 @@ export interface SendEmailOptions {
   sensitive?: boolean;
   /** Default true: make the first delivery attempt before returning. */
   deliverNow?: boolean;
+  /** Enqueue inside the caller's transaction (pair with deliverNow: false; deliver after commit). */
+  executor?: Parameters<typeof enqueueEmail>[1];
 }
 
 export class EmailNotSentError extends Error {
@@ -121,7 +125,7 @@ function wrapPlainTextInHtml(body: string, fromName?: string): string {
     {
       heading: { en: "", ar: "" },
       paragraphs: { en: [escapeHtml(body).replace(/\n/g, "<br>")], ar: [] },
-      brandName: fromName || "Muhasib.ai",
+      brandName: fromName || "Ticked",
       footer: undefined,
     },
     "en"
@@ -146,6 +150,7 @@ function fromOutbox(r: OutboxResult): SendEmailResult {
     queued: true,
     id: r.id,
     status: r.status,
+    ...(r.duplicate ? { duplicate: true } : {}),
     ...(r.provider ? { provider: r.provider } : {}),
     ...(r.error ? { error: r.error } : {}),
   };
@@ -166,22 +171,25 @@ export async function sendEmail(
   const html = options?.html ?? wrapPlainTextInHtml(body, options?.fromName);
   let queued: OutboxResult;
   try {
-    queued = await enqueueEmail({
-      to,
-      subject,
-      html,
-      text: body,
-      fromName: options?.fromName ?? null,
-      companyId: options?.companyId ?? null,
-      category: options?.category ?? "generic",
-      relatedEntityType: options?.relatedEntityType ?? null,
-      relatedEntityId: options?.relatedEntityId ?? null,
-      attachments: options?.attachments ?? [],
-      idempotencyKey: options?.idempotencyKey ?? null,
-      replyTo: options?.replyTo ?? null,
-      cc: options?.cc ?? null,
-      sensitive: options?.sensitive === true,
-    });
+    queued = await enqueueEmail(
+      {
+        to,
+        subject,
+        html,
+        text: body,
+        fromName: options?.fromName ?? null,
+        companyId: options?.companyId ?? null,
+        category: options?.category ?? "generic",
+        relatedEntityType: options?.relatedEntityType ?? null,
+        relatedEntityId: options?.relatedEntityId ?? null,
+        attachments: options?.attachments ?? [],
+        idempotencyKey: options?.idempotencyKey ?? null,
+        replyTo: options?.replyTo ?? null,
+        cc: options?.cc ?? null,
+        sensitive: options?.sensitive === true,
+      },
+      options?.executor
+    );
   } catch (err) {
     const error = options?.sensitive ? "Could not store sensitive email" : (err as Error)?.message;
     logger.error({ err: error }, "Could not enqueue email");
@@ -320,8 +328,8 @@ export async function sendWelcomeEmail(
 ): Promise<SendEmailResult> {
   const html = renderBilingualEmail(
     {
-      brandName: "Welcome to Muhasib.ai",
-      footer: "Muhasib.ai — Smart Accounting for UAE Businesses",
+      brandName: "Welcome to Ticked",
+      footer: "Ticked — Smart Accounting for UAE Businesses",
       heading: { en: `Dear ${name},`, ar: `عزيزنا ${name}،` },
       paragraphs: {
         en: [
@@ -337,7 +345,7 @@ export async function sendWelcomeEmail(
     },
     "bilingual"
   );
-  return sendOrThrow(to, "Welcome to Muhasib.ai", "Welcome to Muhasib.ai", {
+  return sendOrThrow(to, "Welcome to Ticked", "Welcome to Ticked", {
     html,
     category: "welcome",
   });

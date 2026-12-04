@@ -4,7 +4,7 @@
 // WHY THIS EXISTS
 // ---------------
 // Under Ministerial Decision 64/2025 only an accredited provider may transmit
-// UAE e-invoices. Muhasib cannot accredit directly, so the route to market is
+// UAE e-invoices. Ticked cannot accredit directly, so the route to market is
 // an agreement with an accredited ASP. Every ASP exposes the same four verbs
 // (submit, status, inbox, cancel) with different paths, auth and field names.
 // This adapter takes those differences from a mapping file instead of code.

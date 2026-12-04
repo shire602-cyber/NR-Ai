@@ -5,6 +5,7 @@ import {
   buildReportDeliveryHandoffReview,
   buildReportDeliveryNotificationForPlan,
   buildReportDeliveryRunInput,
+  cadenceWindowIsDue,
   estimateReportDeliveryNextRun,
   getReportDeliveryPlans,
   type ReportDeliveryHandoffReview,
@@ -110,33 +111,6 @@ function addCompanyScanResult(
   result.skippedHandoff += companyResult.skippedHandoff;
   result.skippedNoActor += companyResult.skippedNoActor;
   result.errors += companyResult.errors;
-}
-
-function isUtcWeekday(date: Date): boolean {
-  const day = date.getUTCDay();
-  return day >= 1 && day <= 5;
-}
-
-function isUtcMonthEnd(date: Date): boolean {
-  const tomorrow = new Date(date);
-  tomorrow.setUTCDate(date.getUTCDate() + 1);
-  return tomorrow.getUTCDate() === 1;
-}
-
-function cadenceWindowIsDue(cadence: string, now: Date): boolean {
-  const normalized = cadence.toLowerCase();
-  const hour = now.getUTCHours();
-
-  if (normalized.includes("weekday")) return isUtcWeekday(now) && hour >= 8;
-  if (normalized.includes("monday")) return now.getUTCDay() === 1 && hour >= 8;
-  if (normalized.includes("daily")) return isUtcWeekday(now) && hour >= 8;
-  if (normalized.includes("month-end")) return isUtcMonthEnd(now) && hour >= 17;
-  if (normalized.includes("monthly")) return now.getUTCDate() === 1 && hour >= 8;
-  if (normalized.includes("tax") || normalized.includes("deadline")) {
-    return now.getUTCDate() === 15 && hour >= 8;
-  }
-
-  return false;
 }
 
 export function getReportDeliveryScheduleDecision(

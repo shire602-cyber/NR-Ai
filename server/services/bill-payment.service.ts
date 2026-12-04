@@ -25,6 +25,7 @@ import { db, pool } from "../db";
 import { assertRefsOwned } from "../tenancy";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
 import { DomainError } from "../errors";
+import { partiesMatch } from "./credit-party";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
 import { ACCOUNT_CODES } from "../constants";
@@ -51,6 +52,7 @@ import { documentCurrency, isForeignCurrency, loadBaseCurrency } from "../ledger
 import {
   BILL_PAYMENT_JE_SOURCE,
   PAYABLE_BILL_STATES,
+  POSTED_BILL_STATES,
   VENDOR_ADVANCES_CODE,
   billMachine,
   billReference,
@@ -93,6 +95,7 @@ import type {
   RecurringBillCreateInput,
 } from "../../shared/validators/bills";
 import type { Account } from "../../shared/schema";
+import { advanceRunDate } from "../../shared/recurrence-date";
 
 const log = createLogger("bill-payment");
 
@@ -359,6 +362,7 @@ async function prepareBill(
     input[k] !== undefined ? input[k] : fallback;
 
   // Vendor master link (R04-16).
+  let resolvedVendor: Awaited<ReturnType<typeof resolveVendor>> = null;
   if (
     input.vendor_id !== undefined ||
     input.vendor_name !== undefined ||
@@ -373,12 +377,19 @@ async function prepareBill(
       },
       tx
     );
+    resolvedVendor = v;
+    // T-351: a TRN with no matching vendor and no name would leave a party-less bill.
+    if (v && !v.vendorId && !v.vendorName)
+      throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
     if (v) {
       header.vendor_id = v.vendorId;
       header.vendor_name = v.vendorName;
       header.vendor_trn = v.vendorTrn;
     }
   }
+  // T-351: a new bill needs a party, including when no vendor field was passed at all.
+  if (!existing && !resolvedVendor?.vendorId && !resolvedVendor?.vendorName)
+    throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
   const billDate =
     (get("bill_date", existing ? isoDateOf(existing.bill_date) : undefined) as string) ?? null;
   if (!billDate) throw new DomainError("BILL_DATE_REQUIRED", 400);
@@ -1249,6 +1260,11 @@ export async function voidBillPayment(args: {
   req?: Request;
   /** Run inside the caller's ledger transaction (bank unmatch / compensation). */
   tx?: LedgerTx;
+  /**
+   * T-437: only the bank-reconciliation unmatch / compensation seam sets this; every other caller
+   * is refused (409 PAYMENT_BANK_MATCHED) while the payment is matched to a bank statement line.
+   */
+  allowBankMatched?: boolean;
 }): Promise<{ billStatus: BillState; amountPaid: number }> {
   // F2: the audit row is written inside the transaction (savepoint), so a caller's
   // rollback (bank unmatch / compensation, in any transaction) leaves no audit of a void
@@ -1264,6 +1280,41 @@ export async function voidBillPayment(args: {
     if (!p) throw new DomainError("PAYMENT_NOT_FOUND", 404);
     if (p.kind === "reversal") throw new DomainError("PAYMENT_IS_REVERSAL", 409);
     if (p.status !== "active") throw new DomainError("PAYMENT_ALREADY_VOIDED", 409);
+    if (!args.allowBankMatched) {
+      // T-437: a payment matched to a bank line is released only by unmatching that line, else the
+      // reconciled line is stranded on a voided payment and the later unmatch fails with 409.
+      const claims = await txRows<{ id: string }>(
+        tx,
+        `SELECT m.id FROM bank_transaction_matches m
+          WHERE m.company_id = $1 AND m.status IN ('active', 'pending')
+            AND (m.payment_id = $2
+                 OR m.journal_entry_id IN (
+                      SELECT je.id FROM journal_entries je
+                       WHERE je.company_id = $1 AND je.source = $3 AND je.source_id = $2))
+          LIMIT 1`,
+        [args.companyId, args.paymentId, BILL_PAYMENT_JE_SOURCE]
+      );
+      if (claims.length > 0) {
+        throw new DomainError(
+          "PAYMENT_BANK_MATCHED",
+          409,
+          undefined,
+          "This payment is matched to a bank statement line. Unmatch the line first."
+        );
+      }
+    }
+    // Lock order on every path: bill -> bill_payments row -> source document (prepayment / debit
+    // note) -> journal-number advisory lock (taken inside reverseBySource / postJournal). The
+    // apply paths lock bill -> source doc -> postJournal, so the source doc must be locked before
+    // the ledger call here or two bills sharing one prepayment can deadlock.
+    if ((p.kind === "prepayment" || p.kind === "vendor_credit") && p.source_document_id) {
+      await txRows(
+        tx,
+        `SELECT id FROM ${p.kind === "prepayment" ? "vendor_prepayments" : "vendor_debit_notes"}
+          WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+        [p.source_document_id, args.companyId]
+      );
+    }
     const reversed = await reverseBySource(
       args.companyId,
       p.kind === "vendor_credit" ? "bill_credit_fx" : BILL_PAYMENT_JE_SOURCE,
@@ -1354,7 +1405,7 @@ export async function createPrepayment(args: {
     vendor_name: input.vendor_name ?? null,
   });
   if (!vendor?.vendorName)
-    throw new DomainError("VENDOR_REQUIRED", 400, undefined, "Vendor is required");
+    throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
   const companyBase = await loadBaseCurrency(companyId);
   const currency = documentCurrency(input.currency, companyBase);
   const foreign = isForeignCurrency(currency, companyBase);
@@ -1448,6 +1499,9 @@ export async function applyPrepayment(args: {
   const advances = await ensureAccountByCode(companyId, VENDOR_ADVANCES_CODE);
   const date = input.date ?? todayDubai();
   return withLedgerTx(async (tx) => {
+    // T-350: lock the bill first, then the prepayment: the same order voidBillPayment uses
+    // (bill, then payment/credit), so a concurrent apply and void cannot deadlock.
+    const bill = await lockBill(tx, input.bill_id, companyId);
     const preRows = await txRows<Record<string, string>>(
       tx,
       `SELECT * FROM vendor_prepayments WHERE id = $1 AND company_id = $2 FOR UPDATE`,
@@ -1455,7 +1509,6 @@ export async function applyPrepayment(args: {
     );
     const pre = preRows[0];
     if (!pre) throw new DomainError("PREPAYMENT_NOT_FOUND", 404);
-    const bill = await lockBill(tx, input.bill_id, companyId);
     if (!PAYABLE_BILL_STATES.includes(String(bill.status) as BillState)) {
       throw new DomainError("BILL_NOT_PAYABLE", 409, { status: bill.status });
     }
@@ -1466,6 +1519,20 @@ export async function applyPrepayment(args: {
         409,
         undefined,
         "Prepayment and bill currencies differ"
+      );
+    }
+    // T-341: a prepayment settles only the same vendor's bill (checked before any write).
+    if (
+      !partiesMatch(
+        { id: pre.vendor_id, name: pre.vendor_name },
+        { id: bill.vendor_id, name: bill.vendor_name }
+      )
+    ) {
+      throw new DomainError(
+        "CREDIT_PARTY_MISMATCH",
+        409,
+        undefined,
+        "This prepayment belongs to a different vendor than the bill."
       );
     }
     const available = filsOf(pre.amount) - filsOf(pre.amount_applied);
@@ -1573,6 +1640,7 @@ export async function createDebitNote(args: {
   let vendorName = input.vendor_name ?? null;
   let vendorId = input.vendor_id ?? null;
   let billVat: DebitNoteBillVat | null = null;
+  let billCurrencyRaw: string | null = null;
   if (input.bill_id) {
     const b = await ledgerQueryable(readTx).query(
       `SELECT vendor_id, vendor_name, currency, exchange_rate, vat_amount,
@@ -1594,6 +1662,7 @@ export async function createDebitNote(args: {
     if (!b.rows[0]) throw new DomainError("BILL_NOT_FOUND", 404);
     vendorName = vendorName ?? b.rows[0].vendor_name;
     vendorId = vendorId ?? b.rows[0].vendor_id;
+    billCurrencyRaw = b.rows[0].currency ?? null;
     // A1 (C2): the note follows the bill's VAT treatment (blocked / partial / reverse charge).
     const br = b.rows[0];
     if (
@@ -1636,9 +1705,21 @@ export async function createDebitNote(args: {
     readTx
   );
   if (!vendor?.vendorName)
-    throw new DomainError("VENDOR_REQUIRED", 400, undefined, "Vendor is required");
+    throw new DomainError("VENDOR_REQUIRED", 422, undefined, "Vendor is required");
   const companyBase = await loadBaseCurrency(companyId, readTx);
-  const currency = documentCurrency(input.currency, companyBase);
+  // T-452: a linked note is in its bill's currency. An omitted currency defaults to the bill's
+  // (before the FX rate and VAT plan are computed); a different explicit one is refused, so the
+  // cap below always compares like with like.
+  const billCurrency = input.bill_id ? documentCurrency(billCurrencyRaw, companyBase) : null;
+  const currency = documentCurrency(input.currency, billCurrency ?? companyBase);
+  if (billCurrency && currency !== billCurrency) {
+    throw new DomainError(
+      "CURRENCY_MISMATCH",
+      409,
+      undefined,
+      "Debit note and bill currencies differ"
+    );
+  }
   const foreign = isForeignCurrency(currency, companyBase);
   const rate = await resolveDocRate(
     companyId,
@@ -1698,6 +1779,33 @@ export async function createDebitNote(args: {
     { product: input.lines.map((l) => l.product_id ?? null) }
   );
   return withLedgerTx(async (tx) => {
+    if (input.bill_id) {
+      // T-452: bill row first (bills before invoices, same order as applyDebitNote / voidBillPayment),
+      // then the cap check under that lock so two concurrent notes cannot both pass it.
+      const lockedBill = await lockBill(tx, input.bill_id, companyId);
+      // Only a posted bill (A/P actually booked) can be credited; draft, pending, rejected, void,
+      // cancelled and NULL-status rows are refused.
+      if (!POSTED_BILL_STATES.includes(String(lockedBill.status) as BillState)) {
+        throw new DomainError("DEBIT_NOTE_BILL_NOT_POSTED", 409, { status: lockedBill.status });
+      }
+      // The cap is vendor_bills.total_amount, which is the A/P actually posted (net of any
+      // withholding), so a full return of a bill with withholding is capped at that posted A/P.
+      // Intended. Note and bill share a currency (checked above), so no currency filter is needed.
+      const used = await txRows<{ fils: string }>(
+        tx,
+        `SELECT COALESCE(SUM(ROUND(total_amount * 100)), 0)::bigint AS fils
+           FROM vendor_debit_notes
+          WHERE bill_id = $1 AND company_id = $2 AND status <> 'void'`,
+        [lockedBill.id, companyId]
+      );
+      const usedFils = Number(used[0]?.fils ?? 0);
+      const billTotalFils = filsOf(lockedBill.total_amount);
+      if (usedFils + total > billTotalFils) {
+        throw new DomainError("DEBIT_NOTE_EXCEEDS_BILL", 409, {
+          remaining: fromFils(Math.max(0, billTotalFils - usedFils)),
+        });
+      }
+    }
     const number =
       input.debit_note_number ??
       `DN-${String(await nextDocNumber(tx, companyId, "debit_note")).padStart(4, "0")}`;
@@ -1964,6 +2072,8 @@ export async function applyDebitNote(args: {
   const ap = await requireApAccount(companyId);
   const date = input.date ?? todayDubai();
   return withLedgerTx(async (tx) => {
+    // T-350: bill first, then the debit note (same order as voidBillPayment).
+    const bill = await lockBill(tx, input.bill_id, companyId);
     const noteRows = await txRows<Record<string, string>>(
       tx,
       `SELECT * FROM vendor_debit_notes WHERE id = $1 AND company_id = $2 FOR UPDATE`,
@@ -1972,7 +2082,6 @@ export async function applyDebitNote(args: {
     const note = noteRows[0];
     if (!note) throw new DomainError("DEBIT_NOTE_NOT_FOUND", 404);
     if (note.status === "void") throw new DomainError("DEBIT_NOTE_VOID", 409);
-    const bill = await lockBill(tx, input.bill_id, companyId);
     if (!PAYABLE_BILL_STATES.includes(String(bill.status) as BillState)) {
       throw new DomainError("BILL_NOT_PAYABLE", 409, { status: bill.status });
     }
@@ -1983,6 +2092,20 @@ export async function applyDebitNote(args: {
         409,
         undefined,
         "Debit note and bill currencies differ"
+      );
+    }
+    // T-328: a debit note settles only the same vendor's bill (checked before any write).
+    if (
+      !partiesMatch(
+        { id: note.vendor_id, name: note.vendor_name },
+        { id: bill.vendor_id, name: bill.vendor_name }
+      )
+    ) {
+      throw new DomainError(
+        "CREDIT_PARTY_MISMATCH",
+        409,
+        undefined,
+        "This debit note belongs to a different vendor than the bill."
       );
     }
     const available = filsOf(note.total_amount) - filsOf(note.amount_applied);
@@ -2179,13 +2302,21 @@ export async function prepareDraftFromInbound(companyId: string, actorId: string
   );
 }
 
-function advance(dateIso: string, frequency: string): string {
+/** Whole days from one ISO date to another (UTC calendar days, so no DST drift). */
+function daysBetween(fromIso: string, toIso: string): number {
+  return Math.round(
+    (Date.parse(`${toIso}T00:00:00.000Z`) - Date.parse(`${fromIso}T00:00:00.000Z`)) / 86_400_000
+  );
+}
+
+function addDays(dateIso: string, days: number): string {
   const d = new Date(`${dateIso}T00:00:00.000Z`);
-  if (frequency === "weekly") d.setUTCDate(d.getUTCDate() + 7);
-  else if (frequency === "quarterly") d.setUTCMonth(d.getUTCMonth() + 3);
-  else if (frequency === "yearly") d.setUTCFullYear(d.getUTCFullYear() + 1);
-  else d.setUTCMonth(d.getUTCMonth() + 1);
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+function advance(dateIso: string, frequency: string): string {
+  return advanceRunDate(dateIso, frequency) ?? (advanceRunDate(dateIso, "monthly") as string);
 }
 
 export async function createRecurringBill(
@@ -2201,13 +2332,29 @@ export async function createRecurringBill(
       accountId: l.account_id,
     }))
   );
+  // T-464: the template keeps an offset (due_in_days), not a fixed due date, so each occurrence
+  // gets its own due date. The template JSON holds it; there is no column.
+  const template: Record<string, unknown> = { ...input.template };
+  if (input.template.due_date && input.template.due_in_days === undefined) {
+    const offset = daysBetween(input.next_run_on, input.template.due_date);
+    if (offset < 0) {
+      throw new DomainError(
+        "RECURRING_BILL_DUE_BEFORE_START",
+        422,
+        undefined,
+        "The due date is before the first run date"
+      );
+    }
+    template.due_in_days = offset;
+  }
+  delete template.due_date;
   const r = await pool.query(
     `INSERT INTO recurring_bills (company_id, name, template, frequency, next_run_on, end_on, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
     [
       companyId,
       input.name,
-      JSON.stringify(input.template),
+      JSON.stringify(template),
       input.frequency,
       input.next_run_on,
       input.end_on ?? null,
@@ -2237,12 +2384,31 @@ export async function runRecurringBill(
   }
   const t = rec.template as Record<string, unknown> & { due_in_days?: number };
   const dueInDays = typeof t.due_in_days === "number" ? t.due_in_days : null;
-  const { due_in_days: _drop, ...template } = t;
+  // T-464: the stored rate is the day the template was saved; resolveDocRate fetches the rate for
+  // runOn (and the run fails and retries when a foreign currency has none).
+  const { due_in_days: _drop, exchange_rate: _staleRate, ...template } = t;
   let due: string | null = (template.due_date as string | null) ?? null;
+  let needsTerms = false;
   if (dueInDays !== null) {
-    const d = new Date(`${runOn}T00:00:00.000Z`);
-    d.setUTCDate(d.getUTCDate() + dueInDays);
-    due = d.toISOString().slice(0, 10);
+    due = addDays(runOn, dueInDays);
+  } else if (due) {
+    // Rows saved before T-464 hold a fixed due date. Keep its offset from the template's own
+    // bill date when it has one; a date before this occurrence falls back to vendor terms.
+    const billDate = typeof template.bill_date === "string" ? template.bill_date : null;
+    if (billDate && daysBetween(billDate, due) >= 0)
+      due = addDays(runOn, daysBetween(billDate, due));
+    else needsTerms = due < runOn;
+  }
+  if (needsTerms) {
+    let days: number | null = null;
+    if (typeof template.vendor_id === "string") {
+      const v = await pool.query(
+        `SELECT payment_terms_days FROM vendors WHERE id = $1 AND company_id = $2`,
+        [template.vendor_id, rec.company_id]
+      );
+      if (v.rows[0]) days = Number(v.rows[0].payment_terms_days);
+    }
+    due = days !== null && days >= 0 ? addDays(runOn, days) : runOn;
   }
   const alreadyClaimed = new Error("Recurring occurrence already claimed");
   try {
@@ -2271,13 +2437,16 @@ export async function runRecurringBill(
 
 export async function runDueRecurringBills(today = todayDubai()) {
   const due = await pool.query(
-    `SELECT id, company_id FROM recurring_bills WHERE is_active = true AND next_run_on <= $1::date ORDER BY next_run_on LIMIT 500`,
+    `SELECT id, company_id, name, frequency, next_run_on::date::text AS run_on_date FROM recurring_bills WHERE is_active = true AND next_run_on <= $1::date ORDER BY next_run_on LIMIT 500`,
     [today]
   );
   // WQ7: templates of companies that switched "Recurring bills" off in Automations are skipped.
   const automations = await import("../platform/company-automations");
   const off = await automations.companiesWithAutomationOff("recurringBills");
-  const runs = new Map<string, { created: number; failed: number; error: string | null }>();
+  const runs = new Map<
+    string,
+    { created: number; failed: number; error: string | null; skips: string[] }
+  >();
   let created = 0;
   for (const row of due.rows) {
     const companyId = String(row.company_id);
@@ -2286,7 +2455,7 @@ export async function runDueRecurringBills(today = todayDubai()) {
       off.add(companyId);
       continue;
     }
-    const run = runs.get(companyId) ?? { created: 0, failed: 0, error: null };
+    const run = runs.get(companyId) ?? { created: 0, failed: 0, error: null, skips: [] };
     runs.set(companyId, run);
     try {
       if (await runRecurringBill(row.id)) {
@@ -2294,18 +2463,46 @@ export async function runDueRecurringBills(today = todayDubai()) {
         run.created++;
       }
     } catch (err) {
+      const code = (err as { code?: string }).code;
+      if (code === "PERIOD_LOCKED" || code === "PERIOD_SOFT_LOCKED") {
+        // T-329: do not retry a locked date forever. Skip this occurrence, move on, and record it.
+        const advanced = await pool.query(
+          `UPDATE recurring_bills SET next_run_on = $2 WHERE id = $1 AND is_active AND next_run_on = $3::date`,
+          [row.id, advance(row.run_on_date, row.frequency), row.run_on_date]
+        );
+        // Only the runner that advanced the row reports and audits the skip (no double audit).
+        if (!advanced.rowCount) continue;
+        const msg = `Recurring bill "${row.name}" was not created for ${row.run_on_date}: that period is locked. The occurrence was skipped; enter it manually or reopen the period if it is still needed`;
+        run.skips.push(msg);
+        await recordAudit({
+          companyId,
+          action: "bill.recurring_occurrence_skipped",
+          entityType: "recurring_bill",
+          entityId: String(row.id),
+          extra: { name: row.name, skippedDate: row.run_on_date, lockCode: code },
+        });
+        run.failed++;
+        log.warn(
+          { recurringBillId: row.id, skipped: row.run_on_date, code },
+          "Recurring bill occurrence skipped: period locked"
+        );
+        continue;
+      }
       run.failed++;
       run.error = (err as Error).message;
       log.error({ recurringBillId: row.id, err: (err as Error).message }, "Recurring bill failed");
     }
   }
   for (const [companyId, run] of runs) {
+    // Skip notices and any other failure of the run are kept side by side (T-329).
+    // The retryable error goes first so it survives the 500-char cut of last_error.
+    const messages = [...(run.error ? [run.error] : []), ...run.skips];
     await automations.recordAutomationRun(
       "recurringBills",
       companyId,
       run.failed > 0 ? "failed" : "ok",
       { created: run.created, failed: run.failed },
-      run.error
+      messages.length ? messages.join("; ") : null
     );
   }
   return created;
@@ -2329,6 +2526,8 @@ export async function reverseBillPayment(input: {
   actorId: string;
   reason: string;
   tx?: LedgerTx;
+  /** T-437: set only by the bank-reconciliation unmatch / compensation seam. */
+  allowBankMatched?: boolean;
 }): Promise<{ billStatus: BillState; amountPaid: number } | null> {
   let billId = input.billId ?? null;
   if (!billId) {
@@ -2348,6 +2547,7 @@ export async function reverseBillPayment(input: {
     actorId: input.actorId,
     reason: input.reason,
     tx: input.tx,
+    allowBankMatched: input.allowBankMatched,
   });
 }
 

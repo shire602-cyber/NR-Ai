@@ -14,7 +14,7 @@ interface CompareProps extends SectionProps {
   vendor: CompareVendor;
 }
 
-/** "Muhasib vs X" strip and the two-column table; sits between the page heading and the guide. */
+/** "Ticked vs X" strip and the two-column table; sits between the page heading and the guide. */
 export function CompareTop({ base, locale, vendor }: CompareProps) {
   const text = useMarketingText(locale);
   const brand = MARKETING_BRAND.name[locale];

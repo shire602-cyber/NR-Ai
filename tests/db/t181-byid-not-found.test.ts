@@ -362,7 +362,7 @@ const CALLS: Call[] = [
     label: "chasing bulk-send",
     method: "post",
     path: (id) => `/api/chasing/bulk-send/${id}`,
-    body: { method: "manual" },
+    body: {},
     row: "company",
     message: "Company not found",
     member: [200],

@@ -259,7 +259,8 @@ export function registerPortalRoutes(app: Express) {
     authMiddleware,
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
-      const limit = parseInt(req.query.limit as string) || 100;
+      const requested = parseInt(req.query.limit as string, 10);
+      const limit = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 500) : 100;
 
       await assertCompanyReachable(req.user!, companyId);
 

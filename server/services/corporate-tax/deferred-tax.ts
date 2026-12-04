@@ -1,5 +1,5 @@
 /**
- * Deferred tax (A4: M2, IAS 12.15-24) and returns filed outside Muhasib (A4: M13).
+ * Deferred tax (A4: M2, IAS 12.15-24) and returns filed outside Ticked (A4: M13).
  *
  * Deferred tax is a MANUAL adjustment journal type. The preparer states the closing deferred tax
  * asset and liability at a reporting date, either directly or from a temporary-difference
@@ -30,7 +30,7 @@ import { accountTotals } from "../../reporting";
 import { assertPeriodNotLocked } from "../period-lock.service";
 import { storage } from "../../storage";
 import { CT_STANDARD_RATE } from "../../../shared/ct-workpaper";
-import { ensureCtTagAccounts } from "./repository";
+import { assertCtFunctionalCurrencyAed, ensureCtTagAccounts } from "./repository";
 
 export const DEFERRED_TAX_SOURCE = "deferred_tax";
 
@@ -212,6 +212,7 @@ async function scheduleFromReturn(
 }
 
 export async function previewDeferredTax(companyId: string, input: DeferredTaxInput) {
+  await assertCtFunctionalCurrencyAed(companyId);
   const rate = input.taxRate ?? CT_STANDARD_RATE;
   const items =
     input.schedule ??
@@ -245,6 +246,8 @@ export async function postDeferredTax(
   input: DeferredTaxInput,
   req?: Request
 ) {
+  // T-406: refuse before any account is created or row inserted.
+  await assertCtFunctionalCurrencyAed(companyId);
   const p = await previewDeferredTax(companyId, input);
   const { movementAssetFils: da, movementLiabilityFils: dl } = p.fils;
   if (da === 0 && dl === 0) {
@@ -403,7 +406,7 @@ export async function reverseDeferredTax(
   return { id, status: "reversed" };
 }
 
-// ─── Returns filed outside Muhasib (M13) ────────────────────────────────────
+// ─── Returns filed outside Ticked (M13) ────────────────────────────────────
 
 export interface ExternalReturnInput {
   taxPeriodStart: string;
@@ -441,7 +444,7 @@ async function assertNoLiveReturnFor(companyId: string, start: string, end: stri
       "CT_EXTERNAL_RETURN_OVERLAPS",
       409,
       { returnId: r.rows[0].id },
-      "A return for this period already exists in Muhasib; its figures carry forward on their own"
+      "A return for this period already exists in Ticked; its figures carry forward on their own"
     );
   }
 }
@@ -491,7 +494,7 @@ export async function upsertExternalReturn(
         "CT_EXTERNAL_RETURN_EXISTS",
         409,
         undefined,
-        "A return filed outside Muhasib is already recorded for this period end"
+        "A return filed outside Ticked is already recorded for this period end"
       );
     }
     throw err;

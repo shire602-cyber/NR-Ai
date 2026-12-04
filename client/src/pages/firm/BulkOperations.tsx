@@ -66,23 +66,19 @@ interface OcrFileItem {
   errorKey?: string;
 }
 
-function bulkOcrErrorKey(error: unknown): string {
-  if (typeof error === "string") {
-    if (/(?:^|; )(?:OpenAI: )?Empty OpenAI response$/.test(error)) {
+function bulkOcrErrorKey(code: unknown): string {
+  switch (code) {
+    case "BULK_OCR_EMPTY_RESPONSE":
       return "components.srv.firm.bulk.ocrEmptyResponse";
-    }
-    if (error === "Unable to save bulk OCR receipt") {
+    case "BULK_OCR_SAVE_FAILED":
       return "components.srv.firm.bulk.ocrSaveFailed";
-    }
-    if (
-      error.startsWith("Unsupported image MIME type: ") ||
-      error.startsWith("Image must be a data URL with MIME type ") ||
-      error === "Invalid image data URL"
-    ) {
+    case "BULK_OCR_INVALID_IMAGE":
       return "components.srv.firm.bulk.ocrInvalidImage";
-    }
+    case "BULK_OCR_FAILED":
+      return "components.srv.firm.bulk.ocrProcessFailed";
+    default:
+      return "components.srv.firm.bulk.ocrFailed";
   }
-  return "components.srv.firm.bulk.ocrFailed";
 }
 
 interface VatQueueEntry {
@@ -286,7 +282,7 @@ function BatchOCRTab({ clients }: { clients: ClientWithStats[] }) {
             )
           );
         } else {
-          const errorKey = bulkOcrErrorKey(r?.error);
+          const errorKey = bulkOcrErrorKey(r?.code);
           setItems((prev) =>
             prev.map((i) => (i.id === item.id ? { ...i, status: "error", errorKey } : i))
           );

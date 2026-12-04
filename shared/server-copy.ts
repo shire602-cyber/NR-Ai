@@ -60,6 +60,8 @@ export const NOTIFICATION_TITLE_TEMPLATES: readonly CopyTemplate[] = [
   T("notification.vatReturnDue.title", "VAT return due {dueDate}"),
   T("notification.newSignIn.title", "New sign-in to your account"),
   T("notification.signInLocked.title", "Sign-in temporarily locked"),
+  T("notification.passwordCheckLocked.title", "Password checks temporarily paused"),
+  T("notification.mfaCodesLocked.title", "Two-factor code checks temporarily paused"),
   T("notification.referralSignup.title", "New referral signup!"),
   T("notification.emailSentToClient.title", "Email sent to client"),
   T("notification.whatsappLogged.title", "WhatsApp message logged"),
@@ -131,6 +133,14 @@ export const NOTIFICATION_MESSAGE_TEMPLATES: readonly CopyTemplate[] = [
     "Several failed sign-in attempts were made on your account. Sign-in is paused for about {minutes} minute(s). If this was not you, reset your password."
   ),
   T(
+    "notification.passwordCheckLocked.message",
+    "Several wrong passwords were entered while confirming a change on your account. Password checks are paused for about {minutes} minute(s). Signing in is not affected. If this was not you, reset your password."
+  ),
+  T(
+    "notification.mfaCodesLocked.message",
+    "Several wrong two-factor codes were entered on your account. Code checks are paused for about {minutes} minute(s). If this was not you, reset your password."
+  ),
+  T(
     "notification.referralSignup.message",
     "Someone signed up using your referral code. They'll need to complete a qualifying action for you to earn your reward."
   ),
@@ -169,6 +179,10 @@ export const NOTIFICATION_MESSAGE_TEMPLATES: readonly CopyTemplate[] = [
  */
 export const REPORT_DELIVERY_TEMPLATES: readonly CopyTemplate[] = [
   T("reportDelivery.run.emailNotSetUp", EMAIL_NOT_SET_UP_RUN_ERROR),
+  T(
+    "reportDelivery.run.emailUnverified",
+    "Report email was not sent: verify the account email address, then run it again."
+  ),
   T(
     "reportDelivery.run.noRecipients",
     "No recipient email address: add addresses to the subscription's recipients setting or give a team member the matching role."
@@ -536,7 +550,10 @@ export const CATEGORISATION_REASON_TEMPLATES: readonly CopyTemplate[] = [
     "Matched rule: {pattern} (applied {applied} times, {accepted} accepted)"
   ),
   T("categorise.operator.notConfigured", "OpenAI not configured — manual categorization required"),
-  T("categorise.operator.error", "AI classification error: {error}"),
+  T("categorise.operator.error", "AI classification failed. It will be retried on the next scan."),
+  // Rows stored before T-220 carry the provider's error text; map them to an operator key so the
+  // client hides them (categorisationReason returns null for categorise.operator.*).
+  T("categorise.operator.errorLegacy", "AI classification error: {error}"),
 ];
 
 const categoriseByKey = new Map(CATEGORISATION_REASON_TEMPLATES.map((t) => [t.key, t]));
@@ -615,12 +632,31 @@ export const VALUE_OPS_TEMPLATES: readonly CopyTemplate[] = [
     "Inspect recent posted journals and reverse or correct the unbalanced entry before close."
   ),
   T("valueOps.pack.vatCalc", "VAT return calculation"),
-  T("valueOps.pack.vatCalcDetail", "{status} return for {from} to {to}"),
+  T(
+    "valueOps.pack.vatCalcDetail",
+    "{status} return for {from} to {to}; output VAT AED {output}, input VAT AED {input}, net VAT AED {net} (current books)"
+  ),
+  T(
+    "valueOps.pack.vatCalcUnavailable",
+    "{status} return for {from} to {to}; VAT figures are incomplete or not available (issue {code})"
+  ),
+  T(
+    "valueOps.pack.vatDiffers",
+    "current books give net VAT AED {engine} but the stored return shows AED {stored}"
+  ),
   T("valueOps.pack.noVat", "No VAT return exists for this client"),
   T("valueOps.pack.sales", "Sales invoice evidence"),
-  T("valueOps.pack.salesDetail", "AED {amount} output VAT represented"),
+  T("valueOps.pack.salesDetail", "AED {amount} output VAT for {from} to {to} (current books)"),
+  T(
+    "valueOps.pack.salesUnavailable",
+    "Output VAT for {from} to {to} is incomplete or not available (issue {code})"
+  ),
   T("valueOps.pack.expense", "Expense receipt evidence"),
-  T("valueOps.pack.expenseDetail", "AED {amount} input VAT represented"),
+  T("valueOps.pack.expenseDetail", "AED {amount} input VAT for {from} to {to} (current books)"),
+  T(
+    "valueOps.pack.expenseUnavailable",
+    "Input VAT for {from} to {to} is incomplete or not available (issue {code})"
+  ),
   T("valueOps.pack.bank", "Bank statement support"),
   T("valueOps.pack.bankDetail", "Bank statement documents in the client vault"),
   T("valueOps.pack.trn", "TRN/tax certificate"),
@@ -711,6 +747,10 @@ export const CASH_FORECAST_TEMPLATES: readonly CopyTemplate[] = [
     "No historical weekly averages are extrapolated: only documents and scheduled items are projected."
   ),
   T("cashForecast.assumeDelay", "All receipts are delayed by {days} day(s)."),
+  T(
+    "cashForecast.assumeCtNeedsAed",
+    "Corporate tax estimates need AED figures; this company's books are in {currency}, so no corporate tax payment is projected."
+  ),
 ];
 
 /** Forecast line descriptions and notes (parsed on read; user data stays in the params). */
@@ -1632,4 +1672,83 @@ export function localizeReportDeliveryText(
   }
   const whole = describeReportDeliveryText(text);
   return whole ? renderDescriptor(whole.key, whole.params, text, catalog) : text;
+}
+
+/**
+ * T-268: the bulk VAT reminder email (subject and body) by the client company's locale.
+ * Any locale other than "ar" gets English. `dueDate` is already formatted for that locale.
+ */
+export function vatReminderEmailCopy(
+  locale: string | null | undefined,
+  { companyName, dueDate }: { companyName: string; dueDate: string }
+): { subject: string; body: string } {
+  if (locale === "ar") {
+    return {
+      subject: `تذكير بإقرار ضريبة القيمة المضافة — الاستحقاق ${dueDate}`,
+      body: [
+        `السادة ${companyName} المحترمين،`,
+        "",
+        `نذكّركم بأن موعد تقديم إقرار ضريبة القيمة المضافة هو ${dueDate}. يرجى تزويد فريقنا بجميع المستندات المطلوبة في أقرب وقت.`,
+        "",
+        "إذا كان لديكم أي استفسار، فلا تترددوا في التواصل معنا.",
+        "",
+        "مع خالص التحية،",
+        "فريق NR للمحاسبة",
+      ].join("\n"),
+    };
+  }
+  return {
+    subject: `VAT Return Reminder — Due ${dueDate}`,
+    body: [
+      `Dear ${companyName},`,
+      "",
+      `This is a reminder that your VAT return is due on ${dueDate}. Please ensure all documents are submitted to our team promptly.`,
+      "",
+      "If you have any questions, please do not hesitate to contact us.",
+      "",
+      "Kind regards,",
+      "NR Accounting Team",
+    ].join("\n"),
+  };
+}
+
+/**
+ * T-297: the fixed wording of a report delivery email (subject and body) by the company's
+ * locale. Any locale other than "ar" gets English, worded exactly as before. Values passed in
+ * (plan title, company name, period) are plain text; the caller HTML-escapes them.
+ */
+export function reportDeliveryEmailCopy(
+  locale: string | null | undefined,
+  { productName }: { productName: string }
+): {
+  /** Fixed parts of the intro sentence: `<title><forCompany><company> (<period>).` */
+  introFor: string;
+  attachedHtml: string;
+  attachedText: string;
+  openInApp: string;
+  figuresNote: string;
+  /** Subject segment placed before the period: `<title> – <company> – <periodPrefix><period>`. */
+  subjectPeriodPrefix: string;
+  rtl: boolean;
+} {
+  if (locale === "ar") {
+    return {
+      introFor: " لشركة ",
+      attachedHtml: "المرفقات: ملف PDF ومصنف Excel يتضمنان:",
+      attachedText: "المرفقات (ملف PDF ومصنف Excel):",
+      openInApp: `تقارير المؤشرات غير المرفقة (افتحوها في ${productName}):`,
+      figuresNote: "الأرقام مأخوذة من القيود المرحّلة في دفتر الأستاذ وقت الإرسال.",
+      subjectPeriodPrefix: "للفترة ",
+      rtl: true,
+    };
+  }
+  return {
+    introFor: " for ",
+    attachedHtml: "Attached: a PDF and an Excel workbook with:",
+    attachedText: "Attached (PDF and Excel):",
+    openInApp: `Indicator reports not attached (open them in ${productName}):`,
+    figuresNote: "Figures come from posted ledger entries at the time of sending.",
+    subjectPeriodPrefix: "",
+    rtl: false,
+  };
 }

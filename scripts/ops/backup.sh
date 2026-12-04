@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Encrypted backup of the self-hosted Muhasib stack: database dump + uploads, copied to a UAE off-site target.
+# Encrypted backup of the self-hosted Ticked stack: database dump + uploads, copied to a UAE off-site target.
 # Install: cp scripts/ops/backup.sh /usr/local/sbin/muhasib-backup.sh; chmod 700. Config: /etc/muhasib/backup.env
 # (template deploy/backup.env.example). Run nightly from cron; run before every release.
 set -euo pipefail

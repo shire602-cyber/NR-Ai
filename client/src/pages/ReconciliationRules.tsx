@@ -48,7 +48,9 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
+import { serverErrorCopy } from "@/lib/validation-messages";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { useSubscription } from "@/hooks/useSubscription";
 import { UpgradePrompt } from "@/components/UpgradePrompt";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -64,6 +66,7 @@ interface ReconciliationRule {
   matchField: string;
   matchType: string;
   matchValue: string;
+  invalidReason?: string | null;
   accountId: string | null;
   vatTreatment: string;
   requireReview: boolean;
@@ -81,7 +84,7 @@ interface AutoMatchResult {
   pendingReview: number;
   totalUnreconciled: number;
   rulesEvaluated: number;
-  errors: Array<{ bankTransactionId: string; message: string }>;
+  errors: Array<{ bankTransactionId: string | null; message: string; code?: string }>;
 }
 
 interface RuleSuggestion {
@@ -134,6 +137,9 @@ export function ReconciliationRulesPanel() {
   const { toast } = useToast();
   const { companyId: selectedCompanyId } = useDefaultCompany();
   const { canAccess, getRequiredTier } = useSubscription();
+  // A rule posts journals unattended: every mutation needs ledger.post (the server enforces it).
+  const { can, gate } = useCompanyPermission();
+  const canPostRules = can("ledger.post");
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<ReconciliationRule | null>(null);
@@ -288,14 +294,19 @@ export function ReconciliationRulesPanel() {
       queryClient.invalidateQueries({
         queryKey: ["/api/companies", selectedCompanyId, "bank-statements"],
       });
+      // T-416: the run stops at its work budget; say so in the user's language.
+      const budgetHit = result.errors?.some((e) => e.code === "RULE_RUN_BUDGET_EXCEEDED");
+      const summary = formatMessage(t["banking.rules.ranResult"], {
+        posted: result.posted,
+        review: result.pendingReview,
+        total: result.totalUnreconciled,
+        errors: result.errors?.filter((e) => e.code !== "RULE_RUN_BUDGET_EXCEEDED").length ?? 0,
+      });
       toast({
         title: t["banking.rules.ranTitle"],
-        description: formatMessage(t["banking.rules.ranResult"], {
-          posted: result.posted,
-          review: result.pendingReview,
-          total: result.totalUnreconciled,
-          errors: result.errors?.length ?? 0,
-        }),
+        description: budgetHit
+          ? `${summary} ${serverErrorCopy(locale, "RULE_RUN_BUDGET_EXCEEDED") ?? ""}`.trim()
+          : summary,
       });
     },
     onError: (error: Error) => {
@@ -425,6 +436,7 @@ export function ReconciliationRulesPanel() {
             size="sm"
             onClick={() => autoMatchMutation.mutate()}
             disabled={autoMatchMutation.isPending}
+            {...gate("ledger.post")}
           >
             {autoMatchMutation.isPending ? (
               <Loader2 className="animate-spin" aria-hidden />
@@ -434,7 +446,12 @@ export function ReconciliationRulesPanel() {
             {t["banking.rulesRunAutoMatch"]}
           </Button>
           {!pausedFirstLoad && (
-            <Button size="sm" onClick={openCreateDialog} data-testid="button-add-rule">
+            <Button
+              size="sm"
+              onClick={openCreateDialog}
+              data-testid="button-add-rule"
+              {...gate("ledger.post")}
+            >
               <Plus aria-hidden />
               <T k="pageLabels.addRule" />
             </Button>
@@ -458,7 +475,12 @@ export function ReconciliationRulesPanel() {
                   <span className="font-mono">{sg.matchValue}</span> → {sg.accountCode}{" "}
                   {sg.accountName} ({sg.occurrences})
                 </span>
-                <Button size="sm" variant="outline" onClick={() => openFromSuggestion(sg)}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openFromSuggestion(sg)}
+                  {...gate("ledger.post")}
+                >
                   {t["banking.rules.useSuggestion"]}
                 </Button>
               </div>
@@ -555,7 +577,11 @@ export function ReconciliationRulesPanel() {
               size="md"
               title={t["banking.rulesEmptyTitle"]}
               description={t["banking.rulesEmptyBody"]}
-              action={{ label: t["pageLabels.addRule"], onClick: openCreateDialog }}
+              action={
+                canPostRules
+                  ? { label: t["pageLabels.addRule"], onClick: openCreateDialog }
+                  : undefined
+              }
             />
           ) : (
             <Table>
@@ -596,6 +622,16 @@ export function ReconciliationRulesPanel() {
                           {rule.matchValue}
                         </span>
                       </div>
+                      {rule.invalidReason ? (
+                        <div
+                          className="text-caption text-destructive"
+                          data-testid={`rule-invalid-${rule.id}`}
+                        >
+                          <T k="banking.rules.invalidPattern" />
+                          {": "}
+                          <span dir="ltr">{rule.invalidReason}</span>
+                        </div>
+                      ) : null}
                     </TableCell>
                     <TableCell dir="auto">{rule.category || "—"}</TableCell>
                     <TableCell className="text-end tabular-nums">
@@ -606,6 +642,7 @@ export function ReconciliationRulesPanel() {
                         touchTarget
                         checked={rule.isActive ?? true}
                         aria-label={t["pages.active"]}
+                        {...gate("ledger.post")}
                         onCheckedChange={(checked) =>
                           toggleActiveMutation.mutate({ id: rule.id, isActive: checked })
                         }
@@ -618,7 +655,8 @@ export function ReconciliationRulesPanel() {
                           <DropdownMenuItem
                             className="text-destructive focus:text-destructive"
                             onSelect={() => deleteMutation.mutate(rule.id)}
-                            disabled={deleteMutation.isPending}
+                            {...gate("ledger.post")}
+                            disabled={deleteMutation.isPending || !canPostRules}
                           >
                             <Trash2 aria-hidden />
                             {t["banking.rulesDelete"]}
@@ -629,6 +667,7 @@ export function ReconciliationRulesPanel() {
                           icon={Edit}
                           label={t["banking.rulesEditRule"]}
                           onClick={() => openEditDialog(rule)}
+                          {...gate("ledger.post")}
                         />
                       </RowActions>
                     </TableCell>

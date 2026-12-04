@@ -471,7 +471,7 @@ export async function exchangeOAuthCallback(
   }
 
   const email = normalizeOAuthEmail(rawEmail);
-  const name = claimString(claims, "name") || email.split("@")[0] || "Muhasib user";
+  const name = claimString(claims, "name") || email.split("@")[0] || "Ticked user";
   const picture = claimString(claims, "picture");
 
   return {

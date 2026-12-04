@@ -2,19 +2,84 @@
 // Handlers moved from ai.routes.ts (R20-09); the route registrations (paths and
 // middleware order) stay in ai.routes.ts.
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "../../services/ai/data-blocks";
-import { DomainError, errorMessage, errorStatus, errorStatusCode } from "../../errors";
+import { DomainError } from "../../errors";
 import type { Request, Response } from "express";
-import { aiErrorBody } from "../../services/ai/usage-meter";
 import { aiRowsToParsedRows, importStatementRows } from "../../services/bank-import.service";
 import { createHash } from "node:crypto";
 import { parsedBody } from "../../http/parsed-body";
 import { resolveModel } from "../../services/ai/model-router";
 import { storage } from "../../storage";
-import { AiHandlerContext, type ManualBankTransactionBody, log } from "./shared";
+import {
+  AiHandlerContext,
+  type ManualBankTransactionBody,
+  ProviderCallTracker,
+  log,
+  sendAiError,
+} from "./shared";
+
+/** Auto-reconcile suggestions below this confidence are downgraded to manual review. */
+const AUTO_RECONCILE_MIN_CONFIDENCE = 0.9;
+/** Serialised-JSON budget per prompt block; kept under wrapUserData's 40000 blind slice. */
+const RECONCILE_BLOCK_BUDGET = 36_000;
+
+function timeOf(value: unknown): number {
+  const t = value instanceof Date ? value.getTime() : Date.parse(String(value ?? ""));
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/** Newest first, then the largest prefix whose pretty JSON fits the budget (no mid-record cut). */
+function capNewestFirst<T extends { date?: unknown }>(rows: T[], fits: (kept: T[]) => boolean) {
+  const sorted = [...rows].sort((a, b) => timeOf(b.date) - timeOf(a.date));
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (fits(sorted.slice(0, mid))) lo = mid;
+    else hi = mid - 1;
+  }
+  return sorted.slice(0, lo);
+}
+
+/**
+ * Keep only model matches that refer to ids we sent (bank ids and ledger ids of this company) and
+ * downgrade low-confidence auto-reconcile. Suggestion only: nothing is applied here.
+ */
+export function sanitizeReconcileResponse(
+  raw: unknown,
+  bankIds: Set<string>,
+  ledgerIds: Set<string>
+) {
+  const obj = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const matches = (Array.isArray(obj.matches) ? obj.matches : [])
+    .filter((m): m is Record<string, unknown> => !!m && typeof m === "object")
+    .filter(
+      (m) =>
+        typeof m.bankTransactionId === "string" &&
+        bankIds.has(m.bankTransactionId) &&
+        typeof m.matchedEntityId === "string" &&
+        ledgerIds.has(m.matchedEntityId)
+    )
+    .map((m) => {
+      const confidence = typeof m.confidence === "number" ? m.confidence : 0;
+      const suggestedAction =
+        m.suggestedAction === "Auto-reconcile" && confidence >= AUTO_RECONCILE_MIN_CONFIDENCE
+          ? "Auto-reconcile"
+          : "Manual review needed";
+      return { ...m, confidence, suggestedAction };
+    });
+  const unmatched = (Array.isArray(obj.unmatched) ? obj.unmatched : []).filter(
+    (u): u is Record<string, unknown> =>
+      !!u &&
+      typeof u === "object" &&
+      bankIds.has(String((u as Record<string, unknown>).bankTransactionId))
+  );
+  return { matches, unmatched };
+}
 
 /** POST /api/ai/reconcile */
 export function handlePostAiReconcile({ getAI }: Pick<AiHandlerContext, "getAI">) {
   return async (req: Request, res: Response) => {
+    const providerCall = new ProviderCallTracker();
     try {
       const { companyId } = req.body;
       const userId = req.user!.id;
@@ -41,36 +106,55 @@ export function handlePostAiReconcile({ getAI }: Pick<AiHandlerContext, "getAI">
       }
 
       // Prepare data for AI matching
-      const bankData = bankTransactions.map((t) => ({
-        id: t.id,
-        date: t.transactionDate,
-        description: t.description,
-        amount: t.amount,
-        reference: t.reference,
-      }));
+      const bankData = capNewestFirst(
+        bankTransactions.map((t) => ({
+          id: t.id,
+          date: t.transactionDate,
+          description: t.description,
+          amount: t.amount,
+          reference: t.reference,
+        })),
+        (kept) => JSON.stringify(kept, null, 2).length <= RECONCILE_BLOCK_BUDGET
+      );
 
+      const invoiceRows = invoices
+        .filter((i) => i.status === "sent" || i.status === "paid")
+        .map((i) => ({
+          id: i.id,
+          type: "invoice",
+          customerName: i.customerName,
+          amount: i.total,
+          date: i.date,
+          number: i.number,
+        }));
+      const receiptRows = receipts
+        .filter((r) => !r.posted)
+        .map((r) => ({
+          id: r.id,
+          type: "receipt",
+          merchant: r.merchant,
+          amount: r.amount,
+          date: r.date,
+        }));
+      // Half the budget each, so neither list can starve the other.
+      const half = RECONCILE_BLOCK_BUDGET / 2;
       const ledgerData = {
-        invoices: invoices
-          .filter((i) => i.status === "sent" || i.status === "paid")
-          .map((i) => ({
-            id: i.id,
-            type: "invoice",
-            customerName: i.customerName,
-            amount: i.total,
-            date: i.date,
-            number: i.number,
-          })),
-        expenses: receipts
-          .filter((r) => !r.posted)
-          .map((r) => ({
-            id: r.id,
-            type: "receipt",
-            merchant: r.merchant,
-            amount: r.amount,
-            date: r.date,
-          })),
+        invoices: capNewestFirst(
+          invoiceRows,
+          (kept) => JSON.stringify(kept, null, 2).length <= half
+        ),
+        expenses: capNewestFirst(
+          receiptRows,
+          (kept) => JSON.stringify(kept, null, 2).length <= half
+        ),
       };
+      const bankIds = new Set(bankData.map((b) => b.id));
+      const ledgerIds = new Set([
+        ...ledgerData.invoices.map((i) => i.id),
+        ...ledgerData.expenses.map((r) => r.id),
+      ]);
 
+      providerCall.begin();
       const completion = await getAI(req, "categorize").chat.completions.create({
         model: resolveModel("categorize"),
         messages: [
@@ -124,14 +208,18 @@ ${wrapUserData("ledger_records", JSON.stringify(ledgerData, null, 2), 40000)}`,
         response_format: { type: "json_object" },
         temperature: 0.1,
       });
+      providerCall.end();
 
-      const aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
-      res.json(aiResponse);
+      let aiResponse: unknown = {};
+      try {
+        aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
+      } catch {
+        aiResponse = {};
+      }
+      res.json(sanitizeReconcileResponse(aiResponse, bankIds, ledgerIds));
     } catch (error: unknown) {
       log.error({ err: error }, "Reconciliation error");
-      res
-        .status(errorStatus(error) || errorStatusCode(error) || 500)
-        .json({ message: errorMessage(error) || "Reconciliation failed", ...aiErrorBody(error) });
+      sendAiError(res, error, providerCall);
     }
   };
 }
@@ -151,9 +239,7 @@ export const handleGetCompaniesBankTransactions = async (req: Request, res: Resp
     const transactions = await storage.getBankTransactionsByCompanyId(companyId);
     res.json(transactions);
   } catch (error: unknown) {
-    res
-      .status(errorStatus(error) || errorStatusCode(error) || 500)
-      .json({ message: errorMessage(error), ...aiErrorBody(error) });
+    sendAiError(res, error);
   }
 };
 

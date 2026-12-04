@@ -35,6 +35,7 @@ import {
   resolveReceiptRate,
 } from "../services/receipt-posting.service";
 import { baseCurrencyAmountOf } from "../../shared/receipt-base-amount";
+import { vatWithoutTrnMessage } from "../../shared/receipt-amounts";
 import { zSupplyType } from "../../shared/validators/primitives";
 import { type Receipt, receipts as receiptsTable } from "../../shared/schema";
 import { and, eq } from "drizzle-orm";
@@ -197,7 +198,7 @@ export function registerReceiptRoutes(app: Express) {
 
       const buffer = await buildOcrReceiptsWorkbook(rows, {
         sheetName: "Receipts",
-        title: "Muhasib Receipts Export",
+        title: "Ticked Receipts Export",
         locale,
       });
       const filename = buildExportFilename("muhasib-receipts");
@@ -548,6 +549,7 @@ export function registerReceiptRoutes(app: Express) {
         }
       }
 
+      let reviewNote: { code: string; message: string } | undefined;
       // Guarded auto-post: only companies that explicitly enabled autopilot can
       // auto-post, and only if the user kept the AI category. Non-fatal by design.
       try {
@@ -571,6 +573,7 @@ export function registerReceiptRoutes(app: Express) {
                 vatAmount: receipt.vatAmount,
                 currency: receipt.currency,
                 date: receipt.date,
+                supplierTrn: receipt.supplierTrn,
               },
               userKeptSuggestion,
             })
@@ -582,6 +585,17 @@ export function registerReceiptRoutes(app: Express) {
           log.info(
             { receiptId: receipt.id, journalEntryId: auto.journalEntryId },
             "Receipt auto-posted on manual upload"
+          );
+        } else if (auto?.reason === "vat_without_trn") {
+          // Same note runAutopilot returns, so the uploader sees why nothing was posted.
+          reviewNote = {
+            code: "VAT_NO_TRN",
+            message: vatWithoutTrnMessage(Number(receipt.vatAmount) || 0),
+          };
+        } else if (auto) {
+          log.info(
+            { receiptId: receipt.id, reason: auto.reason },
+            "Receipt not auto-posted on manual upload"
           );
         }
       } catch (err) {
@@ -615,7 +629,11 @@ export function registerReceiptRoutes(app: Express) {
         actionUrl: receiptHref(receipt.id),
       }).catch(() => {});
 
-      res.json(duplicateWarnings.length > 0 ? { ...receipt, duplicateWarnings } : receipt);
+      res.json({
+        ...receipt,
+        ...(duplicateWarnings.length > 0 ? { duplicateWarnings } : {}),
+        ...(reviewNote ? { reviewNote } : {}),
+      });
     })
   );
 

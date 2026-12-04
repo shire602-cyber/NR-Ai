@@ -23,6 +23,7 @@ import { db } from "../db";
 import { DomainError } from "../errors";
 import { invoiceLines, invoices, type InvoiceLine } from "../../shared/schema";
 import { toFils } from "../../shared/money";
+import { isFifteenDigitTrn } from "../../shared/uae-trn";
 import {
   hasHeaderOnlyBillVat,
   isBillWideReverseCharge,
@@ -317,13 +318,11 @@ export function blockingIssues(issues: VatIssue[]): VatIssue[] {
   return issues.filter((i) => i.severity !== "warning");
 }
 
-const TRN_PATTERN = /^\d{15}$/;
-
 /**
  * X6a (beat item 6): input VAT recovered on a purchase whose supplier has no valid TRN. Art. 55
  * of the VAT Law only allows recovery against a tax invoice, which carries the supplier's TRN, so
  * the return lists these for review (a warning: the user may hold a valid tax invoice and only
- * the TRN field is missing in Muhasib).
+ * the TRN field is missing in Ticked).
  */
 export function inputVatWithoutSupplierTrn(contributions: VatContribution[]): VatIssue[] {
   const seen = new Set<string>();
@@ -331,7 +330,7 @@ export function inputVatWithoutSupplierTrn(contributions: VatContribution[]): Va
   for (const c of contributions) {
     if (c.sourceType !== "bill" && c.sourceType !== "receipt") continue;
     if (!((c.boxes.box9ExpensesVat ?? 0) > 0)) continue;
-    if (TRN_PATTERN.test(String(c.counterpartyTrn ?? "").replace(/\s/g, ""))) continue;
+    if (isFifteenDigitTrn(c.counterpartyTrn)) continue;
     const key = `${c.sourceType}:${c.sourceId}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -1180,10 +1179,11 @@ async function collectVendorDebitNotes(
   const hasTreatment = await columnExists("vendor_debit_notes", "vat_treatment", tx);
   const { rows } = await ledgerQueryable(tx).query(
     `SELECT n.id, n.vendor_name, n.debit_note_number, n.note_date, n.currency, n.exchange_rate,
-            n.subtotal, n.vat_amount
+            n.subtotal, n.vat_amount, COALESCE(b.vendor_trn, v.trn) AS vendor_trn
             ${hasTreatment ? ", n.vat_treatment, n.recoverable_vat_amount, b.input_vat_attribution" : ""}
        FROM vendor_debit_notes n
-       ${hasTreatment ? "LEFT JOIN vendor_bills b ON b.id = n.bill_id AND b.company_id = n.company_id" : ""}
+       LEFT JOIN vendor_bills b ON b.id = n.bill_id AND b.company_id = n.company_id
+       LEFT JOIN vendors v ON v.id = n.vendor_id AND v.company_id = n.company_id
       WHERE n.company_id = $1 AND n.status <> 'void'
         AND n.note_date::date >= $2::date AND n.note_date::date <= $3::date`,
     [companyId, from, to]
@@ -1208,7 +1208,7 @@ async function collectVendorDebitNotes(
       reference: n.debit_note_number,
       date: isoOf(n.note_date),
       counterparty: n.vendor_name ?? null,
-      counterpartyTrn: null,
+      counterpartyTrn: n.vendor_trn ? String(n.vendor_trn).trim() || null : null,
       emirate: null,
       family: "purchase",
       boxes,

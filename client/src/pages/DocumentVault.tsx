@@ -30,8 +30,11 @@ import {
 } from "@/components/ui/table";
 import { freshChunkUrl } from "@/lib/dialogChunk";
 import { formatMessage, useTranslation } from "@/lib/i18n";
+import { failedResponseMessage } from "@/lib/validation-messages";
+import { useConfirm } from "@/components/ConfirmDialog";
 import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
+import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import { ApiRequestNotSentError, apiRequest, queryClient } from "@/lib/queryClient";
 import { apiUrl } from "@/lib/api";
 import {
@@ -102,6 +105,7 @@ const DOCUMENT_CATEGORIES = [
 
 export default function DocumentVault() {
   const { t, locale } = useTranslation();
+  const { confirm, confirmDialog } = useConfirm();
   const { toast } = useToast();
   const {
     companyId,
@@ -109,11 +113,13 @@ export default function DocumentVault() {
     error: companyError,
     isPaused: isCompanyPaused,
   } = useDefaultCompany();
+  const { gate, can } = useCompanyPermission();
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const uploadDialog = useOnDemandDialog(loadUploadDialog, "DocumentUploadDialog");
   const openUploadDialog = () => {
+    if (!can("documents.write")) return;
     setUploadDialogOpen(true);
     uploadDialog.request();
   };
@@ -179,7 +185,15 @@ export default function DocumentVault() {
         credentials: "include",
       });
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
+      if (!res.ok) {
+        throw new Error(
+          await failedResponseMessage(
+            res.status,
+            body,
+            body.message || t["pageLabels.uploadFailedRetry"]
+          )
+        );
+      }
       return body;
     },
     onSuccess: async () => {
@@ -289,6 +303,8 @@ export default function DocumentVault() {
         reminderDays: newDocument.reminderDays,
         file: selectedFile,
       });
+    } catch {
+      // onError already shows the localized failure toast; do not rethrow.
     } finally {
       setIsUploading(false);
     }
@@ -394,7 +410,11 @@ export default function DocumentVault() {
           title={locale === "ar" ? "خزنة المستندات" : t["shell.moreDocumentVault"]}
           description={t["documentVault.storeAndManageYourImportant"]}
           actions={
-            <Button onClick={openUploadDialog} data-testid="button-upload-document">
+            <Button
+              onClick={openUploadDialog}
+              data-testid="button-upload-document"
+              {...gate("documents.write")}
+            >
               <Plus className="h-4 w-4" aria-hidden />
               {locale === "ar" ? "رفع مستند" : t["pages.uploadDocument"]}
             </Button>
@@ -459,6 +479,7 @@ export default function DocumentVault() {
                 icon: Plus,
                 onClick: openUploadDialog,
                 testId: "button-upload-first-document",
+                permission: "documents.write",
               }}
             />
           ) : null
@@ -653,18 +674,18 @@ export default function DocumentVault() {
                                   variant="ghost"
                                   aria-label={t["adminDocuments.delete"]}
                                   className="text-destructive hover:text-destructive"
-                                  onClick={() => {
+                                  onClick={async () => {
+                                    if (!can("documents.write")) return;
                                     if (
-                                      confirm(
-                                        locale === "ar"
-                                          ? "هل أنت متأكد من حذف هذا المستند؟"
-                                          : "Are you sure you want to delete this document?"
-                                      )
+                                      await confirm({
+                                        description: t["adminDocuments.deleteConfirm"],
+                                      })
                                     ) {
                                       deleteMutation.mutate(doc.id);
                                     }
                                   }}
                                   data-testid={`button-delete-${doc.id}`}
+                                  {...gate("documents.write")}
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </Button>
@@ -699,6 +720,7 @@ export default function DocumentVault() {
           />
         )}
       </div>
+      {confirmDialog}
     </SettingsLayout>
   );
 }

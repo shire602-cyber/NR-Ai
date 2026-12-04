@@ -66,7 +66,7 @@
   "compliance.vatFilingSubmitForFiling": "تقديم للمراجعة",
   "compliance.vatFilingDownloadExcel": "تنزيل ملف Excel",
   "compliance.autopilotChoosePeriodHint": "اختر فترة إقرار ضريبة القيمة المضافة أولًا. سيعتمد الاحتساب فقط على المعاملات ضمن الفترة المحددة.",
-  "compliance.autopilotAdjustHint": "تُضاف التعديلات إلى سجل التدقيق وتُطبَّق فوق الخانات المحتسبة تلقائيًا.",
+  "compliance.autopilotAdjustHint": "هذه ملاحظة تُسجَّل في سجل التدقيق فقط ولا تغيّر أرقام الإقرار الضريبي. لتغيير الأرقام، أضف تسوية على إقرار ضريبة القيمة المضافة.",
   "compliance.autopilotBox9": "الخانة 9 — ضريبة المدخلات على المصروفات القياسية",
   "compliance.autopilotBox10": "الخانة 10 — ضريبة المدخلات بالاحتساب العكسي",
   "compliance.autopilotStatusUpdated": "تم تحديث الحالة",
@@ -102,9 +102,12 @@
   "compliance.autopilotCalcFailed": "فشل الاحتساب",
   "compliance.autopilotCalcFailedBody": "تعذر احتساب إقرار ضريبة القيمة المضافة تلقائيًا",
   "compliance.autopilotAdjustmentSaved": "تم حفظ التسوية",
-  "compliance.autopilotAdjustmentSavedBody": "ستظهر في سجل التدقيق.",
+  "compliance.autopilotAdjustmentSavedBody": "سُجّلت كملاحظة في سجل التدقيق، وأرقام الإقرار لم تتغيّر.",
   "compliance.autopilotAdjustmentFailed": "تعذر حفظ التسوية",
   "compliance.autopilotReconPrompt": "الإقرار غير مطابق لحسابات ضبط ضريبة القيمة المضافة. اذكر سببًا للمتابعة واعتباره جاهزًا (يُسجَّل في سجل التدقيق).",
+  "compliance.autopilotReconTitle": "ضريبة القيمة المضافة لا تطابق الدفتر",
+  "compliance.autopilotReconLabel": "السبب",
+  "compliance.autopilotReconConfirm": "وضع علامة جاهز",
   "compliance.autopilotStatusFailed": "فشل تحديث الحالة",
   "compliance.autopilotDueOn": "الاستحقاق: {date}",
   "compliance.autopilotReconBody": "تختلف ضريبة المخرجات المحتسبة عن دفتر الأستاذ بمقدار {output}، وتختلف ضريبة المدخلات بمقدار {input}. راجع قيود اليومية قبل اعتبار هذه الفترة جاهزة.",
@@ -248,5 +251,6 @@
   "compliance.vatReturnsLoadFailedTitle": "تعذّر تحميل إقرارات ضريبة القيمة المضافة",
   "compliance.vatReturnsRefreshFailedTitle": "تعذّر تحديث إقرارات ضريبة القيمة المضافة",
   "compliance.vatReturnsRefreshFailedBody": "تُعرض آخر إقرارات تم تحميلها. أعد المحاولة للحصول على أحدث البيانات.",
-  "compliance.vatReturnsUnavailable": "ستظهر إقرارات ضريبة القيمة المضافة هنا بعد تحميلها."
+  "compliance.vatReturnsUnavailable": "ستظهر إقرارات ضريبة القيمة المضافة هنا بعد تحميلها.",
+  "compliance.deleteTaskConfirm": "هل أنت متأكد من حذف هذه المهمة؟"
 }

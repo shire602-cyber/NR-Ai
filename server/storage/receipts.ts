@@ -47,6 +47,50 @@ export class ReceiptStorage extends SalesStorage {
     return receipt;
   }
 
+  /** T-293: the company's receipt created from this exact file content, if any. */
+  async getReceiptIdByContentSha256(
+    companyId: string,
+    contentSha256: string
+  ): Promise<string | undefined> {
+    const [row] = await db
+      .select({ id: receipts.id })
+      .from(receipts)
+      .where(and(eq(receipts.companyId, companyId), eq(receipts.contentSha256, contentSha256)))
+      .orderBy(receipts.createdAt)
+      .limit(1);
+    return row?.id;
+  }
+
+  /**
+   * T-302: insert a receipt unless the company already has one for this content hash. Takes the
+   * same per-(company, hash) advisory lock as createCapturedReceipt, rechecks under it and inserts
+   * in the one short transaction (no OCR/AI inside), so two intake runs that raced past an expired
+   * claim lease cannot both create a receipt. `created: false` returns the existing row's id.
+   */
+  async createReceiptOnceByContentSha256(
+    data: InsertReceipt & { contentSha256: string }
+  ): Promise<{ receiptId: string; created: boolean }> {
+    return withLedgerTx(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${data.companyId}), hashtext(${data.contentSha256}))`
+      );
+      const [existing] = await tx
+        .select({ id: receipts.id })
+        .from(receipts)
+        .where(
+          and(
+            eq(receipts.companyId, data.companyId),
+            eq(receipts.contentSha256, data.contentSha256)
+          )
+        )
+        .orderBy(receipts.createdAt)
+        .limit(1);
+      if (existing) return { receiptId: existing.id, created: false };
+      const [created] = await tx.insert(receipts).values(data).returning({ id: receipts.id });
+      return { receiptId: created.id, created: true };
+    });
+  }
+
   async createCapturedReceipt(
     data: InsertReceipt,
     confirmDuplicate: boolean,

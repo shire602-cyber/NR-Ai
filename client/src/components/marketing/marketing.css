@@ -1,5 +1,5 @@
 /* ─────────────────────────────────────────────────────────────────────────────
-   Muhasib.ai public site (D1, aligned with the D2 design system in D1b)
+   Ticked public site (D1, aligned with the D2 design system in D1b)
    Scoped to .mk-root so the public pages never leak styles into the app.
 
    One system: every value below is an ALIAS of the shared tokens in

@@ -777,7 +777,7 @@ ${state.blockers.length ? "Blocked. The benchmark run cannot support an adoption
 
 ## Executive Verdict
 
-${state.blockers.length ? "No market-readiness verdict can be issued because the benchmark was blocked before full evidence collection." : state.fixtureProbes.length === 0 ? "Production read-only evidence is useful for deployment confidence, but the full accountant-grade benchmark is not complete until the local synthetic fixture probes pass." : "Muhasib.ai has enough benchmark evidence to rank gaps, but any score below 5 means the product should not claim full parity for that area."}
+${state.blockers.length ? "No market-readiness verdict can be issued because the benchmark was blocked before full evidence collection." : state.fixtureProbes.length === 0 ? "Production read-only evidence is useful for deployment confidence, but the full accountant-grade benchmark is not complete until the local synthetic fixture probes pass." : "Ticked has enough benchmark evidence to rank gaps, but any score below 5 means the product should not claim full parity for that area."}
 
 ## QuickBooks-Parity Matrix
 

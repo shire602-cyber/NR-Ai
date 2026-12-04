@@ -15,8 +15,8 @@ import {
 } from "../services/autonomous-gl.service";
 import { createLogger } from "../config/logger";
 import { buildLimiter, limiterProfiles } from "../middleware/rateLimit";
-import { aiErrorBody } from "../services/ai/usage-meter";
-import { errorCode, errorMessage } from "../errors";
+import { publicAiError } from "../services/ai/usage-meter";
+import { errorCode } from "../errors";
 import { describeCategorisationReason } from "../../shared/server-copy";
 
 const log = createLogger("ai-gl-routes");
@@ -220,8 +220,18 @@ export function registerAIGLRoutes(app: Express) {
       try {
         scanResult = await scanAndClassifyTransactions(companyId);
       } catch (err: unknown) {
+        // Provider failures are recorded per item inside the scan and never reach this catch; any
+        // other error is ours and goes to the global handler (fixed 500, no raw text).
         if (errorCode(err) === "AI_QUOTA_EXCEEDED") {
-          return res.status(429).json({ message: errorMessage(err), ...aiErrorBody(err) });
+          const quota = publicAiError(err);
+          return res
+            .status(quota.status)
+            .json({ message: quota.message, code: quota.code, usage: quota.usage });
+        }
+        // T-418: privacy masking could not be applied; nothing was sent to the provider.
+        if (errorCode(err) === "AI_REDACTION_UNAVAILABLE") {
+          const refused = publicAiError(err);
+          return res.status(refused.status).json({ message: refused.message, code: refused.code });
         }
         throw err;
       }

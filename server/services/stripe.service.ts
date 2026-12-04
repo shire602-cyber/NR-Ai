@@ -922,15 +922,15 @@ async function handleChargeRefunded(charge: Stripe.Charge, eventCreated: number)
 
 const DUNNING_COPY = [
   {
-    subject: "Payment failed for your Muhasib.ai subscription",
-    body: "We could not charge your card for your Muhasib.ai subscription. We will retry automatically. Please update your payment method in Billing to avoid interruption.",
+    subject: "Payment failed for your Ticked subscription",
+    body: "We could not charge your card for your Ticked subscription. We will retry automatically. Please update your payment method in Billing to avoid interruption.",
   },
   {
-    subject: "Second notice: your Muhasib.ai payment is still outstanding",
+    subject: "Second notice: your Ticked payment is still outstanding",
     body: "Your subscription payment has failed again. Update your payment method in Billing so your plan stays active.",
   },
   {
-    subject: "Final notice: your Muhasib.ai plan will be downgraded",
+    subject: "Final notice: your Ticked plan will be downgraded",
     body: "We have not been able to collect your subscription payment. If it stays unpaid, your company loses access to paid features and its books become read-only when Stripe ends the subscription.",
   },
 ];

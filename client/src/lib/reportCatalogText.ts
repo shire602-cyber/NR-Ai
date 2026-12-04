@@ -304,7 +304,15 @@ export function createCatalogText(table: Record<string, string>, locale: Locale)
         rollup ? "labelRollup" : "label",
         row.label
       ),
-      signal: catalogText(table, locale, "metric", row.id, "signal", row.signal),
+      // A variant signal names its own overlay field (e.g. "signalVatOnly"); default "signal".
+      signal: catalogText(
+        table,
+        locale,
+        "metric",
+        row.id,
+        (row as R & { signalField?: string }).signalField ?? "signal",
+        row.signal
+      ),
       ...(labelled.currentLabel ? { currentLabel: cx(labelled.currentLabel) } : {}),
       ...(labelled.previousLabel ? { previousLabel: cx(labelled.previousLabel) } : {}),
     };

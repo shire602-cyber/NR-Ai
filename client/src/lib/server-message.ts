@@ -95,7 +95,17 @@ export function valueOpsMessage(
   if (!text) return "";
   const message = describeValueOpsText(text) ?? describeAnomalyText(text);
   return renderServerMessage(message, text, t, locale, {
-    param: (name, value) => (name === "status" ? statusLabel(value) : undefined),
+    param: (name, value) => {
+      if (name === "status") return statusLabel(value);
+      // VAT engine issue code of an incomplete audit-pack figure. A code the catalog does not
+      // know shows the localized generic "UNKNOWN" label, never the raw code or English.
+      if (name === "code") {
+        return (
+          t[`components.srv.valueOps.issue.${value}`] ?? t["components.srv.valueOps.issue.UNKNOWN"]
+        );
+      }
+      return undefined;
+    },
   });
 }
 

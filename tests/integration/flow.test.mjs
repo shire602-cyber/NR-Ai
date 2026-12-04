@@ -219,7 +219,7 @@ async function main() {
     ok("H2 an FTA reference promotes the return to filed",
       s2.status === 200 && s2.json?.status === "filed" && s2.json?.ftaReferenceNumber === "FTA-REF-99887766",
       { status: s2.json?.status, ref: s2.json?.ftaReferenceNumber });
-    ok("H2 even when filed, we never claim Muhasib transmitted it",
+    ok("H2 even when filed, we never claim Ticked transmitted it",
       s2.json?.filing?.transmittedByMuhasib === false, { filing: s2.json?.filing });
   }
 

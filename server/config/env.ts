@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parseDisabledFeatures } from "../../shared/pilot-exclusions";
 import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
 
 /**
@@ -6,6 +7,14 @@ import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
  * Validates all required and optional env vars at startup.
  * If validation fails, the server will NOT start.
  */
+/** Built-in AI monthly cap defaults (0 would mean unlimited); also the fallback when env is unreadable. */
+export const AI_CAP_DEFAULTS = {
+  companyTokens: 5_000_000,
+  companyCostUsd: 100,
+  userTokens: 500_000,
+  userCostUsd: 10,
+} as const;
+
 const sameSiteSchema = z.preprocess(
   (value) => (typeof value === "string" ? value.toLowerCase() : value),
   z.enum(["strict", "lax", "none"]).optional()
@@ -43,8 +52,24 @@ const envSchema = z.object({
   AI_MODEL_ADVISORY: z.string().optional(), // strong model for CFO advice / forecasting
   AI_MODEL_NL: z.string().optional(), // natural-language assistant / gateway
   // Default per-company monthly metering caps (R05-26); rows in ai_usage_limits override.
-  AI_MONTHLY_TOKEN_CAP: z.coerce.number().int().min(0).optional(),
-  AI_MONTHLY_COST_CAP_USD: z.coerce.number().min(0).optional(),
+  // 0 = unlimited. Blank = default. Invalid stops boot (T-285).
+  AI_MONTHLY_TOKEN_CAP: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().int().min(0).default(AI_CAP_DEFAULTS.companyTokens)
+  ),
+  AI_MONTHLY_COST_CAP_USD: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().min(0).default(AI_CAP_DEFAULTS.companyCostUsd)
+  ),
+  // Per-user monthly caps for company-less AI use (T-253/T-265); 0 = unlimited. Blank = default.
+  AI_USER_MONTHLY_TOKEN_CAP: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().int().min(0).default(AI_CAP_DEFAULTS.userTokens)
+  ),
+  AI_USER_MONTHLY_COST_CAP_USD: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.coerce.number().min(0).default(AI_CAP_DEFAULTS.userCostUsd)
+  ),
   // Mask personal names, TRNs and IBANs before prompts leave the server (R17-26).
   AI_REDACT_PII: z.enum(["true", "false"]).optional(),
 
@@ -88,6 +113,19 @@ const envSchema = z.object({
     .default("false")
     .transform((v) => v === "true"),
 
+  // T-320: comma list of features this deployment keeps out of reach (UI and API). Blank = none.
+  // Unknown ids stop boot. See shared/pilot-exclusions.ts and docs/platform-rules.md.
+  DISABLED_FEATURES: z
+    .string()
+    .optional()
+    .superRefine((v, ctx) => {
+      try {
+        parseDisabledFeatures(v);
+      } catch (e) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: (e as Error).message });
+      }
+    }),
+
   // === Background jobs ===
   // On by default. Only the exact value "false" stops the cron scheduler and the
   // outbox pollers (staging sets it so Railway can sleep the idle service).
@@ -106,6 +144,10 @@ const envSchema = z.object({
   // === Email / Resend (preferred over SMTP when set) ===
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM: z.string().optional(),
+
+  // === Google Sheets (shared platform credential, OFF by default) ===
+  // The connector uses one platform credential for every tenant. Only "true" turns it on (T-338).
+  GOOGLE_SHEETS_SHARED_CREDENTIAL_ACK: z.enum(["true", "false"]).optional(),
 
   // === Email document intake (firm-internal pilot — OFF by default) ===
   // Feature flag gating the whole intake feature; only "true" enables it.

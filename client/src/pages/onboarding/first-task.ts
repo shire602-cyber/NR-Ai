@@ -18,7 +18,7 @@ export interface OnboardingProgress {
   firstTask: FirstTask | null;
   startingPoint: StartingPoint | null;
   industry: string | null;
-  /** YYYY-MM-DD the books start in Muhasib.ai (cut-over for opening balances). */
+  /** YYYY-MM-DD the books start in Ticked (cut-over for opening balances). */
   cutoverDate: string | null;
   dismissedGettingStarted: boolean;
   updatedAt: string | null;

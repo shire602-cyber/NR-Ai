@@ -29,17 +29,28 @@ const MARKERS = String.raw`\[\s*F\d+(?:\s*[,،]\s*F\d+)*\s*\]`;
 // A citation group, optionally in parentheses: "[F3]", "([F3])", "[F3, F4]".
 const CITE = String.raw`\(\s*${MARKERS}\s*\)|${MARKERS}`;
 
-const TOKEN = new RegExp(
-  [
-    // 1: currency then number ("AED 1,234.5")
-    String.raw`(?:${CUR})\s?(${NUM})`,
-    // 2: number then currency ("1,234.50 AED", "1234 د.إ")
-    String.raw`(${NUM})\s?(?:${CUR})`,
-    // citations
-    `(${CITE})`,
-  ].join("|"),
-  "gu"
-);
+/**
+ * Token regex for one answer. Currency alternatives are AED (and its Arabic spellings) plus the
+ * company's base currency code taken from the facts (T-435), so "USD 1,200" for a USD company is
+ * read as an amount. Only codes the facts carry are added: a bare 3-letter pattern would also
+ * match "VAT 201" or "TRN 100...".
+ */
+function tokenRegex(extraCodes: readonly string[]): { re: RegExp; codes: string[] } {
+  const codes = extraCodes.filter((c) => /^[A-Z]{3}$/.test(c) && c !== "AED");
+  const cur = codes.length ? `${CUR}|\\b(?:${codes.join("|")})\\b` : CUR;
+  const re = new RegExp(
+    [
+      // 1: currency then number ("AED 1,234.5")
+      String.raw`(?:${cur})\s?(${NUM})`,
+      // 2: number then currency ("1,234.50 AED", "1234 د.إ")
+      String.raw`(${NUM})\s?(?:${cur})`,
+      // citations
+      `(${CITE})`,
+    ].join("|"),
+    "gu"
+  );
+  return { re, codes };
+}
 
 const FILLER = [
   /[^.!?\n]*\bfeel free to (ask|reach out)[^.!?\n]*[.!?]?/gi,
@@ -69,6 +80,9 @@ export function segmentAnswer(
   facts: ReadonlyArray<Pick<AssistantFact, "id" | "value" | "unit">>
 ): { segments: AnswerSegment[]; cited: string[]; plain: string } {
   const text = stripFiller(toLatinDigits(raw));
+  const { re: TOKEN, codes: extraCodes } = tokenRegex(
+    Array.from(new Set(facts.map((f) => f.unit).filter((u) => u !== "count")))
+  );
   const byId = new Map(facts.map((f) => [f.id, f]));
   const cited: string[] = [];
   const segments: AnswerSegment[] = [];
@@ -84,7 +98,9 @@ export function segmentAnswer(
     pushText(text.slice(at, start));
     at = start + m[0].length;
     if (m[1] !== undefined || m[2] !== undefined) {
-      segments.push({ type: "money", value: parseNum(m[1] ?? m[2]), currency: "AED" });
+      // The amount's own currency: the base-currency code the match names, else AED.
+      const code = extraCodes.find((c) => new RegExp(`\\b${c}\\b`).test(m[0])) ?? "AED";
+      segments.push({ type: "money", value: parseNum(m[1] ?? m[2]), currency: code });
       continue;
     }
     const ids = Array.from(m[3].matchAll(/F\d+/g)).map((x) => x[0]);
@@ -103,8 +119,8 @@ export function segmentAnswer(
       continue;
     }
     segments.push(
-      fact.unit === "AED"
-        ? { type: "money", value: fact.value, currency: "AED" }
+      fact.unit !== "count"
+        ? { type: "money", value: fact.value, currency: fact.unit }
         : { type: "number", value: fact.value }
     );
   }
@@ -119,7 +135,7 @@ export function segmentAnswer(
       s.type === "text"
         ? s.text
         : s.type === "money"
-          ? `AED ${s.value.toFixed(2)}`
+          ? `${s.currency} ${s.value.toFixed(2)}`
           : String(s.value)
     )
     .join("");
