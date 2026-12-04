@@ -168,5 +168,21 @@
   "banking.report.descriptionAccount": "Summary of matched and unmatched transactions for {account}",
   "banking.query.paused": "Loading is paused. It will continue automatically.",
   "banking.query.pausedCached": "Updates are paused. You are seeing the last loaded data, which may be out of date.",
-  "banking.report.suggestedNotice": "Transactions with suggested matches awaiting your review: {count}"
+  "banking.report.suggestedNotice": "Transactions with suggested matches awaiting your review: {count}",
+  "banking.line.matchDocument": "Match to one invoice or bill",
+  "banking.match.apply": "Match",
+  "banking.match.docAmount": "Amount in {currency}",
+  "banking.match.openBalance": "Open balance: {amount}",
+  "banking.match.rate": "Exchange rate (1 {from} = ? {to})",
+  "banking.match.cashLeg": "Cash leg at this rate",
+  "banking.match.bankLine": "Bank line",
+  "banking.match.amountInvalid": "Enter an amount above zero and no more than the open balance.",
+  "banking.match.rateInvalid": "Enter an exchange rate above zero.",
+  "banking.match.mismatch": "The cash leg does not equal the bank line exactly.",
+  "banking.match.workaround": "Record the payment on the document with its exchange rate, then match this bank line to that payment.",
+  "banking.match.splitExcluded": "{count} documents in another currency are not listed. Record their payment on the document with its exchange rate, then match the bank line to that payment.",
+  "banking.match.err.BANK_MATCH_AMOUNT_REQUIRED": "Enter the amount in the document's currency. Or record the payment on the document with its exchange rate, then match this bank line to that payment.",
+  "banking.match.err.BANK_MATCH_AMOUNT_MISMATCH": "The amount at this exchange rate does not equal the bank line. Check the amount and rate, or record the payment on the document first and match the line to that payment.",
+  "banking.match.err.BANK_MATCH_SPLIT_FOREIGN": "A split cannot include a document in another currency. Record the payment on that document with its exchange rate, then match the bank line to that payment.",
+  "banking.match.err.BANK_MATCH_CURRENCY_MISMATCH": "This bank account's currency does not match the document's currency. Match the line to a document in the bank account's currency or your base currency."
 }
