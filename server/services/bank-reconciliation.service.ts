@@ -2055,8 +2055,30 @@ async function lockUnmatchDocuments(
   companyId: string,
   group: BankTransactionMatch[]
 ): Promise<void> {
+  // Legacy bill matches can have a payment but no target id: the payment names the bill.
+  const legacyPaymentIds = group
+    .filter((m) => m.targetType === "bill" && !m.targetId && m.paymentId)
+    .map((m) => m.paymentId!);
+  const legacyBillIds: string[] = [];
+  if (legacyPaymentIds.length > 0) {
+    const found = await tx.execute(
+      sql`SELECT DISTINCT p.bill_id AS id
+            FROM bill_payments p JOIN vendor_bills b ON b.id = p.bill_id
+           WHERE b.company_id = ${companyId}
+             AND p.id IN (${sql.join(
+               legacyPaymentIds.map((id) => sql`${id}`),
+               sql`, `
+             )})`
+    );
+    for (const row of found.rows as Array<{ id: string }>) legacyBillIds.push(row.id);
+  }
   const idsOf = (type: string) =>
-    [...new Set(group.filter((m) => m.targetType === type && m.targetId).map((m) => m.targetId!))]
+    [
+      ...new Set([
+        ...group.filter((m) => m.targetType === type && m.targetId).map((m) => m.targetId!),
+        ...(type === "bill" ? legacyBillIds : []),
+      ]),
+    ]
       .sort()
       .map((id) => sql`${id}`);
   const lock = async (table: "vendor_bills" | "invoices", ids: ReturnType<typeof sql>[]) => {
