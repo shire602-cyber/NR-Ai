@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   balanced: true,
   vatThrows: false,
   locale: "en",
+  baseCurrency: "AED",
   // PDF font embedding is CPU-heavy; only the PDF layout test renders real PDFs, the pack
   // tests use a stub so this file does not starve parallel suites under coverage.
   realPdf: false,
@@ -42,6 +43,7 @@ vi.mock("../../server/db", () => ({
           trn_vat_number: state.locale === "ar" ? null : "100000000000003",
           business_address: "Dubai",
           locale: state.locale,
+          base_currency: state.baseCurrency,
         },
       ],
     })),
@@ -95,7 +97,10 @@ vi.mock("../../server/reporting", async (importOriginal) => {
   });
   return {
     ...actual,
-    loadCompany: vi.fn(async () => ({ fiscalYearStartMonth: 1 })),
+    loadCompany: vi.fn(async () => ({
+      fiscalYearStartMonth: 1,
+      baseCurrency: state.baseCurrency,
+    })),
     profitAndLoss: vi.fn(async () => ({
       sections: {
         revenue: section(1000),
@@ -256,6 +261,7 @@ beforeEach(() => {
   state.balanced = true;
   state.vatThrows = false;
   state.locale = "en";
+  state.baseCurrency = "AED";
   state.realPdf = false;
 });
 
@@ -472,6 +478,24 @@ describe("statement builders", { timeout: 30_000 }, () => {
     state.balanced = false;
     const provisional = await renderStatement("executive-summary", company, period);
     expect(provisional.notes.map((n) => n.en).join(" ")).toMatch(/provisional/);
+  });
+
+  it("T-377: a USD-base company gets a null CT estimate and the AED-needed note", async () => {
+    const aedSummary = await computeExecutiveSummary("c1", period);
+    expect(aedSummary.corporateTaxEstimate).not.toBeNull();
+    state.baseCurrency = "USD";
+    const s = await computeExecutiveSummary("c1", period);
+    expect(s.corporateTaxEstimate).toBeNull();
+    const company = await loadRenderCompany("c1");
+    const r = await renderStatement("executive-summary", company, period);
+    const ctRow = r.tables[0].rows.find((row) =>
+      String(row.cells.item).startsWith("Corporate tax estimate")
+    );
+    expect(ctRow?.cells.value).toBeNull();
+    expect(r.notes.map((n) => n.en)).toContain(
+      "Corporate tax estimates need AED figures; this company's books are in USD."
+    );
+    expect(r.notes.some((n) => /9% above AED 375,000/.test(n.en))).toBe(false);
   });
 });
 
