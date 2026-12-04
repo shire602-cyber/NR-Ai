@@ -175,6 +175,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // act as the invoice send-reminder route, which sits at documents.write; stated explicitly.
   r("POST", "chasing/send/*", "documents.write"),
   r("POST", "chasing/bulk-send/*", "documents.write"),
+  // T-463: the per-invoice do-not-chase toggle (a PATCH on one invoice) is stated explicitly too.
+  r("PATCH", "chasing/invoice/*/do-not-chase", "documents.write"),
   r("MUT", "companies/*/numbering/**", "settings.company"),
   r("MUT", "companies/*/approval-rules/**", "settings.company"),
   r("MUT", "companies/*/approval-settings", "settings.company"),
