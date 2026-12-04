@@ -19,6 +19,7 @@ import {
   listFirmMembers,
   type FirmContext,
 } from "../services/firm/scope";
+import { normaliseMrr } from "../services/firm/mrr";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -156,13 +157,14 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       );
       const whereClause = getClientWhereClause(accessibleIds);
 
-      // Total MRR: sum of active engagement monthly fees
+      // Total MRR: active engagement fees normalised to a month by billing cycle (T-394; see
+      // services/firm/mrr.ts for the definition and rounding).
       const mrrRows = await db
-        .select({ totalMrr: sum(engagements.monthlyFee) })
+        .select({ fee: engagements.monthlyFee, billingCycle: engagements.billingCycle })
         .from(engagements)
         .innerJoin(companies, eq(companies.id, engagements.companyId))
         .where(and(eq(engagements.status, "active"), whereClause));
-      const mrrRow = mrrRows[0];
+      const totalMrr = normaliseMrr(mrrRows);
 
       // Revenue by client (top 10)
       const revenueByClient = await db
@@ -242,7 +244,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
         priorRev > 0 ? Math.round(((currentRev - priorRev) / priorRev) * 100) : 0;
 
       res.json({
-        totalMRR: Number(mrrRow?.totalMrr ?? 0),
+        totalMRR: totalMrr,
         revenueByClient: revenueByClient.map(
           (r: { companyId: string; companyName: string; totalRevenue: string | null }) => ({
             companyId: r.companyId,
