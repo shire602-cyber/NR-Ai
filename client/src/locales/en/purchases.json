@@ -15,6 +15,7 @@
   "purchases.linkBillConfirm": "Record against this bill",
   "purchases.linkBillCancel": "Cancel",
   "purchases.linkBillStandalone": "No bill: record as a stand-alone credit",
+  "purchases.linkBillStandaloneHint": "Review the VAT on the linked bill before recording a stand-alone credit: nothing is corrected on it automatically.",
   "purchases.vendorCreditRecordedAgainst": "Vendor credit recorded against bill {number}",
   "purchases.reimburseViaPayroll": "Reimburse on next payroll run",
   "purchases.removeFromPayroll": "Remove from payroll reimbursement",
