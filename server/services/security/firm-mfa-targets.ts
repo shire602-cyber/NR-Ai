@@ -77,6 +77,11 @@ const ROW_ROUTES = [
     scope: (ctx: FirmContext) => sql`AND firm_id = ${ctx.firmId}`,
   },
   {
+    path: /^firm\/service-invoices\/([^/]+)\/(?:send|mark-paid|void)$/,
+    table: sql`service_invoices`,
+    scope: (ctx: FirmContext) => sql`AND firm_id = ${ctx.firmId}`,
+  },
+  {
     path: /^firm\/time-entries\/([^/]+)\/stop$/,
     table: sql`firm_time_entries`,
     scope: (ctx: FirmContext) => sql`AND firm_id = ${ctx.firmId} AND user_id = ${ctx.userId}`,

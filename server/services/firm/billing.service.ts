@@ -36,6 +36,7 @@ import {
   accessibleClientCondition,
   accessibleClientsQuery,
   canAccessFirmClient,
+  isUuid,
   lockFirmClientAccess,
   lockFirmTimerUser,
   resolveFirmContext,
@@ -859,4 +860,100 @@ export async function listServiceInvoices(ctx: FirmContext, companyIds: string[]
       and(eq(serviceInvoices.firmId, ctx.firmId), inArray(serviceInvoices.companyId, companyIds))
     )
     .orderBy(desc(serviceInvoices.invoiceDate));
+}
+
+// ─── Service invoice lifecycle (T-368) ───────────────────────────────────────
+
+export type ServiceInvoiceAction = "send" | "mark-paid" | "void";
+
+const LIFECYCLE: Record<ServiceInvoiceAction, { from: string[]; to: string }> = {
+  send: { from: ["draft"], to: "sent" },
+  "mark-paid": { from: ["sent"], to: "paid" },
+  void: { from: ["draft", "sent"], to: "void" },
+};
+
+/**
+ * Move a firm service invoice along draft -> sent -> paid, or draft|sent -> void. Practice-side
+ * record only: nothing is posted to the ledger and nothing goes to e-invoicing.
+ *
+ * The transition is one conditional UPDATE ... WHERE status IN (expected) RETURNING, so two
+ * concurrent calls cannot both win; the loser gets 409 INVALID_STATUS_TRANSITION. The invoice
+ * must belong to the firm and to a client the caller can access, otherwise 404.
+ *
+ * Void releases the time entries billed on it (status back to "logged") in the same transaction.
+ * It keeps the row, including its source_key, so runRecurringBilling's source_key duplicate
+ * check (taken under the per-firm advisory lock) still finds it and never issues a second
+ * invoice for the same engagement period. Invoice numbers count rows, so they are not reused.
+ */
+export async function transitionServiceInvoice(
+  ctx: FirmContext,
+  invoiceId: string,
+  action: ServiceInvoiceAction,
+  /** Runs inside the transaction, so a failure here rolls the transition back (audit evidence). */
+  inTx?: (
+    result: { invoice: ServiceInvoice; previousStatus: string; releasedEntries: number },
+    tx: typeof db
+  ) => Promise<void>
+): Promise<{ invoice: ServiceInvoice; previousStatus: string; releasedEntries: number }> {
+  const rule = LIFECYCLE[action];
+  if (!isUuid(invoiceId)) throw new DomainError("SERVICE_INVOICE_NOT_FOUND", 404);
+  return db.transaction(async (tx: typeof db) => {
+    const scope = and(
+      eq(serviceInvoices.id, invoiceId),
+      eq(serviceInvoices.firmId, ctx.firmId),
+      inArray(serviceInvoices.companyId, accessibleClientsQuery(ctx))
+    );
+    // Row lock: serialises with a concurrent transition and gives the audit its "before" status.
+    const [current] = await tx
+      .select({ status: serviceInvoices.status })
+      .from(serviceInvoices)
+      .where(scope)
+      .for("update");
+    if (!current) throw new DomainError("SERVICE_INVOICE_NOT_FOUND", 404);
+    const now = new Date();
+    const set: Partial<typeof serviceInvoices.$inferInsert> = { status: rule.to, updatedAt: now };
+    if (action === "mark-paid") {
+      set.paidAmount = sql`${serviceInvoices.total}` as unknown as number;
+      set.paidAt = now;
+    }
+    const [updated] = await tx
+      .update(serviceInvoices)
+      .set(set)
+      .where(and(scope, inArray(serviceInvoices.status, rule.from)))
+      .returning();
+    if (!updated) {
+      throw new DomainError("INVALID_STATUS_TRANSITION", 409, {
+        status: current.status,
+        action,
+        allowedFrom: rule.from,
+      });
+    }
+    let releasedEntries = 0;
+    if (action === "void") {
+      const released = await tx
+        .update(firmTimeEntries)
+        .set({
+          status: "logged",
+          serviceInvoiceId: null,
+          billedAmount: null,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(firmTimeEntries.serviceInvoiceId, invoiceId),
+            eq(firmTimeEntries.firmId, ctx.firmId),
+            eq(firmTimeEntries.status, "billed")
+          )
+        )
+        .returning({ id: firmTimeEntries.id });
+      releasedEntries = released.length;
+    }
+    const result = {
+      invoice: updated as ServiceInvoice,
+      previousStatus: current.status,
+      releasedEntries,
+    };
+    if (inTx) await inTx(result, tx);
+    return result;
+  });
 }

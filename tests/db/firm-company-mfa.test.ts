@@ -136,6 +136,43 @@ describe("Company MFA on firm client actions", () => {
     expect((await actor.as.get("/api/auth/security/overview")).status).toBe(200);
   });
 
+  it("applies the client MFA gate to service-invoice send, mark-paid and void", async () => {
+    const owner = await h.createTenant({ name: "MFA SI Owner", firmRole: "firm_owner" });
+    const client = await owner.as.post("/api/firm/clients", { name: "MFA SI Client" });
+    expect(client.status, client.text).toBe(201);
+    const companyId = client.body.id as string;
+    const actor = await h.createTenant({ name: "MFA SI Admin", firmRole: "firm_admin" });
+    await assignClient(owner, actor, companyId);
+    const entry = await owner.as.post("/api/firm/time-entries", {
+      companyId,
+      entryDate: "2026-11-02",
+      minutes: 60,
+      hourlyRate: 400,
+      description: "Review",
+    });
+    expect(entry.status, entry.text).toBe(201);
+    const bill = await owner.as.post(`/api/firm/clients/${companyId}/bill-wip`, {});
+    expect(bill.status, bill.text).toBe(201);
+    const invoiceId = bill.body.invoice.id as string;
+    const { setCompanyMfaPolicy } = await import("../../server/services/security/policy");
+    await setCompanyMfaPolicy(companyId, "all", owner.user.id);
+
+    const read = await actor.as.get("/api/firm/service-invoices");
+    expect(read.status, read.text).toBe(403);
+    expect(read.body).toMatchObject({ code: "MFA_ENROLLMENT_REQUIRED" });
+    for (const action of ["send", "mark-paid", "void"]) {
+      const result = await actor.as.post(`/api/firm/service-invoices/${invoiceId}/${action}`, {});
+      expect(result.status, `${action}: ${result.text}`).toBe(403);
+      expect(result.body).toMatchObject({
+        code: "MFA_ENROLLMENT_REQUIRED",
+        details: { companyId },
+      });
+    }
+    expect(await h.sql("SELECT status FROM service_invoices WHERE id = $1", [invoiceId])).toEqual([
+      { status: "draft" },
+    ]);
+  });
+
   it("requires MFA only for the selected companies in a bulk trial-balance export", async () => {
     const { owner, protectedId, openId, setCompanyMfaPolicy } = await createMfaClients("Export");
     const actor = await h.createTenant({ name: "MFA Export Firm Admin", firmRole: "firm_admin" });

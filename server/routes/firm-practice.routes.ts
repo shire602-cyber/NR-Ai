@@ -19,6 +19,10 @@ import { DomainError } from "../errors";
 import { recordAudit } from "../services/audit.service";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { zDate } from "../../shared/validators/primitives";
+import {
+  serviceInvoiceActionSchema,
+  serviceInvoiceVoidSchema,
+} from "../../shared/validators/service-invoices";
 import { FIRM_ROLES, LINK_ACCESS_LEVELS, firmRoleHasPermission } from "../../shared/access";
 import { db } from "../db";
 import { and, eq, inArray } from "drizzle-orm";
@@ -78,6 +82,8 @@ import {
   listLettersForClient,
   listLettersForFirm,
   listServiceInvoices,
+  transitionServiceInvoice,
+  type ServiceInvoiceAction,
   listTimeEntries,
   logTime,
   respondToLetter,
@@ -1113,6 +1119,69 @@ export function registerFirmPracticeRoutes(app: Express): void {
       res.json({ invoices: await listServiceInvoices(ctx, await listAccessibleClientIds(ctx)) });
     })
   );
+
+  // T-368: send / mark-paid / void. Practice-side records only (no ledger, no e-invoicing).
+  const serviceInvoiceActions: Array<{
+    path: string;
+    action: ServiceInvoiceAction;
+    schema: typeof serviceInvoiceActionSchema | typeof serviceInvoiceVoidSchema;
+    audit: string;
+  }> = [
+    {
+      path: "send",
+      action: "send",
+      schema: serviceInvoiceActionSchema,
+      audit: "service_invoice_sent",
+    },
+    {
+      path: "mark-paid",
+      action: "mark-paid",
+      schema: serviceInvoiceActionSchema,
+      audit: "service_invoice_paid",
+    },
+    {
+      path: "void",
+      action: "void",
+      schema: serviceInvoiceVoidSchema,
+      audit: "service_invoice_voided",
+    },
+  ];
+  for (const { path, action, schema, audit } of serviceInvoiceActions) {
+    router.post(
+      `/firm/service-invoices/:id/${path}`,
+      requireFirmPermission("firm.billing.manage"),
+      strictBody(schema),
+      asyncHandler(async (req: Request, res: Response) => {
+        const ctx = firmContextOf(res);
+        const { reason } = parsedBody<{ reason?: string }>(req);
+        const out = await transitionServiceInvoice(
+          ctx,
+          param(req, "id"),
+          action,
+          async (result, tx) =>
+            recordAudit({
+              userId: ctx.userId,
+              companyId: result.invoice.companyId,
+              action: audit,
+              entityType: "service_invoice",
+              entityId: result.invoice.id,
+              before: { status: result.previousStatus },
+              after: { status: result.invoice.status, total: result.invoice.total },
+              req,
+              extra: {
+                firmId: ctx.firmId,
+                invoiceNumber: result.invoice.invoiceNumber,
+                ...(reason ? { reason } : {}),
+                ...(action === "void" ? { releasedTimeEntries: result.releasedEntries } : {}),
+              },
+              tx,
+              required: true,
+            })
+        );
+        res.json({ invoice: out.invoice, releasedTimeEntries: out.releasedEntries });
+      })
+    );
+  }
 
   // ─── FTA filing packs (manual filing; no EmaraTax API) ───────────────────
   router.get(
