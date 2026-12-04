@@ -86,4 +86,18 @@ describe("T-398 sensitive GET routes", () => {
     const res = await call(f.owner, "GET", `/api/webhooks/${missing}/deliveries`);
     expect(res.status, res.text).toBe(404);
   });
+
+  it("sync-history needs exactly one companyId in the query (400 when missing or repeated)", async () => {
+    const f = await fixture();
+    const a = f.owner.company.id;
+    const b = f.stranger.company.id;
+    const missing = await call(f.owner, "GET", "/api/integrations/sync-history");
+    expect(missing.status, missing.text).toBe(400);
+    const repeated = await call(
+      f.owner,
+      "GET",
+      `/api/integrations/sync-history?companyId=${a}&companyId=${b}`
+    );
+    expect(repeated.status, repeated.text).toBe(400);
+  });
 });

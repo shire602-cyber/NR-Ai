@@ -356,7 +356,7 @@ describe("/subscription", () => {
       subscription: {
         planId: "starter",
         billingCycle: "monthly",
-        stripeSubscriptionId: "sub_existing",
+        hasStripeSubscription: true,
       },
     };
     sub.apiRequest.mockResolvedValue({ planId: "professional", billingCycle: "monthly", seats: 1 });
