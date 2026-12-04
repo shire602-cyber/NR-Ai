@@ -402,7 +402,7 @@ async function computeSingle(
 
   await collectInvoices(companyId, from, to, eliminateTrns, push, issues, excluded, counts, tx);
   await collectBills(companyId, from, to, eliminateTrns, push, excluded, counts, tx);
-  await collectVendorDebitNotes(companyId, from, to, push, counts, tx);
+  await collectVendorDebitNotes(companyId, from, to, eliminateTrns, push, excluded, counts, tx);
   await collectReceipts(companyId, from, to, eliminateTrns, push, counts, tx);
   await collectFixedAssetDisposals(companyId, from, to, company, push, issues, counts, tx);
   await collectFixedAssetAcquisitions(companyId, from, to, push, counts, tx);
@@ -1170,7 +1170,9 @@ async function collectVendorDebitNotes(
   companyId: string,
   from: string,
   to: string,
+  eliminateTrns: Set<string>,
   push: (c: VatContribution) => void,
+  excluded: VatComputation["excluded"],
   counts: Record<string, number>,
   tx?: LedgerTx
 ) {
@@ -1179,7 +1181,7 @@ async function collectVendorDebitNotes(
   const hasTreatment = await columnExists("vendor_debit_notes", "vat_treatment", tx);
   const { rows } = await ledgerQueryable(tx).query(
     `SELECT n.id, n.vendor_name, n.debit_note_number, n.note_date, n.currency, n.exchange_rate,
-            n.subtotal, n.vat_amount, COALESCE(b.vendor_trn, v.trn) AS vendor_trn
+            n.subtotal, n.vat_amount, COALESCE(NULLIF(TRIM(b.vendor_trn), ''), NULLIF(TRIM(v.trn), '')) AS vendor_trn
             ${hasTreatment ? ", n.vat_treatment, n.recoverable_vat_amount, b.input_vat_attribution" : ""}
        FROM vendor_debit_notes n
        LEFT JOIN vendor_bills b ON b.id = n.bill_id AND b.company_id = n.company_id
@@ -1189,6 +1191,15 @@ async function collectVendorDebitNotes(
     [companyId, from, to]
   );
   for (const n of rows) {
+    // T-470: a debit note against an intra-group supplier is eliminated exactly like its bill.
+    if (n.vendor_trn && eliminateTrns.has(String(n.vendor_trn).trim())) {
+      excluded.intraGroup.push({
+        sourceType: "vendor_debit_note",
+        sourceId: n.id,
+        reference: n.debit_note_number,
+      });
+      continue;
+    }
     const rate = rateText(n.currency, n.exchange_rate, baseCurrency) ?? "1";
     const vat = toBaseFils(fils(n.vat_amount), rate);
     if (vat === 0) continue;
