@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { shouldShowNraCenterNav } from "@shared/access";
+import { routeIsDisabled, useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useActiveCompany } from "@/components/ActiveCompanyProvider";
 import {
@@ -20,6 +21,25 @@ function useActiveCompanySafe() {
   }
 }
 
+/**
+ * T-320: drop nav entries (and groups left empty) whose route belongs to a feature the deployment
+ * excludes. Returns the input untouched when nothing is disabled.
+ */
+export function hideDisabledGroups(groups: NavGroup[], disabled: readonly string[]): NavGroup[] {
+  if (disabled.length === 0) return groups;
+  const out: NavGroup[] = [];
+  for (const g of groups) {
+    if (g.url && routeIsDisabled(g.url, disabled)) continue;
+    if (g.items.length === 0) {
+      out.push(g);
+      continue;
+    }
+    const items = g.items.filter((i) => !routeIsDisabled(i.url, disabled));
+    if (items.length > 0) out.push(items.length === g.items.length ? g : { ...g, items });
+  }
+  return out;
+}
+
 /** The navigation groups the current user sees, in order (sidebar and mobile More sheet). */
 export function useNavGroups() {
   const { data: currentUser } = useCurrentUser();
@@ -33,14 +53,19 @@ export function useNavGroups() {
   const showNraCenter = shouldShowNraCenterNav(currentUser, { inClientContext: isFirmContext });
 
   // All collapsible groups for this user (Dashboard is separate — direct link)
+  const disabled = useDisabledFeatures();
   const allGroups = useMemo<NavGroup[]>(
-    () => [
-      ...CUSTOMER_GROUPS,
-      ...(showNraCenter ? [NRA_GROUP] : []),
-      ...(isAdmin ? [ADMIN_GROUP] : []),
-      SETTINGS_GROUP,
-    ],
-    [showNraCenter, isAdmin]
+    () =>
+      hideDisabledGroups(
+        [
+          ...CUSTOMER_GROUPS,
+          ...(showNraCenter ? [NRA_GROUP] : []),
+          ...(isAdmin ? [ADMIN_GROUP] : []),
+          SETTINGS_GROUP,
+        ],
+        disabled
+      ),
+    [showNraCenter, isAdmin, disabled]
   );
   return { allGroups, currentUser, userType: currentUser?.userType || "customer" };
 }

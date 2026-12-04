@@ -3,6 +3,8 @@ import { and, count, desc, eq, gte, inArray, lt, lte, max, sql } from "drizzle-o
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { activeVatReturnFilter, vatFilingOutstandingFilter } from "../tax/vat-filing-filter";
 import { db } from "../db";
+import { NR_FIRM_ID } from "./firm/scope";
+import { normaliseMrr } from "./firm/mrr";
 import { computeVat201, inputVatFils, outputVatFils } from "../tax/vat-engine";
 import { fromFils, toFils } from "../../shared/money";
 import { DomainError } from "../errors";
@@ -473,7 +475,9 @@ function clientHealthSignals(client: ValueOpsClient): string[] {
 
 export async function buildFirmValueOps(
   companyIds: string[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  // Value ops is NR-only; the service-invoice sums are limited to this firm's own invoices.
+  firmId: string = NR_FIRM_ID
 ): Promise<ValueOpsDashboard> {
   if (companyIds.length === 0) {
     return {
@@ -726,16 +730,25 @@ export async function buildFirmValueOps(
 
   const trialMap = await ledgerBalanceCheckByCompany(companyIds);
 
-  type EngagementRow = { companyId: string; monthlyFee: number | null };
-  const engagementRows = (await db
+  // Per-company monthly fee is the cycle-normalised MRR (T-394, services/firm/mrr.ts). The largest
+  // active engagement per company is kept (as before this change), now compared on a monthly basis.
+  type EngagementRow = { companyId: string; fee: number | null; billingCycle: string | null };
+  const engagementFeeRows = (await db
     .select({
       companyId: engagements.companyId,
-      monthlyFee: sql<number | null>`max(${engagements.monthlyFee})`,
+      fee: engagements.monthlyFee,
+      billingCycle: engagements.billingCycle,
     })
     .from(engagements)
-    .where(and(inArray(engagements.companyId, companyIds), eq(engagements.status, "active")))
-    .groupBy(engagements.companyId)) as EngagementRow[];
-  const engagementMap = new Map(engagementRows.map((r) => [r.companyId, r]));
+    .where(
+      and(inArray(engagements.companyId, companyIds), eq(engagements.status, "active"))
+    )) as EngagementRow[];
+  const engagementMap = new Map<string, { monthlyFee: number }>();
+  for (const r of engagementFeeRows) {
+    const monthlyFee = normaliseMrr([r]);
+    const prev = engagementMap.get(r.companyId);
+    if (!prev || monthlyFee > prev.monthlyFee) engagementMap.set(r.companyId, { monthlyFee });
+  }
 
   type ServiceArRow = { companyId: string; openAr: string | null; paidThisMonth: string | null };
   const serviceArRows = (await db
@@ -745,7 +758,7 @@ export async function buildFirmValueOps(
       paidThisMonth: sql<string>`sum(case when ${serviceInvoices.status} = 'paid' and ${serviceInvoices.paidAt} >= ${monthStart} then ${serviceInvoices.total} else 0 end)`,
     })
     .from(serviceInvoices)
-    .where(inArray(serviceInvoices.companyId, companyIds))
+    .where(and(inArray(serviceInvoices.companyId, companyIds), eq(serviceInvoices.firmId, firmId)))
     .groupBy(serviceInvoices.companyId)) as ServiceArRow[];
   const serviceArMap = new Map(serviceArRows.map((r) => [r.companyId, r]));
 

@@ -13,12 +13,14 @@ import {
   requireNrFirm,
 } from "../middleware/rbac";
 import {
+  accessibleClientCondition,
   canAccessFirmClient,
   firmClientCondition,
   unlinkedCustomerCondition,
   listFirmMembers,
   type FirmContext,
 } from "../services/firm/scope";
+import { normaliseMrr } from "../services/firm/mrr";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -115,6 +117,20 @@ function leadUserVisibleToFirm(ctx: Pick<FirmContext, "firmId" | "isNr">): SQL {
 
 // ─── Zod schemas ─────────────────────────────────────────────────────────────
 
+// Leads of this firm; one naming a client is visible only with access to that client.
+function leadAccessible(ctx: FirmContext): SQL {
+  return and(
+    eq(firmLeads.firmId, ctx.firmId),
+    or(
+      isNull(firmLeads.companyId),
+      inArray(
+        firmLeads.companyId,
+        db.select({ id: companies.id }).from(companies).where(accessibleClientCondition(ctx))
+      )
+    )
+  ) as SQL;
+}
+
 const createLeadSchema = z.object({
   userId: z.string().guid(),
   companyId: z.string().guid().optional(),
@@ -148,6 +164,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
     "/firm/analytics/revenue",
     asyncHandler(async (req: Request, res: Response) => {
       const { id: userId, firmRole } = req.user!;
+      const ctx = firmContextOf(res);
       const accessibleIds = await getAccessibleCompanyIds(
         userId,
         firmRole ?? "",
@@ -155,26 +172,33 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       );
       const whereClause = getClientWhereClause(accessibleIds);
 
-      // Total MRR: sum of active engagement monthly fees
+      // Total MRR: active engagement fees normalised to a month by billing cycle (T-394; see
+      // services/firm/mrr.ts for the definition and rounding).
       const mrrRows = await db
-        .select({ totalMrr: sum(engagements.monthlyFee) })
+        .select({ fee: engagements.monthlyFee, billingCycle: engagements.billingCycle })
         .from(engagements)
         .innerJoin(companies, eq(companies.id, engagements.companyId))
         .where(and(eq(engagements.status, "active"), whereClause));
-      const mrrRow = mrrRows[0];
+      const totalMrr = normaliseMrr(mrrRows);
 
       // Revenue by client (top 10)
       const revenueByClient = await db
         .select({
           companyId: serviceInvoices.companyId,
           companyName: companies.name,
-          totalRevenue: sum(serviceInvoices.total),
+          totalRevenue: sum(serviceInvoices.subtotal),
         })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
-        .where(and(eq(serviceInvoices.status, "paid"), whereClause))
+        .where(
+          and(
+            eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
+            whereClause
+          )
+        )
         .groupBy(serviceInvoices.companyId, companies.name)
-        .orderBy(desc(sum(serviceInvoices.total)))
+        .orderBy(desc(sum(serviceInvoices.subtotal)))
         .limit(10);
 
       // Total clients
@@ -184,10 +208,16 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       // Total paid revenue over every accessible client. The top-10 list above is capped, so the
       // average must not be built from it (T-228).
       const totalRevenueRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
-        .where(and(eq(serviceInvoices.status, "paid"), whereClause));
+        .where(
+          and(
+            eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
+            whereClause
+          )
+        );
       const totalRevenue = Number(totalRevenueRows[0]?.rev ?? 0);
       const avgRevenuePerClient = clientCount > 0 ? totalRevenue / clientCount : 0;
 
@@ -197,24 +227,26 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
 
       const currentMonthRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
         .where(
           and(
             eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
             gte(serviceInvoices.paidAt, thirtyDaysAgo),
             whereClause
           )
         );
 
       const priorMonthRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
         .where(
           and(
             eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
             gte(serviceInvoices.paidAt, sixtyDaysAgo),
             lt(serviceInvoices.paidAt, thirtyDaysAgo),
             whereClause
@@ -227,7 +259,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
         priorRev > 0 ? Math.round(((currentRev - priorRev) / priorRev) * 100) : 0;
 
       res.json({
-        totalMRR: Number(mrrRow?.totalMrr ?? 0),
+        totalMRR: totalMrr,
         revenueByClient: revenueByClient.map(
           (r: { companyId: string; companyName: string; totalRevenue: string | null }) => ({
             companyId: r.companyId,
@@ -436,7 +468,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
         )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
-        .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
+        .where(leadAccessible(firmContextOf(res)))
         .orderBy(desc(firmLeads.updatedAt));
 
       type LeadRow = (typeof leads)[0];
@@ -510,7 +542,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
         )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
-        .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
+        .where(leadAccessible(firmContextOf(res)))
         .orderBy(desc(firmLeads.updatedAt));
 
       res.json(leads);
@@ -583,7 +615,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       const [updated] = await db
         .update(firmLeads)
         .set(updateData as Partial<typeof firmLeads.$inferInsert>)
-        .where(and(eq(firmLeads.id, id), eq(firmLeads.firmId, firmContextOf(res).firmId)))
+        .where(and(eq(firmLeads.id, id), leadAccessible(firmContextOf(res))))
         .returning();
 
       if (!updated) return res.status(404).json({ message: "Lead not found" });
@@ -602,7 +634,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       }
       const [deleted] = await db
         .delete(firmLeads)
-        .where(and(eq(firmLeads.id, id), eq(firmLeads.firmId, firmContextOf(res).firmId)))
+        .where(and(eq(firmLeads.id, id), leadAccessible(firmContextOf(res))))
         .returning({ id: firmLeads.id });
 
       if (!deleted) return res.status(404).json({ message: "Lead not found" });

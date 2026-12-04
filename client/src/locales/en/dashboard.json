@@ -76,6 +76,7 @@
   "dashboard.payablesHint": "DPO {days} days",
   "dashboard.payablesHintNone": "Approved bills not yet paid",
   "dashboard.vatHint": "Corporate tax est. {amount}",
+  "dashboard.ctNeedsAed": "Corporate tax est. —. Corporate tax estimates need AED figures; this company's books are in {currency}.",
   "dashboard.budgetColBudget": "Budget",
   "dashboard.budgetColActual": "Actual",
   "dashboard.budgetColVariance": "Variance",

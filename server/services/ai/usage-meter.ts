@@ -22,6 +22,7 @@ import { resolveModel, type AiTask } from "./model-router";
 import {
   createRedactor,
   isRedactionEnabled,
+  namesPresentInMessages,
   placeholderTailLength,
   redactMessages,
   restoreDeep,
@@ -37,6 +38,12 @@ export interface AiContext {
   task: AiTask;
   /** Names to mask when AI_REDACT_PII is enabled. */
   redactNames?: string[];
+  /**
+   * Lazily loads more names to mask (customers, vendors, contacts of the company). Called at
+   * most once per metered client and only when AI_REDACT_PII is enabled. A failure refuses the
+   * call (AiRedactionUnavailableError): nothing is sent unmasked.
+   */
+  resolveRedactNames?: (companyId: string | null) => Promise<string[]>;
   /**
    * Resolves the company to meter against when `companyId` is not known up front (route
    * layer: client-supplied id verified for access, else the user's only membership). It may
@@ -108,6 +115,9 @@ export class AiQuotaExceededError extends Error {
 /** Provider-neutral text for an unconfigured AI feature: no env var or vendor names. */
 export const AI_NOT_CONFIGURED_MESSAGE = "The AI service is not available on this system.";
 
+export const AI_REDACTION_UNAVAILABLE_MESSAGE =
+  "The AI service is temporarily unavailable because privacy masking could not be applied. Try again shortly.";
+
 export class AiNotConfiguredError extends Error {
   status = 503;
   code = "AI_NOT_CONFIGURED";
@@ -117,11 +127,22 @@ export class AiNotConfiguredError extends Error {
   }
 }
 
+/** Redaction is on but the names to mask could not be loaded: the prompt is not sent. */
+export class AiRedactionUnavailableError extends Error {
+  status = 503;
+  code = "AI_REDACTION_UNAVAILABLE";
+  constructor(message = AI_REDACTION_UNAVAILABLE_MESSAGE) {
+    super(message);
+    this.name = "AiRedactionUnavailableError";
+  }
+}
+
 /** Body fields for an AI error response: stable code for 503/429. */
 export function aiErrorBody(error: unknown): { code?: string; usage?: unknown } {
   if (errorCode(error) === "AI_QUOTA_EXCEEDED") {
     return { code: "AI_QUOTA_EXCEEDED", usage: errorProperty(error, "detail") };
   }
+  if (errorCode(error) === "AI_REDACTION_UNAVAILABLE") return { code: "AI_REDACTION_UNAVAILABLE" };
   if (errorStatus(error) === 503) return { code: "AI_NOT_CONFIGURED" };
   return {};
 }
@@ -132,7 +153,11 @@ export const AI_PROVIDER_UNAVAILABLE_MESSAGE =
 
 export interface PublicAiError {
   status: number;
-  code: "AI_QUOTA_EXCEEDED" | "AI_NOT_CONFIGURED" | "AI_PROVIDER_UNAVAILABLE";
+  code:
+    | "AI_QUOTA_EXCEEDED"
+    | "AI_NOT_CONFIGURED"
+    | "AI_REDACTION_UNAVAILABLE"
+    | "AI_PROVIDER_UNAVAILABLE";
   message: string;
   usage?: unknown;
 }
@@ -159,6 +184,9 @@ export function publicAiError(err: unknown, fallback?: string): PublicAiError {
       code,
       message: AI_NOT_CONFIGURED_MESSAGE,
     };
+  }
+  if (code === "AI_REDACTION_UNAVAILABLE") {
+    return { status: 503, code, message: AI_REDACTION_UNAVAILABLE_MESSAGE };
   }
   return {
     status: 502,
@@ -618,6 +646,22 @@ export interface MeteredOpenAI {
  */
 export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): MeteredOpenAI {
   let ctx: AiContext = baseCtx;
+  let resolvedNames: Promise<string[]> | null = null;
+  async function loadRedactNames(messages: unknown[]): Promise<string[]> {
+    const fixed = ctx.redactNames ?? [];
+    if (!baseCtx.resolveRedactNames) return namesPresentInMessages(fixed, messages);
+    resolvedNames ??= baseCtx.resolveRedactNames(ctx.companyId ?? null);
+    let loaded: string[];
+    try {
+      loaded = await resolvedNames;
+    } catch (err) {
+      resolvedNames = null; // retry on the next call
+      // Fail closed. Never log the names; the error text alone.
+      log.warn({ err: (err as Error).message }, "AI redaction name lookup failed");
+      throw new AiRedactionUnavailableError();
+    }
+    return namesPresentInMessages([...fixed, ...loaded], messages);
+  }
   async function create(
     rawParams: MeteredChatParams | MeteredChatStreamParams
   ): Promise<ChatCompletion | AsyncIterable<ChatCompletionChunk>> {
@@ -629,7 +673,12 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
 
     const model: string = rawParams.model || resolveModel(ctx.task);
     let params = { ...rawParams, model };
-    const redactor = isRedactionEnabled() ? createRedactor({ names: ctx.redactNames }) : null;
+    let redactor: ReturnType<typeof createRedactor> | null = null;
+    if (isRedactionEnabled()) {
+      redactor = createRedactor({
+        names: await loadRedactNames(Array.isArray(params.messages) ? params.messages : []),
+      });
+    }
     if (redactor && Array.isArray(params.messages)) {
       params = { ...params, messages: redactMessages(params.messages, redactor) };
     }

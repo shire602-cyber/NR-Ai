@@ -497,6 +497,25 @@ async function openScreen(ctx, url, opts) {
   if (opts.act) await opts.act(page);
   await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => undefined);
   await page.waitForTimeout(300);
+  // A lazily loaded catalog namespace can land after "networkidle" on a busy runner (T-427: the
+  // android en account ledger read its labels once, failed once, passed on rerun). Give the
+  // catalogs time to land: wait until no visible text node is a bare catalog key. The raw-key
+  // assertion below still runs on whatever is on screen afterwards, so a key that never
+  // translates still fails.
+  await page
+    .waitForFunction(
+      (src) => {
+        const re = new RegExp(src);
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+          if (re.test(n.textContent.replace(/\s+/g, " ").trim())) return false;
+        }
+        return true;
+      },
+      RAW_KEY.source,
+      { timeout: 10000 }
+    )
+    .catch(() => undefined);
 
   const phone = opts.viewport !== "desktop";
   const info = await page.evaluate(() => {

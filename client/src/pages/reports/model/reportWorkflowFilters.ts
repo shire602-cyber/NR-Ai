@@ -78,6 +78,8 @@ export interface ComparisonMetricRow {
   previousLabel?: string;
   currency: string;
   signal: string;
+  /** Arabic overlay field for the signal when it is a variant (default "signal"). */
+  signalField?: string;
   favorable: "increase" | "decrease" | "neutral";
   personas: ReportPersona[];
   tab: ReportTab;

@@ -27,6 +27,7 @@ import { ctFilingDeadline } from "./deadlines";
 import {
   getCtProfile,
   getPriorCtFacts,
+  assertCtFunctionalCurrencyAed,
   readCtBooks,
   relatedPartyRegisterTotal,
   type CtBooksSnapshot,
@@ -262,6 +263,7 @@ export async function computeReturnState(
   ctReturn: CorporateTaxReturn,
   overrides: ComputeOverrides = {}
 ): Promise<ComputedReturnState> {
+  await assertCtFunctionalCurrencyAed(ctReturn.companyId);
   const wp = workpaperOf(ctReturn);
   const periodStart = overrides.periodStart ?? uaeIsoDate(ctReturn.taxPeriodStart);
   const periodEnd = overrides.periodEnd ?? uaeIsoDate(ctReturn.taxPeriodEnd);

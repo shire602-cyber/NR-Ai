@@ -12,6 +12,7 @@ import type { Express } from "express";
 import { createLogger } from "./config/logger";
 import { companyRolePolicy } from "./middleware/companyRolePolicy";
 import { rejectApiKeysOutsidePublicApi } from "./middleware/api-key-auth";
+import { pilotFeatureExclusionPolicy } from "./middleware/pilotFeatureExclusions";
 import { planFeaturePolicy, storageLimitPolicy, usageLimitPolicy } from "./middleware/featureGate";
 import { trialAccessPolicy } from "./middleware/trialAccessPolicy";
 import { registerPublicApiRoutes } from "./routes/public-api.routes";
@@ -142,6 +143,10 @@ export async function registerRoutes(app: Express, { retireBankingOnStartup = tr
     );
   });
   app.use(periodLockContextMiddleware); // W2-B: soft-lock override reason visible to write paths
+
+  // T-320: features the deployment excludes (DISABLED_FEATURES) are 404 FEATURE_DISABLED for every
+  // method, ahead of auth, the role policy and the plan gates.
+  app.use("/api", pilotFeatureExclusionPolicy);
 
   // ─── Public API (W5-B, R19-01) ──────────────────────────
   // API keys authenticate /api/v1 only; anywhere else a key is refused.

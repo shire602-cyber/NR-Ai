@@ -134,6 +134,14 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("*", "api-keys/**", "settings.company"),
   r("MUT", "companies/*/webhooks/**", "settings.company"),
   r("MUT", "webhooks/*/**", "settings.company"),
+  // T-356: delivery history carries full event payloads and the customer endpoint's response body.
+  // T-360: READ (not GET) so HEAD is gated too; a GET spec leaves HEAD on the default reports.read.
+  r("READ", "webhooks/*/deliveries", "settings.company"),
+  // T-398: sync history carries connector error text and run details (company id in the query).
+  r("READ", "integrations/sync-history", "settings.company"),
+  // T-398: the per-return audit trail lists user ids and before/after details from audit_logs;
+  // same audience as the activity feed (admins, approvers, ledger posters), not viewers.
+  r("READ", "corporate-tax/returns/*/audit", ACTIVITY_READ),
   r("POST", "companies/*/bank-connections/*/import", "documents.write"),
   r("POST", "bank-connections/*/sync", "documents.write"),
   r("MUT", "companies/*/bank-connections/**", "settings.company"),
@@ -150,6 +158,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "companies/*/einvoicing/partner/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/lifecycle/**", "settings.company"),
   r("MUT", "companies/*/einvoicing/exchange/**", "settings.company"),
+  // T-398: the dead-letter list is the operator view whose requeue action needs settings.company.
+  r("READ", "companies/*/einvoicing/exchange/events/**", "settings.company"),
   // Appointment flow uses the /einvoice/ prefix (without the extra 'i').
   r("MUT", "companies/*/einvoice/partner/**", "settings.company"),
   r("*", "companies/*/einvoicing/approver-links/**", "settings.company"),
@@ -166,7 +176,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // metadata), so it is not general reporting data. Same audience as the audit log's finance
   // readers: admins (settings.company), approvers/accountants (documents.approve) and anyone who
   // posts to the ledger. Viewers and employees are refused, matching the denied audit-log API.
-  r("GET", "companies/*/activity-logs", ACTIVITY_READ),
+  r("READ", "companies/*/activity-logs", ACTIVITY_READ),
 
   // STEP5: customer-portal invitations. Anyone who can create documents may invite a customer
   // (the same audience as the portal share link); viewers see the status read-only.
@@ -577,7 +587,6 @@ const NON_COMPANY_READS = new Set([
 const REQUIRED_COMPANY_INPUT = new Map<string, "body" | "query">([
   ["GET integrations/ecommerce", "query"],
   ["POST integrations/ecommerce/connect", "body"],
-  ["GET integrations/google-sheets/spreadsheets", "query"],
   ["GET integrations/ecommerce/transactions", "query"],
   ["GET period-lock/list", "query"],
   ["POST period-lock/unlock", "body"],
