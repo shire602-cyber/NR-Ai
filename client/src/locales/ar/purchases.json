@@ -11,7 +11,7 @@
   "purchases.linkBillTitle": "اختر الفاتورة التي يصحّحها إشعار الدائن هذا",
   "purchases.linkBillSelect": "الفاتورة",
   "purchases.linkBillPlaceholder": "اختر فاتورة",
-  "purchases.linkBillNone": "لا توجد فواتير لهذا المورد. سجّل بدلاً من ذلك إشعارًا مدينًا يدويًا مقابل فاتورة الاحتساب العكسي.",
+  "purchases.linkBillNone": "لا توجد فواتير لهذا المورد. سجّل بدلًا من ذلك إشعارًا مدينًا يدويًا مقابل فاتورة الاحتساب العكسي.",
   "purchases.linkBillConfirm": "تسجيله مقابل هذه الفاتورة",
   "purchases.linkBillCancel": "إلغاء",
   "purchases.linkBillStandalone": "بلا فاتورة: تسجيله كرصيد دائن مستقل",
