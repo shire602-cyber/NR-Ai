@@ -340,10 +340,11 @@ export async function runAutopilot(
   // normalizeOcrJson (POST /api/ai/autopilot/process) are covered too.
   // The company's own TRN (printed as the buyer on a B2B invoice) is not the supplier's.
   const company = await storage.getCompany(companyId);
-  const supplierTrnUsable =
-    validateUaeTrn(ocr.supplierTrn ?? null).valid &&
-    !isOwnTrn(ocr.supplierTrn, company?.trnVatNumber ?? null);
-  const vatWithoutTrn = vatAmount > 0 && !supplierTrnUsable;
+  const vatWithoutTrn = vatNeedsSupplierTrn(
+    vatAmount,
+    ocr.supplierTrn ?? null,
+    company?.trnVatNumber ?? null
+  );
   const shouldAutoPost =
     config.autopilotEnabled &&
     !vatWithoutTrn &&
@@ -494,6 +495,21 @@ export async function recordClassificationFeedback(
 // Manual-upload auto-post
 // =============================================
 
+/**
+ * True when a receipt carries VAT but has no usable supplier TRN (empty, invalid, or the
+ * company's own TRN). Such a VAT figure is never booked unattended. Shared by the autopilot and
+ * the manual-upload auto-post so both queue the same receipts.
+ */
+export function vatNeedsSupplierTrn(
+  vat: number,
+  supplierTrn: string | null | undefined,
+  companyTrn: string | null | undefined
+): boolean {
+  if (!(vat > 0)) return false;
+  const usable = validateUaeTrn(supplierTrn ?? null).valid && !isOwnTrn(supplierTrn, companyTrn);
+  return !usable;
+}
+
 export interface ManualReceiptForAutoPost {
   id: string;
   merchant: string | null;
@@ -503,6 +519,8 @@ export interface ManualReceiptForAutoPost {
   currency: string | null;
   /** Stored receipts may have no date; null falls back to the epoch as before. */
   date: Date | string | null;
+  /** Supplier TRN stored on the receipt; required for an input-VAT claim to auto-post. */
+  supplierTrn?: string | null;
 }
 
 export interface ManualAutoPostResult {
@@ -545,8 +563,10 @@ export async function autoPostManualReceipt(args: {
   if (!config.autopilotEnabled) return skip("autopilot_disabled");
   if (!userKeptSuggestion) return skip("user_overrode_category");
   if (!(net > 0)) return skip("non_positive_amount");
-  if (currency !== "AED" || baseCurrencyOf(await storage.getCompany(companyId)) !== "AED")
-    return skip("non_aed");
+  const company = await storage.getCompany(companyId);
+  if (currency !== "AED" || baseCurrencyOf(company) !== "AED") return skip("non_aed");
+  if (vatNeedsSupplierTrn(vat, receipt.supplierTrn, company?.trnVatNumber ?? null))
+    return skip("vat_without_trn");
 
   const accounts = await storage.getAccountsByCompanyId(companyId);
   const expenseAccounts = accounts.filter(

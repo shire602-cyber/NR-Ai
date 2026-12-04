@@ -571,6 +571,7 @@ export function registerReceiptRoutes(app: Express) {
                 vatAmount: receipt.vatAmount,
                 currency: receipt.currency,
                 date: receipt.date,
+                supplierTrn: receipt.supplierTrn,
               },
               userKeptSuggestion,
             })
