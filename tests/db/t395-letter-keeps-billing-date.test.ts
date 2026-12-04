@@ -89,19 +89,19 @@ it("renewal letter keeps the existing nextBillingDate and bills exactly one cycl
 
   const inv = await h.sql<{
     source_key: string;
-    subtotal_fils: string;
-    vat_fils: string;
-    total_fils: string;
+    subtotal_aed: string;
+    vat_aed: string;
+    total_aed: string;
   }>(
-    `SELECT source_key, subtotal_fils::text, vat_fils::text, total_fils::text FROM service_invoices WHERE company_id = $1 AND source = 'recurring'`,
+    `SELECT source_key, subtotal::text AS subtotal_aed, vat_amount::text AS vat_aed, total::text AS total_aed FROM service_invoices WHERE company_id = $1 AND source = 'recurring'`,
     [s.cid]
   );
   expect(inv).toHaveLength(1);
   expect(inv[0].source_key).toBe(`recurring:${eng.id}:${EXISTING_DATE}`);
   // The renewed fee (2000.00 + 5% VAT) bills the overdue period.
-  expect(Number(inv[0].subtotal_fils)).toBe(200000);
-  expect(Number(inv[0].vat_fils)).toBe(10000);
-  expect(Number(inv[0].total_fils)).toBe(210000);
+  expect(Number(inv[0].subtotal_aed)).toBe(2000);
+  expect(Number(inv[0].vat_aed)).toBe(100);
+  expect(Number(inv[0].total_aed)).toBe(2100);
   expect((await s.engagement()).d).toBe("2027-01-05");
 });
 
