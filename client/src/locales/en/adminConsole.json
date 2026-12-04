@@ -885,5 +885,8 @@
   "activityLog.entity.practice_quote_request": "Practice quote request",
   "adminDocuments.deleteConfirm": "Are you sure you want to delete this document?",
   "activityLog.action.email.scheduled_send_blocked_unverified": "Scheduled email skipped (account email not verified)",
-  "activityLog.entity.report_delivery_run": "Report delivery run"
+  "activityLog.entity.report_delivery_run": "Report delivery run",
+  "activityLog.action.firm_time_entry_rate": "Time entry billing rate changed",
+  "activityLog.action.firm_time_entry_write_off": "Time entry written off",
+  "activityLog.entity.firm_time_entry": "Time entry"
 }
