@@ -519,6 +519,7 @@ export default function UserInvitations() {
                             <Button
                               variant="ghost"
                               size="icon"
+                              aria-label={t["pages.moreActions"]}
                               data-testid={`button-actions-invite-${invitation.id}`}
                             >
                               <MoreHorizontal className="h-4 w-4" />

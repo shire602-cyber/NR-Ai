@@ -733,7 +733,13 @@ export default function CreditNotes() {
                 </div>
                 <div className="col-span-1 flex items-center justify-center">
                   {fields.length > 1 && (
-                    <Button type="button" variant="ghost" size="icon" onClick={() => remove(index)}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label={formatMessage(t["pages.removeLine"], { n: index + 1 })}
+                      onClick={() => remove(index)}
+                    >
                       <Trash2 className="w-4 h-4 text-destructive" />
                     </Button>
                   )}
