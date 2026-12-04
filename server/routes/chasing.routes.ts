@@ -26,6 +26,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { parseStrict, strictBody } from "../http/strict-body";
 import { hasEmailProvider, sendEmail } from "../services/email.service";
 import { DomainError } from "../errors";
+import { doNotChaseBodySchema } from "../../shared/validators/chasing";
 import { createLogger } from "../config/logger";
 import { recordAudit } from "../services/audit.service";
 import {
@@ -699,13 +700,11 @@ export function registerChasingRoutes(app: Express) {
     "/api/chasing/templates/:companyId",
     authMiddleware,
     requireCustomer,
+    strictBody(upsertTemplateSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertCompanyReachable(req.user!, companyId);
-      const parse = upsertTemplateSchema.safeParse(req.body);
-      if (!parse.success)
-        return res.status(400).json({ message: "Invalid payload", errors: parse.error.issues });
-      const body = parse.data;
+      const body = parseStrict(upsertTemplateSchema, req.body);
       const created = await storage.createChaseTemplate({
         companyId,
         level: body.level,
@@ -722,17 +721,16 @@ export function registerChasingRoutes(app: Express) {
     "/api/chasing/templates/:companyId/:id",
     authMiddleware,
     requireCustomer,
+    strictBody(upsertTemplateSchema.partial()),
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId, id } = req.params;
       await assertCompanyReachable(req.user!, companyId);
-      const parse = upsertTemplateSchema.partial().safeParse(req.body);
-      if (!parse.success)
-        return res.status(400).json({ message: "Invalid payload", errors: parse.error.issues });
+      const patch = parseStrict(upsertTemplateSchema.partial(), req.body);
       // Storage filters by (id, companyId) — guarantees a caller scoped to
       // company A cannot mutate company B's (or a system-default) template.
       // Missing row could mean: doesn't exist, belongs to another tenant, or
       // is a system default. Return 404 so we don't leak which case applies.
-      const updated = await storage.updateChaseTemplate(id, companyId, parse.data);
+      const updated = await storage.updateChaseTemplate(id, companyId, patch);
       if (!updated) {
         throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
@@ -802,12 +800,13 @@ export function registerChasingRoutes(app: Express) {
     "/api/chasing/invoice/:invoiceId/do-not-chase",
     authMiddleware,
     requireCustomer,
+    strictBody(doNotChaseBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const { invoiceId } = req.params;
       const { id: userId, firmRole } = req.user!;
       const invoice = await findInvoiceForUser(userId, invoiceId, firmRole);
       if (!invoice) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
-      const value = Boolean(req.body?.doNotChase);
+      const { doNotChase: value } = parseStrict(doNotChaseBodySchema, req.body);
       await storage.setInvoiceDoNotChase(invoiceId, value);
       res.json({ invoiceId, doNotChase: value });
     })

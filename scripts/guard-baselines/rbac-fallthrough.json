@@ -1,6 +1,6 @@
 {
   "description": "T-336 ratchet: mutating /api routes with no POLICY_RULES entry (default documents.write, which employee holds). Baselines may only move down; add a rule in server/middleware/companyRolePolicy.ts instead of adding entries. Regenerate with RBAC_FALLTHROUGH_UPDATE=1 only after removing entries.",
-  "total": 245,
+  "total": 243,
   "routes": [
     "DELETE /api/bills/:id",
     "DELETE /api/budget-lines/:id",
@@ -81,8 +81,6 @@
     "POST /api/budget-plans/:id/lines",
     "POST /api/budget-plans/:id/new-version",
     "POST /api/budget-plans/:id/variance/scan",
-    "POST /api/chasing/bulk-send/:companyId",
-    "POST /api/chasing/send/:invoiceId",
     "POST /api/companies/:companyId/ai-gl/scan",
     "POST /api/companies/:companyId/anomalies/:id/dismiss",
     "POST /api/companies/:companyId/anomalies/:id/resolve",

@@ -171,6 +171,10 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // per-invoice do-not-chase toggle stays at the default documents.write.
   r("MUT", "chasing/config/*", "settings.company"),
   r("MUT", "chasing/templates/**", "settings.company"),
+  // T-455: sending dunning email to customers (one invoice, or every overdue one) is the same
+  // act as the invoice send-reminder route, which sits at documents.write; stated explicitly.
+  r("POST", "chasing/send/*", "documents.write"),
+  r("POST", "chasing/bulk-send/*", "documents.write"),
   r("MUT", "companies/*/numbering/**", "settings.company"),
   r("MUT", "companies/*/approval-rules/**", "settings.company"),
   r("MUT", "companies/*/approval-settings", "settings.company"),
