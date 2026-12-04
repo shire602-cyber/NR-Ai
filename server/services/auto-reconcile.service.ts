@@ -6,9 +6,8 @@ import { PAYABLE_BILL_STATES } from "./bill-posting.service";
 import type { BankTransaction, Invoice, Receipt } from "../../shared/schema";
 import type { BankCashCandidateEntry } from "../storage/types";
 import {
-  payableOpenBaseFilsSql,
+  documentAmountBaseFilsSql,
   payableOpenSql,
-  receivableOpenBaseFilsSql,
   receivableOpenSql,
 } from "../reporting/settlement";
 import {
@@ -37,6 +36,8 @@ export interface ReconcileMatch {
    * as an auto-match and cannot be applied without the document amount and rate: the UI routes it
    * to the single-document match (POST .../bank-statements/:id/match with amount + exchangeRate).
    * `matchedAmount` is the base-currency figure compared with the line.
+   * Applying a flagged suggestion must send amount = documentOpenAmount and exchangeRate =
+   * documentBookingRate; without them applyMatch fails with BANK_MATCH_AMOUNT_REQUIRED.
    */
   foreignDocument?: boolean;
   requiresRate?: boolean;
@@ -244,7 +245,8 @@ interface CandidatePool {
     remainingFils: number;
     /** Open balance in base-currency fils at the bill's booking rate (settlement.ts). */
     openBaseFils: number;
-    rate: number;
+    /** Stored booking rate; null when missing or 0 (a foreign bill with none is not offered). */
+    rate: number | null;
     currency: string | null;
   }>;
   /** managed bank account id -> GL account id */
@@ -348,11 +350,16 @@ async function loadCandidatePool(
 
   // Remaining balance under the one settlement rule (server/reporting/settlement.ts, D5c):
   // payments, issued credit notes and applied customer credits.
+  // The open balance is computed once per invoice (LATERAL) and the base figure derives from it;
+  // only invoices in an open status are read.
   const { rows: openRows } = await pool.query(
-    `SELECT i.id, ${receivableOpenSql("i")}::text AS open,
-            ${receivableOpenBaseFilsSql("i")}::text AS open_base
-       FROM invoices i WHERE i.company_id = $1`,
-    [companyId]
+    `SELECT i.id, o.bal::text AS open,
+            ${documentAmountBaseFilsSql("o.bal", "i")}::text AS open_base
+       FROM invoices i
+      CROSS JOIN LATERAL (SELECT ${receivableOpenSql("i")} AS bal) o
+      WHERE i.company_id = $1 AND i.status = ANY($2::text[])
+        AND COALESCE(i.invoice_type, 'invoice') <> 'credit_note'`,
+    [companyId, [...OPEN_INVOICE_STATUSES]]
   );
   const open = new Map<string, number>(
     (openRows as Array<{ id: string; open: string; open_base: string }>).map((r) => [
@@ -378,11 +385,12 @@ async function loadCandidatePool(
   let bills: CandidatePool["bills"] = [];
   if (has("bills.recordPayment")) {
     const { rows } = await pool.query(
-      `SELECT id, COALESCE(bill_number, '') AS bill_number, vendor_name, bill_date, currency,
-              COALESCE(NULLIF(exchange_rate, 0), 1)::float8 AS rate,
-              ${payableOpenSql("vendor_bills")}::text AS remaining,
-              ${payableOpenBaseFilsSql("vendor_bills")}::text AS remaining_base
+      `SELECT vendor_bills.id, COALESCE(bill_number, '') AS bill_number, vendor_name, bill_date,
+              currency, NULLIF(exchange_rate, 0)::float8 AS rate,
+              o.bal::text AS remaining,
+              ${documentAmountBaseFilsSql("o.bal", "vendor_bills")}::text AS remaining_base
          FROM vendor_bills
+        CROSS JOIN LATERAL (SELECT ${payableOpenSql("vendor_bills")} AS bal) o
         WHERE company_id = $1 AND status = ANY($2::text[])`,
       // Only bills a payment can be recorded against (approved / overdue / partial): a bill
       // still pending approval is not a payable yet, and applying it would 409 BILL_NOT_PAYABLE.
@@ -395,7 +403,7 @@ async function loadCandidatePool(
         vendor_name: string;
         bill_date: Date;
         currency: string | null;
-        rate: number;
+        rate: number | null;
         remaining: string;
         remaining_base: string;
       }>
@@ -406,7 +414,7 @@ async function loadCandidatePool(
         date: new Date(b.bill_date),
         remainingFils: dbFils(b.remaining),
         openBaseFils: Number(b.remaining_base),
-        rate: Number(b.rate),
+        rate: b.rate !== null && Number(b.rate) > 0 ? Number(b.rate) : null,
         currency: b.currency,
       }))
       .filter((b) => b.remainingFils > 0);
@@ -504,6 +512,8 @@ function matchTransaction(
       // T-429: a foreign document is offered only when its open balance at the booking rate is
       // exactly the line (no 1%/5% tolerance: the match service demands the exact figure).
       if (foreign && inv.openBaseFils !== bankFils) continue;
+      // No stored booking rate (null or 0): the base figure would silently use rate 1.
+      if (foreign && !(Number(inv.exchangeRate) > 0)) continue;
       const invDesc = `Invoice ${inv.number} ${inv.customerName || ""}`.trim();
       const remaining = (foreign ? inv.openBaseFils : inv.remainingFils) / 100;
       const { score, reasons } = calculateConfidence(
@@ -530,7 +540,7 @@ function matchTransaction(
                 requiresRate: true,
                 documentCurrency: (inv.currency || "").toUpperCase(),
                 documentOpenAmount: inv.remainingFils / 100,
-                documentBookingRate: Number(inv.exchangeRate) > 0 ? Number(inv.exchangeRate) : 1,
+                documentBookingRate: Number(inv.exchangeRate),
               }
             : {}),
         });
@@ -547,6 +557,7 @@ function matchTransaction(
       const foreign = !sameCcy && isForeignDocOnBaseLine(pool, txn, bill.currency);
       if (!sameCcy && !foreign) continue;
       if (foreign && bill.openBaseFils !== bankFils) continue;
+      if (foreign && bill.rate === null) continue;
       const remaining = (foreign ? bill.openBaseFils : bill.remainingFils) / 100;
       const { score, reasons } = calculateConfidence(
         bankAmount,
@@ -614,7 +625,12 @@ function matchTransaction(
     }
   }
 
-  candidates.sort((a, b) => b.confidence - a.confidence);
+  // A flagged foreign document is never ahead of an applicable candidate, whatever its score, so
+  // it cannot take the single scan slot (limit 1) or the top of the dialog list.
+  candidates.sort(
+    (a, b) =>
+      Number(!!a.foreignDocument) - Number(!!b.foreignDocument) || b.confidence - a.confidence
+  );
   return candidates.slice(0, limit);
 }
 

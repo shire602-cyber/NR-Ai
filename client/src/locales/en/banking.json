@@ -102,6 +102,8 @@
   "banking.suggest.acceptConfident": "Accept confident ({count})",
   "banking.suggest.accept": "Accept",
   "banking.suggest.skip": "Skip",
+  "banking.suggest.foreignHint": "The document is in {currency} {amount}. Match it from the bank line's match dialog with an exchange rate.",
+  "banking.suggest.foreignDoc": "Document: {currency} {amount}",
   "banking.suggest.confidence": "{value}% match",
   "banking.suggest.type.journal_entry": "Journal entry",
   "banking.suggest.type.invoice": "Invoice",

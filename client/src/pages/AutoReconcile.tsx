@@ -34,6 +34,12 @@ interface ReconcileMatch {
   matchedDescription?: string;
   matchedAmount?: number;
   matchedDate?: string;
+  /** T-429: a foreign-currency document offered to a base-currency line; never applied here. */
+  foreignDocument?: boolean;
+  requiresRate?: boolean;
+  documentCurrency?: string;
+  documentOpenAmount?: number;
+  documentBookingRate?: number;
 }
 
 interface AutoReconcileResult {
@@ -65,6 +71,9 @@ function applyErrorReasons(results: ApplyResponse["results"], tt: Record<string,
 
 /** At or above this confidence a suggestion counts as confident. */
 const CONFIDENT = 75;
+
+/** A flagged foreign document needs an amount and rate, so it is never confident or acceptable here. */
+const isConfident = (m: ReconcileMatch) => m.confidence >= CONFIDENT && !m.foreignDocument;
 
 function confidenceTone(confidence: number): StatusTone {
   if (confidence >= CONFIDENT) return "success";
@@ -167,7 +176,7 @@ export function MatchSuggestions({
   useEffect(() => {
     if (result) onSuggestedCount?.(new Set(open.map((m) => m.bankTransactionId)).size);
   }, [result, open, onSuggestedCount]);
-  const confident = open.filter((m) => m.confidence >= CONFIDENT);
+  const confident = open.filter(isConfident);
   const reasons = (raw: string) => translateMatchReasons(raw, tt);
 
   if (scan.isPending && !result) {
@@ -288,6 +297,20 @@ export function MatchSuggestions({
                   </span>
                 )}
               </div>
+              {match.foreignDocument && (
+                <p
+                  className="text-caption text-muted-foreground"
+                  data-testid={`foreign-hint-${match.bankTransactionId}`}
+                >
+                  {formatMessage(tt["banking.suggest.foreignHint"], {
+                    currency: match.documentCurrency ?? "",
+                    amount: new Intl.NumberFormat(locale, {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    }).format(match.documentOpenAmount ?? 0),
+                  })}
+                </p>
+              )}
             </div>
             <div className="flex items-center gap-2 md:justify-end">
               <Button
@@ -300,7 +323,7 @@ export function MatchSuggestions({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={apply.isPending}
+                disabled={apply.isPending || !!match.foreignDocument}
                 {...gate("ledger.post")}
                 onClick={() => submitApply([match])}
                 data-testid={`button-accept-${match.bankTransactionId}`}

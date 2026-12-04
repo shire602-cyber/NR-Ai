@@ -30,7 +30,7 @@ async function bankLine(t: Tenant, currency: string, amount: string, inflow: boo
     currency,
   });
   expect(ba.status, ba.text).toBe(201);
-  const desc = `LINE ${currency} ${amount}`;
+  const desc = `LINE ${currency} ${amount} ${Math.random().toString(36).slice(2, 7)}`;
   const row = inflow ? `${daysAgo(2)},${desc},,${amount}` : `${daysAgo(2)},${desc},${amount},`;
   const imp = await t.as.post(`${base(t)}/bank-statements/import`, {
     bankAccountId: ba.body.id,
@@ -49,13 +49,21 @@ async function bankLine(t: Tenant, currency: string, amount: string, inflow: boo
 }
 
 /** USD 1,000 + 5% VAT = USD 1,050.00 open = AED 3,856.13 at 3.6725. */
-async function sentInvoice(t: Tenant) {
+async function sentInvoice(t: Tenant, unitPrice = 1000, vatRate = 5, currency = "USD") {
   const inv = await t.as.post(`${base(t)}/invoices`, {
     customerName: "Globex",
     date: daysAgo(30),
-    currency: "USD",
-    exchangeRate: 3.6725,
-    lines: [{ description: "Work", quantity: 1, unitPrice: 1000, vatRate: 5 }],
+    currency,
+    exchangeRate: currency === "USD" ? 3.6725 : 1,
+    lines: [
+      {
+        description: "Work",
+        quantity: 1,
+        unitPrice,
+        vatRate,
+        ...(vatRate === 0 ? { vatSupplyType: "zero_rated" } : {}),
+      },
+    ],
   });
   expect(inv.status, inv.text).toBe(200);
   const s = await t.as.patch(`/api/invoices/${inv.body.id}/status`, { status: "sent" });
@@ -63,7 +71,7 @@ async function sentInvoice(t: Tenant) {
   return inv.body.id as string;
 }
 
-async function approvedBill(t: Tenant) {
+async function approvedBill(t: Tenant, unitPrice = 1000, vatRate = 5) {
   const b = await t.as.post(`${base(t)}/bills`, {
     vendor_name: "Acme Hosting LLC",
     vendor_trn: TRN,
@@ -72,7 +80,7 @@ async function approvedBill(t: Tenant) {
     due_date: daysAgo(-10),
     currency: "USD",
     exchange_rate: "3.6725",
-    line_items: [{ description: "Hosting", quantity: 1, unit_price: 1000, vat_rate: 5 }],
+    line_items: [{ description: "Hosting", quantity: 1, unit_price: unitPrice, vat_rate: vatRate }],
   });
   expect(b.status, b.text).toBe(200);
   const a = await t.as.post(`/api/bills/${b.body.id}/approve`, {});
@@ -176,5 +184,85 @@ describe("T-429 foreign-currency documents as flagged suggestions", () => {
     });
     const scan = await t.as.post(`${base(t)}/auto-reconcile`, {});
     expect(scan.body.autoMatchedCount).toBe(0);
+  });
+
+  it("lists the applicable AED invoice ahead of a flagged USD invoice of the same base amount", async () => {
+    const t = await h.createTenant({ name: "T429Order" });
+    await setRate(t, "USD", 3.6725);
+    const usdId = await sentInvoice(t); // USD 1,050.00 = AED 3,856.13
+    const aedId = await sentInvoice(t, 3856.13, 0, "AED");
+    const line = await bankLine(t, "AED", "3856.13", true);
+
+    const scan = await t.as.post(`${base(t)}/auto-reconcile`, {});
+    expect(scan.status, scan.text).toBe(200);
+    const forLine = (scan.body.matches as Array<Record<string, unknown>>).filter(
+      (x) => x.bankTransactionId === line.id
+    );
+    expect(forLine).toHaveLength(1);
+    expect(forLine[0].matchedId).toBe(aedId);
+    expect(forLine[0].foreignDocument).toBeUndefined();
+
+    const sug = await t.as.get(`${base(t)}/bank-statements/${line.id}/suggestions`);
+    expect(sug.status, sug.text).toBe(200);
+    const ids = (sug.body as Array<{ matchedId: string }>).map((x) => x.matchedId);
+    expect(ids[0]).toBe(aedId);
+    expect(ids).toContain(usdId);
+  });
+
+  it("applies a flagged invoice suggestion with documentOpenAmount and documentBookingRate", async () => {
+    const t = await h.createTenant({ name: "T429ApplyInv" });
+    await setRate(t, "USD", 3.6725);
+    // USD 777.77 x 3.6725 = 2,856.360325: not an exact half fil.
+    const invoiceId = await sentInvoice(t, 777.77, 0);
+    const line = await bankLine(t, "AED", "2856.36", true);
+    const sug = await t.as.get(`${base(t)}/bank-statements/${line.id}/suggestions`);
+    const m = (sug.body as Array<Record<string, unknown>>).find((x) => x.matchedId === invoiceId);
+    expect(m).toMatchObject({ foreignDocument: true, documentOpenAmount: 777.77 });
+    const r = await t.as.post(`${base(t)}/bank-statements/${line.id}/match`, {
+      matchedType: "invoice",
+      matchedId: invoiceId,
+      amount: m!.documentOpenAmount,
+      exchangeRate: m!.documentBookingRate,
+    });
+    expect(r.status, r.text).toBe(201);
+    const [inv] = await h.sql<{ status: string }>(`SELECT status FROM invoices WHERE id = $1`, [
+      invoiceId,
+    ]);
+    expect(inv.status).toBe("paid");
+  });
+
+  it("applies a flagged bill suggestion with documentOpenAmount and documentBookingRate", async () => {
+    const t = await h.createTenant({ name: "T429ApplyBill" });
+    await setRate(t, "USD", 3.6725);
+    const billId = await approvedBill(t, 777.77, 0);
+    const line = await bankLine(t, "AED", "2856.36", false);
+    const sug = await t.as.get(`${base(t)}/bank-statements/${line.id}/suggestions`);
+    const m = (sug.body as Array<Record<string, unknown>>).find((x) => x.matchedId === billId);
+    expect(m).toMatchObject({ foreignDocument: true, documentOpenAmount: 777.77 });
+    const r = await t.as.post(`${base(t)}/bank-statements/${line.id}/match`, {
+      matchedType: "bill",
+      matchedId: billId,
+      amount: m!.documentOpenAmount,
+      exchangeRate: m!.documentBookingRate,
+    });
+    expect(r.status, r.text).toBe(201);
+  });
+
+  it("does not offer a foreign invoice or bill whose stored rate is 0", async () => {
+    const t = await h.createTenant({ name: "T429NoRate" });
+    await setRate(t, "USD", 3.6725);
+    const invoiceId = await sentInvoice(t); // USD 1,050.00 open
+    const billId = await approvedBill(t);
+    // Rate 1 would make the base figure 1,050.00: that line must not match either document.
+    await h.sql(`UPDATE invoices SET exchange_rate = 0 WHERE id = $1`, [invoiceId]);
+    const inflow = await bankLine(t, "AED", "1050.00", true);
+    const sugIn = await t.as.get(`${base(t)}/bank-statements/${inflow.id}/suggestions`);
+    expect(JSON.stringify(sugIn.body)).not.toContain(invoiceId);
+
+    // Both columns are NOT NULL, so 0 is the only way a rate can be missing.
+    await h.sql(`UPDATE vendor_bills SET exchange_rate = 0 WHERE id = $1`, [billId]);
+    const outflow = await bankLine(t, "AED", "1050.00", false);
+    const sugOut = await t.as.get(`${base(t)}/bank-statements/${outflow.id}/suggestions`);
+    expect(JSON.stringify(sugOut.body)).not.toContain(billId);
   });
 });
