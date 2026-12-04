@@ -286,6 +286,8 @@
   "activityLog.entity.api_key": "مفتاح API",
   "activityLog.entity.settings": "الإعدادات",
   "activityLog.entity.period": "فترة",
+  "activityLog.action.ops.test_incident": "إطلاق حادثة اختبارية",
+  "activityLog.entity.monitoring": "المراقبة",
   "activityLog.entity.customer": "عميل",
   "activityLog.entity.credit_note": "إشعار دائن",
   "activityLog.entity.fixed_asset": "أصل ثابت",
