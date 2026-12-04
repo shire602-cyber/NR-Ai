@@ -95,6 +95,17 @@ describe("categoriser reasons", () => {
     expect(rendered?.replace("DEWA", "")).not.toMatch(LATIN_WORD);
   });
 
+  it("renders the control-account demotion reason in Arabic for stored rows", () => {
+    const { text, message } = categorisationReasonCopy("categorise.controlAccount");
+    expect(text).toBe("Suggested account is a control account; review manually");
+    for (const row of [{ ai_reason: text, ai_reason_message: message }, { ai_reason: text }]) {
+      const rendered = categorisationReason(row, ar, "ar");
+      expect(rendered).toBe("الحساب المقترح حساب رقابي؛ يرجى المراجعة يدوًا");
+      expect(rendered).not.toMatch(LATIN_WORD);
+      expect(categorisationReason(row, en, "en")).toBe(text);
+    }
+  });
+
   it("never shows operator notes, and shows the model's own text as written", () => {
     const off = categorisationReasonCopy("categorise.operator.notConfigured");
     expect(
