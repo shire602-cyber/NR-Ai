@@ -340,6 +340,31 @@ describe("T-243 the monthly depreciation job catches up", () => {
     expect(again.beyondWindowMonths).toEqual([{ assetId: id, count: 23, oldest: "2024-01" }]);
   });
 
+  it("[T-243-16] a failed run still reports the months beyond the 12-month window", async () => {
+    const t = await tenant("T243Sixteen");
+    const id = await asset(
+      t,
+      { purchaseDate: "2024-01-01", assetName: "Old" },
+      "2024-01-05 10:00:00"
+    );
+    // Make every schedule insert fail so the posting loop throws mid-run.
+    await h.sql(
+      `CREATE FUNCTION t243_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 't243 forced failure'; END $$`
+    );
+    await h.sql(
+      `CREATE TRIGGER t243_fail BEFORE INSERT ON depreciation_schedules FOR EACH ROW EXECUTE FUNCTION t243_fail()`
+    );
+    try {
+      const run = await job(t, "2026-12-02");
+      expect(run.status).toBe("failed");
+      expect(run.error).toBeTruthy();
+      expect(run.beyondWindowMonths).toEqual([{ assetId: id, count: 23, oldest: "2024-01" }]);
+    } finally {
+      await h.sql(`DROP TRIGGER IF EXISTS t243_fail ON depreciation_schedules`);
+      await h.sql(`DROP FUNCTION IF EXISTS t243_fail()`);
+    }
+  });
+
   it("[T-243-14] an opening-balance import is charged from its creation month, not the month before", async () => {
     const t = await tenant("T243Fourteen");
     const res = await t.as.post(`${base(t)}/fixed-assets/import`, {
