@@ -187,7 +187,7 @@ export async function scanAndClassifyTransactions(
              AND q.claimed_at IS NULL
              AND COALESCE(q.few_shot_examples_used, 0) < $2)
        )
-     ORDER BY bt.transaction_date DESC, bt.id`,
+     ORDER BY (q.id IS NOT NULL), COALESCE(q.few_shot_examples_used, 0), bt.transaction_date DESC, bt.id`,
     [companyId, MAX_CLASSIFY_ATTEMPTS]
   );
   const unreconciledTxns: BankTransactionRow[] = _unreconciledResult.rows;
@@ -260,6 +260,7 @@ export async function scanAndClassifyTransactions(
   let remaining = 0;
   let providerFailures = 0;
   let breakerOpen = false;
+  let modelAnswerSeen = false;
   // 400/422 rejections are held back until the streak is understood: a model answer afterwards
   // (or a scan end with the breaker closed) makes them item-specific and they count; if the
   // breaker trips they were systemic (wrong model id, bad request shape) and count for nobody.
@@ -275,153 +276,171 @@ export async function scanAndClassifyTransactions(
     log.warn({ companyId, providerFailures }, "AI provider failing repeatedly; scan stopped early");
   };
 
-  for (const txn of unreconciledTxns) {
-    const descLower = txn.description.toLowerCase();
+  try {
+    for (const txn of unreconciledTxns) {
+      const descLower = txn.description.toLowerCase();
 
-    // 3a. Check ai_company_rules for matching merchant/description pattern
-    let matchedRule: AICompanyRule | null = null;
-    for (const rule of rules) {
-      // A rule pointing at a control account is skipped so a later valid rule can still match.
-      if (controlIds.has(rule.account_id)) continue;
-      if (rule.merchant_pattern) {
-        const pattern = rule.merchant_pattern.toLowerCase();
-        if (descLower.includes(pattern)) {
-          matchedRule = rule;
-          break;
+      // 3a. Check ai_company_rules for matching merchant/description pattern
+      let matchedRule: AICompanyRule | null = null;
+      for (const rule of rules) {
+        // A rule pointing at a control account is skipped so a later valid rule can still match.
+        if (controlIds.has(rule.account_id)) continue;
+        if (rule.merchant_pattern) {
+          const pattern = rule.merchant_pattern.toLowerCase();
+          if (descLower.includes(pattern)) {
+            matchedRule = rule;
+            break;
+          }
+        }
+        if (rule.description_pattern) {
+          const pattern = rule.description_pattern.toLowerCase();
+          if (descLower.includes(pattern)) {
+            matchedRule = rule;
+            break;
+          }
         }
       }
-      if (rule.description_pattern) {
-        const pattern = rule.description_pattern.toLowerCase();
-        if (descLower.includes(pattern)) {
-          matchedRule = rule;
-          break;
-        }
+
+      // 3b. If rule found with confidence > 0.85, use it directly
+      if (matchedRule && parseFloat(matchedRule.confidence) > 0.85) {
+        const matchedAccount = accounts.find((a) => a.id === matchedRule!.account_id);
+        const stored = await saveSuggestion(companyId, txn, {
+          accountId: matchedRule.account_id,
+          category: matchedAccount?.type || "expense",
+          confidence: matchedRule.confidence,
+          reason: categorisationReasonCopy("categorise.matchedRule", {
+            pattern: matchedRule.merchant_pattern || matchedRule.description_pattern || "",
+            applied: matchedRule.times_applied,
+            accepted: matchedRule.times_accepted,
+          }).text,
+          fewShotUsed: 0,
+        });
+        if (!stored) continue;
+
+        // Increment times_applied for the rule
+        await pool.query(
+          `UPDATE ai_company_rules SET times_applied = times_applied + 1, updated_at = now() WHERE id = $1`,
+          [matchedRule.id]
+        );
+
+        ruleMatched++;
+        continue;
       }
-    }
 
-    // 3b. If rule found with confidence > 0.85, use it directly
-    if (matchedRule && parseFloat(matchedRule.confidence) > 0.85) {
-      const matchedAccount = accounts.find((a) => a.id === matchedRule!.account_id);
-      const stored = await saveSuggestion(companyId, txn, {
-        accountId: matchedRule.account_id,
-        category: matchedAccount?.type || "expense",
-        confidence: matchedRule.confidence,
-        reason: categorisationReasonCopy("categorise.matchedRule", {
-          pattern: matchedRule.merchant_pattern || matchedRule.description_pattern || "",
-          applied: matchedRule.times_applied,
-          accepted: matchedRule.times_accepted,
-        }).text,
-        fewShotUsed: 0,
-      });
-      if (!stored) continue;
-
-      // Increment times_applied for the rule
-      await pool.query(
-        `UPDATE ai_company_rules SET times_applied = times_applied + 1, updated_at = now() WHERE id = $1`,
-        [matchedRule.id]
-      );
-
-      ruleMatched++;
-      continue;
-    }
-
-    // 3c. If no high-confidence rule, call OpenAI
-    if (!openai) {
-      // An existing no-key row already says so; leave it for the scan after a key is set.
-      if (txn.queue_id) continue;
-      // No OpenAI available — store with zero confidence
-      await pool.query(
-        `INSERT INTO ai_gl_queue
+      // 3c. If no high-confidence rule, call OpenAI
+      if (!openai) {
+        // An existing no-key row already says so; leave it for the scan after a key is set.
+        if (txn.queue_id) continue;
+        // No OpenAI available — store with zero confidence
+        await pool.query(
+          `INSERT INTO ai_gl_queue
          (company_id, bank_transaction_id, description, amount, transaction_date,
           ai_confidence, ai_reason, few_shot_examples_used, status)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-        [
-          companyId,
-          txn.id,
-          txn.description,
-          Math.abs(txn.amount),
-          txn.transaction_date,
-          0,
-          categorisationReasonCopy("categorise.operator.notConfigured").text,
-          0,
-          "pending_review",
-        ]
-      );
-      continue;
-    }
-
-    if (breakerOpen) continue;
-
-    // Retry a bounded number of failed rows per scan (the rest wait for the next one).
-    if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) {
-      remaining++;
-      continue;
-    }
-
-    // T-294: past the cap the line gets no queue row (or keeps its failed one) and waits for the
-    // next scan; rule matches above keep running, so they are never starved.
-    if (modelCalls >= maxModelCalls) {
-      remaining++;
-      continue;
-    }
-    modelCalls++;
-
-    try {
-      const result = await classifyWithOpenAI(
-        openai,
-        txn,
-        accounts,
-        fewShotExamples,
-        companyLocale,
-        fullChart,
-        controlIds
-      );
-
-      const stored = await saveSuggestion(companyId, txn, {
-        accountId: result.accountId,
-        category: result.category,
-        confidence: result.confidence,
-        reason: result.reason,
-        fewShotUsed: fewShotExamples.length,
-      });
-
-      // A model answer: the provider works, so held 400/422 rejections were about their rows.
-      providerFailures = 0;
-      await flushHeld(true);
-      if (stored) aiClassified++;
-    } catch (err: unknown) {
-      // Over the monthly AI cap: stop the scan and surface 429 instead of queueing every row blank.
-      if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;
-      // T-418: privacy masking is down, so no model call can be made for any line: stop the scan
-      // (every row keeps its state and is tried again next scan) instead of burning attempts.
-      if (errorCode(err) === "AI_REDACTION_UNAVAILABLE") throw err;
-      log.error({ err, txnId: txn.id }, "Failed to classify transaction with OpenAI");
-
-      // Only a real model outcome (unparseable or malformed output) uses up an attempt. Provider
-      // auth/5xx/network/timeout errors and a missing key say nothing about the transaction, so
-      // they leave the count alone and the row is tried again on a later scan. The stored reason
-      // is always a fixed code, never the provider's text (that went to the logger above).
-      const counted = isCountedFailure(err);
-      // Circuit breaker: consecutive provider failures (not the row's fault) end the scan, so an
-      // outage or a revoked key cannot cost one model call per backlog row.
-      // Only a real model answer (parseable-or-not output) resets the streak: a 400/422 says the
-      // provider is refusing our requests, like a 404 from a wrong model id, so it adds to it.
-      const modelAnswered = err instanceof SyntaxError || err instanceof TypeError;
-      providerFailures = modelAnswered ? 0 : providerFailures + 1;
-      if (counted && !modelAnswered) {
-        // A 400/422 may be systemic: hold it until a model answer or the scan end shows it was
-        // about this row, so a tripped breaker never burns an attempt for every queued item.
-        heldCounted.push({ txn, err });
-      } else {
-        await recordFailure(companyId, txn, err, counted);
-        if (modelAnswered) await flushHeld(true);
+          [
+            companyId,
+            txn.id,
+            txn.description,
+            Math.abs(txn.amount),
+            txn.transaction_date,
+            0,
+            categorisationReasonCopy("categorise.operator.notConfigured").text,
+            0,
+            "pending_review",
+          ]
+        );
+        continue;
       }
-      await tripBreaker();
+
+      if (breakerOpen) {
+        remaining++;
+        continue;
+      }
+
+      // Retry a bounded number of failed rows per scan (the rest wait for the next one).
+      if (txn.queue_id && rescanned++ >= MAX_RESCANS_PER_SCAN) {
+        remaining++;
+        continue;
+      }
+
+      // T-294: past the cap the line gets no queue row (or keeps its failed one) and waits for the
+      // next scan; rule matches above keep running, so they are never starved.
+      if (modelCalls >= maxModelCalls) {
+        remaining++;
+        continue;
+      }
+      modelCalls++;
+
+      // Held rejections are flushed after the try/catch, never inside it: a flush that throws after
+      // saveSuggestion's INSERT would otherwise land in the catch and insert this row a second time.
+      let answeredThisRow = false;
+      try {
+        const result = await classifyWithOpenAI(
+          openai,
+          txn,
+          accounts,
+          fewShotExamples,
+          companyLocale,
+          fullChart,
+          controlIds
+        );
+        // A model answer: the provider works, so held 400/422 rejections were about their rows.
+        providerFailures = 0;
+        modelAnswerSeen = true;
+        answeredThisRow = true;
+
+        const stored = await saveSuggestion(companyId, txn, {
+          accountId: result.accountId,
+          category: result.category,
+          confidence: result.confidence,
+          reason: result.reason,
+          fewShotUsed: fewShotExamples.length,
+        });
+        if (stored) aiClassified++;
+      } catch (err: unknown) {
+        // Over the monthly AI cap: stop the scan and surface 429 instead of queueing every row blank.
+        if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;
+        // T-418: privacy masking is down, so no model call can be made for any line: stop the scan
+        // (every row keeps its state and is tried again next scan) instead of burning attempts.
+        if (errorCode(err) === "AI_REDACTION_UNAVAILABLE") throw err;
+        log.error({ err, txnId: txn.id }, "Failed to classify transaction with OpenAI");
+
+        // Only a real model outcome (unparseable or malformed output) uses up an attempt. Provider
+        // auth/5xx/network/timeout errors and a missing key say nothing about the transaction, so
+        // they leave the count alone and the row is tried again on a later scan. The stored reason
+        // is always a fixed code, never the provider's text (that went to the logger above).
+        const counted = isCountedFailure(err);
+        // Circuit breaker: consecutive provider failures (not the row's fault) end the scan, so an
+        // outage or a revoked key cannot cost one model call per backlog row.
+        // Only a real model answer (parseable-or-not output) resets the streak: a 400/422 says the
+        // provider is refusing our requests, like a 404 from a wrong model id, so it adds to it.
+        const modelAnswered = err instanceof SyntaxError || err instanceof TypeError;
+        providerFailures = modelAnswered ? 0 : providerFailures + 1;
+        if (counted && !modelAnswered) {
+          // A 400/422 may be systemic: hold it until a model answer or the scan end shows it was
+          // about this row, so a tripped breaker never burns an attempt for every queued item.
+          heldCounted.push({ txn, err });
+        } else {
+          await recordFailure(companyId, txn, err, counted);
+          if (modelAnswered) {
+            modelAnswerSeen = true;
+            answeredThisRow = true;
+          }
+        }
+        await tripBreaker();
+      }
+      if (answeredThisRow) await flushHeld(true);
+    }
+  } finally {
+    // Every exit (including a thrown quota error) settles the held rejections: they count only
+    // when a model answer was seen this run and the breaker stayed closed, because a run where
+    // every call is rejected is a config or key problem, not a row problem (T-493).
+    try {
+      await flushHeld(!breakerOpen && modelAnswerSeen);
+    } catch (flushErr) {
+      log.error({ err: flushErr, companyId }, "Failed to settle held AI rejections");
     }
   }
-
-  // The scan ended with the breaker closed: held rejections were item-specific after all.
-  await flushHeld(!breakerOpen);
 
   return {
     scanned: unreconciledTxns.length,
