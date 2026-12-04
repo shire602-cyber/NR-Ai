@@ -89,7 +89,7 @@ export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">
       for (const seg of segments) {
         if (seg.type !== "money") continue;
         const hit = facts.facts.find(
-          (f) => f.unit === "AED" && Math.abs(f.value - seg.value) < 0.005
+          (f) => f.unit === seg.currency && Math.abs(f.value - seg.value) < 0.005
         );
         if (hit) citedSet.add(hit.id);
       }
