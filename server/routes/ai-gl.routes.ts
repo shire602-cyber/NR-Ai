@@ -228,6 +228,11 @@ export function registerAIGLRoutes(app: Express) {
             .status(quota.status)
             .json({ message: quota.message, code: quota.code, usage: quota.usage });
         }
+        // T-418: privacy masking could not be applied; nothing was sent to the provider.
+        if (errorCode(err) === "AI_REDACTION_UNAVAILABLE") {
+          const refused = publicAiError(err);
+          return res.status(refused.status).json({ message: refused.message, code: refused.code });
+        }
         throw err;
       }
 

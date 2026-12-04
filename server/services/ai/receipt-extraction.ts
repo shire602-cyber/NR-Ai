@@ -20,7 +20,7 @@ import { createLogger } from "../../config/logger";
 import { formatProviderFailures, summarizeOcrProviderError } from "../ocr-provider-clients";
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "./data-blocks";
 import { resolveOcrModel } from "./model-router";
-import { createRedactor, isRedactionEnabled, restoreDeep } from "./redact";
+import { createRedactor, isRedactionEnabled, namesPresentInMessages, restoreDeep } from "./redact";
 import {
   ANTHROPIC_RECEIPT_TOOL,
   VALID_RECEIPT_CATEGORIES,
@@ -31,7 +31,12 @@ import {
   sanityCheckReceipt,
   type ReceiptExtraction,
 } from "./structured-output";
-import { assertAiQuota, recordAiUsage, type AiContext } from "./usage-meter";
+import {
+  AiRedactionUnavailableError,
+  assertAiQuota,
+  recordAiUsage,
+  type AiContext,
+} from "./usage-meter";
 import { errorCode, errorMessage, errorStatus } from "../../errors";
 
 const log = createLogger("receipt-extraction");
@@ -240,7 +245,20 @@ export async function extractReceipt(args: {
   let input = args.input;
   let redactor: ReturnType<typeof createRedactor> | null = null;
   if (input.kind === "text" && isRedactionEnabled(args.env)) {
-    redactor = createRedactor({ names: ctx.redactNames });
+    // T-418: the company's customer/vendor names (ctx.resolveRedactNames, scoped by companyId),
+    // kept only when they occur in this text. A lookup failure refuses the call before any
+    // provider is contacted.
+    let names = ctx.redactNames ?? [];
+    if (ctx.resolveRedactNames) {
+      try {
+        const loaded = await ctx.resolveRedactNames(ctx.companyId ?? null);
+        names = namesPresentInMessages([...names, ...loaded], [{ content: input.text }]);
+      } catch (err) {
+        log.warn({ err: errorMessage(err) }, "AI redaction name lookup failed");
+        throw new AiRedactionUnavailableError();
+      }
+    }
+    redactor = createRedactor({ names });
     input = { ...input, kind: "text", text: redactor.redact(input.text) };
   }
 

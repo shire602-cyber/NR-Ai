@@ -27,6 +27,7 @@ import {
   vatWithoutTrnMessage,
 } from "../../shared/receipt-amounts";
 import { extractReceipt, RECEIPT_EXTRACTION_PROMPT } from "./ai/receipt-extraction";
+import { loadCompanyRedactNames } from "./ai/redact-names";
 import { normalizeModelConfidence, type ReceiptExtraction } from "./ai/structured-output";
 import { errorCode } from "../errors";
 import { todayDubai } from "@shared/accounting-date";
@@ -239,7 +240,11 @@ export async function extractReceiptToOcr(args: {
     const outcome = await extractReceipt({
       clients,
       input: { kind: "image", base64, mediaType: args.mimeType },
-      ctx: { companyId: args.companyId ?? null, task: "ocr" },
+      ctx: {
+        companyId: args.companyId ?? null,
+        task: "ocr",
+        resolveRedactNames: loadCompanyRedactNames,
+      },
       // Overall cap across both providers and their retries so a poll lease is never held for long.
       signal: deadline.signal,
     });
@@ -305,7 +310,12 @@ export async function extractBillDocument(args: {
         mediaType: args.mimeType,
         promptAddendum: BILL_EXTRACTION_ADDENDUM,
       },
-      ctx: { companyId: args.companyId, userId: args.userId ?? null, task: "ocr" },
+      ctx: {
+        companyId: args.companyId,
+        userId: args.userId ?? null,
+        task: "ocr",
+        resolveRedactNames: loadCompanyRedactNames,
+      },
       signal: args.signal,
     });
     return { status: "ok", data: outcome.data, issues: outcome.issues.map((i) => i.code) };

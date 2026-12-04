@@ -38,6 +38,7 @@ import { deriveConfidenceBand, type ValidationIssue } from "@shared/receipt-conf
 import { isOwnTrn } from "@shared/bill-capture";
 import { buildLimiter, limiterProfiles } from "../middleware/rateLimit";
 import { extractReceipt, type ExtractionClients } from "../services/ai/receipt-extraction";
+import { loadCompanyRedactNames } from "../services/ai/redact-names";
 import {
   normalizeModelConfidence,
   VALID_RECEIPT_CATEGORIES,
@@ -212,7 +213,12 @@ export function registerOCRRoutes(app: Express, deps: OcrRouteDeps = {}) {
         }
       }
 
-      const ocrCtx: AiContext = { companyId, userId, task: "ocr" };
+      const ocrCtx: AiContext = {
+        companyId,
+        userId,
+        task: "ocr",
+        resolveRedactNames: loadCompanyRedactNames,
+      };
       const clients: ExtractionClients = { anthropic, openai };
 
       // Helper: post-process AI extraction → run our internal classifier on the
