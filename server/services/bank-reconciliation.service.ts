@@ -2044,6 +2044,55 @@ async function lockUnmatchGroup(
   return { txn, group, bankLines: new Map(locked.map((line) => [line.id, line])) };
 }
 
+/**
+ * T-410: take every bill and invoice row of the group FOR UPDATE, ordered by id, before any
+ * ledger call. Payment/void paths lock the document first and the journal second (the journal
+ * lock is taken inside postJournal / reverseEntry); unmatch must use that same order or it can
+ * deadlock against a concurrent payment or void on the same document.
+ */
+async function lockUnmatchDocuments(
+  tx: LedgerTx,
+  companyId: string,
+  group: BankTransactionMatch[]
+): Promise<void> {
+  // Legacy bill matches can have a payment but no target id: the payment names the bill.
+  const legacyPaymentIds = group
+    .filter((m) => m.targetType === "bill" && !m.targetId && m.paymentId)
+    .map((m) => m.paymentId!);
+  const legacyBillIds: string[] = [];
+  if (legacyPaymentIds.length > 0) {
+    const found = await tx.execute(
+      sql`SELECT DISTINCT p.bill_id AS id
+            FROM bill_payments p JOIN vendor_bills b ON b.id = p.bill_id
+           WHERE b.company_id = ${companyId}
+             AND p.id IN (${sql.join(
+               legacyPaymentIds.map((id) => sql`${id}`),
+               sql`, `
+             )})`
+    );
+    for (const row of found.rows as Array<{ id: string }>) legacyBillIds.push(row.id);
+  }
+  const idsOf = (type: string) =>
+    [
+      ...new Set([
+        ...group.filter((m) => m.targetType === type && m.targetId).map((m) => m.targetId!),
+        ...(type === "bill" ? legacyBillIds : []),
+      ]),
+    ]
+      .sort()
+      .map((id) => sql`${id}`);
+  const lock = async (table: "vendor_bills" | "invoices", ids: ReturnType<typeof sql>[]) => {
+    if (ids.length === 0) return;
+    await tx.execute(
+      sql`SELECT id FROM ${sql.raw(table)}
+           WHERE company_id = ${companyId} AND id IN (${sql.join(ids, sql`, `)})
+           ORDER BY id FOR UPDATE`
+    );
+  };
+  await lock("vendor_bills", idsOf("bill"));
+  await lock("invoices", idsOf("invoice"));
+}
+
 export async function unmatchTransaction(input: {
   companyId: string;
   transactionId: string;
@@ -2080,6 +2129,7 @@ export async function unmatchTransaction(input: {
       dates,
       txnIds
     );
+    await lockUnmatchDocuments(tx, companyId, group);
     const invoiceActions = new Map<string, InvoiceUnmatchAction>();
     for (const m of group) {
       if (m.targetType === "invoice") {
