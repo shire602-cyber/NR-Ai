@@ -2004,17 +2004,40 @@ export async function createVendorCreditFromInbound(args: {
   // against a bill that is not reverse charge, has no self-assessed VAT to reduce: AE stays at 0
   // (the supplier charged none, and standard treatment would wrongly reduce input VAT).
   let billIsReverseCharge = false;
+  let billSelfAssessed = false;
   if (args.input.bill_id) {
     const linked = (
       await pool.query(
         `SELECT COALESCE(reverse_charge, false) AS reverse_charge,
                 EXISTS (SELECT 1 FROM bill_line_items l WHERE l.bill_id = b.id
-                  AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge')) AS has_rc_lines
+                  AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge')) AS has_rc_lines,
+                (COALESCE(b.vat_amount, 0) > 0 OR EXISTS (SELECT 1 FROM bill_line_items l
+                  WHERE l.bill_id = b.id AND COALESCE(l.vat_amount, 0) > 0
+                    AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge'))
+                ) AS self_assessed
            FROM vendor_bills b WHERE b.id = $1 AND b.company_id = $2`,
         [args.input.bill_id, companyId]
       )
-    ).rows[0] as { reverse_charge: boolean; has_rc_lines: boolean } | undefined;
+    ).rows[0] as
+      | { reverse_charge: boolean; has_rc_lines: boolean; self_assessed: boolean }
+      | undefined;
     billIsReverseCharge = linked?.reverse_charge === true || linked?.has_rc_lines === true;
+    // A reverse-charge flag with no self-assessed VAT booked leaves nothing for the note to reduce.
+    billSelfAssessed = billIsReverseCharge && linked?.self_assessed === true;
+  }
+  // collectVendorDebitNotes puts a note's whole subtotal into one treatment, so a note mixing AE
+  // lines with other categories against a reverse-charge bill would over-reduce Box 3 / Box 10.
+  if (
+    billIsReverseCharge &&
+    parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "AE") &&
+    parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category !== "AE")
+  ) {
+    throw new DomainError(
+      "INBOUND_CREDIT_MIXED_RC_LINES",
+      422,
+      undefined,
+      "This credit note mixes reverse-charge lines with other lines against a reverse-charge bill. Ask your accountant to record it manually."
+    );
   }
   const lines = parsed.lines
     .map((l, i) => ({ l, i }))
@@ -2024,7 +2047,7 @@ export async function createVendorCreditFromInbound(args: {
       // A UBL credit note carries positive amounts; the sign is the document type. The schema
       // takes major units (zMoneyFils converts to fils).
       amount: fromFils(Math.abs(l.netFils)),
-      vat_rate: l.category === "S" || (l.category === "AE" && billIsReverseCharge) ? 5 : 0,
+      vat_rate: l.category === "S" || (l.category === "AE" && billSelfAssessed) ? 5 : 0,
       account_id: args.input.account_ids?.[i] ?? args.input.account_id ?? null,
     }));
   if (lines.length === 0) throw new DomainError("INBOUND_NO_CREDIT_LINES", 422);
