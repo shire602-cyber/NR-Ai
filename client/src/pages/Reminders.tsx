@@ -30,6 +30,7 @@ import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
+import { useDisabledFeatures } from "@/hooks/useDisabledFeatures";
 import { formatDate } from "@/lib/format-date";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { formatMessage, translateNow, useTranslation } from "@/lib/i18n";
@@ -302,6 +303,8 @@ function CreateRuleDialog({
   const { gate } = useCompanyPermission();
   const companyGate = gate("settings.company");
   const companyDenied = "disabled" in companyGate;
+  // T-pilot: SMS can be excluded from a deployment (DISABLED_FEATURES smsMessaging).
+  const smsDisabled = useDisabledFeatures().includes("smsMessaging");
   const fields: TokenField[] = useMemo(
     () => EMAIL_FIELDS.map((key) => ({ key, label: tt[FIELD_LABEL_KEY[key]] })),
     [tt]
@@ -331,26 +334,28 @@ function CreateRuleDialog({
     onChange: (e: ChangeEvent<HTMLInputElement>) =>
       setRule({ ...rule, [key]: parseInt(e.target.value) || 0 }),
   });
-  const channels = [
-    {
-      key: "sendInApp",
-      icon: Bell,
-      label: tt["invoices.reminders.channelInApp"],
-      testId: "switch-in-app",
-    },
-    {
-      key: "sendEmail",
-      icon: Mail,
-      label: tt["invoices.reminders.channelEmail"],
-      testId: "switch-email",
-    },
-    {
-      key: "sendSms",
-      icon: MessageSquare,
-      label: tt["invoices.reminders.channelSms"],
-      testId: "switch-sms",
-    },
-  ] as const;
+  const channels = (
+    [
+      {
+        key: "sendInApp",
+        icon: Bell,
+        label: tt["invoices.reminders.channelInApp"],
+        testId: "switch-in-app",
+      },
+      {
+        key: "sendEmail",
+        icon: Mail,
+        label: tt["invoices.reminders.channelEmail"],
+        testId: "switch-email",
+      },
+      {
+        key: "sendSms",
+        icon: MessageSquare,
+        label: tt["invoices.reminders.channelSms"],
+        testId: "switch-sms",
+      },
+    ] as const
+  ).filter((c) => !(c.key === "sendSms" && smsDisabled));
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

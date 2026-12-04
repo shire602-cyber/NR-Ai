@@ -14,7 +14,12 @@ import {
   disabledFeatureForPath,
   pilotFeatureExclusionPolicy,
 } from "../../server/middleware/pilotFeatureExclusions";
-import { PLAN_FEATURE_RULES } from "../../server/middleware/featureGate";
+import {
+  PLAN_FEATURE_RULES,
+  UUID_SEG,
+  gateSegments,
+  matchGateRule,
+} from "../../server/middleware/featureGate";
 import {
   JOB_FEATURES,
   disabledFeatureIds,
@@ -36,8 +41,12 @@ describe("T-320 parseDisabledFeatures", () => {
       "aiAssistant",
     ]);
   });
-  it("accepts the five groups and plan-feature ids", () => {
+  it("accepts the groups and plan-feature ids", () => {
     for (const id of [
+      "smsMessaging",
+      "outboundWebhooks",
+      "thirdPartyConnectors",
+      "socialLogin",
       "aiAssistant",
       "payroll",
       "customerPortal",
@@ -181,6 +190,144 @@ describe("T-320 disabledFeatureForPath", () => {
       "fixedAssets"
     );
     expect(disabledFeatureForPath("/api/companies/c1/invoices", ["multiCurrency"])).toBeNull();
+  });
+});
+
+describe("pilot more exclusions (sms, webhooks, connectors, social login)", () => {
+  const only = (id: string, path: string) => disabledFeatureForPath(path, [id]);
+  it("accepts the new ids as one recommended full pilot value", () => {
+    const full =
+      "aiAssistant,payroll,customerPortal,einvoiceTransmission,documentIntake,smsMessaging,outboundWebhooks,thirdPartyConnectors,socialLogin";
+    expect(parseDisabledFeatures(full)).toHaveLength(9);
+  });
+  it("outboundWebhooks refuses endpoint management but not provider callbacks", () => {
+    const id = "00000000-0000-4000-8000-000000000001";
+    for (const p of [
+      "/api/companies/c1/webhooks",
+      "/api/webhooks/events",
+      `/api/webhooks/${id}`,
+      `/api/webhooks/${id}/deliveries`,
+      `/api/webhooks/${id}/test`,
+    ]) {
+      expect(only("outboundWebhooks", p), p).toBe("outboundWebhooks");
+    }
+    for (const p of ["/api/webhooks/einvoice/acube", "/api/webhooks/stripe", "/api/companies/c1"]) {
+      expect(only("outboundWebhooks", p), p).toBeNull();
+    }
+  });
+  it("thirdPartyConnectors refuses e-commerce and Sheets routes, keeps core", () => {
+    for (const p of [
+      "/api/integrations/ecommerce",
+      "/api/integrations/ecommerce/connect",
+      "/api/integrations/ecommerce/x/sync",
+      "/api/integrations/google-sheets/export/invoices",
+      "/api/admin/integrations/google-sheets/test",
+    ]) {
+      expect(only("thirdPartyConnectors", p), p).toBe("thirdPartyConnectors");
+    }
+    expect(only("thirdPartyConnectors", "/api/integrations/status")).toBeNull();
+    expect(only("thirdPartyConnectors", "/api/companies/c1/invoices")).toBeNull();
+  });
+  it("socialLogin refuses OAuth routes and keeps password login", () => {
+    for (const p of [
+      "/api/auth/oauth/providers",
+      "/api/auth/oauth/google/start",
+      "/api/auth/oauth/microsoft/callback",
+    ]) {
+      expect(only("socialLogin", p), p).toBe("socialLogin");
+    }
+    expect(only("socialLogin", "/api/auth/login")).toBeNull();
+    expect(only("socialLogin", "/api/auth/register")).toBeNull();
+  });
+  it("matches percent-encoded path segments the way the router decodes them", () => {
+    const enc = "%300000000-0000-4000-8000-000000000001"; // %30 = "0"
+    for (const p of [
+      `/api/webhooks/${enc}`,
+      `/api/webhooks/${enc}/test`,
+      `/api/webhooks/${enc}/deliveries/${enc}/replay`,
+    ]) {
+      expect(only("outboundWebhooks", p), p).toBe("outboundWebhooks");
+    }
+    // an encoded letter in a static segment
+    expect(only("outboundWebhooks", "/api/%77ebhooks/events")).toBe("outboundWebhooks");
+    expect(only("socialLogin", "/api/auth/%6fauth/providers")).toBe("socialLogin");
+    // %2F stays inside one segment: no boundary is created, so no group matches by smuggling
+    expect(only("outboundWebhooks", "/api/companies%2Fc1/webhooks")).toBeNull();
+    expect(only("outboundWebhooks", "/api/webhooks%2Fevents")).toBeNull();
+    // a plan-gate :uuid rule (fixedAssets via the plan table is not :uuid; use matchGateRule)
+    const rule = matchGateRule(PLAN_FEATURE_RULES, "PUT", `/api/webhooks/${enc}`);
+    expect(rule?.feature).toBe("webhooks");
+  });
+  it("UUID_SEG accepts every spelling Postgres accepts for a uuid", () => {
+    const hex = "0123456789abcdef0123456789abcdef";
+    for (const id of [
+      hex,
+      hex.toUpperCase(),
+      `{${hex}}`,
+      "01234567-89ab-cdef-0123-456789abcdef",
+      "0123-4567-89ab-cdef-0123-4567-89ab-cdef",
+      "01234567-89abcdef-01234567-89abcdef",
+      `{01234567-89ab-cdef-0123-456789abcdef}`,
+    ]) {
+      expect(UUID_SEG.test(id), id).toBe(true);
+    }
+    for (const word of [
+      "stripe",
+      "einvoice",
+      "email-intake",
+      "events",
+      `{${hex}`,
+      `${hex}}`,
+      hex + "0",
+    ]) {
+      expect(UUID_SEG.test(word), word).toBe(false);
+    }
+    const bare = "00000000000040008000000000000001";
+    expect(disabledFeatureForPath(`/api/webhooks/${bare}/test`, ["outboundWebhooks"])).toBe(
+      "outboundWebhooks"
+    );
+    expect(disabledFeatureForPath("/api/webhooks/stripe", ["outboundWebhooks"])).toBeNull();
+  });
+  it("flags malformed percent sequences and the middleware answers 400", () => {
+    expect(gateSegments("/api/webhooks/%zz").malformed).toBe(true);
+    expect(gateSegments("/api/webhooks/%E0%A4%A").malformed).toBe(true);
+    expect(gateSegments("/api/webhooks/%30").malformed).toBe(false);
+    const out: { status?: number; body?: any; next: boolean } = { next: false };
+    const res = {
+      status(s: number) {
+        out.status = s;
+        return res;
+      },
+      json(b: unknown) {
+        out.body = b;
+        return res;
+      },
+    };
+    process.env.DISABLED_FEATURES = "outboundWebhooks";
+    pilotFeatureExclusionPolicy(
+      { method: "GET", baseUrl: "/api", path: "/webhooks/%zz" } as any,
+      res as any,
+      () => {
+        out.next = true;
+      }
+    );
+    delete process.env.DISABLED_FEATURES;
+    expect(out.status).toBe(400);
+    expect(out.body.code).toBe("BAD_PATH_ENCODING");
+    expect(out.next).toBe(false);
+  });
+  it("smsMessaging has no route and the webhook retry job is pinned", () => {
+    expect(only("smsMessaging", "/api/companies/c1/reminder-settings")).toBeNull();
+    process.env.DISABLED_FEATURES = "outboundWebhooks";
+    expect(jobDisabledByPilot("webhooks.deliveryRetry")).toBe(true);
+    delete process.env.DISABLED_FEATURES;
+    expect(jobDisabledByPilot("webhooks.deliveryRetry")).toBe(false);
+  });
+  it("hides the connector hub route", () => {
+    expect(disabledIdForRoute("/integrations-hub", ["thirdPartyConnectors"])).toBe(
+      "thirdPartyConnectors"
+    );
+    expect(disabledIdForRoute("/integrations-hub", ["payroll"])).toBeNull();
   });
 });
 
