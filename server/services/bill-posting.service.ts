@@ -434,6 +434,7 @@ export interface BillRow {
   vendor_name: string;
   bill_number: string | null;
   bill_date: string | Date;
+  due_date?: string | Date | null;
   currency?: string | null;
   subtotal: string | number;
   vat_amount: string | number;
