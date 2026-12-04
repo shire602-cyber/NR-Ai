@@ -7,8 +7,8 @@
  * provider configured, EMAIL_VERIFICATION_ENFORCE) to a company instead of a request.
  *
  * Identity: the record's creator when it has one (a report-delivery subscription's
- * `created_by`), else the company owner (`storage.resolveCompanyActorUserId`: owner, then any
- * member). Dunning settings and recurring templates do not store a creator, so they use the
+ * `created_by`), else an in-force direct owner (`getCompanyOwnerUserIds`), else a direct member
+ * (`resolveCompanyDirectMemberUserId`; never practice-linked staff). Dunning settings and recurring templates do not store a creator, so they use the
  * owner. A company with no resolvable actor is not blocked: there is no account to hold
  * responsible, and the route gate would not have fired either.
  */
@@ -43,8 +43,10 @@ export async function canCompanySendExternalEmail(
       return first as ScheduledSendDecision;
     }
   }
+  // No in-force direct owner: a direct member, never a practice-linked staff member or a firm
+  // owner (T-430), so their verified email cannot let a customer-facing send through.
   return decisionForUser(
-    opts.creatorUserId || (await storage.resolveCompanyActorUserId(companyId))
+    opts.creatorUserId || (await storage.resolveCompanyDirectMemberUserId(companyId))
   );
 }
 

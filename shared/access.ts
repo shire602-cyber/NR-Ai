@@ -126,11 +126,18 @@ export function companyRoleForLink(
   return COMPANY_ROLE_RANK[own] <= COMPANY_ROLE_RANK[ceiling] ? own : ceiling;
 }
 
-/** Cap a stored company role at a link level. Roles outside viewer/bookkeeper/accountant are left alone. */
+/**
+ * Cap a stored company role at a link level. A practice-created membership can never be above
+ * what the client owner allowed, so `owner`, `admin` and any role this code does not know are
+ * capped at the ceiling too (T-430). Roles at or below the ceiling, and the two lower roles
+ * outside the viewer/bookkeeper/accountant ladder (approver, employee), are left alone: a cap
+ * never raises a role. With no level (a direct membership) the role is returned unchanged.
+ */
 export function capCompanyRoleAtLevel(role: string, level: string | null | undefined): string {
   if (!(level && (LINK_ACCESS_LEVELS as readonly string[]).includes(level))) return role;
-  if (!(role in COMPANY_ROLE_RANK)) return role;
   const ceiling = ACCESS_LEVEL_CEILING[level as LinkAccessLevel];
+  if (role === "approver" || role === "employee") return role;
+  if (!Object.prototype.hasOwnProperty.call(COMPANY_ROLE_RANK, role)) return ceiling;
   return COMPANY_ROLE_RANK[role as keyof typeof COMPANY_ROLE_RANK] <= COMPANY_ROLE_RANK[ceiling]
     ? role
     : ceiling;

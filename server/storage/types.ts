@@ -290,6 +290,7 @@ export interface IStorage {
   ): Promise<CompanyUser | undefined>;
   getCompanyOwnerUserIds(companyId: string): Promise<string[]>;
   resolveCompanyActorUserId(companyId: string): Promise<string | null>;
+  resolveCompanyDirectMemberUserId(companyId: string): Promise<string | null>;
   getCompanyUsersByCompanyId(companyId: string): Promise<CompanyUser[]>;
   getReportAutomationPreferences(
     companyId: string,
