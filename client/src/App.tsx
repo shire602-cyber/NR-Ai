@@ -175,7 +175,7 @@ export function MinimalPageLoader() {
   return (
     <div role="status" className="flex items-center justify-center h-64" aria-busy="true">
       <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" aria-hidden="true" />
-      <span className="sr-only">{t["common.loading"]}</span>
+      <span className="sr-only">{t["shell.pageLoading"]}</span>
     </div>
   );
 }
