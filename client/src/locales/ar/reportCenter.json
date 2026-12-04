@@ -292,7 +292,7 @@
   "reportCenter.openBillPay": "فتح دفع الفواتير",
   "reportCenter.openBills": "الفواتير المفتوحة",
   "reportCenter.agingBuckets": "فئات الأعمار",
-  "reportCenter.billCountAndOpenAedBalanceBy": "عدد الفواتير والرصيد المفتوح بالدرهم حسب فئة تاريخ الاستحقاق.",
+  "reportCenter.billCountAndOpenAedBalanceBy": "عدد الفواتير والرصيد المفتوح بعملة الأساس حسب فئة تاريخ الاستحقاق.",
   "reportCenter.bucket": "الفئة",
   "reportCenter.bills": "فواتير الموردين",
   "reportCenter.vendor": "المورد",
