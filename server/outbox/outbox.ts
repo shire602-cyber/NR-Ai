@@ -25,6 +25,7 @@ import {
 } from "../../shared/schema";
 import { createLogger } from "../config/logger";
 import { captureException } from "../services/monitoring";
+import { reconcileClientCommunication } from "./comms-reconcile";
 import { RETIRED_BANK_NOTIFICATION_PREFIX } from "../../shared/notification-copy";
 import { BANK_RECONCILIATION_COPY } from "../../shared/bank-reconciliation-copy";
 import { refreshQueuedNotificationEmail } from "../services/notification-email-copy";
@@ -370,6 +371,7 @@ async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
       .where(eq(emailOutbox.id, row.id))
       .returning();
     await recordEvent(row.id, "sent", null, transport.name, providerMessageId);
+    await reconcileClientCommunication(row.id, (sent as EmailOutboxRow).status);
     log.info({ outboxId: row.id, provider: transport.name }, "Email delivered to provider");
     return toResult(sent as EmailOutboxRow);
   } catch (err) {
@@ -396,6 +398,7 @@ async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
       .where(and(eq(emailOutbox.id, row.id), eq(emailOutbox.status, "sending")))
       .returning();
     await recordEvent(row.id, dead ? "dead" : "failed", message, transport.name);
+    if (dead && failed) await reconcileClientCommunication(row.id, "dead");
     log.warn({ outboxId: row.id, attempts, dead, err: message }, "Email delivery failed");
     // Counted once, when this attempt moved the row to dead. Only the kind is tagged: the error
     // may embed the recipient, so captureException is given a bare Error with no message.
@@ -653,7 +656,7 @@ export async function applyProviderEvent(evt: {
     patch.deadAt = earliest(emailOutbox.deadAt, at);
     patch.lastError = detail ?? "Delivery failed";
   }
-  await db
+  const applied = await db
     .update(emailOutbox)
     .set(patch as Partial<typeof emailOutbox.$inferInsert>)
     .where(
@@ -662,7 +665,9 @@ export async function applyProviderEvent(evt: {
         transition.from ? inArray(emailOutbox.status, transition.from) : undefined,
         transition.notFrom ? notInArray(emailOutbox.status, transition.notFrom) : undefined
       )
-    );
+    )
+    .returning({ id: emailOutbox.id });
   await recordEvent(row.id, evt.type, detail, evt.provider, evt.providerMessageId);
+  if (applied.length > 0) await reconcileClientCommunication(row.id, transition.to);
   return row.id;
 }

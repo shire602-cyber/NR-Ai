@@ -13,6 +13,7 @@ import {
   requireNrFirm,
 } from "../middleware/rbac";
 import {
+  accessibleClientCondition,
   canAccessFirmClient,
   firmClientCondition,
   unlinkedCustomerCondition,
@@ -115,6 +116,20 @@ function leadUserVisibleToFirm(ctx: Pick<FirmContext, "firmId" | "isNr">): SQL {
 
 // ─── Zod schemas ─────────────────────────────────────────────────────────────
 
+// Leads of this firm; one naming a client is visible only with access to that client.
+function leadAccessible(ctx: FirmContext): SQL {
+  return and(
+    eq(firmLeads.firmId, ctx.firmId),
+    or(
+      isNull(firmLeads.companyId),
+      inArray(
+        firmLeads.companyId,
+        db.select({ id: companies.id }).from(companies).where(accessibleClientCondition(ctx))
+      )
+    )
+  ) as SQL;
+}
+
 const createLeadSchema = z.object({
   userId: z.string().guid(),
   companyId: z.string().guid().optional(),
@@ -148,6 +163,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
     "/firm/analytics/revenue",
     asyncHandler(async (req: Request, res: Response) => {
       const { id: userId, firmRole } = req.user!;
+      const ctx = firmContextOf(res);
       const accessibleIds = await getAccessibleCompanyIds(
         userId,
         firmRole ?? "",
@@ -168,13 +184,19 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
         .select({
           companyId: serviceInvoices.companyId,
           companyName: companies.name,
-          totalRevenue: sum(serviceInvoices.total),
+          totalRevenue: sum(serviceInvoices.subtotal),
         })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
-        .where(and(eq(serviceInvoices.status, "paid"), whereClause))
+        .where(
+          and(
+            eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
+            whereClause
+          )
+        )
         .groupBy(serviceInvoices.companyId, companies.name)
-        .orderBy(desc(sum(serviceInvoices.total)))
+        .orderBy(desc(sum(serviceInvoices.subtotal)))
         .limit(10);
 
       // Total clients
@@ -184,10 +206,16 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       // Total paid revenue over every accessible client. The top-10 list above is capped, so the
       // average must not be built from it (T-228).
       const totalRevenueRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
-        .where(and(eq(serviceInvoices.status, "paid"), whereClause));
+        .where(
+          and(
+            eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
+            whereClause
+          )
+        );
       const totalRevenue = Number(totalRevenueRows[0]?.rev ?? 0);
       const avgRevenuePerClient = clientCount > 0 ? totalRevenue / clientCount : 0;
 
@@ -197,24 +225,26 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       const sixtyDaysAgo = new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000);
 
       const currentMonthRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
         .where(
           and(
             eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
             gte(serviceInvoices.paidAt, thirtyDaysAgo),
             whereClause
           )
         );
 
       const priorMonthRows = await db
-        .select({ rev: sum(serviceInvoices.total) })
+        .select({ rev: sum(serviceInvoices.subtotal) })
         .from(serviceInvoices)
         .innerJoin(companies, eq(companies.id, serviceInvoices.companyId))
         .where(
           and(
             eq(serviceInvoices.status, "paid"),
+            eq(serviceInvoices.firmId, ctx.firmId),
             gte(serviceInvoices.paidAt, sixtyDaysAgo),
             lt(serviceInvoices.paidAt, thirtyDaysAgo),
             whereClause
@@ -436,7 +466,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
         )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
-        .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
+        .where(leadAccessible(firmContextOf(res)))
         .orderBy(desc(firmLeads.updatedAt));
 
       type LeadRow = (typeof leads)[0];
@@ -510,7 +540,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
           and(eq(users.id, firmLeads.userId), leadUserVisibleToFirm(firmContextOf(res)))
         )
         .leftJoin(companies, eq(companies.id, firmLeads.companyId))
-        .where(eq(firmLeads.firmId, firmContextOf(res).firmId))
+        .where(leadAccessible(firmContextOf(res)))
         .orderBy(desc(firmLeads.updatedAt));
 
       res.json(leads);
@@ -583,7 +613,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       const [updated] = await db
         .update(firmLeads)
         .set(updateData as Partial<typeof firmLeads.$inferInsert>)
-        .where(and(eq(firmLeads.id, id), eq(firmLeads.firmId, firmContextOf(res).firmId)))
+        .where(and(eq(firmLeads.id, id), leadAccessible(firmContextOf(res))))
         .returning();
 
       if (!updated) return res.status(404).json({ message: "Lead not found" });
@@ -602,7 +632,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
       }
       const [deleted] = await db
         .delete(firmLeads)
-        .where(and(eq(firmLeads.id, id), eq(firmLeads.firmId, firmContextOf(res).firmId)))
+        .where(and(eq(firmLeads.id, id), leadAccessible(firmContextOf(res))))
         .returning({ id: firmLeads.id });
 
       if (!deleted) return res.status(404).json({ message: "Lead not found" });
