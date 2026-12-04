@@ -114,6 +114,7 @@ const expenseClaimsTable = pgTable("expense_claims", {
   paidBy: uuid("paid_by"),
   paymentReference: text("payment_reference"),
   paymentAccountId: uuid("payment_account_id"),
+  payrollRunId: uuid("payroll_run_id"),
 });
 
 interface ClaimRow {
@@ -871,6 +872,23 @@ export function registerExpenseClaimRoutes(app: Express) {
         );
         // S2 (R04-20): a claim on a live payroll run is paid by the salary payment.
         await assertClaimNotOnPayroll(tx, claim.company_id, claim.id);
+        // T-486: the claim row is locked above; a live payment entry means it is already settled
+        // (a payroll unpay can flip such a claim back to approved), so a second payment is refused.
+        const livePayments = await txRows<{ id: string }>(
+          tx,
+          `SELECT id FROM journal_entries
+            WHERE company_id = $1 AND source = 'expense_claim_payment' AND source_id = $2
+              AND status = 'posted' AND reversed_by_entry_id IS NULL LIMIT 1`,
+          [claim.company_id, claim.id]
+        );
+        if (livePayments.length > 0) {
+          throw new DomainError(
+            "CLAIM_PAYMENT_EXISTS",
+            409,
+            { journalEntryId: livePayments[0].id },
+            "This claim already has a live payment entry; unpay it before paying again"
+          );
+        }
         const amountFils = Number(owed[0]?.fils ?? 0);
         if (amountFils <= 0) {
           throw new DomainError(
@@ -891,6 +909,8 @@ export function registerExpenseClaimRoutes(app: Express) {
             paidBy: req.user!.id,
             paymentReference: body.payment_reference ?? null,
             paymentAccountId: cash.id,
+            // A manual payment is not a payroll payment: drop a stale (non-holding) run link.
+            payrollRunId: null,
           },
           { machine: claimMachine, where: eq(expenseClaimsTable.companyId, claim.company_id) }
         );
@@ -957,11 +977,12 @@ export function registerExpenseClaimRoutes(app: Express) {
           });
         }
         // T-486: a re-pay after unpay must not replay the reversed payment entry, so the key
-        // carries the number of earlier payments (the first payment keeps the original key).
+        // carries the number of earlier reversed payments (the first keeps the original key).
         const prior = await txRows<{ n: number }>(
           tx,
           `SELECT COUNT(*)::int AS n FROM journal_entries
-            WHERE company_id = $1 AND source = 'expense_claim_payment' AND source_id = $2`,
+            WHERE company_id = $1 AND source = 'expense_claim_payment' AND source_id = $2
+              AND reversed_by_entry_id IS NOT NULL`,
           [claim.company_id, claim.id]
         );
         const priorPayments = Number(prior[0]?.n ?? 0);
@@ -1021,8 +1042,6 @@ export function registerExpenseClaimRoutes(app: Express) {
         );
       }
       const { reason } = parsedBody<ExpenseClaimUnpayInput>(req);
-      const reversalDate = todayDubai();
-      await assertPeriodNotLocked(claim.company_id, reversalDate);
       const out = await withLedgerTx(async (tx) => {
         const row = await transitionRow(
           tx,
@@ -1034,20 +1053,8 @@ export function registerExpenseClaimRoutes(app: Express) {
           { machine: claimMachine, where: eq(expenseClaimsTable.companyId, claim.company_id) }
         );
         if (!row) throw new DomainError("CLAIM_NOT_PAID", 409);
-        // A payroll-paid claim is undone by unpaying the payroll run, never here.
-        const onRun = await txRows<{ payroll_run_id: string | null }>(
-          tx,
-          `SELECT payroll_run_id FROM expense_claims WHERE id = $1 AND company_id = $2`,
-          [claim.id, claim.company_id]
-        );
-        if (onRun[0]?.payroll_run_id) {
-          throw new DomainError(
-            "CLAIM_PAID_VIA_PAYROLL",
-            409,
-            { payrollRunId: onRun[0].payroll_run_id },
-            "This claim was reimbursed through payroll; unpay the payroll run instead"
-          );
-        }
+        // Evidence, not the payroll_run_id link: a live expense_claim_payment entry is a manual
+        // payment and is reversed here. Without one, the claim was settled by a paid payroll run.
         const live = await txRows<{ id: string }>(
           tx,
           `SELECT id FROM journal_entries
@@ -1055,6 +1062,23 @@ export function registerExpenseClaimRoutes(app: Express) {
               AND status = 'posted' AND reversed_by_entry_id IS NULL`,
           [claim.company_id, claim.id]
         );
+        if (live.length === 0) {
+          const run = await txRows<{ payroll_run_id: string | null; status: string | null }>(
+            tx,
+            `SELECT ec.payroll_run_id, pr.status
+               FROM expense_claims ec LEFT JOIN payroll_runs pr ON pr.id = ec.payroll_run_id
+              WHERE ec.id = $1 AND ec.company_id = $2`,
+            [claim.id, claim.company_id]
+          );
+          if (run[0]?.payroll_run_id && run[0].status === "paid") {
+            throw new DomainError(
+              "CLAIM_PAID_VIA_PAYROLL",
+              409,
+              { payrollRunId: run[0].payroll_run_id },
+              "This claim was reimbursed through payroll; unpay the payroll run instead"
+            );
+          }
+        }
         if (live.length !== 1) {
           throw new DomainError(
             "CLAIM_PAYMENT_NOT_FOUND",
@@ -1063,21 +1087,40 @@ export function registerExpenseClaimRoutes(app: Express) {
             "The claim has no single live payment entry to reverse"
           );
         }
+        // T-437 pattern: a payment matched to a bank line is released only by unmatching it.
+        const matched = await txRows<{ id: string }>(
+          tx,
+          `SELECT id FROM bank_transaction_matches
+            WHERE company_id = $1 AND journal_entry_id = $2 AND status IN ('active', 'pending')
+            LIMIT 1`,
+          [claim.company_id, live[0].id]
+        );
+        if (matched.length > 0) {
+          throw new DomainError(
+            "PAYMENT_BANK_MATCHED",
+            409,
+            undefined,
+            "This payment is matched to a bank statement line. Unmatch the line first."
+          );
+        }
+        // No date: the kernel dates the reversal on the original date when its period is open,
+        // else today, and enforces period locks.
         const { reversal } = await reverseEntry(
           live[0].id,
-          { date: reversalDate, reason },
-          { actorId: req.user!.id, tx }
+          { reason },
+          { actorId: req.user!.id, companyId: claim.company_id, tx }
         );
-        return { paymentEntryId: live[0].id, reversalEntryId: reversal.id };
-      });
-      await recordAudit({
-        userId: req.user!.id,
-        companyId: claim.company_id,
-        action: "expense_claim.unpaid",
-        entityType: "expense_claim",
-        entityId: claim.id,
-        after: { ...out, reason },
-        req,
+        await recordAudit({
+          userId: req.user!.id,
+          companyId: claim.company_id,
+          action: "expense_claim.unpaid",
+          entityType: "expense_claim",
+          entityId: claim.id,
+          after: { paymentEntryId: live[0].id, reversalEntryId: reversal.id, reason },
+          req,
+          tx,
+        });
+        return { reversalEntryId: reversal.id };
       });
       const fresh = (await pool.query(`SELECT * FROM expense_claims WHERE id = $1`, [claim.id]))
         .rows[0];
