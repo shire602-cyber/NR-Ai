@@ -1224,6 +1224,19 @@ describe("W5-D firm practice management", () => {
       });
       expect(refused.status, refused.text).toBe(422);
       await h.sql("UPDATE company_users SET role = $2 WHERE id = $1", [membership.id, role]);
+      await h.sql(
+        `INSERT INTO audit_logs (company_id, user_id, action, resource_type, resource_id, details)
+         VALUES ($1, $2, 'team.role_change', 'company_user', $3, $4)`,
+        [
+          companyId,
+          client.user.id,
+          membership.id,
+          JSON.stringify({
+            before: { userId, role: "accountant" },
+            after: { userId, role },
+          }),
+        ]
+      );
       // Recreate the erroneous flag written by older Team edits on this membership.
       await h.sql(
         "UPDATE firm_company_grants SET created_membership = false WHERE company_id = $1 AND user_id = $2",
