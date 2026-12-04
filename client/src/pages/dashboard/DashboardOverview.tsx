@@ -220,8 +220,16 @@ export function DashboardOverview({ m }: { m: DashboardModel }) {
             hint={
               stats ? (
                 <span data-testid="tile-corporate-tax">
-                  {formatMessage(tt["dashboard.vatHint"], { amount: "" })}
-                  <Money amount={stats.corporateTax.estimatedLiability} />
+                  {stats.corporateTax.estimatedLiability == null ? (
+                    formatMessage(tt["dashboard.ctNeedsAed"], {
+                      currency: stats.corporateTax.estimateUnavailable?.baseCurrency ?? "",
+                    })
+                  ) : (
+                    <>
+                      {formatMessage(tt["dashboard.vatHint"], { amount: "" })}
+                      <Money amount={stats.corporateTax.estimatedLiability} />
+                    </>
+                  )}
                 </span>
               ) : undefined
             }

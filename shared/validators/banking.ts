@@ -7,6 +7,7 @@
 import { z } from "zod";
 import { toFils, MoneyError } from "../money";
 import { zCurrency, zDate, zText, zUuid } from "./primitives";
+import { compileRule } from "./safe-regex";
 
 // ─── Money helpers ─────────────────────────────────────────────────────────
 
@@ -296,13 +297,18 @@ const ruleShape = {
   isActive: z.boolean().optional(),
 };
 
-/** A regex that does not compile, or is pathological, is rejected at create time (R06-15). */
+/**
+ * Rule regexes are tenant input, so they never run on V8's backtracking engine (R06-15, T-399).
+ * Only the subset accepted by `compileRule` (shared/validators/safe-regex.ts) is allowed: literals,
+ * escapes, classes, anchors, "." and quantifiers on atoms and groups, plus groups and
+ * alternation. It is matched by a linear-time NFA simulation, O(input x states), so there is no
+ * cap on the number of quantifiers.
+ */
 export function regexProblem(pattern: string): string | null {
-  if (pattern.length > 300) return "Pattern is too long";
-  // Nested quantifiers such as (a+)+ are catastrophic-backtracking prone.
-  if (/\([^)]*[+*][^)]*\)[+*{]/.test(pattern)) return "Nested quantifiers are not allowed";
+  const compiled = compileRule(pattern);
+  if (!compiled.ok) return compiled.reason;
   try {
-    new RegExp(pattern, "i");
+    new RegExp(pattern, "i"); // syntax check only; the pattern is never executed by V8
     return null;
   } catch (err) {
     return err instanceof Error ? err.message : "Invalid regular expression";

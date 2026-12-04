@@ -41,6 +41,8 @@ import {
 } from "../reporting";
 import { computeCtLiability } from "../../shared/ct-workpaper";
 import { UAE_CT_EXEMPTION_THRESHOLD } from "../constants";
+import { baseCurrencyOf } from "../ledger/currency";
+import { isCtFunctionalCurrencyAed } from "./corporate-tax/repository";
 
 export type DashboardPreset = "month" | "quarter" | "ytd" | "custom";
 
@@ -495,6 +497,10 @@ export async function getDashboardStats(companyId: string, input: DashboardStats
   // Estimate on profit before tax (A3 H3, IAS 12): a posted corporate-tax provision is the
   // estimate's own result, so deducting it would understate the tax (as the executive summary).
   const ctExpenses = Math.max(0, plYtd.totalExpenses - (plYtd.incomeTaxExpense ?? 0));
+  // T-377: the CT bands and rate are AED; a non-AED company gets no estimate, never a base-currency
+  // figure labelled AED. The client shows the dash and a note naming the currency.
+  const baseCurrency = baseCurrencyOf(company);
+  const ctAvailable = isCtFunctionalCurrencyAed(baseCurrency);
   const ct = computeCtLiability({
     totalRevenue: ctRevenue,
     totalExpenses: ctExpenses,
@@ -504,7 +510,7 @@ export async function getDashboardStats(companyId: string, input: DashboardStats
   });
 
   return {
-    reportCurrency: "AED",
+    reportCurrency: baseCurrency,
     asOf: today,
     period,
     // Period-scoped hero figures (the label always names the selected period).
@@ -598,8 +604,11 @@ export async function getDashboardStats(companyId: string, input: DashboardStats
       periodTo: today,
       revenue: ctRevenue,
       expenses: ctExpenses,
-      taxableIncome: ct.taxableIncome,
-      estimatedLiability: ct.taxPayable,
+      taxableIncome: ctAvailable ? ct.taxableIncome : null,
+      estimatedLiability: ctAvailable ? ct.taxPayable : null,
+      estimateUnavailable: ctAvailable
+        ? null
+        : { code: "CT_FUNCTIONAL_CURRENCY_NOT_AED" as const, baseCurrency },
       daysIntoPeriod: daysBetween(ytdFrom, today),
     },
     // Drill-through targets: every tile links to a filtered list (R13-21).
