@@ -48,6 +48,9 @@ export const PILOT_GROUP_IDS = [
 ] as const;
 export type PilotGroupId = (typeof PILOT_GROUP_IDS)[number];
 
+/** The full recommended pilot `DISABLED_FEATURES` value (every group; docs/release/DEPLOY-RUNBOOK.md). */
+export const RECOMMENDED_PILOT_DISABLED_FEATURES = PILOT_GROUP_IDS.join(",");
+
 /** Plan features that make up the core and may never be switched off. */
 export const PILOT_PROTECTED_FEATURES: readonly PlanFeature[] = ["bookkeeping", "einvoiceCore"];
 
