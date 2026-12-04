@@ -5,7 +5,7 @@ import { pool } from "../db";
 import { storage } from "../storage";
 import { getEnv } from "../config/env";
 import { resolveModel } from "./ai/model-router";
-import { createMeteredOpenAI } from "./ai/usage-meter";
+import { createMeteredOpenAI, wasServedFromCache } from "./ai/usage-meter";
 import { loadCompanyRedactNames } from "./ai/redact-names";
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "./ai/data-blocks";
 import { createLogger } from "../config/logger";
@@ -187,7 +187,8 @@ export async function scanAndClassifyTransactions(
              AND q.claimed_at IS NULL
              AND COALESCE(q.few_shot_examples_used, 0) < $2)
        )
-     ORDER BY (q.id IS NOT NULL), COALESCE(q.few_shot_examples_used, 0), bt.transaction_date DESC, bt.id`,
+     ORDER BY (q.id IS NOT NULL), q.reviewed_at NULLS FIRST, COALESCE(q.few_shot_examples_used, 0),
+              bt.transaction_date DESC, bt.id`,
     [companyId, MAX_CLASSIFY_ATTEMPTS]
   );
   const unreconciledTxns: BankTransactionRow[] = _unreconciledResult.rows;
@@ -276,6 +277,8 @@ export async function scanAndClassifyTransactions(
     log.warn({ companyId, providerFailures }, "AI provider failing repeatedly; scan stopped early");
   };
 
+  let loopThrew = false;
+  let loopError: unknown;
   try {
     for (const txn of unreconciledTxns) {
       const descLower = txn.description.toLowerCase();
@@ -374,6 +377,7 @@ export async function scanAndClassifyTransactions(
       // Held rejections are flushed after the try/catch, never inside it: a flush that throws after
       // saveSuggestion's INSERT would otherwise land in the catch and insert this row a second time.
       let answeredThisRow = false;
+      const probe = { answered: false, cached: false };
       try {
         const result = await classifyWithOpenAI(
           openai,
@@ -382,12 +386,16 @@ export async function scanAndClassifyTransactions(
           fewShotExamples,
           companyLocale,
           fullChart,
-          controlIds
+          controlIds,
+          probe
         );
-        // A model answer: the provider works, so held 400/422 rejections were about their rows.
-        providerFailures = 0;
-        modelAnswerSeen = true;
-        answeredThisRow = true;
+        // A live model answer: the provider works, so held 400/422 rejections were about their
+        // rows. An answer served from the prompt cache made no provider call and proves nothing.
+        if (probe.answered) {
+          providerFailures = 0;
+          modelAnswerSeen = true;
+          answeredThisRow = true;
+        }
 
         const stored = await saveSuggestion(companyId, txn, {
           accountId: result.accountId,
@@ -414,8 +422,13 @@ export async function scanAndClassifyTransactions(
         // outage or a revoked key cannot cost one model call per backlog row.
         // Only a real model answer (parseable-or-not output) resets the streak: a 400/422 says the
         // provider is refusing our requests, like a 404 from a wrong model id, so it adds to it.
-        const modelAnswered = err instanceof SyntaxError || err instanceof TypeError;
-        providerFailures = modelAnswered ? 0 : providerFailures + 1;
+        // A parse/shape error only counts as an answer when a live completion arrived first: a
+        // TypeError from our own code before the call says nothing about the provider.
+        const modelAnswered =
+          probe.answered && (err instanceof SyntaxError || err instanceof TypeError);
+        // A cache-served completion made no provider call: it neither resets nor adds to the streak.
+        if (modelAnswered) providerFailures = 0;
+        else if (!probe.cached) providerFailures++;
         if (counted && !modelAnswered) {
           // A 400/422 may be systemic: hold it until a model answer or the scan end shows it was
           // about this row, so a tripped breaker never burns an attempt for every queued item.
@@ -431,16 +444,22 @@ export async function scanAndClassifyTransactions(
       }
       if (answeredThisRow) await flushHeld(true);
     }
-  } finally {
-    // Every exit (including a thrown quota error) settles the held rejections: they count only
-    // when a model answer was seen this run and the breaker stayed closed, because a run where
-    // every call is rejected is a config or key problem, not a row problem (T-493).
-    try {
-      await flushHeld(!breakerOpen && modelAnswerSeen);
-    } catch (flushErr) {
-      log.error({ err: flushErr, companyId }, "Failed to settle held AI rejections");
-    }
+  } catch (err) {
+    loopThrew = true;
+    loopError = err;
   }
+  // Every exit (including a thrown quota error) settles the held rejections: they count only
+  // when a model answer was seen this run and the breaker stayed closed, because a run where
+  // every call is rejected is a config or key problem, not a row problem (T-493).
+  try {
+    await flushHeld(!breakerOpen && modelAnswerSeen);
+  } catch (flushErr) {
+    // Another error is already in flight: log this one and let that one surface. On a normal
+    // exit the flush error is the only one, so it must not be swallowed (T-498).
+    if (!loopThrew) throw flushErr;
+    log.error({ err: flushErr, companyId }, "Failed to settle held AI rejections");
+  }
+  if (loopThrew) throw loopError;
 
   return {
     scanned: unreconciledTxns.length,
@@ -450,6 +469,25 @@ export async function scanAndClassifyTransactions(
     stoppedEarly: breakerOpen,
     remaining,
   };
+}
+
+/**
+ * T-498: mark an unreviewed failed row as tried now, using the existing reviewed_at column (set
+ * by a human review, so null here). On a failed, unsuggested row reviewed_at means "last tried";
+ * any reader must also require reviewed_by IS NOT NULL to treat it as a human review. The scan orders failed rows by it (oldest try first),
+ * which rotates a row that keeps getting 400 behind its peers. Same guards as the count update.
+ */
+async function stampTried(companyId: string, queueId: string): Promise<void> {
+  await pool.query(
+    `UPDATE ai_gl_queue SET reviewed_at = now()
+      WHERE id = $1 AND company_id = $2
+        AND status = 'pending_review'
+        AND suggested_account_id IS NULL
+        AND journal_entry_id IS NULL
+        AND claimed_at IS NULL
+        AND reviewed_by IS NULL`,
+    [queueId, companyId]
+  );
 }
 
 /**
@@ -465,17 +503,24 @@ async function recordFailure(
   counted: boolean
 ): Promise<void> {
   if (txn.queue_id) {
-    if (!counted) return;
+    if (!counted) {
+      // Nothing to count, but stamp the try (reviewed_at is null on every unreviewed row) so the
+      // scan order rotates this row behind its peers instead of re-trying it first forever.
+      await stampTried(companyId, txn.queue_id);
+      return;
+    }
     await pool.query(
       `UPDATE ai_gl_queue
           SET few_shot_examples_used = COALESCE(few_shot_examples_used, 0) + 1,
+              reviewed_at = now(),
               ai_reason = CASE WHEN COALESCE(few_shot_examples_used, 0) + 1 >= $4
                                THEN $5 ELSE $1 END
         WHERE id = $2 AND company_id = $3
           AND status = 'pending_review'
           AND suggested_account_id IS NULL
           AND journal_entry_id IS NULL
-          AND claimed_at IS NULL`,
+          AND claimed_at IS NULL
+          AND reviewed_by IS NULL`,
       [
         categorisationReasonCopy("categorise.operator.error").text,
         txn.queue_id,
@@ -530,7 +575,7 @@ async function saveSuggestion(
     const res = await pool.query(
       `UPDATE ai_gl_queue
           SET suggested_account_id = $1, suggested_category = $2, ai_confidence = $3,
-              ai_reason = $4, few_shot_examples_used = $5
+              ai_reason = $4, few_shot_examples_used = $5, reviewed_at = NULL
         WHERE id = $6 AND company_id = $7
           AND status = 'pending_review'
           AND suggested_account_id IS NULL
@@ -603,7 +648,8 @@ async function classifyWithOpenAI(
   fewShotExamples: FewShotExample[],
   locale = "en",
   fullChart: ChartOfAccountRow[] = accounts,
-  controlIds: ReadonlySet<string> = new Set()
+  controlIds: ReadonlySet<string> = new Set(),
+  probe: { answered: boolean; cached: boolean } = { answered: false, cached: false }
 ): Promise<AICategorizationResult> {
   const AI_MODEL = resolveModel("categorize");
 
@@ -666,6 +712,8 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
     temperature: 0.2,
   });
 
+  probe.cached = wasServedFromCache(completion);
+  probe.answered = !probe.cached;
   const responseText = completion.choices[0].message.content || "{}";
   const parsed = JSON.parse(responseText);
 

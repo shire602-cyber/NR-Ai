@@ -605,6 +605,14 @@ const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_MAX = 200;
 const promptCache = new Map<string, { at: number; value: unknown }>();
 
+/** Completions handed out from the prompt cache (no provider call was made for them). */
+const cacheServed = new WeakSet<object>();
+
+/** True for a completion the prompt cache served; callers must not treat it as live provider proof. */
+export function wasServedFromCache(response: unknown): boolean {
+  return typeof response === "object" && response !== null && cacheServed.has(response);
+}
+
 export function clearPromptCache(): void {
   promptCache.clear();
 }
@@ -711,6 +719,7 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
         // call's redactor, since placeholder numbering differs per call.
         const copy = structuredClone(hit.value) as ChatCompletion;
         if (redactor && copy?.choices) restoreChoices(copy, redactor);
+        cacheServed.add(copy);
         return copy;
       }
     }

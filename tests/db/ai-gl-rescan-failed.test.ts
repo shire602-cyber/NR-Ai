@@ -5,19 +5,28 @@
  *
  * The scan writes ai_gl_queue only; it never touches the journal.
  */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { describeCategorisationReason } from "../../shared/server-copy";
 import { accountByCode, useHarness, type Tenant } from "./harness";
 
 process.env.OPENAI_API_KEY = "sk-test-t220";
 
-type Mode = "throw" | "auth401" | "bad400" | "quota" | "ok" | "badAccount" | "badJson";
+type Mode =
+  | "throw"
+  | "auth401"
+  | "bad400"
+  | "quota"
+  | "ok"
+  | "badAccount"
+  | "badJson"
+  | "typeError";
 const provider = vi.hoisted(() => ({
   mode: "throw" as Mode,
   accountId: "",
   calls: 0,
   onCall: undefined as undefined | (() => Promise<void>),
   seq: [] as Mode[],
+  realMeter: false,
 }));
 
 vi.mock("../../server/services/ai/openai-client", async () => {
@@ -45,6 +54,7 @@ vi.mock("../../server/services/ai/openai-client", async () => {
             if (provider.mode === "bad400") {
               throw Object.assign(new Error("400 context length exceeded"), { status: 400 });
             }
+            if (provider.mode === "typeError") throw new TypeError("stray, before any answer");
             if (provider.mode === "quota") {
               throw Object.assign(new Error("monthly cap"), { code: "AI_QUOTA_EXCEEDED" });
             }
@@ -67,10 +77,19 @@ vi.mock("../../server/services/ai/openai-client", async () => {
 });
 vi.mock("../../server/services/ai/usage-meter", async () => {
   const actual = await vi.importActual<any>("../../server/services/ai/usage-meter");
-  return { ...actual, createMeteredOpenAI: (client: unknown) => client };
+  return {
+    ...actual,
+    // T-498: one test runs the real wrapper so a repeated prompt is served from its cache.
+    createMeteredOpenAI: (client: unknown, ctx: unknown) =>
+      provider.realMeter ? actual.createMeteredOpenAI(client, ctx) : client,
+  };
 });
 
 const h = useHarness();
+
+beforeEach(() => {
+  provider.seq = [];
+});
 
 async function setup(name: string) {
   const t = await h.createTenant({ name });
@@ -428,11 +447,16 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
       `CREATE TRIGGER t493_boom_trg BEFORE INSERT ON ai_gl_queue
        FOR EACH ROW EXECUTE FUNCTION t493_boom()`
     );
-    await bankLine(t, "T-493 FLUSH BOOM", bankId, gl.id, "2026-10-09");
-    const good = await bankLine(t, "T-493 SAVED ONCE", bankId, gl.id, "2026-10-01");
-    provider.seq = ["bad400", "ok"];
-    await scan(t).catch(() => undefined);
-    expect(await queueFor(good)).toHaveLength(1);
+    try {
+      await bankLine(t, "T-493 FLUSH BOOM", bankId, gl.id, "2026-10-09");
+      const good = await bankLine(t, "T-493 SAVED ONCE", bankId, gl.id, "2026-10-01");
+      provider.seq = ["bad400", "ok"];
+      await scan(t).catch(() => undefined);
+      expect(await queueFor(good)).toHaveLength(1);
+    } finally {
+      await h.sql(`DROP TRIGGER IF EXISTS t493_boom_trg ON ai_gl_queue`);
+      await h.sql(`DROP FUNCTION IF EXISTS t493_boom()`);
+    }
   });
 
   it("[T-493] an exit by exception still settles the held rejections", async () => {
@@ -449,6 +473,132 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
     await expect(scan(t)).rejects.toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
     const attempts = (await Promise.all(lines.map(queueFor))).map((r) => r[0].attempts);
     expect(attempts.reduce((a: number, b: number) => a + b, 0)).toBe(1);
+  });
+
+  async function scanCapped(t: Tenant, maxModelCalls: number) {
+    const { scanAndClassifyTransactions } =
+      await import("../../server/services/autonomous-gl.service");
+    return scanAndClassifyTransactions(t.company.id, { maxModelCalls });
+  }
+  const triedAt = async (lineId: string) =>
+    (
+      await h.sql<any>(`SELECT reviewed_at FROM ai_gl_queue WHERE bank_transaction_id = $1`, [
+        lineId,
+      ])
+    )[0].reviewed_at;
+
+  it("[T-498] failed rows are tried fewest attempts first, whatever their date", async () => {
+    const { t, gl, bankId, expense } = await setup("AiGlFewest");
+    provider.accountId = expense.id;
+    const worn = await bankLine(t, "T-498 TWO ATTEMPTS", bankId, gl.id, "2026-10-09");
+    const fresh = await bankLine(t, "T-498 ZERO ATTEMPTS", bankId, gl.id, "2026-10-01");
+    await seedQueue(t, worn, "pending_review");
+    await seedQueue(t, fresh, "pending_review");
+    await h.sql(
+      `UPDATE ai_gl_queue SET few_shot_examples_used = 2 WHERE bank_transaction_id = $1`,
+      [worn]
+    );
+    provider.mode = "ok";
+    const res = await scanCapped(t, 1);
+    expect(res.aiClassified).toBe(1);
+    expect((await queueFor(fresh))[0].suggested_account_id).toBe(expense.id);
+    expect((await queueFor(worn))[0].suggested_account_id).toBeNull();
+  });
+
+  it("[T-498] a row that was just tried (even uncounted) moves behind its peers on the next scan", async () => {
+    const { t, gl, bankId } = await setup("AiGlRotate");
+    const first = await bankLine(t, "T-498 ROTATE A", bankId, gl.id, "2026-10-09");
+    const second = await bankLine(t, "T-498 ROTATE B", bankId, gl.id, "2026-10-01");
+    await seedQueue(t, first, "pending_review");
+    await seedQueue(t, second, "pending_review");
+    provider.mode = "bad400";
+    await scanCapped(t, 1);
+    // Newest first on the tie: A is tried, its 400 stays uncounted (no answer seen), A is stamped.
+    expect(await triedAt(first)).not.toBeNull();
+    expect(await triedAt(second)).toBeNull();
+    expect((await queueFor(first))[0].attempts).toBe(0);
+    await scanCapped(t, 1);
+    // A would still be first by date; the stamp sends B to the head instead.
+    expect(await triedAt(second)).not.toBeNull();
+    // A later answer gives the row a suggestion and clears the "last tried" stamp.
+    provider.mode = "ok";
+    await scanCapped(t, 5);
+    expect(await triedAt(first)).toBeNull();
+    expect(await triedAt(second)).toBeNull();
+  });
+
+  it("[T-498] an answer served from the prompt cache is not proof the provider works", async () => {
+    const { t, gl, bankId, expense } = await setup("AiGlCacheHit");
+    provider.accountId = expense.id;
+    provider.realMeter = true;
+    try {
+      const cached = await bankLine(t, "T-498 CACHED PROMPT", bankId, gl.id, "2026-10-09");
+      provider.mode = "ok";
+      await scan(t);
+      expect((await queueFor(cached))[0].suggested_account_id).toBe(expense.id);
+      // Same prompt again: the queue row is dropped so the line is fresh, and a failed row is added.
+      await h.sql(`DELETE FROM ai_gl_queue WHERE bank_transaction_id = $1`, [cached]);
+      const failed = await bankLine(t, "T-498 HELD AFTER CACHE", bankId, gl.id, "2026-10-01");
+      await seedQueue(t, failed, "pending_review");
+      const before = provider.calls;
+      provider.seq = ["bad400"];
+      await scan(t);
+      expect(provider.calls).toBe(before + 1); // the cached line made no provider call
+      expect((await queueFor(cached))[0].suggested_account_id).toBe(expense.id);
+      expect((await queueFor(failed))[0].attempts).toBe(0);
+    } finally {
+      provider.realMeter = false;
+    }
+  });
+
+  it("[T-498] a stray TypeError before any provider answer does not make held 400s count", async () => {
+    const { t, gl, bankId } = await setup("AiGlStrayTypeError");
+    const failed = await bankLine(t, "T-498 HELD AFTER TYPEERROR", bankId, gl.id, "2026-10-01");
+    await seedQueue(t, failed, "pending_review");
+    await bankLine(t, "T-498 FRESH TYPEERROR", bankId, gl.id, "2026-10-09");
+    provider.seq = ["typeError", "bad400"];
+    await scan(t);
+    expect((await queueFor(failed))[0].attempts).toBe(0);
+  });
+
+  it("[T-498] a failing flush on a normal exit is rethrown, and swallowed only behind another error", async () => {
+    const { t, gl, bankId, expense } = await setup("AiGlFlushRethrow");
+    provider.accountId = expense.id;
+    await h.sql(
+      `CREATE OR REPLACE FUNCTION t498_boom() RETURNS trigger AS $$
+       BEGIN
+         IF NEW.description = 'T-498 BOOM' AND NEW.reviewed_at IS NOT NULL THEN
+           RAISE EXCEPTION 't498 boom';
+         END IF;
+         RETURN NEW;
+       END; $$ LANGUAGE plpgsql`
+    );
+    await h.sql(
+      `CREATE TRIGGER t498_boom_trg BEFORE UPDATE ON ai_gl_queue
+       FOR EACH ROW EXECUTE FUNCTION t498_boom()`
+    );
+    try {
+      const boom = await bankLine(t, "T-498 BOOM", bankId, gl.id, "2026-10-09");
+      const other = await bankLine(t, "T-498 OTHER", bankId, gl.id, "2026-10-01");
+      await seedQueue(t, boom, "pending_review");
+      await h.sql(
+        `UPDATE ai_gl_queue SET description = 'T-498 BOOM' WHERE bank_transaction_id = $1`,
+        [boom]
+      );
+      await seedQueue(t, other, "pending_review");
+      // Normal exit: the held 400 is stamped at the end, the stamp fails, the scan must say so.
+      provider.seq = ["bad400", "bad400"];
+      await expect(scan(t)).rejects.toThrow(/t498 boom/);
+      await h.sql(`UPDATE ai_gl_queue SET reviewed_at = NULL WHERE company_id = $1`, [
+        t.company.id,
+      ]);
+      // Another error in flight (the monthly cap): that error surfaces, the flush failure is only logged.
+      provider.seq = ["bad400", "quota"];
+      await expect(scan(t)).rejects.toMatchObject({ code: "AI_QUOTA_EXCEEDED" });
+    } finally {
+      await h.sql(`DROP TRIGGER IF EXISTS t498_boom_trg ON ai_gl_queue`);
+      await h.sql(`DROP FUNCTION IF EXISTS t498_boom()`);
+    }
   });
 
   it("[T-237] classification-feedback masks a legacy raw provider reason", async () => {
