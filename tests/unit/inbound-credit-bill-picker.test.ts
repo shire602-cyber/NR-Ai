@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
- * T-481: the supplier credit note card posts `{}`; when the server answers
- * INBOUND_CREDIT_AE_NEEDS_RC_BILL the reviewer picks the bill the note corrects and the card
- * re-posts it with `{ bill_id }`.
+ * T-481: the supplier credit note card posts `{}`; when the server refuses with a code that needs
+ * a different bill (or none) the reviewer picks from that supplier's posted bills and the card
+ * re-posts with `{ bill_id }` (`null` = record stand-alone, only where that is valid).
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -50,56 +50,87 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-describe("T-481 inbound credit note bill picker", () => {
-  it("offers the supplier's bills after INBOUND_CREDIT_AE_NEEDS_RC_BILL and sends bill_id", async () => {
-    setFixtures({
-      [`/api/companies/${COMPANY_ID}/einvoicing/inbound?review=vendor-credits`]: {
-        items: [
-          {
-            id: "d1",
-            supplierName: "Gold Vendor",
-            documentNumber: "CN-1",
-            vendorCreditReviewable: true,
-          },
-        ],
-        nextCursor: null,
-      },
-      [`/api/companies/${COMPANY_ID}/bills?vendor=Gold%20Vendor`]: [
-        { id: "b1", bill_number: "B-1", total_amount: "5000.00", currency: "AED" },
+const bill = (over: Record<string, unknown>) => ({
+  id: "b1",
+  bill_number: "B-1",
+  bill_date: "2027-01-10T00:00:00.000Z",
+  vendor_name: "Gold Vendor",
+  vendor_trn: null,
+  status: "approved",
+  total_amount: "5000.00",
+  currency: "AED",
+  ...over,
+});
+
+async function setup(code: string) {
+  setFixtures({
+    [`/api/companies/${COMPANY_ID}/einvoicing/inbound?review=vendor-credits`]: {
+      items: [
+        {
+          id: "d1",
+          supplierName: "Gold Vendor",
+          supplierTrn: "100123456700003",
+          documentNumber: "CN-1",
+          vendorCreditReviewable: true,
+        },
       ],
-    });
-    const posts: unknown[] = [];
-    const { apiRequest } = (await import("../../client/src/lib/queryClient")) as unknown as {
-      apiRequest: ReturnType<typeof vi.fn>;
-    };
-    const original = apiRequest.getMockImplementation()!;
-    apiRequest.mockImplementation(async (method: string, url: string, body?: any) => {
-      if (method === "POST") {
-        posts.push(body);
-        if (!body?.bill_id) {
-          throw Object.assign(new Error("needs a bill"), {
-            body: { code: "INBOUND_CREDIT_AE_NEEDS_RC_BILL" },
-          });
-        }
+      nextCursor: null,
+    },
+    // The bills API matches the name by substring; the card keeps this supplier's posted bills only.
+    [`/api/companies/${COMPANY_ID}/bills?vendor=Gold%20Vendor`]: [
+      bill({ id: "b1", vendor_trn: "100123456700003" }),
+      bill({ id: "b2", vendor_name: "Gold Vendor Holdings", bill_number: "B-2" }),
+      bill({ id: "b3", bill_number: "B-3", status: "draft" }),
+      bill({ id: "b4", bill_number: "B-4", vendor_trn: "100999999900003" }),
+    ],
+  });
+  const posts: unknown[] = [];
+  const { apiRequest } = (await import("../../client/src/lib/queryClient")) as unknown as {
+    apiRequest: ReturnType<typeof vi.fn>;
+  };
+  const original = apiRequest.getMockImplementation()!;
+  apiRequest.mockImplementation(async (method: string, url: string, body?: any) => {
+    if (method === "POST") {
+      posts.push(body);
+      if (!body || !("bill_id" in body)) {
+        throw Object.assign(new Error("needs a bill"), { body: { code } });
       }
-      return original(method, url, body);
-    });
+    }
+    return original(method, url, body);
+  });
+  const { InboundCreditNotesCard } =
+    await import("../../client/src/components/bills/InboundCreditNotesCard");
+  await renderPage(InboundCreditNotesCard, { companyId: COMPANY_ID });
+  await flushUntil(() => byTestId("record-vendor-credit-d1") !== null);
+  expect(byTestId("inbound-credit-bill-picker")).toBeNull();
+  await click(byTestId("record-vendor-credit-d1"));
+  await flushUntil(() => byTestId("inbound-credit-bill-select") !== null);
+  expect(posts).toEqual([{}]);
+  return posts;
+}
 
-    const { InboundCreditNotesCard } =
-      await import("../../client/src/components/bills/InboundCreditNotesCard");
-    await renderPage(InboundCreditNotesCard, { companyId: COMPANY_ID });
-    await flushUntil(() => byTestId("record-vendor-credit-d1") !== null);
-    expect(byTestId("inbound-credit-bill-picker")).toBeNull();
+const optionTexts = () => [...document.querySelectorAll("option")].map((o) => o.textContent);
 
-    await click(byTestId("record-vendor-credit-d1"));
-    await flushUntil(() => byTestId("inbound-credit-bill-select") !== null);
-    expect(posts).toEqual([{}]);
-
+describe("T-481 inbound credit note bill picker", () => {
+  it("offers only this supplier's posted bills after AE_NEEDS_RC_BILL and sends bill_id", async () => {
+    const posts = await setup("INBOUND_CREDIT_AE_NEEDS_RC_BILL");
     await flushUntil(() => document.querySelectorAll("option").length === 2);
+    // Only b1 (TRN match): vendor, date, number and total are shown; no stand-alone option for AE.
+    expect(optionTexts()[1]).toBe("Gold Vendor · 2027-01-10 · B-1 · 5000.00 AED");
     await act(async () => setValue(byTestId("inbound-credit-bill-select"), "b1"));
     await click(byTestId("inbound-credit-bill-confirm"));
     await flushUntil(() => posts.length === 2);
     expect(posts[1]).toEqual({ bill_id: "b1" });
     await flushUntil(() => byTestId("inbound-credit-bill-picker") === null);
+  });
+
+  it("opens for NON_RC_AGAINST_RC_BILL and can record the note without a bill (bill_id null)", async () => {
+    const posts = await setup("INBOUND_CREDIT_NON_RC_AGAINST_RC_BILL");
+    await flushUntil(() => document.querySelectorAll("option").length === 3);
+    expect(optionTexts()[2]).toBe("No bill: record as a stand-alone credit");
+    await act(async () => setValue(byTestId("inbound-credit-bill-select"), "__none__"));
+    await click(byTestId("inbound-credit-bill-confirm"));
+    await flushUntil(() => posts.length === 2);
+    expect(posts[1]).toEqual({ bill_id: null });
   });
 });

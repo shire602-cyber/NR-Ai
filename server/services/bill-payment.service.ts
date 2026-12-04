@@ -2010,43 +2010,51 @@ export async function createVendorCreditFromInbound(args: {
   let billSelfAssessed = false;
   let billIsImport = false;
   let linkedFound = false;
-  // T-481: with no bill chosen, the credit note's own BillingReference names the invoice it
-  // corrects. Use it only when exactly one posted bill of this company and this supplier (TRN, or
-  // the exact name when the document carries none) has that number; anything else stays unlinked.
+  // T-481: with no bill chosen (bill_id absent), the credit note's own BillingReference names the
+  // invoice it corrects. Use it only when exactly one posted bill of this company and this supplier
+  // has that number; anything else stays unlinked. An explicit `bill_id: null` means "record it
+  // stand-alone": the reviewer declined a bill, so nothing is auto-linked.
+  const docSupplierTrn = (row.supplier_trn || parsed.supplierTrn || "").trim() || null;
+  const docSupplierName = (row.supplier_name ?? parsed.supplierName ?? "").trim();
+  // A bill's TRN: the one on the bill (e-invoice bills often have no vendor-master row), else the vendor's.
+  const billTrnSql = `COALESCE(NULLIF(TRIM(b.vendor_trn), ''), NULLIF(TRIM(v.trn), ''))`;
   let linkedBillId: string | null = args.input.bill_id ?? null;
-  if (!linkedBillId && parsed.referencedDocumentNumber) {
-    const supplierTrn = row.supplier_trn || parsed.supplierTrn || null;
+  if (args.input.bill_id === undefined && parsed.referencedDocumentNumber) {
     const matches = (
       await pool.query(
         `SELECT b.id FROM vendor_bills b
            LEFT JOIN vendors v ON v.id = b.vendor_id AND v.company_id = b.company_id
           WHERE b.company_id = $1 AND b.bill_number = $2 AND b.status = ANY($3::text[])
-            AND ($4::text IS NOT NULL AND v.trn = $4::text
-                 OR $4::text IS NULL AND lower(b.vendor_name) = lower($5::text))
+            AND ($4::text IS NOT NULL AND ${billTrnSql} = $4::text
+                 OR ${billTrnSql} IS NULL AND lower(trim(b.vendor_name)) = lower($5::text))
           LIMIT 2`,
         [
           companyId,
           parsed.referencedDocumentNumber,
           [...POSTED_BILL_STATES],
-          supplierTrn,
-          row.supplier_name ?? parsed.supplierName,
+          docSupplierTrn,
+          docSupplierName,
         ]
       )
     ).rows as Array<{ id: string }>;
     if (matches.length === 1) linkedBillId = matches[0].id;
   }
+  let linkedBillNumber: string | null = null;
   if (linkedBillId) {
     const linked = (
       await pool.query(
-        `SELECT COALESCE(reverse_charge, false) AS reverse_charge,
+        `SELECT COALESCE(b.reverse_charge, false) AS reverse_charge,
                 EXISTS (SELECT 1 FROM bill_line_items l WHERE l.bill_id = b.id
                   AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge')) AS has_rc_lines,
                 (COALESCE(b.vat_amount, 0) > 0 OR EXISTS (SELECT 1 FROM bill_line_items l
                   WHERE l.bill_id = b.id AND COALESCE(l.vat_amount, 0) > 0
                     AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge'))
                 ) AS self_assessed,
-                COALESCE(is_import, false) AS is_import
-           FROM vendor_bills b WHERE b.id = $1 AND b.company_id = $2`,
+                COALESCE(b.is_import, false) AS is_import,
+                b.bill_number, b.vendor_name, ${billTrnSql} AS bill_trn
+           FROM vendor_bills b
+           LEFT JOIN vendors v ON v.id = b.vendor_id AND v.company_id = b.company_id
+          WHERE b.id = $1 AND b.company_id = $2`,
         [linkedBillId, companyId]
       )
     ).rows[0] as
@@ -2055,9 +2063,29 @@ export async function createVendorCreditFromInbound(args: {
           has_rc_lines: boolean;
           self_assessed: boolean;
           is_import: boolean;
+          bill_number: string | null;
+          vendor_name: string | null;
+          bill_trn: string | null;
         }
       | undefined;
     linkedFound = linked !== undefined;
+    if (linked) {
+      // The bill must belong to the note's supplier: TRN when both sides carry one, else the
+      // exact name (trimmed, case-insensitive). createDebitNote stores bill_id without this check.
+      const sameParty =
+        docSupplierTrn && linked.bill_trn
+          ? linked.bill_trn.trim() === docSupplierTrn
+          : (linked.vendor_name ?? "").trim().toLowerCase() === docSupplierName.toLowerCase();
+      if (!sameParty) {
+        throw new DomainError(
+          "CREDIT_PARTY_MISMATCH",
+          409,
+          undefined,
+          "This credit note belongs to a different supplier than the bill it is linked to."
+        );
+      }
+      linkedBillNumber = linked.bill_number;
+    }
     billIsImport = linked?.is_import === true;
     billIsReverseCharge = linked?.reverse_charge === true || linked?.has_rc_lines === true;
     // A reverse-charge flag with no self-assessed VAT booked leaves nothing for the note to reduce.
@@ -2175,7 +2203,7 @@ export async function createVendorCreditFromInbound(args: {
     });
     return created;
   });
-  return { ...out, inboundId };
+  return { ...out, inboundId, billId: linkedBillId, billNumber: linkedBillNumber };
 }
 
 /** Apply an open debit note to an approved bill (no cash; FX difference posted when rates differ). */

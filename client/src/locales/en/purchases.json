@@ -14,6 +14,8 @@
   "purchases.linkBillNone": "No bills found for this supplier. Record a manual debit note against the reverse-charge bill instead.",
   "purchases.linkBillConfirm": "Record against this bill",
   "purchases.linkBillCancel": "Cancel",
+  "purchases.linkBillStandalone": "No bill: record as a stand-alone credit",
+  "purchases.vendorCreditRecordedAgainst": "Vendor credit recorded against bill {number}",
   "purchases.reimburseViaPayroll": "Reimburse on next payroll run",
   "purchases.removeFromPayroll": "Remove from payroll reimbursement",
   "purchases.onPayrollRun": "On payroll run",

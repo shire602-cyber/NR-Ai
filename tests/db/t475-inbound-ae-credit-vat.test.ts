@@ -195,7 +195,9 @@ describe("T-475 inbound AE supplier credit note", () => {
 
   async function apiBill(t: Tenant, body: Record<string, unknown>) {
     const b = await t.as.post(`${base(t)}/bills`, {
-      vendor_name: "Gold Vendor",
+      // The credit-note fixtures' supplier: a linked bill must belong to the note's supplier.
+      vendor_name: "Pearl Trading LLC",
+      vendor_trn: "100123456700003",
       bill_number: `B-${Math.random().toString(36).slice(2, 8)}`,
       bill_date: "2027-01-10",
       due_date: "2027-03-01",
@@ -509,6 +511,91 @@ describe("T-475 inbound AE supplier credit note", () => {
     const { requestId: _a, ...crossBody } = crossTenant.body;
     const { requestId: _b, ...unknownBody } = unknown.body;
     expect(crossBody).toEqual(unknownBody);
+  });
+
+  it("auto-links a bill with no vendor-master row through the TRN on the bill (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    const bill = await apiBill(t, {
+      ...rcBillBody(undefined as unknown as string),
+      vendor_id: null,
+      vendor_trn: SUPPLIER_TRN,
+    });
+    const [row] = await h.sql<{ vendor_id: string | null; vendor_trn: string | null }>(
+      `SELECT vendor_id, vendor_trn FROM vendor_bills WHERE id = $1`,
+      [bill.id]
+    );
+    expect(row.vendor_trn).toBe(SUPPLIER_TRN);
+    const credit = await deliver(t, aeCreditNote("CN-T481-B1"), "asp-t481-nomaster");
+    const converted = await convertAuto(t, credit.id);
+    expect(converted.status, converted.text).toBe(201);
+    expect(converted.body.debitNote.bill_id).toBe(bill.id);
+    expect(converted.body.billNumber).toBe(REFERENCED);
+  });
+
+  it("does not match by name when the bill carries a different TRN (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    await apiBill(t, {
+      ...rcBillBody(undefined as unknown as string),
+      vendor_id: null,
+      vendor_trn: "100999999900003",
+    });
+    const credit = await deliver(t, aeCreditNote("CN-T481-B2"), "asp-t481-trn-differs");
+    const refused = await convertAuto(t, credit.id);
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("INBOUND_CREDIT_AE_NEEDS_RC_BILL");
+  });
+
+  it("refuses a same-tenant bill from a different supplier, explicit link (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    const bill = await apiBill(t, {
+      ...rcBillBody(undefined as unknown as string),
+      vendor_id: null,
+      vendor_name: "Another Supplier LLC",
+      vendor_trn: "100999999900003",
+      bill_number: "OTHER-1",
+    });
+    const credit = await deliver(t, aeCreditNote("CN-T481-P"), "asp-t481-party");
+    const refused = await convert(t, credit.id, bill.id);
+    expect(refused.status, refused.text).toBe(409);
+    expect(refused.body.code).toBe("CREDIT_PARTY_MISMATCH");
+    await noDebitNotes(t);
+    // Same name, different TRN on both sides is a mismatch too (TRN decides when both have one).
+    const lookalike = await apiBill(t, {
+      ...rcBillBody(undefined as unknown as string),
+      vendor_id: null,
+      vendor_trn: "100888888800003",
+      bill_number: "OTHER-2",
+    });
+    const refused2 = await convert(t, credit.id, lookalike.id);
+    expect(refused2.status, refused2.text).toBe(409);
+    expect(refused2.body.code).toBe("CREDIT_PARTY_MISMATCH");
+    await noDebitNotes(t);
+  });
+
+  it("explicit bill_id null records stand-alone and skips the auto-link (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    const vendorId = await supplierVendor(t, "Pearl Trading LLC", SUPPLIER_TRN);
+    const bill = await apiBill(t, rcBillBody(vendorId));
+    // An S note naming that RC bill: auto-link picks it and is refused; "no bill" records it.
+    const credit = await deliver(t, sCreditNote("CN-T481-N"), "asp-t481-none-s");
+    const auto = await convertAuto(t, credit.id);
+    expect(auto.status, auto.text).toBe(422);
+    expect(auto.body.code).toBe("INBOUND_CREDIT_NON_RC_AGAINST_RC_BILL");
+    const alone = await t.as.post(`${base(t)}/bills/inbound/${credit.id}/vendor-credit`, {
+      bill_id: null,
+    });
+    expect(alone.status, alone.text).toBe(201);
+    expect(alone.body.debitNote.bill_id ?? null).toBeNull();
+    expect(alone.body.billId).toBeNull();
+    expect(alone.body.debitNote.total_amount).toBe("525.00");
+    expect(bill.id).toBeTruthy();
+    // An AE note is never valid stand-alone.
+    const ae = await deliver(t, aeCreditNote("CN-T481-N2"), "asp-t481-none-ae");
+    const refused = await t.as.post(`${base(t)}/bills/inbound/${ae.id}/vendor-credit`, {
+      bill_id: null,
+    });
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("INBOUND_CREDIT_AE_NEEDS_RC_BILL");
   });
 
   it("reduces Box 3/10 in AED fils at the note rate for a USD RC bill and USD AE note", async () => {

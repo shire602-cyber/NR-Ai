@@ -14,6 +14,8 @@
   "purchases.linkBillNone": "لا توجد فواتير لهذا المورد. سجّل بدلاً من ذلك إشعارًا مدينًا يدويًا مقابل فاتورة الاحتساب العكسي.",
   "purchases.linkBillConfirm": "تسجيله مقابل هذه الفاتورة",
   "purchases.linkBillCancel": "إلغاء",
+  "purchases.linkBillStandalone": "بلا فاتورة: تسجيله كرصيد دائن مستقل",
+  "purchases.vendorCreditRecordedAgainst": "تم تسجيل رصيد المورد مقابل الفاتورة {number}",
   "purchases.reimburseViaPayroll": "التعويض في مسير الرواتب القادم",
   "purchases.removeFromPayroll": "إزالة من تعويض مسير الرواتب",
   "purchases.onPayrollRun": "ضمن مسير الرواتب",
