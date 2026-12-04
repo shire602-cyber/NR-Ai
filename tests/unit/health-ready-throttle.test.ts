@@ -5,7 +5,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../../server/app";
 import { pingDb } from "../../server/db";
 
-vi.mock("../../server/db", () => ({ pool: {}, pingDb: vi.fn() }));
+vi.mock("../../server/db", () => ({
+  pool: {},
+  pingDb: vi.fn(),
+  // T-451: the migration check is covered in t451-ready-migrations.test.ts; report "current" here.
+  getLatestAppliedMigrationMillis: vi.fn(async () => ({
+    ledger: true,
+    latest: Number.MAX_SAFE_INTEGER,
+  })),
+}));
 vi.mock("../../server/auth", () => ({}));
 vi.mock("../../server/routes/admin-health.routes", () => ({
   createHealthHandler: () => vi.fn(),

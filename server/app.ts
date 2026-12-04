@@ -36,6 +36,7 @@ import { csrfProtection, csrfTokenHandler, csrfErrorHandler } from "./middleware
 import { registerRoutes } from "./routes";
 import { startOcrDeadline } from "./http/ocr-deadline";
 import { pingDb, pool } from "./db";
+import { checkMigrationsApplied } from "./migration-readiness";
 import { createHealthHandler } from "./routes/admin-health.routes";
 import "./auth";
 
@@ -165,12 +166,16 @@ export async function createApp({ vercel = false } = {}) {
   // only; full internals stay behind authenticated operational routes.
   app.get(["/health/ready", "/readyz"], async (_req, res) => {
     const [ping, throttle] = await Promise.all([pingDb(), pingThrottle()]);
-    const ok = ping.ok && throttle !== false;
+    // T-451: schema must be at the journal's newest migration (cached 60 s, fails open).
+    const migrations = ping.ok ? await checkMigrationsApplied() : "unknown";
+    const ok = ping.ok && throttle !== false && migrations !== "pending";
     res.status(ok ? 200 : 503).json({
       status: ok ? "ok" : "degraded",
       checks: {
         database: ping.ok ? "ok" : "error",
         databaseLatencyMs: ping.latencyMs,
+        // Omitted when unknown (ledger/journal unreadable): the check fails open.
+        ...(migrations === "unknown" ? {} : { migrations }),
         // Only present when a shared throttle store is configured.
         ...(throttle === null ? {} : { throttle: throttle ? "ok" : "error" }),
       },
