@@ -18,6 +18,8 @@ import { MatchSuggestions } from "./AutoReconcile";
 import { translateMatchReasons } from "./auto-reconcile-match-reasons";
 import { bankRowWriteKey, hasBankRowWriteInFlight } from "./bank-row-writes";
 import { ReconciliationRulesPanel } from "./ReconciliationRules";
+import { DocumentMatchPanel } from "./bank-reconciliation/ForeignDocMatch";
+import { matchErrorText, splitEligibleDocuments } from "./bank-reconciliation/foreign-match-logic";
 import {
   Select,
   SelectContent,
@@ -671,7 +673,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
       toast({
         variant: "destructive",
         title: translateNow("toasts.reconciliationFailed"),
-        description: error?.message,
+        description: matchErrorText(error, (k) => translateNow(k)),
       });
     },
     onSettled: refreshAfterLastRowWrite,
@@ -1610,6 +1612,11 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
               isRowBusy={isRowBusy}
               canUseCounterpart={(id) => canWriteRow(id, false)}
               bankAccounts={bankAccounts ?? []}
+              baseCurrency={
+                (companies as Array<{ id: string; baseCurrency?: string }> | undefined)?.find(
+                  (c) => c.id === companyId
+                )?.baseCurrency || "AED"
+              }
               transactions={transactions ?? []}
               onDone={() => {
                 setMatchDialogOpen(false);
@@ -2164,13 +2171,14 @@ interface GlAccountOption {
 
 interface OpenDocument {
   id: string;
+  currency?: string;
   number?: string;
   customerName?: string;
   total?: number;
   status?: string;
 }
 
-type LineMode = "entry" | "split" | "transfer" | "exclude";
+type LineMode = "entry" | "document" | "split" | "transfer" | "exclude";
 
 function BankLineActions({
   companyId,
@@ -2180,9 +2188,11 @@ function BankLineActions({
   canSubmit,
   isRowBusy,
   canUseCounterpart,
+  baseCurrency,
   onDone,
 }: {
   companyId: string;
+  baseCurrency: string;
   transaction: BankTransaction;
   canSubmit: () => boolean;
   isRowBusy: (id: string) => boolean;
@@ -2195,6 +2205,10 @@ function BankLineActions({
   const tr = (k: string) => t[k] ?? k;
   const { toast } = useToast();
   const [mode, setMode] = useState<LineMode>("entry");
+  // The line is in its bank account's currency (the company base currency without one).
+  const lineCurrency = (
+    bankAccounts.find((a) => a.id === transaction.bankStatementAccountId)?.currency || baseCurrency
+  ).toUpperCase();
   const [accountId, setAccountId] = useState("");
   const [vatTreatment, setVatTreatment] = useState("none");
   const [bankFee, setBankFee] = useState("");
@@ -2224,9 +2238,12 @@ function BankLineActions({
   const contraAccounts = (glAccounts ?? []).filter(
     (a) => a.isActive && !(a.type === "asset" && a.subType === "bank")
   );
-  const openInvoices = (invoices ?? []).filter((i) =>
+  const openInvoicesAll = (invoices ?? []).filter((i) =>
     ["sent", "posted", "partial", "overdue"].includes(i.status ?? "")
   );
+  // T-421: a split never takes a document in another currency (BANK_MATCH_SPLIT_FOREIGN).
+  const openInvoices = splitEligibleDocuments(openInvoicesAll, lineCurrency);
+  const excludedForeign = openInvoicesAll.length - openInvoices.length;
   const toFilsLocal = (v: string) => Math.round(Number(v || 0) * 100);
   const allocatedFils = allocations.reduce((s, a) => s + toFilsLocal(a.amount), 0);
   const bankFils = Math.round(Math.abs(transaction.amount) * 100);
@@ -2261,7 +2278,7 @@ function BankLineActions({
     toast({
       variant: "destructive",
       title: tr("banking.common.error"),
-      description: error?.message,
+      description: matchErrorText(error, tr),
     });
   const base = `/api/companies/${companyId}/bank-statements/${transaction.id}`;
 
@@ -2311,6 +2328,7 @@ function BankLineActions({
 
   const modes: Array<[LineMode, string]> = [
     ["entry", "banking.line.createEntry"],
+    ["document", "banking.line.matchDocument"],
     ...(inflow ? ([["split", "banking.line.split"]] as Array<[LineMode, string]>) : []),
     ["transfer", "banking.line.transfer"],
     ["exclude", "banking.line.exclude"],
@@ -2404,8 +2422,24 @@ function BankLineActions({
         </div>
       )}
 
+      {mode === "document" && (
+        <DocumentMatchPanel
+          companyId={companyId}
+          transactionId={transaction.id}
+          lineAmount={transaction.amount}
+          lineCurrency={lineCurrency}
+          canSubmit={canSubmit}
+          onDone={onDone}
+        />
+      )}
+
       {mode === "split" && (
         <div className="space-y-2">
+          {excludedForeign > 0 && (
+            <p className="text-xs text-muted-foreground" data-testid="split-foreign-excluded">
+              {formatMessage(tr("banking.match.splitExcluded"), { count: excludedForeign })}
+            </p>
+          )}
           {allocations.map((a, i) => (
             <div key={i} className="grid grid-cols-3 gap-2">
               <Select
