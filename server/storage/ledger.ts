@@ -19,6 +19,7 @@ import type { BankCashCandidateEntry } from "./types";
 import { createJournalEntryCompat } from "../ledger/legacy";
 import { previewEntryNumber } from "../ledger/numbering";
 import { ReportDeliveryStorage } from "./report-delivery";
+import { accountLedger, type AccountLedgerOptions } from "../reporting/account-ledger";
 
 /**
  * One bind parameter for a whole list: a Postgres array literal, compared with `= ANY($n::type[])`.
@@ -197,138 +198,18 @@ export class LedgerStorage extends ReportDeliveryStorage {
     return results;
   }
 
-  async getAccountLedger(
-    accountId: string,
-    options?: {
-      dateStart?: Date;
-      dateEnd?: Date;
-      search?: string;
-      limit?: number;
-      offset?: number;
-    }
-  ) {
-    // Existence check; tenant scoping is the caller's responsibility (the
-    // accounts.routes ledger handler resolves the account against the user's
-    // companies before invoking this).
+  /**
+   * T-461: delegates to server/reporting/account-ledger.ts (SQL totals, UAE-date bounds, windowed
+   * running balance). The account is resolved by id only; tenant scoping is the caller's job (the
+   * accounts.routes ledger handler resolves it against the user's companies first).
+   */
+  async getAccountLedger(accountId: string, options?: AccountLedgerOptions) {
     const [account] = await db.select().from(accounts).where(eq(accounts.id, accountId));
     if (!account) {
       throw new Error("Account not found");
     }
-
-    const allLines = await db
-      .select({
-        lineId: journalLines.id,
-        debit: journalLines.debit,
-        credit: journalLines.credit,
-        lineDescription: journalLines.description,
-        lineKey: journalLines.lineKey,
-        lineParams: journalLines.lineParams,
-        entryId: journalEntries.id,
-        entryNumber: journalEntries.entryNumber,
-        date: journalEntries.date,
-        memo: journalEntries.memo,
-        memoKey: journalEntries.memoKey,
-        memoParams: journalEntries.memoParams,
-        source: journalEntries.source,
-        status: journalEntries.status,
-      })
-      .from(journalLines)
-      .innerJoin(journalEntries, eq(journalLines.entryId, journalEntries.id))
-      .where(eq(journalLines.accountId, accountId));
-
-    const postedLines = allLines.filter((l) => l.status === "posted");
-    postedLines.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-
-    let openingBalance = 0;
-    if (options?.dateStart) {
-      const priorLines = postedLines.filter((l) => new Date(l.date) < options.dateStart!);
-      const priorDebit = priorLines.reduce((sum, l) => sum + (l.debit || 0), 0);
-      const priorCredit = priorLines.reduce((sum, l) => sum + (l.credit || 0), 0);
-
-      if (["asset", "expense"].includes(account.type)) {
-        openingBalance = priorDebit - priorCredit;
-      } else {
-        openingBalance = priorCredit - priorDebit;
-      }
-    }
-
-    let filteredLines = postedLines;
-    if (options?.dateStart) {
-      filteredLines = filteredLines.filter((l) => new Date(l.date) >= options.dateStart!);
-    }
-    if (options?.dateEnd) {
-      filteredLines = filteredLines.filter((l) => new Date(l.date) <= options.dateEnd!);
-    }
-
-    if (options?.search) {
-      const searchLower = options.search.toLowerCase();
-      filteredLines = filteredLines.filter(
-        (l) =>
-          l.entryNumber?.toLowerCase().includes(searchLower) ||
-          l.memo?.toLowerCase().includes(searchLower) ||
-          l.lineDescription?.toLowerCase().includes(searchLower)
-      );
-    }
-
-    let runningBalance = openingBalance;
-    let totalDebit = 0;
-    let totalCredit = 0;
-
-    const allEntries = filteredLines.map((line) => {
-      const debit = line.debit || 0;
-      const credit = line.credit || 0;
-
-      totalDebit += debit;
-      totalCredit += credit;
-
-      if (["asset", "expense"].includes(account.type)) {
-        runningBalance += debit - credit;
-      } else {
-        runningBalance += credit - debit;
-      }
-
-      return {
-        id: line.lineId,
-        date: line.date,
-        entryNumber: line.entryNumber,
-        description: line.lineDescription || line.memo || "",
-        // The stored key of the line's own description (null when the row shows the entry memo).
-        lineKey: line.lineDescription ? line.lineKey : null,
-        lineParams: line.lineDescription ? line.lineParams : null,
-        debit,
-        credit,
-        runningBalance,
-        journalEntryId: line.entryId,
-        journalLineId: line.lineId,
-        memo: line.memo,
-        memoKey: line.memoKey,
-        memoParams: line.memoParams,
-        source: line.source,
-        status: line.status,
-      };
-    });
-
-    const totalCount = allEntries.length;
-    const paginatedEntries = options?.limit
-      ? allEntries.slice(options.offset || 0, (options.offset || 0) + options.limit)
-      : allEntries;
-
-    const closingBalance =
-      openingBalance +
-      (["asset", "expense"].includes(account.type)
-        ? totalDebit - totalCredit
-        : totalCredit - totalDebit);
-
-    return {
-      entries: paginatedEntries,
-      allEntries,
-      account,
-      openingBalance,
-      totalDebit,
-      totalCredit,
-      closingBalance,
-      totalCount,
-    };
+    const ledger = await accountLedger(account.companyId, accountId, options);
+    return { ...ledger, account };
   }
 
   // Journal Entries

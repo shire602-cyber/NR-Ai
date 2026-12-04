@@ -21,6 +21,10 @@ export interface LedgerCsvInput<E extends LedgerCsvEntry = LedgerCsvEntry> {
 }
 
 const COLUMNS = 6;
+/** English on purpose: every other CSV/PDF line is English and jsPDF helvetica has no Arabic glyphs. */
+export const LEDGER_TRUNCATED_NOTE_EN =
+  "Showing the first 50,000 lines; export a shorter period for the full listing";
+
 const BOM = "﻿";
 
 /**
@@ -30,7 +34,8 @@ const BOM = "﻿";
  */
 export function buildAccountLedgerCsv<E extends LedgerCsvEntry>(
   ledger: LedgerCsvInput<E>,
-  entryText: (entry: E) => string
+  entryText: (entry: E) => string,
+  truncated = false
 ): string {
   const exportEntries = ledger.allEntries || ledger.entries;
   const headers = ["Date", "Entry #", "Description", "Debit", "Credit", "Balance"];
@@ -53,6 +58,7 @@ export function buildAccountLedgerCsv<E extends LedgerCsvEntry>(
     [`Total Debit: ${ledger.totalDebit.toFixed(2)}`],
     [`Total Credit: ${ledger.totalCredit.toFixed(2)}`],
     [`Closing Balance: ${ledger.closingBalance.toFixed(2)}`],
+    ...(truncated ? [[LEDGER_TRUNCATED_NOTE_EN]] : []),
   ];
 
   const body = lines

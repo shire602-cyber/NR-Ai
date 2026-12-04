@@ -202,6 +202,46 @@ describe("T-468 manual receipt auto-post checks the supplier TRN when the receip
   });
 });
 
+describe("T-474 POST /receipts says why a VAT receipt was held from auto-post", () => {
+  async function upload(t: Tenant, supplierTrn: string | null) {
+    const res = await t.as.post(`/api/companies/${t.company.id}/receipts`, {
+      date: today(),
+      merchant: MERCHANT,
+      amount: 100,
+      vatAmount: 5,
+      category: "Office Supplies",
+      suggestedCategory: "Office Supplies",
+      classifierMethod: "rule",
+      ...(supplierTrn ? { supplierTrn } : {}),
+    });
+    expect(res.status, res.text).toBe(200);
+    const n = await h.sql<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM journal_entries WHERE company_id = $1`,
+      [t.company.id]
+    );
+    return { body: res.body, entries: Number(n[0].n) };
+  }
+
+  it("auto-posts a VAT receipt with a valid supplier TRN and adds no review note", async () => {
+    const t = await autopilotTenant();
+    const { body, entries } = await upload(t, SUPPLIER_TRN);
+    expect(body).toMatchObject({ posted: true, autoPosted: true });
+    expect(body.journalEntryId).toBeTruthy();
+    expect(body.reviewNote).toBeUndefined();
+    expect(entries).toBe(1);
+  });
+
+  it("holds a VAT receipt with no supplier TRN, returns VAT_NO_TRN and posts nothing", async () => {
+    const t = await autopilotTenant();
+    const { body, entries } = await upload(t, null);
+    expect(body.posted).not.toBe(true);
+    expect(body.autoPosted).not.toBe(true);
+    expect(body.reviewNote).toMatchObject({ code: "VAT_NO_TRN" });
+    expect(body.reviewNote.message).toContain("valid supplier TRN");
+    expect(entries).toBe(0);
+  });
+});
+
 describe("T-392 receipt autopilot payment account currency", () => {
   it("does not auto-post an AED receipt when the only payment account is a USD bank GL", async () => {
     const t = await autopilotTenant();

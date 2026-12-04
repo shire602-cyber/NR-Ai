@@ -1,7 +1,10 @@
 // T-462: account ledger CSV goes through the shared csvCell (quoting + S05 formula guard).
 import { describe, expect, it } from "vitest";
 import { csvCell } from "../../shared/csv";
-import { buildAccountLedgerCsv } from "../../client/src/pages/account-ledger/csv";
+import {
+  buildAccountLedgerCsv,
+  LEDGER_TRUNCATED_NOTE_EN,
+} from "../../client/src/pages/account-ledger/csv";
 
 const EVIL = '=HYPERLINK("http://x","y")';
 
@@ -16,7 +19,7 @@ function entry(entryNumber: string, description: string) {
   };
 }
 
-function build(descriptions: string[], accountName = "Cash") {
+function build(descriptions: string[], accountName = "Cash", truncated = false) {
   const entries = descriptions.map((d, i) => entry(`JE-${i + 1}`, d));
   return buildAccountLedgerCsv(
     {
@@ -27,7 +30,8 @@ function build(descriptions: string[], accountName = "Cash") {
       totalCredit: 0,
       closingBalance: 100,
     },
-    (e) => e.description
+    (e) => e.description,
+    truncated
   );
 }
 
@@ -113,5 +117,13 @@ describe("buildAccountLedgerCsv", () => {
   it("keeps negative balances numeric", () => {
     const row = parseCsv(build(["Rent"]).slice(1)).find((r) => r[1] === "JE-1")!;
     expect(row[5]).toBe("-250.50");
+  });
+
+  it("appends the truncation note as the last row only when truncated", () => {
+    const on = parseCsv(build(["Rent"], "Cash", true).slice(1));
+    expect(on[on.length - 1][0]).toBe(LEDGER_TRUNCATED_NOTE_EN);
+    const off = parseCsv(build(["Rent"], "Cash", false).slice(1));
+    expect(off[off.length - 1][0]).toBe("Closing Balance: 100.00");
+    expect(off.some((r) => r[0] === LEDGER_TRUNCATED_NOTE_EN)).toBe(false);
   });
 });
