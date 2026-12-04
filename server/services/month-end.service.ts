@@ -786,6 +786,29 @@ async function writePeriodLock(
   opts: LockOptions,
   fiscalYearLock = false
 ): Promise<MonthEndCloseRecord> {
+  if (!fiscalYearLock) {
+    // Re-locking may strengthen a lock but never weaken it: only unlock (owner/admin + reason)
+    // can lift a hard lock or narrow a lock-through. The caller holds the exclusive policy lock.
+    const existingResult = await tx.execute(sql`
+      SELECT lock_type, lock_scope FROM month_end_close
+       WHERE company_id = ${companyId} AND period_end = ${end}::date AND status = 'locked'
+       FOR UPDATE`);
+    const [existing] = rowsOf<QueryResultRow>(existingResult);
+    const newType = opts.lockType ?? "hard";
+    const newScope = opts.lockScope ?? "through";
+    if (
+      existing &&
+      ((existing.lock_type === "hard" && newType === "soft") ||
+        (existing.lock_scope === "through" && newScope === "month"))
+    ) {
+      throw new DomainError(
+        "PERIOD_LOCK_WEAKENING",
+        409,
+        undefined,
+        "This period is already locked more strictly; an owner or admin must unlock it first"
+      );
+    }
+  }
   const result = await tx.execute(sql`
      INSERT INTO month_end_close
        (company_id, period_start, period_end, status, closed_by, closed_at, closing_entry_id,
@@ -806,7 +829,7 @@ async function writePeriodLock(
        lock_reason = EXCLUDED.lock_reason,
        checklist_override = EXCLUDED.checklist_override,
        checklist_snapshot = EXCLUDED.checklist_snapshot,
-       fiscal_year_lock = EXCLUDED.fiscal_year_lock,
+       fiscal_year_lock = month_end_close.fiscal_year_lock OR EXCLUDED.fiscal_year_lock,
        updated_at = now()
      RETURNING *`);
   return formatCloseRecord(rowsOf<QueryResultRow>(result)[0]);

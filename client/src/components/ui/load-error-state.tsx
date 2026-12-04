@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
+import { Link } from "wouter";
 import { ErrorState } from "@/components/ui/error-state";
-import { classifyLoadError } from "@/lib/loadError";
+import { classifyLoadError, isMfaEnrollmentRequired } from "@/lib/loadError";
 import { useTranslation } from "@/lib/i18n";
 
 /**
@@ -42,8 +43,19 @@ export function LoadErrorState({
     forbidden: { title: t[`${scope}.loadForbiddenTitle`], body: t[`${scope}.loadForbiddenBody`] },
     notFound: { title: t[`${scope}.loadNotFoundTitle`], body: t[`${scope}.loadNotFoundBody`] },
   }[kind];
-  const descriptionOverride =
-    kind === "forbidden" ? forbiddenDescription : retriable ? description : undefined;
+  const mfaRequired = isMfaEnrollmentRequired(error);
+  const mfaDescription = (
+    <Link href="/settings/security" className="text-primary underline">
+      {t["firm.loadMfaRequiredBody"]}
+    </Link>
+  );
+  const descriptionOverride = mfaRequired
+    ? mfaDescription
+    : kind === "forbidden"
+      ? forbiddenDescription
+      : retriable
+        ? description
+        : undefined;
   return (
     <ErrorState
       title={retriable && title ? title : copy.title}

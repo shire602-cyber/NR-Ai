@@ -235,7 +235,7 @@ function targetFromBody(body: BankMatchBody): MatchTarget {
     case "invoice":
       return { kind: "invoice", id, amountFils: body.amount, exchangeRate: body.exchangeRate };
     case "bill":
-      return { kind: "bill", id, amountFils: body.amount };
+      return { kind: "bill", id, amountFils: body.amount, exchangeRate: body.exchangeRate };
     case "receipt":
       return { kind: "receipt", id };
     case "transfer":

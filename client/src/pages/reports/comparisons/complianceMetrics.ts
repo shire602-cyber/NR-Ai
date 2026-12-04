@@ -13,6 +13,7 @@ export function complianceComparisonMetrics({
   comparisonPreviousVat,
   consolidatedMetricSource,
   corporateTaxEstimate,
+  corporateTaxNotAed,
   currentAveragePayrollRunValue,
   currentConsolidatedMargin,
   currentDepreciationEstimate,
@@ -84,6 +85,7 @@ export function complianceComparisonMetrics({
   | "comparisonPreviousVat"
   | "consolidatedMetricSource"
   | "corporateTaxEstimate"
+  | "corporateTaxNotAed"
   | "currentAveragePayrollRunValue"
   | "currentConsolidatedMargin"
   | "currentDepreciationEstimate"
@@ -728,10 +730,20 @@ export function complianceComparisonMetrics({
       personas: ["accountant"],
       tab: "ledger",
     }),
-  ].filter(
-    // Withheld (mixed-currency) fallback totals: drop the four total-based consolidated rows.
-    (metric) => !consolidatedMetricSource.withheld || !withheldConsolidatedMetricIds.has(metric.id)
-  );
+  ]
+    .filter(
+      // Withheld (mixed-currency) fallback totals: drop the four total-based consolidated rows.
+      (metric) =>
+        (!consolidatedMetricSource.withheld || !withheldConsolidatedMetricIds.has(metric.id)) &&
+        // T-406: a non-AED base has no corporate tax figure; omit the row rather than show AED 0.
+        !(corporateTaxNotAed && metric.id === "corporate-tax-payable")
+    )
+    .map((metric) =>
+      // T-377: with CT excluded the exposure is VAT only; do not label it "VAT plus corporate tax".
+      corporateTaxNotAed && metric.id === "total-tax-exposure"
+        ? { ...metric, signal: "VAT only", signalField: "signalVatOnly" }
+        : metric
+    );
 }
 
 const withheldConsolidatedMetricIds = new Set([

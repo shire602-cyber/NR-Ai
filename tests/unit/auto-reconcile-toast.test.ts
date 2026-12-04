@@ -37,6 +37,11 @@ const scanResult = {
   totalUnreconciled: 1,
 };
 
+// No active-company provider here; an empty id leaves the access query disabled, so the
+// permission hook answers "unknown" (allowed) and the apply button stays enabled.
+vi.mock("@/hooks/useDefaultCompany", () => ({
+  useDefaultCompany: () => ({ companyId: "", company: null }),
+}));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast }) }));
 vi.mock("@/lib/queryClient", async () => {
   const { QueryClient } = await import("@tanstack/react-query");

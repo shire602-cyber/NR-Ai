@@ -13,6 +13,8 @@ file anywhere. The response carries `X-FAF-Notice` and the JSON form carries the
 > carries this as `specNotice` (`FAF_SPEC_NOTICE`). Re-check and adjust before relying on the
 > file for an audit request.
 
+Companies whose base currency is not AED are refused with `409 FAF_FUNCTIONAL_CURRENCY_NOT_AED` before any ledger query (every amount is labelled AED and nothing is converted); the Reports page disables the download and shows the same message.
+
 ## Source
 
 Field names and section order follow the FTA's _Tax Audit File (FAF) — User Guide_ published

@@ -90,6 +90,8 @@ export interface SendEmailOptions {
   sensitive?: boolean;
   /** Default true: make the first delivery attempt before returning. */
   deliverNow?: boolean;
+  /** Enqueue inside the caller's transaction (pair with deliverNow: false; deliver after commit). */
+  executor?: Parameters<typeof enqueueEmail>[1];
 }
 
 export class EmailNotSentError extends Error {
@@ -169,22 +171,25 @@ export async function sendEmail(
   const html = options?.html ?? wrapPlainTextInHtml(body, options?.fromName);
   let queued: OutboxResult;
   try {
-    queued = await enqueueEmail({
-      to,
-      subject,
-      html,
-      text: body,
-      fromName: options?.fromName ?? null,
-      companyId: options?.companyId ?? null,
-      category: options?.category ?? "generic",
-      relatedEntityType: options?.relatedEntityType ?? null,
-      relatedEntityId: options?.relatedEntityId ?? null,
-      attachments: options?.attachments ?? [],
-      idempotencyKey: options?.idempotencyKey ?? null,
-      replyTo: options?.replyTo ?? null,
-      cc: options?.cc ?? null,
-      sensitive: options?.sensitive === true,
-    });
+    queued = await enqueueEmail(
+      {
+        to,
+        subject,
+        html,
+        text: body,
+        fromName: options?.fromName ?? null,
+        companyId: options?.companyId ?? null,
+        category: options?.category ?? "generic",
+        relatedEntityType: options?.relatedEntityType ?? null,
+        relatedEntityId: options?.relatedEntityId ?? null,
+        attachments: options?.attachments ?? [],
+        idempotencyKey: options?.idempotencyKey ?? null,
+        replyTo: options?.replyTo ?? null,
+        cc: options?.cc ?? null,
+        sensitive: options?.sensitive === true,
+      },
+      options?.executor
+    );
   } catch (err) {
     const error = options?.sensitive ? "Could not store sensitive email" : (err as Error)?.message;
     logger.error({ err: error }, "Could not enqueue email");

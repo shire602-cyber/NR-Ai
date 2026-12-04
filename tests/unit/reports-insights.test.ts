@@ -10,8 +10,10 @@ import {
   insightsViewFromSearch,
   periodWindow,
   reportsModeFromSearch,
+  todayIso,
   trailingYearStart,
 } from "../../client/src/pages/reports/insights/model";
+import { buildComparisonRanges } from "../../client/src/pages/reports/model/reportComparisons";
 import en from "../../client/src/locales/en/analytics.json";
 import ar from "../../client/src/locales/ar/analytics.json";
 
@@ -45,16 +47,39 @@ describe("legacy analytics routes forward to Insights", () => {
 });
 
 describe("period windows", () => {
-  const today = new Date(2026, 10, 17); // 17 Nov 2026
+  const today = new Date("2026-11-17T08:00:00Z"); // 17 Nov 2026, 12:00 in the UAE
   it("matches the server's calendar windows", () => {
     expect(periodWindow("month", today)).toEqual({ from: "2026-11-01", to: "2026-11-30" });
     expect(periodWindow("quarter", today)).toEqual({ from: "2026-10-01", to: "2026-12-31" });
     expect(periodWindow("year", today)).toEqual({ from: "2026-01-01", to: "2026-12-31" });
-    expect(periodWindow("quarter", new Date(2026, 1, 3))).toEqual({
+    expect(periodWindow("quarter", new Date("2026-02-03T08:00:00Z"))).toEqual({
       from: "2026-01-01",
       to: "2026-03-31",
     });
     expect(trailingYearStart(today)).toBe("2025-12-01");
+  });
+
+  it("uses the UAE date, not the browser date (22:30 UTC on 30 Nov is 1 Dec in the UAE)", () => {
+    const instant = new Date("2026-11-30T22:30:00Z");
+    expect(todayIso(instant)).toBe("2026-12-01");
+    expect(periodWindow("month", instant)).toEqual({ from: "2026-12-01", to: "2026-12-31" });
+    expect(periodWindow("quarter", instant)).toEqual({ from: "2026-10-01", to: "2026-12-31" });
+    expect(periodWindow("year", new Date("2026-12-31T21:00:00Z"))).toEqual({
+      from: "2027-01-01",
+      to: "2027-12-31",
+    });
+    expect(trailingYearStart(instant)).toBe("2026-01-01");
+    expect(trailingYearStart(new Date("2026-01-15T08:00:00Z"))).toBe("2025-02-01");
+  });
+
+  it("builds comparison ranges from the UAE date", () => {
+    const { current, previous } = buildComparisonRanges({}, new Date("2026-11-30T22:30:00Z"));
+    const key = (d: Date) => `${d.getMonth() + 1}/${d.getDate()}`;
+    expect([key(current.from), key(current.to), key(previous.to)]).toEqual([
+      "12/1",
+      "12/1",
+      "11/30",
+    ]);
   });
 });
 

@@ -180,6 +180,10 @@ export const NOTIFICATION_MESSAGE_TEMPLATES: readonly CopyTemplate[] = [
 export const REPORT_DELIVERY_TEMPLATES: readonly CopyTemplate[] = [
   T("reportDelivery.run.emailNotSetUp", EMAIL_NOT_SET_UP_RUN_ERROR),
   T(
+    "reportDelivery.run.emailUnverified",
+    "Report email was not sent: verify the account email address, then run it again."
+  ),
+  T(
     "reportDelivery.run.noRecipients",
     "No recipient email address: add addresses to the subscription's recipients setting or give a team member the matching role."
   ),
@@ -743,6 +747,10 @@ export const CASH_FORECAST_TEMPLATES: readonly CopyTemplate[] = [
     "No historical weekly averages are extrapolated: only documents and scheduled items are projected."
   ),
   T("cashForecast.assumeDelay", "All receipts are delayed by {days} day(s)."),
+  T(
+    "cashForecast.assumeCtNeedsAed",
+    "Corporate tax estimates need AED figures; this company's books are in {currency}, so no corporate tax payment is projected."
+  ),
 ];
 
 /** Forecast line descriptions and notes (parsed on read; user data stays in the params). */
