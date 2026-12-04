@@ -121,7 +121,10 @@ import {
   createMeteredOpenAI,
   setUsageStore,
 } from "../../server/services/ai/usage-meter";
-import { __clearRedactNameCacheForTests } from "../../server/services/receipt-autopilot.service";
+import {
+  __clearRedactNameCacheForTests,
+  __redactNameCacheSizeForTests,
+} from "../../server/services/receipt-autopilot.service";
 
 /** Echoes the first placeholder (or the plain name when unmasked) inside a JSON answer. */
 function firstName(prompt: string): string {
@@ -273,6 +276,33 @@ describe("T-418 receipt autopilot classifier", () => {
     expect(dbRows.lookups).toHaveLength(afterFirst * 2);
   });
 
+  it("T-434 name cache drops expired entries and is capped (oldest evicted)", async () => {
+    vi.stubEnv("AI_REDACT_PII", "true");
+    __setOpenAIForTests({ chat: { completions: { create: provider.create } } } as any);
+    provider.create.mockImplementation(async (p: any) => receiptAnswer(p));
+    const now = vi.spyOn(Date, "now");
+    const base = 1_800_000_000_000;
+    now.mockReturnValue(base);
+    await classify();
+    const lookupsAfterFirst = dbRows.lookups.length;
+    expect(__redactNameCacheSizeForTests()).toBe(1);
+    // Past the TTL the entry is replaced by a fresh lookup, not served stale.
+    now.mockReturnValue(base + 61_000);
+    await classify();
+    expect(dbRows.lookups.length).toBe(lookupsAfterFirst * 2);
+    expect(__redactNameCacheSizeForTests()).toBe(1);
+    // 600 distinct companies never hold more than 500 entries.
+    for (let i = 0; i < 600; i++) {
+      await classifyOcrReceipt(
+        `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+        { merchant: VENDOR, amount: 1, lineItems: [] as any },
+        { config: { accuracyThreshold: 0.8, mode: "openai_only" }, accounts: [] }
+      );
+    }
+    expect(__redactNameCacheSizeForTests()).toBe(500);
+    now.mockRestore();
+  });
+
   it("T-434 a failed lookup is not cached: the next receipt retries", async () => {
     vi.stubEnv("AI_REDACT_PII", "true");
     __setOpenAIForTests({ chat: { completions: { create: provider.create } } } as any);
@@ -326,7 +356,7 @@ describe("T-434 redact-names fails closed without a company", () => {
         model: "gpt-4o-mini",
         messages: [{ role: "user", content: `Pay ${VENDOR}` }],
       })
-    ).rejects.toMatchObject({ code: "AI_REDACTION_UNAVAILABLE", status: 503 });
+    ).rejects.toMatchObject({ code: "COMPANY_REQUIRED", statusCode: 400 });
     expect(provider.create).not.toHaveBeenCalled();
   });
 });

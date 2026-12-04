@@ -157,6 +157,7 @@ export interface PublicAiError {
     | "AI_QUOTA_EXCEEDED"
     | "AI_NOT_CONFIGURED"
     | "AI_REDACTION_UNAVAILABLE"
+    | "COMPANY_REQUIRED"
     | "AI_PROVIDER_UNAVAILABLE";
   message: string;
   usage?: unknown;
@@ -187,6 +188,10 @@ export function publicAiError(err: unknown, fallback?: string): PublicAiError {
   }
   if (code === "AI_REDACTION_UNAVAILABLE") {
     return { status: 503, code, message: AI_REDACTION_UNAVAILABLE_MESSAGE };
+  }
+  // Redaction is on and no company could be resolved: the caller must name one (not an outage).
+  if (code === "COMPANY_REQUIRED") {
+    return { status: 400, code, message: "Company ID required" };
   }
   return {
     status: 502,
@@ -656,6 +661,8 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
       loaded = await resolvedNames;
     } catch (err) {
       resolvedNames = null; // retry on the next call
+      // No company to look names up for: a client error (400), not a temporary outage.
+      if (errorCode(err) === "COMPANY_REQUIRED") throw err;
       // Fail closed. Never log the names; the error text alone.
       log.warn({ err: (err as Error).message }, "AI redaction name lookup failed");
       throw new AiRedactionUnavailableError();
@@ -751,18 +758,39 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
  * break it when a restored name contains a quote or backslash. Anything else is restored as text.
  */
 function restoreJsonAware(text: string, redactor: ReturnType<typeof createRedactor>): string {
+  const plain = redactor.restore(text);
+  // No placeholder: return the model's text untouched (re-serialising would compact whitespace,
+  // turn 1.50 into 1.5, lose big-integer digits and collapse duplicate keys).
+  if (plain === text) return text;
   const t = text.trimStart();
   if (t.startsWith("{") || t.startsWith("[")) {
     try {
       const parsed: unknown = JSON.parse(text);
       if (parsed !== null && typeof parsed === "object") {
-        return JSON.stringify(restoreDeep(parsed, redactor));
+        return JSON.stringify(restoreKeysAndValues(parsed, redactor));
       }
     } catch {
       // Not JSON (a placeholder like "[NAME_1] paid" starts with "["): restore as plain text.
     }
   }
-  return redactor.restore(text);
+  return plain;
+}
+
+/** restoreDeep for values plus object keys (a placeholder can be a key, e.g. {"[NAME_1]": 500}). */
+function restoreKeysAndValues(
+  value: unknown,
+  redactor: { restore(text: string): string }
+): unknown {
+  if (typeof value === "string") return redactor.restore(value);
+  if (Array.isArray(value)) return value.map((v) => restoreKeysAndValues(v, redactor));
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[redactor.restore(k)] = restoreKeysAndValues(v, redactor);
+    }
+    return out;
+  }
+  return value;
 }
 
 function restoreChoices(response: ChatCompletion, redactor: ReturnType<typeof createRedactor>) {

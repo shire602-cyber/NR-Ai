@@ -111,17 +111,28 @@ export interface AutopilotResult {
 // receipt. Short TTL so a new customer or vendor is picked up by the next run; a failed lookup is
 // never cached (the next receipt retries, and the failed one is refused, fail closed).
 const NAME_CACHE_TTL_MS = 60_000;
+const NAME_CACHE_MAX = 500;
 const nameCache = new Map<string, { at: number; names: Promise<string[]> }>();
 function cachedRedactNames(companyId: string | null): Promise<string[]> {
   if (!companyId) return loadCompanyRedactNames(companyId); // refuses (fail closed)
   const hit = nameCache.get(companyId);
-  if (hit && Date.now() - hit.at < NAME_CACHE_TTL_MS) return hit.names;
+  if (hit) {
+    if (Date.now() - hit.at < NAME_CACHE_TTL_MS) return hit.names;
+    nameCache.delete(companyId); // expired
+  }
+  if (nameCache.size >= NAME_CACHE_MAX) {
+    const oldest = nameCache.keys().next().value; // Map keeps insertion order
+    if (oldest !== undefined) nameCache.delete(oldest);
+  }
   const names = loadCompanyRedactNames(companyId);
   nameCache.set(companyId, { at: Date.now(), names });
   names.catch(() => {
     if (nameCache.get(companyId)?.names === names) nameCache.delete(companyId);
   });
   return names;
+}
+export function __redactNameCacheSizeForTests(): number {
+  return nameCache.size;
 }
 export function __clearRedactNameCacheForTests(): void {
   nameCache.clear();

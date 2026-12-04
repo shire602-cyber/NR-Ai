@@ -254,6 +254,7 @@ export async function extractReceipt(args: {
         const loaded = await ctx.resolveRedactNames(ctx.companyId ?? null);
         names = namesPresentInMessages([...names, ...loaded], [{ content: input.text }]);
       } catch (err) {
+        if (errorCode(err) === "COMPANY_REQUIRED") throw err;
         log.warn({ err: errorMessage(err) }, "AI redaction name lookup failed");
         throw new AiRedactionUnavailableError();
       }
