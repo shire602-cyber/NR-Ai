@@ -408,7 +408,7 @@ function TimeTab({ t, clients, canWrite }: { t: Dict; clients: FirmClient[]; can
                           : `${Math.round(r.realisationRate * 100)}%`}
                       </TableCell>
                       <TableCell>
-                        {canWrite && r.unbilledMinutes > 0 && (
+                        {canWrite && r.unbilledMinutes - (r.unratedMinutes ?? 0) > 0 && (
                           <Button
                             size="sm"
                             onClick={() => bill.mutate(r.companyId)}

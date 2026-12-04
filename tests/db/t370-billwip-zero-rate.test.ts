@@ -51,6 +51,13 @@ describe("T-370 bill-wip skips zero-rate entries", () => {
     expect(bill.body.entriesBilled).toBe(1);
     expect(bill.body.unratedMinutes).toBe(60);
     expect(Number(bill.body.invoice.subtotal)).toBe(400);
+    expect(Number(bill.body.invoice.vatAmount)).toBe(20);
+    expect(Number(bill.body.invoice.total)).toBe(420);
+    const [billedRow] = await h.sql<{ billed_amount: string }>(
+      `SELECT billed_amount FROM firm_time_entries WHERE company_id = $1 AND status = 'billed'`,
+      [cid]
+    );
+    expect(Number(billedRow.billed_amount)).toBe(400);
 
     const lines = await h.sql(`SELECT 1 FROM service_invoice_lines WHERE service_invoice_id = $1`, [
       bill.body.invoice.id,

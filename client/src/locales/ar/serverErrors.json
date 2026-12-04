@@ -1253,5 +1253,5 @@
   "serverErrors.EINVOICE_PRINCIPAL_INVALID": "يجب أن يكون معرّف الأصيل رقم تسجيل ضريبي من 15 رقمًا يبدأ بـ 1 وينتهي بـ 03.",
   "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "يجب أن يختلف معرّف الأصيل عن رقم التسجيل الضريبي للبائع.",
   "serverErrors.CLIENT_NOT_FOUND": "تعذّر العثور على العميل، أو لا تملك صلاحية الوصول إليه.",
-  "serverErrors.NO_BILLABLE_RATE": "لا يوجد لأي سجل وقت لهذا العميل سعر قابل للفوترة. حدّد سعرًا بالساعة للسجلات ثم أعد الفوترة."
+  "serverErrors.NO_BILLABLE_RATE": "سجلات الوقت غير المفوترة لهذا العميل بلا سعر، لذا لا يمكن فوترتها."
 }

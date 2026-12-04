@@ -742,7 +742,7 @@ export async function billWip(
       .for("update");
     if (entries.length === 0) throw new DomainError("NO_UNBILLED_TIME", 409);
     const all = entries as FirmTimeEntry[];
-    const rated = all.filter((e) => isRated(e.hourlyRate));
+    const rated = all.filter((e) => entryValueFils(e.minutes, e.hourlyRate) > 0);
     if (rated.length === 0) throw new DomainError("NO_BILLABLE_RATE", 409);
     const unratedMinutes = all
       .filter((e) => !isRated(e.hourlyRate))
