@@ -169,6 +169,7 @@
   "screens.exportPdf": "تصدير PDF",
   "screens.refresh": "تحديث",
   "screens.showingRange": "عرض {from}–{to} من {total}",
+  "screens.showingRangeFiltered": "عرض {from}–{to} من أصل {total} من القيود المصفّاة",
   "screens.previousPage": "الصفحة السابقة",
   "screens.nextPage": "الصفحة التالية",
   "screens.faAssetName": "اسم الأصل",

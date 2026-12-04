@@ -573,7 +573,7 @@ export function registerAccountRoutes(app: Express) {
         throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
-      const { dateStart, dateEnd, search, limit, offset } = req.query;
+      const { dateStart, dateEnd, search, limit, offset, export: exportAll } = req.query;
 
       // UAE calendar dates (YYYY-MM-DD); a malformed date is a 400, never an empty ledger.
       const options: AccountLedgerOptions = {
@@ -582,6 +582,8 @@ export function registerAccountRoutes(app: Express) {
         search: typeof search === "string" ? search : undefined,
         limit: queryInt(limit),
         offset: queryInt(offset),
+        // Only the export action asks for the full set (capped); page views stay paginated.
+        includeAll: exportAll === "1",
       };
 
       const ledger = await storage.getAccountLedger(id, options);
