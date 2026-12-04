@@ -2348,6 +2348,8 @@ export async function createRecurringBill(
     template.due_in_days = offset;
   }
   delete template.due_date;
+  // T-477: every run resolves the rate for its own date, so a stored rate would only mislead.
+  delete template.exchange_rate;
   const r = await pool.query(
     `INSERT INTO recurring_bills (company_id, name, template, frequency, next_run_on, end_on, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
@@ -2399,17 +2401,9 @@ export async function runRecurringBill(
       due = addDays(runOn, daysBetween(billDate, due));
     else needsTerms = due < runOn;
   }
-  if (needsTerms) {
-    let days: number | null = null;
-    if (typeof template.vendor_id === "string") {
-      const v = await pool.query(
-        `SELECT payment_terms_days FROM vendors WHERE id = $1 AND company_id = $2`,
-        [template.vendor_id, rec.company_id]
-      );
-      if (v.rows[0]) days = Number(v.rows[0].payment_terms_days);
-    }
-    due = days !== null && days >= 0 ? addDays(runOn, days) : runOn;
-  }
+  // T-477: a stale fixed date is dropped so createBill applies the terms of the vendor that
+  // prepareBill resolves (by id, name or TRN); onCreated falls back to the run date below.
+  if (needsTerms) due = null;
   const alreadyClaimed = new Error("Recurring occurrence already claimed");
   try {
     return await createBill({
@@ -2420,6 +2414,13 @@ export async function runRecurringBill(
       originRef: rec.id,
       input: { ...(template as unknown as BillCreateInput), bill_date: runOn, due_date: due },
       onCreated: async (tx, bill) => {
+        if (needsTerms && !bill.due_date) {
+          await txRows(
+            tx,
+            `UPDATE vendor_bills SET due_date = $2 WHERE id = $1 AND company_id = $3`,
+            [bill.id, runOn, rec.company_id]
+          );
+        }
         const claimed = await txRows(
           tx,
           `UPDATE recurring_bills SET next_run_on = $2, last_bill_id = $4
