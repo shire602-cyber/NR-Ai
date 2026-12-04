@@ -352,6 +352,9 @@ describe("foreign match helpers", () => {
   it("computes the cash leg like the server and filters split documents by currency", () => {
     expect(cashLegFils("invoice", 30000, 3.5)).toBe(105000);
     expect(cashLegFils("bill", 29900, 3.5)).toBe(104650);
+    // T-472: 86.00 x 3.6725 = 315.835 rounds half-up to 315.84 for both document types.
+    expect(cashLegFils("invoice", 8600, 3.6725)).toBe(31584);
+    expect(cashLegFils("bill", 8600, 3.6725)).toBe(31584);
     const docs = [{ currency: "USD" }, { currency: "aed" }, { currency: null }];
     expect(splitEligibleDocuments(docs, "AED")).toEqual([{ currency: "aed" }, { currency: null }]);
   });

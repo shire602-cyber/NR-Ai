@@ -1,5 +1,6 @@
 /** T-421: pure helpers for matching a bank line to one (possibly foreign-currency) document. */
 import { ApiError } from "@/lib/queryClient";
+import { mulRate } from "@shared/money";
 
 export interface MatchDocument {
   id: string;
@@ -52,15 +53,12 @@ export function splitEligibleDocuments<T extends { currency?: string | null }>(
   return docs.filter((d) => !d.currency || !isForeignDocument(d.currency, lineCurrency));
 }
 
-const round2 = (n: number) => Math.round(n * 100) / 100;
-
 /**
  * The base-currency cash leg the server will post, in fils (mirrors the server's postedCashFils:
- * invoices round in float to 2dp, bills round the fils product half-up at a 6dp rate).
+ * invoices and bills both round the fils product half-up at a 6dp rate, T-472).
  */
 export function cashLegFils(type: "invoice" | "bill", amountFils: number, rate: number): number {
-  if (type === "invoice") return Math.round(round2((amountFils / 100) * rate) * 100);
-  return Math.round(amountFils * Number(rate.toFixed(6)));
+  return amountFils > 0 && rate > 0 ? mulRate(amountFils, rate) : 0;
 }
 
 export const toFilsLocal = (v: string) => Math.round(num(v) * 100);
