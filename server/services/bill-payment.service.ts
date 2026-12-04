@@ -1259,6 +1259,11 @@ export async function voidBillPayment(args: {
   req?: Request;
   /** Run inside the caller's ledger transaction (bank unmatch / compensation). */
   tx?: LedgerTx;
+  /**
+   * T-437: only the bank-reconciliation unmatch / compensation seam sets this; every other caller
+   * is refused (409 PAYMENT_BANK_MATCHED) while the payment is matched to a bank statement line.
+   */
+  allowBankMatched?: boolean;
 }): Promise<{ billStatus: BillState; amountPaid: number }> {
   // F2: the audit row is written inside the transaction (savepoint), so a caller's
   // rollback (bank unmatch / compensation, in any transaction) leaves no audit of a void
@@ -1274,6 +1279,29 @@ export async function voidBillPayment(args: {
     if (!p) throw new DomainError("PAYMENT_NOT_FOUND", 404);
     if (p.kind === "reversal") throw new DomainError("PAYMENT_IS_REVERSAL", 409);
     if (p.status !== "active") throw new DomainError("PAYMENT_ALREADY_VOIDED", 409);
+    if (!args.allowBankMatched) {
+      // T-437: a payment matched to a bank line is released only by unmatching that line, else the
+      // reconciled line is stranded on a voided payment and the later unmatch fails with 409.
+      const claims = await txRows<{ id: string }>(
+        tx,
+        `SELECT m.id FROM bank_transaction_matches m
+          WHERE m.company_id = $1 AND m.status IN ('active', 'pending')
+            AND (m.payment_id = $2
+                 OR (m.target_type = 'bill' AND m.target_id = $3 AND m.journal_entry_id IN (
+                       SELECT je.id FROM journal_entries je
+                        WHERE je.company_id = $1 AND je.source = $4 AND je.source_id = $2)))
+          LIMIT 1`,
+        [args.companyId, args.paymentId, bill.id, BILL_PAYMENT_JE_SOURCE]
+      );
+      if (claims.length > 0) {
+        throw new DomainError(
+          "PAYMENT_BANK_MATCHED",
+          409,
+          undefined,
+          "This payment is matched to a bank statement line. Unmatch the line first."
+        );
+      }
+    }
     // Lock order on every path: bill -> bill_payments row -> source document (prepayment / debit
     // note) -> journal-number advisory lock (taken inside reverseBySource / postJournal). The
     // apply paths lock bill -> source doc -> postJournal, so the source doc must be locked before
@@ -2408,6 +2436,8 @@ export async function reverseBillPayment(input: {
   actorId: string;
   reason: string;
   tx?: LedgerTx;
+  /** T-437: set only by the bank-reconciliation unmatch / compensation seam. */
+  allowBankMatched?: boolean;
 }): Promise<{ billStatus: BillState; amountPaid: number } | null> {
   let billId = input.billId ?? null;
   if (!billId) {
@@ -2427,6 +2457,7 @@ export async function reverseBillPayment(input: {
     actorId: input.actorId,
     reason: input.reason,
     tx: input.tx,
+    allowBankMatched: input.allowBankMatched,
   });
 }
 
