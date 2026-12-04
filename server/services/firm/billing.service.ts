@@ -346,7 +346,9 @@ export async function respondToLetter(
             // T-439: accepting a fee letter resumes a paused engagement (recurring billing only
             // runs for active engagements, so keeping it on_hold would silently ignore the letter).
             status: "active",
-            nextBillingDate: sql`COALESCE(${engagements.nextBillingDate}, ${uaeToday(now)})`,
+            // A resumed (on_hold) engagement restarts from today: keeping its old date would bill
+            // every held period at the new fee. SET expressions read the old row, so this is race-safe.
+            nextBillingDate: sql`CASE WHEN ${engagements.status} = 'on_hold' THEN GREATEST(COALESCE(${engagements.nextBillingDate}, ${uaeToday(now)}::date), ${uaeToday(now)}::date) ELSE COALESCE(${engagements.nextBillingDate}, ${uaeToday(now)}::date) END`,
           })
           .where(eq(engagements.id, existing.id));
         engagementId = existing.id;

@@ -4,7 +4,7 @@
  * engagement is closed for good, so a new one is created.
  */
 import { expect, it } from "vitest";
-import { useHarness } from "./harness";
+import { freezeTime, useHarness } from "./harness";
 
 process.env.FIRM_SELF_SIGNUP = "true";
 const h = useHarness();
@@ -42,7 +42,7 @@ async function setup(name: string) {
         WHERE company_id = $1 ORDER BY created_at, id`,
       [cid]
     );
-  return { cid, acceptLetter, engagements };
+  return { owner, cid, acceptLetter, engagements };
 }
 
 it("a paused engagement is updated and resumed, no second row", async () => {
@@ -57,6 +57,36 @@ it("a paused engagement is updated and resumed, no second row", async () => {
   expect(rows[0].id).toBe(first.id);
   expect(rows[0].status).toBe("active");
   expect(Number(rows[0].fee)).toBe(2000);
+});
+
+it("resuming a paused engagement restarts billing from today, not the held periods", async () => {
+  const thaw = freezeTime("2026-12-10T08:00:00Z");
+  try {
+    const s = await setup("Resume");
+    await s.acceptLetter(1500);
+    const [first] = await s.engagements();
+    await h.sql(
+      `UPDATE engagements SET status = 'on_hold', next_billing_date = '2026-08-05' WHERE id = $1`,
+      [first.id]
+    );
+    await s.acceptLetter(2000);
+    const dates = await h.sql<{ d: string }>(
+      `SELECT to_char(next_billing_date::date, 'YYYY-MM-DD') AS d FROM engagements WHERE id = $1`,
+      [first.id]
+    );
+    expect(dates[0].d).toBe("2026-12-10");
+
+    const run = await s.owner.as.post("/api/firm/billing/run-recurring", {});
+    expect(run.status, run.text).toBe(200);
+    const inv = await h.sql<{ source_key: string }>(
+      `SELECT source_key FROM service_invoices WHERE company_id = $1 AND source = 'recurring'`,
+      [s.cid]
+    );
+    expect(inv).toHaveLength(1);
+    expect(inv[0].source_key).toBe(`recurring:${first.id}:2026-12-10`);
+  } finally {
+    thaw();
+  }
 });
 
 it("duplicate candidates always resolve to the same row (active first, then newest)", async () => {
