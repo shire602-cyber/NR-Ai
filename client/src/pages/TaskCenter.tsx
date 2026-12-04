@@ -595,7 +595,7 @@ export function TaskListPanel({
                       {!task.generated && (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button size="icon" variant="ghost">
+                            <Button size="icon" variant="ghost" aria-label={t["pages.moreActions"]}>
                               <MoreHorizontal className="w-4 h-4" />
                             </Button>
                           </DropdownMenuTrigger>

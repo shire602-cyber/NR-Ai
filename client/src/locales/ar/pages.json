@@ -512,6 +512,8 @@
   "pages.rejected": "مرفوض",
   "pages.relatedInvoice": "الفاتورة المرتبطة",
   "pages.remove": "إزالة",
+  "pages.removeLine": "إزالة السطر {n}",
+  "pages.moreActions": "المزيد من الإجراءات",
   "pages.requireDkim": "اشتراط DKIM",
   "pages.requiredForVatRegisteredBusinesses": "مطلوب للمنشآت المسجلة في ضريبة القيمة المضافة",
   "pages.reset": "إعادة تعيين",

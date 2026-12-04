@@ -512,6 +512,8 @@
   "pages.rejected": "Rejected",
   "pages.relatedInvoice": "Related invoice",
   "pages.remove": "Remove",
+  "pages.removeLine": "Remove line {n}",
+  "pages.moreActions": "More actions",
   "pages.requireDkim": "Require DKIM",
   "pages.requiredForVatRegisteredBusinesses": "Required for VAT registered businesses",
   "pages.reset": "Reset",
