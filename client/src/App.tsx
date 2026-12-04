@@ -22,6 +22,7 @@ import { isAppSectionPath } from "@/components/layout/app-sections";
 import { ErrorBoundary, SectionBoundary } from "@/components/ErrorBoundary";
 import { formatMessage, useI18n, useTranslation } from "@/lib/i18n";
 import { useCurrentUser } from "@/hooks/useCurrentUser";
+import { useRouteAnnouncer } from "@/hooks/useRouteAnnouncer";
 import { useFirmAccess } from "@/components/FirmRouteAccess";
 import { Button } from "@/components/ui/button";
 import { Building2, ArrowLeft, Search } from "lucide-react";
@@ -169,10 +170,12 @@ function PageLoader({
   return <PageSkeleton variant={variant ?? "list"} />;
 }
 
-function MinimalPageLoader() {
+export function MinimalPageLoader() {
+  const { t } = useTranslation();
   return (
-    <div className="flex items-center justify-center h-64" aria-busy="true">
-      <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+    <div role="status" className="flex items-center justify-center h-64" aria-busy="true">
+      <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" aria-hidden="true" />
+      <span className="sr-only">{t["common.loading"]}</span>
     </div>
   );
 }
@@ -300,6 +303,8 @@ function ProtectedLayout({
   const isFirmRoute = pathname === "/firm" || pathname.startsWith("/firm/");
   // Discard client-specific page state (including unsaved forms) on a company switch.
   const pageKey = isFirmRoute ? location : JSON.stringify([location, company?.id]);
+  // Title and focus follow each in-app navigation (WCAG 2.4.2, 2.4.3).
+  useRouteAnnouncer(pageKey);
 
   useEffect(() => {
     // R18-08: the redirect is deterministic per-user state, not a per-session flag. While the
