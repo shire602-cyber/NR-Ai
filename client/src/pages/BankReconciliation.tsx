@@ -1613,9 +1613,9 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
               canUseCounterpart={(id) => canWriteRow(id, false)}
               bankAccounts={bankAccounts ?? []}
               baseCurrency={
-                (companies as Array<{ id: string; baseCurrency?: string }> | undefined)?.find(
-                  (c) => c.id === companyId
-                )?.baseCurrency || "AED"
+                (companies as Array<{ id: string; baseCurrency?: string }> | undefined)
+                  ?.find((c) => c.id === companyId)
+                  ?.baseCurrency?.toUpperCase() || "AED"
               }
               transactions={transactions ?? []}
               onDone={() => {
@@ -2248,10 +2248,6 @@ function BankLineActions({
   const allocatedFils = allocations.reduce((s, a) => s + toFilsLocal(a.amount), 0);
   const bankFils = Math.round(Math.abs(transaction.amount) * 100);
   // A missing account currency means the company base currency, as on the server.
-  const baseCurrency = (
-    (useDefaultCompany().company as { baseCurrency?: string | null } | null)?.baseCurrency || "AED"
-  ).toUpperCase();
-  const lineCurrency = feeCurrency || baseCurrency;
   const otherCurrency = (
     bankAccounts.find((a) => a.id === otherAccount)?.currency || baseCurrency
   ).toUpperCase();
