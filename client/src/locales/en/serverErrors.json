@@ -212,6 +212,8 @@
   "serverErrors.DATE_MISSING": "No date was found on the document.",
   "serverErrors.DATE_ORDER_DETECTED": "Dates were read as month/day/year, as detected from the data.",
   "serverErrors.DEBIT_NOTE_EXCEEDS_ASSET": "The debit note credits more than the carrying amount of the asset on the bill.",
+  "serverErrors.DEBIT_NOTE_BILL_NOT_POSTED": "A debit note cannot be issued against a bill that is not approved or has been voided.",
+  "serverErrors.DEBIT_NOTE_EXCEEDS_BILL": "The debit notes on this bill would total more than the bill itself.",
   "serverErrors.DEBIT_NOTE_NOT_FOUND": "The debit note could not be found.",
   "serverErrors.DEBIT_NOTE_VOID": "This debit note has been voided.",
   "serverErrors.DECIMAL_SEPARATOR_INFERRED": "The decimal separator was inferred from the data. Check the amounts look right.",
