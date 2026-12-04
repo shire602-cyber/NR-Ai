@@ -1039,6 +1039,7 @@
   "reportCatalog.metric.corporate-tax-payable.signal": "التعرض الضريبي",
   "reportCatalog.metric.total-tax-exposure.label": "إجمالي التعرض الضريبي",
   "reportCatalog.metric.total-tax-exposure.signal": "ضريبة القيمة المضافة مع ضريبة الشركات",
+  "reportCatalog.metric.total-tax-exposure.signalVatOnly": "ضريبة القيمة المضافة فقط",
   "reportCatalog.metric.tax-exposure-rate.label": "معدل التعرض الضريبي",
   "reportCatalog.metric.tax-exposure-rate.signal": "العبء الضريبي",
   "reportCatalog.metric.tax-reserve-coverage.label": "تغطية احتياطي الضرائب",

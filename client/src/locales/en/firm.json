@@ -162,6 +162,8 @@
   "firm.loadOfflineBody": "We couldn't reach the server. Check your connection and try again.",
   "firm.loadForbiddenTitle": "You don't have access to this",
   "firm.loadForbiddenBody": "Ask a firm owner to give you access.",
+  "firm.loadMfaRequiredBody": "Turn on two-factor authentication in Security settings to continue.",
+  "firm.mfaRequiredToast": "You need two-factor authentication turned on to open this. Turn it on in Security settings.",
   "firm.loadNotFoundTitle": "We couldn't find this",
   "firm.loadNotFoundBody": "The link may be outdated, or it was removed.",
   "firm.retry": "Try again",
