@@ -535,6 +535,7 @@
   "serverErrors.PAYMENT_ACCOUNT_INVALID": "Choose an active cash or bank account for the VAT payment.",
   "serverErrors.PAYMENT_ACCOUNT_REQUIRED": "The payment account must be a cash or bank account.",
   "serverErrors.PAYMENT_ALREADY_VOIDED": "This payment has already been voided.",
+  "serverErrors.PAYMENT_BANK_MATCHED": "This payment is matched to a bank statement line. Unmatch it in bank reconciliation first, then void it.",
   "serverErrors.PAYMENT_BEFORE_TERMINATION": "The payment date cannot be before the termination date.",
   "serverErrors.PAYMENT_ACCOUNT_CURRENCY_MISMATCH": "This bank account's currency doesn't match this payment. Use a bank account in this payment's currency or in your base currency.",
   "serverErrors.PAYMENT_CURRENCY_MISMATCH": "The payment currency does not match the invoice currency.",

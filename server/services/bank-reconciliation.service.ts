@@ -583,6 +583,7 @@ type ReverseBillPayment = (input: {
   actorId: string;
   reason: string;
   tx?: LedgerTx;
+  allowBankMatched?: boolean;
 }) => Promise<unknown>;
 
 async function recordInvoicePaymentFor(
@@ -687,6 +688,7 @@ async function reverseBillPayment(
     actorId,
     reason,
     tx,
+    allowBankMatched: true, // T-437: this is the unmatch / rollback seam itself
   });
 }
 

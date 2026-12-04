@@ -535,6 +535,7 @@
   "serverErrors.PAYMENT_ACCOUNT_INVALID": "اختر حسابًا نقديًا أو بنكيًا نشطًا لدفعة الضريبة.",
   "serverErrors.PAYMENT_ACCOUNT_REQUIRED": "يجب أن يكون حساب الدفع حسابًا نقديًا أو بنكيًا.",
   "serverErrors.PAYMENT_ALREADY_VOIDED": "تم إبطال هذه الدفعة بالفعل.",
+  "serverErrors.PAYMENT_BANK_MATCHED": "هذه الدفعة مطابقة مع سطر في كشف الحساب البنكي. ألغِ المطابقة من شاشة التسوية البنكية أولًا ثم أبطل الدفعة.",
   "serverErrors.PAYMENT_BEFORE_TERMINATION": "لا يمكن أن يسبق تاريخ الدفع تاريخ إنهاء الخدمة.",
   "serverErrors.PAYMENT_ACCOUNT_CURRENCY_MISMATCH": "عملة هذا الحساب البنكي لا تطابق عملة هذه الدفعة. استخدم حسابًا بنكيًا بعملة هذه الدفعة أو بعملتك الأساسية.",
   "serverErrors.PAYMENT_CURRENCY_MISMATCH": "عملة الدفعة لا تطابق عملة الفاتورة.",
