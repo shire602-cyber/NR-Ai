@@ -45,11 +45,16 @@ Each section is delimited by marker lines:
   with source `invoice`, `credit_note`, `debit_note` or `fixed_asset_disposal`: one record per
   document (LineNo 1), value = Box 1/2/4/5 amounts, VAT = Box 1/2 VAT, tax code from the
   stored supply classification (`SR` standard, `ZR` zero-rated, `EX` exempt, `RC` domestic
-  reverse charge). Customer TRN is the document's counterparty TRN.
+  reverse charge). Customer TRN is the document's counterparty TRN. A `fixed_asset_disposal`
+  row (sold for cash; a disposal billed with an invoice is reported as that invoice) takes the
+  TRN of the one customer contact of the same company with the buyer's name; no match, or two
+  contacts of that name, leaves it blank.
 - **Purchase listing** — VAT-engine contributions with source `bill`, `receipt` or
   `vendor_debit_note`: value = Box 9 (or Box 3/6 for reverse charge/imports), VAT = the
   recoverable input VAT (Box 9 + Box 10), tax code `SR`, `RC`, `IM` or `ZR`. Purchases with no
-  recoverable VAT do not enter the return and are not listed.
+  recoverable VAT do not enter the return and are not listed. A `fixed_asset_acquisition` row
+  (input VAT capitalised with an asset) takes the supplier TRN of its source bill by the bill's
+  own rule (the bill's TRN, else the vendor master's); an asset with no source bill has no TRN.
 - **General ledger** — every posted journal line in the period from
   `generalLedger` in `server/reporting/statements.ts` (closing entries excluded), ordered by date then entry
   number; Balance is the running account balance.
