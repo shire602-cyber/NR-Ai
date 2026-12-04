@@ -379,6 +379,11 @@ describe("R14-18 / R12-12 company groups and eliminations", () => {
     );
     expect(csv.status, csv.text).toBe(200);
     expect(String(csv.headers.get("content-disposition"))).toContain("2026-04-01-2026-12-31");
+    // T-490: one BOM, and every sheet is titled.
+    expect(csv.text.indexOf("﻿")).toBeLessThanOrEqual(0);
+    expect(csv.text.split("﻿").length - 1).toBeLessThanOrEqual(1);
+    expect(csv.text).toContain("Profit and loss");
+    expect(csv.text).toContain("Eliminations");
 
     // Another tenant's group is a 404.
     const other = await h.createTenant({ name: "Outsider" });

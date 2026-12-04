@@ -649,6 +649,9 @@ export async function wipReport(ctx: FirmContext, companyIds: string[]): Promise
     const billedStd = sumFils(billed.map((r) => entryValueFils(r.minutes, r.hourlyRate)));
     const writtenStd = sumFils(written.map((r) => entryValueFils(r.minutes, r.hourlyRate)));
     const billedAmt = sumFils(billed.map((r) => toFils(r.billedAmount ?? 0)));
+    // A client whose only rows are zero-value write-offs (unrated entries written off) has
+    // nothing to report: leave it out rather than show an all-zero row.
+    if (logged.length === 0 && billed.length === 0 && writtenStd === 0) continue;
     const denom = billedStd + writtenStd;
     out.push({
       companyId,

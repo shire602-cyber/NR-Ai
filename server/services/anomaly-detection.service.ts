@@ -489,14 +489,20 @@ async function vatAndTrn(companyId: string, out: Anomaly[], q: Queryable) {
     });
   }
 
-  // Input VAT claimed without a supplier TRN, and malformed TRNs.
+  // Input VAT claimed without a supplier TRN, and malformed TRNs. The supplier TRN resolves the
+  // same way as the VAT return: the bill's own TRN, else the vendor master's (same company).
   const trnBills = await q.query(
-    `SELECT id, vendor_name, vendor_trn, vat_amount, total_amount, ((bill_date + interval '4 hours')::date)::text AS d
-       FROM vendor_bills
-      WHERE company_id = $1 AND COALESCE(status, 'pending') NOT IN ('void', 'cancelled', 'rejected')
+    `SELECT b.id, b.vendor_name, st.trn AS vendor_trn, b.vat_amount, b.total_amount,
+            ((b.bill_date + interval '4 hours')::date)::text AS d
+       FROM vendor_bills b
+       LEFT JOIN vendors v ON v.id = b.vendor_id AND v.company_id = b.company_id
+       CROSS JOIN LATERAL (
+         SELECT COALESCE(NULLIF(TRIM(b.vendor_trn), ''), NULLIF(TRIM(v.trn), '')) AS trn
+       ) st
+      WHERE b.company_id = $1 AND COALESCE(b.status, 'pending') NOT IN ('void', 'cancelled', 'rejected')
         AND (
-          (COALESCE(vat_amount, 0) > 0 AND (vendor_trn IS NULL OR TRIM(vendor_trn) = ''))
-          OR (vendor_trn IS NOT NULL AND TRIM(vendor_trn) <> '' AND vendor_trn !~ '^[0-9]{15}$')
+          (COALESCE(b.vat_amount, 0) > 0 AND st.trn IS NULL)
+          OR (st.trn IS NOT NULL AND st.trn !~ '^[0-9]{15}$')
         )`,
     [companyId]
   );

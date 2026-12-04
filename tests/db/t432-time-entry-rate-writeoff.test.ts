@@ -280,4 +280,57 @@ describe("T-432 time entry rate correction and write-off", () => {
     );
     expect(row.status).toBe("logged");
   });
+  it("an unassigned preparer gets 404 on their own entry; assigned, the same call succeeds", async () => {
+    const { owner, cid } = await setup("Unassigned");
+    const prep = await h.createTenant({ name: "T432 Unassigned Prep" });
+    await h.sql(`UPDATE users SET firm_role = 'preparer' WHERE id = $1`, [prep.user.id]);
+    const assign = (action: "assign" | "unassign") =>
+      owner.as.post(`/api/firm/clients/${cid}/assign-staff`, { staffUserId: prep.user.id, action });
+    expect((await assign("assign")).status).toBe(200);
+    const mine = await log(prep, cid, "2026-11-02", 30, 0);
+
+    // Own entry, own permission, same preparer: only the client assignment changes.
+    expect((await assign("unassign")).status).toBe(200);
+    const blocked = await prep.as.patch(`/api/firm/time-entries/${mine}/rate`, { hourlyRate: 150 });
+    expect(blocked.status, blocked.text).toBe(404);
+    expect(blocked.body.code).toBe("TIME_ENTRY_NOT_FOUND");
+    const [untouched] = await h.sql<{ hourly_rate: string }>(
+      `SELECT hourly_rate FROM firm_time_entries WHERE id = $1`,
+      [mine]
+    );
+    expect(Number(untouched.hourly_rate)).toBe(0);
+
+    expect((await assign("assign")).status).toBe(200);
+    const ok = await prep.as.patch(`/api/firm/time-entries/${mine}/rate`, { hourlyRate: 150 });
+    expect(ok.status, ok.text).toBe(200);
+    expect(Number(ok.body.entry.hourlyRate)).toBe(150);
+  });
+
+  it("a reprice audits previousHourlyRate and does not return it in the response", async () => {
+    const { owner, cid } = await setup("AuditPrev");
+    const id = await log(owner, cid, "2026-11-01", 60, 80);
+    const r = await owner.as.patch(`/api/firm/time-entries/${id}/rate`, { hourlyRate: 120 });
+    expect(r.status, r.text).toBe(200);
+    expect(r.body).not.toHaveProperty("previousHourlyRate");
+    expect(r.text).not.toContain("previousHourlyRate");
+    const rows = await h.sql<{ details: string }>(
+      `SELECT details FROM audit_logs WHERE action = 'firm_time_entry_rate' AND resource_id = $1`,
+      [id]
+    );
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0].details)).toMatchObject({
+      previousHourlyRate: 80,
+      hourlyRate: 120,
+      companyId: cid,
+    });
+  });
+
+  it("a client whose only rows are zero-value written-off entries is left out of WIP", async () => {
+    const { owner, cid } = await setup("ZeroWo");
+    const id = await log(owner, cid, "2026-11-01", 30, 0);
+    expect(await wipOf(owner, cid)).toMatchObject({ unratedMinutes: 30 });
+    const wo = await owner.as.post(`/api/firm/time-entries/${id}/write-off`, {});
+    expect(wo.status, wo.text).toBe(200);
+    expect(await wipOf(owner, cid)).toBeUndefined();
+  });
 });
