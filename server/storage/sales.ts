@@ -665,11 +665,15 @@ export class SalesStorage extends LedgerStorage {
       const invRate =
         Number(lockedInvoice.exchange_rate) > 0 ? Number(lockedInvoice.exchange_rate) : 1;
       const payRate = hasPaymentRate ? Number(input.paymentExchangeRate) : invRate;
-      // Resolve FX gain/loss accounts only when a differing payment rate could
-      // produce realised FX (avoids a lookup on the common same-rate path).
+      // Resolve FX gain/loss accounts only when realised FX is possible: a differing payment
+      // rate, or an overpayment (T-479). With a customer credit the bank, A/R and 2055 legs are
+      // each rounded half-up on their own, so at the SAME rate they can differ by 1 fil and the
+      // residual lands on FX gain/loss. Without a credit, bank and A/R are the one rounded figure.
+      // (The settles-in-full override below also loads them, but only when the ledger A/R residual
+      // is positive; this makes the lookup independent of that.)
       let fxGainAccountId: string | null = null;
       let fxLossAccountId: string | null = null;
-      if (hasPaymentRate && Math.abs(payRate - invRate) > 1e-9) {
+      if ((hasPaymentRate && Math.abs(payRate - invRate) > 1e-9) || allocation.customerCredit > 0) {
         const fxRows = await tx
           .select()
           .from(accounts)
@@ -714,7 +718,7 @@ export class SalesStorage extends LedgerStorage {
         const r = Number(rowsFromResult<{ residual: string }>(residual)[0]?.residual);
         if (Number.isFinite(r) && r > 0) receivableCreditAedOverride = r;
       }
-      if (receivableCreditAedOverride !== null && !fxGainAccountId && !fxLossAccountId) {
+      if (isForeignInvoice && !fxGainAccountId && !fxLossAccountId) {
         const fxRows = await tx
           .select()
           .from(accounts)

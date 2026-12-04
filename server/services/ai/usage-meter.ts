@@ -731,8 +731,12 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
         log.debug({ err: (err as Error).message }, "AI response not cacheable");
       }
     }
+    // A JSON-mode answer the caller cannot parse must not be cached: a retry would be served the
+    // same bad text and burn the caller's attempt count on one real model call.
+    const unparseableJson =
+      plainParams.response_format?.type === "json_object" && !isParseableJson(content);
     if (redactor && response?.choices) restoreChoices(response, redactor);
-    if (key && cached) {
+    if (key && cached && !unparseableJson) {
       if (promptCache.size >= CACHE_MAX) {
         const oldest = promptCache.keys().next().value;
         if (oldest) promptCache.delete(oldest);
@@ -750,6 +754,15 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
       },
     },
   };
+}
+
+function isParseableJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -40,6 +40,7 @@ export function ForeignDocMatch({
   doc,
   canSubmit,
   onDone,
+  initialAmount,
 }: {
   companyId: string;
   transactionId: string;
@@ -47,6 +48,8 @@ export function ForeignDocMatch({
   lineAmount: number;
   lineCurrency: string;
   doc: MatchDocument;
+  /** T-458: prefill the document-currency amount (an auto-reconcile suggestion's open amount). */
+  initialAmount?: string;
   canSubmit: () => boolean;
   onDone: () => void;
 }) {
@@ -55,7 +58,9 @@ export function ForeignDocMatch({
   const { toast } = useToast();
   const lineFils = Math.round(Math.abs(lineAmount) * 100);
   const foreign = isForeignDocument(doc.currency, lineCurrency);
-  const [amount, setAmount] = useState(() => (foreign ? defaultForeignAmount(doc, lineFils) : ""));
+  const [amount, setAmount] = useState(
+    () => initialAmount ?? (foreign ? defaultForeignAmount(doc, lineFils) : "")
+  );
   const [rate, setRate] = useState(String(doc.rate));
 
   const amountFils = toFilsLocal(amount);

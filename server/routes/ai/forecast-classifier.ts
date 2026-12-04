@@ -11,6 +11,7 @@ import {
   regenerateStoredForecast,
 } from "../../services/cashflow-forecast.service";
 import { UploadRejectedError, inspectUpload } from "../../services/upload-guard";
+import { safeCategorisationReason } from "../../../shared/server-copy";
 import {
   assertWithinStorageQuota,
   deleteReceiptImage,
@@ -133,7 +134,12 @@ export const handlePostAiClassificationFeedback = async (req: Request, res: Resp
     );
 
     const classification = await storage.getTransactionClassification(classificationId);
-    res.json(classification);
+    // Rows copied before T-237 can carry the provider's raw error text: mask it on the way out.
+    res.json(
+      classification
+        ? { ...classification, aiReason: safeCategorisationReason(classification.aiReason) }
+        : classification
+    );
   } catch (error: unknown) {
     sendAiError(res, error);
   }

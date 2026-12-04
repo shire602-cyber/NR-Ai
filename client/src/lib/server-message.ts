@@ -122,7 +122,14 @@ export function categorisationReason(
   if (!row.ai_reason) return null;
   const message = row.ai_reason_message ?? describeCategorisationReason(row.ai_reason);
   if (!message) return row.ai_reason;
-  if (message.key.startsWith("categorise.operator.")) return null;
+  // Server-configuration notes are hidden; "gave up after repeated attempts" tells the user to
+  // categorise the row by hand, so it is shown.
+  if (
+    message.key.startsWith("categorise.operator.") &&
+    message.key !== "categorise.operator.maxAttemptsReached"
+  ) {
+    return null;
+  }
   return renderServerMessage(message, row.ai_reason, t, locale);
 }
 

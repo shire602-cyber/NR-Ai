@@ -549,10 +549,16 @@ export const CATEGORISATION_REASON_TEMPLATES: readonly CopyTemplate[] = [
     "categorise.matchedRule",
     "Matched rule: {pattern} (applied {applied} times, {accepted} accepted)"
   ),
+  T("categorise.controlAccount", "Suggested account is a control account; review manually"),
   T("categorise.operator.notConfigured", "OpenAI not configured — manual categorization required"),
   T("categorise.operator.error", "AI classification failed. It will be retried on the next scan."),
   // Rows stored before T-220 carry the provider's error text; map them to an operator key so the
   // client hides them (categorisationReason returns null for categorise.operator.*).
+  // The attempt that used up MAX_CLASSIFY_ATTEMPTS (reason code max_attempts_reached).
+  T(
+    "categorise.operator.maxAttemptsReached",
+    "AI classification gave no usable answer after repeated attempts. Categorise this transaction manually."
+  ),
   T("categorise.operator.errorLegacy", "AI classification error: {error}"),
 ];
 
@@ -567,6 +573,19 @@ export function categorisationReasonCopy(
   const stringParams: Record<string, string> = {};
   for (const [k, v] of Object.entries(params)) stringParams[k] = String(v);
   return { text: renderCopyTemplate(t.en, stringParams), message: { key, params: stringParams } };
+}
+
+/**
+ * Rows stored before T-220 carry the provider's raw error text after this prefix (it can name the
+ * provider, billing or a key fragment). Anything read from, or copied out of, a queue row goes
+ * through this so the text is replaced by the fixed reason.
+ */
+export function safeCategorisationReason(text: string | null | undefined): string | null {
+  if (text == null) return null;
+  if (text.startsWith("AI classification error:")) {
+    return categorisationReasonCopy("categorise.operator.error").text;
+  }
+  return text;
 }
 
 export function describeCategorisationReason(

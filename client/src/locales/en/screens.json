@@ -169,6 +169,7 @@
   "screens.exportPdf": "Export PDF",
   "screens.refresh": "Refresh",
   "screens.showingRange": "Showing {from}–{to} of {total}",
+  "screens.showingRangeFiltered": "Showing {from}–{to} of {total} filtered entries",
   "screens.previousPage": "Previous page",
   "screens.nextPage": "Next page",
   "screens.faAssetName": "Asset name",

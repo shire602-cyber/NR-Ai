@@ -119,7 +119,11 @@ describe("T-461: account ledger on UAE dates with SQL totals", () => {
       pages.push(res.body.entries as Row[]);
     }
     expect(pages.map((p) => p.length)).toEqual([20, 20, 7]);
-    const all = fromApril.body.allEntries as Row[];
+    // T-473: a page request never reads the full set; only export=1 does.
+    expect(fromApril.body.allEntries).toEqual([]);
+    const exported = await t.as.get(ledgerUrl(bank.id, "?dateStart=2026-04-01&limit=1&export=1"));
+    expect(exported.status, exported.text).toBe(200);
+    const all = exported.body.allEntries as Row[];
     expect(all).toHaveLength(47);
     expect(pages.flat().map((r) => r.id)).toEqual(all.map((r) => r.id));
     expect(pages.flat().map((r) => r.runningBalance)).toEqual(all.map((r) => r.runningBalance));
@@ -225,13 +229,21 @@ describe("T-461: account ledger on UAE dates with SQL totals", () => {
     }
     const { accountLedger } = await import("../../server/reporting/account-ledger");
 
-    const cut = await accountLedger(t.company.id, bank.id, { allEntriesCap: 2 });
+    const cut = await accountLedger(t.company.id, bank.id, { allEntriesCap: 2, includeAll: true });
     expect(cut.truncated).toBe(true);
     expect(cut.allEntries).toHaveLength(2);
     expect(cut.totalCount).toBe(3);
     expect(cut.closingBalance).toBe(60);
 
-    const exact = await accountLedger(t.company.id, bank.id, { allEntriesCap: 3 });
+    const noExport = await accountLedger(t.company.id, bank.id, { allEntriesCap: 2 });
+    expect(noExport.allEntries).toEqual([]);
+    expect(noExport.truncated).toBe(false);
+    expect(noExport.totalCount).toBe(3);
+
+    const exact = await accountLedger(t.company.id, bank.id, {
+      allEntriesCap: 3,
+      includeAll: true,
+    });
     expect(exact.truncated).toBe(false);
     expect(exact.allEntries).toHaveLength(3);
   });

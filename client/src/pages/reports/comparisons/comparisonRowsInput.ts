@@ -23,6 +23,8 @@ import type {
  * builder reads exactly the values the memo tracks.
  */
 export interface ComparisonRowsInput {
+  /** Report (base) currency of the statements; money rows are labelled with it (default AED). */
+  reportCurrency?: string;
   /** comparisonCurrentProfitLoss?.netProfit, comparisonCurrentProfitLoss?.totalExpenses, comparisonCurrentProfitLoss?.totalRevenue */
   comparisonCurrentProfitLoss: {
     netProfit: number | undefined;
