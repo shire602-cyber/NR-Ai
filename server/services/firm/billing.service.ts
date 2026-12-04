@@ -559,10 +559,17 @@ export function entryValueFils(minutes: number, hourlyRate: number | string): nu
   return Math.floor((2 * rateFils * minutes + 60) / 120);
 }
 
+/** A time entry can be billed only with a positive rate (integer fils > 0). */
+function isRated(hourlyRate: number | string | null | undefined): boolean {
+  return toFils(hourlyRate ?? 0) > 0;
+}
+
 export interface WipRow {
   companyId: string;
   companyName: string;
   unbilledMinutes: number;
+  /** Logged billable minutes with no rate (0/null): they stay unbilled until a rate is set. */
+  unratedMinutes: number;
   wipValue: string;
   billedMinutes: number;
   billedStandardValue: string;
@@ -606,6 +613,9 @@ export async function wipReport(ctx: FirmContext, companyIds: string[]): Promise
       companyId,
       companyName: name,
       unbilledMinutes: logged.reduce((a, r) => a + r.minutes, 0),
+      unratedMinutes: logged
+        .filter((r) => !isRated(r.hourlyRate))
+        .reduce((a, r) => a + r.minutes, 0),
       wipValue: fromFils(wip),
       billedMinutes: billed.reduce((a, r) => a + r.minutes, 0),
       billedStandardValue: fromFils(billedStd),
@@ -731,7 +741,13 @@ export async function billWip(
       )
       .for("update");
     if (entries.length === 0) throw new DomainError("NO_UNBILLED_TIME", 409);
-    const lines = (entries as FirmTimeEntry[]).map((e) => {
+    const all = entries as FirmTimeEntry[];
+    const rated = all.filter((e) => entryValueFils(e.minutes, e.hourlyRate) > 0);
+    if (rated.length === 0) throw new DomainError("NO_BILLABLE_RATE", 409);
+    const unratedMinutes = all
+      .filter((e) => !isRated(e.hourlyRate))
+      .reduce((a, e) => a + e.minutes, 0);
+    const lines = rated.map((e) => {
       const amountFils = entryValueFils(e.minutes, e.hourlyRate);
       return {
         description: `${e.entryDate} ${e.description ?? "Professional services"} (${e.minutes} min)`,
@@ -765,7 +781,7 @@ export async function billWip(
         })
         .where(eq(firmTimeEntries.id, l.entryId));
     }
-    return { invoice, entriesBilled: lines.length };
+    return { invoice, entriesBilled: lines.length, unratedMinutes };
   });
 }
 
