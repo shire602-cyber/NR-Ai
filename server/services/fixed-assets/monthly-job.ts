@@ -231,6 +231,18 @@ export async function runMonthlyDepreciation(
       continue;
     }
     const run: CompanyDepreciationRun = { ...base, status: "nothing_due" };
+    // Set before posting so a failed run still reports the months it could not reach.
+    const beyondWindow = assets
+      .filter((a) => a.beyond.length)
+      .map((a) => {
+        const o = monthFromIndex(a.beyond[0]);
+        return {
+          assetId: a.id,
+          count: a.beyond.length,
+          oldest: `${o.year}-${String(o.month).padStart(2, "0")}`,
+        };
+      });
+    if (beyondWindow.length) run.beyondWindowMonths = beyondWindow;
     try {
       // A locked month is skipped and the open months around it are charged. A skipped month has
       // no schedule row, so the next run finds it owed again and reports it again until it is
@@ -262,17 +274,6 @@ export async function runMonthlyDepreciation(
       if (skipped.size) {
         run.skippedLockedMonths = [...skipped].map(([assetId, months]) => ({ assetId, months }));
       }
-      const beyondWindow = assets
-        .filter((a) => a.beyond.length)
-        .map((a) => {
-          const o = monthFromIndex(a.beyond[0]);
-          return {
-            assetId: a.id,
-            count: a.beyond.length,
-            oldest: `${o.year}-${String(o.month).padStart(2, "0")}`,
-          };
-        });
-      if (beyondWindow.length) run.beyondWindowMonths = beyondWindow;
       run.status = skipped.size ? "period_locked" : run.posted ? "posted" : "nothing_due";
     } catch (err) {
       // One company's failure (a lock taken mid-run, a missing account) never stops the others.
