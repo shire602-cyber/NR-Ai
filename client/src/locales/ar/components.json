@@ -875,7 +875,7 @@
   "components.srv.anomaly.trnMalformedInvoice": "الفاتورة رقم {number} للعميل {customer} تحمل رقمًا ضريبيًا غير صالح للعميل \"{trn}\" (الرقم الضريبي في الإمارات من 15 رقمًا).",
   "components.srv.anomaly.baselineSpike": "{account} هذا الشهر ({amount} د.إ) أعلى بمقدار {z} انحراف معياري من متوسطه خلال آخر {months} أشهر (الأشهر ذات النشاط) ({mean} د.إ).",
   "components.srv.categorise.matchedRule": "قاعدة مطابقة: {pattern} (طُبّقت {applied} مرة، وقُبلت {accepted} مرة)",
-  "components.srv.categorise.controlAccount": "الحساب المقترح حساب رقابي؛ يرجى المراجعة يدوًا",
+  "components.srv.categorise.controlAccount": "الحساب المقترح حساب رقابي؛ يرجى المراجعة يدويًا",
   "components.srv.categorise.operator.notConfigured": "مزود الذكاء الاصطناعي غير مُعدّ — التصنيف اليدوي مطلوب",
   "components.srv.categorise.operator.error": "تعذّر التصنيف بالذكاء الاصطناعي. ستُعاد المحاولة في الفحص التالي.",
   "components.srv.categorise.operator.errorLegacy": "خطأ في تصنيف الذكاء الاصطناعي: {error}",

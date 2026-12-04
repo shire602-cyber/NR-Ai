@@ -100,7 +100,7 @@ describe("categoriser reasons", () => {
     expect(text).toBe("Suggested account is a control account; review manually");
     for (const row of [{ ai_reason: text, ai_reason_message: message }, { ai_reason: text }]) {
       const rendered = categorisationReason(row, ar, "ar");
-      expect(rendered).toBe("الحساب المقترح حساب رقابي؛ يرجى المراجعة يدوًا");
+      expect(rendered).toBe("الحساب المقترح حساب رقابي؛ يرجى المراجعة يدويًا");
       expect(rendered).not.toMatch(LATIN_WORD);
       expect(categorisationReason(row, en, "en")).toBe(text);
     }
