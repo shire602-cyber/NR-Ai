@@ -19,7 +19,12 @@ import { translateMatchReasons } from "./auto-reconcile-match-reasons";
 import { bankRowWriteKey, hasBankRowWriteInFlight } from "./bank-row-writes";
 import { ReconciliationRulesPanel } from "./ReconciliationRules";
 import { DocumentMatchPanel } from "./bank-reconciliation/ForeignDocMatch";
-import { matchErrorText, splitEligibleDocuments } from "./bank-reconciliation/foreign-match-logic";
+import {
+  matchErrorText,
+  splitEligibleDocuments,
+  transferNeedsOtherAmount,
+} from "./bank-reconciliation/foreign-match-logic";
+import { TransferOtherAmount } from "./bank-reconciliation/TransferOtherAmount";
 import {
   Select,
   SelectContent,
@@ -2223,6 +2228,7 @@ function BankLineActions({
   ]);
   const [otherAccount, setOtherAccount] = useState("");
   const [counterpart, setCounterpart] = useState("none");
+  const [otherAmount, setOtherAmount] = useState("");
   const [reason, setReason] = useState("");
 
   const inflow = transaction.amount > 0;
@@ -2263,6 +2269,10 @@ function BankLineActions({
         ? Math.sign(x.amount) === -Math.sign(transaction.amount)
         : Math.round(x.amount * 100) === -Math.round(transaction.amount * 100))
   );
+
+  const needsOtherAmount =
+    !!otherAccount && transferNeedsOtherAmount(lineCurrency, otherCurrency, counterpart);
+  const otherAmountValid = /^\d+(\.\d{1,2})?$/.test(otherAmount.trim()) && Number(otherAmount) > 0;
 
   const done = (title: string) => {
     toast({ title });
@@ -2306,6 +2316,8 @@ function BankLineActions({
         matchedType: "transfer",
         matchedId: otherAccount,
         ...(counterpart !== "none" ? { counterpartTransactionId: counterpart } : {}),
+        // T-433: decimal amount in the other account's currency; the server converts to fils.
+        ...(needsOtherAmount ? { otherAmount: otherAmount.trim() } : {}),
       }),
     onSuccess: () => done(tr("banking.line.matched")),
     onError,
@@ -2528,15 +2540,27 @@ function BankLineActions({
               </SelectContent>
             </Select>
           </div>
+          {needsOtherAmount && (
+            <TransferOtherAmount
+              currency={otherCurrency}
+              value={otherAmount}
+              onChange={setOtherAmount}
+            />
+          )}
           <div className="sm:col-span-2 flex justify-end">
             <Button
               size="sm"
+              data-testid="button-apply-transfer"
               onClick={() => {
                 // The picked counterpart can become busy or reconciled after it was chosen.
                 if (counterpart !== "none" && !canUseCounterpart(counterpart)) return;
                 submit(transferMutation);
               }}
-              disabled={!otherAccount || transferMutation.isPending}
+              disabled={
+                !otherAccount ||
+                transferMutation.isPending ||
+                (needsOtherAmount && !otherAmountValid)
+              }
             >
               {tr("banking.line.applyTransfer")}
             </Button>
