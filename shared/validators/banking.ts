@@ -171,6 +171,8 @@ export const bankMatchBody = z
     allocations: z.array(bankAllocationInput).min(1).max(50).optional(),
     /** transfer: the counterpart line on the other bank account, reconciled by the same entry. */
     counterpartTransactionId: zUuid.optional(),
+    /** transfer between accounts of different currencies: the amount in the OTHER account's currency (fils). */
+    otherAmount: zBankAmountFils.optional(),
     /** Cross-currency invoice settlement: AED per unit of the invoice currency on the bank date. */
     exchangeRate: z
       .union([z.number(), z.string()])

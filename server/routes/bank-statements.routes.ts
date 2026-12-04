@@ -239,7 +239,12 @@ function targetFromBody(body: BankMatchBody): MatchTarget {
     case "receipt":
       return { kind: "receipt", id };
     case "transfer":
-      return { kind: "transfer", id, counterpartTransactionId: body.counterpartTransactionId };
+      return {
+        kind: "transfer",
+        id,
+        counterpartTransactionId: body.counterpartTransactionId,
+        otherAmountFils: body.otherAmount,
+      };
     default:
       return { kind: "journal", id };
   }

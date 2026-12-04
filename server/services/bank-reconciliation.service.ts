@@ -22,6 +22,7 @@
  * bank_transaction_matches with an idempotency key. Journals are written only via server/ledger.
  */
 import { journalLine, journalMemo } from "@shared/journal-memo";
+import Decimal from "decimal.js";
 import { randomUUID } from "node:crypto";
 import type { Request } from "express";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
@@ -377,7 +378,13 @@ export type MatchTarget =
   | { kind: "bill"; id: string; amountFils?: number; exchangeRate?: number }
   | { kind: "journal"; id: string }
   | { kind: "receipt"; id: string }
-  | { kind: "transfer"; id: string; counterpartTransactionId?: string }
+  | {
+      kind: "transfer";
+      id: string;
+      counterpartTransactionId?: string;
+      /** T-375: the amount in the OTHER bank account's currency (fils); cross-currency only. */
+      otherAmountFils?: number;
+    }
   | {
       kind: "split";
       allocations: Array<{ type: "invoice" | "bill"; id: string; amountFils: number }>;
@@ -399,6 +406,13 @@ export interface CreateEntryOptions {
   costCenterId?: string | null;
   postingMode?: "posted" | "draft";
 }
+
+/**
+ * T-375 (interim, chief call): the largest gap, as a percentage of this side's base value, allowed
+ * between the two legs of a cross-currency transfer before it is refused. Bounds the rate implied
+ * by a user-supplied counterpart amount so a typo cannot book a large realised FX gain or loss.
+ */
+const TRANSFER_MAX_RATE_DEVIATION_PCT = 5;
 
 export interface ApplyMatchInput {
   companyId: string;
@@ -435,7 +449,13 @@ async function assertCashSideEntry(
   bankGlAccountId: string,
   absFils: number,
   inflow: boolean,
-  what: "journal" | "receipt"
+  what: "journal" | "receipt",
+  /**
+   * T-375: the bank's own currency and the company base. On a foreign-currency bank the statement
+   * amount is in the bank currency, so the entry's FOREIGN amounts on that GL account (tagged with
+   * the bank currency) must net to it; the base net is the converted value and cannot be compared.
+   */
+  currencies?: { bankCurrency: string; baseCurrency: string }
 ): Promise<void> {
   const [entry] = await db
     .select()
@@ -451,16 +471,46 @@ async function assertCashSideEntry(
     );
   if (entry.reversedByEntryId || entry.entryKind === "reversal")
     throw new DomainError("JOURNAL_REVERSED", 422, undefined, "The entry has been reversed");
-  const lines: Array<{ accountId: string; debit: number; credit: number }> = await db
+  const lines: Array<{
+    accountId: string;
+    debit: number;
+    credit: number;
+    foreignCurrency: string | null;
+    foreignDebit: number | null;
+    foreignCredit: number | null;
+  }> = await db
     .select({
       accountId: journalLines.accountId,
       debit: journalLines.debit,
       credit: journalLines.credit,
+      foreignCurrency: journalLines.foreignCurrency,
+      foreignDebit: journalLines.foreignDebit,
+      foreignCredit: journalLines.foreignCredit,
     })
     .from(journalLines)
     .where(eq(journalLines.entryId, entryId));
   const onBank = lines.filter((l) => l.accountId === bankGlAccountId);
-  const net = onBank.reduce((s, l) => s + dbFils(l.debit) - dbFils(l.credit), 0);
+  const foreignBank =
+    !!currencies && currencies.bankCurrency.toUpperCase() !== currencies.baseCurrency.toUpperCase();
+  // Foreign bank: only lines tagged with the bank's currency count, in that currency. A non-zero
+  // line without that tag cannot be valued in the bank currency (mirrors the statement
+  // reconciliation check), so the entry is refused.
+  const untagged =
+    foreignBank &&
+    onBank.some(
+      (l) =>
+        (dbFils(l.debit) !== 0 || dbFils(l.credit) !== 0) &&
+        (l.foreignCurrency || "").toUpperCase() !== currencies.bankCurrency.toUpperCase()
+    );
+  const net = untagged
+    ? 0 // never equals the (non-zero) expected net
+    : foreignBank
+      ? onBank
+          .filter(
+            (l) => (l.foreignCurrency || "").toUpperCase() === currencies.bankCurrency.toUpperCase()
+          )
+          .reduce((s, l) => s + dbFils(l.foreignDebit) - dbFils(l.foreignCredit), 0)
+      : onBank.reduce((s, l) => s + dbFils(l.debit) - dbFils(l.credit), 0);
   const expected = inflow ? absFils : -absFils;
   if (net !== expected) {
     throw new DomainError(
@@ -1246,7 +1296,10 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
   let counterpart: BankTransaction | null = null;
 
   if (target.kind === "journal") {
-    await assertCashSideEntry(companyId, target.id, bank.glAccountId, absFils, inflow, "journal");
+    await assertCashSideEntry(companyId, target.id, bank.glAccountId, absFils, inflow, "journal", {
+      bankCurrency: bank.currency,
+      baseCurrency: bank.baseCurrency,
+    });
     plan = [
       {
         targetType: "journal",
@@ -1283,7 +1336,8 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
       bank.glAccountId,
       absFils,
       inflow,
-      "receipt"
+      "receipt",
+      { bankCurrency: bank.currency, baseCurrency: bank.baseCurrency }
     );
     plan = [
       {
@@ -1320,18 +1374,18 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         undefined,
         "Both bank accounts use the same GL account"
       );
-    if ((other.currency || bank.baseCurrency) !== bank.currency)
-      throw new DomainError(
-        "TRANSFER_CURRENCY_MISMATCH",
-        422,
-        undefined,
-        "Transfers must be in one currency"
-      );
+    // T-375: transfers between accounts of different currencies are allowed; each foreign side
+    // posts at its own rate and any base difference goes to realised FX gain/loss.
+    const baseCur = bank.baseCurrency.toUpperCase();
+    const thisCur = (bank.currency || baseCur).toUpperCase();
+    const otherCur = (other.currency || baseCur).toUpperCase();
     if (target.counterpartTransactionId) {
       counterpart = await loadTxn(companyId, target.counterpartTransactionId);
       if (counterpart.bankStatementAccountId !== other.id)
         throw new DomainError("COUNTERPART_ACCOUNT_MISMATCH", 422);
-      if (dbFils(counterpart.amount) !== -dbFils(txn.amount))
+      const cpFils = dbFils(counterpart.amount);
+      const sameCur = thisCur === otherCur;
+      if (sameCur ? cpFils !== -dbFils(txn.amount) : cpFils === 0 || cpFils > 0 !== !inflow)
         throw new DomainError(
           "COUNTERPART_AMOUNT_MISMATCH",
           422,
@@ -1341,13 +1395,130 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
       if (counterpart.isReconciled) throw new DomainError("COUNTERPART_ALREADY_RECONCILED", 409);
       await assertPeriodNotLocked(companyId, counterpart.transactionDate);
     }
+    // T-375: across currencies the other side's amount is never made up from the book rate: it
+    // comes from the counterpart statement line or an explicit otherAmount.
+    if (
+      thisCur !== otherCur &&
+      !counterpart &&
+      !(target.otherAmountFils !== undefined && target.otherAmountFils > 0)
+    )
+      throw new DomainError(
+        "TRANSFER_COUNTERPART_REQUIRED",
+        422,
+        { bankCurrency: thisCur, otherCurrency: otherCur },
+        "A transfer between accounts of different currencies needs the counterpart statement line or the amount in the other account's currency"
+      );
+    if (
+      counterpart &&
+      thisCur !== otherCur &&
+      target.otherAmountFils !== undefined &&
+      target.otherAmountFils !== Math.abs(dbFils(counterpart.amount))
+    )
+      throw new DomainError(
+        "COUNTERPART_AMOUNT_MISMATCH",
+        422,
+        undefined,
+        "The amount in the other currency does not equal the counterpart line"
+      );
     const otherGl = other.glAccountId;
     const cp = counterpart;
     ledgerWork = async (tx) => {
+      // T-375: each side is measured in its own bank currency and converted at that currency's
+      // rate on the line date (fx.getRate, tenant-scoped); a base-currency side needs no rate.
+      const date = isoDate(txn.transactionDate);
+      // The counterpart side is converted at the counterpart line's own date (statements can post
+      // the two legs on different days); without a counterpart it uses this line's date.
+      const otherDate = cp ? isoDate(cp.transactionDate) : date;
+      const rateFor = async (cur: string, on: string): Promise<string | null> => {
+        if (cur === baseCur) return null;
+        if (!has("fx.getRate")) throw new DomainError("FX_UNAVAILABLE", 503);
+        const getRate =
+          resolve<
+            (
+              c: string,
+              f: string,
+              t: string,
+              d: string,
+              o?: { tx?: LedgerTx }
+            ) => Promise<{ rate: number; rateText: string }>
+          >("fx.getRate");
+        return (await getRate(companyId, cur, baseCur, on, { tx })).rateText;
+      };
+      const thisRate = await rateFor(thisCur, date);
+      // One currency: both legs use the same rate (a per-date rate would book a spurious FX
+      // line). Only a cross-currency counterpart is converted at its own date.
+      const otherRate = thisCur === otherCur ? thisRate : await rateFor(otherCur, otherDate);
+      const thisBase = thisRate ? mulRate(absFils, thisRate) : absFils;
+      // The other side's amount in ITS currency: the counterpart statement line, an explicit
+      // otherAmount, or (one currency) the same amount. Cross-currency never derives it.
+      const otherFils = cp
+        ? Math.abs(dbFils(cp.amount))
+        : thisCur === otherCur
+          ? absFils
+          : (target.otherAmountFils as number);
+      const otherBase = otherRate ? mulRate(otherFils, otherRate) : otherFils;
+      if (thisCur !== otherCur) {
+        const diff = Math.abs(otherBase - thisBase);
+        if (diff * 100 > thisBase * TRANSFER_MAX_RATE_DEVIATION_PCT) {
+          throw new DomainError(
+            "COUNTERPART_AMOUNT_MISMATCH",
+            422,
+            {
+              impliedRate: new Decimal(thisBase).div(otherFils).toFixed(6),
+              bookRate: otherRate ?? "1",
+              thisBaseFils: thisBase,
+              otherBaseFils: otherBase,
+            },
+            "The counterpart amount implies an exchange rate too far from the book rate"
+          );
+        }
+      }
+      const memoDesc = txn.description.slice(0, 500);
+      const sideLine = (
+        accountId: string,
+        debit: boolean,
+        fils: number,
+        baseFils: number,
+        cur: string,
+        rate: string | null
+      ): PostJournalLineInput => ({
+        accountId,
+        description: memoDesc,
+        ...(debit ? { debitFils: baseFils } : { creditFils: baseFils }),
+        ...(rate
+          ? {
+              foreignCurrency: cur,
+              exchangeRate: rate,
+              ...(debit ? { foreignDebit: fromFils(fils) } : { foreignCredit: fromFils(fils) }),
+            }
+          : {}),
+      });
+      const lines: PostJournalLineInput[] = [
+        sideLine(bank.glAccountId, inflow, absFils, thisBase, thisCur, thisRate),
+        sideLine(otherGl, !inflow, otherFils, otherBase, otherCur, otherRate),
+      ];
+      // Money in (debits) vs money out (credits) in base: the difference is realised FX.
+      const debitBase = inflow ? thisBase : otherBase;
+      const creditBase = inflow ? otherBase : thisBase;
+      const fxDiff = debitBase - creditBase;
+      if (fxDiff !== 0) {
+        const isGain = fxDiff > 0;
+        const fxAccountId = await accountIdByCode(
+          companyId,
+          isGain ? ACCOUNT_CODES.FX_GAIN : ACCOUNT_CODES.FX_LOSS,
+          tx
+        );
+        if (!fxAccountId) throw new DomainError("FX_ACCOUNT_MISSING", 422);
+        lines.push(
+          isGain
+            ? { accountId: fxAccountId, creditFils: fxDiff, ...journalLine("fxDifference") }
+            : { accountId: fxAccountId, debitFils: -fxDiff, ...journalLine("fxDifference") }
+        );
+      }
       const entry = await postJournal(
         {
           companyId,
-          date: isoDate(txn.transactionDate),
+          date,
           ...journalMemo(inflow ? "transferFrom" : "transferTo", {
             account: other.nameEn,
             description: txn.description,
@@ -1356,30 +1527,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
           sourceId: txn.id,
           idempotencyKey: `bankmatch:${groupId}`,
           status: "posted",
-          lines: [
-            inflow
-              ? {
-                  accountId: bank.glAccountId,
-                  debitFils: absFils,
-                  description: txn.description.slice(0, 500),
-                }
-              : {
-                  accountId: bank.glAccountId,
-                  creditFils: absFils,
-                  description: txn.description.slice(0, 500),
-                },
-            inflow
-              ? {
-                  accountId: otherGl,
-                  creditFils: absFils,
-                  description: txn.description.slice(0, 500),
-                }
-              : {
-                  accountId: otherGl,
-                  debitFils: absFils,
-                  description: txn.description.slice(0, 500),
-                },
-          ],
+          lines,
         },
         { actorId, tx, audit: true }
       );
@@ -1414,7 +1562,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
           matchGroupId: groupId,
           targetType: "transfer",
           targetId: txn.bankStatementAccountId,
-          amount: Number(fromFils(absFils)),
+          amount: Number(fromFils(otherFils)),
           journalEntryId: entry.entry.id,
           accountId: bank.glAccountId,
           createdJournal: false,
