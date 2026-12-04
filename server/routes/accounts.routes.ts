@@ -10,6 +10,8 @@ import { vatBoxMap } from "../tax/vat-box-map";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError, errorMessage } from "../errors";
+import { parseReportDate } from "../reporting/dates";
+import type { AccountLedgerOptions } from "../reporting/account-ledger";
 import {
   archiveAccountBody,
   createAccountBody,
@@ -203,6 +205,12 @@ async function assertValidParent(
 // Walk the user's companies and return the first match. Storage queries are
 // already tenant-scoped, so this also enforces the access check — if no
 // company owns the row, the user has no business seeing it.
+/** A whole-number query value, or undefined; the reporting function clamps it to its bounds. */
+function queryInt(value: unknown): number | undefined {
+  if (typeof value !== "string" || !/^\d{1,9}$/.test(value.trim())) return undefined;
+  return Number(value.trim());
+}
+
 async function findAccountForUser(userId: string, accountId: string): Promise<Account | undefined> {
   const userCompanies = await storage.getCompaniesByUserId(userId);
   for (const c of userCompanies) {
@@ -565,21 +573,18 @@ export function registerAccountRoutes(app: Express) {
         throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       }
 
-      const { dateStart, dateEnd, search, limit, offset } = req.query;
+      const { dateStart, dateEnd, search, limit, offset, export: exportAll } = req.query;
 
-      const options: {
-        dateStart?: Date;
-        dateEnd?: Date;
-        search?: string;
-        limit?: number;
-        offset?: number;
-      } = {};
-
-      if (dateStart) options.dateStart = new Date(dateStart as string);
-      if (dateEnd) options.dateEnd = new Date(dateEnd as string);
-      if (search) options.search = search as string;
-      if (limit) options.limit = parseInt(limit as string);
-      if (offset) options.offset = parseInt(offset as string);
+      // UAE calendar dates (YYYY-MM-DD); a malformed date is a 400, never an empty ledger.
+      const options: AccountLedgerOptions = {
+        from: parseReportDate(dateStart, "dateStart"),
+        to: parseReportDate(dateEnd, "dateEnd"),
+        search: typeof search === "string" ? search : undefined,
+        limit: queryInt(limit),
+        offset: queryInt(offset),
+        // Only the export action asks for the full set (capped); page views stay paginated.
+        includeAll: exportAll === "1",
+      };
 
       const ledger = await storage.getAccountLedger(id, options);
       res.json(ledger);

@@ -68,4 +68,26 @@ describe("buildComparisonRows (R20-09)", () => {
     expect(row(notAed, "total-tax-exposure").signal).toBe("VAT only");
     expect(row(base, "total-tax-exposure").signal).toBe("VAT plus corporate tax");
   });
+  it("T-489: money rows carry the report currency; tax rows, percentages and days do not", () => {
+    const aed = buildComparisonRows(input());
+    const usd = buildComparisonRows(input({ reportCurrency: "USD" }));
+    for (const id of ["revenue", "net-profit", "open-receivables", "burn-rate"]) {
+      expect(row(aed, id).currency).toBe("AED");
+      expect(row(usd, id).currency).toBe("USD");
+    }
+    for (const id of ["vat-due", "corporate-tax-payable", "total-tax-exposure"]) {
+      expect(row(usd, id).currency).toBe("AED");
+    }
+    // Only the currency label changes: figures, and every non-money row, are identical.
+    expect(usd.map((r) => ({ ...r, currency: "" }))).toEqual(
+      aed.map((r) => ({ ...r, currency: "" }))
+    );
+    for (const r of aed.filter(
+      (x) => x.currency === "%" || x.currency === "days" || x.currency === "count"
+    )) {
+      expect(row(usd, r.id).currency).toBe(r.currency);
+    }
+    expect(aed.some((r) => r.currency === "%")).toBe(true);
+    expect(usd.some((r) => r.currency === "USD")).toBe(true);
+  });
 });

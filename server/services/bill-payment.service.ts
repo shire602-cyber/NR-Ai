@@ -1999,6 +1999,46 @@ export async function createVendorCreditFromInbound(args: {
       "Only a supplier credit note becomes a vendor credit; invoices become draft bills"
     );
   }
+  // T-475: an AE line on a note against a reverse-charge bill carries the 5% self-assessed VAT, so
+  // planDebitNoteVat reduces Box 3 / Box 10 with the consideration. A stand-alone note, or one
+  // against a bill that is not reverse charge, has no self-assessed VAT to reduce: AE stays at 0
+  // (the supplier charged none, and standard treatment would wrongly reduce input VAT).
+  let billIsReverseCharge = false;
+  let billSelfAssessed = false;
+  if (args.input.bill_id) {
+    const linked = (
+      await pool.query(
+        `SELECT COALESCE(reverse_charge, false) AS reverse_charge,
+                EXISTS (SELECT 1 FROM bill_line_items l WHERE l.bill_id = b.id
+                  AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge')) AS has_rc_lines,
+                (COALESCE(b.vat_amount, 0) > 0 OR EXISTS (SELECT 1 FROM bill_line_items l
+                  WHERE l.bill_id = b.id AND COALESCE(l.vat_amount, 0) > 0
+                    AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge'))
+                ) AS self_assessed
+           FROM vendor_bills b WHERE b.id = $1 AND b.company_id = $2`,
+        [args.input.bill_id, companyId]
+      )
+    ).rows[0] as
+      | { reverse_charge: boolean; has_rc_lines: boolean; self_assessed: boolean }
+      | undefined;
+    billIsReverseCharge = linked?.reverse_charge === true || linked?.has_rc_lines === true;
+    // A reverse-charge flag with no self-assessed VAT booked leaves nothing for the note to reduce.
+    billSelfAssessed = billIsReverseCharge && linked?.self_assessed === true;
+  }
+  // collectVendorDebitNotes puts a note's whole subtotal into one treatment, so a note mixing AE
+  // lines with other categories against a reverse-charge bill would over-reduce Box 3 / Box 10.
+  if (
+    billIsReverseCharge &&
+    parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "AE") &&
+    parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category !== "AE")
+  ) {
+    throw new DomainError(
+      "INBOUND_CREDIT_MIXED_RC_LINES",
+      422,
+      undefined,
+      "This credit note mixes reverse-charge lines with other lines against a reverse-charge bill. Ask your accountant to record it manually."
+    );
+  }
   const lines = parsed.lines
     .map((l, i) => ({ l, i }))
     .filter(({ l }) => Math.abs(l.netFils) > 0)
@@ -2007,7 +2047,7 @@ export async function createVendorCreditFromInbound(args: {
       // A UBL credit note carries positive amounts; the sign is the document type. The schema
       // takes major units (zMoneyFils converts to fils).
       amount: fromFils(Math.abs(l.netFils)),
-      vat_rate: l.category === "S" ? 5 : 0,
+      vat_rate: l.category === "S" || (l.category === "AE" && billSelfAssessed) ? 5 : 0,
       account_id: args.input.account_ids?.[i] ?? args.input.account_id ?? null,
     }));
   if (lines.length === 0) throw new DomainError("INBOUND_NO_CREDIT_LINES", 422);
@@ -2348,6 +2388,8 @@ export async function createRecurringBill(
     template.due_in_days = offset;
   }
   delete template.due_date;
+  // T-477: every run resolves the rate for its own date, so a stored rate would only mislead.
+  delete template.exchange_rate;
   const r = await pool.query(
     `INSERT INTO recurring_bills (company_id, name, template, frequency, next_run_on, end_on, created_by)
      VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
@@ -2399,17 +2441,9 @@ export async function runRecurringBill(
       due = addDays(runOn, daysBetween(billDate, due));
     else needsTerms = due < runOn;
   }
-  if (needsTerms) {
-    let days: number | null = null;
-    if (typeof template.vendor_id === "string") {
-      const v = await pool.query(
-        `SELECT payment_terms_days FROM vendors WHERE id = $1 AND company_id = $2`,
-        [template.vendor_id, rec.company_id]
-      );
-      if (v.rows[0]) days = Number(v.rows[0].payment_terms_days);
-    }
-    due = days !== null && days >= 0 ? addDays(runOn, days) : runOn;
-  }
+  // T-477: a stale fixed date is dropped so createBill applies the terms of the vendor that
+  // prepareBill resolves (by id, name or TRN); onCreated falls back to the run date below.
+  if (needsTerms) due = null;
   const alreadyClaimed = new Error("Recurring occurrence already claimed");
   try {
     return await createBill({
@@ -2420,6 +2454,13 @@ export async function runRecurringBill(
       originRef: rec.id,
       input: { ...(template as unknown as BillCreateInput), bill_date: runOn, due_date: due },
       onCreated: async (tx, bill) => {
+        if (needsTerms && !bill.due_date) {
+          await txRows(
+            tx,
+            `UPDATE vendor_bills SET due_date = $2 WHERE id = $1 AND company_id = $3`,
+            [bill.id, runOn, rec.company_id]
+          );
+        }
         const claimed = await txRows(
           tx,
           `UPDATE recurring_bills SET next_run_on = $2, last_bill_id = $4

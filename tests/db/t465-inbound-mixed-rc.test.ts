@@ -79,6 +79,41 @@ describe("T-465 inbound mixed S + AE e-invoice", () => {
     // Supplier payable: 800.00 + 25,000.00 + 40.00 VAT. No VAT is payable on the AE line.
     expect(Number(bill.total)).toBe(25840);
 
+    // Dr expense 25,800.00, Dr Input VAT 1,290.00 (40.00 charged + 1,250.00 self-assessed),
+    // Cr Output VAT 1,250.00, Cr A/P 25,840.00.
+    const legs = await h.sql<{ code: string; vat_type: string | null; d: string; c: string }>(
+      `SELECT a.code, a.vat_type, ROUND(jl.debit*100)::text AS d, ROUND(jl.credit*100)::text AS c
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+        WHERE je.company_id = $1 AND je.source = 'bill' AND je.source_id = $2
+          AND je.status = 'posted'`,
+      [t.company.id, billId]
+    );
+    const sum = (rows: typeof legs, side: "d" | "c") =>
+      rows.reduce((s, l) => s + Number(l[side]), 0);
+    expect(
+      sum(
+        legs.filter((l) => l.code === "2010"),
+        "c"
+      )
+    ).toBe(2584000);
+    expect(
+      sum(
+        legs.filter((l) => l.vat_type === "input"),
+        "d"
+      )
+    ).toBe(129000);
+    expect(
+      sum(
+        legs.filter((l) => l.vat_type === "output"),
+        "c"
+      )
+    ).toBe(125000);
+    const expense = legs.filter((l) => l.code !== "2010" && !l.vat_type);
+    expect(sum(expense, "d")).toBe(2580000);
+    expect(sum(legs, "d")).toBe(sum(legs, "c"));
+
     const { boxesFils: b } = await computeVat201({
       companyId: t.company.id,
       from: "2027-01-01",

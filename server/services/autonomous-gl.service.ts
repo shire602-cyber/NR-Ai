@@ -556,17 +556,33 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
     const wantExact = String(parsed.accountName || "")
       .toLowerCase()
       .trim();
-    const named = fullChart.find(
+    const namedControl = fullChart.find(
       (a) =>
-        a.id === parsed.accountId ||
-        (parsed.accountCode != null && String(a.code) === String(parsed.accountCode)) ||
-        (wantExact !== "" && a.name_en.toLowerCase() === wantExact)
+        controlIds.has(a.id) &&
+        (a.id === parsed.accountId ||
+          (parsed.accountCode != null && String(a.code) === String(parsed.accountCode)) ||
+          (wantExact !== "" && a.name_en.toLowerCase() === wantExact))
     );
-    if (named && controlIds.has(named.id)) {
+    // The fuzzy fallback below only sees the filtered chart; also run it over the full chart so a
+    // partial control-account name ("Inventory Contr") is dropped, not remapped to a neighbour.
+    const fuzzyWant = String(parsed.accountName || "")
+      .toLowerCase()
+      .trim();
+    const fuzzyControl =
+      fuzzyWant !== "" && !accounts.some((a) => a.name_en.toLowerCase() === fuzzyWant)
+        ? fullChart.find(
+            (a) =>
+              controlIds.has(a.id) &&
+              (a.name_en.toLowerCase().includes(fuzzyWant) ||
+                fuzzyWant.includes(a.name_en.toLowerCase()))
+          )
+        : undefined;
+    const controlHitAccount = namedControl ?? fuzzyControl;
+    if (controlHitAccount) {
       log.warn({ txnId: txn.id }, "AI named a control account; suggestion dropped");
       return {
         accountId: null,
-        accountName: parsed.accountName || named.name_en,
+        accountName: parsed.accountName || controlHitAccount.name_en,
         category: parsed.category || "expense",
         confidence: Math.max(0, Math.min(0.3, Number(parsed.confidence) || 0)),
         reason: parsed.reason || "AI categorization",
@@ -610,6 +626,9 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
     reason: parsed.reason || "AI categorization",
   };
 }
+
+// Stored as the English sentence; the route maps it to categorise.controlAccount for the client.
+const DEMOTED_REASON = categorisationReasonCopy("categorise.controlAccount").text;
 
 /**
  * Create draft journal entries for high-confidence items from the queue.
@@ -655,9 +674,9 @@ export async function autoPostHighConfidence(companyId: string): Promise<{
       (c.line_bank_gl_account_id && c.line_bank_gl_account_id === c.suggested_account_id)
     ) {
       await pool.query(
-        `UPDATE ai_gl_queue SET suggested_account_id = NULL, ai_confidence = 0.3
+        `UPDATE ai_gl_queue SET suggested_account_id = NULL, ai_confidence = 0.3, ai_reason = $3
           WHERE id = $1 AND company_id = $2 AND status = 'pending_review'`,
-        [c.id, companyId]
+        [c.id, companyId, DEMOTED_REASON]
       );
       continue;
     }
