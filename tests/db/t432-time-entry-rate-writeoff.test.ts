@@ -170,6 +170,101 @@ describe("T-432 time entry rate correction and write-off", () => {
     expect(cid).toBeTruthy();
   });
 
+  it("rate below 1 fil is a 400 and the entry is untouched", async () => {
+    const { owner, cid } = await setup("SubFils");
+    const id = await log(owner, cid, "2026-11-01", 30, 0);
+    const r = await owner.as.patch(`/api/firm/time-entries/${id}/rate`, { hourlyRate: 0.004 });
+    expect(r.status, r.text).toBe(400);
+    const [row] = await h.sql<{ hourly_rate: string }>(
+      `SELECT hourly_rate FROM firm_time_entries WHERE id = $1`,
+      [id]
+    );
+    expect(Number(row.hourly_rate)).toBe(0);
+  });
+
+  it("a non-billable entry cannot be written off and stays out of unbilledMinutes", async () => {
+    const { owner, cid } = await setup("NonBillable");
+    const t = await owner.as.post("/api/firm/time-entries", {
+      companyId: cid,
+      entryDate: "2026-11-01",
+      minutes: 50,
+      hourlyRate: 100,
+      billable: false,
+      description: "Internal",
+    });
+    expect(t.status, t.text).toBe(201);
+    await log(owner, cid, "2026-11-02", 60, 100);
+    const wo = await owner.as.post(`/api/firm/time-entries/${t.body.entry.id}/write-off`, {});
+    expect(wo.status, wo.text).toBe(409);
+    expect(wo.body.code).toBe("TIME_ENTRY_NOT_BILLABLE");
+    const [row] = await h.sql<{ status: string }>(
+      `SELECT status FROM firm_time_entries WHERE id = $1`,
+      [t.body.entry.id]
+    );
+    expect(row.status).toBe("logged");
+    expect(await wipOf(owner, cid)).toMatchObject({ unbilledMinutes: 60, wipValue: "100.00" });
+  });
+
+  it("a rated write-off stays in the realisation denominator", async () => {
+    const { owner, cid } = await setup("Realisation");
+    const a = await log(owner, cid, "2026-11-01", 60, 100);
+    await log(owner, cid, "2026-11-02", 60, 100);
+    const bill = await owner.as.post(`/api/firm/clients/${cid}/bill-wip`, {});
+    expect(bill.status, bill.text).toBe(201);
+    const c = await log(owner, cid, "2026-11-03", 60, 100);
+    const wo = await owner.as.post(`/api/firm/time-entries/${c}/write-off`, {});
+    expect(wo.status, wo.text).toBe(200);
+    expect(a).toBeTruthy();
+    expect(await wipOf(owner, cid)).toMatchObject({
+      writtenOffValue: "100.00",
+      realisationRate: 0.6667,
+    });
+  });
+
+  it("a preparer cannot write off, edits only their own entry's rate, and only on assigned clients", async () => {
+    const { owner, cid } = await setup("Preparer");
+    const prep = await h.createTenant({ name: "T432 Prep" });
+    await h.sql(`UPDATE users SET firm_role = 'preparer' WHERE id = $1`, [prep.user.id]);
+    const stranger = await h.createTenant({ name: "T432 Stranger" });
+    await h.sql(`UPDATE users SET firm_role = 'preparer' WHERE id = $1`, [stranger.user.id]);
+    const asg = await owner.as.post(`/api/firm/clients/${cid}/assign-staff`, {
+      staffUserId: prep.user.id,
+      action: "assign",
+    });
+    expect(asg.status, asg.text).toBe(200);
+
+    const colleague = await log(owner, cid, "2026-11-01", 30, 0);
+    const mine = await log(prep, cid, "2026-11-02", 30, 0);
+
+    const wo = await prep.as.post(`/api/firm/time-entries/${mine}/write-off`, {});
+    expect(wo.status, wo.text).toBe(403);
+    expect(wo.body.code).toBe("FIRM_PERMISSION_DENIED");
+
+    const own = await prep.as.patch(`/api/firm/time-entries/${mine}/rate`, { hourlyRate: 150 });
+    expect(own.status, own.text).toBe(200);
+    const other = await prep.as.patch(`/api/firm/time-entries/${colleague}/rate`, {
+      hourlyRate: 150,
+    });
+    expect(other.status, other.text).toBe(404);
+    expect(other.body.code).toBe("TIME_ENTRY_NOT_FOUND");
+
+    const out = await stranger.as.patch(`/api/firm/time-entries/${colleague}/rate`, {
+      hourlyRate: 150,
+    });
+    expect(out.status, out.text).toBe(404);
+
+    // A billing manager may correct a colleague's entry.
+    const byOwner = await owner.as.patch(`/api/firm/time-entries/${mine}/rate`, {
+      hourlyRate: 175,
+    });
+    expect(byOwner.status, byOwner.text).toBe(200);
+    const [row] = await h.sql<{ hourly_rate: string }>(
+      `SELECT hourly_rate FROM firm_time_entries WHERE id = $1`,
+      [colleague]
+    );
+    expect(Number(row.hourly_rate)).toBe(0);
+  });
+
   it("a role without firm.time.track gets 403", async () => {
     const { owner, cid } = await setup("Rbac");
     const id = await log(owner, cid, "2026-11-01", 30, 0);

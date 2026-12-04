@@ -1090,7 +1090,9 @@ export function registerFirmPracticeRoutes(app: Express): void {
   );
 
   // T-432: correct the rate of, or write off, an unbilled entry. Entries are loaded by id within
-  // the caller's firm and client access; a billed entry is a 409. Same permission as logging time.
+  // the caller's firm and client access; a billed entry is a 409. Rate edit: firm.time.track, and
+  // without firm.billing.manage only on the caller's own entry (checked in the service under the
+  // row lock). Write-off needs firm.billing.manage.
   router.patch(
     "/firm/time-entries/:entryId/rate",
     requireFirmPermission("firm.time.track"),
@@ -1098,7 +1100,11 @@ export function registerFirmPracticeRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const ctx = firmContextOf(res);
       const { hourlyRate } = parsedBody<z.output<typeof timeRateSchema>>(req);
-      const result = await updateTimeEntryRate(ctx, param(req, "entryId"), hourlyRate);
+      const { previousHourlyRate, ...result } = await updateTimeEntryRate(
+        ctx,
+        param(req, "entryId"),
+        hourlyRate
+      );
       await recordAudit({
         userId: ctx.userId,
         companyId: result.entry.companyId,
@@ -1106,7 +1112,7 @@ export function registerFirmPracticeRoutes(app: Express): void {
         entityType: "firm_time_entry",
         entityId: result.entry.id,
         req,
-        extra: { firmId: ctx.firmId, hourlyRate },
+        extra: { firmId: ctx.firmId, previousHourlyRate, hourlyRate },
       });
       res.json(result);
     })
@@ -1114,11 +1120,11 @@ export function registerFirmPracticeRoutes(app: Express): void {
 
   router.post(
     "/firm/time-entries/:entryId/write-off",
-    requireFirmPermission("firm.time.track"),
+    requireFirmPermission("firm.billing.manage"),
     strictBody(timeWriteOffSchema),
     asyncHandler(async (req: Request, res: Response) => {
       const ctx = firmContextOf(res);
-      const entry = await writeOffTimeEntry(ctx, param(req, "entryId"));
+      const { entry, writtenOffValueFils } = await writeOffTimeEntry(ctx, param(req, "entryId"));
       await recordAudit({
         userId: ctx.userId,
         companyId: entry.companyId,
@@ -1126,7 +1132,12 @@ export function registerFirmPracticeRoutes(app: Express): void {
         entityType: "firm_time_entry",
         entityId: entry.id,
         req,
-        extra: { firmId: ctx.firmId, minutes: entry.minutes },
+        extra: {
+          firmId: ctx.firmId,
+          minutes: entry.minutes,
+          hourlyRate: Number(entry.hourlyRate ?? 0),
+          writtenOffValueFils,
+        },
       });
       res.json({ entry });
     })

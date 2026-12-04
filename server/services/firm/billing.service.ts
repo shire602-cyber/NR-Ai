@@ -630,7 +630,8 @@ export async function wipReport(ctx: FirmContext, companyIds: string[]): Promise
       and(
         eq(firmTimeEntries.firmId, ctx.firmId),
         inArray(firmTimeEntries.companyId, companyIds),
-        eq(firmTimeEntries.billable, true)
+        // Written-off rows are no longer billable but stay in the realisation denominator.
+        or(eq(firmTimeEntries.billable, true), eq(firmTimeEntries.status, "written_off"))
       )
     );
   const byCompany = new Map<string, { name: string; rows: FirmTimeEntry[] }>();
@@ -652,7 +653,7 @@ export async function wipReport(ctx: FirmContext, companyIds: string[]): Promise
     out.push({
       companyId,
       companyName: name,
-      unbilledMinutes: logged.reduce((a, r) => a + r.minutes, 0),
+      unbilledMinutes: logged.filter((r) => r.billable).reduce((a, r) => a + r.minutes, 0),
       unratedMinutes: logged.filter(isUnratedTimeEntry).reduce((a, r) => a + r.minutes, 0),
       wipValue: fromFils(wip),
       billedMinutes: billed.reduce((a, r) => a + r.minutes, 0),
@@ -773,7 +774,8 @@ const EDITABLE_STATUS_ERRORS: Record<string, string> = {
 async function lockEditableTimeEntry(
   tx: typeof db,
   ctx: FirmContext,
-  entryId: string
+  entryId: string,
+  opts: { ownEntryOnlyWithoutBilling?: boolean } = {}
 ): Promise<FirmTimeEntry> {
   if (!isUuid(entryId)) throw new DomainError("TIME_ENTRY_NOT_FOUND", 404);
   const [entry] = await tx
@@ -785,6 +787,16 @@ async function lockEditableTimeEntry(
   if (!entry || !(await canAccessFirmClient(ctx, entry.companyId, tx))) {
     throw new DomainError("TIME_ENTRY_NOT_FOUND", 404);
   }
+  // Staff with only firm.time.track may correct their own entries; billing managers any entry
+  // they can reach. Checked under the row lock; a colleague's entry is a 404.
+  if (
+    opts.ownEntryOnlyWithoutBilling &&
+    !ctx.platformAdmin &&
+    !firmRoleHasPermission(ctx.role, "firm.billing.manage") &&
+    entry.userId !== ctx.userId
+  ) {
+    throw new DomainError("TIME_ENTRY_NOT_FOUND", 404);
+  }
   const blocked = EDITABLE_STATUS_ERRORS[entry.status];
   if (blocked) throw new DomainError(blocked, 409);
   return entry;
@@ -792,30 +804,41 @@ async function lockEditableTimeEntry(
 
 /** Correct the hourly rate of an unbilled entry; its value is recomputed from minutes x rate. */
 export async function updateTimeEntryRate(ctx: FirmContext, entryId: string, hourlyRate: number) {
+  const rateFils = toFils(hourlyRate);
+  if (!(rateFils > 0)) throw new DomainError("INVALID_HOURLY_RATE", 400);
   return db.transaction(async (tx: typeof db) => {
-    await lockEditableTimeEntry(tx, ctx, entryId);
+    const before = await lockEditableTimeEntry(tx, ctx, entryId, {
+      ownEntryOnlyWithoutBilling: true,
+    });
     const [row] = await tx
       .update(firmTimeEntries)
-      .set({ hourlyRate: Number(fromFils(toFils(hourlyRate))), updatedAt: new Date() })
+      .set({ hourlyRate: Number(fromFils(rateFils)), updatedAt: new Date() })
       .where(eq(firmTimeEntries.id, entryId))
       .returning();
-    return { entry: row, valueFils: billableTimeValueFils(row) };
+    return {
+      entry: row,
+      valueFils: billableTimeValueFils(row),
+      previousHourlyRate: Number(before.hourlyRate ?? 0),
+    };
   });
 }
 
 /**
- * Write off an unbilled entry. The row is kept for audit (minutes and rate untouched) but is no
- * longer billable, so it drops out of WIP, the unrated count and realisation.
+ * Write off an unbilled billable entry. The row is kept for audit (minutes and rate untouched) but
+ * is no longer billable, so it drops out of WIP and the unrated count. A rated write-off stays in
+ * the realisation denominator (writtenStd = minutes x rate of written-off rows), lowering
+ * realisation. A non-billable entry is never written off (409 TIME_ENTRY_NOT_BILLABLE).
  */
 export async function writeOffTimeEntry(ctx: FirmContext, entryId: string) {
   return db.transaction(async (tx: typeof db) => {
-    await lockEditableTimeEntry(tx, ctx, entryId);
+    const entry = await lockEditableTimeEntry(tx, ctx, entryId);
+    if (!entry.billable) throw new DomainError("TIME_ENTRY_NOT_BILLABLE", 409);
     const [row] = await tx
       .update(firmTimeEntries)
       .set({ status: "written_off", billable: false, updatedAt: new Date() })
       .where(eq(firmTimeEntries.id, entryId))
       .returning();
-    return row;
+    return { entry: row, writtenOffValueFils: entryValueFils(entry.minutes, entry.hourlyRate) };
   });
 }
 
