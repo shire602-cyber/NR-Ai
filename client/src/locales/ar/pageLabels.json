@@ -64,6 +64,7 @@
   "pageLabels.accountMapping": "ربط الحسابات",
   "pageLabels.accountName": "اسم الحساب",
   "pageLabels.accountNotFound": "الحساب غير موجود",
+  "pageLabels.ledgerTruncated": "يتم عرض أول 50,000 سطر فقط؛ صدّر فترة أقصر للحصول على القائمة كاملاً",
   "pageLabels.accrualBasis": "أساس الاستحقاق",
   "pageLabels.accumDep": "مجمع الإهلاك",
   "pageLabels.accumDepreciation": "مجمع الإهلاك",

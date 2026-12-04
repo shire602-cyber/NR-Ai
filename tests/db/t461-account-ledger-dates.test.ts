@@ -159,4 +159,80 @@ describe("T-461: account ledger on UAE dates with SQL totals", () => {
     const foreign = await other.as.get(ledgerUrl(bank.id));
     expect(foreign.status).toBe(404);
   });
+
+  it("[T-461] search escapes % and _, totals and running balance follow the search, limit is clamped", async () => {
+    const t = await h.createTenant();
+    const bank = await accountByCode(t, "1020");
+    const post = (date: string, description: string, debit: number) =>
+      postJournalEntry(t, {
+        date,
+        description,
+        lines: [
+          { code: "1020", debit },
+          { code: "4020", credit: debit },
+        ],
+      });
+    const a = await post("2026-05-01", "Promo 50% off", 10);
+    await post("2026-05-02", "Promo 50 off", 20);
+    const c = await post("2026-05-03", "ref_x", 30);
+    await post("2026-05-04", "refXx", 40);
+
+    const all = await t.as.get(ledgerUrl(bank.id));
+    expect(all.body.totalCount).toBe(4);
+
+    // "50%" matches the literal percent sign only, not "50 off" and not every row.
+    const pct = await t.as.get(ledgerUrl(bank.id, `?search=${encodeURIComponent("50%")}`));
+    expect(pct.status, pct.text).toBe(200);
+    expect((pct.body.entries as Row[]).map((r) => r.journalEntryId)).toEqual([a.id]);
+    expect(pct.body.totalCount).toBe(1);
+    expect(pct.body.totalDebit).toBe(10);
+    expect(pct.body.totalCredit).toBe(0);
+    expect(pct.body.closingBalance).toBe(10);
+    expect((pct.body.entries as Row[])[0].runningBalance).toBe(10);
+
+    // "_" is a literal underscore: it matches "ref_x" and not "refXx".
+    const us = await t.as.get(ledgerUrl(bank.id, `?search=${encodeURIComponent("_")}`));
+    expect((us.body.entries as Row[]).map((r) => r.journalEntryId)).toEqual([c.id]);
+    expect(us.body.totalDebit).toBe(30);
+    expect(us.body.closingBalance).toBe(30);
+
+    // The running balance under a search accumulates over the matching rows only.
+    const promo = await t.as.get(ledgerUrl(bank.id, "?search=Promo"));
+    expect((promo.body.entries as Row[]).map((r) => r.runningBalance)).toEqual([10, 30]);
+    expect(promo.body.closingBalance).toBe(30);
+
+    // limit is clamped to 1..max: 0 is one row, a missing or junk limit is the default page.
+    const zero = await t.as.get(ledgerUrl(bank.id, "?limit=0"));
+    expect(zero.body.entries).toHaveLength(1);
+    const huge = await t.as.get(ledgerUrl(bank.id, "?limit=999999999"));
+    expect(huge.status, huge.text).toBe(200);
+    expect(huge.body.entries).toHaveLength(4);
+    const none = await t.as.get(ledgerUrl(bank.id, "?limit=abc"));
+    expect(none.body.entries).toHaveLength(4);
+  });
+
+  it("[T-461] allEntries is cut at the cap, flagged truncated, and totals still cover every row", async () => {
+    const t = await h.createTenant();
+    const bank = await accountByCode(t, "1020");
+    for (const [i, day] of ["01", "02", "03"].entries()) {
+      await postJournalEntry(t, {
+        date: `2026-06-${day}`,
+        lines: [
+          { code: "1020", debit: 10 * (i + 1) },
+          { code: "4020", credit: 10 * (i + 1) },
+        ],
+      });
+    }
+    const { accountLedger } = await import("../../server/reporting/account-ledger");
+
+    const cut = await accountLedger(t.company.id, bank.id, { allEntriesCap: 2 });
+    expect(cut.truncated).toBe(true);
+    expect(cut.allEntries).toHaveLength(2);
+    expect(cut.totalCount).toBe(3);
+    expect(cut.closingBalance).toBe(60);
+
+    const exact = await accountLedger(t.company.id, bank.id, { allEntriesCap: 3 });
+    expect(exact.truncated).toBe(false);
+    expect(exact.allEntries).toHaveLength(3);
+  });
 });

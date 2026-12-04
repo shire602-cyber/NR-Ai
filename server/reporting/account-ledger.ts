@@ -29,6 +29,8 @@ import type { IsoDate } from "./dates";
 export const ACCOUNT_LEDGER_ALL_ENTRIES_CAP = 50_000;
 /** Largest page the route accepts. */
 export const ACCOUNT_LEDGER_MAX_LIMIT = 1000;
+/** Page size when the caller sends none (or an invalid one). */
+export const ACCOUNT_LEDGER_DEFAULT_LIMIT = 50;
 
 export interface AccountLedgerOptions {
   /** Inclusive UAE date; null = from inception. */
@@ -36,11 +38,13 @@ export interface AccountLedgerOptions {
   /** Inclusive UAE date; null = no upper bound. */
   to?: IsoDate | null;
   search?: string | null;
-  /** Page size; omitted = every row up to the all-entries cap. */
+  /** Page size, clamped to 1..ACCOUNT_LEDGER_MAX_LIMIT; omitted or invalid = the default (50). */
   limit?: number | null;
   offset?: number | null;
   /** Default true (see the file header). */
   includeClosing?: boolean;
+  /** Test seam: lowers the `allEntries` cap (default ACCOUNT_LEDGER_ALL_ENTRIES_CAP). */
+  allEntriesCap?: number;
 }
 
 export interface AccountLedgerEntry {
@@ -118,7 +122,7 @@ function rowsSql(withPaging: boolean): string {
          SELECT ${ROW_COLUMNS},
                 $7::bigint + SUM($8::int * (COALESCE(ROUND(jl.debit * 100), 0)::bigint
                                             - COALESCE(ROUND(jl.credit * 100), 0)::bigint))
-                  OVER (ORDER BY ${ENTRY_LOCAL_DATE_SQL}, je.date, jl.id
+                  OVER (ORDER BY ${ENTRY_LOCAL_DATE_SQL}, je.date, je.entry_number, jl.id
                         ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS rb
            FROM journal_lines jl
            JOIN journal_entries je ON je.id = jl.entry_id
@@ -126,7 +130,7 @@ function rowsSql(withPaging: boolean): string {
             AND ${IN_RANGE_SQL}
             AND ${SEARCH_SQL}
        ) x
-      ORDER BY x.sort_local, x.sort_ts, x.line_id
+      ORDER BY x.sort_local, x.sort_ts, x.entry_number, x.line_id
       ${withPaging ? "LIMIT $9 OFFSET $10" : "LIMIT $9"}`;
 }
 
@@ -172,11 +176,17 @@ export async function accountLedger(
   const to = opts.to ?? null;
   const includeClosing = opts.includeClosing !== false;
   const search = opts.search && opts.search.length > 0 ? likePattern(opts.search) : null;
-  const pageLimit = boundedInt(
-    opts.limit,
+  const allCap = boundedInt(
+    opts.allEntriesCap,
     1,
     ACCOUNT_LEDGER_ALL_ENTRIES_CAP,
     ACCOUNT_LEDGER_ALL_ENTRIES_CAP
+  );
+  const pageLimit = boundedInt(
+    opts.limit,
+    1,
+    ACCOUNT_LEDGER_MAX_LIMIT,
+    ACCOUNT_LEDGER_DEFAULT_LIMIT
   );
   const offset = boundedInt(opts.offset, 0, Number.MAX_SAFE_INTEGER, 0);
 
@@ -226,12 +236,7 @@ export async function accountLedger(
     return rows.map(toEntry);
   };
   const allRead = async () => {
-    const { rows } = await q.query(rowsSql(false), [
-      ...base,
-      opening,
-      sign,
-      ACCOUNT_LEDGER_ALL_ENTRIES_CAP + 1,
-    ]);
+    const { rows } = await q.query(rowsSql(false), [...base, opening, sign, allCap + 1]);
     return rows.map(toEntry);
   };
   const [entries, allPlusOne] = await runReportReads<[AccountLedgerEntry[], AccountLedgerEntry[]]>(
@@ -240,11 +245,11 @@ export async function accountLedger(
     allRead
   );
 
-  const truncated = allPlusOne.length > ACCOUNT_LEDGER_ALL_ENTRIES_CAP;
+  const truncated = allPlusOne.length > allCap;
   const net = sign * (totals.debit - totals.credit);
   return {
     entries,
-    allEntries: truncated ? allPlusOne.slice(0, ACCOUNT_LEDGER_ALL_ENTRIES_CAP) : allPlusOne,
+    allEntries: truncated ? allPlusOne.slice(0, allCap) : allPlusOne,
     truncated,
     openingBalance: aed(opening),
     totalDebit: aed(totals.debit),

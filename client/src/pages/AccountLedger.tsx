@@ -97,6 +97,8 @@ interface LedgerResponse {
   totalCredit: number;
   closingBalance: number;
   totalCount: number;
+  /** True when allEntries was cut at the server's cap (the totals still cover every line). */
+  truncated?: boolean;
 }
 
 export default function AccountLedger() {
@@ -283,6 +285,7 @@ export default function AccountLedger() {
       [`Total Debit: ${ledger.totalDebit.toFixed(2)}`],
       [`Total Credit: ${ledger.totalCredit.toFixed(2)}`],
       [`Closing Balance: ${ledger.closingBalance.toFixed(2)}`],
+      ...(ledger.truncated ? [[`"${t["pageLabels.ledgerTruncated"].replace(/"/g, '""')}"`]] : []),
     ]
       .map((row) => row.join(","))
       .join("\n");
@@ -369,6 +372,10 @@ export default function AccountLedger() {
       doc.text(`Total Debit: AED ${ledger.totalDebit.toFixed(2)}`, 14, yPos);
       doc.text(`Total Credit: AED ${ledger.totalCredit.toFixed(2)}`, 90, yPos);
       doc.text(`Closing Balance: AED ${ledger.closingBalance.toFixed(2)}`, 14, yPos + 6);
+      if (ledger.truncated) {
+        doc.setFont("helvetica", "normal");
+        doc.text(translateNow("pageLabels.ledgerTruncated"), 14, yPos + 12);
+      }
 
       doc.save(
         `ledger_${ledger.account.nameEn.replace(/\s+/g, "_")}_${format(new Date(), "yyyyMMdd")}.pdf`
@@ -520,6 +527,12 @@ export default function AccountLedger() {
       {refreshPaused ? (
         <Alert tone="warning" data-testid="warning-ledger-paused">
           {t["accountLedger.pausedRefresh"]}
+        </Alert>
+      ) : null}
+
+      {ledger?.truncated ? (
+        <Alert tone="warning" data-testid="warning-ledger-truncated">
+          {t["pageLabels.ledgerTruncated"]}
         </Alert>
       ) : null}
 
