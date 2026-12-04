@@ -378,9 +378,11 @@ describe("T-488 period-close routes are gated centrally", () => {
       const denied = await employee.as.put(`/api/companies/${owner.company.id}/${path}`, {});
       expect(denied.status, path).toBe(403);
       expect(denied.body.code, path).toBe("PERMISSION_DENIED");
-      // Only the central policy deny carries details.permission; a handler-level
-      // assertCompanyPermission would not, so this proves the central rule fired.
+      // The handler-level assertCompanyPermission also sets details.permission, but only the
+      // central policy deny adds a details.permissions array, so that proves the central rule fired.
       expect(denied.body.details?.permission, path).toBe("settings.company");
+      expect(Array.isArray(denied.body.details?.permissions), path).toBe(true);
+      expect(denied.body.details?.permissions, path).toContain("settings.company");
     }
   });
 
