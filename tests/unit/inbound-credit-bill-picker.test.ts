@@ -76,12 +76,12 @@ async function setup(code: string) {
       ],
       nextCursor: null,
     },
-    // The bills API matches the name by substring; the card keeps this supplier's posted bills only.
-    [`/api/companies/${COMPANY_ID}/bills?vendor=Gold%20Vendor`]: [
+    // T-496: the card asks by the credit note's supplier TRN (the server matches the resolved TRN,
+    // so a bill with no vendor id or its own TRN still comes back); it keeps posted bills only.
+    [`/api/companies/${COMPANY_ID}/bills?vendor_trn=100123456700003`]: [
       bill({ id: "b1", vendor_trn: "100123456700003" }),
-      bill({ id: "b2", vendor_name: "Gold Vendor Holdings", bill_number: "B-2" }),
+      bill({ id: "b2", vendor_name: "Registry Name", bill_number: "B-2", vendor_trn: null }),
       bill({ id: "b3", bill_number: "B-3", status: "draft" }),
-      bill({ id: "b4", bill_number: "B-4", vendor_trn: "100999999900003" }),
     ],
   });
   const posts: unknown[] = [];
@@ -114,8 +114,8 @@ const optionTexts = () => [...document.querySelectorAll("option")].map((o) => o.
 describe("T-481 inbound credit note bill picker", () => {
   it("offers only this supplier's posted bills after AE_NEEDS_RC_BILL and sends bill_id", async () => {
     const posts = await setup("INBOUND_CREDIT_AE_NEEDS_RC_BILL");
-    await flushUntil(() => document.querySelectorAll("option").length === 2);
-    // Only b1 (TRN match): vendor, date, number and total are shown; no stand-alone option for AE.
+    await flushUntil(() => document.querySelectorAll("option").length === 3);
+    // Posted TRN matches only (b1, b2; draft b3 dropped); no stand-alone option for AE.
     expect(optionTexts()[1]).toBe("Gold Vendor · 2027-01-10 · B-1 · 5000.00 AED");
     await act(async () => setValue(byTestId("inbound-credit-bill-select"), "b1"));
     await click(byTestId("inbound-credit-bill-confirm"));
@@ -126,11 +126,20 @@ describe("T-481 inbound credit note bill picker", () => {
 
   it("opens for NON_RC_AGAINST_RC_BILL and can record the note without a bill (bill_id null)", async () => {
     const posts = await setup("INBOUND_CREDIT_NON_RC_AGAINST_RC_BILL");
-    await flushUntil(() => document.querySelectorAll("option").length === 3);
-    expect(optionTexts()[2]).toBe("No bill: record as a stand-alone credit");
+    await flushUntil(() => document.querySelectorAll("option").length === 4);
+    expect(optionTexts()[3]).toBe("No bill: record as a stand-alone credit");
     await act(async () => setValue(byTestId("inbound-credit-bill-select"), "__none__"));
     await click(byTestId("inbound-credit-bill-confirm"));
     await flushUntil(() => posts.length === 2);
     expect(posts[1]).toEqual({ bill_id: null });
+  });
+
+  it("shows the VAT review hint once the stand-alone option is chosen", async () => {
+    await setup("INBOUND_CREDIT_NON_RC_AGAINST_RC_BILL");
+    await flushUntil(() => document.querySelectorAll("option").length === 4);
+    expect(byTestId("inbound-credit-standalone-hint")).toBeNull();
+    await act(async () => setValue(byTestId("inbound-credit-bill-select"), "__none__"));
+    await flushUntil(() => byTestId("inbound-credit-standalone-hint") !== null);
+    expect(byTestId("inbound-credit-standalone-hint")?.textContent).toMatch(/VAT/);
   });
 });

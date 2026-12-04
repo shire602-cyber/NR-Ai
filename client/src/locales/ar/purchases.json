@@ -15,6 +15,7 @@
   "purchases.linkBillConfirm": "تسجيله مقابل هذه الفاتورة",
   "purchases.linkBillCancel": "إلغاء",
   "purchases.linkBillStandalone": "بلا فاتورة: تسجيله كرصيد دائن مستقل",
+  "purchases.linkBillStandaloneHint": "راجع ضريبة القيمة المضافة في الفاتورة المرتبطة قبل التسجيل كرصيد دائن مستقل، فلن يُصحَّح فيها شيء تلقائيًا.",
   "purchases.vendorCreditRecordedAgainst": "تم تسجيل رصيد المورد مقابل الفاتورة {number}",
   "purchases.reimburseViaPayroll": "التعويض في مسير الرواتب القادم",
   "purchases.removeFromPayroll": "إزالة من تعويض مسير الرواتب",
