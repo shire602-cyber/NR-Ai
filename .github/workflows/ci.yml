@@ -106,8 +106,8 @@ jobs:
     runs-on: ubuntu-24.04
     # Measured (successful runs 46399960867, 46383853471, 46357821469): 17.4, 17.0, 17.0 min,
     # of which `npm run test:db` is ~15 min. Runs hit the old 25 min cap on slower runners
-    # (46468497474 was cancelled at 25:18), so 40 gives headroom over the slowest observed run.
-    timeout-minutes: 40
+    # (46468497474 was cancelled at 25:18), so 40 gave headroom over the slowest observed run; the P04/P05/P06 pilot rehearsals took it to 27 min, so 45.
+    timeout-minutes: 45
 
     services:
       postgres:
