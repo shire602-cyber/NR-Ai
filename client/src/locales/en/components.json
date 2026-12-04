@@ -875,6 +875,7 @@
   "components.srv.anomaly.trnMalformedInvoice": "Invoice #{number} for {customer} has a malformed customer TRN \"{trn}\" (a UAE TRN is 15 digits).",
   "components.srv.anomaly.baselineSpike": "{account} this month (AED {amount}) is {z} standard deviations above its trailing {months}-month average (months with activity) (AED {mean}).",
   "components.srv.categorise.matchedRule": "Matched rule: {pattern} (applied {applied} times, {accepted} accepted)",
+  "components.srv.categorise.controlAccount": "Suggested account is a control account; review manually",
   "components.srv.categorise.operator.notConfigured": "OpenAI not configured — manual categorization required",
   "components.srv.categorise.operator.error": "AI classification failed. It will be retried on the next scan.",
   "components.srv.categorise.operator.errorLegacy": "AI classification error: {error}",

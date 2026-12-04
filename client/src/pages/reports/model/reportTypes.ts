@@ -23,6 +23,8 @@ export interface ProfitLossReport extends PlSectionsPayload {
   totalRevenue: number;
   totalExpenses: number;
   netProfit: number;
+  /** Report (base) currency the server sent the figures in. */
+  reportCurrency?: string;
 }
 
 export interface CostCenterProfitabilityRow {

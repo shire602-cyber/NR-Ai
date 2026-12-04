@@ -64,6 +64,7 @@
   "pageLabels.accountMapping": "Account mapping",
   "pageLabels.accountName": "Account name",
   "pageLabels.accountNotFound": "Account not found",
+  "pageLabels.ledgerTruncated": "Showing the first 50,000 lines; export a shorter period for the full listing",
   "pageLabels.accrualBasis": "Accrual basis",
   "pageLabels.accumDep": "Accum. dep.",
   "pageLabels.accumDepreciation": "Accum. depreciation",
