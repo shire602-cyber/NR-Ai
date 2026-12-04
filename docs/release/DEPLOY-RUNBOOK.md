@@ -591,6 +591,12 @@ SMOKE_BASE_URL=https://<host> SMOKE_EMAIL=<smoke user> SMOKE_PASSWORD=<password>
   SMOKE_EXPECTED_COMMIT=<short-sha> npm run smoke:prod:routes
 ```
 
+Pilot candidate check (optional, writes a few synthetic rows into a pilot test company, never a
+customer's): `BASE_URL=https://<host> PROBE_COMPANY_ID=<id> PROBE_OWNER_EMAIL=... node scripts/pilot/probe-p04-p06.mjs`
+(plus the `PROBE_*` account variables listed in its header; credentials are never printed). It
+covers reconciliation roles, duplicate receipts, disabled intake routes and firm-staff access
+(rehearsed in CI by `tests/db/pilot-p04-p06-rehearsal.test.ts`).
+
 Ongoing monitoring: [UPTIME-WATCHDOG.md](UPTIME-WATCHDOG.md) (5-minute GitHub Actions check that opens a `PRODUCTION DOWN` issue).
 
 The route crawl is read-only and creates no accounting records. Then re-run the section 2b queries on
