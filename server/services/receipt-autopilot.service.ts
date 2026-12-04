@@ -19,6 +19,7 @@ import { journalLine, journalMemo } from "@shared/journal-memo";
 import type OpenAI from "openai";
 import { createOpenAI } from "./ai/openai-client";
 import { createMeteredOpenAI } from "./ai/usage-meter";
+import { loadCompanyRedactNames } from "./ai/redact-names";
 import { rememberVendorAccount } from "./vendor-memory.service";
 import { storage } from "../storage";
 import { pool } from "../db";
@@ -114,7 +115,11 @@ function getOpenAI(companyId?: string | null): OpenAI | null {
   }
   if (!_openai) return null;
   // Every classification call is quota-checked and recorded in ai_usage_events (R05-26).
-  return createMeteredOpenAI(_openai, { companyId, task: "categorize" }) as unknown as OpenAI;
+  return createMeteredOpenAI(_openai, {
+    companyId,
+    task: "categorize",
+    resolveRedactNames: loadCompanyRedactNames,
+  }) as unknown as OpenAI;
 }
 
 // Test-only seam — lets unit tests inject a fake OpenAI client without

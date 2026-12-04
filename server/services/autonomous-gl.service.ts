@@ -6,6 +6,7 @@ import { storage } from "../storage";
 import { getEnv } from "../config/env";
 import { resolveModel } from "./ai/model-router";
 import { createMeteredOpenAI } from "./ai/usage-meter";
+import { loadCompanyRedactNames } from "./ai/redact-names";
 import { DATA_BLOCK_INSTRUCTION, wrapUserData } from "./ai/data-blocks";
 import { createLogger } from "../config/logger";
 import { assertPeriodNotLocked } from "./period-lock.service";
@@ -136,6 +137,7 @@ function createOpenAIClient(companyId: string): OpenAI | null {
   return createMeteredOpenAI(createOpenAI(apiKey), {
     companyId,
     task: "categorize",
+    resolveRedactNames: loadCompanyRedactNames,
   }) as unknown as OpenAI;
 }
 
@@ -335,6 +337,9 @@ export async function scanAndClassifyTransactions(
     } catch (err: unknown) {
       // Over the monthly AI cap: stop the scan and surface 429 instead of queueing every row blank.
       if (errorCode(err) === "AI_QUOTA_EXCEEDED") throw err;
+      // T-418: privacy masking is down, so no model call can be made for any line: stop the scan
+      // (every row keeps its state and is tried again next scan) instead of burning attempts.
+      if (errorCode(err) === "AI_REDACTION_UNAVAILABLE") throw err;
       log.error({ err, txnId: txn.id }, "Failed to classify transaction with OpenAI");
 
       // A row that already failed counts this attempt and gets the fixed reason, guarded like the
