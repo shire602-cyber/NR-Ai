@@ -335,7 +335,7 @@ export default function Subscription() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const canManageBilling = can("billing.manage");
-  const hasStripeSubscription = Boolean(subscription?.stripeSubscriptionId);
+  const hasStripeSubscription = Boolean(subscription?.hasStripeSubscription);
   /** The paid plan the company is on (null during the trial and after it). */
   const activePlanId = planState === "active" ? (entitlement?.planId ?? null) : null;
   const paidPlan: PaidPlanId | null = isPaidPlanId(activePlanId) ? activePlanId : null;
@@ -593,7 +593,7 @@ export default function Subscription() {
                   </span>
                 </div>
               ) : null}
-              {paidPlan && subscription?.currentPeriodEnd && subscription.stripeCustomerId ? (
+              {paidPlan && subscription?.currentPeriodEnd && subscription.hasStripeCustomer ? (
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">
                     <T k="pageLabels.currentPeriodEnds" />
@@ -621,7 +621,7 @@ export default function Subscription() {
                 />
               ) : null}
               <p className="text-muted-foreground">{t["pages.subscriptionUnlimitedUsersNote"]}</p>
-              {subscription?.stripeCustomerId ? (
+              {subscription?.hasStripeCustomer ? (
                 <Button
                   variant="outline"
                   className="mt-2 w-full"

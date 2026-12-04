@@ -43,8 +43,10 @@ interface SubscriptionData {
     status: string;
     billingCycle: string;
     currentPeriodEnd: string;
-    stripeCustomerId: string | null;
-    stripeSubscriptionId: string | null;
+    cancelAtPeriodEnd?: boolean;
+    stripeCheckoutCompleted?: boolean;
+    hasStripeCustomer: boolean;
+    hasStripeSubscription: boolean;
     invoicesCreatedThisMonth: number;
     receiptsCreatedThisMonth: number;
     aiCreditsUsedThisMonth: number;
