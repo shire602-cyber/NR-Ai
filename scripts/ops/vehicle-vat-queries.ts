@@ -154,7 +154,7 @@ export async function auditBills(
     [companyId, billIds]
   );
   const accountsOf = (billId: string) => {
-    const seen = new Map<string, { id: string; code: string; name_en: string }>();
+    const seen = new Map<string, { account_id: string; code: string; name_en: string }>();
     for (const l of [...journalAccts, ...lineAccts, ...defaultAccts])
       if (String(l.bill_id) === String(billId)) seen.set(String(l.account_id), l);
     return [...seen.values()];
@@ -165,7 +165,7 @@ export async function auditBills(
     const comps = accountsOf(b.id).map(
       (l): ComponentText => ({
         category: b.category,
-        accountId: l.id,
+        accountId: l.account_id,
         accountCode: l.code,
         accountName: l.name_en,
       })

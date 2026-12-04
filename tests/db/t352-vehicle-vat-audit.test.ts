@@ -190,6 +190,9 @@ describe("T-352 vehicle VAT audit queries", () => {
 
     const byId = (id: string) => out.bills.find((r) => r.documentId === id)!;
     expect(byId(vehicleBill).accounts.map((a) => a.code)).toEqual(["1250"]);
+    expect(byId(vehicleBill).accounts.map((a) => a.id)).toEqual([motor.id]);
+    expect(byId(stockedBill).accounts.map((a) => a.id)).toEqual([motor.id]);
+    expect(out.receipts[0].accounts.map((a) => a.id)).toEqual([motor.id]);
     expect(byId(vehicleBill).matchedByCategory).toBe(false);
     expect(Number(byId(vehicleBill).vatBlocked)).toBe(50);
     expect(byId(vehicleBill).inFiledVatReturn).toBe(false);
@@ -209,5 +212,31 @@ describe("T-352 vehicle VAT audit queries", () => {
     const out2 = await auditCompany(q, t2.company.id);
     expect(out2.bills.map((r) => r.documentId)).toEqual([otherBill]);
     expect(out2.bills.map((r) => r.documentId)).not.toContain(vehicleBill);
+  });
+
+  it("does not list a bill whose account is governed by a company rule on the account id", async () => {
+    const t = await h.createTenant();
+    const motor = await accountByCode(t, "1250");
+    const ruled = await makeBill(t, "B-RULED", { journalAccountId: motor.id });
+    // Same account, no rule: the control bill is wrongly blocked and must still be listed.
+    const t2 = await h.createTenant();
+    const control = await makeBill(t2, "B-CTRL", {
+      journalAccountId: (await accountByCode(t2, "1250")).id,
+    });
+    await h.sql(
+      `INSERT INTO vat_recovery_rules (company_id, match_type, match_value, recoverable_percent, label)
+       VALUES ($1, 'account_id', $2, 0, 'Company rule: motor vehicle blocked')`,
+      [t.company.id, motor.id]
+    );
+
+    const out = await auditCompany(q, t.company.id);
+    const ids = out.bills.map((r) => r.documentId);
+    expect(ids).not.toContain(ruled);
+    // Governed by an explicit company rule, so it is explained, not unclassifiable.
+    expect(out.unclassifiable.map((r) => r.documentId)).not.toContain(ruled);
+
+    const out2 = await auditCompany(q, t2.company.id);
+    expect(out2.bills.map((r) => r.documentId)).toEqual([control]);
+    expect(out2.bills[0].accounts.map((a) => a.id)).toEqual([(await accountByCode(t2, "1250")).id]);
   });
 });
