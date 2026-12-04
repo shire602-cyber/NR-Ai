@@ -172,12 +172,34 @@ describe("T-470 vendor debit notes in a VAT group", () => {
       MEMBER_TRN
     );
     const grouped = await compute(t, true);
+    expect(grouped.counts.bills).toBe(0);
     expect(grouped.counts.vendorDebitNotes).toBe(0);
+    // The bill and its note take the same supplier TRN, so both go: Box 9 is 0, not 5,000.
+    expect(grouped.boxesFils.box9ExpensesVat).toBe(0);
     expect(grouped.excluded.intraGroup).toEqual(
       expect.arrayContaining([
+        expect.objectContaining({ sourceType: "bill", sourceId: billId }),
         expect.objectContaining({ sourceType: "vendor_debit_note", sourceId: noteId }),
       ])
     );
+  });
+
+  it("a bill with a blank vendor_trn and no note: the group return excludes it, the plain one keeps it", async () => {
+    const t = await setup();
+    const vendorId = await vendor(t, "Member Co", MEMBER_TRN);
+    const billId = await bill(t, "Member Co", OUTSIDER_TRN, vendorId);
+    await h.sql(`UPDATE vendor_bills SET vendor_trn = '' WHERE id = $1`, [billId]);
+
+    const alone = await compute(t, false);
+    expect(alone.boxesFils.box9ExpensesVat).toBe(5000);
+    expect(alone.contributions.find((c) => c.sourceId === billId)?.counterpartyTrn).toBe(
+      MEMBER_TRN
+    );
+    const grouped = await compute(t, true);
+    expect(grouped.boxesFils.box9ExpensesVat).toBe(0);
+    expect(grouped.excluded.intraGroup).toEqual([
+      expect.objectContaining({ sourceType: "bill", sourceId: billId }),
+    ]);
   });
 
   it("a standalone debit note takes the vendor's TRN, and is eliminated for a group member", async () => {
