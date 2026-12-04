@@ -122,3 +122,50 @@ it("T-431 value-ops nraMonthlyFee, unpriced flag and projected revenue tie to to
   expect(unpriced).toBeGreaterThanOrEqual(2); // the unknown-cycle client and the no-engagement client
   expect(profit.count).toBeGreaterThanOrEqual(unpriced);
 });
+
+it("T-442 one MRR population: linked customer org counts in both, deleted counts in neither, other firm's engagement excluded", async () => {
+  const owner = await h.createTenant({ name: "MrrFirm442", firmRole: "firm_owner" });
+  const { resolveFirmContext } = await import("../../server/services/firm/scope");
+  const firmId = (await resolveFirmContext({ id: owner.user.id }))!.firmId;
+
+  const beforeRev = await owner.as.get("/api/firm/analytics/revenue");
+  const beforeVo = await owner.as.get("/api/firm/value-ops");
+  expect(beforeRev.status, beforeRev.text).toBe(200);
+  expect(beforeVo.status, beforeVo.text).toBe(200);
+
+  // A plain client: 1000 monthly.
+  const plain = await clientId(owner, "T442 Plain");
+  await engage(plain, firmId, 1000, "monthly");
+
+  // A linked customer-type organisation (client-link accepted) with an active 600 monthly fee.
+  const cust = await h.createTenant({ name: "T442CustomerOrg" });
+  await h.sql(`UPDATE companies SET company_type = 'customer' WHERE id = $1`, [cust.company.id]);
+  await h.sql(
+    `INSERT INTO firm_client_links (firm_id, company_id, status, accepted_at) VALUES ($1, $2, 'active', now())`,
+    [firmId, cust.company.id]
+  );
+  await engage(cust.company.id, firmId, 600, "monthly");
+
+  // A deleted company with an active engagement counts nowhere.
+  const gone = await clientId(owner, "T442 Deleted");
+  await engage(gone, firmId, 4000, "monthly");
+  await h.sql(`UPDATE companies SET deleted_at = now() WHERE id = $1`, [gone]);
+
+  // A second firm also has an active engagement on the shared plain client: excluded.
+  const [secondFirm] = await h.sql(
+    `INSERT INTO firms (name, slug, status, is_nr) VALUES ($1, $2, 'active', false) RETURNING id`,
+    ["T442 Second Firm LLC", "t442-second-firm"]
+  );
+  await engage(plain, secondFirm.id as string, 9000, "monthly");
+
+  const rev = await owner.as.get("/api/firm/analytics/revenue");
+  const vo = await owner.as.get("/api/firm/value-ops");
+  expect(rev.status, rev.text).toBe(200);
+  expect(vo.status, vo.text).toBe(200);
+
+  expect(rev.body.totalMRR - beforeRev.body.totalMRR).toBeCloseTo(1600, 2);
+  expect(
+    vo.body.summary.projectedNraMonthlyRevenue - beforeVo.body.summary.projectedNraMonthlyRevenue
+  ).toBeCloseTo(1600, 2);
+  expect(vo.body.summary.projectedNraMonthlyRevenue).toBe(rev.body.totalMRR);
+});

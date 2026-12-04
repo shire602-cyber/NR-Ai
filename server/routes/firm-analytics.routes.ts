@@ -21,6 +21,7 @@ import {
   type FirmContext,
 } from "../services/firm/scope";
 import { normaliseMrr } from "../services/firm/mrr";
+import { loadFirmMrrEngagements } from "../services/firm/mrr-population";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
@@ -30,7 +31,6 @@ import {
   users,
   invoices,
   vatReturns,
-  engagements,
   serviceInvoices,
   firmStaffAssignments,
   firmLeads,
@@ -174,11 +174,7 @@ export function registerFirmAnalyticsRoutes(app: Express): void {
 
       // Total MRR: active engagement fees normalised to a month by billing cycle (T-394; see
       // services/firm/mrr.ts for the definition and rounding).
-      const mrrRows = await db
-        .select({ fee: engagements.monthlyFee, billingCycle: engagements.billingCycle })
-        .from(engagements)
-        .innerJoin(companies, eq(companies.id, engagements.companyId))
-        .where(and(eq(engagements.status, "active"), whereClause));
+      const mrrRows = await loadFirmMrrEngagements(ctx.firmId, accessibleIds);
       const totalMrr = normaliseMrr(mrrRows);
 
       // Revenue by client (top 10)
