@@ -134,11 +134,14 @@ const LINK_STATUS_KEYS: Dict = {
 
 const today = () => uaeToday();
 
-// Analytics keys are full paths ("/api/firm/analytics/revenue"), so match by prefix.
+// Invalidate the concrete analytics queries FirmAnalytics uses (full-path keys).
+const FIRM_ANALYTICS_KEYS = [
+  "/api/firm/analytics/revenue",
+  "/api/firm/analytics/utilization",
+  "/api/firm/analytics/client-health-summary",
+];
 const invalidateFirmAnalytics = () =>
-  queryClient.invalidateQueries({
-    predicate: (q) => String(q.queryKey[0] ?? "").startsWith("/api/firm/analytics"),
-  });
+  Promise.all(FIRM_ANALYTICS_KEYS.map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
 
 function ClientPicker({
   clients,
