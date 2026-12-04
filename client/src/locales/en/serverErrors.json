@@ -680,6 +680,7 @@
   "serverErrors.ROUTE_NOT_FOUND": "This page or action does not exist.",
   "serverErrors.RULE_ACCOUNT_IS_BANK": "Choose a contra account, not a bank account.",
   "serverErrors.RULE_ACCOUNT_REQUIRED": "An active rule needs a ledger account.",
+  "serverErrors.RULE_REGEX_NOT_ALLOWED": "This rule's pattern uses regex features that are not allowed or is too complex. Use a simpler pattern, such as a plain text match.",
   "serverErrors.SAME_ACCOUNT_ENTRY": "Choose an account other than the bank account itself.",
   "serverErrors.SAME_ACTOR_APPROVAL": "The person who prepared this item cannot also approve it.",
   "serverErrors.SAME_CURRENCY": "The base and target currencies must be different.",
