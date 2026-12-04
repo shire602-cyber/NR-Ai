@@ -36,6 +36,7 @@ import {
   documentCurrency,
   loadBaseCurrency,
   postJournal,
+  reverseEntry,
   transitionRow,
   withLedgerTx,
   type LedgerTx,
@@ -64,11 +65,13 @@ import {
   expenseClaimRejectSchema,
   expenseClaimReviewSchema,
   expenseClaimSettingsSchema,
+  expenseClaimUnpaySchema,
   expenseClaimUpdateSchema,
   type ExpenseClaimCreateInput,
   type ExpenseClaimItemInput,
   type ExpenseClaimMarkPaidInput,
   type ExpenseClaimPayrollInput,
+  type ExpenseClaimUnpayInput,
   type ExpenseClaimUpdateInput,
 } from "../../shared/validators/expense-claims";
 import { assertClaimNotOnPayroll, setClaimPayrollReimbursement } from "../services/payroll/claims";
@@ -93,6 +96,8 @@ const claimMachine = defineMachine<ClaimState>({
     draft: ["submitted"],
     submitted: ["approved", "rejected"],
     approved: ["paid"],
+    // T-486: unpay reverses the payment journal and re-opens the claim.
+    paid: ["approved"],
   },
 });
 
@@ -951,6 +956,15 @@ export function registerExpenseClaimRoutes(app: Express) {
             claimNumber,
           });
         }
+        // T-486: a re-pay after unpay must not replay the reversed payment entry, so the key
+        // carries the number of earlier payments (the first payment keeps the original key).
+        const prior = await txRows<{ n: number }>(
+          tx,
+          `SELECT COUNT(*)::int AS n FROM journal_entries
+            WHERE company_id = $1 AND source = 'expense_claim_payment' AND source_id = $2`,
+          [claim.company_id, claim.id]
+        );
+        const priorPayments = Number(prior[0]?.n ?? 0);
         const { entry } = await postJournal(
           {
             companyId: claim.company_id,
@@ -959,7 +973,10 @@ export function registerExpenseClaimRoutes(app: Express) {
             status: "posted",
             source: "expense_claim_payment",
             sourceId: claim.id,
-            idempotencyKey: `expense_claim:${claim.id}:paid`,
+            idempotencyKey:
+              priorPayments > 0
+                ? `expense_claim:${claim.id}:paid:${priorPayments}`
+                : `expense_claim:${claim.id}:paid`,
             reference: body.payment_reference ?? claim.claim_number,
             allowFutureDate: true,
             lines: paymentLines,
@@ -984,6 +1001,87 @@ export function registerExpenseClaimRoutes(app: Express) {
       const fresh = (await pool.query(`SELECT * FROM expense_claims WHERE id = $1`, [claim.id]))
         .rows[0];
       res.json({ ...fresh, journal_entry_id: out.entryId });
+    })
+  );
+
+  // ── Unpay (T-486): reverse the manual payment; the claim is owed again ────
+  app.post(
+    "/api/expense-claims/:id/unpay",
+    authMiddleware,
+    requireCustomer,
+    strictBody(expenseClaimUnpaySchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const claim = await loadClaim(req);
+      if (claim.status !== "paid") {
+        throw new DomainError(
+          "CLAIM_NOT_PAID",
+          409,
+          { status: claim.status },
+          "Only paid claims can be unpaid"
+        );
+      }
+      const { reason } = parsedBody<ExpenseClaimUnpayInput>(req);
+      const reversalDate = todayDubai();
+      await assertPeriodNotLocked(claim.company_id, reversalDate);
+      const out = await withLedgerTx(async (tx) => {
+        const row = await transitionRow(
+          tx,
+          expenseClaimsTable,
+          claim.id,
+          "paid",
+          "approved",
+          { paidAt: null, paidBy: null, paymentReference: null, paymentAccountId: null },
+          { machine: claimMachine, where: eq(expenseClaimsTable.companyId, claim.company_id) }
+        );
+        if (!row) throw new DomainError("CLAIM_NOT_PAID", 409);
+        // A payroll-paid claim is undone by unpaying the payroll run, never here.
+        const onRun = await txRows<{ payroll_run_id: string | null }>(
+          tx,
+          `SELECT payroll_run_id FROM expense_claims WHERE id = $1 AND company_id = $2`,
+          [claim.id, claim.company_id]
+        );
+        if (onRun[0]?.payroll_run_id) {
+          throw new DomainError(
+            "CLAIM_PAID_VIA_PAYROLL",
+            409,
+            { payrollRunId: onRun[0].payroll_run_id },
+            "This claim was reimbursed through payroll; unpay the payroll run instead"
+          );
+        }
+        const live = await txRows<{ id: string }>(
+          tx,
+          `SELECT id FROM journal_entries
+            WHERE company_id = $1 AND source = 'expense_claim_payment' AND source_id = $2
+              AND status = 'posted' AND reversed_by_entry_id IS NULL`,
+          [claim.company_id, claim.id]
+        );
+        if (live.length !== 1) {
+          throw new DomainError(
+            "CLAIM_PAYMENT_NOT_FOUND",
+            409,
+            undefined,
+            "The claim has no single live payment entry to reverse"
+          );
+        }
+        const { reversal } = await reverseEntry(
+          live[0].id,
+          { date: reversalDate, reason },
+          { actorId: req.user!.id, tx }
+        );
+        return { paymentEntryId: live[0].id, reversalEntryId: reversal.id };
+      });
+      await recordAudit({
+        userId: req.user!.id,
+        companyId: claim.company_id,
+        action: "expense_claim.unpaid",
+        entityType: "expense_claim",
+        entityId: claim.id,
+        after: { ...out, reason },
+        req,
+      });
+      const fresh = (await pool.query(`SELECT * FROM expense_claims WHERE id = $1`, [claim.id]))
+        .rows[0];
+      res.json({ ...fresh, reversal_entry_id: out.reversalEntryId });
     })
   );
 
