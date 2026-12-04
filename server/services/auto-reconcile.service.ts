@@ -583,7 +583,7 @@ function matchTransaction(
                 requiresRate: true,
                 documentCurrency: (bill.currency || "").toUpperCase(),
                 documentOpenAmount: bill.remainingFils / 100,
-                documentBookingRate: bill.rate,
+                documentBookingRate: bill.rate ?? undefined,
               }
             : {}),
         });
