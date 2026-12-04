@@ -4,7 +4,9 @@
  * while settlement and bank matching compute 315.84. The bank-match guard mirrors the posting.
  */
 import { describe, expect, it } from "vitest";
-import { useHarness, type Tenant } from "./harness";
+import { accountByCode, useHarness, type Tenant } from "./harness";
+import { mulRate } from "../../shared/money";
+import { receivableOpenSql } from "../../server/reporting/settlement";
 import { dubaiIso } from "../helpers/dates";
 
 const h = useHarness();
@@ -171,5 +173,72 @@ describe("T-472 invoice payment base cash leg rounds half-up", () => {
     expect(legs.bankDebit).toBe(367250);
     expect(legs.arCredit).toBe(367250);
     expect(legs.debit).toBe(legs.credit);
+  });
+
+  async function payInvoice(
+    t: Tenant,
+    invoiceId: string,
+    amount: number,
+    exchangeRate: number,
+    allowCredit = false
+  ) {
+    const bank = await accountByCode(t, "1020");
+    const r = await t.as.post(`${base(t)}/invoices/${invoiceId}/payments`, {
+      date: daysAgo(1),
+      amount,
+      exchangeRate,
+      paymentAccountId: bank.id,
+      allowCredit,
+    });
+    expect(r.status, r.text).toBe(201);
+  }
+
+  it("USD 86.00 paid 40.00 then 46.00 at the same rate settles to 0 open and 0 net A/R", async () => {
+    const t = await h.createTenant({ name: "T472Parts" });
+    await setRate(t, 3.6725);
+    const invoiceId = await sentInvoice(t, 86);
+    await payInvoice(t, invoiceId, 40, 3.6725);
+    await payInvoice(t, invoiceId, 46, 3.6725);
+    const [open] = await h.sql<{ open: string }>(
+      `SELECT ${receivableOpenSql("i")}::text AS open FROM invoices i WHERE i.id = $1`,
+      [invoiceId]
+    );
+    expect(Number(open.open)).toBe(0);
+    const [ar] = await h.sql<{ net: string }>(
+      `SELECT COALESCE(SUM(ROUND(jl.debit * 100) - ROUND(jl.credit * 100)), 0)::text AS net
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+        WHERE a.code = '1040' AND je.status = 'posted' AND je.company_id = $2
+          AND je.source IN ('invoice', 'payment') AND je.source_id = $1`,
+      [invoiceId, t.company.id]
+    );
+    expect(Number(ar.net)).toBe(0);
+    const [inv] = await h.sql<{ status: string }>(`SELECT status FROM invoices WHERE id = $1`, [
+      invoiceId,
+    ]);
+    expect(inv.status).toBe("paid");
+  });
+
+  it("an overpayment at a different payment-day rate posts 2055 at mulRate(credit, payRate)", async () => {
+    const t = await h.createTenant({ name: "T472Credit" });
+    await setRate(t, 3.6725);
+    const invoiceId = await sentInvoice(t, 86);
+    const payRate = 3.7;
+    await payInvoice(t, invoiceId, 100, payRate, true);
+    const rows = await h.sql<{ code: string; d: string; c: string }>(
+      `SELECT a.code, SUM(ROUND(jl.debit * 100))::text AS d, SUM(ROUND(jl.credit * 100))::text AS c
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+        WHERE je.source = 'payment' AND je.source_id = $1 AND je.status = 'posted'
+        GROUP BY a.code`,
+      [invoiceId]
+    );
+    const credit2055 = Number(rows.find((r) => r.code === "2055")?.c ?? 0);
+    expect(credit2055).toBe(mulRate(1400, payRate));
+    const debit = rows.reduce((s, r) => s + Number(r.d), 0);
+    const credit = rows.reduce((s, r) => s + Number(r.c), 0);
+    expect(debit).toBe(credit);
   });
 });

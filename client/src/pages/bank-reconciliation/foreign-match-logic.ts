@@ -58,7 +58,14 @@ export function splitEligibleDocuments<T extends { currency?: string | null }>(
  * invoices and bills both round the fils product half-up at a 6dp rate, T-472).
  */
 export function cashLegFils(type: "invoice" | "bill", amountFils: number, rate: number): number {
-  return amountFils > 0 && rate > 0 ? mulRate(amountFils, rate) : 0;
+  if (!(amountFils > 0 && rate > 0)) return 0;
+  try {
+    return mulRate(amountFils, rate);
+  } catch {
+    // Out-of-range typed input (MoneyError): treat as no cash leg so the dialog stays blocked
+    // with its normal validation message instead of crashing the render.
+    return 0;
+  }
 }
 
 export const toFilsLocal = (v: string) => Math.round(num(v) * 100);
