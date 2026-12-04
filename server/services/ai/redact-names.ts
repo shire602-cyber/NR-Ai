@@ -8,7 +8,10 @@ import { db } from "../../db";
 import { customerContacts, vendors } from "../../../shared/schema";
 
 export async function loadCompanyRedactNames(companyId: string | null): Promise<string[]> {
-  if (!companyId) return [];
+  // Fail closed (T-434): with no company there is no name list to mask with, and an empty list
+  // would send customer and vendor names unmasked. Callers turn this into
+  // AiRedactionUnavailableError, so nothing reaches the provider.
+  if (!companyId) throw new Error("Company id required to load AI redaction names");
   const names = new Set<string>();
   const add = (v: string | null | undefined) => {
     const t = v?.trim();

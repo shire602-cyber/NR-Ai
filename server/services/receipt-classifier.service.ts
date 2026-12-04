@@ -508,7 +508,8 @@ export async function classifyReceipt(
       );
     } catch (err: unknown) {
       // A timeout or provider error must not 500 an upload: low confidence queues for review.
-      log.warn({ err: errorMessage(err) || err, merchant }, "OpenAI-only classification failed");
+      // The refusal reason is ours and safe to log; the merchant is never logged.
+      log.warn({ err: errorMessage(err) || err }, "OpenAI-only classification failed");
       return {
         category: "Other",
         accountId: null,
@@ -596,7 +597,7 @@ export async function classifyReceipt(
     return await callOpenAIFallback(merchant, lineItems, openai, expenseAccountNames, openaiModel);
   } catch (err: unknown) {
     log.warn(
-      { err: errorMessage(err) || err, merchant },
+      { err: errorMessage(err) || err },
       "OpenAI fallback failed — returning best internal result"
     );
     if (bestInternal) return bestInternal;
@@ -622,7 +623,7 @@ async function callOpenAIFallback(
   openaiModel: string | undefined
 ): Promise<ClassificationResult> {
   if (!openai) {
-    log.warn({ merchant }, "OpenAI fallback requested but client is not configured");
+    log.warn("OpenAI fallback requested but client is not configured");
     return {
       category: "Other",
       accountId: null,

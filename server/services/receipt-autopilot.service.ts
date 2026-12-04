@@ -107,6 +107,26 @@ export interface AutopilotResult {
 // OpenAI client
 // =============================================
 
+// T-434: names are looked up once per company for a run (a batch of receipts), not once per
+// receipt. Short TTL so a new customer or vendor is picked up by the next run; a failed lookup is
+// never cached (the next receipt retries, and the failed one is refused, fail closed).
+const NAME_CACHE_TTL_MS = 60_000;
+const nameCache = new Map<string, { at: number; names: Promise<string[]> }>();
+function cachedRedactNames(companyId: string | null): Promise<string[]> {
+  if (!companyId) return loadCompanyRedactNames(companyId); // refuses (fail closed)
+  const hit = nameCache.get(companyId);
+  if (hit && Date.now() - hit.at < NAME_CACHE_TTL_MS) return hit.names;
+  const names = loadCompanyRedactNames(companyId);
+  nameCache.set(companyId, { at: Date.now(), names });
+  names.catch(() => {
+    if (nameCache.get(companyId)?.names === names) nameCache.delete(companyId);
+  });
+  return names;
+}
+export function __clearRedactNameCacheForTests(): void {
+  nameCache.clear();
+}
+
 let _openai: OpenAI | null | undefined;
 function getOpenAI(companyId?: string | null): OpenAI | null {
   if (_openai === undefined) {
@@ -118,7 +138,7 @@ function getOpenAI(companyId?: string | null): OpenAI | null {
   return createMeteredOpenAI(_openai, {
     companyId,
     task: "categorize",
-    resolveRedactNames: loadCompanyRedactNames,
+    resolveRedactNames: cachedRedactNames,
   }) as unknown as OpenAI;
 }
 

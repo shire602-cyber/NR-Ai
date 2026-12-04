@@ -745,10 +745,31 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
   };
 }
 
+/**
+ * Restore one string field. A string that holds a JSON object/array (json_object answers, tool-call
+ * arguments) is parsed first, restored deeply and re-serialised: restoring raw JSON text would
+ * break it when a restored name contains a quote or backslash. Anything else is restored as text.
+ */
+function restoreJsonAware(text: string, redactor: ReturnType<typeof createRedactor>): string {
+  const t = text.trimStart();
+  if (t.startsWith("{") || t.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (parsed !== null && typeof parsed === "object") {
+        return JSON.stringify(restoreDeep(parsed, redactor));
+      }
+    } catch {
+      // Not JSON (a placeholder like "[NAME_1] paid" starts with "["): restore as plain text.
+    }
+  }
+  return redactor.restore(text);
+}
+
 function restoreChoices(response: ChatCompletion, redactor: ReturnType<typeof createRedactor>) {
+  const jsonAware = { restore: (s: string) => restoreJsonAware(s, redactor) };
   for (const choice of response.choices) {
     // content, tool_calls[].function.arguments, function_call.arguments and refusal.
-    if (choice?.message) choice.message = restoreDeep(choice.message, redactor);
+    if (choice?.message) choice.message = restoreDeep(choice.message, jsonAware);
   }
 }
 
