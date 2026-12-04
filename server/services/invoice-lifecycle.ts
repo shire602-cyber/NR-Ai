@@ -197,16 +197,24 @@ export function buildPaymentJournalLines(args: {
    *  full — the exact residual on the ledger, so rate rounding on earlier
    *  credits / part-payments never leaves a fils on A/R (goes to FX). */
   receivableCreditAedOverride?: number | null;
+  /** T-483: the A/R left on the ledger for the invoice (base currency, never negative). The A/R
+   *  credit is capped here so rounded-up part payments cannot push 1040 negative; the
+   *  difference lands on realised FX. */
+  receivableResidualCapAed?: number | null;
 }):
   | { ok: true; lines: JournalLine[]; realisedFx: number }
   | { ok: false; code: string; message: string } {
   const invRate = args.invoiceRate > 0 ? args.invoiceRate : 1;
   const payRate = args.paymentRate > 0 ? args.paymentRate : invRate;
   const lineParams = { ref: args.ref ?? "payment" };
-  const arCreditAed =
+  const arCreditUncapped =
     args.receivableCreditAedOverride != null && args.receivableCreditAedOverride > 0
       ? round2(args.receivableCreditAedOverride)
       : baseAmountHalfUp(args.appliedToReceivable, invRate);
+  const arCreditAed =
+    args.receivableResidualCapAed != null
+      ? Math.min(arCreditUncapped, round2(Math.max(args.receivableResidualCapAed, 0)))
+      : arCreditUncapped;
   const custCreditAed = baseAmountHalfUp(args.customerCredit, payRate);
   const bankDebitAed = baseAmountHalfUp(
     round2(args.appliedToReceivable + args.customerCredit),
@@ -243,13 +251,17 @@ export function buildPaymentJournalLines(args: {
       credit: 0,
       ...journalLine("paymentCashReceived", lineParams),
     },
-    {
+  ];
+  // T-483: a capped A/R credit can be 0 (ledger residual already cleared); the kernel rejects
+  // zero-amount lines, so the A/R leg is simply omitted.
+  if (arCreditAed > 0) {
+    lines.push({
       accountId: args.receivableAccountId,
       debit: 0,
       credit: arCreditAed,
       ...journalLine("paymentClearAr", lineParams),
-    },
-  ];
+    });
+  }
   if (custCreditAed > 0 && args.customerCreditAccountId) {
     lines.push({
       accountId: args.customerCreditAccountId,

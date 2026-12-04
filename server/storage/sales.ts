@@ -690,11 +690,13 @@ export class SalesStorage extends LedgerStorage {
       // exact A/R residual on the ledger (foreign invoices: rounding on earlier
       // credit notes / part payments would otherwise leave a fils behind).
       let receivableCreditAedOverride: number | null = null;
+      // T-483: the A/R credit never exceeds what the ledger still holds for this invoice.
+      let receivableResidualCapAed: number | null = null;
       const settlesInFull = remainingD.minus(allocation.appliedToReceivable).abs().lte(0.005);
       // W5-C (R14-19): foreign means "not the company's functional currency".
       const companyBase = await loadBaseCurrency(input.companyId, tx);
       const isForeignInvoice = isForeignCurrency(lockedInvoice.currency, companyBase);
-      if (settlesInFull && isForeignInvoice) {
+      if (isForeignInvoice) {
         const residual = await tx.execute(sql`
           WITH docs AS (
             SELECT je.id FROM journal_entries je
@@ -716,7 +718,12 @@ export class SalesStorage extends LedgerStorage {
                   OR (je.source = 'reversal' AND je.source_id IN (SELECT id FROM docs)))
         `);
         const r = Number(rowsFromResult<{ residual: string }>(residual)[0]?.residual);
-        if (Number.isFinite(r) && r > 0) receivableCreditAedOverride = r;
+        if (Number.isFinite(r)) {
+          if (settlesInFull && r > 0) receivableCreditAedOverride = r;
+          // T-483: rounded-up part payments can leave a residual below the next converted
+          // credit (or 0): cap the A/R leg there; the difference goes to realised FX.
+          receivableResidualCapAed = Math.max(r, 0);
+        }
       }
       if (isForeignInvoice && !fxGainAccountId && !fxLossAccountId) {
         const fxRows = await tx
@@ -733,6 +740,7 @@ export class SalesStorage extends LedgerStorage {
       }
       const built = buildPaymentJournalLines({
         receivableCreditAedOverride,
+        receivableResidualCapAed,
         appliedToReceivable: allocation.appliedToReceivable,
         customerCredit: allocation.customerCredit,
         invoiceRate: invRate,

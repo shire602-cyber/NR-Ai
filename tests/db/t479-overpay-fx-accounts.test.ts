@@ -218,15 +218,15 @@ describe("T-479 same-rate overpayment loads the FX accounts", () => {
     const get = (code: string, side: "d" | "c") =>
       Number(lines.find((x) => x.code === code)?.[side] ?? 0);
     expect(get("1020", "d")).toBe(1);
-    expect(get("1040", "c")).toBe(1);
+    // T-483: the ledger residual is 0, so the A/R credit is capped at 0 (no 1040 credit line).
+    expect(get("1040", "c")).toBe(0);
     expect(get("2055", "c")).toBe(1);
-    expect(get("5140", "d")).toBe(1);
+    expect(get("5140", "d")).toBe(0);
     expect(lines.reduce((s, x) => s + Number(x.d), 0)).toBe(
       lines.reduce((s, x) => s + Number(x.c), 0)
     );
-    // Settlement ties (open 0, paid). Known existing behaviour, not fixed here: the two earlier
-    // part payments each rounded A/R up, so GL 1040 ends one fil negative for this document.
+    // Settlement ties (open 0, paid) and 1040 nets to 0 (T-483).
     expect(await settled(invoiceId)).toEqual({ open: 0, status: "paid" });
-    expect(await netAr(t, invoiceId)).toBe(-1);
+    expect(await netAr(t, invoiceId)).toBe(0);
   });
 });
