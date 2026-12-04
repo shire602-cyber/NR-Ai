@@ -98,6 +98,19 @@ describe("advanceRunDate anchorDay (journal templates, T-453)", () => {
     expect(advanceRunDate("2026-01-31", "none", { anchorDay: 31 })).toBeNull();
   });
 
+  it("the anchor is ignored when iso is not the last day of its month", () => {
+    // A user-moved date (15 Mar) is never pulled back to the old 31st anchor.
+    expect(advanceRunDate("2026-03-15", "monthly", { anchorDay: 31 })).toBe("2026-04-15");
+    expect(advanceRunDate("2026-02-27", "monthly", { anchorDay: 31 })).toBe("2026-03-27");
+    expect(advanceRunDate("2026-04-29", "quarterly", { anchorDay: 31 })).toBe("2026-07-29");
+  });
+
+  it("the anchor is ignored when anchorDay is not above the day of iso", () => {
+    expect(advanceRunDate("2026-04-30", "monthly", { anchorDay: 30 })).toBe("2026-05-30");
+    expect(advanceRunDate("2026-04-30", "monthly", { anchorDay: 15 })).toBe("2026-05-30");
+    expect(advanceRunDate("2026-01-31", "monthly", { anchorDay: 10 })).toBe("2026-02-28");
+  });
+
   it("without an anchor the clamped behaviour is exactly as before", () => {
     expect(advanceRunDate("2026-02-28", "monthly")).toBe("2026-03-28");
     expect(advanceRunDate("2026-02-28", "monthly", {})).toBe("2026-03-28");

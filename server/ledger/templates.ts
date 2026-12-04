@@ -38,20 +38,24 @@ interface TemplateLine {
 }
 
 /**
- * T-453: the template's anchor day-of-month is the day of its first run (the earliest entry it
- * posted; no column stores a start date). Until it has run, `fallbackIso` (the current next run
- * date) supplies the day. Company-scoped lookup on idx_journal_entries_company_source.
+ * T-453: the template's anchor day-of-month is the largest day among its posted entries dated on
+ * the last day of their month (31 for a template that ran 31 Jan and was clamped to 28 Feb). It
+ * only matters when the current run date is itself a month end (see advanceRunDate), so back-dated
+ * manual runs, re-dated drafts and edited next-run dates cannot move the schedule. With no such
+ * entry the day of `fallbackIso` (the current run date) is used. Company-scoped lookup on
+ * idx_journal_entries_company_source.
  */
 async function templateAnchorDay(template: JournalTemplate, fallbackIso: string): Promise<number> {
   const res = await db.execute(sql`
-    SELECT to_char(min(date), 'YYYY-MM-DD') AS first_on
+    SELECT max(extract(day FROM date))::int AS anchor_day
       FROM journal_entries
      WHERE company_id = ${template.companyId}
        AND source = 'journal_template'
        AND source_id = ${template.id}
+       AND date = (date_trunc('month', date) + interval '1 month - 1 day')::date
   `);
-  const first = rowsOf<{ first_on: string | null }>(res)[0]?.first_on ?? fallbackIso;
-  return Number(first.slice(8, 10));
+  const day = rowsOf<{ anchor_day: number | null }>(res)[0]?.anchor_day;
+  return day ?? Number(fallbackIso.slice(8, 10));
 }
 
 /** Post one occurrence of a template dated `runDate` (idempotent per date). */

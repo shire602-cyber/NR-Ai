@@ -8,10 +8,11 @@ export function addDaysIso(iso: string, days: number): string {
 /**
  * Next run date; month-based steps clamp to the month end (31 Jan -> 28/29 Feb).
  *
- * `anchorDay` (journal templates, T-453): the schedule's intended day of month (the day of its
- * first run). Each month-based step lands on that day, clamped to the target month, so a 31st
- * schedule runs 28 Feb, 31 Mar, 30 Apr instead of staying on the 28th after February. Without it
- * the day of `iso` is used, exactly as before.
+ * `anchorDay` (journal templates, T-453) only undoes a month-end clamp: when `iso` is the last day
+ * of its month and `anchorDay` is greater than its day (a 31st schedule that was clamped to 28 Feb
+ * or 30 Apr), the step targets `anchorDay` (clamped to the target month), so the schedule returns
+ * to 31 Mar / 31 May. In every other case the day of `iso` is used, exactly as without an anchor,
+ * so a date the user moved (e.g. to the 15th) is never pulled back to the old anchor.
  */
 export function advanceRunDate(
   iso: string,
@@ -33,6 +34,9 @@ export function advanceRunDate(
   if (!months) return null;
   const target = new Date(Date.UTC(y, m - 1 + months, 1));
   const dim = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
-  target.setUTCDate(Math.min(opts.anchorDay ?? d, dim));
+  const srcDim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const anchor = opts.anchorDay;
+  const day = anchor !== undefined && d === srcDim && anchor > d ? anchor : d;
+  target.setUTCDate(Math.min(day, dim));
   return target.toISOString().slice(0, 10);
 }

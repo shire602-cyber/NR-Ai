@@ -1,8 +1,9 @@
 /**
  * T-453: a recurring journal template keeps its day-of-month anchor (the day of its first run).
  * Before the fix the 31 Jan occurrence advanced to 28 Feb and then stayed on the 28th for every
- * later month. The anchor is read from the earliest entry the template posted; a template that
- * has never run uses the day of its current next_run_on.
+ * later month. The anchor only undoes a month-end clamp: it is the largest day among the
+ * template's entries dated on a month end, and it applies only when the run being advanced is
+ * itself a month end. A moved date or back-dated run never changes the schedule.
  */
 import { describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
@@ -85,6 +86,11 @@ describe("T-453 journal template anchor day", () => {
     expect(await runDueJournalTemplates("2026-01-31")).toBe(0);
     expect(await entries(t)).toEqual([]);
     expect(await nextRun(tpl.id)).toBe("2026-02-28");
+    // Known limitation: the 31 Jan occurrence never posted, so nothing records the 31st. The
+    // 28 Feb run posts and the schedule then continues from the 28th.
+    expect(await runDueJournalTemplates("2026-02-28")).toBe(1);
+    expect((await entries(t)).map((r) => r.d)).toEqual(["2026-02-28"]);
+    expect(await nextRun(tpl.id)).toBe("2026-03-28");
     // The runner is global to the test database: pause this template so it is not due again
     // when later tests run the job for their own tenants.
     await h.sql(`UPDATE journal_templates SET is_active = false WHERE id = $1`, [tpl.id]);
@@ -104,5 +110,44 @@ describe("T-453 journal template anchor day", () => {
     expect(await nextRun(tpl.id)).toBe("2026-03-31");
     expect(await runDueJournalTemplates("2026-03-31")).toBe(1);
     expect((await entries(t)).map((r) => r.d)).toEqual(["2026-01-31", "2026-03-31"]);
+  });
+
+  it("[T-453] a user-edited next run date wins over the anchor", async () => {
+    const t = await h.createTenant({ name: "T453Patch" });
+    const tpl = await newTemplate(t, "2026-01-31");
+    const { runDueJournalTemplates } = await import("../../server/ledger/templates");
+    expect(await runDueJournalTemplates("2026-01-31")).toBe(1);
+    expect(await nextRun(tpl.id)).toBe("2026-02-28");
+
+    const r = await t.as.patch(`/api/journal-templates/${tpl.id}`, { nextRunOn: "2026-03-15" });
+    expect(r.status, r.text).toBe(200);
+    expect(await runDueJournalTemplates("2026-03-15")).toBe(1);
+    expect((await entries(t)).map((e) => e.d)).toEqual(["2026-01-31", "2026-03-15"]);
+    expect(await nextRun(tpl.id)).toBe("2026-04-15");
+    await h.sql(`UPDATE journal_templates SET is_active = false WHERE id = $1`, [tpl.id]);
+  });
+
+  it("[T-453] a back-dated manual run does not move the schedule off the month end", async () => {
+    const t = await h.createTenant({ name: "T453BackDated" });
+    const tpl = await newTemplate(t, "2026-01-31");
+    // Manual run dated before the schedule: the schedule does not move.
+    const m = await t.as.post(`/api/journal-templates/${tpl.id}/run`, { date: "2026-01-10" });
+    expect(m.status, m.text).toBe(200);
+    expect(await nextRun(tpl.id)).toBe("2026-01-31");
+
+    const { runDueJournalTemplates } = await import("../../server/ledger/templates");
+    for (const today of ["2026-01-31", "2026-02-28", "2026-03-31"]) {
+      expect(await runDueJournalTemplates(today)).toBe(1);
+    }
+    // Outcome: the 10th entry is ignored for the anchor; the schedule still runs 31 Jan, 28 Feb,
+    // 31 Mar and the next run is 30 Apr.
+    expect((await entries(t)).map((e) => e.d)).toEqual([
+      "2026-01-10",
+      "2026-01-31",
+      "2026-02-28",
+      "2026-03-31",
+    ]);
+    expect(await nextRun(tpl.id)).toBe("2026-04-30");
+    await h.sql(`UPDATE journal_templates SET is_active = false WHERE id = $1`, [tpl.id]);
   });
 });
