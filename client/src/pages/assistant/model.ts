@@ -53,7 +53,7 @@ export interface GroundedFigure {
   id: string;
   label: string;
   value: number;
-  unit: "AED" | "count";
+  unit: string;
   source?: string;
 }
 
@@ -188,7 +188,7 @@ export interface AnswerFigure {
   /** `assistant.fact.<key>` in the catalogs. */
   key: string;
   value: number;
-  unit: "AED" | "count";
+  unit: string;
   params: Record<string, string | number>;
   source: { key: string; href: string };
 }

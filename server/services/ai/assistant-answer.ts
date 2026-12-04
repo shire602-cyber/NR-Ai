@@ -103,8 +103,8 @@ export function segmentAnswer(
       continue;
     }
     segments.push(
-      fact.unit === "AED"
-        ? { type: "money", value: fact.value, currency: "AED" }
+      fact.unit !== "count"
+        ? { type: "money", value: fact.value, currency: fact.unit }
         : { type: "number", value: fact.value }
     );
   }
@@ -119,7 +119,7 @@ export function segmentAnswer(
       s.type === "text"
         ? s.text
         : s.type === "money"
-          ? `AED ${s.value.toFixed(2)}`
+          ? `${s.currency} ${s.value.toFixed(2)}`
           : String(s.value)
     )
     .join("");
