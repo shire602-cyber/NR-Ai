@@ -86,10 +86,10 @@ describe("T-430 scheduled-send gate and actor fallback", () => {
     await addMember(t.company.id, portalId, "owner");
 
     expect(await storage.getCompanyOwnerUserIds(t.company.id)).toEqual([]);
-    expect(await storage.resolveCompanyDirectMemberUserId(t.company.id)).toBeNull();
+    expect(await storage.resolveCompanySendGateUserId(t.company.id)).toBeNull();
     expect(await storage.resolveCompanyActorUserId(t.company.id)).not.toBe(portalId);
     const decision = await canCompanySendExternalEmail(t.company.id);
-    expect(decision.userId).not.toBe(portalId);
+    expect(decision).toMatchObject({ allowed: true, userId: null });
   });
 
   it("no direct owner: verified practice staff never stand in for the account holder", async () => {
@@ -110,19 +110,23 @@ describe("T-430 scheduled-send gate and actor fallback", () => {
     await linkPractice(t.company.id, staffId, membershipId, "full");
 
     expect(await storage.getCompanyOwnerUserIds(t.company.id)).toEqual([]);
-    expect(await storage.resolveCompanyDirectMemberUserId(t.company.id)).toBe(t.user.id);
+    expect(await storage.resolveCompanySendGateUserId(t.company.id)).toBe(t.user.id);
     const blocked = await canCompanySendExternalEmail(t.company.id);
     expect(blocked.allowed).toBe(false);
     expect(blocked.userId).toBe(t.user.id);
 
-    // With no direct member the gate has nobody to hold responsible; it must not pick the staff.
+    // With no direct member the oldest practice member is checked instead of skipped: verified
+    // staff allow the send, unverified staff block it (they are never an owner).
     await h.sql(`DELETE FROM company_users WHERE company_id = $1 AND user_id = $2`, [
       t.company.id,
       t.user.id,
     ]);
-    expect(await storage.resolveCompanyDirectMemberUserId(t.company.id)).toBeNull();
-    const none = await canCompanySendExternalEmail(t.company.id);
-    expect(none.userId).toBeNull();
+    expect(await storage.resolveCompanySendGateUserId(t.company.id)).toBe(staffId);
+    const verifiedStaff = await canCompanySendExternalEmail(t.company.id);
+    expect(verifiedStaff).toMatchObject({ allowed: true, userId: staffId });
+    await h.sql(`UPDATE users SET email_verified = false WHERE id = $1`, [staffId]);
+    const unverifiedStaff = await canCompanySendExternalEmail(t.company.id);
+    expect(unverifiedStaff).toMatchObject({ allowed: false, userId: staffId });
   });
 
   it("the actor prefers a direct member, falls back to practice staff, never to a portal user", async () => {
@@ -207,5 +211,93 @@ describe("T-430 owner role cap for practice-linked memberships", () => {
 
     expect((await storage.getUserRole(t.company.id, t.user.id))?.role).toBe("owner");
     expect(await storage.getCompanyOwnerUserIds(t.company.id)).toEqual([t.user.id]);
+  });
+});
+
+describe("T-430 approver and employee on practice-created memberships", () => {
+  async function practiceStaff(level: string, role: string) {
+    const t = await h.createTenant();
+    const staff = await h.createTenant({ name: "T430Team" });
+    await h.sql(`DELETE FROM company_users WHERE company_id = $1 AND user_id = $2`, [
+      staff.company.id,
+      staff.user.id,
+    ]);
+    const membershipId = await addMember(t.company.id, staff.user.id, role);
+    await linkPractice(t.company.id, staff.user.id, membershipId, level);
+    return { t, staff, membershipId };
+  }
+
+  it.each([
+    ["view", "approver"],
+    ["bookkeeping", "approver"],
+    ["full", "approver"],
+    ["bookkeeping", "employee"],
+    ["full", "employee"],
+  ])("the Team PUT refuses %s-link staff -> %s (422 ROLE_NOT_GRANTABLE)", async (level, role) => {
+    const { t, membershipId } = await practiceStaff(level, "viewer");
+    const res = await t.as.put(`/api/companies/${t.company.id}/team/${membershipId}`, { role });
+    expect(res.status, res.text).toBe(422);
+    expect(res.text).toContain("ROLE_NOT_GRANTABLE");
+    const [row] = await h.sql<{ role: string }>(`SELECT role FROM company_users WHERE id = $1`, [
+      membershipId,
+    ]);
+    expect(row.role).toBe("viewer");
+  });
+
+  it("the Team PUT still sets approver on a direct member", async () => {
+    const t = await h.createTenant();
+    const member = await h.createTenant({ name: "T430Direct" });
+    const membershipId = await addMember(t.company.id, member.user.id, "viewer");
+    const res = await t.as.put(`/api/companies/${t.company.id}/team/${membershipId}`, {
+      role: "approver",
+    });
+    expect(res.status, res.text).toBe(200);
+  });
+
+  it("a stored approver behind a view link is a viewer: no account write, no bill payment", async () => {
+    const { t, staff } = await practiceStaff("view", "approver");
+    const { storage } = await import("../../server/storage");
+    expect((await storage.getUserRole(t.company.id, staff.user.id))?.role).toBe("viewer");
+    const accounts = await staff.as.post(`/api/companies/${t.company.id}/accounts`, {
+      code: "9431",
+      nameEn: "T430 approver probe",
+      type: "expense",
+      subType: "operating_expense",
+    });
+    expect(accounts.status).toBe(403);
+    const pay = await staff.as.post(
+      `/api/companies/${t.company.id}/bills/${randomUUID()}/payments`,
+      { amount: 1 }
+    );
+    expect([403, 404]).toContain(pay.status);
+  });
+});
+
+describe("T-430 firm-owner actor fallback needs an in-force NR link", () => {
+  it("returns an NR firm owner only while the NR link is in force, oldest first", async () => {
+    const t = await h.createTenant();
+    const first = await h.createTenant({ name: "T430NRa", firmRole: "firm_owner" });
+    await h.createTenant({ name: "T430NRb", firmRole: "firm_owner" });
+    const { storage } = await import("../../server/storage");
+    const { NR_FIRM_ID } = await import("../../server/services/firm/scope");
+    await h.sql(`DELETE FROM company_users WHERE company_id = $1`, [t.company.id]);
+    await h.sql(`UPDATE companies SET company_type = 'client' WHERE id = $1`, [t.company.id]);
+
+    // No link at all: no firm owner may act for the company.
+    expect(await storage.resolveCompanyActorUserId(t.company.id)).toBeNull();
+
+    const [link] = await h.sql<{ id: string }>(
+      `INSERT INTO firm_client_links (company_id, firm_id, status) VALUES ($1, $2, 'active') RETURNING id`,
+      [t.company.id, NR_FIRM_ID]
+    );
+    await h.sql(`UPDATE users SET created_at = now() - interval '30 days' WHERE id = $1`, [
+      first.user.id,
+    ]);
+    for (let i = 0; i < 2; i++) {
+      expect(await storage.resolveCompanyActorUserId(t.company.id)).toBe(first.user.id);
+    }
+
+    await h.sql(`UPDATE firm_client_links SET status = 'revoked' WHERE id = $1`, [link.id]);
+    expect(await storage.resolveCompanyActorUserId(t.company.id)).toBeNull();
   });
 });

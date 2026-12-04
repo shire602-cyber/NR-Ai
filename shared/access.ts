@@ -1,3 +1,5 @@
+import { normalizeCompanyRole } from "./permissions";
+
 /**
  * Canonical firm access model — single source of truth shared by the server
  * middleware (requireNraAccess / requireFirmAccess) and the client UI
@@ -129,17 +131,20 @@ export function companyRoleForLink(
 /**
  * Cap a stored company role at a link level. A practice-created membership can never be above
  * what the client owner allowed, so `owner`, `admin` and any role this code does not know are
- * capped at the ceiling too (T-430). Roles at or below the ceiling, and the two lower roles
- * outside the viewer/bookkeeper/accountant ladder (approver, employee), are left alone: a cap
- * never raises a role. With no level (a direct membership) the role is returned unchanged.
+ * capped at the ceiling too (T-430). The stored role is normalised first (`readonly` is viewer,
+ * unknown text is employee), so a viewer is never raised. `approver` and `employee` are not
+ * comparable with bookkeeper/accountant: under a `view` ceiling they become viewer (strictly
+ * lower); under the other ceilings they are kept, and the Team role PUT refuses to set them on
+ * a practice-created membership. With no level (a direct membership) the role is unchanged.
  */
 export function capCompanyRoleAtLevel(role: string, level: string | null | undefined): string {
   if (!(level && (LINK_ACCESS_LEVELS as readonly string[]).includes(level))) return role;
   const ceiling = ACCESS_LEVEL_CEILING[level as LinkAccessLevel];
-  if (role === "approver" || role === "employee") return role;
-  if (!Object.prototype.hasOwnProperty.call(COMPANY_ROLE_RANK, role)) return ceiling;
-  return COMPANY_ROLE_RANK[role as keyof typeof COMPANY_ROLE_RANK] <= COMPANY_ROLE_RANK[ceiling]
-    ? role
+  const own = normalizeCompanyRole(role);
+  if (own === "approver" || own === "employee") return ceiling === "viewer" ? "viewer" : own;
+  if (!Object.prototype.hasOwnProperty.call(COMPANY_ROLE_RANK, own)) return ceiling;
+  return COMPANY_ROLE_RANK[own as keyof typeof COMPANY_ROLE_RANK] <= COMPANY_ROLE_RANK[ceiling]
+    ? own
     : ceiling;
 }
 

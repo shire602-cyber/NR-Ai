@@ -19,14 +19,29 @@ describe("capCompanyRoleAtLevel (T-430)", () => {
     expect(capCompanyRoleAtLevel("admin", level)).toBe(ceiling);
   });
 
-  it.each(["superuser", "cfo", "", "OWNER", "toString", "constructor"])(
-    "caps the unknown role %j at the ceiling",
+  it.each(["cfo", "OWNER", " Owner "])(
+    "caps %j (normalises to owner/admin) at the ceiling",
     (role) => {
       expect(capCompanyRoleAtLevel(role, "view")).toBe("viewer");
       expect(capCompanyRoleAtLevel(role, "bookkeeping")).toBe("bookkeeper");
       expect(capCompanyRoleAtLevel(role, "full")).toBe("accountant");
     }
   );
+
+  it.each(["superuser", "", "toString", "constructor"])(
+    "treats the unknown role %j as employee, then caps it",
+    (role) => {
+      expect(capCompanyRoleAtLevel(role, "view")).toBe("viewer");
+      expect(capCompanyRoleAtLevel(role, "bookkeeping")).toBe("employee");
+      expect(capCompanyRoleAtLevel(role, "full")).toBe("employee");
+    }
+  );
+
+  it.each(["readonly", "read_only", "Viewer"])("never raises the viewer alias %j", (role) => {
+    for (const level of ["view", "bookkeeping", "full"]) {
+      expect(capCompanyRoleAtLevel(role, level)).toBe("viewer");
+    }
+  });
 
   it("caps the ladder roles at the ceiling and never raises one", () => {
     expect(capCompanyRoleAtLevel("accountant", "view")).toBe("viewer");
@@ -37,11 +52,11 @@ describe("capCompanyRoleAtLevel (T-430)", () => {
     expect(capCompanyRoleAtLevel("viewer", "full")).toBe("viewer");
   });
 
-  it("never raises approver or employee to a ceiling above them", () => {
+  it("drops approver and employee to viewer under a view ceiling, keeps them otherwise", () => {
     for (const role of ["approver", "employee"]) {
-      for (const level of ["view", "bookkeeping", "full"]) {
-        expect(capCompanyRoleAtLevel(role, level)).toBe(role);
-      }
+      expect(capCompanyRoleAtLevel(role, "view")).toBe("viewer");
+      expect(capCompanyRoleAtLevel(role, "bookkeeping")).toBe(role);
+      expect(capCompanyRoleAtLevel(role, "full")).toBe(role);
     }
   });
 });

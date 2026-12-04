@@ -18,6 +18,7 @@ import {
   canAccessFirmClient,
   firmGrantCeiling,
   firmGrantOutOfForce,
+  linkInForceSql,
   hasFirmCreatedCompanyMembership,
   reconcileCompanyMembershipOrigin,
   lockFirmClientAccess,
@@ -233,14 +234,16 @@ export class CompanyStorage extends UserStorage {
 
   /**
    * The account the scheduled-send verification gate holds responsible when a company has no
-   * in-force direct owner (T-430): a direct (not practice-created) member, owner role first,
-   * else null. Never a practice-linked member and never a firm owner: staff of another
-   * practice are not the company's account holder, so their verified email must not let a
-   * customer-facing send through. Null means "nobody to hold responsible".
+   * in-force direct owner (T-430): a direct (not practice-created) member, owner role first;
+   * else the oldest in-force practice-linked member, so their verification is still checked
+   * rather than skipped; else null ("nobody to hold responsible"). Never a firm owner and
+   * never a portal user. Practice staff are never treated as owners here (see
+   * `getCompanyOwnerUserIds`).
    */
-  async resolveCompanyDirectMemberUserId(companyId: string): Promise<string | null> {
-    const direct = (await this.listInForceMembers(companyId)).filter((m) => !m.ceiling);
-    return (direct.find((m) => m.role === "owner") ?? direct[0])?.userId ?? null;
+  async resolveCompanySendGateUserId(companyId: string): Promise<string | null> {
+    const members = await this.listInForceMembers(companyId);
+    const direct = members.filter((m) => !m.ceiling);
+    return (direct.find((m) => m.role === "owner") ?? direct[0] ?? members[0])?.userId ?? null;
   }
 
   /**
@@ -249,7 +252,7 @@ export class CompanyStorage extends UserStorage {
    * FK. Order: a direct owner, any other direct member, any in-force practice-linked member,
    * then (firm-client companies, which have no company_users rows) a firm owner. A
    * `client_portal` user is never an actor. This is for attribution only; the verification
-   * gate uses `resolveCompanyDirectMemberUserId` instead.
+   * gate uses `resolveCompanySendGateUserId` instead.
    */
   async resolveCompanyActorUserId(companyId: string): Promise<string | null> {
     const members = await this.listInForceMembers(companyId);
@@ -257,13 +260,21 @@ export class CompanyStorage extends UserStorage {
     const picked = direct.find((m) => m.role === "owner") ?? direct[0] ?? members[0];
     if (picked?.userId) return picked.userId;
 
-    // Firm-client company: any firm owner can act for it.
+    // Firm-client company: an NR firm owner can act for it, but only while the company has an
+    // in-force NR link (a revoked or expired link, or another firm's client, never qualifies).
     const company = await this.getCompany(companyId);
     if (company?.companyType === "client") {
       const [firmOwner] = await db
         .select({ id: users.id })
         .from(users)
-        .where(eq(users.firmRole, "firm_owner"))
+        .where(
+          and(
+            eq(users.firmRole, "firm_owner"),
+            sql`exists (select 1 from firm_client_links nl where nl.firm_id = ${NR_FIRM_ID}
+              and nl.company_id = ${companyId} and ${linkInForceSql("nl")})`
+          )
+        )
+        .orderBy(users.createdAt, users.id)
         .limit(1);
       if (firmOwner?.id) return firmOwner.id;
     }
@@ -361,6 +372,15 @@ export class CompanyStorage extends UserStorage {
       (await hasFirmCreatedCompanyMembership(companyId, member.userId, tx))
     ) {
       throw new DomainError("ROLE_NOT_GRANTABLE", 403);
+    }
+    if (data.role === "approver" || data.role === "employee") {
+      // T-430: neither role is comparable with the link ceiling, so a practice-created
+      // membership (link ceiling not null) cannot hold them.
+      const [row] = await tx
+        .select({ ceiling: firmGrantCeiling() })
+        .from(companyUsers)
+        .where(scope);
+      if (row?.ceiling) throw new DomainError("ROLE_NOT_GRANTABLE", 422);
     }
     const [updated] = await tx.update(companyUsers).set(data).where(scope).returning();
     return updated;
