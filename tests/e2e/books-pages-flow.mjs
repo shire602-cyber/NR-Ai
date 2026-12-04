@@ -826,7 +826,17 @@ async function screens(browser, viewport, lang, data) {
     name: "admin documents",
     act: async (page) => {
       await page.locator("[data-testid=select-client-company]").click();
-      await page.locator("[role=option]").first().click();
+      // The seeded document belongs to the admin's own company; the option list order is not
+      // guaranteed, so pick that company by name rather than whichever option comes first.
+      await page
+        .locator("[role=option]", { hasText: `Admin Co ${RUN}` })
+        .first()
+        .click();
+      await page
+        .locator("[data-testid^=row-document-], [data-testid^=card-document-]")
+        .first()
+        .waitFor({ timeout: 10000 })
+        .catch(() => undefined);
     },
     expect: async (page, info) =>
       check(
