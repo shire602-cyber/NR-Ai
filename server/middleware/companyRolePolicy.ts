@@ -216,6 +216,14 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // Period lock / unlock
   r("POST", "companies/*/month-end/lock-period", "period.lock"),
   r("POST", "period-lock/unlock", "period.unlock"),
+  // T-488: the canonical unlock and the year-end close routes. Roles match the handlers (unlock and
+  // reopen: owner/admin; close: owner/admin/accountant; close settings: owner/admin); the handlers
+  // keep their own checks (reason, hard-close, firm staff) as defence in depth.
+  r("POST", "companies/*/period-lock/unlock", "period.unlock"),
+  r("POST", "companies/*/month-end/year-end-close", "period.lock"),
+  r("POST", "companies/*/month-end/year-end-close/reopen", "period.unlock"),
+  r("PUT", "companies/*/month-end/settings", "settings.company"),
+  r("PUT", "companies/*/inventory/settings", "settings.company"),
 
   // Ledger posting and chart of accounts
   r("MUT", "companies/*/accounts/**", "ledger.post"),
