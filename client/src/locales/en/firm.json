@@ -28,6 +28,7 @@
   "firm.description": "Description",
   "firm.timeLogged": "Time logged",
   "firm.wipTitle": "Work in progress and realisation",
+  "firm.unratedMinutes": "No rate (not billable yet)",
   "firm.unbilledMinutes": "Unbilled minutes",
   "firm.wipValue": "WIP value (AED)",
   "firm.billedAmount": "Billed (AED)",

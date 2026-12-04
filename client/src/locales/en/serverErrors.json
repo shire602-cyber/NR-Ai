@@ -1251,5 +1251,6 @@
   "serverErrors.EINVOICE_PRINCIPAL_REQUIRED": "A disclosed agent invoice needs the principal ID.",
   "serverErrors.EINVOICE_PRINCIPAL_INVALID": "The principal ID must be a 15-digit TRN that starts with 1 and ends with 03.",
   "serverErrors.EINVOICE_PRINCIPAL_SAME_AS_SELLER": "The principal ID must be different from the seller TRN.",
-  "serverErrors.CLIENT_NOT_FOUND": "The client could not be found, or you do not have access to it."
+  "serverErrors.CLIENT_NOT_FOUND": "The client could not be found, or you do not have access to it.",
+  "serverErrors.NO_BILLABLE_RATE": "No time entry for this client has a billable rate. Set an hourly rate on the entries, then bill again."
 }

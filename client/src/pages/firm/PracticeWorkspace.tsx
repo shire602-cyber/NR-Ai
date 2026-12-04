@@ -68,6 +68,7 @@ interface WipRow {
   companyId: string;
   companyName: string;
   unbilledMinutes: number;
+  unratedMinutes?: number;
   wipValue: string;
   billedAmount: string;
   realisationRate: number | null;
@@ -391,7 +392,14 @@ function TimeTab({ t, clients, canWrite }: { t: Dict; clients: FirmClient[]; can
                   {rows.map((r) => (
                     <TableRow key={r.companyId}>
                       <TableCell>{r.companyName}</TableCell>
-                      <TableCell>{r.unbilledMinutes}</TableCell>
+                      <TableCell>
+                        {r.unbilledMinutes}
+                        {(r.unratedMinutes ?? 0) > 0 && (
+                          <div className="text-xs text-muted-foreground">
+                            {t["firm.unratedMinutes"]}: {r.unratedMinutes}
+                          </div>
+                        )}
+                      </TableCell>
                       <TableCell>{r.wipValue}</TableCell>
                       <TableCell>{r.billedAmount}</TableCell>
                       <TableCell>

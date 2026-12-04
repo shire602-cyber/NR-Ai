@@ -28,6 +28,7 @@
   "firm.description": "الوصف",
   "firm.timeLogged": "تم تسجيل الوقت",
   "firm.wipTitle": "الأعمال قيد التنفيذ ونسبة التحصيل",
+  "firm.unratedMinutes": "بلا سعر (غير قابلة للفوترة بعد)",
   "firm.unbilledMinutes": "دقائق غير مفوترة",
   "firm.wipValue": "قيمة الأعمال قيد التنفيذ (درهم)",
   "firm.billedAmount": "المفوتر (درهم)",
