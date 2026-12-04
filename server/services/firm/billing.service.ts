@@ -318,8 +318,16 @@ export async function respondToLetter(
           and(
             eq(engagements.companyId, companyId),
             eq(engagements.firmId, sent.firmId),
-            eq(engagements.status, "active")
+            // T-439: status is active | on_hold | terminated. A paused (on_hold) engagement is
+            // still the client's engagement; only a terminated one is closed for good.
+            inArray(engagements.status, ["active", "on_hold"])
           )
+        )
+        // Deterministic when duplicate rows exist: active before on_hold, newest, then id.
+        .orderBy(
+          sql`CASE WHEN ${engagements.status} = 'active' THEN 0 ELSE 1 END`,
+          desc(engagements.createdAt),
+          desc(engagements.id)
         )
         .limit(1);
       const values = {
@@ -335,6 +343,9 @@ export async function respondToLetter(
           .update(engagements)
           .set({
             ...values,
+            // T-439: accepting a fee letter resumes a paused engagement (recurring billing only
+            // runs for active engagements, so keeping it on_hold would silently ignore the letter).
+            status: "active",
             nextBillingDate: sql`COALESCE(${engagements.nextBillingDate}, ${uaeToday(now)})`,
           })
           .where(eq(engagements.id, existing.id));
