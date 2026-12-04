@@ -58,6 +58,8 @@ export interface PlSectionsPayload {
   profitBeforeTax?: number;
   netProfit: number;
   totalComprehensiveIncome?: number;
+  /** Report (base) currency the server sent the figures in. */
+  reportCurrency?: string;
 }
 
 function SectionTable({
@@ -66,12 +68,14 @@ function SectionTable({
   totalKey,
   locale,
   tone,
+  currency,
 }: {
   titleKey: string;
   section: PlSection;
   totalKey: string;
   locale: string;
   tone: "success" | "destructive" | "muted";
+  currency: string;
 }) {
   const toneClass =
     tone === "success" ? "text-success" : tone === "destructive" ? "text-destructive" : "";
@@ -92,7 +96,7 @@ function SectionTable({
                 {locale === "ar" && item.accountNameAr ? item.accountNameAr : item.accountName}
               </TableCell>
               <TableCell data-numeric className=" font-medium">
-                <Money amount={item.amount ?? 0} currency={"AED"} />
+                <Money amount={item.amount ?? 0} currency={currency} />
               </TableCell>
             </TableRow>
           ))}
@@ -101,7 +105,7 @@ function SectionTable({
               <T k={totalKey} />
             </TableCell>
             <TableCell data-numeric className=" font-semibold">
-              <Money amount={section.total} currency={"AED"} />
+              <Money amount={section.total} currency={currency} />
             </TableCell>
           </TableRow>
         </TableBody>
@@ -110,14 +114,23 @@ function SectionTable({
   );
 }
 
-function ResultLine({ labelKey, value }: { labelKey: string; value: number; locale?: string }) {
+function ResultLine({
+  labelKey,
+  value,
+  currency,
+}: {
+  labelKey: string;
+  value: number;
+  locale?: string;
+  currency: string;
+}) {
   return (
     <div className="flex justify-between items-center border-t pt-3 font-semibold">
       <span>
         <T k={labelKey} />
       </span>
       <span className={`tabular-nums ${value >= 0 ? "text-success" : "text-destructive"}`}>
-        <Money amount={value} currency={"AED"} />
+        <Money amount={value} currency={currency} />
       </span>
     </div>
   );
@@ -127,6 +140,7 @@ function ResultLine({ labelKey, value }: { labelKey: string; value: number; loca
 export function ProfitLossSections({ report }: { report: PlSectionsPayload | undefined }) {
   const { locale } = useTranslation();
   const s = report?.sections;
+  const currency = report?.reportCurrency ?? "AED";
   if (!report || !s) return null;
   return (
     <div className="space-y-6" data-testid="pl-sections">
@@ -135,6 +149,7 @@ export function ProfitLossSections({ report }: { report: PlSectionsPayload | und
         section={s.revenue}
         totalKey="reportCenter.totalOperatingRevenue"
         locale={locale}
+        currency={currency}
         tone="success"
       />
       <SectionTable
@@ -142,18 +157,21 @@ export function ProfitLossSections({ report }: { report: PlSectionsPayload | und
         section={s.costOfSales}
         totalKey="reportCenter.totalCostOfSales"
         locale={locale}
+        currency={currency}
         tone="destructive"
       />
       <ResultLine
         labelKey="statements.grossProfit"
         value={report.grossProfit ?? s.revenue.total - s.costOfSales.total}
         locale={locale}
+        currency={currency}
       />
       <SectionTable
         titleKey="reportCenter.operatingExpenses"
         section={s.operatingExpenses}
         totalKey="reportCenter.totalOperatingExpenses"
         locale={locale}
+        currency={currency}
         tone="destructive"
       />
       <ResultLine
@@ -163,12 +181,14 @@ export function ProfitLossSections({ report }: { report: PlSectionsPayload | und
           s.revenue.total - s.costOfSales.total - s.operatingExpenses.total
         }
         locale={locale}
+        currency={currency}
       />
       <SectionTable
         titleKey="statements.otherIncome"
         section={s.otherIncome}
         totalKey="reportCenter.totalOtherIncome"
         locale={locale}
+        currency={currency}
         tone="success"
       />
       <SectionTable
@@ -176,6 +196,7 @@ export function ProfitLossSections({ report }: { report: PlSectionsPayload | und
         section={s.otherExpenses}
         totalKey="reportCenter.totalOtherExpenses"
         locale={locale}
+        currency={currency}
         tone="destructive"
       />
       {s.incomeTax && (s.incomeTax.lines.length > 0 || s.incomeTax.total !== 0) ? (
@@ -184,12 +205,14 @@ export function ProfitLossSections({ report }: { report: PlSectionsPayload | und
             labelKey="reportCenter.profitBeforeTax"
             value={report.profitBeforeTax ?? report.netProfit + s.incomeTax.total}
             locale={locale}
+            currency={currency}
           />
           <SectionTable
             titleKey="reportCenter.incomeTaxExpense"
             section={s.incomeTax}
             totalKey="reportCenter.totalIncomeTax"
             locale={locale}
+            currency={currency}
             tone="destructive"
           />
         </>
@@ -202,7 +225,7 @@ export function ProfitLossSections({ report }: { report: PlSectionsPayload | und
           <span
             className={`tabular-nums ${report.netProfit >= 0 ? "text-success" : "text-destructive"}`}
           >
-            <Money amount={report.netProfit} currency={"AED"} />
+            <Money amount={report.netProfit} currency={currency} />
           </span>
         </div>
       </div>
@@ -213,6 +236,7 @@ export function ProfitLossSections({ report }: { report: PlSectionsPayload | und
             section={s.otherComprehensiveIncome}
             totalKey="reportCenter.totalOtherComprehensiveIncome"
             locale={locale}
+            currency={currency}
             tone="muted"
           />
           <ResultLine
@@ -221,6 +245,7 @@ export function ProfitLossSections({ report }: { report: PlSectionsPayload | und
               report.totalComprehensiveIncome ?? report.netProfit + s.otherComprehensiveIncome.total
             }
             locale={locale}
+            currency={currency}
           />
         </>
       ) : null}
@@ -232,10 +257,12 @@ export function ProfitLossSections({ report }: { report: PlSectionsPayload | und
 export function BalanceCheck({
   isBalanced,
   difference,
+  currency,
   testId,
 }: {
   isBalanced?: boolean;
   difference?: number;
+  currency?: string;
   testId?: string;
 }) {
   const { t, locale } = useTranslation();
@@ -254,7 +281,7 @@ export function BalanceCheck({
       data-testid={testId ?? "statement-not-balanced"}
     >
       {formatMessage(t["statements.outOfBalance"] ?? "Not balanced: {amount}", {
-        amount: formatCurrency(difference ?? 0, "AED", locale),
+        amount: formatCurrency(difference ?? 0, currency ?? "AED", locale),
       })}
     </div>
   );
