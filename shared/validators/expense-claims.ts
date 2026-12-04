@@ -109,6 +109,12 @@ export const expenseClaimMarkPaidSchema = z.object({
 });
 export type ExpenseClaimMarkPaidInput = z.output<typeof expenseClaimMarkPaidSchema>;
 
+/** T-486: undo a manual mark-paid (reverses the payment journal; the claim is owed again). */
+export const expenseClaimUnpaySchema = z.object({
+  reason: zText(500, { min: 1 }),
+});
+export type ExpenseClaimUnpayInput = z.output<typeof expenseClaimUnpaySchema>;
+
 /** S2 (R04-20): reimburse an approved claim on the employee's next payroll run. */
 export const expenseClaimPayrollSchema = z
   .object({

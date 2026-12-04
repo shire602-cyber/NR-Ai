@@ -175,6 +175,7 @@
   "activityLog.action.expense_claim.paid": "Expense claim paid",
   "activityLog.action.expense_claim.payroll_queue": "Expense claim queued for payroll",
   "activityLog.action.expense_claim.payroll_unqueue": "Expense claim removed from payroll queue",
+  "activityLog.action.expense_claim.unpaid": "Expense claim payment reversed",
   "activityLog.action.fixed_asset.delete": "Fixed asset deleted",
   "activityLog.action.fx.convert": "Currency converted",
   "activityLog.action.fx.revaluation": "Foreign-currency revaluation posted",

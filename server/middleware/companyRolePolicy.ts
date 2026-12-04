@@ -318,6 +318,7 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   // Payment release
   r("POST", "bills/*/payments", "payments.release"),
   r("POST", "expense-claims/*/mark-paid", "payments.release"),
+  r("POST", "expense-claims/*/unpay", "payments.release"),
 
   // Payroll (salary data is not general reporting data)
   r("POST", "payroll-runs/*/approve", "payroll.approve"),
