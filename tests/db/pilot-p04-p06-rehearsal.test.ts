@@ -15,14 +15,14 @@ import { generateSync } from "otplib";
 import { freezeTime, useHarness, type Tenant } from "./harness";
 import { FAKE_PASSWORD } from "../fixtures/credentials/fake-credentials";
 import type { OutgoingEmail } from "../../server/outbox";
+import { RECOMMENDED_PILOT_DISABLED_FEATURES } from "../../shared/pilot-exclusions";
 
 // The pilot deployment (docs/release/DEPLOY-RUNBOOK.md). Read per request by
 // server/config/pilot-exclusions.ts, so setting it before the harness starts is enough. Both
 // variables are restored in afterAll so nothing leaks into later code in the same worker.
 const ENV_KEYS = ["DISABLED_FEATURES", "FIRM_SELF_SIGNUP"] as const;
 const prevEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
-process.env.DISABLED_FEATURES =
-  "aiAssistant,payroll,customerPortal,einvoiceTransmission,documentIntake";
+process.env.DISABLED_FEATURES = RECOMMENDED_PILOT_DISABLED_FEATURES;
 process.env.FIRM_SELF_SIGNUP = "true";
 afterAll(() => {
   for (const k of ENV_KEYS) {
