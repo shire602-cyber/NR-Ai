@@ -286,6 +286,8 @@
   "activityLog.entity.api_key": "API key",
   "activityLog.entity.settings": "Settings",
   "activityLog.entity.period": "Period",
+  "activityLog.action.ops.test_incident": "Test incident fired",
+  "activityLog.entity.monitoring": "Monitoring",
   "activityLog.entity.customer": "Customer",
   "activityLog.entity.credit_note": "Credit note",
   "activityLog.entity.fixed_asset": "Fixed asset",

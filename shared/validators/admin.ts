@@ -146,3 +146,11 @@ export const adminPlanPriceBody = z
   })
   .strict();
 export type AdminPlanPriceBody = z.output<typeof adminPlanPriceBody>;
+
+/** POST /api/admin/monitoring/test-event: an optional free-text note stored on the audit row. */
+export const opsTestEventBody = z
+  .object({
+    note: zText(200).optional(),
+  })
+  .strict();
+export type OpsTestEventBody = z.output<typeof opsTestEventBody>;

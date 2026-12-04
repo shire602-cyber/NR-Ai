@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      PROD_URL: ${{ vars.PROD_URL || 'https://nr-ai-production.up.railway.app' }}
+      PROD_URL: ${{ vars.PROD_URL || 'https://ticked.ae' }}
       STAGING_URL: ${{ vars.STAGING_URL }}
       GH_TOKEN: ${{ github.token }}
     steps:
