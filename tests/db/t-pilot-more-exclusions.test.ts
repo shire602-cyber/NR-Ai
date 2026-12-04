@@ -233,6 +233,34 @@ describe("outbound webhook delivery", () => {
     expect(rows).toEqual([]);
   });
 
+  it("a percent-encoded endpoint id cannot bypass the gate; inbound callbacks still answer", async () => {
+    const { tt, endpointId } = await endpoint();
+    process.env.DISABLED_FEATURES = "outboundWebhooks";
+    const encoded = endpointId.replace(/^./, (c) => `%${c.charCodeAt(0).toString(16)}`);
+    expect(encoded).not.toBe(endpointId);
+    expectDisabled(await tt.as.get(`/api/webhooks/${endpointId}`), "outboundWebhooks");
+    expectDisabled(await tt.as.get(`/api/webhooks/${encoded}`), "outboundWebhooks");
+    expectDisabled(await tt.as.post(`/api/webhooks/${encoded}/test`, {}), "outboundWebhooks");
+    expectDisabled(
+      await tt.as.post(`/api/webhooks/${encoded}/deliveries/${endpointId}/replay`, {}),
+      "outboundWebhooks"
+    );
+    const rows = await h.sql(`SELECT id FROM webhook_deliveries WHERE webhook_endpoint_id = $1`, [
+      endpointId,
+    ]);
+    expect(rows).toEqual([]);
+    for (const url of [
+      "/api/webhooks/stripe",
+      `/api/webhooks/einvoice/${tt.company.id}/inbound`,
+      "/api/webhooks/email-intake",
+    ]) {
+      const r = await h.anon.post(url, {});
+      expect(r.body?.code, url).not.toBe("FEATURE_DISABLED");
+    }
+    const bad = await tt.as.get("/api/webhooks/%zz");
+    expect(bad.status).toBe(400);
+  });
+
   it("an already queued delivery is not sent by the retry worker while disabled", async () => {
     const svc = await import("../../server/services/webhook.service");
     const { tt, endpointId } = await endpoint();

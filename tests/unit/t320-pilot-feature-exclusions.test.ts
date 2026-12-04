@@ -14,7 +14,11 @@ import {
   disabledFeatureForPath,
   pilotFeatureExclusionPolicy,
 } from "../../server/middleware/pilotFeatureExclusions";
-import { PLAN_FEATURE_RULES } from "../../server/middleware/featureGate";
+import {
+  PLAN_FEATURE_RULES,
+  gateSegments,
+  matchGateRule,
+} from "../../server/middleware/featureGate";
 import {
   JOB_FEATURES,
   disabledFeatureIds,
@@ -233,6 +237,53 @@ describe("pilot more exclusions (sms, webhooks, connectors, social login)", () =
     }
     expect(only("socialLogin", "/api/auth/login")).toBeNull();
     expect(only("socialLogin", "/api/auth/register")).toBeNull();
+  });
+  it("matches percent-encoded path segments the way the router decodes them", () => {
+    const enc = "%300000000-0000-4000-8000-000000000001"; // %30 = "0"
+    for (const p of [
+      `/api/webhooks/${enc}`,
+      `/api/webhooks/${enc}/test`,
+      `/api/webhooks/${enc}/deliveries/${enc}/replay`,
+    ]) {
+      expect(only("outboundWebhooks", p), p).toBe("outboundWebhooks");
+    }
+    // an encoded letter in a static segment
+    expect(only("outboundWebhooks", "/api/%77ebhooks/events")).toBe("outboundWebhooks");
+    expect(only("socialLogin", "/api/auth/%6fauth/providers")).toBe("socialLogin");
+    // %2F stays inside one segment: no boundary is created, so no group matches by smuggling
+    expect(only("outboundWebhooks", "/api/companies%2Fc1/webhooks")).toBeNull();
+    expect(only("outboundWebhooks", "/api/webhooks%2Fevents")).toBeNull();
+    // a plan-gate :uuid rule (fixedAssets via the plan table is not :uuid; use matchGateRule)
+    const rule = matchGateRule(PLAN_FEATURE_RULES, "PUT", `/api/webhooks/${enc}`);
+    expect(rule?.feature).toBe("webhooks");
+  });
+  it("flags malformed percent sequences and the middleware answers 400", () => {
+    expect(gateSegments("/api/webhooks/%zz").malformed).toBe(true);
+    expect(gateSegments("/api/webhooks/%E0%A4%A").malformed).toBe(true);
+    expect(gateSegments("/api/webhooks/%30").malformed).toBe(false);
+    const out: { status?: number; body?: any; next: boolean } = { next: false };
+    const res = {
+      status(s: number) {
+        out.status = s;
+        return res;
+      },
+      json(b: unknown) {
+        out.body = b;
+        return res;
+      },
+    };
+    process.env.DISABLED_FEATURES = "outboundWebhooks";
+    pilotFeatureExclusionPolicy(
+      { method: "GET", baseUrl: "/api", path: "/webhooks/%zz" } as any,
+      res as any,
+      () => {
+        out.next = true;
+      }
+    );
+    delete process.env.DISABLED_FEATURES;
+    expect(out.status).toBe(400);
+    expect(out.body.code).toBe("BAD_PATH_ENCODING");
+    expect(out.next).toBe(false);
   });
   it("smsMessaging has no route and the webhook retry job is pinned", () => {
     expect(only("smsMessaging", "/api/companies/c1/reminder-settings")).toBeNull();

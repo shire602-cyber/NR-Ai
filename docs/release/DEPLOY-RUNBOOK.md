@@ -460,6 +460,15 @@ before signing off. The earlier production-like run and its findings are in
 | `DISABLED_FEATURES`                                                     | Unset in normal production. For a supervised pilot set a comma list of `aiAssistant`, `payroll`, `customerPortal`, `einvoiceTransmission`, `documentIntake`, `smsMessaging`, `outboundWebhooks`, `thirdPartyConnectors`, `socialLogin` (or a plan-feature id other than `bookkeeping`/`einvoiceCore`): those areas answer 404 `FEATURE_DISABLED` on every method and vanish from the UI; their background jobs do not start. An unknown id stops boot. Recommended full pilot value: `DISABLED_FEATURES=aiAssistant,payroll,customerPortal,einvoiceTransmission,documentIntake,smsMessaging,outboundWebhooks,thirdPartyConnectors,socialLogin`. Details: docs/platform-rules.md. |
 | Commit SHA on `/api/version`                                            | See below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
+**Behaviour of the pilot exclusion ids when switched off and on again.** `outboundWebhooks`: webhook
+events raised while it is disabled are dropped, not backfilled; deliveries queued before the disable
+are held and sent on re-enable with no age cap, so expect a burst. `smsMessaging`: dunning SMS levels
+skipped while disabled are settled `skipped` and are not resent after re-enable (the same trade-off
+as an email "blocked" level). `socialLogin`: a user who only ever signed in with Google or Microsoft
+must use password reset to sign in while it is disabled. This works: such accounts are created with a
+random password hash (`auth.routes.ts`), and `/auth/forgot-password` and `/auth/reset-password` do not
+exclude them; it needs a configured email provider, otherwise the owner must reset it by hand.
+
 **Set `TOKEN_ENCRYPTION_KEY` before real data.** Admin `GET /health` reports
 `checks.tokenEncryptionKey: "dedicated"` when it is set and `"derived-fallback"` (with
 `tokenEncryptionKeyWarning`) when the vault falls back to a `SESSION_SECRET`-derived key. Boot does

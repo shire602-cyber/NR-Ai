@@ -1,5 +1,5 @@
 import type { Request, Response, NextFunction } from "express";
-import { PLAN_FEATURE_RULES, gatePathMatches, gateRelativePath } from "./featureGate";
+import { PLAN_FEATURE_RULES, gatePathMatches, gateSegments } from "./featureGate";
 import { disabledFeatureIds } from "../config/pilot-exclusions";
 
 /**
@@ -134,7 +134,7 @@ export function disabledFeatureForPath(
   disabled: readonly string[] = disabledFeatureIds()
 ): string | null {
   if (disabled.length === 0) return null;
-  const segs = gateRelativePath(path).split("/").filter(Boolean);
+  const { segs } = gateSegments(path);
   if (segs.length === 0) return null;
   for (const id of disabled) {
     const patterns = GROUP_PATTERNS[id];
@@ -156,7 +156,14 @@ export function pilotFeatureExclusionPolicy(req: Request, res: Response, next: N
   // baseUrl + path, never originalUrl: an absolute-form request line (GET http://x/api/ai/status)
   // leaves originalUrl as the full URL, which no pattern would match. Express resolves the route
   // from the pathname, so this is the path the route table sees.
-  const feature = disabledFeatureForPath(`${req.baseUrl || ""}${req.path}`, disabled);
+  const full = `${req.baseUrl || ""}${req.path}`;
+  // A malformed percent sequence cannot be matched reliably: refuse it (400) rather than let a
+  // segment slip past the group tables. Express would answer 400 for such a param anyway.
+  if (gateSegments(full).malformed) {
+    res.status(400).json({ message: "Malformed request path.", code: "BAD_PATH_ENCODING" });
+    return;
+  }
+  const feature = disabledFeatureForPath(full, disabled);
   if (!feature) return next();
   res.status(404).json({
     message: "This feature is not available in this deployment.",

@@ -585,8 +585,31 @@ export function gatePath(req: Pick<Request, "baseUrl" | "path">): string {
   return `${req.baseUrl || ""}${req.path}`;
 }
 
+/**
+ * The segments the router sees: Express matches the raw path but hands handlers percent-DECODED
+ * params, so "/api/webhooks/%30000..." reaches a `:uuid` handler as a UUID. Each segment is decoded
+ * before matching. A decoded "%2F" stays inside its one segment (Express also decodes it inside one
+ * param), so it never creates a segment boundary. `malformed` is true when a segment is not valid
+ * percent-encoding (Express answers 400 for such a param); that segment is kept raw.
+ */
+export function gateSegments(path: string): { segs: string[]; malformed: boolean } {
+  let malformed = false;
+  const segs = gateRelativePath(path)
+    .split("/")
+    .filter(Boolean)
+    .map((seg) => {
+      try {
+        return decodeURIComponent(seg).toLowerCase();
+      } catch {
+        malformed = true;
+        return seg;
+      }
+    });
+  return { segs, malformed };
+}
+
 function apiSegments(path: string): string[] {
-  return gateRelativePath(path).split("/").filter(Boolean);
+  return gateSegments(path).segs;
 }
 
 export function matchGateRule(
