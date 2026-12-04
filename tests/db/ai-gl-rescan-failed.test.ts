@@ -520,6 +520,11 @@ describe("T-220 AI GL scan re-classifies failed rows", () => {
     await scanCapped(t, 1);
     // A would still be first by date; the stamp sends B to the head instead.
     expect(await triedAt(second)).not.toBeNull();
+    // A later answer gives the row a suggestion and clears the "last tried" stamp.
+    provider.mode = "ok";
+    await scanCapped(t, 5);
+    expect(await triedAt(first)).toBeNull();
+    expect(await triedAt(second)).toBeNull();
   });
 
   it("[T-498] an answer served from the prompt cache is not proof the provider works", async () => {

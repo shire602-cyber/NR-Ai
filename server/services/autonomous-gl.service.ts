@@ -187,7 +187,7 @@ export async function scanAndClassifyTransactions(
              AND q.claimed_at IS NULL
              AND COALESCE(q.few_shot_examples_used, 0) < $2)
        )
-     ORDER BY (q.id IS NOT NULL), COALESCE(q.few_shot_examples_used, 0), q.reviewed_at NULLS FIRST,
+     ORDER BY (q.id IS NOT NULL), q.reviewed_at NULLS FIRST, COALESCE(q.few_shot_examples_used, 0),
               bt.transaction_date DESC, bt.id`,
     [companyId, MAX_CLASSIFY_ATTEMPTS]
   );
@@ -377,7 +377,7 @@ export async function scanAndClassifyTransactions(
       // Held rejections are flushed after the try/catch, never inside it: a flush that throws after
       // saveSuggestion's INSERT would otherwise land in the catch and insert this row a second time.
       let answeredThisRow = false;
-      const probe = { answered: false };
+      const probe = { answered: false, cached: false };
       try {
         const result = await classifyWithOpenAI(
           openai,
@@ -426,7 +426,9 @@ export async function scanAndClassifyTransactions(
         // TypeError from our own code before the call says nothing about the provider.
         const modelAnswered =
           probe.answered && (err instanceof SyntaxError || err instanceof TypeError);
-        providerFailures = modelAnswered ? 0 : providerFailures + 1;
+        // A cache-served completion made no provider call: it neither resets nor adds to the streak.
+        if (modelAnswered) providerFailures = 0;
+        else if (!probe.cached) providerFailures++;
         if (counted && !modelAnswered) {
           // A 400/422 may be systemic: hold it until a model answer or the scan end shows it was
           // about this row, so a tripped breaker never burns an attempt for every queued item.
@@ -471,7 +473,8 @@ export async function scanAndClassifyTransactions(
 
 /**
  * T-498: mark an unreviewed failed row as tried now, using the existing reviewed_at column (set
- * only by a human review, so null here). The scan orders failed rows by it (oldest try first),
+ * by a human review, so null here). On a failed, unsuggested row reviewed_at means "last tried";
+ * any reader must also require reviewed_by IS NOT NULL to treat it as a human review. The scan orders failed rows by it (oldest try first),
  * which rotates a row that keeps getting 400 behind its peers. Same guards as the count update.
  */
 async function stampTried(companyId: string, queueId: string): Promise<void> {
@@ -516,7 +519,8 @@ async function recordFailure(
           AND status = 'pending_review'
           AND suggested_account_id IS NULL
           AND journal_entry_id IS NULL
-          AND claimed_at IS NULL`,
+          AND claimed_at IS NULL
+          AND reviewed_by IS NULL`,
       [
         categorisationReasonCopy("categorise.operator.error").text,
         txn.queue_id,
@@ -571,7 +575,7 @@ async function saveSuggestion(
     const res = await pool.query(
       `UPDATE ai_gl_queue
           SET suggested_account_id = $1, suggested_category = $2, ai_confidence = $3,
-              ai_reason = $4, few_shot_examples_used = $5
+              ai_reason = $4, few_shot_examples_used = $5, reviewed_at = NULL
         WHERE id = $6 AND company_id = $7
           AND status = 'pending_review'
           AND suggested_account_id IS NULL
@@ -645,7 +649,7 @@ async function classifyWithOpenAI(
   locale = "en",
   fullChart: ChartOfAccountRow[] = accounts,
   controlIds: ReadonlySet<string> = new Set(),
-  probe: { answered: boolean } = { answered: false }
+  probe: { answered: boolean; cached: boolean } = { answered: false, cached: false }
 ): Promise<AICategorizationResult> {
   const AI_MODEL = resolveModel("categorize");
 
@@ -708,7 +712,8 @@ Date: ${txn.transaction_date}${txn.reference ? `\n${wrapUserData("reference", tx
     temperature: 0.2,
   });
 
-  probe.answered = !wasServedFromCache(completion);
+  probe.cached = wasServedFromCache(completion);
+  probe.answered = !probe.cached;
   const responseText = completion.choices[0].message.content || "{}";
   const parsed = JSON.parse(responseText);
 
