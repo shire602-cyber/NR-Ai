@@ -182,20 +182,27 @@ export class CompanyStorage extends UserStorage {
       : row.companyUser;
   }
 
-  /** In-force owner user ids of a company (T-361 send gate). Empty when it has none. */
+  /**
+   * In-force owner user ids of a company (T-361 send gate). Empty when it has none.
+   * A `client_portal` user is a customer, never an owner, and a practice-created membership is
+   * capped by its link level (accountant at most, see `capCompanyRoleAtLevel`), so a stored
+   * `owner` role on one never counts: only a direct membership can be the company owner.
+   */
   async getCompanyOwnerUserIds(companyId: string): Promise<string[]> {
     const rows = await db
-      .select({ userId: companyUsers.userId })
+      .select({ userId: companyUsers.userId, ceiling: firmGrantCeiling() })
       .from(companyUsers)
+      .innerJoin(users, eq(users.id, companyUsers.userId))
       .where(
         and(
           eq(companyUsers.companyId, companyId),
           eq(companyUsers.role, "owner"),
+          ne(users.userType, PORTAL_USER_TYPE),
           sql`not ${firmGrantOutOfForce()}`
         )
       )
       .orderBy(companyUsers.userId);
-    return rows.map((r) => r.userId);
+    return rows.filter((r) => !r.ceiling).map((r) => r.userId);
   }
 
   /**
