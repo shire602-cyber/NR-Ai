@@ -16,7 +16,9 @@
 
 export const MAX_PATTERN_LENGTH = 300;
 export const MAX_REPEAT_COUNT = 100;
-export const MAX_STATES = 2000;
+// T-416: 500 (was 2000) cuts the worst accepted test from ~83 ms to ~20 ms at 1000 chars. We cap
+// states rather than slicing the input because slicing would change what `$`/`\b` anchors see.
+export const MAX_STATES = 500;
 
 export type CompiledRule =
   | {

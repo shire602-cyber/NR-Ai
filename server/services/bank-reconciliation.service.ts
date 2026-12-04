@@ -25,7 +25,7 @@ import { journalLine, journalMemo } from "@shared/journal-memo";
 import Decimal from "decimal.js";
 import { randomUUID } from "node:crypto";
 import type { Request } from "express";
-import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from "drizzle-orm";
 import { db, pool } from "../db";
 import { DomainError } from "../errors";
 import { storage } from "../storage";
@@ -2477,10 +2477,34 @@ export function ruleInvalidReason(rule: Pick<RuleLike, "matchType" | "matchValue
   return c.ok ? null : c.reason;
 }
 
+/**
+ * T-416: work budget for one rule run (or one suggestion pass). Each regex test costs at most
+ * (length + 1) x states NFA steps (T-399) and runs synchronously, so a run that sums `lastSteps()`
+ * and stops at the budget bounds the total work. 10M steps is roughly 0.5-0.7 s of matching on
+ * the worst accepted pattern with ASCII text and 1.0-1.35 s with Arabic (non-Latin) text; a
+ * normal rule (about 10 states, 100-char description) costs ~1,000 steps, so 10,000 line x rule
+ * regex tests still fit. Because one accepted rule can cost ~1M steps on a single 2000-char
+ * line, the run also yields every RULE_RUN_YIELD_EVERY_STEPS steps, not only every N lines, so
+ * the event loop is never held for more than a fraction of the budget.
+ */
+export const RULE_RUN_STEP_BUDGET = 10_000_000;
+/** Yield to the event loop after this many lines so other tenants' requests are served. */
+export const RULE_RUN_YIELD_EVERY_LINES = 50;
+/** ...and after this many regex steps since the last yield (inner rule loop). */
+export const RULE_RUN_YIELD_EVERY_STEPS = 250_000;
+
+export interface RuleStepMeter {
+  steps: number;
+}
+
+export const yieldToEventLoop = (): Promise<void> =>
+  new Promise((resolve) => setImmediate(resolve));
+
 export function ruleMatches(
   rule: RuleLike,
   txn: { description: string; reference: string | null; amount: number },
-  compiled?: CompiledRule
+  compiled?: CompiledRule,
+  meter?: RuleStepMeter
 ): boolean {
   const dir = rule.direction ?? "any";
   if (dir === "inflow" && !(Number(txn.amount) > 0)) return false;
@@ -2502,7 +2526,10 @@ export function ruleMatches(
     case "regex": {
       // Never hand a user pattern to V8: matching is the linear-time NFA (T-399).
       const c = compiled ?? compileRuleMatcher(rule);
-      return c.ok ? c.test(value.slice(0, 2000)) : false;
+      if (!c.ok) return false;
+      const hit = c.test(value.slice(0, 2000));
+      if (meter) meter.steps += c.lastSteps();
+      return hit;
     }
     default:
       return false;
@@ -2518,10 +2545,119 @@ export interface RuleRunResult {
   /** `bankTransactionId` is null for rule-level errors (a rule skipped before any line is read). */
   errors: Array<{
     bankTransactionId: string | null;
-    ruleId: string;
+    ruleId: string | null;
     code: string;
     message: string;
   }>;
+}
+
+const RULE_RUN_LOCK_NS = 1004;
+const ruleRunsInFlight = new Set<string>();
+let ruleRunsActive = 0;
+let warnedSmallPool = false;
+
+function rulePoolMax(): number {
+  return (pool as unknown as { options?: { max?: number } }).options?.max ?? 10;
+}
+
+/**
+ * T-416: the most rule runs this process runs at once, across all companies. Each run pins one
+ * pooled connection for its advisory lock, so a quarter of the pool at most (never below 1)
+ * leaves the rest for the runs' own queries and for every other request.
+ */
+export function ruleRunGlobalCap(): number {
+  return Math.max(1, Math.floor(rulePoolMax() / 4));
+}
+
+/**
+ * T-416: one rule run per company at a time (409 RULE_RUN_IN_PROGRESS) and a global in-process
+ * cap on concurrent runs (429 RULE_RUN_BUSY, checked before a connection is taken). The
+ * in-process set rejects same-instance repeats cheaply; a Postgres session advisory lock
+ * (released in `finally`, and dropped with the connection if that fails) covers other
+ * instances. Session advisory locks need a direct (non-transaction-pooler) database connection;
+ * on Vercel (pool of 2) the guard is skipped and single-flight relies on the Redis-backed
+ * limiter (see docs/release/vercel-uae-production-config.md).
+ */
+export async function withRuleRunLock<T>(companyId: string, fn: () => Promise<T>): Promise<T> {
+  const busy = () =>
+    new DomainError(
+      "RULE_RUN_IN_PROGRESS",
+      409,
+      undefined,
+      "A rule run is already in progress for this company"
+    );
+  if (ruleRunsInFlight.has(companyId)) throw busy();
+  if (ruleRunsActive >= ruleRunGlobalCap())
+    throw new DomainError(
+      "RULE_RUN_BUSY",
+      429,
+      { retryAfterSeconds: 5 },
+      "Too many rule runs are in progress. Try again shortly."
+    );
+  ruleRunsInFlight.add(companyId);
+  ruleRunsActive++;
+  // Session-level lock on ONE dedicated connection, so the lock and its unlock use the same
+  // session (a transaction wrapping the run would hold that connection against the run's own
+  // queries). If the unlock fails the connection is destroyed, which drops the lock.
+  type LockClient = {
+    query: (sql: string, params: unknown[]) => Promise<{ rows?: Array<{ locked?: boolean }> }>;
+    release: (destroy?: boolean) => void;
+    on: (event: "error", fn: (err: Error) => void) => unknown;
+    off: (event: "error", fn: (err: Error) => void) => unknown;
+  };
+  let client: LockClient | null = null;
+  let locked = false;
+  let broken = false;
+  // The held client sits idle while the run works; without a listener a dropped connection
+  // would raise an unhandled 'error' event and crash the process.
+  const onClientError = (err: Error) => {
+    broken = true;
+    log.warn(
+      { companyId, code: (err as { code?: string }).code },
+      "Rule run lock connection error"
+    );
+  };
+  try {
+    // A tiny pool (the PGlite test harness, Vercel's 2) cannot spare a connection for the whole
+    // run without starving the run's own queries; there the in-process guard is the only one.
+    if (rulePoolMax() < 4) {
+      if (!warnedSmallPool) {
+        warnedSmallPool = true;
+        log.warn(
+          { poolMax: rulePoolMax() },
+          "Rule run advisory lock skipped: database pool is smaller than 4"
+        );
+      }
+      return await fn();
+    }
+    client = (await pool.connect()) as unknown as LockClient;
+    client.on("error", onClientError);
+    const res = await client.query("SELECT pg_try_advisory_lock($1, hashtext($2)) AS locked", [
+      RULE_RUN_LOCK_NS,
+      companyId,
+    ]);
+    locked = !!res.rows?.[0]?.locked;
+    if (!locked) throw busy();
+    return await fn();
+  } finally {
+    if (client && locked && !broken) {
+      try {
+        await client.query("SELECT pg_advisory_unlock($1, hashtext($2))", [
+          RULE_RUN_LOCK_NS,
+          companyId,
+        ]);
+      } catch {
+        broken = true;
+      }
+    }
+    if (client) {
+      client.off("error", onClientError);
+      // A broken connection is destroyed, which also drops any session lock it held.
+      client.release(broken ? true : undefined);
+    }
+    ruleRunsActive--;
+    ruleRunsInFlight.delete(companyId);
+  }
 }
 
 /** Apply active rules to unreconciled lines: each hit creates a real entry or a review draft. */
@@ -2529,8 +2665,19 @@ export async function runReconciliationRules(input: {
   companyId: string;
   actorId: string;
   req?: Request;
+  /** Test seam: override RULE_RUN_STEP_BUDGET. */
+  stepBudget?: number;
+  /** Test seam: replace the event-loop yield (so a test can count yields). */
+  yieldFn?: () => Promise<void>;
+  /** Test seam: override RULE_RUN_YIELD_EVERY_STEPS. */
+  yieldEverySteps?: number;
 }): Promise<RuleRunResult> {
   const { companyId, actorId } = input;
+  const budget = input.stepBudget ?? RULE_RUN_STEP_BUDGET;
+  const meter: RuleStepMeter = { steps: 0 };
+  const yieldNow = input.yieldFn ?? yieldToEventLoop;
+  const yieldEverySteps = input.yieldEverySteps ?? RULE_RUN_YIELD_EVERY_STEPS;
+  let stepsAtYield = 0;
   const rules: ReconciliationRule[] = (
     await db
       .select()
@@ -2551,7 +2698,9 @@ export async function runReconciliationRules(input: {
         isNull(bankTransactions.deletedAt),
         isNull(bankTransactions.excludedAt)
       )
-    );
+    )
+    // Oldest first, so a budget stop leaves the newest lines for the next run.
+    .orderBy(asc(bankTransactions.transactionDate), asc(bankTransactions.id));
   const out: RuleRunResult = {
     matched: 0,
     posted: 0,
@@ -2579,8 +2728,43 @@ export async function runReconciliationRules(input: {
     }
     runnable.push(r);
   }
+  let lineNo = 0;
   for (const txn of lines) {
-    const rule = runnable.find((r) => ruleMatches(r, txn, usable.get(r.id)));
+    if (lineNo++ % RULE_RUN_YIELD_EVERY_LINES === 0 && lineNo > 1) {
+      await yieldNow();
+      stepsAtYield = meter.steps;
+    }
+    let rule: ReconciliationRule | undefined;
+    let crossedBy: string | null = null;
+    if (meter.steps <= budget) {
+      for (const r of runnable) {
+        if (ruleMatches(r, txn, usable.get(r.id), meter)) {
+          rule = r;
+          break;
+        }
+        if (meter.steps > budget) {
+          crossedBy = r.id;
+          break;
+        }
+        if (meter.steps - stepsAtYield > yieldEverySteps) {
+          await yieldNow();
+          stepsAtYield = meter.steps;
+        }
+      }
+    }
+    if (!rule && meter.steps > budget) {
+      out.errors.push({
+        bankTransactionId: null,
+        ruleId: crossedBy,
+        code: "RULE_RUN_BUDGET_EXCEEDED",
+        message: "Rule run stopped: the regex work budget for one run was exceeded",
+      });
+      log.warn(
+        { companyId, steps: meter.steps, budget },
+        "Reconciliation rule run budget exceeded"
+      );
+      break;
+    }
     if (!rule) continue;
     try {
       const r = await applyMatch({
@@ -2659,7 +2843,12 @@ export interface RuleSuggestion {
 }
 
 /** Payee memory: payees coded to the same account at least twice and not covered by a rule. */
-export async function suggestRulesFromHistory(companyId: string): Promise<RuleSuggestion[]> {
+export async function suggestRulesFromHistory(
+  companyId: string,
+  opts: { stepBudget?: number } = {}
+): Promise<RuleSuggestion[]> {
+  const budget = opts.stepBudget ?? RULE_RUN_STEP_BUDGET;
+  const meter: RuleStepMeter = { steps: 0 };
   const { rows } = await pool.query(
     `SELECT bt.description, bt.amount::text AS amount, m.account_id, a.code, a.name_en
        FROM bank_transaction_matches m
@@ -2696,22 +2885,32 @@ export async function suggestRulesFromHistory(companyId: string): Promise<RuleSu
     g.occurrences++;
     groups.set(id, g);
   }
-  return [...groups.values()]
-    .filter((g) => g.occurrences >= 2)
-    .filter(
-      (g) =>
-        !rules.some(
-          (r) =>
-            r.matchField === "description" &&
-            ruleMatches(r, {
-              description: g.matchValue,
-              reference: null,
-              amount: g.direction === "inflow" ? 1 : -1,
-            })
+  const uncovered: RuleSuggestion[] = [];
+  let n = 0;
+  for (const g of groups.values()) {
+    if (g.occurrences < 2) continue;
+    if (n++ % RULE_RUN_YIELD_EVERY_LINES === 0 && n > 1) await yieldToEventLoop();
+    if (meter.steps > budget) {
+      log.warn({ companyId, steps: meter.steps, budget }, "Rule suggestion budget exceeded");
+      break;
+    }
+    const covered = rules.some(
+      (r) =>
+        r.matchField === "description" &&
+        ruleMatches(
+          r,
+          {
+            description: g.matchValue,
+            reference: null,
+            amount: g.direction === "inflow" ? 1 : -1,
+          },
+          undefined,
+          meter
         )
-    )
-    .sort((a, b) => b.occurrences - a.occurrences)
-    .slice(0, 25);
+    );
+    if (!covered) uncovered.push(g);
+  }
+  return uncovered.sort((a, b) => b.occurrences - a.occurrences).slice(0, 25);
 }
 
 // ─── Transactions: edit / exclude / delete / import history (R06-22) ────────

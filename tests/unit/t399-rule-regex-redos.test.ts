@@ -60,7 +60,7 @@ describe("T-399 deterministic cost bound", () => {
     "(a|aa)+$",
     "(a+)+$",
     "(a*)*b",
-    "(?:.{0,100}){0,15}\\n",
+    "(?:.{0,100}){0,4}\\n",
     "(\\w+\\s?)+$",
     "TRF\\s+\\d+\\s+SALARY",
     "^POS\\s+\\d+\\s+.*UBER",
@@ -78,7 +78,9 @@ describe("T-399 deterministic cost bound", () => {
   });
 
   it("worst accepted pattern stays well inside a generous wall-clock smoke bound", () => {
-    const c = must("(?:.{0,100}){0,19}\\n");
+    // T-416: the former 1921-state worst case (~83 ms per 1000 chars) is now rejected outright.
+    expect(regexProblem("(?:.{0,100}){0,19}\\n")).toBe("Pattern is too complex");
+    const c = must("(?:.{0,100}){0,4}\\n");
     const t0 = performance.now();
     c.test("a".repeat(2000));
     expect(performance.now() - t0).toBeLessThan(2000);
