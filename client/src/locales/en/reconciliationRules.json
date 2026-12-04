@@ -55,5 +55,6 @@
   "banking.rules.applyError.COUNTERPART_ALREADY_RECONCILED": "The matching record was already reconciled.",
   "banking.rules.applyError.CURRENCY_MISMATCH": "The currencies do not match.",
   "banking.rules.applyError.OVERPAYMENT": "The payment is more than the amount due.",
-  "banking.rules.applyError.PAYMENT_EXCEEDS_BALANCE": "The payment is more than the open balance."
+  "banking.rules.applyError.PAYMENT_EXCEEDS_BALANCE": "The payment is more than the open balance.",
+  "banking.rules.applyError.BANK_MATCH_AMOUNT_REQUIRED": "This bank line is in your base currency but the document is in a foreign currency. Match it from the bank line's match dialog with an exchange rate."
 }

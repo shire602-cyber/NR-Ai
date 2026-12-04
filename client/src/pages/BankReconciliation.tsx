@@ -131,6 +131,10 @@ interface MatchSuggestion {
   matchedDescription?: string;
   matchedAmount?: number;
   matchedDate?: string;
+  /** T-429: foreign-currency document offered to a base-currency line (match it with a rate). */
+  foreignDocument?: boolean;
+  documentCurrency?: string;
+  documentOpenAmount?: number;
 }
 
 interface ReportData {
@@ -1558,6 +1562,14 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                         {s.matchedDate && (
                           <p className="text-xs text-muted-foreground mt-1">
                             {formatDate(s.matchedDate)}
+                          </p>
+                        )}
+                        {s.foreignDocument && (
+                          <p className="text-xs text-muted-foreground mt-1">
+                            {formatMessage(t["banking.suggest.foreignDoc"], {
+                              currency: s.documentCurrency ?? "",
+                              amount: (s.documentOpenAmount ?? 0).toFixed(2),
+                            })}
                           </p>
                         )}
                         {translateMatchReasons(s.matchReason, t) && (
