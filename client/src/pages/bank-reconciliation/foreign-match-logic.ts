@@ -78,7 +78,17 @@ const MATCH_ERROR_CODES = [
   "BANK_MATCH_AMOUNT_MISMATCH",
   "BANK_MATCH_SPLIT_FOREIGN",
   "BANK_MATCH_CURRENCY_MISMATCH",
+  // T-433: cross-currency transfers.
+  "TRANSFER_COUNTERPART_REQUIRED",
+  "COUNTERPART_AMOUNT_MISMATCH",
 ];
+
+/** T-433: a cross-currency transfer with no counterpart line needs the other side's amount. */
+export const transferNeedsOtherAmount = (
+  lineCurrency: string,
+  otherCurrency: string,
+  counterpart: string
+) => lineCurrency.toUpperCase() !== otherCurrency.toUpperCase() && counterpart === "none";
 
 /** Catalog copy for the match refusals; anything else keeps the app's usual error text. */
 export function matchErrorText(error: unknown, tr: (k: string) => string): string | undefined {

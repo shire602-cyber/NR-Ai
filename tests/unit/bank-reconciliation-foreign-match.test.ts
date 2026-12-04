@@ -88,12 +88,24 @@ beforeEach(() => {
     const url = String(input);
     if (url.includes("/api/csrf-token")) return json({ csrfToken: "x" });
     if (/\/api\/companies$/.test(url)) return json([{ id: "c-1", name: "Oasis" }]);
-    if (url.endsWith("/bank-statements/transactions")) return json([tx]);
+    if (url.endsWith("/bank-statements/transactions"))
+      return json([
+        tx,
+        {
+          ...tx,
+          id: "t-2",
+          bankStatementAccountId: "a-2",
+          description: "USD WIRE IN",
+          amount: -300,
+        },
+      ]);
     if (url.includes("/bank-statements/report?")) return json({});
     if (url.endsWith("/match")) return matchReply();
     if (url.endsWith("/bank-accounts"))
       return json([
         { id: "a-1", nameEn: "Operating", bankName: "ADCB", currency: "AED", isActive: true },
+        { id: "a-2", nameEn: "Dollar", bankName: "ADCB", currency: "USD", isActive: true },
+        { id: "a-3", nameEn: "Savings", bankName: "ADCB", currency: "AED", isActive: true },
       ]);
     if (url.includes("/invoices")) return json([usdInvoice, aedInvoice]);
     return json([]);
@@ -254,6 +266,85 @@ describe("foreign-currency single match (T-421)", () => {
     const words = (panel.textContent ?? "").replace(/\b[A-Z]{3}\b/g, "").match(/[A-Za-z]{2,}/g);
     expect(words).toBeNull();
     expect(panel.textContent).toMatch(/[؀-ۿ]/);
+  });
+});
+
+describe("cross-currency transfer other amount (T-433)", () => {
+  async function pickOtherAccount(name: string) {
+    const combo =
+      byTestId("bank-line-actions")!.querySelectorAll<HTMLElement>('[role="combobox"]')[0]!;
+    const options = await openSelect(combo);
+    await act(async () => options.find((o) => o.textContent?.includes(name))!.click());
+    await flush(4);
+  }
+  const matchCall = () =>
+    fetchMock.mock.calls.find(([u]) => String(u).endsWith("/bank-statements/t-1/match"));
+
+  it("shows the input, labelled with the other currency, only for a cross-currency transfer", async () => {
+    await openMode("en", "banking.line.transfer");
+    expect(byTestId("input-transfer-other-amount")).toBeNull();
+    await pickOtherAccount("Dollar");
+    expect(byTestId("transfer-other-amount")!.textContent).toContain("(USD)");
+    expect((byTestId("button-apply-transfer") as HTMLButtonElement).disabled).toBe(true);
+    await pickOtherAccount("Savings");
+    expect(byTestId("input-transfer-other-amount")).toBeNull();
+    expect((byTestId("button-apply-transfer") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("hides the input once a counterpart line is picked", async () => {
+    await openMode("en", "banking.line.transfer");
+    await pickOtherAccount("Dollar");
+    const combos =
+      byTestId("bank-line-actions")!.querySelectorAll<HTMLElement>('[role="combobox"]');
+    const options = await openSelect(combos[1]!);
+    await act(async () => options.find((o) => o.textContent?.includes("USD WIRE"))!.click());
+    await flush(4);
+    expect(byTestId("input-transfer-other-amount")).toBeNull();
+  });
+
+  it("sends otherAmount as a decimal string and no counterpart", async () => {
+    await openMode("en", "banking.line.transfer");
+    await pickOtherAccount("Dollar");
+    await setInput("input-transfer-other-amount", "300.00");
+    await act(async () => byTestId("button-apply-transfer")!.click());
+    await flush();
+    expect(JSON.parse(String((matchCall()![1] as RequestInit).body))).toEqual({
+      matchedType: "transfer",
+      matchedId: "a-2",
+      otherAmount: "300.00",
+    });
+  });
+
+  it("explains a 422 in plain words, never the raw server text", async () => {
+    matchReply = () =>
+      json({ code: "COUNTERPART_AMOUNT_MISMATCH", message: "RAW SERVER SENTENCE" }, 422);
+    await openMode("en", "banking.line.transfer");
+    await pickOtherAccount("Dollar");
+    await setInput("input-transfer-other-amount", "10");
+    await act(async () => byTestId("button-apply-transfer")!.click());
+    await flush();
+    const text = document.body.textContent ?? "";
+    expect(text).toContain("too far from the exchange rate");
+    expect(text).not.toContain("RAW SERVER SENTENCE");
+  });
+
+  it("explains TRANSFER_COUNTERPART_REQUIRED in plain words", async () => {
+    matchReply = () => json({ code: "TRANSFER_COUNTERPART_REQUIRED", message: "RAW" }, 422);
+    await openMode("en", "banking.line.transfer");
+    await pickOtherAccount("Dollar");
+    await setInput("input-transfer-other-amount", "300");
+    await act(async () => byTestId("button-apply-transfer")!.click());
+    await flush();
+    expect(document.body.textContent).toContain("Enter the amount in the other account's currency");
+  });
+
+  it("renders the input without English words in Arabic", async () => {
+    await openMode("ar", "banking.line.transfer");
+    await pickOtherAccount("Dollar");
+    const words = (byTestId("transfer-other-amount")!.textContent ?? "")
+      .replace(/\b[A-Z]{3}\b/g, "")
+      .match(/[A-Za-z]{2,}/g);
+    expect(words).toBeNull();
   });
 });
 
