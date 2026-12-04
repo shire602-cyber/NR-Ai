@@ -1952,7 +1952,8 @@ export async function createVendorCreditFromInbound(args: {
   const { companyId, inboundId } = args;
   const row = (
     await pool.query(
-      `SELECT id, status, archive_id, debit_note_id, document_type, document_number
+      `SELECT id, status, archive_id, debit_note_id, document_type, document_number,
+              supplier_trn, supplier_name
          FROM einvoice_inbound_documents WHERE id = $1 AND company_id = $2`,
       [inboundId, companyId]
     )
@@ -1963,6 +1964,8 @@ export async function createVendorCreditFromInbound(args: {
         archive_id: string | null;
         debit_note_id: string | null;
         document_number: string;
+        supplier_trn: string | null;
+        supplier_name: string | null;
       }
     | undefined;
   if (!row) throw new DomainError("INBOUND_DOCUMENT_NOT_FOUND", 404);
@@ -2001,35 +2004,112 @@ export async function createVendorCreditFromInbound(args: {
   }
   // T-475: an AE line on a note against a reverse-charge bill carries the 5% self-assessed VAT, so
   // planDebitNoteVat reduces Box 3 / Box 10 with the consideration. A stand-alone note, or one
-  // against a bill that is not reverse charge, has no self-assessed VAT to reduce: AE stays at 0
-  // (the supplier charged none, and standard treatment would wrongly reduce input VAT).
+  // against a bill that is not reverse charge, has no self-assessed VAT to reduce, so an AE line
+  // there is refused below (T-481); AE stays at 0 only for an RC bill that self-assessed nothing.
   let billIsReverseCharge = false;
   let billSelfAssessed = false;
-  if (args.input.bill_id) {
+  let billIsImport = false;
+  let linkedFound = false;
+  // T-481: with no bill chosen (bill_id absent), the credit note's own BillingReference names the
+  // invoice it corrects. Use it only when exactly one posted bill of this company and this supplier
+  // has that number; anything else stays unlinked. An explicit `bill_id: null` means "record it
+  // stand-alone": the reviewer declined a bill, so nothing is auto-linked.
+  const docSupplierTrn = (row.supplier_trn || parsed.supplierTrn || "").trim() || null;
+  const docSupplierName = (row.supplier_name ?? parsed.supplierName ?? "").trim();
+  // A bill's TRN: the one on the bill (e-invoice bills often have no vendor-master row), else the vendor's.
+  const billTrnSql = `COALESCE(NULLIF(TRIM(b.vendor_trn), ''), NULLIF(TRIM(v.trn), ''))`;
+  let linkedBillId: string | null = args.input.bill_id ?? null;
+  if (args.input.bill_id === undefined && parsed.referencedDocumentNumber) {
+    const matches = (
+      await pool.query(
+        `SELECT b.id FROM vendor_bills b
+           LEFT JOIN vendors v ON v.id = b.vendor_id AND v.company_id = b.company_id
+          WHERE b.company_id = $1 AND b.bill_number = $2 AND b.status = ANY($3::text[])
+            AND ($4::text IS NOT NULL AND ${billTrnSql} = $4::text
+                 OR ${billTrnSql} IS NULL AND lower(trim(b.vendor_name)) = lower($5::text))
+          LIMIT 2`,
+        [
+          companyId,
+          parsed.referencedDocumentNumber,
+          [...POSTED_BILL_STATES],
+          docSupplierTrn,
+          docSupplierName,
+        ]
+      )
+    ).rows as Array<{ id: string }>;
+    if (matches.length === 1) linkedBillId = matches[0].id;
+  }
+  let linkedBillNumber: string | null = null;
+  if (linkedBillId) {
     const linked = (
       await pool.query(
-        `SELECT COALESCE(reverse_charge, false) AS reverse_charge,
+        `SELECT COALESCE(b.reverse_charge, false) AS reverse_charge,
                 EXISTS (SELECT 1 FROM bill_line_items l WHERE l.bill_id = b.id
                   AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge')) AS has_rc_lines,
                 (COALESCE(b.vat_amount, 0) > 0 OR EXISTS (SELECT 1 FROM bill_line_items l
                   WHERE l.bill_id = b.id AND COALESCE(l.vat_amount, 0) > 0
                     AND (l.reverse_charge IS TRUE OR l.vat_supply_type = 'reverse_charge'))
-                ) AS self_assessed
-           FROM vendor_bills b WHERE b.id = $1 AND b.company_id = $2`,
-        [args.input.bill_id, companyId]
+                ) AS self_assessed,
+                COALESCE(b.is_import, false) AS is_import,
+                b.bill_number, b.vendor_name, ${billTrnSql} AS bill_trn
+           FROM vendor_bills b
+           LEFT JOIN vendors v ON v.id = b.vendor_id AND v.company_id = b.company_id
+          WHERE b.id = $1 AND b.company_id = $2`,
+        [linkedBillId, companyId]
       )
     ).rows[0] as
-      | { reverse_charge: boolean; has_rc_lines: boolean; self_assessed: boolean }
+      | {
+          reverse_charge: boolean;
+          has_rc_lines: boolean;
+          self_assessed: boolean;
+          is_import: boolean;
+          bill_number: string | null;
+          vendor_name: string | null;
+          bill_trn: string | null;
+        }
       | undefined;
+    linkedFound = linked !== undefined;
+    if (linked) {
+      // The bill must belong to the note's supplier: TRN when both sides carry one, else the
+      // exact name (trimmed, case-insensitive). createDebitNote stores bill_id without this check.
+      const sameParty =
+        docSupplierTrn && linked.bill_trn
+          ? linked.bill_trn.trim() === docSupplierTrn
+          : (linked.vendor_name ?? "").trim().toLowerCase() === docSupplierName.toLowerCase();
+      if (!sameParty) {
+        throw new DomainError(
+          "CREDIT_PARTY_MISMATCH",
+          409,
+          undefined,
+          "This credit note belongs to a different supplier than the bill it is linked to."
+        );
+      }
+      linkedBillNumber = linked.bill_number;
+    }
+    billIsImport = linked?.is_import === true;
     billIsReverseCharge = linked?.reverse_charge === true || linked?.has_rc_lines === true;
     // A reverse-charge flag with no self-assessed VAT booked leaves nothing for the note to reduce.
     billSelfAssessed = billIsReverseCharge && linked?.self_assessed === true;
+  }
+  if (linkedBillId && !linkedFound) throw new DomainError("BILL_NOT_FOUND", 404);
+  const hasAeLines = parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "AE");
+  // T-481 (a): an AE line corrects a self-assessed supply, so it needs the reverse-charge bill it
+  // corrects. Without one nothing self-assessed would be reversed and nobody would be told. The
+  // document is not claimed (it stays "received"), so the reviewer can link the bill and retry;
+  // receiving the e-invoice itself never reaches this function and is unaffected.
+  if (hasAeLines && !billIsReverseCharge) {
+    throw new DomainError(
+      "INBOUND_CREDIT_AE_NEEDS_RC_BILL",
+      422,
+      undefined,
+      "This credit note has reverse-charge lines. Link the reverse-charge bill this note corrects."
+    );
   }
   // collectVendorDebitNotes puts a note's whole subtotal into one treatment, so a note mixing AE
   // lines with other categories against a reverse-charge bill would over-reduce Box 3 / Box 10.
   if (
     billIsReverseCharge &&
-    parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "AE") &&
+    hasAeLines &&
     parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category !== "AE")
   ) {
     throw new DomainError(
@@ -2037,6 +2117,31 @@ export async function createVendorCreditFromInbound(args: {
       422,
       undefined,
       "This credit note mixes reverse-charge lines with other lines against a reverse-charge bill. Ask your accountant to record it manually."
+    );
+  }
+  // T-481 (b): against a reverse-charge bill the debit note books A/P at the net only (the bill's
+  // supplier charged no VAT), while a note whose lines are not AE carries the supplier's own tax
+  // in its XML payable. Booking it would under-reduce A/P and wrongly cut the self-assessed
+  // Box 3 / 10. (AE + other lines was refused above with INBOUND_CREDIT_MIXED_RC_LINES.)
+  if (
+    billIsReverseCharge &&
+    parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category !== "AE")
+  ) {
+    throw new DomainError(
+      "INBOUND_CREDIT_NON_RC_AGAINST_RC_BILL",
+      422,
+      undefined,
+      "This credit note has lines that are not reverse charge but the linked bill is. Link the bill this note corrects, or ask your accountant to record it manually."
+    );
+  }
+  // planDebitNoteVat books an import bill's note with no VAT (customs assessed it), which would
+  // drop the supplier VAT a standard-rated line carries and leave A/P short of the XML payable.
+  if (billIsImport && parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "S")) {
+    throw new DomainError(
+      "INBOUND_CREDIT_STANDARD_AGAINST_IMPORT_BILL",
+      422,
+      undefined,
+      "This credit note has standard-rated lines but the linked bill is an import. Link the bill this note corrects, or ask your accountant to record it manually."
     );
   }
   const lines = parsed.lines
@@ -2054,7 +2159,7 @@ export async function createVendorCreditFromInbound(args: {
   const input = parseStrict(debitNoteCreateSchema, {
     vendor_name: parsed.supplierName.slice(0, 255),
     debit_note_number: parsed.documentNumber.slice(0, 64),
-    bill_id: args.input.bill_id ?? null,
+    bill_id: linkedBillId,
     note_date: parsed.issueDate,
     currency: parsed.currency,
     exchange_rate: parsed.exchangeRate ?? null,
@@ -2098,7 +2203,7 @@ export async function createVendorCreditFromInbound(args: {
     });
     return created;
   });
-  return { ...out, inboundId };
+  return { ...out, inboundId, billId: linkedBillId, billNumber: linkedBillNumber };
 }
 
 /** Apply an open debit note to an approved bill (no cash; FX difference posted when rates differ). */

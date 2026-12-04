@@ -139,6 +139,7 @@ export function billTabCounts<T extends FilterableBill & { id: string }>(
 export interface InboundDocument {
   id: string;
   supplierName: string | null;
+  supplierTrn?: string | null;
   documentNumber: string;
   vendorCreditReviewable: boolean;
 }
