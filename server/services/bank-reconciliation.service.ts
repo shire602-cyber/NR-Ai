@@ -53,6 +53,8 @@ import {
   bankImportBatches,
   bankTransactionMatches,
   bankTransactions,
+  billPayments,
+  vendorBills,
   invoicePayments,
   invoices,
   journalEntries,
@@ -71,7 +73,7 @@ import type {
   ReverseInvoicePaymentInput,
   ReverseInvoicePaymentService,
 } from "./invoice-payment.service";
-import { receivableOpenSql } from "../reporting/settlement";
+import { PAYMENT_REVERSAL_METHOD, receivableOpenSql } from "../reporting/settlement";
 
 const log = createLogger("bank-reconciliation");
 
@@ -1700,6 +1702,87 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
   };
 }
 
+/**
+ * T-440: inside the match-insert transaction, lock the bills, invoices and payment rows this match
+ * is about to claim and refuse (409 PAYMENT_NOT_ACTIVE) unless every payment is still live. A bill
+ * payment is live when status = 'active'; an invoice payment when its row exists and has no
+ * payment_reversal row (same-day voids delete the row). Caller has already locked the bank line.
+ */
+async function assertPaymentsStillActive(
+  tx: LedgerTx,
+  companyId: string,
+  done: PlannedAllocation[]
+): Promise<void> {
+  const ids = (type: string, pick: (a: PlannedAllocation) => string | null) =>
+    [...new Set(done.filter((a) => a.targetType === type).map(pick))]
+      .filter((x): x is string => !!x)
+      .sort();
+  const billIds = ids("bill", (a) => a.targetId);
+  const invoiceIds = ids("invoice", (a) => a.targetId);
+  const billPaymentIds = ids("bill", (a) => a.paymentId);
+  const invoicePaymentIds = ids("invoice", (a) => a.paymentId);
+  const notActive = () =>
+    new DomainError(
+      "PAYMENT_NOT_ACTIVE",
+      409,
+      undefined,
+      "A payment in this match was voided or reversed before the match was saved."
+    );
+
+  if (billIds.length > 0) {
+    await tx
+      .select({ id: vendorBills.id })
+      .from(vendorBills)
+      .where(and(inArray(vendorBills.id, billIds), eq(vendorBills.companyId, companyId)))
+      .orderBy(asc(vendorBills.id))
+      .for("update");
+  }
+  if (invoiceIds.length > 0) {
+    await tx
+      .select({ id: invoices.id })
+      .from(invoices)
+      .where(and(inArray(invoices.id, invoiceIds), eq(invoices.companyId, companyId)))
+      .orderBy(asc(invoices.id))
+      .for("update");
+  }
+  if (billPaymentIds.length > 0) {
+    const rows = await tx
+      .select({ id: billPayments.id, status: billPayments.status })
+      .from(billPayments)
+      .where(inArray(billPayments.id, billPaymentIds))
+      .orderBy(asc(billPayments.id))
+      .for("update");
+    if (rows.length !== billPaymentIds.length || rows.some((r) => r.status !== "active"))
+      throw notActive();
+  }
+  if (invoicePaymentIds.length > 0) {
+    const rows = await tx
+      .select({ id: invoicePayments.id })
+      .from(invoicePayments)
+      .where(
+        and(
+          inArray(invoicePayments.id, invoicePaymentIds),
+          eq(invoicePayments.companyId, companyId)
+        )
+      )
+      .orderBy(asc(invoicePayments.id))
+      .for("update");
+    if (rows.length !== invoicePaymentIds.length) throw notActive();
+    const reversed = await tx
+      .select({ id: invoicePayments.id })
+      .from(invoicePayments)
+      .where(
+        and(
+          eq(invoicePayments.companyId, companyId),
+          eq(invoicePayments.method, PAYMENT_REVERSAL_METHOD),
+          inArray(invoicePayments.reference, invoicePaymentIds)
+        )
+      )
+      .limit(1);
+    if (reversed.length > 0) throw notActive();
+  }
+}
+
 /** Invoice / bill allocations: each payment posts through its own module, then the line is locked in. */
 async function applyPaymentAllocations(
   input: ApplyMatchInput,
@@ -1810,6 +1893,11 @@ async function applyPaymentAllocations(
       }
     }
     const result = await withLedgerTx(async (tx) => {
+      // T-440: lock order bank line -> bills -> invoices -> payment rows (void and unmatch take
+      // bill/invoice -> payment row). A void that committed between the payment transaction and
+      // here is refused; one that starts later sees our committed active match (T-437/T-441).
+      await lockTxn(tx, companyId, txn.id);
+      await assertPaymentsStillActive(tx, companyId, done);
       const inserted: BankTransactionMatch[] = [];
       for (const [i, a] of done.entries()) {
         const [row] = await tx
