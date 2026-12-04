@@ -328,6 +328,8 @@ export const POLICY_RULES: readonly PolicyRule[] = [
   r("MUT", "employees/**", "payroll.manage"),
   // E2 (J3-r2): booking the opening gratuity provision posts Dr 3040 / Cr 2036.
   r("POST", "companies/*/payroll/opening-gratuity/book", "payroll.manage"),
+  // T-485: reversing a final settlement reverses ledger journals and reactivates the employee.
+  r("POST", "companies/*/payroll/settlements/*/reverse", "payroll.approve"),
   r("*", "companies/*/payroll/**", PAYROLL_READ),
   r("*", "companies/*/payroll-runs/**", PAYROLL_READ),
   r("*", "payroll-runs/**", PAYROLL_READ),

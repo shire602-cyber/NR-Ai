@@ -20,7 +20,8 @@ import type { Request } from "express";
 import { DomainError } from "../../errors";
 import { emitDomainEventInTx } from "../../platform/event-outbox";
 import { recordAudit } from "../audit.service";
-import { postJournal, withLedgerTx, type PostJournalLineInput } from "../../ledger";
+import { postJournal, reverseEntry, withLedgerTx, type PostJournalLineInput } from "../../ledger";
+import { uaeToday } from "../../reporting/dates";
 import { fromFils, toFils } from "../../../shared/money";
 import { addDays, calculateSettlement, isoDay, utcDate, type SettlementResult } from "./calc";
 import {
@@ -421,6 +422,94 @@ export async function paySettlement(
       entityType: "employee",
       entityId: s.employee_id,
       after: { settlementId: s.id, paymentJournalEntryId: paymentEntryId, net: s.net_amount },
+      req,
+      tx,
+    });
+    return updated;
+  });
+}
+
+/**
+ * T-485: reverse a final settlement. A paid settlement has its payment journal reversed first,
+ * then the accrual journal; the settlement becomes `reversed` and the employee is reactivated
+ * (the prior status is not stored, so the employee returns as `active` with the termination
+ * date and reason cleared). Reversals are dated today, or the original's date when that is
+ * later; a locked period refuses with the ledger's period error.
+ */
+export async function reverseSettlement(
+  companyId: string,
+  settlementId: string,
+  actorId: string,
+  reason: string,
+  req?: Request
+) {
+  return withLedgerTx(async (tx) => {
+    const s = await q1<{
+      id: string;
+      status: string;
+      employee_id: string;
+      journal_entry_id: string | null;
+      payment_journal_entry_id: string | null;
+    }>(
+      `SELECT id, status, employee_id, journal_entry_id, payment_journal_entry_id
+         FROM payroll_settlements WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+      [settlementId, companyId],
+      tx
+    );
+    if (!s) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+    if (s.status === "reversed") {
+      throw new DomainError(
+        "SETTLEMENT_REVERSED",
+        409,
+        undefined,
+        "This settlement has already been reversed"
+      );
+    }
+    const today = uaeToday();
+    const reverseOne = async (entryId: string) => {
+      const orig = await q1<{ d: string }>(
+        `SELECT to_char(date, 'YYYY-MM-DD') AS d FROM journal_entries
+          WHERE id = $1 AND company_id = $2`,
+        [entryId, companyId],
+        tx
+      );
+      const date = orig && orig.d > today ? orig.d : today;
+      await reverseEntry(
+        entryId,
+        {
+          date,
+          allowFutureDate: date > today,
+          reason: `End-of-service settlement reversed: ${reason}`,
+        },
+        { actorId, req, companyId, tx, audit: true }
+      );
+    };
+    // Payment first (it clears 2030), then the accrual.
+    if (s.status === "paid" && s.payment_journal_entry_id) {
+      await reverseOne(s.payment_journal_entry_id);
+    }
+    if (s.journal_entry_id) await reverseOne(s.journal_entry_id);
+    const updated = await q1(
+      `UPDATE payroll_settlements SET status = 'reversed'
+        WHERE id = $1 AND status <> 'reversed' RETURNING *`,
+      [s.id],
+      tx
+    );
+    if (!updated) throw new DomainError("SETTLEMENT_CHANGED", 409, undefined, "Reload and retry");
+    await q(
+      `UPDATE employees SET status = 'active', termination_date = NULL, termination_reason = NULL
+        WHERE id = $1 AND company_id = $2`,
+      [s.employee_id, companyId],
+      tx
+    );
+    await recordAudit({
+      userId: actorId,
+      companyId,
+      action: "payroll.settlement_reversed",
+      entityType: "employee",
+      entityId: s.employee_id,
+      before: { settlementId: s.id, status: s.status },
+      after: { settlementId: s.id, status: "reversed", reason },
       req,
       tx,
     });

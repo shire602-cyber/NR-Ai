@@ -94,7 +94,12 @@ import {
   renderPayslipPdf,
   resolvePayslipToken,
 } from "../services/payroll/payslip";
-import { paySettlement, postSettlement, previewSettlement } from "../services/payroll/settlement";
+import {
+  paySettlement,
+  postSettlement,
+  previewSettlement,
+  reverseSettlement,
+} from "../services/payroll/settlement";
 import {
   gpssaContributionCsv,
   scanExpiryAlerts,
@@ -1032,6 +1037,23 @@ export function registerPayrollRoutes(app: Express) {
   // =============================================
   // END-OF-SERVICE SETTLEMENT
   // =============================================
+
+  // T-485: reverse a final settlement (payment journal first when paid, then the accrual).
+  app.post(
+    "/api/companies/:companyId/payroll/settlements/:settlementId/reverse",
+    authMiddleware,
+    requireCustomer,
+    requirePermission("payroll.approve"),
+    strictBody(payrollReverseSchema),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { companyId, userId } = await companyAccess(req);
+      if (!zUuid.safeParse(req.params.settlementId).success) {
+        throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      }
+      const { reason } = parsedBody<{ reason: string }>(req);
+      res.json(await reverseSettlement(companyId, req.params.settlementId, userId, reason, req));
+    })
+  );
 
   app.get(
     "/api/companies/:companyId/payroll/settlements",

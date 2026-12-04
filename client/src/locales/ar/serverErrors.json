@@ -704,6 +704,7 @@
   "serverErrors.SETTLEMENT_CHANGED": "تغيّرت التسوية أثناء عملك. أعد تحميلها وحاول مرة أخرى.",
   "serverErrors.SETTLEMENT_NOT_FOUND": "تعذّر العثور على التسوية.",
   "serverErrors.SETTLEMENT_NOT_PAYABLE": "هذه التسوية مدفوعة بالفعل.",
+  "serverErrors.SETTLEMENT_REVERSED": "تم عكس هذه التسوية بالفعل.",
   "serverErrors.SHEETS_EXPORT_INPUT_REQUIRED": "لا توجد بيانات لتصديرها إلى Google Sheets.",
   "serverErrors.SHEETS_EXPORT_TOO_LARGE": "دفتر اليومية كبير جدًا بحيث لا يمكن تصديره إلى Google Sheets دفعة واحدة. استخدم تصدير Excel بدلًا من ذلك.",
   "serverErrors.SHEET_URL_REQUIRED": "الصق رابط جدول Google Sheets المراد الاستيراد منه.",
