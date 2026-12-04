@@ -49,6 +49,7 @@ import {
 } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
 import { assertInvoicePaymentTaxPointOpen } from "../ledger/vat-lock";
+import { capApplyArBaseFils, loadInvoiceArResidual } from "./invoice-ar-residual";
 import { lockPeriodPolicy } from "./period-lock.service";
 import type { undoReliefRecoveryOnPayment } from "../tax/vat-adjustments.service";
 import { fromFils, toFils } from "../../shared/money";
@@ -963,9 +964,24 @@ export async function applyCustomerCredit(args: {
       credit.currency.toUpperCase() === baseCurrency ? "1" : String(credit.exchangeRate);
     const invRate = invoiceRate(invoice, baseCurrency);
     const liabBase = toBase(args.amountFils, creditRate);
-    const arBase = toBase(args.amountFils, invRate);
+    let arBase = toBase(args.amountFils, invRate);
     const ar = await getArAccount(tx, args.companyId);
     const foreign = credit.currency.toUpperCase() !== baseCurrency;
+    // T-494: cap the A/R credit at the ledger residual (and clear it exactly on the final
+    // application), like a payment (T-483); the difference lands on realised FX.
+    if (foreign) {
+      const { residualAed, priorSettlements } = await loadInvoiceArResidual(tx, {
+        companyId: args.companyId,
+        invoiceId: invoice.id,
+        receivableAccountId: ar,
+      });
+      arBase = capApplyArBaseFils({
+        arBaseFils: arBase,
+        residualFils: residualAed == null ? null : Math.round(residualAed * 100),
+        settlesInFull: args.amountFils === open,
+        priorSettlements,
+      });
+    }
     const fxAcc = liabBase !== arBase ? await getFxAccounts(tx, args.companyId) : null;
     const labelParams = { invoice: invoice.number };
     // A4 (M1): a customer deposit carried VAT on receipt; applying it to the invoice (which
@@ -1041,6 +1057,8 @@ export async function applyCustomerCredit(args: {
         source: isDeposit ? CUSTOMER_DEPOSIT_SOURCE : "customer_credit",
         sourceId: alloc.id,
         idempotencyKey: `customer_credit:${alloc.id}:apply`,
+        // T-494: a capped A/R leg may be foreign-only (zero base) when the base residual is spent.
+        allowForeignOnlyLines: foreign,
         lines,
       },
       { actorId: args.userId, tx }

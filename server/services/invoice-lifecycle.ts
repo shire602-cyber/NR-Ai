@@ -204,6 +204,9 @@ export function buildPaymentJournalLines(args: {
    *  credit is capped here so rounded-up part payments cannot push 1040 negative; the
    *  difference lands on realised FX. */
   receivableResidualCapAed?: number | null;
+  /** T-494: largest shortfall (AED) the cap may absorb; defaults to 5 fils. Callers scale it with
+   *  the number of earlier settlements (maxResidualShortfallFils). */
+  receivableResidualMaxShortfallAed?: number | null;
 }):
   | { ok: true; lines: JournalLine[]; realisedFx: number }
   | { ok: false; code: string; message: string } {
@@ -224,7 +227,8 @@ export function buildPaymentJournalLines(args: {
   const capApplied =
     residualCap != null &&
     arCreditUncapped > residualCap &&
-    round2(arCreditUncapped - residualCap) <= RESIDUAL_CAP_MAX_SHORTFALL_AED;
+    round2(arCreditUncapped - residualCap) <=
+      (args.receivableResidualMaxShortfallAed ?? RESIDUAL_CAP_MAX_SHORTFALL_AED);
   const arCreditAed = capApplied && residualCap != null ? residualCap : arCreditUncapped;
   const custCreditAed = baseAmountHalfUp(args.customerCredit, payRate);
   const bankDebitAed = baseAmountHalfUp(
