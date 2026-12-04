@@ -190,9 +190,14 @@ it("[PR94] changes Starter to Professional on the existing Stripe subscription",
     expect(stripe.createSession).not.toHaveBeenCalled();
     const billing = await t.as.get(`/api/companies/${companyId}/billing/subscription`);
     expect(billing.body).toMatchObject({
-      subscription: { stripeSubscriptionId: "fixture-subscription" },
+      subscription: { hasStripeSubscription: true },
       entitlement: { state: "active", planId: "professional" },
     });
+    const [stored] = await h.sql<{ stripe_subscription_id: string | null }>(
+      `SELECT stripe_subscription_id FROM subscriptions WHERE company_id = $1`,
+      [companyId]
+    );
+    expect(stored.stripe_subscription_id).toBe("fixture-subscription");
   } finally {
     PLAN_PRICE_MAP.professional.monthly = oldPrice;
   }
@@ -316,9 +321,14 @@ it.each([
     expect(stripe.createSession).toHaveBeenCalledTimes(returning ? 1 : 0);
     const billing = await t.as.get(`/api/companies/${companyId}/billing/subscription`);
     expect(billing.body).toMatchObject({
-      subscription: { stripeSubscriptionId: subscriptionId, stripeCheckoutCompleted: true },
+      subscription: { hasStripeSubscription: true, stripeCheckoutCompleted: true },
       entitlement: { state: "active", planId: "starter" },
     });
+    const [linked] = await h.sql<{ stripe_subscription_id: string | null }>(
+      `SELECT stripe_subscription_id FROM subscriptions WHERE company_id = $1`,
+      [companyId]
+    );
+    expect(linked.stripe_subscription_id).toBe(subscriptionId);
     if (sessionOnly && !canceledDuringRecovery) {
       const scheduledCancellation = { ...active, cancel_at_period_end: true };
       stripe.retrieveSubscription.mockResolvedValue(scheduledCancellation);
@@ -334,9 +344,18 @@ it.each([
       await handleWebhookEvent(deleted);
       const canceled = await t.as.get(`/api/companies/${companyId}/billing/subscription`);
       expect(canceled.body).toMatchObject({
-        subscription: { planId: "free", stripeSubscriptionId: null, stripeCheckoutCompleted: true },
+        subscription: {
+          planId: "free",
+          hasStripeSubscription: false,
+          stripeCheckoutCompleted: true,
+        },
         entitlement: { state: "expired", planId: null },
       });
+      const [cleared] = await h.sql<{ stripe_subscription_id: string | null }>(
+        `SELECT stripe_subscription_id FROM subscriptions WHERE company_id = $1`,
+        [companyId]
+      );
+      expect(cleared.stripe_subscription_id).toBeNull();
     }
   } finally {
     PLAN_PRICE_MAP.starter.monthly = oldPrice;
