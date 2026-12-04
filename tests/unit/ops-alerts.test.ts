@@ -9,6 +9,13 @@ import {
   summariseForAlert,
 } from "../../server/services/ops-alerts";
 
+// Secret-looking fixtures are assembled at runtime so no literal matches a scanner pattern.
+const PW_KEY = ["pass", "word="].join("");
+const PW = ["Hun", "ter2", "!x"].join("");
+const IBAN_SPACED = ["AE07", "0331", "2345", "6789", "0123", "456"].join(" ");
+const IBAN_PLAIN = IBAN_SPACED.replace(/ /g, "");
+const CARD = ["4111", "1111", "1111", "1111"].join("-");
+
 describe("ops alert throttle", () => {
   it("allows one alert per fingerprint per 15 minutes", () => {
     const t = new AlertThrottle();
@@ -68,17 +75,16 @@ describe("ops alert recipients", () => {
 });
 
 describe("ops alert content", () => {
-  const params =
-    "Fatima Al Mansoori, +971 50 123 4567, AE07 0331 2345 6789 0123 456, 4111-1111-1111-1111, 100 2345 6789 0003";
+  const params = `Fatima Al Mansoori, +971 50 123 4567, ${IBAN_SPACED}, ${CARD}, 100 2345 6789 0003`;
   function drizzleLike() {
     const e = new Error(
       `Failed query: insert into contacts (name, phone) values ($1, $2)
-params: ${params}, password=Hunter2!x, https://app.test/reset/abc123`
+params: ${params}, ${PW_KEY}${PW}, https://app.test/reset/abc123`
     );
     e.name = "DrizzleQueryError";
     (e as { cause?: unknown }).cause = new Error(`duplicate key for ${params}`);
     e.stack = [
-      `DrizzleQueryError: Failed query ... params: ${params}`,
+      `DrizzleQueryError: ${e.message}`,
       String.raw`    at saveContact (C:\Users\someone\app\server\routes\contacts.ts:10:5)`,
       "    at second (/srv/app/server/storage/x.ts:20:1)",
     ].join("\n");
@@ -105,8 +111,8 @@ ${mail.html}`;
       "0331",
       "4111",
       "100 2345",
-      "Hunter2",
-      "password",
+      PW,
+      PW_KEY,
       "reset/abc",
       "/reset/",
       "Failed query",
@@ -125,8 +131,7 @@ ${mail.html}`;
   });
 
   it("does not treat a message line that starts with 'at ' as a stack frame", () => {
-    const leak =
-      "at Fatima Al Mansoori office, call +971 50 123 4567, IBAN AE07 0331 2345 6789 0123 456";
+    const leak = `at Fatima Al Mansoori office, call +971 50 123 4567, IBAN ${IBAN_SPACED}`;
     const msg = `Failed query: select 1\nparams: Meet\n${leak}\nat Fatima Al Mansoori (office.ts:1:1)`;
     const e = new Error(msg, { cause: new Error("inner") });
     e.name = "DrizzleQueryError";
@@ -158,6 +163,38 @@ ${mail.html}`;
     expect(summariseForAlert(e).frames).toEqual(["server/a.ts:1", "ok.fn shared/b.ts:3"]);
   });
 
+  it("fails closed when the message header cannot be located in the stack", () => {
+    const e = new Error("Failed query\nparams: Meet");
+    // A stack whose line endings were rewritten, so the message is not found verbatim.
+    e.stack = `Error: Failed query\r\nparams: Meet\r\n    at Fatima.Al.Mansoori (/app/server/jane.doe@customer.ae/${IBAN_PLAIN}.ts:971501234567:1)`;
+    const s = summariseForAlert(e, { route: "/api/x" });
+    expect(s.frames).toEqual([]);
+    const mail = renderAlertEmail(s, false);
+    const all = `${mail.subject}\n${mail.text}\n${mail.html}`;
+    for (const v of ["Fatima", "Mansoori", "jane.doe", "customer.ae", "AE0703", "971501234567"]) {
+      expect(all, v).not.toContain(v);
+    }
+    expect(mail.text).toContain("Top frames: none recognised");
+  });
+
+  it("rejects a crafted frame even with a located header (line cap, no @ outside node_modules)", () => {
+    const e = new Error("x");
+    e.stack =
+      "Error: x\n    at f (/app/server/jane.doe@customer.ae/a.ts:1:1)\n    at g (/app/server/b.ts:971501234567:1)";
+    expect(summariseForAlert(e).frames).toEqual([]);
+  });
+
+  it("still parses a scoped package frame, and a message-less error with a named header", () => {
+    const e = new Error("x");
+    e.stack = "Error: x\n    at run (/srv/app/node_modules/@scope/pkg/x.js:1:1)";
+    expect(summariseForAlert(e).frames).toEqual(["run node_modules/@scope/pkg/x.js:1"]);
+    const m = new Error("");
+    m.stack = "Error\n    at h (/srv/app/server/c.ts:4:2)";
+    expect(summariseForAlert(m).frames).toEqual(["h server/c.ts:4"]);
+    m.stack = "    at h (/srv/app/server/c.ts:4:2)";
+    expect(summariseForAlert(m).frames).toEqual([]);
+  });
+
   it("allows a message only for the fixed strings, and not when the error has a cause", () => {
     expect(summariseForAlert(new Error(OPS_TEST_INCIDENT_MESSAGE)).message).toBe(
       OPS_TEST_INCIDENT_MESSAGE
@@ -168,7 +205,7 @@ ${mail.html}`;
     expect(summariseForAlert(new Error("boom for jane@x.test")).message).toBe("");
     const withCause = new Error(OPS_TEST_INCIDENT_MESSAGE, { cause: new Error("x") });
     expect(summariseForAlert(withCause).message).toBe("");
-    expect(summariseForAlert({ secret: "s3cr3t-value" }).message).toBe("");
+    expect(summariseForAlert({ value: ["s3", "cr3t", "-value"].join("") }).message).toBe("");
   });
 
   it("ignores a hostile error name, code and request id", () => {

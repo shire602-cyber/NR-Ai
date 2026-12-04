@@ -179,12 +179,14 @@ function safeName(error: unknown): string {
 }
 
 /** A strict V8 frame: optional function, then path:line:col. Anything else is not a frame. */
-const FRAME_LINE = /^at (?:async )?(?:(\S[^()]*?) \()?(?:file:\/\/\/?)?([^()\s]+):(\d+):(\d+)\)?$/;
+const FRAME_LINE =
+  /^at (?:async )?(?:(\S[^()]*?) \()?(?:file:\/\/\/?)?([^()\s]+):(\d{1,7}):(\d{1,7})\)?$/;
 
 /**
  * First stack frames only, parsed: a validated function name plus repo-relative file:line. The
- * raw line is never emitted, and lines inside the message header (a message can hold newlines and
- * text that starts with "at ") are skipped.
+ * raw line is never emitted. Fails closed: frames are read only after the message header, and when
+ * that header cannot be located (rewritten line endings, a stack without the message) there are
+ * none, because a message can hold newlines and text that starts with "at ".
  */
 export function safeStackFrames(error: unknown, max = MAX_STACK_FRAMES): string[] {
   if (!(error instanceof Error) || typeof error.stack !== "string") return [];
@@ -192,7 +194,13 @@ export function safeStackFrames(error: unknown, max = MAX_STACK_FRAMES): string[
   const msg = error.message;
   if (msg) {
     const at = stack.indexOf(msg);
-    if (at >= 0) stack = stack.slice(at + msg.length);
+    if (at < 0) return [];
+    stack = stack.slice(at + msg.length);
+  } else {
+    // No message: the header is the first line, which must name the error.
+    const nl = stack.indexOf("\n");
+    if (nl < 0 || !stack.startsWith(error.name)) return [];
+    stack = stack.slice(nl);
   }
   const frames: string[] = [];
   for (const line of stack.split("\n")) {
@@ -202,7 +210,11 @@ export function safeStackFrames(error: unknown, max = MAX_STACK_FRAMES): string[
     const path = m[2].replace(/\\/g, "/");
     const cut = /(?:^|\/)((?:server|shared|node_modules)\/.*)$/.exec(path);
     const file = cut ? cut[1] : (path.split("/").pop() ?? "");
-    if (!/^[\w$@./-]{1,200}$/.test(file)) continue;
+    // "@" is allowed only after node_modules/ (scoped packages).
+    const ok = file.startsWith("node_modules/")
+      ? /^[\w$@./-]{1,200}$/.test(file.slice("node_modules/".length))
+      : /^[\w$./-]{1,200}$/.test(file);
+    if (!ok) continue;
     frames.push(`${fn ? `${fn} ` : ""}${file}:${m[3]}`);
     if (frames.length >= max) break;
   }
