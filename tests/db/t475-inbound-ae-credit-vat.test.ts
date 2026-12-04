@@ -357,7 +357,7 @@ describe("T-475 inbound AE supplier credit note", () => {
     const credit = await deliver(t, sCreditNote("CN-T481-2"), "asp-t481-cn-s");
     const refused = await convert(t, credit.id, rcBillId);
     expect(refused.status, refused.text).toBe(422);
-    expect(refused.body.code).toBe("INBOUND_CREDIT_STANDARD_AGAINST_RC_BILL");
+    expect(refused.body.code).toBe("INBOUND_CREDIT_NON_RC_AGAINST_RC_BILL");
     await noDebitNotes(t);
     const [row] = await h.sql<{ status: string; debit_note_id: string | null }>(
       `SELECT status, debit_note_id FROM einvoice_inbound_documents WHERE id = $1`,
@@ -381,6 +381,134 @@ describe("T-475 inbound AE supplier credit note", () => {
     const res = await convert(t, credit.id, crypto.randomUUID());
     expect(res.status, res.text).toBe(404);
     expect(res.body.code).toBe("BILL_NOT_FOUND");
+  });
+
+  // The credit-note fixture's BillingReference names INV-2027-0001; its supplier TRN is below.
+  const SUPPLIER_TRN = "100123456700003";
+  const REFERENCED = "INV-2027-0001";
+  async function supplierVendor(t: Tenant, name: string, trn: string) {
+    const [v] = await h.sql<{ id: string }>(
+      `INSERT INTO vendors (company_id, name, trn) VALUES ($1, $2, $3) RETURNING id`,
+      [t.company.id, name, trn]
+    );
+    return v.id;
+  }
+  const rcBillBody = (vendorId: string) => ({
+    vendor_id: vendorId,
+    vendor_name: "Pearl Trading LLC",
+    bill_number: REFERENCED,
+    reverse_charge: true,
+    line_items: [
+      {
+        description: "Gold",
+        quantity: 1,
+        unit_price: 25000,
+        vat_rate: 5,
+        vat_supply_type: "reverse_charge",
+      },
+    ],
+  });
+  const convertAuto = (t: Tenant, inboundId: string) =>
+    t.as.post(`${base(t)}/bills/inbound/${inboundId}/vendor-credit`, {});
+
+  it("links the one bill named by the note's BillingReference and applies its RC rules (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    const vendorId = await supplierVendor(t, "Pearl Trading LLC", SUPPLIER_TRN);
+    const bill = await apiBill(t, rcBillBody(vendorId));
+    const before = await vat201(t);
+    const credit = await deliver(t, aeCreditNote("CN-T481-A1"), "asp-t481-auto");
+    const converted = await convertAuto(t, credit.id);
+    expect(converted.status, converted.text).toBe(201);
+    expect(converted.body.debitNote.bill_id).toBe(bill.id);
+    expect(converted.body.debitNote.vat_amount).toBe("250.00");
+    const after = await vat201(t);
+    expect(before.box3Vat - after.box3Vat).toBe(25000);
+    expect(before.box10Vat - after.box10Vat).toBe(25000);
+  });
+
+  it("does not auto-link when no bill matches, the supplier differs or the match is ambiguous (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    // No bill with that number at all.
+    const none = await deliver(t, aeCreditNote("CN-T481-A2"), "asp-t481-auto-none");
+    const r1 = await convertAuto(t, none.id);
+    expect(r1.status, r1.text).toBe(422);
+    expect(r1.body.code).toBe("INBOUND_CREDIT_AE_NEEDS_RC_BILL");
+
+    // Same number, a different supplier TRN.
+    const other = await supplierVendor(t, "Someone Else LLC", "100999999900003");
+    await apiBill(t, { ...rcBillBody(other), vendor_name: "Someone Else LLC" });
+    const r2 = await convertAuto(t, none.id);
+    expect(r2.status, r2.text).toBe(422);
+    expect(r2.body.code).toBe("INBOUND_CREDIT_AE_NEEDS_RC_BILL");
+
+    // Two bills with that number for the right supplier: ambiguous, so nothing is linked.
+    const vendorId = await supplierVendor(t, "Pearl Trading LLC", SUPPLIER_TRN);
+    await apiBill(t, rcBillBody(vendorId));
+    await apiBill(t, rcBillBody(vendorId));
+    const r3 = await convertAuto(t, none.id);
+    expect(r3.status, r3.text).toBe(422);
+    expect(r3.body.code).toBe("INBOUND_CREDIT_AE_NEEDS_RC_BILL");
+    await noDebitNotes(t);
+  });
+
+  it("refuses a zero-rated note against an RC bill: only AE lines fit (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    const billId = await approvedBill(t, rcFixture, "asp-t481-z-bill");
+    const [aeLine] = rcFixture.lines;
+    const note = aeCreditNote("CN-T481-Z");
+    note.lines = [
+      {
+        ...aeLine,
+        description: "Zero-rated item",
+        unitPrice: 100,
+        quantity: -1,
+        vatSupplyType: "zero_rated",
+        reverseCharge: false,
+      },
+    ] as Fx["lines"];
+    note.invoice = {
+      ...note.invoice,
+      reverseCharge: false,
+      subtotal: -100,
+      total: -100,
+    } as Fx["invoice"];
+    note.opts = { ...note.opts, lineExtras: [{}] };
+    const credit = await deliver(t, note, "asp-t481-z-cn");
+    const refused = await convert(t, credit.id, billId);
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("INBOUND_CREDIT_NON_RC_AGAINST_RC_BILL");
+    await noDebitNotes(t);
+  });
+
+  it("refuses a standard-rated note against an import bill (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    const bill = await apiBill(t, {
+      line_items: [{ description: "Goods", quantity: 1, unit_price: 1000, vat_rate: 5 }],
+    });
+    await h.sql(`UPDATE vendor_bills SET is_import = true WHERE id = $1`, [bill.id]);
+    const credit = await deliver(t, sCreditNote("CN-T481-I"), "asp-t481-import-cn");
+    const refused = await convert(t, credit.id, bill.id);
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("INBOUND_CREDIT_STANDARD_AGAINST_IMPORT_BILL");
+    await noDebitNotes(t);
+  });
+
+  it("answers another tenant's bill id exactly like an unknown id (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    const other = await h.createTenant({ companyColumns: { trn_vat_number: "100777888800003" } });
+    const foreign = await apiBill(other, {
+      line_items: [{ description: "Gold", quantity: 1, unit_price: 5000, vat_rate: 5 }],
+    });
+    const credit = await deliver(t, aeCreditNote("CN-T481-X"), "asp-t481-xtenant");
+    const crossTenant = await convert(t, credit.id, foreign.id);
+    const unknown = await convert(t, credit.id, crypto.randomUUID());
+    expect(crossTenant.status, crossTenant.text).toBe(404);
+    expect(crossTenant.body.code).toBe("BILL_NOT_FOUND");
+    expect(unknown.status).toBe(404);
+    // Identical apart from the per-request id.
+    const { requestId: _a, ...crossBody } = crossTenant.body;
+    const { requestId: _b, ...unknownBody } = unknown.body;
+    expect(crossBody).toEqual(unknownBody);
   });
 
   it("reduces Box 3/10 in AED fils at the note rate for a USD RC bill and USD AE note", async () => {
