@@ -312,7 +312,7 @@ export async function respondToLetter(
     let engagementId = sent.engagementId;
     if (sent.feeAmount != null && Number(sent.feeAmount) > 0) {
       const [existing] = await tx
-        .select({ id: engagements.id, nextBillingDate: engagements.nextBillingDate })
+        .select({ id: engagements.id })
         .from(engagements)
         .where(
           and(
@@ -335,7 +335,7 @@ export async function respondToLetter(
           .update(engagements)
           .set({
             ...values,
-            nextBillingDate: existing.nextBillingDate ?? uaeToday(now),
+            nextBillingDate: sql`COALESCE(${engagements.nextBillingDate}, ${uaeToday(now)})`,
           })
           .where(eq(engagements.id, existing.id));
         engagementId = existing.id;

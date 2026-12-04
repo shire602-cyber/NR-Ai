@@ -87,12 +87,21 @@ it("renewal letter keeps the existing nextBillingDate and bills exactly one cycl
   expect(run2.status, run2.text).toBe(200);
   expect(run2.body.created).toBe(0);
 
-  const inv = await h.sql<{ source_key: string }>(
-    `SELECT source_key FROM service_invoices WHERE company_id = $1 AND source = 'recurring'`,
+  const inv = await h.sql<{
+    source_key: string;
+    subtotal_fils: string;
+    vat_fils: string;
+    total_fils: string;
+  }>(
+    `SELECT source_key, subtotal_fils::text, vat_fils::text, total_fils::text FROM service_invoices WHERE company_id = $1 AND source = 'recurring'`,
     [s.cid]
   );
   expect(inv).toHaveLength(1);
   expect(inv[0].source_key).toBe(`recurring:${eng.id}:${EXISTING_DATE}`);
+  // The renewed fee (2000.00 + 5% VAT) bills the overdue period.
+  expect(Number(inv[0].subtotal_fils)).toBe(200000);
+  expect(Number(inv[0].vat_fils)).toBe(10000);
+  expect(Number(inv[0].total_fils)).toBe(210000);
   expect((await s.engagement()).d).toBe("2027-01-05");
 });
 
@@ -113,4 +122,18 @@ it("a billing-cycle change keeps the date; the next run advances by the new cycl
   const run = await s.owner.as.post("/api/firm/billing/run-recurring", {});
   expect(run.status, run.text).toBe(200);
   expect((await s.engagement()).d).toBe("2027-03-05");
+});
+
+it("accepting after a run advanced the date never moves it back", async () => {
+  thaw = freezeTime(NOW);
+  const s = await setup("Stale");
+  await s.acceptLetter(1500, "monthly");
+  await h.sql(`UPDATE engagements SET next_billing_date = $2 WHERE company_id = $1`, [
+    s.cid,
+    EXISTING_DATE,
+  ]);
+  expect((await s.owner.as.post("/api/firm/billing/run-recurring", {})).status).toBe(200);
+  expect((await s.engagement()).d).toBe("2027-01-05");
+  await s.acceptLetter(1800, "monthly");
+  expect((await s.engagement()).d).toBe("2027-01-05");
 });
