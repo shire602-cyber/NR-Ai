@@ -365,3 +365,17 @@ describe("tenant resolution at the company policy boundary", () => {
     ).resolves.toBe(companyId);
   });
 });
+
+describe("T-488 period-close policy rules", () => {
+  const C = "/companies/11111111-1111-4111-8111-111111111111";
+
+  it("maps the canonical close routes to their period and settings permissions", () => {
+    expect(resolvePermission("POST", `${C}/period-lock/unlock`)).toEqual(["period.unlock"]);
+    expect(resolvePermission("POST", `${C}/month-end/year-end-close`)).toEqual(["period.lock"]);
+    expect(resolvePermission("POST", `${C}/month-end/year-end-close/reopen`)).toEqual([
+      "period.unlock",
+    ]);
+    expect(resolvePermission("PUT", `${C}/month-end/settings`)).toEqual(["settings.company"]);
+    expect(resolvePermission("PUT", `${C}/inventory/settings`)).toEqual(["settings.company"]);
+  });
+});

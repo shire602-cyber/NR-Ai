@@ -1,6 +1,6 @@
 {
   "description": "T-336 ratchet: mutating /api routes with no POLICY_RULES entry (default documents.write, which employee holds). Baselines may only move down; add a rule in server/middleware/companyRolePolicy.ts instead of adding entries. Regenerate with RBAC_FALLTHROUGH_UPDATE=1 only after removing entries.",
-  "total": 242,
+  "total": 237,
   "routes": [
     "DELETE /api/bills/:id",
     "DELETE /api/budget-lines/:id",
@@ -151,9 +151,6 @@
     "POST /api/companies/:companyId/month-end/reopen-requests",
     "POST /api/companies/:companyId/month-end/reopen-requests/:requestId/:decision",
     "POST /api/companies/:companyId/month-end/steps/:stepKey/sign-off",
-    "POST /api/companies/:companyId/month-end/year-end-close",
-    "POST /api/companies/:companyId/month-end/year-end-close/reopen",
-    "POST /api/companies/:companyId/period-lock/unlock",
     "POST /api/companies/:companyId/products",
     "POST /api/companies/:companyId/purchase-orders",
     "POST /api/companies/:companyId/quotes",
@@ -233,8 +230,6 @@
     "PUT /api/companies/:companyId/customer-contacts/:id",
     "PUT /api/companies/:companyId/einvoicing/buyer-endpoints/:contactId",
     "PUT /api/companies/:companyId/expense-claims/settings",
-    "PUT /api/companies/:companyId/inventory/settings",
-    "PUT /api/companies/:companyId/month-end/settings",
     "PUT /api/companies/:companyId/security/policy",
     "PUT /api/companies/:companyId/vat/group",
     "PUT /api/cost-centers/:id",
