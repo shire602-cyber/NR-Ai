@@ -392,7 +392,8 @@ async function postedRevenue(companyId: string, ids: string[]) {
             COALESCE(jl.cost_center_id::text, '') AS cc,
             ROUND(SUM(jl.debit - jl.credit) * 100)::text AS fils
        FROM journal_entries je
-       LEFT JOIN (journal_lines jl JOIN accounts a ON a.id = jl.account_id AND a.type = 'income')
+       LEFT JOIN (journal_lines jl JOIN accounts a ON a.id = jl.account_id AND a.type = 'income'
+                                                AND jl.line_key IS DISTINCT FROM 'realisedFxGain')
               ON jl.entry_id = je.id
       WHERE je.company_id = $1 AND je.source = 'invoice' AND je.status = 'posted'
         AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL
