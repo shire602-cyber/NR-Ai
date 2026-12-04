@@ -55,14 +55,33 @@ export default function BalancesTab() {
     dateRange,
     selectedCompanyId,
   } = useReportsPageContext();
+  const payableCurrency = payableAgingSummary.reportCurrency ?? "AED";
   return (
     <>
-      <SecondaryQueryError error={secondaryLoadErrors.fixedAssets} testId="balances-tab-fixed-assets-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.inventoryProducts} testId="balances-tab-inventory-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.bankTransactions} testId="balances-tab-bank-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.billAgingReport} testId="balances-tab-bill-aging-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.balanceSummaries} testId="balances-tab-summaries-error" />
-      <SecondaryQueryError error={secondaryLoadErrors.fixedAssetSummary} testId="balances-tab-fixed-asset-summary-error" />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.fixedAssets}
+        testId="balances-tab-fixed-assets-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.inventoryProducts}
+        testId="balances-tab-inventory-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.bankTransactions}
+        testId="balances-tab-bank-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.billAgingReport}
+        testId="balances-tab-bill-aging-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.balanceSummaries}
+        testId="balances-tab-summaries-error"
+      />
+      <SecondaryQueryError
+        error={secondaryLoadErrors.fixedAssetSummary}
+        testId="balances-tab-fixed-asset-summary-error"
+      />
       <div
         className={reportSectionClass(
           [...BALANCE_STRIP_REPORT_IDS],
@@ -189,7 +208,7 @@ export default function BalancesTab() {
                     <T k="reportCenter.current" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={payableAgingSummary.current} currency={"AED"} />
+                    <Money amount={payableAgingSummary.current} currency={payableCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
@@ -197,13 +216,13 @@ export default function BalancesTab() {
                     <T k="reportCenter.overdue" />
                   </div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={payableAgingSummary.overdue} currency={"AED"} />
+                    <Money amount={payableAgingSummary.overdue} currency={payableCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">
                   <div className="text-xs text-muted-foreground">{t["analytics.bucketOver90"]}</div>
                   <div className="tabular-nums text-2xl font-semibold">
-                    <Money amount={payableAgingSummary.over90} currency={"AED"} />
+                    <Money amount={payableAgingSummary.over90} currency={payableCurrency} />
                   </div>
                 </div>
                 <div className="rounded-md border p-4">

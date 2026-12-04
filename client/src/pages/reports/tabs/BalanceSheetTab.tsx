@@ -16,6 +16,7 @@ export default function BalanceSheetTab() {
   const { balanceSheet, bsFetchStatus, dateRange, reportLoadErrors, selectedCompanyId, t } =
     useReportsPageContext();
   const { locale } = useTranslation();
+  const currency = balanceSheet?.reportCurrency ?? "AED";
   const state = reportQueryState(balanceSheet, bsFetchStatus, reportLoadErrors.bs?.error);
   // SWEEP: Arabic statements showed English account names and dates.
   const accountLabel = (item: { accountName?: string | null; accountNameAr?: string | null }) =>
@@ -38,6 +39,7 @@ export default function BalanceSheetTab() {
             <BalanceCheck
               isBalanced={balanceSheet?.isBalanced}
               difference={balanceSheet?.difference}
+              currency={balanceSheet?.reportCurrency}
               testId="balance-sheet-balance-check"
             />
             <StatementDownloads
@@ -84,7 +86,7 @@ export default function BalanceSheetTab() {
                         </TableCell>
                         <TableCell>{accountLabel(item)}</TableCell>
                         <TableCell data-numeric className=" font-medium">
-                          <Money amount={item.amount ?? 0} currency={"AED"} />
+                          <Money amount={item.amount ?? 0} currency={currency} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -93,7 +95,7 @@ export default function BalanceSheetTab() {
                         <T k="pages.totalAssets" />
                       </TableCell>
                       <TableCell data-numeric className=" font-semibold">
-                        <Money amount={balanceSheet?.totalAssets || 0} currency={"AED"} />
+                        <Money amount={balanceSheet?.totalAssets || 0} currency={currency} />
                       </TableCell>
                     </TableRow>
                   </TableBody>
@@ -113,7 +115,7 @@ export default function BalanceSheetTab() {
                         </TableCell>
                         <TableCell>{accountLabel(item)}</TableCell>
                         <TableCell data-numeric className=" font-medium">
-                          <Money amount={item.amount ?? 0} currency={"AED"} />
+                          <Money amount={item.amount ?? 0} currency={currency} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -122,7 +124,7 @@ export default function BalanceSheetTab() {
                         <T k="pages.totalLiabilities" />
                       </TableCell>
                       <TableCell data-numeric className=" font-semibold">
-                        <Money amount={balanceSheet?.totalLiabilities || 0} currency={"AED"} />
+                        <Money amount={balanceSheet?.totalLiabilities || 0} currency={currency} />
                       </TableCell>
                     </TableRow>
                   </TableBody>
@@ -142,7 +144,7 @@ export default function BalanceSheetTab() {
                         </TableCell>
                         <TableCell>{accountLabel(item)}</TableCell>
                         <TableCell data-numeric className=" font-medium">
-                          <Money amount={item.amount ?? 0} currency={"AED"} />
+                          <Money amount={item.amount ?? 0} currency={currency} />
                         </TableCell>
                       </TableRow>
                     ))}
@@ -151,7 +153,7 @@ export default function BalanceSheetTab() {
                         <T k="pages.totalEquity" />
                       </TableCell>
                       <TableCell data-numeric className=" font-semibold">
-                        <Money amount={balanceSheet?.totalEquity || 0} currency={"AED"} />
+                        <Money amount={balanceSheet?.totalEquity || 0} currency={currency} />
                       </TableCell>
                     </TableRow>
                   </TableBody>

@@ -61,6 +61,8 @@ export interface BalanceSheetReport {
   /** Kernel balance check (W2-B): assets = liabilities + equity. */
   isBalanced?: boolean;
   difference?: number;
+  /** Report (base) currency the server sent the figures in. */
+  reportCurrency?: string;
 }
 
 export interface ConsolidatedCompanyStatementSource {
@@ -304,6 +306,7 @@ export interface BillAgingReport {
   days_31_60: BillAgingBucket;
   days_61_90: BillAgingBucket;
   days_90_plus: BillAgingBucket;
+  reportCurrency?: string;
 }
 
 export interface AdvancedPeriodComparisonRow {
