@@ -175,6 +175,7 @@
   "activityLog.action.expense_claim.paid": "سُددت مطالبة المصروفات",
   "activityLog.action.expense_claim.payroll_queue": "أُضيفت مطالبة المصروفات إلى قائمة الرواتب",
   "activityLog.action.expense_claim.payroll_unqueue": "أُزيلت مطالبة المصروفات من قائمة الرواتب",
+  "activityLog.action.expense_claim.unpaid": "عُكس دفع مطالبة المصروفات",
   "activityLog.action.fixed_asset.delete": "حُذف الأصل الثابت",
   "activityLog.action.fx.convert": "حُوّلت العملة",
   "activityLog.action.fx.revaluation": "رُحّل إعادة تقييم العملات الأجنبية",
