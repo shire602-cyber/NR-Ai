@@ -3,6 +3,7 @@
  * reduce the self-assessed VAT (Box 3 net, Box 10 VAT). Before the fix the AE lines carried
  * vat_rate 0, so the note reversed the consideration but left the self-assessed VAT untouched.
  * A mixed S + AE bill keeps refusing the conversion (DEBIT_NOTE_MIXED_BILL_VAT).
+ * T-481: an AE note with no RC bill, and an S note against an RC bill, are refused (422).
  */
 import crypto from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
@@ -172,16 +173,20 @@ describe("T-475 inbound AE supplier credit note", () => {
     expect(row).toEqual({ status: "received", debit_note_id: null });
   });
 
-  it("books a stand-alone AE credit note with no VAT (no bill to take the treatment from)", async () => {
+  it("refuses a stand-alone AE credit note (T-481): nothing self-assessed to reverse", async () => {
     const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
     const credit = await deliver(t, aeCreditNote("CN-T475-3"), "asp-t475-cn-solo");
-    const converted = await t.as.post(
+    const refused = await t.as.post(
       `/api/companies/${t.company.id}/bills/inbound/${credit.id}/vendor-credit`,
       {}
     );
-    expect(converted.status, converted.text).toBe(201);
-    expect(converted.body.debitNote.vat_amount).toBe("0.00");
-    expect(converted.body.debitNote.total_amount).toBe("5000.00");
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("INBOUND_CREDIT_AE_NEEDS_RC_BILL");
+    const [row] = await h.sql<{ status: string; debit_note_id: string | null }>(
+      `SELECT status, debit_note_id FROM einvoice_inbound_documents WHERE id = $1`,
+      [credit.id]
+    );
+    expect(row).toEqual({ status: "received", debit_note_id: null });
   });
 
   const base = (t: Tenant) => `/api/companies/${t.company.id}`;
@@ -309,6 +314,73 @@ describe("T-475 inbound AE supplier credit note", () => {
     const legs = await legsOf(converted.body.journalEntryId);
     expect(legs.filter((l) => l.vat_type === "output").map((l) => l.debit)).toEqual(["25000"]);
     expect(legs.filter((l) => l.vat_type === "input").map((l) => l.credit)).toEqual(["25000"]);
+  });
+
+  const noDebitNotes = async (t: Tenant) => {
+    const [n] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text n FROM vendor_debit_notes WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(n.n).toBe("0");
+  };
+
+  it("refuses an AE note against a bill that is not reverse charge (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    const bill = await apiBill(t, {
+      line_items: [{ description: "Gold", quantity: 1, unit_price: 5000, vat_rate: 5 }],
+    });
+    const before = await vat201(t);
+    const credit = await deliver(t, aeCreditNote("CN-T481-1"), "asp-t481-cn-std");
+    const refused = await convert(t, credit.id, bill.id);
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("INBOUND_CREDIT_AE_NEEDS_RC_BILL");
+    await noDebitNotes(t);
+    expect(await vat201(t)).toEqual(before);
+    const [row] = await h.sql<{ status: string }>(
+      `SELECT status FROM einvoice_inbound_documents WHERE id = $1`,
+      [credit.id]
+    );
+    expect(row.status).toBe("received");
+  });
+
+  /** A supplier credit note for one standard-rated line: 500.00 + 25.00 VAT = 525.00 payable. */
+  const sCreditNote = (number: string): Fx => ({
+    invoice: { ...creditFixture.invoice, number },
+    lines: creditFixture.lines,
+    customer: creditFixture.customer,
+    opts: creditFixture.opts,
+  });
+
+  it("refuses a standard-rated note against an RC bill; the same note books to its payable on a standard bill (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    const rcBillId = await approvedBill(t, rcFixture, "asp-t481-rc-bill");
+    const credit = await deliver(t, sCreditNote("CN-T481-2"), "asp-t481-cn-s");
+    const refused = await convert(t, credit.id, rcBillId);
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("INBOUND_CREDIT_STANDARD_AGAINST_RC_BILL");
+    await noDebitNotes(t);
+    const [row] = await h.sql<{ status: string; debit_note_id: string | null }>(
+      `SELECT status, debit_note_id FROM einvoice_inbound_documents WHERE id = $1`,
+      [credit.id]
+    );
+    expect(row).toEqual({ status: "received", debit_note_id: null });
+
+    // The refusal did not claim the document: on a standard bill it books to the XML payable.
+    const stdBill = await apiBill(t, {
+      line_items: [{ description: "Consulting", quantity: 1, unit_price: 1000, vat_rate: 5 }],
+    });
+    const ok = await convert(t, credit.id, stdBill.id);
+    expect(ok.status, ok.text).toBe(201);
+    expect(ok.body.debitNote.vat_amount).toBe("25.00");
+    expect(ok.body.debitNote.total_amount).toBe("525.00");
+  });
+
+  it("answers 404 for an unknown linked bill, not the AE refusal (T-481)", async () => {
+    const t = await h.createTenant({ companyColumns: { trn_vat_number: BUYER_TRN } });
+    const credit = await deliver(t, aeCreditNote("CN-T481-3"), "asp-t481-cn-nobill");
+    const res = await convert(t, credit.id, crypto.randomUUID());
+    expect(res.status, res.text).toBe(404);
+    expect(res.body.code).toBe("BILL_NOT_FOUND");
   });
 
   it("reduces Box 3/10 in AED fils at the note rate for a USD RC bill and USD AE note", async () => {

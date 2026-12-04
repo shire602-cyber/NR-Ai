@@ -2001,10 +2001,11 @@ export async function createVendorCreditFromInbound(args: {
   }
   // T-475: an AE line on a note against a reverse-charge bill carries the 5% self-assessed VAT, so
   // planDebitNoteVat reduces Box 3 / Box 10 with the consideration. A stand-alone note, or one
-  // against a bill that is not reverse charge, has no self-assessed VAT to reduce: AE stays at 0
-  // (the supplier charged none, and standard treatment would wrongly reduce input VAT).
+  // against a bill that is not reverse charge, has no self-assessed VAT to reduce, so an AE line
+  // there is refused below (T-481); AE stays at 0 only for an RC bill that self-assessed nothing.
   let billIsReverseCharge = false;
   let billSelfAssessed = false;
+  let linkedFound = false;
   if (args.input.bill_id) {
     const linked = (
       await pool.query(
@@ -2021,15 +2022,30 @@ export async function createVendorCreditFromInbound(args: {
     ).rows[0] as
       | { reverse_charge: boolean; has_rc_lines: boolean; self_assessed: boolean }
       | undefined;
+    linkedFound = linked !== undefined;
     billIsReverseCharge = linked?.reverse_charge === true || linked?.has_rc_lines === true;
     // A reverse-charge flag with no self-assessed VAT booked leaves nothing for the note to reduce.
     billSelfAssessed = billIsReverseCharge && linked?.self_assessed === true;
+  }
+  if (args.input.bill_id && !linkedFound) throw new DomainError("BILL_NOT_FOUND", 404);
+  const hasAeLines = parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "AE");
+  // T-481 (a): an AE line corrects a self-assessed supply, so it needs the reverse-charge bill it
+  // corrects. Without one nothing self-assessed would be reversed and nobody would be told. The
+  // document is not claimed (it stays "received"), so the reviewer can link the bill and retry;
+  // receiving the e-invoice itself never reaches this function and is unaffected.
+  if (hasAeLines && !billIsReverseCharge) {
+    throw new DomainError(
+      "INBOUND_CREDIT_AE_NEEDS_RC_BILL",
+      422,
+      undefined,
+      "This credit note has reverse-charge lines. Link the reverse-charge bill this note corrects."
+    );
   }
   // collectVendorDebitNotes puts a note's whole subtotal into one treatment, so a note mixing AE
   // lines with other categories against a reverse-charge bill would over-reduce Box 3 / Box 10.
   if (
     billIsReverseCharge &&
-    parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "AE") &&
+    hasAeLines &&
     parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category !== "AE")
   ) {
     throw new DomainError(
@@ -2037,6 +2053,20 @@ export async function createVendorCreditFromInbound(args: {
       422,
       undefined,
       "This credit note mixes reverse-charge lines with other lines against a reverse-charge bill. Ask your accountant to record it manually."
+    );
+  }
+  // T-481 (b): against a reverse-charge bill the debit note books A/P at the net only (the bill's
+  // supplier charged no VAT), while a standard-rated credit note's XML payable includes the
+  // supplier's 5%. Booking it would under-reduce A/P and wrongly cut the self-assessed Box 3 / 10.
+  if (
+    billIsReverseCharge &&
+    parsed.lines.some((l) => Math.abs(l.netFils) > 0 && l.category === "S")
+  ) {
+    throw new DomainError(
+      "INBOUND_CREDIT_STANDARD_AGAINST_RC_BILL",
+      422,
+      undefined,
+      "This credit note has standard-rated lines but the linked bill is reverse charge. Link the bill this note corrects, or ask your accountant to record it manually."
     );
   }
   const lines = parsed.lines
