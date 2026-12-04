@@ -32,9 +32,15 @@ export interface AssetWindowInput {
  * before the creation month (a purchase made late in a month and entered early in the next still
  * owes the purchase month); for an opening-balance import the creation month itself, because the
  * opening accumulated depreciation covers the months before it.
+ *
+ * The created-at term never passes the last ended month: the created-at floor only stops a
+ * catch-up from back-charging months before the asset existed, it never removes the month being
+ * run. For real data created_at is never after the run, so the clamp changes nothing there; it
+ * matters when a run is dated before the asset was entered (an explicit period or `today`).
  */
 export function assetFloor(w: AssetWindowInput): number {
-  return Math.max(w.purchaseIdx, w.opening ? w.createdIdx : w.createdIdx - 1);
+  const created = Math.min(w.opening ? w.createdIdx : w.createdIdx - 1, w.lastEndedIdx);
+  return Math.max(w.purchaseIdx, created);
 }
 
 /**
