@@ -1,6 +1,7 @@
 // Storage interface (IStorage) and the argument/result types it uses.
 // Part of server/storage.ts (split per domain, R20-09); import from "./storage".
 
+import type { AccountLedgerOptions, AccountLedgerResult } from "../reporting/account-ledger";
 import type { LedgerTx } from "../ledger/types";
 import type {
   MigrationBatch,
@@ -373,49 +374,8 @@ export interface IStorage {
   >;
   getAccountLedger(
     accountId: string,
-    options?: {
-      dateStart?: Date;
-      dateEnd?: Date;
-      search?: string;
-      limit?: number;
-      offset?: number;
-    }
-  ): Promise<{
-    entries: {
-      id: string;
-      date: Date;
-      entryNumber: string;
-      description: string;
-      debit: number;
-      credit: number;
-      runningBalance: number;
-      journalEntryId: string;
-      journalLineId: string;
-      memo: string | null;
-      source: string;
-      status: string;
-    }[];
-    allEntries: {
-      id: string;
-      date: Date;
-      entryNumber: string;
-      description: string;
-      debit: number;
-      credit: number;
-      runningBalance: number;
-      journalEntryId: string;
-      journalLineId: string;
-      memo: string | null;
-      source: string;
-      status: string;
-    }[];
-    account: Account;
-    openingBalance: number;
-    totalDebit: number;
-    totalCredit: number;
-    closingBalance: number;
-    totalCount: number;
-  }>;
+    options?: AccountLedgerOptions
+  ): Promise<AccountLedgerResult & { account: Account }>;
 
   // Journal Entries
   getJournalEntry(id: string, companyId: string): Promise<JournalEntry | undefined>;
