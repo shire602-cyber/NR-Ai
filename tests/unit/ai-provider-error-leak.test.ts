@@ -125,6 +125,7 @@ vi.mock("../../server/storage", () => ({
 }));
 
 import { startOcrDeadline } from "../../server/http/ocr-deadline";
+import { clearPromptCache } from "../../server/services/ai/usage-meter";
 import { registerAIRoutes } from "../../server/routes/ai.routes";
 import { registerAIGLRoutes } from "../../server/routes/ai-gl.routes";
 import { globalErrorHandler } from "../../server/middleware/errorHandler";
@@ -196,6 +197,7 @@ function askApp(openaiClient: unknown) {
 }
 
 beforeEach(() => {
+  clearPromptCache(); // identical prompts would otherwise replay the previous test's completion
   conversations.length = 0;
   history.rows = [];
   storeFailure.on = false;
@@ -372,8 +374,10 @@ describe("T-256 every AI route answers a provider failure with the generic 502",
   );
 
   it("a non-provider failure after a good provider answer is a fixed 500", async () => {
+    // The provider call succeeds but our own code then throws (an envelope with no choices).
+    // Not malformed model JSON: since T-469 that is an empty 200 (next test).
     openaiCreate.mockResolvedValue({
-      choices: [{ message: { content: "{ not json" } }],
+      choices: undefined,
       usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
     });
     const res = await post(askApp(client()), "/api/ai/detect-anomalies", {
@@ -381,7 +385,19 @@ describe("T-256 every AI route answers a provider failure with the generic 502",
     });
     expect(res.status).toBe(500);
     expect(JSON.parse(res.text)).toMatchObject({ code: "INTERNAL_ERROR" });
-    expect(res.text).not.toMatch(/JSON|token|position/i);
+    expect(res.text).not.toMatch(/JSON|token|position|undefined|properties/i);
+  });
+
+  it("T-469: unparseable model JSON is an empty 200, not an error", async () => {
+    openaiCreate.mockResolvedValue({
+      choices: [{ message: { content: "{ not json" } }],
+      usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+    });
+    const res = await post(askApp(client()), "/api/ai/detect-anomalies", {
+      companyId: COMPANY,
+    });
+    expect(res.status).toBe(200);
+    expect(JSON.parse(res.text)).toMatchObject({ anomalies: [], alertsCreated: 0 });
   });
 
   it("a quota error from the provider seam keeps 429 AI_QUOTA_EXCEEDED", async () => {
