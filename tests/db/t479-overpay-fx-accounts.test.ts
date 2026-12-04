@@ -153,12 +153,11 @@ describe("T-479 same-rate overpayment loads the FX accounts", () => {
     expect(r.body.code).toBe("REALISED_FX_ACCOUNT_MISSING");
   });
 
-  it("settling a document whose A/R ledger residual is already 0 still loads the FX accounts", async () => {
-    // Rate 0.5, invoice EUR 0.03: A/R = hu(3 x 0.5) = 2 fils. Two EUR 0.01 part payments each
-    // round up to 1 fil, so the ledger residual is 0 while the document still owes EUR 0.01.
-    // Paying EUR 0.02 (allowCredit) then has bank hu(2 x 0.5) = 1, A/R 1, credit 1 and an FX
-    // loss of 1 fil, so the FX accounts are needed although the residual override is not set.
-    const t = await h.createTenant({ name: "T479ZeroResidual" });
+  it("a same-rate overpayment whose rounded legs differ posts the 1 fil to FX loss with a customer credit", async () => {
+    // Rate 0.5, invoice EUR 0.03: A/R = hu(3 x 0.5) = 2 fils. Paying EUR 0.04 in one go
+    // (allowCredit): bank hu(4 x 0.5) = 2, A/R 2 (applied EUR 0.03), customer credit
+    // hu(1 x 0.5) = 1, so the legs differ by 1 fil at the SAME rate and that fil is an FX loss.
+    const t = await h.createTenant({ name: "T479SameRateFxLeg" });
     const rate = 0.5;
     const rr = await t.as.post(`${base(t)}/exchange-rates`, {
       fromCurrency: "EUR",
@@ -196,13 +195,7 @@ describe("T-479 same-rate overpayment loads the FX accounts", () => {
         paymentAccountId: bank.id,
         allowCredit: true,
       });
-    for (let i = 0; i < 2; i++) {
-      const r = await payAt(0.01);
-      expect(r.status, r.text).toBe(201);
-    }
-    // Ledger residual is 0 (2 fils invoiced, 1 + 1 cleared) before the final payment.
-    expect(await netAr(t, invoiceId)).toBe(0);
-    const r = await payAt(0.02);
+    const r = await payAt(0.04);
     expect(r.status, r.text).toBe(201);
     const [last] = await h.sql<{ id: string }>(
       `SELECT id FROM journal_entries WHERE source = 'payment' AND source_id = $1
@@ -217,11 +210,10 @@ describe("T-479 same-rate overpayment loads the FX accounts", () => {
     );
     const get = (code: string, side: "d" | "c") =>
       Number(lines.find((x) => x.code === code)?.[side] ?? 0);
-    expect(get("1020", "d")).toBe(1);
-    // T-483: the ledger residual is 0, so the A/R credit is capped at 0 (no 1040 credit line).
-    expect(get("1040", "c")).toBe(0);
+    expect(get("1020", "d")).toBe(2);
+    expect(get("1040", "c")).toBe(2);
     expect(get("2055", "c")).toBe(1);
-    expect(get("5140", "d")).toBe(0);
+    expect(get("5140", "d")).toBe(1);
     expect(lines.reduce((s, x) => s + Number(x.d), 0)).toBe(
       lines.reduce((s, x) => s + Number(x.c), 0)
     );

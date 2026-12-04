@@ -807,8 +807,10 @@ export class SalesStorage extends LedgerStorage {
           source: "payment",
           sourceId: input.invoiceId,
           allowFutureDate: true,
+          // T-483: the A/R leg may be foreign-only (zero base) when the base residual is spent.
+          allowForeignOnlyLines: !!foreignCur,
           lines: built.lines.map((l) => {
-            const isAr = l.accountId === input.receivableAccountId && l.credit > 0;
+            const isAr = l.accountId === input.receivableAccountId && l.debit === 0;
             // W5-C (R14-16): the cash leg carries the foreign amount received so a
             // foreign-currency bank account reports its balance in its own currency.
             const isCash = l.accountId === input.paymentAccountId && l.debit > 0;
