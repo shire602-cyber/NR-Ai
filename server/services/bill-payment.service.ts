@@ -1287,11 +1287,11 @@ export async function voidBillPayment(args: {
         `SELECT m.id FROM bank_transaction_matches m
           WHERE m.company_id = $1 AND m.status IN ('active', 'pending')
             AND (m.payment_id = $2
-                 OR (m.target_type = 'bill' AND m.target_id = $3 AND m.journal_entry_id IN (
-                       SELECT je.id FROM journal_entries je
-                        WHERE je.company_id = $1 AND je.source = $4 AND je.source_id = $2)))
+                 OR m.journal_entry_id IN (
+                      SELECT je.id FROM journal_entries je
+                       WHERE je.company_id = $1 AND je.source = $3 AND je.source_id = $2))
           LIMIT 1`,
-        [args.companyId, args.paymentId, bill.id, BILL_PAYMENT_JE_SOURCE]
+        [args.companyId, args.paymentId, BILL_PAYMENT_JE_SOURCE]
       );
       if (claims.length > 0) {
         throw new DomainError(

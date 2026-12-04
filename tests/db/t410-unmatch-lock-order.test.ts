@@ -199,29 +199,13 @@ describe("T-410 bank unmatch lock order", () => {
       expect(text(voided)).not.toMatch(/40P01|deadlock/i);
       expect(un.status).toBe("fulfilled");
       const unmatch = (un as PromiseFulfilledResult<any>).value;
-      if (unmatch.status === 200) {
-        // a) unmatch won the lock: the void finds its payment already voided.
-        expect(voided.status).toBe("rejected");
-        expect(text(voided)).toMatch(/PAYMENT_ALREADY_VOIDED/);
-        await assertConsistentUnmatched(s);
-      } else {
-        // b) the void won: unmatch is refused as a whole, the other bill stays matched.
-        expect(unmatch.status, unmatch.text).toBe(409);
-        expect(voided.status).toBe("fulfilled");
-        const live = await h.sql(
-          `SELECT 1 FROM bank_transaction_matches WHERE bank_transaction_id = $1 AND status = 'active'`,
-          [s.txnId]
-        );
-        expect(live).toHaveLength(2);
-        const st = await h.sql<{ id: string; status: string }>(
-          `SELECT id, status FROM vendor_bills WHERE id = ANY($1)`,
-          [[s.low, s.high]]
-        );
-        expect(st.find((b) => b.id === s.low)?.status).toBe("paid");
-        expect(st.find((b) => b.id === s.high)?.status).toBe("approved");
-        const totals = await ledgerTotals(s.t.company.id);
-        expect(totals.debit).toBeCloseTo(totals.credit, 2);
-      }
+      // T-437: a bare void of a bank-matched payment is refused (PAYMENT_BANK_MATCHED) while the
+      // match is live, or finds the payment already voided once unmatch won the lock. Both are
+      // legal; the void can never win, so unmatch always succeeds.
+      expect(unmatch.status, unmatch.text).toBe(200);
+      expect(voided.status).toBe("rejected");
+      expect(text(voided)).toMatch(/PAYMENT_ALREADY_VOIDED|PAYMENT_BANK_MATCHED/);
+      await assertConsistentUnmatched(s);
     }
   );
 });

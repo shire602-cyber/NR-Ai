@@ -130,4 +130,61 @@ describe("T-437 voidBillPayment refuses a bank-matched payment", () => {
     expect(v.status, v.text).toBe(200);
     expect(v.body.bill_status).toBe("approved");
   });
+
+  it("refuses when the match is a legacy row with payment_id NULL and only the journal link", async () => {
+    const { t, bankId, billId } = await setup();
+    const { lineId, paymentId } = await matchLine(t, bankId, billId);
+    await h.sql(
+      `UPDATE bank_transaction_matches SET payment_id = NULL WHERE bank_transaction_id = $1`,
+      [lineId]
+    );
+    const before = await snapshot(billId, paymentId);
+    const v = await t.as.post(`/api/bills/${billId}/payments/${paymentId}/void`, {});
+    expect(v.status, v.text).toBe(409);
+    expect(JSON.stringify(v.body)).toContain("PAYMENT_BANK_MATCHED");
+    expect(await snapshot(billId, paymentId)).toEqual(before);
+  });
+
+  it("refuses when the payment journal is matched as a journal target; void works after unmatch", async () => {
+    const { t, bankId, glAccountId } = await setup();
+    const billId = await newBill(t, 1050, 0, "Journal Match LLC");
+    const p = await t.as.post(`/api/bills/${billId}/payments`, {
+      payment_date: "2026-10-18",
+      amount: 1050,
+      payment_account_id: glAccountId,
+    });
+    expect(p.status, p.text).toBeLessThan(300);
+    const [pay] = await h.sql<{ id: string }>(
+      `SELECT id FROM bill_payments WHERE bill_id = $1 AND kind <> 'reversal'`,
+      [billId]
+    );
+    const [je] = await h.sql<{ id: string }>(
+      `SELECT id FROM journal_entries WHERE company_id = $1 AND source = 'bill_payment' AND source_id = $2`,
+      [t.company.id, pay.id]
+    );
+    const imp = await t.as.post(`${base(t)}/bank-statements/import`, {
+      bankAccountId: bankId,
+      csvContent: "Date,Description,Debit,Credit\n2026-10-18,MANUAL PAYMENT,1050.00,",
+      acknowledgeAmbiguity: true,
+    });
+    expect(imp.status, imp.text).toBe(201);
+    const list = await t.as.get(`${base(t)}/bank-statements/transactions?bankAccountId=${bankId}`);
+    const lineId = list.body[0].id as string;
+    const m = await t.as.post(`${base(t)}/bank-statements/${lineId}/match`, {
+      matchedType: "journal",
+      matchedId: je.id,
+    });
+    expect(m.status, m.text).toBe(201);
+
+    const before = await snapshot(billId, pay.id);
+    const v = await t.as.post(`/api/bills/${billId}/payments/${pay.id}/void`, {});
+    expect(v.status, v.text).toBe(409);
+    expect(JSON.stringify(v.body)).toContain("PAYMENT_BANK_MATCHED");
+    expect(await snapshot(billId, pay.id)).toEqual(before);
+
+    const un = await t.as.delete(`${base(t)}/bank-statements/${lineId}/match`);
+    expect(un.status, un.text).toBe(200);
+    const ok = await t.as.post(`/api/bills/${billId}/payments/${pay.id}/void`, {});
+    expect(ok.status, ok.text).toBe(200);
+  });
 });
