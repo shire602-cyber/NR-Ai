@@ -18,6 +18,7 @@ import {
   canAccessFirmClient,
   firmGrantCeiling,
   firmGrantOutOfForce,
+  linkInForceSql,
   hasFirmCreatedCompanyMembership,
   reconcileCompanyMembershipOrigin,
   lockFirmClientAccess,
@@ -206,40 +207,74 @@ export class CompanyStorage extends UserStorage {
   }
 
   /**
-   * Resolve a valid actor user id for a company — used wherever a system /
-   * automated action (AI auto-post, scheduled jobs) must satisfy a created_by
-   * FK. Firm-client companies have no company_users rows, so a bare
-   * role='owner' lookup returns nothing; fall back to any member, then to a
-   * firm owner who has access to all client companies.
+   * In-force, non-portal members of a company in a stable order (oldest membership first, then
+   * id), each with its practice link ceiling (null for a direct membership). Shared by the two
+   * actor resolvers below so they differ only in what they accept.
    */
-  async resolveCompanyActorUserId(companyId: string): Promise<string | null> {
-    const [owner] = await db
-      .select({ userId: companyUsers.userId })
+  private async listInForceMembers(
+    companyId: string
+  ): Promise<{ userId: string; role: string; ceiling: string | null }[]> {
+    return db
+      .select({
+        userId: companyUsers.userId,
+        role: companyUsers.role,
+        ceiling: firmGrantCeiling(),
+      })
       .from(companyUsers)
+      .innerJoin(users, eq(users.id, companyUsers.userId))
       .where(
         and(
           eq(companyUsers.companyId, companyId),
-          eq(companyUsers.role, "owner"),
+          ne(users.userType, PORTAL_USER_TYPE),
           sql`not ${firmGrantOutOfForce()}`
         )
       )
-      .limit(1);
-    if (owner?.userId) return owner.userId;
+      .orderBy(companyUsers.createdAt, companyUsers.id);
+  }
 
-    const [anyMember] = await db
-      .select({ userId: companyUsers.userId })
-      .from(companyUsers)
-      .where(and(eq(companyUsers.companyId, companyId), sql`not ${firmGrantOutOfForce()}`))
-      .limit(1);
-    if (anyMember?.userId) return anyMember.userId;
+  /**
+   * The account the scheduled-send verification gate holds responsible when a company has no
+   * in-force direct owner (T-430): a direct (not practice-created) member, owner role first;
+   * else the oldest in-force practice-linked member, so their verification is still checked
+   * rather than skipped; else null ("nobody to hold responsible"). Never a firm owner and
+   * never a portal user. Practice staff are never treated as owners here (see
+   * `getCompanyOwnerUserIds`).
+   */
+  async resolveCompanySendGateUserId(companyId: string): Promise<string | null> {
+    const members = await this.listInForceMembers(companyId);
+    const direct = members.filter((m) => !m.ceiling);
+    return (direct.find((m) => m.role === "owner") ?? direct[0] ?? members[0])?.userId ?? null;
+  }
 
-    // Firm-client company: any firm owner can act for it.
+  /**
+   * Resolve a valid actor user id for a company — used wherever a system /
+   * automated action (AI auto-post, scheduled jobs) must satisfy a created_by
+   * FK. Order: a direct owner, any other direct member, any in-force practice-linked member,
+   * then (firm-client companies, which have no company_users rows) a firm owner. A
+   * `client_portal` user is never an actor. This is for attribution only; the verification
+   * gate uses `resolveCompanySendGateUserId` instead.
+   */
+  async resolveCompanyActorUserId(companyId: string): Promise<string | null> {
+    const members = await this.listInForceMembers(companyId);
+    const direct = members.filter((m) => !m.ceiling);
+    const picked = direct.find((m) => m.role === "owner") ?? direct[0] ?? members[0];
+    if (picked?.userId) return picked.userId;
+
+    // Firm-client company: an NR firm owner can act for it, but only while the company has an
+    // in-force NR link (a revoked or expired link, or another firm's client, never qualifies).
     const company = await this.getCompany(companyId);
     if (company?.companyType === "client") {
       const [firmOwner] = await db
         .select({ id: users.id })
         .from(users)
-        .where(eq(users.firmRole, "firm_owner"))
+        .where(
+          and(
+            eq(users.firmRole, "firm_owner"),
+            sql`exists (select 1 from firm_client_links nl where nl.firm_id = ${NR_FIRM_ID}
+              and nl.company_id = ${companyId} and ${linkInForceSql("nl")})`
+          )
+        )
+        .orderBy(users.createdAt, users.id)
         .limit(1);
       if (firmOwner?.id) return firmOwner.id;
     }
@@ -337,6 +372,13 @@ export class CompanyStorage extends UserStorage {
       (await hasFirmCreatedCompanyMembership(companyId, member.userId, tx))
     ) {
       throw new DomainError("ROLE_NOT_GRANTABLE", 403);
+    }
+    if (data.role === "approver" || data.role === "employee") {
+      // T-430: neither role is comparable with the link ceiling, so a practice-created
+      // membership cannot hold them (same origin test as the owner check above).
+      if (await hasFirmCreatedCompanyMembership(companyId, member.userId, tx)) {
+        throw new DomainError("ROLE_NOT_GRANTABLE", 422);
+      }
     }
     const [updated] = await tx.update(companyUsers).set(data).where(scope).returning();
     return updated;
