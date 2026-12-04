@@ -7,7 +7,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { DatePicker } from "@/components/ui/date-picker";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { LoadErrorState } from "@/components/ui/load-error-state";
-import { Calculator, FileCheck, Wallet } from "lucide-react";
+import { Calculator, FileCheck, Undo2, Wallet } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,6 +48,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { StatusBadge } from "./StatusBadge";
+import { ReasonDialog } from "@/components/ReasonDialog";
 import { accountDisplayName } from "@/lib/account-name";
 
 interface Preview {
@@ -116,6 +117,7 @@ export function SettlementTab({ companyId }: { companyId: string }) {
     `${a.code} · ${accountDisplayName(a, locale)}`;
   const [payNowAccount, setPayNowAccount] = useState("");
   const [paying, setPaying] = useState<SettlementRow | null>(null);
+  const [reversing, setReversing] = useState<SettlementRow | null>(null);
   const [payAccount, setPayAccount] = useState("");
   const [payDate, setPayDate] = useState(uaeToday());
   const [form, setForm] = useState({
@@ -183,6 +185,21 @@ export function SettlementTab({ companyId }: { companyId: string }) {
       queryClient.invalidateQueries({ queryKey: listKey });
       setPaying(null);
       toast({ title: tx("hr.settlementPaid") });
+    },
+    onError: fail,
+  });
+  // T-485: reverse a posted (or paid) settlement; the server needs payroll.approve and a reason.
+  const reverse = useMutation({
+    mutationFn: ({ id, reason }: { id: string; reason: string }) => {
+      if (!can("payroll.approve")) return Promise.reject(new Error("forbidden"));
+      return apiRequest("POST", `/api/companies/${companyId}/payroll/settlements/${id}/reverse`, {
+        reason,
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: listKey });
+      queryClient.invalidateQueries({ queryKey: [`/api/companies/${companyId}/employees`] });
+      toast({ title: tx("hr.settlementReversed") });
     },
     onError: fail,
   });
@@ -387,7 +404,20 @@ export function SettlementTab({ companyId }: { companyId: string }) {
                     <TableCell>
                       <StatusBadge status={s.status} />
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="space-x-2 rtl:space-x-reverse">
+                      {(s.status === "posted" || s.status === "paid") && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={readOnly || reverse.isPending}
+                          {...gate("payroll.approve")}
+                          data-testid={`settlement-reverse-${s.id}`}
+                          onClick={() => setReversing(s)}
+                        >
+                          <Undo2 className="me-1.5 h-4 w-4" aria-hidden />
+                          {tx("hr.reverseSettlement")}
+                        </Button>
+                      )}
                       {s.status === "posted" && Number(s.net_amount) > 0 && (
                         <Button
                           size="sm"
@@ -413,6 +443,17 @@ export function SettlementTab({ companyId }: { companyId: string }) {
           )}
         </CardContent>
       </Card>
+
+      <ReasonDialog
+        open={!!reversing}
+        onOpenChange={(o) => !o && setReversing(null)}
+        title={tx("hr.reverseSettlement")}
+        description={tx("hr.reverseSettlementHint", { name: reversing?.employee_name ?? "" })}
+        label={tx("hr.reverseSettlementReason")}
+        confirmLabel={tx("hr.reverseSettlement")}
+        cancelLabel={tx("hr.cancel")}
+        onConfirm={(reason) => reversing && reverse.mutate({ id: reversing.id, reason })}
+      />
 
       <Dialog open={!!paying} onOpenChange={(o) => !o && setPaying(null)}>
         <DialogContent size="sm">
