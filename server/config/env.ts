@@ -301,6 +301,16 @@ export function isProduction(): boolean {
 }
 
 /**
+ * Whether dev-only credential exposure (e.g. the forgot-password `devResetUrl`) is allowed.
+ * Explicit allowlist read from the raw process env: the schema defaults an unset NODE_ENV to
+ * "development", which must not count, and any other value (staging, typos) is denied.
+ */
+export function isDevCredentialExposureAllowed(): boolean {
+  const raw = process.env.NODE_ENV;
+  return raw === "development" || raw === "test";
+}
+
+/**
  * Check if we're in development mode.
  */
 export function isDevelopment(): boolean {

@@ -241,3 +241,36 @@ describe("R01-13 device sessions", () => {
     expect((await refresh(s.refreshToken)).status).toBe(401);
   });
 });
+
+describe("T-522 devResetUrl is returned only for explicit development/test NODE_ENV", () => {
+  async function forgotBody(nodeEnv: string | undefined, email: string) {
+    const prev = process.env.NODE_ENV;
+    if (nodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = nodeEnv;
+    try {
+      const r = await h.anon.post("/api/auth/forgot-password", { email });
+      expect(r.status, r.text).toBe(200);
+      return r.body as Record<string, unknown>;
+    } finally {
+      if (prev === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prev;
+    }
+  }
+
+  // A fresh tenant (email) per request keeps each call inside the 5 per 15 min email+IP budget.
+  // "production" is not flipped at runtime: the shared-throttle config check throws for it
+  // without Redis; the pure unit test covers it.
+  it("T-522: staging, unset and typos get no devResetUrl; development and test do", async () => {
+    let n = 0;
+    for (const env of ["staging", undefined, "prod", "Development"]) {
+      const t = await h.createTenant({ name: `T522-deny-${n++}` });
+      const body = await forgotBody(env, t.email);
+      expect(body, String(env)).not.toHaveProperty("devResetUrl");
+    }
+    for (const env of ["development", "test"]) {
+      const t = await h.createTenant({ name: `T522-allow-${n++}` });
+      const body = await forgotBody(env, t.email);
+      expect(typeof body.devResetUrl, env).toBe("string");
+    }
+  });
+});
