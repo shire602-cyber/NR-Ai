@@ -4,9 +4,17 @@
  * plain 404.
  */
 import { describe, expect, it } from "vitest";
-import { postJournalEntry, useHarness, type Tenant } from "./harness";
+import { accountByCode, postJournalEntry, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
+
+async function currencyOf(t: Tenant, bankId: string): Promise<string | undefined> {
+  const rows = await h.sql<{ currency: string }>(
+    `SELECT currency FROM bank_accounts WHERE id = $1 AND company_id = $2`,
+    [bankId, t.company.id]
+  );
+  return rows[0]?.currency;
+}
 
 const base = (t: Tenant) => `/api/companies/${t.company.id}`;
 
@@ -41,6 +49,7 @@ describe("[T-511] bank account currency lock", () => {
     const r = await t.as.patch(`${base(t)}/bank-accounts/${ba.id}`, { currency: "USD" });
     expect(r.status, r.text).toBe(409);
     expect(r.body.code).toBe("BANK_ACCOUNT_CURRENCY_LOCKED");
+    expect(r.body.details.reason).toBe("bank_transactions");
     const after = await t.as.get(`${base(t)}/bank-accounts`);
     const row = (after.body as Array<{ id: string; currency: string }>).find((a) => a.id === ba.id);
     expect(row?.currency).toBe("AED");
@@ -59,6 +68,128 @@ describe("[T-511] bank account currency lock", () => {
     const r = await t.as.patch(`${base(t)}/bank-accounts/${ba.id}`, { currency: "USD" });
     expect(r.status, r.text).toBe(409);
     expect(r.body.code).toBe("BANK_ACCOUNT_CURRENCY_LOCKED");
+    expect(r.body.details.reason).toBe("posted_journal_lines");
+  });
+
+  it("refuses a currency change that arrives with a relink to a GL account with postings", async () => {
+    const t = await h.createTenant({ name: "PatchRelink" });
+    const x = await bankAccount(t);
+    const busy = await bankAccount(t);
+    await postJournalEntry(t, {
+      date: "2026-03-01",
+      lines: [
+        { accountId: busy.glAccountId, debit: 500 },
+        { code: "4020", credit: 500 },
+      ],
+    });
+    const r = await t.as.patch(`${base(t)}/bank-accounts/${x.id}`, {
+      currency: "EUR",
+      glAccountId: busy.glAccountId,
+    });
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.code).toBe("BANK_ACCOUNT_CURRENCY_LOCKED");
+    expect(r.body.details.reason).toBe("posted_journal_lines");
+    expect(await currencyOf(t, x.id)).toBe("AED");
+  });
+
+  it("refuses a currency change that arrives with a relink onto a different-currency GL", async () => {
+    const t = await h.createTenant({ name: "PatchRelinkUsd" });
+    const x = await bankAccount(t);
+    const usd = await bankAccount(t, "USD");
+    const r = await t.as.patch(`${base(t)}/bank-accounts/${x.id}`, {
+      currency: "EUR",
+      glAccountId: usd.glAccountId,
+    });
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.code).toBe("BANK_ACCOUNT_GL_CURRENCY_CONFLICT");
+    expect(r.body.details.reason).toBe("gl_account_shared");
+    expect(await currencyOf(t, x.id)).toBe("AED");
+  });
+
+  it("keeps the currency when the relink half of a PATCH is refused with a 422", async () => {
+    const t = await h.createTenant({ name: "PatchRelink422" });
+    const x = await bankAccount(t);
+    const r = await t.as.patch(`${base(t)}/bank-accounts/${x.id}`, {
+      currency: "EUR",
+      glAccountId: (await accountByCode(t, "4020")).id,
+    });
+    expect(r.status, r.text).toBe(422);
+    expect(await currencyOf(t, x.id)).toBe("AED");
+  });
+
+  it("lets two bank accounts share a GL only in one currency", async () => {
+    const t = await h.createTenant({ name: "Shared" });
+    const a = await bankAccount(t);
+    const b = await t.as.post(`${base(t)}/bank-accounts`, {
+      nameEn: "Second",
+      bankName: "Emirates NBD",
+      currency: "AED",
+      glAccountId: a.glAccountId,
+    });
+    expect(b.status, b.text).toBe(201);
+    const other = await t.as.patch(`${base(t)}/bank-accounts/${b.body.id}`, { currency: "USD" });
+    expect(other.status, other.text).toBe(409);
+    expect(other.body.code).toBe("BANK_ACCOUNT_GL_CURRENCY_CONFLICT");
+    expect(other.body.details.reason).toBe("gl_account_shared");
+    // Changing both to one new currency, one at a time, is blocked on the first; the same
+    // currency as the other account is a no-op and succeeds.
+    const same = await t.as.patch(`${base(t)}/bank-accounts/${b.body.id}`, { currency: "AED" });
+    expect(same.status, same.text).toBe(200);
+  });
+
+  it("allows a change to the other account's currency when the GL is shared", async () => {
+    const t = await h.createTenant({ name: "SharedMatch" });
+    const a = await bankAccount(t);
+    const b = await bankAccount(t);
+    // A legacy row left the shared GL in two currencies; moving b to a's currency is allowed.
+    await h.sql(`UPDATE bank_accounts SET gl_account_id = $1, currency = 'USD' WHERE id = $2`, [
+      a.glAccountId,
+      b.id,
+    ]);
+    const r = await t.as.patch(`${base(t)}/bank-accounts/${b.id}`, { currency: "AED" });
+    expect(r.status, r.text).toBe(200);
+    expect(await currencyOf(t, b.id)).toBe("AED");
+  });
+
+  it("refuses relinking or creating onto a GL used by a different-currency account", async () => {
+    const t = await h.createTenant({ name: "Bypass" });
+    const aed = await bankAccount(t);
+    const usd = await bankAccount(t, "USD");
+    const relink = await t.as.post(`${base(t)}/bank-accounts/${usd.id}/relink`, {
+      glAccountId: aed.glAccountId,
+    });
+    expect(relink.status, relink.text).toBe(409);
+    expect(relink.body.code).toBe("BANK_ACCOUNT_GL_CURRENCY_CONFLICT");
+    expect(relink.body.details.reason).toBe("gl_account_shared");
+    const create = await t.as.post(`${base(t)}/bank-accounts`, {
+      nameEn: "Third",
+      bankName: "Emirates NBD",
+      currency: "USD",
+      glAccountId: aed.glAccountId,
+    });
+    expect(create.status, create.text).toBe(409);
+    expect(create.body.code).toBe("BANK_ACCOUNT_GL_CURRENCY_CONFLICT");
+  });
+
+  it("counts legacy lines that only carry the cached GL id", async () => {
+    const t = await h.createTenant({ name: "Legacy" });
+    const ba = await bankAccount(t);
+    await h.sql(
+      `INSERT INTO bank_transactions (company_id, bank_account_id, transaction_date, description, amount)
+       VALUES ($1, $2, now(), 'legacy', 10)`,
+      [t.company.id, ba.glAccountId]
+    );
+    const r = await t.as.patch(`${base(t)}/bank-accounts/${ba.id}`, { currency: "USD" });
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.details.reason).toBe("bank_transactions");
+  });
+
+  it("lets an untouched account with an inactive GL change currency", async () => {
+    const t = await h.createTenant({ name: "InactiveGl" });
+    const ba = await bankAccount(t);
+    await h.sql(`UPDATE accounts SET is_active = false WHERE id = $1`, [ba.glAccountId]);
+    const r = await t.as.patch(`${base(t)}/bank-accounts/${ba.id}`, { currency: "USD" });
+    expect(r.status, r.text).toBe(200);
   });
 
   it("accepts a PATCH whose currency equals the stored value, even with history", async () => {

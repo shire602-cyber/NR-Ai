@@ -80,16 +80,77 @@ import {
 const log = createLogger("bank-statements");
 
 /**
+ * T-511: another bank account on the same GL account holds a different currency. bankCurrencyOf
+ * resolves one currency per GL account, so a shared GL account must agree.
+ */
+async function assertNoGlCurrencyClash(
+  companyId: string,
+  glAccountId: string,
+  currency: string,
+  excludeBankId: string | null
+): Promise<void> {
+  const clash = await db.execute(
+    sql`SELECT 1 FROM bank_accounts
+         WHERE company_id = ${companyId} AND gl_account_id = ${glAccountId}
+           AND (${excludeBankId}::uuid IS NULL OR id <> ${excludeBankId}::uuid)
+           AND UPPER(currency) <> UPPER(${currency}) LIMIT 1`
+  );
+  if (clash.rows.length) {
+    throw new DomainError(
+      "BANK_ACCOUNT_GL_CURRENCY_CONFLICT",
+      409,
+      { reason: "gl_account_shared" },
+      "Another bank account on this ledger account holds a different currency"
+    );
+  }
+}
+
+/**
+ * T-511: linking a bank account (create or relink) to a GL account must not mix currencies: the
+ * GL account may not be shared with a different-currency bank account, and its posted lines must
+ * all be in the account's currency (untagged lines count as the company base currency).
+ */
+async function assertGlFitsCurrency(
+  companyId: string,
+  glAccountId: string,
+  currency: string,
+  excludeBankId: string | null
+): Promise<void> {
+  await assertNoGlCurrencyClash(companyId, glAccountId, currency, excludeBankId);
+  const mixed = await db.execute(
+    sql`SELECT 1 FROM journal_lines jl
+          JOIN journal_entries je ON je.id = jl.entry_id
+          JOIN companies c ON c.id = je.company_id
+         WHERE je.company_id = ${companyId} AND jl.account_id = ${glAccountId}
+           AND je.status = 'posted'
+           AND UPPER(COALESCE(jl.foreign_currency, c.base_currency)) <> UPPER(${currency}) LIMIT 1`
+  );
+  if (mixed.rows.length) {
+    throw new DomainError(
+      "BANK_ACCOUNT_GL_CURRENCY_CONFLICT",
+      409,
+      { reason: "posted_journal_lines_other_currency" },
+      "This ledger account already has postings in a different currency"
+    );
+  }
+}
+
+/**
  * T-511: a bank account's currency is fixed once it has history. Imported lines, matches and
  * foreign-currency payment posting (bankCurrencyOf) assume it never changes, so a different
- * currency is refused when the account has statement lines or its GL account has a posted line.
- * The GL link must still be a valid bank/cash account, and no other bank account on the same GL
- * account may hold a different currency (bankCurrencyOf resolves one row per GL account).
+ * currency is refused when the account has statement lines (including legacy lines that only
+ * carry the cached GL id) or the GL account it will be linked to after this request (or the one
+ * it is leaving) has a posted line. Another bank account on the target GL account must agree.
+ * Callers run this before any write.
+ *
+ * Accepted for now (TOCTOU): the checks and the later update are not one transaction, so a line
+ * imported or posted between them can slip through.
  */
 async function assertCurrencyChangeAllowed(
   companyId: string,
   existing: { id: string; glAccountId: string | null },
-  newCurrency: string
+  newCurrency: string,
+  targetGlId: string | null
 ): Promise<void> {
   const locked = (reason: string) =>
     new DomainError(
@@ -100,23 +161,23 @@ async function assertCurrencyChangeAllowed(
     );
   const hasLines = await db.execute(
     sql`SELECT 1 FROM bank_transactions
-         WHERE company_id = ${companyId} AND bank_statement_account_id = ${existing.id} LIMIT 1`
+         WHERE company_id = ${companyId}
+           AND (bank_statement_account_id = ${existing.id}
+                OR (${existing.glAccountId}::uuid IS NOT NULL
+                    AND bank_account_id = ${existing.glAccountId}::uuid))
+         LIMIT 1`
   );
   if (hasLines.rows.length) throw locked("bank_transactions");
-  if (!existing.glAccountId) return;
-  const posted = await db.execute(
-    sql`SELECT 1 FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
-         WHERE je.company_id = ${companyId} AND jl.account_id = ${existing.glAccountId}
-           AND je.status = 'posted' LIMIT 1`
-  );
-  if (posted.rows.length) throw locked("posted_journal_lines");
-  await assertLinkableGlAccount(companyId, existing.glAccountId);
-  const clash = await db.execute(
-    sql`SELECT 1 FROM bank_accounts
-         WHERE company_id = ${companyId} AND gl_account_id = ${existing.glAccountId}
-           AND id <> ${existing.id} AND UPPER(currency) <> UPPER(${newCurrency}) LIMIT 1`
-  );
-  if (clash.rows.length) throw locked("gl_account_shared");
+  const glIds = [...new Set([existing.glAccountId, targetGlId].filter((v): v is string => !!v))];
+  for (const glId of glIds) {
+    const posted = await db.execute(
+      sql`SELECT 1 FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+           WHERE je.company_id = ${companyId} AND jl.account_id = ${glId}
+             AND je.status = 'posted' LIMIT 1`
+    );
+    if (posted.rows.length) throw locked("posted_journal_lines");
+  }
+  if (targetGlId) await assertNoGlCurrencyClash(companyId, targetGlId, newCurrency, existing.id);
 }
 
 // ─── Statement parsing schemas (R06-23, parser from W1-E) ────────────────────
@@ -349,9 +410,13 @@ export function registerBankStatementRoutes(app: Express) {
       await assertAccess(req, companyId);
       const body = parsedBody<BankAccountCreateBody>(req);
       const currency = body.currency ?? "AED";
-      const gl = body.glAccountId
-        ? await assertLinkableGlAccount(companyId, body.glAccountId)
-        : await createBankGlAccount(companyId, { nameEn: body.nameEn, currency });
+      let gl;
+      if (body.glAccountId) {
+        gl = await assertLinkableGlAccount(companyId, body.glAccountId);
+        await assertGlFitsCurrency(companyId, gl.id, currency, null);
+      } else {
+        gl = await createBankGlAccount(companyId, { nameEn: body.nameEn, currency });
+      }
       const account = await storage.createBankAccount({
         companyId,
         nameEn: body.nameEn,
@@ -374,6 +439,7 @@ export function registerBankStatementRoutes(app: Express) {
   async function relink(req: Request, companyId: string, accountId: string, glAccountId: string) {
     const existing = await ownedBankAccount(companyId, accountId);
     const gl = await assertLinkableGlAccount(companyId, glAccountId);
+    await assertGlFitsCurrency(companyId, gl.id, existing.currency, existing.id);
     const updated = await storage.updateBankAccount(existing.id, { glAccountId: gl.id });
     const relinked = await syncUnreconciledGlLink(companyId, existing.id, gl.id);
     const { recordAudit } = await import("../services/audit.service");
@@ -400,11 +466,25 @@ export function registerBankStatementRoutes(app: Express) {
       await assertAccess(req, companyId);
       const existing = await ownedBankAccount(companyId, accountId);
       const body = parsedBody<BankAccountUpdateBody>(req);
-      if (
+      // Every guard runs before any write, so a refusal (409, or a 422 from the GL link check)
+      // leaves the currency untouched. The checks use the GL account the request will leave
+      // the bank account linked to.
+      const glChange = !!body.glAccountId && body.glAccountId !== existing.glAccountId;
+      const currencyChange =
         body.currency !== undefined &&
-        body.currency.toUpperCase() !== (existing.currency ?? "").toUpperCase()
-      ) {
-        await assertCurrencyChangeAllowed(companyId, existing, body.currency);
+        body.currency.toUpperCase() !== (existing.currency ?? "").toUpperCase();
+      const effectiveCurrency = body.currency ?? existing.currency;
+      if (glChange) await assertLinkableGlAccount(companyId, body.glAccountId!);
+      if (currencyChange) {
+        await assertCurrencyChangeAllowed(
+          companyId,
+          existing,
+          body.currency!,
+          glChange ? body.glAccountId! : existing.glAccountId
+        );
+      }
+      if (glChange) {
+        await assertGlFitsCurrency(companyId, body.glAccountId!, effectiveCurrency, existing.id);
       }
       const patch = {
         ...(body.nameEn !== undefined && { nameEn: body.nameEn }),
