@@ -587,7 +587,7 @@
   "serverErrors.PERIOD_LOCK_WEAKENING": "هذه الفترة مقفلة بالفعل بإحكام أكبر. يجب أن يقوم المالك أو المسؤول بفتح القفل أولًا قبل تطبيق قفل أخف.",
   "serverErrors.PERIOD_NOT_ALIGNED": "التواريخ لا تطابق فترات تقديم ضريبة القيمة المضافة لديك. اختر الفترة كاملة.",
   "serverErrors.PERIOD_NOT_LOCKED": "لم يُعثر على فترة مقفلة لذلك التاريخ.",
-  "serverErrors.PERIOD_NOT_ENDED": "لم تنتهِ هذه الفترة بعد. يمكنك قفلها أو إغلاقها ابتداءً من اليوم التالي لانتهائها.",
+  "serverErrors.PERIOD_NOT_ENDED": "لم تنتهِ هذه الفترة بعد. يمكنك قفلها أو إغلاقها ابتداءً من آخر يوم فيها.",
   "serverErrors.PERIOD_REQUIRED": "اختر فترة.",
   "serverErrors.PERMISSION_DENIED": "دورك في هذه الشركة لا يسمح بهذا الإجراء. اطلب ذلك من المالك أو المسؤول.",
   "serverErrors.PLAN_REQUIRED_FIELDS": "اختر باقة ودورة فوترة.",
