@@ -376,12 +376,20 @@ describe("Public SaaS launch surface", () => {
     );
     expect(ar["marketing.trustOperatorBody"]).toContain("نجمة الرائدة للمحاسبة ومسك الدفاتر");
     expect(JSON.stringify(en)).not.toContain("Accounting LLC");
-    // The residency line is flag-gated (default off); when on it may say no more than this.
+    // The residency line is flag-gated (default off); when on it names no provider and no region.
     expect(en["marketing.trustResidencyBody"]).toContain(
-      "Production runs on Vercel, with the database hosted in the UAE."
+      "Ticked runs on managed cloud infrastructure."
     );
-    expect(ar["marketing.trustResidencyBody"]).toContain("Vercel");
-    expect(ar["marketing.trustResidencyBody"]).toContain("دولة الإمارات");
+    expect(en["marketing.trustResidencyBody"]).toContain("data processing terms");
+    for (const key of [
+      "marketing.trustResidencyBody",
+      "marketing.privacyHostingResidency",
+      "marketing.hxTrustResidency",
+    ]) {
+      expect(en[key] ?? "").not.toMatch(/vercel|railway|aws|azure|hosted in the UAE/i);
+      expect(ar[key] ?? "").not.toMatch(/vercel|railway|aws|azure|مستضافة في دولة الإمارات/i);
+    }
+    expect(ar["marketing.trustResidencyBody"]).toContain("شروط معالجة البيانات");
     expect(en["marketing.trustSupportContact"]).toContain("Sara, customer support");
     expect(ar["marketing.trustSupportContact"]).toContain("سارة");
     expect(en["marketing.svcFact1"]).toContain("Licensed since 2017");

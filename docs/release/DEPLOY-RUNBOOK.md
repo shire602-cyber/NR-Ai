@@ -2,7 +2,7 @@
 
 Hosting on your own server instead of Railway: see [SELF-HOSTING.md](SELF-HOSTING.md).
 
-For the Vercel production deployment, follow the [Vercel and UAE PostgreSQL runbook](vercel-uae-production-config.md).
+A Vercel and UAE PostgreSQL option is described in the [Vercel and UAE PostgreSQL runbook](vercel-uae-production-config.md). It is a plan, not the confirmed production setup: the live host and database region are not confirmed, and no public page may name a provider or region.
 
 Owner-run. The former branch `claude/eloquent-maxwell-kjxxjc` is now the integration branch: features merge into it,
 release PRs merge it into `main`, and `main` deploys. It reached `main` once already (#67, #285). The migration journal
