@@ -11,7 +11,8 @@ import { SetupNotice } from "@/components/ui/setup-notice";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { formatDate, formatDateRange, formatEmbeddedDates } from "@/lib/format-date";
-import { ApiError, apiRequest } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
+import { aiErrorState, type AiErrorState } from "@/lib/aiErrorState";
 import { cn } from "@/lib/utils";
 import {
   answerSegments,
@@ -47,6 +48,7 @@ interface Turn {
   question: string;
   answer?: AskResponse;
   failed?: boolean;
+  failure?: AiErrorState;
 }
 
 const RECENT_KEY = "muhasib-assistant-recent";
@@ -145,8 +147,11 @@ export default function AskPanel() {
       setTurns((prev) => prev.map((turn) => (turn.id === id ? { ...turn, answer } : turn)));
     },
     onError: (error, { id }) => {
-      if (error instanceof ApiError && error.status === 503) setUnavailable(true);
-      setTurns((prev) => prev.map((turn) => (turn.id === id ? { ...turn, failed: true } : turn)));
+      const failure = aiErrorState(error);
+      if (failure === "off") setUnavailable(true);
+      setTurns((prev) =>
+        prev.map((turn) => (turn.id === id ? { ...turn, failed: true, failure } : turn))
+      );
     },
   });
 
@@ -251,7 +256,9 @@ export default function AskPanel() {
                 <Answer answer={turn.answer} />
               ) : turn.failed ? (
                 <Alert tone="danger" data-testid="assistant-answer-failed">
-                  {t["assistant.answerFailed"]}
+                  {turn.failure === "limit"
+                    ? t["assistant.limitReached"]
+                    : t["assistant.answerFailed"]}
                 </Alert>
               ) : (
                 <p className="flex items-center gap-2 text-small text-muted-foreground">
