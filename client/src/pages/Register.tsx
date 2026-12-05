@@ -8,7 +8,8 @@ import {
   signupPlanUrl,
   type SignupPlanState,
 } from "@/components/auth/signup-plan";
-import { TurnstileWidget } from "@/components/security/TurnstileWidget";
+import { CaptchaField } from "@/components/security/CaptchaField";
+import { useCaptchaGate } from "@/components/security/useCaptchaGate";
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import { fetchCurrentUser } from "@/lib/auth";
 import { hasAuthHint } from "@/lib/authHint";
@@ -343,7 +344,7 @@ export default function Register() {
       })
     : "";
 
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const captchaGate = useCaptchaGate();
 
   const handleSuccess = async (user: any) => {
     // R17-14: an email that is already registered gets a generic answer with
@@ -387,8 +388,10 @@ export default function Register() {
           )}
           <RegisterForm
             onSuccess={handleSuccess}
-            captchaToken={captchaToken}
-            captcha={<TurnstileWidget onToken={setCaptchaToken} />}
+            captchaToken={captchaGate.token}
+            captchaBlocked={captchaGate.blocked}
+            onCaptchaReset={captchaGate.reset}
+            captcha={<CaptchaField gate={captchaGate} />}
             plan={
               trialOnly
                 ? undefined

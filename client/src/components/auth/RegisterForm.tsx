@@ -62,6 +62,10 @@ interface RegisterFormProps {
   onSuccess: (user: any) => void | Promise<void>;
   /** W5-E: Turnstile token when the server requires CAPTCHA. */
   captchaToken?: string | null;
+  /** True while a CAPTCHA is required and not yet solved: submit stays disabled. */
+  captchaBlocked?: boolean;
+  /** Called after any failed attempt: the single-use token is spent, so remount the widget. */
+  onCaptchaReset?: () => void;
   /** The CAPTCHA widget, rendered just above the submit button. */
   captcha?: ReactNode;
   /** STEP4: the plan chosen on step 1; sent with the sign-up and carried through OAuth. */
@@ -88,6 +92,8 @@ async function defaultCompanyName(name: string): Promise<string> {
 export function RegisterForm({
   onSuccess,
   captchaToken,
+  captchaBlocked,
+  onCaptchaReset,
   captcha,
   plan,
   onChangePlan,
@@ -133,7 +139,8 @@ export function RegisterForm({
       });
 
       if (!response.ok) {
-        const error = await response.json();
+        onCaptchaReset?.();
+        const error = await response.json().catch(() => ({}));
         throw new Error(serverErrorMessage(error, translateNow("shell.toastPleaseTryAgain")));
       }
       const registered = await response.json().catch(() => null);
@@ -150,6 +157,7 @@ export function RegisterForm({
         body: JSON.stringify({ email: data.email, password: data.password }),
       });
       if (!login.ok) {
+        onCaptchaReset?.();
         await onSuccess(null); // the page shows the generic "check your inbox" note
         return;
       }
@@ -346,7 +354,7 @@ export function RegisterForm({
           <Button
             type="submit"
             className={AUTH_BUTTON}
-            disabled={isLoading}
+            disabled={isLoading || !!captchaBlocked}
             data-testid="button-register"
           >
             {isLoading ? t.loading : t["marketing.authCreateAccount"]}
