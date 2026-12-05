@@ -1121,10 +1121,9 @@ describe("AU7 accounting backup integrity", () => {
     const invoiceId = await draftInvoice(t);
     await issueInvoice(t, invoiceId);
     const bank = await accountByCode(t, "1020");
-    const now = new Date();
-    const periodEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0))
-      .toISOString()
-      .slice(0, 10);
+    // T-529: a period that has not ended cannot be locked, so lock through today (UTC date is
+    // never after the Dubai date) instead of the end of the current month.
+    const periodEnd = new Date().toISOString().slice(0, 10);
     const base = `/api/companies/${t.company.id}`;
     const lock = await t.as.post(`${base}/month-end/lock-period`, {
       periodEnd,

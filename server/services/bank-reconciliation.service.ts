@@ -43,6 +43,7 @@ import { controlAccountsAmong } from "../ledger/control-accounts";
 import { has, resolve } from "../platform/service-registry";
 import { createLogger } from "../config/logger";
 import { hasFirstActionEvent, recordFirstActionSafe } from "./growth/activation-ledger";
+import { uaeToday } from "../../shared/uae-date";
 import { ACCOUNT_CODES } from "../constants";
 import { fromFils, mulRate, toFils } from "../../shared/money";
 import { baseAmountHalfUp } from "./invoice-lifecycle";
@@ -88,6 +89,26 @@ export function dbFils(value: number | string | null | undefined): number {
 function isoDate(d: Date | string): string {
   if (typeof d === "string") return d.slice(0, 10);
   return d.toISOString().slice(0, 10);
+}
+
+/**
+ * T-532: a statement line dated after tomorrow (Dubai) is almost certainly a typo. Recording a
+ * payment on it would mark the document paid while as-of-today aging and cash still show it open
+ * (settlement filters payment_date <= asOf). Same cap as zDateIn({ maxDaysAhead: 1 }).
+ */
+function assertBankLineDateNotInFuture(txn: BankTransaction): void {
+  const today = uaeToday();
+  const latest = new Date(`${today}T00:00:00.000Z`);
+  latest.setUTCDate(latest.getUTCDate() + 1);
+  const transactionDate = isoDate(txn.transactionDate);
+  if (transactionDate > latest.toISOString().slice(0, 10)) {
+    throw new DomainError(
+      "BANK_LINE_DATE_IN_FUTURE",
+      422,
+      { transactionDate, today },
+      `The statement line is dated ${transactionDate}, which is in the future. Correct the line date before matching it to a payment.`
+    );
+  }
 }
 
 function notFound(code: string, message?: string): DomainError {
@@ -1292,6 +1313,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         else if (target.kind !== "split" && total > absFils) throw exceedsBank();
       }
     }
+    assertBankLineDateNotInFuture(txn);
     return applyPaymentAllocations(input, txn, bank, allocs, groupId, idem, postingRates);
   }
 
@@ -1424,6 +1446,9 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         undefined,
         "The amount in the other currency does not equal the counterpart line"
       );
+    // T-536: checked after the counterpart is validated (target first, like invoices/bills) and
+    // before any write: ledgerWork runs later.
+    assertBankLineDateNotInFuture(txn);
     const otherGl = other.glAccountId;
     const cp = counterpart;
     ledgerWork = async (tx) => {
@@ -1578,6 +1603,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
       return out;
     };
   } else if (target.kind === "entry" || target.kind === "rule") {
+    assertBankLineDateNotInFuture(txn);
     const built = await buildEntryLines(txn, bank, target);
     const draft = target.postingMode === "draft";
     let memo = target.memo || txn.description;
@@ -2008,6 +2034,8 @@ export async function confirmPendingEntry(input: {
   const pending = (await getMatches(companyId, transactionId, ["pending"]))[0];
   if (!pending || !pending.journalEntryId)
     throw new DomainError("NO_PENDING_ENTRY", 409, undefined, "There is no draft entry to post");
+  // T-536: a draft made on a future-dated line before T-532 must not post.
+  assertBankLineDateNotInFuture(txn);
   await assertPeriodNotLocked(companyId, txn.transactionDate);
   const result = await withLedgerTx(async (tx) => {
     const locked = await lockTxn(tx, companyId, transactionId);

@@ -30,7 +30,12 @@ async function deliver(t: Tenant, fx: Fx, id: string) {
   process.env.EINVOICE_INBOUND_WEBHOOK_SECRET = SECRET;
   const { generateEInvoiceXML } = await import("../../server/services/einvoice.service");
   const xml = generateEInvoiceXML(
-    { ...fx.invoice, customerTrn: BUYER_TRN } as typeof fx.invoice,
+    {
+      ...fx.invoice,
+      date: new Date("2026-08-20T09:30:00.000Z"),
+      dueDate: fx.invoice.dueDate ? new Date("2026-09-19T00:00:00.000Z") : fx.invoice.dueDate,
+      customerTrn: BUYER_TRN,
+    } as typeof fx.invoice,
     fx.lines,
     fixtureCompany,
     { ...fx.customer, trn: BUYER_TRN, endpointId: BUYER_TRN.slice(0, 10) },
@@ -90,8 +95,8 @@ async function vat201(t: Tenant) {
   const { computeVat201 } = await import("../../server/tax/vat-engine");
   const { boxesFils: b } = await computeVat201({
     companyId: t.company.id,
-    from: "2027-01-01",
-    to: "2027-03-31",
+    from: "2026-07-01",
+    to: "2026-09-30",
   });
   return {
     box3Amount: b.box3ReverseChargeAmount,
@@ -199,8 +204,8 @@ describe("T-475 inbound AE supplier credit note", () => {
       vendor_name: "Pearl Trading LLC",
       vendor_trn: "100123456700003",
       bill_number: `B-${Math.random().toString(36).slice(2, 8)}`,
-      bill_date: "2027-01-10",
-      due_date: "2027-03-01",
+      bill_date: "2026-08-15",
+      due_date: "2026-09-30",
       ...body,
     });
     expect(b.status, b.text).toBe(200);

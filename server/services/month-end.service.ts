@@ -747,7 +747,8 @@ export interface LockOptions {
 /**
  * Lock a period. New locks are lock-through (everything on or before
  * periodEnd) and hard unless told otherwise. Routes enforce the checklist and
- * role policy before calling this.
+ * role policy before calling this. The "period has ended" rule (T-529) is
+ * enforced by the month-end routes, not here: a new non-route caller must enforce it too.
  */
 export async function lockPeriod(
   companyId: string,
@@ -964,6 +965,8 @@ export interface ClosePostingPort {
       /** The entry this one undoes (reopen), recorded as source_id. */
       sourceId?: string | null;
       idempotencyKey?: string | null;
+      /** Reopen mirror only: it undoes a posted entry, so archived accounts are allowed. */
+      allowInactiveAccounts?: boolean;
       lines: Array<{
         accountId: string;
         debit: number;
@@ -999,7 +1002,8 @@ export const ledgerClosePostingPort: ClosePostingPort = {
             ...(l.lineKey ? { lineKey: l.lineKey, lineParams: l.lineParams ?? null } : {}),
           })),
       },
-      { actorId: input.userId, audit: true, tx }
+      { actorId: input.userId, audit: true, tx },
+      { allowInactiveAccounts: input.allowInactiveAccounts === true }
     );
     return { id: entry.id, entryNumber: entry.entryNumber };
   },
@@ -1044,7 +1048,9 @@ export async function assertFiscalYearEnd(companyId: string, fye: string, q: Que
  * (soft, or hard with hardClose). Posts ONE closing entry tagged
  * `year_end_close` to retained earnings only when the company opted in; that
  * entry is excluded from every statement and corporate-tax query so the
- * roll-forward never double counts it. Closing twice -> 409.
+ * roll-forward never double counts it. Closing twice -> 409. The "period has
+ * ended" rule (T-529) is enforced by the month-end routes, not here: a new
+ * non-route caller must enforce it too.
  */
 export async function closeFiscalYear(
   companyId: string,
@@ -1227,6 +1233,7 @@ export async function reopenFiscalYear(
             ...journalMemo("yearEndCloseReversalRange", { from: row.fys, to: fye }),
             sourceId: row.closing_entry_id,
             idempotencyKey: `year_end_close:${row.closing_entry_id}:reopen`,
+            allowInactiveAccounts: true,
             userId,
             lines: lines.rows.map((l) => ({
               accountId: l.account_id,

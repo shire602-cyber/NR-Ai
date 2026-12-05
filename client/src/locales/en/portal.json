@@ -439,7 +439,7 @@
   "portal.account.nameFailed": "Could not update your name.",
   "portal.bulk.doneQueued": "{count, plural, one {# invitation queued. Nothing was emailed.} other {# invitations queued. Nothing was emailed.}}",
   "portal.bulk.queuedTitle": "Email is not set up, so nothing was sent",
-  "portal.bulk.queuedBody": "The invitations are saved but not sent. Once email is set up, open each customer's Portal access and use Resend. Until then customers cannot reach the link.",
+  "portal.bulk.queuedBody": "The invitations are saved but not sent because email is not set up. You can still give customers access now: open a customer's Portal access, use Share link and send them the link yourself. Once email is set up, use Resend in Portal access to send the saved invitations.",
   "portal.bulk.outcome.queued": "Queued, not sent",
   "portal.invite.notSent": "Invitation saved but not sent. Nothing was emailed.",
   "portal.access.emailOffTitle": "Email is not set up, so nothing is sent",

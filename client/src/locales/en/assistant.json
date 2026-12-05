@@ -45,6 +45,7 @@
   "assistant.scanNow": "Scan now",
   "assistant.scanResult": "{count} bank lines have a suggested category.",
   "assistant.scanRemaining": "{remaining} more lines will be classified on the next scan.",
+  "assistant.scanAiOff": "AI is not switched on. {count} lines are waiting for you to categorise them by hand.",
   "assistant.reviewEmptyTitle": "Nothing to review",
   "assistant.reviewEmptyBody": "Suggestions for bank lines and flagged entries will appear here.",
   "assistant.kindBank": "Bank line",

@@ -98,6 +98,19 @@ async function requireCloseRole(req: Request, companyId: string): Promise<CloseA
  * R08-05: locking requires the close checklist to pass, or an explicit
  * override with a reason (recorded on the lock and in the audit log).
  */
+/** T-529: a period that has not ended cannot be locked or closed (the last day itself can). */
+function assertPeriodEnded(periodEnd: string) {
+  const today = todayDubai();
+  if (periodEnd > today) {
+    throw new DomainError(
+      "PERIOD_NOT_ENDED",
+      422,
+      { periodEnd, today },
+      "The period has not ended yet; it cannot be locked or closed"
+    );
+  }
+}
+
 async function enforceChecklist(
   companyId: string,
   periodEnd: string,
@@ -310,6 +323,7 @@ export function registerMonthEndRoutes(app: Express) {
       await requireCloseRole(req, companyId);
       const { record, snapshot, overridden } = await withLedgerTx(async (tx) => {
         await lockPeriodPolicy(tx, companyId, "exclusive");
+        assertPeriodEnded(periodEnd);
         const { checklist, overridden } = await enforceChecklist(companyId, periodEnd, body, tx);
         const snapshot = checklist.map((c) => ({
           id: c.id,
@@ -643,6 +657,7 @@ export function registerMonthEndRoutes(app: Express) {
       const { result, overridden, snapshot } = await withLedgerTx(async (tx) => {
         await lockPeriodPolicy(tx, companyId, "exclusive");
         await assertFiscalYearEnd(companyId, fye, ledgerQueryable(tx));
+        assertPeriodEnded(fye);
         const { checklist, overridden } = await enforceChecklist(companyId, fye, body, tx);
         const snapshot = checklist.map(({ id, title, status, effectiveStatus, signOff }) => ({
           id,

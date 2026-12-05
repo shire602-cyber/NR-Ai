@@ -167,7 +167,10 @@ async function assertAccountArchivable(
 /**
  * Lock the account row so the in-use check and the archive/deactivate write see the same state.
  * FOR NO KEY UPDATE, not FOR UPDATE: posting takes KEY SHARE on accounts (journal_lines FK) and
- * FOR UPDATE would deadlock against it.
+ * FOR UPDATE would deadlock against it. This lock therefore does NOT block a concurrent posting
+ * (KEY SHARE is compatible with NO KEY UPDATE); it only serialises concurrent archive/deactivate
+ * calls. Closing that window needs the ledger kernel to take FOR SHARE on the accounts it posts to,
+ * which is post-launch work.
  */
 async function lockAccountRow(tx: LedgerTx, id: string, companyId: string): Promise<void> {
   await ledgerQueryable(tx).query(
@@ -440,6 +443,7 @@ export function registerAccountRoutes(app: Express) {
               .set({ ...body, updatedAt: new Date() })
               .where(and(eq(accounts.id, id), eq(accounts.companyId, account.companyId)))
               .returning();
+            if (!row) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
             return row;
           })
         : await storage.updateAccount(id, account.companyId, {
@@ -509,7 +513,15 @@ export function registerAccountRoutes(app: Express) {
               )
             )
             .returning();
-          if (!row) throw new Error("Account not found or is a system account");
+          if (!row) {
+            // Row vanished or tenant mismatch is a 404; the system-account race keeps its message.
+            const { rows: still } = await ledgerQueryable(tx).query(
+              `SELECT 1 FROM accounts WHERE id = $1 AND company_id = $2`,
+              [id, account.companyId]
+            );
+            if (still.length === 0) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+            throw new Error("Account not found or is a system account");
+          }
           return row;
         });
         await recordAudit({

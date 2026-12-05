@@ -226,6 +226,49 @@ describe("[T-510] archiving an account that is in use", () => {
     expect(await isArchived(id)).toBe(true);
   });
 
+  it("an equity account whose only balance is a year-end closing entry still blocks", async () => {
+    const t = await h.createTenant();
+    const id = await makeAccount(t, "9570", { type: "equity" });
+    const closing = await postJournalEntry(t, {
+      date: "2026-03-31",
+      lines: [
+        { accountId: id, credit: 100 },
+        { code: "1010", debit: 100 },
+      ],
+    });
+    await h.sql(`UPDATE journal_entries SET source = 'year_end_close' WHERE id = $1`, [closing.id]);
+    // The guard reads the true ledger balance over posted entries and, unlike the reports, does
+    // not exclude closing entries: the closing entry moved real money into this equity account
+    // (retained earnings), so archiving it would orphan that balance.
+    const r = await t.as.post(`/api/accounts/${id}/archive`, {});
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("ACCOUNT_IN_USE");
+    expect(r.body.details.reasons).toEqual(["non_zero_balance"]);
+    expect(r.body.details.balanceFils).toBe(-10000);
+    expect(await isArchived(id)).toBe(false);
+  });
+
+  it("deactivating an asset account that carries a balance is refused and it stays active", async () => {
+    const t = await h.createTenant();
+    const id = await makeAccount(t, "9571", { type: "asset" });
+    await postJournalEntry(t, {
+      date: "2026-03-10",
+      lines: [
+        { accountId: id, debit: 100 },
+        { code: "3010", credit: 100 },
+      ],
+    });
+    const r = await t.as.put(`/api/accounts/${id}`, { isActive: false });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("ACCOUNT_IN_USE");
+    expect(r.body.details.reasons).toEqual(["non_zero_balance"]);
+    const rows = await h.sql<{ is_active: boolean }>(
+      `SELECT is_active FROM accounts WHERE id = $1`,
+      [id]
+    );
+    expect(rows[0].is_active).toBe(true);
+  });
+
   it("answers another tenant's account id like a missing one (404)", async () => {
     const a = await h.createTenant();
     const b = await h.createSecondTenant();

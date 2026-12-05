@@ -238,6 +238,9 @@ describe("[T-511] bank account currency lock", () => {
     // Revaluation posts untagged base-only lines on the foreign bank GL by design.
     await insertEntry(t, "fx_revaluation", first.glAccountId, null);
     await insertEntry(t, "fx_revaluation_reversal", first.glAccountId, null);
+    // Lazy import: server modules must load after the harness has set DATABASE_URL.
+    const { FX_REVALUATION_UNDO_SOURCE } = await import("../../server/services/fx/revaluation");
+    await insertEntry(t, FX_REVALUATION_UNDO_SOURCE, first.glAccountId, null);
     const second = await bankAccount(t, "USD");
     const r = await t.as.post(`${base(t)}/bank-accounts/${second.id}/relink`, {
       glAccountId: first.glAccountId,

@@ -2,7 +2,7 @@
 // Handlers moved from ai.routes.ts (R20-09); the route registrations (paths and
 // middleware order) stay in ai.routes.ts.
 import { DATA_BLOCK_INSTRUCTION, TONE_PRESETS, wrapUserData } from "../../services/ai/data-blocks";
-import { INSUFFICIENT_DATA_ANSWER } from "../../services/ai/grounding";
+import { INSUFFICIENT_DATA_ANSWER, INSUFFICIENT_DATA_ANSWER_AR } from "../../services/ai/grounding";
 import {
   FACT_SOURCES,
   buildAssistantFacts,
@@ -128,12 +128,11 @@ export function handlePostAiNlGateway({ getAI }: Pick<AiHandlerContext, "getAI">
         followUpPrompts.push("How do my expenses compare to last month?");
       }
 
+      const emptyAnswer = arabic ? INSUFFICIENT_DATA_ANSWER_AR : INSUFFICIENT_DATA_ANSWER;
       const answerSegments =
-        segments.length > 0
-          ? segments
-          : [{ type: "text" as const, text: INSUFFICIENT_DATA_ANSWER }];
+        segments.length > 0 ? segments : [{ type: "text" as const, text: emptyAnswer }];
       res.json({
-        response: plain || INSUFFICIENT_DATA_ANSWER,
+        response: plain || emptyAnswer,
         segments: answerSegments,
         intent,
         topics: facts.intent.topics,

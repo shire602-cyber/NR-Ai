@@ -9,10 +9,20 @@
  * for the next one. The caller passes the catalog lookup and formatter so the text stays localized.
  */
 export function scanToastText(
-  scan: { classified?: number; remaining?: number } | undefined,
+  scan:
+    | { classified?: number; remaining?: number; scanned?: number; aiAvailable?: boolean }
+    | undefined,
   translate: (key: string) => string,
   format: (template: string, values: Record<string, number>) => string
 ): string {
+  // T-537: with AI off nothing is classified by the model; say so rather than "0 categorised".
+  if (scan?.aiAvailable === false) {
+    const classified = scan.classified ?? 0;
+    const waiting = Math.max(0, (scan.scanned ?? 0) - classified);
+    const aiOff = format(translate("assistant.scanAiOff"), { count: waiting });
+    if (classified <= 0) return aiOff;
+    return `${format(translate("assistant.scanResult"), { count: classified })} ${aiOff}`;
+  }
   const result = format(translate("assistant.scanResult"), { count: scan?.classified ?? 0 });
   const remaining = scan?.remaining ?? 0;
   if (remaining <= 0) return result;

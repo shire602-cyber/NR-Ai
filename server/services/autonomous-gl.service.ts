@@ -1,5 +1,5 @@
 import type OpenAI from "openai";
-import { createOpenAI } from "./ai/openai-client";
+import { createOpenAI, resolveOpenAiChatKey } from "./ai/openai-client";
 import { journalMemo } from "@shared/journal-memo";
 import { pool } from "../db";
 import { storage } from "../storage";
@@ -133,9 +133,9 @@ interface AICategorizationResult {
 // =============================================
 
 function createOpenAIClient(companyId: string): OpenAI | null {
-  const apiKey = getEnv().OPENAI_API_KEY;
+  const apiKey = resolveOpenAiChatKey(getEnv());
   if (!apiKey) {
-    log.warn("OPENAI_API_KEY not set — autonomous GL AI features disabled");
+    log.warn("No usable OPENAI_API_KEY — autonomous GL AI features disabled");
     return null;
   }
   // Quota-checked and recorded in ai_usage_events (R05-26).
