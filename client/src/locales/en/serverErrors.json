@@ -590,6 +590,7 @@
   "serverErrors.PERIOD_LOCK_WEAKENING": "This period is already locked more strictly. An owner or admin must unlock it first before it can be locked more loosely.",
   "serverErrors.PERIOD_NOT_ALIGNED": "The dates do not match your VAT filing periods. Choose the full period.",
   "serverErrors.PERIOD_NOT_LOCKED": "No locked period was found for that date.",
+  "serverErrors.PERIOD_NOT_ENDED": "This period has not ended yet. You can lock or close it from its last day onwards.",
   "serverErrors.PERIOD_REQUIRED": "Choose a period.",
   "serverErrors.PERMISSION_DENIED": "Your role in this company does not allow this action. Ask an owner or admin.",
   "serverErrors.PLAN_REQUIRED_FIELDS": "Choose a plan and a billing cycle.",
