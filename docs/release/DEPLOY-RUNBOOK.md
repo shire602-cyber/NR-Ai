@@ -614,6 +614,26 @@ customer's): `BASE_URL=https://<host> PROBE_COMPANY_ID=<id> PROBE_OWNER_EMAIL=..
 covers reconciliation roles, duplicate receipts, disabled intake routes and firm-staff access
 (rehearsed in CI by `tests/db/pilot-p04-p06-rehearsal.test.ts`).
 
+### Pilot exclusion probe (P03)
+
+Proves the pilot exclusions (`DISABLED_FEATURES`) are active on the deployed candidate. No credentials
+are needed: the exclusion gate answers `404 FEATURE_DISABLED` before authentication, and the probe only
+sends GET requests that cannot mutate anything.
+
+```
+node scripts/ops/pilot-exclusion-probe.mjs --base https://<host> --expect-sha <deployed candidate sha> [--json out.json]
+```
+
+It probes representative routes (plain, row-id, percent-encoded, mixed-case and a malformed path that must
+answer `400 BAD_PATH_ENCODING`) for each of the nine groups, plus core routes that must stay up
+(`/health/live` 200, `/api/version` 200, bookkeeping routes 401 not 404). It prints a table
+(group, method, path, expected, actual, PASS/FAIL/SKIPPED), prints the deployed commit from `/api/version`
+and fails the run when it does not match `--expect-sha` (required: the `release/pilot-1` commit you deployed). Exit code 1 on any FAIL or a commit mismatch.
+`smsMessaging` has no HTTP surface and is reported SKIPPED: confirm it is in the deployed
+`DISABLED_FEATURES`. Optionally set `PROBE_BEARER_TOKEN` (environment variable only; never printed or
+written) to also check that an authenticated core route answers 200; without it that row is SKIPPED.
+Unit coverage: `tests/unit/pilot-exclusion-probe.test.ts`.
+
 Ongoing monitoring: [UPTIME-WATCHDOG.md](UPTIME-WATCHDOG.md) (5-minute GitHub Actions check that opens a `PRODUCTION DOWN` issue).
 
 The route crawl is read-only and creates no accounting records. Then re-run the section 2b queries on
