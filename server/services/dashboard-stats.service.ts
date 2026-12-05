@@ -379,6 +379,29 @@ async function vatWidget(companyId: string, today: IsoDate, q: Queryable = db) {
   };
 }
 
+/**
+ * Burn and runway from the oldest-first monthly trend series (last element is the current,
+ * incomplete month). Averages expenses over up to the last three completed months, counted from
+ * the first month with any revenue or expense, so a new company's zero-padded history does not
+ * dilute the burn. Runway is null when burn is 0 or cash is not positive.
+ */
+export function computeBurnAndRunway(
+  trends: ReadonlyArray<Pick<MonthlyTrendPoint, "revenue" | "expenses">>,
+  cashPosition: number
+): { monthlyBurnRate: number; cashRunway: number | null } {
+  const completed = trends.slice(0, -1);
+  const first = completed.findIndex((t) => t.revenue !== 0 || t.expenses !== 0);
+  const active = first === -1 ? [] : completed.slice(first).slice(-3);
+  const monthlyBurnRate = active.length
+    ? Math.round((active.reduce((s, t) => s + t.expenses, 0) / active.length) * 100) / 100
+    : 0;
+  const cashRunway =
+    monthlyBurnRate > 0 && cashPosition > 0
+      ? Math.round((cashPosition / monthlyBurnRate) * 10) / 10
+      : null;
+  return { monthlyBurnRate, cashRunway };
+}
+
 export interface DashboardStatsInput {
   preset?: unknown;
   from?: unknown;
@@ -447,14 +470,7 @@ export async function getDashboardStats(companyId: string, input: DashboardStats
 
   const cashPosition = aed(cash.reduce((s, c) => s + Math.round(c.balance * 100), 0));
 
-  // Burn: average expenses of the last three completed months (series is oldest-first,
-  // last element is the current month).
-  const completed = trends.slice(-4, -1);
-  const monthlyBurnRate = completed.length
-    ? Math.round((completed.reduce((s, t) => s + t.expenses, 0) / completed.length) * 100) / 100
-    : 0;
-  const cashRunway =
-    monthlyBurnRate > 0 ? Math.round((cashPosition / monthlyBurnRate) * 10) / 10 : null;
+  const { monthlyBurnRate, cashRunway } = computeBurnAndRunway(trends, cashPosition);
 
   const expenseLines = [
     ...plCurrent.sections.costOfSales.lines,
