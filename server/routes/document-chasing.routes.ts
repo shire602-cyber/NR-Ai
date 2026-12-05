@@ -6,13 +6,18 @@ import { requireFirmRole } from "../middleware/rbac";
 import { asyncHandler } from "../middleware/errorHandler";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { DomainError } from "../errors";
+import type { ChaseLevel } from "@shared/schema";
 import {
-  CHASE_CHANNELS,
-  CHASE_LEVELS,
-  DOCUMENT_TYPES,
-  REQUIREMENT_STATUSES,
-  type ChaseLevel,
-} from "@shared/schema";
+  bulkChaseBodySchema,
+  createRequirementBodySchema,
+  sendChaseBodySchema,
+  updateRequirementBodySchema,
+  type CreateRequirementBody,
+  type SendChaseBody,
+  type UpdateRequirementBody,
+} from "@shared/validators/document-chasing";
+import { strictBody } from "../http/strict-body";
+import { parsedBody } from "../http/parsed-body";
 import {
   buildChaseQueue,
   createRequirement,
@@ -41,45 +46,6 @@ async function requireCompanyAccess(req: Request, res: Response, companyId: stri
   if (!company) throw new DomainError("NOT_FOUND", 404, undefined, "Company not found");
   return company;
 }
-
-const documentTypeSchema = z.enum(DOCUMENT_TYPES);
-const requirementStatusSchema = z.enum(REQUIREMENT_STATUSES);
-const chaseChannelSchema = z.enum(CHASE_CHANNELS);
-const chaseLevelSchema = z.enum(CHASE_LEVELS);
-
-const createRequirementSchema = z.object({
-  documentType: documentTypeSchema,
-  description: z.string().max(500).optional().nullable(),
-  dueDate: z
-    .string()
-    .datetime()
-    .or(z.string().regex(/^\d{4}-\d{2}-\d{2}/)),
-  isRecurring: z.boolean().optional().default(false),
-  recurringIntervalDays: z.number().int().positive().max(3650).optional().nullable(),
-  notes: z.string().max(2000).optional().nullable(),
-});
-
-const updateRequirementSchema = z.object({
-  documentType: documentTypeSchema.optional(),
-  description: z.string().max(500).nullable().optional(),
-  dueDate: z
-    .string()
-    .datetime()
-    .or(z.string().regex(/^\d{4}-\d{2}-\d{2}/))
-    .optional(),
-  isRecurring: z.boolean().optional(),
-  recurringIntervalDays: z.number().int().positive().max(3650).nullable().optional(),
-  status: requirementStatusSchema.optional(),
-  notes: z.string().max(2000).nullable().optional(),
-});
-
-const sendChaseSchema = z.object({
-  channel: chaseChannelSchema.optional().default("whatsapp"),
-  recipientPhone: z.string().max(40).nullable().optional(),
-  recipientEmail: z.string().email().max(200).nullable().optional(),
-  overrideMessage: z.string().max(5000).optional(),
-  overrideLevel: chaseLevelSchema.optional(),
-});
 
 // Path-param schemas. Drizzle parameterizes, but invalid UUIDs reach Postgres
 // and surface as 500 (22P02). Validate at the edge so malformed input returns
@@ -131,13 +97,14 @@ export function registerDocumentChasingRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/document-requirements",
     authMiddleware,
+    strictBody(createRequirementBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const params = parsePathParams(companyIdParams, req.params, res);
       if (!params) return;
       const { companyId } = params;
       const company = await requireCompanyAccess(req, res, companyId);
       if (!company) return;
-      const validated = createRequirementSchema.parse(req.body);
+      const validated = parsedBody<CreateRequirementBody>(req);
       const row = await createRequirement({
         companyId,
         documentType: validated.documentType,
@@ -154,13 +121,14 @@ export function registerDocumentChasingRoutes(app: Express) {
   app.patch(
     "/api/companies/:companyId/document-requirements/:id",
     authMiddleware,
+    strictBody(updateRequirementBodySchema, { allowServerOwned: ["status"] }),
     asyncHandler(async (req: Request, res: Response) => {
       const params = parsePathParams(companyIdAndIdParams, req.params, res);
       if (!params) return;
       const { companyId, id } = params;
       const company = await requireCompanyAccess(req, res, companyId);
       if (!company) return;
-      const patch = updateRequirementSchema.parse(req.body);
+      const patch = parsedBody<UpdateRequirementBody>(req);
       const existing = await getRequirement(companyId, id);
       if (!existing) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       // If the patch flips status to 'received', also stamp receivedAt and
@@ -210,13 +178,14 @@ export function registerDocumentChasingRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/document-chases/send/:requirementId",
     authMiddleware,
+    strictBody(sendChaseBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const params = parsePathParams(companyIdAndRequirementIdParams, req.params, res);
       if (!params) return;
       const { companyId, requirementId } = params;
       const company = await requireCompanyAccess(req, res, companyId);
       if (!company) return;
-      const validated = sendChaseSchema.parse(req.body ?? {});
+      const validated = parsedBody<SendChaseBody>(req);
       const requirement = await getRequirement(companyId, requirementId);
       if (!requirement) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
       const phone = validated.recipientPhone ?? company.contactPhone ?? null;
@@ -253,6 +222,7 @@ export function registerDocumentChasingRoutes(app: Express) {
   app.post(
     "/api/companies/:companyId/document-chases/bulk-send",
     authMiddleware,
+    strictBody(bulkChaseBodySchema),
     asyncHandler(async (req: Request, res: Response) => {
       const params = parsePathParams(companyIdParams, req.params, res);
       if (!params) return;
@@ -263,28 +233,17 @@ export function registerDocumentChasingRoutes(app: Express) {
         phone: company.contactPhone ?? null,
         email: company.contactEmail ?? null,
       });
-      const sent = [] as Array<{
-        requirementId: string;
-        chaseLevel: string;
-        whatsappLink: string | null;
-      }>;
-      for (const item of queue) {
-        await recordChaseSend({
-          companyId,
-          requirementId: item.requirement.id,
-          chaseLevel: item.nextLevel,
-          sentVia: "whatsapp",
-          messageContent: item.message,
-          recipientPhone: company.contactPhone ?? null,
-          recipientEmail: company.contactEmail ?? null,
-        });
-        sent.push({
-          requirementId: item.requirement.id,
-          chaseLevel: item.nextLevel,
-          whatsappLink: item.whatsappLink,
-        });
-      }
-      res.json({ sentCount: sent.length, sent });
+      // Nothing is sent or recorded here: this only prepares the wa.me links. A chase is recorded
+      // when the firm opens one (the single-send route), so the queue and cooldown stay honest.
+      const prepared = queue.map((item) => ({
+        requirementId: item.requirement.id,
+        companyName: company.name,
+        documentType: item.requirement.documentType,
+        chaseLevel: item.nextLevel,
+        message: item.message,
+        whatsappLink: item.whatsappLink,
+      }));
+      res.json({ preparedCount: prepared.length, prepared });
     })
   );
 

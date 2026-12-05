@@ -51,7 +51,7 @@
   "evidenceCenter.explainTheEvidenceReceivedReviewer": "Explain the evidence received, reviewer conclusion, or waiver rationale.",
   "documentVersions.type.quote": "Quote",
   "evidenceCenter.waiveEvidenceIssue": "Waive evidence issue",
-  "documentChasing.sendAllCount": "Send all ({count})",
+  "documentChasing.sendAllCount": "Prepare all ({count})",
   "documentChasing.chaseQueueCount": "Chase queue ({count})",
   "complianceCalendar.daysAgo": "{count}d ago",
   "evidenceCenter.vatIssue.EMIRATE_MISSING": "An invoice or bill in this VAT period has no emirate. Add it so VAT can be computed.",
