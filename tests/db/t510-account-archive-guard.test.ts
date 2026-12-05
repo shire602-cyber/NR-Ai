@@ -83,9 +83,49 @@ describe("[T-510] archiving an account that is in use", () => {
     expect(await isArchived(id)).toBe(false);
   });
 
-  it("refuses an account with a non-zero posted balance, allows one that nets to zero", async () => {
+  it("refuses a balance-sheet account with a non-zero posted balance", async () => {
     const t = await h.createTenant();
-    const id = await makeAccount(t, "9540");
+    const id = await makeAccount(t, "9540", { type: "asset" });
+    await postJournalEntry(t, {
+      date: "2026-03-10",
+      lines: [
+        { accountId: id, debit: 100 },
+        { code: "3010", credit: 100 },
+      ],
+    });
+    const r = await t.as.post(`/api/accounts/${id}/archive`, {});
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("ACCOUNT_IN_USE");
+    expect(r.body.details.reasons).toEqual(["non_zero_balance"]);
+    expect(r.body.details.balanceFils).toBe(10000);
+    expect(await isArchived(id)).toBe(false);
+  });
+
+  it("archives balance-sheet accounts (asset and equity) whose balance nets to zero", async () => {
+    const t = await h.createTenant();
+    const asset = await makeAccount(t, "9541", { type: "asset" });
+    const equity = await makeAccount(t, "9542", { type: "equity" });
+    await postJournalEntry(t, {
+      date: "2026-03-10",
+      lines: [
+        { accountId: asset, debit: 100 },
+        { accountId: equity, credit: 100 },
+      ],
+    });
+    await postJournalEntry(t, {
+      date: "2026-03-11",
+      lines: [
+        { accountId: asset, credit: 100 },
+        { accountId: equity, debit: 100 },
+      ],
+    });
+    expect((await t.as.post(`/api/accounts/${asset}/archive`, {})).status).toBe(200);
+    expect((await t.as.post(`/api/accounts/${equity}/archive`, {})).status).toBe(200);
+  });
+
+  it("archives an expense account that has posted activity", async () => {
+    const t = await h.createTenant();
+    const id = await makeAccount(t, "9543");
     await postJournalEntry(t, {
       date: "2026-03-10",
       lines: [
@@ -94,20 +134,87 @@ describe("[T-510] archiving an account that is in use", () => {
       ],
     });
     const r = await t.as.post(`/api/accounts/${id}/archive`, {});
-    expect(r.status).toBe(409);
-    expect(r.body.code).toBe("ACCOUNT_IN_USE");
-    expect(r.body.details.reasons).toEqual(["non_zero_balance"]);
-    expect(r.body.details.balanceFils).toBe(10000);
+    expect(r.status).toBe(200);
+    expect(await isArchived(id)).toBe(true);
+  });
 
+  it("reports every reason at once", async () => {
+    const t = await h.createTenant();
+    const id = await makeAccount(t, "9544", { type: "asset" });
+    await makeAccount(t, "9545", { type: "asset", parentId: id });
+    await h.sql(
+      `INSERT INTO bank_accounts (company_id, name_en, bank_name, currency, gl_account_id)
+       VALUES ($1, 'T510 bank', 'FAB', 'AED', $2)`,
+      [t.company.id, id]
+    );
+    await h.sql(
+      `INSERT INTO vendors (company_id, name, default_expense_account_id)
+       VALUES ($1, 'T510 vendor', $2)`,
+      [t.company.id, id]
+    );
     await postJournalEntry(t, {
-      date: "2026-03-11",
+      date: "2026-03-10",
       lines: [
-        { accountId: id, credit: 100 },
-        { code: "1010", debit: 100 },
+        { accountId: id, debit: 100 },
+        { code: "3010", credit: 100 },
       ],
     });
-    expect((await t.as.post(`/api/accounts/${id}/archive`, {})).status).toBe(200);
-    expect(await isArchived(id)).toBe(true);
+    const r = await t.as.post(`/api/accounts/${id}/archive`, {});
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("ACCOUNT_IN_USE");
+    expect([...r.body.details.reasons].sort()).toEqual(
+      [
+        "bank_account",
+        "child_accounts",
+        "non_zero_balance",
+        "vendor_default_expense_account",
+      ].sort()
+    );
+  });
+
+  it("an inactive vendor's default expense account still blocks", async () => {
+    const t = await h.createTenant();
+    const id = await makeAccount(t, "9546");
+    await h.sql(
+      `INSERT INTO vendors (company_id, name, default_expense_account_id, is_active)
+       VALUES ($1, 'T510 dormant vendor', $2, false)`,
+      [t.company.id, id]
+    );
+    const r = await t.as.post(`/api/accounts/${id}/archive`, {});
+    expect(r.status).toBe(409);
+    expect(r.body.details.reasons).toEqual(["vendor_default_expense_account"]);
+  });
+
+  it("a system account still answers SYSTEM_ACCOUNT_LOCKED, not ACCOUNT_IN_USE", async () => {
+    const t = await h.createTenant();
+    const rows = await h.sql<{ id: string }>(
+      `SELECT id FROM accounts WHERE company_id = $1 AND is_system_account = true LIMIT 1`,
+      [t.company.id]
+    );
+    const r = await t.as.post(`/api/accounts/${rows[0].id}/archive`, {});
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("SYSTEM_ACCOUNT_LOCKED");
+  });
+
+  it("deactivating a bank-linked GL account is refused like archiving it", async () => {
+    const t = await h.createTenant();
+    const id = await makeAccount(t, "9547", { type: "asset" });
+    await h.sql(
+      `INSERT INTO bank_accounts (company_id, name_en, bank_name, currency, gl_account_id)
+       VALUES ($1, 'T510 bank', 'FAB', 'AED', $2)`,
+      [t.company.id, id]
+    );
+    const r = await t.as.put(`/api/accounts/${id}`, { isActive: false });
+    expect(r.status).toBe(409);
+    expect(r.body.code).toBe("ACCOUNT_IN_USE");
+    const rows = await h.sql<{ is_active: boolean }>(
+      `SELECT is_active FROM accounts WHERE id = $1`,
+      [id]
+    );
+    expect(rows[0].is_active).toBe(true);
+    // An unused account can still be deactivated.
+    const free = await makeAccount(t, "9548");
+    expect((await t.as.put(`/api/accounts/${free}`, { isActive: false })).status).toBe(200);
   });
 
   it("archives a clean unused account with 200", async () => {

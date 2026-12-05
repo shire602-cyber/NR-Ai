@@ -4,14 +4,17 @@ import { assertCompanyReachable } from "../middleware/company-reachable";
 import { pool } from "../db";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
-import type { Account } from "../../shared/schema";
+import { and, eq } from "drizzle-orm";
+import { accounts, type Account } from "../../shared/schema";
 import { recordAudit } from "../services/audit.service";
 import { vatBoxMap } from "../tax/vat-box-map";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError, errorMessage } from "../errors";
 import { parseReportDate } from "../reporting/dates";
-import { NOT_CLOSING_SQL } from "../reporting/ledger-query";
+import { withLedgerTx } from "../ledger";
+import type { LedgerTx } from "../ledger/types";
+import { ledgerQueryable } from "../ledger/tx";
 import type { AccountLedgerOptions } from "../reporting/account-ledger";
 import {
   archiveAccountBody,
@@ -110,13 +113,21 @@ async function assertAccountRoleUnchanged(
 }
 
 /**
- * T-510: the kernel rejects every later post to an archived account, so archiving one that is
- * still wired into live flows would break bank import, payments and reconciliation with a
- * generic error. Refuse with ACCOUNT_IN_USE and name each reason in `details.reasons`.
- * Read-only: one aggregate over journal_lines, never loading lines into Node.
+ * T-510: the kernel rejects every later post to an archived or inactive account, so archiving or
+ * deactivating one that is still wired into live flows would break bank import, payments and
+ * reconciliation with a generic error. Refuse with ACCOUNT_IN_USE and name each reason in
+ * `details.reasons`. Read-only: one aggregate over journal_lines, never loading lines into Node.
+ * The balance reason applies to balance-sheet accounts only (true ledger balance over all dates,
+ * posted entries, closing entries included); income and expense accounts carry lifetime turnover
+ * that never nets to zero, and archiving a used P&L account must stay possible.
  */
-async function assertAccountArchivable(companyId: string, accountId: string): Promise<void> {
-  const { rows } = await pool.query(
+async function assertAccountArchivable(
+  account: Pick<Account, "id" | "companyId" | "type">,
+  tx?: LedgerTx
+): Promise<void> {
+  const q = ledgerQueryable(tx);
+  const checkBalance = ["asset", "liability", "equity"].includes(account.type);
+  const { rows } = await q.query(
     `SELECT
        EXISTS (SELECT 1 FROM bank_accounts
                 WHERE company_id = $1 AND gl_account_id = $2 AND is_active = true) AS bank_linked,
@@ -128,8 +139,8 @@ async function assertAccountArchivable(companyId: string, accountId: string): Pr
           FROM journal_lines jl
           JOIN journal_entries je ON je.id = jl.entry_id
          WHERE je.company_id = $1 AND je.status = 'posted' AND jl.account_id = $2
-           AND ${NOT_CLOSING_SQL}) AS balance_fils`,
-    [companyId, accountId]
+           AND $3::boolean) AS balance_fils`,
+    [account.companyId, account.id, checkBalance]
   );
   const r = rows[0] as {
     bank_linked: boolean;
@@ -151,6 +162,18 @@ async function assertAccountArchivable(companyId: string, accountId: string): Pr
       "This account is still in use (bank account link, sub-accounts, vendor default or a balance), so it cannot be archived."
     );
   }
+}
+
+/**
+ * Lock the account row so the in-use check and the archive/deactivate write see the same state.
+ * FOR NO KEY UPDATE, not FOR UPDATE: posting takes KEY SHARE on accounts (journal_lines FK) and
+ * FOR UPDATE would deadlock against it.
+ */
+async function lockAccountRow(tx: LedgerTx, id: string, companyId: string): Promise<void> {
+  await ledgerQueryable(tx).query(
+    `SELECT id FROM accounts WHERE id = $1 AND company_id = $2 FOR NO KEY UPDATE`,
+    [id, companyId]
+  );
 }
 
 /** WQ3 (9.3): an account code is unique per company; 409 names the field for the drawer. */
@@ -406,10 +429,23 @@ export function registerAccountRoutes(app: Express) {
         await assertParentNotControl(account.companyId, body.parentId);
       }
 
-      const updatedAccount = await storage.updateAccount(id, account.companyId, {
-        ...body,
-        updatedAt: new Date(),
-      });
+      // T-510: deactivating blocks posting just like archiving does.
+      const deactivating = body.isActive === false && account.isActive;
+      const updatedAccount = deactivating
+        ? await withLedgerTx(async (tx) => {
+            await lockAccountRow(tx, id, account.companyId);
+            await assertAccountArchivable(account, tx);
+            const [row] = await tx
+              .update(accounts)
+              .set({ ...body, updatedAt: new Date() })
+              .where(and(eq(accounts.id, id), eq(accounts.companyId, account.companyId)))
+              .returning();
+            return row;
+          })
+        : await storage.updateAccount(id, account.companyId, {
+            ...body,
+            updatedAt: new Date(),
+          });
 
       // Account-type changes are especially sensitive — they re-classify how
       // every existing balance rolls into the trial balance / financial
@@ -458,10 +494,24 @@ export function registerAccountRoutes(app: Express) {
         });
       }
 
-      await assertAccountArchivable(account.companyId, id);
-
       try {
-        const archivedAccount = await storage.archiveAccountForCompany(id, account.companyId);
+        const archivedAccount = await withLedgerTx(async (tx) => {
+          await lockAccountRow(tx, id, account.companyId);
+          await assertAccountArchivable(account, tx);
+          const [row] = await tx
+            .update(accounts)
+            .set({ isArchived: true, isActive: false, updatedAt: new Date() })
+            .where(
+              and(
+                eq(accounts.id, id),
+                eq(accounts.companyId, account.companyId),
+                eq(accounts.isSystemAccount, false)
+              )
+            )
+            .returning();
+          if (!row) throw new Error("Account not found or is a system account");
+          return row;
+        });
         await recordAudit({
           userId,
           companyId: account.companyId,
