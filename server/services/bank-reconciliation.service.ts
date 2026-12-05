@@ -1378,7 +1378,6 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
       },
     ];
   } else if (target.kind === "transfer") {
-    assertBankLineDateNotInFuture(txn);
     if (!UUID_RE.test(target.id))
       throw notFound("BANK_ACCOUNT_NOT_FOUND", "Bank account not found");
     const [other] = await db
@@ -1447,6 +1446,9 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
         undefined,
         "The amount in the other currency does not equal the counterpart line"
       );
+    // T-536: checked after the counterpart is validated (target first, like invoices/bills) and
+    // before any write: ledgerWork runs later.
+    assertBankLineDateNotInFuture(txn);
     const otherGl = other.glAccountId;
     const cp = counterpart;
     ledgerWork = async (tx) => {
@@ -2032,6 +2034,8 @@ export async function confirmPendingEntry(input: {
   const pending = (await getMatches(companyId, transactionId, ["pending"]))[0];
   if (!pending || !pending.journalEntryId)
     throw new DomainError("NO_PENDING_ENTRY", 409, undefined, "There is no draft entry to post");
+  // T-536: a draft made on a future-dated line before T-532 must not post.
+  assertBankLineDateNotInFuture(txn);
   await assertPeriodNotLocked(companyId, txn.transactionDate);
   const result = await withLedgerTx(async (tx) => {
     const locked = await lockTxn(tx, companyId, transactionId);
