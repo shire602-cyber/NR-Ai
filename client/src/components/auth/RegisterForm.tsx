@@ -19,6 +19,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { formatMessage, loadNamespaces, useI18n, useTranslation, translateNow } from "@/lib/i18n";
 import { apiUrl } from "@/lib/api";
+import { passwordRulesSchema } from "@/lib/password-schema";
 import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
 import { OAuthButtons } from "./OAuthButtons";
 import { AUTH_BUTTON, AUTH_INPUT, AuthAlert, AuthHeader, AuthSwitch } from "./AuthBlocks";
@@ -39,7 +40,7 @@ import type { PaidPlanId } from "@shared/plans";
 const registerSchema = z.object({
   name: z.string().min(2, "components.validation.nameMin2"),
   email: z.string().email("components.validation.emailInvalid"),
-  password: z.string().min(8, "components.validation.passwordMin8"),
+  password: passwordRulesSchema,
   trn: z
     .string()
     .trim()
