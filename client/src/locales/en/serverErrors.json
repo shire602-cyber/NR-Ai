@@ -9,6 +9,7 @@
   "serverErrors.ACCOUNT_HAS_CHILDREN": "This account has child accounts. Move or delete them first.",
   "serverErrors.ACCOUNT_HAS_TRANSACTIONS": "This account has transactions, so it cannot be deleted. Archive it instead.",
   "serverErrors.ACCOUNT_ID_REQUIRED": "Choose the account to use.",
+  "serverErrors.ACCOUNT_IN_USE": "This account is still in use, so it cannot be archived. Unlink it from bank accounts and vendors, move its sub-accounts and clear its balance first.",
   "serverErrors.ACCOUNT_INACTIVE": "This account is inactive or archived, so nothing can be posted to it. Choose an active account.",
   "serverErrors.ACCOUNT_NOT_FOUND": "The account could not be found in this company's chart of accounts.",
   "serverErrors.ACCOUNT_NOT_IN_COMPANY": "That account does not belong to this company. Choose one from your chart of accounts.",
