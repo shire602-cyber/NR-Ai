@@ -299,11 +299,11 @@ describe("T-486 expense claim unpay", () => {
     expect(await entryDate(locked.body.reversal_entry_id)).toBe(todayDubai());
   });
 
-  it("a future-dated payment can be unpaid", async () => {
+  it("a payment dated today can be unpaid", async () => {
     const t = await h.createTenant();
     const claimId = await approvedClaim(t);
     const paid = await t.as.post(`/api/expense-claims/${claimId}/mark-paid`, {
-      payment_date: "2031-06-15",
+      payment_date: todayDubai(),
     });
     expect(paid.status, paid.text).toBe(200);
     const un = await t.as.post(`/api/expense-claims/${claimId}/unpay`, { reason: "future" });

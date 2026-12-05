@@ -11,6 +11,7 @@ import { hasStoredBillQuantityPrecision } from "../bill-line-edit";
 import {
   zCurrency,
   zDate,
+  zDateIn,
   zEmirate,
   zHttpsUrl,
   zMoneyFils,
@@ -164,7 +165,7 @@ export const BILL_PAYMENT_METHODS = [
 ] as const;
 
 export const billPaymentSchema = z.object({
-  payment_date: zDate,
+  payment_date: zDateIn({ maxDaysAhead: 1 }),
   /** Amount in the bill currency, integer fils, > 0. */
   amount: zMoneyFils.refine((f) => f > 0, "Payment amount must be greater than zero"),
   payment_method: z.enum(BILL_PAYMENT_METHODS).optional(),
@@ -263,7 +264,7 @@ export type ApplyCreditInput = z.output<typeof applyCreditSchema>;
 export const prepaymentCreateSchema = z.object({
   vendor_id: zUuid.optional().nullable(),
   vendor_name: zText(255, { min: 1 }).optional(),
-  payment_date: zDate,
+  payment_date: zDateIn({ maxDaysAhead: 1 }),
   amount: zMoneyFils.refine((f) => f > 0, "Amount must be greater than zero"),
   currency: zCurrency.optional(),
   exchange_rate: zFxRate.optional().nullable(),
