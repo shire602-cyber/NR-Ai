@@ -4,7 +4,7 @@
  * on a DEPLOYED candidate.
  *
  *   node scripts/ops/pilot-exclusion-probe.mjs --base https://<host> [--json out.json]
- *        [--expect-sha <sha-prefix>] [--timeout-ms 15000]
+ *        --expect-sha <sha-prefix> [--timeout-ms 15000]
  *
  * Why no credentials are needed: server/routes.ts mounts pilotFeatureExclusionPolicy first on /api,
  * ahead of auth, the company role policy and plan gates, so an unauthenticated GET to an excluded
@@ -24,7 +24,8 @@
 import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-export const DEFAULT_EXPECTED_SHA = "923c0747";
+// No default: the pilot candidate moves, so the operator must name the commit they deployed.
+export const DEFAULT_EXPECTED_SHA = "";
 export const GROUPS = [
   "aiAssistant",
   "payroll",
@@ -263,9 +264,10 @@ export async function runProbe({
   const version = {
     commit,
     expected: want,
-    matches: Boolean(have) && (have.startsWith(want) || want.startsWith(have)),
+    matches: Boolean(have) && want.length >= 7 && (have.startsWith(want) || want.startsWith(have)),
   };
-  return { rows, version, failed: rows.some((r) => r.result === "FAIL") };
+  // Results from a different build are not evidence for the candidate: a mismatch fails the run.
+  return { rows, version, failed: rows.some((r) => r.result === "FAIL") || !version.matches };
 }
 
 export function formatTable(rows) {
@@ -300,12 +302,18 @@ export async function main(argv, env = process.env) {
     console.error(err.message);
     return 1;
   }
+  if (normaliseSha(args.expectSha).length < 7) {
+    console.error(
+      "--expect-sha <sha> is required (at least 7 hex characters of the deployed candidate)."
+    );
+    return 1;
+  }
   let base;
   try {
     base = new URL(args.base);
   } catch {
     console.error(
-      "Usage: node scripts/ops/pilot-exclusion-probe.mjs --base https://<host> [--json out.json] [--expect-sha <sha>]"
+      "Usage: node scripts/ops/pilot-exclusion-probe.mjs --base https://<host> --expect-sha <sha> [--json out.json]"
     );
     return 1;
   }
@@ -325,7 +333,7 @@ export async function main(argv, env = process.env) {
   if (!version.matches) {
     console.log(
       `\n!!! WARNING: deployed commit ${version.commit ?? "unknown"} is NOT the pilot candidate ` +
-        `(expected ${version.expected}). Results below do not describe the candidate. !!!`
+        `(expected ${version.expected || "none"}). These results do not describe the candidate. !!!`
     );
   }
   if (args.json) {

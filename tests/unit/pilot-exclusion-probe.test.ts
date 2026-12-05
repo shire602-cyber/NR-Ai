@@ -54,7 +54,7 @@ describe("P03 pilot exclusion probe", () => {
   it("passes everywhere with the nine groups disabled", async () => {
     vi.stubEnv("DISABLED_FEATURES", NINE);
     const base = await start();
-    const { rows, failed, version } = await runProbe({ base, timeoutMs: 5000 });
+    const { rows, failed, version } = await runProbe({ base, expectSha: SHA, timeoutMs: 5000 });
     expect(rows.filter((r: { result: string }) => r.result === "FAIL")).toEqual([]);
     expect(failed).toBe(false);
     expect(version.matches).toBe(true);
@@ -66,7 +66,12 @@ describe("P03 pilot exclusion probe", () => {
   it("runs the authenticated core check when PROBE_BEARER_TOKEN is supplied", async () => {
     vi.stubEnv("DISABLED_FEATURES", NINE);
     const base = await start();
-    const { rows, failed } = await runProbe({ base, bearer: TOKEN, timeoutMs: 5000 });
+    const { rows, failed } = await runProbe({
+      base,
+      bearer: TOKEN,
+      expectSha: SHA,
+      timeoutMs: 5000,
+    });
     expect(failed).toBe(false);
     expect(rows.filter((r: { result: string }) => r.result === "SKIPPED")).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toContain(TOKEN);
@@ -87,5 +92,26 @@ describe("P03 pilot exclusion probe", () => {
       ).length
     ).toBeGreaterThan(30);
     expect(version.matches).toBe(false);
+  });
+
+  it("fails the run on a commit mismatch even when every exclusion passes", async () => {
+    vi.stubEnv("DISABLED_FEATURES", NINE);
+    const base = await start();
+    const { rows, failed, version } = await runProbe({
+      base,
+      expectSha: "deadbee",
+      timeoutMs: 5000,
+    });
+    expect(rows.some((r: { result: string }) => r.result === "FAIL")).toBe(false);
+    expect(version.matches).toBe(false);
+    expect(failed).toBe(true);
+  });
+
+  it("does not match when no expected commit is given", async () => {
+    vi.stubEnv("DISABLED_FEATURES", NINE);
+    const base = await start();
+    const { failed, version } = await runProbe({ base, timeoutMs: 5000 });
+    expect(version.matches).toBe(false);
+    expect(failed).toBe(true);
   });
 });

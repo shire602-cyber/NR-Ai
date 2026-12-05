@@ -621,14 +621,14 @@ are needed: the exclusion gate answers `404 FEATURE_DISABLED` before authenticat
 sends GET requests that cannot mutate anything.
 
 ```
-node scripts/ops/pilot-exclusion-probe.mjs --base https://<host> [--json out.json] [--expect-sha <sha>]
+node scripts/ops/pilot-exclusion-probe.mjs --base https://<host> --expect-sha <deployed candidate sha> [--json out.json]
 ```
 
 It probes representative routes (plain, row-id, percent-encoded, mixed-case and a malformed path that must
 answer `400 BAD_PATH_ENCODING`) for each of the nine groups, plus core routes that must stay up
 (`/health/live` 200, `/api/version` 200, bookkeeping routes 401 not 404). It prints a table
 (group, method, path, expected, actual, PASS/FAIL/SKIPPED), prints the deployed commit from `/api/version`
-and warns loudly when it is not `923c0747` (override with `--expect-sha`). Exit code 1 on any FAIL.
+and fails the run when it does not match `--expect-sha` (required: the `release/pilot-1` commit you deployed). Exit code 1 on any FAIL or a commit mismatch.
 `smsMessaging` has no HTTP surface and is reported SKIPPED: confirm it is in the deployed
 `DISABLED_FEATURES`. Optionally set `PROBE_BEARER_TOKEN` (environment variable only; never printed or
 written) to also check that an authenticated core route answers 200; without it that row is SKIPPED.
