@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  COMPANY,
   COMPANY_ID,
   apiCalls,
   byTestId,
@@ -19,6 +20,7 @@ import {
   renderPage,
   resetHarness,
   setFixtures,
+  setWorkspaceCompany,
   submit,
   type,
   unmountPage,
@@ -201,6 +203,22 @@ describe("WQ1 pure rules", () => {
     expect(ok).toEqual([]);
   });
 
+  it("Checks: a missing seller address is one non-blocking warning (T-518)", () => {
+    const base = {
+      customerName: "Acme",
+      lines: [{ description: "Job", quantity: 1, unitPrice: 10, vatSupplyType: "standard_rated" }],
+      vatRegistered: true,
+      einvoiceActive: false,
+      placeOfSupplyEmirate: "dubai",
+    };
+    const none = invoiceFormChecks({ ...base, sellerHasAddress: false });
+    expect(none.map((c) => [c.id, c.severity])).toEqual([["seller-address", "warning"]]);
+    expect(none[0].href).toBe("/company-profile");
+    expect(none[0].messageKey).toBe("invoices.checks.sellerAddressMissing");
+    expect(blockingCount(none)).toBe(0);
+    expect(invoiceFormChecks({ ...base, sellerHasAddress: true })).toEqual([]);
+  });
+
   it("e-invoice validator findings block Finalise only while e-invoicing is active", () => {
     const issues = [
       { field: "company.trnVatNumber", message: "Seller TRN missing" },
@@ -256,6 +274,8 @@ describe("WQ1 invoice editor", () => {
 
   it("Checks (n) counts what is missing, Finalise waits for them, then saves and issues", async () => {
     setFixtures({ [`${C}/invoices?limit=50`]: { items: [], nextCursor: null } });
+    // A seller address keeps the non-blocking seller-address warning out of this count.
+    setWorkspaceCompany({ ...COMPANY, businessAddress: "Office 1, Dubai" } as typeof COMPANY);
     await openNewInvoice();
     expect(byTestId("tab-invoice-checks")?.textContent).toBe("Checks (3)");
     expect((byTestId("button-finalise-invoice") as HTMLButtonElement).disabled).toBe(true);

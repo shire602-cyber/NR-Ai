@@ -608,5 +608,10 @@
   "invoices.recurring.status.paused": "متوقفة مؤقتًا",
   "invoices.emptyWidenDateFilter": "جرّب توسيع نطاق التاريخ أو مسح عامل التصفية لعرض جميع الفواتير.",
   "invoices.emptyClearFilter": "مسح عامل التصفية",
-  "invoices.createPaymentAccount": "إنشاء حساب بنكي أو نقدي"
+  "invoices.createPaymentAccount": "إنشاء حساب بنكي أو نقدي",
+  "invoices.buyerFields.warning": "تحتسب هذه الفاتورة ضريبة القيمة المضافة لكن بيانات المشتري ناقصة: {fields}. يمكنك إصدارها (الفاتورة المبسّطة مسموحة)، لكن الفاتورة الضريبية الكاملة ينبغي أن تُظهر اسم المشتري وعنوانه ورقمه الضريبي.",
+  "invoices.buyerFields.name": "الاسم",
+  "invoices.buyerFields.address": "العنوان",
+  "invoices.buyerFields.trn": "الرقم الضريبي",
+  "invoices.checks.sellerAddressMissing": "لا يوجد عنوان لشركتك، لذلك لن تُظهر فاتورة PDF عنوان المورّد. أضفه في الملف التعريفي للشركة."
 }

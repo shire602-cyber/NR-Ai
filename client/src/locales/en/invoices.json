@@ -608,5 +608,10 @@
   "invoices.recurring.status.paused": "Paused",
   "invoices.emptyWidenDateFilter": "Try widening the date filter or clearing it to see all invoices.",
   "invoices.emptyClearFilter": "Clear filter",
-  "invoices.createPaymentAccount": "Create Bank/Cash Account"
+  "invoices.createPaymentAccount": "Create Bank/Cash Account",
+  "invoices.buyerFields.warning": "This invoice charges VAT but the buyer's {fields} is missing. You can still issue it (a simplified invoice is allowed), but a full tax invoice should show the buyer's name, address and TRN.",
+  "invoices.buyerFields.name": "name",
+  "invoices.buyerFields.address": "address",
+  "invoices.buyerFields.trn": "TRN",
+  "invoices.checks.sellerAddressMissing": "Your company has no address, so the invoice PDF will show no supplier address. Add it in Company profile."
 }
