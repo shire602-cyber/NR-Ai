@@ -20,7 +20,15 @@ async function issuedInvoice(t: Tenant) {
     date: "2026-10-01",
     dueDate: "2026-10-31",
     currency: "AED",
-    lines: [{ description: "Consulting", quantity: 1, unitPrice: 1000, vatRate: 0 }],
+    lines: [
+      {
+        description: "Consulting",
+        quantity: 1,
+        unitPrice: 1000,
+        vatRate: 0,
+        vatSupplyType: "zero_rated",
+      },
+    ],
   });
   expect(c.status, c.text).toBe(200);
   const s = await t.as.patch(`/api/invoices/${c.body.id}/status`, { status: "sent" });
@@ -111,7 +119,7 @@ describe("T-523 concurrent payments cannot double-pay", () => {
     const pay = () =>
       t.as.post(`/api/bills/${id}/payments`, {
         payment_date: "2026-10-10",
-        amount: 100_000,
+        amount: 1000,
         payment_account_id: bank.id,
       });
     const res = await Promise.all([pay(), pay()]);
