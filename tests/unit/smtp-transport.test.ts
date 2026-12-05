@@ -123,6 +123,23 @@ describe("SMTP error classification through the real send path", () => {
     expect(rate.retryAfterMs).toBeGreaterThan(0);
   });
 
+  it("mailboxWide is set for auth and the sender's daily cap, not for message-level throttles", async () => {
+    expect((await sendFailing(smtpError(535, "535-5.7.8 not accepted"))).mailboxWide).toBe(true);
+    expect(
+      (await sendFailing(smtpError(550, "550-5.4.5 Daily user sending quota exceeded.")))
+        .mailboxWide
+    ).toBe(true);
+    expect(
+      (await sendFailing(smtpError(550, "550 Daily user sending limit exceeded"))).mailboxWide
+    ).toBe(true);
+    const bare452 = await sendFailing(smtpError(452, "452 4.2.2 recipient mailbox over quota"));
+    expect(bare452).toMatchObject({ permanent: false, kind: "quota", mailboxWide: false });
+    expect((await sendFailing(smtpError(452, "452 4.5.3 Too many recipients"))).mailboxWide).toBe(
+      false
+    );
+    expect((await sendFailing(smtpError(421, "421 rate limit reached"))).mailboxWide).toBe(false);
+  });
+
   it("a recipient mailbox quota (552 5.2.2) stays permanent", async () => {
     const e = await sendFailing(smtpError(552, "552 5.2.2 The recipient's mailbox quota exceeded"));
     expect(e.permanent).toBe(true);

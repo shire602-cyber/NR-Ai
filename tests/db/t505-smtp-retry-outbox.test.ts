@@ -133,6 +133,68 @@ describe("T-505 SMTP quota and auth retry", () => {
     expect(after.attempts).toBe(before.attempts);
   });
 
+  it("a message-level 452 does not stop the tick: the healthy row after it is sent", async () => {
+    const { processOutbox } = await import("../../server/outbox");
+    const {
+      EmailTransportError,
+      setEmailTransportOverride,
+      SMTP_QUOTA_RETRY_MS,
+      classifySmtpError,
+    } = await import("../../server/outbox/providers");
+    const c = classifySmtpError({ responseCode: 452, response: "452 4.2.2 recipient over quota" });
+    const poison = await queuedRow({ dueSecondsAgo: 8003 });
+    const healthy = await queuedRow({ dueSecondsAgo: 8002 });
+    const send = vi.fn(async (m: { outboxId: string }) => {
+      if (m.outboxId === poison) {
+        throw new EmailTransportError("452", false, SMTP_QUOTA_RETRY_MS, c.kind, c.mailboxWide);
+      }
+      return { providerMessageId: "<ok>" };
+    });
+    setEmailTransportOverride({ name: "test", send } as any);
+    await processOutbox(50);
+    expect(send).toHaveBeenCalledTimes(2);
+    const rows = await h.sql<any>(
+      `SELECT id, status FROM email_outbox WHERE id = ANY($1::uuid[])`,
+      [[poison, healthy]]
+    );
+    const byId = Object.fromEntries(rows.map((r: any) => [r.id, r.status]));
+    expect(byId[poison]).toBe("retrying");
+    expect(byId[healthy]).toBe("sent");
+  });
+
+  it("a row deferred straight to dead records the reason, provider and one capture", async () => {
+    const { processOutbox } = await import("../../server/outbox");
+    const { captureException } = await import("../../server/services/monitoring");
+    const { EmailTransportError, setEmailTransportOverride, SMTP_AUTH_RETRY_MS } =
+      await import("../../server/outbox/providers");
+    setEmailTransportOverride({
+      name: "test",
+      send: async () => {
+        throw new EmailTransportError("535", false, SMTP_AUTH_RETRY_MS, "auth");
+      },
+    } as any);
+    await queuedRow({ attempts: 0, dueSecondsAgo: 7003 });
+    const doomed = await queuedRow({
+      category: "portal_login",
+      sensitive: true,
+      dueSecondsAgo: 7002,
+    });
+    vi.mocked(captureException).mockClear();
+    await processOutbox(50);
+    const [row] = await h.sql<any>(
+      `SELECT status, last_error, provider FROM email_outbox WHERE id = $1`,
+      [doomed]
+    );
+    expect(row.status).toBe("dead");
+    expect(row.last_error).toBeTruthy();
+    expect(row.provider).toBe("test");
+    const deadCalls = vi
+      .mocked(captureException)
+      .mock.calls.filter(([, ctx]) => (ctx as any)?.messageKind === "portal_login");
+    expect(deadCalls).toHaveLength(1);
+    expect(deadCalls[0][1]).toEqual({ messageKind: "portal_login" });
+  });
+
   it("the first auth failure of a tick stops further logins: the rest are deferred unsent", async () => {
     const { processOutbox } = await import("../../server/outbox");
     const { EmailTransportError, setEmailTransportOverride, SMTP_AUTH_RETRY_MS } =

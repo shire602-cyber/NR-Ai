@@ -45,7 +45,12 @@ export class EmailTransportError extends Error {
     public readonly permanent: boolean,
     /** Minimum wait before the next try; set for quota/auth failures that backoff alone is too short for. */
     public readonly retryAfterMs?: number,
-    public readonly kind?: EmailTransportFailureKind
+    public readonly kind?: EmailTransportFailureKind,
+    /**
+     * The failure is the sender mailbox's (credentials, daily sending cap), so every other message
+     * would fail too. Message-level throttles (a bare 452, "rate limit") are not.
+     */
+    public readonly mailboxWide: boolean = kind === "auth"
   ) {
     super(message);
     this.name = "EmailTransportError";
@@ -107,9 +112,22 @@ export function classifySmtpError(err: {
   code?: string;
   response?: string;
   message?: string;
-}): { permanent: boolean; retryAfterMs?: number; kind?: EmailTransportFailureKind } {
+}): {
+  permanent: boolean;
+  retryAfterMs?: number;
+  kind?: EmailTransportFailureKind;
+  mailboxWide?: boolean;
+} {
   const code = typeof err.responseCode === "number" ? err.responseCode : undefined;
   const text = `${err.response ?? ""} ${err.message ?? ""}`;
+  if (/\b5\.4\.5\b/.test(text) || /sending\s+(quota|limit)\s+exceeded/i.test(text)) {
+    return {
+      permanent: false,
+      retryAfterMs: SMTP_QUOTA_RETRY_MS,
+      kind: "quota",
+      mailboxWide: true,
+    };
+  }
   if (
     code === 452 ||
     /\b(5\.4\.5|4\.5\.3)\b/.test(text) ||
@@ -117,7 +135,12 @@ export function classifySmtpError(err: {
     // "quota exceeded" on a 5xx can be the recipient's mailbox (552 5.2.2): that stays permanent.
     ((code === undefined || code < 500) && /quota exceeded/i.test(text))
   ) {
-    return { permanent: false, retryAfterMs: SMTP_QUOTA_RETRY_MS, kind: "quota" };
+    return {
+      permanent: false,
+      retryAfterMs: SMTP_QUOTA_RETRY_MS,
+      kind: "quota",
+      mailboxWide: false,
+    };
   }
   if (
     code === 535 ||
@@ -125,7 +148,12 @@ export function classifySmtpError(err: {
     err.code === "EAUTH" ||
     (code === 454 && /\b5\.7\.\d+\b/.test(text))
   ) {
-    return { permanent: false, retryAfterMs: SMTP_AUTH_RETRY_MS, kind: "auth" };
+    return {
+      permanent: false,
+      retryAfterMs: SMTP_AUTH_RETRY_MS,
+      kind: "auth",
+      mailboxWide: true,
+    };
   }
   if (code !== undefined && code >= 500) return { permanent: true };
   return { permanent: false };
@@ -205,7 +233,8 @@ const smtpTransport: EmailTransport = {
         e.message || "SMTP send failed",
         c.permanent,
         c.retryAfterMs,
-        c.kind
+        c.kind,
+        c.mailboxWide
       );
     }
   },

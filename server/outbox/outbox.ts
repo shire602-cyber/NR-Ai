@@ -159,13 +159,19 @@ export function planDeliveryFailure(input: {
   return { dead, attempts, nextAttemptAt, throttled };
 }
 
-/** Set on the first quota/auth failure of a tick so the rest of the tick does not log in again. */
+/** Set on the first mailbox-wide failure of a tick so the rest of the tick does not log in again. */
 interface TickBreaker {
-  tripped?: { nextAttemptAt: Date };
+  tripped?: { nextAttemptAt: Date; provider: string };
 }
 
+const DEFERRED_DEAD_REASON = "Mailbox throttled past the message lifetime";
+
 /** Move a claimed-but-unsent row to retrying (or dead past its bound) at the tripped time. */
-async function deferClaimedRow(row: EmailOutboxRow, until: Date): Promise<OutboxResult> {
+async function deferClaimedRow(
+  row: EmailOutboxRow,
+  until: Date,
+  provider: string
+): Promise<OutboxResult> {
   const dead =
     !!row.createdAt &&
     until.getTime() > row.createdAt.getTime() + throttledAgeBoundMs(row.category);
@@ -176,13 +182,18 @@ async function deferClaimedRow(row: EmailOutboxRow, until: Date): Promise<Outbox
       nextAttemptAt: until,
       lockedUntil: null,
       deadAt: dead ? new Date() : null,
+      ...(dead ? { lastError: DEFERRED_DEAD_REASON, provider } : {}),
       updatedAt: new Date(),
     })
     .where(and(eq(emailOutbox.id, row.id), eq(emailOutbox.status, "sending")))
     .returning();
   if (dead && moved) {
-    await recordEvent(row.id, "dead", "Mailbox throttled past the message lifetime");
+    await recordEvent(row.id, "dead", DEFERRED_DEAD_REASON, provider);
     await reconcileClientCommunication(row.id, "dead");
+    // Same context as attempt()'s dead capture: the kind only, never an address or SMTP text.
+    captureException(new Error("Email outbox row dead"), {
+      messageKind: row.category ?? "unknown",
+    });
   }
   if (moved) return toResult(moved as EmailOutboxRow);
   const [settled] = await db.select().from(emailOutbox).where(eq(emailOutbox.id, row.id));
@@ -345,15 +356,19 @@ async function claim(ids: string[] | null, limit: number): Promise<EmailOutboxRo
     params
   );
   if (!rows.length) return [];
-  return (await db
-    .select()
-    .from(emailOutbox)
-    .where(
-      inArray(
-        emailOutbox.id,
-        rows.map((r: { id: string }) => r.id)
+  return (
+    (await db
+      .select()
+      .from(emailOutbox)
+      .where(
+        inArray(
+          emailOutbox.id,
+          rows.map((r: { id: string }) => r.id)
+        )
       )
-    )) as EmailOutboxRow[];
+      // Oldest due first, as the claim picked them, so a tick works through rows in a stable order.
+      .orderBy(emailOutbox.nextAttemptAt, emailOutbox.createdAt)) as EmailOutboxRow[]
+  );
 }
 
 async function attempt(row: EmailOutboxRow, breaker?: TickBreaker): Promise<OutboxResult> {
@@ -480,7 +495,11 @@ async function attempt(row: EmailOutboxRow, breaker?: TickBreaker): Promise<Outb
       category: row.category,
     });
     const dead = plan.dead;
-    if (plan.throttled && breaker) breaker.tripped = { nextAttemptAt: plan.nextAttemptAt };
+    // Only a mailbox-wide failure (auth, the sender's daily cap) stops the tick: a bare 452 or a
+    // "rate limit" answer is about this message and must not hold up the healthy rows.
+    if (plan.throttled && breaker && err instanceof EmailTransportError && err.mailboxWide) {
+      breaker.tripped = { nextAttemptAt: plan.nextAttemptAt, provider: transport.name };
+    }
     // Only a row this attempt still owns is marked for retry; one a provider webhook already
     // settled (delivered / bounced ...) keeps that outcome and is not resent.
     const [failed] = await db
@@ -607,7 +626,7 @@ export async function processOutbox(limit = 50): Promise<Record<string, number>>
     // After a quota/auth failure the mailbox refuses the rest too, and more logins only invite
     // Gmail's "too many login attempts": defer them unsent, attempts untouched.
     const r = breaker.tripped
-      ? await deferClaimedRow(row, breaker.tripped.nextAttemptAt)
+      ? await deferClaimedRow(row, breaker.tripped.nextAttemptAt, breaker.tripped.provider)
       : await attempt(row, breaker);
     counts[r.status] = (counts[r.status] ?? 0) + 1;
   }
