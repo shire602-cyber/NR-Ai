@@ -56,7 +56,12 @@ async function setup(noteCurrency: string, noteRate: number) {
   const f = PINT_AE_FIXTURES.find((x) => x.name === "credit note") as PintAeFixture;
   const customer = { ...f.customer, trn: BUYER_TRN, endpointId: BUYER_TRN.slice(0, 10) };
   const { xml } = generateEInvoiceXML(
-    { ...f.invoice, currency: noteCurrency, exchangeRate: noteRate },
+    {
+      ...f.invoice,
+      date: new Date("2026-08-20T09:30:00.000Z"),
+      currency: noteCurrency,
+      exchangeRate: noteRate,
+    },
     f.lines,
     fixtureCompany,
     customer,
