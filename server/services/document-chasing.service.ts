@@ -570,32 +570,34 @@ export async function recordChaseSend(input: {
   recipientPhone?: string | null;
   recipientEmail?: string | null;
 }): Promise<DocumentChase> {
-  const [row] = await db
-    .insert(documentChases)
-    .values({
-      companyId: input.companyId,
-      requirementId: input.requirementId,
-      chaseLevel: input.chaseLevel,
-      sentVia: input.sentVia,
-      messageContent: input.messageContent,
-      recipientPhone: input.recipientPhone ?? null,
-      recipientEmail: input.recipientEmail ?? null,
-    })
-    .returning();
-  // Bump the requirement to "requested" so it shows up in the right column.
-  await db
-    .update(documentRequirements)
-    .set({
-      status: sql`CASE WHEN status = 'received' OR status = 'waived' THEN status ELSE 'requested' END`,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(documentRequirements.companyId, input.companyId),
-        eq(documentRequirements.id, input.requirementId)
-      )
-    );
-  return row;
+  return await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(documentChases)
+      .values({
+        companyId: input.companyId,
+        requirementId: input.requirementId,
+        chaseLevel: input.chaseLevel,
+        sentVia: input.sentVia,
+        messageContent: input.messageContent,
+        recipientPhone: input.recipientPhone ?? null,
+        recipientEmail: input.recipientEmail ?? null,
+      })
+      .returning();
+    // Bump the requirement to "requested" so it shows up in the right column.
+    await tx
+      .update(documentRequirements)
+      .set({
+        status: sql`CASE WHEN status = 'received' OR status = 'waived' THEN status ELSE 'requested' END`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(documentRequirements.companyId, input.companyId),
+          eq(documentRequirements.id, input.requirementId)
+        )
+      );
+    return row;
+  });
 }
 
 export async function listComplianceEvents(

@@ -51,7 +51,7 @@
   "evidenceCenter.explainTheEvidenceReceivedReviewer": "اشرح الأدلة المستلمة أو استنتاج المراجع أو مبرر التنازل.",
   "documentVersions.type.quote": "عرض سعر",
   "evidenceCenter.waiveEvidenceIssue": "التنازل عن مشكلة الأدلة",
-  "documentChasing.sendAllCount": "إرسال الكل ({count})",
+  "documentChasing.sendAllCount": "تجهيز الكل ({count})",
   "documentChasing.chaseQueueCount": "قائمة المتابعة ({count})",
   "complianceCalendar.daysAgo": "منذ {count} يوم",
   "evidenceCenter.vatIssue.EMIRATE_MISSING": "فاتورة أو فاتورة مشتريات في فترة ضريبة القيمة المضافة هذه بلا إمارة. أضف الإمارة ليتم احتساب الضريبة.",

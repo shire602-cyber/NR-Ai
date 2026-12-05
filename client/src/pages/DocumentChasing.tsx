@@ -77,6 +77,16 @@ interface ChaseQueueItem {
   daysOverdue: number;
 }
 
+/** One reminder the bulk action prepared. Nothing is sent or recorded until its link is opened. */
+interface PreparedChase {
+  requirementId: string;
+  companyName: string;
+  documentType: string;
+  chaseLevel: string;
+  message: string;
+  whatsappLink: string | null;
+}
+
 interface ComplianceEvent {
   id: string;
   eventType: string;
@@ -143,6 +153,7 @@ export default function DocumentChasing() {
   const [showAddRequirement, setShowAddRequirement] = useState(false);
   const [showAddEvent, setShowAddEvent] = useState(false);
   const [previewItem, setPreviewItem] = useState<ChaseQueueItem | null>(null);
+  const [prepared, setPrepared] = useState<PreparedChase[]>([]);
 
   const requirementsQuery = useQuery<Requirement[]>({
     queryKey: ["/api/companies", companyId, "document-requirements"],
@@ -196,15 +207,14 @@ export default function DocumentChasing() {
   const bulkSendMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", `/api/companies/${companyId}/document-chases/bulk-send`, {}),
-    onSuccess: (data: { sentCount: number }) => {
+    onSuccess: (data: { preparedCount: number; prepared: PreparedChase[] }) => {
       toast({
         title: translateNow("toasts.bulkChaseComplete"),
-        description: formatMessage(translateNow("toasts.sentReminders"), {
-          sentCount: data.sentCount,
+        description: formatMessage(translateNow("toasts.remindersPrepared"), {
+          count: data.preparedCount,
         }),
       });
-      refreshAfterWrite(["/api/companies", companyId, "document-chases", "queue"]);
-      refreshAfterWrite(["/api/companies", companyId, "document-chases", "effectiveness"]);
+      setPrepared(data.prepared ?? []);
     },
     onError: (e: Error) =>
       toast({
@@ -710,6 +720,59 @@ export default function DocumentChasing() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* Prepared bulk reminders: opening one sends it through the single-send path and records it. */}
+      <Dialog open={prepared.length > 0} onOpenChange={(o) => !o && setPrepared([])}>
+        <DialogContent className="max-w-lg" data-testid="dialog-prepared-chases">
+          <DialogHeader>
+            <DialogTitle>
+              <T k="firmOps.bulkPreparedTitle" />
+            </DialogTitle>
+            <DialogDescription>{t["firmOps.bulkPreparedBody"]}</DialogDescription>
+          </DialogHeader>
+          <ul className="space-y-2 max-h-[60vh] overflow-y-auto">
+            {prepared.map((p) => (
+              <li
+                key={p.requirementId}
+                className="flex items-center justify-between gap-3 rounded-md border p-3"
+                data-testid={`prepared-chase-${p.requirementId}`}
+              >
+                <div className="min-w-0">
+                  <div className="font-medium truncate">{p.companyName}</div>
+                  <div className="text-sm text-muted-foreground">
+                    {enumLabel(t, "docType", p.documentType)} ·{" "}
+                    {enumLabel(t, "chaseLevel", p.chaseLevel)}
+                  </div>
+                  {!p.whatsappLink && (
+                    <div className="text-xs text-muted-foreground">
+                      {t["firmOps.bulkPreparedNoLink"]}
+                    </div>
+                  )}
+                </div>
+                <Button
+                  size="sm"
+                  disabled={!p.whatsappLink || sendChaseMutation.isPending}
+                  onClick={() =>
+                    sendChaseMutation.mutate(
+                      { requirementId: p.requirementId, overrideMessage: p.message },
+                      {
+                        onSuccess: () =>
+                          setPrepared((cur) =>
+                            cur.filter((c) => c.requirementId !== p.requirementId)
+                          ),
+                      }
+                    )
+                  }
+                  data-testid={`btn-open-whatsapp-${p.requirementId}`}
+                >
+                  <SiWhatsapp className="w-4 h-4 me-2" />
+                  <T k="firmOps.bulkPreparedOpen" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </DialogContent>
+      </Dialog>
 
       {/* Preview dialog */}
       <Dialog open={!!previewItem} onOpenChange={(o) => !o && setPreviewItem(null)}>
