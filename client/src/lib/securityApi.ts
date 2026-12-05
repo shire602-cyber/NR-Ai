@@ -86,6 +86,8 @@ declare global {
           language?: string;
           callback: (token: string) => void;
           "expired-callback"?: () => void;
+          "error-callback"?: (code?: string) => boolean | void;
+          "timeout-callback"?: () => void;
         }
       ) => string;
       remove?: (id: string) => void;
@@ -106,7 +108,12 @@ export function loadTurnstile(): Promise<void> {
       s.src = TURNSTILE_SRC;
       s.async = true;
       s.onload = () => resolve();
-      s.onerror = () => reject(new Error("Turnstile failed to load"));
+      s.onerror = () => {
+        // Forget the failed attempt so a retry can load the script again.
+        turnstileLoading = null;
+        s.remove();
+        reject(new Error("Turnstile failed to load"));
+      };
       document.head.appendChild(s);
     });
   }
