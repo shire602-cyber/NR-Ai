@@ -747,7 +747,8 @@ export interface LockOptions {
 /**
  * Lock a period. New locks are lock-through (everything on or before
  * periodEnd) and hard unless told otherwise. Routes enforce the checklist and
- * role policy before calling this.
+ * role policy before calling this. The "period has ended" rule (T-529) is
+ * enforced by the month-end routes, not here: a new non-route caller must enforce it too.
  */
 export async function lockPeriod(
   companyId: string,
@@ -1044,7 +1045,9 @@ export async function assertFiscalYearEnd(companyId: string, fye: string, q: Que
  * (soft, or hard with hardClose). Posts ONE closing entry tagged
  * `year_end_close` to retained earnings only when the company opted in; that
  * entry is excluded from every statement and corporate-tax query so the
- * roll-forward never double counts it. Closing twice -> 409.
+ * roll-forward never double counts it. Closing twice -> 409. The "period has
+ * ended" rule (T-529) is enforced by the month-end routes, not here: a new
+ * non-route caller must enforce it too.
  */
 export async function closeFiscalYear(
   companyId: string,
