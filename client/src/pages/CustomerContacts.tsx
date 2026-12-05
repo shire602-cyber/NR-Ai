@@ -651,6 +651,7 @@ export default function CustomerContacts() {
                 <ContactForm
                   onSubmit={(data) => createMutation.mutate(data)}
                   onCancel={() => setShowAddDialog(false)}
+                  pending={createMutation.isPending}
                 />
               </DialogContent>
             </Dialog>
@@ -1295,6 +1296,7 @@ export default function CustomerContacts() {
               contact={editContact}
               onSubmit={(data) => updateMutation.mutate({ id: editContact.id, data })}
               onCancel={() => setEditContact(null)}
+              pending={updateMutation.isPending}
             />
           )}
         </DialogContent>
