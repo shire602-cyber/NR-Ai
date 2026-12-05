@@ -1,0 +1,35 @@
+# UAE e-invoicing regulation watch
+
+## Round 1 · 1 December 2026
+
+Reviewed the integration revision `78f8e887ef116a8b3cf84eaa0db90580f5b994a3`. Compared validator packaging with `main` at `3e9f27f5c14b473c6d5c489379c93fa3436aa3c5`. Source read date for this entry is 1 December 2026 in Dubai.
+
+### Calendar
+
+| Cohort or event | ASP appointment | Implementation or effect |
+| --- | --- | --- |
+| Pilot and voluntary implementation | As required for participants | 1 July 2026 |
+| In-scope persons with revenue of AED 50 million or more | 30 October 2026 | 1 January 2027 |
+| In-scope persons with revenue below AED 50 million | 31 March 2027 | 1 July 2027 |
+| In-scope government entities | 31 March 2027 | 1 October 2027 |
+| PINT AE 1.0.5 | — | 3 December 2026 mandatory use on the Peppol schedule |
+| Temporary same-VAT-tax-group transaction exclusion | — | 24 months from 1 January 2027 |
+
+The legally published appointment date for the large cohort is 30 October. The guidelines' phase table prints 31 October. Integration code currently uses 30 October. The guidelines also describe first-invoice onboarding for newly established in-scope persons. How that guidance interacts with phase timing in each customer scenario remains unverified. [Decision 244 of 2025](https://mof.gov.ae/wp-content/uploads/2025/10/Ministerial-Decision-No.-244-of-2025-on-the-Implementation-of-the-Electronic-Invoicing-System.pdf#page=2) · [Decision 66 of 2026](https://mof.gov.ae/wp-content/uploads/2026/05/Ministerial-Resolution-No.-66-of-2026-Amending-Certain-Provisions-of-Ministerial-Resolution-No.-244-of-2025-Regarding-the-Implementation-of-the-Electronic-Invoicing-System-En-20260514.pdf#page=1) · [MoF guidelines, §8](https://mof.gov.ae/wp-content/uploads/2026/10/UAE-Electronic-Invoicing-Guidelines_En.pdf#page=20) · [OpenPeppol release schedule](https://peppol.org/documentation/technical-documentation/post-award-documentation)
+
+### Scope, fields and exchange
+
+- B2B and B2G transactions are subject to statutory exclusions. B2C transactions remain outside the current mandate. Decision 197 lists, among other cases, noncompetitive sovereign activities, qualifying airline transactions, exempt or zero-rated financial services, and the temporary intra-tax-group exclusion. It permits voluntary e-invoicing for excluded transactions. Article 6(5) sets an issuance and transmission window of 14 business days from the business transaction date, subject to Article 6(4). Article 11 requires retention and production to the FTA on request for the period prescribed under the Tax Procedures Law. The amendment removes the previous general requirement to store the data within the UAE. [Decision 197 of 2026](https://mof.gov.ae/wp-content/uploads/2026/10/Ministerial-Decision-No.-197-of-2026-%E2%80%93-Amending-Certain-Provisions-of-Ministerial-Decision-No.-243-of-2025-on-the-Electronic-Invoicing-System_En.pdf#page=2) · [Decision 244 of 2025](https://mof.gov.ae/wp-content/uploads/2025/10/Ministerial-Decision-No.-244-of-2025-on-the-Implementation-of-the-Electronic-Invoicing-System.pdf#page=2) · [MoF summary of Decision 197](https://mof.gov.ae/en/news/ministry-of-finance-amends-electronic-invoicing-regulations-to-ease-the-burden-on-businesses/)
+- The guidelines list tax and commercial invoices and credit notes, plus self-billed tax invoices and credit notes. B2G is transaction scope. Export, deemed supply, free trade zone, margin scheme, summary, continuous supply, disclosed agent and e-commerce are transaction scenarios. Reverse charge affects tax coding. The mandatory-field guide has separate lists for electronic tax and commercial invoices, covering document identifiers and type, currencies, scenario flags, party and endpoint data, amounts and line details. Check exact requiredness and code lists against the applicable PINT AE profile and scenario. [MoF guidelines, §10](https://mof.gov.ae/wp-content/uploads/2026/10/UAE-Electronic-Invoicing-Guidelines_En.pdf#page=24) · [MoF mandatory fields v1.1](https://mof.gov.ae/wp-content/uploads/2026/10/UAE-Electronic-Invoice-Mandatory-Field-Requirements.pdf) · [PINT AE 1.0.5](https://docs.peppol.eu/poac/ae/v1.0.5/)
+- Supplier C1 provides the invoice data to ASP C2. C2 validates, exchanges with buyer ASP C3 and reports the Tax Data Document to C5. C3 validates, delivers to buyer C4 and reports to C5 on successful validation. The taxpayer supplies the data to the ASP and receives exchange and reporting status through it. The FTA FAQ corroborates the distinction between exchange and reporting. A-Cube and Complyance appear on the Ministry’s current ASP list. Integration now supports A-Cube only after #467, and the older comparison workbook describes the pre-approval era. [MoF five-corner flow](https://mof.gov.ae/en/about-us/initiatives/einvoicing/) · [FTA e-invoicing FAQ](https://tax.gov.ae/en/taxes/Vat/uae.einvoicing.aspx) · [MoF accredited ASP list](https://mof.gov.ae/en/about-us/initiatives/einvoicing/einvoicing-accredited-service-providers-asps/) · [Integration PR #467](https://github.com/shire602-cyber/NR-Ai/pull/467)
+- Cabinet Decision 173 of 2026 repeals 106 of 2025. The schedule includes a first and continuing implementation penalty of AED 5,000 subject to an AED 50,000 cap over 12 consecutive months, separate invoice and credit note penalties of AED 100 per document with AED 5,000 calendar-month caps, and a late notification penalty of AED 250 per day or part day capped at AED 5,000 per calendar month. Voluntary e-invoicing falls outside this decision. The project deadline finder’s implementation-penalty figure agrees with the annex. [Cabinet Decision 173 of 2026](https://mof.gov.ae/wp-content/uploads/2026/10/Cabinet-Decision-No.-173-of-2026-On-the-Violations-and-Administrative-Penalties-Resulting-from-Violation-of-the-Legislation-Regulating-the-Electronic-Invoicing-System_En.pdf#page=5)
+
+### Findings
+
+| Issue | What the reviewed revision does |
+| --- | --- |
+| [#477](https://github.com/shire602-cyber/NR-Ai/issues/477) | Local preflight on integration and main loads PINT AE Billing 1.0.4. The official 1.0.5 release changes code lists and validation, including reverse-charge allowances and charges. |
+| [#478](https://github.com/shire602-cyber/NR-Ai/issues/478) | The public hub describes the same-tax-group exception. The transaction reporting calculation has no input for applying it. |
+| [#479](https://github.com/shire602-cyber/NR-Ai/issues/479) | The UI displays a report-by date calculated as 14 calendar days from invoice issue date by default. The published issue-and-transmit window has a different trigger and calendar. |
+
+The findings use source inspection. Provider acceptance and full document-field conformance remain unverified. The correctness round should validate the fixture matrix with the official 1.0.5 artefacts. It should include the non-onboarded domestic and export buyer scenarios in §10 of the MoF guidelines and verify both standard and self-billing coverage where the product has a corresponding workflow.
