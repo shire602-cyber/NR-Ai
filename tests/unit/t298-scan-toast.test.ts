@@ -39,4 +39,12 @@ describe("T-298 scan toast", () => {
       "0 bank lines have a suggested category."
     );
   });
+
+  it("T-537 AI off with rule matches counts only the lines left for hand", () => {
+    const enCat = en as Record<string, string>;
+    const scan = { scanned: 7, classified: 3, remaining: 0, aiAvailable: false };
+    expect(scanToastText(scan, tr(enCat), fmt)).toBe(
+      "3 bank lines have a suggested category. AI is not switched on. 4 lines are waiting for you to categorise them by hand."
+    );
+  });
 });

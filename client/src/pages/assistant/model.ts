@@ -17,7 +17,11 @@ export function scanToastText(
 ): string {
   // T-537: with AI off nothing is classified by the model; say so rather than "0 categorised".
   if (scan?.aiAvailable === false) {
-    return format(translate("assistant.scanAiOff"), { count: scan.scanned ?? 0 });
+    const classified = scan.classified ?? 0;
+    const waiting = Math.max(0, (scan.scanned ?? 0) - classified);
+    const aiOff = format(translate("assistant.scanAiOff"), { count: waiting });
+    if (classified <= 0) return aiOff;
+    return `${format(translate("assistant.scanResult"), { count: classified })} ${aiOff}`;
   }
   const result = format(translate("assistant.scanResult"), { count: scan?.classified ?? 0 });
   const remaining = scan?.remaining ?? 0;
