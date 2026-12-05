@@ -9,6 +9,7 @@
   "serverErrors.ACCOUNT_HAS_CHILDREN": "لهذا الحساب حسابات فرعية. انقلها أو احذفها أولًا.",
   "serverErrors.ACCOUNT_HAS_TRANSACTIONS": "لهذا الحساب حركات، لذلك لا يمكن حذفه. أرشفه بدلًا من ذلك.",
   "serverErrors.ACCOUNT_ID_REQUIRED": "اختر الحساب المراد استخدامه.",
+  "serverErrors.ACCOUNT_IN_USE": "هذا الحساب لا يزال قيد الاستخدام، لذلك لا يمكن أرشفته. افصله أولًا عن الحسابات البنكية والموردين، وانقل حساباته الفرعية، وصفِّ رصيده.",
   "serverErrors.ACCOUNT_INACTIVE": "هذا الحساب غير نشط أو مؤرشف، لذلك لا يمكن الترحيل إليه. اختر حسابًا نشطًا.",
   "serverErrors.ACCOUNT_NOT_FOUND": "تعذّر العثور على الحساب في دليل حسابات هذه الشركة.",
   "serverErrors.ACCOUNT_NOT_IN_COMPANY": "هذا الحساب لا يتبع هذه الشركة. اختر حسابًا من دليل حساباتك.",

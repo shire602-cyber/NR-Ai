@@ -11,6 +11,7 @@ import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import { DomainError, errorMessage } from "../errors";
 import { parseReportDate } from "../reporting/dates";
+import { NOT_CLOSING_SQL } from "../reporting/ledger-query";
 import type { AccountLedgerOptions } from "../reporting/account-ledger";
 import {
   archiveAccountBody,
@@ -104,6 +105,50 @@ async function assertAccountRoleUnchanged(
       nextVat
         ? "An existing account cannot become an input or output VAT account. Create a new VAT account instead."
         : `Code ${nextCode} is reserved for the ${CONTROL_ACCOUNT_CODES[nextCode]} control account.`
+    );
+  }
+}
+
+/**
+ * T-510: the kernel rejects every later post to an archived account, so archiving one that is
+ * still wired into live flows would break bank import, payments and reconciliation with a
+ * generic error. Refuse with ACCOUNT_IN_USE and name each reason in `details.reasons`.
+ * Read-only: one aggregate over journal_lines, never loading lines into Node.
+ */
+async function assertAccountArchivable(companyId: string, accountId: string): Promise<void> {
+  const { rows } = await pool.query(
+    `SELECT
+       EXISTS (SELECT 1 FROM bank_accounts
+                WHERE company_id = $1 AND gl_account_id = $2 AND is_active = true) AS bank_linked,
+       EXISTS (SELECT 1 FROM accounts
+                WHERE company_id = $1 AND parent_id = $2 AND is_archived = false) AS has_children,
+       EXISTS (SELECT 1 FROM vendors
+                WHERE company_id = $1 AND default_expense_account_id = $2) AS vendor_default,
+       (SELECT COALESCE(SUM(ROUND(jl.debit * 100) - ROUND(jl.credit * 100)), 0)::bigint
+          FROM journal_lines jl
+          JOIN journal_entries je ON je.id = jl.entry_id
+         WHERE je.company_id = $1 AND je.status = 'posted' AND jl.account_id = $2
+           AND ${NOT_CLOSING_SQL}) AS balance_fils`,
+    [companyId, accountId]
+  );
+  const r = rows[0] as {
+    bank_linked: boolean;
+    has_children: boolean;
+    vendor_default: boolean;
+    balance_fils: string | number;
+  };
+  const balanceFils = Number(r.balance_fils);
+  const reasons: string[] = [];
+  if (r.bank_linked) reasons.push("bank_account");
+  if (r.has_children) reasons.push("child_accounts");
+  if (r.vendor_default) reasons.push("vendor_default_expense_account");
+  if (balanceFils !== 0) reasons.push("non_zero_balance");
+  if (reasons.length > 0) {
+    throw new DomainError(
+      "ACCOUNT_IN_USE",
+      409,
+      { reasons, balanceFils },
+      "This account is still in use (bank account link, sub-accounts, vendor default or a balance), so it cannot be archived."
     );
   }
 }
@@ -412,6 +457,8 @@ export function registerAccountRoutes(app: Express) {
           code: "SYSTEM_ACCOUNT_LOCKED",
         });
       }
+
+      await assertAccountArchivable(account.companyId, id);
 
       try {
         const archivedAccount = await storage.archiveAccountForCompany(id, account.companyId);
