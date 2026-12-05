@@ -159,7 +159,9 @@ export function VerifyEmailState() {
         icon={MailX}
         testId="text-verify-email"
         title={t["marketing.authVerifyFailedTitle"]}
-        body={t["marketing.authVerifyFailedBody"]}
+        body={
+          signedIn ? t["marketing.authVerifyFailedBody"] : t["marketing.authVerifySignedOutBody"]
+        }
         actions={
           signedIn ? (
             <Button
@@ -172,8 +174,11 @@ export function VerifyEmailState() {
             </Button>
           ) : (
             <Button asChild className="h-11">
-              <Link href="/login" data-testid="button-verify-sign-in">
-                {t["marketing.authSignIn"]}
+              <Link
+                href={`/login?next=${encodeURIComponent("/settings/security")}`}
+                data-testid="button-verify-sign-in"
+              >
+                {t["marketing.authVerifySignInToResend"]}
               </Link>
             </Button>
           )
