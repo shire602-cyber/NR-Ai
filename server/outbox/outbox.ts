@@ -97,6 +97,50 @@ export function backoffMs(attempts: number): number {
   return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** Math.max(0, attempts - 1));
 }
 
+/** A quota/auth retry does not use up max_attempts, so the row's age is what bounds it. */
+export const MAX_THROTTLED_AGE_MS = 24 * 60 * 60 * 1000;
+
+const AUTH_CAPTURE_INTERVAL_MS = 60 * 60 * 1000;
+let lastAuthCaptureAt = 0;
+
+/** At most one monitoring capture per hour for SMTP auth failures (every queued row would hit it). */
+export function shouldCaptureAuthFailure(now = Date.now()): boolean {
+  if (now - lastAuthCaptureAt < AUTH_CAPTURE_INTERVAL_MS) return false;
+  lastAuthCaptureAt = now;
+  return true;
+}
+
+/** Tests only: forget the last auth capture. */
+export function resetAuthCaptureThrottle(): void {
+  lastAuthCaptureAt = 0;
+}
+
+/**
+ * What a failed attempt does to the row. A permanent error, or running out of max_attempts, is
+ * dead. A quota/auth error (retryAfterMs set) is the mailbox's problem, not the message's: it
+ * keeps the attempt count, waits at least retryAfterMs, and goes dead only once the row is older
+ * than MAX_THROTTLED_AGE_MS.
+ */
+export function planDeliveryFailure(input: {
+  err: unknown;
+  previousAttempts: number;
+  maxAttempts: number;
+  createdAt: Date | null;
+  now?: number;
+}): { dead: boolean; attempts: number; nextAttemptAt: Date; throttled: boolean } {
+  const now = input.now ?? Date.now();
+  const transportErr = input.err instanceof EmailTransportError ? input.err : null;
+  const permanent = !!transportErr?.permanent;
+  const retryAfterMs = !permanent ? (transportErr?.retryAfterMs ?? 0) : 0;
+  const throttled = retryAfterMs > 0;
+  const attempts = throttled ? input.previousAttempts : input.previousAttempts + 1;
+  const tooOld =
+    throttled && !!input.createdAt && now - input.createdAt.getTime() > MAX_THROTTLED_AGE_MS;
+  const dead = permanent || tooOld || (!throttled && attempts >= input.maxAttempts);
+  const wait = Math.max(backoffMs(Math.max(1, attempts)), retryAfterMs);
+  return { dead, attempts, nextAttemptAt: new Date(now + wait), throttled };
+}
+
 function toResult(row: EmailOutboxRow, duplicate = false): OutboxResult {
   return {
     id: row.id,
@@ -378,8 +422,13 @@ async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
     const message = row.sensitive
       ? "Sensitive email delivery failed"
       : (err as Error)?.message || "Email provider error";
-    const permanent = err instanceof EmailTransportError && err.permanent;
-    const dead = permanent || attempts >= row.maxAttempts;
+    const plan = planDeliveryFailure({
+      err,
+      previousAttempts: row.attempts,
+      maxAttempts: row.maxAttempts,
+      createdAt: row.createdAt,
+    });
+    const dead = plan.dead;
     // Only a row this attempt still owns is marked for retry; one a provider webhook already
     // settled (delivered / bounced ...) keeps that outcome and is not resent.
     const [failed] = await db
@@ -387,11 +436,11 @@ async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
       .set({
         ...refreshed,
         status: dead ? "dead" : "retrying",
-        attempts,
+        attempts: plan.attempts,
         provider: transport.name,
         lastError: message.slice(0, 2000),
         lockedUntil: null,
-        nextAttemptAt: new Date(Date.now() + backoffMs(attempts)),
+        nextAttemptAt: plan.nextAttemptAt,
         deadAt: dead ? new Date() : null,
         updatedAt: new Date(),
       })
@@ -399,7 +448,20 @@ async function attempt(row: EmailOutboxRow): Promise<OutboxResult> {
       .returning();
     await recordEvent(row.id, dead ? "dead" : "failed", message, transport.name);
     if (dead && failed) await reconcileClientCommunication(row.id, "dead");
-    log.warn({ outboxId: row.id, attempts, dead, err: message }, "Email delivery failed");
+    const authFailure = err instanceof EmailTransportError && err.kind === "auth";
+    const failureLog = { outboxId: row.id, attempts: plan.attempts, dead, err: message };
+    if (authFailure) {
+      // The mailbox credentials are wrong or revoked: every queued message fails until fixed.
+      log.error(failureLog, "Email delivery failed: SMTP authentication rejected");
+      if (shouldCaptureAuthFailure()) {
+        captureException(new Error("SMTP authentication rejected"), {
+          route: "email-outbox/smtp-auth",
+          messageKind: row.category ?? "unknown",
+        });
+      }
+    } else {
+      log.warn(failureLog, "Email delivery failed");
+    }
     // Counted once, when this attempt moved the row to dead. Only the kind is tagged: the error
     // may embed the recipient, so captureException is given a bare Error with no message.
     if (dead && failed) {
