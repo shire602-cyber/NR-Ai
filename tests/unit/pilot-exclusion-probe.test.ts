@@ -114,4 +114,39 @@ describe("P03 pilot exclusion probe", () => {
     expect(version.matches).toBe(false);
     expect(failed).toBe(true);
   });
+
+  it("reports a malformed path the hosting edge refuses (502, not JSON) as SKIPPED, not FAIL", async () => {
+    vi.stubEnv("DISABLED_FEATURES", NINE);
+    const base = await start();
+    const edge: typeof fetch = (input, init) =>
+      String(input).includes("%zz")
+        ? Promise.resolve(new Response("upstream error", { status: 502 }))
+        : fetch(input, init);
+    const { rows, failed } = await runProbe({
+      base,
+      fetchImpl: edge,
+      expectSha: SHA,
+      timeoutMs: 5000,
+    });
+    const row = rows.find((r: { path: string }) => r.path.includes("%zz"));
+    expect(row.result).toBe("SKIPPED");
+    expect(failed).toBe(false);
+  });
+
+  it("still FAILs a JSON 502 from the app on the malformed path", async () => {
+    vi.stubEnv("DISABLED_FEATURES", NINE);
+    const base = await start();
+    const app502: typeof fetch = (input, init) =>
+      String(input).includes("%zz")
+        ? Promise.resolve(new Response(JSON.stringify({ code: "X" }), { status: 502 }))
+        : fetch(input, init);
+    const { rows, failed } = await runProbe({
+      base,
+      fetchImpl: app502,
+      expectSha: SHA,
+      timeoutMs: 5000,
+    });
+    expect(rows.find((r: { path: string }) => r.path.includes("%zz")).result).toBe("FAIL");
+    expect(failed).toBe(true);
+  });
 });

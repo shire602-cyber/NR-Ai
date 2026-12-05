@@ -117,6 +117,9 @@ export const CHECKS = [
     path: "/api/webhooks/%zz",
     note: "malformed percent sequence",
     expect: { status: 400, code: "BAD_PATH_ENCODING" },
+    // Some hosting edges (Railway answers 502 "upstream error") refuse a malformed percent sequence
+    // before the app sees it. The route is then unreachable, but the app's 400 is untested: SKIPPED.
+    edgeMayReject: true,
   },
   // thirdPartyConnectors
   disabled("thirdPartyConnectors", "/api/integrations/ecommerce"),
@@ -245,6 +248,17 @@ export async function runProbe({
       continue;
     }
     const r = await request(fetchImpl, base, check, bearer, timeoutMs);
+    if (check.edgeMayReject && r.status === 502 && r.body === null) {
+      rows.push({
+        group: check.group,
+        method: check.method,
+        path: check.path + (check.note ? `  [${check.note}]` : ""),
+        expected: describeExpected(check.expect),
+        actual: "502 non-JSON: rejected by the hosting edge before the app",
+        result: "SKIPPED",
+      });
+      continue;
+    }
     rows.push({
       group: check.group,
       method: check.method,

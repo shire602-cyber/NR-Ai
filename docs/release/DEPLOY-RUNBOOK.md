@@ -629,7 +629,7 @@ answer `400 BAD_PATH_ENCODING`) for each of the nine groups, plus core routes th
 (`/health/live` 200, `/api/version` 200, bookkeeping routes 401 not 404). It prints a table
 (group, method, path, expected, actual, PASS/FAIL/SKIPPED), prints the deployed commit from `/api/version`
 and fails the run when it does not match `--expect-sha` (required: the `release/pilot-1` commit you deployed). Exit code 1 on any FAIL or a commit mismatch.
-`smsMessaging` has no HTTP surface and is reported SKIPPED: confirm it is in the deployed
+On Railway the malformed-path row is reported SKIPPED: the Railway edge answers 502 to a malformed percent sequence before the app sees it (checked against production on 5 Dec 2026; the app does not restart). `smsMessaging` has no HTTP surface and is reported SKIPPED: confirm it is in the deployed
 `DISABLED_FEATURES`. Optionally set `PROBE_BEARER_TOKEN` (environment variable only; never printed or
 written) to also check that an authenticated core route answers 200; without it that row is SKIPPED.
 Unit coverage: `tests/unit/pilot-exclusion-probe.test.ts`.
