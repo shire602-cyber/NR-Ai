@@ -7,6 +7,7 @@
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  COMPANY,
   COMPANY_ID,
   apiCalls,
   byTestId,
@@ -19,6 +20,7 @@ import {
   renderPage,
   resetHarness,
   setFixtures,
+  setWorkspaceCompany,
   submit,
   type,
   unmountPage,
@@ -272,6 +274,8 @@ describe("WQ1 invoice editor", () => {
 
   it("Checks (n) counts what is missing, Finalise waits for them, then saves and issues", async () => {
     setFixtures({ [`${C}/invoices?limit=50`]: { items: [], nextCursor: null } });
+    // A seller address keeps the non-blocking seller-address warning out of this count.
+    setWorkspaceCompany({ ...COMPANY, businessAddress: "Office 1, Dubai" } as typeof COMPANY);
     await openNewInvoice();
     expect(byTestId("tab-invoice-checks")?.textContent).toBe("Checks (3)");
     expect((byTestId("button-finalise-invoice") as HTMLButtonElement).disabled).toBe(true);
