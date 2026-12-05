@@ -35,18 +35,20 @@ const PICKER_CODES = [
   "INBOUND_CREDIT_STANDARD_AGAINST_IMPORT_BILL",
 ];
 
-/** Exactly this supplier's posted bills: TRN when both sides have one, else the exact name. */
+/**
+ * Posted bills only. With a supplier TRN the server already matched the resolved TRN (the bill's
+ * own, else its vendor's); without one the exact name is the fallback.
+ */
 function supplierBills(
   bills: readonly SupplierBill[],
-  supplier: { name: string | null; trn?: string | null }
+  supplier: { name: string | null; trn: string | null }
 ): SupplierBill[] {
-  const trn = supplier.trn?.trim() || null;
   const name = (supplier.name ?? "").trim().toLowerCase();
-  return bills.filter((b) => {
-    if (!POSTED_BILL_STATUSES.includes(String(b.status))) return false;
-    const billTrn = b.vendor_trn?.trim() || null;
-    return trn && billTrn ? trn === billTrn : (b.vendor_name ?? "").trim().toLowerCase() === name;
-  });
+  return bills.filter(
+    (b) =>
+      POSTED_BILL_STATUSES.includes(String(b.status)) &&
+      (supplier.trn || (b.vendor_name ?? "").trim().toLowerCase() === name)
+  );
 }
 
 /**
@@ -72,16 +74,19 @@ function BillPicker({
 }) {
   const { t } = useTranslation();
   const [choice, setChoice] = useState("");
+  const trn = supplierTrn?.trim() || null;
   const bills = useQuery<SupplierBill[]>({
-    queryKey: ["/api/companies", companyId, "bills", "supplier", supplierName],
+    queryKey: ["/api/companies", companyId, "bills", "supplier", trn ?? supplierName],
     queryFn: () =>
       apiRequest(
         "GET",
-        `/api/companies/${companyId}/bills?vendor=${encodeURIComponent(supplierName ?? "")}`
+        trn
+          ? `/api/companies/${companyId}/bills?vendor_trn=${encodeURIComponent(trn)}`
+          : `/api/companies/${companyId}/bills?vendor=${encodeURIComponent(supplierName ?? "")}`
       ),
-    enabled: !!companyId && !!supplierName,
+    enabled: !!companyId && !!(trn || supplierName),
   });
-  const options = supplierBills(bills.data ?? [], { name: supplierName, trn: supplierTrn });
+  const options = supplierBills(bills.data ?? [], { name: supplierName, trn });
   return (
     <div className="w-full space-y-2" data-testid="inbound-credit-bill-picker">
       <p className="text-sm font-medium">{t["purchases.linkBillTitle"]}</p>
@@ -112,6 +117,11 @@ function BillPicker({
           {allowNone && <option value={NO_BILL}>{t["purchases.linkBillStandalone"]}</option>}
         </select>
       </label>
+      {choice === NO_BILL && (
+        <p className="text-sm text-muted-foreground" data-testid="inbound-credit-standalone-hint">
+          {t["purchases.linkBillStandaloneHint"]}
+        </p>
+      )}
       <div className="flex gap-2">
         <Button
           size="sm"
@@ -170,7 +180,8 @@ export function InboundCreditNotesCard({ companyId }: { companyId: string | unde
       toast({
         variant: "destructive",
         title: t["purchases.vendorCreditFailed"],
-        description: err.message,
+        description:
+          code === "CREDIT_PARTY_MISMATCH" ? t["serverErrors.CREDIT_PARTY_MISMATCH"] : err.message,
       });
     },
   });

@@ -22,6 +22,7 @@ import {
   estimateCostUsd,
   recordAiUsage,
   setUsageStore,
+  wasServedFromCache,
   aiErrorBody,
   type UsageEvent,
   type UsageStore,
@@ -377,6 +378,22 @@ describe("R05-26 usage metering and caps", () => {
     });
     await other.chat.completions.create(params);
     expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it("T-498 only a completion served from the prompt cache is marked as cache-served", async () => {
+    setUsageStore(memoryStore({}).store);
+    const { client } = fakeOpenAI("hello");
+    const ai = createMeteredOpenAI(client, { companyId: COMPANY, task: "categorize" });
+    const params = {
+      model: "gpt-4o-mini",
+      messages: [{ role: "user", content: "T-498 marker" }],
+      temperature: 0.2,
+    };
+    const live = await ai.chat.completions.create(params);
+    const hit = await ai.chat.completions.create(params);
+    expect(wasServedFromCache(live)).toBe(false);
+    expect(wasServedFromCache(hit)).toBe(true);
+    expect(wasServedFromCache(null)).toBe(false);
   });
 
   it("T-237 a JSON-mode answer that does not parse is not cached, a good one still is", async () => {

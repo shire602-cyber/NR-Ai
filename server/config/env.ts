@@ -145,6 +145,13 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM: z.string().optional(),
 
+  // === Support inbox (optional; defaults to the brand support address) ===
+  // Where callback requests, public enquiries and signed-in feedback notifications go.
+  SUPPORT_INBOX_EMAIL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().email("SUPPORT_INBOX_EMAIL must be an email address").max(254).optional()
+  ),
+
   // === Google Sheets (shared platform credential, OFF by default) ===
   // The connector uses one platform credential for every tenant. Only "true" turns it on (T-338).
   GOOGLE_SHEETS_SHARED_CREDENTIAL_ACK: z.enum(["true", "false"]).optional(),

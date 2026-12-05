@@ -1170,14 +1170,15 @@ export function registerExpenseClaimRoutes(app: Express) {
               LIMIT 1`,
             [claim.company_id, claim.id]
           );
-          if (claim.status === "rejected" && done.length > 0) {
-            return { replay: true, approvalEntryId: done[0].id, reversalEntryId: done[0].reversal };
-          }
+          // Status read inside the transaction: `claim` is stale when a concurrent request won.
           const cur = await txRows<{ status: string }>(
             tx,
             `SELECT status FROM expense_claims WHERE id = $1 AND company_id = $2`,
             [claim.id, claim.company_id]
           );
+          if (cur[0]?.status === "rejected" && done.length > 0) {
+            return { replay: true, approvalEntryId: done[0].id, reversalEntryId: done[0].reversal };
+          }
           if (cur[0]?.status === "paid") throw new DomainError("CLAIM_PAID", 409);
           throw new DomainError(
             "CLAIM_NOT_APPROVED",
@@ -1254,6 +1255,14 @@ export function registerExpenseClaimRoutes(app: Express) {
           );
           reversalEntryId = reversal.id;
         }
+        // The payroll evidence checks passed: drop the payroll queue so a rejected claim never
+        // lingers on a run or in the next attach.
+        await txRows(
+          tx,
+          `UPDATE expense_claims SET reimburse_via_payroll = false, payroll_run_id = NULL
+            WHERE id = $1 AND company_id = $2`,
+          [claim.id, claim.company_id]
+        );
         await recordAudit({
           userId: actor.id,
           companyId: claim.company_id,

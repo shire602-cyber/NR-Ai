@@ -180,7 +180,7 @@ export function registerBillPayRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertCompanyAccess(req, companyId);
-      const { status, vendor, vendor_id, dateFrom, dateTo } = req.query;
+      const { status, vendor, vendor_id, vendor_trn, dateFrom, dateTo } = req.query;
       // Open balance from the one settlement rule (server/reporting/settlement.ts): total less
       // Σ bill_payments (payments, prepayments, vendor-credit applications, reversals).
       let query = `SELECT vendor_bills.*,
@@ -202,6 +202,14 @@ export function registerBillPayRoutes(app: Express) {
       if (typeof vendor === "string" && vendor) add("vendor_name ILIKE ?", `%${vendor}%`);
       if (typeof vendor_id === "string" && zUuid.safeParse(vendor_id).success)
         add("vendor_id = ?", vendor_id);
+      // T-496: the supplier's resolved TRN (the bill's own, else its vendor's; vendor_id may be NULL
+      // on e-invoice bills). The vendor lookup stays inside this company.
+      const trnFilter = typeof vendor_trn === "string" ? vendor_trn.trim() : "";
+      if (trnFilter && trnFilter.length <= 40)
+        add(
+          `COALESCE(NULLIF(TRIM(vendor_bills.vendor_trn), ''), NULLIF(TRIM((SELECT v.trn FROM vendors v WHERE v.id = vendor_bills.vendor_id AND v.company_id = vendor_bills.company_id)), '')) = ?`,
+          trnFilter
+        );
       const from = parseReportDate(dateFrom, "dateFrom");
       const to = parseReportDate(dateTo, "dateTo");
       if (from) add("bill_date::date >= ?::date", from);

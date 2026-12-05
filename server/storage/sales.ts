@@ -36,6 +36,7 @@ import {
   type RecurringInvoice,
 } from "@shared/schema";
 import { db, rowsFromResult, type AppDatabase } from "../db";
+import { loadInvoiceArResidual, maxResidualShortfallFils } from "../services/invoice-ar-residual";
 import { and, desc, eq, getTableColumns, inArray, isNull, lte, or, sql } from "drizzle-orm";
 import { DomainError } from "../errors";
 import Decimal from "decimal.js";
@@ -692,32 +693,19 @@ export class SalesStorage extends LedgerStorage {
       let receivableCreditAedOverride: number | null = null;
       // T-483: the A/R credit never exceeds what the ledger still holds for this invoice.
       let receivableResidualCapAed: number | null = null;
+      let receivableResidualMaxShortfallAed: number | null = null;
       const settlesInFull = remainingD.minus(allocation.appliedToReceivable).abs().lte(0.005);
       // W5-C (R14-19): foreign means "not the company's functional currency".
       const companyBase = await loadBaseCurrency(input.companyId, tx);
       const isForeignInvoice = isForeignCurrency(lockedInvoice.currency, companyBase);
       if (isForeignInvoice) {
-        const residual = await tx.execute(sql`
-          WITH docs AS (
-            SELECT je.id FROM journal_entries je
-             WHERE je.company_id = ${input.companyId} AND je.status = 'posted' AND (
-                   (je.source = 'invoice' AND je.source_id = ${input.invoiceId})
-                OR (je.source = 'invoice' AND je.source_id IN (
-                      SELECT id FROM invoices WHERE original_invoice_id = ${input.invoiceId}
-                         AND invoice_type = 'credit_note'))
-                OR (je.source = 'payment' AND je.source_id = ${input.invoiceId})
-                OR (je.source = 'customer_credit' AND je.source_id IN (
-                      SELECT id FROM customer_credit_allocations WHERE invoice_id = ${input.invoiceId})))
-          )
-          SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::text AS residual
-            FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
-           WHERE jl.account_id = ${input.receivableAccountId}
-             AND je.company_id = ${input.companyId} AND je.status = 'posted'
-             AND (je.id IN (SELECT id FROM docs)
-                  OR je.reversed_entry_id IN (SELECT id FROM docs)
-                  OR (je.source = 'reversal' AND je.source_id IN (SELECT id FROM docs)))
-        `);
-        const r = Number(rowsFromResult<{ residual: string }>(residual)[0]?.residual);
+        const { residualAed, priorSettlements } = await loadInvoiceArResidual(tx, {
+          companyId: input.companyId,
+          invoiceId: input.invoiceId,
+          receivableAccountId: input.receivableAccountId,
+        });
+        const r = residualAed ?? Number.NaN;
+        receivableResidualMaxShortfallAed = maxResidualShortfallFils(priorSettlements) / 100;
         if (Number.isFinite(r)) {
           if (settlesInFull && r > 0) receivableCreditAedOverride = r;
           // T-483: rounded-up part payments can leave a residual below the next converted
@@ -741,6 +729,7 @@ export class SalesStorage extends LedgerStorage {
       const built = buildPaymentJournalLines({
         receivableCreditAedOverride,
         receivableResidualCapAed,
+        receivableResidualMaxShortfallAed,
         appliedToReceivable: allocation.appliedToReceivable,
         customerCredit: allocation.customerCredit,
         invoiceRate: invRate,
