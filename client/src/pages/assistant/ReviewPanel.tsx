@@ -112,7 +112,9 @@ export default function ReviewPanel() {
 
   const scan = useMutation({
     mutationFn: () => apiRequest("POST", `/api/companies/${companyId}/ai-gl/scan`),
-    onSuccess: (data: { scan?: { classified?: number; remaining?: number } }) => {
+    onSuccess: (data: {
+      scan?: { classified?: number; remaining?: number; scanned?: number; aiAvailable?: boolean };
+    }) => {
       toast({
         title: translateNow("toasts.scanComplete2"),
         description: scanToastText(data?.scan, translateNow, formatMessage),
