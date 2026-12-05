@@ -45,7 +45,7 @@ function RequestNewLink({ label }: { label: string }) {
   return (
     <Link
       href="/forgot-password"
-      className="mt-2 block font-medium text-accent hover:underline"
+      className="mt-2 inline-flex min-h-11 items-center font-medium text-accent hover:underline"
       data-testid="link-request-new-reset"
     >
       {label}

@@ -10,6 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
+import { FAKE_PASSWORD } from "../fixtures/credentials/fake-credentials";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -101,8 +102,8 @@ describe.each([
         el.dispatchEvent(new Event("input", { bubbles: true }));
       });
     };
-    set("input-password", "Sup3rSecret!pass");
-    set("input-confirm-password", "Sup3rSecret!pass");
+    set("input-password", FAKE_PASSWORD);
+    set("input-confirm-password", FAKE_PASSWORD);
     await act(async () => {
       byId("button-reset-password")!.click();
     });
