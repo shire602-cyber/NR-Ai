@@ -26,6 +26,8 @@ import { captureException, captureExceptionAndAlert } from "./services/monitorin
 import { assessStorageDurability } from "./services/fileStorage";
 import { artefactFilesPresent } from "./services/einvoice/validate";
 import { unavailableProviderSetting } from "./services/einvoice/providers/registry";
+import { resolveOpenAiChatKey } from "./services/ai/openai-client";
+import { resolveOcrProviderKeys } from "./services/ocr-provider-clients";
 
 // ─── Validate environment on startup ─────────────────────────
 const env = validateEnv();
@@ -186,7 +188,14 @@ async function bootstrap() {
   server.listen(port, "0.0.0.0", () => {
     log.info(`✓ Server running at http://localhost:${port}`);
     log.info(`✓ Database: ${env.DATABASE_URL ? "Connected" : "Not configured"}`);
-    log.info(`✓ AI: ${env.OPENAI_API_KEY ? "Configured" : "Not configured"}`);
+    // Provider names only, never key values or prefixes.
+    log.info(`✓ AI chat features: ${resolveOpenAiChatKey(env) ? "on" : "off"} (OPENAI_API_KEY)`);
+    const ocrKeys = resolveOcrProviderKeys(env);
+    const ocrProviders = [
+      ocrKeys.anthropicKey ? "Anthropic" : null,
+      ocrKeys.openaiKey ? "OpenAI" : null,
+    ].filter(Boolean);
+    log.info(`✓ AI OCR: ${ocrProviders.length ? `on via ${ocrProviders.join(" then ")}` : "off"}`);
     logBillingEnforcementStatus();
     const emailProvider = activeProviderName();
     if (emailProvider) {
