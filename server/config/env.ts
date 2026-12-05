@@ -152,6 +152,23 @@ const envSchema = z.object({
     z.string().trim().email("SUPPORT_INBOX_EMAIL must be an email address").max(254).optional()
   ),
 
+  // === Operator alerts (P08) ===
+  // Comma-separated operator addresses that receive an email (through the durable outbox) when
+  // the app captures a 5xx, an unhandled error or a failed job. Blank = alerting off.
+  OPS_ALERT_EMAIL: z
+    .string()
+    .optional()
+    .refine(
+      (v) =>
+        !v ||
+        v
+          .split(",")
+          .map((a) => a.trim())
+          .filter(Boolean)
+          .every((a) => z.string().email().safeParse(a).success),
+      { message: "OPS_ALERT_EMAIL must be a comma-separated list of email addresses" }
+    ),
+
   // === Google Sheets (shared platform credential, OFF by default) ===
   // The connector uses one platform credential for every tenant. Only "true" turns it on (T-338).
   GOOGLE_SHEETS_SHARED_CREDENTIAL_ACK: z.enum(["true", "false"]).optional(),
@@ -281,6 +298,16 @@ export function getEnv(): Env {
  */
 export function isProduction(): boolean {
   return getEnv().NODE_ENV === "production";
+}
+
+/**
+ * Whether dev-only credential exposure (e.g. the forgot-password `devResetUrl`) is allowed.
+ * Explicit allowlist read from the raw process env: the schema defaults an unset NODE_ENV to
+ * "development", which must not count, and any other value (staging, typos) is denied.
+ */
+export function isDevCredentialExposureAllowed(): boolean {
+  const raw = process.env.NODE_ENV;
+  return raw === "development" || raw === "test";
 }
 
 /**

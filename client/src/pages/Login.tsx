@@ -6,7 +6,7 @@ import { AuthLayout } from "@/components/auth/AuthLayout";
 import { fetchCurrentUser } from "@/lib/auth";
 import { apiUrl } from "@/lib/api";
 import { ApiError, apiRequest } from "@/lib/queryClient";
-import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
+import { isNetworkFailure, serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
 import { establishAuthenticatedSession } from "@/lib/authSession";
 import { useTranslation } from "@/lib/i18n";
 import { Button } from "@/components/ui/button";
@@ -71,7 +71,7 @@ function MfaChallenge({
       if (!res.ok) throw new Error(serverErrorMessage(body, t["security.error"]));
       await onDone(body.user, body);
     } catch (err) {
-      setError((err as Error).message);
+      setError(isNetworkFailure(err) ? t["components.authNetworkError"] : (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -125,7 +125,13 @@ function MicrosoftMailboxChallenge({ onBack }: { onBack: () => void }) {
       });
       window.location.assign(redirectTo);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : t["security.error"]);
+      setError(
+        isNetworkFailure(err)
+          ? t["components.authNetworkError"]
+          : err instanceof ApiError
+            ? err.message
+            : t["security.error"]
+      );
     } finally {
       setBusy(false);
     }

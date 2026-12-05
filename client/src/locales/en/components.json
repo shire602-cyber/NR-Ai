@@ -843,6 +843,7 @@
   "components.srv.reportDelivery.handoff.reportsReady": "{ready}/{total} reports are ready for this delivery.",
   "components.srv.reportDelivery.handoff.readiness": "Latest delivery readiness is {status}.",
   "components.authLoginFailed": "Login failed",
+  "components.authNetworkError": "Could not reach the server. Check your connection and try again.",
   "components.authInvalidCredentials": "Invalid email or password. Please check and try again.",
   "components.periodLock.title": "This period is closed",
   "components.periodLock.description": "The books for this date are soft-locked. You can still post it as an owner or accountant if you say why.",

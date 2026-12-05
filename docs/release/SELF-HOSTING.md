@@ -122,6 +122,7 @@ proxy_set_header Host $host; client_max_body_size 25m;` and certbot, still `TRUS
 
 - Liveness `GET /health/live`, readiness `GET /health/ready` (503 when the database or a configured Redis throttle store fails; on Railway the dashboard healthcheck uses it, see DEPLOY-RUNBOOK); point an external uptime monitor (UptimeRobot, Better Stack)
   at `https://app.example.ae/health/live` with SMS/email alerts, and a second check on `/api/version`.
+- App error alerts: set `OPS_ALERT_EMAIL=ops@example.ae,oncall@example.ae` in the app env (an email provider must be configured too). Errors the app captures (5xx, unhandled rejections and exceptions, failed scheduled jobs, dead emails) are queued as `ops-alert` emails in the outbox, redacted (no request data or addresses), once per error and route per 15 minutes and at most 20 per hour. Test it: as a platform admin call `POST /api/admin/monitoring/test-event` (optional JSON `{"note":"drill"}`, 3 per hour); 202 plus the email arriving passes, 409 `ALERT_PATH_INACTIVE` means the address or provider is missing. Recovery notices come from your uptime monitor (or the GitHub watchdog closing its issue). If the database is down the alert cannot be queued, so keep the external uptime monitor as the backstop.
 - Docker healthchecks plus `restart: unless-stopped` restart crashed containers; `docker ps` shows health.
 - Container logs rotate through the `json-file` driver (20 MB x 10 files in compose). Set the same in
   `/etc/docker/daemon.json` (`"log-driver":"json-file","log-opts":{"max-size":"20m","max-file":"10"}`) for other containers.
@@ -189,11 +190,17 @@ on a different machine from production at least once, using only the off-site co
 
 **Processors outside the UAE.** The core stack (app, Postgres, uploads, backups) stays in the UAE. Optional
 features call third parties that may process data elsewhere and are off until configured: the AI provider
-(`OPENAI_API_KEY`/`ANTHROPIC_API_KEY`, receipts and prompts; `AI_REDACT_PII=true` masks names, TRNs and IBANs),
+(receipts and prompts; see "Which AI key does what" below),
 the email provider (SMTP/Resend), Stripe (billing), the e-invoicing provider and Google Sheets. These are the
 "transfers outside the UAE" that Privacy Policy section 8 refers to. Leave a feature unconfigured unless you are
 willing to disclose that processor, and keep the processor list in the Privacy Policy and your data-processing
 agreements in step with what is actually switched on. The off-site backup is never allowed to be one of them.
+
+**Which AI key does what.** Receipt and bill OCR can use `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` (Anthropic is
+preferred; PDFs need Anthropic). The assistant, transaction categorisation, anomaly detection, the AI GL queue and
+the receipt classifier need `OPENAI_API_KEY`; without it those features stay off. `AI_REDACT_PII=true` masks names,
+TRNs, IBANs, emails and phone numbers in text prompts only. Receipt images and PDFs are sent to the provider as
+they are, so treat every uploaded receipt as disclosed to the OCR provider you configured.
 
 ## 9. Power, network and physical
 

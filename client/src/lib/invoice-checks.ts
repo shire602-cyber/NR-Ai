@@ -54,6 +54,8 @@ export interface InvoiceCheckInput {
   vatRegistered: boolean;
   /** E-invoicing is active for the company (B2B / B2G scope). */
   einvoiceActive: boolean;
+  /** The company has a business address (English or Arabic); undefined = not known, no check. */
+  sellerHasAddress?: boolean;
 }
 
 const TRN_RE = /^\d{15}$/;
@@ -127,6 +129,14 @@ export function invoiceFormChecks(input: InvoiceCheckInput): InvoiceCheck[] {
       id: "company-trn",
       severity: "error",
       messageKey: "invoices.checks.companyTrnMissing",
+      href: "/company-profile",
+    });
+  }
+  if (input.sellerHasAddress === false) {
+    out.push({
+      id: "seller-address",
+      severity: "warning",
+      messageKey: "invoices.checks.sellerAddressMissing",
       href: "/company-profile",
     });
   }

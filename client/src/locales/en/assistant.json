@@ -18,6 +18,7 @@
   "assistant.send": "Send",
   "assistant.thinking": "Looking at your books…",
   "assistant.answerFailed": "The answer could not be prepared. Try again in a moment.",
+  "assistant.limitReached": "Your AI usage limit has been reached. Try again after your plan renews, or upgrade.",
   "assistant.notAvailable": "The assistant is not switched on for your workspace yet. Your reports have the same figures.",
   "assistant.openReports": "Open reports",
   "assistant.insufficientData": "There are not enough posted entries yet to answer fully.",

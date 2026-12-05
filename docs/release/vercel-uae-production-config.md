@@ -1,5 +1,7 @@
 # Vercel and UAE PostgreSQL production configuration
 
+> Status (2026-12-05): this is a plan, not the confirmed production setup. The live site is served by Railway and the database host and region are unconfirmed. No public page may name a hosting provider or data region until the owner confirms them.
+
 No production deployment was performed. Railway remains staging with its own database, object
 storage and scheduler. This feature branch disables Vercel Git deployments.
 

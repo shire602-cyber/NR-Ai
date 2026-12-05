@@ -1,12 +1,16 @@
 // Single capture point for errors we want to be alertable in production.
 //
-// Today it logs a structured `captured` record via pino, so behaviour is
-// unchanged. It also gives ONE place to forward to an external tracker
-// (Sentry / Datadog) when configured — wire the forward here, not at the dozens
-// of call sites. Keeping this dependency-free means we ship the seam now and
-// add the SDK later by setting an env var, exactly like the ASP/e-invoice seam.
+// It logs a structured `captured` record via pino and, when OPS_ALERT_EMAIL is set, queues an
+// alert email through the outbox (see ops-alerts.ts). No third-party processor: wire any future
+// external tracker here, not at the dozens of call sites.
 
 import { createLogger } from "../config/logger";
+import {
+  forwardOpsAlert,
+  opsAlertPathActive,
+  type OpsAlertOptions,
+  type OpsAlertOutcome,
+} from "./ops-alerts";
 
 const log = createLogger("monitoring");
 
@@ -33,31 +37,39 @@ function errorType(error: unknown): string {
 }
 
 /**
- * Record an error for alerting/diagnosis. Logs now; forwards to an external
- * monitor when one is configured (no-op until then).
+ * Record an error for alerting/diagnosis. Logs, then (when OPS_ALERT_EMAIL is set and a mail
+ * provider exists) queues an alert email through the outbox. Fire-and-forget; never throws.
  */
 export function captureException(error: unknown, context: CaptureContext = {}): void {
-  // Messages and stacks can embed SQL parameters, provider responses and URLs.
-  log.error({ ...context, errorType: errorType(error), captured: true }, "Captured exception");
+  captureExceptionAndAlert(error, context).catch(() => undefined);
+}
 
-  // Forward hook — wire an external tracker here when a DSN is configured. Kept
-  // env-gated + lazy so no SDK dependency is required until you opt in.
-  // if (process.env.SENTRY_DSN) { ...Sentry.captureException(error, { extra: context })... }
+/** Same as captureException but resolves with what the alert path did (the test-incident route). */
+export async function captureExceptionAndAlert(
+  error: unknown,
+  context: CaptureContext = {},
+  options: OpsAlertOptions = {}
+): Promise<OpsAlertOutcome> {
+  try {
+    // Messages and stacks can embed SQL parameters, provider responses and URLs.
+    log.error({ ...context, errorType: errorType(error), captured: true }, "Captured exception");
+  } catch {
+    // Logging must not stop the alert.
+  }
+  // forwardOpsAlert never throws; the catch is belt and braces for the request path.
+  return forwardOpsAlert(error, context, options).catch(() => ({ status: "failed" as const }));
 }
 
 /**
- * Whether an error forwarder is actually active. captureException only logs today (no SDK is
- * wired), so this is false even when SENTRY_DSN / MONITORING_DSN is set: reporting "configured"
- * for a DSN nothing consumes would be a false assurance on /health. Flip this only together with
- * a real forwarder in captureException.
+ * Whether an error forwarder is actually active: the email alert path (OPS_ALERT_EMAIL plus a mail
+ * provider). A DSN (SENTRY_DSN / MONITORING_DSN) is still ignored: nothing consumes it, and
+ * reporting "configured" for it would be a false assurance on /health.
  */
-const ERROR_FORWARDER_ACTIVE = false;
-
-export function monitoringConfigured(_env: NodeJS.ProcessEnv = process.env): boolean {
-  return ERROR_FORWARDER_ACTIVE;
+export function monitoringConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return opsAlertPathActive(env);
 }
 
 /** True when a DSN is set but nothing forwards errors to it (surfaced on /health). */
 export function monitoringDsnIgnored(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !ERROR_FORWARDER_ACTIVE && Boolean(env.SENTRY_DSN || env.MONITORING_DSN);
+  return Boolean(env.SENTRY_DSN || env.MONITORING_DSN);
 }

@@ -296,7 +296,18 @@ blank = no change, an unknown id or `bookkeeping`/`einvoiceCore` stops boot).
   `/api/client-portal/*`), `einvoiceTransmission` (submit, resubmit, refresh-status, cancel,
   confirm-environment, inbound poll, A-Cube, exchange, lifecycle, ASP partner, provider webhooks,
   approver links; local drafting, validation, XML preview, settings and archive stay),
-  `documentIntake` (`webhooks/email-intake`, `firm/email-intake/*`, document requirements and chases).
+  `documentIntake` (`webhooks/email-intake`, `firm/email-intake/*`, document requirements and chases),
+  `smsMessaging` (no route: the dunning scheduler's `sms` channel is settled `skipped` with
+  `sms_messaging_disabled`, Twilio is never called, the SMS switch leaves the reminder rule dialog),
+  `outboundWebhooks` (`companies/*/webhooks`, `webhooks/events`, `webhooks/:uuid/*`; enqueue,
+  `attemptWebhookDelivery` and the `webhooks.deliveryRetry` job, so no request reaches a customer
+  URL; `/api/webhooks/<provider>` callbacks are untouched; the Developer settings tab is hidden),
+  `thirdPartyConnectors` (`integrations/ecommerce/*` Shopify and Stripe payouts, `integrations/google-sheets/*`,
+  the admin Sheets test and the Sheets delivery channel through `googleSheetsDeliveryAvailable`;
+  Xero, QuickBooks, Zoho, Foodics and Salla have no connect or sync route or job today, so there is
+  nothing more to refuse; `/integrations-hub` is hidden) and `socialLogin` (`auth/oauth/*`; the
+  providers endpoint 404s so the sign-in page shows no buttons; password sign-in is unaffected).
+  Recommended full pilot value: `DISABLED_FEATURES=aiAssistant,payroll,customerPortal,einvoiceTransmission,documentIntake,smsMessaging,outboundWebhooks,thirdPartyConnectors,socialLogin`.
   Any other plan-feature id also works: the routes the plan gate table names for it are refused for
   every method. WARNING: the refusal covers reads too, so ids whose routes core bookkeeping reads
   (`invoicePayment`, `monthEnd`, `recurringInvoices`, `purchaseOrders`, `expenseClaims`,

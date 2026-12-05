@@ -1,3 +1,4 @@
+import { computeInvoiceFormTotals } from "@/lib/invoice-totals";
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { T } from "@/components/layout/T";
@@ -445,12 +446,20 @@ export default function PurchaseOrders() {
   };
 
   const watchLines = form.watch("lines");
-  const subtotal = watchLines.reduce((sum, line) => sum + line.quantity * line.unitPrice, 0);
-  const vatAmount = watchLines.reduce(
-    (sum, line) => sum + line.quantity * line.unitPrice * line.vatRate,
-    0
+  const watchCurrency = form.watch("currency") || "AED";
+  // The server stores any rate above 0 as the 5% standard rate (poLineVat), so map the same way.
+  const {
+    subtotal,
+    vatAmount,
+    total,
+    lines: lineTotals,
+  } = computeInvoiceFormTotals(
+    watchLines.map((l) => ({
+      quantity: l.quantity,
+      unitPrice: l.unitPrice,
+      vatSupplyType: Number(l.vatRate) > 0 ? "standard_rated" : "zero_rated",
+    }))
   );
-  const total = subtotal + vatAmount;
 
   if (subLoading) {
     return (
@@ -484,7 +493,11 @@ export default function PurchaseOrders() {
       footerSummary={
         <span className="flex flex-wrap items-baseline gap-x-2" data-testid="editor-total">
           <span>{t["invoices.editor.total"]}</span>
-          <Money amount={total} currency="AED" className="text-h3 font-semibold text-foreground" />
+          <Money
+            amount={total}
+            currency={watchCurrency}
+            className="text-h3 font-semibold text-foreground"
+          />
         </span>
       }
       footer={
@@ -820,14 +833,7 @@ export default function PurchaseOrders() {
                     )}
                   />
                   <LineAmount label={t["forms.col.amount"]}>
-                    <Money
-                      amount={
-                        (watchLines[index]?.quantity || 0) *
-                        (watchLines[index]?.unitPrice || 0) *
-                        (1 + (watchLines[index]?.vatRate || 0))
-                      }
-                      currency="AED"
-                    />
+                    <Money amount={lineTotals[index]?.lineTotal ?? 0} currency={watchCurrency} />
                   </LineAmount>
                 </LineItem>
               ))}
@@ -836,16 +842,16 @@ export default function PurchaseOrders() {
               rows={[
                 {
                   label: <T k="pages.subtotal" />,
-                  value: <Money amount={subtotal} currency="AED" />,
+                  value: <Money amount={subtotal} currency={watchCurrency} />,
                 },
                 {
                   label: t["forms.col.vat"],
-                  value: <Money amount={vatAmount} currency="AED" />,
+                  value: <Money amount={vatAmount} currency={watchCurrency} />,
                 },
               ]}
               total={{
                 label: <T k="pages.total2" />,
-                value: <Money amount={total} currency="AED" />,
+                value: <Money amount={total} currency={watchCurrency} />,
               }}
             />
           </FormSection>

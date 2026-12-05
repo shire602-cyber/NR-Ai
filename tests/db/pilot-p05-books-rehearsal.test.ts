@@ -2,7 +2,7 @@
  * Pilot tracker row P05 ("Accountant signs off the books"): books rehearsal on the frozen pilot
  * revision. One synthetic UAE company (AED, VAT registered) runs a September 2026 bookkeeping
  * month entirely through the HTTP API of the real app, with the pilot deployment setting
- * DISABLED_FEATURES=aiAssistant,payroll,customerPortal,einvoiceTransmission,documentIntake.
+ * DISABLED_FEATURES set to RECOMMENDED_PILOT_DISABLED_FEATURES (all nine pilot groups).
  *
  * Every expected figure below is computed by hand in integer fils from the scenario inputs,
  * independently of the app (no call into server/reporting, the VAT engine or the ledger), then
@@ -17,11 +17,12 @@ import path from "node:path";
 import ExcelJS from "exceljs";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { RECOMMENDED_PILOT_DISABLED_FEATURES } from "../../shared/pilot-exclusions";
 import { accountByCode, ledgerTotals, postJournalEntry, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 
-const PILOT_DISABLED = "aiAssistant,payroll,customerPortal,einvoiceTransmission,documentIntake";
+const PILOT_DISABLED = RECOMMENDED_PILOT_DISABLED_FEATURES;
 const prevDisabled = process.env.DISABLED_FEATURES;
 process.env.DISABLED_FEATURES = PILOT_DISABLED;
 

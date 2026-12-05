@@ -9,7 +9,7 @@ import { z } from "zod";
 
 import { storage } from "../storage";
 import { errorCode, errorProperty } from "../errors";
-import { getEnv, isProduction } from "../config/env";
+import { getEnv, isDevCredentialExposureAllowed, isProduction } from "../config/env";
 import { notificationCopy } from "../../shared/server-copy";
 import {
   authMiddleware,
@@ -1188,7 +1188,7 @@ export function registerAuthRoutes(app: Express): void {
 
       log.info({ userId: user.id }, "Password reset requested");
 
-      if (env.NODE_ENV !== "production") {
+      if (isDevCredentialExposureAllowed()) {
         return res.json({ ...genericResponse, devResetUrl: resetUrl });
       }
 

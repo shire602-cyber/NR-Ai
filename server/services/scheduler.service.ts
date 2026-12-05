@@ -24,6 +24,7 @@ import { getRate } from "./fx/rates";
 import { fromFils, mulRate } from "../../shared/money";
 import { uaeToday } from "../../shared/uae-date";
 import { isCapabilityLive } from "../../shared/capabilities";
+import { isFeatureDisabled } from "../config/pilot-exclusions";
 import { generateInvoicePDF } from "./pdf-invoice.service";
 import { resolveEmailLanguage } from "./email-layout";
 import { buildReminderEmail, sendEmail, sendInvoiceEmail } from "./email.service";
@@ -167,6 +168,10 @@ async function sendDunningSms(
   text: string
 ): Promise<{ status: "sent" | "requires_external" | "failed"; error?: string }> {
   if (!to) return { status: "failed", error: "Customer has no phone number" };
+  // T-pilot: DISABLED_FEATURES=smsMessaging. Belt and braces: the caller skips before this too.
+  if (isFeatureDisabled("smsMessaging")) {
+    return { status: "failed", error: "sms_messaging_disabled" };
+  }
   if (!isCapabilityLive("sms")) return { status: "requires_external" };
   try {
     const sid = process.env.TWILIO_ACCOUNT_SID!;
@@ -380,6 +385,17 @@ async function dunOne(args: {
     if (!invoice) return;
     const link = await customerInvoiceLink(invoice);
     if (channel === "sms") {
+      // T-pilot: SMS is excluded from this deployment (DISABLED_FEATURES=smsMessaging): no
+      // provider call, the level is settled as skipped with the reason.
+      if (isFeatureDisabled("smsMessaging")) {
+        log.info(
+          { companyId: company.id, invoiceId: inv.id, level },
+          "Dunning SMS skipped: smsMessaging is disabled (DISABLED_FEATURES)"
+        );
+        await settleLog(logId, { status: "skipped", error: "sms_messaging_disabled" });
+        summary.skipped++;
+        return;
+      }
       const r = await sendDunningSms(
         contact.phone ?? null,
         `${company.name}: invoice ${invoice.number}, ${invoice.currency} ${fromFils(Number(inv.open_fils))} ${daysOverdue > 0 ? "overdue" : "due"}. ${link}`
