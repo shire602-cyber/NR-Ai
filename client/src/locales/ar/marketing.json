@@ -257,7 +257,7 @@
   "marketing.resetErrorBody": "يرجى المحاولة مرة أخرى أو طلب رابط جديد.",
   "marketing.resetDescription": "اختر كلمة مرور لا تقل عن 8 أحرف.",
   "marketing.resetRedirecting": "جارٍ نقلك إلى تسجيل الدخول…",
-  "marketing.resetHint": "استخدم 8 أحرف على الأقل.",
+  "marketing.resetHint": "8 أحرف أو أكثر مع أحرف كبيرة وصغيرة ورقم؛ تُرفض كلمات المرور الشائعة.",
   "marketing.resetSubmitting": "جارٍ إعادة التعيين…",
   "marketing.resetSubmit": "إعادة تعيين كلمة المرور",
   "marketing.resetNeedLink": "تحتاج إلى رابط جديد؟",

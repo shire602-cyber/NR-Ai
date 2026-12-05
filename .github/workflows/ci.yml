@@ -188,6 +188,7 @@ jobs:
       RL_API_MAX: "100000"
       RL_READ_MAX: "100000"
       RL_AUTH_MAX: "1000"
+      RL_SIGNUP_MAX: "100000"
 
     steps:
       - uses: actions/checkout@v4
@@ -376,6 +377,7 @@ jobs:
       RL_API_MAX: "100000"
       RL_READ_MAX: "100000"
       RL_AUTH_MAX: "1000"
+      RL_SIGNUP_MAX: "100000"
 
     steps:
       - uses: actions/checkout@v4
@@ -505,6 +507,7 @@ jobs:
       RL_API_MAX: "100000"
       RL_READ_MAX: "100000"
       RL_AUTH_MAX: "1000"
+      RL_SIGNUP_MAX: "100000"
 
     steps:
       - uses: actions/checkout@v4
@@ -594,6 +597,7 @@ jobs:
       RL_API_MAX: "100000"
       RL_READ_MAX: "100000"
       RL_AUTH_MAX: "1000"
+      RL_SIGNUP_MAX: "100000"
 
     steps:
       - uses: actions/checkout@v4
