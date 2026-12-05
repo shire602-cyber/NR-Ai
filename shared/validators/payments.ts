@@ -6,7 +6,10 @@
  */
 import { z } from "zod";
 import { zNonNegativeFils, zPositiveFils } from "./invoices";
-import { zDate, zText, zUuid } from "./primitives";
+import { zDate, zText, zTrn, zUuid } from "./primitives";
+
+const emptyToNull = <T extends z.ZodTypeAny>(schema: T) =>
+  z.union([schema, z.literal("").transform(() => null)]);
 
 const zPaymentRate = z.coerce.number().finite().positive().max(1_000_000).optional().nullable();
 
@@ -90,7 +93,7 @@ export const createCustomerDepositSchema = z
   .object({
     contactId: zUuid.optional().nullable(),
     customerName: zText(255).optional().nullable(),
-    customerTrn: zText(32).optional().nullable(),
+    customerTrn: emptyToNull(zTrn).optional().nullable(),
     date: zDate,
     amount: zPositiveFils,
     vatTreatment: z.enum(["standard", "zero_rated", "exempt", "out_of_scope"]).default("standard"),
