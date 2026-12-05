@@ -81,10 +81,13 @@ export function ContactForm({
   contact,
   onSubmit,
   onCancel,
+  pending = false,
 }: {
   contact?: ContactRow | null;
   onSubmit: (data: ReturnType<typeof contactBodyFromForm>) => void;
   onCancel: () => void;
+  /** True while the save request is in flight: Save is disabled and a second submit is ignored. */
+  pending?: boolean;
 }) {
   const { t, locale } = useTranslation();
   const { companyId } = useDefaultCompany();
@@ -164,6 +167,7 @@ export function ContactForm({
       className="space-y-6"
       onSubmit={(e) => {
         e.preventDefault();
+        if (pending) return;
         if (!gate.attempt()) return;
         onSubmit(contactBodyFromForm(f));
       }}
@@ -627,8 +631,17 @@ export function ContactForm({
         >
           <T k="pages.cancel" />
         </Button>
-        <Button type="submit" className="sm:min-w-32" data-testid="button-save-contact">
-          {contact ? t["forms.contact.update"] : t["forms.contact.create"]}
+        <Button
+          type="submit"
+          className="sm:min-w-32"
+          disabled={pending}
+          data-testid="button-save-contact"
+        >
+          {pending
+            ? t["forms.saving"]
+            : contact
+              ? t["forms.contact.update"]
+              : t["forms.contact.create"]}
         </Button>
       </FormActions>
     </form>
