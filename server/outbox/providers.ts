@@ -113,7 +113,9 @@ export function classifySmtpError(err: {
   if (
     code === 452 ||
     /\b(5\.4\.5|4\.5\.3)\b/.test(text) ||
-    /quota exceeded|rate limit/i.test(text)
+    /rate limit/i.test(text) ||
+    // "quota exceeded" on a 5xx can be the recipient's mailbox (552 5.2.2): that stays permanent.
+    ((code === undefined || code < 500) && /quota exceeded/i.test(text))
   ) {
     return { permanent: false, retryAfterMs: SMTP_QUOTA_RETRY_MS, kind: "quota" };
   }

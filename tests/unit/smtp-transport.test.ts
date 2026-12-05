@@ -113,6 +113,22 @@ describe("SMTP error classification through the real send path", () => {
     expect((await sendFailing(smtpError(421, "421 rate limit reached"))).kind).toBe("quota");
   });
 
+  it("the 5.4.5 limit text without the word quota, and a 550 5.7.1 rate limit, are retryable", async () => {
+    const limit = await sendFailing(smtpError(550, "550-5.4.5 Daily user sending limit exceeded"));
+    expect(limit).toMatchObject({ permanent: false, kind: "quota" });
+    const rate = await sendFailing(
+      smtpError(550, "550 5.7.1 Our system has detected that this message is rate limited")
+    );
+    expect(rate).toMatchObject({ permanent: false });
+    expect(rate.retryAfterMs).toBeGreaterThan(0);
+  });
+
+  it("a recipient mailbox quota (552 5.2.2) stays permanent", async () => {
+    const e = await sendFailing(smtpError(552, "552 5.2.2 The recipient's mailbox quota exceeded"));
+    expect(e.permanent).toBe(true);
+    expect(e.retryAfterMs).toBeUndefined();
+  });
+
   it("535 and 534 auth failures are retryable with a 15 minute wait", async () => {
     const e535 = await sendFailing(smtpError(535, "535-5.7.8 Username and Password not accepted"));
     expect(e535).toMatchObject({
@@ -126,7 +142,9 @@ describe("SMTP error classification through the real send path", () => {
     expect(e534).toMatchObject({ permanent: false, kind: "auth" });
     const eauth = await sendFailing(smtpError(undefined, "Invalid login", "EAUTH"));
     expect(eauth).toMatchObject({ permanent: false, kind: "auth" });
-    const e454 = await sendFailing(smtpError(454, "454 4.7.0 Too many login attempts 5.7.0"));
+    const e454 = await sendFailing(
+      smtpError(454, "454 4.7.0 Too many login attempts, please try again later", "EAUTH")
+    );
     expect(e454).toMatchObject({ permanent: false, kind: "auth" });
   });
 
@@ -185,6 +203,19 @@ describe("planDeliveryFailure", () => {
         now,
       }).nextAttemptAt.getTime() - now
     ).toBe(SMTP_AUTH_RETRY_MS);
+  });
+
+  it("the age bound is per category: reset 1h, portal login 10 min, others 24h", () => {
+    const base = { err: quota, previousAttempts: 0, maxAttempts: 6, createdAt: fresh, now };
+    expect(planDeliveryFailure({ ...base, category: "auth" }).dead).toBe(true);
+    expect(planDeliveryFailure({ ...base, category: "portal_login" }).dead).toBe(true);
+    const authErr = new EmailTransportError("a", false, SMTP_AUTH_RETRY_MS, "auth");
+    expect(planDeliveryFailure({ ...base, err: authErr, category: "portal_login" }).dead).toBe(
+      true
+    );
+    expect(planDeliveryFailure({ ...base, err: authErr, category: "auth" }).dead).toBe(false);
+    expect(planDeliveryFailure({ ...base, category: "security" }).dead).toBe(false);
+    expect(planDeliveryFailure({ ...base, category: "invoice" }).dead).toBe(false);
   });
 
   it("a quota row older than 24 hours goes dead", () => {
