@@ -225,7 +225,7 @@ export const debitNoteCreateSchema = z.object({
   vendor_name: zText(255, { min: 1 }).optional(),
   debit_note_number: zText(64).optional().nullable(),
   bill_id: zUuid.optional().nullable(),
-  note_date: zDate,
+  note_date: zDateIn({ maxDaysAhead: 1 }),
   currency: zCurrency.optional(),
   exchange_rate: zFxRate.optional().nullable(),
   reason: zText(500, { min: 1 }),
@@ -255,7 +255,7 @@ export type InboundVendorCreditInput = z.output<typeof inboundVendorCreditSchema
 export const applyCreditSchema = z.object({
   bill_id: zUuid,
   amount: zMoneyFils.refine((f) => f > 0, "Amount must be greater than zero"),
-  date: zDate.optional(),
+  date: zDateIn({ maxDaysAhead: 1 }).optional(),
 });
 export type ApplyCreditInput = z.output<typeof applyCreditSchema>;
 

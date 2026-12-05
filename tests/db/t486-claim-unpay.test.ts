@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { todayDubai } from "@shared/accounting-date";
+import { uaeToday } from "@shared/uae-date";
 import { accountByCode, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -299,11 +300,14 @@ describe("T-486 expense claim unpay", () => {
     expect(await entryDate(locked.body.reversal_entry_id)).toBe(todayDubai());
   });
 
-  it("a payment dated today can be unpaid", async () => {
+  it("a future-dated payment can be unpaid", async () => {
     const t = await h.createTenant();
     const claimId = await approvedClaim(t);
+    const tomorrow = new Date(Date.parse(`${uaeToday()}T00:00:00Z`) + 86_400_000)
+      .toISOString()
+      .slice(0, 10);
     const paid = await t.as.post(`/api/expense-claims/${claimId}/mark-paid`, {
-      payment_date: todayDubai(),
+      payment_date: tomorrow,
     });
     expect(paid.status, paid.text).toBe(200);
     const un = await t.as.post(`/api/expense-claims/${claimId}/unpay`, { reason: "future" });
