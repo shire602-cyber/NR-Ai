@@ -13,6 +13,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { npmInvocation } from "./npm-command.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const doc = readFileSync(join(root, "docs/security/dependency-exceptions.md"), "utf8");
@@ -22,7 +23,9 @@ const accepted = new Set(
 
 let raw;
 try {
-  raw = execFileSync("npm", ["audit", "--omit=dev", "--json"], {
+  const npm = npmInvocation(["audit", "--omit=dev", "--json"]);
+  raw = execFileSync(npm.command, npm.args, {
+    shell: npm.shell,
     cwd: root,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
