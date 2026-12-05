@@ -78,6 +78,7 @@
   "serverErrors.BANK_MATCH_AMOUNT_REQUIRED": "This bank line is in your base currency but the document is in a foreign currency. Record the payment on the invoice or bill with its exchange rate, then match this bank line to that payment.",
   "serverErrors.BANK_MATCH_AMOUNT_MISMATCH": "The document amount at the exchange rate does not equal the bank line amount. Check the amount and the exchange rate.",
   "serverErrors.BANK_MATCH_SPLIT_FOREIGN": "A split cannot include a foreign-currency document on a base-currency bank line. Record the payment on that document with its exchange rate, then match this bank line to that payment.",
+  "serverErrors.BANK_ACCOUNT_CURRENCY_LOCKED": "The currency of this bank account cannot be changed because it already has bank transactions or postings. Create a new bank account in the other currency instead.",
   "serverErrors.BANK_ACCOUNT_MISSING": "A bank account needed for this step is missing. Add it on the Banking page, then try again.",
   "serverErrors.BANK_ACCOUNT_NOT_FOUND": "The bank account could not be found.",
   "serverErrors.BANK_ACCOUNT_NOT_LINKED": "This bank account has no ledger account. Link one on the Banking page first.",

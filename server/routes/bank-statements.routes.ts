@@ -14,7 +14,7 @@ import { DomainError } from "../errors";
 import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { db } from "../db";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { getSuggestionsForTransaction } from "../services/auto-reconcile.service";
 import { createLogger } from "../config/logger";
 import { createAndEmitNotification } from "../services/socket.service";
@@ -78,6 +78,46 @@ import {
 } from "../../shared/schema";
 
 const log = createLogger("bank-statements");
+
+/**
+ * T-511: a bank account's currency is fixed once it has history. Imported lines, matches and
+ * foreign-currency payment posting (bankCurrencyOf) assume it never changes, so a different
+ * currency is refused when the account has statement lines or its GL account has a posted line.
+ * The GL link must still be a valid bank/cash account, and no other bank account on the same GL
+ * account may hold a different currency (bankCurrencyOf resolves one row per GL account).
+ */
+async function assertCurrencyChangeAllowed(
+  companyId: string,
+  existing: { id: string; glAccountId: string | null },
+  newCurrency: string
+): Promise<void> {
+  const locked = (reason: string) =>
+    new DomainError(
+      "BANK_ACCOUNT_CURRENCY_LOCKED",
+      409,
+      { reason },
+      "The currency of a bank account cannot change once it has transactions or postings"
+    );
+  const hasLines = await db.execute(
+    sql`SELECT 1 FROM bank_transactions
+         WHERE company_id = ${companyId} AND bank_statement_account_id = ${existing.id} LIMIT 1`
+  );
+  if (hasLines.rows.length) throw locked("bank_transactions");
+  if (!existing.glAccountId) return;
+  const posted = await db.execute(
+    sql`SELECT 1 FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+         WHERE je.company_id = ${companyId} AND jl.account_id = ${existing.glAccountId}
+           AND je.status = 'posted' LIMIT 1`
+  );
+  if (posted.rows.length) throw locked("posted_journal_lines");
+  await assertLinkableGlAccount(companyId, existing.glAccountId);
+  const clash = await db.execute(
+    sql`SELECT 1 FROM bank_accounts
+         WHERE company_id = ${companyId} AND gl_account_id = ${existing.glAccountId}
+           AND id <> ${existing.id} AND UPPER(currency) <> UPPER(${newCurrency}) LIMIT 1`
+  );
+  if (clash.rows.length) throw locked("gl_account_shared");
+}
 
 // ─── Statement parsing schemas (R06-23, parser from W1-E) ────────────────────
 
@@ -360,6 +400,12 @@ export function registerBankStatementRoutes(app: Express) {
       await assertAccess(req, companyId);
       const existing = await ownedBankAccount(companyId, accountId);
       const body = parsedBody<BankAccountUpdateBody>(req);
+      if (
+        body.currency !== undefined &&
+        body.currency.toUpperCase() !== (existing.currency ?? "").toUpperCase()
+      ) {
+        await assertCurrencyChangeAllowed(companyId, existing, body.currency);
+      }
       const patch = {
         ...(body.nameEn !== undefined && { nameEn: body.nameEn }),
         ...(body.bankName !== undefined && { bankName: body.bankName }),
