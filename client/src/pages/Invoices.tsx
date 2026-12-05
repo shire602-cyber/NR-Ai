@@ -78,6 +78,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { useToast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
 import { formatMessage, useTranslation, translateNow } from "@/lib/i18n";
+import { missingBuyerFields } from "@shared/tax-invoice-buyer-fields";
 import { useOpenInvoiceParam } from "@/hooks/use-open-invoice-param";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
@@ -1285,6 +1286,12 @@ export default function Invoices() {
     lines: watchLines,
     vatRegistered,
     einvoiceActive: einvoiceEnabled,
+    sellerHasAddress: company
+      ? !!(
+          (company as { businessAddress?: string | null }).businessAddress?.trim() ||
+          (company as { addressAr?: string | null }).addressAr?.trim()
+        )
+      : undefined,
   });
   const validateId = editorOpen && einvoiceEnabled ? editingInvoice?.id : undefined;
   const einvoiceValidation = useQuery<EInvoiceValidation>({
@@ -1896,6 +1903,35 @@ export default function Invoices() {
                       )}
                     />
                   </FormGrid>
+                  {(() => {
+                    const missing = missingBuyerFields({
+                      vatAmount,
+                      customerName: watchCustomerName,
+                      customerAddress: contacts.find((x) => x.id === form.watch("contactId"))
+                        ?.address,
+                      customerTrn: watchCustomerTrn,
+                    });
+                    if (missing.length === 0) return null;
+                    return (
+                      <div
+                        className="mt-3 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-subtle p-3 text-small text-warning-subtle-foreground"
+                        role="status"
+                        data-testid="tax-invoice-buyer-fields-warning"
+                      >
+                        <AlertTriangle
+                          aria-hidden
+                          className="mt-0.5 h-4 w-4 shrink-0 text-warning"
+                        />
+                        <p className="min-w-0 flex-1">
+                          {formatMessage(t["invoices.buyerFields.warning"], {
+                            fields: missing
+                              .map((f) => t[`invoices.buyerFields.${f}`])
+                              .join(locale === "ar" ? "، " : ", "),
+                          })}
+                        </p>
+                      </div>
+                    );
+                  })()}
                   {einvoiceEnabled &&
                     (() => {
                       const buyer = contacts.find((x) => x.id === form.watch("contactId"));

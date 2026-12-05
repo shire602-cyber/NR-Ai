@@ -201,6 +201,22 @@ describe("WQ1 pure rules", () => {
     expect(ok).toEqual([]);
   });
 
+  it("Checks: a missing seller address is one non-blocking warning (T-518)", () => {
+    const base = {
+      customerName: "Acme",
+      lines: [{ description: "Job", quantity: 1, unitPrice: 10, vatSupplyType: "standard_rated" }],
+      vatRegistered: true,
+      einvoiceActive: false,
+      placeOfSupplyEmirate: "dubai",
+    };
+    const none = invoiceFormChecks({ ...base, sellerHasAddress: false });
+    expect(none.map((c) => [c.id, c.severity])).toEqual([["seller-address", "warning"]]);
+    expect(none[0].href).toBe("/company-profile");
+    expect(none[0].messageKey).toBe("invoices.checks.sellerAddressMissing");
+    expect(blockingCount(none)).toBe(0);
+    expect(invoiceFormChecks({ ...base, sellerHasAddress: true })).toEqual([]);
+  });
+
   it("e-invoice validator findings block Finalise only while e-invoicing is active", () => {
     const issues = [
       { field: "company.trnVatNumber", message: "Seller TRN missing" },
