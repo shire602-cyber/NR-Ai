@@ -1,22 +1,22 @@
 {
   "tolerance": 0.1,
-  "updatedAt": "2026-12-02T09:29:06.351Z",
+  "updatedAt": "2026-12-05T16:09:37.995Z",
   "chunks": {
     "access.js": {
-      "bytes": 1214,
-      "gzipBytes": 389
+      "bytes": 1287,
+      "gzipBytes": 430
     },
     "account-name.js": {
       "bytes": 93,
       "gzipBytes": 98
     },
     "AccountLedger.js": {
-      "bytes": 17764,
-      "gzipBytes": 6158
+      "bytes": 19194,
+      "gzipBytes": 6633
     },
     "activeCompany.js": {
       "bytes": 739,
-      "gzipBytes": 426
+      "gzipBytes": 427
     },
     "ActiveCompanyProvider.js": {
       "bytes": 3218,
@@ -28,31 +28,35 @@
     },
     "activity-log-labels.js": {
       "bytes": 2744,
-      "gzipBytes": 1262
+      "gzipBytes": 1261
     },
     "ActivityLogAuditChain.js": {
       "bytes": 566,
-      "gzipBytes": 386
+      "gzipBytes": 387
+    },
+    "activityLogCap.js": {
+      "bytes": 986,
+      "gzipBytes": 540
     },
     "ActivityLogs.js": {
-      "bytes": 8448,
-      "gzipBytes": 3183
+      "bytes": 8487,
+      "gzipBytes": 3200
     },
     "Admin.js": {
-      "bytes": 29144,
-      "gzipBytes": 6997
+      "bytes": 29218,
+      "gzipBytes": 7010
     },
     "adminConsole.js": {
-      "bytes": 121000,
-      "gzipBytes": 28556
+      "bytes": 124706,
+      "gzipBytes": 29410
     },
     "AdminDocuments.js": {
-      "bytes": 17512,
-      "gzipBytes": 4869
+      "bytes": 17551,
+      "gzipBytes": 4881
     },
     "AdminPricing.js": {
-      "bytes": 11378,
-      "gzipBytes": 3275
+      "bytes": 11373,
+      "gzipBytes": 3274
     },
     "AgeingView.js": {
       "bytes": 6463,
@@ -67,8 +71,8 @@
       "gzipBytes": 3702
     },
     "AIHub.js": {
-      "bytes": 3593,
-      "gzipBytes": 1625
+      "bytes": 3627,
+      "gzipBytes": 1638
     },
     "alert-dialog.js": {
       "bytes": 2360,
@@ -84,27 +88,27 @@
     },
     "AnalyticsHub.js": {
       "bytes": 356,
-      "gzipBytes": 263
+      "gzipBytes": 261
     },
     "AnomalyDetection.js": {
-      "bytes": 8424,
-      "gzipBytes": 3168
+      "bytes": 8635,
+      "gzipBytes": 3250
     },
     "api-field-errors.js": {
       "bytes": 613,
-      "gzipBytes": 405
+      "gzipBytes": 407
     },
     "app-landing.js": {
       "bytes": 614,
-      "gzipBytes": 381
+      "gzipBytes": 382
     },
     "App.js": {
-      "bytes": 120685,
-      "gzipBytes": 34083
+      "bytes": 122751,
+      "gzipBytes": 34812
     },
     "Approvals.js": {
-      "bytes": 9612,
-      "gzipBytes": 2995
+      "bytes": 9607,
+      "gzipBytes": 2990
     },
     "arabic-400.css": {
       "bytes": 253,
@@ -131,52 +135,52 @@
       "gzipBytes": 91
     },
     "arabic-text.js": {
-      "bytes": 659,
-      "gzipBytes": 392
+      "bytes": 698,
+      "gzipBytes": 400
     },
     "Area.js": {
       "bytes": 11071,
       "gzipBytes": 4081
     },
     "AskNajmaButton.js": {
-      "bytes": 3924,
-      "gzipBytes": 1354
+      "bytes": 3922,
+      "gzipBytes": 1351
     },
     "AskPanel.js": {
-      "bytes": 9697,
-      "gzipBytes": 3677
+      "bytes": 9898,
+      "gzipBytes": 3787
     },
     "assistant.js": {
-      "bytes": 25697,
-      "gzipBytes": 6894
+      "bytes": 26631,
+      "gzipBytes": 7181
     },
     "auth.js": {
-      "bytes": 6171,
-      "gzipBytes": 2522
+      "bytes": 6269,
+      "gzipBytes": 2538
     },
     "AuthBlocks.js": {
       "bytes": 4232,
-      "gzipBytes": 1455
+      "gzipBytes": 1454
     },
     "AuthCallback.js": {
       "bytes": 1849,
-      "gzipBytes": 1011
+      "gzipBytes": 1008
     },
     "authSession.js": {
       "bytes": 1081,
-      "gzipBytes": 570
+      "gzipBytes": 568
     },
     "AutomationPanel.js": {
       "bytes": 49814,
       "gzipBytes": 6222
     },
     "AutomationsPanel.js": {
-      "bytes": 7415,
-      "gzipBytes": 2253
+      "bytes": 7557,
+      "gzipBytes": 2289
     },
     "BackupRestore.js": {
-      "bytes": 20830,
-      "gzipBytes": 6640
+      "bytes": 20947,
+      "gzipBytes": 6703
     },
     "badge.js": {
       "bytes": 4595,
@@ -187,28 +191,28 @@
       "gzipBytes": 2657
     },
     "BalanceSheetTab.js": {
-      "bytes": 4398,
-      "gzipBytes": 1288
+      "bytes": 4433,
+      "gzipBytes": 1306
     },
     "BalancesTab.js": {
-      "bytes": 32963,
-      "gzipBytes": 4033
+      "bytes": 32911,
+      "gzipBytes": 4066
     },
     "bank-statement-routes.js": {
       "bytes": 162,
       "gzipBytes": 144
     },
     "BankAccounts.js": {
-      "bytes": 15933,
-      "gzipBytes": 4695
+      "bytes": 16239,
+      "gzipBytes": 4808
     },
     "banking.js": {
-      "bytes": 25185,
-      "gzipBytes": 6381
+      "bytes": 27661,
+      "gzipBytes": 7884
     },
     "BankReconciliation.js": {
-      "bytes": 77813,
-      "gzipBytes": 16932
+      "bytes": 80468,
+      "gzipBytes": 19964
     },
     "bankStatement.js": {
       "bytes": 2917,
@@ -216,15 +220,15 @@
     },
     "BankVisual.js": {
       "bytes": 1222,
-      "gzipBytes": 493
+      "gzipBytes": 489
     },
     "BarChart.js": {
       "bytes": 313,
       "gzipBytes": 224
     },
     "BillPay.js": {
-      "bytes": 58330,
-      "gzipBytes": 16343
+      "bytes": 62540,
+      "gzipBytes": 17560
     },
     "BooksStatusStrip.js": {
       "bytes": 2434,
@@ -239,8 +243,8 @@
       "gzipBytes": 784
     },
     "Budgets.js": {
-      "bytes": 33195,
-      "gzipBytes": 9687
+      "bytes": 33211,
+      "gzipBytes": 9680
     },
     "BudgetVarianceResults.js": {
       "bytes": 4505,
@@ -248,11 +252,11 @@
     },
     "BudgetView.js": {
       "bytes": 6505,
-      "gzipBytes": 2489
+      "gzipBytes": 2487
     },
     "BulkOperations.js": {
-      "bytes": 26639,
-      "gzipBytes": 6533
+      "bytes": 26596,
+      "gzipBytes": 6493
     },
     "button.js": {
       "bytes": 3430,
@@ -260,7 +264,7 @@
     },
     "calendar.js": {
       "bytes": 2484,
-      "gzipBytes": 1058
+      "gzipBytes": 1057
     },
     "card.js": {
       "bytes": 1444,
@@ -268,27 +272,27 @@
     },
     "cash-balance.js": {
       "bytes": 1932,
-      "gzipBytes": 934
+      "gzipBytes": 935
     },
     "CashFlowForecast.js": {
-      "bytes": 20086,
-      "gzipBytes": 6080
+      "bytes": 20125,
+      "gzipBytes": 6092
     },
     "CashFlowView.js": {
       "bytes": 30502,
-      "gzipBytes": 8821
+      "gzipBytes": 8825
     },
     "CashSale.js": {
       "bytes": 11284,
-      "gzipBytes": 3684
+      "gzipBytes": 3683
     },
     "catalog-firm-ar.js": {
-      "bytes": 45321,
-      "gzipBytes": 12911
+      "bytes": 47855,
+      "gzipBytes": 13528
     },
     "catalog-firm-en.js": {
-      "bytes": 32799,
-      "gzipBytes": 10465
+      "bytes": 34667,
+      "gzipBytes": 10997
     },
     "ChangePasswordCard.js": {
       "bytes": 3257,
@@ -296,67 +300,67 @@
     },
     "chart-theme.js": {
       "bytes": 3386,
-      "gzipBytes": 1522
+      "gzipBytes": 1521
     },
     "ChartOfAccounts.js": {
-      "bytes": 21522,
-      "gzipBytes": 7513
+      "bytes": 21517,
+      "gzipBytes": 7505
     },
     "chartStyle.js": {
       "bytes": 231,
-      "gzipBytes": 181
+      "gzipBytes": 182
     },
     "checkbox.js": {
       "bytes": 1682,
       "gzipBytes": 712
     },
     "ClientImport.js": {
-      "bytes": 11608,
-      "gzipBytes": 3124
+      "bytes": 11603,
+      "gzipBytes": 3123
     },
     "ClientPortfolio.js": {
-      "bytes": 27479,
-      "gzipBytes": 7545
+      "bytes": 27518,
+      "gzipBytes": 7556
     },
     "ClientProfile.js": {
-      "bytes": 19442,
-      "gzipBytes": 5196
+      "bytes": 19481,
+      "gzipBytes": 5212
     },
     "CloseTab.js": {
-      "bytes": 16782,
-      "gzipBytes": 3090
+      "bytes": 17168,
+      "gzipBytes": 3209
     },
     "command.js": {
       "bytes": 15035,
-      "gzipBytes": 5778
+      "gzipBytes": 5777
     },
     "CommandPalette.js": {
-      "bytes": 31105,
-      "gzipBytes": 8713
+      "bytes": 31230,
+      "gzipBytes": 8783
     },
     "commercial.js": {
       "bytes": 162,
       "gzipBytes": 194
     },
     "common.js": {
-      "bytes": 5827,
-      "gzipBytes": 2173
+      "bytes": 6173,
+      "gzipBytes": 2284
     },
     "company-logo.js": {
       "bytes": 759,
-      "gzipBytes": 506
+      "gzipBytes": 507
     },
     "CompanyGroups.js": {
-      "bytes": 13116,
-      "gzipBytes": 3510
+      "bytes": 13155,
+      "gzipBytes": 3529
     },
     "companyRole.js": {
       "bytes": 217,
       "gzipBytes": 174
     },
     "CompanySettings.js": {
-      "bytes": 23851,
-      "gzipBytes": 6175
+      "bytes": 24057,
+      "gzipBytes": 6247
     },
     "ComparePage.css": {
       "bytes": 2094,
@@ -364,43 +368,47 @@
     },
     "ComparePage.js": {
       "bytes": 4297,
-      "gzipBytes": 1392
+      "gzipBytes": 1388
     },
     "ComparisonsPanel.js": {
-      "bytes": 8624,
-      "gzipBytes": 2137
+      "bytes": 8619,
+      "gzipBytes": 2139
     },
     "ComparisonView.js": {
       "bytes": 6154,
       "gzipBytes": 2274
     },
     "compliance.js": {
-      "bytes": 41351,
-      "gzipBytes": 10442
+      "bytes": 42150,
+      "gzipBytes": 10628
     },
     "complianceCalendar.js": {
       "bytes": 2859,
       "gzipBytes": 1044
     },
     "ComplianceCalendar.js": {
-      "bytes": 13137,
-      "gzipBytes": 4531
+      "bytes": 13417,
+      "gzipBytes": 4652
     },
     "components.js": {
-      "bytes": 187804,
-      "gzipBytes": 42407
+      "bytes": 196587,
+      "gzipBytes": 44371
+    },
+    "ConfirmDialog.js": {
+      "bytes": 1179,
+      "gzipBytes": 618
     },
     "consolidation.js": {
       "bytes": 10603,
       "gzipBytes": 3160
     },
     "Consolidation.js": {
-      "bytes": 10491,
-      "gzipBytes": 3357
+      "bytes": 10486,
+      "gzipBytes": 3355
     },
     "content.js": {
       "bytes": 8472,
-      "gzipBytes": 3278
+      "gzipBytes": 3276
     },
     "context.js": {
       "bytes": 298,
@@ -416,23 +424,23 @@
     },
     "CookiePolicy.js": {
       "bytes": 3131,
-      "gzipBytes": 1367
+      "gzipBytes": 1366
     },
     "corporateTax.js": {
-      "bytes": 18187,
-      "gzipBytes": 5776
+      "bytes": 19108,
+      "gzipBytes": 6058
     },
     "CorporateTax.js": {
-      "bytes": 51335,
-      "gzipBytes": 11341
+      "bytes": 51987,
+      "gzipBytes": 11590
     },
     "corporateTaxScreen.js": {
       "bytes": 2963,
       "gzipBytes": 1148
     },
     "CorporateTaxTab.js": {
-      "bytes": 4422,
-      "gzipBytes": 1228
+      "bytes": 4550,
+      "gzipBytes": 1274
     },
     "cost-center-view.js": {
       "bytes": 777,
@@ -440,27 +448,39 @@
     },
     "CostCenterFormDialog.js": {
       "bytes": 5143,
-      "gzipBytes": 1725
+      "gzipBytes": 1727
     },
     "costCenters.js": {
       "bytes": 5995,
       "gzipBytes": 2043
     },
     "CostCenters.js": {
-      "bytes": 17573,
-      "gzipBytes": 5259
+      "bytes": 17997,
+      "gzipBytes": 5409
     },
     "CreditNotes.js": {
-      "bytes": 17262,
-      "gzipBytes": 5149
+      "bytes": 17763,
+      "gzipBytes": 5369
+    },
+    "csv.js": {
+      "bytes": 352,
+      "gzipBytes": 276
+    },
+    "ct-non-aed.js": {
+      "bytes": 268,
+      "gzipBytes": 229
+    },
+    "CtNonAedNotice.js": {
+      "bytes": 343,
+      "gzipBytes": 254
     },
     "CustomerContacts.js": {
-      "bytes": 65652,
-      "gzipBytes": 17036
+      "bytes": 65737,
+      "gzipBytes": 17067
     },
     "CustomerDepositsDialog.js": {
       "bytes": 8123,
-      "gzipBytes": 2539
+      "gzipBytes": 2540
     },
     "customerLink.js": {
       "bytes": 6078,
@@ -471,16 +491,16 @@
       "gzipBytes": 5948
     },
     "dashboard.js": {
-      "bytes": 31915,
-      "gzipBytes": 9698
+      "bytes": 32686,
+      "gzipBytes": 9917
     },
     "Dashboard.js": {
-      "bytes": 85795,
-      "gzipBytes": 23790
+      "bytes": 86130,
+      "gzipBytes": 23984
     },
     "data-table.js": {
       "bytes": 1057,
-      "gzipBytes": 556
+      "gzipBytes": 561
     },
     "dataBasisHint.js": {
       "bytes": 149,
@@ -492,11 +512,11 @@
     },
     "date-picker.js": {
       "bytes": 1673,
-      "gzipBytes": 928
+      "gzipBytes": 929
     },
     "DateRangeFilter.js": {
       "bytes": 3513,
-      "gzipBytes": 1329
+      "gzipBytes": 1330
     },
     "DateText.js": {
       "bytes": 202,
@@ -508,11 +528,11 @@
     },
     "DebitNoteEditor.js": {
       "bytes": 10329,
-      "gzipBytes": 3477
+      "gzipBytes": 3479
     },
     "DebitNotes.js": {
-      "bytes": 10979,
-      "gzipBytes": 3765
+      "bytes": 11054,
+      "gzipBytes": 3784
     },
     "decimal.js": {
       "bytes": 32018,
@@ -520,11 +540,15 @@
     },
     "DeferredInstallPrompt.js": {
       "bytes": 1198,
-      "gzipBytes": 621
+      "gzipBytes": 618
+    },
+    "deliveryCopy.js": {
+      "bytes": 521,
+      "gzipBytes": 284
     },
     "DeliveryPanel.js": {
-      "bytes": 66970,
-      "gzipBytes": 11774
+      "bytes": 67069,
+      "gzipBytes": 11834
     },
     "deliveryTitleRegistry.js": {
       "bytes": 631,
@@ -532,11 +556,11 @@
     },
     "DemoWorkspace.js": {
       "bytes": 12110,
-      "gzipBytes": 3317
+      "gzipBytes": 3319
     },
     "DeveloperSettings.js": {
-      "bytes": 21046,
-      "gzipBytes": 5107
+      "bytes": 21583,
+      "gzipBytes": 5243
     },
     "dialogChunk.js": {
       "bytes": 176,
@@ -548,35 +572,35 @@
     },
     "document-search.js": {
       "bytes": 1031,
-      "gzipBytes": 611
+      "gzipBytes": 614
     },
     "DocumentChasing.js": {
-      "bytes": 20518,
-      "gzipBytes": 5114
+      "bytes": 21820,
+      "gzipBytes": 5404
     },
     "documentsEvidence.js": {
-      "bytes": 33319,
-      "gzipBytes": 9915
+      "bytes": 33322,
+      "gzipBytes": 9921
     },
     "DocumentUploadDialog.js": {
       "bytes": 3876,
-      "gzipBytes": 1510
+      "gzipBytes": 1503
     },
     "DocumentVault.js": {
-      "bytes": 15945,
-      "gzipBytes": 5678
+      "bytes": 16270,
+      "gzipBytes": 5779
     },
     "DocumentVersions.js": {
-      "bytes": 8672,
-      "gzipBytes": 2958
+      "bytes": 8667,
+      "gzipBytes": 2954
     },
     "dropdown-menu.js": {
       "bytes": 4576,
       "gzipBytes": 1288
     },
     "editor-shell.js": {
-      "bytes": 2509,
-      "gzipBytes": 1132
+      "bytes": 2504,
+      "gzipBytes": 1124
     },
     "EditorialContent.js": {
       "bytes": 29125,
@@ -584,7 +608,7 @@
     },
     "einvoice-identity.js": {
       "bytes": 2027,
-      "gzipBytes": 920
+      "gzipBytes": 918
     },
     "einvoice-meta.js": {
       "bytes": 8761,
@@ -600,87 +624,91 @@
     },
     "EInvoiceHistory.js": {
       "bytes": 2456,
-      "gzipBytes": 1138
+      "gzipBytes": 1136
     },
     "EInvoiceListCell.js": {
-      "bytes": 6837,
-      "gzipBytes": 2651
+      "bytes": 6898,
+      "gzipBytes": 2680
     },
     "EInvoiceReadinessCard.js": {
       "bytes": 5231,
-      "gzipBytes": 1832
+      "gzipBytes": 1834
     },
     "EInvoiceStatus.js": {
-      "bytes": 23983,
-      "gzipBytes": 5982
+      "bytes": 24009,
+      "gzipBytes": 6832
     },
     "EInvoiceTrackingNotice.js": {
       "bytes": 2712,
-      "gzipBytes": 1241
+      "gzipBytes": 1243
+    },
+    "einvoiceVoid.js": {
+      "bytes": 354,
+      "gzipBytes": 228
     },
     "einvoicing.js": {
-      "bytes": 86637,
-      "gzipBytes": 21056
+      "bytes": 92742,
+      "gzipBytes": 22498
     },
     "EInvoicingApprove.js": {
       "bytes": 6610,
-      "gzipBytes": 2218
+      "gzipBytes": 2219
     },
     "EinvoicingHub.js": {
       "bytes": 6140,
-      "gzipBytes": 1722
+      "gzipBytes": 1718
     },
     "EInvoicingSettings.js": {
-      "bytes": 48543,
-      "gzipBytes": 12348
+      "bytes": 49591,
+      "gzipBytes": 12635
     },
     "EmailIntake.js": {
-      "bytes": 13408,
-      "gzipBytes": 3959
+      "bytes": 13447,
+      "gzipBytes": 3977
     },
     "EmailIntakeCompletenessTab.js": {
       "bytes": 5017,
-      "gzipBytes": 1837
+      "gzipBytes": 1836
     },
     "EmaraTaxSteps.js": {
       "bytes": 1430,
-      "gzipBytes": 704
+      "gzipBytes": 703
     },
     "empty-state.js": {
       "bytes": 4110,
-      "gzipBytes": 1475
+      "gzipBytes": 1476
     },
     "error-heading.js": {
       "bytes": 602,
       "gzipBytes": 367
     },
     "ErrorBoundary.js": {
-      "bytes": 5770,
-      "gzipBytes": 2272
+      "bytes": 5817,
+      "gzipBytes": 2290
     },
     "EvidenceCenter.js": {
-      "bytes": 30605,
-      "gzipBytes": 7055
+      "bytes": 30652,
+      "gzipBytes": 7068
     },
     "evidenceLinks.js": {
       "bytes": 205,
       "gzipBytes": 182
     },
     "exchangeRates.js": {
-      "bytes": 18711,
-      "gzipBytes": 5325
+      "bytes": 18810,
+      "gzipBytes": 5355
     },
     "ExchangeRates.js": {
-      "bytes": 27250,
-      "gzipBytes": 6956
+      "bytes": 27245,
+      "gzipBytes": 6962
     },
     "ExpenseClaims.js": {
-      "bytes": 34219,
-      "gzipBytes": 8873
+      "bytes": 34258,
+      "gzipBytes": 8884
     },
     "ExpensesTab.js": {
-      "bytes": 14667,
-      "gzipBytes": 2392
+      "bytes": 14868,
+      "gzipBytes": 2455
     },
     "export-ar-pack.js": {
       "bytes": 4738,
@@ -691,60 +719,60 @@
       "gzipBytes": 6245
     },
     "export.js": {
-      "bytes": 51768,
-      "gzipBytes": 12852
+      "bytes": 51987,
+      "gzipBytes": 12948
     },
     "Feedback.js": {
-      "bytes": 4982,
-      "gzipBytes": 1907
+      "bytes": 4975,
+      "gzipBytes": 1903
     },
     "file-drop.js": {
       "bytes": 2715,
-      "gzipBytes": 1319
+      "gzipBytes": 1318
     },
     "financeViews.js": {
       "bytes": 23070,
       "gzipBytes": 7670
     },
     "FinancialStatements.js": {
-      "bytes": 25949,
-      "gzipBytes": 5316
+      "bytes": 25944,
+      "gzipBytes": 5309
     },
     "FirmAnalytics.js": {
-      "bytes": 4449,
-      "gzipBytes": 1484
+      "bytes": 4444,
+      "gzipBytes": 1475
     },
     "FirmCommandCenter.js": {
-      "bytes": 120146,
-      "gzipBytes": 25963
+      "bytes": 120379,
+      "gzipBytes": 26046
     },
     "FirmComms.js": {
-      "bytes": 19883,
-      "gzipBytes": 5046
+      "bytes": 20422,
+      "gzipBytes": 5208
     },
     "FirmHealth.js": {
-      "bytes": 10472,
-      "gzipBytes": 2592
+      "bytes": 10511,
+      "gzipBytes": 2608
     },
     "FirmRelationship.js": {
-      "bytes": 13788,
-      "gzipBytes": 3755
+      "bytes": 13783,
+      "gzipBytes": 3748
     },
     "fiscal-year.js": {
       "bytes": 653,
       "gzipBytes": 376
     },
     "FixedAssets.js": {
-      "bytes": 32552,
-      "gzipBytes": 8495
+      "bytes": 32591,
+      "gzipBytes": 8507
     },
     "ForgotPassword.js": {
-      "bytes": 3357,
-      "gzipBytes": 1491
+      "bytes": 3370,
+      "gzipBytes": 1522
     },
     "form-layout.js": {
       "bytes": 7891,
-      "gzipBytes": 3043
+      "gzipBytes": 3046
     },
     "format-bidi.js": {
       "bytes": 89,
@@ -760,31 +788,27 @@
     },
     "format.js": {
       "bytes": 1133,
-      "gzipBytes": 532
+      "gzipBytes": 531
     },
     "forms.js": {
-      "bytes": 88275,
-      "gzipBytes": 23314
+      "bytes": 89122,
+      "gzipBytes": 23535
     },
     "generateCategoricalChart.js": {
       "bytes": 380474,
       "gzipBytes": 102941
-    },
-    "groupConsolidationQueries.js": {
-      "bytes": 951,
-      "gzipBytes": 526
     },
     "GrowthDashboard.js": {
       "bytes": 4911,
       "gzipBytes": 1693
     },
     "GrowthProspects.js": {
-      "bytes": 8559,
-      "gzipBytes": 2831
+      "bytes": 8598,
+      "gzipBytes": 2845
     },
     "HelpCenter.js": {
       "bytes": 3238,
-      "gzipBytes": 1172
+      "gzipBytes": 1173
     },
     "HeroStage.css": {
       "bytes": 4129,
@@ -792,19 +816,19 @@
     },
     "HeroStage.js": {
       "bytes": 9113,
-      "gzipBytes": 3236
+      "gzipBytes": 3235
     },
     "History.js": {
-      "bytes": 7987,
-      "gzipBytes": 2933
+      "bytes": 8026,
+      "gzipBytes": 2950
     },
     "HomePanel.js": {
       "bytes": 10956,
-      "gzipBytes": 2384
+      "gzipBytes": 2386
     },
     "hr.js": {
-      "bytes": 30403,
-      "gzipBytes": 9532
+      "bytes": 31063,
+      "gzipBytes": 9703
     },
     "html2canvas.js": {
       "bytes": 201065,
@@ -812,27 +836,27 @@
     },
     "identity-errors.js": {
       "bytes": 5734,
-      "gzipBytes": 1633
+      "gzipBytes": 1629
     },
     "importWizard.js": {
       "bytes": 25340,
       "gzipBytes": 7126
     },
     "ImportWizard.js": {
-      "bytes": 14089,
-      "gzipBytes": 5001
+      "bytes": 14258,
+      "gzipBytes": 5072
     },
     "index.css": {
-      "bytes": 237244,
-      "gzipBytes": 70923
+      "bytes": 237454,
+      "gzipBytes": 70941
     },
     "index.es.js": {
       "bytes": 152435,
       "gzipBytes": 49899
     },
     "index.js": {
-      "bytes": 65855,
-      "gzipBytes": 22370
+      "bytes": 66155,
+      "gzipBytes": 22506
     },
     "input.js": {
       "bytes": 1183,
@@ -840,23 +864,23 @@
     },
     "InsightsPanel.js": {
       "bytes": 3940,
-      "gzipBytes": 1642
+      "gzipBytes": 1643
     },
     "integrations.js": {
       "bytes": 2714,
       "gzipBytes": 1205
     },
     "IntegrationsHub.js": {
-      "bytes": 11336,
-      "gzipBytes": 3363
+      "bytes": 11331,
+      "gzipBytes": 3360
     },
     "Inventory.js": {
-      "bytes": 39091,
-      "gzipBytes": 9853
+      "bytes": 39086,
+      "gzipBytes": 9842
     },
     "InviteClientDialog.js": {
       "bytes": 3418,
-      "gzipBytes": 1139
+      "gzipBytes": 1138
     },
     "invoice-defaults.js": {
       "bytes": 530,
@@ -864,7 +888,7 @@
     },
     "invoice-documents.js": {
       "bytes": 945,
-      "gzipBytes": 543
+      "gzipBytes": 545
     },
     "invoice-overdue.js": {
       "bytes": 230,
@@ -876,15 +900,15 @@
     },
     "InvoiceActivityLog.js": {
       "bytes": 1548,
-      "gzipBytes": 717
+      "gzipBytes": 713
     },
     "InvoiceAttachments.js": {
       "bytes": 3479,
-      "gzipBytes": 1286
+      "gzipBytes": 1284
     },
     "InvoiceChecksPanel.js": {
       "bytes": 2136,
-      "gzipBytes": 889
+      "gzipBytes": 890
     },
     "invoiceDesign.js": {
       "bytes": 9372,
@@ -892,19 +916,19 @@
     },
     "InvoicePreview.js": {
       "bytes": 8258,
-      "gzipBytes": 2465
+      "gzipBytes": 2464
     },
     "invoices.js": {
-      "bytes": 83326,
-      "gzipBytes": 21201
+      "bytes": 86323,
+      "gzipBytes": 21975
     },
     "Invoices.js": {
-      "bytes": 87657,
-      "gzipBytes": 23254
+      "bytes": 89027,
+      "gzipBytes": 23638
     },
     "InvoiceTemplates.js": {
-      "bytes": 13536,
-      "gzipBytes": 4226
+      "bytes": 13846,
+      "gzipBytes": 4327
     },
     "InvoiceTermsFields.js": {
       "bytes": 3141,
@@ -912,23 +936,23 @@
     },
     "InvoiceVisual.js": {
       "bytes": 1778,
-      "gzipBytes": 611
+      "gzipBytes": 605
     },
     "journal-memo.js": {
       "bytes": 24686,
       "gzipBytes": 6030
     },
     "journal.js": {
-      "bytes": 79089,
-      "gzipBytes": 16037
+      "bytes": 79371,
+      "gzipBytes": 16135
     },
     "Journal.js": {
-      "bytes": 33636,
-      "gzipBytes": 9273
+      "bytes": 33675,
+      "gzipBytes": 9287
     },
     "JournalEntryDetail.js": {
-      "bytes": 13411,
-      "gzipBytes": 3788
+      "bytes": 13848,
+      "gzipBytes": 3977
     },
     "journalPage.js": {
       "bytes": 220,
@@ -939,60 +963,64 @@
       "gzipBytes": 478
     },
     "launchProof.js": {
-      "bytes": 15519,
-      "gzipBytes": 4894
+      "bytes": 15516,
+      "gzipBytes": 4892
     },
     "lazyWithReload.js": {
       "bytes": 1132,
       "gzipBytes": 637
     },
     "LeadPipeline.js": {
-      "bytes": 13524,
-      "gzipBytes": 3784
+      "bytes": 13519,
+      "gzipBytes": 3778
     },
     "LeaveWithoutSavingDialog.js": {
       "bytes": 874,
       "gzipBytes": 457
     },
+    "LedgerCapNotice.js": {
+      "bytes": 681,
+      "gzipBytes": 396
+    },
     "LedgerTab.js": {
-      "bytes": 11350,
-      "gzipBytes": 2616
+      "bytes": 10873,
+      "gzipBytes": 2468
     },
     "legalAr.js": {
-      "bytes": 21373,
-      "gzipBytes": 6070
+      "bytes": 21371,
+      "gzipBytes": 6069
     },
     "LinkLanguageSwitch.js": {
       "bytes": 659,
-      "gzipBytes": 454
+      "gzipBytes": 455
     },
     "LinkProviders.js": {
       "bytes": 304,
-      "gzipBytes": 210
+      "gzipBytes": 213
     },
     "list-query-table.js": {
       "bytes": 968,
       "gzipBytes": 592
     },
     "load-error-state.js": {
-      "bytes": 4750,
-      "gzipBytes": 1888
+      "bytes": 2918,
+      "gzipBytes": 1293
     },
     "loading-skeletons.js": {
       "bytes": 1909,
       "gzipBytes": 713
     },
     "Login.js": {
-      "bytes": 12377,
-      "gzipBytes": 4207
+      "bytes": 12620,
+      "gzipBytes": 4279
     },
     "marketing.js": {
-      "bytes": 142194,
-      "gzipBytes": 36155
+      "bytes": 143753,
+      "gzipBytes": 36499
     },
     "marketingHome.js": {
-      "bytes": 85311,
-      "gzipBytes": 22360
+      "bytes": 86001,
+      "gzipBytes": 22396
     },
     "MarketingLayout.css": {
       "bytes": 33327,
@@ -1020,7 +1048,7 @@
     },
     "MigrationGuides.js": {
       "bytes": 3884,
-      "gzipBytes": 1240
+      "gzipBytes": 1242
     },
     "mobile.css": {
       "bytes": 16368,
@@ -1028,11 +1056,11 @@
     },
     "mobile.js": {
       "bytes": 791,
-      "gzipBytes": 486
+      "gzipBytes": 485
     },
     "model.js": {
-      "bytes": 8805,
-      "gzipBytes": 3857
+      "bytes": 9046,
+      "gzipBytes": 4000
     },
     "money.js": {
       "bytes": 3597,
@@ -1047,12 +1075,12 @@
       "gzipBytes": 2725
     },
     "MonthEndClose.js": {
-      "bytes": 25943,
-      "gzipBytes": 7064
+      "bytes": 26203,
+      "gzipBytes": 7169
     },
     "MonthlyPlans.js": {
       "bytes": 826,
-      "gzipBytes": 483
+      "gzipBytes": 480
     },
     "motion.js": {
       "bytes": 1857,
@@ -1060,107 +1088,119 @@
     },
     "NewVendorDialog.js": {
       "bytes": 3496,
-      "gzipBytes": 1682
+      "gzipBytes": 1684
     },
     "not-found.js": {
       "bytes": 1335,
-      "gzipBytes": 652
+      "gzipBytes": 651
     },
     "notification-display.js": {
       "bytes": 1913,
-      "gzipBytes": 1046
+      "gzipBytes": 1043
     },
     "NotificationPreferences.js": {
-      "bytes": 11900,
-      "gzipBytes": 3109
+      "bytes": 11895,
+      "gzipBytes": 3106
     },
     "Notifications.js": {
-      "bytes": 9902,
-      "gzipBytes": 3262
+      "bytes": 9941,
+      "gzipBytes": 3279
     },
     "Numbering.js": {
-      "bytes": 7068,
-      "gzipBytes": 2549
+      "bytes": 7063,
+      "gzipBytes": 2547
     },
     "OAuthButtons.js": {
       "bytes": 2212,
-      "gzipBytes": 1160
+      "gzipBytes": 1159
     },
     "onboarding.js": {
-      "bytes": 35993,
-      "gzipBytes": 10591
+      "bytes": 35977,
+      "gzipBytes": 10585
     },
     "Onboarding.js": {
       "bytes": 23675,
-      "gzipBytes": 7021
+      "gzipBytes": 7018
     },
     "onDemandDialog.js": {
       "bytes": 821,
-      "gzipBytes": 469
+      "gzipBytes": 470
+    },
+    "page-header.js": {
+      "bytes": 2363,
+      "gzipBytes": 1086
     },
     "pageLabels.js": {
-      "bytes": 138718,
-      "gzipBytes": 37969
+      "bytes": 139415,
+      "gzipBytes": 38182
     },
     "pages.js": {
-      "bytes": 137495,
-      "gzipBytes": 38756
+      "bytes": 138023,
+      "gzipBytes": 38907
     },
     "PageSkeleton.js": {
       "bytes": 3316,
       "gzipBytes": 704
     },
     "PartyStatements.js": {
-      "bytes": 8452,
-      "gzipBytes": 2616
+      "bytes": 8491,
+      "gzipBytes": 2633
+    },
+    "password-rules.js": {
+      "bytes": 249,
+      "gzipBytes": 176
+    },
+    "password-schema.js": {
+      "bytes": 483,
+      "gzipBytes": 289
     },
     "paused-read-notice.js": {
       "bytes": 316,
-      "gzipBytes": 243
+      "gzipBytes": 242
     },
     "payment-accounts.js": {
       "bytes": 826,
       "gzipBytes": 428
     },
     "PaymentChasing.js": {
-      "bytes": 45743,
-      "gzipBytes": 11976
+      "bytes": 46359,
+      "gzipBytes": 12204
     },
     "Payroll.js": {
-      "bytes": 55060,
-      "gzipBytes": 12213
+      "bytes": 56890,
+      "gzipBytes": 12501
     },
     "PayrollTab.js": {
       "bytes": 7680,
-      "gzipBytes": 1663
+      "gzipBytes": 1665
     },
     "PayrollVisual.js": {
       "bytes": 1699,
-      "gzipBytes": 581
+      "gzipBytes": 578
     },
     "PermissionsMatrixDialog.js": {
       "bytes": 2814,
-      "gzipBytes": 1286
+      "gzipBytes": 1283
     },
     "phase.css": {
       "bytes": 31464,
       "gzipBytes": 7106
     },
     "phase.js": {
-      "bytes": 13472,
-      "gzipBytes": 4818
+      "bytes": 13469,
+      "gzipBytes": 4815
     },
     "PhaseRoot.js": {
       "bytes": 1250,
-      "gzipBytes": 662
+      "gzipBytes": 658
     },
     "PhaseSite.css": {
       "bytes": 74152,
       "gzipBytes": 13299
     },
     "PhaseSite.js": {
-      "bytes": 84037,
-      "gzipBytes": 25894
+      "bytes": 84035,
+      "gzipBytes": 25899
     },
     "plan-state.js": {
       "bytes": 327,
@@ -1168,23 +1208,23 @@
     },
     "PlanCard.js": {
       "bytes": 6651,
-      "gzipBytes": 2172
+      "gzipBytes": 2171
     },
     "planContact.js": {
-      "bytes": 326,
-      "gzipBytes": 247
+      "bytes": 318,
+      "gzipBytes": 241
     },
     "PlanLoadState.js": {
-      "bytes": 1475,
-      "gzipBytes": 719
+      "bytes": 1514,
+      "gzipBytes": 733
     },
     "PlanningTab.js": {
       "bytes": 8831,
       "gzipBytes": 1911
     },
     "plans.js": {
-      "bytes": 3312,
-      "gzipBytes": 1147
+      "bytes": 3317,
+      "gzipBytes": 1148
     },
     "popover.js": {
       "bytes": 959,
@@ -1195,39 +1235,39 @@
       "gzipBytes": 260
     },
     "portal.js": {
-      "bytes": 58540,
-      "gzipBytes": 15950
+      "bytes": 58882,
+      "gzipBytes": 16044
     },
     "PortalAccount.js": {
-      "bytes": 5956,
-      "gzipBytes": 2234
+      "bytes": 5953,
+      "gzipBytes": 2231
     },
     "PortalApp.js": {
-      "bytes": 6506,
-      "gzipBytes": 2503
+      "bytes": 6607,
+      "gzipBytes": 2547
     },
     "PortalDashboard.js": {
-      "bytes": 8623,
-      "gzipBytes": 2819
+      "bytes": 8618,
+      "gzipBytes": 2820
     },
     "PortalDocuments.js": {
-      "bytes": 4224,
-      "gzipBytes": 2005
+      "bytes": 4217,
+      "gzipBytes": 2002
     },
     "PortalInvoices.js": {
-      "bytes": 9052,
-      "gzipBytes": 3286
+      "bytes": 9047,
+      "gzipBytes": 3281
     },
     "PortalJoin.js": {
-      "bytes": 15531,
-      "gzipBytes": 5061
+      "bytes": 15357,
+      "gzipBytes": 4985
     },
     "PortalLayout.js": {
-      "bytes": 11696,
-      "gzipBytes": 4049
+      "bytes": 11721,
+      "gzipBytes": 4075
     },
     "PortalMessages.js": {
-      "bytes": 4104,
+      "bytes": 4099,
       "gzipBytes": 1823
     },
     "PortalMotion.js": {
@@ -1235,8 +1275,8 @@
       "gzipBytes": 185
     },
     "PortalStatements.js": {
-      "bytes": 2446,
-      "gzipBytes": 1130
+      "bytes": 2441,
+      "gzipBytes": 1127
     },
     "PortalStatePage.js": {
       "bytes": 999,
@@ -1247,40 +1287,40 @@
       "gzipBytes": 717
     },
     "PracticeWorkspace.js": {
-      "bytes": 20706,
-      "gzipBytes": 4390
+      "bytes": 21082,
+      "gzipBytes": 5418
     },
     "preview.js": {
       "bytes": 604,
-      "gzipBytes": 405
+      "gzipBytes": 402
     },
     "PricesUnavailable.js": {
       "bytes": 693,
-      "gzipBytes": 420
+      "gzipBytes": 419
     },
     "primitives.js": {
-      "bytes": 5426,
-      "gzipBytes": 2624
+      "bytes": 5492,
+      "gzipBytes": 2651
     },
     "PrivacyPolicy.js": {
       "bytes": 5729,
-      "gzipBytes": 2072
+      "gzipBytes": 2071
     },
     "ProfitLossTab.js": {
       "bytes": 5459,
-      "gzipBytes": 1459
+      "gzipBytes": 1456
     },
     "progress.js": {
       "bytes": 543,
       "gzipBytes": 368
     },
     "PublicApp.js": {
-      "bytes": 9845,
-      "gzipBytes": 3566
+      "bytes": 10100,
+      "gzipBytes": 3694
     },
     "PublicInvoiceView.js": {
       "bytes": 14245,
-      "gzipBytes": 4232
+      "gzipBytes": 4231
     },
     "PublicNotFound.js": {
       "bytes": 1483,
@@ -1288,115 +1328,119 @@
     },
     "PublicProviders.js": {
       "bytes": 360,
-      "gzipBytes": 243
+      "gzipBytes": 245
     },
     "purchase-files.js": {
       "bytes": 1068,
-      "gzipBytes": 654
+      "gzipBytes": 653
     },
     "PurchaseAccountOptions.js": {
       "bytes": 729,
-      "gzipBytes": 439
+      "gzipBytes": 437
     },
     "PurchaseOrders.js": {
-      "bytes": 20277,
-      "gzipBytes": 6385
+      "bytes": 20455,
+      "gzipBytes": 6482
     },
     "purchases.js": {
-      "bytes": 34708,
-      "gzipBytes": 9780
+      "bytes": 36376,
+      "gzipBytes": 10155
     },
     "PWAInstallPrompt.js": {
       "bytes": 2251,
-      "gzipBytes": 1031
+      "gzipBytes": 1030
     },
     "query-view.js": {
       "bytes": 1994,
-      "gzipBytes": 906
+      "gzipBytes": 908
     },
     "queryClient.js": {
-      "bytes": 6299,
-      "gzipBytes": 2954
+      "bytes": 6855,
+      "gzipBytes": 3130
     },
     "Quotes.js": {
-      "bytes": 18022,
-      "gzipBytes": 5537
+      "bytes": 18007,
+      "gzipBytes": 5550
     },
     "ranked-bars.js": {
       "bytes": 1926,
       "gzipBytes": 988
     },
+    "ReasonDialog.js": {
+      "bytes": 1315,
+      "gzipBytes": 638
+    },
     "Receipts.js": {
-      "bytes": 85801,
-      "gzipBytes": 24566
+      "bytes": 86286,
+      "gzipBytes": 24740
     },
     "ReceiptVisual.js": {
       "bytes": 1773,
-      "gzipBytes": 571
+      "gzipBytes": 568
     },
     "ReceivePayment.js": {
       "bytes": 10505,
-      "gzipBytes": 3400
+      "gzipBytes": 3401
     },
     "reconciliationRules.js": {
-      "bytes": 6750,
-      "gzipBytes": 2444
+      "bytes": 8936,
+      "gzipBytes": 3200
     },
     "RecurringInvoices.js": {
-      "bytes": 20351,
-      "gzipBytes": 5848
+      "bytes": 20544,
+      "gzipBytes": 5924
     },
     "RefreshFailed.js": {
       "bytes": 1283,
-      "gzipBytes": 665
+      "gzipBytes": 666
     },
     "Register.js": {
-      "bytes": 21889,
-      "gzipBytes": 7527
+      "bytes": 22147,
+      "gzipBytes": 7644
     },
     "ReportBasisCaption.js": {
       "bytes": 497,
-      "gzipBytes": 333
+      "gzipBytes": 335
     },
     "reportCatalog.js": {
-      "bytes": 380210,
-      "gzipBytes": 65190
+      "bytes": 380314,
+      "gzipBytes": 65210
     },
     "reportCatalogApi.js": {
-      "bytes": 30766,
-      "gzipBytes": 9677
+      "bytes": 30781,
+      "gzipBytes": 9685
     },
     "reportCenter.js": {
-      "bytes": 127686,
-      "gzipBytes": 31218
+      "bytes": 129396,
+      "gzipBytes": 31638
     },
     "ReportQueryNotice.js": {
       "bytes": 1427,
-      "gzipBytes": 636
+      "gzipBytes": 635
     },
     "reportQueryState.js": {
       "bytes": 195,
       "gzipBytes": 156
     },
     "Reports.js": {
-      "bytes": 219368,
-      "gzipBytes": 54557
+      "bytes": 220196,
+      "gzipBytes": 54921
     },
     "ReportsPanel.js": {
-      "bytes": 12554,
-      "gzipBytes": 3800
+      "bytes": 12634,
+      "gzipBytes": 3875
     },
     "ReportsVisual.js": {
       "bytes": 1610,
-      "gzipBytes": 712
+      "gzipBytes": 710
     },
     "ResetPassword.js": {
-      "bytes": 3970,
-      "gzipBytes": 1754
+      "bytes": 4041,
+      "gzipBytes": 1623
     },
     "ReviewPanel.js": {
-      "bytes": 7500,
-      "gzipBytes": 2766
+      "bytes": 7464,
+      "gzipBytes": 2746
     },
     "rolldown-runtime.js": {
       "bytes": 1217,
@@ -1411,20 +1455,20 @@
       "gzipBytes": 545
     },
     "SalesTab.js": {
-      "bytes": 16485,
-      "gzipBytes": 2916
+      "bytes": 16487,
+      "gzipBytes": 2921
     },
     "schema-values.js": {
-      "bytes": 1745,
-      "gzipBytes": 872
+      "bytes": 1846,
+      "gzipBytes": 938
     },
     "screens.js": {
-      "bytes": 28944,
-      "gzipBytes": 8720
+      "bytes": 29245,
+      "gzipBytes": 8783
     },
     "scroll-area.js": {
       "bytes": 1039,
-      "gzipBytes": 546
+      "gzipBytes": 545
     },
     "scroll-tabs.js": {
       "bytes": 2417,
@@ -1439,16 +1483,16 @@
       "gzipBytes": 515
     },
     "security.js": {
-      "bytes": 15636,
-      "gzipBytes": 4970
+      "bytes": 16226,
+      "gzipBytes": 5117
     },
     "securityApi.js": {
-      "bytes": 1425,
-      "gzipBytes": 832
+      "bytes": 1445,
+      "gzipBytes": 839
     },
     "SecuritySettings.js": {
-      "bytes": 16653,
-      "gzipBytes": 4954
+      "bytes": 16692,
+      "gzipBytes": 4975
     },
     "Segmented.js": {
       "bytes": 1449,
@@ -1456,7 +1500,7 @@
     },
     "select.js": {
       "bytes": 3766,
-      "gzipBytes": 1420
+      "gzipBytes": 1419
     },
     "selection.js": {
       "bytes": 7377,
@@ -1471,20 +1515,20 @@
       "gzipBytes": 320
     },
     "server-copy.js": {
-      "bytes": 56794,
-      "gzipBytes": 16277
+      "bytes": 58705,
+      "gzipBytes": 16746
     },
     "server-message.js": {
-      "bytes": 2362,
-      "gzipBytes": 1265
+      "bytes": 2522,
+      "gzipBytes": 1342
     },
     "serverErrors.js": {
-      "bytes": 253561,
-      "gzipBytes": 60161
+      "bytes": 277917,
+      "gzipBytes": 65847
     },
     "Services.js": {
       "bytes": 4370,
-      "gzipBytes": 1243
+      "gzipBytes": 1242
     },
     "settings-nav.js": {
       "bytes": 1424,
@@ -1496,7 +1540,7 @@
     },
     "SettingsLoadError.js": {
       "bytes": 820,
-      "gzipBytes": 518
+      "gzipBytes": 520
     },
     "settingsNumbering.js": {
       "bytes": 5187,
@@ -1511,24 +1555,24 @@
       "gzipBytes": 640
     },
     "SetupPanel.js": {
-      "bytes": 27095,
-      "gzipBytes": 4130
+      "bytes": 27188,
+      "gzipBytes": 4183
     },
     "shared.js": {
-      "bytes": 30461,
-      "gzipBytes": 10185
+      "bytes": 31238,
+      "gzipBytes": 10499
     },
     "sheet.js": {
-      "bytes": 2895,
-      "gzipBytes": 1165
+      "bytes": 2971,
+      "gzipBytes": 1198
     },
     "shell.js": {
-      "bytes": 32452,
-      "gzipBytes": 10382
+      "bytes": 32451,
+      "gzipBytes": 10381
     },
     "signup-plan.js": {
       "bytes": 1344,
-      "gzipBytes": 670
+      "gzipBytes": 667
     },
     "skeleton.js": {
       "bytes": 255,
@@ -1536,11 +1580,11 @@
     },
     "SolutionPage.js": {
       "bytes": 1064,
-      "gzipBytes": 543
+      "gzipBytes": 541
     },
     "StaffManagement.js": {
-      "bytes": 8248,
-      "gzipBytes": 2921
+      "bytes": 8287,
+      "gzipBytes": 2940
     },
     "stale-data-notice.js": {
       "bytes": 764,
@@ -1551,8 +1595,8 @@
       "gzipBytes": 1582
     },
     "StatementDialogBody.js": {
-      "bytes": 7374,
-      "gzipBytes": 2542
+      "bytes": 7493,
+      "gzipBytes": 2603
     },
     "statementDownloads.js": {
       "bytes": 295,
@@ -1560,11 +1604,11 @@
     },
     "StatementOfAccount.js": {
       "bytes": 2871,
-      "gzipBytes": 926
+      "gzipBytes": 928
     },
     "StatementParts.js": {
-      "bytes": 9540,
-      "gzipBytes": 2955
+      "bytes": 9821,
+      "gzipBytes": 3033
     },
     "statements.js": {
       "bytes": 4571,
@@ -1572,7 +1616,7 @@
     },
     "status-badge.js": {
       "bytes": 803,
-      "gzipBytes": 376
+      "gzipBytes": 374
     },
     "status-label.js": {
       "bytes": 92,
@@ -1580,15 +1624,15 @@
     },
     "StockVisual.js": {
       "bytes": 1291,
-      "gzipBytes": 495
+      "gzipBytes": 492
     },
     "Subscription.js": {
-      "bytes": 20639,
-      "gzipBytes": 6437
+      "bytes": 20637,
+      "gzipBytes": 6435
     },
     "SuitesPanel.js": {
       "bytes": 15719,
-      "gzipBytes": 2755
+      "gzipBytes": 2758
     },
     "SupplierPicker.js": {
       "bytes": 6366,
@@ -1619,48 +1663,48 @@
       "gzipBytes": 333
     },
     "TaskCenter.js": {
-      "bytes": 15629,
-      "gzipBytes": 5008
+      "bytes": 16040,
+      "gzipBytes": 5110
     },
     "tax-identity.js": {
       "bytes": 1633,
-      "gzipBytes": 706
+      "gzipBytes": 705
     },
     "TaxRates.js": {
-      "bytes": 5238,
-      "gzipBytes": 1909
+      "bytes": 5279,
+      "gzipBytes": 1923
     },
     "TaxReadyModal.js": {
       "bytes": 2644,
-      "gzipBytes": 1284
+      "gzipBytes": 1285
     },
     "TaxReturnArchive.js": {
-      "bytes": 14663,
-      "gzipBytes": 4693
+      "bytes": 14813,
+      "gzipBytes": 4760
     },
     "TeamManagement.js": {
-      "bytes": 16437,
-      "gzipBytes": 5034
+      "bytes": 16432,
+      "gzipBytes": 5023
     },
     "TermsOfService.js": {
       "bytes": 5953,
-      "gzipBytes": 2280
+      "gzipBytes": 2279
     },
     "text.js": {
       "bytes": 3369,
-      "gzipBytes": 1647
+      "gzipBytes": 1645
     },
     "textarea.js": {
       "bytes": 843,
       "gzipBytes": 490
     },
     "theme.js": {
-      "bytes": 5168,
-      "gzipBytes": 1970
+      "bytes": 5175,
+      "gzipBytes": 1969
     },
     "TiesToGlBadge.js": {
       "bytes": 2361,
-      "gzipBytes": 1076
+      "gzipBytes": 1074
     },
     "tilt.js": {
       "bytes": 1674,
@@ -1671,12 +1715,12 @@
       "gzipBytes": 2682
     },
     "toasts.js": {
-      "bytes": 63558,
-      "gzipBytes": 15281
+      "bytes": 63892,
+      "gzipBytes": 15452
     },
     "ToolsIndex.js": {
       "bytes": 2970,
-      "gzipBytes": 1013
+      "gzipBytes": 1010
     },
     "tooltip.js": {
       "bytes": 927,
@@ -1684,35 +1728,39 @@
     },
     "TourApp.js": {
       "bytes": 17276,
-      "gzipBytes": 4161
+      "gzipBytes": 4160
     },
     "trial-access.js": {
       "bytes": 510,
-      "gzipBytes": 295
+      "gzipBytes": 293
     },
     "TrialBalanceTab.js": {
       "bytes": 5758,
-      "gzipBytes": 1555
+      "gzipBytes": 1554
     },
     "TrialBanner.js": {
       "bytes": 2677,
-      "gzipBytes": 1243
+      "gzipBytes": 1244
     },
     "TrustSecurity.js": {
       "bytes": 5663,
-      "gzipBytes": 1566
+      "gzipBytes": 1567
     },
     "TurnstileWidget.js": {
-      "bytes": 928,
-      "gzipBytes": 543
+      "bytes": 1202,
+      "gzipBytes": 614
     },
     "uae-calendar.js": {
       "bytes": 839,
       "gzipBytes": 473
     },
+    "uae-trn.js": {
+      "bytes": 639,
+      "gzipBytes": 342
+    },
     "UpgradePrompt.js": {
       "bytes": 980,
-      "gzipBytes": 525
+      "gzipBytes": 523
     },
     "upload-limits.js": {
       "bytes": 30,
@@ -1732,19 +1780,27 @@
     },
     "use-toast.js": {
       "bytes": 1395,
-      "gzipBytes": 744
+      "gzipBytes": 746
     },
     "useAmbientMotion.js": {
       "bytes": 2093,
       "gzipBytes": 1053
     },
+    "useCaptchaGate.js": {
+      "bytes": 1131,
+      "gzipBytes": 624
+    },
     "useCompanyPermission.js": {
       "bytes": 974,
-      "gzipBytes": 597
+      "gzipBytes": 595
     },
     "useCurrentUser.js": {
-      "bytes": 232,
-      "gzipBytes": 206
+      "bytes": 227,
+      "gzipBytes": 198
+    },
+    "useDisabledFeatures.js": {
+      "bytes": 4226,
+      "gzipBytes": 1499
     },
     "useEditorRoute.js": {
       "bytes": 291,
@@ -1752,11 +1808,11 @@
     },
     "useFirmPermissions.js": {
       "bytes": 340,
-      "gzipBytes": 271
+      "gzipBytes": 272
     },
     "useIsOnline.js": {
       "bytes": 373,
-      "gzipBytes": 270
+      "gzipBytes": 269
     },
     "useOnDemandDialog.js": {
       "bytes": 648,
@@ -1764,15 +1820,15 @@
     },
     "usePortalRetry.js": {
       "bytes": 1431,
-      "gzipBytes": 746
+      "gzipBytes": 747
     },
     "UserInvitations.js": {
-      "bytes": 12115,
-      "gzipBytes": 3751
+      "bytes": 12253,
+      "gzipBytes": 3801
     },
     "useSubscription.js": {
       "bytes": 2395,
-      "gzipBytes": 1087
+      "gzipBytes": 1085
     },
     "useUnsavedChangesGuard.js": {
       "bytes": 1351,
@@ -1783,44 +1839,48 @@
       "gzipBytes": 7107
     },
     "validation-messages.js": {
-      "bytes": 7041,
-      "gzipBytes": 2781
+      "bytes": 7247,
+      "gzipBytes": 2856
     },
     "ValueOps.js": {
-      "bytes": 17893,
-      "gzipBytes": 4340
+      "bytes": 17888,
+      "gzipBytes": 4335
     },
     "vat-classification.js": {
       "bytes": 366,
-      "gzipBytes": 281
+      "gzipBytes": 277
+    },
+    "vat-filing-stage.js": {
+      "bytes": 1394,
+      "gzipBytes": 615
     },
     "vat201-export.js": {
       "bytes": 4824,
       "gzipBytes": 1377
     },
     "VATAutopilot.js": {
-      "bytes": 17717,
-      "gzipBytes": 4759
+      "bytes": 18340,
+      "gzipBytes": 4932
     },
     "vatBadDebtRelief.js": {
       "bytes": 10743,
       "gzipBytes": 3243
     },
     "VatBadDebtRelief.js": {
-      "bytes": 13242,
-      "gzipBytes": 3866
+      "bytes": 13281,
+      "gzipBytes": 3884
     },
     "VATFiling.js": {
-      "bytes": 96791,
-      "gzipBytes": 24520
+      "bytes": 95824,
+      "gzipBytes": 24257
     },
     "VatTab.js": {
       "bytes": 3167,
-      "gzipBytes": 945
+      "gzipBytes": 942
     },
     "VatVisual.js": {
       "bytes": 1636,
-      "gzipBytes": 632
+      "gzipBytes": 627
     },
     "vendor-dates.js": {
       "bytes": 64168,
@@ -1887,8 +1947,8 @@
       "gzipBytes": 7498
     },
     "Vendors.js": {
-      "bytes": 12769,
-      "gzipBytes": 4564
+      "bytes": 12808,
+      "gzipBytes": 4578
     },
     "VirtualList.js": {
       "bytes": 1176,
@@ -1896,11 +1956,11 @@
     },
     "WpsTab.js": {
       "bytes": 9403,
-      "gzipBytes": 3232
+      "gzipBytes": 3235
     },
     "WriteOffInvoiceDialog.js": {
       "bytes": 2255,
-      "gzipBytes": 1005
+      "gzipBytes": 1004
     },
     "yearEndClose.js": {
       "bytes": 1495,
@@ -1908,11 +1968,11 @@
     },
     "YearEndCloseCard.js": {
       "bytes": 4625,
-      "gzipBytes": 1809
+      "gzipBytes": 1806
     },
     "YearEndFailure.js": {
       "bytes": 657,
-      "gzipBytes": 423
+      "gzipBytes": 422
     },
     "zod-config.js": {
       "bytes": 64,
@@ -1920,7 +1980,7 @@
     },
     "zod-resolver.js": {
       "bytes": 2165,
-      "gzipBytes": 963
+      "gzipBytes": 966
     }
   }
 }

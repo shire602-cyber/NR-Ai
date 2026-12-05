@@ -51,6 +51,7 @@
   "banking.rules.memo": "ملاحظة (اختياري)",
   "banking.rules.applySummary": "تمت تسوية {applied}، وتم تخطي {skipped}، وفشل {errors}.",
   "banking.rules.applyError.generic": "تعذر تطبيق المطابقة.",
+  "banking.rules.applyError.BANK_LINE_DATE_IN_FUTURE": "تاريخ هذا السطر في المستقبل. صحّح تاريخه أولًا.",
   "banking.rules.applyError.ALREADY_RECONCILED": "تمت تسوية هذا السطر مسبقًا.",
   "banking.rules.applyError.COUNTERPART_ALREADY_RECONCILED": "تمت تسوية السجل المطابق مسبقًا.",
   "banking.rules.applyError.CURRENCY_MISMATCH": "العملتان غير متطابقتين.",
