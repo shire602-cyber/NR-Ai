@@ -964,6 +964,8 @@ export interface ClosePostingPort {
       /** The entry this one undoes (reopen), recorded as source_id. */
       sourceId?: string | null;
       idempotencyKey?: string | null;
+      /** Reopen mirror only: it undoes a posted entry, so archived accounts are allowed. */
+      allowInactiveAccounts?: boolean;
       lines: Array<{
         accountId: string;
         debit: number;
@@ -999,7 +1001,8 @@ export const ledgerClosePostingPort: ClosePostingPort = {
             ...(l.lineKey ? { lineKey: l.lineKey, lineParams: l.lineParams ?? null } : {}),
           })),
       },
-      { actorId: input.userId, audit: true, tx }
+      { actorId: input.userId, audit: true, tx },
+      { allowInactiveAccounts: input.allowInactiveAccounts === true }
     );
     return { id: entry.id, entryNumber: entry.entryNumber };
   },
@@ -1227,6 +1230,7 @@ export async function reopenFiscalYear(
             ...journalMemo("yearEndCloseReversalRange", { from: row.fys, to: fye }),
             sourceId: row.closing_entry_id,
             idempotencyKey: `year_end_close:${row.closing_entry_id}:reopen`,
+            allowInactiveAccounts: true,
             userId,
             lines: lines.rows.map((l) => ({
               accountId: l.account_id,

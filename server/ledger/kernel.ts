@@ -404,7 +404,8 @@ export async function postJournal(
 /** Post the fiscal service's sweep or mirrored sweep inside its close/reopen transaction. */
 export function postFiscalYearCloseJournal(
   input: Omit<PostJournalInput, "kind" | "source" | "status">,
-  ctx: LedgerContext & { tx: LedgerTx }
+  ctx: LedgerContext & { tx: LedgerTx },
+  opts: { allowInactiveAccounts?: boolean } = {}
 ): Promise<PostJournalResult> {
   const n = normalizeEntry({
     ...input,
@@ -412,7 +413,12 @@ export function postFiscalYearCloseJournal(
     kind: "year_end_close",
     status: "posted",
   });
-  return postNormalized(n, ctx, { fiscalYearClose: true });
+  // Only the reopen mirror passes allowInactiveAccounts (it undoes an entry already posted,
+  // like a kernel reversal); the original close still refuses archived accounts.
+  return postNormalized(n, ctx, {
+    fiscalYearClose: true,
+    allowInactiveAccounts: opts.allowInactiveAccounts === true,
+  });
 }
 
 export async function postNormalized(
