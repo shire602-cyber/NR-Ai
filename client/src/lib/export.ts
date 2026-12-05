@@ -343,6 +343,12 @@ function exportAccountName(item: { accountName?: string | null; accountNameAr?: 
   return (currentExportLocale() === "ar" && item.accountNameAr) || item.accountName || "";
 }
 
+/** "Amount (USD)" from the report payload's currency; plain "Amount" when it has none (never a guessed AED). */
+function amountHeader(report: any): string {
+  const code = typeof report?.reportCurrency === "string" ? report.reportCurrency.trim() : "";
+  return code ? `Amount (${code.toUpperCase()})` : "Amount";
+}
+
 export function prepareProfitLossForExport(profitLoss: any): ExportData {
   const rows: any[] = [];
 
@@ -387,7 +393,7 @@ export function prepareProfitLossForExport(profitLoss: any): ExportData {
     columns: [
       { header: "Account", key: "account", width: 30 },
       { header: "Code", key: "code", width: 10 },
-      { header: "Amount (AED)", key: "amount", width: 15 },
+      { header: amountHeader(profitLoss), key: "amount", width: 15 },
     ],
     rows,
   };
@@ -499,7 +505,7 @@ export function prepareBalanceSheetForExport(balanceSheet: any): ExportData {
     columns: [
       { header: "Account", key: "account", width: 30 },
       { header: "Code", key: "code", width: 10 },
-      { header: "Amount (AED)", key: "amount", width: 15 },
+      { header: amountHeader(balanceSheet), key: "amount", width: 15 },
     ],
     rows,
   };
