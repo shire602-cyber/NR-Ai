@@ -1328,9 +1328,19 @@ async function collectFixedAssetDisposals(
   const { rows } = await ledgerQueryable(tx).query(
     `SELECT fa.id, fa.asset_name, fa.asset_number, fa.buyer_name,
             to_char(fa.disposal_date, 'YYYY-MM-DD') AS d, fa.disposal_amount, fa.disposal_vat,
-            fa.disposal_vat_treatment, fa.disposal_entry_id
+            fa.disposal_vat_treatment, fa.disposal_entry_id, buyer.trn AS buyer_trn
        FROM fixed_assets fa
        JOIN journal_entries je ON je.id = fa.disposal_entry_id AND je.company_id = fa.company_id
+       -- T-471: the register stores only the buyer's name, so the TRN comes from the one customer
+       -- contact of this company with that name; two contacts of one name give no TRN.
+       LEFT JOIN LATERAL (
+         SELECT (array_agg(NULLIF(TRIM(cc.trn_number), '')))[1] AS trn
+           FROM customer_contacts cc
+          WHERE cc.company_id = fa.company_id AND COALESCE(cc.is_customer, true)
+            AND NULLIF(TRIM(fa.buyer_name), '') IS NOT NULL
+            AND LOWER(TRIM(cc.name)) = LOWER(TRIM(fa.buyer_name))
+         HAVING COUNT(*) = 1
+       ) buyer ON true
       WHERE fa.company_id = $1 AND fa.status = 'disposed'
         -- B1 (NH3): a disposal billed with a sales invoice is reported from the invoice.
         AND fa.disposal_invoice_id IS NULL
@@ -1370,7 +1380,7 @@ async function collectFixedAssetDisposals(
       reference: r.asset_number ?? r.asset_name ?? null,
       date: r.d,
       counterparty: r.buyer_name ?? null,
-      counterpartyTrn: null,
+      counterpartyTrn: r.buyer_trn ? String(r.buyer_trn).trim() || null : null,
       emirate: familyNeedsEmirate(family) ? company.emirate : null,
       family,
       boxes: salesDelta(family, company.emirate, netFils, family === "standard" ? vatFils : 0),
@@ -1396,9 +1406,13 @@ async function collectFixedAssetAcquisitions(
 ) {
   const { rows } = await ledgerQueryable(tx).query(
     `SELECT fa.id, fa.asset_name, fa.asset_number, fa.purchase_cost, fa.acquisition_vat,
-            to_char(je.date, 'YYYY-MM-DD') AS d
+            to_char(je.date, 'YYYY-MM-DD') AS d,
+            -- T-471: the same supplier TRN rule as the bill itself (collectBills).
+            COALESCE(NULLIF(TRIM(b.vendor_trn), ''), NULLIF(TRIM(v.trn), '')) AS vendor_trn
        FROM fixed_assets fa
        JOIN journal_entries je ON je.id = fa.capitalization_entry_id AND je.company_id = fa.company_id
+       LEFT JOIN vendor_bills b ON b.id = fa.source_bill_id AND b.company_id = fa.company_id
+       LEFT JOIN vendors v ON v.id = b.vendor_id AND v.company_id = b.company_id
       WHERE fa.company_id = $1 AND COALESCE(fa.acquisition_vat, 0) > 0
         AND je.date >= $2::date AND je.date <= $3::date
         AND je.status = 'posted' AND je.reversed_by_entry_id IS NULL`,
@@ -1414,7 +1428,7 @@ async function collectFixedAssetAcquisitions(
       reference: r.asset_number ?? r.asset_name ?? null,
       date: r.d,
       counterparty: null,
-      counterpartyTrn: null,
+      counterpartyTrn: r.vendor_trn ? String(r.vendor_trn).trim() || null : null,
       emirate: null,
       family: "purchase",
       boxes: { box9ExpensesAmount: fils(r.purchase_cost), box9ExpensesVat: vatFils },
