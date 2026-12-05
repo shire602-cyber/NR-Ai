@@ -54,7 +54,8 @@ describe("[T-533] fiscal-year reopen with an archived account", () => {
     expect(close.status, close.text).toBe(201);
     expect(close.body.closingEntryId).toBeTruthy();
 
-    // The expense balance is zero after the close, so the T-510 guard lets it archive.
+    // The T-510 guard (accounts.routes.ts) checks the balance only for asset, liability and
+    // equity accounts, so an income or expense account archives at any balance.
     const arch = await t.as.post(`/api/accounts/${expenseId}/archive`, {});
     expect(arch.status, arch.text).toBe(200);
 
@@ -73,6 +74,32 @@ describe("[T-533] fiscal-year reopen with an archived account", () => {
     expect(mirror).toHaveLength(1);
     expect(Number(mirror[0].n)).toBe(1);
     expect(await isArchived(expenseId)).toBe(true);
+  });
+
+  it("re-closing a reopened year with an archived account is refused (restore the account first)", async () => {
+    const t = await h.createTenant();
+    const { base, expenseId } = await setup(t, "9535");
+    const body = { fiscalYearEnd: "2025-12-31", reason: "T540" };
+    const close = await t.as.post(`${base}/month-end/year-end-close`, body);
+    expect(close.status, close.text).toBe(201);
+    expect((await t.as.post(`/api/accounts/${expenseId}/archive`, {})).status).toBe(200);
+    const reopen = await t.as.post(`${base}/month-end/year-end-close/reopen`, body);
+    expect(reopen.status, reopen.text).toBe(200);
+
+    const countCloses = async () =>
+      (
+        await h.sql(
+          `SELECT 1 FROM journal_entries WHERE company_id = $1 AND entry_kind = 'year_end_close'`,
+          [t.company.id]
+        )
+      ).length;
+    const before = await countCloses();
+
+    const again = await t.as.post(`${base}/month-end/year-end-close`, body);
+    expect(again.status, again.text).toBe(422);
+    expect(JSON.stringify(again.body)).toMatch(/ACCOUNT_INACTIVE/);
+    expect(JSON.stringify(again.body)).toMatch(/inactive or archived/i);
+    expect(await countCloses()).toBe(before);
   });
 
   it("the close itself still refuses an account archived before it", async () => {
