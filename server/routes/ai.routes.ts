@@ -6,7 +6,7 @@ import {
 import type { AiTask } from "../services/ai/model-router";
 import type { Express, Request, Response } from "express";
 import type OpenAI from "openai";
-import { createOpenAI } from "../services/ai/openai-client";
+import { createOpenAI, resolveOpenAiChatKey } from "../services/ai/openai-client";
 import { loadCompanyRedactNames } from "../services/ai/redact-names";
 import { aiStatementImportBody } from "../../shared/validators/banking";
 import { asyncHandler } from "../middleware/errorHandler";
@@ -71,9 +71,9 @@ import {
 // =============================================
 
 function createOpenAIClient(): OpenAI | null {
-  const apiKey = getEnv().OPENAI_API_KEY;
+  const apiKey = resolveOpenAiChatKey(getEnv());
   if (!apiKey) {
-    log.warn("OPENAI_API_KEY not set — AI features will be disabled");
+    log.warn("No usable OPENAI_API_KEY — AI chat features will be disabled");
     return null;
   }
   return createOpenAI(apiKey);
