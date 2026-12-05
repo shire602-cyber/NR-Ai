@@ -45,6 +45,15 @@ export function isCredentialAuthPath(path: string): boolean {
  * every login/register/forgot-password page load fires, so it must not spend
  * the budget (it used to 429 after 30 loads and the social buttons vanished).
  */
+/** T-521: limiter config for POST /api/auth/register only; successful hits are counted. */
+export function signupLimiterConfig() {
+  return {
+    ...limiterProfiles.signup,
+    keyGenerator: clientIp,
+    skipIf: (req: Request) => req.method !== "POST" || !/^\/register\/?$/i.test(req.path),
+  };
+}
+
 export function isOAuthLimiterExempt(path: string): boolean {
   return /^\/providers\/?$/i.test(path);
 }
@@ -262,6 +271,9 @@ export function applySecurityMiddleware(app: Express): void {
       skipIf: (req) => !isCredentialAuthPath(req.path),
     })
   );
+  // T-521: registration backstop, independent of Turnstile. Unlike "auth" it does NOT
+  // refund successful requests, so one IP cannot mint unlimited accounts.
+  app.use("/api/auth/", buildLimiter("signup", signupLimiterConfig()));
   // STEP5: accepting a portal invitation sets a password, so it shares the credential budget.
   app.use(
     "/api/portal-invitations/",
