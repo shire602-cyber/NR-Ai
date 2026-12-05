@@ -77,7 +77,7 @@ S4 = ops/evidence.
 | W01–W06, W08 | **verified fixed** (staging `448dcac1`, demo tenant, 2026-11-26; [STAGING-VERIFY-2026-11-26.md](STAGING-VERIFY-2026-11-26.md)). | Product-rule violations found and fixed: (1) Monthly prices were 49/149/299 — corrected to 59/119/229 in both `Pricing.tsx` and `Subscription.tsx`. (2) E-invoicing feature matrix row was `free: false, starter: false` — corrected to `true` for all plans per rule "e-invoicing is included on every plan"; Free plan in Subscription.tsx was also missing the feature bullet. (3) Trial FAQ said "14-day free trial on Starter and Professional" — corrected to "14-day Enterprise trial, no credit card, account read-only after trial." (4) Footer tagline "30-day money-back guarantee" removed from trial claim row; now reads "14-day Enterprise trial \| No credit card required \| Read-only after trial." Refund FAQ answer retained as a business-policy item for owner confirmation. Yearly prices (not specified in owner rules) left as-is. Test: `tests/unit/public-launch-surface.test.ts` extended with pricing assertions (prices 59/119/229, eInvoicing true for all, trial copy). |
 | W07 | **blocked** | Competitor pricing comparison needs a dated vendor pricing source not available in this environment |
 | W09 | **blocked** | Test email/notification destination needed |
-| W10 | **blocked (partly)** | Staging headers captured 2026-11-26 (see S06; test-branch head `be90fa4b`). Production (Vercel) is not deployed, so production captures remain blocked. |
+| W10 | **blocked (partly)** | Staging headers captured 2026-11-26 (see S06; test-branch head `be90fa4b`). Production captures need the confirmed production host, so they remain blocked. |
 
 ### Integration and release operations
 
