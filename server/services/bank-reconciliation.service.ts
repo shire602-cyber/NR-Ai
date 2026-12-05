@@ -1378,6 +1378,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
       },
     ];
   } else if (target.kind === "transfer") {
+    assertBankLineDateNotInFuture(txn);
     if (!UUID_RE.test(target.id))
       throw notFound("BANK_ACCOUNT_NOT_FOUND", "Bank account not found");
     const [other] = await db
@@ -1600,6 +1601,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
       return out;
     };
   } else if (target.kind === "entry" || target.kind === "rule") {
+    assertBankLineDateNotInFuture(txn);
     const built = await buildEntryLines(txn, bank, target);
     const draft = target.postingMode === "draft";
     let memo = target.memo || txn.description;

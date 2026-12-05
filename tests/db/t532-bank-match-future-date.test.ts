@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { useHarness, type Tenant } from "./harness";
+import { accountByCode, useHarness, type Tenant } from "./harness";
 import { dubaiIso } from "../helpers/dates";
 
 const h = useHarness();
@@ -105,7 +105,7 @@ describe("T-532 bank match refuses future-dated lines", () => {
       matchedId: billId,
     });
     expect(m.status, m.text).toBe(422);
-    expect(m.text).toContain("BANK_LINE_DATE_IN_FUTURE");
+    expect(m.body.code).toBe("BANK_LINE_DATE_IN_FUTURE");
     const pays = await h.sql(`SELECT id FROM bill_payments WHERE bill_id = $1`, [billId]);
     expect(pays).toHaveLength(0);
     const [bill] = await h.sql<{ status: string }>(
@@ -129,7 +129,7 @@ describe("T-532 bank match refuses future-dated lines", () => {
       matchedId: invoiceId,
     });
     expect(m.status, m.text).toBe(422);
-    expect(m.text).toContain("BANK_LINE_DATE_IN_FUTURE");
+    expect(m.body.code).toBe("BANK_LINE_DATE_IN_FUTURE");
     const pays = await h.sql(`SELECT id FROM invoice_payments WHERE invoice_id = $1`, [invoiceId]);
     expect(pays).toHaveLength(0);
     const st = await lineState(lineId);
@@ -150,5 +150,59 @@ describe("T-532 bank match refuses future-dated lines", () => {
     const pays = await h.sql(`SELECT id FROM bill_payments WHERE bill_id = $1`, [billId]);
     expect(pays).toHaveLength(1);
     expect(await glBalance(t, "2010")).toBe(0);
+  });
+
+  it("boundary: tomorrow is accepted, the day after is refused", async () => {
+    const { t, bankId } = await setup();
+    const billId = await newBill(t);
+    const dayAfter = await importLine(t, bankId, daysAgo(-2), true);
+    const refused = await t.as.post(`${base(t)}/bank-statements/${dayAfter}/match`, {
+      matchedType: "bill",
+      matchedId: billId,
+    });
+    expect(refused.status, refused.text).toBe(422);
+    expect(refused.body.code).toBe("BANK_LINE_DATE_IN_FUTURE");
+    await h.sql(`DELETE FROM bank_transactions WHERE id = $1`, [dayAfter]);
+    const tomorrow = await importLine(t, bankId, daysAgo(-1), true);
+    const ok = await t.as.post(`${base(t)}/bank-statements/${tomorrow}/match`, {
+      matchedType: "bill",
+      matchedId: billId,
+    });
+    expect(ok.status, ok.text).toBe(201);
+  });
+
+  it("split: future line is refused", async () => {
+    const { t, bankId } = await setup();
+    const billId = await newBill(t);
+    const lineId = await importLine(t, bankId, yearAhead(), true);
+    const m = await t.as.post(`${base(t)}/bank-statements/${lineId}/match`, {
+      allocations: [{ type: "bill", id: billId, amount: "1050.00" }],
+    });
+    expect(m.status, m.text).toBe(422);
+    expect(m.body.code).toBe("BANK_LINE_DATE_IN_FUTURE");
+    const pays = await h.sql(`SELECT id FROM bill_payments WHERE bill_id = $1`, [billId]);
+    expect(pays).toHaveLength(0);
+  });
+
+  it("create-entry on a future line is refused, no journal written", async () => {
+    const { t, bankId } = await setup();
+    const lineId = await importLine(t, bankId, yearAhead(), true);
+    const expense = await accountByCode(t, "5000");
+    const [before] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM journal_entries WHERE company_id = $1`,
+      [t.company.id]
+    );
+    const r = await t.as.post(`${base(t)}/bank-statements/${lineId}/create-entry`, {
+      accountId: expense.id,
+      memo: "Typo date",
+    });
+    expect(r.status, r.text).toBe(422);
+    expect(r.body.code).toBe("BANK_LINE_DATE_IN_FUTURE");
+    const [after] = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM journal_entries WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(after.n).toBe(before.n);
+    expect((await lineState(lineId)).is_reconciled).toBe(false);
   });
 });
