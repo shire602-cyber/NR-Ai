@@ -16,6 +16,7 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { apiUrl } from "@/lib/api";
+import { passwordRulesSchema } from "@/lib/password-schema";
 import { serverErrorMessage, VALIDATION_NAMESPACES } from "@/lib/validation-messages";
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import {
@@ -30,7 +31,7 @@ import { useTranslation } from "@/lib/i18n";
 
 const resetSchema = z
   .object({
-    password: z.string().min(8, "components.validation.passwordMin8"),
+    password: passwordRulesSchema,
     confirmPassword: z.string().min(1, "components.validation.confirmPasswordRequired"),
   })
   .refine((data) => data.password === data.confirmPassword, {
