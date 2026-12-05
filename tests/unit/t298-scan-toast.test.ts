@@ -23,4 +23,20 @@ describe("T-298 scan toast", () => {
     expect(arText).toContain("الفحص التالي");
     expect(arText).not.toMatch(/[A-Za-z]/);
   });
+
+  it("T-537 says AI is off instead of reporting zero categorised", () => {
+    const enCat = en as Record<string, string>;
+    const arCat = ar as Record<string, string>;
+    const scan = { scanned: 7, classified: 0, remaining: 0, aiAvailable: false };
+    expect(scanToastText(scan, tr(enCat), fmt)).toBe(
+      "AI is not switched on. 7 lines are waiting for you to categorise them by hand."
+    );
+    const arText = scanToastText(scan, tr(arCat), fmt);
+    expect(arText).toContain("7");
+    expect(arText).toContain("غير مفعّل");
+    expect(arText).not.toMatch(/[A-Za-z]/);
+    expect(scanToastText({ ...scan, aiAvailable: true }, tr(enCat), fmt)).toBe(
+      "0 bank lines have a suggested category."
+    );
+  });
 });
