@@ -15,6 +15,11 @@ import { storage } from "../storage";
 import { assertCompanyReachable } from "../middleware/company-reachable";
 import { db } from "../db";
 import { and, desc, eq, sql } from "drizzle-orm";
+import {
+  FX_REVALUATION_REVERSAL_SOURCE,
+  FX_REVALUATION_SOURCE,
+  FX_REVALUATION_UNDO_SOURCE,
+} from "../services/fx/revaluation";
 import { getSuggestionsForTransaction } from "../services/auto-reconcile.service";
 import { createLogger } from "../config/logger";
 import { createAndEmitNotification } from "../services/socket.service";
@@ -108,7 +113,8 @@ async function assertNoGlCurrencyClash(
 /**
  * T-511: linking a bank account (create or relink) to a GL account must not mix currencies: the
  * GL account may not be shared with a different-currency bank account, and its posted lines must
- * all be in the account's currency (untagged lines count as the company base currency).
+ * all be in the account's currency (untagged lines count as the company base currency, except
+ * FX revaluation entries: they post untagged base-only lines on foreign bank GLs by design).
  */
 async function assertGlFitsCurrency(
   companyId: string,
@@ -123,7 +129,10 @@ async function assertGlFitsCurrency(
           JOIN companies c ON c.id = je.company_id
          WHERE je.company_id = ${companyId} AND jl.account_id = ${glAccountId}
            AND je.status = 'posted'
-           AND UPPER(COALESCE(jl.foreign_currency, c.base_currency)) <> UPPER(${currency}) LIMIT 1`
+           AND je.source NOT IN (${FX_REVALUATION_SOURCE}, ${FX_REVALUATION_REVERSAL_SOURCE},
+                                 ${FX_REVALUATION_UNDO_SOURCE})
+           AND UPPER(COALESCE(NULLIF(TRIM(jl.foreign_currency), ''), c.base_currency))
+               <> UPPER(${currency}) LIMIT 1`
   );
   if (mixed.rows.length) {
     throw new DomainError(
@@ -164,15 +173,17 @@ async function assertCurrencyChangeAllowed(
          WHERE company_id = ${companyId}
            AND (bank_statement_account_id = ${existing.id}
                 OR (${existing.glAccountId}::uuid IS NOT NULL
-                    AND bank_account_id = ${existing.glAccountId}::uuid))
+                    AND bank_account_id = ${existing.glAccountId}::uuid
+                    AND bank_statement_account_id IS NULL))
          LIMIT 1`
   );
   if (hasLines.rows.length) throw locked("bank_transactions");
-  const glIds = [...new Set([existing.glAccountId, targetGlId].filter((v): v is string => !!v))];
-  for (const glId of glIds) {
+  // "Any posted line" applies to the GL the account is leaving (its own history). A different
+  // target GL is judged by assertGlFitsCurrency (lines in the new currency are fine there).
+  if (existing.glAccountId) {
     const posted = await db.execute(
       sql`SELECT 1 FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
-           WHERE je.company_id = ${companyId} AND jl.account_id = ${glId}
+           WHERE je.company_id = ${companyId} AND jl.account_id = ${existing.glAccountId}
              AND je.status = 'posted' LIMIT 1`
     );
     if (posted.rows.length) throw locked("posted_journal_lines");

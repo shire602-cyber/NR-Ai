@@ -86,9 +86,10 @@ describe("[T-511] bank account currency lock", () => {
       currency: "EUR",
       glAccountId: busy.glAccountId,
     });
+    // The target GL is judged on its own: it is shared with an AED bank account.
     expect(r.status, r.text).toBe(409);
-    expect(r.body.code).toBe("BANK_ACCOUNT_CURRENCY_LOCKED");
-    expect(r.body.details.reason).toBe("posted_journal_lines");
+    expect(r.body.code).toBe("BANK_ACCOUNT_GL_CURRENCY_CONFLICT");
+    expect(r.body.details.reason).toBe("gl_account_shared");
     expect(await currencyOf(t, x.id)).toBe("AED");
   });
 
@@ -208,6 +209,96 @@ describe("[T-511] bank account currency lock", () => {
     });
     expect(r.status, r.text).toBe(200);
     expect(r.body.nameEn).toBe("Renamed");
+  });
+
+  /** A posted entry written directly so the line currency tag and the entry source are exact. */
+  async function insertEntry(
+    t: Tenant,
+    source: string,
+    gl: string,
+    foreignCurrency: string | null
+  ): Promise<void> {
+    const contra = (await accountByCode(t, "4020")).id;
+    const [e] = await h.sql<{ id: string }>(
+      `INSERT INTO journal_entries (company_id, entry_number, date, status, source, created_by)
+       VALUES ($1, $2, now(), 'posted', $3, $4) RETURNING id`,
+      [t.company.id, `T511-${source}-${Math.random().toString(36).slice(2, 8)}`, source, t.user.id]
+    );
+    await h.sql(
+      `INSERT INTO journal_lines (entry_id, account_id, debit, credit, foreign_currency)
+       VALUES ($1, $2, 100, 0, $4), ($1, $3, 0, 100, NULL)`,
+      [e.id, gl, contra, foreignCurrency]
+    );
+  }
+
+  it("allows relinking a USD account onto a USD GL after a revaluation", async () => {
+    const t = await h.createTenant({ name: "Reval" });
+    const first = await bankAccount(t, "USD");
+    await insertEntry(t, "manual", first.glAccountId, "USD");
+    // Revaluation posts untagged base-only lines on the foreign bank GL by design.
+    await insertEntry(t, "fx_revaluation", first.glAccountId, null);
+    await insertEntry(t, "fx_revaluation_reversal", first.glAccountId, null);
+    const second = await bankAccount(t, "USD");
+    const r = await t.as.post(`${base(t)}/bank-accounts/${second.id}/relink`, {
+      glAccountId: first.glAccountId,
+    });
+    expect(r.status, r.text).toBe(200);
+  });
+
+  it("allows an AED account onto an AED GL with untagged postings (relink and create)", async () => {
+    const t = await h.createTenant({ name: "AedGl" });
+    const busy = await bankAccount(t);
+    await postJournalEntry(t, {
+      date: "2026-03-01",
+      lines: [
+        { accountId: busy.glAccountId, debit: 500 },
+        { code: "4020", credit: 500 },
+      ],
+    });
+    const fresh = await bankAccount(t);
+    const relink = await t.as.post(`${base(t)}/bank-accounts/${fresh.id}/relink`, {
+      glAccountId: busy.glAccountId,
+    });
+    expect(relink.status, relink.text).toBe(200);
+    const created = await t.as.post(`${base(t)}/bank-accounts`, {
+      nameEn: "Third",
+      bankName: "Emirates NBD",
+      currency: "AED",
+      glAccountId: busy.glAccountId,
+    });
+    expect(created.status, created.text).toBe(201);
+  });
+
+  it("refuses a USD account on a GL that only has AED postings", async () => {
+    const t = await h.createTenant({ name: "AedOnly" });
+    const gl = await t.as.post(`${base(t)}/accounts`, {
+      code: "1090",
+      nameEn: "Old cash at bank",
+      type: "asset",
+      subType: "bank",
+    });
+    expect(gl.status, gl.text).toBeLessThan(300);
+    await insertEntry(t, "manual", gl.body.id, null);
+    const usd = await bankAccount(t, "USD");
+    const r = await t.as.post(`${base(t)}/bank-accounts/${usd.id}/relink`, {
+      glAccountId: gl.body.id,
+    });
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.code).toBe("BANK_ACCOUNT_GL_CURRENCY_CONFLICT");
+    expect(r.body.details.reason).toBe("posted_journal_lines_other_currency");
+  });
+
+  it("lets a fresh AED account move to a USD GL with USD history and become USD", async () => {
+    const t = await h.createTenant({ name: "ToUsd" });
+    const usd = await bankAccount(t, "USD");
+    await insertEntry(t, "manual", usd.glAccountId, "USD");
+    const fresh = await bankAccount(t);
+    const r = await t.as.patch(`${base(t)}/bank-accounts/${fresh.id}`, {
+      currency: "USD",
+      glAccountId: usd.glAccountId,
+    });
+    expect(r.status, r.text).toBe(200);
+    expect(await currencyOf(t, fresh.id)).toBe("USD");
   });
 
   it("answers 404 for another tenant's bank account", async () => {
