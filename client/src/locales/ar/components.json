@@ -843,6 +843,7 @@
   "components.srv.reportDelivery.handoff.reportsReady": "{ready}/{total} تقارير جاهزة لهذا الإرسال.",
   "components.srv.reportDelivery.handoff.readiness": "حالة جاهزية آخر إرسال: {status}.",
   "components.authLoginFailed": "فشل تسجيل الدخول",
+  "components.authNetworkError": "تعذّر الوصول إلى الخادم. تحقق من اتصالك وحاول مرة أخرى.",
   "components.authInvalidCredentials": "البريد الإلكتروني أو كلمة المرور غير صحيحة. يرجى التحقق والمحاولة مرة أخرى.",
   "components.periodLock.title": "هذه الفترة مغلقة",
   "components.periodLock.description": "دفاتر هذا التاريخ مقفلة إقفالًا مبدئيًا. يمكنك بصفتك المالك أو المحاسب الترحيل رغم ذلك إذا ذكرت السبب.",
