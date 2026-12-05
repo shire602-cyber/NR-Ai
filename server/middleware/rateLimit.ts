@@ -308,6 +308,14 @@ export const limiterProfiles = {
     message: "Too many authentication attempts. Please wait 1 minute.",
     messageKey: "components.authErrors.authRateLimited",
   } as RouteLimit,
+  // T-521: successful registrations count (the "auth" tier refunds them), so one IP
+  // cannot create unlimited accounts. Applied to POST /api/auth/register only.
+  signup: {
+    windowMs: envInt("RL_SIGNUP_WINDOW_MS", 60 * 60_000),
+    max: envInt("RL_SIGNUP_MAX", 10),
+    message: "Too many sign-up attempts. Please try again later.",
+    messageKey: "components.authErrors.authRateLimited",
+  } as RouteLimit,
   authOAuth: {
     windowMs: envInt("RL_AUTH_OAUTH_WINDOW_MS", 5 * 60_000),
     max: envInt("RL_AUTH_OAUTH_MAX", 30),

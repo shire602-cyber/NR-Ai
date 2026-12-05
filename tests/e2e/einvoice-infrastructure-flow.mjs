@@ -55,6 +55,7 @@ const appEnv = {
   DOTENV_CONFIG_PATH: "/nonexistent/einvoice-browser.env",
   DOTENV_CONFIG_QUIET: "true",
   RL_AUTH_MAX: "500",
+  RL_SIGNUP_MAX: "100000",
   LOG_LEVEL: "fatal",
 };
 
