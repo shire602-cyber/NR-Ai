@@ -2,8 +2,12 @@
  * W5-B (R19-03, R19-09, R19-14): pure parts of the e-commerce adapters and the
  * OAuth contract of the accounting / POS connector skeletons (mocked HTTP).
  */
-import { afterEach, describe, expect, it } from "vitest";
-import { normaliseShopDomain } from "../../server/services/ecommerce/shopify";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  MAX_SYNC_PAGES as SHOPIFY_MAX_PAGES,
+  normaliseShopDomain,
+  syncShopify,
+} from "../../server/services/ecommerce/shopify";
 import {
   MAX_SYNC_PAGES,
   minorToMajor,
@@ -17,6 +21,13 @@ import {
   exchangeAuthorizationCode,
   refreshAccessToken,
 } from "../../server/services/connectors/oauth";
+
+const draftHook = vi.hoisted(() => ({
+  create: async (): Promise<{ id: string }> => ({ id: "x" }),
+}));
+vi.mock("../../server/services/connectors/draft-documents", () => ({
+  createDraftInvoice: () => draftHook.create(),
+}));
 
 afterEach(() => setEcommerceHttpClient(null));
 
@@ -164,5 +175,72 @@ describe("W5-B accounting / POS connectors (OAuth skeletons)", () => {
       body: { error: "invalid_grant" },
     }));
     await expect(exchangeAuthorizationCode("xero", "bad", XERO_ENV)).rejects.toThrow(/HTTP 400/);
+  });
+});
+
+describe("T-569 Shopify order and invoice are created together", () => {
+  const order = {
+    id: 1,
+    name: "#1",
+    created_at: "2026-01-02T10:00:00Z",
+    currency: "AED",
+    total_price: "10.00",
+    line_items: [{ id: 1, title: "Oud", quantity: 1, price: "10.00" }],
+  };
+  function makeCtx(failFirst: boolean) {
+    const rows = new Map<string, string | null>();
+    let fail = failFirst;
+    const created: string[] = [];
+    const ctx = {
+      companyId: "c1",
+      actorUserId: null,
+      integration: { shopDomain: "x.myshopify.com", lastSyncAt: null },
+      credentials: { accessToken: "t", apiKey: null },
+      recordTransaction: async (i: { externalId: string }) => {
+        if (rows.has(i.externalId)) return null;
+        rows.set(i.externalId, null);
+        return "id";
+      },
+      linkDocument: async (e: string, inv: string) => void rows.set(e, inv),
+      linkBankTransaction: async () => undefined,
+      documentFor: async (e: string) =>
+        rows.get(e) ? { id: rows.get(e)!, status: "draft" } : null,
+      pendingRefunds: async () => [],
+    };
+    return { ctx, rows, created, shouldFail: () => fail, heal: () => void (fail = false) };
+  }
+
+  it("re-sync creates the invoice when the first attempt failed after the order row was stored", async () => {
+    const h = makeCtx(true);
+    draftHook.create = async () => {
+      if (h.shouldFail()) throw new Error("db down");
+      h.created.push("inv");
+      return { id: "inv-1" };
+    };
+    setEcommerceHttpClient(async () => ({ status: 200, headers: {}, body: { orders: [order] } }));
+    await expect(syncShopify(h.ctx as never)).rejects.toThrow("db down");
+    expect(h.rows.get("order:1")).toBeNull();
+    h.heal();
+    const counts = await syncShopify(h.ctx as never);
+    expect(h.rows.get("order:1")).toBe("inv-1");
+    expect(counts.documents).toBe(1);
+    const again = await syncShopify(h.ctx as never);
+    expect(again.documents).toBe(0);
+    expect(h.created).toHaveLength(1);
+  });
+
+  it("stops with an error instead of silently truncating past MAX_SYNC_PAGES", async () => {
+    let calls = 0;
+    setEcommerceHttpClient(async () => {
+      calls++;
+      return {
+        status: 200,
+        headers: { link: '<https://x/orders.json?page_info=abc>; rel="next"' },
+        body: { orders: [] },
+      };
+    });
+    const h = makeCtx(false);
+    await expect(syncShopify(h.ctx as never)).rejects.toThrow(/more than/);
+    expect(calls).toBe(SHOPIFY_MAX_PAGES);
   });
 });
