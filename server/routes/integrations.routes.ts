@@ -1,3 +1,4 @@
+import { filsToNumber } from "../../shared/money";
 import { type Express, type Request, type Response } from "express";
 import { parsedBody } from "../http/parsed-body";
 import { strictBody } from "../http/strict-body";
@@ -506,11 +507,12 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       // Import invoices from sheet
-      const invoices = await readSheet(() => googleSheets.importInvoicesFromSheet(spreadsheetId), {
+      const parsed = await readSheet(() => googleSheets.importInvoicesFromSheet(spreadsheetId), {
         operation: "import-invoices",
         spreadsheetId,
       });
-      if (!invoices) return spreadsheetNotFound(res);
+      if (!parsed) return spreadsheetNotFound(res);
+      const { invoices, rejected } = parsed;
 
       const createdCount = await saveSheetImport(
         {
@@ -531,10 +533,12 @@ export function registerIntegrationRoutes(app: Express) {
               customerName: invoiceData.customerName,
               customerTrn: invoiceData.customerTrn,
               date,
-              subtotal: invoiceData.subtotal,
-              vatAmount: invoiceData.vatAmount,
-              total: invoiceData.total,
-              status: invoiceData.status || "draft",
+              subtotal: filsToNumber(invoiceData.subtotalFils),
+              vatAmount: filsToNumber(invoiceData.vatFils),
+              total: filsToNumber(invoiceData.totalFils),
+              // T-588: always a draft, whatever the sheet's status column says. Issuing it later
+              // posts the ledger entry through the normal invoice flow.
+              status: "draft",
             },
             tx
           );
@@ -546,6 +550,8 @@ export function registerIntegrationRoutes(app: Express) {
       res.json({
         message: "Invoices imported successfully",
         recordCount: createdCount,
+        status: "draft",
+        rejected,
       });
     })
   );

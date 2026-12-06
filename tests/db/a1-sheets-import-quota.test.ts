@@ -13,18 +13,21 @@ vi.mock("../../server/integrations/googleSheets", async (importOriginal) => {
   return {
     ...actual,
     isGoogleSheetsConnected: async () => true,
-    importInvoicesFromSheet: async () => [
-      {
-        invoiceNumber: "SHEET-1",
-        customerName: "Sheet Buyer",
-        customerTrn: null,
-        issueDate: new Date().toISOString().slice(0, 10),
-        subtotal: 100,
-        vatAmount: 5,
-        total: 105,
-        status: "draft",
-      },
-    ],
+    importInvoicesFromSheet: async () => ({
+      invoices: [
+        {
+          invoiceNumber: "SHEET-1",
+          customerName: "Sheet Buyer",
+          customerTrn: "",
+          issueDate: new Date().toISOString().slice(0, 10),
+          subtotalFils: 10000,
+          vatFils: 500,
+          totalFils: 10500,
+          status: "draft",
+        },
+      ],
+      rejected: [],
+    }),
   };
 });
 
