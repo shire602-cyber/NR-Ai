@@ -330,10 +330,12 @@ function refineRule(
   }
   if (v.matchField === "amount" && v.matchValue !== undefined) {
     // T-563: an amount rule compares a number; reject text that is not a valid amount.
-    if (tryToFils(v.matchValue, { rounding: "halfUp" }) === null)
+    // Default rounding rejects >2dp; negatives are never a valid rule amount.
+    const f = tryToFils(v.matchValue);
+    if (f === null || f < 0)
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Amount rules need a numeric matchValue",
+        message: "Amount rules need a non-negative amount with at most 2 decimals",
         path: ["matchValue"],
       });
   }

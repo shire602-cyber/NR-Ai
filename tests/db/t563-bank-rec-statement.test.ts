@@ -46,6 +46,40 @@ describe("T-563 bank reconciliation statement", () => {
     expect(st.body.differenceFils).toBe(0);
   });
 
+  it("(1b) a reversed opening and its reposted replacement leave no items", async () => {
+    const t = await h.createTenant({ name: "T563d" });
+    const ba = await t.as.post(`${base(t)}/bank-accounts`, {
+      nameEn: "Main",
+      bankName: "ENBD",
+      currency: "AED",
+    });
+    expect(ba.status, ba.text).toBe(201);
+    const equity = await accountByCode(t, "3010");
+    const post = async (amount: number) => {
+      const je = await postJournalEntry(t, {
+        date: "2026-01-01",
+        lines: [
+          { accountId: ba.body.glAccountId, debit: amount },
+          { accountId: equity.id, credit: amount },
+        ],
+      });
+      await h.sql(`UPDATE journal_entries SET entry_kind = 'opening' WHERE id = $1`, [je.id]);
+      return je.id;
+    };
+    const first = await post(10000);
+    const rev = await t.as.post(`/api/journal/${first}/reverse`, {
+      reason: "Test reversal",
+      date: "2026-01-02",
+    });
+    expect(rev.status, rev.text).toBe(200);
+    await post(12000);
+    const st = await statement(t, ba.body.id, "12000.00");
+    expect(st.status, st.text).toBe(200);
+    expect(st.body.depositsInTransit).toEqual([]);
+    expect(st.body.outstandingPayments).toEqual([]);
+    expect(st.body.differenceFils).toBe(0);
+  });
+
   it("(2) FX revaluation lines on a foreign bank GL do not block the statement", async () => {
     const t = await h.createTenant({ name: "T563b" });
     const gl = await h.sql<{ id: string }>(

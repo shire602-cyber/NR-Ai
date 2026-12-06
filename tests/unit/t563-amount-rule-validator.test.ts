@@ -25,6 +25,12 @@ describe("T-563 amount rule validation", () => {
     expect(create({ matchField: "description", matchValue: "abc" }).success).toBe(true);
   });
 
+  it("rejects negative amounts and more than 2 decimals", () => {
+    expect(create({ matchField: "amount", matchValue: "-100" }).success).toBe(false);
+    expect(create({ matchField: "amount", matchValue: "100.505" }).success).toBe(false);
+    expect(create({ matchField: "amount", matchValue: "100.5" }).success).toBe(true);
+  });
+
   it("update validates against the effective matchField", () => {
     const r = reconciliationRuleUpdateBody.safeParse({
       matchField: "amount",

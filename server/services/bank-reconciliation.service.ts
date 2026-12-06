@@ -47,6 +47,7 @@ import { uaeToday } from "../../shared/uae-date";
 import { ACCOUNT_CODES } from "../constants";
 import { fromFils, mulRate, toFils, tryToFils } from "../../shared/money";
 import { FX_REVALUATION_SOURCES } from "../reporting/ifrs-adjustments";
+import { OPENING_ENTRY_SQL } from "../reporting/ledger-query";
 import { baseAmountHalfUp } from "./invoice-lifecycle";
 import {
   accounts as accountsTable,
@@ -3426,9 +3427,11 @@ export async function buildReconciliationStatement(input: {
        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
       WHERE je.company_id = $1 AND je.status = 'posted' AND jl.account_id = $2
         AND ${dateClause} ${notFxRevalSql}
-        -- T-563: an opening entry is the books' starting balance, folded into the statement's
-        -- opening figure; it is never matched to a bank line, so it is not a timing item.
-        AND je.entry_kind IS DISTINCT FROM 'opening'
+        -- T-563: an opening entry (and the reversal of one) is the books' starting balance, folded
+        -- into the statement's opening figure; it is never matched to a bank line, so it is not a
+        -- timing item. Known limitation: cheques uncleared at cut-over sit inside the opening
+        -- total and cannot be listed here.
+        AND NOT ${OPENING_ENTRY_SQL}
       GROUP BY je.id, je.date, je.memo, je.reference`,
     [companyId, ba.glAccountId, periodEnd]
   );
