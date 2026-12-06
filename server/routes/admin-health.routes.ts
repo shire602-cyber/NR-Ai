@@ -27,7 +27,13 @@ import { buildLimiter } from "../middleware/rateLimit";
 import { recordAudit } from "../services/audit.service";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
-import { opsTestEventBody, type OpsTestEventBody } from "../../shared/validators/admin";
+import {
+  emailTestSendBody,
+  opsTestEventBody,
+  type EmailTestSendBody,
+  type OpsTestEventBody,
+} from "../../shared/validators/admin";
+import { enqueueEmail } from "../outbox/outbox";
 import { ssoStatus } from "./auth.routes";
 import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
 import * as schema from "../../shared/schema";
@@ -372,6 +378,41 @@ export function registerAdminHealthRoutes(app: Express): void {
     "/admin/auth/sso-status",
     asyncHandler(async (_req: Request, res: Response) => {
       res.json(ssoStatus());
+    })
+  );
+
+  // =========================================
+  // POST /api/admin/email/test-send (T-542)
+  // One fixed plain message through the durable outbox, so a platform admin can prove the email
+  // provider works without abusing forgot-password. 5 per hour per admin. The address and any
+  // provider response text are never logged or audited.
+  // =========================================
+  router.post(
+    "/admin/email/test-send",
+    strictBody(emailTestSendBody),
+    buildLimiter("admin-email-test-send", {
+      windowMs: 60 * 60 * 1000,
+      max: 5,
+      message: "Too many test emails; try again later",
+    }),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { to } = parsedBody<EmailTestSendBody>(req);
+      const text = "This is a test message from Ticked. Email delivery is working.";
+      const row = await enqueueEmail({
+        to,
+        subject: "Ticked email test",
+        html: `<p>${text}</p>`,
+        text,
+        category: "admin_test",
+      });
+      await recordAudit({
+        userId: req.user!.id,
+        action: "email.test_send",
+        entityType: "email_outbox",
+        entityId: row.id,
+        req,
+      });
+      res.json({ outboxId: row.id, provider: activeProviderName() ?? "none" });
     })
   );
 
