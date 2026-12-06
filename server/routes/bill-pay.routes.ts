@@ -359,28 +359,6 @@ export function registerBillPayRoutes(app: Express) {
       }
       const actor = actorFromRequest(req);
       await assertCompanyPermission(actor, bill.company_id, ["documents.approve"]);
-      const lines = (
-        await pool.query(
-          `SELECT description, amount, vat_amount, account_id,
-                  reverse_charge, vat_supply_type
-             FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at`,
-          [bill.id]
-        )
-      ).rows;
-      const vendorDefault = bill.vendor_id
-        ? ((
-            await pool.query(`SELECT default_expense_account_id FROM vendors WHERE id = $1`, [
-              bill.vendor_id,
-            ])
-          ).rows[0]?.default_expense_account_id ?? null)
-        : null;
-      const plan = await planBillJournal(bill, lines, { vendorDefaultAccountId: vendorDefault });
-      const billBase = await loadBaseCurrency(String(bill.company_id));
-      const amountFils = toBase(
-        filsOf(bill.total_amount),
-        rateTextOf(bill, billBase),
-        isForeign(bill, billBase)
-      );
       const outcome = await withLedgerTx(async (tx) => {
         const locked = (
           await txRows<BillRow>(tx, `SELECT * FROM vendor_bills WHERE id = $1 FOR UPDATE`, [
@@ -389,6 +367,37 @@ export function registerBillPayRoutes(app: Express) {
         )[0];
         if (locked.status !== "pending")
           throw new DomainError("BILL_NOT_PENDING", 409, { status: locked.status });
+        // T-610: the plan and the approval amount come from the locked row and its lines, read in
+        // this transaction after FOR UPDATE. A PATCH of the pending bill that committed before the
+        // lock is therefore seen; one that arrives later waits on the row lock (updateBillInPlace).
+        const lines = await txRows<Record<string, unknown>>(
+          tx,
+          `SELECT description, amount, vat_amount, account_id,
+                  reverse_charge, vat_supply_type
+             FROM bill_line_items WHERE bill_id = $1 ORDER BY created_at`,
+          [bill.id]
+        );
+        const vendorDefault = locked.vendor_id
+          ? ((
+              await txRows<{ default_expense_account_id: string | null }>(
+                tx,
+                `SELECT default_expense_account_id FROM vendors WHERE id = $1`,
+                [locked.vendor_id]
+              )
+            )[0]?.default_expense_account_id ?? null)
+          : null;
+        const plan = await planBillJournal(
+          locked,
+          lines as never,
+          { vendorDefaultAccountId: vendorDefault },
+          tx
+        );
+        const billBase = await loadBaseCurrency(String(locked.company_id), tx);
+        const amountFils = toBase(
+          filsOf(locked.total_amount),
+          rateTextOf(locked, billBase),
+          isForeign(locked, billBase)
+        );
         const gate = await evaluateApproval(tx, {
           companyId: bill.company_id,
           documentType: "bill",
