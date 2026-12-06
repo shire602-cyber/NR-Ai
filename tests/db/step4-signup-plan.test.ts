@@ -9,6 +9,7 @@
 import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { planPrice, PAID_PLAN_IDS, type BillingCycle, type PaidPlanId } from "../../shared/plans";
+import { UPGRADE_CONTACT_EMAIL } from "../../shared/trial";
 import { useHarness, type Tenant } from "./harness";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -369,7 +370,7 @@ describe("STEP4 change the choice and request activation", () => {
     expect(rows).toHaveLength(2);
     expect(rows.map((r) => r.status)).toEqual(["blocked_no_provider", "blocked_no_provider"]);
     expect(rows.map((r) => r.to_address).sort()).toEqual(
-      ["support@ticked.ae", t!.email.toLowerCase()].sort()
+      [UPGRADE_CONTACT_EMAIL, t!.email.toLowerCase()].sort()
     );
 
     const again = await t!.as.post(activateUrl(t!), {});

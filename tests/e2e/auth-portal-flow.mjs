@@ -44,7 +44,7 @@ const BASE = (process.env.BASE_URL || "http://localhost:5000").replace(/\/$/, ""
 const SHOT_DIR = process.env.SHOT_DIR || "";
 const PW = "Fake-Password-123";
 const RUN = Math.random().toString(36).slice(2, 8);
-const SUPPORT_ADDRESS = "support@ticked.ae";
+const SALES_ADDRESS = "sales@jointicked.com";
 
 if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE)) {
   console.error(`Refusing to register synthetic data on ${BASE}: local targets only.`);
@@ -564,8 +564,8 @@ async function signedOutScreens(browser, viewport, lang, member) {
     .map((u) => ({ to: u.pathname, subject: u.searchParams.get("subject") }));
   check(subjects.length > 0, "pricing: Enterprise mailto present");
   check(
-    subjects.every((s) => s.to === SUPPORT_ADDRESS),
-    "pricing: mailto address unchanged",
+    subjects.every((s) => s.to === SALES_ADDRESS),
+    "pricing: mailto goes to sales",
     subjects
   );
   const EXPECTED_SUBJECTS =

@@ -288,6 +288,8 @@
   "activityLog.entity.period": "فترة",
   "activityLog.action.ops.test_incident": "إطلاق حادثة اختبارية",
   "activityLog.entity.monitoring": "المراقبة",
+  "activityLog.action.email.test_send": "وضع رسالة بريد اختبارية في قائمة الإرسال",
+  "activityLog.entity.email_outbox": "صندوق البريد الصادر",
   "activityLog.entity.customer": "عميل",
   "activityLog.entity.credit_note": "إشعار دائن",
   "activityLog.entity.fixed_asset": "أصل ثابت",

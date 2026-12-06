@@ -288,6 +288,8 @@
   "activityLog.entity.period": "Period",
   "activityLog.action.ops.test_incident": "Test incident fired",
   "activityLog.entity.monitoring": "Monitoring",
+  "activityLog.action.email.test_send": "Test email queued",
+  "activityLog.entity.email_outbox": "Email outbox",
   "activityLog.entity.customer": "Customer",
   "activityLog.entity.credit_note": "Credit note",
   "activityLog.entity.fixed_asset": "Fixed asset",

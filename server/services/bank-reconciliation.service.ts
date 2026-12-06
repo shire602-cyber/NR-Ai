@@ -3296,6 +3296,17 @@ export interface StatementItem {
   id: string;
 }
 
+/**
+ * Non-blocking notes on a reconciliation statement (T-546). They never change the difference or
+ * the sign-off rule; they explain why a new customer's books may not match the statement.
+ */
+export interface ReconciliationWarning {
+  code: "BANK_OPENING_NOT_IN_LEDGER";
+  /** The bank account's statement opening balance (2dp string, in the account currency). */
+  amount: string;
+  currency: string;
+}
+
 export interface ReconciliationStatement {
   companyId: string;
   bankAccountId: string;
@@ -3320,6 +3331,8 @@ export interface ReconciliationStatement {
   differenceFils: number;
   /** Display copies (2dp strings). */
   totals: Record<string, string>;
+  /** T-546: non-blocking notes (empty when there is nothing to flag). */
+  warnings: ReconciliationWarning[];
   generatedAt: string;
 }
 
@@ -3492,6 +3505,32 @@ export async function buildReconciliationStatement(input: {
   const adjustedBank = input.statementClosingBalanceFils + dit - op;
   const adjustedBook = glBalanceFils + ur - up;
   const difference = adjustedBank - adjustedBook;
+
+  // T-546: bank_accounts.opening_balance is the statement figure only (metadata); the books open
+  // only through the opening trial balance / an opening journal. Flag a non-zero figure with no
+  // live opening-kind line on the linked GL account. One aggregate, never lines in Node. The
+  // presence test ignores currency on purpose: it asks whether the books were opened at all, and
+  // the reported amount stays in the account's own currency.
+  const warnings: ReconciliationWarning[] = [];
+  const openingFils = dbFils(ba.openingBalance);
+  if (openingFils !== 0) {
+    const { rows: openRows } = await pool.query(
+      `SELECT EXISTS (
+          SELECT 1 FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
+           WHERE je.company_id = $1 AND jl.account_id = $2
+             AND je.entry_kind = 'opening' AND je.status = 'posted'
+             AND je.reversed_by_entry_id IS NULL
+             AND (jl.debit <> 0 OR jl.credit <> 0)) AS present`,
+      [companyId, ba.glAccountId]
+    );
+    if (!openRows[0]?.present) {
+      warnings.push({
+        code: "BANK_OPENING_NOT_IN_LEDGER",
+        amount: fromFils(openingFils),
+        currency: ba.currency,
+      });
+    }
+  }
   return {
     companyId,
     bankAccountId,
@@ -3525,6 +3564,7 @@ export async function buildReconciliationStatement(input: {
       adjustedBookBalance: fromFils(adjustedBook),
       difference: fromFils(difference),
     },
+    warnings,
     generatedAt: new Date().toISOString(),
   };
 }
