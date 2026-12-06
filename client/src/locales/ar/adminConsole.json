@@ -155,6 +155,7 @@
   "activityLog.action.company.logo_upload": "رُفع شعار الشركة",
   "activityLog.action.company.name": "تغيّر اسم الشركة",
   "activityLog.action.company.update": "حُدّثت الشركة",
+  "activityLog.action.admin.company.update": "عدّل مشرف المنصة بيانات الشركة",
   "activityLog.action.credit_note.inbound": "استُلم إشعار دائن",
   "activityLog.action.credit_note.issued": "صدر إشعار دائن",
   "activityLog.action.credit_note.outbound": "أُرسل إشعار دائن",
