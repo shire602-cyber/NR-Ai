@@ -1860,8 +1860,9 @@ export async function generateVatReturnFromWorkpaper(workpaperId: string, actorU
     const scope = await lockVatReturnScope(tx, companyId, linkedBefore);
     assertVerifiedVatGroup(scope);
     const group = await authorizeVatFilingGroup(tx, scope, actorUserId);
+    // T-556: no period-lock check here; the return is a tax-filing record and posts no journal
+    // (the ledger kernel still refuses postings into a locked period). Row edits stay locked.
     const current = await getWorkpaperOrThrow(workpaperId, tx, true);
-    await assertPeriodNotLocked(companyId, current.periodEnd, tx);
     assertWorkpaperReadyForReturn(current);
     // Row edits hold the same parent lock, so generation sees the committed row set.
     const rows = await tx
