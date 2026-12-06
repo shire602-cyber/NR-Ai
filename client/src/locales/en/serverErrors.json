@@ -1292,5 +1292,6 @@
   "serverErrors.TIME_ENTRY_WRITTEN_OFF": "This time entry has already been written off.",
   "serverErrors.TIME_ENTRY_RUNNING": "This time entry is still running. Stop the timer first.",
   "serverErrors.TIME_ENTRY_NOT_BILLABLE": "This time entry is not billable, so it cannot be written off.",
-  "serverErrors.INVALID_HOURLY_RATE": "The hourly rate must be at least AED 0.01."
+  "serverErrors.INVALID_HOURLY_RATE": "The hourly rate must be at least AED 0.01.",
+  "serverErrors.ACCOUNT_CHANGED": "Your account changed while your password was being updated. Sign in again."
 }
