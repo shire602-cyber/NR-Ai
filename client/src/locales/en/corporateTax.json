@@ -52,6 +52,8 @@
   "corporateTax.statusReviewed": "Reviewed",
   "corporateTax.statusUpdateFailed": "Could not update the return",
   "corporateTax.statusUpdated": "Return updated",
+  "corporateTax.incorporationDate": "Incorporation date",
+  "corporateTax.incorporationDateHelp": "Used for the corporate tax registration deadline (FTA Decision 3/2024). Without it the deadline is estimated from your signup date.",
   "corporateTax.tradeLicenceExpiry": "Trade licence expiry",
   "corporateTax.voidReturn": "Void this draft",
   "corporateTax.pageSubtitle": "UAE Corporate Tax — 9% on taxable income above AED 375,000",
