@@ -655,8 +655,12 @@ export async function toVatFilingCurrency(
   if (baseCurrency === VAT_FILING_CURRENCY) {
     return { filingCurrency: VAT_FILING_CURRENCY, fils: baseFils, rate: "1.000000", baseCurrency };
   }
+  // UAE VAT Law Art 69: the conversion uses the official (CBUAE/FTA) rate, never a company's own
+  // manual rate. With no official row and no AED/USD peg this refuses with NO_EXCHANGE_RATE (422);
+  // it never falls back to a company rate.
   const c = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, documentDate, {
     tx,
+    officialOnly: true,
   });
   return {
     filingCurrency: VAT_FILING_CURRENCY,
