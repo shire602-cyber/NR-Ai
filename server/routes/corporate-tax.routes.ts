@@ -124,7 +124,10 @@ const calculateQuerySchema = z
       .string()
       .trim()
       .min(1)
-      .pipe(zCtAmount.refine((v) => v <= 1e12, "deductions is too large"))
+      // zCtAmount accepts string | number; narrow its input to the string the query supplies.
+      .pipe(
+        zCtAmount.refine((v) => v <= 1e12, "deductions is too large") as z.ZodType<number, string>
+      )
       .optional(),
   })
   .passthrough();
