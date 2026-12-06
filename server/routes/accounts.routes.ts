@@ -652,15 +652,9 @@ export function registerAccountRoutes(app: Express) {
 
       await assertCompanyReachable(req.user!, companyId);
 
-      const { dateStart, dateEnd } = req.query;
-      let dateRange: { start: Date; end: Date } | undefined;
-
-      if (dateStart && dateEnd) {
-        dateRange = {
-          start: new Date(dateStart as string),
-          end: new Date(dateEnd as string),
-        };
-      }
+      const from = parseReportDate(req.query.dateStart, "dateStart");
+      const to = parseReportDate(req.query.dateEnd, "dateEnd");
+      const dateRange = from || to ? { from, to } : undefined;
 
       const accountsWithBalances = await storage.getAccountsWithBalances(companyId, dateRange);
       res.json(accountsWithBalances);
