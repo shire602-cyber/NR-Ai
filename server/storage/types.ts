@@ -363,7 +363,7 @@ export interface IStorage {
   // Account Ledger & Balance
   getAccountsWithBalances(
     companyId: string,
-    dateRange?: { start: Date; end: Date }
+    dateRange?: { from: string | null; to: string | null }
   ): Promise<
     {
       account: Account;

@@ -19,6 +19,7 @@ import type { BankCashCandidateEntry } from "./types";
 import { createJournalEntryCompat } from "../ledger/legacy";
 import { previewEntryNumber } from "../ledger/numbering";
 import { ReportDeliveryStorage } from "./report-delivery";
+import { accountTotals, naturalBalance } from "../reporting/ledger-query";
 import { accountLedger, type AccountLedgerOptions } from "../reporting/account-ledger";
 
 /**
@@ -151,51 +152,27 @@ export class LedgerStorage extends ReportDeliveryStorage {
     return lines.length > 0;
   }
 
-  async getAccountsWithBalances(companyId: string, dateRange?: { start: Date; end: Date }) {
-    const accountsList = await db.select().from(accounts).where(eq(accounts.companyId, companyId));
-
-    const results = await Promise.all(
-      accountsList.map(async (account) => {
-        let lines = await db
-          .select({
-            debit: journalLines.debit,
-            credit: journalLines.credit,
-            date: journalEntries.date,
-            status: journalEntries.status,
-          })
-          .from(journalLines)
-          .innerJoin(journalEntries, eq(journalLines.entryId, journalEntries.id))
-          .where(eq(journalLines.accountId, account.id));
-
-        if (dateRange) {
-          lines = lines.filter((line) => {
-            const lineDate = new Date(line.date);
-            return lineDate >= dateRange.start && lineDate <= dateRange.end;
-          });
-        }
-
-        const postedLines = lines.filter((l) => l.status === "posted");
-
-        const debitTotal = postedLines.reduce((sum, l) => sum + (l.debit || 0), 0);
-        const creditTotal = postedLines.reduce((sum, l) => sum + (l.credit || 0), 0);
-
-        let balance = 0;
-        if (["asset", "expense"].includes(account.type)) {
-          balance = debitTotal - creditTotal;
-        } else {
-          balance = creditTotal - debitTotal;
-        }
-
-        return {
-          account,
-          balance,
-          debitTotal,
-          creditTotal,
-        };
-      })
-    );
-
-    return results;
+  /**
+   * T-567: one grouped SQL aggregate through the reporting kernel (posted entries, UAE-date
+   * bounds, closing entries excluded). Amounts stay in dirhams for the existing response shape.
+   */
+  async getAccountsWithBalances(
+    companyId: string,
+    dateRange?: { from: string | null; to: string | null }
+  ) {
+    const [accountsList, totals] = await Promise.all([
+      db.select().from(accounts).where(eq(accounts.companyId, companyId)),
+      accountTotals(companyId, { from: dateRange?.from ?? null, to: dateRange?.to ?? null }),
+    ]);
+    return accountsList.map((account) => {
+      const t = totals.get(account.id);
+      return {
+        account,
+        balance: naturalBalance(account.type, t) / 100,
+        debitTotal: (t?.debit ?? 0) / 100,
+        creditTotal: (t?.credit ?? 0) / 100,
+      };
+    });
   }
 
   /**
