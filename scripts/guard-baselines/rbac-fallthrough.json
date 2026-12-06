@@ -149,7 +149,6 @@
     "POST /api/companies/:companyId/invoices/:invoiceId/send-reminder",
     "POST /api/companies/:companyId/messages",
     "POST /api/companies/:companyId/month-end/reopen-requests",
-    "POST /api/companies/:companyId/month-end/reopen-requests/:requestId/:decision",
     "POST /api/companies/:companyId/month-end/steps/:stepKey/sign-off",
     "POST /api/companies/:companyId/products",
     "POST /api/companies/:companyId/purchase-orders",
