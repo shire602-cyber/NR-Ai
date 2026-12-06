@@ -141,10 +141,13 @@ export function registerVATAutopilotRoutes(app: Express) {
       try {
         const calc = await calculateVatReturn(companyId, period);
         let periodId: string | null = null;
+        let snapshotSaved = false;
         if (persist) {
-          periodId = await upsertCalculatedPeriod(calc);
+          // A filed/submitted period keeps its stored snapshot: the live figures are returned
+          // with snapshotSaved false (T-620).
+          ({ periodId, saved: snapshotSaved } = await upsertCalculatedPeriod(calc));
         }
-        res.json({ ...calc, periodId });
+        res.json({ ...calc, periodId, snapshotSaved });
       } catch (err) {
         const mapped = mapCalculationError(err);
         res.status(mapped.status).json({ message: mapped.message, code: mapped.code });

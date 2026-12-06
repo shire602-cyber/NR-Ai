@@ -690,8 +690,14 @@ export function autopilotViewOf(c: VatComputation, period: VatPeriod): VatAutopi
  * Persist the latest auto-calculated snapshot to vat_return_periods so the
  * dashboard can show last-calculated totals without re-running aggregation.
  * Upserts on (company_id, period_start, period_end).
+ *
+ * A period that is already submitted/accepted, or whose return is submitted, filed, paid,
+ * accepted or amended, keeps its stored figures and snapshot (T-620): the conflict update is
+ * skipped and `saved` is false, so every caller leaves a filed period untouched.
  */
-export async function upsertCalculatedPeriod(calc: VatAutopilotCalculation): Promise<string> {
+export async function upsertCalculatedPeriod(
+  calc: VatAutopilotCalculation
+): Promise<{ periodId: string; saved: boolean }> {
   const res = await pool.query(
     `INSERT INTO vat_return_periods
        (company_id, period_start, period_end, due_date, frequency,
@@ -704,6 +710,13 @@ export async function upsertCalculatedPeriod(calc: VatAutopilotCalculation): Pro
                    reconciliation_snapshot = EXCLUDED.reconciliation_snapshot,
                    calculated_at = now(),
                    updated_at = now()
+     WHERE vat_return_periods.status NOT IN ('submitted', 'accepted')
+       AND NOT EXISTS (
+         SELECT 1 FROM vat_returns r
+          WHERE r.company_id = vat_return_periods.company_id
+            AND r.period_end::date = vat_return_periods.period_end::date
+            AND r.status IN ('submitted', 'filed', 'paid', 'accepted', 'amended')
+       )
      RETURNING id`,
     [
       calc.companyId,
@@ -717,7 +730,13 @@ export async function upsertCalculatedPeriod(calc: VatAutopilotCalculation): Pro
       JSON.stringify(calc.ledgerReconciliation ?? null),
     ]
   );
-  return String(res.rows[0].id);
+  if (res.rows[0]) return { periodId: String(res.rows[0].id), saved: true };
+  const existing = await pool.query(
+    `SELECT id FROM vat_return_periods
+      WHERE company_id = $1 AND period_start = $2 AND period_end = $3`,
+    [calc.companyId, calc.period.start, calc.period.end]
+  );
+  return { periodId: String(existing.rows[0].id), saved: false };
 }
 
 /**
