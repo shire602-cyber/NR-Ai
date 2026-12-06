@@ -206,6 +206,8 @@ export async function repairMispostedPayments(
       out.push({ ...base, status: "skipped", detail: "no company user to act as" });
       continue;
     }
+    // Narrowed by the guard above; a const keeps the narrowing inside the transaction callback.
+    const targetAccountId: string = f.targetAccountId;
     const reason = `Reclass: payment posted to ${f.postedAccountCode} moved to the bank account`;
     try {
       // T-625: reverse and re-record in ONE ledger transaction. A failure in the second step
@@ -252,7 +254,7 @@ export async function repairMispostedPayments(
             method: f.method ?? "bank",
             reference: f.reference,
             notes: reason,
-            paymentAccountId: f.targetAccountId,
+            paymentAccountId: targetAccountId,
             paymentExchangeRate: f.exchangeRate ? Number(f.exchangeRate) : null,
             createdBy: actorId,
             tx,
