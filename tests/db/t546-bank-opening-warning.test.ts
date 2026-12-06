@@ -25,9 +25,9 @@ const statement = (t: Tenant, bankId: string, closing: string) =>
     `${base(t)}/bank-accounts/${bankId}/reconciliation-statement?periodEnd=2026-10-31&statementClosingBalance=${closing}`
   );
 
-/** A posted 1,000.00 opening entry on the bank GL against 3040, flagged entry_kind = 'opening'. */
+/** A posted 1,000.00 opening entry on the bank GL against equity, flagged entry_kind = 'opening'. */
 async function openingJournal(t: Tenant, glAccountId: string): Promise<string> {
-  const equity = await accountByCode(t, "3040");
+  const equity = await accountByCode(t, "3010");
   const je = await postJournalEntry(t, {
     date: "2026-09-30",
     description: "Opening balances",
@@ -103,7 +103,7 @@ describe("T-546 bank opening balance warning", () => {
     const t = await h.createTenant({ name: "T546b2" });
     const ba = await bank(t, "Main", { openingBalance: "1000.00" });
     const id = await openingJournal(t, ba.glAccountId);
-    const rev = await t.as.post(`${base(t)}/journal/${id}/reverse`, {
+    const rev = await t.as.post(`/api/journal/${id}/reverse`, {
       reason: "Test reversal",
       date: "2026-10-01",
     });
