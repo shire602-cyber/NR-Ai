@@ -177,6 +177,37 @@ async function approvalThresholdFils(companyId: string): Promise<number | null> 
 }
 
 /**
+ * T-570: maker-checker. A non-creator posting a draft that is pending approval or above the
+ * threshold is acting as the checker, so it needs an approver role (the kernel only compares
+ * actor ids). The creator path (409 -> submit for approval) and below-threshold posts are unchanged.
+ */
+async function assertCheckerRole(
+  req: Request,
+  entry: JournalEntry,
+  totalFils?: number
+): Promise<void> {
+  if (entry.createdBy === userIdOf(req)) return;
+  if (entry.approvalStatus === "approved") return;
+  const threshold = await approvalThresholdFils(entry.companyId);
+  let needs = entry.approvalStatus === "pending";
+  if (!needs && threshold != null) {
+    const total =
+      totalFils ??
+      toFils(
+        (
+          await db
+            .select({ total: sql<string>`COALESCE(SUM(${journalLines.debit}), 0)::text` })
+            .from(journalLines)
+            .where(eq(journalLines.entryId, entry.id))
+        )[0]?.total ?? "0",
+        { rounding: "halfUp" }
+      );
+    needs = total > threshold;
+  }
+  if (needs) await assertRole(req, entry.companyId, APPROVER_ROLES, "APPROVER_ROLE_REQUIRED");
+}
+
+/**
  * WQ3 (9.4): body lines -> kernel lines. Foreign-currency lines without a base amount convert at
  * the tenant rate (fx.convert); "standard" VAT lines get their derived, flagged VAT leg; contacts
  * and CT treatments are checked against this company (server/services/journal-lines.service.ts).
@@ -549,6 +580,15 @@ export function registerJournalRoutes(app: Express) {
         storesBusinessDate: true,
       })) ?? { date: new Date(body.date) };
       const entryDate = accountingDate.date;
+      const lineInputs = await toLineInputs(entry.companyId, body.date, body.lines);
+      if (body.status === "posted") {
+        const totalFils = lineInputs.reduce(
+          (n, l) =>
+            n + (l.debitFils ?? (l.debit != null ? toFils(l.debit, { rounding: "halfUp" }) : 0)),
+          0
+        );
+        await assertCheckerRole(req, entry, totalFils);
+      }
       let result = await updateDraftEntry(
         entry.id,
         {
@@ -556,7 +596,7 @@ export function registerJournalRoutes(app: Express) {
           memo: memoOf(body),
           reference: body.reference ?? null,
           autoReverseOn: body.autoReverseOn ?? null,
-          lines: await toLineInputs(entry.companyId, body.date, body.lines),
+          lines: lineInputs,
         },
         ctx
       );
@@ -581,6 +621,7 @@ export function registerJournalRoutes(app: Express) {
     const entry = await requireEntry(req);
     const ctx = { actorId: userId, companyId: entry.companyId, req };
     await assertDraftControl(entry, userId);
+    await assertCheckerRole(req, entry);
     try {
       const result = await postDraft(entry.id, ctx, {
         approvalThresholdFils: await approvalThresholdFils(entry.companyId),
