@@ -1,12 +1,4 @@
 import Decimal from "decimal.js";
-import { filsToNumber, mulRate, tryToFils } from "./money";
-
-/** Default 5% VAT on a taxable amount, in integer fils, rounded half-up (0.70 gives 0.04). */
-export function defaultVatAmount(amount: number): number {
-  const fils = tryToFils(amount, { rounding: "halfUp" });
-  if (fils === null || fils <= 0) return 0;
-  return filsToNumber(mulRate(fils, 0.05));
-}
 
 export type VatRowCategory =
   | "standard_sale"
@@ -177,6 +169,17 @@ function dateFromCell(value: string | undefined) {
 }
 
 const AmountDecimal = Decimal.clone({ precision: 40, rounding: Decimal.ROUND_HALF_UP });
+
+/**
+ * Default 5% VAT on a taxable amount, in integer fils, rounded half-up (0.70 gives 0.04).
+ * Uses this module's own Decimal clone, not shared/money, so the client chunk graph is unchanged.
+ */
+export function defaultVatAmount(amount: number): number {
+  if (!Number.isFinite(amount)) return 0;
+  const fils = new AmountDecimal(amount).times(100).toDecimalPlaces(0);
+  if (fils.lte(0)) return 0;
+  return fils.times(5).div(100).toDecimalPlaces(0).div(100).toNumber();
+}
 
 function roundAmount(value: Decimal): number {
   const rounded = value.toDecimalPlaces(2).toNumber();
