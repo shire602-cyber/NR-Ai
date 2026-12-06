@@ -43,6 +43,7 @@ import {
   toBase,
   txRows,
   vendorBillsTable,
+  type BillLineRow,
   type BillRow,
 } from "../services/bill-posting.service";
 import {
@@ -370,7 +371,7 @@ export function registerBillPayRoutes(app: Express) {
         // T-610: the plan and the approval amount come from the locked row and its lines, read in
         // this transaction after FOR UPDATE. A PATCH of the pending bill that committed before the
         // lock is therefore seen; one that arrives later waits on the row lock (updateBillInPlace).
-        const lines = await txRows<Record<string, unknown>>(
+        const lines = await txRows<BillLineRow>(
           tx,
           `SELECT description, amount, vat_amount, account_id,
                   reverse_charge, vat_supply_type
@@ -388,7 +389,7 @@ export function registerBillPayRoutes(app: Express) {
           : null;
         const plan = await planBillJournal(
           locked,
-          lines as never,
+          lines,
           { vendorDefaultAccountId: vendorDefault },
           tx
         );

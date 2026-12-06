@@ -51,8 +51,7 @@ describe("T-610 bill approve plans inside the lock", () => {
       expect(p.status, p.text).toBe(200);
     };
     const a = await t.as.post(`/api/bills/${b.body.id}/approve`, {});
-    // Either outcome is safe; a journal from the old lines is not.
-    expect([200, 409], a.text).toContain(a.status);
+    expect(a.status, a.text).toBe(200);
 
     const rows = await h.sql<{ total: string }>(
       `SELECT COALESCE(SUM(jl.credit),0)::text AS total
@@ -60,7 +59,6 @@ describe("T-610 bill approve plans inside the lock", () => {
         WHERE je.company_id = $1 AND je.source = 'bill' AND je.source_id = $2`,
       [t.company.id, b.body.id]
     );
-    if (a.status === 200) expect(Number(rows[0].total)).toBe(5250);
-    else expect(Number(rows[0].total)).toBe(0);
+    expect(Number(rows[0].total)).toBe(5250);
   });
 });
