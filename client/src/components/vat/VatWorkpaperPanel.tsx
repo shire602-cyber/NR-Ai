@@ -52,6 +52,7 @@ import { Money } from "@/components/ui/money";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { resolveSelectedId } from "@/lib/selection";
 import {
+  defaultVatAmount,
   evaluateAmountExpression,
   parseVatPasteRows,
   vatEmirates,
@@ -153,7 +154,7 @@ function toMoney(value: unknown) {
 }
 
 function defaultVatFor(category: VatRowCategory, amount: number) {
-  return STANDARD_VAT_CATEGORIES.has(category) ? toMoney(amount * 0.05) : 0;
+  return STANDARD_VAT_CATEGORIES.has(category) ? defaultVatAmount(toMoney(amount)) : 0;
 }
 
 function normalizeEmirateValue(value: string | null | undefined) {

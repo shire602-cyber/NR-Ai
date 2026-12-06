@@ -1,4 +1,12 @@
 import Decimal from "decimal.js";
+import { filsToNumber, mulRate, tryToFils } from "./money";
+
+/** Default 5% VAT on a taxable amount, in integer fils, rounded half-up (0.70 gives 0.04). */
+export function defaultVatAmount(amount: number): number {
+  const fils = tryToFils(amount, { rounding: "halfUp" });
+  if (fils === null || fils <= 0) return 0;
+  return filsToNumber(mulRate(fils, 0.05));
+}
 
 export type VatRowCategory =
   | "standard_sale"
