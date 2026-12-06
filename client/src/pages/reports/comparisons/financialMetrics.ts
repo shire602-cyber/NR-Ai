@@ -476,7 +476,7 @@ export function financialComparisonMetrics({
       previousLabel: "Budget",
       currency: "AED",
       signal: "Budget vs actual",
-      favorable: "decrease",
+      favorable: "increase",
       personas: ["owner", "freelancer", "accountant"],
       tab: "planning",
     }),

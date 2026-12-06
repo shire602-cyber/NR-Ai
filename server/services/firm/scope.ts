@@ -60,6 +60,8 @@ import {
   COMPANY_ROLES,
   normalizeCompanyRole,
   permissionsForRole,
+  roleHasAnyPermission,
+  type Permission,
 } from "../../../shared/permissions";
 
 /**
@@ -588,6 +590,46 @@ export function accessibleClientCondition(ctx: FirmContext): SQL {
   const base = firmClientCondition(ctx.firmId, ctx.isNr);
   if (ctx.platformAdmin || firmRoleSeesAllClients(ctx.role)) return base;
   return and(base, assignedCondition(ctx)) as SQL;
+}
+
+/**
+ * T-617: the client owner's link level (view / bookkeeping / full) caps what practice staff may
+ * WRITE in that client's books, on the firm routes as well as the company routes (the company
+ * role policy skips /api/firm). For each target company with a link in force for this firm, the
+ * firm role is capped by `companyRoleForLink` and must hold the company `permission`
+ * (documents.write for drafts and receipts, ledger.post for journals). Read-only firm views are
+ * not guarded. A company with no link in force (a legacy NR client) has no link ceiling, and a
+ * platform admin without a firm role of their own is not acting through a link.
+ * Throws 403 FIRM_LINK_READ_ONLY naming the denied companies; nothing has been written yet.
+ */
+export async function assertFirmLinkAllowsWrite(
+  ctx: FirmContext,
+  companyIds: readonly string[],
+  permission: Permission,
+  conn: Pick<typeof db, "select"> = db
+): Promise<void> {
+  if (ctx.platformAdmin || companyIds.length === 0) return;
+  const links = (await conn
+    .select({ companyId: firmClientLinks.companyId, accessLevel: firmClientLinks.accessLevel })
+    .from(firmClientLinks)
+    .where(
+      and(
+        eq(firmClientLinks.firmId, ctx.firmId),
+        inArray(firmClientLinks.companyId, [...companyIds]),
+        linkInForceSql("firm_client_links")
+      )
+    )) as Array<{ companyId: string; accessLevel: string }>;
+  const denied = links
+    .filter((l) => !roleHasAnyPermission(companyRoleForLink(ctx.role, l.accessLevel), [permission]))
+    .map((l) => l.companyId);
+  if (denied.length > 0) {
+    throw new DomainError(
+      "FIRM_LINK_READ_ONLY",
+      403,
+      { deniedCompanyIds: denied, permission },
+      "The client's link level does not allow this change"
+    );
+  }
 }
 
 /** Reuse the client scope in row-id queries without loading every client ID. */
