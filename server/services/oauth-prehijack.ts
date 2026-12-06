@@ -8,16 +8,18 @@
  * the user sent. Company memberships are deliberately kept (the row may be the genuine owner who
  * never clicked verify). Callers must not hold a transaction around this: it opens its own.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { db, rowsFromResult } from "../db";
-import { users } from "../../shared/schema";
+import { refreshSessions, users } from "../../shared/schema";
 import { linkAuthIdentity, type OAuthIdentityProfile } from "./oauth.service";
+import { recordAudit } from "./audit.service";
 import { disconnectUserSockets } from "./socket-revocation";
 
 export interface UnverifiedResetResult {
   reset: boolean;
   apiKeysRevoked: number;
   invitationsRevoked: number;
+  revokedKeys: Array<{ id: string; companyId: string }>;
 }
 
 export async function resetUnverifiedAccountAndLink(
@@ -32,6 +34,7 @@ export async function resetUnverifiedAccountAndLink(
       .where(eq(users.id, userId))
       .for("update");
     let apiKeysRevoked = 0;
+    let revokedKeys: Array<{ id: string; companyId: string }> = [];
     let invitationsRevoked = 0;
     // Verified in the meantime: nothing to scrub, link as for any verified account.
     if (locked && !locked.emailVerified) {
@@ -45,12 +48,13 @@ export async function resetUnverifiedAccountAndLink(
       await tx.execute(
         sql`UPDATE refresh_sessions SET revoked_at = now() WHERE user_id = ${userId} AND revoked_at IS NULL`
       );
-      apiKeysRevoked = rowsFromResult(
+      revokedKeys = rowsFromResult<{ id: string; company_id: string }>(
         await tx.execute(
           sql`UPDATE api_keys SET is_active = false, revoked_at = COALESCE(revoked_at, now())
-               WHERE created_by = ${userId} AND revoked_at IS NULL RETURNING id`
+               WHERE created_by = ${userId} AND revoked_at IS NULL RETURNING id, company_id`
         )
-      ).length;
+      ).map((k) => ({ id: k.id, companyId: k.company_id }));
+      apiKeysRevoked = revokedKeys.length;
       const a = rowsFromResult(
         await tx.execute(
           sql`UPDATE invitations SET status = 'revoked'
@@ -65,28 +69,56 @@ export async function resetUnverifiedAccountAndLink(
       ).length;
       invitationsRevoked = a + b;
       await linkAuthIdentity(userId, profile, tx);
-      return { reset: true, apiKeysRevoked, invitationsRevoked };
+      return { reset: true, apiKeysRevoked, invitationsRevoked, revokedKeys };
     }
     await linkAuthIdentity(userId, profile, tx);
-    return { reset: false, apiKeysRevoked, invitationsRevoked };
+    return { reset: false, apiKeysRevoked, invitationsRevoked, revokedKeys };
   });
-  if (result.reset) disconnectUserSockets(userId);
+  if (result.reset) {
+    disconnectUserSockets(userId);
+    // Outside the transaction: recordAudit uses the pool.
+    for (const key of result.revokedKeys) {
+      await recordAudit({
+        userId: null,
+        companyId: key.companyId,
+        action: "api_key.revoke",
+        entityType: "api_key",
+        entityId: key.id,
+        extra: { reason: "oauth_link_unverified_reset", creatorId: userId },
+      });
+    }
+  }
   return result;
 }
 
 /**
- * Change-password write that only lands while the hash the caller verified is still stored.
- * False means the row changed meanwhile (for example an OAuth link wiped the password).
+ * Change-password write in one statement and one transaction: the hash, the token version bump
+ * and the refresh-session revoke land together, and only while the hash the caller verified is
+ * still stored. Returns the new token version (issue the new tokens with it, never a re-read),
+ * or null when the row changed meanwhile (for example an OAuth link wiped the password).
  */
 export async function changePasswordIfHashUnchanged(
   userId: string,
   expectedHash: string,
   newHash: string
-): Promise<boolean> {
-  const rows = await db
-    .update(users)
-    .set({ passwordHash: newHash, passwordChangedAt: new Date() })
-    .where(and(eq(users.id, userId), eq(users.passwordHash, expectedHash)))
-    .returning({ id: users.id });
-  return rows.length > 0;
+): Promise<number | null> {
+  const version = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(users)
+      .set({
+        passwordHash: newHash,
+        passwordChangedAt: new Date(),
+        tokenVersion: sql`${users.tokenVersion} + 1`,
+      })
+      .where(and(eq(users.id, userId), eq(users.passwordHash, expectedHash)))
+      .returning({ tokenVersion: users.tokenVersion });
+    if (!row) return null;
+    await tx
+      .update(refreshSessions)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(refreshSessions.userId, userId), isNull(refreshSessions.revokedAt)));
+    return row.tokenVersion;
+  });
+  if (version !== null) disconnectUserSockets(userId);
+  return version;
 }

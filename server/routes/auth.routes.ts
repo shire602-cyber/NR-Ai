@@ -1340,25 +1340,26 @@ export function registerAuthRoutes(app: Express): void {
       await changePasswordLockout.reset(key);
       if (await refuseBreachedPassword(res, newPassword)) return;
 
-      // T-572: write only if the hash we verified is still the stored one (an OAuth link may
-      // have wiped it while bcrypt ran).
-      const changed = await changePasswordIfHashUnchanged(
+      // T-572: one conditional statement bumps the token version and revokes sessions, and only
+      // while the hash we verified is still stored (an OAuth link may have wiped it meanwhile).
+      const newVersion = await changePasswordIfHashUnchanged(
         userId,
         user.passwordHash,
         await bcrypt.hash(newPassword, 10)
       );
-      if (!changed) {
+      if (newVersion === null) {
         return res.status(409).json({
           message: "Your account changed while the password was updated. Sign in again.",
           code: "ACCOUNT_CHANGED",
         });
       }
-      await revokeAllUserTokens(userId);
       await auditSecurityEvent(req, "auth.password_change", userId, {});
       clearAuthenticationCache(req);
 
-      const fresh = (await storage.getUser(userId))!;
-      const { token, refreshToken } = await issueAuthTokens(req, res, fresh);
+      const { token, refreshToken } = await issueAuthTokens(req, res, {
+        ...user,
+        tokenVersion: newVersion,
+      });
       res.json({
         message: "Password changed. Every other session was signed out.",
         token,

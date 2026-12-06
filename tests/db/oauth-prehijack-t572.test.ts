@@ -147,16 +147,41 @@ describe("T-572 OAuth linking cannot be pre-hijacked", () => {
     ).not.toHaveLength(0);
   });
 
-  it("T-572: a change-password write cannot land after the OAuth link wiped the hash", async () => {
+  it("T-572: a change-password write that lands before the OAuth reset gets only stale tokens", async () => {
     const t = await h.createTenant({ name: "Prehijack Race" });
     const { changePasswordIfHashUnchanged } = await import("../../server/services/oauth-prehijack");
-    const [row] = await h.sql(`SELECT password_hash FROM users WHERE id = $1`, [t.user.id]);
-    profiles.push(googleProfile("sub-prehijack-4", t.email));
-    await h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
-    expect(await changePasswordIfHashUnchanged(t.user.id, row.password_hash, "attacker-hash")).toBe(
-      false
+    const { generateToken } = await import("../../server/middleware/auth");
+    const [row] = await h.sql(`SELECT password_hash, token_version FROM users WHERE id = $1`, [
+      t.user.id,
+    ]);
+    // 1. The attacker's change-password write lands first (hash, version and sessions together).
+    const version = await changePasswordIfHashUnchanged(
+      t.user.id,
+      row.password_hash,
+      "attacker-hash"
     );
-    const [after] = await h.sql(`SELECT password_hash FROM users WHERE id = $1`, [t.user.id]);
-    expect(after.password_hash).not.toBe("attacker-hash");
+    expect(version).toBe(row.token_version + 1);
+    // 2. The real owner's OAuth link resets the account.
+    profiles.push(googleProfile("sub-prehijack-4", t.email));
+    const r = await h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
+    expect(r.status).toBe(302);
+    // 3. The change-password request now issues its tokens from the version it was returned.
+    const stale = generateToken({
+      id: t.user.id,
+      email: t.email,
+      tokenVersion: version,
+    } as never);
+    expect((await h.client(stale).get("/api/auth/me")).status).toBe(401);
+    // Control: the same kind of token at the current version is accepted.
+    const [now] = await h.sql(`SELECT token_version FROM users WHERE id = $1`, [t.user.id]);
+    expect(now.token_version).toBeGreaterThan(version!);
+    const current = generateToken({
+      id: t.user.id,
+      email: t.email,
+      tokenVersion: now.token_version,
+    } as never);
+    expect((await h.client(current).get("/api/auth/me")).status).toBe(200);
+    // A second write with the old hash matches nothing.
+    expect(await changePasswordIfHashUnchanged(t.user.id, row.password_hash, "again")).toBeNull();
   });
 });
