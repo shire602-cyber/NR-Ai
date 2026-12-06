@@ -36,6 +36,7 @@ import {
   accrueCtReturnSchema,
   amendCtReturnSchema,
   ctExternalReturnSchema,
+  zCtAmount,
   deferredTaxReverseSchema,
   deferredTaxSchema,
   type CtExternalReturnBody,
@@ -117,7 +118,15 @@ const importFileSchema = z
   .object({ fileName: z.string().max(255), fileDataBase64: z.string() })
   .strict();
 const calculateQuerySchema = z
-  .object({ deductions: z.coerce.number().finite().min(0).max(1e12).optional() })
+  .object({
+    // Same money validator as the body's totalDeductions; an empty value is rejected, not 0.
+    deductions: z
+      .string()
+      .trim()
+      .min(1)
+      .pipe(zCtAmount.refine((v) => v <= 1e12, "deductions is too large"))
+      .optional(),
+  })
   .passthrough();
 const emptyBodySchema = z.object({}).strict();
 

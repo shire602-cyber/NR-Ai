@@ -234,8 +234,9 @@ describe("T-565 the saved ledger return equals the /calculate preview", () => {
       t.as.get(
         `/api/companies/${t.company.id}/corporate-tax/calculate?periodStart=2025-01-01&periodEnd=2025-12-31${extra}`
       );
-    const bad = await calc("&deductions=-5");
-    expect(bad.status).toBe(400);
+    for (const bad of ["-5", "", "1.234", "abc"]) {
+      expect((await calc(`&deductions=${bad}`)).status, bad).toBe(400);
+    }
 
     for (const deductions of [0, 5_000]) {
       const preview = await calc(deductions ? `&deductions=${deductions}` : "");

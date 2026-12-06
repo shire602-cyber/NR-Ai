@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { zCtAmount } from "../../shared/validators/corporate-tax";
 import {
   buildDraftBody,
+  clampDeduction,
+  CT_MAX_DEDUCTION,
   deriveScreenFigures,
   isEmptyCalculation,
   loadFailure,
@@ -157,5 +160,22 @@ describe("corporate tax screen figures (T-565)", () => {
       deductions: 0,
     });
     expect(f).toMatchObject({ taxPayable: 0, smallBusinessRelief: sbr });
+  });
+});
+
+describe("typed deduction clamp and validator (T-565)", () => {
+  it("clamps to 0..max and 2 decimals before it is settled", () => {
+    expect(clampDeduction(-5)).toBe(0);
+    expect(clampDeduction(Number.NaN)).toBe(0);
+    expect(clampDeduction(Number.POSITIVE_INFINITY)).toBe(0);
+    expect(clampDeduction(1234.567)).toBe(1234.57);
+    expect(clampDeduction(5e15)).toBe(CT_MAX_DEDUCTION);
+  });
+
+  it("the server money validator accepts what the clamp produces and rejects the rest", () => {
+    expect(zCtAmount.parse(String(clampDeduction(1234.567)))).toBe(1234.57);
+    expect(zCtAmount.safeParse("").success).toBe(false);
+    expect(zCtAmount.safeParse("-5").success).toBe(false);
+    expect(zCtAmount.safeParse("1.234").success).toBe(false);
   });
 });

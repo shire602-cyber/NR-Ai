@@ -2,6 +2,7 @@ import { T } from "@/components/layout/T";
 import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import {
   buildDraftBody,
+  clampDeduction,
   deriveScreenFigures,
   isEmptyCalculation,
   loadFailure,
@@ -358,10 +359,11 @@ export default function CorporateTax() {
     setFiledOn(todayIso);
   };
   const [deductions, setDeductions] = useState(0);
+  const silentRefetch = useRef(false);
   // The server applies the typed deduction, so the figures are re-requested once typing settles.
   const [settledDeductions, setSettledDeductions] = useState(0);
   useEffect(() => {
-    const id = setTimeout(() => setSettledDeductions(deductions), 500);
+    const id = setTimeout(() => setSettledDeductions(clampDeduction(deductions)), 500);
     return () => clearTimeout(id);
   }, [deductions]);
   const {
@@ -383,6 +385,10 @@ export default function CorporateTax() {
         { signal }
       ),
     onSuccess: (data) => {
+      if (silentRefetch.current) {
+        silentRefetch.current = false;
+        return;
+      }
       toast({
         title: translateNow("toasts.calculationComplete"),
         description: formatMessage(translateNow("toasts.processedJournalEntries"), {
@@ -391,6 +397,7 @@ export default function CorporateTax() {
       });
     },
     onError: (error) => {
+      silentRefetch.current = false;
       toast({
         variant: "destructive",
         title: translateNow("toasts.calculationFailed"),
@@ -398,18 +405,6 @@ export default function CorporateTax() {
       });
     },
   });
-  // Re-request the server figures when the settled deduction changes after a calculation.
-  const hadCalculation = useRef(false);
-  const lastSettled = useRef(settledDeductions);
-  useEffect(() => {
-    if (calculation) hadCalculation.current = true;
-  }, [calculation]);
-  useEffect(() => {
-    if (lastSettled.current === settledDeductions) return;
-    lastSettled.current = settledDeductions;
-    if (hadCalculation.current && companyId) calculate();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settledDeductions]);
   const [notes, setNotes] = useState("");
   const [openNotes, setOpenNotes] = useState<Set<string>>(() => new Set());
   const [workpaperRows, setWorkpaperRows] = useState<CorporateTaxWorkpaperRow[]>(() =>
@@ -447,8 +442,37 @@ export default function CorporateTax() {
 
   const hasManualWorkpaper = workpaperRows.some((row) => row.amount > 0 || row.notes?.trim());
 
+  // The last figures stay on screen (and the deduction input stays mounted) while a
+  // deduction-driven refetch is in flight or has failed; they are dropped on a period change.
+  const periodKey = `${companyId}|${periodStart}|${periodEnd}`;
+  const [lastCalc, setLastCalc] = useState<{ key: string; calc: CalculationResult } | null>(null);
+  // Adjusting state during render (as useCtCalculation does) keeps the figures from flashing.
+  if (calculation && lastCalc?.calc !== calculation) {
+    setLastCalc({ key: periodKey, calc: calculation });
+  }
+  const shownCalculation =
+    calculation ?? (lastCalc && lastCalc.key === periodKey ? lastCalc.calc : null);
+  const ledgerFiguresStale =
+    !hasManualWorkpaper && (!calculation || deductions !== settledDeductions);
+
+  // Re-request the server figures when the settled deduction changes after a calculation.
+  const hadCalculation = useRef(false);
+  const lastSettled = useRef(settledDeductions);
+  useEffect(() => {
+    if (calculation) hadCalculation.current = true;
+  }, [calculation]);
+  useEffect(() => {
+    if (lastSettled.current === settledDeductions) return;
+    lastSettled.current = settledDeductions;
+    if (hadCalculation.current && companyId && !hasManualWorkpaper) {
+      silentRefetch.current = true;
+      calculate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settledDeductions]);
+
   const adjustedCalculation = deriveScreenFigures({
-    calculation,
+    calculation: shownCalculation,
     manual: hasManualWorkpaper ? workpaperTotals : null,
     deductions,
     periodStart,
@@ -467,6 +491,9 @@ export default function CorporateTax() {
         description: translateNow("toasts.corporateTaxReturnSavedAsDraft"),
       });
       resetCalculation();
+      hadCalculation.current = false;
+      silentRefetch.current = false;
+      setLastCalc(null);
       setNotes("");
       setDeductions(0);
       setWorkpaperRows(defaultWorkpaperRows(locale));
@@ -1034,7 +1061,7 @@ export default function CorporateTax() {
           {/* Calculation Results */}
           {adjustedCalculation && (
             <div className="space-y-4">
-              {isEmptyCalculation(calculation, hasManualWorkpaper) && (
+              {isEmptyCalculation(shownCalculation, hasManualWorkpaper) && (
                 <div
                   role="status"
                   data-testid="ct-empty-period"
@@ -1091,7 +1118,7 @@ export default function CorporateTax() {
                       type="number"
                       className="w-40 text-end"
                       value={deductions}
-                      onChange={(e) => setDeductions(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => setDeductions(clampDeduction(parseFloat(e.target.value)))}
                       min={0}
                       step={100}
                     />
@@ -1170,7 +1197,7 @@ export default function CorporateTax() {
               </div>
 
               <div className="text-xs text-muted-foreground">
-                {calculation
+                {shownCalculation
                   ? formatMessage(t["corporateTaxScreen.basedOnEntries"], {
                       count: adjustedCalculation.journalEntriesProcessed,
                     })
@@ -1193,7 +1220,7 @@ export default function CorporateTax() {
                 </div>
                 <Button
                   onClick={saveDraft}
-                  disabled={nonAedBase || saveDraftMutation.isPending}
+                  disabled={nonAedBase || saveDraftMutation.isPending || ledgerFiguresStale}
                   {...gate("documents.write")}
                 >
                   {saveDraftMutation.isPending ? (

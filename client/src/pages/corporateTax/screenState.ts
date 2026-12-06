@@ -144,3 +144,12 @@ export function deriveScreenFigures(input: {
     journalEntriesProcessed: calculation?.journalEntriesProcessed ?? 0,
   };
 }
+
+/** Largest deduction the preview accepts (the server validates the same bound). */
+export const CT_MAX_DEDUCTION = 1e12;
+
+/** A typed deduction as a settled value: finite, 0..CT_MAX_DEDUCTION, at most 2 decimals. */
+export function clampDeduction(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.round(Math.min(raw, CT_MAX_DEDUCTION) * 100) / 100;
+}
