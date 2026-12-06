@@ -76,7 +76,8 @@ describe("T-580 merge restore and child rows", () => {
     const { t, id, backupId } = await setup();
     const original = await lineIds(id);
     expect(original).toHaveLength(2);
-    await h.sql(`DELETE FROM journal_entries WHERE id = $1`, [id]);
+    const del = await t.as.delete(`/api/journal/${id}`);
+    expect(del.status, del.text).toBeLessThan(300);
     expect(await lineIds(id)).toHaveLength(0);
 
     await merge(t, backupId);
@@ -86,5 +87,38 @@ describe("T-580 merge restore and child rows", () => {
     ]);
     expect(entry.id).toBe(id);
     expect(await lineIds(id)).toEqual(original);
+  });
+
+  it("does not re-add payroll_items of a live run that was recalculated", async () => {
+    const t = await h.createTenant({ name: "T580 payroll" });
+    const [emp] = await h.sql<{ id: string }>(
+      `INSERT INTO employees (company_id, full_name) VALUES ($1, 'T-580 Employee') RETURNING id`,
+      [t.company.id]
+    );
+    const [run] = await h.sql<{ id: string }>(
+      `INSERT INTO payroll_runs (company_id, period_month, period_year) VALUES ($1, 1, 2026) RETURNING id`,
+      [t.company.id]
+    );
+    await h.sql(
+      `INSERT INTO payroll_items (payroll_run_id, employee_id, basic_salary) VALUES ($1, $2, 1000)`,
+      [run.id, emp.id]
+    );
+    const backup = await t.as.post(`/api/companies/${t.company.id}/backups`, { name: "T-580 p" });
+    expect(backup.status, backup.text).toBe(201);
+    // Recalculation replaces the items with new ids.
+    await h.sql(`DELETE FROM payroll_items WHERE payroll_run_id = $1`, [run.id]);
+    await h.sql(
+      `INSERT INTO payroll_items (payroll_run_id, employee_id, basic_salary) VALUES ($1, $2, 1200)`,
+      [run.id, emp.id]
+    );
+    const items = () =>
+      h.sql<{ id: string }>(`SELECT id FROM payroll_items WHERE payroll_run_id = $1 ORDER BY id`, [
+        run.id,
+      ]);
+    const live = await items();
+
+    await merge(t, backup.body.id as string);
+
+    expect(await items()).toEqual(live);
   });
 });
