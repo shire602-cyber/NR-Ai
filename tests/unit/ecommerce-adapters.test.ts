@@ -4,7 +4,11 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { normaliseShopDomain } from "../../server/services/ecommerce/shopify";
-import { minorToMajor } from "../../server/services/ecommerce/stripe-payouts";
+import {
+  MAX_SYNC_PAGES,
+  minorToMajor,
+  syncStripePayouts,
+} from "../../server/services/ecommerce/stripe-payouts";
 import { setEcommerceHttpClient } from "../../server/services/ecommerce/http";
 import {
   ConnectorNotConfiguredError,
@@ -37,6 +41,78 @@ describe("W5-B e-commerce adapters", () => {
     expect(minorToMajor(-336, "AED")).toBe("-3.36");
     expect(minorToMajor(1, "aed")).toBe("0.01");
     expect(minorToMajor(500, "JPY")).toBe("500");
+    expect(minorToMajor(1050, "USD")).toBe("10.50");
+  });
+
+  it("[T-568] three-decimal currencies divide by 1000 and round to the 2dp column", () => {
+    expect(minorToMajor(10000, "KWD")).toBe("10.00");
+    expect(minorToMajor(10500, "bhd")).toBe("10.50");
+    expect(minorToMajor(1235, "OMR")).toBe("1.24");
+    expect(minorToMajor(-1235, "JOD")).toBe("-1.24");
+    expect(minorToMajor(4, "TND")).toBe("0.00");
+    expect(minorToMajor(-4, "TND")).toBe("0.00");
+    expect(minorToMajor(-3360, "KWD")).toBe("-3.36");
+  });
+
+  it("[T-568] sync follows has_more past 20 pages and throws at the safety cap", async () => {
+    const key = ["rk", "test", "x".repeat(12)].join("_");
+    const ctxFor = (): Parameters<typeof syncStripePayouts>[0] =>
+      ({
+        companyId: "c1",
+        credentials: { apiKey: key, accessToken: null },
+        integration: { lastSyncAt: null },
+        recordTransaction: async () => null,
+      }) as never;
+    let calls = 0;
+    setEcommerceHttpClient(async () => {
+      calls++;
+      return {
+        status: 200,
+        headers: {},
+        body: {
+          data: [
+            {
+              id: `txn_${calls}`,
+              amount: 1,
+              fee: 0,
+              net: 1,
+              currency: "usd",
+              type: "charge",
+              created: 1,
+            },
+          ],
+          has_more: calls < 30,
+        },
+      };
+    });
+    const counts = await syncStripePayouts(ctxFor());
+    expect(calls).toBe(30);
+    expect(counts.skipped).toBe(30);
+
+    calls = 0;
+    setEcommerceHttpClient(async () => {
+      calls++;
+      return {
+        status: 200,
+        headers: {},
+        body: {
+          data: [
+            {
+              id: `txn_${calls}`,
+              amount: 1,
+              fee: 0,
+              net: 1,
+              currency: "usd",
+              type: "charge",
+              created: 1,
+            },
+          ],
+          has_more: true,
+        },
+      };
+    });
+    await expect(syncStripePayouts(ctxFor())).rejects.toThrow(/more than/);
+    expect(calls).toBe(MAX_SYNC_PAGES);
   });
 });
 
