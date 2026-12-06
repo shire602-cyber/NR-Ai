@@ -24,6 +24,35 @@ describe("buyer country resolution (T-576)", () => {
     expect(countryCode(raw)).toBe(expected);
   });
 
+  it.each([
+    "Dubai",
+    "DUBAI",
+    "Abu Dhabi",
+    "Sharjah",
+    "Ajman",
+    "Umm Al Quwain",
+    "Umm Al-Quwain",
+    "Ras Al Khaimah",
+    "Ras al-Khaimah",
+    "RAK",
+    "Fujairah",
+    "Al Ain",
+    "United Arab Emirate",
+    "U.A.E.",
+    "الامارات",
+    "دبي",
+    "أبوظبي",
+    "أبو ظبي",
+    "الشارقة",
+    "عجمان",
+    "أم القيوين",
+    "رأس الخيمة",
+    "الفجيرة",
+    "العين",
+  ])("emirate or UAE spelling %s -> AE", (raw) => {
+    expect(resolveCountryCode(raw)).toBe("AE");
+  });
+
   it("returns null for unknown values and never falls back to AE", () => {
     expect(resolveCountryCode("Narnia")).toBeNull();
     expect(resolveCountryCode("ZZ")).toBeNull();
