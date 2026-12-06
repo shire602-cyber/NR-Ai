@@ -45,7 +45,9 @@ import { createLogger } from "../config/logger";
 import { hasFirstActionEvent, recordFirstActionSafe } from "./growth/activation-ledger";
 import { uaeToday } from "../../shared/uae-date";
 import { ACCOUNT_CODES } from "../constants";
-import { fromFils, mulRate, toFils } from "../../shared/money";
+import { fromFils, mulRate, toFils, tryToFils } from "../../shared/money";
+import { FX_REVALUATION_SOURCES } from "../reporting/ifrs-adjustments";
+import { OPENING_ENTRY_SQL } from "../reporting/ledger-query";
 import { baseAmountHalfUp } from "./invoice-lifecycle";
 import {
   accounts as accountsTable,
@@ -2040,6 +2042,8 @@ export async function confirmPendingEntry(input: {
   const result = await withLedgerTx(async (tx) => {
     const locked = await lockTxn(tx, companyId, transactionId);
     if (locked.isReconciled) throw new DomainError("ALREADY_RECONCILED", 409);
+    // T-570: no approvalThresholdFils on purpose: the maker-checker threshold applies to manual
+    // journals only; this posts a reconciliation-generated entry (no actorMayApprove needed).
     await postDraft(pending.journalEntryId as string, { actorId, tx, companyId, req: input.req });
     const [m] = await tx
       .update(bankTransactionMatches)
@@ -2647,10 +2651,15 @@ export function ruleMatches(
   const value = ruleFieldValue(txn, rule.matchField);
   if (value === null || value === undefined) return false;
   const field = value.toLowerCase();
-  const want =
-    rule.matchField === "amount"
-      ? fromFils(dbFils(rule.matchValue))
-      : rule.matchValue.toLowerCase();
+  let want: string;
+  if (rule.matchField === "amount") {
+    // T-563: a non-numeric amount value (legacy row) is "no match", never a crash.
+    const f = tryToFils(rule.matchValue, { rounding: "halfUp" });
+    if (f === null) return false;
+    want = fromFils(f);
+  } else {
+    want = rule.matchValue.toLowerCase();
+  }
   switch (rule.matchType) {
     case "contains":
       return field.includes(want);
@@ -3377,6 +3386,11 @@ export async function buildReconciliationStatement(input: {
   let debitExpr = "ROUND(jl.debit * 100)";
   let creditExpr = "ROUND(jl.credit * 100)";
   const dateClause = "((je.date + interval '4 hours')::date) <= $3::date";
+  // T-563: FX revaluation, its next-day reversal and undo post base-only lines (no foreign tags)
+  // on the foreign bank GL by design; they never touch the account-currency balance, so the
+  // foreign check, net and item query skip them (assertGlFitsCurrency exempts them too).
+  const fxSourcesSql = FX_REVALUATION_SOURCES.map((x) => `'${x}'`).join(", ");
+  const notFxRevalSql = isForeign ? `AND je.source NOT IN (${fxSourcesSql})` : "";
   if (isForeign) {
     const { rows: fxCheck } = await pool.query(
       `SELECT COUNT(*) FILTER (WHERE jl.foreign_currency IS DISTINCT FROM $4
@@ -3386,7 +3400,7 @@ export async function buildReconciliationStatement(input: {
                 - COALESCE(SUM(ROUND(COALESCE(jl.foreign_credit, 0) * 100)), 0)::bigint AS net
          FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
         WHERE je.company_id = $1 AND je.status = 'posted' AND jl.account_id = $2
-          AND (jl.debit <> 0 OR jl.credit <> 0) AND ${dateClause}`,
+          AND (jl.debit <> 0 OR jl.credit <> 0) AND ${dateClause} ${notFxRevalSql}`,
       [companyId, ba.glAccountId, periodEnd, ba.currency]
     );
     if (Number(fxCheck[0]?.bad ?? 0) > 0) {
@@ -3414,7 +3428,12 @@ export async function buildReconciliationStatement(input: {
             COALESCE(SUM(${debitExpr}), 0)::bigint - COALESCE(SUM(${creditExpr}), 0)::bigint AS net
        FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
       WHERE je.company_id = $1 AND je.status = 'posted' AND jl.account_id = $2
-        AND ${dateClause}
+        AND ${dateClause} ${notFxRevalSql}
+        -- T-563: an opening entry (and the reversal of one) is the books' starting balance, folded
+        -- into the statement's opening figure; it is never matched to a bank line, so it is not a
+        -- timing item. Known limitation: cheques uncleared at cut-over sit inside the opening
+        -- total and cannot be listed here.
+        AND NOT ${OPENING_ENTRY_SQL}
       GROUP BY je.id, je.date, je.memo, je.reference`,
     [companyId, ba.glAccountId, periodEnd]
   );

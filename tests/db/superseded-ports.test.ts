@@ -63,7 +63,9 @@ describe("PR-61 payment chasing reads the settlement rule", () => {
     expect(overdue.status, overdue.text).toBe(200);
     const row = overdue.body.rows.find((r: { invoice: { id: string } }) => r.invoice.id === id);
     expect(row.outstanding).toBe(945);
-    expect(overdue.body.totalOutstanding).toBe(945);
+    expect(overdue.body.totalsByCurrency).toEqual({ AED: 945 });
+    expect(overdue.body.totalOutstandingBase).toBe(945);
+    expect(overdue.body.unconvertedCount).toBe(0);
     // The same figure the invoice list shows (one settlement rule).
     const detail = await t.as.get(`/api/invoices/${id}`);
     expect(detail.body.settlement.amountDue).toBe("945.00");

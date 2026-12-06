@@ -44,7 +44,13 @@ import {
   resolveNrClientVatPeriodStartMonth,
 } from "../firm-clients.service";
 import { zUuid } from "../../../shared/validators/primitives";
-import { accessibleClientCondition, listAccessibleClientIds, type FirmContext } from "./scope";
+import {
+  accessibleClientCondition,
+  assertFirmLinkAllowsWrite,
+  listAccessibleClientIds,
+  type FirmContext,
+} from "./scope";
+import type { Permission } from "../../../shared/permissions";
 
 const PERIOD_RE = /^(\d{4})-(0[1-9]|1[0-2])$|^(\d{4})-Q([1-4])$|^Q([1-4]) (\d{4})$/;
 
@@ -102,7 +108,7 @@ export function resolveBulkPeriod(period?: string, now: Date = new Date()): Reso
 export async function resolveBulkTargets(
   ctx: FirmContext,
   requested: string[] | undefined,
-  opts: { required?: boolean } = {}
+  opts: { required?: boolean; write?: Permission } = {}
 ): Promise<string[]> {
   const accessible = await listAccessibleClientIds(ctx);
   if (!requested || requested.length === 0) {
@@ -111,6 +117,7 @@ export async function resolveBulkTargets(
         companyIds: ["companyIds must list at least one client"],
       });
     }
+    if (opts.write) await assertFirmLinkAllowsWrite(ctx, accessible, opts.write);
     return accessible;
   }
   const allowed = new Set(accessible);
@@ -123,7 +130,10 @@ export async function resolveBulkTargets(
       `Access denied to company ${rejected[0]}`
     );
   }
-  return [...new Set(requested)];
+  const targets = [...new Set(requested)];
+  // T-617: a write needs the client owner's link level to allow it (view-only links are refused).
+  if (opts.write) await assertFirmLinkAllowsWrite(ctx, targets, opts.write);
+  return targets;
 }
 
 // ─── CSV ─────────────────────────────────────────────────────────────────────

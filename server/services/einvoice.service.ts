@@ -16,6 +16,7 @@ import crypto from "crypto";
 import Decimal from "decimal.js";
 import type { Invoice, InvoiceLine, Company } from "../../shared/schema";
 import { UNSPECIFIED_CARD_PAYMENT_MEANS_CODE } from "../../shared/einvoice-payment-means";
+import { resolveCountryCode } from "../../shared/countries";
 import {
   classifySupply,
   UAE_STANDARD_VAT_RATE,
@@ -174,28 +175,14 @@ function formatDate(date: Date | string): string {
   return day;
 }
 
-const COUNTRY_ALIASES: Record<string, string> = {
-  uae: "AE",
-  "united arab emirates": "AE",
-  "u.a.e.": "AE",
-  ksa: "SA",
-  "saudi arabia": "SA",
-  oman: "OM",
-  bahrain: "BH",
-  qatar: "QA",
-  kuwait: "KW",
-  india: "IN",
-  "united kingdom": "GB",
-  uk: "GB",
-  "united states": "US",
-  usa: "US",
-};
-
+/**
+ * Seller/legacy lookup: an empty value is the UAE (the contact form default). A value that is
+ * present but not a known country is returned as given so validation can flag it; it is never
+ * silently turned into AE. Use resolveCountryCode for a strict null on unresolvable input.
+ */
 export function countryCode(raw: string | null | undefined): string {
-  if (!raw) return "AE";
-  const v = raw.trim();
-  if (/^[A-Za-z]{2}$/.test(v)) return v.toUpperCase();
-  return COUNTRY_ALIASES[v.toLowerCase()] ?? "AE";
+  if (!raw || !raw.trim()) return "AE";
+  return resolveCountryCode(raw) ?? raw.trim().toUpperCase();
 }
 
 const money = (fils: number) => fromFils(Math.abs(fils));
@@ -1169,6 +1156,13 @@ export function validateForEInvoicing(
   // Predefined 0235 endpoints (guideline 10.2.2 / 10.4, see pint-ae-codes.ts): 9900000099 only
   // for an export, 9900000098 only for a domestic buyer without a TRN. They skip the "starts with
   // 1" and TRN-match checks; any other 99 value stays EINVOICE_BUYER_ENDPOINT_INVALID.
+  if (ctx.customer?.country?.trim() && resolveCountryCode(ctx.customer.country) === null) {
+    add(
+      "customer.country",
+      "EINVOICE_BUYER_COUNTRY_UNRESOLVED",
+      "Buyer country is not recognised. Enter an ISO 3166-1 country code (for example DE or AE) on the customer"
+    );
+  }
   const buyerIsUae = countryCode(ctx.customer?.country) === "AE";
   const isExportBuyer = !buyerIsUae && categories.includes("Z");
   const predefinedBuyerEndpoint =

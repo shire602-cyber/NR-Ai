@@ -254,6 +254,7 @@
   "reportCenter.activeInvoices": "الفواتير النشطة",
   "reportCenter.unpaidInvoices": "الفواتير غير المدفوعة",
   "reportCenter.overdueOutstanding": "المتأخرات المستحقة",
+  "reportCenter.overdueOutstandingNoRate": "غير متاح: لا يوجد سعر صرف لعملة واحدة أو أكثر",
   "reportCenter.mixedCurrencies": "عملات متعددة",
   "reportCenter.openCollections": "فتح التحصيل",
   "reportCenter.overdue": "متأخر",
