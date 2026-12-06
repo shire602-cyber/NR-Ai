@@ -1114,7 +1114,21 @@ export async function recordReferralConversion(
         "Referral reward: a customer you referred started a paid plan",
       ]
     );
-    if (res.rowCount > 0 && stripeClient && customer) {
+    if (res.rowCount === 0) {
+      // Already claimed by an earlier attempt. Never retry Stripe here; flag a stuck claim.
+      const { rows: existing } = await pq<{ status: string; stripe_ref: string | null }>(
+        `SELECT status, stripe_ref FROM billing_credits
+          WHERE referral_id = $1 AND beneficiary = 'referrer'`,
+        [referral.id]
+      );
+      if (existing[0]?.status === "ledgered" && !existing[0].stripe_ref) {
+        log.warn(
+          { referralId: referral.id },
+          "Referral credit is ledgered and not applied in Stripe; needs manual application"
+        );
+      }
+    } else if (stripeClient && customer) {
+      let txnId: string | null = null;
       try {
         // The idempotency key also protects a crash between this call and the update below.
         const txn = await stripeClient.customers.createBalanceTransaction(
@@ -1126,13 +1140,24 @@ export async function recordReferralConversion(
           },
           { idempotencyKey: `referral-credit:${referral.id}:referrer` }
         );
-        await pq(
-          `UPDATE billing_credits SET status = 'applied_stripe', stripe_ref = $2, applied_at = now()
-            WHERE referral_id = $1 AND beneficiary = 'referrer'`,
-          [referral.id, txn.id]
-        );
+        txnId = txn.id;
       } catch (err) {
         log.warn({ err, referralId: referral.id }, "Stripe credit failed; reward ledgered");
+      }
+      if (txnId) {
+        try {
+          await pq(
+            `UPDATE billing_credits SET status = 'applied_stripe', stripe_ref = $2, applied_at = now()
+              WHERE referral_id = $1 AND beneficiary = 'referrer'`,
+            [referral.id, txnId]
+          );
+        } catch (err) {
+          // The money is already credited in Stripe; do not apply it again manually.
+          log.error(
+            { err, referralId: referral.id, stripeTransactionId: txnId },
+            "Referral credit applied in Stripe, row not marked"
+          );
+        }
       }
     }
     credits += res.rowCount;

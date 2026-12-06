@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const m = vi.hoisted(() => ({
+  warn: vi.fn(),
+  error: vi.fn(),
   pq: vi.fn(),
   createBalanceTransaction: vi.fn(),
 }));
@@ -13,6 +15,9 @@ vi.mock("stripe", () => ({
 // Fixture value only; assembled from parts so no key-shaped literal appears in source.
 vi.mock("../../server/config/env", () => ({
   getEnv: () => ({ STRIPE_SECRET_KEY: ["fixture", "stripe", "value"].join("_") }),
+}));
+vi.mock("../../server/config/logger", () => ({
+  createLogger: () => ({ warn: m.warn, error: m.error, info: vi.fn(), debug: vi.fn() }),
 }));
 vi.mock("../../server/storage", () => ({ storage: {} }));
 vi.mock("../../server/services/connectors/pq", () => ({ pq: m.pq }));
@@ -32,11 +37,13 @@ const referral = {
 describe("T-591 referrer credit is applied to Stripe at most once", () => {
   let claimed: boolean;
   let updates: unknown[][];
+  let existingRow: { status: string; stripe_ref: string | null };
 
   beforeEach(() => {
     vi.clearAllMocks();
     claimed = false;
     updates = [];
+    existingRow = { status: "ledgered", stripe_ref: null };
     m.createBalanceTransaction.mockResolvedValue({ id: "txn-1" });
     m.pq.mockImplementation(async (query: string, params: unknown[]) => {
       if (/FROM referrals r/.test(query)) return { rowCount: 1, rows: [referral] };
@@ -49,6 +56,9 @@ describe("T-591 referrer credit is applied to Stripe at most once", () => {
         if (claimed) return { rowCount: 0, rows: [] };
         claimed = true;
         return { rowCount: 1, rows: [] };
+      }
+      if (/SELECT status, stripe_ref FROM billing_credits/.test(query)) {
+        return { rowCount: 1, rows: [existingRow] };
       }
       if (/UPDATE billing_credits/.test(query)) updates.push(params);
       return { rowCount: 1, rows: [] };
@@ -76,5 +86,36 @@ describe("T-591 referrer credit is applied to Stripe at most once", () => {
     m.createBalanceTransaction.mockRejectedValueOnce(new Error("down"));
     await recordReferralConversion("company", { stripeInvoiceId: "in-1" });
     expect(updates).toEqual([]);
+  });
+
+  it("logs an error with the transaction id when Stripe succeeds but the row update fails", async () => {
+    const base = m.pq.getMockImplementation()!;
+    m.pq.mockImplementation(async (query: string, params: unknown[]) => {
+      if (/UPDATE billing_credits/.test(query)) throw new Error("db down");
+      return base(query, params);
+    });
+    await recordReferralConversion("company", { stripeInvoiceId: "in-1" });
+    expect(m.error).toHaveBeenCalledWith(
+      expect.objectContaining({ stripeTransactionId: "txn-1", referralId: "referral-1" }),
+      "Referral credit applied in Stripe, row not marked"
+    );
+    expect(m.warn).not.toHaveBeenCalled();
+  });
+
+  it("warns for a stuck ledgered claim and does not retry Stripe", async () => {
+    claimed = true;
+    await recordReferralConversion("company", { stripeInvoiceId: "in-1" });
+    expect(m.createBalanceTransaction).not.toHaveBeenCalled();
+    expect(m.warn).toHaveBeenCalledWith(
+      { referralId: "referral-1" },
+      expect.stringContaining("needs manual application")
+    );
+  });
+
+  it("does not warn when the existing claim was applied in Stripe", async () => {
+    claimed = true;
+    existingRow = { status: "applied_stripe", stripe_ref: "txn-0" };
+    await recordReferralConversion("company", { stripeInvoiceId: "in-1" });
+    expect(m.warn).not.toHaveBeenCalled();
   });
 });
