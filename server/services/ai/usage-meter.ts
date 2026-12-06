@@ -644,11 +644,19 @@ export type MeteredChatStreamParams = Omit<ChatCompletionCreateParamsStreaming, 
   model?: string;
 };
 
+/** Per-request options forwarded untouched to the upstream SDK call (e.g. an abort signal). */
+export interface MeteredRequestOptions {
+  signal?: AbortSignal;
+}
+
 export interface MeteredOpenAI {
   chat: {
     completions: {
-      create(params: MeteredChatStreamParams): Promise<AsyncIterable<ChatCompletionChunk>>;
-      create(params: MeteredChatParams): Promise<ChatCompletion>;
+      create(
+        params: MeteredChatStreamParams,
+        options?: MeteredRequestOptions
+      ): Promise<AsyncIterable<ChatCompletionChunk>>;
+      create(params: MeteredChatParams, options?: MeteredRequestOptions): Promise<ChatCompletion>;
     };
   };
 }
@@ -678,7 +686,8 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     return namesPresentInMessages([...fixed, ...loaded], messages);
   }
   async function create(
-    rawParams: MeteredChatParams | MeteredChatStreamParams
+    rawParams: MeteredChatParams | MeteredChatStreamParams,
+    requestOptions?: MeteredRequestOptions
   ): Promise<ChatCompletion | AsyncIterable<ChatCompletionChunk>> {
     if (!ctx.companyId && baseCtx.resolveCompanyId) {
       // A throw here (404 for an inaccessible company) happens before any metering or call.
@@ -701,11 +710,14 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
     const promptText = JSON.stringify(params.messages ?? "");
 
     if (params.stream) {
-      const upstream = await client.chat.completions.create({
-        ...params,
-        stream: true,
-        stream_options: { include_usage: true },
-      });
+      const upstream = await client.chat.completions.create(
+        {
+          ...params,
+          stream: true,
+          stream_options: { include_usage: true },
+        },
+        requestOptions
+      );
       return meterStream(upstream, ctx, model, promptText, redactor);
     }
 
@@ -724,7 +736,7 @@ export function createMeteredOpenAI(client: OpenAI, baseCtx: AiContext): Metered
       }
     }
 
-    const response = await client.chat.completions.create(plainParams);
+    const response = await client.chat.completions.create(plainParams, requestOptions);
     const inputTokens = response?.usage?.prompt_tokens ?? estimateTokens(promptText);
     const content = response?.choices?.[0]?.message?.content ?? "";
     const outputTokens = response?.usage?.completion_tokens ?? estimateTokens(content);
