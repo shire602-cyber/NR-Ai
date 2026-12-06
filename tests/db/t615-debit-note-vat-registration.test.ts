@@ -21,18 +21,26 @@ async function postedLines(t: Tenant, sourceId: string) {
   );
 }
 
-async function approvedBill(t: Tenant) {
+async function approvedBill(t: Tenant, extra: Record<string, unknown> = {}) {
   const b = await t.as.post(`${base(t)}/bills`, {
     vendor_name: "Supplier",
     bill_number: `B-${Math.random().toString(36).slice(2, 8)}`,
     bill_date: date,
     due_date: "2026-12-31",
+    ...extra,
     line_items: [{ description: "Supplies", quantity: 1, unit_price: 1000, vat_rate: 5 }],
   });
   expect(b.status, b.text).toBe(200);
   const a = await t.as.post(`/api/bills/${b.body.id}/approve`, {});
   expect(a.status, a.text).toBe(200);
   return b.body.id as string;
+}
+
+async function setRegistration(t: Tenant, type: string) {
+  await h.sql(`UPDATE companies SET tax_registration_type = $2 WHERE id = $1`, [
+    t.company.id,
+    type,
+  ]);
 }
 
 async function issue(t: Tenant, billId?: string) {
@@ -64,6 +72,8 @@ describe("T-615 debit note VAT registration", () => {
       const lines = await postedLines(t, id);
       check(lines);
       expect(lines.some((l) => l.code === "1050")).toBe(false);
+      // The whole 840 (net 800 + VAT 40) reduces the expense, none of it VAT.
+      expect(Number(lines.find((l) => l.code === "5000")?.credit)).toBeCloseTo(840, 2);
       // The VAT (800 x 5% = 40) is cost: A/P falls by 840 and the expense is credited 840.
       const ap = lines.find((l) => l.code === "2010");
       expect(Number(ap?.debit)).toBeCloseTo(840, 2);
@@ -90,5 +100,51 @@ describe("T-615 debit note VAT registration", () => {
     check(lines);
     const vat = lines.find((l) => l.code === "1050");
     expect(Number(vat?.credit)).toBeCloseTo(40, 2);
+  });
+
+  it("bill posted unregistered, company registers later: the note still credits no 1050", async () => {
+    const t = await h.createTenant({
+      name: "T615 A",
+      companyColumns: { tax_registration_type: "Non-registered" },
+    });
+    const billId = await approvedBill(t);
+    await setRegistration(t, "Standard");
+    const lines = await postedLines(t, await issue(t, billId));
+    check(lines);
+    expect(lines.some((l) => l.code === "1050")).toBe(false);
+    expect(Number(lines.find((l) => l.code === "5000")?.credit)).toBeCloseTo(840, 2);
+  });
+
+  it("bill posted registered, company deregisters later: the note still reverses 1050", async () => {
+    const t = await h.createTenant({ name: "T615 B" });
+    const billId = await approvedBill(t);
+    await setRegistration(t, "Non-registered");
+    const lines = await postedLines(t, await issue(t, billId));
+    check(lines);
+    expect(Number(lines.find((l) => l.code === "1050")?.credit)).toBeCloseTo(40, 2);
+    expect(Number(lines.find((l) => l.code === "5000")?.credit)).toBeCloseTo(800, 2);
+  });
+
+  it("reverse-charge bill posted registered, company deregisters later: output VAT is still reversed", async () => {
+    const t = await h.createTenant({ name: "T615 RC reg" });
+    const billId = await approvedBill(t, { reverse_charge: true });
+    await setRegistration(t, "Non-registered");
+    const lines = await postedLines(t, await issue(t, billId));
+    check(lines);
+    expect(Number(lines.find((l) => l.code === "1050")?.credit)).toBeCloseTo(40, 2);
+    expect(Number(lines.find((l) => l.code === "2020")?.debit)).toBeCloseTo(40, 2);
+  });
+
+  it("reverse-charge bill of an unregistered company: no VAT lines, A/P falls by the net", async () => {
+    const t = await h.createTenant({
+      name: "T615 RC unreg",
+      companyColumns: { tax_registration_type: "Non-registered" },
+    });
+    const billId = await approvedBill(t, { reverse_charge: true });
+    const lines = await postedLines(t, await issue(t, billId));
+    check(lines);
+    expect(lines.some((l) => l.code === "1050" || l.code === "2020")).toBe(false);
+    expect(Number(lines.find((l) => l.code === "2010")?.debit)).toBeCloseTo(800, 2);
+    expect(Number(lines.find((l) => l.code === "5000")?.credit)).toBeCloseTo(800, 2);
   });
 });
