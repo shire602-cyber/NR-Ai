@@ -1292,5 +1292,6 @@
   "serverErrors.TIME_ENTRY_WRITTEN_OFF": "تم شطب سجل الوقت هذا من قبل.",
   "serverErrors.TIME_ENTRY_RUNNING": "سجل الوقت هذا ما زال قيد التشغيل. أوقف المؤقت أولًا.",
   "serverErrors.TIME_ENTRY_NOT_BILLABLE": "سجل الوقت هذا غير قابل للفوترة، لذا لا يمكن شطبه.",
-  "serverErrors.INVALID_HOURLY_RATE": "يجب أن يكون سعر الساعة 0.01 درهم على الأقل."
+  "serverErrors.INVALID_HOURLY_RATE": "يجب أن يكون سعر الساعة 0.01 درهم على الأقل.",
+  "serverErrors.APPROVER_ROLE_REQUIRED": "يمكن فقط لمستخدم لديه صلاحية المعتمد ترحيل هذا القيد."
 }
