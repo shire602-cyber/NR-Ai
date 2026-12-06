@@ -11,7 +11,7 @@ import { db } from "../db";
 import { eq } from "drizzle-orm";
 import { vatWorkpapers } from "@shared/schema";
 import { denyClientAccess } from "./firm/shared";
-import { isFirmClient } from "../services/firm/scope";
+import { assertFirmLinkAllowsWrite, isFirmClient } from "../services/firm/scope";
 import { authMiddleware } from "../middleware/auth";
 import { firmContextOf, requireFirmAdmin } from "../middleware/rbac";
 import { canPrepareFirmWorkpaper, canReviewFirmWorkpaper } from "../../shared/access";
@@ -396,6 +396,15 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
         return res.status(400).json({ message: "Invalid VAT workpaper row id" });
       const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
       if (!detail) return;
+      // T-617: deleting a posted row reverses its journal, so it needs ledger.post on the link.
+      const target = detail.rows.find((r) => r.id === parsedParams.data.rowId);
+      if (target?.journalEntryId) {
+        await assertFirmLinkAllowsWrite(
+          firmContextOf(res),
+          [detail.workpaper.companyId],
+          "ledger.post"
+        );
+      }
 
       const result = await deleteVatWorkpaperRow(parsedParams.data.id, parsedParams.data.rowId);
       await recordAudit({
@@ -420,6 +429,12 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
         return res.status(400).json({ message: "Invalid VAT workpaper row id" });
       const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
       if (!detail) return;
+      // T-617: posting to the client's ledger needs the client owner's link level to allow it.
+      await assertFirmLinkAllowsWrite(
+        firmContextOf(res),
+        [detail.workpaper.companyId],
+        "ledger.post"
+      );
 
       const result = await postVatWorkpaperRowToLedger(
         parsedParams.data.id,
@@ -710,6 +725,12 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       if (!parsed.success) return res.status(400).json({ message: "Invalid VAT workpaper id" });
       const detail = await requireWorkpaperAccess(req, res, parsed.data.id);
       if (!detail) return;
+      // T-617: writes the client's vat_returns row, like the company route (tax.submit).
+      await assertFirmLinkAllowsWrite(
+        firmContextOf(res),
+        [detail.workpaper.companyId],
+        "tax.submit"
+      );
 
       const result = await generateVatReturnFromWorkpaper(parsed.data.id, req.user!.id);
       await recordAudit({
