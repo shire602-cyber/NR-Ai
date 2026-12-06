@@ -368,6 +368,7 @@
   "serverErrors.IMPORT_ALREADY_UNDONE": "تم التراجع عن هذا الاستيراد بالفعل.",
   "serverErrors.IMPORT_EMPTY": "لا يحتوي ملف CSV على صفوف بيانات.",
   "serverErrors.IMPORT_INVALID": "ملف الاستيراد غير صالح. استخدم القالب وحاول مرة أخرى.",
+  "serverErrors.IMPORT_TOO_LARGE": "يحتوي هذا الملف على عدد كبير جدًا من الصفوف. استورد 1,000 أصل كحد أقصى في كل مرة.",
   "serverErrors.IMPORT_UNKNOWN_COLUMNS": "يحتوي الملف على أعمدة غير معروفة. استخدم أعمدة القالب.",
   "serverErrors.INBOUND_ALREADY_CONVERTED": "تم تسجيل إشعار المورد الدائن هذا كرصيد مورد بالفعل.",
   "serverErrors.INBOUND_ARCHIVE_MISSING": "ملف مستند المورد الأصلي مفقود، لذلك لا يمكن تحويله.",
