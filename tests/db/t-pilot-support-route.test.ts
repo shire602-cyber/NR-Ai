@@ -1,6 +1,6 @@
 /**
  * T-pilot-support-route (tracker P10): every support path reaches the configurable support inbox
- * (SUPPORT_INBOX_EMAIL, default support@helloticked.com) through the durable outbox, EN and AR input.
+ * (SUPPORT_INBOX_EMAIL, default support@ticked.ae) through the durable outbox, EN and AR input.
  *  A) POST /api/marketing/demo-request  B) POST /api/public/enquiries  C) POST /api/feedback
  * "No provider" is the default harness (no RESEND_API_KEY/SMTP_*): the row is held as
  * blocked_no_provider and nothing is reported as sent. "Provider" uses a placeholder RESEND_API_KEY
