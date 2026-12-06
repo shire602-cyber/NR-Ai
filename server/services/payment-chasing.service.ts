@@ -329,6 +329,39 @@ export function totalsByCurrency(rows: ChaseAgingRow[]): Record<string, number> 
   return out;
 }
 
+export interface BaseTotal {
+  /** Sum in the base currency, or null when any row has no rate (never a partial figure). */
+  totalOutstandingBase: number | null;
+  unconvertedCount: number;
+}
+
+/** Convert each currency's total into `base` with `convertFn` (fx.convert); null when a rate is missing. */
+export async function totalInBase(
+  rows: ChaseAgingRow[],
+  base: string,
+  convertFn: (amountFils: number, from: string, to: string) => Promise<{ convertedFils: number }>
+): Promise<BaseTotal> {
+  let fils = 0;
+  let unconvertedCount = 0;
+  for (const r of rows) {
+    const from = r.invoice.currency;
+    const own = Math.round(r.outstanding * 100);
+    if (from === base) {
+      fils += own;
+      continue;
+    }
+    try {
+      fils += (await convertFn(own, from, base)).convertedFils;
+    } catch {
+      unconvertedCount += 1;
+    }
+  }
+  return {
+    totalOutstandingBase: unconvertedCount > 0 ? null : fils / 100,
+    unconvertedCount,
+  };
+}
+
 /**
  * Build a combined chase body for a group of invoices. We render the level-N
  * template once with summary fields, then append a bullet list of invoices.

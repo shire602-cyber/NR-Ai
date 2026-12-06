@@ -254,6 +254,7 @@
   "reportCenter.activeInvoices": "Active invoices",
   "reportCenter.unpaidInvoices": "Unpaid invoices",
   "reportCenter.overdueOutstanding": "Overdue outstanding",
+  "reportCenter.overdueOutstandingNoRate": "Unavailable: no exchange rate for one or more currencies",
   "reportCenter.mixedCurrencies": "Mixed currencies",
   "reportCenter.openCollections": "Open collections",
   "reportCenter.overdue": "Overdue",

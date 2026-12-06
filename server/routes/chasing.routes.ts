@@ -26,6 +26,8 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { parseStrict, strictBody } from "../http/strict-body";
 import { hasEmailProvider, sendEmail } from "../services/email.service";
 import { DomainError } from "../errors";
+import { resolve } from "../platform/service-registry";
+import type { FxConvert } from "../services/fx";
 import { doNotChaseBodySchema } from "../../shared/validators/chasing";
 import { createLogger } from "../config/logger";
 import { recordAudit } from "../services/audit.service";
@@ -41,6 +43,7 @@ import {
   renderTemplate,
   groupByClient,
   totalsByCurrency,
+  totalInBase,
   computeEffectiveness,
 } from "../services/payment-chasing.service";
 
@@ -202,6 +205,11 @@ export function registerChasingRoutes(app: Express) {
       await assertCompanyReachable(req.user!, companyId);
       const rows = await loadAgingRows(companyId);
       const overdue = rows.filter(isOverdueAndChaseable);
+      const baseCurrency = (await storage.getCompany(companyId))?.baseCurrency ?? "AED";
+      const convertFn = resolve<FxConvert>("fx.convert");
+      const base = await totalInBase(overdue, baseCurrency, (fils, from, to) =>
+        convertFn(companyId, fils, from, to)
+      );
       res.json({
         rows: overdue,
         buckets: {
@@ -212,6 +220,8 @@ export function registerChasingRoutes(app: Express) {
         },
         // Amounts in different currencies are never added: one total per currency.
         totalsByCurrency: totalsByCurrency(overdue),
+        baseCurrency,
+        ...base,
       });
     })
   );

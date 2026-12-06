@@ -32,6 +32,10 @@ export interface OverdueResponse {
   buckets: Record<AgingBucket, number>;
   /** Outstanding per currency code; never summed across currencies. */
   totalsByCurrency: Record<string, number>;
+  baseCurrency: string;
+  /** Total in the company base currency; null when any invoice has no rate. */
+  totalOutstandingBase: number | null;
+  unconvertedCount: number;
 }
 
 export interface QueueResponse {

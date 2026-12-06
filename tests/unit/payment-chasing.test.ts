@@ -13,6 +13,7 @@ import {
   contextForInvoice,
   groupByClient,
   renderGroupedMessage,
+  totalInBase,
   computeEffectiveness,
   normalizePhoneForWa,
   buildWaMeLink,
@@ -672,5 +673,35 @@ describe("T-614 groupByClient across currencies", () => {
       { senderName: "S", paymentLink: "" }
     );
     expect(msg.body).toContain("USD 50.00");
+  });
+});
+
+describe("T-614 totalInBase", () => {
+  const mk = (id: string, currency: string, total: number) =>
+    buildAgingRow(
+      inv({
+        id,
+        currency,
+        total,
+        dueDate: new Date(today.getTime() - 5 * 86400000).toISOString(),
+      }),
+      [],
+      today
+    );
+  it("converts AED + USD at the company rate", async () => {
+    const r = await totalInBase(
+      [mk("a", "AED", 100), mk("b", "USD", 10)],
+      "AED",
+      async (f, from) => ({
+        convertedFils: from === "USD" ? Math.round(f * 3.6725) : f,
+      })
+    );
+    expect(r).toEqual({ totalOutstandingBase: 136.73, unconvertedCount: 0 });
+  });
+  it("is null (never partial) when a currency has no rate", async () => {
+    const r = await totalInBase([mk("a", "AED", 100), mk("b", "JPY", 10)], "AED", async () => {
+      throw new Error("NO_EXCHANGE_RATE");
+    });
+    expect(r).toEqual({ totalOutstandingBase: null, unconvertedCount: 1 });
   });
 });

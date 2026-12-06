@@ -118,16 +118,16 @@ export default function SalesTab() {
           <CardContent>
             {salesLoading ? (
               <Skeleton className="h-8 w-32" />
-            ) : invoiceStatusReport.overdueCurrency ? (
+            ) : invoiceStatusReport.overdueOutstanding !== null ? (
               <div className="tabular-nums text-kpi">
                 <Money
                   amount={invoiceStatusReport.overdueOutstanding}
-                  currency={invoiceStatusReport.overdueCurrency}
+                  currency={invoiceStatusReport.overdueBaseCurrency}
                 />
               </div>
             ) : (
-              <div className="text-sm font-medium">
-                <T k="reportCenter.mixedCurrencies" />
+              <div className="text-sm font-medium" data-testid="overdue-outstanding-unavailable">
+                <T k="reportCenter.overdueOutstandingNoRate" />
               </div>
             )}
           </CardContent>

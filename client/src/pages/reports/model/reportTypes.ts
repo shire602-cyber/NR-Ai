@@ -425,7 +425,10 @@ export interface OverdueInvoiceRow {
 
 export interface OverdueResponse {
   rows: OverdueInvoiceRow[];
-  totalOutstanding: number;
+  totalsByCurrency: Record<string, number>;
+  baseCurrency: string;
+  totalOutstandingBase: number | null;
+  unconvertedCount: number;
 }
 
 export interface VendorBillReportRow {
