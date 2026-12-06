@@ -22,6 +22,16 @@ export function packSourcesReady(s: PackSources): boolean {
   );
 }
 
+/**
+ * True while a pack source is still on its way (no data and no error yet). The pack buttons stay
+ * disabled meanwhile, so a click is never silently dropped by packSourcesReady (T-708).
+ */
+export function packSourcesPending(s: PackSources): boolean {
+  const e = s.reportLoadErrors;
+  if (e.pl?.error || e.bs?.error || e.vat?.error || e.tb?.error) return false;
+  return !packSourcesReady(s);
+}
+
 /** The client ledger is built from the newest journal page only; block it when older entries exist. */
 export function ledgerExportBlocked(activeTab: string, journalHasMore: boolean): boolean {
   return activeTab === "ledger" && journalHasMore;

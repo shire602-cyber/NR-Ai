@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   ledgerExportBlocked,
+  packSourcesPending,
   packSourcesReady,
 } from "../../client/src/pages/reports/model/exportGuards";
 
@@ -14,6 +15,15 @@ const loaded = {
 };
 
 describe("report export guards (T-585)", () => {
+  it("T-708: pending while a source has no data and no error, so the pack button stays disabled", () => {
+    expect(packSourcesPending({ ...loaded, vatSummary: undefined })).toBe(true);
+    expect(packSourcesPending(loaded)).toBe(false);
+    const errored = { pl: null, bs: null, tb: null, vat: { error: new Error("x") } };
+    expect(
+      packSourcesPending({ ...loaded, vatSummary: undefined, reportLoadErrors: errored })
+    ).toBe(false);
+  });
+
   it("allows a pack when all four sources loaded", () => {
     expect(packSourcesReady(loaded)).toBe(true);
   });
