@@ -239,6 +239,11 @@ export async function loadReturnLifecycle(
   return out;
 }
 
+/** A return that is submitted or filed: its figures, not the autopilot snapshot, are the period's. */
+export function isReturnFinalised(lifecycle: ReturnLifecycle): boolean {
+  return lifecycle.filed || ["submitted", "paid", "accepted"].includes(lifecycle.returnStatus);
+}
+
 /** The calendar end date of a period (synthetic periods end on the last UTC instant of the day). */
 function periodEndDate(end: Date | string): string {
   return new Date(end).toISOString().slice(0, 10);
@@ -697,12 +702,23 @@ export function autopilotViewOf(c: VatComputation, period: VatPeriod): VatAutopi
  */
 export async function upsertCalculatedPeriod(
   calc: VatAutopilotCalculation
-): Promise<{ periodId: string; saved: boolean }> {
+): Promise<{ periodId: string | null; saved: boolean }> {
+  // A period is frozen when a return for the same company, start date and end date is submitted,
+  // filed, paid, accepted or amended (a monthly period ending on a filed quarterly return's end
+  // date is a different period).
   const res = await pool.query(
     `INSERT INTO vat_return_periods
        (company_id, period_start, period_end, due_date, frequency,
         output_vat, input_vat, net_vat_payable, reconciliation_snapshot, calculated_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, now(), now())
+     SELECT $1::uuid, $2::timestamp, $3::timestamp, $4::timestamp, $5::text,
+            $6::numeric, $7::numeric, $8::numeric, $9::jsonb, now(), now()
+      WHERE NOT EXISTS (
+        SELECT 1 FROM vat_returns r
+         WHERE r.company_id = $1::uuid
+           AND r.period_start::date = $2::timestamp::date
+           AND r.period_end::date = $3::timestamp::date
+           AND r.status IN ('submitted', 'filed', 'paid', 'accepted', 'amended')
+      )
      ON CONFLICT (company_id, period_start, period_end)
      DO UPDATE SET output_vat = EXCLUDED.output_vat,
                    input_vat = EXCLUDED.input_vat,
@@ -714,6 +730,7 @@ export async function upsertCalculatedPeriod(
        AND NOT EXISTS (
          SELECT 1 FROM vat_returns r
           WHERE r.company_id = vat_return_periods.company_id
+            AND r.period_start::date = vat_return_periods.period_start::date
             AND r.period_end::date = vat_return_periods.period_end::date
             AND r.status IN ('submitted', 'filed', 'paid', 'accepted', 'amended')
        )
@@ -736,7 +753,8 @@ export async function upsertCalculatedPeriod(
       WHERE company_id = $1 AND period_start = $2 AND period_end = $3`,
     [calc.companyId, calc.period.start, calc.period.end]
   );
-  return { periodId: String(existing.rows[0].id), saved: false };
+  // No row and nothing inserted: the period's return is finalised, so there is no snapshot to keep.
+  return { periodId: existing.rows[0] ? String(existing.rows[0].id) : null, saved: false };
 }
 
 /**
@@ -805,9 +823,9 @@ export async function listPeriodsForCompany(
     lifecycle: ReturnLifecycle | null,
     stored: { output: number; input: number; net: number; calculated: boolean }
   ) =>
-    // A filed return carries the filed figures; an unfiled one fills in a period the autopilot
+    // A submitted or filed return carries its own figures; an unfiled one fills in a period the autopilot
     // has not calculated; otherwise the autopilot snapshot.
-    lifecycle && (lifecycle.filed || !stored.calculated)
+    lifecycle && (isReturnFinalised(lifecycle) || !stored.calculated)
       ? {
           outputVat: lifecycle.outputVat,
           inputVat: lifecycle.inputVat,

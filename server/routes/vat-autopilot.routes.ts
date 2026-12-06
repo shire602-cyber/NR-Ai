@@ -26,6 +26,8 @@ import { loadVatCompany } from "../tax/vat-engine";
 import {
   calculateVatReturn,
   upsertCalculatedPeriod,
+  loadReturnLifecycle,
+  isReturnFinalised,
   listPeriodsForCompany,
   addAdjustment,
   updatePeriodStatus,
@@ -196,7 +198,17 @@ export function registerVATAutopilotRoutes(app: Express) {
       );
       if (result.rows.length === 0)
         return res.status(404).json({ message: "Period not found", code: "VAT_PERIOD_NOT_FOUND" });
-      res.json(result.rows[0]);
+      // A submitted or filed return's figures are the period's figures (as in the Periods list).
+      const row = result.rows[0];
+      const lifecycle = (await loadReturnLifecycle([companyId]))
+        .get(companyId)
+        ?.get(new Date(row.period_end).toISOString().slice(0, 10));
+      if (lifecycle && isReturnFinalised(lifecycle)) {
+        row.output_vat = lifecycle.outputVat;
+        row.input_vat = lifecycle.inputVat;
+        row.net_vat_payable = lifecycle.netVatPayable;
+      }
+      res.json(row);
     })
   );
 

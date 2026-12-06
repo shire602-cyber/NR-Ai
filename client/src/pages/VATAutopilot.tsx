@@ -102,6 +102,8 @@ function statusKeyFor(status: VatPeriodStatus, lifecycle?: ReturnLifecycle | nul
 interface CalculationResult {
   companyId: string;
   periodId: string | null;
+  /** False when the period's return is submitted or filed: live figures, stored ones kept. */
+  snapshotSaved?: boolean;
   period: { start: string; end: string; dueDate: string; frequency: "monthly" | "quarterly" };
   boxes: {
     standardRatedSales: number;
@@ -300,6 +302,7 @@ export function VatPeriodsPanel() {
       if (readOnly) return;
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
+      if (calc.snapshotSaved === false) return;
       toast({
         title: t["compliance.autopilotRecalculated"],
         description: formatMessage(t["compliance.autopilotRecalculatedBody"], {
@@ -599,6 +602,14 @@ export function VatPeriodsPanel() {
               ),
               period: periodLabel(selectedPeriod, locale, t),
             })}
+          </CardContent>
+        </Card>
+      )}
+
+      {visibleCalc && !readOnly && visibleCalc.snapshotSaved === false && (
+        <Card>
+          <CardContent className="p-4 text-sm text-muted-foreground">
+            {t["compliance.autopilotLiveFiguresKept"]}
           </CardContent>
         </Card>
       )}
