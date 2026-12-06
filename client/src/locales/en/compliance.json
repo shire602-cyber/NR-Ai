@@ -99,6 +99,7 @@
   "compliance.autopilotChooseCompanyFirst": "Choose a company before calculating VAT.",
   "compliance.autopilotRecalculated": "VAT return recalculated",
   "compliance.autopilotRecalculatedBody": "All boxes updated for {period}.",
+  "compliance.autopilotLiveFiguresKept": "Live figures. This period's return is filed, so its saved figures were kept.",
   "compliance.autopilotCalcFailed": "Calculation failed",
   "compliance.autopilotCalcFailedBody": "Could not auto-calculate VAT return",
   "compliance.autopilotAdjustmentSaved": "Adjustment saved",

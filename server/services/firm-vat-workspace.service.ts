@@ -353,7 +353,8 @@ export function calculateVatWorkpaperTotals(
   fils.box11TotalAmount = sumKeys(INPUT_AMOUNT_BOXES);
   fils.box11TotalVat = sumKeys(INPUT_VAT_BOXES);
   fils.box11TotalAdj = sumKeys(INPUT_ADJ_BOXES);
-  fils.box12TotalDueTax = fils.box8TotalVat;
+  // Same rule as vat-boxes deriveTotals: Box 12 = Box 8 VAT + Box 8 adjustments.
+  fils.box12TotalDueTax = fils.box8TotalVat + fils.box8TotalAdj;
   // A-B6: import VAT (boxes 6 and 7) is declared as output/due tax above, but
   // under the import-VAT mechanism a fully-taxable person also recovers it as
   // input tax — otherwise net VAT payable is overstated by the full import VAT.
@@ -361,7 +362,7 @@ export function calculateVatWorkpaperTotals(
   // importers. (There is no manual import-recovery row category, so this cannot
   // double-count an existing entry.)
   const importVatRecoverableFils = (fils.box6ImportsVat ?? 0) + (fils.box7ImportsAdjVat ?? 0);
-  fils.box13RecoverableTax = fils.box11TotalVat + importVatRecoverableFils;
+  fils.box13RecoverableTax = fils.box11TotalVat + fils.box11TotalAdj + importVatRecoverableFils;
   // T-086: this is the workpaper's own reconciliation sum (approved workpaper rows only),
   // NOT the VAT 201 return figure. The return's Box 14 comes from computeVat201; the workpaper
   // detail serves both so a reviewer can see any difference (see withEngineBox14).

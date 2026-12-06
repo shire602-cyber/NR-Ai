@@ -336,6 +336,7 @@
   "serverErrors.FIRM_ACCESS_REQUIRED": "This area is for the accounting firm's staff only.",
   "serverErrors.FIRM_ONLY_FIELD": "Document requirements are managed by your accounting firm.",
   "serverErrors.FIRM_PERMISSION_DENIED": "Your firm role does not allow this action.",
+  "serverErrors.FIRM_LINK_READ_ONLY": "The client has limited your firm's access to view only (or to bookkeeping), so this change is not allowed.",
   "serverErrors.FIRM_READ_ONLY": "Your firm role is read-only.",
   "serverErrors.FISCAL_YEAR_ALREADY_CLOSED": "This fiscal year is already closed.",
   "serverErrors.FISCAL_YEAR_END_REQUIRED": "Set the fiscal year end date first.",
