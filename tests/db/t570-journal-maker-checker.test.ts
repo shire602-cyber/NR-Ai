@@ -106,4 +106,56 @@ describe("T-570 journal maker-checker bypass", () => {
     expect(ok.status, ok.text).toBe(200);
     expect(await statusOf(id)).toBe("posted");
   });
+
+  it("boundary: exactly the threshold needs no approver; just above does; pending needs one at any amount", async () => {
+    const { bookkeeper, draft } = await setup();
+    const atThreshold = await draft(100);
+    const a = await bookkeeper.as.post(`/api/journal/${atThreshold}/post`, {});
+    expect(a.status, a.text).toBe(200);
+
+    const above = await draft(100.01);
+    const b = await bookkeeper.as.post(`/api/journal/${above}/post`, {});
+    expect(b.status, b.text).toBe(403);
+    expect(await statusOf(above)).toBe("draft");
+
+    const small = await draft(50);
+    await h.sql(`UPDATE journal_entries SET approval_status='pending' WHERE id=$1`, [small]);
+    const c = await bookkeeper.as.post(`/api/journal/${small}/post`, {});
+    expect(c.status, c.text).toBe(403);
+    expect(c.body.code).toBe("APPROVER_ROLE_REQUIRED");
+    expect(await statusOf(small)).toBe("draft");
+  });
+
+  it("kernel: postDraft with actorMayApprove=false refuses a non-creator on an above-threshold draft", async () => {
+    const { maker, bookkeeper, draft } = await setup();
+    const id = await draft(500);
+    const { postDraft } = await import("../../server/ledger");
+    const companyId = (
+      await h.sql<{ company_id: string }>(`SELECT company_id FROM journal_entries WHERE id=$1`, [
+        id,
+      ])
+    )[0].company_id;
+    await expect(
+      postDraft(
+        id,
+        { actorId: bookkeeper.user.id, companyId },
+        { approvalThresholdFils: 10_000, actorMayApprove: false }
+      )
+    ).rejects.toMatchObject({ statusCode: 403, code: "APPROVER_ROLE_REQUIRED" });
+    expect(await statusOf(id)).toBe("draft");
+    // The creator still gets the 409 request-approval path, an approver-capable actor posts.
+    await expect(
+      postDraft(
+        id,
+        { actorId: maker.user.id, companyId },
+        { approvalThresholdFils: 10_000, actorMayApprove: false }
+      )
+    ).rejects.toMatchObject({ statusCode: 409, code: "APPROVAL_REQUIRED" });
+    await postDraft(
+      id,
+      { actorId: bookkeeper.user.id, companyId },
+      { approvalThresholdFils: 10_000, actorMayApprove: true }
+    );
+    expect(await statusOf(id)).toBe("posted");
+  });
 });
