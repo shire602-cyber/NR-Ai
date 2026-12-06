@@ -154,3 +154,7 @@ export const opsTestEventBody = z
   })
   .strict();
 export type OpsTestEventBody = z.output<typeof opsTestEventBody>;
+
+/** POST /api/admin/email/test-send: the one recipient of the fixed test message. */
+export const emailTestSendBody = z.object({ to: zEmail }).strict();
+export type EmailTestSendBody = z.output<typeof emailTestSendBody>;
