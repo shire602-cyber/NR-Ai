@@ -321,7 +321,6 @@ const ALIASES: Record<string, string> = {
   "al ain": "AE",
   "united arab emirate": "AE",
   "u.a.e.": "AE",
-  الامارات: "AE",
   دبي: "AE",
   أبوظبي: "AE",
   "أبو ظبي": "AE",
