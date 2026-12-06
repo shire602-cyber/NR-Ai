@@ -554,6 +554,8 @@ export interface ExpenseClaimSummaryBucket {
 }
 
 export interface ExpenseClaimSummaryReport {
+  /** "own": the caller lacks documents.approve and sees only their own claims. */
+  scope?: "own" | "all";
   all: Record<string, ExpenseClaimSummaryBucket>;
   thisMonth: Record<string, ExpenseClaimSummaryBucket>;
 }

@@ -141,9 +141,14 @@ async function canSeeAllClaims(req: Request, companyId: string): Promise<boolean
 
 /**
  * Load a claim the caller may act on. With `ownOnly` (employee-facing reads and draft mutations)
- * a claim submitted by someone else is a 404 unless the caller holds documents.approve.
+ * a claim submitted by someone else is a 404 unless the caller holds documents.approve. "strict"
+ * (patch, submit, delete) has no approver exception: the maker of a claim is never an approver
+ * acting for someone else.
  */
-async function loadClaim(req: Request, opts: { ownOnly?: boolean } = {}): Promise<ClaimRow> {
+async function loadClaim(
+  req: Request,
+  opts: { ownOnly?: boolean | "strict" } = {}
+): Promise<ClaimRow> {
   const { id } = req.params;
   if (!zUuid.safeParse(id).success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const r = await pool.query("SELECT * FROM expense_claims WHERE id = $1", [id]);
@@ -154,7 +159,7 @@ async function loadClaim(req: Request, opts: { ownOnly?: boolean } = {}): Promis
   if (
     opts.ownOnly &&
     claim.submitted_by !== req.user!.id &&
-    !(await canSeeAllClaims(req, claim.company_id))
+    (opts.ownOnly === "strict" || !(await canSeeAllClaims(req, claim.company_id)))
   ) {
     throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
@@ -356,7 +361,9 @@ export function registerExpenseClaimRoutes(app: Express) {
       const { status, submitted_by } = req.query;
       let query = "SELECT * FROM expense_claims WHERE company_id = $1";
       const params: unknown[] = [companyId];
-      if (!(await canSeeAllClaims(req, companyId))) {
+      const seeAllClaims = await canSeeAllClaims(req, companyId);
+      res.setHeader("X-Expense-Claims-Scope", seeAllClaims ? "all" : "own");
+      if (!seeAllClaims) {
         params.push(req.user!.id);
         query += ` AND submitted_by = $${params.length}`;
       }
@@ -582,7 +589,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     requireCustomer,
     strictBody(expenseClaimUpdateSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const claim = await loadClaim(req, { ownOnly: true });
+      const claim = await loadClaim(req, { ownOnly: "strict" });
       if (claim.status !== "draft") {
         throw new DomainError(
           "CLAIM_NOT_DRAFT",
@@ -630,7 +637,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const claim = await loadClaim(req, { ownOnly: true });
+      const claim = await loadClaim(req, { ownOnly: "strict" });
       if (claim.status !== "draft") {
         throw new DomainError(
           "CLAIM_NOT_DRAFT",
@@ -650,7 +657,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const claim = await loadClaim(req, { ownOnly: true });
+      const claim = await loadClaim(req, { ownOnly: "strict" });
       const items = (
         await pool.query(`SELECT * FROM expense_claim_items WHERE claim_id = $1`, [claim.id])
       ).rows as Array<Record<string, string | null>>;
@@ -1363,7 +1370,11 @@ export function registerExpenseClaimRoutes(app: Express) {
         Object.fromEntries(
           rows.map((r) => [r.status, { count: Number(r.count), total: Number(r.total) }])
         );
-      res.json({ all: shape(allRows.rows), thisMonth: shape(month.rows) });
+      res.json({
+        scope: seeAll ? "all" : "own",
+        all: shape(allRows.rows),
+        thisMonth: shape(month.rows),
+      });
     })
   );
 }
