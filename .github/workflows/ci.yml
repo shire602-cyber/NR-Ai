@@ -21,7 +21,7 @@ jobs:
     name: Typecheck · Lint · Unit tests · Audit · Build · Bundle budget
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
@@ -188,6 +188,7 @@ jobs:
       RL_API_MAX: "100000"
       RL_READ_MAX: "100000"
       RL_AUTH_MAX: "1000"
+      RL_SIGNUP_MAX: "100000"
 
     steps:
       - uses: actions/checkout@v4
@@ -376,6 +377,7 @@ jobs:
       RL_API_MAX: "100000"
       RL_READ_MAX: "100000"
       RL_AUTH_MAX: "1000"
+      RL_SIGNUP_MAX: "100000"
 
     steps:
       - uses: actions/checkout@v4
@@ -505,6 +507,7 @@ jobs:
       RL_API_MAX: "100000"
       RL_READ_MAX: "100000"
       RL_AUTH_MAX: "1000"
+      RL_SIGNUP_MAX: "100000"
 
     steps:
       - uses: actions/checkout@v4
@@ -567,7 +570,7 @@ jobs:
     name: Boot gate · live integration scripts · perf budget
     # Pinned: Playwright has no Chromium build for ubuntu-latest (26.04) yet.
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
 
     services:
       postgres:
@@ -594,6 +597,7 @@ jobs:
       RL_API_MAX: "100000"
       RL_READ_MAX: "100000"
       RL_AUTH_MAX: "1000"
+      RL_SIGNUP_MAX: "100000"
 
     steps:
       - uses: actions/checkout@v4

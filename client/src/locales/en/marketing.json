@@ -257,7 +257,7 @@
   "marketing.resetErrorBody": "Please try again or request a new link.",
   "marketing.resetDescription": "Choose a password of at least 8 characters.",
   "marketing.resetRedirecting": "Taking you to sign in…",
-  "marketing.resetHint": "Use at least 8 characters.",
+  "marketing.resetHint": "8+ characters with upper and lower case and a digit; common passwords are refused.",
   "marketing.resetSubmitting": "Resetting…",
   "marketing.resetSubmit": "Reset password",
   "marketing.resetNeedLink": "Need a new link?",
