@@ -222,6 +222,9 @@ async function createAssetRecord(
   }, outer);
 }
 
+/** Most data rows one import may hold: the whole file is one transaction holding row locks. */
+const IMPORT_MAX_ROWS = 1000;
+
 /** Thrown inside the import transaction to roll everything back (dry run, or any row error). */
 class ImportRollback extends Error {
   constructor(readonly outcome: { errors: ImportRowError[]; created: string[] }) {
@@ -232,6 +235,7 @@ interface ImportRowError {
   row: number;
   field?: string;
   code?: string;
+  details?: unknown;
   message: string;
 }
 
@@ -437,6 +441,9 @@ export function registerFixedAssetRoutes(app: Express) {
       const table = parseCsv(body.csv);
       if (table.length < 2)
         throw new DomainError("IMPORT_EMPTY", 400, undefined, "The CSV has no data rows");
+      if (table.length - 1 > IMPORT_MAX_ROWS) {
+        throw new DomainError("IMPORT_TOO_LARGE", 422, { max: IMPORT_MAX_ROWS });
+      }
       const header = table[0].map((h) => h.trim());
       const unknown = header.filter((h) => !(IMPORT_COLUMNS as readonly string[]).includes(h));
       if (unknown.length) {
@@ -513,7 +520,12 @@ export function registerFixedAssetRoutes(app: Express) {
         outcome = await withLedgerTx(async (tx) => {
           const rowErrors: ImportRowError[] = [];
           const ids: string[] = [];
-          for (const v of valid) {
+          // Sorted by purchase date so concurrent imports take the per-month numbering locks in
+          // the same order (no deadlock); row numbers stay those of the original file.
+          const ordered = [...valid].sort((x, y) =>
+            String(x.body.purchaseDate).localeCompare(String(y.body.purchaseDate))
+          );
+          for (const v of ordered) {
             try {
               await tx.transaction(async (sp: LedgerTx) => {
                 await assertPeriodNotLocked(companyId, v.body.purchaseDate, sp);
@@ -530,10 +542,16 @@ export function registerFixedAssetRoutes(app: Express) {
                 ids.push(a.id);
               });
             } catch (err) {
-              if (!(err instanceof AppError)) throw err;
-              rowErrors.push({ row: v.row, code: err.code, message: err.message });
+              if (!(err instanceof AppError) || err.statusCode >= 500) throw err;
+              rowErrors.push({
+                row: v.row,
+                code: err.code,
+                details: err.details,
+                message: err.message,
+              });
             }
           }
+          rowErrors.sort((x, y) => x.row - y.row);
           if (rowErrors.length || body.dryRun) {
             throw new ImportRollback({ errors: rowErrors, created: [] });
           }
