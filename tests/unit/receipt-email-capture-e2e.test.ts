@@ -101,6 +101,7 @@ vi.mock("../../server/services/email-intake-mapping.service", async () => {
       {
         id: "src-1",
         companyId: COMPANY,
+        firmId: "firm-1",
         senderEmail: "billing@acme.ae",
         status: "active",
         requireDkimPass: true,

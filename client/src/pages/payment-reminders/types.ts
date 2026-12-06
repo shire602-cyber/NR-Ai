@@ -30,7 +30,12 @@ export interface AgingRow {
 export interface OverdueResponse {
   rows: AgingRow[];
   buckets: Record<AgingBucket, number>;
-  totalOutstanding: number;
+  /** Outstanding per currency code; never summed across currencies. */
+  totalsByCurrency: Record<string, number>;
+  baseCurrency: string;
+  /** Total in the company base currency; null when any invoice has no rate. */
+  totalOutstandingBase: number | null;
+  unconvertedCount: number;
 }
 
 export interface QueueResponse {

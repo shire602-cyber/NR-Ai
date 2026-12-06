@@ -5,7 +5,7 @@
  * than two decimals is rejected); amounts come out as integer fils (`*Fils`) unless noted.
  */
 import { z } from "zod";
-import { toFils, MoneyError } from "../money";
+import { toFils, tryToFils, MoneyError } from "../money";
 import { zCurrency, zDate, zText, zUuid } from "./primitives";
 import { compileRule } from "./safe-regex";
 
@@ -325,6 +325,17 @@ function refineRule(
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: `Invalid regex: ${problem}`,
+        path: ["matchValue"],
+      });
+  }
+  if (v.matchField === "amount" && v.matchValue !== undefined) {
+    // T-563: an amount rule compares a number; reject text that is not a valid amount.
+    // Default rounding rejects >2dp; negatives are never a valid rule amount.
+    const f = tryToFils(v.matchValue);
+    if (f === null || f < 0)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Amount rules need a non-negative amount with at most 2 decimals",
         path: ["matchValue"],
       });
   }

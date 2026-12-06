@@ -154,8 +154,13 @@ export function registerReconciliationRuleRoutes(app: Express) {
       if (body.accountId) await assertRuleAccount(existing.companyId, body.accountId);
       // A regex value is validated against the effective type.
       const effectiveType = body.matchType ?? existing.matchType;
-      if (body.matchValue !== undefined || body.matchType !== undefined) {
+      if (
+        body.matchValue !== undefined ||
+        body.matchType !== undefined ||
+        body.matchField !== undefined
+      ) {
         const check = reconciliationRuleUpdateBody.safeParse({
+          matchField: body.matchField ?? existing.matchField,
           matchType: effectiveType,
           matchValue: body.matchValue ?? existing.matchValue,
         });
