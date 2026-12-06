@@ -234,10 +234,12 @@ async function recordEvent(
 
 /** Insert a message (and its attachments). Never sends. */
 /**
- * Reply-to stored on a row: the caller's value, else EMAIL_REPLY_TO, else the brand support
+ * Reply-to stored on a row: the caller's value (null = none), else EMAIL_REPLY_TO, else the brand support
  * address, so replies to the (unread) sending mailbox reach a person.
  */
-export function resolveReplyTo(callerValue?: string | null): string {
+export function resolveReplyTo(callerValue: string | null | undefined): string | null {
+  // null is an explicit opt-out (mail to our own inbox with no customer contact): no reply-to.
+  if (callerValue === null) return null;
   const caller = callerValue?.trim();
   if (caller) return caller;
   return process.env.EMAIL_REPLY_TO?.trim() || MARKETING_BRAND.supportEmail;

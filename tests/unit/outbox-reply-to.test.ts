@@ -70,7 +70,12 @@ describe("outbox default reply-to", () => {
 
   it("uses EMAIL_REPLY_TO when set", async () => {
     process.env.EMAIL_REPLY_TO = "help@example.test";
-    expect(await storedReplyTo(null)).toBe("help@example.test");
+    expect(await storedReplyTo(undefined)).toBe("help@example.test");
+  });
+
+  it("stores no reply-to when the caller passes null", async () => {
+    process.env.EMAIL_REPLY_TO = "help@example.test";
+    expect(await storedReplyTo(null)).toBeNull();
   });
 
   it("lets the caller's value win", async () => {
