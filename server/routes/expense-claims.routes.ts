@@ -12,7 +12,11 @@ import Decimal from "decimal.js";
 import { eq } from "drizzle-orm";
 import { pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { authMiddleware, requireCustomer } from "../middleware/auth";
-import { assertCompanyReachable, requirePermission } from "../middleware/companyRolePolicy";
+import {
+  assertCompanyReachable,
+  requirePermission,
+  userHoldsCompanyPermission,
+} from "../middleware/companyRolePolicy";
 import { requireCompanyScope } from "../middleware/companyScope";
 import { asyncHandler } from "../middleware/errorHandler";
 import { strictBody } from "../http/strict-body";
@@ -130,12 +134,28 @@ interface ClaimRow {
   currency: string;
 }
 
-async function loadClaim(req: Request): Promise<ClaimRow> {
+/** T-619: approvers (documents.approve) see every claim; everyone else only their own. */
+async function canSeeAllClaims(req: Request, companyId: string): Promise<boolean> {
+  return userHoldsCompanyPermission(req.user!.id, companyId, "documents.approve", req.user);
+}
+
+/**
+ * Load a claim the caller may act on. With `ownOnly` (employee-facing reads and draft mutations)
+ * a claim submitted by someone else is a 404 unless the caller holds documents.approve.
+ */
+async function loadClaim(req: Request, opts: { ownOnly?: boolean } = {}): Promise<ClaimRow> {
   const { id } = req.params;
   if (!zUuid.safeParse(id).success) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   const r = await pool.query("SELECT * FROM expense_claims WHERE id = $1", [id]);
   const claim = r.rows[0];
   if (!claim || !(await storage.hasCompanyAccess(req.user!.id, claim.company_id))) {
+    throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+  }
+  if (
+    opts.ownOnly &&
+    claim.submitted_by !== req.user!.id &&
+    !(await canSeeAllClaims(req, claim.company_id))
+  ) {
     throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
   }
   return claim;
@@ -336,6 +356,10 @@ export function registerExpenseClaimRoutes(app: Express) {
       const { status, submitted_by } = req.query;
       let query = "SELECT * FROM expense_claims WHERE company_id = $1";
       const params: unknown[] = [companyId];
+      if (!(await canSeeAllClaims(req, companyId))) {
+        params.push(req.user!.id);
+        query += ` AND submitted_by = $${params.length}`;
+      }
       if (typeof status === "string" && status) {
         params.push(status);
         query += ` AND status = $${params.length}`;
@@ -455,7 +479,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const claim = await loadClaim(req);
+      const claim = await loadClaim(req, { ownOnly: true });
       const items = await pool.query(
         "SELECT * FROM expense_claim_items WHERE claim_id = $1 ORDER BY expense_date ASC, created_at ASC",
         [claim.id]
@@ -489,7 +513,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const claim = await loadClaim(req);
+      const claim = await loadClaim(req, { ownOnly: true });
       const { itemId } = req.params;
       if (!zUuid.safeParse(itemId).success) throw new DomainError("RECEIPT_NOT_FOUND", 404);
       const r = await pool.query(
@@ -558,7 +582,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     requireCustomer,
     strictBody(expenseClaimUpdateSchema),
     asyncHandler(async (req: Request, res: Response) => {
-      const claim = await loadClaim(req);
+      const claim = await loadClaim(req, { ownOnly: true });
       if (claim.status !== "draft") {
         throw new DomainError(
           "CLAIM_NOT_DRAFT",
@@ -606,7 +630,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const claim = await loadClaim(req);
+      const claim = await loadClaim(req, { ownOnly: true });
       if (claim.status !== "draft") {
         throw new DomainError(
           "CLAIM_NOT_DRAFT",
@@ -626,7 +650,7 @@ export function registerExpenseClaimRoutes(app: Express) {
     authMiddleware,
     requireCustomer,
     asyncHandler(async (req: Request, res: Response) => {
-      const claim = await loadClaim(req);
+      const claim = await loadClaim(req, { ownOnly: true });
       const items = (
         await pool.query(`SELECT * FROM expense_claim_items WHERE claim_id = $1`, [claim.id])
       ).rows as Array<Record<string, string | null>>;
@@ -1324,13 +1348,14 @@ export function registerExpenseClaimRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const { companyId } = req.params;
       await assertCompanyAccess(req, companyId);
+      const seeAll = await canSeeAllClaims(req, companyId);
       const q = (extra: string) =>
         pool.query(
           `SELECT status, COUNT(*)::int AS count, COALESCE(SUM(total_amount), 0) AS total
-             FROM expense_claims WHERE company_id = $1 ${extra} GROUP BY status`,
-          [companyId]
+             FROM expense_claims WHERE company_id = $1 ${seeAll ? "" : "AND submitted_by = $2"} ${extra} GROUP BY status`,
+          seeAll ? [companyId] : [companyId, req.user!.id]
         );
-      const [all, month] = await Promise.all([
+      const [allRows, month] = await Promise.all([
         q(""),
         q("AND created_at >= date_trunc('month', CURRENT_DATE)"),
       ]);
@@ -1338,7 +1363,7 @@ export function registerExpenseClaimRoutes(app: Express) {
         Object.fromEntries(
           rows.map((r) => [r.status, { count: Number(r.count), total: Number(r.total) }])
         );
-      res.json({ all: shape(all.rows), thisMonth: shape(month.rows) });
+      res.json({ all: shape(allRows.rows), thisMonth: shape(month.rows) });
     })
   );
 }
