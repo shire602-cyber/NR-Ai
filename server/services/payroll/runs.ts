@@ -397,7 +397,7 @@ export async function calculateRun(
     const openingMissing: OpeningGratuityGap[] = [];
 
     for (const emp of employees) {
-      if (preservedIds.has(emp.id)) continue;
+      const isPreserved = preservedIds.has(emp.id);
       const currency = (emp.salary_currency || baseCurrency).toUpperCase();
       const raw = [
         fils(emp.basic_salary),
@@ -466,6 +466,27 @@ export async function calculateRun(
           continue;
         }
       }
+      const gratuityFils = emp.has_settlement
+        ? 0
+        : gratuityAccrualFor(emp, monthlyBasicFils, {
+            params,
+            periodEnd: serviceEnd,
+            unpaidServiceDays,
+            // X4 (J3): a provision booked before go-live (opening balance) counts as accrued,
+            // so the first run accrues only the month, not the whole service history.
+            accrued: (accrued.get(emp.id) ?? 0) + fils(emp.opening_gratuity_provision ?? 0),
+          });
+      if (isPreserved) {
+        // T-564: a manually edited item keeps its edits, but its gratuity true-up is a catch-up
+        // over earlier approved runs, so it is recomputed (that column only) on every recalculation.
+        const pensionable = Boolean(pensionRuleFor(emp.nationality, emp.pension_scheme));
+        await q(
+          `UPDATE payroll_items SET gratuity_accrual = $2 WHERE payroll_run_id = $1 AND employee_id = $3`,
+          [runId, fromFils(pensionable ? 0 : gratuityFils), emp.id],
+          tx
+        );
+        continue;
+      }
       const line = calculatePayrollLine(
         {
           basicFils,
@@ -475,16 +496,7 @@ export async function calculateRun(
           nationality: emp.nationality,
           pensionScheme: emp.pension_scheme ?? null,
           unpaidLeaveDays: empLeave.unpaid,
-          gratuityAccrualFils: emp.has_settlement
-            ? 0
-            : gratuityAccrualFor(emp, monthlyBasicFils, {
-                params,
-                periodEnd: serviceEnd,
-                unpaidServiceDays,
-                // X4 (J3): a provision booked before go-live (opening balance) counts as accrued,
-                // so the first run accrues only the month, not the whole service history.
-                accrued: (accrued.get(emp.id) ?? 0) + fils(emp.opening_gratuity_provision ?? 0),
-              }),
+          gratuityAccrualFils: gratuityFils,
         },
         params
       );
@@ -991,6 +1003,27 @@ export async function approveRun(
       [runId],
       tx
     );
+    // T-564: a final settlement posted after this run was calculated means its pay and gratuity
+    // are stale (the settlement already expensed the gratuity and marked the employee
+    // terminated); approving would double-book them. A recalculation clears it (the new
+    // calculated_at is later than the settlement, and the item is prorated with no accrual).
+    const settled = await q1<{ id: string }>(
+      `SELECT s.employee_id AS id FROM payroll_items pi
+         JOIN payroll_settlements s ON s.employee_id = pi.employee_id
+        WHERE pi.payroll_run_id = $1 AND s.status <> 'reversed'
+          AND ($2::timestamp IS NULL OR s.created_at >= $2::timestamp)
+        LIMIT 1`,
+      [runId, run.calculated_at ?? null],
+      tx
+    );
+    if (settled) {
+      throw new DomainError(
+        "PAYROLL_RECALCULATE_REQUIRED",
+        409,
+        { employeeId: settled.id },
+        "An employee in this run was settled after it was calculated; recalculate it before approving"
+      );
+    }
     if (items.length === 0) {
       throw new DomainError(
         "PAYROLL_RUN_EMPTY",
