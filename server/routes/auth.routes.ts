@@ -315,6 +315,16 @@ async function resolveOAuthUser(
         "A verified provider email is required to link an existing account"
       );
     }
+    if (!existingUser.emailVerified) {
+      // T-572: an unverified row may have been pre-registered by someone who does not own the
+      // mailbox. The provider just proved the mailbox, so drop the old password and sessions
+      // before linking; markOAuthLogin then marks the email verified.
+      await storage.updateUserPassword(
+        existingUser.id,
+        await bcrypt.hash(randomBytes(32).toString("hex"), 10)
+      );
+      await revokeAllUserTokens(existingUser.id);
+    }
     await linkAuthIdentity(existingUser.id, profile);
     const user = await markOAuthLogin(existingUser.id, profile);
     return { user, mode: "linked_existing" };
