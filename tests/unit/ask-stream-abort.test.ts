@@ -9,6 +9,20 @@ vi.mock("../../server/storage", () => ({
     createAiConversation: vi.fn(async (c: any) => ({ id: "conv-1", ...c })),
   },
 }));
+// The real logger writes through a pino worker-thread transport. Its flush callback arrives some
+// tens of ms after a log.error and schedules a timer on whatever clock is installed then, so test
+// 1's error log leaked a fake timer into test 2's getTimerCount() on a loaded machine (T-558).
+// Not a route leak: the route clears every timer on idle, close and error.
+vi.mock("../../server/config/logger", () => {
+  const stub = () => ({
+    error: vi.fn(),
+    warn: vi.fn(),
+    info: vi.fn(),
+    debug: vi.fn(),
+    child: stub,
+  });
+  return { logger: stub(), createLogger: stub };
+});
 vi.mock("../../server/db", () => ({ pool: { query: vi.fn(async () => ({ rows: [] })) } }));
 
 import { handlePostAsk } from "../../server/routes/ai/assistant";
