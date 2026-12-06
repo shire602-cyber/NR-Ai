@@ -81,6 +81,7 @@ import {
   lockDocumentProducts,
   planPurchaseReturnStock,
 } from "./inventory/documents";
+import { clearApprovalDecisions } from "./approval-rules.service";
 import { planDebitNoteVat, type DebitNoteBillVat } from "./debit-note-vat";
 import { debitNoteCreateSchema, inboundBillSchema } from "../../shared/validators/bills";
 import { parseStrict } from "../http/strict-body";
@@ -934,6 +935,8 @@ export async function updateBillInPlace(args: {
     const prepared = await prepareBill(args.companyId, args.input, existing, { tx, savedLines });
     await updateHeader(tx, args.billId, prepared.header);
     if (prepared.lines) await writeLines(tx, args.billId, prepared.lines);
+    // An edit changes what the approvers signed off: earlier partial step decisions no longer apply.
+    await clearApprovalDecisions(tx, args.companyId, "bill", args.billId);
     const bill = (
       await txRows<BillRow & Record<string, unknown>>(
         tx,
