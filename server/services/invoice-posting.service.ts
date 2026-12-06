@@ -6,7 +6,7 @@
 //     change, inside the invoice's document lock:
 //       Dr  Accounts Receivable                       total
 //       Cr  revenue account per supply-type role       net (after discounts)
-//             standard 4010 · zero-rated 4060 · exempt 4070 · out of scope 4030
+//             standard 4010 · zero-rated 4060 · exempt 4070 · out of scope 4035
 //       Cr  VAT Payable (Output VAT)                  VAT
 //     Foreign-currency documents post every line at the invoice's rate with
 //     the original amounts on the line (foreignCurrency / foreign*).
@@ -147,6 +147,13 @@ const EXTRA_ACCOUNT_SPECS: Record<
     subType: "current_liability",
     description: "Credit notes and refunds owed to customers (W3-A)",
   },
+  [REVENUE_ACCOUNT_CODES.out_of_scope_revenue]: {
+    nameEn: "Out-of-Scope Sales",
+    nameAr: "مبيعات خارج النطاق",
+    type: "income",
+    subType: "operating_revenue",
+    description: "Sales outside the scope of UAE VAT (T-611); reported as revenue",
+  },
 };
 
 /** Find an account by code, creating it from the default chart when missing. */
@@ -155,7 +162,18 @@ async function getOrCreateAccount(tx: LedgerTx, companyId: string, code: string)
     .select({ id: accounts.id })
     .from(accounts)
     .where(and(eq(accounts.companyId, companyId), eq(accounts.code, code)));
-  if (found) return found.id;
+  if (found) {
+    if (code === REVENUE_ACCOUNT_CODES.out_of_scope_revenue) {
+      const [row] = await tx
+        .select({ type: accounts.type, subType: accounts.subType })
+        .from(accounts)
+        .where(eq(accounts.id, found.id));
+      if (row?.type !== "income" || (row.subType ?? "").toLowerCase() === "other_income") {
+        throw new DomainError("OUT_OF_SCOPE_ACCOUNT_INVALID", 422, { code });
+      }
+    }
+    return found.id;
+  }
   const tpl = defaultChartOfAccounts.find((a) => a.code === code);
   const spec = tpl
     ? {
@@ -205,7 +223,7 @@ export interface SalesAccounts {
 /**
  * Resolve the accounts a sales document posts to. A chart without A/R or a
  * standard revenue account is "not seeded" (422); the supply-type accounts
- * (4060 / 4070 / 4030) are created on demand so the split is never folded
+ * (4060 / 4070 / 4035) are created on demand so the split is never folded
  * back into 4010.
  */
 export async function resolveSalesAccounts(

@@ -24,10 +24,12 @@ describe("account code → revenue role (revenueRoleForCode)", () => {
     expect(revenueRoleForCode("4070")).toBe("exempt_sales");
   });
 
-  it("4030 → out_of_scope_revenue", () => {
+  it("4035 and legacy 4030 → out_of_scope_revenue", () => {
     expect(revenueRoleForCode(REVENUE_ACCOUNT_CODES.out_of_scope_revenue)).toBe(
       "out_of_scope_revenue"
     );
+    expect(revenueRoleForCode("4035")).toBe("out_of_scope_revenue");
+    // T-611: history posted to 4030 before 4035 existed still reads as out of scope.
     expect(revenueRoleForCode("4030")).toBe("out_of_scope_revenue");
   });
 

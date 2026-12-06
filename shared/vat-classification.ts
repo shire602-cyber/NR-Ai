@@ -8,7 +8,7 @@
  *   standard_rated   5%    S    standard          standard_sales  (4010)
  *   zero_rated       0%    Z    zero_rated        zero_rated_sales (4060)
  *   exempt           0%    E    exempt            exempt_sales    (4070)
- *   out_of_scope     0%    O    out_of_scope      out_of_scope_revenue (4030, no VAT box)
+ *   out_of_scope     0%    O    out_of_scope      out_of_scope_revenue (4035, no VAT box)
  *   reverse_charge   0%*   AE   reverse_charge    standard_sales  (4010)
  *
  *   * the supplier charges no VAT; the recipient self-accounts for it.
@@ -34,8 +34,14 @@ export const REVENUE_ACCOUNT_CODES: Record<RevenueAccountRole, string> = {
   standard_sales: "4010",
   zero_rated_sales: "4060",
   exempt_sales: "4070",
-  out_of_scope_revenue: "4030",
+  out_of_scope_revenue: "4035",
 };
+
+/**
+ * T-611: out-of-scope sales posted to 4030 (Other Income) before 4035 existed. They stay there
+ * (no backfill); reads and credit-note reversal still treat 4030 as the out-of-scope leg.
+ */
+export const LEGACY_OUT_OF_SCOPE_CODE = "4030";
 
 /**
  * Revenue role of a posted revenue account code: the reserved split accounts map to their
@@ -45,7 +51,8 @@ export const REVENUE_ACCOUNT_CODES: Record<RevenueAccountRole, string> = {
 export function revenueRoleForCode(code: string): RevenueAccountRole {
   if (code === REVENUE_ACCOUNT_CODES.zero_rated_sales) return "zero_rated_sales";
   if (code === REVENUE_ACCOUNT_CODES.exempt_sales) return "exempt_sales";
-  if (code === REVENUE_ACCOUNT_CODES.out_of_scope_revenue) return "out_of_scope_revenue";
+  if (code === REVENUE_ACCOUNT_CODES.out_of_scope_revenue || code === LEGACY_OUT_OF_SCOPE_CODE)
+    return "out_of_scope_revenue";
   return "standard_sales";
 }
 
