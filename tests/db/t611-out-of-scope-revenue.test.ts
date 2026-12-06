@@ -115,3 +115,62 @@ it("T-611: a tenant 4035 that is not a revenue account is refused, never posted 
   expect(sent.status, sent.text).toBe(422);
   expect(sent.text).toContain("OUT_OF_SCOPE_ACCOUNT_INVALID");
 });
+
+it("T-611: a tenant's own income account on 4035 is not reclassified, and out-of-scope sales are refused", async () => {
+  const t = await newTenant();
+  const [custom] = await h.sql<{ id: string }>(
+    `INSERT INTO accounts (company_id, code, name_en, type, sub_type, is_system_account)
+     VALUES ($1, '4035', 'Setup income', 'income', 'revenue', false) RETURNING id`,
+    [t.company.id]
+  );
+  const draft = await t.as.post(`${base(t)}/invoices`, {
+    customerName: "Acme LLC",
+    date,
+    placeOfSupplyEmirate: "dubai",
+    currency: "USD",
+    exchangeRate: 3.6725,
+    lines: [
+      {
+        description: "Setup",
+        quantity: 1,
+        unitPrice: 1000,
+        vatRate: 5,
+        revenueAccountId: custom.id,
+      },
+    ],
+  });
+  expect(draft.status, draft.text).toBe(200);
+  const sent = await t.as.patch(`/api/invoices/${draft.body.id}/status`, { status: "sent" });
+  expect(sent.status, sent.text).toBe(200);
+
+  // VAT 201: the standard-rated sale stays in Box 1 (Dubai), nothing is excluded as out of scope.
+  const vat = await t.as.get(`${base(t)}/reports/vat-return?from=2026-11-01&to=2026-11-30`);
+  expect(vat.status, vat.text).toBe(200);
+  expect(vat.body.boxes.box1bDubaiAmount).toBe(3672.5);
+
+  // A full foreign credit note reads the posted net by role: still standard, reversed on 4035.
+  const cn = await t.as.post(`${base(t)}/invoices/${draft.body.id}/credit-note`, { date });
+  expect(cn.status, cn.text).toBe(201);
+  const vat2 = await t.as.get(`${base(t)}/reports/vat-return?from=2026-11-01&to=2026-11-30`);
+  expect(vat2.body.boxes.box1bDubaiAmount).toBe(0);
+
+  // An out-of-scope invoice is refused: the tenant must recode their account first.
+  const oos = await t.as.post(`${base(t)}/invoices`, {
+    customerName: "Offshore Ltd",
+    date,
+    placeOfSupplyEmirate: "dubai",
+    lines: [
+      {
+        description: "Overseas",
+        quantity: 1,
+        unitPrice: 100,
+        vatRate: 0,
+        vatSupplyType: "out_of_scope",
+      },
+    ],
+  });
+  expect(oos.status, oos.text).toBe(200);
+  const refused = await t.as.patch(`/api/invoices/${oos.body.id}/status`, { status: "sent" });
+  expect(refused.status, refused.text).toBe(422);
+  expect(refused.text).toContain("OUT_OF_SCOPE_ACCOUNT_INVALID");
+});
