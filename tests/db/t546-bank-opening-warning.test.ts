@@ -107,13 +107,7 @@ describe("T-546 bank opening balance warning", () => {
       reason: "Test reversal",
       date: "2026-10-01",
     });
-    if (rev.status >= 300) {
-      // Fall back to the ledger's own marker so the live-entry filter is still exercised.
-      await h.sql(
-        `UPDATE journal_entries SET reversed_by_entry_id = id, reversal_kind = 'voided' WHERE id = $1`,
-        [id]
-      );
-    }
+    expect(rev.status, rev.text).toBe(200);
     const st = await statement(t, ba.id, "0.00");
     expect(st.status, st.text).toBe(200);
     expect(st.body.warnings).toHaveLength(1);

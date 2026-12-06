@@ -23,5 +23,5 @@
   "bankStatement.historyError": "Saved reconciliations could not be loaded",
   "bankStatement.fxUnsupportedTitle": "Reconciliation not available",
   "bankStatement.amountsIn": "Amounts in",
-  "bankStatement.openingNotInLedger": "The opening balance on this bank account is the statement figure only. It is not in your books, so the book balance can differ from the statement by that amount. Import your opening balances (trial balance) to put it in the books."
+  "bankStatement.openingNotInLedger": "The opening balance on this bank account may not be in your books on its linked ledger account. Check the linked account, or import your opening balances (trial balance) if your books were never opened."
 }

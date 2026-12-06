@@ -75,7 +75,7 @@
   "serverErrors.BAD_REQUEST": "The request could not be understood. Reload the page and try again.",
   "serverErrors.BANK_LINE_DATE_IN_FUTURE": "This bank line is dated after today. Fix the line's date before matching it.",
   "serverErrors.BANK_RETAINED_PAYMENT_REVIEW_REQUIRED": "This bank line has a retained payment. Review the payment and journal links before matching it again.",
-  "serverErrors.BANK_OPENING_NOT_IN_LEDGER": "The opening balance on this bank account is the statement figure only. It is not in your books, so the book balance can differ from the statement by that amount. Import your opening balances (trial balance) to put it in the books.",
+  "serverErrors.BANK_OPENING_NOT_IN_LEDGER": "The opening balance on this bank account may not be in your books on its linked ledger account. Check the linked account, or import your opening balances (trial balance) if your books were never opened.",
   "serverErrors.BANK_MATCH_REVIEW_REQUIRED": "Review the bank match links before unmatching this transaction.",
   "serverErrors.BANK_MATCH_CURRENCY_MISMATCH": "This bank account's currency does not match the document's currency. Match the line to a document in the bank account's currency or your base currency.",
   "serverErrors.BANK_MATCH_AMOUNT_REQUIRED": "This bank line is in your base currency but the document is in a foreign currency. Record the payment on the invoice or bill with its exchange rate, then match this bank line to that payment.",
