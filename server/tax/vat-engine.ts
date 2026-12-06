@@ -265,6 +265,13 @@ export async function loadVatCompany(companyId: string, tx?: LedgerTx): Promise<
 
 // ─── helpers ─────────────────────────────────────────────────────────────
 
+/** ISO day plus n days (UTC arithmetic on a plain date). */
+function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
 const fils = (v: unknown): number =>
   v === null || v === undefined || v === "" ? 0 : toFils(String(v), { rounding: "halfUp" });
 
@@ -311,17 +318,33 @@ export async function computeVat201(
     const group = filingVatGroup ?? (configured?.memberAuthority ? configured : null);
     if (group) return computeGroup(input, company, group, tx);
   }
-  // T-555: a return for the period that contains the VAT registration date reports only documents
-  // dated on or after it. The displayed period stays the filing period.
+  // T-555: documents dated before the VAT registration date are not reported. The filing
+  // period (and return adjustments, matched on it) is unchanged; only the document range moves.
   const reg = company.registrationDate;
-  const clamped = reg && reg > input.from && reg <= input.to ? reg : null;
-  const single = await computeSingle(
-    clamped ? { ...input, from: clamped } : input,
-    company,
-    new Set(),
-    tx
-  );
-  if (clamped) single.period = { ...single.period, from: input.from };
+  const documentsFrom =
+    reg && reg > input.from ? (reg <= input.to ? reg : addDays(input.to, 1)) : null;
+  const single = await computeSingle(input, company, new Set(), tx, documentsFrom ?? undefined);
+  if (documentsFrom && reg) {
+    const pre = await computeSingle(
+      { ...input, to: addDays(documentsFrom, -1) },
+      company,
+      new Set(),
+      tx
+    );
+    const outputFils = Math.round(pre.boxesFils.box8TotalVat ?? 0);
+    const inputFils = Math.round(pre.boxesFils.box11TotalVat ?? 0);
+    const docs = Object.entries(pre.counts)
+      .filter(([k]) => k !== "returnAdjustments" && k !== "journalAdjustments")
+      .reduce((n, [, v]) => n + v, 0);
+    if (docs > 0 && (outputFils !== 0 || inputFils !== 0)) {
+      const aed = (f: number) => (f / 100).toFixed(2);
+      single.issues.push({
+        code: "VAT_PRE_REGISTRATION_EXCLUDED",
+        severity: "warning",
+        message: `${docs} document(s) dated before the VAT registration date ${reg} are not on this return (output VAT ${aed(outputFils)}, input VAT ${aed(inputFils)}). Eligible pre-registration input tax can be claimed with an input_correction return adjustment (Box 9 adjustment).`,
+      });
+    }
+  }
   if (!input.allowIncomplete && blockingIssues(single.issues).length > 0)
     throwBlocking(blockingIssues(single.issues));
   return single;
@@ -386,9 +409,12 @@ async function computeSingle(
   input: ComputeVatInput,
   company: VatCompanyConfig,
   eliminateTrns: Set<string>,
-  tx?: LedgerTx
+  tx?: LedgerTx,
+  /** T-555: lower bound for dated documents; `from` stays the filing period (return adjustments). */
+  documentsFrom?: string
 ): Promise<VatComputation> {
-  const { companyId, from, to } = input;
+  const { companyId, from: filingFrom, to } = input;
+  const from = documentsFrom ?? filingFrom;
   const boxes = emptyBoxes();
   const contributions: VatContribution[] = [];
   const issues: VatIssue[] = [];
@@ -422,7 +448,7 @@ async function computeSingle(
   await collectFixedAssetAcquisitions(companyId, from, to, push, counts, tx);
   await collectBadDebtRelief(companyId, from, to, push, counts, tx);
   await collectCustomerDeposits(companyId, from, to, push, counts, tx);
-  await collectReturnAdjustments(companyId, from, to, company, push, issues, counts, tx);
+  await collectReturnAdjustments(companyId, filingFrom, to, company, push, issues, counts, tx);
   const bankEntries = await collectBankLineEntries(
     companyId,
     from,
@@ -535,7 +561,7 @@ async function computeSingle(
     engineVersion: VAT_ENGINE_VERSION,
     companyId,
     company,
-    period: { from, to, dueDate: vatDueDate(to) },
+    period: { from: filingFrom, to, dueDate: vatDueDate(to) },
     currency,
     boxesFils,
     boxes: boxesToAed(boxesFils),
@@ -2071,6 +2097,7 @@ interface LedgerVat {
 
 // ─── VAT groups ──────────────────────────────────────────────────────────
 
+/** The group path ignores member registration dates: group membership governs the scope (T-555). */
 async function computeGroup(
   input: ComputeVatInput,
   company: VatCompanyConfig,
