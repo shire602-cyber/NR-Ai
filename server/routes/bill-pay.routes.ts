@@ -903,7 +903,7 @@ export function registerBillPayRoutes(app: Express) {
           });
           const pays = (
             await pool.query(
-              `SELECT * FROM bill_payments WHERE bill_id = $1 AND kind = 'payment'`,
+              `SELECT * FROM bill_payments WHERE bill_id = $1 AND kind = 'payment' AND status = 'active'`,
               [bill.id]
             )
           ).rows;
