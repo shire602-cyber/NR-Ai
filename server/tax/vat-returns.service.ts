@@ -10,7 +10,7 @@ import { and, desc, eq, getTableColumns, ne, sql } from "drizzle-orm";
 import { DomainError } from "../errors";
 import { vatReturns, type VatReturn } from "../../shared/schema";
 import { validateUaeTrn } from "../../shared/receipt-ocr-parser";
-import { assertPeriodNotLocked, lockPeriodPolicy } from "../services/period-lock.service";
+import { lockPeriodPolicy } from "../services/period-lock.service";
 import { recordAudit } from "../services/audit.service";
 import { defineMachine, withLedgerTx, type LedgerTx } from "../ledger";
 import { todayIso } from "../ledger/normalize";
@@ -313,7 +313,6 @@ export async function generateVatReturn(input: {
     const scope = await lockVatReturnScope(tx, input.companyId, existing);
     assertVerifiedVatGroup(scope);
     const group = await authorizeVatFilingGroup(tx, scope, input.userId);
-    await assertPeriodNotLocked(input.companyId, to, tx);
     const computation = await computeVat201({ companyId: input.companyId, from, to }, tx, group);
     const snapshot = reconciliationSnapshot(computation);
     const data = {
@@ -677,7 +676,8 @@ export async function submitVatReturn(input: {
     assertVerifiedVatGroup(scope);
     const group = await authorizeVatFilingGroup(tx, scope, input.userId);
     await assertNoOtherFinalReturn(tx, existing, group);
-    await assertPeriodNotLocked(existing.companyId, existing.periodEnd, tx);
+    // T-553: no lock check here. A closed period must still allow preparing and recording the filing;
+    // the ledger kernel refuses any apportionment posting into a locked period in this transaction.
     if (filedOn && existing.status === "submitted") {
       const settlement = await getVatReturnSettlement(existing.companyId, existing.id, tx);
       if (settlement && settlement.date < filedOn) {
