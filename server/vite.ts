@@ -10,7 +10,7 @@ import {
   marketingPaths,
 } from "../client/src/components/marketing/phase/route-content";
 import { MARKETING_BRAND } from "../shared/marketing-brand";
-import { renderMarketingDocument } from "./marketing-document";
+import { NOINDEX_HEADER, markNoindex, renderMarketingDocument } from "./marketing-document";
 import { bareMarketingRedirect, siteLocale } from "../client/src/components/marketing/phase/routes";
 import { BANK_STATEMENT_ENTRY, isRetiredBankReturnPath } from "../shared/bank-statement-routes";
 
@@ -99,8 +99,14 @@ export function documentStatus(url: string): 200 | 404 {
 
 function setDocumentStatus(req: Request, res: Response): Response {
   const status = documentStatus(req.originalUrl);
-  if (status === 404) res.set("X-Robots-Tag", "noindex");
+  if (status === 404) res.set("X-Robots-Tag", NOINDEX_HEADER);
   return res.status(status);
+}
+
+/** Marketing pages (and the anonymous home) are indexable; every other SPA document is not. */
+function isIndexableDocument(pathname: string, signedIn: boolean): boolean {
+  if (pathname === "/") return !signedIn;
+  return Boolean(marketingMetadata(pathname));
 }
 
 /**
@@ -146,10 +152,13 @@ export async function setupVite(app: Express, server: Server) {
       const pathname = routeKey(url);
       const cookies = req.cookies as Record<string, string> | undefined;
       const signedIn = cookies?.[accessCookieName()] || cookies?.[refreshCookieName()];
+      const indexable = isIndexableDocument(pathname, Boolean(signedIn));
       const document =
         pathname === "/" && signedIn ? template : renderMarketingDocument(template, pathname);
-      const page = await vite.transformIndexHtml(url, document);
-      setDocumentStatus(req, res).set({ "Content-Type": "text/html" }).end(page);
+      const page = await vite.transformIndexHtml(url, indexable ? document : markNoindex(document));
+      setDocumentStatus(req, res).set({ "Content-Type": "text/html" });
+      if (!indexable) res.set("X-Robots-Tag", NOINDEX_HEADER);
+      res.end(page);
     } catch (e) {
       vite.ssrFixStacktrace(e as Error);
       next(e);
@@ -320,9 +329,7 @@ function loadMarketingDocument(distPath: string) {
   }
 }
 
-export function serveStatic(app: Express) {
-  const distPath = path.resolve(projectRoot, "dist", "public");
-
+export function serveStatic(app: Express, distPath = path.resolve(projectRoot, "dist", "public")) {
   if (!fs.existsSync(distPath)) {
     throw new Error(
       `Could not find the build directory: ${distPath}, make sure to build the client first`
@@ -389,6 +396,8 @@ export function serveStatic(app: Express) {
   const firmDocument = loadFirmDocument(distPath);
   app.use("*", (req, res) => {
     for (const [k, v] of Object.entries(NO_STORE_HEADERS)) res.setHeader(k, v);
+    // Everything reaching this fallback is an app, auth or portal document, never a marketing page.
+    res.setHeader("X-Robots-Tag", NOINDEX_HEADER);
     if (
       firmDocument &&
       (req.method === "GET" || req.method === "HEAD") &&
@@ -398,16 +407,26 @@ export function serveStatic(app: Express) {
       setDocumentStatus(req, res)
         .type("html")
         .send(
-          renderFirmDocument({
-            firm: firmDocument,
-            url: req.originalUrl,
-            cookieHeader: req.headers.cookie,
-            hasSession: Boolean(cookies[accessCookieName()] || cookies[refreshCookieName()]),
-            nonce: String(res.locals.cspNonce ?? ""),
-          })
+          markNoindex(
+            renderFirmDocument({
+              firm: firmDocument,
+              url: req.originalUrl,
+              cookieHeader: req.headers.cookie,
+              hasSession: Boolean(cookies[accessCookieName()] || cookies[refreshCookieName()]),
+              nonce: String(res.locals.cspNonce ?? ""),
+            })
+          )
         );
       return;
     }
-    setDocumentStatus(req, res).sendFile(path.resolve(distPath, "index.html"));
+    const indexPath = path.resolve(distPath, "index.html");
+    let appDocument: string;
+    try {
+      appDocument = markNoindex(fs.readFileSync(indexPath, "utf-8"));
+    } catch {
+      setDocumentStatus(req, res).sendFile(indexPath);
+      return;
+    }
+    setDocumentStatus(req, res).type("html").send(appDocument);
   });
 }
