@@ -225,4 +225,51 @@ describe("W5-B Stripe payouts adapter", () => {
       )[0].n
     ).toBe(3);
   });
+
+  it("[T-568] hitting the page cap fails the run and leaves lastSyncAt unchanged", async () => {
+    const key = ["rk", "test", "z".repeat(12)].join("_");
+    await mockPlatform((url) => {
+      if (url.endsWith("/balance"))
+        return { status: 200, body: { object: "balance", livemode: false } };
+      if (url.includes("/balance_transactions"))
+        return {
+          status: 200,
+          body: {
+            data: [
+              {
+                id: "txn_cap",
+                amount: 10000,
+                fee: 0,
+                net: 10000,
+                currency: "kwd",
+                type: "charge",
+                created: 1700000000,
+              },
+            ],
+            has_more: true,
+          },
+        };
+      return { status: 404, body: {} };
+    });
+    const t = await h.createTenant();
+    const c = await t.as.post(`/api/integrations/ecommerce/connect`, {
+      companyId: t.company.id,
+      platform: "stripe_payouts",
+      apiKey: key,
+    });
+    expect(c.status, c.text).toBe(201);
+    const s = await t.as.post(`/api/integrations/ecommerce/${c.body.id}/sync`);
+    expect(s.status).toBe(502);
+    const [row] = await h.sql(
+      `SELECT sync_status, last_sync_at FROM ecommerce_integrations WHERE id = $1`,
+      [c.body.id]
+    );
+    expect(row.sync_status).toBe("failed");
+    expect(row.last_sync_at).toBeNull();
+    const lines = await h.sql(
+      `SELECT amount::text AS amount FROM bank_transactions WHERE company_id = $1 AND external_id = 'txn_cap'`,
+      [t.company.id]
+    );
+    expect(lines).toEqual([{ amount: "10.00" }]);
+  });
 });
