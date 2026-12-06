@@ -89,4 +89,99 @@ describe("T-629 PO quantity_billed release", () => {
     expect(up.status, up.text).toBe(200);
     expect(await billed(lineId)).toBe(10);
   });
+
+  async function manualBill(t: Tenant, lineId: string, quantity: number, number: string) {
+    return t.as.post(`/api/companies/${t.company.id}/bills`, {
+      vendor_name: "Acme Supplies",
+      bill_number: number,
+      bill_date: "2026-01-22",
+      due_date: "2026-02-21",
+      line_items: [
+        {
+          description: "Chairs",
+          quantity,
+          unit_price: 100,
+          vat_rate: 5,
+          purchase_order_line_id: lineId,
+        },
+      ],
+    });
+  }
+
+  it("legacy drift: a stale counter that still counts a rejected bill is corrected on resubmit", async () => {
+    const t = await h.createTenant();
+    const { lineId, billId } = await billedPo(t, 10, 4);
+    expect((await t.as.post(`/api/bills/${billId}/reject`, { reason: "x" })).status).toBe(200);
+    // Simulate pre-deploy state: rejected bill never released its quantity.
+    await h.sql(`UPDATE purchase_order_lines SET quantity_billed = 4 WHERE id = $1`, [lineId]);
+    const sub = await t.as.post(`/api/bills/${billId}/submit`, {});
+    expect(sub.status, sub.text).toBe(200);
+    expect(await billed(lineId)).toBe(4);
+  });
+
+  it("legacy drift: voiding another bill corrects an inflated counter", async () => {
+    const t = await h.createTenant();
+    const a = await billedPo(t, 10, 4);
+    const b = await manualBill(t, a.lineId, 3, "M-1");
+    expect(b.status, b.text).toBe(200);
+    expect(await billed(a.lineId)).toBe(7);
+    await h.sql(`UPDATE purchase_order_lines SET quantity_billed = 9 WHERE id = $1`, [a.lineId]);
+    expect((await t.as.post(`/api/bills/${b.body.id}/void`, {})).status).toBe(200);
+    expect(await billed(a.lineId)).toBe(4);
+  });
+
+  it("a manual PO-linked bill claims quantity; voiding it keeps the convert bill's quantity; over-ordered is refused", async () => {
+    const t = await h.createTenant();
+    const a = await billedPo(t, 10, 6);
+    const b = await manualBill(t, a.lineId, 3, "M-2");
+    expect(b.status, b.text).toBe(200);
+    expect(await billed(a.lineId)).toBe(9);
+    const over = await manualBill(t, a.lineId, 2, "M-3");
+    expect(over.status, over.text).toBe(409);
+    expect(over.body.code).toBe("PO_OVER_BILLED");
+    expect(await billed(a.lineId)).toBe(9);
+    expect((await t.as.post(`/api/bills/${b.body.id}/void`, {})).status).toBe(200);
+    expect(await billed(a.lineId)).toBe(6);
+  });
+
+  it("two bills sharing one PO line: each release leaves the other's quantity", async () => {
+    const t = await h.createTenant();
+    const a = await billedPo(t, 10, 4);
+    const b = await manualBill(t, a.lineId, 5, "M-4");
+    expect(b.status, b.text).toBe(200);
+    expect(await billed(a.lineId)).toBe(9);
+    expect((await t.as.post(`/api/bills/${a.billId}/reject`, { reason: "x" })).status).toBe(200);
+    expect(await billed(a.lineId)).toBe(5);
+    expect((await t.as.delete(`/api/bills/${b.body.id}`)).status).toBe(200);
+    expect(await billed(a.lineId)).toBe(0);
+  });
+
+  it("revising an approved bill recomputes the PO line", async () => {
+    const t = await h.createTenant();
+    const a = await billedPo(t, 10, 6);
+    const ok = await t.as.post(`/api/bills/${a.billId}/approve`, {});
+    expect(ok.status, ok.text).toBe(200);
+    const revise = async (quantity: number) => {
+      const detail = await t.as.get(`/api/bills/${a.billId}`);
+      const line = detail.body.line_items[0];
+      return t.as.post(`/api/bills/${a.billId}/revise`, {
+        reason: "qty",
+        line_items: [
+          {
+            id: line.id,
+            description: "Chairs",
+            quantity,
+            unit_price: 100,
+            vat_rate: 5,
+          },
+        ],
+      });
+    };
+    const down = await revise(2);
+    expect(down.status, down.text).toBe(200);
+    expect(await billed(a.lineId)).toBe(2);
+    const over = await revise(11);
+    expect(over.status, over.text).toBe(409);
+    expect(await billed(a.lineId)).toBe(2);
+  });
 });

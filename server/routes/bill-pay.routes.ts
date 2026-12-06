@@ -63,8 +63,7 @@ import {
   resolvePaymentAccount,
   runRecurringBill,
   updateBillInPlace,
-  releasePoBilledQuantity,
-  claimPoBilledQuantity,
+  recomputePoBilledForBill,
   deleteBillReleasingPo,
   voidBillPayment,
 } from "../services/bill-payment.service";
@@ -326,13 +325,6 @@ export function registerBillPayRoutes(app: Express) {
       const bill = await loadBill(req);
       assertTransition(billMachine, String(bill.status), "pending");
       const row = await withLedgerTx(async (tx) => {
-        const before = (
-          await txRows<{ status: string }>(
-            tx,
-            `SELECT status FROM vendor_bills WHERE id = $1 FOR UPDATE`,
-            [bill.id]
-          )
-        )[0];
         const moved = await transitionRow(
           tx,
           vendorBillsTable,
@@ -346,8 +338,8 @@ export function registerBillPayRoutes(app: Express) {
           }
         );
         // T-629: a rejected bill gave its PO quantity back; resubmitting takes it again.
-        if (moved && before?.status === "rejected") {
-          await claimPoBilledQuantity(tx, bill.company_id, bill.id);
+        if (moved) {
+          await recomputePoBilledForBill(tx, bill.company_id, bill.id, { enforce: true });
         }
         return moved;
       });
@@ -487,7 +479,7 @@ export function registerBillPayRoutes(app: Express) {
         );
         if (!row) throw new DomainError("BILL_STATE_CHANGED", 409);
         await clearApprovalDecisions(tx, bill.company_id, "bill", bill.id);
-        await releasePoBilledQuantity(tx, bill.company_id, bill.id);
+        await recomputePoBilledForBill(tx, bill.company_id, bill.id, { enforce: false });
       });
       await recordAudit({
         userId: actor.id,
@@ -659,7 +651,7 @@ export function registerBillPayRoutes(app: Express) {
         );
         if (!row) throw new DomainError("BILL_STATE_CHANGED", 409);
         await clearApprovalDecisions(tx, bill.company_id, "bill", bill.id);
-        await releasePoBilledQuantity(tx, bill.company_id, bill.id);
+        await recomputePoBilledForBill(tx, bill.company_id, bill.id, { enforce: false });
         return reversals.map((r) => r.reversal.id);
       });
       await recordAudit({
