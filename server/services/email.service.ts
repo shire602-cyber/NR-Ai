@@ -184,7 +184,7 @@ export async function sendEmail(
         relatedEntityId: options?.relatedEntityId ?? null,
         attachments: options?.attachments ?? [],
         idempotencyKey: options?.idempotencyKey ?? null,
-        replyTo: options?.replyTo ?? null,
+        replyTo: options?.replyTo,
         cc: options?.cc ?? null,
         sensitive: options?.sensitive === true,
       },
@@ -236,7 +236,7 @@ export async function sendInvoiceEmail(
     category: "invoice",
     relatedEntityType: "invoice",
     relatedEntityId: invoice.id,
-    replyTo: company.contactEmail ?? null,
+    replyTo: company.contactEmail || undefined,
     attachments: [
       {
         filename: `invoice-${invoice.number}.pdf`,
@@ -287,7 +287,7 @@ export async function sendPaymentReminderEmail(
     category: "reminder",
     relatedEntityType: "invoice",
     relatedEntityId: invoice.id,
-    replyTo: company.contactEmail ?? null,
+    replyTo: company.contactEmail || undefined,
     attachments: [
       {
         filename: `invoice-${invoice.number}.pdf`,

@@ -141,6 +141,12 @@ const envSchema = z.object({
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().optional(),
 
+  // Default Reply-To for outbox email whose caller gives none (default: the brand support address).
+  EMAIL_REPLY_TO: z.preprocess(
+    (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+    z.string().trim().email("EMAIL_REPLY_TO must be an email address").max(254).optional()
+  ),
+
   // === Email / Resend (preferred over SMTP when set) ===
   RESEND_API_KEY: z.string().optional(),
   RESEND_FROM: z.string().optional(),
