@@ -105,7 +105,6 @@ describe("corporate tax screen figures (T-565)", () => {
   it("shows the server's taxable income, tax and add-backs when there are no manual rows", () => {
     const f = deriveScreenFigures({ ...base, calculation: server, manual: null, deductions: 0 });
     expect(f).toMatchObject({
-      origin: "server",
       taxableIncome: 410_000,
       taxableAmount: 35_000,
       taxPayable: 3_150,
@@ -115,6 +114,27 @@ describe("corporate tax screen figures (T-565)", () => {
     expect(f!.taxableIncome).not.toBe(server.totalRevenue - server.totalExpenses);
   });
 
+  it("passes the server figures through untouched on the ledger path, deduction typed or not", () => {
+    const withDeduction = { ...server, totalDeductions: 5_000, taxableIncome: 405_000 };
+    const f = deriveScreenFigures({
+      ...base,
+      calculation: withDeduction,
+      manual: null,
+      deductions: 5_000,
+    });
+    expect(f).toMatchObject({
+      taxableIncome: 405_000,
+      taxableAmount: 35_000,
+      taxPayable: 3_150,
+      totalDeductions: 5_000,
+    });
+    // A book loss stays as the server computed it: the client does not re-apply the deduction.
+    const loss = { ...server, taxableIncome: 0, taxableAmount: 0, taxPayable: 0 };
+    expect(
+      deriveScreenFigures({ ...base, calculation: loss, manual: null, deductions: 5_000 })
+    ).toMatchObject({ taxableIncome: 0, taxPayable: 0 });
+  });
+
   it("recomputes only for the manual workpaper path", () => {
     const f = deriveScreenFigures({
       ...base,
@@ -122,7 +142,7 @@ describe("corporate tax screen figures (T-565)", () => {
       manual: { totalRevenue: 800_000, totalExpenses: 300_000 },
       deductions: 0,
     });
-    expect(f).toMatchObject({ origin: "manual", taxableIncome: 500_000, taxPayable: 11_250 });
+    expect(f).toMatchObject({ taxableIncome: 500_000, taxPayable: 11_250 });
     expect(deriveScreenFigures({ ...base, calculation: null, manual: null, deductions: 0 })).toBe(
       null
     );

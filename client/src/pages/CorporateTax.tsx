@@ -358,6 +358,12 @@ export default function CorporateTax() {
     setFiledOn(todayIso);
   };
   const [deductions, setDeductions] = useState(0);
+  // The server applies the typed deduction, so the figures are re-requested once typing settles.
+  const [settledDeductions, setSettledDeductions] = useState(0);
+  useEffect(() => {
+    const id = setTimeout(() => setSettledDeductions(deductions), 500);
+    return () => clearTimeout(id);
+  }, [deductions]);
   const {
     calculation,
     calculate,
@@ -367,10 +373,11 @@ export default function CorporateTax() {
     companyId,
     periodStart,
     periodEnd,
+    deductions: settledDeductions,
     request: (requested, signal) =>
       apiRequest(
         "GET",
-        `/api/companies/${requested.companyId}/corporate-tax/calculate?periodStart=${requested.periodStart}&periodEnd=${requested.periodEnd}`,
+        `/api/companies/${requested.companyId}/corporate-tax/calculate?periodStart=${requested.periodStart}&periodEnd=${requested.periodEnd}&deductions=${requested.deductions ?? 0}`,
         undefined,
         undefined,
         { signal }
@@ -391,6 +398,18 @@ export default function CorporateTax() {
       });
     },
   });
+  // Re-request the server figures when the settled deduction changes after a calculation.
+  const hadCalculation = useRef(false);
+  const lastSettled = useRef(settledDeductions);
+  useEffect(() => {
+    if (calculation) hadCalculation.current = true;
+  }, [calculation]);
+  useEffect(() => {
+    if (lastSettled.current === settledDeductions) return;
+    lastSettled.current = settledDeductions;
+    if (hadCalculation.current && companyId) calculate();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settledDeductions]);
   const [notes, setNotes] = useState("");
   const [openNotes, setOpenNotes] = useState<Set<string>>(() => new Set());
   const [workpaperRows, setWorkpaperRows] = useState<CorporateTaxWorkpaperRow[]>(() =>
@@ -464,6 +483,8 @@ export default function CorporateTax() {
   // Eligibility is re-checked here, not only by whether the button is on screen.
   const saveDraft = () => {
     if (saveDraftMutation.isPending) return;
+    // The ledger figures on screen were computed for the settled deduction: save only those.
+    if (!hasManualWorkpaper && deductions !== settledDeductions) return;
     const body = buildDraftBody({
       periodStart,
       periodEnd,
@@ -1075,6 +1096,16 @@ export default function CorporateTax() {
                       step={100}
                     />
                   </div>
+                  {!hasManualWorkpaper && adjustedCalculation.totalDeductions > 0 && (
+                    <div className="flex justify-between" data-testid="text-ct-server-deductions">
+                      <span>
+                        <T k="corporateTax.serverDeductions" />
+                      </span>
+                      <span className="font-medium">
+                        <Money amount={adjustedCalculation.totalDeductions} currency={"AED"} />
+                      </span>
+                    </div>
+                  )}
                   {!!adjustedCalculation.totalAddBacks && (
                     <div className="flex justify-between" data-testid="text-ct-total-add-backs">
                       <span>

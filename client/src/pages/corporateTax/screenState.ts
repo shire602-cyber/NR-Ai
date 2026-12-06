@@ -98,16 +98,14 @@ export interface ServerCtFigures {
 
 export interface ScreenFigures extends ServerCtFigures {
   grossProfit: number;
-  /** "server": figures as returned by the server; "manual": client workpaper arithmetic. */
-  origin: "server" | "manual";
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
- * The figures the screen shows. With no typed workpaper rows the server's computation
- * (add-backs, exempt income, interest limitation, Small Business Relief) is shown as returned.
- * Only the manual workpaper path (or an extra deduction typed on top) is recomputed here.
+ * The figures the screen shows. Ledger path (no typed workpaper rows): the server's computation,
+ * including any typed deduction it was asked for, is passed through untouched; nothing is
+ * computed here. Only the manual workpaper path is arithmetic done in the client.
  */
 export function deriveScreenFigures(input: {
   calculation: ServerCtFigures | null;
@@ -118,23 +116,17 @@ export function deriveScreenFigures(input: {
   defaults: { exemptionThreshold: number; taxRate: number };
 }): ScreenFigures | null {
   const { calculation, manual, deductions } = input;
-  if (!calculation && !manual) return null;
-  if (calculation && !manual && deductions === 0) {
+  if (!manual) {
+    if (!calculation) return null;
     return {
       ...calculation,
       grossProfit: r2(calculation.totalRevenue - calculation.totalExpenses),
-      origin: "server",
     };
   }
-  const totalRevenue = manual ? manual.totalRevenue : (calculation?.totalRevenue ?? 0);
-  const totalExpenses = manual ? manual.totalExpenses : (calculation?.totalExpenses ?? 0);
+  const { totalRevenue, totalExpenses } = manual;
   const exemptionThreshold = calculation?.exemptionThreshold ?? input.defaults.exemptionThreshold;
   const taxRate = calculation?.taxRate ?? input.defaults.taxRate;
-  // An extra deduction typed beside a ledger calculation reduces the server's taxable income.
-  const taxableIncome =
-    manual || !calculation
-      ? totalRevenue - totalExpenses - deductions
-      : calculation.taxableIncome - deductions;
+  const taxableIncome = totalRevenue - totalExpenses - deductions;
   const taxableAmount = Math.max(0, taxableIncome - exemptionThreshold);
   return {
     periodStart: calculation?.periodStart ?? new Date(input.periodStart).toISOString(),
@@ -143,14 +135,12 @@ export function deriveScreenFigures(input: {
     totalExpenses,
     grossProfit: totalRevenue - totalExpenses,
     totalDeductions: deductions,
-    totalAddBacks: manual ? 0 : calculation?.totalAddBacks,
+    totalAddBacks: 0,
     taxableIncome,
     exemptionThreshold,
     taxableAmount,
     taxRate,
     taxPayable: Math.round(taxableAmount * taxRate * 100) / 100,
     journalEntriesProcessed: calculation?.journalEntriesProcessed ?? 0,
-    smallBusinessRelief: manual ? undefined : calculation?.smallBusinessRelief,
-    origin: "manual",
   };
 }

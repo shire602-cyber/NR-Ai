@@ -5,6 +5,7 @@
  */
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
+import { buildDraftBody } from "../../client/src/pages/corporateTax/screenState";
 import { postJournalEntry, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -210,6 +211,56 @@ describe("W4-A corporate tax: adjustments (R08-06, R08-07, R08-08, R08-18)", () 
       "entertainment_50",
       "fines_penalties",
     ]);
+  });
+});
+
+describe("T-565 the saved ledger return equals the /calculate preview", () => {
+  it("[T-565] with an entertainment add-back, with and without a typed deduction", async () => {
+    const t = await tenantWithBooks("CtPreviewSaved");
+    const ensured = await t.as.post(
+      `/api/companies/${t.company.id}/corporate-tax/account-tags/ensure`,
+      {}
+    );
+    const tags = new Map(ensured.body.map((a: { taxTag: string; id: string }) => [a.taxTag, a.id]));
+    await postJournalEntry(t, {
+      date: "2025-09-10",
+      description: "Client dinner",
+      lines: [
+        { accountId: tags.get("entertainment") as string, debit: 40_000 },
+        { code: "1020", credit: 40_000 },
+      ],
+    });
+    const calc = (extra: string) =>
+      t.as.get(
+        `/api/companies/${t.company.id}/corporate-tax/calculate?periodStart=2025-01-01&periodEnd=2025-12-31${extra}`
+      );
+    const bad = await calc("&deductions=-5");
+    expect(bad.status).toBe(400);
+
+    for (const deductions of [0, 5_000]) {
+      const preview = await calc(deductions ? `&deductions=${deductions}` : "");
+      expect(preview.status, preview.text).toBe(200);
+      expect(preview.body.totalAddBacks).toBe(20_000);
+      const body = buildDraftBody({
+        periodStart: "2025-01-01",
+        periodEnd: "2025-12-31",
+        calculation: preview.body,
+        manual: null,
+        deductions,
+        rows: [],
+        notes: "",
+      });
+      expect(body).not.toBeNull();
+      const created = await t.as.post(
+        `/api/companies/${t.company.id}/corporate-tax/returns`,
+        body as Record<string, unknown>
+      );
+      expect(created.status, created.text).toBe(201);
+      expect(created.body.taxableIncome).toBe(preview.body.taxableIncome);
+      expect(created.body.taxPayable).toBe(preview.body.taxPayable);
+      // Make room for the next period-overlap check: remove the draft before the next loop.
+      await h.sql(`DELETE FROM corporate_tax_returns WHERE id = $1`, [created.body.id]);
+    }
   });
 });
 

@@ -116,6 +116,9 @@ const CT_IMPORT_MAX_ROWS = 2000;
 const importFileSchema = z
   .object({ fileName: z.string().max(255), fileDataBase64: z.string() })
   .strict();
+const calculateQuerySchema = z
+  .object({ deductions: z.coerce.number().finite().min(0).max(1e12).optional() })
+  .passthrough();
 const emptyBodySchema = z.object({}).strict();
 
 async function requireAccess(req: Request, companyId: string): Promise<void> {
@@ -649,11 +652,19 @@ export function registerCorporateTaxRoutes(app: Express) {
           code: "REPORT_RANGE_REQUIRED",
         });
       }
+      const query = calculateQuerySchema.safeParse(req.query);
+      if (!query.success) {
+        return res.status(400).json({
+          message: "deductions must be a non-negative number",
+          code: "VALIDATION_ERROR",
+        });
+      }
       await requireAccess(req, companyId);
 
       // R08-02 / C2 / R08-14: the ledger preview is shared with the Assistant (AS1).
+      // T-565: a typed deduction is applied by the engine (before Art. 30 and the loss clamp).
       const [preview, entries] = await Promise.all([
-        ctLedgerPreview(companyId, range.from!, range.to),
+        ctLedgerPreview(companyId, range.from!, range.to, query.data.deductions ?? 0),
         countPeriodEntries(companyId, range.from!, range.to),
       ]);
       const { totalRevenue, totalExpenses, ledgerAdjustments, liability, withinSunset } = preview;
