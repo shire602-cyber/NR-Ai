@@ -61,17 +61,96 @@ export function buildDraftBody<R extends { amount: number; notes?: string }>(inp
 }) {
   const figures = input.manual ?? input.calculation;
   if (!figures || !input.periodStart || !input.periodEnd) return null;
-  // R08-09: the server computes taxable income, rate and liability.
+  // R08-09: the server computes taxable income, rate and liability. Without typed rows the
+  // totals are left out so the server pulls the books itself (booksOverrides) and the
+  // add-backs, exempt income and interest limitation reach the saved return (T-565).
   return {
     taxPeriodStart: input.periodStart,
     taxPeriodEnd: input.periodEnd,
-    totalRevenue: figures.totalRevenue,
-    totalExpenses: figures.totalExpenses,
+    ...(input.manual
+      ? { totalRevenue: input.manual.totalRevenue, totalExpenses: input.manual.totalExpenses }
+      : {}),
     totalDeductions: input.deductions,
     workpaper: {
       source: input.manual ? ("manual_workpaper" as const) : ("journal_calculation" as const),
       rows: input.rows.filter((row) => row.amount > 0 || row.notes?.trim()),
     },
     ...(input.notes ? { notes: input.notes } : {}),
+  };
+}
+
+/** Server preview fields (GET /corporate-tax/calculate) the screen renders. */
+export interface ServerCtFigures {
+  periodStart: string;
+  periodEnd: string;
+  totalRevenue: number;
+  totalExpenses: number;
+  totalDeductions: number;
+  totalAddBacks?: number;
+  taxableIncome: number;
+  exemptionThreshold: number;
+  taxableAmount: number;
+  taxRate: number;
+  taxPayable: number;
+  journalEntriesProcessed: number;
+  smallBusinessRelief?: { eligible: boolean; elected: boolean; applied: boolean };
+}
+
+export interface ScreenFigures extends ServerCtFigures {
+  grossProfit: number;
+  /** "server": figures as returned by the server; "manual": client workpaper arithmetic. */
+  origin: "server" | "manual";
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * The figures the screen shows. With no typed workpaper rows the server's computation
+ * (add-backs, exempt income, interest limitation, Small Business Relief) is shown as returned.
+ * Only the manual workpaper path (or an extra deduction typed on top) is recomputed here.
+ */
+export function deriveScreenFigures(input: {
+  calculation: ServerCtFigures | null;
+  manual: { totalRevenue: number; totalExpenses: number } | null;
+  deductions: number;
+  periodStart: string;
+  periodEnd: string;
+  defaults: { exemptionThreshold: number; taxRate: number };
+}): ScreenFigures | null {
+  const { calculation, manual, deductions } = input;
+  if (!calculation && !manual) return null;
+  if (calculation && !manual && deductions === 0) {
+    return {
+      ...calculation,
+      grossProfit: r2(calculation.totalRevenue - calculation.totalExpenses),
+      origin: "server",
+    };
+  }
+  const totalRevenue = manual ? manual.totalRevenue : (calculation?.totalRevenue ?? 0);
+  const totalExpenses = manual ? manual.totalExpenses : (calculation?.totalExpenses ?? 0);
+  const exemptionThreshold = calculation?.exemptionThreshold ?? input.defaults.exemptionThreshold;
+  const taxRate = calculation?.taxRate ?? input.defaults.taxRate;
+  // An extra deduction typed beside a ledger calculation reduces the server's taxable income.
+  const taxableIncome =
+    manual || !calculation
+      ? totalRevenue - totalExpenses - deductions
+      : calculation.taxableIncome - deductions;
+  const taxableAmount = Math.max(0, taxableIncome - exemptionThreshold);
+  return {
+    periodStart: calculation?.periodStart ?? new Date(input.periodStart).toISOString(),
+    periodEnd: calculation?.periodEnd ?? new Date(input.periodEnd).toISOString(),
+    totalRevenue,
+    totalExpenses,
+    grossProfit: totalRevenue - totalExpenses,
+    totalDeductions: deductions,
+    totalAddBacks: manual ? 0 : calculation?.totalAddBacks,
+    taxableIncome,
+    exemptionThreshold,
+    taxableAmount,
+    taxRate,
+    taxPayable: Math.round(taxableAmount * taxRate * 100) / 100,
+    journalEntriesProcessed: calculation?.journalEntriesProcessed ?? 0,
+    smallBusinessRelief: manual ? undefined : calculation?.smallBusinessRelief,
+    origin: "manual",
   };
 }

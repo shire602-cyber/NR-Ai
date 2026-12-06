@@ -2,6 +2,7 @@ import { T } from "@/components/layout/T";
 import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import {
   buildDraftBody,
+  deriveScreenFigures,
   isEmptyCalculation,
   loadFailure,
   returnsListState,
@@ -156,6 +157,8 @@ interface CalculationResult {
   taxableAmount: number;
   taxRate: number;
   taxPayable: number;
+  totalAddBacks?: number;
+  smallBusinessRelief?: { eligible: boolean; elected: boolean; applied: boolean };
   journalEntriesProcessed: number;
 }
 
@@ -425,35 +428,14 @@ export default function CorporateTax() {
 
   const hasManualWorkpaper = workpaperRows.some((row) => row.amount > 0 || row.notes?.trim());
 
-  const adjustedCalculation = (() => {
-    if (!calculation && !hasManualWorkpaper) return null;
-    const totalRevenue = hasManualWorkpaper
-      ? workpaperTotals.totalRevenue
-      : (calculation?.totalRevenue ?? 0);
-    const totalExpenses = hasManualWorkpaper
-      ? workpaperTotals.totalExpenses
-      : (calculation?.totalExpenses ?? 0);
-    const exemptionThreshold = calculation?.exemptionThreshold ?? CT_EXEMPTION_THRESHOLD;
-    const taxRate = calculation?.taxRate ?? CT_TAX_RATE;
-    const taxableIncome = totalRevenue - totalExpenses - deductions;
-    const taxableAmount = Math.max(0, taxableIncome - exemptionThreshold);
-    const taxPayable = Math.round(taxableAmount * taxRate * 100) / 100;
-
-    return {
-      periodStart: calculation?.periodStart ?? new Date(periodStart).toISOString(),
-      periodEnd: calculation?.periodEnd ?? new Date(periodEnd).toISOString(),
-      totalRevenue,
-      totalExpenses,
-      grossProfit: totalRevenue - totalExpenses,
-      totalDeductions: deductions,
-      taxableIncome,
-      exemptionThreshold,
-      taxableAmount,
-      taxRate,
-      taxPayable,
-      journalEntriesProcessed: calculation?.journalEntriesProcessed ?? 0,
-    };
-  })();
+  const adjustedCalculation = deriveScreenFigures({
+    calculation,
+    manual: hasManualWorkpaper ? workpaperTotals : null,
+    deductions,
+    periodStart,
+    periodEnd,
+    defaults: { exemptionThreshold: CT_EXEMPTION_THRESHOLD, taxRate: CT_TAX_RATE },
+  });
 
   // Save as draft mutation
   const saveDraftMutation = useMutation({
@@ -1093,6 +1075,16 @@ export default function CorporateTax() {
                       step={100}
                     />
                   </div>
+                  {!!adjustedCalculation.totalAddBacks && (
+                    <div className="flex justify-between" data-testid="text-ct-total-add-backs">
+                      <span>
+                        <T k="corporateTax.totalAddBacks" />
+                      </span>
+                      <span className="font-medium">
+                        <Money amount={adjustedCalculation.totalAddBacks} currency={"AED"} />
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span>
                       <T k="pages.taxableIncome" />
@@ -1121,7 +1113,7 @@ export default function CorporateTax() {
                     <span>
                       <T k="pages.taxRate" />
                     </span>
-                    <span>9%</span>
+                    <span>{Math.round(adjustedCalculation.taxRate * 10000) / 100}%</span>
                   </div>
                   <div className="flex justify-between border-t pt-2">
                     <span className="text-lg font-bold">
@@ -1131,6 +1123,15 @@ export default function CorporateTax() {
                       <Money amount={adjustedCalculation.taxPayable} currency={"AED"} />
                     </span>
                   </div>
+                  {adjustedCalculation.smallBusinessRelief?.applied ? (
+                    <p className="text-xs" data-testid="text-ct-sbr-state">
+                      <T k="corporateTax.sbrApplied" />
+                    </p>
+                  ) : adjustedCalculation.smallBusinessRelief?.eligible ? (
+                    <p className="text-xs" data-testid="text-ct-sbr-state">
+                      <T k="corporateTax.sbrEligibleNotElected" />
+                    </p>
+                  ) : null}
                   <p className="text-xs text-muted-foreground">
                     <T k="corporateTax.figureEstimateHint" />
                   </p>
