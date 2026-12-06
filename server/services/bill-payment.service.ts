@@ -992,7 +992,10 @@ export async function recomputePoBilledForBill(
 /** Delete a never-posted (or retention-expired void) bill and recompute its PO lines. */
 export async function deleteBillReleasingPo(companyId: string, billId: string): Promise<void> {
   await withLedgerTx(async (tx) => {
-    const bill = await lockBill(tx, billId, companyId);
+    // lockBill selects * from vendor_bills, so approved_at is present at runtime; BillRow omits it.
+    const bill = (await lockBill(tx, billId, companyId)) as BillRow & {
+      approved_at?: Date | string | null;
+    };
     const posted = await txRows(
       tx,
       `SELECT 1 FROM journal_entries WHERE company_id = $1 AND source = 'bill' AND source_id = $2
