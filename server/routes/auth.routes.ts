@@ -1,3 +1,4 @@
+import { supportEmail } from "../../shared/marketing-brand";
 import { portalAccountsForUser } from "../services/portal-access.service";
 import { disabledFeatureIds } from "../config/pilot-exclusions";
 import type { Request, Response } from "express";
@@ -1159,7 +1160,7 @@ export function registerAuthRoutes(app: Express): void {
       const genericResponse = {
         message: emailDelivery
           ? "If that email is registered, a reset link has been sent."
-          : "If an account exists, we'll email a reset link once email delivery is set up. Contact support@ticked.ae for help.",
+          : `If an account exists, we'll email a reset link once email delivery is set up. Contact ${supportEmail} for help.`,
         emailDelivery: emailDelivery ? ("available" as const) : ("unavailable" as const),
       };
 

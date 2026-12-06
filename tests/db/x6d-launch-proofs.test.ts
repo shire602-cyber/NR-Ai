@@ -5,6 +5,7 @@
  *   - invoice-list compliance pills exist only when the e-invoicing mandate applies
  */
 import { describe, expect, it } from "vitest";
+import { supportEmail } from "../../shared/marketing-brand";
 import { useHarness } from "./harness";
 import { fixtureCompany, PINT_AE_FIXTURES } from "../fixtures/pint-ae/fixtures";
 import { dubaiToday } from "../helpers/dates";
@@ -37,7 +38,7 @@ describe("X6d Ask Najma Al Raeda handoff", () => {
       status: "received",
       storedInApp: true,
       emailSent: false,
-      contact: { name: "Sara", email: "support@ticked.ae" },
+      contact: { name: "Sara", email: supportEmail },
     });
 
     const rows = await h.sql(

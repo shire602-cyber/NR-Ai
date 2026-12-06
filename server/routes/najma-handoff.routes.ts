@@ -5,9 +5,10 @@
  *
  * With no email provider configured nothing is emailed: the request is STORED in-app (the
  * existing `user_feedback` table, category `najma_handoff`) and the response says so, together
- * with the human contact (Sara, support@ticked.ae). The firm reads the queue at
+ * with the human contact (Sara, the support mailbox). The firm reads the queue at
  * GET /api/firm/value-ops/handoff-requests (NR staff only).
  */
+import { supportEmail } from "../../shared/marketing-brand";
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import { and, desc, eq, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
@@ -29,7 +30,7 @@ export const HANDOFF_CATEGORY = "najma_handoff";
 export const HANDOFF_TOPICS = ["vat201", "corporate_tax", "year_end_close", "einvoice"] as const;
 export type HandoffTopic = (typeof HANDOFF_TOPICS)[number];
 
-export const FIRM_CONTACT = { name: "Sara", email: "support@ticked.ae" } as const;
+export const FIRM_CONTACT = { name: "Sara", email: supportEmail } as const;
 
 const TOPIC_TITLE: Record<HandoffTopic, string> = {
   vat201: "VAT 201",

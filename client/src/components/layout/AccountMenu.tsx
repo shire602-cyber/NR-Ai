@@ -1,3 +1,4 @@
+import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { Link } from "wouter";
 import {
   Building2,
@@ -25,7 +26,8 @@ import { useCurrentUser } from "@/hooks/useCurrentUser";
 import { useMotionPreference } from "@/lib/motion/preference";
 
 /** Support mailbox published on the Help centre (client/src/pages/HelpCenter.tsx). */
-export const SUPPORT_EMAIL = "support@ticked.ae";
+// eslint-disable-next-line react-refresh/only-export-components
+export const SUPPORT_EMAIL = MARKETING_BRAND.supportEmail;
 
 /**
  * Top-bar avatar menu (R3, CTO 23): the profile entry plus a persistent way to reach help

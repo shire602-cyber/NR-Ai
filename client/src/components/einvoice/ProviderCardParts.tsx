@@ -4,6 +4,7 @@
  * card and the neutral "Not connected" card, so removing a provider removes only
  * its own card. `prefix` keeps each card's data-testids stable.
  */
+import { MARKETING_BRAND } from "@shared/marketing-brand";
 import type { ReactNode } from "react";
 import { ArrowRight, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -239,7 +240,7 @@ export function RequestConnection({
       <p className="font-medium text-foreground">{title}</p>
       <p className="mt-1 text-muted-foreground">{body}</p>
       <Button asChild className="mt-3" data-testid={buttonTestId}>
-        <a href={`mailto:hello@ticked.ae?subject=${encodeURIComponent(subject)}`}>
+        <a href={`mailto:${MARKETING_BRAND.contactEmail}?subject=${encodeURIComponent(subject)}`}>
           {t["einvoicing.requestConnection"]}
         </a>
       </Button>

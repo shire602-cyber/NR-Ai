@@ -5,6 +5,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { supportEmail } from "../../shared/marketing-brand";
 import { useHarness } from "./harness";
 import { dubaiToday } from "../helpers/dates";
 
@@ -23,7 +24,7 @@ describe("X1 J2 no email provider: neutral reset/registration messages", () => {
     expect(known.body.message).toBe(unknown.body.message);
     expect(known.body.message).not.toMatch(/has been sent/i);
     expect(known.body.message).toMatch(/once email delivery is set up/i);
-    expect(known.body.message).toContain("support@ticked.ae");
+    expect(known.body.message).toContain(supportEmail);
   });
 
   it("registration says the account is ready and does not ask to check email", async () => {
