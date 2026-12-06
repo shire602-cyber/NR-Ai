@@ -24,6 +24,7 @@ import {
   type EmailOutboxStatus,
 } from "../../shared/schema";
 import { createLogger } from "../config/logger";
+import { MARKETING_BRAND } from "../../shared/marketing-brand";
 import { captureException } from "../services/monitoring";
 import { reconcileClientCommunication } from "./comms-reconcile";
 import { RETIRED_BANK_NOTIFICATION_PREFIX } from "../../shared/notification-copy";
@@ -232,6 +233,16 @@ async function recordEvent(
 }
 
 /** Insert a message (and its attachments). Never sends. */
+/**
+ * Reply-to stored on a row: the caller's value, else EMAIL_REPLY_TO, else the brand support
+ * address, so replies to the (unread) sending mailbox reach a person.
+ */
+export function resolveReplyTo(callerValue?: string | null): string {
+  const caller = callerValue?.trim();
+  if (caller) return caller;
+  return process.env.EMAIL_REPLY_TO?.trim() || MARKETING_BRAND.supportEmail;
+}
+
 export async function enqueueEmail(input: EnqueueEmailInput, executor = db): Promise<OutboxResult> {
   if (!input.to || !input.to.includes("@")) {
     throw new Error("enqueueEmail: a recipient address is required");
@@ -259,7 +270,7 @@ export async function enqueueEmail(input: EnqueueEmailInput, executor = db): Pro
         companyId: input.companyId ?? null,
         toAddress: input.to.trim(),
         cc: input.cc ?? null,
-        replyTo: input.replyTo ?? null,
+        replyTo: resolveReplyTo(input.replyTo),
         fromName: input.fromName ?? null,
         subject: input.subject.slice(0, 998),
         // R5-9 / STEP5 N-1: with no provider a sensitive message (portal invitation, email
