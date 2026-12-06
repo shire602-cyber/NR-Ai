@@ -99,7 +99,7 @@ export function documentStatus(url: string): 200 | 404 {
 
 function setDocumentStatus(req: Request, res: Response): Response {
   const status = documentStatus(req.originalUrl);
-  if (status === 404) res.set("X-Robots-Tag", NOINDEX_HEADER);
+  if (status === 404) res.set("X-Robots-Tag", "noindex");
   return res.status(status);
 }
 
@@ -157,7 +157,7 @@ export async function setupVite(app: Express, server: Server) {
         pathname === "/" && signedIn ? template : renderMarketingDocument(template, pathname);
       const page = await vite.transformIndexHtml(url, indexable ? document : markNoindex(document));
       setDocumentStatus(req, res).set({ "Content-Type": "text/html" });
-      if (!indexable) res.set("X-Robots-Tag", NOINDEX_HEADER);
+      if (!indexable && res.statusCode === 200) res.set("X-Robots-Tag", NOINDEX_HEADER);
       res.end(page);
     } catch (e) {
       vite.ssrFixStacktrace(e as Error);

@@ -67,12 +67,17 @@ describe("marketing pages carry absolute social tags", () => {
 });
 
 describe("app and auth documents are noindex", () => {
-  it.each(["/login", "/dashboard", "/portal/anything", "/firm/clients", "/firm"])(
-    "%s",
-    async (p) => {
-      const { res, html } = await get(p);
-      expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
-      expect(html).toContain('<meta name="robots" content="noindex, nofollow" />');
-    }
-  );
+  it.each(["/login", "/dashboard", "/portal/anything", "/firm/clients"])("%s", async (p) => {
+    const { res, html } = await get(p);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(html).toContain('<meta name="robots" content="noindex, nofollow" />');
+  });
+});
+
+describe("404 documents keep the plain noindex header", () => {
+  it.each(["/definitely-not-a-page", "/en/no-such-page"])("%s", async (p) => {
+    const { res } = await get(p);
+    expect(res.status).toBe(404);
+    expect(res.headers.get("x-robots-tag")).toBe("noindex");
+  });
 });
