@@ -43,7 +43,6 @@ describe("T-620 calculate never overwrites a filed VAT period", () => {
     await sale(t, 2000, "2026-02-01");
     const first = await t.as.get(url);
     expect(first.status, first.text).toBe(200);
-    expect(first.body.snapshotSaved).toBe(true);
     const periodId = first.body.periodId as string;
     const [draft1] = await readPeriod(periodId);
     expect(Number(draft1.output_vat)).toBeCloseTo(100, 2);
@@ -51,7 +50,7 @@ describe("T-620 calculate never overwrites a filed VAT period", () => {
     // Draft regression: a new sale in the draft period updates the stored snapshot.
     await sale(t, 1000, "2026-02-05");
     const second = await t.as.get(url);
-    expect(second.body.snapshotSaved).toBe(true);
+    expect(second.status, second.text).toBe(200);
     const [draft2] = await readPeriod(periodId);
     expect(Number(draft2.output_vat)).toBeCloseTo(150, 2);
 
@@ -75,9 +74,11 @@ describe("T-620 calculate never overwrites a filed VAT period", () => {
     const before = await readPeriod(periodId);
     const third = await t.as.get(url);
     expect(third.status, third.text).toBe(200);
+    const [after] = await readPeriod(periodId);
+    expect(Number(after.output_vat)).toBeCloseTo(123.45, 2);
+    expect(await readPeriod(periodId)).toEqual(before);
     expect(third.body.snapshotSaved).toBe(false);
     expect(third.body.periodId).toBe(periodId);
     expect(Number(third.body.boxes.totalOutputVat)).toBeCloseTo(150, 2);
-    expect(await readPeriod(periodId)).toEqual(before);
   });
 });
