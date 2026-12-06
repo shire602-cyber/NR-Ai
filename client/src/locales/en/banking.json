@@ -14,6 +14,7 @@
   "banking.accounts.glAccount": "GL account",
   "banking.accounts.glAuto": "Create a new GL account automatically",
   "banking.accounts.openingBalance": "Statement opening balance",
+  "banking.accounts.openingBalanceHint": "This is the figure on the bank statement only. It does not post to your books. To bring the opening balance into the books, use Import data and choose Opening balances (trial balance).",
   "banking.accounts.openingBalanceDate": "Opening balance date",
   "banking.accounts.relink": "Change GL account",
   "banking.accounts.relinkHint": "Unreconciled lines move to the new GL account; reconciled lines keep their entries.",

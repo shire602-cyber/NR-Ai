@@ -603,7 +603,11 @@ export default function BankAccounts() {
                     </SelectContent>
                   </Select>
                 </Field>
-                <Field id="ba-ob" label={tr("banking.accounts.openingBalance")}>
+                <Field
+                  id="ba-ob"
+                  label={tr("banking.accounts.openingBalance")}
+                  help={tr("banking.accounts.openingBalanceHint")}
+                >
                   <Input
                     inputMode="decimal"
                     value={form.openingBalance}
