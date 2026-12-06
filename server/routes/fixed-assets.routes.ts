@@ -12,8 +12,9 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
-import { DomainError } from "../errors";
+import { AppError, DomainError } from "../errors";
 import { withLedgerTx } from "../ledger";
+import type { LedgerTx } from "../ledger/types";
 import { assertChosenAccountsNotControl } from "../ledger/control-accounts";
 import { assertPeriodNotLocked, lockDraftPeriod } from "../services/period-lock.service";
 import { recordAudit } from "../services/audit.service";
@@ -118,7 +119,8 @@ async function createAssetRecord(
   companyId: string,
   body: CreateFixedAssetBody,
   actorId: string,
-  opts: { openingBalance?: boolean; openingAccumulatedFils?: number } = {}
+  opts: { openingBalance?: boolean; openingAccumulatedFils?: number } = {},
+  outer?: LedgerTx
 ) {
   return withLedgerTx(async (tx) => {
     let cls: ClassDefaults | null = null;
@@ -217,7 +219,20 @@ async function createAssetRecord(
       actorId,
     });
     return { ...created, capitalizationJournalEntryId };
-  });
+  }, outer);
+}
+
+/** Thrown inside the import transaction to roll everything back (dry run, or any row error). */
+class ImportRollback extends Error {
+  constructor(readonly outcome: { errors: ImportRowError[]; created: string[] }) {
+    super("IMPORT_ROLLBACK");
+  }
+}
+interface ImportRowError {
+  row: number;
+  field?: string;
+  code?: string;
+  message: string;
 }
 
 /** Fields that may be edited in a locked period. Allowlist: new fields default to refused. */
@@ -476,7 +491,7 @@ export function registerFixedAssetRoutes(app: Express) {
         }
         valid.push({ row: rowNo, body: parsed.data, accumulatedFils: accFils });
       });
-      if (errors.length || body.dryRun) {
+      if (errors.length) {
         return res.status(errors.length ? 422 : 200).json({
           code: errors.length ? "IMPORT_INVALID" : undefined,
           dryRun: body.dryRun === true,
@@ -490,15 +505,54 @@ export function registerFixedAssetRoutes(app: Express) {
       if (body.openingBalance === true || valid.some((v) => v.body.paymentAccountId)) {
         await assertCompanyPermission(actorFromRequest(req), companyId, ["ledger.post"]);
       }
-      const created: string[] = [];
-      for (const v of valid) {
-        await assertPeriodNotLocked(companyId, v.body.purchaseDate);
-        const a = await createAssetRecord(companyId, v.body, req.user!.id, {
-          openingBalance: body.openingBalance === true,
-          openingAccumulatedFils: v.accumulatedFils,
+      // T-613: the whole file is one transaction. Each row runs in a savepoint so every failing row
+      // (locked period, missing useful life, account assertions) is reported, then any failure or a
+      // dry run rolls the lot back: nothing persists unless every row posts.
+      let outcome: { errors: ImportRowError[]; created: string[] };
+      try {
+        outcome = await withLedgerTx(async (tx) => {
+          const rowErrors: ImportRowError[] = [];
+          const ids: string[] = [];
+          for (const v of valid) {
+            try {
+              await tx.transaction(async (sp: LedgerTx) => {
+                await assertPeriodNotLocked(companyId, v.body.purchaseDate, sp);
+                const a = await createAssetRecord(
+                  companyId,
+                  v.body,
+                  req.user!.id,
+                  {
+                    openingBalance: body.openingBalance === true,
+                    openingAccumulatedFils: v.accumulatedFils,
+                  },
+                  sp
+                );
+                ids.push(a.id);
+              });
+            } catch (err) {
+              if (!(err instanceof AppError)) throw err;
+              rowErrors.push({ row: v.row, code: err.code, message: err.message });
+            }
+          }
+          if (rowErrors.length || body.dryRun) {
+            throw new ImportRollback({ errors: rowErrors, created: [] });
+          }
+          return { errors: rowErrors, created: ids };
         });
-        created.push(a.id);
+      } catch (err) {
+        if (!(err instanceof ImportRollback)) throw err;
+        outcome = err.outcome;
       }
+      if (outcome.errors.length || body.dryRun) {
+        return res.status(outcome.errors.length ? 422 : 200).json({
+          code: outcome.errors.length ? "IMPORT_INVALID" : undefined,
+          dryRun: body.dryRun === true,
+          validRows: outcome.errors.length ? valid.length - outcome.errors.length : valid.length,
+          errors: outcome.errors,
+          created: [],
+        });
+      }
+      const created = outcome.created;
       res.status(201).json({ dryRun: false, validRows: valid.length, errors: [], created });
     })
   );
