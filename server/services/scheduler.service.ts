@@ -1088,7 +1088,7 @@ async function summariseCatchUpDrafts(
  * when auto-send is on. Every outcome is reported honestly — an issued invoice
  * with no email provider is "issued_not_sent", never "sent".
  */
-async function finishGeneratedInvoice(
+export async function finishGeneratedInvoice(
   template: typeof recurringInvoicesTable.$inferSelect,
   invoice: typeof invoicesTable.$inferSelect
 ): Promise<{ status: string; message: string }> {
@@ -1154,7 +1154,9 @@ async function finishGeneratedInvoice(
     const fresh = await storage.getInvoice(invoice.id, template.companyId);
     const lines = await storage.getInvoiceLinesByInvoiceId(invoice.id);
     if (!company || !fresh) throw new Error("invoice or company missing");
-    const pdf = await generateInvoicePDF(fresh, lines, company);
+    // Same template branding, document language and contact fallback as every customer PDF.
+    const { invoicePdfOptions } = await import("../routes/invoices.routes");
+    const pdf = await generateInvoicePDF(fresh, lines, company, await invoicePdfOptions(fresh));
     // WQ1 (7.13): always through the durable outbox. With no provider the email is queued
     // (blocked_no_provider) and delivered once one is configured — never reported as sent.
     const contact = fresh.contactId ? await storage.getCustomerContact(fresh.contactId) : null;

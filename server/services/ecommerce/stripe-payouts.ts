@@ -32,11 +32,22 @@ const ZERO_DECIMAL = new Set([
   "XPF",
 ]);
 
+/** Currencies Stripe expresses in thousandths (amount=10000 is 10.000). */
+const THREE_DECIMAL = new Set(["BHD", "JOD", "KWD", "OMR", "TND"]);
+
+/**
+ * Stripe minor units to a major-unit string for the numeric(15,2) money
+ * columns. Three-decimal currencies are divided by 1000 and rounded half away
+ * from zero to 2dp (the same rule as shared/money.ts roundHalfUp); zero-decimal
+ * currencies are whole units already.
+ */
 export function minorToMajor(amount: number, currency: string): string {
-  if (ZERO_DECIMAL.has(currency.toUpperCase())) return String(amount);
+  const cur = currency.toUpperCase();
+  if (ZERO_DECIMAL.has(cur)) return String(Math.trunc(amount));
   const neg = amount < 0;
   const abs = Math.abs(Math.trunc(amount));
-  return `${neg ? "-" : ""}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+  const cents = THREE_DECIMAL.has(cur) ? Math.floor((abs + 5) / 10) : abs;
+  return `${neg && cents !== 0 ? "-" : ""}${Math.floor(cents / 100)}.${String(cents % 100).padStart(2, "0")}`;
 }
 
 async function stripeGet(key: string, path: string) {
@@ -108,6 +119,9 @@ async function insertBankLine(
   return rows[0].id;
 }
 
+/** Safety cap: 500 pages x 100 = 50,000 balance transactions per run. */
+export const MAX_SYNC_PAGES = 500;
+
 export async function syncStripePayouts(ctx: AdapterContext): Promise<SyncCounts> {
   const counts: SyncCounts = { imported: 0, skipped: 0, documents: 0, pending: 0 };
   const key = ctx.credentials.apiKey!;
@@ -115,7 +129,12 @@ export async function syncStripePayouts(ctx: AdapterContext): Promise<SyncCounts
     ? `&created[gte]=${Math.floor(new Date(ctx.integration.lastSyncAt).getTime() / 1000) - 3600}`
     : "";
   let cursor = "";
-  for (let page = 0; page < 20; page++) {
+  for (let page = 0; ; page++) {
+    if (page >= MAX_SYNC_PAGES) {
+      throw new PlatformError(
+        `Stripe returned more than ${MAX_SYNC_PAGES} pages of balance transactions; the sync was stopped so no history is skipped.`
+      );
+    }
     const res = await stripeGet(key, `/balance_transactions?limit=100${since}${cursor}`);
     const body = res.body as { data?: BalanceTransaction[]; has_more?: boolean };
     const data = body?.data ?? [];

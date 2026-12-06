@@ -9,6 +9,29 @@ import { emptyBoxes } from "../../server/tax/vat-boxes";
 
 describe("A1 C2 planDebitNoteVat", () => {
   const line = [{ amountFils: 100_000, vatFils: 5_000 }];
+  it("T-615 unregistered: VAT is cost, nothing recovered, A/P = net + VAT", () => {
+    expect(planDebitNoteVat(line, null, false)).toEqual({
+      treatment: "standard",
+      vatFils: 5_000,
+      recoverableFils: 0,
+      lineCostFils: [5_000],
+      apFils: 105_000,
+    });
+  });
+  it("T-615 unregistered, reverse-charge bill: no VAT, A/P = net", () => {
+    const bill = { reverseCharge: true, isImport: false, vatFils: 5_000, recoverableFils: 0 };
+    expect(planDebitNoteVat(line, bill, false)).toEqual({
+      treatment: "reverse_charge",
+      vatFils: 0,
+      recoverableFils: 0,
+      lineCostFils: [0],
+      apFils: 100_000,
+    });
+  });
+  it("T-615 unregistered, import bill: still no VAT", () => {
+    const bill = { reverseCharge: false, isImport: true, vatFils: 5_000, recoverableFils: 0 };
+    expect(planDebitNoteVat(line, bill, false).vatFils).toBe(0);
+  });
   it("stand-alone note: full VAT reversed, A/P = net + VAT", () => {
     expect(planDebitNoteVat(line, null)).toEqual({
       treatment: "standard",

@@ -29,6 +29,7 @@ import {
 } from "@/lib/reportCatalog";
 import { buildComparisonRows } from "../comparisons/buildComparisonRows";
 import { useMemo } from "react";
+import { computeBudgetVarianceTotals } from "../model/budgetVarianceTotals";
 import { activityLogsCapped } from "../model/activityLogCap";
 import type { ReportsDataQueriesState } from "./useReportsDataQueries";
 import type { ReportsDerivedReportsState } from "./useReportsDerivedReports";
@@ -678,10 +679,8 @@ export function useReportsComparisonsAndClose({
   );
   const planningReport = useMemo(() => {
     const varianceLines = varianceReport?.varianceLines ?? [];
-    const budgetTotal = varianceLines.reduce((sum, line) => sum + line.totals.budget, 0);
-    const actualTotal = varianceLines.reduce((sum, line) => sum + line.totals.actual, 0);
-    const variance = budgetTotal - actualTotal;
-    const variancePercent = budgetTotal !== 0 ? (variance / budgetTotal) * 100 : 0;
+    const { budgetTotal, actualTotal, variance, variancePercent } =
+      computeBudgetVarianceTotals(varianceLines);
     // W3-E: variance is "positive = favourable" by account type, so a negative income
     // variance is under target, not over budget. Over budget = spend above its budget.
     const overBudgetLines = varianceLines.filter(isOverBudgetLine).length;

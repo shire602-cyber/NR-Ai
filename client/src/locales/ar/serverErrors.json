@@ -336,6 +336,7 @@
   "serverErrors.FIRM_ACCESS_REQUIRED": "هذه المنطقة لموظفي المكتب المحاسبي فقط.",
   "serverErrors.FIRM_ONLY_FIELD": "تُدار متطلبات المستندات من قِبل مكتبك المحاسبي.",
   "serverErrors.FIRM_PERMISSION_DENIED": "دورك في المكتب لا يسمح بهذا الإجراء.",
+  "serverErrors.FIRM_LINK_READ_ONLY": "قيّد العميل وصول مكتبك إلى العرض فقط (أو إلى مسك الدفاتر)، لذلك لا يُسمح بهذا التغيير.",
   "serverErrors.FIRM_READ_ONLY": "دورك في المكتب للقراءة فقط.",
   "serverErrors.FISCAL_YEAR_ALREADY_CLOSED": "هذه السنة المالية مقفلة بالفعل.",
   "serverErrors.FISCAL_YEAR_END_REQUIRED": "حدّد تاريخ نهاية السنة المالية أولًا.",
@@ -1293,5 +1294,6 @@
   "serverErrors.TIME_ENTRY_RUNNING": "سجل الوقت هذا ما زال قيد التشغيل. أوقف المؤقت أولًا.",
   "serverErrors.TIME_ENTRY_NOT_BILLABLE": "سجل الوقت هذا غير قابل للفوترة، لذا لا يمكن شطبه.",
   "serverErrors.INVALID_HOURLY_RATE": "يجب أن يكون سعر الساعة 0.01 درهم على الأقل.",
-  "serverErrors.ACCOUNT_CHANGED": "تغيّر حسابك أثناء تحديث كلمة المرور. سجّل الدخول مرة أخرى."
+  "serverErrors.ACCOUNT_CHANGED": "تغيّر حسابك أثناء تحديث كلمة المرور. سجّل الدخول مرة أخرى.",
+  "serverErrors.APPROVER_ROLE_REQUIRED": "يمكن فقط لمستخدم لديه صلاحية المعتمد ترحيل هذا القيد."
 }
