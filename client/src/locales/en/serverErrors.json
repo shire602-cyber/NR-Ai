@@ -1,4 +1,5 @@
 {
+  "serverErrors.OUT_OF_SCOPE_ACCOUNT_INVALID": "This company already has an account with code 4035, which is reserved for out-of-scope sales. Change the code of that account, then out-of-scope sales can be posted.",
   "serverErrors.AI_GL_ENTRY_NOT_LIVE": "The journal entry for this item was reversed or voided, so it was not used. Review the item again.",
   "serverErrors.STRIPE_CHECKOUT_IN_PROGRESS": "A checkout is already in progress. Complete it in its original tab or try again after it expires.",
   "serverErrors.EINVOICE_NOT_REQUIRED": "E-invoicing is not required for this cash sale.",

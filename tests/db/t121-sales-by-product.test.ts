@@ -582,10 +582,10 @@ it("T-159: an unnamed line with no centre beside a centre line on the same accou
 it("T-159: a named line beside an unnamed one with no centre does not claim its account's bucket", async () => {
   const t = await newTenant();
   const widget = await goodsProduct(t, "Widget");
-  // 4030 is reserved for out-of-scope revenue, so the custom income account uses another code.
+  // 4035 is reserved for out-of-scope revenue, so the custom income account uses another code.
   const [custom] = await h.sql<{ id: string }>(
     `INSERT INTO accounts (company_id, code, name_en, type, sub_type, is_active)
-     VALUES ($1, '4035', 'Setup income', 'income', 'revenue', true) RETURNING id`,
+     VALUES ($1, '4036', 'Setup income', 'income', 'revenue', true) RETURNING id`,
     [t.company.id]
   );
   const id = await issue(
@@ -608,7 +608,7 @@ it("T-159: one named account posted in a centre and with no centre spreads the c
   const x = await centre(t, "X");
   const [custom] = await h.sql<{ id: string }>(
     `INSERT INTO accounts (company_id, code, name_en, type, sub_type, is_active)
-     VALUES ($1, '4035', 'Setup income', 'income', 'revenue', true) RETURNING id`,
+     VALUES ($1, '4036', 'Setup income', 'income', 'revenue', true) RETURNING id`,
     [t.company.id]
   );
   const named = { revenueAccountId: custom.id };
