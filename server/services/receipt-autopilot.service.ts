@@ -16,6 +16,7 @@
  */
 
 import { journalLine, journalMemo } from "@shared/journal-memo";
+import { validIsoDateOrToday } from "@shared/accounting-date";
 import type OpenAI from "openai";
 import { createOpenAI, resolveOpenAiChatKey } from "./ai/openai-client";
 import { createMeteredOpenAI } from "./ai/usage-meter";
@@ -256,7 +257,7 @@ export async function runAutopilot(
   const receiptValues = {
     companyId,
     merchant: merchantSafe.slice(0, 200),
-    date: new Date(ocr.date),
+    date: new Date(validIsoDateOrToday(ocr.date)),
     amount: netAmount,
     vatAmount,
     currency: ocr.currency || "AED",
@@ -723,7 +724,7 @@ async function autoPostJournalEntry(input: AutoPostInput): Promise<string> {
     accounts,
     classification,
   } = input;
-  const txnDate = new Date(ocr.date);
+  const txnDate = new Date(validIsoDateOrToday(ocr.date));
   await assertPeriodNotLocked(companyId, txnDate);
   // T-392: autopilot posts base amounts with no foreign tag, so a bank in another currency would
   // drift from its statement. The caller catches this and leaves the receipt for manual review.

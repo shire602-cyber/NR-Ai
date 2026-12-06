@@ -30,7 +30,7 @@ import { extractReceipt, RECEIPT_EXTRACTION_PROMPT } from "./ai/receipt-extracti
 import { loadCompanyRedactNames } from "./ai/redact-names";
 import { normalizeModelConfidence, type ReceiptExtraction } from "./ai/structured-output";
 import { errorCode } from "../errors";
-import { todayDubai } from "@shared/accounting-date";
+import { isRealIsoDate, todayDubai } from "@shared/accounting-date";
 
 const log = createLogger("ocr-extraction");
 
@@ -174,8 +174,7 @@ export function normalizeOcrJson(
       : "Other";
 
   const fallbackDate = opts.today ?? todayDubai();
-  const date =
-    typeof raw?.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw.date) ? raw.date : fallbackDate;
+  const date = isRealIsoDate(raw?.date) ? raw.date : fallbackDate;
 
   const lineItems = Array.isArray(raw?.lineItems)
     ? (raw.lineItems as Array<{ description?: unknown } | null>).map((li) => ({
