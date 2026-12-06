@@ -37,6 +37,7 @@ import {
   transitionRow,
   withLedgerTx,
   type LedgerTx,
+  type LedgerTxHooks,
   type PostJournalLineInput,
 } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
@@ -94,7 +95,7 @@ import type {
   PrepaymentCreateInput,
   RecurringBillCreateInput,
 } from "../../shared/validators/bills";
-import type { Account } from "../../shared/schema";
+import { accounts as accountsTable, type Account } from "../../shared/schema";
 import { advanceRunDate } from "../../shared/recurrence-date";
 
 const log = createLogger("bill-payment");
@@ -167,9 +168,13 @@ export async function resolvePaymentAccount(
   companyId: string,
   paymentAccountId: string | null | undefined,
   method?: string | null,
-  currency?: string | null
+  currency?: string | null,
+  tx?: LedgerTx
 ): Promise<Account> {
-  const accounts = await storage.getAccountsByCompanyId(companyId);
+  // Inside a caller's transaction the chart is read through it (one connection, no second pool).
+  const accounts = tx
+    ? await tx.select().from(accountsTable).where(eq(accountsTable.companyId, companyId))
+    : await storage.getAccountsByCompanyId(companyId);
   if (paymentAccountId) {
     const a = accounts.find((x) => x.id === paymentAccountId);
     if (!a) throw new DomainError("ACCOUNT_NOT_FOUND", 404, { paymentAccountId });
@@ -1025,6 +1030,11 @@ export interface RecordBillPaymentArgs {
   notes?: string | null;
   actorId: string;
   req?: Request;
+  /**
+   * T-625: run inside the caller's ledger transaction (reverse + re-record in one unit). Reads
+   * see the caller's uncommitted rows; the audit row is written after the caller commits.
+   */
+  tx?: LedgerTx;
 }
 
 export interface RecordBillPaymentResult {
@@ -1052,11 +1062,13 @@ async function fxAccounts(companyId: string, tx?: LedgerTx) {
 export async function recordBillPayment(
   args: RecordBillPaymentArgs
 ): Promise<RecordBillPaymentResult> {
-  const pre = await pool.query(
-    `SELECT * FROM vendor_bills WHERE id = $1 AND ($2::uuid IS NULL OR company_id = $2)`,
-    [args.billId, args.companyId ?? null]
-  );
-  const billPre = pre.rows[0] as BillRow | undefined;
+  const preSql = `SELECT * FROM vendor_bills WHERE id = $1 AND ($2::uuid IS NULL OR company_id = $2)`;
+  const preParams = [args.billId, args.companyId ?? null];
+  const billPre = (
+    args.tx
+      ? (await txRows<BillRow>(args.tx, preSql, preParams))[0]
+      : (await pool.query(preSql, preParams)).rows[0]
+  ) as BillRow | undefined;
   if (!billPre) throw new DomainError("BILL_NOT_FOUND", 404, undefined, "Bill not found");
   const companyId = billPre.company_id;
   if (!PAYABLE_BILL_STATES.includes(String(billPre.status) as BillState)) {
@@ -1079,18 +1091,26 @@ export async function recordBillPayment(
     companyId,
     args.paymentAccountId,
     args.method,
-    billPre.currency
+    billPre.currency,
+    args.tx
   );
-  const ap = await requireApAccount(companyId);
-  const companyBase = await loadBaseCurrency(companyId);
+  const ap = await requireApAccount(companyId, args.tx);
+  const companyBase = await loadBaseCurrency(companyId, args.tx);
   const foreign = isForeign(billPre, companyBase);
   const billRate = rateTextOf(billPre, companyBase);
   const payRate = foreign
-    ? await resolveDocRate(companyId, billPre.currency, args.date, args.exchangeRate ?? null)
+    ? await resolveDocRate(
+        companyId,
+        billPre.currency,
+        args.date,
+        args.exchangeRate ?? null,
+        args.tx
+      )
     : "1";
   const currency = documentCurrency(billPre.currency, companyBase);
   // A2 (C4, IAS 21): the cash line is measured in the bank account's own currency.
-  const bankCurrency = (await bankCurrencyOf(companyId, cash.id)) ?? companyBase;
+  const bankCurrency =
+    (await bankCurrencyOf(companyId, cash.id, ledgerQueryable(args.tx))) ?? companyBase;
   const leg = await cashLegFor({
     companyId,
     base: companyBase,
@@ -1101,11 +1121,14 @@ export async function recordBillPayment(
     date: args.date,
     bankAmountFils: args.bankAmountFils ?? null,
     bankRate: args.bankExchangeRate ?? null,
+    tx: args.tx,
   });
-  const fx = foreign || bankCurrency !== companyBase ? await fxAccounts(companyId) : null;
+  const fx = foreign || bankCurrency !== companyBase ? await fxAccounts(companyId, args.tx) : null;
 
   let paidEvent = false;
-  const result = await withLedgerTx(async (tx) => {
+  let afterCommit: LedgerTxHooks["afterCommit"] | null = null;
+  const result = await withLedgerTx(async (tx, hooks) => {
+    afterCommit = hooks.afterCommit;
     const bill = await lockBill(tx, args.billId, companyId);
     if (!PAYABLE_BILL_STATES.includes(String(bill.status) as BillState)) {
       throw new DomainError("BILL_NOT_PAYABLE", 409, { status: bill.status });
@@ -1226,22 +1249,26 @@ export async function recordBillPayment(
       journalEntryId: entry.id,
       fxDifference: Number(fromFils(fxDiff)),
     };
-  });
-  await recordAudit({
-    userId: args.actorId,
-    companyId,
-    action: "bill.payment",
-    entityType: "vendor_bill",
-    entityId: args.billId,
-    after: {
-      paymentId: result.payment.id,
-      amount: fromFils(args.amountFils),
-      status: result.billStatus,
-      journalEntryId: result.journalEntryId,
-      fxDifference: result.fxDifference,
-    },
-    req: args.req,
-  });
+  }, args.tx);
+  const writeAudit = () =>
+    recordAudit({
+      userId: args.actorId,
+      companyId,
+      action: "bill.payment",
+      entityType: "vendor_bill",
+      entityId: args.billId,
+      after: {
+        paymentId: result.payment.id,
+        amount: fromFils(args.amountFils),
+        status: result.billStatus,
+        journalEntryId: result.journalEntryId,
+        fxDifference: result.fxDifference,
+      },
+      req: args.req,
+    });
+  // Inside a caller's transaction the audit row waits for that transaction's commit.
+  if (args.tx && afterCommit) (afterCommit as LedgerTxHooks["afterCommit"])(writeAudit);
+  else await writeAudit();
   log.info({ billId: args.billId, paymentId: result.payment.id }, "Bill payment recorded");
   return result;
 }
