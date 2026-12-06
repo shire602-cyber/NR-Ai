@@ -38,6 +38,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useTranslation, translateNow, formatMessage } from "@/lib/i18n";
 import { formatDate } from "@/lib/format-date";
+import { fillTemplatePlaceholders } from "@/lib/template-placeholders";
 import {
   Mail,
   MessageCircle,
@@ -328,7 +329,7 @@ function InboxTab() {
 // ─── Compose Tab ──────────────────────────────────────────────────────────────
 
 function ComposeTab() {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
@@ -396,8 +397,11 @@ function ComposeTab() {
     const tmpl = templates?.find((t) => t.id === templateId);
     if (!tmpl) return;
     setSelectedTemplate(templateId);
-    if (tmpl.subjectTemplate) setSubject(tmpl.subjectTemplate);
-    setBody(tmpl.bodyTemplate);
+    const client = clients?.find((c) => c.id === companyId);
+    const fill = (text: string) =>
+      fillTemplatePlaceholders(text, { company: client?.name, date: new Date() }, locale);
+    if (tmpl.subjectTemplate) setSubject(fill(tmpl.subjectTemplate));
+    setBody(fill(tmpl.bodyTemplate));
   }
 
   function handleClientChange(id: string) {

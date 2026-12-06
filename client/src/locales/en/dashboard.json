@@ -223,6 +223,8 @@
   "dashboard.clientDocsInVault": "documents in vault",
   "dashboard.clientUpcomingDeadline": "Upcoming deadline",
   "dashboard.clientDueInDays": "due in {count, plural, one {# day} other {# days}}",
+  "dashboard.clientOverdueByDays": "overdue by {count, plural, one {# day} other {# days}}",
+  "dashboard.clientDueToday": "due today",
   "dashboard.clientTasksIncomplete": "tasks incomplete",
   "dashboard.clientItemsThisWeek": "items this week",
   "dashboard.modelPackQueuedFromDashboard": "{title} queued from Dashboard.",
