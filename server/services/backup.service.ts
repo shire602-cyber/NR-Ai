@@ -888,7 +888,7 @@ async function dropChildrenOfLiveParents(
         `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)}::text = ANY($1::text[])`,
         [values]
       );
-      const liveSet = new Set(live.map((r: { v: string }) => r.v));
+      const liveSet = new Set((live as Array<{ v: string }>).map((r) => r.v));
       const gone = dropped.get(`${f.ref_table}.${refCol}`);
       rows.forEach((r, i) => {
         const v = r[col];
