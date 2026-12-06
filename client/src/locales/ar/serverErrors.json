@@ -1,5 +1,6 @@
 {
   "serverErrors.AI_GL_ENTRY_NOT_LIVE": "تم عكس القيد المحاسبي لهذا البند أو إلغاؤه، لذلك لم يُستخدم. راجع البند مرة أخرى.",
+  "serverErrors.PENSION_PAYMENT_EXISTS": "تم دفع مساهمات التقاعد لهذه الدفعة بالفعل. اعكس تلك الدفعات قبل إلغاء اعتماد الدفعة.",
   "serverErrors.STRIPE_CHECKOUT_IN_PROGRESS": "هناك عملية دفع قيد التنفيذ. أكملها في علامة التبويب الأصلية أو حاول مجددًا بعد انتهاء صلاحيتها.",
   "serverErrors.EINVOICE_NOT_REQUIRED": "الفوترة الإلكترونية غير مطلوبة لهذه المبيعة النقدية.",
   "serverErrors.AUTHORIZATION_RETRY": "تعذّر إكمال التفويض. أعد المحاولة.",

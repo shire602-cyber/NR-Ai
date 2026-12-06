@@ -59,6 +59,7 @@ import {
   payrollAccounts,
   requireAccount,
 } from "./context";
+import { assertPensionAccrualCoversPayments } from "./pension-payments";
 import { pensionCountry, pensionRuleFor, type PayrollLegalParams } from "./legal-params";
 import { leaveDaysInRange, unpaidLeaveDaysBetween } from "./leave";
 import { dayOf, fils, num, q, q1, type Row } from "./sql";
@@ -1364,6 +1365,8 @@ export async function unapproveRun(
     }
     assertTransition(payrollRunMachine, run.status, "reversed");
     await assertNoLaterRunApproved(tx, run);
+    // T-626: same tx, under the company payroll lock and the run row lock.
+    await assertPensionAccrualCoversPayments(tx, companyId, runId);
     if (run.journal_entry_id) {
       await reverseEntry(
         run.journal_entry_id,

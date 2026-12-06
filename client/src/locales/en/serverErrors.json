@@ -1,5 +1,6 @@
 {
   "serverErrors.AI_GL_ENTRY_NOT_LIVE": "The journal entry for this item was reversed or voided, so it was not used. Review the item again.",
+  "serverErrors.PENSION_PAYMENT_EXISTS": "Pension contributions for this run have already been paid. Reverse those payments before unapproving the run.",
   "serverErrors.STRIPE_CHECKOUT_IN_PROGRESS": "A checkout is already in progress. Complete it in its original tab or try again after it expires.",
   "serverErrors.EINVOICE_NOT_REQUIRED": "E-invoicing is not required for this cash sale.",
   "serverErrors.AUTHORIZATION_RETRY": "Could not finish authorization. Try again.",
