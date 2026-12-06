@@ -291,7 +291,7 @@ export default function ExpensesTab() {
           </div>
         </CardHeader>
         <CardContent>
-          {expenseClaimReport.summary.scope === "own" ? (
+          {expenseClaimReport?.summary?.scope === "own" ? (
             <p
               className="mb-3 text-sm text-muted-foreground"
               data-testid="expense-claims-own-scope"
