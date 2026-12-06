@@ -139,7 +139,8 @@ export interface VatIssue {
     | "COMPANY_EMIRATE_MISSING"
     | "INVALID_TRN"
     | "NO_TRN"
-    | "INPUT_VAT_NO_SUPPLIER_TRN";
+    | "INPUT_VAT_NO_SUPPLIER_TRN"
+    | "VAT_PRE_REGISTRATION_EXCLUDED";
   message: string;
   /**
    * X6a: "warning" issues are listed with the return but do not make it incomplete or block
@@ -163,6 +164,8 @@ export interface VatCompanyConfig {
   partialExemptionEnabled: boolean;
   /** Functional currency; the return is always filed in AED (fx.toVatFilingCurrency). */
   baseCurrency: string;
+  /** VAT registration effective Dubai day (YYYY-MM-DD), when recorded. T-555. */
+  registrationDate: string | null;
 }
 
 export interface VatFilingCurrency {
@@ -228,7 +231,8 @@ export async function loadVatCompany(companyId: string, tx?: LedgerTx): Promise<
             COALESCE(vat_period_start_month, 1) AS start_month,
             COALESCE(exempt_supply_ratio, 0) AS exempt_ratio, company_type,
             COALESCE(partial_exemption_enabled, false) AS partial_exemption_enabled,
-            COALESCE(NULLIF(base_currency, ''), 'AED') AS base_currency
+            COALESCE(NULLIF(base_currency, ''), 'AED') AS base_currency,
+            ((tax_registration_date + interval '4 hours')::date)::text AS registration_date
        FROM companies WHERE id = $1`,
     [companyId]
   );
@@ -256,10 +260,18 @@ export async function loadVatCompany(companyId: string, tx?: LedgerTx): Promise<
     exemptSupplyRatio: Math.min(1, Math.max(0, Number(r.exempt_ratio) || 0)),
     partialExemptionEnabled: r.partial_exemption_enabled === true,
     baseCurrency: String(r.base_currency || VAT_FILING_CURRENCY).toUpperCase(),
+    registrationDate: (r.registration_date as string | null) ?? null,
   };
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────────
+
+/** ISO day plus n days (UTC arithmetic on a plain date). */
+function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
 
 const fils = (v: unknown): number =>
   v === null || v === undefined || v === "" ? 0 : toFils(String(v), { rounding: "halfUp" });
@@ -307,7 +319,35 @@ export async function computeVat201(
     const group = filingVatGroup ?? (configured?.memberAuthority ? configured : null);
     if (group) return computeGroup(input, company, group, tx);
   }
-  const single = await computeSingle(input, company, new Set(), tx);
+  // T-555: documents dated before the VAT registration date are not reported. The filing
+  // period (and return adjustments, matched on it) is unchanged; only the document range moves.
+  const reg = company.registrationDate;
+  const documentsFrom =
+    reg && reg > input.from ? (reg <= input.to ? reg : addDays(input.to, 1)) : null;
+  const single = await computeSingle(input, company, new Set(), tx, documentsFrom ?? undefined);
+  if (documentsFrom && reg) {
+    const pre = await computeSingle(
+      { ...input, to: addDays(documentsFrom, -1) },
+      company,
+      new Set(),
+      tx,
+      undefined,
+      true
+    );
+    const outputFils = Math.round(pre.boxesFils.box12TotalDueTax ?? 0);
+    const inputFils = Math.round(pre.boxesFils.box13RecoverableTax ?? 0);
+    const docs = Object.entries(pre.counts)
+      .filter(([k]) => k !== "returnAdjustments")
+      .reduce((n, [, v]) => n + v, 0);
+    if (outputFils !== 0 || inputFils !== 0) {
+      const aed = (f: number) => (f / 100).toFixed(2);
+      single.issues.push({
+        code: "VAT_PRE_REGISTRATION_EXCLUDED",
+        severity: "warning",
+        message: `${docs} document(s) dated before the VAT registration date ${reg} are not on this return (output VAT ${aed(outputFils)}, input VAT ${aed(inputFils)}). Eligible pre-registration input tax can be claimed with an input_correction return adjustment (Box 9 adjustment).`,
+      });
+    }
+  }
   if (!input.allowIncomplete && blockingIssues(single.issues).length > 0)
     throwBlocking(blockingIssues(single.issues));
   return single;
@@ -372,9 +412,14 @@ async function computeSingle(
   input: ComputeVatInput,
   company: VatCompanyConfig,
   eliminateTrns: Set<string>,
-  tx?: LedgerTx
+  tx?: LedgerTx,
+  /** T-555: lower bound for dated documents; `from` stays the filing period (return adjustments). */
+  documentsFrom?: string,
+  /** T-555: the pre-registration pass counts documents only, never saved return adjustments. */
+  skipReturnAdjustments = false
 ): Promise<VatComputation> {
-  const { companyId, from, to } = input;
+  const { companyId, from: filingFrom, to } = input;
+  const from = documentsFrom ?? filingFrom;
   const boxes = emptyBoxes();
   const contributions: VatContribution[] = [];
   const issues: VatIssue[] = [];
@@ -408,7 +453,8 @@ async function computeSingle(
   await collectFixedAssetAcquisitions(companyId, from, to, push, counts, tx);
   await collectBadDebtRelief(companyId, from, to, push, counts, tx);
   await collectCustomerDeposits(companyId, from, to, push, counts, tx);
-  await collectReturnAdjustments(companyId, from, to, company, push, issues, counts, tx);
+  if (!skipReturnAdjustments)
+    await collectReturnAdjustments(companyId, filingFrom, to, company, push, issues, counts, tx);
   const bankEntries = await collectBankLineEntries(
     companyId,
     from,
@@ -521,7 +567,7 @@ async function computeSingle(
     engineVersion: VAT_ENGINE_VERSION,
     companyId,
     company,
-    period: { from, to, dueDate: vatDueDate(to) },
+    period: { from: filingFrom, to, dueDate: vatDueDate(to) },
     currency,
     boxesFils,
     boxes: boxesToAed(boxesFils),
@@ -2057,6 +2103,7 @@ interface LedgerVat {
 
 // ─── VAT groups ──────────────────────────────────────────────────────────
 
+/** The group path ignores member registration dates: group membership governs the scope (T-555). */
 async function computeGroup(
   input: ComputeVatInput,
   company: VatCompanyConfig,

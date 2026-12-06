@@ -147,6 +147,7 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   `req.ip` and per-IP rate limits; `true` is refused.
 - One VAT jurisdiction: UAE (5% standard). Saudi ZATCA and the 15% KSA rate were removed in STEP2
   (migration 0133); do not reintroduce country-specific rates without an owner decision.
+- VAT registration date (T-555): `computeVat201` for a single company drops documents dated before `companies.tax_registration_date` (Dubai day) and warns `VAT_PRE_REGISTRATION_EXCLUDED`; return adjustments still match the filing period; the VAT group path ignores member registration dates (group membership governs).
 - FX rate convention: a row (X, Y, r) means 1 X = r Y; company rates are stored as (foreign, base)
   with `company_id` set (NULL = admin-only system row) and `rate_type` spot | closing | average.
   Migration 0094 assigns pre-0094 non-FTA rates to the company only when the database has exactly
