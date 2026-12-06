@@ -11,7 +11,7 @@ import { db } from "../db";
 import { eq } from "drizzle-orm";
 import { vatWorkpapers } from "@shared/schema";
 import { denyClientAccess } from "./firm/shared";
-import { isFirmClient } from "../services/firm/scope";
+import { assertFirmLinkAllowsWrite, isFirmClient } from "../services/firm/scope";
 import { authMiddleware } from "../middleware/auth";
 import { firmContextOf, requireFirmAdmin } from "../middleware/rbac";
 import { canPrepareFirmWorkpaper, canReviewFirmWorkpaper } from "../../shared/access";
@@ -420,6 +420,12 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
         return res.status(400).json({ message: "Invalid VAT workpaper row id" });
       const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
       if (!detail) return;
+      // T-617: posting to the client's ledger needs the client owner's link level to allow it.
+      await assertFirmLinkAllowsWrite(
+        firmContextOf(res),
+        [detail.workpaper.companyId],
+        "ledger.post"
+      );
 
       const result = await postVatWorkpaperRowToLedger(
         parsedParams.data.id,
