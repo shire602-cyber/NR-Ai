@@ -1138,7 +1138,7 @@ export async function recordReferralConversion(
             currency: "aed",
             description: `Referral reward (${referral.id})`,
           },
-          { idempotencyKey: `referral-credit:${referral.id}:referrer` }
+          { idempotencyKey: `referral-reward:${referral.id}:referrer` }
         );
         txnId = txn.id;
       } catch (err) {

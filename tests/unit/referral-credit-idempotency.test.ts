@@ -71,7 +71,7 @@ describe("T-591 referrer credit is applied to Stripe at most once", () => {
     expect(m.createBalanceTransaction).toHaveBeenCalledWith(
       "cus-1",
       expect.objectContaining({ amount: -5000, currency: "aed" }),
-      { idempotencyKey: "referral-credit:referral-1:referrer" }
+      { idempotencyKey: "referral-reward:referral-1:referrer" }
     );
     expect(updates).toEqual([["referral-1", "txn-1"]]);
   });
