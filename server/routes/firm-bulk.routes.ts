@@ -58,6 +58,7 @@ import {
   summarizeOcrProviderError,
 } from "../services/ocr-provider-clients";
 import { AppError, DomainError, errorCode, errorMessage } from "../errors";
+import { resolveOcrModel } from "../services/ai/model-router";
 import {
   AiNotConfiguredError,
   assertAiQuota,
@@ -227,10 +228,7 @@ function validateBulkOcrMime(imageData: string): void {
   }
 }
 
-const BULK_OCR_ANTHROPIC_MODEL = "claude-sonnet-4-6";
-const BULK_OCR_OPENAI_MODEL = "gpt-4o";
-
-async function runOCR(
+export async function runOCR(
   dataUrl: string,
   anthropic: Anthropic | null,
   openai: OpenAI | null,
@@ -244,6 +242,8 @@ async function runOCR(
   currency: string;
   category: string;
 }> {
+  const anthropicModel = resolveOcrModel("anthropic");
+  const openaiModel = resolveOcrModel("openai");
   let rawText = "";
   const failures: Array<{ provider: "Anthropic" | "OpenAI"; error: unknown }> = [];
   if (anthropic) {
@@ -255,7 +255,7 @@ async function runOCR(
       const base64Data = match[2];
       const response = await anthropic.messages.create(
         {
-          model: BULK_OCR_ANTHROPIC_MODEL,
+          model: anthropicModel,
           max_tokens: 1000,
           messages: [
             {
@@ -272,7 +272,7 @@ async function runOCR(
         },
         { signal }
       );
-      await recordAiUsage(ctx, "anthropic", BULK_OCR_ANTHROPIC_MODEL, {
+      await recordAiUsage(ctx, "anthropic", anthropicModel, {
         inputTokens: response?.usage?.input_tokens,
         outputTokens: response?.usage?.output_tokens,
       });
@@ -296,7 +296,7 @@ async function runOCR(
     try {
       const aiResponse = await openai.chat.completions.create(
         {
-          model: BULK_OCR_OPENAI_MODEL,
+          model: openaiModel,
           messages: [
             {
               role: "user",
@@ -311,7 +311,7 @@ async function runOCR(
         },
         { signal }
       );
-      await recordAiUsage(ctx, "openai", BULK_OCR_OPENAI_MODEL, {
+      await recordAiUsage(ctx, "openai", openaiModel, {
         inputTokens: aiResponse?.usage?.prompt_tokens,
         outputTokens: aiResponse?.usage?.completion_tokens,
       });
