@@ -286,14 +286,16 @@ export interface ChaseGroup {
 }
 
 /**
- * Group eligible chases by contactId (falling back to customerName) so that a
+ * Group eligible chases by contactId (falling back to customerName) and currency so that a
  * single client with five overdue invoices gets one combined message instead
  * of five. Groups inherit the *highest* recommended level among their rows.
  */
 export function groupByClient(rows: ChaseAgingRow[]): ChaseGroup[] {
   const map = new Map<string, ChaseGroup>();
   for (const row of rows) {
-    const key = row.invoice.contactId ?? `name:${row.invoice.customerName.trim().toLowerCase()}`;
+    // One group (and one message) per client AND currency: amounts in different currencies are never added.
+    const who = row.invoice.contactId ?? `name:${row.invoice.customerName.trim().toLowerCase()}`;
+    const key = `${who}|${row.invoice.currency}`;
     const g = map.get(key);
     if (g) {
       g.rows.push(row);
@@ -315,6 +317,16 @@ export function groupByClient(rows: ChaseAgingRow[]): ChaseGroup[] {
     if (b.recommendedLevel !== a.recommendedLevel) return b.recommendedLevel - a.recommendedLevel;
     return b.totalOutstanding - a.totalOutstanding;
   });
+}
+
+/** Outstanding per currency (never a cross-currency sum). */
+export function totalsByCurrency(rows: ChaseAgingRow[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const r of rows) {
+    const c = r.invoice.currency;
+    out[c] = Math.round(((out[c] ?? 0) + r.outstanding) * 100) / 100;
+  }
+  return out;
 }
 
 /**

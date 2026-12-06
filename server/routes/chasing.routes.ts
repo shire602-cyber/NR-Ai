@@ -40,6 +40,7 @@ import {
   contextForInvoice,
   renderTemplate,
   groupByClient,
+  totalsByCurrency,
   computeEffectiveness,
 } from "../services/payment-chasing.service";
 
@@ -209,7 +210,8 @@ export function registerChasingRoutes(app: Express) {
           "31-60": overdue.filter((r) => r.bucket === "31-60").length,
           "60+": overdue.filter((r) => r.bucket === "60+").length,
         },
-        totalOutstanding: Math.round(overdue.reduce((s, r) => s + r.outstanding, 0) * 100) / 100,
+        // Amounts in different currencies are never added: one total per currency.
+        totalsByCurrency: totalsByCurrency(overdue),
       });
     })
   );

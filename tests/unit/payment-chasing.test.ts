@@ -643,3 +643,34 @@ describe("payment chasing on the Dubai day (follow-up to #277)", () => {
     expect(ctx.dueDate).toBe("2026-03-30");
   });
 });
+
+describe("T-614 groupByClient across currencies", () => {
+  it("one contact owing AED and USD gets two groups with their own totals", () => {
+    const mk = (id: string, currency: string, total: number) =>
+      buildAgingRow(
+        inv({
+          id,
+          currency,
+          total,
+          contactId: "c1",
+          customerName: "Acme",
+          dueDate: new Date(today.getTime() - 5 * 86400000).toISOString(),
+        }),
+        [],
+        today
+      );
+    const groups = groupByClient([mk("a", "AED", 100), mk("b", "USD", 50), mk("c", "AED", 20)]);
+    expect(groups).toHaveLength(2);
+    const aed = groups.find((g) => g.currency === "AED")!;
+    const usd = groups.find((g) => g.currency === "USD")!;
+    expect(aed.totalOutstanding).toBe(120);
+    expect(aed.rows).toHaveLength(2);
+    expect(usd.totalOutstanding).toBe(50);
+    const msg = renderGroupedMessage(
+      usd,
+      { body: "Dear {customerName}, {currency} {amount} is due." },
+      { senderName: "S", paymentLink: "" }
+    );
+    expect(msg.body).toContain("USD 50.00");
+  });
+});
