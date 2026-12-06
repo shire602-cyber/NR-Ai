@@ -4,6 +4,7 @@
  * untouched.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { generateSync } from "otplib";
 import { useHarness } from "./harness";
 
 const profiles: Array<Record<string, unknown>> = [];
@@ -88,5 +89,74 @@ describe("T-572 OAuth linking cannot be pre-hijacked", () => {
     expect(r.status).toBe(302);
     const login = await h.anon.post("/api/auth/login", { email: t.email, password: t.password });
     expect(login.status, login.text).toBe(200);
+  });
+  it("T-572: MFA, API keys, invitations and both token kinds planted on the unverified row are dead after the link", async () => {
+    const t = await h.createTenant({ name: "Prehijack Full" });
+    const login = await h.anon.post("/api/auth/login", { email: t.email, password: t.password });
+    expect(login.status).toBe(200);
+    const { token, refreshToken } = login.body as { token: string; refreshToken: string };
+    expect((await h.client(token).get("/api/auth/me")).status).toBe(200);
+
+    const key = await t.as.post(`/api/companies/${t.company.id}/api-keys`, {
+      name: "Planted",
+      scopes: ["read:accounts"],
+    });
+    expect(key.status, key.text).toBe(201);
+    const enrol = await t.as.post("/api/auth/mfa/enroll", {});
+    expect(enrol.status, enrol.text).toBe(200);
+    const confirmed = await t.as.post("/api/auth/mfa/enroll/confirm", {
+      code: generateSync({ secret: enrol.body.secret }),
+    });
+    expect(confirmed.status, confirmed.text).toBe(200);
+    await h.sql(
+      `INSERT INTO company_invitations (company_id, email, role, token_hash, invited_by, status, expires_at)
+       VALUES ($1, 'planted@harness.test', 'employee', $2, $3, 'pending', now() + interval '7 days')`,
+      [t.company.id, `hash-${t.user.id}`, t.user.id]
+    );
+
+    profiles.push(googleProfile("sub-prehijack-3", t.email));
+    const r = await h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
+    expect(r.status).toBe(302);
+
+    expect((await h.client(token).get("/api/auth/me")).status).toBe(401);
+    expect((await h.anon.post("/api/auth/refresh", { refreshToken })).status).toBe(401);
+    const [u] = await h.sql(
+      `SELECT mfa_enabled, mfa_secret_enc, mfa_pending_secret_enc FROM users WHERE id = $1`,
+      [t.user.id]
+    );
+    expect(u).toEqual({ mfa_enabled: false, mfa_secret_enc: null, mfa_pending_secret_enc: null });
+    expect(
+      await h.sql(`SELECT 1 FROM user_mfa_recovery_codes WHERE user_id = $1`, [t.user.id])
+    ).toHaveLength(0);
+    expect(
+      await h.sql(`SELECT 1 FROM api_keys WHERE created_by = $1 AND revoked_at IS NULL`, [
+        t.user.id,
+      ])
+    ).toHaveLength(0);
+    expect(
+      await h.sql(`SELECT status FROM company_invitations WHERE invited_by = $1`, [t.user.id])
+    ).toEqual([{ status: "revoked" }]);
+    // Memberships are kept.
+    expect(await h.sql(`SELECT 1 FROM company_users WHERE user_id = $1`, [t.user.id])).toHaveLength(
+      1
+    );
+    expect(
+      await h.sql(`SELECT 1 FROM audit_logs WHERE action = $1`, [
+        "auth.oauth_link_unverified_reset",
+      ])
+    ).not.toHaveLength(0);
+  });
+
+  it("T-572: a change-password write cannot land after the OAuth link wiped the hash", async () => {
+    const t = await h.createTenant({ name: "Prehijack Race" });
+    const { changePasswordIfHashUnchanged } = await import("../../server/services/oauth-prehijack");
+    const [row] = await h.sql(`SELECT password_hash FROM users WHERE id = $1`, [t.user.id]);
+    profiles.push(googleProfile("sub-prehijack-4", t.email));
+    await h.anon.get("/api/auth/oauth/google/callback?state=s&code=c");
+    expect(await changePasswordIfHashUnchanged(t.user.id, row.password_hash, "attacker-hash")).toBe(
+      false
+    );
+    const [after] = await h.sql(`SELECT password_hash FROM users WHERE id = $1`, [t.user.id]);
+    expect(after.password_hash).not.toBe("attacker-hash");
   });
 });
