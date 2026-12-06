@@ -95,6 +95,7 @@ export async function listFirmActiveSourceRefs(
   return rows.map(({ s }) => ({
     id: s.id,
     companyId: s.companyId,
+    firmId: s.firmId,
     senderEmail: s.senderEmail,
     status: s.status as EmailSourceRef["status"],
     requireDkimPass: s.requireDkimPass,

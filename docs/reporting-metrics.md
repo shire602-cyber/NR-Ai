@@ -479,7 +479,7 @@ Moved verbatim from AGENTS.md (indexed there). Lines are normative engineering n
   selected-budget totals from `/api/budget-plans/:id/variance`; the baseline is Budget, not the
   previous period. Actuals come from the posted ledger (closing entries excluded) keyed by
   year-month, a plan spans at most 12 months, and `variance`/`favourable` are signed by account type
-  (income above budget and expense below budget are favourable; `variance` positive = favourable).
+  (income above budget and expense below budget are favourable; `variance` positive = favourable). The Reports page total is the sum of signed line `variance` (`model/budgetVarianceTotals.ts`), never actual minus budget.
   Approved plans are frozen (lines 409 `BUDGET_FROZEN`; use `/new-version`), approval needs
   `documents.approve` from a different user than the creator, and
   `/api/analytics/budget-vs-actual` reads the approved plan. Do not treat it as historical
