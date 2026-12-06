@@ -94,6 +94,7 @@ export type VatSourceType =
   | "bill"
   | "vendor_debit_note"
   | "receipt"
+  | "expense_claim"
   | "fixed_asset_disposal"
   | "fixed_asset_acquisition"
   | "bad_debt_relief"
@@ -296,6 +297,7 @@ const DOC_SOURCES = new Set([
   "bill",
   "bill_reversal",
   "receipt",
+  "expense_claim",
   "vendor_debit_note",
   "vat_bad_debt_relief",
   "fixed_asset",
@@ -435,6 +437,7 @@ async function computeSingle(
     bills: 0,
     vendorDebitNotes: 0,
     receipts: 0,
+    expenseClaims: 0,
     fixedAssetDisposals: 0,
     badDebtRelief: 0,
     returnAdjustments: 0,
@@ -449,6 +452,7 @@ async function computeSingle(
   await collectBills(companyId, from, to, eliminateTrns, push, excluded, counts, tx);
   await collectVendorDebitNotes(companyId, from, to, eliminateTrns, push, excluded, counts, tx);
   await collectReceipts(companyId, from, to, eliminateTrns, push, counts, tx);
+  await collectExpenseClaims(companyId, from, to, push, counts, tx);
   await collectFixedAssetDisposals(companyId, from, to, company, push, issues, counts, tx);
   await collectFixedAssetAcquisitions(companyId, from, to, push, counts, tx);
   await collectBadDebtRelief(companyId, from, to, push, counts, tx);
@@ -1347,6 +1351,63 @@ async function collectReceipts(
       boxes: purchaseDelta(kind, netBase, vatBase, recoverable),
       category: "receipts",
       inLedger: true,
+    });
+  }
+}
+
+// ─── Expense claims (T-592) ──────────────────────────────────────────────
+
+/**
+ * An approved expense claim posts Dr expense / Dr 1050 (recoverable input VAT) / Cr 2045 with
+ * journal source 'expense_claim'. The recoverable VAT is exactly the input-VAT debit of that
+ * entry (it is zero for a company that is not VAT registered or an item without a valid tax
+ * invoice), so the return reads it from the entry; the Box 9 amount is the net of the claim
+ * items whose VAT was recovered. Claims whose approval journal was reversed are skipped.
+ */
+async function collectExpenseClaims(
+  companyId: string,
+  from: string,
+  to: string,
+  push: (c: VatContribution) => void,
+  counts: Record<string, number>,
+  tx?: LedgerTx
+) {
+  const vatAccounts = (await loadVatAccounts(companyId, tx)).filter((a) => a.vatType === "input");
+  if (vatAccounts.length === 0) return;
+  const { rows } = await ledgerQueryable(tx).query(
+    `SELECT c.id, c.claim_number, to_char(je.date, 'YYYY-MM-DD') AS d,
+            (SELECT COALESCE(SUM(ROUND(jl.debit * 100) - ROUND(jl.credit * 100)), 0)
+               FROM journal_lines jl
+              WHERE jl.entry_id = je.id AND jl.account_id = ANY($4::uuid[])) AS vat_fils,
+            (SELECT COALESCE(SUM(ROUND(i.amount * 100)), 0)
+               FROM expense_claim_items i
+              WHERE i.claim_id = c.id AND i.vat_recoverable = true
+                AND COALESCE(i.vat_amount, 0) > 0) AS net_fils
+       FROM expense_claims c
+       JOIN journal_entries je ON je.company_id = c.company_id
+        AND je.source = 'expense_claim' AND je.source_id = c.id
+      WHERE c.company_id = $1
+        AND je.date >= $2::date AND je.date <= $3::date
+        AND je.status = 'posted' AND je.reversed_by_entry_id IS NULL`,
+    [companyId, from, to, vatAccounts.map((a) => a.id)]
+  );
+  for (const r of rows) {
+    const vatFils = Number(r.vat_fils);
+    if (vatFils <= 0) continue;
+    counts.expenseClaims += 1;
+    push({
+      sourceType: "expense_claim",
+      sourceId: r.id,
+      reference: r.claim_number ?? null,
+      date: r.d,
+      counterparty: null,
+      counterpartyTrn: null,
+      emirate: null,
+      family: "purchase",
+      boxes: purchaseDelta("standard", Number(r.net_fils), vatFils, vatFils),
+      category: "expense_claims",
+      inLedger: true,
+      ledgerSource: "expense_claim",
     });
   }
 }
