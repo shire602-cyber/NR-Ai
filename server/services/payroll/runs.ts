@@ -379,13 +379,27 @@ export async function calculateRun(
       [companyId, periodEnd, periodStart],
       tx
     );
-    if (employees.length === 0 && preserved.length === 0) {
+    if (employees.length === 0) {
       throw new DomainError(
         "NO_ACTIVE_EMPLOYEES",
         422,
         undefined,
         "No active employees found for this company"
       );
+    }
+
+    // T-564: a preserved item whose employee dropped out of the period (terminated before it
+    // started, archived) is stale; remove it rather than keep its full pay.
+    const inPeriod = new Set(employees.map((e) => e.id));
+    for (const pi of preserved) {
+      if (!inPeriod.has(pi.employee_id)) {
+        await q(
+          `DELETE FROM payroll_items WHERE payroll_run_id = $1 AND employee_id = $2`,
+          [runId, pi.employee_id],
+          tx
+        );
+        preservedIds.delete(pi.employee_id);
+      }
     }
 
     const leave = await leaveDaysInRange(companyId, periodStart, periodEnd, tx);
@@ -477,12 +491,62 @@ export async function calculateRun(
             accrued: (accrued.get(emp.id) ?? 0) + fils(emp.opening_gratuity_provision ?? 0),
           });
       if (isPreserved) {
-        // T-564: a manually edited item keeps its edits, but its gratuity true-up is a catch-up
-        // over earlier approved runs, so it is recomputed (that column only) on every recalculation.
-        const pensionable = Boolean(pensionRuleFor(emp.nationality, emp.pension_scheme));
+        // T-564: a manually edited item keeps its manual inputs (overtime, deductions, leave
+        // days) but is rebuilt from them: fixed pay is re-prorated for the employed days and
+        // the gratuity true-up recomputed, as editItem builds a line from the stored item.
+        const pi = preserved.find((x) => x.employee_id === emp.id)!;
+        const manualOvertime =
+          fils(pi.overtime) -
+          (num(pi.overtime_hours) > 0
+            ? overtimeFromHours(
+                fils(pi.basic_salary),
+                num(pi.overtime_hours),
+                pi.overtime_multiplier,
+                params
+              )
+            : 0);
+        const pLine = calculatePayrollLine(
+          {
+            basicFils,
+            housingFils,
+            transportFils,
+            otherFils,
+            nationality: emp.nationality,
+            pensionScheme: emp.pension_scheme ?? null,
+            overtimeFils: Math.max(0, manualOvertime),
+            overtimeHours: num(pi.overtime_hours),
+            overtimeMultiplier:
+              pi.overtime_multiplier === null || pi.overtime_multiplier === undefined
+                ? null
+                : String(pi.overtime_multiplier),
+            generalDeductionsFils: fils(pi.deductions),
+            unpaidLeaveDays: num(pi.unpaid_leave_days),
+            gratuityAccrualFils: gratuityFils,
+          },
+          params
+        );
+        assertNonNegativeNet(pLine, emp);
+        const pv = itemValues(pLine);
         await q(
-          `UPDATE payroll_items SET gratuity_accrual = $2 WHERE payroll_run_id = $1 AND employee_id = $3`,
-          [runId, fromFils(pensionable ? 0 : gratuityFils), emp.id],
+          `UPDATE payroll_items SET basic_salary = $3, housing_allowance = $4,
+                  transport_allowance = $5, other_allowance = $6, overtime = $7,
+                  pension_employee = $8, pension_employer = $9, gratuity_accrual = $10,
+                  net_salary = $11, unpaid_leave_deduction = $12
+            WHERE payroll_run_id = $1 AND employee_id = $2`,
+          [
+            runId,
+            emp.id,
+            pv.basic,
+            pv.housing,
+            pv.transport,
+            pv.other,
+            pv.overtime,
+            pv.pensionEmployee,
+            pv.pensionEmployer,
+            pv.gratuity,
+            pv.net,
+            pv.unpaid,
+          ],
           tx
         );
         continue;
@@ -1010,10 +1074,11 @@ export async function approveRun(
     const settled = await q1<{ id: string }>(
       `SELECT s.employee_id AS id FROM payroll_items pi
          JOIN payroll_settlements s ON s.employee_id = pi.employee_id
+         JOIN payroll_runs cur ON cur.id = pi.payroll_run_id
         WHERE pi.payroll_run_id = $1 AND s.status <> 'reversed'
-          AND ($2::timestamp IS NULL OR s.created_at >= $2::timestamp)
+          AND (cur.calculated_at IS NULL OR s.created_at >= cur.calculated_at)
         LIMIT 1`,
-      [runId, run.calculated_at ?? null],
+      [runId],
       tx
     );
     if (settled) {

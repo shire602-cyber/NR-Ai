@@ -79,6 +79,45 @@ describe("T-564 payroll approval and preserved gratuity", () => {
     expect(Number((await item(jan)).gratuity_accrual)).toBe(0);
   });
 
+  it("re-prorates a manually edited item of the settled employee and keeps its manual overtime", async () => {
+    const { t, employeeId } = await setup("T564EditedSettled");
+    const jan = await createRun(t, 1);
+    await calculate(t, jan);
+    const items = (await t.as.get(`/api/payroll-runs/${jan}/items`)).body as Array<{ id: string }>;
+    expect(
+      (await t.as.patch(`/api/payroll-items/${items[0].id}`, { overtimeHours: 10 })).status
+    ).toBe(200);
+    const settle = await t.as.post(`/api/companies/${t.company.id}/payroll/settlements`, {
+      employeeId,
+      terminationDate: "2026-01-15",
+      reason: "Resignation",
+      noticeDaysInLieu: 0,
+      leaveEncashmentDays: 0,
+    });
+    expect(settle.status, settle.text).toBe(201);
+    expect((await approve(t, jan)).status).toBe(409);
+
+    await calculate(t, jan);
+    const rows = await h.sql<{
+      basic_salary: string;
+      overtime: string;
+      overtime_hours: string;
+      manually_edited: boolean;
+      gratuity_accrual: string;
+    }>(
+      `SELECT basic_salary, overtime, overtime_hours, manually_edited, gratuity_accrual
+         FROM payroll_items WHERE payroll_run_id = $1`,
+      [jan]
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0].manually_edited).toBe(true);
+    expect(Number(rows[0].basic_salary)).toBeCloseTo((10000 * 15) / 31, 2);
+    expect(Number(rows[0].overtime_hours)).toBe(10);
+    expect(Number(rows[0].overtime)).toBeGreaterThan(0);
+    expect(Number(rows[0].gratuity_accrual)).toBe(0);
+    expect((await approve(t, jan)).status).toBe(200);
+  });
+
   it("recomputes gratuity_accrual on a preserved manual item and keeps the manual edit", async () => {
     const { t } = await setup("T564Preserved");
     const jan = await createRun(t, 1);
