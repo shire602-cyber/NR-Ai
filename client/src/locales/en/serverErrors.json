@@ -336,6 +336,7 @@
   "serverErrors.FIRM_ACCESS_REQUIRED": "This area is for the accounting firm's staff only.",
   "serverErrors.FIRM_ONLY_FIELD": "Document requirements are managed by your accounting firm.",
   "serverErrors.FIRM_PERMISSION_DENIED": "Your firm role does not allow this action.",
+  "serverErrors.FIRM_LINK_READ_ONLY": "The client has limited your firm's access to view only (or to bookkeeping), so this change is not allowed.",
   "serverErrors.FIRM_READ_ONLY": "Your firm role is read-only.",
   "serverErrors.FISCAL_YEAR_ALREADY_CLOSED": "This fiscal year is already closed.",
   "serverErrors.FISCAL_YEAR_END_REQUIRED": "Set the fiscal year end date first.",
@@ -1292,5 +1293,6 @@
   "serverErrors.TIME_ENTRY_WRITTEN_OFF": "This time entry has already been written off.",
   "serverErrors.TIME_ENTRY_RUNNING": "This time entry is still running. Stop the timer first.",
   "serverErrors.TIME_ENTRY_NOT_BILLABLE": "This time entry is not billable, so it cannot be written off.",
-  "serverErrors.INVALID_HOURLY_RATE": "The hourly rate must be at least AED 0.01."
+  "serverErrors.INVALID_HOURLY_RATE": "The hourly rate must be at least AED 0.01.",
+  "serverErrors.APPROVER_ROLE_REQUIRED": "Only a user with the approver role can post this entry."
 }

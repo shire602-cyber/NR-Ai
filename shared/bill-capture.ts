@@ -201,7 +201,10 @@ export function mapExtractionToBillDraft(
   if (grossF > 0 && netF > 0) {
     if (vatF === 0 && grossF > netF) vatF = grossF - netF;
   } else if (grossF > 0) {
-    const rate = pct ?? 5;
+    // A document that states VAT 0 is zero-rated: do not assume 5% over its stated zero.
+    const statedZeroVat =
+      pct === null && x.vatAmount !== null && x.vatAmount !== undefined && vatF === 0;
+    const rate = pct ?? (statedZeroVat ? 0 : 5);
     netF = Math.round((grossF * 100) / (100 + rate));
     vatF = grossF - netF;
   } else if (netF > 0) {

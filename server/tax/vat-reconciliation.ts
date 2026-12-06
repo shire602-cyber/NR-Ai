@@ -26,6 +26,8 @@ export function categoryForSource(source: string | null | undefined): ReconCateg
       return "purchases";
     case "receipt":
       return "receipts";
+    case "expense_claim":
+      return "expense_claims";
     case "vat_bad_debt_relief":
       return "bad_debt_relief";
     case "fixed_asset":
@@ -92,6 +94,7 @@ const LABELS: Record<string, string> = {
   sales: "Sales invoices, debit and credit notes",
   purchases: "Vendor bills and debit notes",
   receipts: "Posted receipts",
+  expense_claims: "Approved expense claims (recoverable input VAT)",
   bad_debt_relief: "Bad-debt relief claims",
   fixed_asset_disposals: "Fixed-asset acquisitions (input VAT) and disposals",
   partial_exemption: "Partial-exemption irrecoverable input VAT (Art. 55), posted as a cost",

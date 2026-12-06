@@ -64,6 +64,7 @@ import {
   isForeign,
   isoDateOf,
   legacyBillEditError,
+  BILL_JE_SOURCE,
   rateTextOf,
   requireApAccount,
   sumBillTotals,
@@ -76,6 +77,7 @@ import {
 import { resolveVendor } from "./vendor.service";
 import { assertNotOwnTrn } from "./bill-capture.service";
 import { recostBillAssetsForDebitNote } from "./fixed-assets/index";
+import { companyIsVatRegistered } from "../tax/vat-registration";
 import {
   afterBillPosted,
   lockDocumentProducts,
@@ -1663,6 +1665,8 @@ export async function createDebitNote(args: {
   let vendorId = input.vendor_id ?? null;
   let billVat: DebitNoteBillVat | null = null;
   let billCurrencyRaw: string | null = null;
+  // T-615: set from the bill's posted entry for a linked note; null means use the company flag.
+  let postedRegistered: boolean | null = null;
   if (input.bill_id) {
     const b = await ledgerQueryable(readTx).query(
       `SELECT vendor_id, vendor_name, currency, exchange_rate, vat_amount,
@@ -1706,19 +1710,44 @@ export async function createDebitNote(args: {
       rateTextOf(br as BillRow, billBase),
       isForeign(br as BillRow, billBase)
     );
+    // T-615: the note mirrors how the bill actually posted, not today's registration flag. The
+    // bill's live entry says whether Input VAT 1050 was debited (and the self-assessed output VAT
+    // credited); a bill posted while unregistered has neither, whatever the company is now.
+    const posted = await ledgerQueryable(readTx).query(
+      `SELECT je.id,
+              COALESCE(SUM(CASE WHEN a.vat_type = 'input' THEN ROUND(jl.debit*100) - ROUND(jl.credit*100) END), 0)::bigint AS input_fils,
+              COALESCE(SUM(CASE WHEN a.vat_type = 'output' THEN ROUND(jl.credit*100) - ROUND(jl.debit*100) END), 0)::bigint AS output_fils
+         FROM journal_entries je
+         LEFT JOIN journal_lines jl ON jl.entry_id = je.id
+         LEFT JOIN accounts a ON a.id = jl.account_id AND a.is_vat_account IS TRUE
+        WHERE je.company_id = $1 AND je.source = $2 AND je.source_id = $3
+          AND je.status = 'posted' AND je.reversed_by_entry_id IS NULL
+        GROUP BY je.id
+        ORDER BY je.created_at DESC
+        LIMIT 1`,
+      [companyId, BILL_JE_SOURCE, input.bill_id]
+    );
+    const livePosting = posted.rows[0];
+    let postedInputFils: number | null = null;
+    if (livePosting) {
+      postedInputFils = Math.max(0, Number(livePosting.input_fils));
+      postedRegistered = postedInputFils > 0 || Number(livePosting.output_fils) > 0;
+    }
     const pct = Number(br.recoverable_pct);
     billVat = {
       reverseCharge: br.reverse_charge === true || br.has_reverse_charge_lines === true,
       isImport: br.is_import === true,
       vatFils: billVatBase,
       recoverableFils:
-        br.recoverable_vat_base !== null && br.recoverable_vat_base !== undefined
-          ? filsOf(br.recoverable_vat_base)
-          : pct >= 100
-            ? null
-            : pct <= 0
-              ? 0
-              : mulRate(billVatBase, String(pct / 100)),
+        postedInputFils !== null
+          ? postedInputFils
+          : br.recoverable_vat_base !== null && br.recoverable_vat_base !== undefined
+            ? filsOf(br.recoverable_vat_base)
+            : pct >= 100
+              ? null
+              : pct <= 0
+                ? 0
+                : mulRate(billVatBase, String(pct / 100)),
     };
   }
   const vendor = await resolveVendor(
@@ -1768,9 +1797,13 @@ export async function createDebitNote(args: {
     { tx: readTx }
   );
   const subtotal = sumFils(lineCalcs.map((l) => l.amount));
+  // T-615: a linked note mirrors its bill's posting; a stand-alone note uses the registration
+  // predicate bill posting uses (planBillJournal).
+  const vatRegistered = postedRegistered ?? (await companyIsVatRegistered(companyId, readTx));
   const vatPlan = planDebitNoteVat(
     lineCalcs.map((l) => ({ amountFils: l.amount, vatFils: l.vatFils })),
-    billVat
+    billVat,
+    vatRegistered
   );
   const vatFils = vatPlan.vatFils;
   const total = vatPlan.apFils;
