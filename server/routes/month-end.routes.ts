@@ -28,7 +28,7 @@ import {
   listLockedPeriods,
   lockPeriod,
   reopenFiscalYear,
-  findClosedFiscalYearContaining,
+  findClosedFiscalYearEndingOn,
   unlockPeriod,
   updateCloseSettings,
   type ChecklistItem,
@@ -512,10 +512,10 @@ export function registerMonthEndRoutes(app: Express) {
           { userId: req.user!.id, reason: `Reopen approved: ${decided.reason}` },
           tx
         );
-        // T-612: unlocking alone leaves a closed fiscal year closed (closing entry in place,
+        // T-612: unlocking the year-end lock alone leaves a closed fiscal year closed (closing entry in place,
         // statements and posting unchanged). Reopen the year in the same transaction; a
         // hard-closed year is refused (FISCAL_YEAR_HARD_CLOSED) and the approval rolls back.
-        const year = await findClosedFiscalYearContaining(companyId, decided.periodEnd, tx);
+        const year = await findClosedFiscalYearEndingOn(companyId, decided.periodEnd, tx);
         const reopenedYear = year
           ? await reopenFiscalYear(
               companyId,
@@ -570,7 +570,7 @@ export function registerMonthEndRoutes(app: Express) {
         after: decided,
         req,
       });
-      res.json({ request: decided, period: unlocked });
+      res.json({ request: decided, period: unlocked, fiscalYear: reopenedYear });
     })
   );
 

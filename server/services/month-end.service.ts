@@ -1254,10 +1254,11 @@ export async function reopenFiscalYear(
 }
 
 /**
- * The closed fiscal year (not hard-closed handling: the caller decides) containing `date`, if any.
- * Used when a reopen request is approved: unlocking the period alone would leave the year closed.
+ * The closed fiscal year whose year end is exactly `date`, if any (same exactYearEnd rule as
+ * unlockPeriod). Used when a reopen request is approved: unlocking the year-end lock alone would
+ * leave the year closed. A mid-year request keeps unlocking only its own month row.
  */
-export async function findClosedFiscalYearContaining(
+export async function findClosedFiscalYearEndingOn(
   companyId: string,
   date: string,
   tx: LedgerTx
@@ -1265,7 +1266,7 @@ export async function findClosedFiscalYearContaining(
   const r = await tx.execute(sql`
     SELECT fiscal_year_end::text AS fye FROM fiscal_year_closes
      WHERE company_id = ${companyId} AND status = 'closed'
-       AND ${date}::date BETWEEN fiscal_year_start AND fiscal_year_end
+       AND fiscal_year_end = ${date}::date
      LIMIT 1`);
   const [row] = rowsOf<{ fye: string }>(r);
   return row ? { fiscalYearEnd: row.fye } : null;

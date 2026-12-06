@@ -68,8 +68,10 @@ describe("[T-612] approving a reopen request reopens the fiscal year", () => {
       ],
     });
     expect(post).toBeTruthy();
+    expect(approve.body.fiscalYear).toMatchObject({ status: "reopened" });
   });
 
+  // Also holds on base (the unlock itself refuses a hard-closed year end); guards the new path.
   it("a hard-closed year is refused and nothing changes", async () => {
     const { t, base } = await closedYear();
     const close = await t.as.post(`${base}/month-end/year-end-close`, {
@@ -93,5 +95,46 @@ describe("[T-612] approving a reopen request reopens the fiscal year", () => {
       [t.company.id]
     );
     expect(fy.status).toBe("closed");
+    const [req] = await h.sql<{ status: string }>(
+      `SELECT status FROM month_end_reopen_requests WHERE id = $1`,
+      [request.body.id]
+    );
+    expect(req.status).toBe("pending");
+  });
+
+  it("a mid-year request inside a closed year unlocks only its own month, year stays closed", async () => {
+    const { t, base } = await closedYear();
+    const lock = await t.as.post(`${base}/month-end/lock-period`, {
+      periodEnd: "2025-06-30",
+      lockType: "soft",
+    });
+    expect(lock.status, lock.text).toBe(200);
+    const close = await t.as.post(`${base}/month-end/year-end-close`, {
+      fiscalYearEnd: "2025-12-31",
+      reason: "T612",
+    });
+    expect(close.status, close.text).toBe(201);
+    const request = await t.as.post(`${base}/month-end/reopen-requests`, {
+      periodEnd: "2025-06-30",
+      reason: "Mid-year fix",
+    });
+    expect(request.status, request.text).toBe(201);
+    const approve = await t.as.post(
+      `${base}/month-end/reopen-requests/${request.body.id}/approve`,
+      {}
+    );
+    expect(approve.status, approve.text).toBe(200);
+    expect(approve.body.fiscalYear).toBeNull();
+    const [fy] = await h.sql<{ status: string; closing_entry_id: string | null }>(
+      `SELECT status, closing_entry_id FROM fiscal_year_closes WHERE company_id = $1`,
+      [t.company.id]
+    );
+    expect(fy.status).toBe("closed");
+    expect(fy.closing_entry_id).toBe(close.body.closingEntryId);
+    const mirrors = await h.sql(
+      `SELECT id FROM journal_entries WHERE company_id = $1 AND source_id = $2 AND entry_kind = 'year_end_close'`,
+      [t.company.id, close.body.closingEntryId]
+    );
+    expect(mirrors).toHaveLength(0);
   });
 });
