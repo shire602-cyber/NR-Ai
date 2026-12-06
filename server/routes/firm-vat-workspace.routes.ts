@@ -228,8 +228,8 @@ export type WorkpaperSide = "prepare" | "review" | null;
 export function workpaperRequestSide(method: string, path: string): WorkpaperSide {
   const m = method.toUpperCase();
   if (m === "GET" || m === "HEAD" || m === "OPTIONS") return null;
-  if (/^\/[^/]+\/status\/?$/.test(path)) return null; // decided by the transition
-  if (/^\/[^/]+\/generate-return\/?$/.test(path)) return "review";
+  if (/^\/[^/]+\/status\/?$/i.test(path)) return null; // decided by the transition
+  if (/^\/[^/]+\/generate-return\/?$/i.test(path)) return "review";
   return "prepare";
 }
 
