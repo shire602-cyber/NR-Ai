@@ -1,3 +1,4 @@
+import { supportEmail } from "../../shared/marketing-brand";
 import webpush from "web-push";
 import { storage } from "../storage";
 import { createLogger } from "../config/logger";
@@ -18,7 +19,7 @@ let warned = false;
 export function initWebPush(): boolean {
   const publicKey = process.env.VAPID_PUBLIC_KEY;
   const privateKey = process.env.VAPID_PRIVATE_KEY;
-  const subject = process.env.VAPID_SUBJECT || "mailto:support@ticked.ae";
+  const subject = process.env.VAPID_SUBJECT || `mailto:${supportEmail}`;
 
   if (!publicKey || !privateKey) {
     if (!warned) log.warn("Web push not configured — VAPID keys not set");

@@ -1,3 +1,4 @@
+import { MARKETING_BRAND } from "@shared/marketing-brand";
 import { Link } from "wouter";
 import { Alert } from "@/components/ui/alert";
 import type { ReactNode } from "react";
@@ -93,8 +94,8 @@ export function LegalLayout({ slug, effectiveDate, children, arabic }: LegalLayo
           <div className="mk-legal__contact">
             <strong>{t["marketing.legalQuestions"]}</strong>
             {t["marketing.legalWriteTo"]}{" "}
-            <a href="mailto:hello@ticked.ae" className="mk-link" dir="ltr">
-              hello@ticked.ae
+            <a href={`mailto:${MARKETING_BRAND.contactEmail}`} className="mk-link" dir="ltr">
+              {MARKETING_BRAND.contactEmail}
             </a>
             <p style={{ marginBlockStart: "0.5rem" }}>{t["components.legalPoweredBy"]}</p>
           </div>

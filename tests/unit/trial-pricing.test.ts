@@ -50,7 +50,7 @@ vi.mock("../../client/src/lib/queryClient", async () => {
 
 import { getTierLimits } from "../../server/middleware/featureGate";
 import { TRIAL_LIMITS, planFeatures, planPrice } from "../../shared/plans";
-import { TRIAL_DAYS, trialState } from "../../shared/trial";
+import { TRIAL_DAYS, UPGRADE_CONTACT_EMAIL, trialState } from "../../shared/trial";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -330,7 +330,9 @@ describe("/subscription", () => {
     await renderSubscription();
     const link = container.querySelector<HTMLAnchorElement>("a[data-testid=plan-contact-starter]");
     expect(link?.textContent).toBe("Choose Starter");
-    expect(link?.getAttribute("href")).toMatch(/^mailto:support@ticked.ae?\?subject=/);
+    expect(link?.getAttribute("href")).toMatch(
+      new RegExp(`^mailto:${UPGRADE_CONTACT_EMAIL}\\?subject=`)
+    );
     expect(container.querySelector("[data-testid^=plan-upgrade-]")).toBeNull();
     expect(container.querySelector("[data-testid=checkout-contact-note]")).not.toBeNull();
   });

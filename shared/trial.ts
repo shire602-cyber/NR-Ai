@@ -13,7 +13,7 @@ export const TRIAL_DAYS = 14;
 export const TRIAL_END_BEHAVIOUR = "locked" as const;
 
 /** Where "Contact us" goes while online checkout is not configured. */
-export const UPGRADE_CONTACT_EMAIL = MARKETING_BRAND.supportEmail;
+export const UPGRADE_CONTACT_EMAIL = MARKETING_BRAND.salesEmail;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

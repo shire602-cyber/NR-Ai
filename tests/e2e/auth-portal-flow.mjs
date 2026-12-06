@@ -44,7 +44,7 @@ const BASE = (process.env.BASE_URL || "http://localhost:5000").replace(/\/$/, ""
 const SHOT_DIR = process.env.SHOT_DIR || "";
 const PW = "Fake-Password-123";
 const RUN = Math.random().toString(36).slice(2, 8);
-const SUPPORT_ADDRESS = "support@ticked.ae";
+const SUPPORT_ADDRESS = "support@helloticked.com";
 
 if (!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(BASE)) {
   console.error(`Refusing to register synthetic data on ${BASE}: local targets only.`);
