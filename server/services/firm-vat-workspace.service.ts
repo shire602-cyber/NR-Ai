@@ -479,7 +479,8 @@ function isoDay(d: Date): string {
  */
 export function validateVatWorkpaperRow(
   workpaper: Pick<VatWorkpaper, "periodStart" | "periodEnd">,
-  row: VatWorkpaperRowInput & { vatOverrideReason?: string | null }
+  row: VatWorkpaperRowInput & { vatOverrideReason?: string | null },
+  opts: { engineGenerated?: boolean } = {}
 ): void {
   if (row.documentDate) {
     const d = parseDate(row.documentDate);
@@ -525,6 +526,11 @@ export function validateVatWorkpaperRow(
   }
   const override = row.vatOverrideReason?.trim();
   if (override) return;
+  // T-632: the manual 5% / 0% rate check is for typed rows. Engine rows (pull-from-books) carry
+  // figures computed from posted ledger lines (rounding gaps, zero-rated, partial exemptions)
+  // and must not abort the whole pull. Callers set engineGenerated only on the pull path; a
+  // client-supplied sourceMethod is never trusted for this.
+  if (opts.engineGenerated) return;
   const taxableFils = toFils(String(toMoney(row.taxableAmount)), { rounding: "halfUp" });
   const vatFils = toFils(String(toMoney(row.vatAmount)), { rounding: "halfUp" });
   if (RATE_CHECKED_5.has(row.rowCategory)) {
@@ -1226,7 +1232,8 @@ async function insertVatWorkpaperRows(
   tx: LedgerTx,
   workpaper: VatWorkpaper,
   actorUserId: string,
-  inputs: VatWorkpaperRowInput[]
+  inputs: VatWorkpaperRowInput[],
+  opts: { engineGenerated?: boolean } = {}
 ) {
   const workpaperId = workpaper.id;
   if (inputs.length === 0) return [];
@@ -1234,7 +1241,7 @@ async function insertVatWorkpaperRows(
   const values = inputs.map((input, index) => {
     const row = normalizeRowInput(input);
     try {
-      validateVatWorkpaperRow(workpaper, row);
+      validateVatWorkpaperRow(workpaper, row, { engineGenerated: opts.engineGenerated });
     } catch (err) {
       if (err instanceof DomainError) {
         throw new DomainError(
@@ -1623,7 +1630,9 @@ export async function pullVatWorkpaperRowsFromBooks(workpaperId: string, actorUs
       );
     }
 
-    const created = await insertVatWorkpaperRows(tx, workpaper, actorUserId, rows);
+    const created = await insertVatWorkpaperRows(tx, workpaper, actorUserId, rows, {
+      engineGenerated: true,
+    });
     return { created: created.length, skippedExisting: existingSourceIds.size };
   });
 }
