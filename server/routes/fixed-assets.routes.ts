@@ -485,6 +485,11 @@ export function registerFixedAssetRoutes(app: Express) {
           created: [],
         });
       }
+      // T-571: an opening-balance import (or a row with a payment account) capitalises through
+      // the ledger, which employee (documents.write) must not reach.
+      if (body.openingBalance === true || valid.some((v) => v.body.paymentAccountId)) {
+        await assertCompanyPermission(actorFromRequest(req), companyId, ["ledger.post"]);
+      }
       const created: string[] = [];
       for (const v of valid) {
         await assertPeriodNotLocked(companyId, v.body.purchaseDate);
@@ -607,6 +612,10 @@ export function registerFixedAssetRoutes(app: Express) {
       const { companyId } = req.params;
       await assertAccess(req, companyId);
       const body = parsedBody<CreateFixedAssetBody>(req);
+      // T-571: a payment account makes this capitalise (Dr asset / Cr payment account).
+      if (body.paymentAccountId) {
+        await assertCompanyPermission(actorFromRequest(req), companyId, ["ledger.post"]);
+      }
       await assertPeriodNotLocked(companyId, body.purchaseDate);
       const asset = await createAssetRecord(companyId, body, req.user!.id);
       log.info({ assetId: asset.id, companyId }, "Fixed asset created");
