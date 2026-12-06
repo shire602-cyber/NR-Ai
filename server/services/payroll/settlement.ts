@@ -218,6 +218,7 @@ export async function postSettlement(
     );
   }
   return withLedgerTx(async (tx) => {
+    await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
     const emp = await q1<{
       status: string;
       termination_date: unknown;
@@ -257,8 +258,9 @@ export async function postSettlement(
       `INSERT INTO payroll_settlements (
          company_id, employee_id, termination_date, reason, service_days, unpaid_leave_days,
          gratuity_amount, gratuity_provision_used, notice_pay, leave_encashment, other_additions,
-         deductions, net_amount, breakdown, status, payment_account_id, created_by)
-       VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17)
+         deductions, net_amount, breakdown, status, payment_account_id, created_by, created_at)
+       VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17,
+               clock_timestamp())
        RETURNING id`,
       [
         companyId,
@@ -456,6 +458,7 @@ export async function reverseSettlement(
   req?: Request
 ) {
   return withLedgerTx(async (tx) => {
+    await q(`SELECT pg_advisory_xact_lock(hashtext('payroll-run:' || $1::text))`, [companyId], tx);
     const s = await q1<{
       id: string;
       status: string;
