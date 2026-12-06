@@ -427,6 +427,9 @@ export async function buildObligationSpecs(
   }
 
   // CT registration (one-off; FTA Decision 3/2024).
+  // T-554: the deadline runs from incorporation. When the date is unknown the signup date is
+  // only a stand-in, and the row says so instead of presenting an invented deadline as exact.
+  const incorporationKnown = Boolean(profile.incorporationDate);
   const incorporation = profile.incorporationDate ?? company.createdAt;
   specs.push({
     key: "ct_registration",
@@ -436,7 +439,11 @@ export async function buildObligationSpecs(
     dueDate: ctRegistrationDeadline(incorporation),
     legalSource: "FDL 47/2022 Art. 51; FTA Decision 3/2024",
     completed: Boolean((company.corporateTaxId ?? "").trim()),
-    detail: company.corporateTaxId ? "Corporate tax TRN recorded" : "No corporate tax TRN recorded",
+    detail: company.corporateTaxId
+      ? "Corporate tax TRN recorded"
+      : incorporationKnown
+        ? "No corporate tax TRN recorded"
+        : "No corporate tax TRN recorded. Deadline estimated from the signup date: add the incorporation date for the exact deadline",
   });
 
   // Trade licence renewal + UBO confirmation (Cabinet Decision 58/2020).
