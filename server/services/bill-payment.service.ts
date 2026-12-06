@@ -76,6 +76,7 @@ import {
 import { resolveVendor } from "./vendor.service";
 import { assertNotOwnTrn } from "./bill-capture.service";
 import { recostBillAssetsForDebitNote } from "./fixed-assets/index";
+import { companyIsVatRegistered } from "../tax/vat-registration";
 import {
   afterBillPosted,
   lockDocumentProducts,
@@ -1746,9 +1747,12 @@ export async function createDebitNote(args: {
     { tx: readTx }
   );
   const subtotal = sumFils(lineCalcs.map((l) => l.amount));
+  // T-615: same registration predicate bill posting uses (planBillJournal).
+  const vatRegistered = await companyIsVatRegistered(companyId, readTx);
   const vatPlan = planDebitNoteVat(
     lineCalcs.map((l) => ({ amountFils: l.amount, vatFils: l.vatFils })),
-    billVat
+    billVat,
+    vatRegistered
   );
   const vatFils = vatPlan.vatFils;
   const total = vatPlan.apFils;
