@@ -1255,7 +1255,7 @@ export function registerBankStatementRoutes(app: Express) {
         throw new DomainError(
           "RECONCILIATION_DIFFERENCE",
           422,
-          { difference: fromFils(statement.differenceFils) },
+          { difference: fromFils(statement.differenceFils), warnings: statement.warnings },
           "The statement does not reconcile; resolve the difference before signing off"
         );
       }

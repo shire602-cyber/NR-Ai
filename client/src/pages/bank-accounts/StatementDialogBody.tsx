@@ -31,6 +31,7 @@ interface Statement {
   currency?: string;
   totals: Record<string, string>;
   differenceFils: number;
+  warnings?: Array<{ code: string }>;
   depositsInTransit: StatementItem[];
   outstandingPayments: StatementItem[];
   unrecordedReceipts: StatementItem[];
@@ -250,6 +251,15 @@ export default function StatementDialogBody({
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-1 text-sm">
+            {statement.warnings?.some((w) => w.code === "BANK_OPENING_NOT_IN_LEDGER") && (
+              <p
+                role="note"
+                data-testid="bank-statement-opening-warning"
+                className="rounded-md border p-3 text-small text-muted-foreground"
+              >
+                {tr("bankStatement.openingNotInLedger")}
+              </p>
+            )}
             {rows.map(([key, value, items]) => (
               <div key={key}>
                 <div className="flex justify-between font-medium">
