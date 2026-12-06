@@ -912,6 +912,81 @@ export async function createBill(args: CreateBillArgs): Promise<BillWriteResult>
   return withLedgerTx(await prepareBillCreate(args), args.tx);
 }
 
+/** A bill counts toward purchase_order_lines.quantity_billed unless it is rejected or void. */
+export function countsTowardPoBilled(status: unknown): boolean {
+  return !["rejected", "void"].includes(String(status));
+}
+
+/** Per PO line: the quantity this bill's lines invoice (company-scoped through the PO). */
+const BILL_PO_QUANTITIES_SQL = `
+  SELECT bli.purchase_order_line_id AS id, SUM(bli.quantity) AS q
+    FROM bill_line_items bli
+    JOIN purchase_order_lines pol ON pol.id = bli.purchase_order_line_id
+    JOIN purchase_orders po ON po.id = pol.purchase_order_id
+   WHERE bli.bill_id = $1 AND po.company_id = $2
+   GROUP BY bli.purchase_order_line_id`;
+
+/**
+ * T-629: give back the PO-line quantity a bill holds (void, reject, delete, or the old lines of an
+ * edit). Never takes quantity_billed below 0. Call inside the bill's tx.
+ */
+export async function releasePoBilledQuantity(
+  tx: LedgerTx,
+  companyId: string,
+  billId: string
+): Promise<void> {
+  await txRows(
+    tx,
+    `UPDATE purchase_order_lines pol
+        SET quantity_billed = GREATEST(0, pol.quantity_billed - b.q)
+       FROM (${BILL_PO_QUANTITIES_SQL}) b
+      WHERE pol.id = b.id`,
+    [billId, companyId]
+  );
+}
+
+/**
+ * T-629: re-take the PO-line quantity a bill's current lines invoice (after an edit, or when a
+ * rejected bill is resubmitted). Refuses to push a PO line over its ordered quantity.
+ */
+export async function claimPoBilledQuantity(
+  tx: LedgerTx,
+  companyId: string,
+  billId: string
+): Promise<void> {
+  const wanted = await txRows<{ id: string }>(tx, BILL_PO_QUANTITIES_SQL, [billId, companyId]);
+  if (wanted.length === 0) return;
+  const updated = await txRows<{ id: string }>(
+    tx,
+    `UPDATE purchase_order_lines pol
+        SET quantity_billed = pol.quantity_billed + b.q
+       FROM (${BILL_PO_QUANTITIES_SQL}) b
+      WHERE pol.id = b.id AND pol.quantity_billed + b.q <= pol.quantity
+      RETURNING pol.id`,
+    [billId, companyId]
+  );
+  if (updated.length !== wanted.length) {
+    throw new DomainError(
+      "PO_OVER_BILLED",
+      409,
+      undefined,
+      "Billed quantity exceeds the ordered quantity"
+    );
+  }
+}
+
+/** Delete a never-posted (or retention-expired void) bill and release its PO-line quantity. */
+export async function deleteBillReleasingPo(companyId: string, billId: string): Promise<void> {
+  await withLedgerTx(async (tx) => {
+    const bill = await lockBill(tx, billId, companyId);
+    if (countsTowardPoBilled(bill.status)) await releasePoBilledQuantity(tx, companyId, billId);
+    await txRows(tx, `DELETE FROM vendor_bills WHERE id = $1 AND company_id = $2`, [
+      billId,
+      companyId,
+    ]);
+  });
+}
+
 /** Edit a bill that has no journal yet (draft / pending / rejected). */
 export async function updateBillInPlace(args: {
   companyId: string;
@@ -933,7 +1008,13 @@ export async function updateBillInPlace(args: {
     if (args.input.bill_date) await assertPeriodNotLocked(args.companyId, args.input.bill_date, tx);
     const prepared = await prepareBill(args.companyId, args.input, existing, { tx, savedLines });
     await updateHeader(tx, args.billId, prepared.header);
-    if (prepared.lines) await writeLines(tx, args.billId, prepared.lines);
+    if (prepared.lines) {
+      // T-629: swap the PO quantity this bill holds for what the edited lines invoice.
+      const holdsPo = countsTowardPoBilled(existing.status);
+      if (holdsPo) await releasePoBilledQuantity(tx, args.companyId, args.billId);
+      await writeLines(tx, args.billId, prepared.lines);
+      if (holdsPo) await claimPoBilledQuantity(tx, args.companyId, args.billId);
+    }
     const bill = (
       await txRows<BillRow & Record<string, unknown>>(
         tx,
@@ -994,7 +1075,18 @@ export async function prepareBillRevision(
 /** Apply a prepared revision inside `tx` (header + lines + revision bump). */
 export async function applyBillRevision(tx: LedgerTx, billId: string, prepared: PreparedBill) {
   await updateHeader(tx, billId, prepared.header, "revision = revision + 1");
-  if (prepared.lines) await writeLines(tx, billId, prepared.lines);
+  if (prepared.lines) {
+    // T-629: a revised (posted) bill still holds PO quantity; swap the old lines for the new ones.
+    const owner = await txRows<{ company_id: string }>(
+      tx,
+      `SELECT company_id FROM vendor_bills WHERE id = $1`,
+      [billId]
+    );
+    const companyId = owner[0]?.company_id;
+    if (companyId) await releasePoBilledQuantity(tx, companyId, billId);
+    await writeLines(tx, billId, prepared.lines);
+    if (companyId) await claimPoBilledQuantity(tx, companyId, billId);
+  }
   return (
     await txRows<BillRow & Record<string, unknown>>(
       tx,
