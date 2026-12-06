@@ -139,7 +139,8 @@ export interface VatIssue {
     | "COMPANY_EMIRATE_MISSING"
     | "INVALID_TRN"
     | "NO_TRN"
-    | "INPUT_VAT_NO_SUPPLIER_TRN";
+    | "INPUT_VAT_NO_SUPPLIER_TRN"
+    | "VAT_PRE_REGISTRATION_EXCLUDED";
   message: string;
   /**
    * X6a: "warning" issues are listed with the return but do not make it incomplete or block
@@ -329,14 +330,16 @@ export async function computeVat201(
       { ...input, to: addDays(documentsFrom, -1) },
       company,
       new Set(),
-      tx
+      tx,
+      undefined,
+      true
     );
-    const outputFils = Math.round(pre.boxesFils.box8TotalVat ?? 0);
-    const inputFils = Math.round(pre.boxesFils.box11TotalVat ?? 0);
+    const outputFils = Math.round(pre.boxesFils.box12TotalDueTax ?? 0);
+    const inputFils = Math.round(pre.boxesFils.box13RecoverableTax ?? 0);
     const docs = Object.entries(pre.counts)
-      .filter(([k]) => k !== "returnAdjustments" && k !== "journalAdjustments")
+      .filter(([k]) => k !== "returnAdjustments")
       .reduce((n, [, v]) => n + v, 0);
-    if (docs > 0 && (outputFils !== 0 || inputFils !== 0)) {
+    if (outputFils !== 0 || inputFils !== 0) {
       const aed = (f: number) => (f / 100).toFixed(2);
       single.issues.push({
         code: "VAT_PRE_REGISTRATION_EXCLUDED",
@@ -411,7 +414,9 @@ async function computeSingle(
   eliminateTrns: Set<string>,
   tx?: LedgerTx,
   /** T-555: lower bound for dated documents; `from` stays the filing period (return adjustments). */
-  documentsFrom?: string
+  documentsFrom?: string,
+  /** T-555: the pre-registration pass counts documents only, never saved return adjustments. */
+  skipReturnAdjustments = false
 ): Promise<VatComputation> {
   const { companyId, from: filingFrom, to } = input;
   const from = documentsFrom ?? filingFrom;
@@ -448,7 +453,8 @@ async function computeSingle(
   await collectFixedAssetAcquisitions(companyId, from, to, push, counts, tx);
   await collectBadDebtRelief(companyId, from, to, push, counts, tx);
   await collectCustomerDeposits(companyId, from, to, push, counts, tx);
-  await collectReturnAdjustments(companyId, filingFrom, to, company, push, issues, counts, tx);
+  if (!skipReturnAdjustments)
+    await collectReturnAdjustments(companyId, filingFrom, to, company, push, issues, counts, tx);
   const bankEntries = await collectBankLineEntries(
     companyId,
     from,

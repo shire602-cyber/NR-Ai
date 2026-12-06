@@ -4,7 +4,7 @@
  * supply on the return. Boxes 12-14 and the GL reconciliation move with the document range.
  */
 import { describe, expect, it } from "vitest";
-import { useHarness, type Tenant } from "./harness";
+import { postJournalEntry, useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
 const TRN = "100000000000003";
@@ -172,5 +172,42 @@ describe("T-555 VAT 201 honours the VAT registration date", () => {
     expect(v.boxes.box9ExpensesAdj).toBe(5);
     expect(v.boxes.box13RecoverableTax).toBe(5);
     expect(v.boxes.box14PayableTax).toBe(5);
+  });
+
+  it("registration after the range: a saved return adjustment is not counted in the warning totals", async () => {
+    // Registration (2027-01-15) is after the filing period, so the whole period is pre-registration.
+    const t = await vatTenant({ tax_registration_date: "2027-01-14T20:00:00Z" });
+    await issued(t, "2026-12-01", { unitPrice: 200, vatRate: 5 });
+    const adj = await t.as.post(`/api/companies/${t.company.id}/vat/adjustments`, {
+      periodStart: "2026-10-01",
+      periodEnd: "2026-12-31",
+      kind: "input_correction",
+      amount: 100,
+      vatAmount: 5,
+      reason: "Pre-registration stock purchase input tax",
+    });
+    expect(adj.status, adj.text).toBeLessThan(300);
+    const v = await compute(t);
+    expect(v.boxes.box9ExpensesAdj).toBe(5);
+    expect(v.boxes.box1bDubaiAmount).toBe(0);
+    const w = v.issues.find((i: { code: string }) => i.code === "VAT_PRE_REGISTRATION_EXCLUDED");
+    expect(w.message).toContain("output VAT 10.00");
+    expect(w.message).toContain("input VAT 0.00");
+  });
+
+  it("warns when the only pre-registration VAT is a manual output-VAT journal", async () => {
+    const t = await vatTenant();
+    await postJournalEntry(t, {
+      date: "2026-10-20",
+      lines: [
+        { code: "1020", debit: 1050 },
+        { code: "4010", credit: 1000 },
+        { code: "2020", credit: 50 },
+      ],
+    });
+    const v = await compute(t);
+    const w = v.issues.find((i: { code: string }) => i.code === "VAT_PRE_REGISTRATION_EXCLUDED");
+    expect(w).toBeTruthy();
+    expect(w.message).toContain("output VAT 50.00");
   });
 });
