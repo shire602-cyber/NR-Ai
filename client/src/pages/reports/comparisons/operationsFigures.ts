@@ -1,5 +1,6 @@
 // Spend, receipt, bank, payroll, ledger, cash, tax and close figures for the comparison ranges.
 // Split from the Reports page comparisonRows memo (R20-09); behaviour unchanged.
+import { computeBudgetVarianceTotals } from "../model/budgetVarianceTotals";
 import {
   BankTransactionReportRow,
   CashFlowStatementRow,
@@ -659,14 +660,10 @@ export function computeOperationsComparisonFigures({
     comparisonPreviousBalanceSheet?.totalEquity ?? 0
   );
   const budgetComparisonLines = varianceReport?.varianceLines ?? [];
-  const currentBudgetActualValue = budgetComparisonLines.reduce(
-    (sum, line) => sum + line.totals.actual,
-    0
-  );
-  const currentBudgetBaselineValue = budgetComparisonLines.reduce(
-    (sum, line) => sum + line.totals.budget,
-    0
-  );
+  // T-584: signed (positive = favourable) basis, so income and expense lines net correctly.
+  const budgetVarianceTotals = computeBudgetVarianceTotals(budgetComparisonLines);
+  const currentBudgetActualValue = budgetVarianceTotals.varianceAdjustedActual;
+  const currentBudgetBaselineValue = budgetVarianceTotals.budgetTotal;
   // T-406: with a non-AED base there is no corporate tax figure; exposure is VAT only.
   const currentTotalTaxExposure =
     (comparisonCurrentVat?.netVATPayable ?? 0) +
