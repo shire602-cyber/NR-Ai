@@ -66,6 +66,7 @@ try {
     }
     const outcomes = await repairMispostedPayments(findings, { actorId });
     console.log(JSON.stringify(outcomes, null, 2));
+    if (outcomes.some((o) => o.status === "failed")) process.exitCode = 1;
   }
 } finally {
   await closePool();

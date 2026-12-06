@@ -154,6 +154,13 @@ describe("[J1-D1] payments land on the real bank account", () => {
     const outcomes = await repairMispostedPayments(found, { actorId: t.user.id });
     expect(outcomes).toEqual([expect.objectContaining({ status: "repaired" })]);
     expect(await findMispostedPayments(t.company.id)).toHaveLength(0);
+    const audit = await h.sql<{ n: string }>(
+      `SELECT count(*)::text AS n FROM audit_logs
+        WHERE company_id = $1 AND action = 'bill.payment' AND resource_id = $2`,
+      [t.company.id, bill.id]
+    );
+    // the original payment and the re-recorded one each wrote their audit row
+    expect(Number(audit[0].n)).toBe(2);
 
     const net = await h.sql<{ code: string; net: string }>(
       `SELECT a.code, SUM(jl.debit - jl.credit)::text AS net

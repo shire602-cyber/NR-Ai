@@ -37,7 +37,6 @@ import {
   transitionRow,
   withLedgerTx,
   type LedgerTx,
-  type LedgerTxHooks,
   type PostJournalLineInput,
 } from "../ledger";
 import { ledgerQueryable } from "../ledger/tx";
@@ -1126,9 +1125,7 @@ export async function recordBillPayment(
   const fx = foreign || bankCurrency !== companyBase ? await fxAccounts(companyId, args.tx) : null;
 
   let paidEvent = false;
-  let afterCommit: LedgerTxHooks["afterCommit"] | null = null;
-  const result = await withLedgerTx(async (tx, hooks) => {
-    afterCommit = hooks.afterCommit;
+  const result = await withLedgerTx(async (tx) => {
     const bill = await lockBill(tx, args.billId, companyId);
     if (!PAYABLE_BILL_STATES.includes(String(bill.status) as BillState)) {
       throw new DomainError("BILL_NOT_PAYABLE", 409, { status: bill.status });
@@ -1250,25 +1247,23 @@ export async function recordBillPayment(
       fxDifference: Number(fromFils(fxDiff)),
     };
   }, args.tx);
-  const writeAudit = () =>
-    recordAudit({
-      userId: args.actorId,
-      companyId,
-      action: "bill.payment",
-      entityType: "vendor_bill",
-      entityId: args.billId,
-      after: {
-        paymentId: result.payment.id,
-        amount: fromFils(args.amountFils),
-        status: result.billStatus,
-        journalEntryId: result.journalEntryId,
-        fxDifference: result.fxDifference,
-      },
-      req: args.req,
-    });
-  // Inside a caller's transaction the audit row waits for that transaction's commit.
-  if (args.tx && afterCommit) (afterCommit as LedgerTxHooks["afterCommit"])(writeAudit);
-  else await writeAudit();
+  // Inside a caller's transaction the audit row is written in it (savepoint) and rolls back with it.
+  await recordAudit({
+    userId: args.actorId,
+    companyId,
+    action: "bill.payment",
+    entityType: "vendor_bill",
+    entityId: args.billId,
+    after: {
+      paymentId: result.payment.id,
+      amount: fromFils(args.amountFils),
+      status: result.billStatus,
+      journalEntryId: result.journalEntryId,
+      fxDifference: result.fxDifference,
+    },
+    req: args.req,
+    ...(args.tx ? { tx: args.tx } : {}),
+  });
   log.info({ billId: args.billId, paymentId: result.payment.id }, "Bill payment recorded");
   return result;
 }
