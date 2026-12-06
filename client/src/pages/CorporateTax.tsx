@@ -1817,6 +1817,7 @@ export interface CtProfile {
   isQfzp: boolean;
   freeZone: string | null;
   mneGroupRevenue: number | null;
+  incorporationDate: string | null;
   tradeLicenceExpiry: string | null;
   exciseRegistered: boolean;
   einvoicingRevenueBand: "ge_50m" | "lt_50m" | null;
@@ -1966,6 +1967,20 @@ export function CtCompliancePanel({ companyId }: { companyId: string }) {
               checked={profile?.exciseRegistered === true}
               onCheckedChange={(checked) => saveProfile.mutate({ exciseRegistered: checked })}
             />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="ct-incorporation">{t["corporateTax.incorporationDate"]}</Label>
+            <DatePicker
+              id="ct-incorporation"
+              value={profile?.incorporationDate ?? ""}
+              onChange={(v) =>
+                v !== (profile?.incorporationDate ?? "") &&
+                saveProfile.mutate({ incorporationDate: v || null })
+              }
+            />
+            <p className="text-xs text-muted-foreground">
+              {t["corporateTax.incorporationDateHelp"]}
+            </p>
           </div>
           <div className="space-y-1">
             <Label htmlFor="ct-licence">{t["corporateTax.tradeLicenceExpiry"]}</Label>

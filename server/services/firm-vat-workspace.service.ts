@@ -1720,8 +1720,13 @@ export async function updateVatWorkpaperStatus(
         `A VAT workpaper cannot move from ${from} to ${to}`
       );
     }
-    if (to !== "locked" && to !== "filed")
-      await assertPeriodNotLocked(workpaper.companyId, workpaper.periodEnd, tx);
+    // T-557: review sign-off (prepared -> reviewed), send-back (reviewed -> prepared), filing and
+    // locking write only vat_workpapers columns and an audit row (no journal, no figures), so they
+    // must work after the quarter is closed. The maker moves (draft <-> prepared), which reopen
+    // the workpaper for row edits, stay refused in a locked period.
+    const signOffMove =
+      to === "reviewed" || to === "filed" || to === "locked" || from === "reviewed";
+    if (!signOffMove) await assertPeriodNotLocked(workpaper.companyId, workpaper.periodEnd, tx);
 
     const now = new Date();
     const patch: Record<string, unknown> = { updatedAt: now };
@@ -1860,8 +1865,9 @@ export async function generateVatReturnFromWorkpaper(workpaperId: string, actorU
     const scope = await lockVatReturnScope(tx, companyId, linkedBefore);
     assertVerifiedVatGroup(scope);
     const group = await authorizeVatFilingGroup(tx, scope, actorUserId);
+    // T-556: no period-lock check here; the return is a tax-filing record and posts no journal
+    // (the ledger kernel still refuses postings into a locked period). Row edits stay locked.
     const current = await getWorkpaperOrThrow(workpaperId, tx, true);
-    await assertPeriodNotLocked(companyId, current.periodEnd, tx);
     assertWorkpaperReadyForReturn(current);
     // Row edits hold the same parent lock, so generation sees the committed row set.
     const rows = await tx
