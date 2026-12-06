@@ -163,6 +163,8 @@ export interface VatCompanyConfig {
   partialExemptionEnabled: boolean;
   /** Functional currency; the return is always filed in AED (fx.toVatFilingCurrency). */
   baseCurrency: string;
+  /** VAT registration effective Dubai day (YYYY-MM-DD), when recorded. T-555. */
+  registrationDate: string | null;
 }
 
 export interface VatFilingCurrency {
@@ -228,7 +230,8 @@ export async function loadVatCompany(companyId: string, tx?: LedgerTx): Promise<
             COALESCE(vat_period_start_month, 1) AS start_month,
             COALESCE(exempt_supply_ratio, 0) AS exempt_ratio, company_type,
             COALESCE(partial_exemption_enabled, false) AS partial_exemption_enabled,
-            COALESCE(NULLIF(base_currency, ''), 'AED') AS base_currency
+            COALESCE(NULLIF(base_currency, ''), 'AED') AS base_currency,
+            ((tax_registration_date + interval '4 hours')::date)::text AS registration_date
        FROM companies WHERE id = $1`,
     [companyId]
   );
@@ -256,6 +259,7 @@ export async function loadVatCompany(companyId: string, tx?: LedgerTx): Promise<
     exemptSupplyRatio: Math.min(1, Math.max(0, Number(r.exempt_ratio) || 0)),
     partialExemptionEnabled: r.partial_exemption_enabled === true,
     baseCurrency: String(r.base_currency || VAT_FILING_CURRENCY).toUpperCase(),
+    registrationDate: (r.registration_date as string | null) ?? null,
   };
 }
 
@@ -307,7 +311,17 @@ export async function computeVat201(
     const group = filingVatGroup ?? (configured?.memberAuthority ? configured : null);
     if (group) return computeGroup(input, company, group, tx);
   }
-  const single = await computeSingle(input, company, new Set(), tx);
+  // T-555: a return for the period that contains the VAT registration date reports only documents
+  // dated on or after it. The displayed period stays the filing period.
+  const reg = company.registrationDate;
+  const clamped = reg && reg > input.from && reg <= input.to ? reg : null;
+  const single = await computeSingle(
+    clamped ? { ...input, from: clamped } : input,
+    company,
+    new Set(),
+    tx
+  );
+  if (clamped) single.period = { ...single.period, from: input.from };
   if (!input.allowIncomplete && blockingIssues(single.issues).length > 0)
     throwBlocking(blockingIssues(single.issues));
   return single;
