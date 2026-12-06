@@ -1,3 +1,4 @@
+import { pickNextDeadline } from "@/lib/next-deadline";
 import { T } from "@/components/layout/T";
 import { formatMessage, useTranslation } from "@/lib/i18n";
 import { useQuery } from "@tanstack/react-query";
@@ -82,19 +83,11 @@ export default function ClientDashboard() {
     return date && date >= oneWeekAgo;
   });
 
-  // Find next compliance deadline
-  const upcomingDeadlines = complianceTasks
-    .filter((task: any) => {
-      if (task.status === "completed" || task.status === "cancelled") return false;
-      const dueDate = task.dueDate ? new Date(task.dueDate) : null;
-      return dueDate && dueDate >= now;
-    })
-    .sort((a: any, b: any) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
-
-  const nextDeadline = upcomingDeadlines[0];
-  const daysUntilDeadline = nextDeadline
-    ? Math.ceil((new Date(nextDeadline.dueDate).getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
-    : null;
+  // Next open deadline by Dubai calendar day: due today and past-due tasks count.
+  const next = pickNextDeadline(complianceTasks as any[]);
+  const nextDeadline = next?.task;
+  const daysUntilDeadline = next ? next.days : null;
+  const deadlineOverdue = next?.overdue ?? false;
 
   // Compliance status badge color
   const getComplianceBadge = () => {
@@ -103,7 +96,7 @@ export default function ClientDashboard() {
         color: "bg-success-subtle text-success border-success/30",
         label: t["pages.allClear"],
       };
-    if (daysUntilDeadline !== null && daysUntilDeadline <= 7)
+    if (deadlineOverdue || (daysUntilDeadline !== null && daysUntilDeadline <= 7))
       return {
         color: "bg-danger-subtle text-destructive border-destructive/30",
         label: t["dashboard.clientUrgent"],
@@ -234,9 +227,15 @@ export default function ClientDashboard() {
                   {nextDeadline.title || t["dashboard.clientUpcomingDeadline"]}
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
-                  {formatMessage(t["dashboard.clientDueInDays"], {
-                    count: daysUntilDeadline ?? 0,
-                  })}
+                  {deadlineOverdue
+                    ? formatMessage(t["dashboard.clientOverdueByDays"], {
+                        count: Math.abs(daysUntilDeadline ?? 0),
+                      })
+                    : daysUntilDeadline === 0
+                      ? t["dashboard.clientDueToday"]
+                      : formatMessage(t["dashboard.clientDueInDays"], {
+                          count: daysUntilDeadline ?? 0,
+                        })}
                 </p>
               </>
             ) : (
