@@ -91,3 +91,28 @@ export function effectiveNetVatDeclared(returns: readonly VatReturnVersionLike[]
   );
   return fils / 100;
 }
+
+export interface VatReturnTableRow<T extends VatReturnVersionLike> {
+  vatReturn: T;
+  /** True when this row is the effective version counted in totals and summary figures. */
+  isEffective: boolean;
+}
+
+/**
+ * Every return version for the history table (drafts, ready and superseded rows included),
+ * newest period first, each flagged with whether it is the effective version. Totals keep using
+ * selectEffectiveVatReturns / effectiveNetVatDeclared.
+ */
+export function vatReturnTableRows<T extends VatReturnVersionLike>(
+  returns: readonly T[]
+): VatReturnTableRow<T>[] {
+  const effectiveIds = new Set(selectEffectiveVatReturns(returns).map((r) => r.id));
+  return [...returns]
+    .sort(
+      (a, b) =>
+        ts(b.periodEnd) - ts(a.periodEnd) ||
+        ts(b.periodStart) - ts(a.periodStart) ||
+        ts(b.createdAt) - ts(a.createdAt)
+    )
+    .map((vatReturn) => ({ vatReturn, isEffective: effectiveIds.has(vatReturn.id) }));
+}

@@ -253,5 +253,6 @@
   "compliance.vatReturnsRefreshFailedTitle": "We couldn't refresh your VAT returns",
   "compliance.vatReturnsRefreshFailedBody": "Showing the last loaded returns. Try again to get the latest.",
   "compliance.vatReturnsUnavailable": "Your VAT returns will appear here once they load.",
+  "compliance.vatReturnNotCounted": "Not in totals",
   "compliance.deleteTaskConfirm": "Are you sure you want to delete this task?"
 }
