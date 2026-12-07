@@ -277,4 +277,37 @@ describe("T-696 debit note VAT audit", () => {
     expect(res[0].status).toBe("failed");
     expect(res[0].reason).toMatch(/reversed/);
   });
+
+  it("voiding a corrected note reverses both the note entry and the correction", async () => {
+    const t = await h.createTenant({
+      companyColumns: { trn_vat_number: null, tax_registration_type: "Non-registered" },
+    });
+    const n = await seedOldNote(t, "DN-VOIDFIX", "2026-03-10");
+    const [found] = await findAffectedNotes(q, "unregistered", t.company.id);
+    const { applyCorrections } = await import("../../scripts/ops/t696-apply");
+    const res = await applyCorrections([{ note: found, plan: planCorrection(found) }], t.user.id);
+    expect(res[0].status).toBe("posted");
+    const v = await t.as.post(`/api/companies/${t.company.id}/debit-notes/${n.noteId}/void`, {
+      reason: "T-696 void",
+    });
+    expect(v.status, v.text).toBeLessThan(300);
+    const live = await h.sql<{ id: string; reversed_by_entry_id: string | null; source: string }>(
+      `SELECT id, reversed_by_entry_id, source FROM journal_entries
+        WHERE company_id = $1 AND source_id = $2 AND source IN ('vendor_debit_note', 'vendor_debit_note_vat_fix')`,
+      [t.company.id, n.noteId]
+    );
+    expect(live).toHaveLength(2);
+    expect(live.every((e) => e.reversed_by_entry_id !== null)).toBe(true);
+    const nets = await h.sql<{ code: string; fils: string }>(
+      `SELECT a.code, SUM(ROUND(jl.debit*100) - ROUND(jl.credit*100))::text AS fils
+         FROM journal_lines jl
+         JOIN journal_entries je ON je.id = jl.entry_id
+         JOIN accounts a ON a.id = jl.account_id
+        WHERE je.company_id = $1 AND je.source_id = $2 AND je.status = 'posted'
+        GROUP BY a.code`,
+      [t.company.id, n.noteId]
+    );
+    expect(nets.filter((r) => Number(r.fils) !== 0)).toEqual([]);
+    expect(await vatNet(t, n.noteId)).toBe(0);
+  });
 });

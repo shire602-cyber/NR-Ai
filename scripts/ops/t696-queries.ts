@@ -12,12 +12,13 @@
 // their own section ("bill_recovered") and never planned or applied.
 import { CONTROL_ACCOUNT_CODES } from "../../shared/control-accounts";
 import { allocate, fromFils, sumFils } from "../../shared/money";
+import { DEBIT_NOTE_VAT_FIX_SOURCE } from "../../server/services/debit-note-vat";
 import { isVatRegistered } from "../../shared/vat-registration";
 
 export type Q = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[] }> };
 
 /** Source of the correcting entry (free text column; the kernel imposes no enum). */
-export const CORRECTION_SOURCE = "vendor_debit_note_vat_fix";
+export const CORRECTION_SOURCE = DEBIT_NOTE_VAT_FIX_SOURCE;
 export const correctionKey = (noteId: string) => `t696_vendor_debit_note_vat:${noteId}`;
 
 /** SQL twin of shared/vat-registration.ts isVatRegistered: "Non-registered" (case/space-insensitive). */

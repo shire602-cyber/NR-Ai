@@ -69,8 +69,9 @@ Caveats:
   transaction as the correction (company-scoped update through the ledger transaction). Without the
   flag it is left alone. Decide with the adviser before running.
 - Section 2 (T-697) and the bill-recovered section are tax decisions and are not applied here.
-- Do not run `--apply` until the voidDebitNote reversal lands (this PR): until then, voiding a note
-  after its correction leaves the correction standing.
+- Voiding a debit note also reverses its correction (`voidDebitNote` reverses source
+  `vendor_debit_note_vat_fix` in the same transaction as the note's own entry), so a corrected note
+  can be voided safely.
 - Stand-alone notes (no `bill_id`) are selected on today's registration flag only. The adviser must
   confirm per company that its registration never changed before applying. The per-note output shows
   `billId` (null for stand-alone).
