@@ -2678,6 +2678,23 @@ function advance(dateIso: string, frequency: string): string {
   return advanceRunDate(dateIso, frequency) ?? (advanceRunDate(dateIso, "monthly") as string);
 }
 
+/**
+ * T-707: a recurring template never links to a purchase-order line, so a run cannot re-bill one.
+ * Stripped on save and again on run (rows saved before this change may still carry the link).
+ */
+function stripPoLineLinks<T extends Record<string, unknown>>(template: T): T {
+  const items = template.line_items;
+  if (!Array.isArray(items)) return template;
+  return {
+    ...template,
+    line_items: items.map((l) => {
+      if (!l || typeof l !== "object") return l;
+      const { purchase_order_line_id: _po, ...rest } = l as Record<string, unknown>;
+      return rest;
+    }),
+  };
+}
+
 export async function createRecurringBill(
   companyId: string,
   actorId: string,
@@ -2693,7 +2710,7 @@ export async function createRecurringBill(
   );
   // T-464: the template keeps an offset (due_in_days), not a fixed due date, so each occurrence
   // gets its own due date. The template JSON holds it; there is no column.
-  const template: Record<string, unknown> = { ...input.template };
+  const template: Record<string, unknown> = stripPoLineLinks({ ...input.template });
   if (input.template.due_date && input.template.due_in_days === undefined) {
     const offset = daysBetween(input.next_run_on, input.template.due_date);
     if (offset < 0) {
@@ -2747,7 +2764,8 @@ export async function runRecurringBill(
   const dueInDays = typeof t.due_in_days === "number" ? t.due_in_days : null;
   // T-464: the stored rate is the day the template was saved; resolveDocRate fetches the rate for
   // runOn (and the run fails and retries when a foreign currency has none).
-  const { due_in_days: _drop, exchange_rate: _staleRate, ...template } = t;
+  const { due_in_days: _drop, exchange_rate: _staleRate, ...rawTemplate } = t;
+  const template = stripPoLineLinks(rawTemplate);
   let due: string | null = (template.due_date as string | null) ?? null;
   let needsTerms = false;
   if (dueInDays !== null) {

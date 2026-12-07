@@ -119,7 +119,7 @@
   "serverErrors.BILL_NOT_FOUND": "تعذّر العثور على فاتورة المورد.",
   "serverErrors.BILL_NOT_PAYABLE": "لا يمكن دفع إلا فواتير الموردين المعتمدة أو المسدَّدة جزئيًا.",
   "serverErrors.BILL_NOT_PENDING": "لا يمكن اعتماد إلا فواتير الموردين المعلّقة.",
-  "serverErrors.BILL_POSTED": "فاتورة المورد هذه مرحّلة بالفعل ولم يعد تعديلها ممكنًا.",
+  "serverErrors.BILL_POSTED": "فاتورة المورد هذه مرحّلة بالفعل ولم يعد تعديلها أو حذفها ممكنًا.",
   "serverErrors.BILL_STATE_CHANGED": "تغيّرت فاتورة المورد أثناء عملك. أعد تحميلها وحاول مرة أخرى.",
   "serverErrors.BILL_ZERO_TOTAL": "لا يمكن ترحيل فاتورة مورد إجماليها صفر.",
   "serverErrors.BUDGET_ACCOUNT_INVALID": "اختر حساب إيراد أو مصروف لبند الموازنة.",
