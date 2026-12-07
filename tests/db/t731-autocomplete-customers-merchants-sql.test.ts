@@ -122,3 +122,26 @@ it("T-731: merchants treat % literally and never cross companies", async () => {
   ).toEqual(["100% Fresh"]);
   expect((await get(a, "merchants", { query: "elsewhere" })).body).toEqual([]);
 });
+
+it("T-731: _ and a backslash are literal in the merchants query", async () => {
+  const t = await h.createTenant();
+  await seedReceipt(t, "a_b Shop", null, 1, 0, "2026-01-01T00:00:00Z");
+  await seedReceipt(t, "axb Shop", null, 1, 0, "2026-01-01T00:00:00Z");
+  await seedReceipt(t, "back\\slash Mart", null, 1, 0, "2026-01-01T00:00:00Z");
+
+  const names = async (query: string) =>
+    (await get(t, "merchants", { query })).body.map((m: { name: string }) => m.name);
+  expect(await names("_")).toEqual(["a_b Shop"]);
+  expect(await names("a_b")).toEqual(["a_b Shop"]);
+  expect(await names("\\")).toEqual(["back\\slash Mart"]);
+});
+
+it("T-731: a backslash is literal in the customers query", async () => {
+  const t = await h.createTenant();
+  await seedInvoice(t, "back\\slash Ltd", null);
+  await seedInvoice(t, "plain Ltd", null);
+
+  const res = await get(t, "customers", { query: "\\" });
+  expect(res.status, res.text).toBe(200);
+  expect(res.body.map((c: { name: string }) => c.name)).toEqual(["back\\slash Ltd"]);
+});
