@@ -274,4 +274,6 @@ export interface VatWorkpaperDetail {
   engineBox14PayableTax?: number | null;
   box14Difference?: number | null;
   engineCompanyOnly?: boolean;
+  /** T-760: the caller firm's link level for this client; "view" means read-only. */
+  accessLevel?: string | null;
 }

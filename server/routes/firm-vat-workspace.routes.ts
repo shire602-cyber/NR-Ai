@@ -11,7 +11,11 @@ import { db } from "../db";
 import { eq } from "drizzle-orm";
 import { vatWorkpapers } from "@shared/schema";
 import { denyClientAccess } from "./firm/shared";
-import { assertFirmLinkAllowsWrite, isFirmClient } from "../services/firm/scope";
+import {
+  assertFirmLinkAllowsWrite,
+  firmLinkAccessLevel,
+  isFirmClient,
+} from "../services/firm/scope";
 import { authMiddleware } from "../middleware/auth";
 import { firmContextOf, requireFirmAdmin } from "../middleware/rbac";
 import { canPrepareFirmWorkpaper, canReviewFirmWorkpaper } from "../../shared/access";
@@ -394,7 +398,9 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       if (!parsed.success) return res.status(400).json({ message: "Invalid VAT workpaper id" });
       const detail = await requireWorkpaperAccess(req, res, parsed.data.id);
       if (!detail) return;
-      res.json(await withEngineBox14(detail));
+      // T-760: the caller firm's link level, so the client can show a read-only workspace.
+      const accessLevel = await firmLinkAccessLevel(firmContextOf(res), detail.workpaper.companyId);
+      res.json({ ...(await withEngineBox14(detail)), accessLevel });
     })
   );
 
@@ -471,7 +477,8 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
             firmContextOf(res),
             [detail.workpaper.companyId],
             "ledger.post",
-            tx as unknown as Parameters<typeof assertFirmLinkAllowsWrite>[3]
+            tx as unknown as Parameters<typeof assertFirmLinkAllowsWrite>[3],
+            "share"
           )
       );
       await recordAudit({
@@ -506,7 +513,16 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       const result = await postVatWorkpaperRowToLedger(
         parsedParams.data.id,
         parsedParams.data.rowId,
-        req.user!.id
+        req.user!.id,
+        // T-760: recheck inside the transaction, with the link row share-locked.
+        (tx) =>
+          assertFirmLinkAllowsWrite(
+            firmContextOf(res),
+            [detail.workpaper.companyId],
+            "ledger.post",
+            tx as unknown as Parameters<typeof assertFirmLinkAllowsWrite>[3],
+            "share"
+          )
       );
       await recordAudit({
         userId: req.user?.id,
@@ -853,7 +869,19 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
         "tax.submit"
       );
 
-      const result = await generateVatReturnFromWorkpaper(parsed.data.id, req.user!.id);
+      const result = await generateVatReturnFromWorkpaper(
+        parsed.data.id,
+        req.user!.id,
+        // T-760: recheck inside the transaction, with the link row share-locked.
+        (tx) =>
+          assertFirmLinkAllowsWrite(
+            firmContextOf(res),
+            [detail.workpaper.companyId],
+            "tax.submit",
+            tx as unknown as Parameters<typeof assertFirmLinkAllowsWrite>[3],
+            "share"
+          )
+      );
       await recordAudit({
         userId: req.user?.id,
         companyId: detail.workpaper.companyId,

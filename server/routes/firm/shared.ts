@@ -583,7 +583,9 @@ export function servicePlanFromEngagement(
 }
 
 export async function loadActiveServicePlans(
-  companyIds: string[]
+  companyIds: string[],
+  /** T-759: when given, only this firm's engagements count (another firm's plan is not shown). */
+  firmId?: string
 ): Promise<Map<string, ClientServicePlan>> {
   const planMap = new Map<string, ClientServicePlan>();
   if (companyIds.length === 0) return planMap;
@@ -599,7 +601,13 @@ export async function loadActiveServicePlans(
       servicesIncluded: engagements.servicesIncluded,
     })
     .from(engagements)
-    .where(and(inArray(engagements.companyId, companyIds), eq(engagements.status, "active")))
+    .where(
+      and(
+        inArray(engagements.companyId, companyIds),
+        eq(engagements.status, "active"),
+        firmId ? eq(engagements.firmId, firmId) : undefined
+      )
+    )
     .orderBy(desc(engagements.updatedAt), desc(engagements.createdAt))) as EngagementSummaryRow[];
 
   for (const row of rows) {
@@ -625,7 +633,14 @@ export async function upsertClientServicePlan(
   const [existing] = await exec
     .select()
     .from(engagements)
-    .where(and(eq(engagements.companyId, companyId), eq(engagements.status, "active")))
+    .where(
+      and(
+        eq(engagements.companyId, companyId),
+        // T-759: another firm linked to the same company has its own engagement.
+        eq(engagements.firmId, firmId),
+        eq(engagements.status, "active")
+      )
+    )
     .orderBy(desc(engagements.updatedAt), desc(engagements.createdAt))
     .limit(1);
 
@@ -636,11 +651,9 @@ export async function upsertClientServicePlan(
         engagementType,
         servicesIncluded: servicePayload,
         accountManagerId: existing.accountManagerId ?? userId,
-        // T-449: fill a missing firm, never overwrite one that is already set.
-        firmId: sql`COALESCE(${engagements.firmId}, ${firmId})`,
         updatedAt: new Date(),
       })
-      .where(eq(engagements.id, existing.id))
+      .where(and(eq(engagements.id, existing.id), eq(engagements.firmId, firmId)))
       .returning();
     return servicePlanFromEngagement(updated as EngagementSummaryRow);
   }
