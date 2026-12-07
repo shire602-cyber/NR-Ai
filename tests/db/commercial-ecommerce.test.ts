@@ -179,6 +179,35 @@ describe("W5-B Shopify adapter", () => {
   });
 });
 
+describe("[T-650] stale sync claim", () => {
+  async function setup(ageMinutes: number) {
+    await mockPlatform(shopify);
+    const t = await h.createTenant();
+    const c = await connectShopify(t, "shpat_valid");
+    expect(c.status, c.text).toBe(201);
+    await h.sql(
+      `UPDATE ecommerce_integrations SET sync_status = 'syncing', updated_at = now() - make_interval(mins => $2) WHERE id = $1`,
+      [c.body.id, ageMinutes]
+    );
+    return { t, id: c.body.id as string };
+  }
+
+  it("a 'syncing' row older than 15 minutes is taken over by the next sync", async () => {
+    const { t, id } = await setup(30);
+    const s = await t.as.post(`/api/integrations/ecommerce/${id}/sync`);
+    expect(s.status, s.text).toBe(200);
+    const rows = await h.sql(`SELECT sync_status FROM ecommerce_integrations WHERE id = $1`, [id]);
+    expect(rows[0].sync_status).toBe("success");
+  });
+
+  it("a fresh 'syncing' row still returns 409", async () => {
+    const { t, id } = await setup(1);
+    const s = await t.as.post(`/api/integrations/ecommerce/${id}/sync`);
+    expect(s.status).toBe(409);
+    expect(s.body.code).toBe("SYNC_IN_PROGRESS");
+  });
+});
+
 describe("W5-B Stripe payouts adapter", () => {
   it("[R19-14] verifies the key, imports charges/fees/payouts once as bank-style lines", async () => {
     await mockPlatform((url, init) => {

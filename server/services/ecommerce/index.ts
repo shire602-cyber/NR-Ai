@@ -144,6 +144,12 @@ function makeContext(
       accessToken: decryptSecret(integration.accessToken),
       apiKey: decryptSecret(integration.apiKey),
     },
+    async heartbeat() {
+      await pool.query(
+        `UPDATE ecommerce_integrations SET updated_at = now() WHERE id = $1 AND sync_status = 'syncing'`,
+        [integration.id]
+      );
+    },
     async recordTransaction(input) {
       const rows = await db
         .insert(ecommerceTransactions)
