@@ -1239,6 +1239,7 @@
   "serverErrors.MIGRATION_FILE_NOT_IN_SCOPE": "Remove this file or change the migration scope. The chosen scope does not accept it.",
   "serverErrors.MIGRATION_FILE_TOO_LARGE": "Split the file into smaller files. It has too many rows or characters.",
   "serverErrors.MIGRATION_INVALID_STATE": "Refresh the migration and check its status. This step is not available in the current status.",
+  "serverErrors.BATCH_STATE_CHANGED": "This migration changed while you were working. Reload it and try again.",
   "serverErrors.MIGRATION_BATCH_LOCKED": "Discard the approval or reverse the migration first. It can no longer be edited.",
   "serverErrors.MIGRATION_REQUIRED_FILE_MISSING": "Upload the required files and fix their column mapping. The draft cannot be created without them.",
   "serverErrors.MIGRATION_UNRESOLVED_ROWS": "Resolve or exclude every unresolved row. The migration cannot continue while rows are unresolved.",

@@ -1239,6 +1239,7 @@
   "serverErrors.MIGRATION_FILE_NOT_IN_SCOPE": "أزل هذا الملف أو غيّر نطاق الترحيل، فالنطاق المختار لا يقبله.",
   "serverErrors.MIGRATION_FILE_TOO_LARGE": "قسّم الملف إلى ملفات أصغر، فعدد صفوفه أو حروفه كبير جدًا.",
   "serverErrors.MIGRATION_INVALID_STATE": "حدّث صفحة الترحيل وتحقق من حالتها. هذه الخطوة غير متاحة في الحالة الحالية.",
+  "serverErrors.BATCH_STATE_CHANGED": "تغيّرت عملية الترحيل أثناء عملك. أعد تحميلها وحاول مرة أخرى.",
   "serverErrors.MIGRATION_BATCH_LOCKED": "ألغِ الاعتماد أو اعكس الترحيل أولًا، فلم يعد التعديل ممكنًا.",
   "serverErrors.MIGRATION_REQUIRED_FILE_MISSING": "ارفع الملفات المطلوبة وصحّح ربط أعمدتها، فلا يمكن إعداد المسودة بدونها.",
   "serverErrors.MIGRATION_UNRESOLVED_ROWS": "عالج كل صف غير محلول أو استبعده، فلا يمكن متابعة الترحيل ما دامت هناك صفوف غير محلولة.",
