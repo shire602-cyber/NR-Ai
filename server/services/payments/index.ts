@@ -47,6 +47,7 @@ import {
 } from "./types";
 import type { RecordInvoicePaymentService } from "../invoice-payment.service";
 import { toAccountingDate } from "@shared/accounting-date";
+import { invoiceHref } from "../../../shared/app-links";
 
 export * from "./types";
 export { setStripeFetch, signStripePayload, verifyStripeSignature } from "./stripe";
@@ -637,6 +638,45 @@ async function findPaymentByReference(
   return { liveId: live?.id ?? null, reversed: !live };
 }
 
+/**
+ * T-725: tell the company's staff that a gateway payment was held for review. Best-effort and
+ * called after the ledger transaction: a failure here is logged and never changes the outcome.
+ * The event key is per link and gateway reference, so a redelivered webhook does not notify twice.
+ */
+async function notifyPaymentNeedsReview(
+  link: PaymentLink,
+  adapter: PaymentProviderAdapter,
+  reference: string
+): Promise<void> {
+  try {
+    const [invoice] = await db
+      .select({ number: invoices.number })
+      .from(invoices)
+      .where(and(eq(invoices.id, link.invoiceId), eq(invoices.companyId, link.companyId)));
+    const number = invoice?.number ?? link.invoiceId;
+    const { notify } = await import("../notification-engine.service");
+    await notify({
+      companyId: link.companyId,
+      type: "payment.received",
+      entityId: link.invoiceId,
+      eventKey: `${link.id}:${reference}`,
+      title: `Online payment held for review: invoice ${number}`,
+      message:
+        `An online payment for invoice ${number} via ${adapter.label.en} was received, but the ` +
+        `payment already recorded for it had been reversed, so it was not posted again. The ` +
+        `payment link is held for review.`,
+      priority: "urgent",
+      actionUrl: invoiceHref(link.invoiceId),
+      relatedEntityType: "invoice",
+    });
+  } catch (err) {
+    log.error(
+      { linkId: link.id, reference, err: (err as Error)?.message },
+      "Could not notify the company of a gateway payment held for review"
+    );
+  }
+}
+
 async function applyPaidEvent(
   link: PaymentLink,
   event: VerifiedPaymentEvent,
@@ -748,6 +788,7 @@ async function applyPaidEvent(
       );
       // payment_links.status has no review value (no migration here): the link stays
       // 'processing', which blocks a new paid event, and the event outcome says needs_review.
+      await notifyPaymentNeedsReview(link, adapter, reference);
       return { status: "needs_review" };
     }
     result = { payment: { id: settled.id }, invoice: { status: settled.invoiceStatus } };
