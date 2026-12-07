@@ -50,6 +50,8 @@ declare global {
       companyRoleCompanyId?: string;
       /** W5-E: epoch ms of the last MFA verification on this session (null = none). */
       authMfaAt?: number | null;
+      /** users.token_version the access token was issued under (T-602). */
+      authTokenVersion?: number;
     }
   }
 }
@@ -95,6 +97,7 @@ export interface AuthSuccess {
   user: Express.User;
   sessionId: string | null;
   mfaAt?: number | null;
+  tokenVersion?: number;
 }
 
 const AUTH_RESULT = Symbol.for("muhasib.authResult");
@@ -106,9 +109,12 @@ function isFailure(r: AuthSuccess | AuthFailure): r is AuthFailure {
 
 /** The credential this request presents: httpOnly cookie first, then Bearer. */
 export function getRequestToken(req: Request): string | null {
+  return getAccessTokenFromRequest(req) || getBearerToken(req);
+}
+
+function getBearerToken(req: Request): string | null {
   const authHeader = req.headers.authorization;
-  const bearerToken = authHeader?.startsWith("Bearer ") ? authHeader.substring(7) : null;
-  return getAccessTokenFromRequest(req) || bearerToken;
+  return authHeader?.startsWith("Bearer ") ? authHeader.substring(7) || null : null;
 }
 
 async function verifyAccessCredential(token: string): Promise<AuthSuccess | AuthFailure> {
@@ -160,6 +166,7 @@ async function verifyAccessCredential(token: string): Promise<AuthSuccess | Auth
     },
     sessionId: decoded.sid ?? null,
     mfaAt: typeof decoded.mfa === "number" ? decoded.mfa : null,
+    tokenVersion: decoded.tv ?? 0,
   };
 }
 
@@ -185,15 +192,21 @@ export async function authenticateAccessToken(token: string): Promise<AuthSucces
 export async function authenticateRequest(req: Request): Promise<AuthSuccess | AuthFailure | null> {
   const cached = (req as unknown as AuthMemo)[AUTH_RESULT];
   if (cached !== undefined) return cached;
-  const token = getRequestToken(req);
   let result: AuthSuccess | AuthFailure | null = null;
-  if (token) {
+  const cookieToken = getAccessTokenFromRequest(req);
+  const bearerToken = getBearerToken(req);
+  // T-721: a cookie that fails to verify (malformed, stale) must not shadow a valid Bearer header.
+  const candidates = [cookieToken, bearerToken].filter(
+    (t, i, all): t is string => !!t && all.indexOf(t) === i
+  );
+  for (const token of candidates) {
     try {
       result = await verifyAccessCredential(token);
     } catch (error) {
       log.error({ error }, "Auth middleware error");
       result = { status: 401, code: "AUTH_FAILED", message: "Authentication failed" };
     }
+    if (!isFailure(result)) break;
   }
   (req as unknown as AuthMemo)[AUTH_RESULT] = result;
   return result;
@@ -260,6 +273,7 @@ export async function authMiddleware(
   req.user = result.user;
   req.authSessionId = result.sessionId;
   req.authMfaAt = result.mfaAt ?? null;
+  req.authTokenVersion = result.tokenVersion ?? 0;
   next();
 }
 

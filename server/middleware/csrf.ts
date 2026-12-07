@@ -5,6 +5,7 @@ import { getEnv, isProduction } from "../config/env";
 import { createLogger } from "../config/logger";
 import { authCookieBaseOptions } from "../config/cookies";
 import { errorCode, errorMessage } from "../errors";
+import { parseCookieHeader } from "../services/auth-cookies.service";
 
 const log = createLogger("csrf");
 
@@ -73,22 +74,7 @@ function normalizeCookieValue(value: unknown): string | undefined {
 }
 
 function readCookieFromHeader(req: Request, name: string): string | undefined {
-  const cookieHeader = req.headers.cookie;
-  if (!cookieHeader) return undefined;
-
-  for (const part of cookieHeader.split(";")) {
-    const [rawKey, ...rawValueParts] = part.trim().split("=");
-    if (rawKey !== name) continue;
-
-    const rawValue = rawValueParts.join("=");
-    try {
-      return normalizeCookieValue(decodeURIComponent(rawValue));
-    } catch {
-      return normalizeCookieValue(rawValue);
-    }
-  }
-
-  return undefined;
+  return normalizeCookieValue(parseCookieHeader(req.headers.cookie)[name]);
 }
 
 export function readCsrfIdentifierCookie(req: Request): string | undefined {
