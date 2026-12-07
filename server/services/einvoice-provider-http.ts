@@ -84,7 +84,11 @@ export function isBusinessRejection(httpStatus: number): boolean {
 /** Error code naming the cause of a non-business HTTP failure. */
 export function httpErrorCode(httpStatus: number): string {
   if (httpStatus === 401 || httpStatus === 403) return "PROVIDER_AUTH";
-  if (httpStatus === 404 || httpStatus === 405) return "PROVIDER_ENDPOINT";
+  // 408/429 and 5xx are the provider being slow or down: the request may have landed.
+  if (httpStatus === 408 || httpStatus === 429 || httpStatus >= 500) return "TRANSPORT_ERROR";
+  // Any other refused request (402, 404, 405, 406, 410, 413, 415, ...) was not processed. It must
+  // not use the ambiguous TRANSPORT_ERROR code, or resends are blocked as ALREADY_SUBMITTED.
+  if (httpStatus >= 400 && httpStatus < 500) return "PROVIDER_ENDPOINT";
   return "TRANSPORT_ERROR";
 }
 

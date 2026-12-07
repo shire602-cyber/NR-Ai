@@ -34,6 +34,10 @@ const retryable: Array<[string, unknown, string]> = [
   ["403", respond(403), "PROVIDER_AUTH"],
   ["404", respond(404), "PROVIDER_ENDPOINT"],
   ["405", respond(405), "PROVIDER_ENDPOINT"],
+  ["402", respond(402), "PROVIDER_ENDPOINT"],
+  ["413", respond(413), "PROVIDER_ENDPOINT"],
+  ["408", respond(408), "TRANSPORT_ERROR"],
+  ["429", respond(429), "TRANSPORT_ERROR"],
   ["503", respond(503), "TRANSPORT_ERROR"],
   ["network error", networkError, "TRANSPORT_ERROR"],
   ["timeout", timeout, "TRANSPORT_ERROR"],
@@ -64,7 +68,7 @@ describe("HTTP ASP adapter error classification (T-645)", () => {
   it("getStatus: a 422 poll still yields a transient code, not a verdict on the document", async () => {
     const r = await provider(respond(422)).getStatus("doc-1");
     expect(r.status).toBe("failed");
-    expect(r.errorCode).toBe("TRANSPORT_ERROR");
+    expect(r.errorCode).toBe("PROVIDER_ENDPOINT");
   });
 
   it("an outage during a status refresh keeps the invoice status", async () => {
