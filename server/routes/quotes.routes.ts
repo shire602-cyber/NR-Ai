@@ -237,7 +237,14 @@ export function registerQuoteRoutes(app: Express) {
       }
       const body = validated<UpdateQuoteInput>(req);
       const stored = await storage.getQuoteLinesByQuoteId(quote.id);
-      if (body.lines && stored.some((l) => Number(l.billedQuantity) > 0)) {
+      if (
+        (body.lines ||
+          (body.discountType !== undefined && body.discountType !== quote.discountType) ||
+          (body.discountValue !== undefined &&
+            Number(body.discountValue ?? 0) !== Number(quote.discountValue ?? 0)) ||
+          (body.currency !== undefined && body.currency !== quote.currency)) &&
+        stored.some((l) => Number(l.billedQuantity) > 0)
+      ) {
         throw new DomainError(
           "QUOTE_PARTLY_BILLED",
           409,

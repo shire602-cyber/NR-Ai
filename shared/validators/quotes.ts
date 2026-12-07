@@ -63,7 +63,20 @@ export const convertQuoteSchema = z
       .max(500)
       .optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    const seen = new Set<string>();
+    (v.lines ?? []).forEach((l, i) => {
+      if (seen.has(l.quoteLineId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["lines", i, "quoteLineId"],
+          message: "Each quote line can be listed once",
+        });
+      }
+      seen.add(l.quoteLineId);
+    });
+  });
 export type ConvertQuoteInput = z.output<typeof convertQuoteSchema>;
 
 export const RECURRING_FREQUENCIES = ["weekly", "monthly", "quarterly", "yearly"] as const;

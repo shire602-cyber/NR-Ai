@@ -45,11 +45,51 @@ describe("[T-624] quote progress billing discounts", () => {
 
     const invs = [s1.body.invoice, s2.body.invoice];
     expect(invs.reduce((s, i) => s + cents(i.subtotal), 0)).toBe(quoteSubtotal);
-    expect(invs.reduce((s, i) => s + cents(i.total), 0)).toBe(quoteTotal);
-    // Each invoice's VAT is 5% of its own net (within a fils), and the stages sum to the quote's.
+    // Per-line rounding per document: VAT (and so the total) is within 1 fil per stage.
+    const sumOf = (f: (i: (typeof invs)[number]) => number) => invs.reduce((s, i) => s + f(i), 0);
+    expect(Math.abs(sumOf((i) => cents(i.total)) - quoteTotal)).toBeLessThanOrEqual(invs.length);
+    expect(Math.abs(sumOf((i) => cents(i.vatAmount)) - quoteVat)).toBeLessThanOrEqual(invs.length);
     for (const i of invs) {
       expect(Math.abs(cents(i.vatAmount) - cents(i.subtotal) * 0.05)).toBeLessThan(1);
     }
-    expect(invs.reduce((s, i) => s + cents(i.vatAmount), 0)).toBe(quoteVat);
+  });
+
+  it("rejects a convert request that names the same quote line twice", async () => {
+    const t = await h.createTenant();
+    const q = await t.as.post(`/api/companies/${t.company.id}/quotes`, {
+      customerName: "Dup Co",
+      date: dubaiToday(),
+      lines: [{ description: "Build", quantity: 3, unitPrice: 10, vatRate: 5 }],
+    });
+    expect(q.status, q.text).toBe(201);
+    const id = q.body.lines[0].id;
+    const r = await t.as.post(`/api/quotes/${q.body.id}/convert-to-invoice`, {
+      lines: [
+        { quoteLineId: id, quantity: 3 },
+        { quoteLineId: id, quantity: 3 },
+      ],
+    });
+    expect(r.status, r.text).toBe(400);
+  });
+
+  it("blocks changing the discount of a partly billed quote", async () => {
+    const t = await h.createTenant();
+    const q = await t.as.post(`/api/companies/${t.company.id}/quotes`, {
+      customerName: "Part Co",
+      date: dubaiToday(),
+      lines: [{ description: "Build", quantity: 4, unitPrice: 10, vatRate: 5 }],
+    });
+    expect(q.status, q.text).toBe(201);
+    const s1 = await t.as.post(`/api/quotes/${q.body.id}/convert-to-invoice`, {
+      lines: [{ quoteLineId: q.body.lines[0].id, quantity: 1 }],
+    });
+    expect(s1.status, s1.text).toBe(200);
+    const sent = await t.as.patch(`/api/quotes/${q.body.id}/status`, { status: "sent" });
+    expect(sent.status, sent.text).toBe(200);
+    const put = await t.as.put(`/api/quotes/${q.body.id}`, {
+      discountType: "amount",
+      discountValue: 5,
+    });
+    expect(put.status, put.text).toBe(409);
   });
 });

@@ -2,6 +2,10 @@
 // discounts over the stages so that every stage keeps its share of the discount
 // and the stages add up to the quote exactly (integer fils, the final stage
 // absorbs the rounding remainder). Pure: no DB access.
+//
+// Known drift, by design: with fractional quantities each invoice rounds its own
+// qty x price (and VAT per line), so gross and VAT can differ by 1 fil per stage
+// from the quote. We do not true these up; discounts are the part kept exact.
 
 import Decimal from "decimal.js";
 import { fromFils } from "../../shared/money";
@@ -85,7 +89,16 @@ export function quoteStageDiscounts(
   const docDisc = full.documentDiscountFils;
   const cumDoc = (base: number, complete: boolean) =>
     complete ? docDisc : proRateFils(docDisc, base, fullBase);
-  const documentDiscountFils = cumDoc(after.base, allAfter) - cumDoc(before.base, allBefore);
+  // The stage's own after-line base (billed lines only); never discount more than it.
+  const stageBase = lines.reduce((sum, l, i) => {
+    if (l.billQty <= 0) return sum;
+    const gross = halfUp(new Decimal(l.billQty).times(l.unitPriceFils));
+    return sum + gross - Math.min(after.lineDisc[i] - before.lineDisc[i], gross);
+  }, 0);
+  const documentDiscountFils = Math.max(
+    0,
+    Math.min(cumDoc(after.base, allAfter) - cumDoc(before.base, allBefore), stageBase)
+  );
 
   const outLines = lines.map((l, i) => {
     const wholeLineOnce = l.billedBefore <= EPS && l.billQty >= l.quantity - EPS;

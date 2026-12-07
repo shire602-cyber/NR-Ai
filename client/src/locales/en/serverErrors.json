@@ -1085,6 +1085,7 @@
   "serverErrors.issue.currency_must_be_a_3_letter_iso_4217_code": "Use a 3-letter currency code, such as AED.",
   "serverErrors.issue.discounttype_and_discountvalue_must_be_given_together": "Enter both the discount type and the discount value.",
   "serverErrors.issue.each_invoice_can_be_listed_once": "Each invoice can be listed only once.",
+  "serverErrors.issue.each_quote_line_can_be_listed_once": "Each quote line can be listed only once.",
   "serverErrors.issue.emirates_id_birth_year_is_invalid": "The birth year in the Emirates ID is not valid.",
   "serverErrors.issue.emirates_id_check_digit_is_invalid": "The Emirates ID check digit is not valid.",
   "serverErrors.issue.emirates_id_must_be_784_yyyy_nnnnnnn_c": "The Emirates ID must look like 784-YYYY-NNNNNNN-C.",
