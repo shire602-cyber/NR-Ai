@@ -382,19 +382,23 @@ function statementQuery(req: Request): ReconciliationStatementBody {
 
 /**
  * T-661: bank line lists are filtered, counted and paged in SQL (never all lines in Node).
- * Without `limit` a list returns the newest BANK_LINES_MAX_PAGE lines (the response is still a
- * bare array); `X-Total-Count` carries the full filtered count, `limit` (1..500) and `offset`
- * page it. Read-only: no reconciliation state is touched here.
+ * Without `limit` a list returns every matching line (the client sizes its stats and matching on
+ * the full array); with `limit` (clamped to 1..BANK_LINES_MAX_PAGE) and `offset` it pages. The
+ * cap applies only to paged requests. The response is a bare array; `X-Total-Count` always
+ * carries the full filtered count. Read-only: no reconciliation state is touched here.
  */
 export const BANK_LINES_MAX_PAGE = 500;
+const MATCH_STATUSES = new Set(["matched", "suggested", "unmatched"]);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function pageParams(req: Request): { limit: number; offset: number } {
+function pageParams(req: Request): { limit: number | null; offset: number } {
   const int = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v) ? Number(v) : null);
-  const limit = Math.min(
-    Math.max(int(req.query.limit) ?? BANK_LINES_MAX_PAGE, 1),
-    BANK_LINES_MAX_PAGE
-  );
-  return { limit, offset: int(req.query.offset) ?? 0 };
+  const rawLimit = int(req.query.limit);
+  const limit = rawLimit === null ? null : Math.min(Math.max(rawLimit, 1), BANK_LINES_MAX_PAGE);
+  const offset = int(req.query.offset) ?? 0;
+  if (!Number.isSafeInteger(offset) || offset > 2_147_483_647)
+    throw new DomainError("INVALID_QUERY", 400, { field: "offset" }, "offset is out of range");
+  return { limit, offset };
 }
 
 function queryText(v: unknown): string | null {
@@ -414,9 +418,25 @@ async function pagedBankLines(
     ...extra,
   ];
   const bankAccountId = queryText(req.query.bankAccountId);
-  if (bankAccountId) where.push(eq(bankTransactions.bankStatementAccountId, bankAccountId));
+  if (bankAccountId) {
+    if (!UUID_RE.test(bankAccountId)) {
+      res.setHeader("X-Total-Count", "0");
+      res.json([]);
+      return;
+    }
+    where.push(eq(bankTransactions.bankStatementAccountId, bankAccountId));
+  }
   const status = queryText(req.query.matchStatus);
-  if (status) where.push(eq(bankTransactions.matchStatus, status));
+  if (status) {
+    if (!MATCH_STATUSES.has(status))
+      throw new DomainError(
+        "INVALID_QUERY",
+        400,
+        { field: "matchStatus" },
+        "matchStatus must be one of matched, suggested, unmatched"
+      );
+    where.push(eq(bankTransactions.matchStatus, status));
+  }
   const from = queryText(req.query.from);
   const to = queryText(req.query.to);
   const fromIso = from ? zDate.safeParse(from) : null;
@@ -436,13 +456,14 @@ async function pagedBankLines(
   }
   const cond = and(...where);
   const [rows, [{ total }]] = await Promise.all([
-    db
-      .select()
-      .from(bankTransactions)
-      .where(cond)
-      .orderBy(desc(bankTransactions.transactionDate), desc(bankTransactions.id))
-      .limit(limit)
-      .offset(offset),
+    (() => {
+      const q = db
+        .select()
+        .from(bankTransactions)
+        .where(cond)
+        .orderBy(desc(bankTransactions.transactionDate), desc(bankTransactions.id));
+      return limit === null ? q : q.limit(limit).offset(offset);
+    })(),
     db
       .select({ total: sql<number>`count(*)::int` })
       .from(bankTransactions)
@@ -1158,7 +1179,11 @@ export function registerBankStatementRoutes(app: Express) {
         isNull(bankTransactions.excludedAt),
       ];
       if (bankAccountId && typeof bankAccountId === "string")
-        where.push(eq(bankTransactions.bankStatementAccountId, bankAccountId));
+        where.push(
+          UUID_RE.test(bankAccountId)
+            ? eq(bankTransactions.bankStatementAccountId, bankAccountId)
+            : sql`false` // not a bank account id: an empty report, never a 22P02 500
+        );
       if (fromIso?.success)
         where.push(sql`${bankTransactions.transactionDate}::date >= ${fromIso.data}::date`);
       if (toIso?.success)

@@ -158,8 +158,46 @@ describe("T-661 bank lines in SQL", () => {
          FROM generate_series(1, 600) g`,
       [t.company.id, a.id, a.gl]
     );
-    const capped = await t.as.get(`${base(t)}/transactions`);
+    // No params: every line (the client computes its figures from the full array).
+    const full = await t.as.get(`${base(t)}/transactions`);
+    expect(full.body).toHaveLength(607);
+    expect(full.headers.get("x-total-count")).toBe("607");
+    // An explicit oversized limit is clamped to the page cap.
+    const capped = await t.as.get(`${base(t)}/transactions?limit=100000`);
     expect(capped.body).toHaveLength(500);
     expect(capped.headers.get("x-total-count")).toBe("607");
+  });
+
+  it("an old unreconciled line behind 500 newer reconciled lines is still returned", async () => {
+    const t = await h.createTenant({ name: "T661d" });
+    const a = await bank(t, "1020", "A");
+    await line(t, a, "2020-01-01", "OLD OPEN", "5.00");
+    await h.sql(
+      `INSERT INTO bank_transactions (company_id, bank_statement_account_id, bank_account_id,
+         transaction_date, description, amount, match_status, is_reconciled)
+       SELECT $1, $2, $3, '2026-01-01'::timestamp + (g || ' minutes')::interval, 'rec' || g, 1,
+              'matched', true
+         FROM generate_series(1, 520) g`,
+      [t.company.id, a.id, a.gl]
+    );
+    const unrec = await t.as.get(`${base(t)}/unreconciled`);
+    expect((unrec.body as Line[]).map((l) => l.description)).toEqual(["OLD OPEN"]);
+    expect(unrec.headers.get("x-total-count")).toBe("1");
+  });
+
+  it("rejects bad query values without a 500", async () => {
+    const t = await h.createTenant({ name: "T661e" });
+    for (const path of ["transactions", "unreconciled"]) {
+      const bad = await t.as.get(`${base(t)}/${path}?bankAccountId=not-a-uuid`);
+      expect(bad.status, bad.text).toBe(200);
+      expect(bad.body).toEqual([]);
+      const st = await t.as.get(`${base(t)}/${path}?matchStatus=bogus`);
+      expect(st.status).toBe(400);
+      const off = await t.as.get(`${base(t)}/${path}?limit=5&offset=99999999999999999999`);
+      expect(off.status).toBe(400);
+    }
+    const rep = await t.as.get(`${base(t)}/report?bankAccountId=not-a-uuid`);
+    expect(rep.status, rep.text).toBe(200);
+    expect(rep.body.summary.totalTransactions).toBe(0);
   });
 });
