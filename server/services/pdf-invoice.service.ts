@@ -556,6 +556,7 @@ async function generateNraInvoicePDF(invoice: Invoice, lines: InvoiceLine[]): Pr
 
       if (
         isDraftStatus(invoice.status) ||
+        isVoidedStatus(invoice.status) ||
         isArabic(invoice.customerName) ||
         lines.some((line) => isArabic(line.description))
       ) {
@@ -575,6 +576,7 @@ async function generateNraInvoicePDF(invoice: Invoice, lines: InvoiceLine[]): Pr
       drawNraTotalBox(doc, invoice);
 
       if (isDraftStatus(invoice.status)) stampDraftWatermark(doc);
+      else if (isVoidedStatus(invoice.status)) stampDraftWatermark(doc, "void");
       doc.end();
     } catch (err) {
       reject(err);
@@ -690,9 +692,7 @@ function drawNraBillToBox(doc: PdfDoc, invoice: Invoice) {
 
 function drawNraLineItemsTable(doc: PdfDoc, lines: InvoiceLine[]) {
   const x = 36;
-  const y = 345;
   const w = 523;
-  const h = 398;
   const headerH = 20;
   const widths = [46, 150, 190, 74, 63];
   const headers = ["Quantity", "Item Code", "Description", "Price Each", "Amount"];
@@ -704,34 +704,51 @@ function drawNraLineItemsTable(doc: PdfDoc, lines: InvoiceLine[]) {
     [x]
   );
 
-  doc.lineWidth(1).strokeColor(BORDER).rect(x, y, w, h).stroke();
-  doc.rect(x, y, w, headerH).fillAndStroke(HEADER_FILL, BORDER);
-
-  for (let i = 1; i < colX.length - 1; i += 1) {
+  // The first page shares the sheet with the letterhead; continuation pages start near the top
+  // and stop above the total box, so every line is printed and the total lands on the last page.
+  const frame = (y: number, h: number) => {
+    doc.lineWidth(1).strokeColor(BORDER).rect(x, y, w, h).stroke();
+    doc.rect(x, y, w, headerH).fillAndStroke(HEADER_FILL, BORDER);
+    for (let i = 1; i < colX.length - 1; i += 1) {
+      doc
+        .moveTo(colX[i], y)
+        .lineTo(colX[i], y + h)
+        .stroke();
+    }
     doc
-      .moveTo(colX[i], y)
-      .lineTo(colX[i], y + h)
+      .moveTo(x, y + headerH)
+      .lineTo(x + w, y + headerH)
       .stroke();
-  }
-  doc
-    .moveTo(x, y + headerH)
-    .lineTo(x + w, y + headerH)
-    .stroke();
-
-  doc.font("Helvetica").fontSize(10).fillColor("#000000");
-  headers.forEach((header, index) => {
-    doc.text(header, colX[index] + 2, y + 5, {
-      width: widths[index] - 4,
-      align: "center",
+    doc.font("Helvetica").fontSize(10).fillColor("#000000");
+    headers.forEach((header, index) => {
+      doc.text(header, colX[index] + 2, y + 5, {
+        width: widths[index] - 4,
+        align: "center",
+      });
     });
-  });
+    doc.font("Times-Roman").fontSize(10).fillColor("#111111");
+  };
 
+  let y = 345;
+  let h = 398;
+  frame(y, h);
   let rowY = y + headerH + 5;
-  doc.font("Times-Roman").fontSize(10).fillColor("#111111");
   for (const line of lines) {
-    if (rowY > y + h - 18) break;
     const parsed = splitLineDescription(line.description);
     const amount = Number(line.quantity || 0) * Number(line.unitPrice || 0);
+    const rowH = Math.max(
+      17,
+      nraTextHeight(doc, parsed.itemCode, widths[1] - 6),
+      nraTextHeight(doc, parsed.description, widths[2] - 6)
+    );
+
+    if (rowY + rowH > y + h - 4 && rowY > y + headerH + 5) {
+      doc.addPage();
+      y = 40;
+      h = 700;
+      frame(y, h);
+      rowY = y + headerH + 5;
+    }
 
     doc.text(formatNraQuantity(line.quantity), colX[0] + 3, rowY, {
       width: widths[0] - 6,
@@ -748,11 +765,7 @@ function drawNraLineItemsTable(doc: PdfDoc, lines: InvoiceLine[]) {
       align: "right",
     });
 
-    rowY += Math.max(
-      17,
-      nraTextHeight(doc, parsed.itemCode, widths[1] - 6),
-      nraTextHeight(doc, parsed.description, widths[2] - 6)
-    );
+    rowY += rowH;
   }
 }
 
