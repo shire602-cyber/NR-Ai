@@ -26,11 +26,8 @@ import {
 import { baseCurrencyOf } from "../../ledger/currency";
 import { computeVat201 } from "../../tax/vat-engine";
 import { journalLineText } from "./journal-text";
-import {
-  computeCtLiability,
-  CT_STANDARD_RATE,
-  CT_ZERO_RATE_BAND,
-} from "../../../shared/ct-workpaper";
+import { ctLedgerPreview } from "../corporate-tax/ledger-preview";
+import { createLogger } from "../../config/logger";
 import {
   bilingualDate,
   amountHeader,
@@ -45,6 +42,8 @@ import {
   type RenderRow,
   type RenderedReport,
 } from "./model";
+
+const log = createLogger("report-render-statements");
 
 /** VAT 201 boxes are filed in AED whatever the functional currency. */
 const VAT_AMOUNT_HEADER: Bilingual = { en: "Amount (AED)", ar: "المبلغ (درهم)" };
@@ -1037,12 +1036,28 @@ export async function computeExecutiveSummary(
 ): Promise<ExecutiveSummary> {
   const settings = await loadCompany(companyId);
   const fyStart = fiscalYearStart(p.to, settings.fiscalYearStartMonth);
-  const [pl, ytd, cash, ar, ap] = await Promise.all([
+  const [pl, cash, ar, ap, ctEstimate] = await Promise.all([
     profitAndLoss({ companyId, from: p.from, to: p.to }),
-    profitAndLoss({ companyId, from: fyStart, to: p.to }),
     cashAccounts(companyId, p.to),
     agedReceivables({ companyId, asOf: p.to }),
     agedPayables({ companyId, asOf: p.to }),
+    // T-738: the same figure as the CT screen and the saved return (prior losses, interest carried
+    // forward, SBR cap, QFZP profile), on profit before tax. Only an AED company has an estimate;
+    // a failure leaves the line out rather than failing the pack (as VAT below).
+    baseCurrencyOf(settings).toUpperCase() === "AED"
+      ? ctLedgerPreview(companyId, fyStart, p.to)
+          .then((preview) => preview.liability.taxPayable)
+          .catch((err: unknown) => {
+            log.warn(
+              {
+                companyId,
+                error: err instanceof Error ? err.message : String(err),
+              },
+              "executive summary CT estimate unavailable"
+            );
+            return null;
+          })
+      : Promise.resolve(null),
   ]);
   let vatPayable: number | null = null;
   let vatComplete = false;
@@ -1056,13 +1071,6 @@ export async function computeExecutiveSummary(
   } catch {
     vatPayable = null;
   }
-  const ct = computeCtLiability({
-    totalRevenue: Math.max(0, ytd.totalIncome),
-    // A3 (H3): estimate on profit before tax, so a posted CT provision is not deducted.
-    totalExpenses: Math.max(0, ytd.totalExpenses - (ytd.incomeTaxExpense ?? 0)),
-    exemptionThreshold: CT_ZERO_RATE_BAND,
-    taxRate: CT_STANDARD_RATE,
-  });
   const overdue = (r: AgingReport) => round2(r.totals.total - r.totals.current);
   return {
     from: p.from,
@@ -1077,7 +1085,7 @@ export async function computeExecutiveSummary(
     vatPayable,
     vatComplete,
     // The AED 375,000 band does not apply to base-currency profit of a non-AED company.
-    corporateTaxEstimate: baseCurrencyOf(settings).toUpperCase() === "AED" ? ct.taxPayable : null,
+    corporateTaxEstimate: ctEstimate,
     corporateTaxBasis: { from: fyStart, to: p.to },
     topOverdue: ar.documents
       .filter((d) => d.daysPastDue > 0 && d.open > 0)

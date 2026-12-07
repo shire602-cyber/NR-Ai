@@ -16,7 +16,9 @@ import {
   ctLineTreatmentTotals,
   loadAccounts,
   type CtLineTreatmentTotal,
+  type Queryable,
 } from "../../reporting";
+import { isIncomeTaxAccount } from "../../reporting/classify";
 
 /**
  * T-406: corporate tax is computed in AED, but the books are read in the company's functional
@@ -551,23 +553,39 @@ export interface CtBooksSnapshot {
 export async function readCtBooks(
   companyId: string,
   from: string,
-  to: string
+  to: string,
+  opts: {
+    /** A request-scoped read cache (memoQueryable): identical reads the caller already ran are shared. */
+    q?: Queryable;
+    /** The caller already loaded the base currency: check it instead of reading it again. */
+    baseCurrency?: string;
+  } = {}
 ): Promise<CtBooksSnapshot> {
-  await assertCtFunctionalCurrencyAed(companyId);
+  const q = opts.q ?? pool;
+  if (opts.baseCurrency === undefined) {
+    await assertCtFunctionalCurrencyAed(companyId);
+  } else if (!isCtFunctionalCurrencyAed(opts.baseCurrency)) {
+    throw new DomainError(
+      "CT_FUNCTIONAL_CURRENCY_NOT_AED",
+      409,
+      { baseCurrency: opts.baseCurrency },
+      "Corporate tax is only supported for companies whose base currency is AED."
+    );
+  }
   const [accounts, totals, taggedRows, lineTreatments] = await Promise.all([
-    loadAccounts(companyId),
-    accountTotals(companyId, { from, to }),
-    pool.query(`SELECT id, tax_tag FROM accounts WHERE company_id = $1 AND tax_tag IS NOT NULL`, [
+    loadAccounts(companyId, q),
+    accountTotals(companyId, { from, to }, q),
+    q.query(`SELECT id, tax_tag FROM accounts WHERE company_id = $1 AND tax_tag IS NOT NULL`, [
       companyId,
     ]),
-    ctLineTreatmentTotals(companyId, { from, to }),
+    ctLineTreatmentTotals(companyId, { from, to }, q),
   ]);
   // A line's own CT treatment overrides its account's tax tag for that line.
   const treatedFils = new Map<string, number>();
   for (const t of lineTreatments)
     treatedFils.set(t.accountId, (treatedFils.get(t.accountId) ?? 0) + t.amountFils);
   const tagOf = new Map<string, CtAccountTaxTag>(
-    taggedRows.rows.map((r: { id: string; tax_tag: CtAccountTaxTag }) => [r.id, r.tax_tag])
+    taggedRows.rows.map((r) => [r.id as string, r.tax_tag as CtAccountTaxTag])
   );
   const tags: CtBooksSnapshot["tags"] = {
     interestExpense: 0,
@@ -591,7 +609,10 @@ export async function readCtBooks(
     const fils = account.type === "income" ? t.credit - t.debit : t.debit - t.credit;
     const amount = aed(fils);
     if (amount === 0) continue;
-    if (tag === "corporate_tax_expense") {
+    // T-738: profit before tax. An account is the provision when tagged corporate_tax_expense or
+    // when it is the P&L income-tax account (5200/5210 or an income-tax sub-type): one per-account
+    // union, shared by the preview, dashboard, statement pack and a return pulled from books.
+    if (tag === "corporate_tax_expense" || isIncomeTaxAccount(account)) {
       tags.corporateTaxExpenseExcluded += amount;
       continue;
     }

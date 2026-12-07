@@ -205,6 +205,23 @@ function withDeadline(r: CorporateTaxReturn) {
   };
 }
 
+/** T-738: API-only SBR note, chosen by the engine's own ineligibility reason (the screen has its own copy). */
+const SBR_NOTES = {
+  eligible:
+    "Revenue is at or below AED 3,000,000, so Small Business Relief may be elected (Ministerial Decision 73 of 2023). Electing treats taxable income as nil, but forfeits the use of tax losses for the period. Eligibility also requires revenue to have stayed below the cap in every prior period — confirm your history before electing.",
+  revenue_cap:
+    "Revenue exceeds AED 3,000,000, so Small Business Relief is not available for this period.",
+  prior_period_cap:
+    "Revenue exceeded AED 3,000,000 in an earlier tax period, so Small Business Relief is not available for this period (Ministerial Decision 73 of 2023).",
+  sunset:
+    "Small Business Relief is only available for tax periods ending on or before 31 December 2026 (Ministerial Decision 73 of 2023).",
+  qfzp: "A Qualifying Free Zone Person cannot elect Small Business Relief (Ministerial Decision 73 of 2023).",
+} as const;
+
+function sbrNote(reason: keyof typeof SBR_NOTES | undefined): string {
+  return SBR_NOTES[reason ?? "eligible"];
+}
+
 export function registerCorporateTaxRoutes(app: Express) {
   // =====================================
   // CORPORATE TAX RETURNS (UAE 9% CT)
@@ -679,7 +696,7 @@ export function registerCorporateTaxRoutes(app: Express) {
         ctLedgerPreview(companyId, range.from!, range.to, query.data.deductions ?? 0),
         countPeriodEntries(companyId, range.from!, range.to),
       ]);
-      const { totalRevenue, totalExpenses, ledgerAdjustments, liability, withinSunset } = preview;
+      const { totalRevenue, totalExpenses, ledgerAdjustments, liability } = preview;
       const totalDeductions = liability.totalDeductions;
       const sbrEligible = preview.sbrEligible;
       const sbrElected = String(req.query.sbrElected ?? "").toLowerCase() === "true";
@@ -699,7 +716,8 @@ export function registerCorporateTaxRoutes(app: Express) {
         totalDeductions,
         totalAddBacks: liability.totalAddBacks,
         ledgerAdjustments,
-        taxableIncome: liability.taxableIncome,
+        // A saved return under SBR carries nil taxable income, so the preview does too.
+        taxableIncome: sbrApplied ? 0 : liability.taxableIncome,
         exemptionThreshold: liability.exemptionThreshold,
         taxableAmount: sbrApplied ? 0 : liability.taxableAmount,
         taxRate: sbrApplied ? 0 : liability.taxRate,
@@ -713,11 +731,7 @@ export function registerCorporateTaxRoutes(app: Express) {
           lastPeriodEnd: CT_SMALL_BUSINESS_RELIEF_LAST_PERIOD_END,
           taxPayableWithRelief: 0,
           taxPayableWithoutRelief: liability.taxPayable,
-          note: !withinSunset
-            ? "Small Business Relief is only available for tax periods ending on or before 31 December 2026 (Ministerial Decision 73 of 2023)."
-            : sbrEligible
-              ? "Revenue is at or below AED 3,000,000, so Small Business Relief may be elected (Ministerial Decision 73 of 2023). Electing treats taxable income as nil, but forfeits the use of tax losses for the period. Eligibility also requires revenue to have stayed below the cap in every prior period — confirm your history before electing."
-              : "Revenue exceeds AED 3,000,000, so Small Business Relief is not available for this period.",
+          note: sbrNote(liability.smallBusinessRelief.ineligibleReason),
         },
         journalEntriesProcessed: entries,
       });
