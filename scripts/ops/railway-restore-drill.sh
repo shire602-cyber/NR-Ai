@@ -16,10 +16,12 @@
 #   DRILL_EVIDENCE_FILE   also write the evidence block to this file.
 #   DRILL_KEEP_DUMP=1     keep the dump (it holds customer data; default is to delete it on exit).
 #   DRILL_BOOT_APP=1      boot the app (default `node dist/index.js`, override with DRILL_APP_CMD) against the
-#                         scratch copy and require /health/ready to answer 200. Background jobs are
-#                         disabled and mail/payment/AI provider variables are unset for that process so a
-#                         copy of production data cannot email or charge anyone. The app's own required
-#                         settings (SESSION_SECRET, JWT_SECRET, ...) must already be in the environment.
+#                         scratch copy and require /health/ready to answer 200. The app runs under
+#                         `env -i` with an allow-list only (PATH, HOME, NODE_ENV, DATABASE_URL=scratch,
+#                         PORT, SESSION_SECRET, JWT_SECRET, TOKEN_ENCRYPTION_KEY[_PREVIOUS] when set,
+#                         BACKGROUND_JOBS_ENABLED=false, DOTENV_CONFIG_PATH=/dev/null), so no mail,
+#                         payment, AI or webhook variable of this shell reaches it. SESSION_SECRET and
+#                         JWT_SECRET must therefore be in the environment of this script.
 #                         DRILL_APP_PORT (default 5099) sets its port.
 #
 # Manual steps the script cannot do (record them in the drill log): one login and one balance sheet on
@@ -31,6 +33,37 @@ fail() { echo "railway-restore-drill: $*" >&2; exit 1; }
 : "${SOURCE_DATABASE_URL:?set SOURCE_DATABASE_URL (read-only role URL, Railway public proxy host)}"
 : "${SCRATCH_DATABASE_URL:?set SCRATCH_DATABASE_URL (empty Postgres 16 database, not the source)}"
 export PGCONNECT_TIMEOUT="${PGCONNECT_TIMEOUT:-15}"
+
+# Everything the SOURCE server or client says goes to a local file, never to the log (the repo's Actions
+# logs can be public): errors can carry the host, port, role or database. On failure only the first line is
+# printed, with those values scrubbed.
+WORK=$(mktemp -d)
+ERRF="$WORK/source.stderr"
+: > "$ERRF"
+APP_PID=""
+SRC_UI="${SOURCE_DATABASE_URL#*://}"
+SRC_USERINFO="${SRC_UI%@*}"
+SRC_USER="${SRC_USERINFO%%:*}"
+SRC_PASS="${SRC_USERINFO#*:}"
+SRC_HOSTPORT="${SRC_UI##*@}"; SRC_HOSTPORT="${SRC_HOSTPORT%%/*}"
+SRC_HOST="${SRC_HOSTPORT%%:*}"
+scrub() {
+  local s="$1"
+  [ -z "$SRC_PASS" ] || s="${s//"$SRC_PASS"/<password>}"
+  [ -z "$SRC_HOSTPORT" ] || s="${s//"$SRC_HOSTPORT"/<host>}"
+  [ -z "$SRC_HOST" ] || s="${s//"$SRC_HOST"/<host>}"
+  [ -z "$SRC_USER" ] || s="${s//"$SRC_USER"/<role>}"
+  printf '%s' "$s"
+}
+cleanup() {
+  local code=$?
+  if [ -n "$APP_PID" ]; then kill "$APP_PID" >/dev/null 2>&1 || true; fi
+  if [ "$code" -ne 0 ] && [ -s "$ERRF" ]; then
+    echo "railway-restore-drill: failed (exit $code); first source-side message, scrubbed: $(scrub "$(head -n 1 "$ERRF")")" >&2
+  fi
+  if [ "${DRILL_KEEP_DUMP:-0}" = "1" ]; then echo "railway-restore-drill: dump kept in $WORK (customer data: delete it when done)"; else rm -rf "$WORK"; fi
+}
+trap cleanup EXIT
 
 if [ -n "${PG_BIN:-}" ]; then PATH="$PG_BIN:$PATH"; fi
 for tool in pg_dump pg_restore psql sha256sum; do
@@ -53,7 +86,7 @@ DST_TARGET=$(url_target "$SCRATCH_DATABASE_URL")
 [ "$SRC_TARGET" != "$DST_TARGET" ] || fail "SCRATCH_DATABASE_URL points at the same host and database as SOURCE_DATABASE_URL; refusing"
 case "$DST_TARGET" in */) fail "SCRATCH_DATABASE_URL has no database name" ;; esac
 
-src() { psql "$SOURCE_DATABASE_URL" -X -Atq -v ON_ERROR_STOP=1 -c "$1"; }
+src() { psql "$SOURCE_DATABASE_URL" -X -Atq -v ON_ERROR_STOP=1 -c "$1" 2>>"$ERRF"; }
 dst() { psql "$SCRATCH_DATABASE_URL" -X -Atq -v ON_ERROR_STOP=1 -c "$1"; }
 
 # Server and client versions: pg_dump must be at least the source major, and the scratch server must be
@@ -71,13 +104,6 @@ SRC_VERSION=$(src "SHOW server_version")
 USER_TABLES=$(dst "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')")
 [ "$USER_TABLES" = "0" ] || fail "scratch database is not empty ($USER_TABLES tables); create a fresh one"
 
-WORK=$(mktemp -d)
-APP_PID=""
-cleanup() {
-  if [ -n "$APP_PID" ]; then kill "$APP_PID" >/dev/null 2>&1 || true; fi
-  if [ "${DRILL_KEEP_DUMP:-0}" = "1" ]; then echo "railway-restore-drill: dump kept in $WORK (customer data: delete it when done)"; else rm -rf "$WORK"; fi
-}
-trap cleanup EXIT
 DUMP="$WORK/source.dump"
 
 # Key tables of the checklist. A table missing on an older database reports "absent", not an error.
@@ -92,7 +118,7 @@ snapshot_counts() { local fn="$1" t; for t in $TABLES; do echo "$t=$(count_of "$
 BEFORE=$(snapshot_counts src)
 
 START=$(date +%s)
-pg_dump -Fc --no-owner --no-privileges -f "$DUMP" "$SOURCE_DATABASE_URL"
+pg_dump -Fc --no-owner --no-privileges -f "$DUMP" "$SOURCE_DATABASE_URL" 2>>"$ERRF" || fail "pg_dump failed (the source-side message is kept out of the log)"
 DUMP_SECS=$(( $(date +%s) - START ))
 [ -s "$DUMP" ] || fail "dump is empty"
 DUMP_BYTES=$(wc -c < "$DUMP" | tr -d ' ')
@@ -156,12 +182,17 @@ if [ "${DRILL_BOOT_APP:-0}" = "1" ]; then
   APP_CMD="${DRILL_APP_CMD:-node dist/index.js}"
   if [ -z "${DRILL_APP_CMD:-}" ] && [ ! -f dist/index.js ]; then fail "DRILL_BOOT_APP=1 but dist/index.js does not exist (run npm run build, or set DRILL_APP_CMD)"; fi
   command -v curl >/dev/null || fail "curl is required for DRILL_BOOT_APP=1"
-  (
-    unset RESEND_API_KEY SMTP_HOST SMTP_USER SMTP_PASS STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET \
-      OPENAI_API_KEY WHATSAPP_ACCESS_TOKEN
-    export DATABASE_URL="$SCRATCH_DATABASE_URL" PORT="$PORT_USED" BACKGROUND_JOBS_ENABLED=false
-    exec $APP_CMD >"$WORK/app.log" 2>&1
-  ) &
+  # The app starts under `env -i` with an explicit allow-list, so no other variable of this shell (mail,
+  # payment, AI, e-invoice or webhook credentials, SOURCE_DATABASE_URL) reaches it. dotenv is pointed at
+  # /dev/null so a .env file cannot add them back. The real jobs switch is BACKGROUND_JOBS_ENABLED=false.
+  APP_ENV=(PATH="$PATH" HOME="${HOME:-/tmp}" NODE_ENV="${NODE_ENV:-production}"
+    DATABASE_URL="$SCRATCH_DATABASE_URL" PORT="$PORT_USED" BACKGROUND_JOBS_ENABLED=false
+    DOTENV_CONFIG_PATH=/dev/null)
+  for v in SESSION_SECRET JWT_SECRET TOKEN_ENCRYPTION_KEY TOKEN_ENCRYPTION_KEY_PREVIOUS; do
+    if [ -n "${!v:-}" ]; then APP_ENV+=("$v=${!v}"); fi
+  done
+  # shellcheck disable=SC2086
+  env -i "${APP_ENV[@]}" $APP_CMD >"$WORK/app.log" 2>&1 &
   APP_PID=$!
   BOOT="FAILED (no 200 from /health/ready within 90s)"
   for _ in $(seq 1 90); do

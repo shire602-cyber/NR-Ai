@@ -19,6 +19,12 @@ concurrency:
   group: nightly-db-backup
   cancel-in-progress: false
 
+# An explicit shell gives `bash -eo pipefail`; the default `bash -e` would let a failing pipe look green
+# (and close the failure issue).
+defaults:
+  run:
+    shell: bash
+
 jobs:
   backup:
     name: Encrypted dump to the UAE bucket
@@ -46,7 +52,14 @@ jobs:
             [ -n "${!name}" ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then echo "Missing repository secrets:$missing" >&2; exit 1; fi
-          echo "::add-mask::$BACKUP_DATABASE_URL"
+          # The repository is public, so its logs are too: mask every part of the URL on its own (a
+          # registered secret is masked whole, but libpq errors print the host, port and role separately).
+          ui="${BACKUP_DATABASE_URL#*://}"
+          userinfo="${ui%@*}"
+          hostport="${ui##*@}"; hostport="${hostport%%/*}"
+          for part in "${userinfo%%:*}" "${userinfo#*:}" "${hostport%%:*}" "${hostport#*:}" "$hostport" "${ui%%\?*}"; do
+            [ -z "$part" ] || echo "::add-mask::$part"
+          done
 
       - name: Install PostgreSQL 16 client (PGDG) and age
         run: |
@@ -62,7 +75,12 @@ jobs:
           aws --version
 
       - name: Dump, encrypt, upload, prune
+        # Under the job's 45 minutes, so a hang fails this step and still runs the failure issue step.
+        timeout-minutes: 40
         env:
+          # Needed for S3-compatible (non-AWS) endpoints, which reject the CLI's default checksum headers.
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
           SOURCE_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
           BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
           BACKUP_S3_ENDPOINT: ${{ secrets.BACKUP_S3_ENDPOINT }}

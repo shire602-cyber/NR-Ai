@@ -109,6 +109,11 @@ one: for example a throwaway second Postgres service in the same Railway project
 and region (delete it afterwards), or a local PG16. Customer data is restored
 into it, so keep it inside the UAE-resident footprint and delete it, and the dump
 (the script removes it on exit unless `DRILL_KEEP_DUMP=1`), when the drill is done.
+**The machine that runs the drill holds plaintext customer data** (the dump and
+the scratch copy): it needs an encrypted disk, a UAE footprint and a person who
+deletes the dump and the scratch database afterwards. The script keeps the source
+server's own error messages in a local file and prints only a scrubbed first
+line, because Actions and terminal logs can be shared.
 
 **3. Run.** From a machine with the PostgreSQL 16 client tools (`pg_dump`,
 `pg_restore`, `psql`; a PG16 `pg_dump` is needed for a PG16 server):
@@ -132,8 +137,15 @@ count and last id, and prints an evidence block with counts and totals only.
 Set `DRILL_BOOT_APP=1` (after `npm run build`, with the app's own required
 settings such as `SESSION_SECRET` and `JWT_SECRET` in the environment) to boot
 `node dist/index.js` on the copy and require `/health/ready` to answer 200; that
-process runs with background jobs off and the mail, payment and AI provider
-variables unset so a copy of production data cannot email or charge anyone.
+process is started under `env -i` with an allow-list only (`PATH`, `HOME`,
+`NODE_ENV`, `DATABASE_URL` set to the scratch URL, `PORT`, `SESSION_SECRET`,
+`JWT_SECRET`, `TOKEN_ENCRYPTION_KEY` and `TOKEN_ENCRYPTION_KEY_PREVIOUS` when
+set, `BACKGROUND_JOBS_ENABLED=false`, `DOTENV_CONFIG_PATH=/dev/null`). Nothing
+else from your shell (mail, payment, AI, webhook or e-invoice credentials, the
+source URL) reaches it and a `.env` file is not read. That is the whole guarantee:
+it is a restricted environment, not a sandbox, so use throwaway secrets for
+`SESSION_SECRET` and `JWT_SECRET`, and do not add provider variables to the
+drill shell.
 
 **4. Manual, on the booted copy.** One login, and one balance sheet for a sample
 company that ties to the live figure. Record both in the drill log.
@@ -171,7 +183,7 @@ names only here, never paste values into issues, chat or commits):
 | Secret   | `BACKUP_S3_ENDPOINT`          | S3 endpoint URL of the UAE-region provider                                                 |
 | Secret   | `BACKUP_S3_BUCKET`            | bucket name (UAE region)                                                                   |
 | Secret   | `BACKUP_S3_REGION`            | the provider's region id for that bucket                                                   |
-| Secret   | `BACKUP_S3_ACCESS_KEY_ID`     | key id of an identity limited to this bucket (put, get, list, delete under `muhasib/db/`) |
+| Secret   | `BACKUP_S3_ACCESS_KEY_ID`     | key id of an identity limited to this bucket (put, get, list under `muhasib/db/`; delete is optional, see Retention) |
 | Secret   | `BACKUP_S3_SECRET_ACCESS_KEY` | its secret                                                                                 |
 | Variable | `BACKUP_ENABLED`              | `true` turns the schedule on; unset, the scheduled run is skipped                          |
 
@@ -186,7 +198,10 @@ bucket.
 **Retention.** Set a bucket lifecycle rule that expires objects under
 `muhasib/db/` after 30 days: it is the primary control. The script's own prune
 (30 days, `BACKUP_RETENTION_DAYS`) is the backstop. Record the rule in the drill
-log.
+log. Also turn on **bucket versioning or object lock**, or give the workflow's
+access key no delete right: a leaked key must not be able to wipe the backups. If
+the key cannot delete, the script's own prune is skipped with a `::warning::`
+(expected, the run still succeeds) and the lifecycle rule is the retention.
 
 **Restore from the bucket** (on a machine with `age`, the PG16 client and the
 identity file):

@@ -29,6 +29,11 @@ concurrency:
   group: backup-rehearsal-${{ github.ref }}
   cancel-in-progress: true
 
+# An explicit shell gives `bash -eo pipefail`; the default `bash -e` would let a failing pipe look green.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   rehearse:
     name: Dump, restore, encrypted dump, vault bundle

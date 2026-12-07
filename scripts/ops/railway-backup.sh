@@ -59,11 +59,36 @@ TS=$(date -u +%Y%m%dT%H%M%SZ)
 KEY="$BACKUP_PREFIX/$TS.dump.age"
 SUM_KEY="$KEY.sha256"
 WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT
 OUT="$WORK/$TS.dump.age"
+# The source server's messages go to a local file, never the log (Actions logs can be public): they can
+# carry the host, port, role or database. On failure only the first line is printed, scrubbed.
+ERRF="$WORK/source.stderr"
+: > "$ERRF"
+SRC_UI="${SOURCE_DATABASE_URL#*://}"
+SRC_USERINFO="${SRC_UI%@*}"
+SRC_USER="${SRC_USERINFO%%:*}"
+SRC_PASS="${SRC_USERINFO#*:}"
+SRC_HOSTPORT="${SRC_UI##*@}"; SRC_HOSTPORT="${SRC_HOSTPORT%%/*}"
+SRC_HOST="${SRC_HOSTPORT%%:*}"
+scrub() {
+  local s="$1"
+  [ -z "$SRC_PASS" ] || s="${s//"$SRC_PASS"/<password>}"
+  [ -z "$SRC_HOSTPORT" ] || s="${s//"$SRC_HOSTPORT"/<host>}"
+  [ -z "$SRC_HOST" ] || s="${s//"$SRC_HOST"/<host>}"
+  [ -z "$SRC_USER" ] || s="${s//"$SRC_USER"/<role>}"
+  printf '%s' "$s"
+}
+on_exit() {
+  local code=$?
+  if [ "$code" -ne 0 ] && [ -s "$ERRF" ]; then
+    echo "railway-backup: failed (exit $code); first source-side message, scrubbed: $(scrub "$(head -n 1 "$ERRF")")" >&2
+  fi
+  rm -rf "$WORK"
+}
+trap on_exit EXIT
 
 START=$(date +%s)
-pg_dump -Fc --no-owner --no-privileges "$SOURCE_DATABASE_URL" | age -r "$BACKUP_AGE_RECIPIENT" -o "$OUT.tmp"
+pg_dump -Fc --no-owner --no-privileges "$SOURCE_DATABASE_URL" 2>>"$ERRF" | age -r "$BACKUP_AGE_RECIPIENT" -o "$OUT.tmp" || fail "pg_dump or age failed (the source-side message is kept out of the log)"
 mv "$OUT.tmp" "$OUT"
 [ -s "$OUT" ] || fail "encrypted dump is empty"
 BYTES=$(wc -c < "$OUT" | tr -d ' ')
@@ -83,13 +108,20 @@ else
   [ "$REMOTE_BYTES" = "$BYTES" ] || fail "uploaded object size $REMOTE_BYTES differs from local $BYTES"
   DEST="s3://$BACKUP_S3_BUCKET/$KEY"
   CUTOFF=$(date -u -d "$BACKUP_RETENTION_DAYS days ago" +%Y-%m-%dT%H:%M:%SZ)
-  OLD=$(aws s3api list-objects-v2 --endpoint-url "$BACKUP_S3_ENDPOINT" --bucket "$BACKUP_S3_BUCKET" --prefix "$BACKUP_PREFIX/" \
-    --query "Contents[?LastModified<='$CUTOFF'].Key" --output text 2>/dev/null || true)
-  for old in $OLD; do
-    case "$old" in
-      "$BACKUP_PREFIX"/*.dump.age|"$BACKUP_PREFIX"/*.dump.age.sha256) aws s3 rm --only-show-errors --endpoint-url "$BACKUP_S3_ENDPOINT" "s3://$BACKUP_S3_BUCKET/$old" ;;
-    esac
-  done
+  # The backup above already succeeded: a failed prune (list or delete, e.g. a key without delete rights)
+  # is a warning, never a failure. The bucket lifecycle rule is the primary retention.
+  if OLD=$(aws s3api list-objects-v2 --endpoint-url "$BACKUP_S3_ENDPOINT" --bucket "$BACKUP_S3_BUCKET" --prefix "$BACKUP_PREFIX/" \
+    --query "Contents[?LastModified<='$CUTOFF'].Key" --output text 2>/dev/null); then
+    for old in $OLD; do
+      case "$old" in
+        "$BACKUP_PREFIX"/*.dump.age|"$BACKUP_PREFIX"/*.dump.age.sha256)
+          aws s3 rm --only-show-errors --endpoint-url "$BACKUP_S3_ENDPOINT" "s3://$BACKUP_S3_BUCKET/$old" >/dev/null 2>&1 \
+            || echo "::warning::railway-backup: could not delete an old backup object (key without delete rights?); rely on the bucket lifecycle rule" ;;
+      esac
+    done
+  else
+    echo "::warning::railway-backup: could not list old backups to prune; rely on the bucket lifecycle rule"
+  fi
 fi
 
 echo "railway-backup: ok ts=$TS seconds=$(( $(date +%s) - START )) bytes=$BYTES sha256=$SHA dest=$DEST retention_days=$BACKUP_RETENTION_DAYS"
