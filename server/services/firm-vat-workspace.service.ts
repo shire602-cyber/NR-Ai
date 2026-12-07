@@ -922,7 +922,15 @@ export async function updateVatWorkpaperRow(
  * recalculate the workpaper totals. Used by the grid's Delete action so a wrong
  * row can be removed outright, not just excluded.
  */
-export async function deleteVatWorkpaperRow(workpaperId: string, rowId: string) {
+export async function deleteVatWorkpaperRow(
+  workpaperId: string,
+  rowId: string,
+  /**
+   * T-703: called inside the transaction, on the row this call loaded, before a posted row's
+   * journal is reversed (the firm route checks the link's ledger.post level here).
+   */
+  authorizePostedRow?: (tx: LedgerTx) => Promise<void>
+) {
   return withEditableWorkpaper(
     workpaperId,
     async (tx, workpaper) => {
@@ -932,6 +940,7 @@ export async function deleteVatWorkpaperRow(workpaperId: string, rowId: string) 
         .where(and(eq(vatWorkpaperRows.id, rowId), eq(vatWorkpaperRows.workpaperId, workpaperId)))
         .limit(1);
       if (!existing) throw new NotFoundError("VAT workpaper row");
+      if (existing.journalEntryId && authorizePostedRow) await authorizePostedRow(tx);
 
       // C1 (RM5): a posted manual row lives on as its invoice or bill; that document is corrected
       // through its own flow (void / credit note), so the row is kept while the document is live.
