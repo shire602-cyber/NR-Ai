@@ -539,7 +539,13 @@ export default function TaxReturnArchive() {
                                     size="icon"
                                     variant="ghost"
                                     onClick={() =>
-                                      openArchiveFile({ fileUrl: ret.fileUrl!, fileName: ret.fileName || "tax-return.pdf" }, false)
+                                      openArchiveFile(
+                                        {
+                                          fileUrl: ret.fileUrl!,
+                                          fileName: ret.fileName || "tax-return.pdf",
+                                        },
+                                        false
+                                      )
                                     }
                                     aria-label={t["compliance.taxArchiveViewFile"]}
                                     data-testid={`button-view-${ret.id}`}
@@ -550,7 +556,13 @@ export default function TaxReturnArchive() {
                                     size="icon"
                                     variant="ghost"
                                     onClick={() =>
-                                      openArchiveFile({ fileUrl: ret.fileUrl!, fileName: ret.fileName || "tax-return.pdf" }, true)
+                                      openArchiveFile(
+                                        {
+                                          fileUrl: ret.fileUrl!,
+                                          fileName: ret.fileName || "tax-return.pdf",
+                                        },
+                                        true
+                                      )
                                     }
                                     aria-label={t["compliance.taxArchiveDownloadFile"]}
                                     data-testid={`button-download-${ret.id}`}
