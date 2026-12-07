@@ -1243,13 +1243,16 @@ export async function recordReferralConversion(
     credits += res.rowCount;
   }
 
-  await pq(
+  // T-604: only the call that actually moves the referral to `rewarded` may bump the counters;
+  // a concurrent or replayed delivery matches no row and must not double-count.
+  const flipped = await pq(
     `UPDATE referrals SET status = 'rewarded', qualified_at = COALESCE(qualified_at, now()),
             rewarded_at = now(), referee_reward_status = 'credited', referrer_reward_status = 'credited',
             referee_id = COALESCE(referee_id, $2)
-      WHERE id = $1`,
+      WHERE id = $1 AND status <> 'rewarded'`,
     [referral.id, owner[0]?.user_id ?? null]
   );
+  if (flipped.rowCount === 0) return { referralId: referral.id, credits };
   // An `unverified` row was never counted in total_referrals; count it now so successful <= total.
   await pq(
     `UPDATE referral_codes SET successful_referrals = successful_referrals + 1,
