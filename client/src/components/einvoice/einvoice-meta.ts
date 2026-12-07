@@ -133,6 +133,8 @@ export interface EInvoiceStatusView {
     environmentVerification?: EInvoiceEnvironmentVerification | null;
   };
   issues: EInvoiceIssue[];
+  /** T-717: the official placeholder address the buyer is sent with (no TRN, no endpoint). */
+  buyerEndpointDefaulted?: "export" | "domestic" | null;
   rejection: {
     environment?: "sandbox" | "production" | null;
     creditNoteRequired?: boolean;

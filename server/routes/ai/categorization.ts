@@ -17,6 +17,7 @@ import { getClassifierConfig } from "../../services/training-data.service";
 import { resolveModel } from "../../services/ai/model-router";
 import { storage } from "../../storage";
 import { AiHandlerContext, ProviderCallTracker, log, sendAiError } from "./shared";
+import { labelBatchItems, mapBatchReplies } from "./batch-categorize-map";
 
 const AI_UNAVAILABLE_REASON =
   "AI categorization is unavailable right now (provider error or not configured); choose an account manually.";
@@ -389,12 +390,12 @@ export function handlePostAiBatchCategorize({ getAI }: Pick<AiHandlerContext, "g
         .map((c) => `${JSON.stringify(String(c.description ?? ""))} -> ${c.suggestedCategory}`)
         .join("\n");
 
-      const transactionList = remaining
-        .map(
-          (row, i) =>
-            `${i + 1}. ${row.t.description} - Amount: ${row.t.amount} ${row.t.currency || "AED"}`
+      // Items are labelled 0-based so the reply "index" matches the position in `remaining`.
+      const transactionList = labelBatchItems(
+        remaining.map(
+          (row) => `${row.t.description} - Amount: ${row.t.amount} ${row.t.currency || "AED"}`
         )
-        .join("\n");
+      );
 
       // Build the merged response, starting with the internal-classifier hits.
       const allClassifications: Array<Record<string, unknown> & { index: number }> = [];
@@ -473,13 +474,13 @@ ${DATA_BLOCK_INSTRUCTION}`,
 
           const aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
 
-          for (const classification of aiResponse.classifications || []) {
-            // OpenAI's index is into `remaining` (1-based label 1 → array index 0).
-            const remainingIdx =
-              typeof classification.index === "number" ? classification.index : -1;
-            const row =
-              remainingIdx >= 0 && remainingIdx < remaining.length ? remaining[remainingIdx] : null;
-            if (!row) continue;
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- JSON from the model
+          const replies: any[] = Array.isArray(aiResponse.classifications)
+            ? aiResponse.classifications
+            : [];
+          // The prompt labels items 0-based, so the reply index is the position in `remaining`;
+          // out-of-range and duplicate indexes are ignored.
+          for (const { classification, item: row } of mapBatchReplies(replies, remaining)) {
             const t = row.t;
             allClassifications.push({
               ...classification,

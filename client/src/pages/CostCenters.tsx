@@ -53,6 +53,7 @@ import {
   costCenterPeriodLabel,
   filterCostCenters,
 } from "@/lib/cost-center-view";
+import { costCenterReportRequest } from "@/lib/cost-center-report-url";
 import { exportToExcel, prepareCostCenterProfitabilityForExport } from "@/lib/export";
 import type { CostCenter, CostCenterFormData } from "@/components/CostCenterFormDialog";
 import { useOnDemandDialog } from "@/components/team/useOnDemandDialog";
@@ -159,10 +160,17 @@ export default function CostCenters() {
     enabled: !!companyId && periodValid,
   });
 
+  // The selected centre's card covers the same period as the table beside it.
+  const reportRequest = costCenterReportRequest(
+    companyId,
+    selectedCostCenterId,
+    period,
+    periodValid
+  );
   const reportQuery = useQuery<CostCenterReport>({
-    queryKey: [`/api/companies/${companyId}/cost-centers/${selectedCostCenterId}/report`],
+    queryKey: reportRequest.queryKey,
     queryFn: costCenterLoader<CostCenterReport>(),
-    enabled: !!companyId && !!selectedCostCenterId,
+    enabled: !!companyId && !!selectedCostCenterId && periodValid,
   });
 
   // `data` stays undefined until a request has succeeded: counts, totals and empty states are

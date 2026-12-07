@@ -6,17 +6,13 @@
  * estimate: nothing here is a return and nothing is transmitted to EmaraTax.
  */
 import {
-  CT_SMALL_BUSINESS_RELIEF_REVENUE_CAP,
-  CT_STANDARD_RATE,
-  CT_ZERO_RATE_BAND,
-  computeCtComputation,
   sbrAvailableForPeriodEnd,
   type CtBridgeAdjustment,
   type CtComputationResult,
 } from "../../../shared/ct-workpaper";
 import { profitAndLoss } from "../../reporting";
-import { ledgerAdjustmentsFromBooks } from "./engine";
-import { readCtBooks } from "./repository";
+import { computeCtWithPriorFacts, ledgerAdjustmentsFromBooks } from "./engine";
+import { getCtProfile, getPriorCtFacts, readCtBooks } from "./repository";
 
 export interface CtLedgerPreview {
   totalRevenue: number;
@@ -34,9 +30,11 @@ export async function ctLedgerPreview(
   to: string,
   deductions = 0
 ): Promise<CtLedgerPreview> {
-  const [pl, books] = await Promise.all([
+  const [pl, books, prior, profile] = await Promise.all([
     profitAndLoss({ companyId, from, to }),
     readCtBooks(companyId, from, to),
+    getPriorCtFacts(companyId, from),
+    getCtProfile(companyId),
   ]);
   const totalRevenue = Math.max(0, pl.totalIncome);
   const totalExpenses = Math.max(
@@ -47,18 +45,17 @@ export async function ctLedgerPreview(
   // accounts (entertainment 50%, fines, donations, exempt dividends: Arts. 22, 23, 28, 33)
   // and the net interest of the interest-tagged accounts (Art. 30).
   const ledgerAdjustments = ledgerAdjustmentsFromBooks(books);
-  const netInterest =
-    Math.round((books.tags.interestExpense - books.tags.interestIncome) * 100) / 100;
-  const liability = computeCtComputation({
-    totalRevenue,
-    totalExpenses,
+  // T-601: the same computation as the saved return (prior losses, interest carried forward,
+  // the prior-period SBR cap and the QFZP profile), so preview and return never differ.
+  const liability = computeCtWithPriorFacts({
+    totals: { totalRevenue, totalExpenses },
     totalDeductions: deductions,
     adjustments: ledgerAdjustments,
-    interest:
-      netInterest !== 0 ? { netInterestExpense: netInterest, depreciationAmortisation: 0 } : null,
+    ledgerTags: books.tags,
+    elections: { smallBusinessReliefElected: false },
+    prior,
+    profile,
     taxPeriodEnd: to,
-    exemptionThreshold: CT_ZERO_RATE_BAND,
-    taxRate: CT_STANDARD_RATE,
   });
   const withinSunset = sbrAvailableForPeriodEnd(to);
   return {
@@ -67,6 +64,7 @@ export async function ctLedgerPreview(
     ledgerAdjustments,
     liability,
     withinSunset,
-    sbrEligible: totalRevenue <= CT_SMALL_BUSINESS_RELIEF_REVENUE_CAP && withinSunset,
+    // Revenue cap, prior-period cap, sunset and QFZP exclusion all come from the computation.
+    sbrEligible: liability.smallBusinessRelief.ineligibleReason === undefined,
   };
 }

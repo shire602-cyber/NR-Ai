@@ -27,6 +27,8 @@ import { ctFilingDeadline } from "./deadlines";
 import {
   getCtProfile,
   getPriorCtFacts,
+  type CtProfile,
+  type PriorCtFacts,
   assertCtFunctionalCurrencyAed,
   readCtBooks,
   relatedPartyRegisterTotal,
@@ -253,6 +255,76 @@ export function deferredTaxNote(
   return { items, net: r2(items.reduce((s, i) => s + i.deferredTax, 0)), rate };
 }
 
+export interface CtComputeFacts {
+  totals: { totalRevenue: number; totalExpenses: number };
+  totalDeductions: number;
+  /** Ledger plus manual bridge adjustments, already merged. */
+  adjustments: CtBridgeAdjustment[];
+  ledgerTags?: CtLedgerTags;
+  elections: CtElections;
+  prior: PriorCtFacts;
+  profile: CtProfile;
+  taxPeriodEnd: string;
+}
+
+/**
+ * The one CT computation shared by the saved return (`computeReturnState`) and the ledger
+ * preview (`ctLedgerPreview`): net interest, QFZP classification, prior-period loss, interest
+ * and Small Business Relief cap facts all go through here (T-601).
+ */
+export function computeCtWithPriorFacts(f: CtComputeFacts): CtComputationResult {
+  const { totals, totalDeductions, ledgerTags, elections, prior, profile } = f;
+  const periodEnd = f.taxPeriodEnd;
+  const adjustmentsAll = f.adjustments;
+  const netInterest =
+    elections.netInterestExpenseOverride ??
+    (ledgerTags ? r2(ledgerTags.interestExpense - ledgerTags.interestIncome) : 0);
+
+  let qfzp = null;
+  if (profile.isQfzp) {
+    const qualifying =
+      elections.qfzpQualifyingRevenue ??
+      (ledgerTags?.hasQfzpTags ? ledgerTags.qfzpQualifyingIncome : 0);
+    const nonQualifying =
+      elections.qfzpNonQualifyingRevenue ??
+      // Untagged revenue is treated as non-qualifying until classified.
+      r2(Math.max(0, totals.totalRevenue - qualifying));
+    qfzp = {
+      elected: true,
+      qualifyingRevenue: qualifying,
+      nonQualifyingRevenue: nonQualifying,
+      nonQualifyingTaxableIncome: elections.qfzpNonQualifyingTaxableIncome,
+    };
+  }
+
+  try {
+    return computeCtComputation({
+      totalRevenue: totals.totalRevenue,
+      totalExpenses: totals.totalExpenses,
+      totalDeductions,
+      adjustments: adjustmentsAll,
+      lossBroughtForward: prior.lossBroughtForward,
+      smallBusinessReliefElected: elections.smallBusinessReliefElected,
+      priorPeriodsExceededRevenueCap: prior.priorPeriodsExceededRevenueCap,
+      taxPeriodEnd: periodEnd,
+      interest:
+        netInterest !== 0 || prior.interestCarriedForward > 0
+          ? {
+              netInterestExpense: netInterest,
+              depreciationAmortisation: elections.depreciationAmortisation ?? 0,
+              carriedForwardIn: prior.interestCarriedForward,
+            }
+          : null,
+      qfzp,
+      exemptionThreshold: CT_ZERO_RATE_BAND,
+      taxRate: CT_STANDARD_RATE,
+    });
+  } catch (err) {
+    if (err instanceof CtInputError) throw new DomainError(err.code, 400, undefined, err.message);
+    throw err;
+  }
+}
+
 /**
  * Recompute a return from its stored state plus overrides. Manual
  * adjustments, elections and losses are preserved unless overridden; ledger
@@ -312,54 +384,16 @@ export async function computeReturnState(
     getCtProfile(ctReturn.companyId),
   ]);
 
-  const netInterest =
-    elections.netInterestExpenseOverride ??
-    (ledgerTags ? r2(ledgerTags.interestExpense - ledgerTags.interestIncome) : 0);
-
-  let qfzp = null;
-  if (profile.isQfzp) {
-    const qualifying =
-      elections.qfzpQualifyingRevenue ??
-      (ledgerTags?.hasQfzpTags ? ledgerTags.qfzpQualifyingIncome : 0);
-    const nonQualifying =
-      elections.qfzpNonQualifyingRevenue ??
-      // Untagged revenue is treated as non-qualifying until classified.
-      r2(Math.max(0, totals.totalRevenue - qualifying));
-    qfzp = {
-      elected: true,
-      qualifyingRevenue: qualifying,
-      nonQualifyingRevenue: nonQualifying,
-      nonQualifyingTaxableIncome: elections.qfzpNonQualifyingTaxableIncome,
-    };
-  }
-
-  let computation: CtComputationResult;
-  try {
-    computation = computeCtComputation({
-      totalRevenue: totals.totalRevenue,
-      totalExpenses: totals.totalExpenses,
-      totalDeductions,
-      adjustments: [...ledgerAdjustments, ...adjustments],
-      lossBroughtForward: prior.lossBroughtForward,
-      smallBusinessReliefElected: elections.smallBusinessReliefElected,
-      priorPeriodsExceededRevenueCap: prior.priorPeriodsExceededRevenueCap,
-      taxPeriodEnd: periodEnd,
-      interest:
-        netInterest !== 0 || prior.interestCarriedForward > 0
-          ? {
-              netInterestExpense: netInterest,
-              depreciationAmortisation: elections.depreciationAmortisation ?? 0,
-              carriedForwardIn: prior.interestCarriedForward,
-            }
-          : null,
-      qfzp,
-      exemptionThreshold: CT_ZERO_RATE_BAND,
-      taxRate: CT_STANDARD_RATE,
-    });
-  } catch (err) {
-    if (err instanceof CtInputError) throw new DomainError(err.code, 400, undefined, err.message);
-    throw err;
-  }
+  const computation = computeCtWithPriorFacts({
+    totals,
+    totalDeductions,
+    adjustments: [...ledgerAdjustments, ...adjustments],
+    ledgerTags,
+    elections,
+    prior,
+    profile,
+    taxPeriodEnd: periodEnd,
+  });
 
   const registerTotal = await relatedPartyRegisterTotal(
     ctReturn.companyId,
