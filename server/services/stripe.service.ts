@@ -217,6 +217,29 @@ async function reserveCheckout(
   return expiresAt;
 }
 
+/**
+ * Puts the reservation back to its previous value, only if it is still the one this call set (a
+ * newer reservation is never cleared). Best effort: the original error is what the caller sees.
+ */
+async function releaseCheckoutReservation(
+  companyId: string,
+  reservedExpiry: number,
+  previous: Date | null
+): Promise<void> {
+  try {
+    await pq(
+      `UPDATE companies SET stripe_first_checkout_expires_at = $3
+        WHERE id = $1 AND stripe_first_checkout_expires_at = $2`,
+      [companyId, new Date(reservedExpiry * 1000), previous]
+    );
+  } catch (releaseErr) {
+    log.warn(
+      { companyId, err: errorMessage(releaseErr) },
+      "Could not release checkout reservation after a failed session create"
+    );
+  }
+}
+
 export async function createCheckoutSession(
   companyId: string,
   planId: string,
@@ -266,44 +289,54 @@ export async function createCheckoutSession(
     legacySessionCutoff
   );
   if (checkoutExpiry === null) return successUrl;
-  const quantity = perSeat() ? await billableSeats(companyId) : 1;
-  // Referee reward: a percent-off coupon applied to the first paid invoice.
-  const coupon = firstSubscription ? await refereeCouponFor(companyId) : null;
-  const vatTaxRate = process.env.STRIPE_TAX_RATE_VAT;
+  const previousReservation = company.stripeFirstCheckoutExpiresAt ?? null;
+  try {
+    const quantity = perSeat() ? await billableSeats(companyId) : 1;
+    // Referee reward: a percent-off coupon applied to the first paid invoice.
+    const coupon = firstSubscription ? await refereeCouponFor(companyId) : null;
+    const vatTaxRate = process.env.STRIPE_TAX_RATE_VAT;
 
-  const trialEnd =
-    firstSubscription && subscription.trialEndsAt
-      ? Math.floor(subscription.trialEndsAt.getTime() / 1000)
-      : 0;
-  const hasRemainingTrial = trialEnd >= Math.ceil(Date.now() / 1000) + CHECKOUT_MIN_TRIAL_SECONDS;
+    const trialEnd =
+      firstSubscription && subscription.trialEndsAt
+        ? Math.floor(subscription.trialEndsAt.getTime() / 1000)
+        : 0;
+    const hasRemainingTrial = trialEnd >= Math.ceil(Date.now() / 1000) + CHECKOUT_MIN_TRIAL_SECONDS;
 
-  const session = await stripeClient.checkout.sessions.create(
-    {
-      customer: customerId,
-      mode: "subscription",
-      line_items: [
-        { price: priceId, quantity, ...(vatTaxRate ? { tax_rates: [vatTaxRate] } : {}) },
-      ],
-      success_url: successUrl,
-      cancel_url: cancelUrl,
-      metadata: {
-        companyId,
-        planId,
-        billingCycle,
-        firstCheckoutExpiry: String(checkoutExpiry),
+    const session = await stripeClient.checkout.sessions.create(
+      {
+        customer: customerId,
+        mode: "subscription",
+        line_items: [
+          { price: priceId, quantity, ...(vatTaxRate ? { tax_rates: [vatTaxRate] } : {}) },
+        ],
+        success_url: successUrl,
+        cancel_url: cancelUrl,
+        metadata: {
+          companyId,
+          planId,
+          billingCycle,
+          firstCheckoutExpiry: String(checkoutExpiry),
+        },
+        expires_at: checkoutExpiry,
+        ...(coupon ? { discounts: [{ coupon }] } : {}),
+        ...(process.env.STRIPE_AUTOMATIC_TAX === "true"
+          ? { automatic_tax: { enabled: true } }
+          : {}),
+        subscription_data: {
+          metadata: { companyId, planId, billingCycle },
+          ...(hasRemainingTrial ? { trial_end: trialEnd } : {}),
+        },
       },
-      expires_at: checkoutExpiry,
-      ...(coupon ? { discounts: [{ coupon }] } : {}),
-      ...(process.env.STRIPE_AUTOMATIC_TAX === "true" ? { automatic_tax: { enabled: true } } : {}),
-      subscription_data: {
-        metadata: { companyId, planId, billingCycle },
-        ...(hasRemainingTrial ? { trial_end: trialEnd } : {}),
-      },
-    },
-    { idempotencyKey: `checkout-session:${companyId}:${checkoutExpiry}` }
-  );
+      { idempotencyKey: `checkout-session:${companyId}:${checkoutExpiry}` }
+    );
 
-  return session.url;
+    return session.url;
+  } catch (err) {
+    // The reservation was committed before Stripe was called; give it back so the company is not
+    // locked out for the whole reservation window. Compare-and-set: only clear what we set.
+    await releaseCheckoutReservation(companyId, checkoutExpiry, previousReservation);
+    throw err;
+  }
 }
 
 /**
