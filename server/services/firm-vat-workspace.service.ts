@@ -287,6 +287,9 @@ export function mapVatWorkpaperRowToBox(input: {
   }
 }
 
+/** T-695: marks the Box 10 row that carries the recoverable share of a pulled import. */
+export const IMPORT_RECOVERY_REASON = "Recoverable share of import VAT";
+
 export function calculateVatWorkpaperTotals(
   rows: Array<
     Pick<
@@ -298,15 +301,18 @@ export function calculateVatWorkpaperTotals(
       | "vatAmount"
       | "adjustmentAmount"
       | "status"
-    >
+    > & { vatOverrideReason?: string | null }
   >
 ): Vat201Totals {
   // All arithmetic is in integer fils; AED numbers are produced only at the output (T-086).
   const fils: Record<string, number> = Object.fromEntries(ALL_TOTAL_KEYS.map((key) => [key, 0]));
 
+  let hasMarkedImportRecovery = false;
   for (const row of rows) {
     if (row.status !== "approved") continue;
     const category = row.rowCategory as VatWorkpaperCategory;
+    if (category === "reverse_charge_input" && row.vatOverrideReason === IMPORT_RECOVERY_REASON)
+      hasMarkedImportRecovery = true;
     const taxableFils = toWorkpaperFils(row.taxableAmount);
     const vatFils = toWorkpaperFils(row.vatAmount);
     const adjustmentFils = toWorkpaperFils(row.adjustmentAmount);
@@ -361,7 +367,22 @@ export function calculateVatWorkpaperTotals(
   // Mirror the import VAT into recoverable so it nets to nil for fully-taxable
   // importers. (There is no manual import-recovery row category, so this cannot
   // double-count an existing entry.)
-  const importVatRecoverableFils = (fils.box6ImportsVat ?? 0) + (fils.box7ImportsAdjVat ?? 0);
+  // T-695: the engine puts only the recoverable share of an import in Box 10. Pulled import rows
+  // now carry that share as a marked Box 10 row (IMPORT_RECOVERY_REASON), so the mirror is off.
+  // Without a marked row (legacy / manual import rows) the mirror covers only the part of the
+  // import VAT not already matched by a Box 10 row beyond the Box 3 reverse-charge output, so a
+  // preparer who also enters a Box 10 row is not counted twice.
+  const importVatFils = (fils.box6ImportsVat ?? 0) + (fils.box7ImportsAdjVat ?? 0);
+  const box10Fils = fils.box10ReverseChargeVat ?? 0;
+  const importVatRecoverableFils = hasMarkedImportRecovery
+    ? 0
+    : Math.max(
+        0,
+        Math.min(
+          importVatFils,
+          importVatFils - Math.max(0, box10Fils - (fils.box3ReverseChargeVat ?? 0))
+        )
+      );
   fils.box13RecoverableTax = fils.box11TotalVat + fils.box11TotalAdj + importVatRecoverableFils;
   // T-086: this is the workpaper's own reconciliation sum (approved workpaper rows only),
   // NOT the VAT 201 return figure. The return's Box 14 comes from computeVat201; the workpaper
@@ -1491,7 +1512,7 @@ export function mapBooksToVatWorkpaperRows(input: {
  * Contribution from the VAT engine -> workpaper row inputs (R07-03: the firm workspace reads the
  * same engine as the VAT 201, never its own classification).
  */
-function rowsFromContribution(c: {
+export function rowsFromContribution(c: {
   sourceType: string;
   sourceId: string;
   reference: string | null;
@@ -1553,6 +1574,15 @@ function rowsFromContribution(c: {
       taxableAmount: f("box6ImportsAmount"),
       vatAmount: f("box6ImportsVat"),
       vatOverrideReason: "Customs import VAT",
+    });
+    // The engine's Box 10 share of the import (recoverable part only); written even when nil so
+    // the workpaper totals do not mirror 100% of the import VAT as recoverable.
+    out.push({
+      ...base,
+      rowCategory: "reverse_charge_input",
+      taxableAmount: f("box10ReverseChargeAmount"),
+      vatAmount: f("box10ReverseChargeVat"),
+      vatOverrideReason: IMPORT_RECOVERY_REASON,
     });
   } else {
     if (f("box3ReverseChargeAmount") || f("box3ReverseChargeVat"))
