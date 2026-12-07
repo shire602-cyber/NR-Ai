@@ -27,6 +27,7 @@ import {
   calculateVatReturn,
   upsertCalculatedPeriod,
   loadReturnLifecycle,
+  lifecycleKey,
   isReturnFinalised,
   listPeriodsForCompany,
   addAdjustment,
@@ -202,11 +203,12 @@ export function registerVATAutopilotRoutes(app: Express) {
       const row = result.rows[0];
       const lifecycle = (await loadReturnLifecycle([companyId]))
         .get(companyId)
-        ?.get(new Date(row.period_end).toISOString().slice(0, 10));
+        ?.get(lifecycleKey(row.period_start, row.period_end));
       if (lifecycle && isReturnFinalised(lifecycle)) {
-        row.output_vat = lifecycle.outputVat;
-        row.input_vat = lifecycle.inputVat;
-        row.net_vat_payable = lifecycle.netVatPayable;
+        // Same shape as the stored row (pg numeric strings, two decimals) in both branches.
+        row.output_vat = lifecycle.outputVat.toFixed(2);
+        row.input_vat = lifecycle.inputVat.toFixed(2);
+        row.net_vat_payable = lifecycle.netVatPayable.toFixed(2);
       }
       res.json(row);
     })
