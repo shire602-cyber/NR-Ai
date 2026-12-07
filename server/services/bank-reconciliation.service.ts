@@ -367,6 +367,60 @@ async function assertNoRetainedPayment(tx: LedgerTx, line: BankTransaction) {
   if (retained) throw new DomainError("BANK_RETAINED_PAYMENT_REVIEW_REQUIRED", 409);
 }
 
+/**
+ * T-627: inside the match transaction (bank line already locked), lock the existing journal entry a
+ * journal or receipt match is about to claim and re-run the "already taken" check. Lock order is
+ * always bank line, then entry, so two lines racing for one entry serialise here and the loser
+ * gets 409 ENTRY_ALREADY_MATCHED instead of a second active match.
+ */
+async function lockAndCheckEntryFree(
+  tx: LedgerTx,
+  companyId: string,
+  entryIds: Array<string | null | undefined>
+): Promise<void> {
+  const ids = Array.from(new Set(entryIds.filter((x): x is string => !!x))).sort();
+  for (const entryId of ids) {
+    const [entry] = await tx
+      .select({
+        id: journalEntries.id,
+        status: journalEntries.status,
+        reversedByEntryId: journalEntries.reversedByEntryId,
+        entryKind: journalEntries.entryKind,
+      })
+      .from(journalEntries)
+      .where(and(eq(journalEntries.id, entryId), eq(journalEntries.companyId, companyId)))
+      .for("update");
+    if (!entry) throw notFound("JOURNAL_ENTRY_NOT_FOUND", "Journal entry not found");
+    if (entry.status !== "posted")
+      throw new DomainError(
+        "JOURNAL_NOT_POSTED",
+        422,
+        undefined,
+        "Only posted entries can be matched"
+      );
+    if (entry.reversedByEntryId || entry.entryKind === "reversal")
+      throw new DomainError("JOURNAL_REVERSED", 422, undefined, "The entry has been reversed");
+    const [taken] = await tx
+      .select({ id: bankTransactionMatches.id })
+      .from(bankTransactionMatches)
+      .where(
+        and(
+          eq(bankTransactionMatches.companyId, companyId),
+          eq(bankTransactionMatches.journalEntryId, entryId),
+          inArray(bankTransactionMatches.status, ["active", "pending"])
+        )
+      )
+      .limit(1);
+    if (taken)
+      throw new DomainError(
+        "ENTRY_ALREADY_MATCHED",
+        409,
+        undefined,
+        "That entry is already matched to another bank line"
+      );
+  }
+}
+
 async function lockTxn(tx: LedgerTx, companyId: string, txnId: string): Promise<BankTransaction> {
   const [row] = await tx
     .select()
@@ -704,7 +758,8 @@ async function reverseBillPayment(
   paymentId: string,
   billId: string | null,
   actorId: string,
-  reason: string
+  reason: string,
+  allowBankMatched = false
 ): Promise<void> {
   await resolve<ReverseBillPayment>("bills.reversePayment")({
     companyId,
@@ -713,7 +768,9 @@ async function reverseBillPayment(
     actorId,
     reason,
     tx,
-    allowBankMatched: true, // T-437: this is the unmatch / rollback seam itself
+    // T-437: only the unmatch seam passes true. T-627: rollback of an unfinished apply passes
+    // false, because this line owns no match row yet, so any claim belongs to another line.
+    allowBankMatched,
   });
 }
 
@@ -1660,6 +1717,15 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
     if (locked.isReconciled) throw new DomainError("ALREADY_RECONCILED", 409);
     if (locked.excludedAt) throw new DomainError("TRANSACTION_EXCLUDED", 409);
     const allocations = ledgerWork ? await ledgerWork(tx) : plan;
+    await lockAndCheckEntryFree(
+      tx,
+      companyId,
+      allocations
+        .filter(
+          (a) => !a.createdJournal && (a.targetType === "journal" || a.targetType === "receipt")
+        )
+        .map((a) => a.journalEntryId)
+    );
     const pending = allocations.every((a) => a.status === "pending");
     const inserted: BankTransactionMatch[] = [];
     for (const [i, a] of allocations.entries()) {
@@ -1863,8 +1929,18 @@ async function applyPaymentAllocations(
       } catch (err) {
         // PAYMENT_ALREADY_VOIDED is the expected outcome when the guard fired because the payment
         // was already voided: nothing is left to reverse.
-        if ((err as { code?: string }).code === "PAYMENT_ALREADY_VOIDED") {
+        const code = (err as { code?: string }).code;
+        if (code === "PAYMENT_ALREADY_VOIDED") {
           log.info({ allocation: a }, "Compensation skipped: payment already voided");
+          continue;
+        }
+        // T-627: another bank line claimed the payment entry while this apply was in flight; the
+        // payment now belongs to that match and is released only by unmatching it.
+        if (code === "PAYMENT_BANK_MATCHED" || code === "PAYMENT_REVERSAL_REVIEW_REQUIRED") {
+          log.info(
+            { allocation: a, code },
+            "Compensation skipped: payment claimed by another match"
+          );
           continue;
         }
         log.error(
@@ -1943,6 +2019,12 @@ async function applyPaymentAllocations(
       // here is refused; one that starts later sees our committed active match (T-437/T-441).
       await lockTxn(tx, companyId, txn.id);
       await assertPaymentsStillActive(tx, companyId, done);
+      // T-627: the payment entries could have been journal-matched by another line meanwhile.
+      await lockAndCheckEntryFree(
+        tx,
+        companyId,
+        done.map((a) => a.journalEntryId)
+      );
       const inserted: BankTransactionMatch[] = [];
       for (const [i, a] of done.entries()) {
         const [row] = await tx
@@ -2540,7 +2622,7 @@ export async function unmatchTransaction(input: {
           for (const r of rev) reversedEntryIds.push(r.original.id);
         }
       } else if (m.targetType === "bill" && m.paymentId) {
-        await reverseBillPayment(tx, companyId, m.paymentId, m.targetId, actorId, reason);
+        await reverseBillPayment(tx, companyId, m.paymentId, m.targetId, actorId, reason, true);
         reversedPayments.push(m.paymentId);
         if (m.journalEntryId) reversedEntryIds.push(m.journalEntryId);
       }
