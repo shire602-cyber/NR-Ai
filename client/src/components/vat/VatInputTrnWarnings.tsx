@@ -12,6 +12,12 @@ export interface VatIssueLike {
   documentType?: string;
   documentId?: string;
   reference?: string | null;
+  /** T-634 FX rate warnings (VatFxRateWarnings). */
+  supplyDate?: string;
+  rateDate?: string;
+  rateSource?: string;
+  rate?: string;
+  baseCurrency?: string;
 }
 
 function inputVatTrnWarnings(issues: VatIssueLike[] | null | undefined): VatIssueLike[] {
