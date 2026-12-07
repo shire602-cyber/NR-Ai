@@ -50,6 +50,8 @@ export interface AdapterContext {
   actorUserId: string | null;
   integration: EcommerceIntegration;
   credentials: { accessToken: string | null; apiKey: string | null };
+  /** Refresh the sync claim so a long run is not taken over as stale. */
+  heartbeat(): Promise<void>;
   /** Insert once; false when this external id was already imported. */
   recordTransaction(input: RecordTransactionInput): Promise<string | null>;
   linkDocument(externalId: string, invoiceId: string, status?: string): Promise<void>;

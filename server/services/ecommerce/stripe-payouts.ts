@@ -135,6 +135,7 @@ export async function syncStripePayouts(ctx: AdapterContext): Promise<SyncCounts
         `Stripe returned more than ${MAX_SYNC_PAGES} pages of balance transactions; the sync was stopped so no history is skipped.`
       );
     }
+    await ctx.heartbeat();
     const res = await stripeGet(key, `/balance_transactions?limit=100${since}${cursor}`);
     const body = res.body as { data?: BalanceTransaction[]; has_more?: boolean };
     const data = body?.data ?? [];

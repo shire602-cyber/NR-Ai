@@ -7,8 +7,17 @@ import { classifyOcrReceipt } from "../../services/receipt-autopilot.service";
 
 import { resolveModel } from "../../services/ai/model-router";
 import { storage } from "../../storage";
+import { db } from "../../db";
+import { sql, type SQL } from "drizzle-orm";
 import { errorMessage } from "../../errors";
 import { AiHandlerContext, ProviderCallTracker, log, sendAiError } from "./shared";
+
+const MAX_DESCRIPTION_LIMIT = 100;
+
+/** Escape LIKE metacharacters so user input is matched literally. */
+function escapeLike(v: string): string {
+  return v.replace(/[\\%_]/g, (ch) => "\\" + ch);
+}
 
 /** GET /api/autocomplete/accounts */
 export const handleGetAutocompleteAccounts = async (req: Request, res: Response) => {
@@ -212,44 +221,43 @@ export const handleGetAutocompleteDescriptions = async (req: Request, res: Respo
       return res.status(404).json({ code: "COMPANY_NOT_FOUND", message: "Company not found" });
     }
 
-    const descriptions = new Map<string, number>();
-
-    // Collect descriptions from journal entries
+    // T-660: aggregate in SQL (one grouped, filtered, limited query) instead of loading the
+    // whole journal/invoice history into Node on every keystroke. Same sources, same
+    // normalisation (lower + trim), same ranking (frequency desc) as the old in-memory pass.
+    const sources: SQL[] = [];
     if (!type || type === "journal") {
-      const entries = await storage.getJournalEntriesByCompanyId(companyId as string);
-      for (const entry of entries) {
-        if (entry.memo) {
-          const key = entry.memo.toLowerCase().trim();
-          descriptions.set(key, (descriptions.get(key) || 0) + 1);
-        }
-      }
+      sources.push(
+        sql`SELECT lower(btrim(memo)) AS text FROM journal_entries
+            WHERE company_id = ${companyId as string} AND memo IS NOT NULL AND memo <> ''`
+      );
     }
-
-    // Collect descriptions from invoice lines — single batched query.
     if (!type || type === "invoice") {
-      const invoices = await storage.getInvoicesByCompanyId(companyId as string);
-      const allLines = await storage.getInvoiceLinesByInvoiceIds(invoices.map((i) => i.id));
-      for (const line of allLines) {
-        if (line.description) {
-          const key = line.description.toLowerCase().trim();
-          descriptions.set(key, (descriptions.get(key) || 0) + 1);
-        }
-      }
+      sources.push(
+        sql`SELECT lower(btrim(il.description)) AS text FROM invoice_lines il
+            JOIN invoices i ON i.id = il.invoice_id
+            WHERE i.company_id = ${companyId as string} AND il.description <> ''`
+      );
     }
 
-    let results = Array.from(descriptions.entries()).map(([text, count]) => ({ text, count }));
-
-    // Filter by query if specified
-    if (query) {
-      const q = (query as string).toLowerCase();
-      results = results.filter((d) => d.text.includes(q));
+    let results: Array<{ text: string; count: number }> = [];
+    if (sources.length > 0) {
+      const q = query ? String(query).toLowerCase() : "";
+      const filter = q ? sql`WHERE text LIKE ${"%" + escapeLike(q) + "%"} ESCAPE '\\'` : sql``;
+      const max = Math.min(Math.max(Math.floor(Number(limit)) || 0, 0), MAX_DESCRIPTION_LIMIT);
+      const rows = await db.execute(sql`
+        SELECT text, count(*)::int AS count FROM (${sql.join(sources, sql` UNION ALL `)}) d
+        ${filter}
+        GROUP BY text
+        ORDER BY count(*) DESC, text ASC
+        LIMIT ${max}`);
+      results = (
+        (rows as unknown as { rows?: Array<{ text: string; count: number }> }).rows ??
+        (rows as unknown as Array<{ text: string; count: number }>)
+      ).map((r) => ({ text: r.text, count: Number(r.count) }));
     }
-
-    // Sort by frequency and limit
-    results.sort((a, b) => b.count - a.count);
 
     res.json(
-      results.slice(0, Number(limit)).map((d) => ({
+      results.map((d) => ({
         text: d.text.charAt(0).toUpperCase() + d.text.slice(1),
         usageCount: d.count,
       }))
