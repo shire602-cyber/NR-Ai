@@ -362,7 +362,7 @@ describe("W4-E firm VAT workpaper", () => {
     const posted = await t.as.post(`${base}/rows/${created.body.id}/post`, {});
     expect(posted.status, posted.text).toBe(200);
     const bill = await h.sql<{ vat_amount: string; import_vat_amount: string }>(
-      `SELECT vat_amount::text, import_vat_amount::text FROM bills WHERE id = $1`,
+      `SELECT vat_amount::text, import_vat_amount::text FROM vendor_bills WHERE id = $1`,
       [posted.body.documentId]
     );
     expect(Number(bill[0].vat_amount)).toBe(512.4);
