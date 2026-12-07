@@ -17,8 +17,8 @@
  * and flow assertions:
  *   - settings (identity, scope, the accredited provider, none pre-selected, "not
  *     connected" with what is needed), the invoice list cell and sheet ("not sent", the
- *     set-up link), generate answering 422 with EINVOICE_BUYER_ENDPOINT_MISSING and
- *     EINVOICE_BUYER_ADDRESS_MISSING shown as localized fix text with a link to the contact,
+ *     set-up link), generate answering 422 with EINVOICE_BUYER_ADDRESS_MISSING (the UAE buyer's
+ *     endpoint is defaulted; a foreign buyer keeps EINVOICE_BUYER_ENDPOINT_MISSING) shown as localized fix text with a link to the contact,
  *     submit refused without a provider (409/422, never a fake "sent");
  *   - the approval request: partner choice, link creation, the bilingual approver e-mail (both
  *     blocks, company name only, never a TRN, absolute links, bilingual subject and text), the
@@ -175,10 +175,8 @@ async function prepareCompany(cid, token, label) {
     name: "Desert Rose Catering FZ-LLC",
     nameAr: "ديزرت روز للتموين",
     email: `ap+${RUN}${label}@desertrose.example`,
-    // T-717: a UAE buyer without a TRN now gets the official placeholder endpoint, and a foreign
-    // buyer on a zero-rated supply gets the export one. A foreign buyer on this standard-rated
-    // supply is never guessed, so it still raises EINVOICE_BUYER_ENDPOINT_MISSING.
-    country: "DE",
+    // T-717: no country means a UAE buyer, who without a TRN gets the official 9900000098
+    // endpoint automatically; only its missing street, city and emirate are reported.
   });
   if (contact.status >= 300) throw new Error(`contact failed ${contact.status}`);
   const ids = [];
@@ -559,7 +557,10 @@ async function booksFlow(ctx, viewport, lang, co, who) {
   await list.page.getByTestId("dialog-einvoice-issues").waitFor({ timeout: 8000 });
   const ep = list.page.getByTestId("einvoice-issue-EINVOICE_BUYER_ENDPOINT_MISSING");
   const ad = list.page.getByTestId("einvoice-issue-EINVOICE_BUYER_ADDRESS_MISSING");
-  check((await ep.count()) === 1, `${tag}generate: endpoint issue shown with fix text`);
+  check(
+    (await ep.count()) === 0,
+    `${tag}generate: UAE buyer without a TRN gets the default endpoint, no endpoint issue`
+  );
   check((await ad.count()) === 1, `${tag}generate: address issue shown with fix text`);
   const dialogText = await list.page.getByTestId("dialog-einvoice-issues").innerText();
   check(
@@ -571,7 +572,7 @@ async function booksFlow(ctx, viewport, lang, co, who) {
     .locator("[data-testid^=link-einvoice-fix-]")
     .evaluateAll((els) => els.map((e) => e.getAttribute("href")));
   check(
-    links.length >= 2 && links.every((h) => h === `/contacts?open=${co.contactId}`),
+    links.length >= 1 && links.every((h) => h === `/contacts?open=${co.contactId}`),
     `${tag}generate: each issue links to the customer`,
     links
   );
@@ -672,10 +673,30 @@ async function apiChecks(co) {
   const codes = (bad.json.issues || []).map((i) => i.code);
   check(
     bad.status === 422 &&
-      codes.includes("EINVOICE_BUYER_ENDPOINT_MISSING") &&
-      codes.includes("EINVOICE_BUYER_ADDRESS_MISSING"),
-    "generate refused with the two coded buyer issues",
+      codes.includes("EINVOICE_BUYER_ADDRESS_MISSING") &&
+      !codes.includes("EINVOICE_BUYER_ENDPOINT_MISSING"),
+    "generate refused with the coded address issue; the UAE buyer endpoint is defaulted",
     bad.json
+  );
+  // A foreign buyer on a standard-rated supply is never guessed: the endpoint issue stays.
+  const foreign = await api("POST", `/api/companies/${co.companyId}/customer-contacts`, co.token, {
+    name: "Rhein Trading GmbH",
+    country: "DE",
+  });
+  const fInv = await api("POST", `/api/companies/${co.companyId}/invoices`, co.token, {
+    contactId: foreign.json.id,
+    date: day(-3),
+    dueDate: day(27),
+    placeOfSupplyEmirate: "dubai",
+    lines: [{ description: "Retainer", quantity: 1, unitPrice: 500, vatRate: 0.05 }],
+  });
+  await api("PATCH", `/api/invoices/${fInv.json.id}/status`, co.token, { status: "sent" });
+  const fBad = await api("POST", `/api/invoices/${fInv.json.id}/generate-einvoice`, co.token, {});
+  check(
+    fBad.status === 422 &&
+      (fBad.json.issues || []).some((i) => i.code === "EINVOICE_BUYER_ENDPOINT_MISSING"),
+    "foreign standard-rated buyer without a TRN keeps the endpoint issue",
+    fBad.json
   );
   const sub = await api("POST", `/api/invoices/${co.readyInvoiceId}/einvoice/submit`, co.token, {});
   check(
