@@ -312,11 +312,15 @@ export function calculateVatWorkpaperTotals(
   // keep the mirror.
   const generatedKey = (row: { sourceMethod?: string | null; sourceDocumentId?: string | null }) =>
     row.sourceMethod === "generated" && row.sourceDocumentId ? row.sourceDocumentId : null;
+  // Pair on the recovery row existing, whatever its status: a draft, excluded or nil row means
+  // "recovery is the row's amount (zero while it is not approved)", never the full mirror.
   const recoveryDocs = new Set<string>();
+  const approvedImportDocs = new Set<string>();
   for (const row of rows) {
     const key = generatedKey(row);
-    if (row.status === "approved" && row.rowCategory === "reverse_charge_input" && key)
-      recoveryDocs.add(key);
+    if (!key) continue;
+    if (row.rowCategory === "reverse_charge_input") recoveryDocs.add(key);
+    if (row.status === "approved" && row.rowCategory === "import") approvedImportDocs.add(key);
   }
   let pairedImportVatFils = 0;
   let pairedBox10Fils = 0;
@@ -328,12 +332,7 @@ export function calculateVatWorkpaperTotals(
       pairedImportVatFils += toWorkpaperFils(row.vatAmount);
     if (category === "reverse_charge_input" && key && recoveryDocs.has(key)) {
       // Only counts when the document also has an approved import row (not a pulled RC bill).
-      if (
-        rows.some(
-          (r) => r.status === "approved" && r.rowCategory === "import" && generatedKey(r) === key
-        )
-      )
-        pairedBox10Fils += toWorkpaperFils(row.vatAmount);
+      if (approvedImportDocs.has(key)) pairedBox10Fils += toWorkpaperFils(row.vatAmount);
     }
     const taxableFils = toWorkpaperFils(row.taxableAmount);
     const vatFils = toWorkpaperFils(row.vatAmount);

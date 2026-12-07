@@ -86,4 +86,20 @@ describe("T-695 import recoverable share", () => {
     expect(totals.box13RecoverableTax).toBe(750);
     expect(totals.box14PayableTax).toBe(250);
   });
+
+  // The recovery row pairs with its import by existing; its status only zeroes its amount.
+  it.each([
+    ["draft", 25_000, "draft"],
+    ["excluded", 25_000, "excluded"],
+    ["nil-recovery and excluded", 0, "excluded"],
+  ] as const)("%s recovery row: the import gets no mirror", (_label, recoverable, status) => {
+    const rows = pulledRows(recoverable).map((r: any) =>
+      r.rowCategory === "reverse_charge_input" ? { ...r, status } : r
+    );
+    const totals = calculateVatWorkpaperTotals(rows);
+    expect(totals.box6ImportsVat).toBe(500);
+    expect(totals.box10ReverseChargeVat).toBe(0);
+    expect(totals.box13RecoverableTax).toBe(0);
+    expect(totals.box14PayableTax).toBe(500);
+  });
 });
