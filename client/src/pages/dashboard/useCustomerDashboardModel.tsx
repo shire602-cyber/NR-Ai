@@ -60,6 +60,7 @@ import {
 } from "@/lib/reportCatalog";
 import { useDashboardPeriod } from "./period";
 import type { DashboardStats } from "./types";
+import { trendNetProfit } from "./profitFigure";
 import {
   DashboardComparisonId,
   DashboardComparisonRow,
@@ -767,11 +768,7 @@ export function useCustomerDashboardModel() {
     const revenueSeries = trends.map((t) => Number(t?.revenue ?? 0));
     const expenseSeries = trends.map((t) => Number(t?.expenses ?? 0));
     // B2 (NM4): net profit includes other income, which is not part of revenue.
-    const profitSeries = trends.map((t) =>
-      t?.netProfit !== undefined
-        ? Number(t.netProfit)
-        : Number(t?.revenue ?? 0) - Number(t?.expenses ?? 0)
-    );
+    const profitSeries = trends.map((t) => trendNetProfit(t));
 
     const pctChange = (series: number[]) => {
       if (series.length < 2) return undefined;
@@ -805,6 +802,9 @@ export function useCustomerDashboardModel() {
     const previousRevenue = Number(previous?.revenue ?? 0);
     const currentExpenses = Number(current?.expenses ?? 0);
     const previousExpenses = Number(previous?.expenses ?? 0);
+    // Same figure as the sparkline: server netProfit (includes other income).
+    const currentProfit = trendNetProfit(current);
+    const previousProfit = trendNetProfit(previous);
 
     const rows: Record<DashboardComparisonId, DashboardComparisonRow> = {
       revenue: {
@@ -830,13 +830,10 @@ export function useCustomerDashboardModel() {
       profit: {
         id: "profit",
         label: "Profit",
-        current: currentRevenue - currentExpenses,
-        previous: previousRevenue - previousExpenses,
-        delta: currentRevenue - currentExpenses - (previousRevenue - previousExpenses),
-        percentChange: dashboardPercentChange(
-          currentRevenue - currentExpenses,
-          previousRevenue - previousExpenses
-        ),
+        current: currentProfit,
+        previous: previousProfit,
+        delta: currentProfit - previousProfit,
+        percentChange: dashboardPercentChange(currentProfit, previousProfit),
         favorable: "increase",
         href: reportsHref({ tab: "pl", persona: preferredReportWorkspace.persona }),
       },
