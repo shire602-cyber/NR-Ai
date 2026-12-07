@@ -16,3 +16,53 @@ export function operatingExpenseLinesOf<T extends PlLineRef>(
   const codes = new Set(costOfSalesLines.map((l) => l.accountCode));
   return expenses.filter((l) => !ids.has(l.accountId) && !codes.has(l.accountCode));
 }
+
+/**
+ * T-683: the figures the P&L shows, in the statements kernel's order: revenue, cost of sales,
+ * gross profit (revenue - cost of sales), other income, operating expenses (everything below
+ * gross profit), net profit. `legacyExpenses` is the API's combined total (it includes cost
+ * of sales). Legacy figures are used only when the kernel statement is absent. Figures are
+ * unchanged; only the row grouping differs.
+ */
+export interface PlStatementTotals {
+  revenue: number;
+  costOfSales: number;
+  grossProfit: number;
+  otherIncome: number;
+  netProfit: number;
+}
+
+export interface PlDisplayTotals {
+  revenue: number;
+  costOfSales: number;
+  grossProfit: number;
+  otherIncome: number;
+  operatingExpenses: number;
+  netProfit: number;
+}
+
+export function plDisplayTotals(
+  statement: PlStatementTotals | undefined,
+  legacyRevenue: number,
+  legacyExpenses: number,
+  legacyNet: number
+): PlDisplayTotals {
+  if (!statement) {
+    return {
+      revenue: legacyRevenue,
+      costOfSales: 0,
+      grossProfit: legacyRevenue,
+      otherIncome: 0,
+      operatingExpenses: legacyExpenses,
+      netProfit: legacyNet,
+    };
+  }
+  return {
+    revenue: statement.revenue,
+    costOfSales: statement.costOfSales,
+    grossProfit: statement.grossProfit,
+    otherIncome: statement.otherIncome,
+    operatingExpenses: legacyExpenses - statement.costOfSales,
+    netProfit: statement.netProfit,
+  };
+}
