@@ -53,6 +53,7 @@
   "banking.rules.applyError.generic": "The match could not be applied.",
   "banking.rules.applyError.BANK_LINE_DATE_IN_FUTURE": "This line is dated in the future. Fix its date first.",
   "banking.rules.applyError.ALREADY_RECONCILED": "This line was already reconciled.",
+  "banking.rules.applyError.BANK_LINE_RECOVERY_REVIEW": "An earlier match attempt on this line did not finish. Unmatch the line to review it.",
   "banking.rules.applyError.COUNTERPART_ALREADY_RECONCILED": "The matching record was already reconciled.",
   "banking.rules.applyError.CURRENCY_MISMATCH": "The currencies do not match.",
   "banking.rules.applyError.OVERPAYMENT": "The payment is more than the amount due.",

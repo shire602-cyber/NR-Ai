@@ -37,6 +37,7 @@
   "serverErrors.ALREADY_MEMBER": "This person is already a member of your team.",
   "serverErrors.ALREADY_POSTED": "There are no draft entries left to post; everything is already posted.",
   "serverErrors.ALREADY_RECONCILED": "This bank line is already reconciled. Unmatch it first to change it.",
+  "serverErrors.BANK_LINE_RECOVERY_REVIEW": "An earlier match attempt on this bank line did not finish and payments may have been posted. Unmatch the line to review it.",
   "serverErrors.ALREADY_REVERSED": "This entry has already been reversed.",
   "serverErrors.AMBIGUOUS_DATE_ORDER": "Every date in the file could be day/month or month/day. Day/month was assumed; choose the date order to confirm.",
   "serverErrors.AMBIGUOUS_DECIMAL": "Amounts use a decimal comma (for example 10,50 means 10.50). Confirm if this looks wrong.",

@@ -53,6 +53,7 @@
   "banking.rules.applyError.generic": "تعذر تطبيق المطابقة.",
   "banking.rules.applyError.BANK_LINE_DATE_IN_FUTURE": "تاريخ هذا السطر في المستقبل. صحّح تاريخه أولًا.",
   "banking.rules.applyError.ALREADY_RECONCILED": "تمت تسوية هذا السطر مسبقًا.",
+  "banking.rules.applyError.BANK_LINE_RECOVERY_REVIEW": "لم تكتمل محاولة مطابقة سابقة لهذا السطر. ألغِ مطابقة السطر لمراجعته.",
   "banking.rules.applyError.COUNTERPART_ALREADY_RECONCILED": "تمت تسوية السجل المطابق مسبقًا.",
   "banking.rules.applyError.CURRENCY_MISMATCH": "العملتان غير متطابقتين.",
   "banking.rules.applyError.OVERPAYMENT": "الدفعة أكبر من المبلغ المستحق.",

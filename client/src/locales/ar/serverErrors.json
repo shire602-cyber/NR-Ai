@@ -37,6 +37,7 @@
   "serverErrors.ALREADY_MEMBER": "هذا الشخص عضو في فريقك بالفعل.",
   "serverErrors.ALREADY_POSTED": "لا توجد قيود مسودة للترحيل؛ تم ترحيل كل شيء بالفعل.",
   "serverErrors.ALREADY_RECONCILED": "سطر البنك هذا مُسوّى بالفعل. ألغِ مطابقته أولًا لتغييره.",
+  "serverErrors.BANK_LINE_RECOVERY_REVIEW": "لم تكتمل محاولة مطابقة سابقة لسطر البنك هذا وقد تكون دفعات قد رُحّلت. ألغِ مطابقة السطر لمراجعته.",
   "serverErrors.ALREADY_REVERSED": "تم عكس هذا القيد بالفعل.",
   "serverErrors.AMBIGUOUS_DATE_ORDER": "يمكن قراءة كل التواريخ في الملف على أنها يوم/شهر أو شهر/يوم. افترضنا يوم/شهر؛ اختر ترتيب التاريخ للتأكيد.",
   "serverErrors.AMBIGUOUS_DECIMAL": "تستخدم المبالغ فاصلة عشرية (مثلًا 10,50 تعني 10.50). أكّد إن بدا هذا غير صحيح.",

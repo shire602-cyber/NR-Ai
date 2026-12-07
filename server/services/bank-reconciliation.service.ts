@@ -1952,22 +1952,39 @@ async function applyPaymentAllocations(
   };
 
   // Lock the line first so two concurrent applies cannot both pay the invoice.
-  const claim = await withLedgerTx(async (tx) => {
-    await lockTxn(tx, companyId, txn.id);
-    return tx
-      .update(bankTransactions)
-      .set({ matchStatus: "suggested", matchedType: "processing" })
-      .where(
-        and(
-          eq(bankTransactions.id, txn.id),
-          eq(bankTransactions.companyId, companyId),
-          eq(bankTransactions.isReconciled, false),
-          sql`(${bankTransactions.matchedType} IS DISTINCT FROM 'processing')`
+  const tryClaim = () =>
+    withLedgerTx(async (tx) => {
+      await lockTxn(tx, companyId, txn.id);
+      return tx
+        .update(bankTransactions)
+        .set({
+          matchStatus: "suggested",
+          matchedType: "processing",
+          processingSince: sql`now()`,
+        })
+        .where(
+          and(
+            eq(bankTransactions.id, txn.id),
+            eq(bankTransactions.companyId, companyId),
+            eq(bankTransactions.isReconciled, false),
+            sql`(${bankTransactions.matchedType} IS DISTINCT FROM 'processing')`,
+            sql`(${bankTransactions.matchedType} IS DISTINCT FROM ${RECOVERY_REVIEW_TYPE})`
+          )
         )
-      )
-      .returning({ id: bankTransactions.id });
-  });
-  if (claim.length === 0) throw new DomainError("ALREADY_RECONCILED", 409);
+        .returning({ id: bankTransactions.id });
+    });
+  let claim = await tryClaim();
+  if (claim.length === 0) {
+    // T-628: the line may be held by a run that crashed after claiming it.
+    const outcome = await recoverStaleProcessingLine(companyId, txn);
+    if (outcome === "reset") claim = await tryClaim();
+    if (claim.length === 0) {
+      if (outcome === "flagged" || outcome === "review") {
+        throw new DomainError("BANK_LINE_RECOVERY_REVIEW", 409);
+      }
+      throw new DomainError("ALREADY_RECONCILED", 409);
+    }
+  }
 
   try {
     for (const a of allocs) {
@@ -2059,6 +2076,7 @@ async function applyPaymentAllocations(
           matchedReceiptId: null,
           matchConfidence: 1,
           bankAccountId: bank.glAccountId,
+          processingSince: null,
         })
         .where(and(eq(bankTransactions.id, txn.id), eq(bankTransactions.companyId, companyId)))
         .returning();
@@ -2081,10 +2099,101 @@ async function applyPaymentAllocations(
       .set({
         matchStatus: txn.matchStatus === "matched" ? "unmatched" : txn.matchStatus,
         matchedType: null,
+        processingSince: null,
       })
       .where(and(eq(bankTransactions.id, txn.id), eq(bankTransactions.isReconciled, false)));
     throw err;
   }
+}
+
+/** T-628: a 'processing' claim older than this is treated as abandoned by a crashed run. */
+export const STALE_PROCESSING_CLAIM_MINUTES = 10;
+/** matched_type of a stale line that had payments posted: a person must unmatch it. */
+const RECOVERY_REVIEW_TYPE = "processing_review";
+
+type StaleRecovery = "none" | "reset" | "flagged" | "review";
+
+/**
+ * T-628: recover a line left 'processing' by a run that died after claiming it. The reclaim is one
+ * conditional UPDATE (status processing AND lease older than the cutoff, NULL = pre-0174 claim), so
+ * two recoverers cannot both win. The winner then looks for payments the crashed run posted
+ * (method bank_reconciliation, the exact notes this service writes, the line's date, created since
+ * the claim, not owned by an active match). None: the line goes back to unmatched. Any: the line is
+ * flagged for review (it cannot refuse a retry silently); we never guess which payments belong to
+ * the line, and never post a second payment.
+ */
+async function recoverStaleProcessingLine(
+  companyId: string,
+  txn: BankTransaction
+): Promise<StaleRecovery> {
+  return withLedgerTx(async (tx): Promise<StaleRecovery> => {
+    const current = await lockTxn(tx, companyId, txn.id);
+    if (current.matchedType === RECOVERY_REVIEW_TYPE) return "review";
+    if (current.matchedType !== "processing" || current.isReconciled) return "none";
+    const since = current.processingSince;
+    const won = await tx
+      .update(bankTransactions)
+      .set({ matchedType: RECOVERY_REVIEW_TYPE, processingSince: null })
+      .where(
+        and(
+          eq(bankTransactions.id, txn.id),
+          eq(bankTransactions.companyId, companyId),
+          eq(bankTransactions.isReconciled, false),
+          eq(bankTransactions.matchedType, "processing"),
+          sql`(${bankTransactions.processingSince} IS NULL OR ${bankTransactions.processingSince} < now() - make_interval(mins => ${STALE_PROCESSING_CLAIM_MINUTES}))`
+        )
+      )
+      .returning({ id: bankTransactions.id });
+    if (won.length === 0) return "none";
+
+    const notes = `Reconciled from bank statement: ${current.description}`.slice(0, 500);
+    const day = isoDate(current.transactionDate);
+    const sinceInv = since ? sql`AND ip.created_at >= ${since}` : sql``;
+    const sinceBill = since ? sql`AND bp.created_at >= ${since}` : sql``;
+    const posted = await tx.execute(sql`
+      SELECT ip.id FROM invoice_payments ip
+      WHERE ip.company_id = ${companyId}
+        AND ip.method = 'bank_reconciliation'
+        AND ip.notes = ${notes}
+        AND ip.date::date = ${day}::date
+        ${sinceInv}
+        AND NOT EXISTS (
+          SELECT 1 FROM bank_transaction_matches m
+          WHERE m.company_id = ${companyId} AND m.payment_id = ip.id AND m.status = 'active')
+      UNION ALL
+      SELECT bp.id FROM bill_payments bp
+      JOIN vendor_bills vb ON vb.id = bp.bill_id
+      WHERE vb.company_id = ${companyId}
+        AND bp.payment_method = 'bank_reconciliation'
+        AND bp.notes = ${notes}
+        AND bp.payment_date::date = ${day}::date
+        ${sinceBill}
+        AND NOT EXISTS (
+          SELECT 1 FROM bank_transaction_matches m
+          WHERE m.company_id = ${companyId} AND m.payment_id = bp.id AND m.status = 'active')
+      LIMIT 1`);
+    const rows =
+      (posted as unknown as { rows?: unknown[] }).rows ?? (posted as unknown as unknown[]);
+    if (rows.length > 0) {
+      log.warn(
+        { companyId, transactionId: txn.id },
+        "Stale processing bank line has posted payments: flagged for review"
+      );
+      return "flagged";
+    }
+    await tx
+      .update(bankTransactions)
+      .set({ matchStatus: "unmatched", matchedType: null, processingSince: null })
+      .where(
+        and(
+          eq(bankTransactions.id, txn.id),
+          eq(bankTransactions.companyId, companyId),
+          eq(bankTransactions.matchedType, RECOVERY_REVIEW_TYPE)
+        )
+      );
+    log.warn({ companyId, transactionId: txn.id }, "Stale processing bank line reset to unmatched");
+    return "reset";
+  });
 }
 
 async function audit(

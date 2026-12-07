@@ -1212,6 +1212,13 @@
    "when": 1795713700688,
    "tag": "0173_einvoice_transaction_details",
    "breakpoints": false
+  },
+  {
+   "idx": 173,
+   "version": "7",
+   "when": 1795713710688,
+   "tag": "0174_bank_tx_processing_since",
+   "breakpoints": false
   }
  ]
 }
