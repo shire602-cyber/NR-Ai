@@ -7,6 +7,8 @@
 // rolled back (the planner only reads accounts, rates, rules and the company's VAT registration).
 
 /** A posted receipt with no receipt_vat_treatments row whose live journal entry was an autopilot post. */
+import { toFils } from "../../shared/money";
+
 export interface AutopilotReceiptCandidate {
   companyId: string;
   receiptId: string;
@@ -15,7 +17,23 @@ export interface AutopilotReceiptCandidate {
   merchant: string | null;
   currency: string | null;
   /** Input-VAT debit minus credit on the autopilot entry, in fils (what the ledger booked as recoverable). */
-  bookedRecoverableFils: number;
+  ledgerBookedFils: number;
+  /**
+   * What the VAT 201 counts as recoverable for this receipt: with no treatment row the engine
+   * (collectReceipts) takes the whole receipt VAT, each component converted at the book rate.
+   * Filled in by auditReceiptAutopilotVat (needs the engine helpers); 0 until then.
+   */
+  vat201RecoverableFils: number;
+  /** journal_entries.source of the posting; anything but 'receipt' is a pre-kernel legacy entry. */
+  entrySource: string;
+  /** Raw receipt fields the VAT 201 figure is computed from. */
+  raw: {
+    vatAmount: unknown;
+    currency: string | null;
+    exchangeRate: unknown;
+    lines: unknown;
+    baseCurrency: string;
+  };
   periodLocked: boolean;
   /** Declared VAT returns (submitted/filed/paid/accepted/amended) whose period contains the receipt date. */
   vatReturnIds: string[];
@@ -36,10 +54,14 @@ export interface AutopilotVatAuditRow {
   receiptId: string;
   date: string | null;
   merchant: string | null;
-  bookedRecoverableFils: number;
+  ledgerBookedFils: number;
+  vat201RecoverableFils: number;
   recoverableTodayFils: number | null;
-  /** booked - today (positive = recoverable VAT was overstated). Null when it could not be planned. */
+  /** VAT 201 recoverable - today (positive = Box 9 overstated). Null when it could not be planned. */
   differenceFils: number | null;
+  /** Ledger input VAT - today. Null when it could not be planned. */
+  ledgerDifferenceFils: number | null;
+  entrySource: string;
   ruleLabel: string | null;
   periodLocked: boolean;
   inFiledVatReturn: boolean;
@@ -50,8 +72,10 @@ export interface AutopilotVatAuditRow {
 
 export interface AutopilotVatAudit {
   rows: AutopilotVatAuditRow[];
-  /** Candidates whose recoverable VAT equals today's rules (not listed in rows). */
+  /** Candidates where both the ledger and the VAT 201 equal today's rules (not listed in rows). */
   unchanged: number;
+  /** Sum of the VAT 201 overstatement over the listed rows, per company (base currency fils). */
+  vat201OverstatementFilsByCompany: Record<string, number>;
 }
 
 // A return in one of these statuses has been declared; the document's period is closed for VAT.
@@ -61,17 +85,24 @@ type Queryable = { query: (sql: string, params?: unknown[]) => Promise<{ rows: a
 
 export function suggestAction(row: {
   differenceFils: number | null;
+  ledgerDifferenceFils: number | null;
+  entrySource: string;
   periodLocked: boolean;
   inFiledVatReturn: boolean;
   plannerError: string | null;
 }): string {
   if (row.plannerError !== null) return "check by hand: today's rules could not be applied";
-  if (row.differenceFils === 0) return "none: matches today's rules";
+  if (row.differenceFils === 0 && row.ledgerDifferenceFils === 0) {
+    return "none: matches today's rules";
+  }
   if (row.inFiledVatReturn) {
     return "adviser decision: the VAT return is declared; correct as a current-period adjustment";
   }
   if (row.periodLocked) {
     return "adviser decision: the period is locked; unlock it or adjust in the current period";
+  }
+  if (row.entrySource !== "receipt") {
+    return "adviser decision: legacy system entry, reverse manually and repost; /revise cannot find it";
   }
   return "revise via POST /api/receipts/:id/revise (period is open)";
 }
@@ -82,9 +113,12 @@ export function classifyCandidate(
   outcome: { planned: PlannedVat } | { error: string }
 ): AutopilotVatAuditRow {
   const planned = "planned" in outcome ? outcome.planned : null;
-  const differenceFils = planned ? c.bookedRecoverableFils - planned.recoverableFils : null;
+  const differenceFils = planned ? c.vat201RecoverableFils - planned.recoverableFils : null;
+  const ledgerDifferenceFils = planned ? c.ledgerBookedFils - planned.recoverableFils : null;
   const base = {
     differenceFils,
+    ledgerDifferenceFils,
+    entrySource: c.entrySource,
     periodLocked: c.periodLocked,
     inFiledVatReturn: c.vatReturnIds.length > 0,
     plannerError: "error" in outcome ? outcome.error : null,
@@ -94,9 +128,12 @@ export function classifyCandidate(
     receiptId: c.receiptId,
     date: c.date,
     merchant: c.merchant,
-    bookedRecoverableFils: c.bookedRecoverableFils,
+    ledgerBookedFils: c.ledgerBookedFils,
+    vat201RecoverableFils: c.vat201RecoverableFils,
     recoverableTodayFils: planned ? planned.recoverableFils : null,
     differenceFils,
+    ledgerDifferenceFils,
+    entrySource: c.entrySource,
     ruleLabel: planned ? planned.ruleLabel : null,
     periodLocked: base.periodLocked,
     inFiledVatReturn: base.inFiledVatReturn,
@@ -114,7 +151,9 @@ export async function findCandidates(
   const hasTreatments = (await q.query(`SELECT to_regclass('receipt_vat_treatments') AS t`)).rows[0]
     ?.t;
   const { rows } = await q.query(
-    `SELECT r.id, r.company_id, r.merchant, r.currency, je.id AS entry_id,
+    `SELECT r.id, r.company_id, r.merchant, r.currency, je.id AS entry_id, je.source AS entry_source,
+            r.vat_amount, r.exchange_rate, r.lines,
+            COALESCE(NULLIF(UPPER(TRIM(co.base_currency)), ''), 'AED') AS base_cur,
             to_char(COALESCE(r.date, r.created_at)::date, 'YYYY-MM-DD') AS d,
             COALESCE((SELECT SUM(jl.debit - jl.credit)
                         FROM journal_lines jl
@@ -124,7 +163,7 @@ export async function findCandidates(
             EXISTS (SELECT 1 FROM month_end_close m
                      WHERE m.company_id = r.company_id AND m.status = 'locked'
                        AND COALESCE(r.date, r.created_at)::date <= m.period_end::date
-                       AND (m.lock_scope = 'through'
+                       AND (COALESCE(m.lock_scope, 'month') = 'through'
                             OR COALESCE(r.date, r.created_at)::date
                                >= date_trunc('month', m.period_end)::date)
                    ) AS period_locked,
@@ -133,11 +172,14 @@ export async function findCandidates(
                          AND COALESCE(r.date, r.created_at)::date
                              BETWEEN vr.period_start::date AND vr.period_end::date), '{}') AS return_ids
        FROM receipts r
+       JOIN companies co ON co.id = r.company_id
        JOIN journal_entries je
-         ON je.company_id = r.company_id AND je.source = 'receipt' AND je.source_id = r.id
-        AND je.memo_key = 'receiptAutopilot' AND je.status = 'posted'
-        AND je.reversed_by_entry_id IS NULL AND je.entry_kind <> 'reversal'
+         ON je.id = r.journal_entry_id AND je.company_id = r.company_id
+        AND je.status = 'posted' AND je.reversed_by_entry_id IS NULL
+        AND je.entry_kind <> 'reversal'
       WHERE r.posted = true
+        AND (r.auto_posted = true OR je.memo_key = 'receiptAutopilot'
+             OR je.memo LIKE 'Receipt Autopilot:%')
         ${companyId ? "AND r.company_id = $1" : "AND $1::text IS NULL"}
         ${hasTreatments ? "AND NOT EXISTS (SELECT 1 FROM receipt_vat_treatments t WHERE t.receipt_id = r.id)" : ""}
       ORDER BY r.company_id, COALESCE(r.date, r.created_at), r.id`,
@@ -150,7 +192,16 @@ export async function findCandidates(
     date: r.d,
     merchant: r.merchant,
     currency: r.currency,
-    bookedRecoverableFils: Math.round(Number(r.booked) * 100),
+    ledgerBookedFils: toFils(String(r.booked), { rounding: "halfUp" }),
+    vat201RecoverableFils: 0,
+    entrySource: r.entry_source,
+    raw: {
+      vatAmount: r.vat_amount,
+      currency: r.currency,
+      exchangeRate: r.exchange_rate,
+      lines: r.lines,
+      baseCurrency: r.base_cur,
+    },
     periodLocked: !!r.period_locked,
     vatReturnIds: (r.return_ids as string[]) ?? [],
   }));
@@ -208,6 +259,25 @@ export function createServerPlanner(): Planner {
 }
 
 /**
+ * The receipt VAT the VAT 201 counts as recoverable when no treatment row exists, computed as
+ * server/tax/vat-engine.ts collectReceipts does: each component converted at the book rate.
+ */
+export async function vat201RecoverableOf(c: AutopilotReceiptCandidate): Promise<number> {
+  const [{ fils, rateText }, { toBaseFils }] = await Promise.all([
+    import("../../server/tax/vat-engine"),
+    import("../../server/tax/vat-boxes"),
+  ]);
+  const bookRate = rateText(c.raw.currency, c.raw.exchangeRate, c.raw.baseCurrency) ?? "1";
+  const split: Array<{ vatAmount?: unknown }> =
+    Array.isArray(c.raw.lines) && c.raw.lines.length > 0
+      ? c.raw.lines
+      : [{ vatAmount: c.raw.vatAmount }];
+  let vat = 0;
+  for (const l of split) vat += toBaseFils(fils(l.vatAmount ?? 0), bookRate);
+  return vat;
+}
+
+/**
  * The audit. Phase 1 reads the candidates in a READ ONLY transaction; phase 2 plans each receipt in
  * its own READ ONLY transaction that is rolled back. Nothing is written.
  */
@@ -226,11 +296,17 @@ export async function auditReceiptAutopilotVat(
   }
   const planner = opts.planner ?? createServerPlanner();
   const rows: AutopilotVatAuditRow[] = [];
+  const byCompany: Record<string, number> = {};
   let unchanged = 0;
   for (const c of candidates) {
+    c.vat201RecoverableFils = await vat201RecoverableOf(c);
     const row = classifyCandidate(c, await planner(c));
-    if (row.differenceFils === 0) unchanged += 1;
-    else rows.push(row);
+    if (row.differenceFils === 0 && row.ledgerDifferenceFils === 0) {
+      unchanged += 1;
+    } else {
+      rows.push(row);
+      byCompany[c.companyId] = (byCompany[c.companyId] ?? 0) + (row.differenceFils ?? 0);
+    }
   }
-  return { rows, unchanged };
+  return { rows, unchanged, vat201OverstatementFilsByCompany: byCompany };
 }

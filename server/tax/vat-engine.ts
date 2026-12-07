@@ -304,7 +304,7 @@ function addDays(iso: string, n: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-const fils = (v: unknown): number =>
+export const fils = (v: unknown): number =>
   v === null || v === undefined || v === "" ? 0 : toFils(String(v), { rounding: "halfUp" });
 
 const isoOf = (v: unknown): string =>
@@ -314,7 +314,7 @@ const isoOf = (v: unknown): string =>
  * The document's rate into the company's functional (base) currency: "1" for a document in the
  * base currency (S1: not hard-coded AED, so a USD company's AED invoice uses its stored rate).
  */
-function rateText(currency: unknown, rate: unknown, base = "AED"): string | null {
+export function rateText(currency: unknown, rate: unknown, base = "AED"): string | null {
   const cur = String(currency || base).toUpperCase();
   if (cur === base) return "1";
   const n = Number(rate);

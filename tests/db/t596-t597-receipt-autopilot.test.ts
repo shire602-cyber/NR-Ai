@@ -119,6 +119,22 @@ describe("T-596 autopilot locks the receipt", () => {
     expect(row.auto_posted).toBe(false);
   });
 
+  it("a manual post racing the autopilot leaves exactly one entry and no surfaced error", async () => {
+    // PGlite serialises the two transactions (pool of one); on Postgres the FOR UPDATE does.
+    const t = await autopilotTenant();
+    const cash = await accountByCode(t, "1010");
+    const expense = await accountByCode(t, "5000");
+    const id = await insertReceipt(t, { accountId: expense.id });
+    const [manual, auto] = await Promise.all([
+      t.as.post(`/api/receipts/${id}/post`, { accountId: expense.id, paymentAccountId: cash.id }),
+      manualAutopost(t, id),
+    ]);
+    expect([200, 409]).toContain(manual.status);
+    expect(auto.autoPosted || auto.reason === "already_posted", JSON.stringify(auto)).toBe(true);
+    expect(manual.status === 200 || auto.autoPosted).toBe(true);
+    expect(await entryCount(id)).toBe(1);
+  });
+
   it("a split receipt keeps its own header account after autopost", async () => {
     const t = await autopilotTenant();
     const rule = await accountByCode(t, "5000");
@@ -190,9 +206,12 @@ describe("T-597 read-only audit of pre-T-573 autopilot receipts", () => {
     expect(audit.rows[0]).toMatchObject({
       companyId: a.company.id,
       merchant: MERCHANT,
-      bookedRecoverableFils: 10000,
+      ledgerBookedFils: 10000,
+      vat201RecoverableFils: 10000,
       recoverableTodayFils: 0,
       differenceFils: 10000,
+      ledgerDifferenceFils: 10000,
+      entrySource: "receipt",
       periodLocked: false,
       inFiledVatReturn: false,
       plannerError: null,
@@ -200,9 +219,49 @@ describe("T-597 read-only audit of pre-T-573 autopilot receipts", () => {
     expect(audit.rows[0].suggestedAction).toContain("/api/receipts/:id/revise");
 
     const all = await auditReceiptAutopilotVat();
-    expect(all.rows.map((r) => r.receiptId).sort()).toEqual(
-      [old.receiptId, other.receiptId].sort()
+    expect(all.rows.map((r) => r.receiptId)).toEqual(
+      expect.arrayContaining([old.receiptId, other.receiptId])
     );
+    expect(all.rows.map((r) => r.receiptId)).not.toContain(treated.receiptId);
+    expect(all.vat201OverstatementFilsByCompany[a.company.id]).toBe(10000);
     expect(await counts()).toEqual(before);
+  });
+
+  it("lists a legacy system entry (no memo key, no source id) with its own action", async () => {
+    const t = await autopilotTenant();
+    const r = await autopost(t);
+    await makePreT573(t, r.receiptId, r.journalEntryId!);
+    await h.sql(
+      `UPDATE journal_entries SET memo_key = NULL, memo_params = NULL, source = 'system', source_id = NULL,
+              memo = 'Receipt Autopilot: Palm Bistro (rule, 95% conf)' WHERE id = $1`,
+      [r.journalEntryId]
+    );
+    const { auditReceiptAutopilotVat } =
+      await import("../../scripts/ops/receipt-autopilot-vat-queries");
+    const audit = await auditReceiptAutopilotVat({ companyId: t.company.id });
+    expect(audit.rows).toHaveLength(1);
+    expect(audit.rows[0]).toMatchObject({ receiptId: r.receiptId, entrySource: "system" });
+    expect(audit.rows[0].suggestedAction).toContain("legacy system entry");
+    expect(audit.rows[0].suggestedAction).not.toContain("/api/receipts/:id/revise");
+  });
+
+  it("lists a receipt the ledger never claimed but the VAT 201 counts in full", async () => {
+    const t = await autopilotTenant();
+    const r = await autopost(t);
+    // Old autopilot with no input-VAT account booked the gross to expense: ledger input VAT 0.
+    await h.sql(`DELETE FROM receipt_vat_treatments WHERE receipt_id = $1`, [r.receiptId]);
+    const { auditReceiptAutopilotVat } =
+      await import("../../scripts/ops/receipt-autopilot-vat-queries");
+    const audit = await auditReceiptAutopilotVat({ companyId: t.company.id });
+    expect(audit.rows).toHaveLength(1);
+    expect(audit.rows[0]).toMatchObject({
+      receiptId: r.receiptId,
+      ledgerBookedFils: 0,
+      vat201RecoverableFils: 10000,
+      recoverableTodayFils: 0,
+      ledgerDifferenceFils: 0,
+      differenceFils: 10000,
+    });
+    expect(audit.vat201OverstatementFilsByCompany[t.company.id]).toBe(10000);
   });
 });

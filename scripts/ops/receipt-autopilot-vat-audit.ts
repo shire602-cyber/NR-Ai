@@ -45,9 +45,10 @@ function printTable(rows: AutopilotVatAuditRow[]) {
     "receipt",
     "date",
     "merchant",
-    "booked",
+    "ledger",
+    "vat201",
     "today",
-    "diff",
+    "vat201 diff",
     "rule",
     "locked",
     "filed",
@@ -58,7 +59,8 @@ function printTable(rows: AutopilotVatAuditRow[]) {
     r.receiptId,
     r.date ?? "",
     r.merchant ?? "",
-    fmt(r.bookedRecoverableFils),
+    fmt(r.ledgerBookedFils),
+    fmt(r.vat201RecoverableFils),
     fmt(r.recoverableTodayFils),
     fmt(r.differenceFils),
     r.ruleLabel ?? (r.plannerError ? `error: ${r.plannerError}` : ""),
@@ -79,15 +81,12 @@ try {
   } else {
     if (audit.rows.length > 0) printTable(audit.rows);
     // Totals per company: companies can have different base currencies, never mixed.
-    const byCompany = new Map<string, { n: number; diff: number }>();
-    for (const r of audit.rows) {
-      const t = byCompany.get(r.companyId) ?? { n: 0, diff: 0 };
-      t.n += 1;
-      t.diff += r.differenceFils ?? 0;
-      byCompany.set(r.companyId, t);
-    }
-    for (const [id, t] of byCompany) {
-      console.error(`company ${id}: ${t.n} receipts, recoverable VAT overstated by ${fmt(t.diff)}`);
+    const counts = new Map<string, number>();
+    for (const r of audit.rows) counts.set(r.companyId, (counts.get(r.companyId) ?? 0) + 1);
+    for (const [id, n] of counts) {
+      console.error(
+        `company ${id}: ${n} receipts, VAT 201 recoverable VAT overstated by ${fmt(audit.vat201OverstatementFilsByCompany[id] ?? 0)}`
+      );
     }
     console.error(
       `${audit.rows.length} receipts differ from today's rules; ${audit.unchanged} already match. Nothing was written.`

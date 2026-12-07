@@ -447,10 +447,7 @@ export async function runAutopilot(
   // post-JE failures for repair.
   try {
     await storage.updateReceipt(receipt.id, companyId, {
-      posted: true,
       autoPosted: true,
-      journalEntryId,
-      paymentAccountId,
     });
   } catch (err: unknown) {
     log.error(
@@ -687,10 +684,7 @@ export async function autoPostManualReceipt(args: {
 
   try {
     await storage.updateReceipt(receipt.id, companyId, {
-      posted: true,
       autoPosted: true,
-      journalEntryId,
-      paymentAccountId,
     });
   } catch (err: unknown) {
     log.error(
