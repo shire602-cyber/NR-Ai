@@ -48,6 +48,7 @@ import type { Company } from "@shared/schema";
 import { LoadErrorState } from "@/components/ui/load-error-state";
 import { StaleDataNotice } from "@/components/ui/stale-data-notice";
 import { queryReadState } from "@/lib/queryReadState";
+import { countReadyToFile } from "./bulkVatQueueCounts";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -554,7 +555,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                   <T k="pages.readyToFile" />
                 </p>
                 <p className="text-2xl font-bold mt-1">
-                  {queue.filter((e) => e.status === "submitted" || e.status === "filed").length}
+                  {countReadyToFile(queue)}
                 </p>
               </CardContent>
             </Card>
