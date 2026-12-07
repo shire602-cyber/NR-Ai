@@ -740,3 +740,22 @@ describe("F02: bookkeeper-dashboard applies activeVatReturnFilter", () => {
     expect(src).toMatch(/innerJoin[\s\S]{0,500}activeVatReturnFilter/);
   });
 });
+
+describe("T-665: missing documents from real requirements", () => {
+  it("no requirements configured: 0 missing, no document alert, no penalty", () => {
+    const withNone = calculateHealthScore(baseInputs({ missingDocuments: 0 }));
+    expect(withNone.score).toBe(calculateHealthScore(baseInputs()).score);
+    const alerts = generateAlertsForClient(baseSnapshot({ missingDocuments: 0 }), FIXED_NOW);
+    expect(alerts.some((a) => a.message.includes("document(s) missing"))).toBe(false);
+  });
+
+  it("N missing documents lowers the score and raises an alert with the real count", () => {
+    const clean = calculateHealthScore(baseInputs()).score;
+    const four = calculateHealthScore(baseInputs({ missingDocuments: 4 })).score;
+    expect(four).toBeLessThan(clean);
+    const alerts = generateAlertsForClient(baseSnapshot({ missingDocuments: 4 }), FIXED_NOW);
+    const a = alerts.find((x) => x.message.includes("4 document(s) missing"));
+    expect(a).toBeDefined();
+    expect(a!.metadata).toMatchObject({ missingCount: 4 });
+  });
+});
