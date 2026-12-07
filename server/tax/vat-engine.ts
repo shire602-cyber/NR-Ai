@@ -1675,7 +1675,9 @@ async function collectFixedAssetAcquisitions(
     if (!r.is_reversal) counts.fixedAssetAcquisitions = (counts.fixedAssetAcquisitions ?? 0) + 1;
     push({
       sourceType: "fixed_asset_acquisition",
-      sourceId: r.entry_id,
+      // Originals keep the asset id (persisted by workpaper dedupe and FAF export); only the
+      // reversal needs its own key.
+      sourceId: r.is_reversal ? r.entry_id : r.id,
       reference: r.asset_number ?? r.asset_name ?? null,
       date: r.d,
       counterparty: null,

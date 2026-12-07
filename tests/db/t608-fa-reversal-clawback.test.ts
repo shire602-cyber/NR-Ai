@@ -61,6 +61,58 @@ describe("T-608 fixed-asset acquisition reversal clawback", () => {
     expect(q2.reconciliation.unexplainedInputFils).toBe(0);
   });
 
+  it("pulls the acquisition into a VAT workpaper once; a re-pull adds no row", async () => {
+    const t = await h.createTenant({ companyColumns: COMPANY });
+    await acquire(t);
+    const base = `/api/companies/${t.company.id}`;
+    const wp = await t.as.post(`${base}/vat-workpapers`, {
+      periodStart: Q1.from,
+      periodEnd: Q1.to,
+    });
+    expect(wp.status, wp.text).toBe(201);
+    const count = async () =>
+      Number(
+        (
+          await h.sql<{ n: string }>(
+            `SELECT count(*)::text AS n FROM vat_workpaper_rows
+              WHERE workpaper_id = $1 AND source_document_id IS NOT NULL`,
+            [wp.body.id]
+          )
+        )[0].n
+      );
+    const first = await t.as.post(`${base}/vat-workpapers/${wp.body.id}/pull-from-books`, {});
+    expect(first.status, first.text).toBe(200);
+    const afterFirst = await count();
+    expect(afterFirst).toBeGreaterThan(0);
+    const keys = await h.sql<{ source_document_id: string }>(
+      `SELECT source_document_id FROM vat_workpaper_rows WHERE workpaper_id = $1`,
+      [wp.body.id]
+    );
+    const asset = await h.sql<{ id: string }>(`SELECT id FROM fixed_assets WHERE company_id = $1`, [
+      t.company.id,
+    ]);
+    // The original keeps keying on the asset id.
+    expect(keys.map((k) => k.source_document_id)).toContain(asset[0].id);
+    const second = await t.as.post(`${base}/vat-workpapers/${wp.body.id}/pull-from-books`, {});
+    expect(second.status, second.text).toBe(200);
+    expect(second.body.created).toBe(0);
+    expect(await count()).toBe(afterFirst);
+  });
+
+  it("nets to zero when the capitalisation is voided in the same period", async () => {
+    const t = await h.createTenant({ companyColumns: COMPANY });
+    const entryId = await acquire(t);
+    const { voidEntry } = await import("../../server/ledger");
+    await voidEntry(entryId, { reason: "Entered in error" }, { actorId: t.user.id });
+    const { computeVat201 } = await import("../../server/tax/vat-engine");
+    const q1 = await computeVat201({ companyId: t.company.id, ...Q1, allowIncomplete: true });
+    expect(q1.boxes.box9ExpensesAmount).toBe(0);
+    expect(q1.boxes.box9ExpensesVat).toBe(0);
+    expect(q1.boxes.box9ExpensesAdj).toBe(0);
+    expect(q1.counts.fixedAssetAcquisitions).toBe(1);
+    expect(q1.reconciliation.unexplainedInputFils).toBe(0);
+  });
+
   it("nets to zero when reversed in the same open period", async () => {
     const t = await h.createTenant({ companyColumns: COMPANY });
     const entryId = await acquire(t);
