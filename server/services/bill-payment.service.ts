@@ -1799,7 +1799,7 @@ export async function createDebitNote(args: {
   req?: Request;
   /** Run inside the caller's ledger transaction (inbound credit note conversion). */
   tx?: LedgerTx;
-}) {
+}): Promise<{ debitNote: Record<string, unknown> & { id: string }; journalEntryId: string }> {
   const { companyId, input } = args;
   // T-701: a linked note reads the bill's VAT and posted entry under the bill's row lock, so a
   // concurrent bill edit / re-post cannot change them between the read and the note's posting.
