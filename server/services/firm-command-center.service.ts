@@ -931,20 +931,52 @@ export async function refreshFirmAlerts(
       sql`SELECT pg_advisory_xact_lock(hashtext(${"firm_alerts_refresh"}), hashtext(${firmId}))`
     );
 
-    const existing = await tx
-      .select({ companyId: firmAlerts.companyId, alertType: firmAlerts.alertType })
+    type ExistingAlert = {
+      id: string;
+      companyId: string | null;
+      alertType: string;
+      severity: string;
+      message: string;
+      metadata: string | null;
+    };
+    const existing: ExistingAlert[] = await tx
+      .select({
+        id: firmAlerts.id,
+        companyId: firmAlerts.companyId,
+        alertType: firmAlerts.alertType,
+        severity: firmAlerts.severity,
+        message: firmAlerts.message,
+        metadata: firmAlerts.metadata,
+      })
       .from(firmAlerts)
       .where(and(eq(firmAlerts.firmId, firmId), sql`${firmAlerts.resolvedAt} IS NULL`));
 
-    const existingKeys = new Set(
-      existing.map(
-        (a: { companyId: string | null; alertType: string }) =>
-          `${a.companyId ?? ""}|${a.alertType}`
-      )
-    );
-    const fresh = candidates.filter(
-      (c) => !existingKeys.has(`${c.companyId ?? ""}|${c.alertType}`)
-    );
+    const keyOf = (companyId: string | null, alertType: string) =>
+      `${companyId ?? ""}|${alertType}`;
+    const existingByKey = new Map(existing.map((a) => [keyOf(a.companyId, a.alertType), a]));
+    // Refresh message, severity and metadata of an unresolved row in place (same id,
+    // is_read kept); resolved rows are never reopened.
+    const fresh: AlertCandidate[] = [];
+    for (const c of candidates) {
+      const row = existingByKey.get(keyOf(c.companyId, c.alertType));
+      if (!row) {
+        fresh.push(c);
+        continue;
+      }
+      const metadata = c.metadata ? JSON.stringify(c.metadata) : null;
+      if (row.message !== c.message || row.severity !== c.severity || row.metadata !== metadata) {
+        await tx
+          .update(firmAlerts)
+          .set({ message: c.message, severity: c.severity, metadata })
+          .where(
+            and(
+              eq(firmAlerts.id, row.id),
+              eq(firmAlerts.firmId, firmId),
+              sql`${firmAlerts.resolvedAt} IS NULL`
+            )
+          );
+      }
+    }
     if (fresh.length === 0) return { generated: candidates.length, created: [] };
 
     const rows = fresh.map((c) => ({

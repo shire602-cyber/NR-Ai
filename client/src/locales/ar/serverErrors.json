@@ -289,7 +289,7 @@
   "serverErrors.EINVOICE_TERMS_VERSION_MISMATCH": "تغيّرت شروط الشريك أثناء قراءتها. أعد التحميل وراجع الشروط الجديدة.",
   "serverErrors.EINVOICE_TIN_MISSING": "أدخل رقم التعريف الضريبي للشركة المكوّن من ١٠ أرقام أو رقم التسجيل الضريبي الإماراتي المكوّن من ١٥ رقمًا في إعدادات الشركة أولًا.",
   "serverErrors.EINVOICE_BUYER_ENDPOINT_MISMATCH": "يجب أن يطابق عنوان المشتري على شبكة Peppol بالمخطط 0235 أول 10 أرقام من رقم تسجيله الضريبي.",
-  "serverErrors.EINVOICE_BUYER_IDENTIFIER_REQUIRED": "يحتاج المشتري في الدولة بدون رقم تسجيل ضريبي إلى معرّف مشترٍ (الرخصة التجارية أو رقم تسجيل قانوني آخر) لاستخدام العنوان المحدد مسبقًا 9900000098.",
+  "serverErrors.EINVOICE_BUYER_IDENTIFIER_REQUIRED": "يحتاج المشتري في الدولة بدون رقم تسجيل ضريبي إلى معرّف مشترٍ (الرخصة التجارية أو رقم تسجيل قانوني آخر) لاستخدام العنوان المحدد مسبقًا 9900000098، أو أضف رقم التسجيل الضريبي للمشتري.",
   "serverErrors.EINVOICE_REVERSE_CHARGE_BUYER_TRN_REQUIRED": "تتطلب فاتورة الاحتساب العكسي رقم التسجيل الضريبي للمشتري. العنوان المحدد مسبقًا 9900000098 مخصص للمشتري بدون رقم تسجيل ضريبي فقط.",
   "serverErrors.EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED": "يحتاج التصدير إلى الشارع والمدينة والولاية أو المنطقة للمشتري كعنوان للتسليم.",
   "serverErrors.EINVOICE_BUYER_CHANGE_UNAVAILABLE": "يمكن تغيير بيانات المشتري في الفاتورة الإلكترونية لعملية بيع نقدي مدفوعة فقط، وقبل أي محاولة لإرسال الفاتورة.",
@@ -325,6 +325,7 @@
   "serverErrors.ENTRY_NOT_POSTED": "لا يمكن عكس أو إبطال إلا القيود المرحّلة.",
   "serverErrors.ENTRY_NUMBER_CONFLICT": "حصل قيد آخر على هذا الرقم للتو. حاول مرة أخرى.",
   "serverErrors.ENTRY_UNBALANCED": "القيد غير متوازن. يجب أن يتساوى إجمالي المدين مع إجمالي الدائن.",
+  "serverErrors.EVENT_IN_PROGRESS": "لا يزال حدث الدفع هذا قيد المعالجة. سيعيد المزوّد المحاولة بعد قليل.",
   "serverErrors.EVIDENCE_DRAFT_CHANGED": "تغيّرت المسودة. حدّث مركز الأدلة وراجع الطلب بدقة مرة أخرى.",
   "serverErrors.EVIDENCE_ISSUE_NOT_FOUND": "تعذّر العثور على بند الأدلة.",
   "serverErrors.EXCHANGE_RATE_REQUIRED": "أدخل سعر الصرف لهذا المستند بعملة أجنبية.",
@@ -389,6 +390,9 @@
   "serverErrors.VAT_POSTING_AMOUNT_MISMATCH": "ضريبة هذا الصف لا تتطابق مع نسبة الضريبة على مبلغه الخاضع للضريبة، لذلك لا يمكن ترحيله. صحّح الصف، أو أدخل الفاتورة أو فاتورة المورد مباشرةً.",
   "serverErrors.VAT_RATE_MISMATCH": "مبلغ الضريبة لا يتطابق مع نسبة الضريبة لهذه الفئة. صحّح المبلغ، أو اذكر سببًا للتجاوز.",
   "serverErrors.VAT_PRE_REGISTRATION_EXCLUDED": "بعض المستندات مؤرخة قبل تاريخ التسجيل في ضريبة القيمة المضافة ولا تظهر في هذا الإقرار. يمكن المطالبة بضريبة المدخلات المؤهلة قبل التسجيل عبر تعديل تصحيح المدخلات في الإقرار.",
+
+  "serverErrors.VAT_FX_RATE_STALE": "تم تحويل هذا الإقرار إلى الدرهم بأحدث سعر رسمي لمصرف الإمارات المركزي قبل تاريخ التوريد لعدم نشر سعر لذلك التاريخ. راجع السعر قبل التقديم.",
+  "serverErrors.VAT_FX_RATE_UNOFFICIAL": "لا يتوفر سعر رسمي لمصرف الإمارات المركزي خلال 7 أيام من تاريخ التوريد، لذلك استُخدم سعر الشركة الخاص أو سعر آخر غير رسمي محفوظ. أضف السعر الرسمي أو أكّد هذا السعر قبل التقديم.",
   "serverErrors.INSUFFICIENT_DATA": "أضف فواتير أو فواتير موردين أو بنودًا نقدية مجدولة قبل إنشاء التوقعات.",
   "serverErrors.INSUFFICIENT_SCOPE": "مفتاح الواجهة هذا لا يملك صلاحية لهذا الإجراء.",
   "serverErrors.INSUFFICIENT_STOCK": "لا يوجد مخزون كافٍ. سجّل استلام مخزون أولًا أو خفّض الكمية.",
@@ -1086,6 +1090,7 @@
   "serverErrors.issue.currency_must_be_a_3_letter_iso_4217_code": "استخدم رمز عملة من 3 أحرف، مثل AED.",
   "serverErrors.issue.discounttype_and_discountvalue_must_be_given_together": "أدخل نوع الخصم وقيمته معًا.",
   "serverErrors.issue.each_invoice_can_be_listed_once": "يمكن إدراج كل فاتورة مرة واحدة فقط.",
+  "serverErrors.issue.each_quote_line_can_be_listed_once": "يمكن إدراج كل بند من عرض السعر مرة واحدة فقط.",
   "serverErrors.issue.emirates_id_birth_year_is_invalid": "سنة الميلاد في الهوية الإماراتية غير صالحة.",
   "serverErrors.issue.emirates_id_check_digit_is_invalid": "رقم التحقق في الهوية الإماراتية غير صالح.",
   "serverErrors.issue.emirates_id_must_be_784_yyyy_nnnnnnn_c": "يجب أن تكون الهوية الإماراتية بصيغة 784-YYYY-NNNNNNN-C.",
@@ -1239,6 +1244,7 @@
   "serverErrors.MIGRATION_FILE_NOT_IN_SCOPE": "أزل هذا الملف أو غيّر نطاق الترحيل، فالنطاق المختار لا يقبله.",
   "serverErrors.MIGRATION_FILE_TOO_LARGE": "قسّم الملف إلى ملفات أصغر، فعدد صفوفه أو حروفه كبير جدًا.",
   "serverErrors.MIGRATION_INVALID_STATE": "حدّث صفحة الترحيل وتحقق من حالتها. هذه الخطوة غير متاحة في الحالة الحالية.",
+  "serverErrors.BATCH_STATE_CHANGED": "تغيّرت عملية الترحيل أثناء عملك. أعد تحميلها وحاول مرة أخرى.",
   "serverErrors.MIGRATION_BATCH_LOCKED": "ألغِ الاعتماد أو اعكس الترحيل أولًا، فلم يعد التعديل ممكنًا.",
   "serverErrors.MIGRATION_REQUIRED_FILE_MISSING": "ارفع الملفات المطلوبة وصحّح ربط أعمدتها، فلا يمكن إعداد المسودة بدونها.",
   "serverErrors.MIGRATION_UNRESOLVED_ROWS": "عالج كل صف غير محلول أو استبعده، فلا يمكن متابعة الترحيل ما دامت هناك صفوف غير محلولة.",
@@ -1302,5 +1308,7 @@
   "serverErrors.INVALID_HOURLY_RATE": "يجب أن يكون سعر الساعة 0.01 درهم على الأقل.",
   "serverErrors.ACCOUNT_CHANGED": "تغيّر حسابك أثناء تحديث كلمة المرور. سجّل الدخول مرة أخرى.",
   "serverErrors.APPROVER_ROLE_REQUIRED": "يمكن فقط لمستخدم لديه صلاحية المعتمد ترحيل هذا القيد.",
-  "serverErrors.STRIPE_EVENT_IN_PROGRESS": "أرسلت Stripe هذا الحدث مرة أخرى بينما لا تزال المعالجة الأولى جارية. ستعيد Stripe المحاولة بعد قليل."
+  "serverErrors.STRIPE_EVENT_IN_PROGRESS": "أرسلت Stripe هذا الحدث مرة أخرى بينما لا تزال المعالجة الأولى جارية. ستعيد Stripe المحاولة بعد قليل.",
+  "serverErrors.VAT_IMPORT_UNKNOWN_CATEGORY": "بعض الصفوف في الملف لها فئة غير معروفة، لذلك لم يُستورد شيء. صحّح الفئة في تلك الصفوف ثم أعد الاستيراد.",
+  "serverErrors.VAT_IMPORT_UNREADABLE_AMOUNT": "بعض الصفوف في الملف لها مبلغ تعذّرت قراءته، لذلك لم يُستورد شيء. صحّح المبلغ في تلك الصفوف ثم أعد الاستيراد."
 }

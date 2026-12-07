@@ -26,6 +26,7 @@ import {
   type FirmClientTransaction,
 } from "../../services/firm/clients.service";
 import type { FirmContext } from "../../services/firm/scope";
+import { companyIdsEligibleForNrTable } from "../../services/firm/nr-vat-group-scope";
 import { requireFirmCompanyMfa } from "../../services/security/policy";
 import { firmContextOf, getAccessibleCompanyIds } from "../../middleware/rbac";
 import { parseSpreadsheet } from "../../services/spreadsheet.service";
@@ -126,7 +127,10 @@ export const handleGetFirmClients = async (req: Request, res: Response) => {
   }
 
   const q = queryString(req.query.q).trim();
-  let rows = (clientCompanies as unknown as ClientRow[]).map((c) => withNrClientVatGroup(c));
+  const nrEligibleCompanyIds = await companyIdsEligibleForNrTable(clientCompanies.map((c) => c.id));
+  let rows = (clientCompanies as unknown as ClientRow[]).map((c) =>
+    withNrClientVatGroup(c, nrEligibleCompanyIds.has(c.id as string))
+  );
   if (q) {
     rows = rows.filter((c) =>
       matchesSearchText(
@@ -243,7 +247,10 @@ export const handleGetFirmClientsSummary = async (req: Request, res: Response) =
     ]);
   const servicePlan = servicePlanMap.get(companyId) ?? servicePlanFromEngagement(undefined);
 
-  const organisedCompany = withNrClientVatGroup(company);
+  const organisedCompany = withNrClientVatGroup(
+    company,
+    (await companyIdsEligibleForNrTable([company.id])).has(company.id)
+  );
 
   res.json({
     company: {
@@ -317,7 +324,8 @@ export const handlePostFirmClients = async (req: Request, res: Response) => {
       {
         ...companyInput,
         vatPeriodStartMonth:
-          companyInput.vatPeriodStartMonth ?? vatPeriodStartMonthForNrClientName(companyInput.name),
+          companyInput.vatPeriodStartMonth ??
+          (ctx.isNr ? vatPeriodStartMonthForNrClientName(companyInput.name) : undefined),
       },
       serviceScope,
       "Firm created client"
@@ -494,11 +502,14 @@ type PreparedClientImportRow =
   | { row: number; client: ImportedClient }
   | { error: ClientImportRowError };
 
-function prepareClientImport(rows: Record<string, unknown>[]): PreparedClientImportRow[] {
+function prepareClientImport(
+  rows: Record<string, unknown>[],
+  applyNrVatGroup: boolean
+): PreparedClientImportRow[] {
   const seenNames = new Set<string>();
   return rows.map((raw, index) => {
     const row = index + 1;
-    const mapped = mapImportRow(raw);
+    const mapped = mapImportRow(raw, applyNrVatGroup);
     if ("error" in mapped) {
       return { error: { row, name: "", code: "NAME_REQUIRED", error: mapped.error } };
     }
@@ -573,7 +584,7 @@ export const handlePostFirmClientsImport = async (req: Request, res: Response) =
     });
   }
 
-  const prepared = prepareClientImport(rows);
+  const prepared = prepareClientImport(rows, firmContextOf(res).isNr);
   const results = await withFirmClientProvisioning(firmContextOf(res), async (ctx, tx) => {
     const created: { id: string; name: string }[] = [];
     const errors: ClientImportRowError[] = [];

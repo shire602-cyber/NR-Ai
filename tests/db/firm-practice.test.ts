@@ -1514,6 +1514,34 @@ describe("W5-D firm practice management", () => {
     expect(listed.body.tasks.length).toBe(gen.body.created);
   });
 
+  it("[T-667] the payroll/WPS template applies only to clients with employees or payroll runs", async () => {
+    const owner = await nrOwner();
+    const withEmployee = await createClient(owner, "Payroll Employee LLC");
+    const withRun = await createClient(owner, "Payroll Run LLC");
+    const without = await createClient(owner, "No Payroll LLC");
+    await h.sql(`INSERT INTO employees (company_id, full_name) VALUES ($1, 'Fixture Employee')`, [
+      withEmployee.id,
+    ]);
+    await h.sql(
+      `INSERT INTO payroll_runs (company_id, period_month, period_year) VALUES ($1, 4, 2026)`,
+      [withRun.id]
+    );
+    const gen = await owner.as.post("/api/firm/tasks/generate", {
+      asOf: "2026-05-10",
+      horizonDays: 60,
+      companyIds: [withEmployee.id, withRun.id, without.id],
+    });
+    expect(gen.status, gen.text).toBe(200);
+    const payrollFor = (id: string) =>
+      gen.body.tasks.filter(
+        (t: { title: string; companyId: string }) =>
+          t.companyId === id && t.title.startsWith("Payroll and WPS run")
+      );
+    expect(payrollFor(withEmployee.id).length).toBeGreaterThan(0);
+    expect(payrollFor(withRun.id).length).toBeGreaterThan(0);
+    expect(payrollFor(without.id)).toHaveLength(0);
+  });
+
   it("[R15-11] engagement letter acceptance is recorded; time rolls into WIP and service invoices; recurring billing", async () => {
     const b = await nrOwner();
     const client = await h.createTenant({ name: "EngagedClient" });

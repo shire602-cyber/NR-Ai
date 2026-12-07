@@ -15,6 +15,7 @@ const company: BatchVatCompany = {
   companyType: "client",
   vatFilingFrequency: "quarterly",
   vatPeriodStartMonth: 1,
+  nrTableEligible: true,
 };
 
 function fakeEngine(boxesFils: Record<string, number>, complete = true, codes: string[] = []) {
