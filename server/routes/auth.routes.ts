@@ -95,6 +95,10 @@ import { createDefaultAccountsForCompany } from "../defaultChartOfAccounts";
 import { createLogger } from "../config/logger";
 import { isPlaceholderPasswordHash, passwordPolicySchema } from "../auth";
 import {
+  changePasswordIfHashUnchanged,
+  resetUnverifiedAccountAndLink,
+} from "../services/oauth-prehijack";
+import {
   buildLockoutTracker,
   clientIp,
   credentialKey,
@@ -315,7 +319,25 @@ async function resolveOAuthUser(
         "A verified provider email is required to link an existing account"
       );
     }
-    await linkAuthIdentity(existingUser.id, profile);
+    if (!existingUser.emailVerified) {
+      // T-572: an unverified row may have been pre-registered by someone who does not own the
+      // mailbox. The provider just proved it, so scrub password, sessions, MFA, API keys and
+      // pending invitations and link in one locked transaction. Memberships stay.
+      const reset = await resetUnverifiedAccountAndLink(
+        existingUser.id,
+        profile,
+        await bcrypt.hash(randomBytes(32).toString("hex"), 10)
+      );
+      if (reset.reset) {
+        await auditSecurityEvent(req, "auth.oauth_link_unverified_reset", existingUser.id, {
+          provider: profile.provider,
+          apiKeysRevoked: reset.apiKeysRevoked,
+          invitationsRevoked: reset.invitationsRevoked,
+        });
+      }
+    } else {
+      await linkAuthIdentity(existingUser.id, profile);
+    }
     const user = await markOAuthLogin(existingUser.id, profile);
     return { user, mode: "linked_existing" };
   }
@@ -1318,13 +1340,26 @@ export function registerAuthRoutes(app: Express): void {
       await changePasswordLockout.reset(key);
       if (await refuseBreachedPassword(res, newPassword)) return;
 
-      await storage.updateUserPassword(userId, await bcrypt.hash(newPassword, 10));
-      await revokeAllUserTokens(userId);
+      // T-572: one conditional statement bumps the token version and revokes sessions, and only
+      // while the hash we verified is still stored (an OAuth link may have wiped it meanwhile).
+      const newVersion = await changePasswordIfHashUnchanged(
+        userId,
+        user.passwordHash,
+        await bcrypt.hash(newPassword, 10)
+      );
+      if (newVersion === null) {
+        return res.status(409).json({
+          message: "Your account changed while the password was updated. Sign in again.",
+          code: "ACCOUNT_CHANGED",
+        });
+      }
       await auditSecurityEvent(req, "auth.password_change", userId, {});
       clearAuthenticationCache(req);
 
-      const fresh = (await storage.getUser(userId))!;
-      const { token, refreshToken } = await issueAuthTokens(req, res, fresh);
+      const { token, refreshToken } = await issueAuthTokens(req, res, {
+        ...user,
+        tokenVersion: newVersion,
+      });
       res.json({
         message: "Password changed. Every other session was signed out.",
         token,

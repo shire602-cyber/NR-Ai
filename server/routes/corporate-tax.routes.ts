@@ -36,6 +36,7 @@ import {
   accrueCtReturnSchema,
   amendCtReturnSchema,
   ctExternalReturnSchema,
+  zCtAmount,
   deferredTaxReverseSchema,
   deferredTaxSchema,
   type CtExternalReturnBody,
@@ -116,6 +117,20 @@ const CT_IMPORT_MAX_ROWS = 2000;
 const importFileSchema = z
   .object({ fileName: z.string().max(255), fileDataBase64: z.string() })
   .strict();
+const calculateQuerySchema = z
+  .object({
+    // Same money validator as the body's totalDeductions; an empty value is rejected, not 0.
+    deductions: z
+      .string()
+      .trim()
+      .min(1)
+      // zCtAmount accepts string | number; narrow its input to the string the query supplies.
+      .pipe(
+        zCtAmount.refine((v) => v <= 1e12, "deductions is too large") as z.ZodType<number, string>
+      )
+      .optional(),
+  })
+  .passthrough();
 const emptyBodySchema = z.object({}).strict();
 
 async function requireAccess(req: Request, companyId: string): Promise<void> {
@@ -649,11 +664,19 @@ export function registerCorporateTaxRoutes(app: Express) {
           code: "REPORT_RANGE_REQUIRED",
         });
       }
+      const query = calculateQuerySchema.safeParse(req.query);
+      if (!query.success) {
+        return res.status(400).json({
+          message: "deductions must be a non-negative number",
+          code: "VALIDATION_ERROR",
+        });
+      }
       await requireAccess(req, companyId);
 
       // R08-02 / C2 / R08-14: the ledger preview is shared with the Assistant (AS1).
+      // T-565: a typed deduction is applied by the engine (before Art. 30 and the loss clamp).
       const [preview, entries] = await Promise.all([
-        ctLedgerPreview(companyId, range.from!, range.to),
+        ctLedgerPreview(companyId, range.from!, range.to, query.data.deductions ?? 0),
         countPeriodEntries(companyId, range.from!, range.to),
       ]);
       const { totalRevenue, totalExpenses, ledgerAdjustments, liability, withinSunset } = preview;

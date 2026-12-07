@@ -31,7 +31,8 @@ export interface CtLedgerPreview {
 export async function ctLedgerPreview(
   companyId: string,
   from: string,
-  to: string
+  to: string,
+  deductions = 0
 ): Promise<CtLedgerPreview> {
   const [pl, books] = await Promise.all([
     profitAndLoss({ companyId, from, to }),
@@ -51,7 +52,7 @@ export async function ctLedgerPreview(
   const liability = computeCtComputation({
     totalRevenue,
     totalExpenses,
-    totalDeductions: 0,
+    totalDeductions: deductions,
     adjustments: ledgerAdjustments,
     interest:
       netInterest !== 0 ? { netInterestExpense: netInterest, depreciationAmortisation: 0 } : null,

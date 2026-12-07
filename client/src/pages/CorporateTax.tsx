@@ -2,6 +2,8 @@ import { T } from "@/components/layout/T";
 import { uaeTodayAsLocalDate } from "@/lib/uae-calendar";
 import {
   buildDraftBody,
+  clampDeduction,
+  deriveScreenFigures,
   isEmptyCalculation,
   loadFailure,
   returnsListState,
@@ -156,6 +158,8 @@ interface CalculationResult {
   taxableAmount: number;
   taxRate: number;
   taxPayable: number;
+  totalAddBacks?: number;
+  smallBusinessRelief?: { eligible: boolean; elected: boolean; applied: boolean };
   journalEntriesProcessed: number;
 }
 
@@ -355,6 +359,13 @@ export default function CorporateTax() {
     setFiledOn(todayIso);
   };
   const [deductions, setDeductions] = useState(0);
+  const silentRefetch = useRef(false);
+  // The server applies the typed deduction, so the figures are re-requested once typing settles.
+  const [settledDeductions, setSettledDeductions] = useState(0);
+  useEffect(() => {
+    const id = setTimeout(() => setSettledDeductions(clampDeduction(deductions)), 500);
+    return () => clearTimeout(id);
+  }, [deductions]);
   const {
     calculation,
     calculate,
@@ -364,15 +375,20 @@ export default function CorporateTax() {
     companyId,
     periodStart,
     periodEnd,
+    deductions: settledDeductions,
     request: (requested, signal) =>
       apiRequest(
         "GET",
-        `/api/companies/${requested.companyId}/corporate-tax/calculate?periodStart=${requested.periodStart}&periodEnd=${requested.periodEnd}`,
+        `/api/companies/${requested.companyId}/corporate-tax/calculate?periodStart=${requested.periodStart}&periodEnd=${requested.periodEnd}&deductions=${requested.deductions ?? 0}`,
         undefined,
         undefined,
         { signal }
       ),
     onSuccess: (data) => {
+      if (silentRefetch.current) {
+        silentRefetch.current = false;
+        return;
+      }
       toast({
         title: translateNow("toasts.calculationComplete"),
         description: formatMessage(translateNow("toasts.processedJournalEntries"), {
@@ -381,6 +397,7 @@ export default function CorporateTax() {
       });
     },
     onError: (error) => {
+      silentRefetch.current = false;
       toast({
         variant: "destructive",
         title: translateNow("toasts.calculationFailed"),
@@ -425,35 +442,43 @@ export default function CorporateTax() {
 
   const hasManualWorkpaper = workpaperRows.some((row) => row.amount > 0 || row.notes?.trim());
 
-  const adjustedCalculation = (() => {
-    if (!calculation && !hasManualWorkpaper) return null;
-    const totalRevenue = hasManualWorkpaper
-      ? workpaperTotals.totalRevenue
-      : (calculation?.totalRevenue ?? 0);
-    const totalExpenses = hasManualWorkpaper
-      ? workpaperTotals.totalExpenses
-      : (calculation?.totalExpenses ?? 0);
-    const exemptionThreshold = calculation?.exemptionThreshold ?? CT_EXEMPTION_THRESHOLD;
-    const taxRate = calculation?.taxRate ?? CT_TAX_RATE;
-    const taxableIncome = totalRevenue - totalExpenses - deductions;
-    const taxableAmount = Math.max(0, taxableIncome - exemptionThreshold);
-    const taxPayable = Math.round(taxableAmount * taxRate * 100) / 100;
+  // The last figures stay on screen (and the deduction input stays mounted) while a
+  // deduction-driven refetch is in flight or has failed; they are dropped on a period change.
+  const periodKey = `${companyId}|${periodStart}|${periodEnd}`;
+  const [lastCalc, setLastCalc] = useState<{ key: string; calc: CalculationResult } | null>(null);
+  // Adjusting state during render (as useCtCalculation does) keeps the figures from flashing.
+  if (calculation && lastCalc?.calc !== calculation) {
+    setLastCalc({ key: periodKey, calc: calculation });
+  }
+  const shownCalculation =
+    calculation ?? (lastCalc && lastCalc.key === periodKey ? lastCalc.calc : null);
+  const ledgerFiguresStale =
+    !hasManualWorkpaper && (!calculation || deductions !== settledDeductions);
 
-    return {
-      periodStart: calculation?.periodStart ?? new Date(periodStart).toISOString(),
-      periodEnd: calculation?.periodEnd ?? new Date(periodEnd).toISOString(),
-      totalRevenue,
-      totalExpenses,
-      grossProfit: totalRevenue - totalExpenses,
-      totalDeductions: deductions,
-      taxableIncome,
-      exemptionThreshold,
-      taxableAmount,
-      taxRate,
-      taxPayable,
-      journalEntriesProcessed: calculation?.journalEntriesProcessed ?? 0,
-    };
-  })();
+  // Re-request the server figures when the settled deduction changes after a calculation.
+  const hadCalculation = useRef(false);
+  const lastSettled = useRef(settledDeductions);
+  useEffect(() => {
+    if (calculation) hadCalculation.current = true;
+  }, [calculation]);
+  useEffect(() => {
+    if (lastSettled.current === settledDeductions) return;
+    lastSettled.current = settledDeductions;
+    if (hadCalculation.current && companyId && !hasManualWorkpaper) {
+      silentRefetch.current = true;
+      calculate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settledDeductions]);
+
+  const adjustedCalculation = deriveScreenFigures({
+    calculation: shownCalculation,
+    manual: hasManualWorkpaper ? workpaperTotals : null,
+    deductions,
+    periodStart,
+    periodEnd,
+    defaults: { exemptionThreshold: CT_EXEMPTION_THRESHOLD, taxRate: CT_TAX_RATE },
+  });
 
   // Save as draft mutation
   const saveDraftMutation = useMutation({
@@ -466,6 +491,9 @@ export default function CorporateTax() {
         description: translateNow("toasts.corporateTaxReturnSavedAsDraft"),
       });
       resetCalculation();
+      hadCalculation.current = false;
+      silentRefetch.current = false;
+      setLastCalc(null);
       setNotes("");
       setDeductions(0);
       setWorkpaperRows(defaultWorkpaperRows(locale));
@@ -482,6 +510,8 @@ export default function CorporateTax() {
   // Eligibility is re-checked here, not only by whether the button is on screen.
   const saveDraft = () => {
     if (saveDraftMutation.isPending) return;
+    // The ledger figures on screen were computed for the settled deduction: save only those.
+    if (!hasManualWorkpaper && deductions !== settledDeductions) return;
     const body = buildDraftBody({
       periodStart,
       periodEnd,
@@ -1031,7 +1061,7 @@ export default function CorporateTax() {
           {/* Calculation Results */}
           {adjustedCalculation && (
             <div className="space-y-4">
-              {isEmptyCalculation(calculation, hasManualWorkpaper) && (
+              {isEmptyCalculation(shownCalculation, hasManualWorkpaper) && (
                 <div
                   role="status"
                   data-testid="ct-empty-period"
@@ -1088,11 +1118,31 @@ export default function CorporateTax() {
                       type="number"
                       className="w-40 text-end"
                       value={deductions}
-                      onChange={(e) => setDeductions(parseFloat(e.target.value) || 0)}
+                      onChange={(e) => setDeductions(clampDeduction(parseFloat(e.target.value)))}
                       min={0}
                       step={100}
                     />
                   </div>
+                  {!hasManualWorkpaper && adjustedCalculation.totalDeductions > 0 && (
+                    <div className="flex justify-between" data-testid="text-ct-server-deductions">
+                      <span>
+                        <T k="corporateTax.serverDeductions" />
+                      </span>
+                      <span className="font-medium">
+                        <Money amount={adjustedCalculation.totalDeductions} currency={"AED"} />
+                      </span>
+                    </div>
+                  )}
+                  {!!adjustedCalculation.totalAddBacks && (
+                    <div className="flex justify-between" data-testid="text-ct-total-add-backs">
+                      <span>
+                        <T k="corporateTax.totalAddBacks" />
+                      </span>
+                      <span className="font-medium">
+                        <Money amount={adjustedCalculation.totalAddBacks} currency={"AED"} />
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span>
                       <T k="pages.taxableIncome" />
@@ -1121,7 +1171,7 @@ export default function CorporateTax() {
                     <span>
                       <T k="pages.taxRate" />
                     </span>
-                    <span>9%</span>
+                    <span>{Math.round(adjustedCalculation.taxRate * 10000) / 100}%</span>
                   </div>
                   <div className="flex justify-between border-t pt-2">
                     <span className="text-lg font-bold">
@@ -1131,6 +1181,15 @@ export default function CorporateTax() {
                       <Money amount={adjustedCalculation.taxPayable} currency={"AED"} />
                     </span>
                   </div>
+                  {adjustedCalculation.smallBusinessRelief?.applied ? (
+                    <p className="text-xs" data-testid="text-ct-sbr-state">
+                      <T k="corporateTax.sbrApplied" />
+                    </p>
+                  ) : adjustedCalculation.smallBusinessRelief?.eligible ? (
+                    <p className="text-xs" data-testid="text-ct-sbr-state">
+                      <T k="corporateTax.sbrEligibleNotElected" />
+                    </p>
+                  ) : null}
                   <p className="text-xs text-muted-foreground">
                     <T k="corporateTax.figureEstimateHint" />
                   </p>
@@ -1138,7 +1197,7 @@ export default function CorporateTax() {
               </div>
 
               <div className="text-xs text-muted-foreground">
-                {calculation
+                {shownCalculation
                   ? formatMessage(t["corporateTaxScreen.basedOnEntries"], {
                       count: adjustedCalculation.journalEntriesProcessed,
                     })
@@ -1161,7 +1220,7 @@ export default function CorporateTax() {
                 </div>
                 <Button
                   onClick={saveDraft}
-                  disabled={nonAedBase || saveDraftMutation.isPending}
+                  disabled={nonAedBase || saveDraftMutation.isPending || ledgerFiguresStale}
                   {...gate("documents.write")}
                 >
                   {saveDraftMutation.isPending ? (

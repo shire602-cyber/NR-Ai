@@ -254,6 +254,7 @@
   "reportCenter.activeInvoices": "الفواتير النشطة",
   "reportCenter.unpaidInvoices": "الفواتير غير المدفوعة",
   "reportCenter.overdueOutstanding": "المتأخرات المستحقة",
+  "reportCenter.overdueOutstandingNoRate": "غير متاح: لا يوجد سعر صرف لعملة واحدة أو أكثر",
   "reportCenter.mixedCurrencies": "عملات متعددة",
   "reportCenter.openCollections": "فتح التحصيل",
   "reportCenter.overdue": "متأخر",
@@ -1017,5 +1018,6 @@
   "reportCenter.deliveryNeedsCompanyQueue": "اختر شركة قبل إضافة التسليم إلى الطابور.",
   "reportCenter.deliveryNeedsCompanyRetry": "اختر شركة قبل إعادة محاولة التسليم.",
   "reportCenter.deliverySettingsSavedToast": "تم حفظ إعدادات تسليم التقارير",
-  "reportCenter.deliveryHandoffGapsQueueAgain": "{title} فيه ثغرات مراجعة في تسليم المحاسب. اضغط على الإضافة إلى الطابور مرة أخرى للإرسال مع الإقرار بهذه الثغرات."
+  "reportCenter.deliveryHandoffGapsQueueAgain": "{title} فيه ثغرات مراجعة في تسليم المحاسب. اضغط على الإضافة إلى الطابور مرة أخرى للإرسال مع الإقرار بهذه الثغرات.",
+  "reportCenter.expenseClaimsOwnScopeNotice": "تظهر مطالباتك فقط."
 }

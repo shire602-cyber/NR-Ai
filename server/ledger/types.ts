@@ -214,4 +214,10 @@ export interface PostDraftOptions {
    * user posting approves and posts in the same statement.
    */
   approvalThresholdFils?: number | null;
+  /**
+   * T-570: whether the actor holds an approver role. Checked inside the locked transaction: a
+   * different user (not the creator) who may not approve gets 403 APPROVER_ROLE_REQUIRED when the
+   * entry is pending approval or above the threshold. Omit only where no threshold applies.
+   */
+  actorMayApprove?: boolean;
 }

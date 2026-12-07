@@ -28,7 +28,7 @@ import {
   zBulkCompanyIds,
   zBulkPeriod,
 } from "../services/firm/bulk.service";
-import { listAccessibleClientIds } from "../services/firm/scope";
+import { assertFirmLinkAllowsWrite, listAccessibleClientIds } from "../services/firm/scope";
 import type { VerifiedVatGroup } from "../ledger/vat-group-scope";
 import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { requireFirmCompanyMfa } from "../services/security/policy";
@@ -393,7 +393,7 @@ router.post(
       resolveBulkTargets(
         firmContextOf(res),
         items.map((item) => item.companyId),
-        { required: true }
+        { required: true, write: "documents.write" }
       )
     );
 
@@ -798,6 +798,7 @@ router.post(
       parsedBody<z.output<typeof bulkInvoicesSchema>>(req);
     const companyIds = await resolveBulkTargets(firmContextOf(res), scope.companyIds, {
       required: true,
+      write: "documents.write",
     });
 
     const targetCompanies = await db
@@ -1226,6 +1227,7 @@ router.post(
     const body = parsedBody<z.output<typeof journalImportSchema>>(req);
     const ctx = firmContextOf(res);
     const plan = await prepareJournalImport(ctx, body.csv);
+    await assertFirmLinkAllowsWrite(ctx, plan.companyIds, "ledger.post");
     if (!(await requireFirmCompanyMfa(req.user!, res, plan.companyIds))) return;
     const result = await importJournalsAcrossClients(ctx, plan, {
       dryRun: body.dryRun,

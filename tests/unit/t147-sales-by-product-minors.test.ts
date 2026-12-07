@@ -15,11 +15,12 @@ import {
 describe("revenueRoleForCode (single definition)", () => {
   it("maps every reserved revenue code to its role and anything else to standard sales", () => {
     for (const role of Object.keys(REVENUE_ACCOUNT_CODES) as RevenueAccountRole[]) {
-      expect(sharedRole(REVENUE_ACCOUNT_CODES[role])).toBe(role);
+      expect(sharedRole(REVENUE_ACCOUNT_CODES[role], true)).toBe(role);
     }
-    expect(sharedRole("4020")).toBe("standard_sales");
-    expect(sharedRole("9999")).toBe("standard_sales");
-    expect(sharedRole("")).toBe("standard_sales");
+    expect(sharedRole("4020", true)).toBe("standard_sales");
+    expect(sharedRole("9999", true)).toBe("standard_sales");
+    expect(sharedRole("", true)).toBe("standard_sales");
+    expect(sharedRole("4035", false)).toBe("standard_sales");
   });
 
   it("is the same function the posting service exports", () => {
