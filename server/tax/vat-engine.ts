@@ -77,6 +77,7 @@ import {
   type ReconCategory,
   type VatReconciliation,
 } from "./vat-reconciliation";
+import { nrTableEligibleSqlText } from "../services/firm/nr-table-eligibility";
 
 const POSTED_ROLE_FAMILY: Record<RevenueAccountRole, Vat201Family> = {
   standard_sales: "standard",
@@ -233,6 +234,7 @@ export async function loadVatCompany(companyId: string, tx?: LedgerTx): Promise<
             COALESCE(exempt_supply_ratio, 0) AS exempt_ratio, company_type,
             COALESCE(partial_exemption_enabled, false) AS partial_exemption_enabled,
             COALESCE(NULLIF(base_currency, ''), 'AED') AS base_currency,
+            ${nrTableEligibleSqlText("companies.id")} AS nr_table_eligible,
             ((tax_registration_date + interval '4 hours')::date)::text AS registration_date
        FROM companies WHERE id = $1`,
     [companyId]
@@ -245,7 +247,8 @@ export async function loadVatCompany(companyId: string, tx?: LedgerTx): Promise<
     startMonth = resolveNrClientVatPeriodStartMonth(
       String(r.name),
       startMonth,
-      (r.company_type as string | null) ?? null
+      (r.company_type as string | null) ?? null,
+      r.nr_table_eligible === true
     );
   } catch {
     // firm module unavailable: keep the stored month

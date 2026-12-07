@@ -62,6 +62,7 @@ import {
   type ClientSnapshot,
   type SortDir,
 } from "../services/firm-command-center.service";
+import { tagNrTableEligibility } from "../services/firm/nr-vat-group-scope";
 
 const logger = createLogger("firm-command-center-routes");
 
@@ -433,9 +434,11 @@ export function registerFirmCommandCenterRoutes(app: Express): void {
       const { allowed: allowedCompanyIds, rejected: rejectedCompanyIds } = scope;
       if (!(await requireFirmCompanyMfa(req.user!, res, allowedCompanyIds))) return;
 
-      const clientCompanies = allowedCompanyIds.length
-        ? await db.select().from(companies).where(inArray(companies.id, allowedCompanyIds))
-        : [];
+      const clientCompanies = await tagNrTableEligibility(
+        allowedCompanyIds.length
+          ? await db.select().from(companies).where(inArray(companies.id, allowedCompanyIds))
+          : []
+      );
 
       // Every figure comes from computeVat201 for each client's own VAT period (or the requested
       // one). Box 14 stays signed; an engine failure leaves the figures null, never 0.

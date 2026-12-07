@@ -338,9 +338,12 @@ export function vatPeriodStartMonthForNrClientName(
 export function resolveNrClientVatPeriodStartMonth(
   name: string | null | undefined,
   configuredPeriodStartMonth: number | string | null | undefined,
-  companyType?: string | null
+  companyType: string | null | undefined,
+  nrTableEligible: boolean
 ): number {
-  const isFirmClient = companyType == null || companyType === "client";
+  // The name table is NR's own clients: it applies only to a client the NR table is eligible for
+  // (NR link in force or no firm link at all, T-664).
+  const isFirmClient = nrTableEligible && (companyType == null || companyType === "client");
   return (
     (isFirmClient ? vatPeriodStartMonthForNrClientName(name) : undefined) ??
     normaliseMonth(configuredPeriodStartMonth)
@@ -349,7 +352,8 @@ export function resolveNrClientVatPeriodStartMonth(
 
 export function withNrClientVatGroup<
   T extends { name: string; companyType?: string | null; vatPeriodStartMonth?: number | null },
->(company: T): T & { nrVatGroup?: NrClientVatGroup } {
+>(company: T, nrTableEligible: boolean): T & { nrVatGroup?: NrClientVatGroup } {
+  if (!nrTableEligible) return company;
   if (company.companyType != null && company.companyType !== "client") return company;
   const group = nrClientVatGroupForName(company.name);
   if (!group) return company;
@@ -564,7 +568,14 @@ export function normaliseServiceScope(raw: string): ClientServiceCode[] | undefi
  * object instead of throwing when essential fields (the company name) are
  * missing — the caller aggregates these into per-row error reports.
  */
-export function mapImportRow(row: Record<string, unknown>): ImportedClient | { error: string } {
+/**
+ * `applyNrVatGroup` is true only when the importing firm is NR: the VAT-group name table is NR's own
+ * (T-664), so another firm's import must not default its clients' start month from it.
+ */
+export function mapImportRow(
+  row: Record<string, unknown>,
+  applyNrVatGroup: boolean
+): ImportedClient | { error: string } {
   const name = pick(
     row,
     "name",
@@ -640,7 +651,7 @@ export function mapImportRow(row: Record<string, unknown>): ImportedClient | { e
           "VAT Group"
         )
       ) ??
-      vatPeriodStartMonthForNrClientName(name),
+      (applyNrVatGroup ? vatPeriodStartMonthForNrClientName(name) : undefined),
     fiscalYearStartMonth: normaliseFiscalYearStartMonth(
       pick(
         row,

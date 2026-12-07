@@ -24,6 +24,7 @@ import { DomainError } from "../errors";
 import { uaeToday } from "../../shared/uae-date";
 import { periodContaining } from "../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "./firm-clients.service";
+import { nrTableEligibleSqlText } from "./firm/nr-table-eligibility";
 import { isFiledReturnStatus, loadVatApplicability, periodApplies } from "./vat-applicability";
 import { computeVat201, type VatComputation } from "../tax/vat-engine";
 import { DERIVED_BOX_KEYS, EMIRATE_BOX_PREFIX, type Vat201Key } from "../tax/vat-boxes";
@@ -577,7 +578,8 @@ async function loadCompanyConfig(companyId: string): Promise<CompanyVatConfig | 
             vat_filing_frequency,
             COALESCE(vat_period_start_month, 1) AS vat_period_start_month,
             COALESCE(vat_auto_calculate, true) AS vat_auto_calculate,
-            COALESCE(exempt_supply_ratio, 0) AS exempt_supply_ratio
+            COALESCE(exempt_supply_ratio, 0) AS exempt_supply_ratio,
+            ${nrTableEligibleSqlText("companies.id")} AS nr_table_eligible
      FROM companies
      WHERE id = $1`,
     [companyId]
@@ -592,7 +594,8 @@ async function loadCompanyConfig(companyId: string): Promise<CompanyVatConfig | 
     vatPeriodStartMonth: resolveNrClientVatPeriodStartMonth(
       String(r.name),
       Number(r.vat_period_start_month) || 1,
-      (r.company_type as string | null) ?? null
+      (r.company_type as string | null) ?? null,
+      r.nr_table_eligible === true
     ),
     vatAutoCalculate: Boolean(r.vat_auto_calculate),
     exemptSupplyRatio: Number(r.exempt_supply_ratio) || 0,
@@ -1039,7 +1042,8 @@ export async function listDueDates(
   const companyRes = await pool.query(
     `SELECT id, name, company_type, trn_vat_number,
             COALESCE(vat_filing_frequency, 'Quarterly') AS vat_filing_frequency,
-            COALESCE(vat_period_start_month, 1) AS vat_period_start_month
+            COALESCE(vat_period_start_month, 1) AS vat_period_start_month,
+            ${nrTableEligibleSqlText("companies.id")} AS nr_table_eligible
      FROM companies
      WHERE id = ANY($1::uuid[])`,
     [companyIds]
@@ -1066,7 +1070,8 @@ export async function listDueDates(
     const periodStartMonth = resolveNrClientVatPeriodStartMonth(
       String(c.name),
       Number(c.vat_period_start_month),
-      (c.company_type as string | null) ?? null
+      (c.company_type as string | null) ?? null,
+      c.nr_table_eligible === true
     );
     const synthetic = listRecentPeriods(freq, periodStartMonth, 8, now);
     const syntheticKeys = new Set(synthetic.map((period) => periodKey(period.start, period.end)));
