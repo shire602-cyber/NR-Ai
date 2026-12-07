@@ -77,7 +77,7 @@ import {
 import { resolveVendor } from "./vendor.service";
 import { assertNotOwnTrn } from "./bill-capture.service";
 import { recostBillAssetsForDebitNote } from "./fixed-assets/index";
-import { companyIsVatRegistered } from "../tax/vat-registration";
+import { companyIsVatRegisteredOn } from "../tax/vat-registration";
 import {
   afterBillPosted,
   lockDocumentProducts,
@@ -1958,7 +1958,8 @@ export async function createDebitNote(args: {
   const subtotal = sumFils(lineCalcs.map((l) => l.amount));
   // T-615: a linked note mirrors its bill's posting; a stand-alone note uses the registration
   // predicate bill posting uses (planBillJournal).
-  const vatRegistered = postedRegistered ?? (await companyIsVatRegistered(companyId, readTx));
+  const vatRegistered =
+    postedRegistered ?? (await companyIsVatRegisteredOn(companyId, input.note_date, readTx));
   const vatPlan = planDebitNoteVat(
     lineCalcs.map((l) => ({ amountFils: l.amount, vatFils: l.vatFils })),
     billVat,

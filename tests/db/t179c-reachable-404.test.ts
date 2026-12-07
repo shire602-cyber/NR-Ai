@@ -226,9 +226,11 @@ describe("T-179c: the by-id VAT autopilot status route hides the period of an un
                 tax_registration_date = '2025-01-01' WHERE id = $1`,
         [owner.company.id]
       );
-      const calc = await owner.as.get(
-        `/api/vat/autopilot/calculate/${owner.company.id}?periodStart=2026-07-01&periodEnd=2026-09-30&frequency=quarterly`
-      );
+      const calc = await owner.as.post(`/api/vat/autopilot/calculate/${owner.company.id}`, {
+        periodStart: "2026-07-01",
+        periodEnd: "2026-09-30",
+        frequency: "quarterly",
+      });
       expect(calc.status, calc.text).toBe(200);
       const period = { id: calc.body.periodId as string };
       const url = (id: string) => `/api/vat/autopilot/periods/${id}/status`;
