@@ -48,6 +48,7 @@ import {
 import type { RecordInvoicePaymentService } from "../invoice-payment.service";
 import { toAccountingDate } from "@shared/accounting-date";
 import { invoiceHref } from "../../../shared/app-links";
+import { notificationCopy } from "../../../shared/server-copy";
 
 export * from "./types";
 export { setStripeFetch, signStripePayload, verifyStripeSignature } from "./stripe";
@@ -660,11 +661,11 @@ async function notifyPaymentNeedsReview(
       type: "payment.needs_review",
       entityId: link.invoiceId,
       eventKey: `${link.id}:${reference}`,
-      title: `Online payment held for review: invoice ${number}`,
-      message:
-        `An online payment for invoice ${number} via ${adapter.label.en} was received, but the ` +
-        `payment already recorded for it had been reversed, so it was not posted again. The ` +
-        `payment link is held for review.`,
+      ...notificationCopy(
+        "notification.paymentNeedsReview.title",
+        "notification.paymentNeedsReview.message",
+        { number, provider: adapter.label.en }
+      ),
       priority: "urgent",
       actionUrl: invoiceHref(link.invoiceId),
       relatedEntityType: "invoice",
@@ -728,12 +729,14 @@ async function applyPaidEvent(
   const recordPayment = resolve<RecordInvoicePaymentService>("invoices.recordPayment");
   const actor = await companyActor(link.companyId, link.createdBy);
   const depositAccountId = link.depositAccountId ?? (await ensureClearingAccount(link.companyId));
-  let result: { payment: { id: string }; invoice: { status: string } };
+  let settled:
+    | { kind: "reversed" }
+    | { kind: "linked" | "recorded"; id: string; invoiceStatus: string };
   try {
     // T-652: for every paid event the lookup and the write share one transaction under the
     // invoice row lock, so a stalled run that resumes after a reclaim cannot record a second
     // payment for the same gateway reference (recordPayment itself has no reference idempotency).
-    const settled = await withLedgerTx(async (tx) => {
+    settled = await withLedgerTx(async (tx) => {
       const inv = await lockInvoice(tx, link.invoiceId, link.companyId);
       const found = await findPaymentByReference(tx, link, reference);
       if (found.liveId) {
@@ -779,19 +782,6 @@ async function applyPaidEvent(
       });
       return { kind: "recorded" as const, id: out.payment.id, invoiceStatus: out.invoice.status };
     });
-    if (settled.kind === "reversed") {
-      // The payment for this reference was recorded and later reversed: do not re-post it or
-      // mark the link paid. A person decides.
-      log.warn(
-        { linkId: link.id, reference },
-        "Gateway payment was already recorded and reversed; link left for review"
-      );
-      // payment_links.status has no review value (no migration here): the link stays
-      // 'processing', which blocks a new paid event, and the event outcome says needs_review.
-      await notifyPaymentNeedsReview(link, adapter, reference);
-      return { status: "needs_review" };
-    }
-    result = { payment: { id: settled.id }, invoice: { status: settled.invoiceStatus } };
   } catch (err) {
     await db
       .update(paymentLinks)
@@ -799,6 +789,23 @@ async function applyPaidEvent(
       .where(eq(paymentLinks.id, link.id));
     throw err;
   }
+  if (settled.kind === "reversed") {
+    // The payment for this reference was recorded and later reversed: do not re-post it or
+    // mark the link paid. A person decides.
+    log.warn(
+      { linkId: link.id, reference },
+      "Gateway payment was already recorded and reversed; link left for review"
+    );
+    // payment_links.status has no review value (no migration here): the link stays
+    // 'processing', which blocks a new paid event, and the event outcome says needs_review.
+    // Outside the try above: a notify failure must never reach the catch that resets the link.
+    await notifyPaymentNeedsReview(link, adapter, reference);
+    return { status: "needs_review" };
+  }
+  const result: { payment: { id: string }; invoice: { status: string } } = {
+    payment: { id: settled.id },
+    invoice: { status: settled.invoiceStatus },
+  };
 
   let feeFils: number | null = null;
   let feeEntryId: string | null = null;

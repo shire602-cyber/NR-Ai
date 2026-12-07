@@ -282,6 +282,30 @@ describe("document-chasing: consecutive-day simulation (T-670)", () => {
     for (let i = 1; i < idx.length; i++) expect(idx[i]).toBeGreaterThanOrEqual(idx[i - 1]);
   });
 
+  it("a chase sent at 21:30Z (already the next Dubai day) is not repeated the next morning", () => {
+    // Due 2026-06-10. Sent 21:30Z on 8 June = 01:30 Dubai on 9 June, one day before due.
+    const last = { sentAt: new Date("2026-06-08T21:30:00.000Z"), chaseLevel: "friendly" as const };
+    const nextMorning = new Date("2026-06-09T06:00:00.000Z"); // 10:00 Dubai, 9 June: same day
+    expect(shouldChaseNow(requirement, last, DEFAULT_REMINDER_DAYS, nextMorning)).toBe(false);
+  });
+
+  it("a chase sent before the 30-day window does not suppress the 30-day reminder", () => {
+    const last = { sentAt: new Date("2026-04-01T06:00:00.000Z"), chaseLevel: "friendly" as const };
+    const day30 = new Date(dueMs - 30 * 86_400_000 + 6 * 3_600_000);
+    expect(shouldChaseNow(requirement, last, DEFAULT_REMINDER_DAYS, day30)).toBe(true);
+  });
+
+  it("a manual chase 20 days before the due date does not suppress the 14-day reminder", () => {
+    const last = {
+      sentAt: new Date(dueMs - 20 * 86_400_000 + 6 * 3_600_000),
+      chaseLevel: "friendly" as const,
+    };
+    const day15 = new Date(dueMs - 15 * 86_400_000 + 6 * 3_600_000);
+    const day14 = new Date(dueMs - 14 * 86_400_000 + 6 * 3_600_000);
+    expect(shouldChaseNow(requirement, last, DEFAULT_REMINDER_DAYS, day15)).toBe(false);
+    expect(shouldChaseNow(requirement, last, DEFAULT_REMINDER_DAYS, day14)).toBe(true);
+  });
+
   it("never fires on consecutive days", () => {
     const days = run().map((f) => f.daysUntilDue);
     for (let i = 1; i < days.length; i++) expect(days[i - 1] - days[i]).toBeGreaterThan(1);

@@ -132,6 +132,18 @@ describe("server copy templates", () => {
       dueDate: "2026-10-01",
     });
     expect(describeNotificationCopy(legacy[3]).messageKey).toBe("notification.taskDue.message");
+    // T-725: the held-for-review alert is stored with its copy keys so the client can localise it.
+    const held = notificationCopy(
+      "notification.paymentNeedsReview.title",
+      "notification.paymentNeedsReview.message",
+      { number: "INV-5", provider: "Stripe" }
+    );
+    expect(held.title).toBe("Online payment held for review: invoice INV-5");
+    expect(describeNotificationCopy(held)).toMatchObject({
+      titleKey: "notification.paymentNeedsReview.title",
+      messageKey: "notification.paymentNeedsReview.message",
+      messageParams: { number: "INV-5", provider: "Stripe" },
+    });
     // Unknown text stays unmapped (shown as stored).
     expect(describeNotificationCopy({ title: "Something custom", message: "x" })).toMatchObject({
       titleKey: null,

@@ -279,6 +279,8 @@
   "components.srv.notification.invoicePaid.title": "Invoice {number} paid",
   "components.srv.notification.portalJoined.title": "{customer} joined your customer portal",
   "components.srv.notification.paymentReceived.title": "Payment received[ for {number}]",
+  "components.srv.notification.paymentNeedsReview.title": "Online payment held for review: invoice {number}",
+  "components.srv.notification.paymentNeedsReview.message": "An online payment for invoice {number} via {provider} was received, but the payment already recorded for it had been reversed, so it was not posted again. The payment link is held for review.",
   "components.srv.notification.billApproved.title": "Bill approved {label}",
   "components.srv.notification.billPaid.title": "Bill paid {label}",
   "components.srv.notification.payrollApproved.title": "Payroll approved",
