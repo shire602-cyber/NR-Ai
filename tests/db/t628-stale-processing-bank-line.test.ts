@@ -5,15 +5,16 @@
  * The crash is simulated by writing the claim state directly (and, for the posted case, by posting
  * the payment exactly as the crashed run would have).
  */
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { useHarness, type Tenant } from "./harness";
-import { resolve } from "../../server/platform/service-registry";
+import { provide, resolve } from "../../server/platform/service-registry";
 
 const h = useHarness();
 const base = (t: Tenant) => `/api/companies/${t.company.id}`;
 const DESC = "STUCK LINE";
 
-async function setup(name: string) {
+async function setup(name: string, invoiceUnitPrice = 1000) {
   const t = await h.createTenant({ name });
   const acct = await t.as.post(`${base(t)}/bank-accounts`, {
     nameEn: "Main current",
@@ -35,7 +36,7 @@ async function setup(name: string) {
     customerName: "Stuck Customer LLC",
     date: "2026-10-01",
     dueDate: "2026-10-31",
-    lines: [{ description: "Consulting", quantity: 1, unitPrice: 1000, vatRate: 5 }],
+    lines: [{ description: "Consulting", quantity: 1, unitPrice: invoiceUnitPrice, vatRate: 5 }],
   });
   expect(c.status, c.text).toBe(200);
   const s = await t.as.patch(`/api/invoices/${c.body.id}/status`, { status: "sent" });
@@ -81,12 +82,25 @@ const match = (t: Tenant, lineId: string, invoiceId: string) =>
   });
 
 describe("T-628 stale processing bank line", () => {
-  it.each([
-    ["30 minutes old", 30],
-    ["claimed before the column existed (NULL)", null],
-  ])("stale claim (%s) with no posted payment is reset and matches", async (_label, age) => {
-    const { t, lineId, invoiceId } = await setup(`T628A${age}`);
-    await strand(lineId, age);
+  it("claimed before the column existed (NULL): first retry stamps the lease, a later one recovers", async () => {
+    const { t, lineId, invoiceId } = await setup("T628N");
+    await strand(lineId, null);
+    const first = await match(t, lineId, invoiceId);
+    expect(first.status, first.text).toBe(409);
+    expect(first.body.code).toBe("ALREADY_RECONCILED");
+    const stamped = await line(lineId);
+    expect(stamped.matched_type).toBe("processing");
+    expect(stamped.processing_since).not.toBeNull();
+    expect(await payments(invoiceId)).toHaveLength(0);
+    await strand(lineId, 30);
+    const r = await match(t, lineId, invoiceId);
+    expect(r.status, r.text).toBe(201);
+    expect(await payments(invoiceId)).toHaveLength(1);
+  });
+
+  it("stale claim with no posted payment is reset and matches", async () => {
+    const { t, lineId, invoiceId } = await setup("T628A");
+    await strand(lineId, 30);
     const r = await match(t, lineId, invoiceId);
     expect(r.status, r.text).toBe(201);
     const after = await line(lineId);
@@ -142,5 +156,119 @@ describe("T-628 stale processing bank line", () => {
     expect(after.matched_type).toBe("processing");
     expect(after.processing_since).not.toBeNull();
     expect(await payments(invoiceId)).toHaveLength(0);
+  });
+});
+
+describe("T-628 fencing and bills", () => {
+  it("a stale run that resumes after another run reclaimed and completed is compensated", async () => {
+    // The invoice has room for two payments, so run A's late payment succeeds and only the
+    // completion fence stops it.
+    const { t, lineId, invoiceId } = await setup("T628F", 2000);
+    const real =
+      resolve<(a: Record<string, unknown>) => Promise<unknown>>("invoices.recordPayment");
+    let calls = 0;
+    let aReachedPayment!: () => void;
+    const aWaiting = new Promise<void>((r) => (aReachedPayment = r));
+    let releaseA!: () => void;
+    const gate = new Promise<void>((r) => (releaseA = r));
+    provide(
+      "invoices.recordPayment",
+      async (args: Record<string, unknown>) => {
+        if (++calls === 1) {
+          aReachedPayment();
+          await gate; // run A stalls here, after claiming the line
+        }
+        return real(args);
+      },
+      { replace: true }
+    );
+    try {
+      const a = match(t, lineId, invoiceId);
+      await aWaiting;
+      await strand(lineId, 30); // A's lease is now stale
+      const b = await match(t, lineId, invoiceId);
+      expect(b.status, b.text).toBe(201);
+      releaseA();
+      const aRes = await a;
+      expect(aRes.status, aRes.text).toBe(409);
+      const matches = await h.sql<{ id: string }>(
+        `SELECT id FROM bank_transaction_matches WHERE bank_transaction_id = $1 AND status = 'active'`,
+        [lineId]
+      );
+      expect(matches).toHaveLength(1);
+      const live = await h.sql<{ n: string }>(
+        `SELECT COUNT(*)::text AS n FROM invoice_payments
+          WHERE invoice_id = $1 AND method = 'bank_reconciliation'`,
+        [invoiceId]
+      );
+      expect(Number(live[0].n)).toBe(1);
+      const after = await line(lineId);
+      expect(after.is_reconciled).toBe(true);
+      expect(after.matched_type).toBe("invoice");
+    } finally {
+      provide("invoices.recordPayment", real, { replace: true });
+    }
+  });
+
+  it("a stale line with a posted bill payment is flagged and posts nothing more", async () => {
+    const t = await h.createTenant({ name: "T628Bill" });
+    const acct = await t.as.post(`${base(t)}/bank-accounts`, {
+      nameEn: "Main current",
+      bankName: "Emirates NBD",
+      currency: "AED",
+    });
+    expect(acct.status, acct.text).toBe(201);
+    const imp = await t.as.post(`${base(t)}/bank-statements/import`, {
+      bankAccountId: acct.body.id,
+      csvContent: ["Date,Description,Debit,Credit", `2026-10-18,${DESC},1050.00,`].join("\n"),
+      acknowledgeAmbiguity: true,
+    });
+    expect(imp.status, imp.text).toBe(201);
+    const [ln] = await h.sql<{ id: string }>(
+      `SELECT id FROM bank_transactions WHERE company_id = $1`,
+      [t.company.id]
+    );
+    const created = await t.as.post(`${base(t)}/bills`, {
+      vendor_name: "Stuck Vendor LLC",
+      vendor_trn: "100000000000003",
+      bill_number: `B-${randomUUID().slice(0, 6)}`,
+      bill_date: "2026-10-01",
+      due_date: "2026-10-31",
+      line_items: [{ description: "Service", quantity: 1, unit_price: 1000, vat_rate: 5 }],
+    });
+    expect(created.status, created.text).toBe(200);
+    const billId = created.body.id as string;
+    const appr = await t.as.post(`/api/bills/${billId}/approve`, {});
+    expect(appr.status, appr.text).toBe(200);
+
+    await strand(ln.id, 0);
+    const record = resolve<(a: Record<string, unknown>) => Promise<unknown>>("bills.recordPayment");
+    await record({
+      billId,
+      companyId: t.company.id,
+      amount: "1050.00",
+      amountFils: 105000,
+      date: "2026-10-18",
+      paymentAccountId: acct.body.glAccountId,
+      reference: null,
+      notes: `Reconciled from bank statement: ${DESC}`,
+      method: "bank_reconciliation",
+      userId: t.user.id,
+      actorId: t.user.id,
+    });
+    await strand(ln.id, 30);
+
+    const r = await t.as.post(`${base(t)}/bank-statements/${ln.id}/match`, {
+      matchedType: "bill",
+      matchedId: billId,
+    });
+    expect(r.status, r.text).toBe(409);
+    expect(r.body.code).toBe("BANK_LINE_RECOVERY_REVIEW");
+    const pays = await h.sql<{ id: string }>(
+      `SELECT id FROM bill_payments WHERE bill_id = $1 AND kind = 'payment'`,
+      [billId]
+    );
+    expect(pays).toHaveLength(1);
+    expect((await line(ln.id)).matched_type).toBe("processing_review");
   });
 });
