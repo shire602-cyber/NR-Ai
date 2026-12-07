@@ -95,7 +95,9 @@ export function InvoiceTimelineDialog({
               number: invoice?.number ?? "",
             })}
           </DialogTitle>
-          <DialogDescription dir="auto">{invoice?.customerName}</DialogDescription>
+          <DialogDescription dir="auto" translate="no">
+            {invoice?.customerName}
+          </DialogDescription>
         </DialogHeader>
         {query.isLoading && <Skeleton className="h-32" />}
         {query.isError && (
@@ -182,7 +184,7 @@ export function BulkResultsDialog({
                 data-testid={`bulk-result-${r.invoiceId}`}
               >
                 <div className="min-w-0">
-                  <div dir="auto" className="truncate text-small font-medium">
+                  <div dir="auto" translate="no" className="truncate text-small font-medium">
                     {row?.invoice.customerName ?? ""}
                   </div>
                   <div className="text-caption text-muted-foreground">

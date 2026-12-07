@@ -1052,7 +1052,11 @@ export default function Journal() {
                         <span className="whitespace-nowrap">{formatDate(entry.date, locale)}</span>
                       </div>
                       {entry.memo && (
-                        <div dir="auto" className="truncate text-sm font-medium text-foreground">
+                        <div
+                          dir="auto"
+                          translate="no"
+                          className="truncate text-sm font-medium text-foreground"
+                        >
                           {localizeJournalMemo(t, entry.memo, locale, entry)}
                         </div>
                       )}
@@ -1354,12 +1358,13 @@ function JournalLinesTable({
                 >
                   {line.account?.code}
                 </span>
-                <span dir="auto" className="[unicode-bidi:isolate]">
+                <span dir="auto" translate="no" className="[unicode-bidi:isolate]">
                   {accountDisplayName(line.account, locale)}
                 </span>
                 {line.description ? (
                   <span
                     dir="auto"
+                    translate="no"
                     className="block truncate text-caption text-muted-foreground [unicode-bidi:isolate]"
                   >
                     {localizeJournalLine(t, locale, line, entry)}

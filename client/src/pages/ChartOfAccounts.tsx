@@ -441,7 +441,7 @@ export default function ChartOfAccounts() {
                                 : undefined
                             }
                           >
-                            <span dir="auto" className="font-medium">
+                            <span dir="auto" translate="no" className="font-medium">
                               {accountDisplayName(item.account, locale)}
                             </span>
                             {!item.account.isActive && (
