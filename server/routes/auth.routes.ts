@@ -1132,7 +1132,13 @@ export function registerAuthRoutes(app: Express): void {
     );
     if (!rotated) {
       // T-647: a concurrent refresh of the same token already rotated it. Treat as replay.
-      await revokeRefreshSession(sessionId, { reuse: true });
+      const revoked = await revokeRefreshSession(sessionId, { reuse: true });
+      if (!revoked) {
+        // Already revoked by a twin request: no second reuse audit.
+        return res
+          .status(401)
+          .json({ message: "Session has been revoked", code: "SESSION_REVOKED" });
+      }
       await auditSecurityEvent(req, "auth.token_reuse_detected", user.id, { sessionId });
       log.warn(
         { userId: user.id, sessionId },
