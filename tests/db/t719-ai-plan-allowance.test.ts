@@ -39,7 +39,8 @@ async function useOneCredit(t: Tenant) {
      VALUES ($1, 'T-719', 10) RETURNING id`,
     [t.company.id]
   );
-  const r = await t.as.post("/api/ai/classification-feedback", {
+  // The gates find the company from the query string (the body is strict).
+  const r = await t.as.post(`/api/ai/classification-feedback?companyId=${t.company.id}`, {
     classificationId: row.id,
     wasAccepted: true,
   });
