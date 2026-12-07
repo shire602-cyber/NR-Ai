@@ -862,12 +862,15 @@ async function dropChildrenOfLiveParents(
 ): Promise<RestoreTable[]> {
   const dropped = new Map<string, Set<string>>();
   let plan = initial;
+  const total = (p: RestoreTable[]) => p.reduce((s, e) => s + e.rowCount, 0);
   for (;;) {
+    const before = total(plan);
     plan = await dropOwnedChildren(client, plan, fks, dropped);
     const next = await clearDroppedReferences(client, plan, fks, dropped);
     plan = next.plan;
-    // Removing a row that referenced a dropped row (NOT NULL column) can orphan its own children.
-    if (!next.removed) return plan;
+    // Rows removed in either pass can orphan rows examined earlier; each round only removes rows,
+    // so this terminates.
+    if (total(plan) === before) return plan;
   }
 }
 
@@ -882,13 +885,19 @@ const SAFE_TYPE = /^[a-z][a-z0-9_ ]*(\(\d+(,\d+)?\))?( with(out)? time zone)?$/i
 async function liveValues(client: Queryable, f: FkRow, values: string[]): Promise<string[]> {
   const refCol = f.ref_columns[0];
   const typed = f.ref_type && SAFE_TYPE.test(f.ref_type);
-  const { rows } = await client.query(
-    typed
-      ? `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)} = ANY($1::${f.ref_type}[])`
-      : `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)}::text = ANY($1::text[])`,
-    [values]
-  );
-  return (rows as Array<{ v: string }>).map((r) => r.v);
+  try {
+    const { rows } = await client.query(
+      typed
+        ? `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)} = ANY($1::${f.ref_type}[])`
+        : `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)}::text = ANY($1::text[])`,
+      [values]
+    );
+    return (rows as Array<{ v: string }>).map((r) => r.v);
+  } catch (error) {
+    // A malformed id in an old snapshot is a 422, as validateSnapshotRows reports it.
+    if (errorCode(error)?.startsWith("22")) incompatible(f.table_name, "invalid column value");
+    throw error;
+  }
 }
 
 /**
@@ -896,6 +905,9 @@ async function liveValues(client: Queryable, f: FkRow, values: string[]): Promis
  * would fail the insert. Null the column when it is nullable (bill_line_items.purchase_order_line_id);
  * a NOT NULL column cannot be nulled, so that row is dropped with the row it depended on (and its
  * own children follow on the next cascade pass). Runs after all drops, so plan order is irrelevant.
+ * The NOT NULL branch is unreachable in today's schema (the only non-cascade refs into child
+ * tables are nullable); it is kept so a future NOT NULL ref fails closed. Not handled: a
+ * company-scoped table with a cascade FK to a dropped child row.
  */
 async function clearDroppedReferences(
   client: Queryable,

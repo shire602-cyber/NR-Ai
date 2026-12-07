@@ -138,7 +138,7 @@ describe("T-609 merge restore owners and references", () => {
     expect(lines.map((l) => l.id)).toEqual([replacement]);
   });
 
-  it("drops grandchildren of a child that was dropped under a live parent", async () => {
+  it("drops a child whose owner was dropped, while the receipt itself is restored", async () => {
     const t = await h.createTenant({ name: "T609 grandchild" });
     const f = await poFixture(t, "PO-T609-2");
     const receipt = await one(
@@ -172,14 +172,42 @@ describe("T-609 merge restore owners and references", () => {
       `SELECT id FROM purchase_order_receipts WHERE purchase_order_id = $1`,
       [f.po]
     );
-    expect(receipts).toHaveLength(0);
+    // Receipts are company-scoped, so the deleted receipt comes back; its line does not, because
+    // its PO line owner was dropped and no longer exists.
+    expect(receipts.map((r) => r.id)).toEqual([receipt]);
     const receiptLines = await h.sql<{ id: string }>(
-      `SELECT l.id FROM purchase_order_receipt_lines l
-         JOIN purchase_order_lines pl ON pl.id = l.purchase_order_line_id
-        WHERE pl.purchase_order_id = $1`,
-      [f.po]
+      `SELECT id FROM purchase_order_receipt_lines WHERE receipt_id = $1`,
+      [receipt]
     );
     expect(receiptLines).toHaveLength(0);
+  });
+
+  it("re-adds a receipt line when only its receipt was deleted live and the PO line is live", async () => {
+    const t = await h.createTenant({ name: "T609 receipt only" });
+    const f = await poFixture(t, "PO-T609-4");
+    const receipt = await one(
+      `INSERT INTO purchase_order_receipts (company_id, purchase_order_id, received_date)
+       VALUES ($1, $2, '2026-01-20') RETURNING id`,
+      [t.company.id, f.po]
+    );
+    const receiptLine = await one(
+      `INSERT INTO purchase_order_receipt_lines (receipt_id, purchase_order_line_id, quantity)
+       VALUES ($1, $2, 1) RETURNING id`,
+      [receipt, f.line]
+    );
+    const backupId = await backup(t, "T-609 f");
+    await h.sql(`DELETE FROM purchase_order_receipts WHERE id = $1`, [receipt]);
+
+    await merge(t, backupId);
+
+    expect(
+      await h.sql(`SELECT 1 FROM purchase_order_receipts WHERE id = $1`, [receipt])
+    ).toHaveLength(1);
+    const lines = await h.sql<{ id: string }>(
+      `SELECT id FROM purchase_order_receipt_lines WHERE receipt_id = $1`,
+      [receipt]
+    );
+    expect(lines.map((l) => l.id)).toEqual([receiptLine]);
   });
 
   it("brings a restored parent back with its child and grandchild", async () => {
