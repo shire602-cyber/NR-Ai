@@ -170,6 +170,7 @@ import {
   isUntouchedBlankLine,
   isVatRegisteredCompany,
 } from "@/lib/invoice-defaults";
+import { exportAllInvoicesToSheets } from "@/lib/invoice-sheets-export";
 import {
   collectInvoiceExportRows,
   filterInvoiceDates,
@@ -1423,14 +1424,7 @@ export default function Invoices() {
 
   const handleExportGoogleSheets = async () => {
     if (!canDo("settings.company")) return;
-    if (!selectedCompanyId || !filteredInvoices.length) {
-      toast({
-        variant: "destructive",
-        title: t["invoices.toastNoData"],
-        description: t["invoices.noInvoicesToExport"],
-      });
-      return;
-    }
+    if (!selectedCompanyId) return;
 
     setIsExporting(true);
     const dateRangeStr =
@@ -1438,19 +1432,43 @@ export default function Invoices() {
         ? ` (${format(dateRange.from, "MMM dd, yyyy")} - ${format(dateRange.to, "MMM dd, yyyy")})`
         : "";
 
-    const result = await exportToGoogleSheets(
-      [prepareInvoicesForExport(filteredInvoices, locale)],
-      `Invoices${dateRangeStr}`,
-      selectedCompanyId
-    );
+    let exported: Awaited<ReturnType<typeof exportAllInvoicesToSheets>>;
+    try {
+      exported = await exportAllInvoicesToSheets({
+        fetchPage: fetchInvoicePage,
+        range: dateRange,
+        title: `Invoices${dateRangeStr}`,
+        companyId: selectedCompanyId,
+        prepare: (rows) => prepareInvoicesForExport(rows, locale),
+        exportToSheets: exportToGoogleSheets,
+      });
+    } catch (error) {
+      setIsExporting(false);
+      toast({
+        variant: "destructive",
+        title: t["invoices.toastExportFailed"],
+        description: error instanceof Error ? error.message : undefined,
+      });
+      return;
+    }
 
     setIsExporting(false);
+
+    if (!exported) {
+      toast({
+        variant: "destructive",
+        title: t["invoices.toastNoData"],
+        description: t["invoices.noInvoicesToExport"],
+      });
+      return;
+    }
+    const { result } = exported;
 
     if (result.success) {
       toast({
         title: t["invoices.toastExportOk"],
         description: formatMessage(t["invoices.toastExportSheetsBody"], {
-          count: filteredInvoices.length,
+          count: exported.count,
         }),
       });
       if (result.spreadsheetUrl) {
