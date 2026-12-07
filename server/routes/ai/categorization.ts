@@ -474,7 +474,8 @@ ${DATA_BLOCK_INSTRUCTION}`,
 
           const aiResponse = JSON.parse(completion.choices[0].message.content || "{}");
 
-          const replies = Array.isArray(aiResponse.classifications)
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any -- JSON from the model
+          const replies: any[] = Array.isArray(aiResponse.classifications)
             ? aiResponse.classifications
             : [];
           // The prompt labels items 0-based, so the reply index is the position in `remaining`;
