@@ -13,6 +13,9 @@
  * ("insufficient data") instead of inventing weekly averages.
  */
 import { pool } from "../db";
+import { createLogger } from "../config/logger";
+import { prepareSalesLines } from "./invoice-lifecycle";
+import type { SupplyType } from "../../shared/vat-classification";
 import { DomainError } from "../errors";
 import { cashForecastCopy, type CopyDescriptor } from "../../shared/server-copy";
 import {
@@ -118,6 +121,7 @@ export interface CashFlowForecastResult {
 }
 
 const fils = (n: number) => Math.round(n * 100);
+const log = createLogger("cashflow-forecast");
 
 export function stepDate(date: IsoDate, frequency: string): IsoDate | null {
   switch (frequency) {
@@ -172,6 +176,33 @@ async function loadScheduledItems(companyId: string, from: IsoDate, to: IsoDate)
   return out;
 }
 
+/**
+ * T-669: one run's gross (AED, VAT inclusive) of a recurring-invoice template. Stored lines carry
+ * unit prices in major units; the line discount is applied before VAT, through the same
+ * prepareSalesLines / computeSalesDocument path that prices the invoice itself. A template that
+ * does not price (bad JSON shape, invalid discount) contributes nothing.
+ */
+export function recurringInvoiceGrossAed(lines: unknown): number {
+  if (!Array.isArray(lines)) return 0;
+  try {
+    const { totals } = prepareSalesLines(
+      lines.map((l: Record<string, unknown>) => ({
+        description: "",
+        quantity: Number(l.quantity) || 0,
+        unitPrice: fils(Number(l.unitPrice) || 0),
+        vatRate: typeof l.vatRate === "number" ? l.vatRate : undefined,
+        vatSupplyType: (l.vatSupplyType as SupplyType | null | undefined) ?? null,
+        discountType:
+          l.discountType === "amount" || l.discountType === "percent" ? l.discountType : null,
+        discountValue: l.discountType ? Number(l.discountValue) || 0 : null,
+      }))
+    );
+    return aed(totals.totalFils);
+  } catch {
+    return 0;
+  }
+}
+
 async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoDate) {
   const { rows } = await db.query(
     `SELECT id, customer_name, frequency, ${localDate("next_run_date")} AS next_run,
@@ -181,19 +212,13 @@ async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoD
   );
   const out: ForecastItem[] = [];
   for (const r of rows) {
-    let lines: Array<{ quantity?: number; unitPrice?: number; vatRate?: number }> = [];
+    let lines: unknown;
     try {
       lines = JSON.parse(String(r.lines_json));
     } catch {
       continue;
     }
-    if (!Array.isArray(lines)) continue;
-    let gross = 0;
-    for (const l of lines) {
-      const net = (Number(l.quantity) || 0) * (Number(l.unitPrice) || 0);
-      gross += net * (1 + (l.vatRate ?? 0.05));
-    }
-    gross = aed(fils(gross));
+    const gross = recurringInvoiceGrossAed(lines);
     if (gross <= 0) continue;
     let run: IsoDate | null = String(r.next_run);
     let guard = 0;
