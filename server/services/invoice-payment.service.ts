@@ -73,6 +73,7 @@ import {
   syncDepositStatus,
 } from "./customer-deposits.service";
 import { getRate } from "./fx/rates";
+import { findKeyedPayment } from "./invoice-payment-idempotency";
 import {
   ALLOWANCE_FOR_DOUBTFUL_DEBTS_CODE,
   allowanceForDoubtfulDebtsFils,
@@ -132,6 +133,8 @@ export interface RecordPaymentInput {
   /** Explicit null when the payment was received without an acting staff user. */
   actorUserId?: string | null;
   allowCredit?: boolean;
+  /** T-646: dedupe key; a repeat for the same company + invoice replays the stored receipt. */
+  idempotencyKey?: string | null;
   /**
    * WQ1: run inside the caller's ledger transaction (one receipt over several invoices, a cash
    * sale). Reads see the caller's uncommitted rows; events fire after the caller commits.
@@ -159,6 +162,18 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
   };
   let invoice = await loadInvoice();
   if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
+  // T-646: a repeat of a keyed request replays before any write-off reinstatement or state check
+  // (the invoice may be fully paid by now); storage re-checks under the invoice lock for races.
+  if (input.idempotencyKey) {
+    const replay = await findKeyedPayment(exec, {
+      companyId: input.companyId,
+      invoiceId: input.invoiceId,
+      idempotencyKey: input.idempotencyKey,
+      amount: input.amount,
+      paymentAccountId: input.paymentAccountId,
+    });
+    if (replay) return { ...replay, idempotentReplay: true as const };
+  }
   if (
     [WRITE_OFF_METHOD, WRITE_OFF_REINSTATEMENT_METHOD, PAYMENT_REVERSAL_METHOD].includes(
       (input.method ?? "").toLowerCase()
@@ -276,6 +291,7 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
       receivableAccountId,
       createdBy: input.createdBy,
       allowCredit: input.allowCredit === true,
+      idempotencyKey: input.idempotencyKey ?? null,
       ...(input.tx ? { tx: input.tx } : {}),
     });
   } catch (err) {
@@ -296,6 +312,9 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
     if (e?.code === "INVOICE_NOT_FOUND") throw new DomainError("INVOICE_NOT_FOUND", 404);
     throw err;
   }
+  // T-646: the storage layer replayed a keyed repeat that raced the first request: nothing new
+  // was written, so no events fire.
+  if ("idempotentReplay" in result && result.idempotentReplay) return result;
   const amountFils = toFils(input.amount, { rounding: "halfUp" });
   if (input.tx) {
     // WQ1: inside a caller's transaction the events wait for its commit. A new cash sale or an

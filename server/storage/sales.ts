@@ -51,6 +51,7 @@ import { getCustomerCreditAccount, invoiceVatEventTime } from "../services/invoi
 import { deleteDraft, isForeignCurrency, loadBaseCurrency, postJournal } from "../ledger";
 import type { InvoiceSummary } from "./types";
 import { DEFAULT_LIST_LIMIT } from "./helpers";
+import { findKeyedPayment, idempotencyNotes } from "../services/invoice-payment-idempotency";
 import { assertInvoicePaymentTaxPointOpen } from "../ledger/vat-lock";
 import { lockPeriodPolicy } from "../services/period-lock.service";
 import { LedgerStorage } from "./ledger";
@@ -547,6 +548,8 @@ export class SalesStorage extends LedgerStorage {
      *  opts in. Without this flag, an over-balance payment is rejected so a
      *  fat-fingered figure cannot post a phantom liability. */
     allowCredit?: boolean;
+    /** T-646: dedupe key (kept in notes); a repeat under the invoice lock replays the receipt. */
+    idempotencyKey?: string | null;
     /** WQ1: run inside the caller's transaction (receive payment, cash sale) as a savepoint. */
     tx?: typeof db;
   }): Promise<{
@@ -554,6 +557,8 @@ export class SalesStorage extends LedgerStorage {
     invoice: Invoice;
     journalEntryId: string;
     totalPaid: number;
+    /** T-646: true when a keyed repeat returned the stored receipt (nothing was written). */
+    idempotentReplay?: true;
   }> {
     return await (input.tx ?? db).transaction(async (tx: typeof db) => {
       // Lock the invoice row. Concurrent payment writers will queue here.
@@ -584,6 +589,17 @@ export class SalesStorage extends LedgerStorage {
         );
         e.code = "INVOICE_COMPANY_MISMATCH";
         throw e;
+      }
+      // T-646: under the invoice lock, a repeat of a keyed request replays the stored receipt.
+      if (input.idempotencyKey) {
+        const replay = await findKeyedPayment(tx, {
+          companyId: input.companyId,
+          invoiceId: input.invoiceId,
+          idempotencyKey: input.idempotencyKey,
+          amount: input.amount,
+          paymentAccountId: input.paymentAccountId,
+        });
+        if (replay) return { ...replay, idempotentReplay: true as const };
       }
       if (isTerminal(lockedInvoice.status)) {
         const e: Error & { code?: string; details?: unknown } = new Error(
@@ -842,7 +858,7 @@ export class SalesStorage extends LedgerStorage {
           date: input.date,
           method: input.method,
           reference: input.reference,
-          notes: input.notes,
+          notes: input.idempotencyKey ? idempotencyNotes(input.idempotencyKey) : input.notes,
           paymentAccountId: input.paymentAccountId,
           exchangeRate: hasPaymentRate ? payRate : null,
           journalEntryId: entry.id,

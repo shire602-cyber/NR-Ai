@@ -934,6 +934,8 @@ export interface IStorage {
     paymentAccountCurrency?: string | null;
     receivableAccountId: string;
     createdBy: string;
+    /** T-646: dedupe key (kept in notes); a repeat under the invoice lock replays the receipt. */
+    idempotencyKey?: string | null;
   }): Promise<{
     payment: InvoicePayment;
     invoice: Invoice;
