@@ -264,7 +264,9 @@ export default function VATAutopilot() {
 
 export function VatPeriodsPanel() {
   const readOnly = useContext(TrialReadOnlyContext);
-  const { gate } = useCompanyPermission();
+  const { gate, can } = useCompanyPermission();
+  // T-700: saving the snapshot needs tax.submit; everyone else (and the read-only trial) previews.
+  const previewOnly = readOnly || !can("tax.submit");
   const { t, locale } = useTranslation();
   const { companyId, isLoading: companyLoading } = useDefaultCompany();
   const { toast } = useToast();
@@ -302,13 +304,13 @@ export function VatPeriodsPanel() {
   const calcMutation = useMutation<CalculationResult, Error, VatPeriodSummary>({
     mutationFn: (period) => {
       if (!companyId) throw new Error(t["compliance.autopilotChooseCompanyFirst"]);
-      return calculate(companyId, period, readOnly);
+      return calculate(companyId, period, previewOnly);
     },
     onSuccess: (calc) => {
       setSelectedPeriodKey(
         periodKey({ periodStart: calc.period.start, periodEnd: calc.period.end })
       );
-      if (readOnly) return;
+      if (previewOnly) return;
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/periods", companyId] });
       queryClient.invalidateQueries({ queryKey: ["/api/vat/autopilot/due-dates", companyId] });
       if (calc.snapshotSaved === false) return;
@@ -611,7 +613,7 @@ export function VatPeriodsPanel() {
         </Card>
       )}
 
-      {visibleCalc && !readOnly && visibleCalc.snapshotSaved === false && (
+      {visibleCalc && !previewOnly && visibleCalc.snapshotSaved === false && (
         <Card>
           <CardContent className="p-4 text-sm text-muted-foreground">
             {t["compliance.autopilotLiveFiguresKept"]}
