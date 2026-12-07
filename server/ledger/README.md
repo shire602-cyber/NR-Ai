@@ -92,7 +92,8 @@ One conditional `UPDATE ... WHERE id = $1 AND status = 'draft' RETURNING`. Zero 
 Re-validates the stored lines (exact balance, active accounts), the period lock and the date.
 Maker-checker: above the threshold and not approved, the creator gets `409 APPROVAL_REQUIRED`; a
 different user posting stamps `approval_status = 'approved'`, `approved_by`, `approved_at`. With `actorMayApprove: false` that different user gets
-`403 APPROVER_ROLE_REQUIRED` instead (checked under the row lock; pending or above threshold).
+`403 APPROVER_ROLE_REQUIRED` instead (checked under the row lock; a `pending` entry is refused even when no threshold is passed, and an
+unapproved entry above the threshold is refused when one is).
 
 ### `reverseEntry(entryId, { date?, reason? }, ctx)` / `voidEntry(entryId, { reason? }, ctx)`
 

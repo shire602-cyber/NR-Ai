@@ -158,4 +158,109 @@ describe("T-570 journal maker-checker bypass", () => {
     );
     expect(await statusOf(id)).toBe("posted");
   });
+
+  it("[T-598] kernel: a pending draft needs an approver even when no threshold is passed", async () => {
+    const { bookkeeper, checker, draft } = await setup();
+    const { postDraft } = await import("../../server/ledger");
+    const id = await draft(50);
+    const companyId = (
+      await h.sql<{ company_id: string }>(`SELECT company_id FROM journal_entries WHERE id=$1`, [
+        id,
+      ])
+    )[0].company_id;
+    await h.sql(`UPDATE journal_entries SET approval_status='pending' WHERE id=$1`, [id]);
+
+    await expect(
+      postDraft(id, { actorId: bookkeeper.user.id, companyId }, { actorMayApprove: false })
+    ).rejects.toMatchObject({
+      statusCode: 403,
+      code: "APPROVER_ROLE_REQUIRED",
+      details: { thresholdFils: null },
+    });
+    expect(await statusOf(id)).toBe("draft");
+
+    // An approver-capable actor posts it (and no threshold means no approval stamp is needed).
+    await postDraft(id, { actorId: checker.user.id, companyId }, { actorMayApprove: true });
+    expect(await statusOf(id)).toBe("posted");
+
+    // A non-pending draft without a threshold is unchanged for a non-approver.
+    const plain = await draft(60);
+    await postDraft(plain, { actorId: bookkeeper.user.id, companyId }, { actorMayApprove: false });
+    expect(await statusOf(plain)).toBe("posted");
+  });
+
+  it("[T-598] race: a concurrent edit-and-submit versus a non-approver post never posts an unapproved above-threshold entry", async () => {
+    const { maker, bookkeeper, draft, debit, credit } = await setup();
+    const { postDraft, updateDraftEntry, submitForApproval } = await import("../../server/ledger");
+    const THRESHOLD_FILS = 10_000;
+    const outcomes = new Set<string>();
+
+    for (let i = 0; i < 6; i++) {
+      const id = await draft(50); // below the 100 AED threshold
+      const companyId = (
+        await h.sql<{ company_id: string }>(`SELECT company_id FROM journal_entries WHERE id=$1`, [
+          id,
+        ])
+      )[0].company_id;
+
+      const edit = (async () => {
+        await updateDraftEntry(
+          id,
+          {
+            date: "2026-01-15",
+            memo: "T598 raised",
+            lines: [
+              { accountId: debit, debitFils: 50_000 },
+              { accountId: credit, creditFils: 50_000 },
+            ],
+          },
+          { actorId: maker.user.id, companyId }
+        );
+        await submitForApproval(id, { actorId: maker.user.id, companyId });
+      })();
+      const post = postDraft(
+        id,
+        { actorId: bookkeeper.user.id, companyId },
+        { approvalThresholdFils: THRESHOLD_FILS, actorMayApprove: false }
+      );
+      const [editR, postR] = await Promise.allSettled([edit, post]);
+
+      const row = (
+        await h.sql<{
+          status: string;
+          approval_status: string | null;
+          approved_by: string | null;
+          total: string;
+        }>(
+          `SELECT je.status, je.approval_status, je.approved_by,
+                  (SELECT COALESCE(SUM(jl.debit), 0)::text FROM journal_lines jl WHERE jl.entry_id = je.id) AS total
+             FROM journal_entries je WHERE je.id = $1`,
+          [id]
+        )
+      )[0];
+
+      if (postR.status === "fulfilled") {
+        // The post won: it posted the pre-edit total and the edit lost.
+        outcomes.add("post-won");
+        expect(row.status).toBe("posted");
+        expect(Number(row.total)).toBe(50);
+        expect(row.approved_by).toBeNull();
+        expect(editR.status).toBe("rejected");
+        expect((editR as PromiseRejectedResult).reason).toMatchObject({
+          code: "ENTRY_NOT_DRAFT",
+        });
+      } else {
+        // The edit won (or at least landed first): the post was refused and nothing was posted.
+        outcomes.add("post-refused");
+        expect((postR as PromiseRejectedResult).reason).toMatchObject({
+          code: expect.stringMatching(/^(APPROVER_ROLE_REQUIRED|ENTRY_NOT_DRAFT)$/),
+        });
+        expect(row.status).toBe("draft");
+      }
+      // Invariant in every interleaving: nothing above the threshold is posted without an approver.
+      if (row.status === "posted")
+        expect(Number(row.total) * 100).toBeLessThanOrEqual(THRESHOLD_FILS);
+    }
+    expect(outcomes.size).toBeGreaterThan(0);
+  });
 });
