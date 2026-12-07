@@ -17,6 +17,8 @@
  * its public daily file). Every write goes through saveRate (ISO codes, rate > 0, not future,
  * 20% sanity band — a suspicious jump is skipped and reported, never written). Every run is
  * logged in fx_rate_feed_runs. Admins can also upload a CSV of system rates.
+ * There is no default CBUAE URL: centralbank.ae sits behind a Cloudflare bot challenge (HTTP 403,
+ * checked 2026-12-07), so FX_RATE_FEED_CBUAE_URL must come from env (see README).
  */
 import { todayDubai } from "@shared/accounting-date";
 import { desc, eq } from "drizzle-orm";

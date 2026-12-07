@@ -292,7 +292,7 @@ describe("Accounting audit — VAT 201", () => {
     expect(result.status, result.text).toBe(201);
   });
 
-  it("settles an AED return in a USD ledger at the unchanged 4 AED per USD rate", async () => {
+  it("files a USD ledger at the 3.6725 peg and settles cash at the company rate", async () => {
     const t = await vatTenant("USD");
     const base = `/api/companies/${t.company.id}`;
     const bank = await accountByCode(t, "1020");
@@ -308,7 +308,7 @@ describe("Accounting audit — VAT 201", () => {
       periodEnd: "2026-03-31",
     });
     expect(gen.status, gen.text).toBe(201);
-    expect(Number(gen.body.box14PayableTax)).toBe(200);
+    expect(Number(gen.body.box14PayableTax)).toBe(183.63);
     const url = `/api/vat-returns/${gen.body.id}`;
     const ready = await t.as.post(`${url}/ready`, {});
     expect(ready.status, ready.text).toBe(200);
@@ -326,14 +326,16 @@ describe("Accounting audit — VAT 201", () => {
       `SELECT a.code, SUM(jl.debit - jl.credit)::text AS net
          FROM journal_lines jl JOIN journal_entries je ON je.id = jl.entry_id
          JOIN accounts a ON a.id = jl.account_id
-        WHERE je.company_id = $1 AND je.status = 'posted' AND a.code IN ('1020', '2020')
+        WHERE je.company_id = $1 AND je.status = 'posted' AND a.code IN ('1020', '2020', '4090')
         GROUP BY a.code`,
       [t.company.id]
     );
-    // USD 50 of tax arose. Paying AED 200 at the unchanged rate clears USD 50 from bank and VAT.
+    // USD 50 of tax = AED 183.63 at the peg. Cash is 183.63 x 0.25 = 45.9075 -> USD 45.91 at the
+    // company rate; the control clears at carrying value (50) and the 4.09 difference is realised FX.
     expect(Object.fromEntries(rows.map((r) => [r.code, Number(r.net)]))).toEqual({
-      "1020": -50,
+      "1020": -45.91,
       "2020": 0,
+      "4090": -4.09,
     });
   });
 
