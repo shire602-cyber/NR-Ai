@@ -93,9 +93,9 @@ async function signedEvent(
   return { payload, signature: signStripePayload(payload, SECRET) };
 }
 
-async function setup() {
+async function setup(feeFils = 0) {
   enableStripe();
-  await mockStripe(0);
+  await mockStripe(feeFils);
   const t = await h.createTenant();
   const inv = await issuedInvoice(t);
   const share = await t.as.post(`/api/invoices/${inv.id}/share`);
@@ -186,5 +186,122 @@ describe("T-652 payment gateway event lease", () => {
     expect(ev.outcome).toBe("processing");
     const [l] = await h.sql(`SELECT status FROM payment_links WHERE id = $1`, [link.id]);
     expect(l.status).not.toBe("paid");
+  });
+
+  it("a reclaim after a crash that left the link paid but the event unfinished posts nothing more", async () => {
+    const { inv, link, post, eventId } = await setup();
+    expect((await post()).body.status).toBe("processed");
+    await h.sql(
+      `UPDATE payment_gateway_events SET outcome = 'processing',
+         received_at = now() - interval '30 minutes' WHERE event_id = $1`,
+      [eventId]
+    );
+    const retry = await post();
+    expect(retry.status, retry.text).toBe(200);
+    expect(retry.body.status).toBe("processed");
+    expect((await paymentRows(inv.id)).length).toBe(1);
+    const [row] = await h.sql(`SELECT status FROM payment_links WHERE id = $1`, [link.id]);
+    expect(row.status).toBe("paid");
+  });
+
+  it("a reclaim with a gateway fee books exactly one fee journal", async () => {
+    const { t, inv, link, post, eventId } = await setup(320);
+    expect((await post()).body.status).toBe("processed");
+    await crash(link.id, eventId, 30);
+    await h.sql(
+      `UPDATE payment_links SET invoice_payment_id = NULL, paid_at = NULL WHERE id = $1`,
+      [link.id]
+    );
+    const retry = await post();
+    expect(retry.body.status).toBe("processed");
+    expect((await paymentRows(inv.id)).length).toBe(1);
+    const fees = await h.sql(
+      `SELECT id FROM journal_entries WHERE company_id = $1 AND source = 'payment_gateway_fee'`,
+      [t.company.id]
+    );
+    expect(fees.length).toBe(1);
+  });
+
+  it("a payment that was recorded and then reversed is not re-posted; the event is left for review", async () => {
+    const { t, inv, link, post, eventId } = await setup();
+    expect((await post()).body.status).toBe("processed");
+    const [pay] = await paymentRows(inv.id);
+    await h.sql(
+      `INSERT INTO invoice_payments (invoice_id, company_id, amount, date, method, reference, created_by)
+       VALUES ($1, $2, -1050, now(), 'payment_reversal', $3, $4)`,
+      [inv.id, t.company.id, pay.id, t.user.id]
+    );
+    const receiptsBefore = await h.sql(
+      `SELECT id FROM email_outbox WHERE category = 'payment_receipt' AND related_entity_id = $1`,
+      [inv.id]
+    );
+    await crash(link.id, eventId, 30);
+    const retry = await post();
+    expect(retry.status, retry.text).toBe(200);
+    expect(retry.body.status).toBe("needs_review");
+    expect((await paymentRows(inv.id)).length).toBe(2);
+    const [row] = await h.sql(`SELECT status FROM payment_links WHERE id = $1`, [link.id]);
+    expect(row.status).toBe("processing");
+    const [ev] = await h.sql(`SELECT outcome FROM payment_gateway_events WHERE event_id = $1`, [
+      eventId,
+    ]);
+    expect(ev.outcome).toBe("needs_review");
+    const receiptsAfter = await h.sql(
+      `SELECT id FROM email_outbox WHERE category = 'payment_receipt' AND related_entity_id = $1`,
+      [inv.id]
+    );
+    expect(receiptsAfter.length).toBe(receiptsBefore.length);
+  });
+
+  it("a stalled run that resumes after its event was reclaimed does not record a second payment", async (ctx) => {
+    ctx.skip(!h.concurrencySupported);
+    const { inv, post, eventId } = await setup();
+    const { registerInvoicePaymentService } =
+      await import("../../server/services/invoice-payment.service");
+    registerInvoicePaymentService();
+    const { resolve, provide } = await import("../../server/platform/service-registry");
+    const real = resolve<(input: unknown) => Promise<unknown>>("invoices.recordPayment");
+    let entered!: () => void;
+    const stalled = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let first = true;
+    provide(
+      "invoices.recordPayment",
+      (async (input: unknown) => {
+        if (first) {
+          first = false;
+          entered();
+          await gate;
+        }
+        return real(input);
+      }) as never,
+      { replace: true }
+    );
+    try {
+      const runA = post();
+      await stalled;
+      // Run A holds the invoice lock and has not committed; its lease expires.
+      await h.sql(
+        `UPDATE payment_gateway_events SET received_at = now() - interval '30 minutes'
+          WHERE event_id = $1`,
+        [eventId]
+      );
+      const runB = post();
+      await new Promise((r) => setTimeout(r, 500));
+      release();
+      const [a, b] = await Promise.all([runA, runB]);
+      expect(a.status, a.text).toBe(200);
+      expect(b.status, b.text).toBe(200);
+      expect((await paymentRows(inv.id)).length).toBe(1);
+      const journals = await h.sql(
+        `SELECT je.id FROM journal_entries je JOIN invoice_payments ip ON ip.journal_entry_id = je.id
+          WHERE ip.invoice_id = $1`,
+        [inv.id]
+      );
+      expect(journals.length).toBe(1);
+    } finally {
+      provide("invoices.recordPayment", real as never, { replace: true });
+    }
   });
 });

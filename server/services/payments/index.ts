@@ -28,10 +28,11 @@ import {
 import { DomainError } from "../../errors";
 import { createLogger } from "../../config/logger";
 import { has, resolve } from "../../platform/service-registry";
-import { postJournal, type LedgerTx } from "../../ledger";
+import { postJournal, withLedgerTx, type LedgerTx } from "../../ledger";
+import { PAYMENT_REVERSAL_METHOD } from "../../reporting/settlement";
 import { fromFils } from "../../../shared/money";
 import { marketingBrand as PRODUCT_NAME } from "../../../shared/marketing-brand";
-import { invoiceOpenFils, isIssuedStatus } from "../invoice-posting.service";
+import { invoiceOpenFils, isIssuedStatus, lockInvoice } from "../invoice-posting.service";
 import { buildReceiptEmail, sendEmail } from "../email.service";
 import { resolveEmailLanguage } from "../email-layout";
 import type { CapabilityStatus } from "../../../shared/capabilities";
@@ -491,7 +492,7 @@ async function companyActor(companyId: string, preferred?: string | null): Promi
 export const GATEWAY_EVENT_LEASE_MINUTES = 10;
 
 export interface WebhookOutcome {
-  status: "processed" | "duplicate" | "ignored" | "in_progress";
+  status: "processed" | "duplicate" | "ignored" | "in_progress" | "needs_review";
   paymentId?: string;
   invoiceStatus?: string;
 }
@@ -536,7 +537,8 @@ export async function handleGatewayWebhook(
         )
       ).rows;
       // A live lease: the route answers 503 + Retry-After so the provider retries later.
-      return { status: row?.outcome === "processing" ? "in_progress" : "duplicate" };
+      // Only a row with a finished outcome is a duplicate; a vanished row is retried (503).
+      return { status: row && row.outcome !== "processing" ? "duplicate" : "in_progress" };
     }
   }
 
@@ -594,6 +596,45 @@ async function linkForEvent(event: VerifiedPaymentEvent): Promise<PaymentLink | 
   return null;
 }
 
+/**
+ * The invoice payment already recorded for a gateway reference (company and invoice scoped).
+ * A payment with a later reversal row (T-122: negative row referencing it) is not live.
+ */
+async function findPaymentByReference(
+  q: LedgerTx,
+  link: PaymentLink,
+  reference: string
+): Promise<{ liveId: string | null; reversed: boolean }> {
+  const rows = await q
+    .select({ id: invoicePayments.id })
+    .from(invoicePayments)
+    .where(
+      and(
+        eq(invoicePayments.companyId, link.companyId),
+        eq(invoicePayments.invoiceId, link.invoiceId),
+        eq(invoicePayments.reference, reference)
+      )
+    );
+  if (!rows.length) return { liveId: null, reversed: false };
+  const reversals = await q
+    .select({ ref: invoicePayments.reference })
+    .from(invoicePayments)
+    .where(
+      and(
+        eq(invoicePayments.companyId, link.companyId),
+        eq(invoicePayments.invoiceId, link.invoiceId),
+        eq(invoicePayments.method, PAYMENT_REVERSAL_METHOD),
+        inArray(
+          invoicePayments.reference,
+          rows.map((r) => r.id)
+        )
+      )
+    );
+  const reversedIds = new Set(reversals.map((r) => r.ref));
+  const live = rows.find((r) => !reversedIds.has(r.id));
+  return { liveId: live?.id ?? null, reversed: !live };
+}
+
 async function applyPaidEvent(
   link: PaymentLink,
   event: VerifiedPaymentEvent,
@@ -601,22 +642,6 @@ async function applyPaidEvent(
   reclaimed = false
 ): Promise<WebhookOutcome> {
   const reference = `${event.provider}:${event.paymentReference ?? event.sessionId ?? event.eventId}`;
-  // A reclaimed event may already have recorded its payment before the crash: link, never re-record.
-  const existingPayment = reclaimed
-    ? (
-        await db
-          .select({ id: invoicePayments.id })
-          .from(invoicePayments)
-          .where(
-            and(
-              eq(invoicePayments.companyId, link.companyId),
-              eq(invoicePayments.invoiceId, link.invoiceId),
-              eq(invoicePayments.reference, reference)
-            )
-          )
-          .limit(1)
-      )[0]
-    : undefined;
   // Claim the link: exactly one paid event can move it to processing. A reclaimed event may
   // also take over a link its crashed run left in 'processing'.
   const claimed = await db
@@ -635,8 +660,10 @@ async function applyPaidEvent(
     )
     .returning({ id: paymentLinks.id });
   if (!claimed.length) {
-    if (reclaimed && existingPayment && link.status === "paid") {
-      return { status: "processed", paymentId: existingPayment.id };
+    if (reclaimed && link.status === "paid") {
+      // The crashed run finished the payment and the link but not the event row.
+      const found = await findPaymentByReference(db, link, reference);
+      if (found.liveId) return { status: "processed", paymentId: found.liveId };
     }
     return { status: "duplicate" };
   }
@@ -661,14 +688,18 @@ async function applyPaidEvent(
   const depositAccountId = link.depositAccountId ?? (await ensureClearingAccount(link.companyId));
   let result: { payment: { id: string }; invoice: { status: string } };
   try {
-    if (existingPayment) {
-      const [inv] = await db
-        .select({ status: invoices.status })
-        .from(invoices)
-        .where(and(eq(invoices.id, link.invoiceId), eq(invoices.companyId, link.companyId)));
-      result = { payment: { id: existingPayment.id }, invoice: { status: inv?.status ?? "paid" } };
-    } else
-      result = await recordPayment({
+    // T-652: for every paid event the lookup and the write share one transaction under the
+    // invoice row lock, so a stalled run that resumes after a reclaim cannot record a second
+    // payment for the same gateway reference (recordPayment itself has no reference idempotency).
+    const settled = await withLedgerTx(async (tx) => {
+      const inv = await lockInvoice(tx, link.invoiceId, link.companyId);
+      const found = await findPaymentByReference(tx, link, reference);
+      if (found.liveId) {
+        return { kind: "linked" as const, id: found.liveId, invoiceStatus: inv.status };
+      }
+      if (found.reversed) return { kind: "reversed" as const };
+      const out = await recordPayment({
+        tx,
         invoiceId: link.invoiceId,
         companyId: link.companyId,
         amount: Number(fromFils(amountFils)),
@@ -684,6 +715,20 @@ async function applyPaidEvent(
         // The customer has paid this money: any excess over the open balance is a credit.
         allowCredit: true,
       });
+      return { kind: "recorded" as const, id: out.payment.id, invoiceStatus: out.invoice.status };
+    });
+    if (settled.kind === "reversed") {
+      // The payment for this reference was recorded and later reversed: do not re-post it or
+      // mark the link paid. A person decides.
+      log.warn(
+        { linkId: link.id, reference },
+        "Gateway payment was already recorded and reversed; link left for review"
+      );
+      // payment_links.status has no review value (no migration here): the link stays
+      // 'processing', which blocks a new paid event, and the event outcome says needs_review.
+      return { status: "needs_review" };
+    }
+    result = { payment: { id: settled.id }, invoice: { status: settled.invoiceStatus } };
   } catch (err) {
     await db
       .update(paymentLinks)

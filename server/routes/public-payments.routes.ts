@@ -92,6 +92,9 @@ export function registerPublicPaymentRoutes(app: Express): void {
       try {
         const out = await handleGatewayWebhook(req.params.provider, rawBody(req), headers);
         if (out.status === "in_progress") {
+          // 503 assumes the provider retries on 5xx. Stripe retries for about 3 days; the retry
+          // behaviour of the other gateways on this route (Telr, N-Genius) is not documented in
+          // this repo and is unverified.
           // Another delivery holds the event lease: ask the provider to retry (a 200 would end retries).
           res.setHeader("Retry-After", "60");
           return res.status(503).json({ code: "EVENT_IN_PROGRESS", ...out });
