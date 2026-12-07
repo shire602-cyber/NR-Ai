@@ -34,6 +34,14 @@ const pqCalls = vi.hoisted(() => [] as { text: string; params: unknown[] }[]);
 vi.mock("../../server/services/connectors/pq", () => ({
   pq: async (text: string, params: unknown[] = []) => {
     pqCalls.push({ text, params });
+    if (text.includes("FOR UPDATE")) {
+      return {
+        rows: [
+          { settings: '{"stripeSyncCursor":{"after":"txn_5","startedAt":1700000000000},"x":1}' },
+        ],
+        rowCount: 1,
+      };
+    }
     return { rows: [], rowCount: 0 };
   },
 }));
@@ -95,32 +103,56 @@ describe("W5-B e-commerce adapters", () => {
     expect(feeLineAmount({ amount: 1000, net: 1000, currency: "AED" })).toBeNull();
   });
 
-  it("[T-605] a sync resumes from the saved cursor and clears it on completion", async () => {
-    const key = ["rk", "test", "x".repeat(12)].join("_");
-    const urls: string[] = [];
-    setEcommerceHttpClient(async (url: string) => {
-      urls.push(url);
-      return {
-        status: 200,
-        headers: {},
-        body: {
-          data: [
-            { id: "txn_9", amount: 1, fee: 0, net: 1, currency: "usd", type: "charge", created: 1 },
-          ],
-          has_more: false,
-        },
-      };
-    });
-    await syncStripePayouts({
+  const resumeSettings = '{"stripeSyncCursor":{"after":"txn_5","startedAt":1700000000000},"x":1}';
+  const resumeCtx = (): Parameters<typeof syncStripePayouts>[0] =>
+    ({
       companyId: "c1",
-      credentials: { apiKey: key, accessToken: null },
-      integration: { id: "i1", lastSyncAt: null, settings: '{"stripeSyncCursor":"txn_5","x":1}' },
+      credentials: { apiKey: ["rk", "test", "x".repeat(12)].join("_"), accessToken: null },
+      integration: { id: "i1", lastSyncAt: null, settings: resumeSettings },
       heartbeat: async () => undefined,
       transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
       recordTransaction: async () => null,
-    } as never);
+    }) as never;
+  const onePage = {
+    status: 200,
+    headers: {},
+    body: {
+      data: [
+        { id: "txn_9", amount: 1, fee: 0, net: 1, currency: "usd", type: "charge", created: 1 },
+      ],
+      has_more: false,
+    },
+  };
+
+  it("[T-605] a resumed sync reads the tail, then a head pass from the interrupted start, then clears the cursor", async () => {
+    const urls: string[] = [];
+    setEcommerceHttpClient(async (url: string) => {
+      urls.push(url);
+      return onePage;
+    });
+    await syncStripePayouts(resumeCtx());
+    expect(urls).toHaveLength(2);
     expect(urls[0]).toContain("starting_after=txn_5");
-    const clear = pqCalls.find((c) => c.text.includes("UPDATE ecommerce_integrations"));
+    // Head pass: created[gte] = start (1700000000s) minus 3600, no starting_after.
+    expect(urls[1]).toContain("created[gte]=1699996400");
+    expect(urls[1]).not.toContain("starting_after");
+    const clear = pqCalls.filter((c) => c.text.includes("UPDATE ecommerce_integrations")).pop();
+    expect(clear?.params[0]).toBe('{"x":1}');
+  });
+
+  it("[T-605] a 4xx on the saved cursor drops it and restarts from the head", async () => {
+    const urls: string[] = [];
+    setEcommerceHttpClient(async (url: string) => {
+      urls.push(url);
+      return url.includes("starting_after=txn_5")
+        ? { status: 400, headers: {}, body: {} }
+        : onePage;
+    });
+    await syncStripePayouts(resumeCtx());
+    expect(urls[0]).toContain("starting_after=txn_5");
+    expect(urls[1]).not.toContain("starting_after");
+    expect(urls).toHaveLength(2);
+    const clear = pqCalls.filter((c) => c.text.includes("UPDATE ecommerce_integrations")).pop();
     expect(clear?.params[0]).toBe('{"x":1}');
   });
 

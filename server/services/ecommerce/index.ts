@@ -26,7 +26,11 @@ import type { Queryable } from "../connectors/pq";
 import { PlatformUnreachableError } from "./http";
 import { PlatformAuthError, PlatformError, type AdapterContext, type SyncCounts } from "./types";
 import { normaliseShopDomain, syncShopify, verifyShopify } from "./shopify";
-import { syncStripePayouts, verifyStripeKey } from "./stripe-payouts";
+import {
+  CURSOR_KEY as STRIPE_CURSOR_KEY,
+  syncStripePayouts,
+  verifyStripeKey,
+} from "./stripe-payouts";
 
 export { setEcommerceHttpClient } from "./http";
 
@@ -58,6 +62,19 @@ function mapPlatformError(err: unknown): never {
     throw new DomainError("PLATFORM_ERROR", 502, undefined, err.message);
   }
   throw err;
+}
+
+/** `settings` JSON with the Stripe resume cursor (and its saved start time) removed. */
+function withoutStripeCursor(raw: string | null): string | null {
+  if (!raw) return raw;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return raw;
+    delete parsed[STRIPE_CURSOR_KEY];
+    return Object.keys(parsed).length ? JSON.stringify(parsed) : null;
+  } catch {
+    return raw;
+  }
 }
 
 /** Verify credentials with the platform, then store an encrypted, connected integration. */
@@ -123,7 +140,9 @@ export async function connectIntegration(
   if (existing) {
     const [row] = await db
       .update(ecommerceIntegrations)
-      .set(values)
+      // New credentials may be another Stripe account or mode: a saved resume
+      // cursor from the old key would be rejected on every sync.
+      .set({ ...values, settings: withoutStripeCursor(existing.settings) })
       .where(eq(ecommerceIntegrations.id, existing.id))
       .returning();
     return row;

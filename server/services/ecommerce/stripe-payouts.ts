@@ -78,6 +78,13 @@ export function feeLineAmount(bt: Pick<BalanceTransaction, "amount" | "net" | "c
   return cents === 0 ? null : formatCents(cents);
 }
 
+/** A non-auth Stripe HTTP failure; keeps the status so a rejected resume cursor can be told apart. */
+class StripeHttpError extends PlatformError {
+  constructor(readonly status: number) {
+    super(`Stripe API returned HTTP ${status}`);
+  }
+}
+
 async function stripeGet(key: string, path: string) {
   const res = await ecommerceHttp()(`${API}${path}`, {
     headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
@@ -86,7 +93,7 @@ async function stripeGet(key: string, path: string) {
     throw new PlatformAuthError("Stripe rejected the API key");
   }
   if (res.status < 200 || res.status >= 300) {
-    throw new PlatformError(`Stripe API returned HTTP ${res.status}`);
+    throw new StripeHttpError(res.status);
   }
   return res;
 }
@@ -117,9 +124,15 @@ interface BalanceTransaction {
 /**
  * The Stripe balance bank account of THIS integration and currency (T-655).
  * Keyed on the integration id, stored in bank_accounts.account_number as
- * `stripe:<integrationId>`, so a test and a live integration (or a bank
- * account the user created and named "Stripe") never share an account. The
- * lookup never adopts a row without that key. Tenant-scoped on company_id.
+ * `stripe:<integrationId>`, so a bank account the user created and named
+ * "Stripe" is never adopted. (Test and live keys share one integration row
+ * when a company reconnects, so they share this account too.) Tenant-scoped
+ * on company_id.
+ *
+ * Accounts created before the key existed (account_number NULL, bank_name
+ * 'Stripe') are adopted once, and only when one of this integration's own
+ * imported lines sits on them; they are stamped with the key in the same
+ * advisory-locked transaction so balances do not split.
  */
 export async function stripeBankAccount(
   tx: Queryable,
@@ -137,6 +150,29 @@ export async function stripeBankAccount(
     tx
   );
   if (found.rows[0]) return found.rows[0].id;
+  const legacy = await pq<{ id: string }>(
+    `SELECT ba.id FROM bank_accounts ba
+      WHERE ba.company_id = $1 AND ba.account_number IS NULL AND ba.bank_name = 'Stripe'
+        AND ba.currency = $2
+        AND EXISTS (
+          SELECT 1 FROM bank_transactions bt
+            JOIN ecommerce_transactions et ON et.bank_transaction_id = bt.id
+           WHERE bt.bank_statement_account_id = ba.id AND bt.company_id = $1
+             AND bt.import_source = 'stripe'
+             AND et.integration_id = $3 AND et.company_id = $1)
+      ORDER BY ba.created_at LIMIT 1`,
+    [companyId, currency, integrationId],
+    tx
+  );
+  if (legacy.rows[0]) {
+    await pq(
+      `UPDATE bank_accounts SET account_number = $1, updated_at = now()
+        WHERE id = $2 AND company_id = $3 AND account_number IS NULL`,
+      [key, legacy.rows[0].id, companyId],
+      tx
+    );
+    return legacy.rows[0].id;
+  }
   const created = await pq<{ id: string }>(
     `INSERT INTO bank_accounts (company_id, name_en, bank_name, account_number, currency, is_active, opening_balance)
           VALUES ($1, $2, 'Stripe', $3, $4, true, 0) RETURNING id`,
@@ -166,8 +202,18 @@ async function insertBankLine(
   return rows[0].id;
 }
 
-/** Resume cursor (T-605): last fully processed balance transaction id, kept in integration.settings. */
-const CURSOR_KEY = "stripeSyncCursor";
+/**
+ * Resume cursor (T-605), kept in integration.settings. Stripe lists newest
+ * first, so a resumed run only reads the older tail; `startedAt` is when the
+ * interrupted run began, and a head pass from there (created[gte]) picks up
+ * everything that arrived since.
+ */
+export const CURSOR_KEY = "stripeSyncCursor";
+
+interface ResumeCursor {
+  after: string;
+  startedAt: number;
+}
 
 function parseSettings(raw: string | null | undefined): Record<string, unknown> {
   if (!raw) return {};
@@ -179,22 +225,158 @@ function parseSettings(raw: string | null | undefined): Record<string, unknown> 
   }
 }
 
-async function saveCursor(
-  ctx: AdapterContext,
-  settings: Record<string, unknown>,
-  cursor: string | null
-): Promise<void> {
-  if (cursor) settings[CURSOR_KEY] = cursor;
-  else delete settings[CURSOR_KEY];
-  await pq(`UPDATE ecommerce_integrations SET settings = $1 WHERE id = $2 AND company_id = $3`, [
-    Object.keys(settings).length ? JSON.stringify(settings) : null,
-    ctx.integration.id,
-    ctx.companyId,
-  ]);
+function readCursor(raw: string | null | undefined): ResumeCursor | null {
+  const v = parseSettings(raw)[CURSOR_KEY] as Partial<ResumeCursor> | undefined;
+  return v && typeof v.after === "string" && v.after && Number.isFinite(v.startedAt)
+    ? { after: v.after, startedAt: v.startedAt as number }
+    : null;
+}
+
+/** Re-read the settings row under a lock and change only the cursor key. */
+async function saveCursor(ctx: AdapterContext, cursor: ResumeCursor | null): Promise<void> {
+  await ctx.transaction(async (tx) => {
+    const cur = await pq<{ settings: string | null }>(
+      `SELECT settings FROM ecommerce_integrations WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+      [ctx.integration.id, ctx.companyId],
+      tx
+    );
+    if (!cur.rows[0]) return;
+    const settings = parseSettings(cur.rows[0].settings);
+    if (cursor) settings[CURSOR_KEY] = cursor;
+    else delete settings[CURSOR_KEY];
+    await pq(
+      `UPDATE ecommerce_integrations SET settings = $1 WHERE id = $2 AND company_id = $3`,
+      [
+        Object.keys(settings).length ? JSON.stringify(settings) : null,
+        ctx.integration.id,
+        ctx.companyId,
+      ],
+      tx
+    );
+  });
 }
 
 /** Safety cap: 500 pages x 100 = 50,000 balance transactions per run. */
 export const MAX_SYNC_PAGES = 500;
+
+/** The saved resume cursor was rejected by Stripe (another account, mode or a deleted object). */
+class StaleCursorError extends Error {}
+
+async function importOne(
+  ctx: AdapterContext,
+  bt: BalanceTransaction,
+  label: string
+): Promise<boolean> {
+  const currency = bt.currency.toUpperCase();
+  const date = new Date(bt.created * 1000);
+  // Ecommerce row, bank account, bank line(s) and the link commit together
+  // or not at all, so a failure cannot leave a row that is never retried.
+  return ctx.transaction(async (tx) => {
+    const inserted = await ctx.recordTransaction(
+      {
+        externalId: bt.id,
+        transactionType: bt.type,
+        amount: minorToMajor(bt.amount, currency),
+        currency,
+        description: bt.description || `Stripe ${bt.type}`,
+        status: bt.status ?? "available",
+        transactionDate: date.toISOString(),
+        platformFees: minorToMajor(bt.fee, currency),
+        netAmount: minorToMajor(bt.net, currency),
+        metadata: { source: bt.source ?? null, type: bt.type },
+      },
+      tx
+    );
+    if (!inserted) return false;
+    const accountId = await stripeBankAccount(
+      tx,
+      ctx.companyId,
+      ctx.integration.id,
+      currency,
+      label
+    );
+    const lineId = await insertBankLine(
+      tx,
+      ctx.companyId,
+      accountId,
+      bt.id,
+      date,
+      `Stripe ${bt.type}${bt.description ? `: ${bt.description}` : ""}`,
+      minorToMajor(bt.amount, currency)
+    );
+    await ctx.linkBankTransaction(bt.id, lineId, tx);
+    const fee = feeLineAmount({ amount: bt.amount, net: bt.net, currency });
+    if (fee) {
+      await insertBankLine(
+        tx,
+        ctx.companyId,
+        accountId,
+        `${bt.id}:fee`,
+        date,
+        `Stripe fee for ${bt.id}`,
+        fee
+      );
+    }
+    return true;
+  });
+}
+
+/** Page through balance transactions newest to oldest from `startAfter`, importing each once. */
+async function pagePass(
+  ctx: AdapterContext,
+  key: string,
+  query: string,
+  startAfter: string | null,
+  state: { pages: number },
+  counts: SyncCounts,
+  label: string,
+  onProgress?: (lastId: string) => Promise<void>
+): Promise<void> {
+  let after = startAfter;
+  for (;;) {
+    if (state.pages >= MAX_SYNC_PAGES) {
+      // The cursor of the last finished page is already saved, so the next
+      // sync resumes there instead of re-reading from the newest transaction.
+      throw new PlatformError(
+        `Stripe returned more than ${MAX_SYNC_PAGES} pages of balance transactions; progress was saved and the next sync continues where this one stopped.`
+      );
+    }
+    state.pages++;
+    await ctx.heartbeat();
+    const cursor = after ? `&starting_after=${encodeURIComponent(after)}` : "";
+    let res;
+    try {
+      res = await stripeGet(key, `/balance_transactions?limit=100${query}${cursor}`);
+    } catch (err) {
+      // A 4xx on the very first request that carries the saved cursor means
+      // Stripe no longer knows it: the caller drops it and restarts at the head.
+      if (
+        startAfter &&
+        after === startAfter &&
+        err instanceof StripeHttpError &&
+        err.status >= 400 &&
+        err.status < 500 &&
+        err.status !== 429
+      ) {
+        throw new StaleCursorError();
+      }
+      throw err;
+    }
+    const body = res.body as { data?: BalanceTransaction[]; has_more?: boolean };
+    const data = body?.data ?? [];
+    for (const bt of data) {
+      if (await importOne(ctx, bt, label)) {
+        counts.imported++;
+        counts.documents++;
+      } else {
+        counts.skipped++;
+      }
+    }
+    if (!body?.has_more || !data.length) return;
+    after = data[data.length - 1].id;
+    if (onProgress) await onProgress(after);
+  }
+}
 
 export async function syncStripePayouts(ctx: AdapterContext): Promise<SyncCounts> {
   const counts: SyncCounts = { imported: 0, skipped: 0, documents: 0, pending: 0 };
@@ -202,92 +384,33 @@ export async function syncStripePayouts(ctx: AdapterContext): Promise<SyncCounts
   const since = ctx.integration.lastSyncAt
     ? `&created[gte]=${Math.floor(new Date(ctx.integration.lastSyncAt).getTime() / 1000) - 3600}`
     : "";
-  const settings = parseSettings(ctx.integration.settings);
-  const resumeFrom =
-    typeof settings[CURSOR_KEY] === "string" ? (settings[CURSOR_KEY] as string) : "";
-  let cursor = resumeFrom ? `&starting_after=${encodeURIComponent(resumeFrom)}` : "";
   const label = ctx.integration.externalAccountName || "Stripe";
-  for (let page = 0; ; page++) {
-    if (page >= MAX_SYNC_PAGES) {
-      // The cursor of the last finished page is already saved, so the next
-      // sync resumes there instead of re-reading from the newest transaction.
-      throw new PlatformError(
-        `Stripe returned more than ${MAX_SYNC_PAGES} pages of balance transactions; progress was saved and the next sync continues where this one stopped.`
+  const state = { pages: 0 };
+  const runStart = Date.now();
+  const resume = readCursor(ctx.integration.settings);
+
+  if (resume) {
+    try {
+      // Older tail first, from where the interrupted run stopped...
+      await pagePass(ctx, key, since, resume.after, state, counts, label, (last) =>
+        saveCursor(ctx, { after: last, startedAt: resume.startedAt })
       );
-    }
-    await ctx.heartbeat();
-    const res = await stripeGet(key, `/balance_transactions?limit=100${since}${cursor}`);
-    const body = res.body as { data?: BalanceTransaction[]; has_more?: boolean };
-    const data = body?.data ?? [];
-    for (const bt of data) {
-      const currency = bt.currency.toUpperCase();
-      const date = new Date(bt.created * 1000);
-      // Ecommerce row, bank account, bank line(s) and the link commit together
-      // or not at all, so a failure cannot leave a row that is never retried.
-      const imported = await ctx.transaction(async (tx) => {
-        const inserted = await ctx.recordTransaction(
-          {
-            externalId: bt.id,
-            transactionType: bt.type,
-            amount: minorToMajor(bt.amount, currency),
-            currency,
-            description: bt.description || `Stripe ${bt.type}`,
-            status: bt.status ?? "available",
-            transactionDate: date.toISOString(),
-            platformFees: minorToMajor(bt.fee, currency),
-            netAmount: minorToMajor(bt.net, currency),
-            metadata: { source: bt.source ?? null, type: bt.type },
-          },
-          tx
-        );
-        if (!inserted) return false;
-        const accountId = await stripeBankAccount(
-          tx,
-          ctx.companyId,
-          ctx.integration.id,
-          currency,
-          label
-        );
-        const lineId = await insertBankLine(
-          tx,
-          ctx.companyId,
-          accountId,
-          bt.id,
-          date,
-          `Stripe ${bt.type}${bt.description ? `: ${bt.description}` : ""}`,
-          minorToMajor(bt.amount, currency)
-        );
-        await ctx.linkBankTransaction(bt.id, lineId, tx);
-        const fee = feeLineAmount({ amount: bt.amount, net: bt.net, currency });
-        if (fee) {
-          await insertBankLine(
-            tx,
-            ctx.companyId,
-            accountId,
-            `${bt.id}:fee`,
-            date,
-            `Stripe fee for ${bt.id}`,
-            fee
-          );
-        }
-        return true;
-      });
-      if (!imported) {
-        counts.skipped++;
-        continue;
-      }
-      counts.imported++;
-      counts.documents++;
-    }
-    const more = !!body?.has_more && data.length > 0;
-    if (more) {
-      const last = data[data.length - 1].id;
-      cursor = `&starting_after=${encodeURIComponent(last)}`;
-      await saveCursor(ctx, settings, last);
-    } else {
-      if (resumeFrom || settings[CURSOR_KEY]) await saveCursor(ctx, settings, null);
-      break;
+      // ...then everything that arrived at the head since that run began.
+      const head = `&created[gte]=${Math.floor(resume.startedAt / 1000) - 3600}`;
+      await pagePass(ctx, key, head, null, state, counts, label);
+      await saveCursor(ctx, null);
+      return counts;
+    } catch (err) {
+      if (!(err instanceof StaleCursorError)) throw err;
+      await saveCursor(ctx, null);
     }
   }
+
+  let cursorSaved = false;
+  await pagePass(ctx, key, since, null, state, counts, label, async (last) => {
+    cursorSaved = true;
+    await saveCursor(ctx, { after: last, startedAt: runStart });
+  });
+  if (cursorSaved) await saveCursor(ctx, null);
   return counts;
 }
