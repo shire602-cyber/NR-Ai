@@ -657,7 +657,7 @@ async function notifyPaymentNeedsReview(
     const { notify } = await import("../notification-engine.service");
     await notify({
       companyId: link.companyId,
-      type: "payment.received",
+      type: "payment.needs_review",
       entityId: link.invoiceId,
       eventKey: `${link.id}:${reference}`,
       title: `Online payment held for review: invoice ${number}`,

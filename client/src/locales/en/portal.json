@@ -52,6 +52,7 @@
   "portal.eventType.payroll.approved": "Payroll approved",
   "portal.eventType.compliance.deadline_due": "Compliance deadline due",
   "portal.eventType.task.due": "Task due",
+  "portal.eventType.payment.needs_review": "Online payment held for review",
   "portal.inAppNotifications": "In-app notifications",
   "portal.invoiceNumber": "Invoice #",
   "portal.level": "Level",

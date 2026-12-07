@@ -255,7 +255,7 @@ describe("T-652 payment gateway event lease", () => {
     const held = await h.sql(
       `SELECT user_id, priority, action_url, event_key FROM notifications
         WHERE company_id = $1 AND event_key LIKE $2`,
-      [t.company.id, `payment.received:${link.id}:%`]
+      [t.company.id, `payment.needs_review:${link.id}:%`]
     );
     expect(held.length).toBeGreaterThan(0);
     expect(held.every((n: { priority: string }) => n.priority === "urgent")).toBe(true);
@@ -265,7 +265,7 @@ describe("T-652 payment gateway event lease", () => {
     expect((await post()).body.status).toBe("needs_review");
     const heldAgain = await h.sql(
       `SELECT id FROM notifications WHERE company_id = $1 AND event_key LIKE $2`,
-      [t.company.id, `payment.received:${link.id}:%`]
+      [t.company.id, `payment.needs_review:${link.id}:%`]
     );
     expect(heldAgain.length).toBe(held.length);
   });
