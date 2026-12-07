@@ -19,7 +19,12 @@ const h = useHarness();
 const q: Q = { query: async (text, params) => ({ rows: await h.sql(text, params) }) };
 
 /** A note posted the way the service did before T-615: Cr cost lines net, Cr 1050, Dr A/P. */
-async function seedOldNote(t: Tenant, number: string, date: string) {
+async function seedOldNote(
+  t: Tenant,
+  number: string,
+  date: string,
+  opts: { billId?: string; costAccountIds?: string[] } = {}
+) {
   const { postJournal, withLedgerTx } = await import("../../server/ledger");
   const ap = await accountByCode(t, "2010");
   const vat = await accountByCode(t, "1050");
@@ -29,12 +34,13 @@ async function seedOldNote(t: Tenant, number: string, date: string) {
     [t.company.id]
   );
   expect(exp).toHaveLength(2);
+  const costIds = opts.costAccountIds ?? exp.map((e) => e.id);
   const noteId = randomUUID();
   await h.sql(
     `INSERT INTO vendor_debit_notes (id, company_id, vendor_name, debit_note_number, note_date,
-        subtotal, vat_amount, total_amount, status)
-     VALUES ($1, $2, 'Supplier LLC', $3, $4::timestamp, 100, 5, 105, 'open')`,
-    [noteId, t.company.id, number, `${date}T00:00:00.000Z`]
+        bill_id, subtotal, vat_amount, total_amount, status, recoverable_vat_amount)
+     VALUES ($1, $2, 'Supplier LLC', $3, $4::timestamp, $5, 100, 5, 105, 'open', 5)`,
+    [noteId, t.company.id, number, `${date}T00:00:00.000Z`, opts.billId ?? null]
   );
   const { entry } = await withLedgerTx((tx) =>
     postJournal(
@@ -48,15 +54,15 @@ async function seedOldNote(t: Tenant, number: string, date: string) {
         idempotencyKey: `vendor_debit_note:${noteId}`,
         lines: [
           { accountId: ap.id, debitFils: 10500, controlLeg: "payables" },
-          { accountId: exp[0].id, creditFils: 6000 },
-          { accountId: exp[1].id, creditFils: 4000 },
+          { accountId: costIds[0], creditFils: 6000, controlLeg: "any" as const },
+          { accountId: costIds[1], creditFils: 4000, controlLeg: "any" as const },
           { accountId: vat.id, creditFils: 500, systemVat: true },
         ],
       },
       { actorId: t.user.id, tx }
     )
   );
-  return { noteId, entryId: entry.id, expenseIds: exp.map((e) => e.id) };
+  return { noteId, entryId: entry.id, expenseIds: costIds };
 }
 
 async function vatNet(t: Tenant, noteId: string) {
@@ -108,9 +114,16 @@ describe("T-696 debit note VAT audit", () => {
     expect(await vatNet(unreg, bad.noteId)).toBe(500);
 
     const { applyCorrections } = await import("../../scripts/ops/t696-apply");
-    const first = await applyCorrections([{ note: mine[0], plan }], unreg.user.id);
+    const first = await applyCorrections([{ note: mine[0], plan }], unreg.user.id, {
+      zeroRecoverable: true,
+    });
     expect(first).toEqual([expect.objectContaining({ status: "posted" })]);
     expect(await vatNet(unreg, bad.noteId)).toBe(0);
+    const [rec] = await h.sql<{ r: string }>(
+      `SELECT recoverable_vat_amount::text AS r FROM vendor_debit_notes WHERE id = $1`,
+      [bad.noteId]
+    );
+    expect(Number(rec.r)).toBe(0);
 
     const [bal] = await h.sql<{ d: string; c: string }>(
       `SELECT SUM(jl.debit)::text AS d, SUM(jl.credit)::text AS c
@@ -143,5 +156,70 @@ describe("T-696 debit note VAT audit", () => {
     expect(dated.map((n) => n.noteId)).toEqual([early.noteId]);
     expect(late.noteId).not.toBe(early.noteId);
     expect(await findAffectedNotes(q, "unregistered", t.company.id)).toEqual([]);
+  });
+
+  it("a bill that recovered VAT while registered keeps its note's 1050 credit: review only, never applied", async () => {
+    const t = await h.createTenant();
+    const bill = await t.as.post(`/api/companies/${t.company.id}/bills`, {
+      vendor_name: "Supplier LLC",
+      bill_number: "CH-696",
+      bill_date: "2026-11-10",
+      due_date: "2026-12-10",
+      line_items: [{ description: "Supplies", quantity: 1, unit_price: 100, vat_rate: 5 }],
+    });
+    expect(bill.status, bill.text).toBe(200);
+    const ap = await t.as.post(`/api/bills/${bill.body.id}/approve`, {});
+    expect(ap.status, ap.text).toBe(200);
+    await h.sql(`UPDATE companies SET tax_registration_type = 'Non-registered' WHERE id = $1`, [
+      t.company.id,
+    ]);
+    const linked = await seedOldNote(t, "DN-LINKED", "2026-11-15", { billId: bill.body.id });
+    const standalone = await seedOldNote(t, "DN-ALONE", "2026-11-16");
+    const s1 = await findAffectedNotes(q, "unregistered", t.company.id);
+    expect(s1.map((n) => n.noteId)).toEqual([standalone.noteId]);
+    const review = await findAffectedNotes(q, "bill_recovered", t.company.id);
+    expect(review.map((n) => n.noteId)).toEqual([linked.noteId]);
+    const p = planCorrection(review[0]);
+    expect(p.skipReason).toMatch(/bill recovered VAT/);
+    const { applyCorrections } = await import("../../scripts/ops/t696-apply");
+    const res = await applyCorrections([{ note: review[0], plan: p }], t.user.id);
+    expect(res[0].status).toBe("skipped");
+    expect(await vatNet(t, linked.noteId)).toBe(500);
+  });
+
+  it("a note crediting an inventory control or fixed-asset cost account is planned but never applied", async () => {
+    const t = await h.createTenant({
+      companyColumns: { trn_vat_number: null, tax_registration_type: "Non-registered" },
+    });
+    const inv = await accountByCode(t, "1070");
+    const exp = await h.sql<{ id: string }>(
+      `SELECT id FROM accounts WHERE company_id = $1 AND type = 'expense' AND code LIKE '5%'
+         AND is_vat_account IS NOT TRUE ORDER BY code LIMIT 3`,
+      [t.company.id]
+    );
+    const control = await seedOldNote(t, "DN-INV", "2026-03-10", {
+      costAccountIds: [inv.id, exp[0].id],
+    });
+    await h.sql(
+      `INSERT INTO fixed_assets (company_id, asset_name, category, purchase_date, purchase_cost,
+          useful_life_years, cost_account_id)
+       VALUES ($1, 'Van', 'vehicles', '2026-01-01', 1000, 5, $2)`,
+      [t.company.id, exp[2].id]
+    );
+    const asset = await seedOldNote(t, "DN-ASSET", "2026-03-11", {
+      costAccountIds: [exp[1].id, exp[2].id],
+    });
+    const found = await findAffectedNotes(q, "unregistered", t.company.id);
+    const byId = new Map(found.map((n) => [n.noteId, n]));
+    expect(byId.get(control.noteId)!.reviewReason).toMatch(/control/);
+    expect(byId.get(asset.noteId)!.reviewReason).toMatch(/fixed-asset/);
+    const { applyCorrections } = await import("../../scripts/ops/t696-apply");
+    const res = await applyCorrections(
+      found.map((n) => ({ note: n, plan: planCorrection(n) })),
+      t.user.id
+    );
+    expect(res.map((r) => r.status)).toEqual(["skipped", "skipped"]);
+    expect(await vatNet(t, control.noteId)).toBe(500);
+    expect(await vatNet(t, asset.noteId)).toBe(500);
   });
 });

@@ -9,15 +9,16 @@ const note = (over: Partial<AuditNote> = {}): AuditNote => ({
   noteDate: "2026-03-10",
   entryId: "e1",
   entryDate: "2026-03-10",
-  vatAccountId: "vat",
+  billId: null,
+  vatLines: [{ accountId: "vat", code: "1050", fils: 100 }],
   vat1050Fils: 100,
   correctedFils: 0,
   costLines: [
-    { accountId: "a", code: "5010", name: "A", creditFils: 1000 },
-    { accountId: "b", code: "5020", name: "B", creditFils: 1000 },
-    { accountId: "c", code: "5030", name: "C", creditFils: 1000 },
+    { accountId: "a", code: "5010", name: "A", creditFils: 1000, isControl: false, isAsset: false },
+    { accountId: "b", code: "5020", name: "B", creditFils: 1000, isControl: false, isAsset: false },
+    { accountId: "c", code: "5030", name: "C", creditFils: 1000, isControl: false, isAsset: false },
   ],
-  needsManualReview: false,
+  reviewReason: null,
   ...over,
 });
 
@@ -38,16 +39,50 @@ describe("T-696 planCorrection", () => {
       note({
         vat1050Fils: 500,
         costLines: [
-          { accountId: "a", code: "5010", name: "A", creditFils: 6000 },
-          { accountId: "b", code: "5020", name: "B", creditFils: 4000 },
+          {
+            accountId: "a",
+            code: "5010",
+            name: "A",
+            creditFils: 6000,
+            isControl: false,
+            isAsset: false,
+          },
+          {
+            accountId: "b",
+            code: "5020",
+            name: "B",
+            creditFils: 4000,
+            isControl: false,
+            isAsset: false,
+          },
         ],
       })
     );
     expect(p.lines!.slice(1).map((l) => l.creditFils)).toEqual([300, 200]);
   });
 
-  it("refuses to plan a reverse-charge note or one without cost lines", () => {
-    expect(planCorrection(note({ needsManualReview: true })).lines).toBeNull();
+  it("still shows lines for a review note but marks it skipped for apply", () => {
+    const p = planCorrection(
+      note({ reviewReason: "reverse-charge lines present: review by hand" })
+    );
+    expect(p.lines).not.toBeNull();
+    expect(p.skipReason).toMatch(/reverse-charge/);
     expect(planCorrection(note({ costLines: [] })).skipReason).toMatch(/no cost line/);
+  });
+
+  it("debits every input VAT account by its own net credit", () => {
+    const p = planCorrection(
+      note({
+        vat1050Fils: 100,
+        vatLines: [
+          { accountId: "v1", code: "1050", fils: 60 },
+          { accountId: "v2", code: "1051", fils: 40 },
+        ],
+      })
+    );
+    expect(p.lines!.filter((l) => l.debitFils).map((l) => [l.accountId, l.debitFils])).toEqual([
+      ["v1", 60],
+      ["v2", 40],
+    ]);
   });
 });
