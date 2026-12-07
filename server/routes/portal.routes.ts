@@ -59,30 +59,45 @@ function hasControlChars(value: string): boolean {
   return false;
 }
 
-const fileRef = z
-  .union([z.literal(""), z.string().trim().max(1000), z.null()])
-  .transform((v, ctx) => {
-    if (v === "" || v === null) return null;
-    if (/^https:\/\/[^\s/]+/i.test(v)) {
-      try {
-        if (new URL(v).protocol === "https:") return v;
-      } catch {
-        // fall through
-      }
-    } else if (
-      /^\/?(uploads|receipts|documents)\/[^\\]+$/.test(v) &&
-      !hasControlChars(v) &&
-      !v.split("/").includes("..")
-    ) {
-      return v;
+/** The authenticated Document Vault download route set by the server on an uploaded file. */
+const VAULT_DOWNLOAD_REF =
+  /^\/api\/documents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/download$/i;
+
+function checkFileRef(v: string, ctx: z.RefinementCtx): string | null {
+  if (/^https:\/\/[^\s/]+/i.test(v)) {
+    try {
+      if (new URL(v).protocol === "https:") return v;
+    } catch {
+      // fall through
     }
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "File reference must be an https:// URL or an internal storage key",
-    });
-    return z.NEVER;
-  })
-  .optional();
+  } else if (
+    /^\/?(uploads|receipts|documents)\/[^\\]+$/.test(v) &&
+    !hasControlChars(v) &&
+    !v.split("/").includes("..")
+  ) {
+    return v;
+  }
+  ctx.addIssue({
+    code: z.ZodIssueCode.custom,
+    message: "File reference must be an https:// URL or an internal storage key",
+  });
+  return z.NEVER;
+}
+
+function makeFileRef(allowVaultDownload: boolean) {
+  return z
+    .union([z.literal(""), z.string().trim().max(1000), z.null()])
+    .transform((v, ctx) => {
+      if (v === "" || v === null) return null;
+      if (allowVaultDownload && VAULT_DOWNLOAD_REF.test(v)) return v;
+      return checkFileRef(v, ctx);
+    })
+    .optional();
+}
+
+const fileRef = makeFileRef(false);
+/** Archived returns may also point at a file uploaded through the Document Vault. */
+const archiveFileRef = makeFileRef(true);
 
 const DOC_CATEGORIES = [
   "trade_license",
@@ -130,7 +145,7 @@ const archiveFields = {
   ftaReferenceNumber: optText(100),
   taxAmount: zMoney.transform((v) => Number(v)),
   paymentStatus: z.enum(PAYMENT_STATUSES),
-  fileUrl: fileRef,
+  fileUrl: archiveFileRef,
   fileName: optText(255),
   notes: optText(2000),
 };
