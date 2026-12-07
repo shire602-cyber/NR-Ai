@@ -403,11 +403,11 @@ describe("T-727 online payment of a written-off invoice with VAT relief claimed"
       `SELECT method, amount::text FROM invoice_payments WHERE invoice_id = $1 ORDER BY created_at, id`,
       [inv.id]
     );
-    expect(rows.map((r) => [r.method, Number(r.amount)])).toEqual([
-      ["write_off", 1050],
-      ["write_off_reinstatement", -1050],
-      ["online", 1050],
-    ]);
+    // The reinstatement and the online payment share one tx (equal created_at, random id), so
+    // compare order-independently.
+    expect(rows.map((r) => `${r.method}:${Number(r.amount)}`).sort()).toEqual(
+      ["online:1050", "write_off:1050", "write_off_reinstatement:-1050"].sort()
+    );
     const [claimRow] = await h.sql<{ status: string; reversal_entry_id: string | null }>(
       `SELECT status, reversal_entry_id FROM bad_debt_relief_claims WHERE id = $1`,
       [claim.body.id]

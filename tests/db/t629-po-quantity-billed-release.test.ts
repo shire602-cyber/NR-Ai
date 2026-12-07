@@ -249,4 +249,18 @@ describe("T-629 PO quantity_billed release", () => {
     expect(Number(links[0].n)).toBe(0);
     expect(await billed(a.lineId)).toBe(4);
   });
+
+  it("T-707: a live bill with an unlinked line keeps its stored quantity (convert does not free it)", async () => {
+    const t = await h.createTenant();
+    const a = await billedPo(t);
+    // Pre-fix edit lost the link on the live bill's line; quantity_billed is still correct (10).
+    await h.sql(`UPDATE bill_line_items SET purchase_order_line_id = NULL WHERE bill_id = $1`, [
+      a.billId,
+    ]);
+    expect(await billed(a.lineId)).toBe(10);
+    const again = await t.as.post(`/api/purchase-orders/${a.poId}/convert-to-bill`, {});
+    expect(again.status, again.text).toBe(409);
+    expect(again.body.code).toBe("PO_NOTHING_TO_BILL");
+    expect(await billed(a.lineId)).toBe(10);
+  });
 });

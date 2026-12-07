@@ -800,17 +800,49 @@ export function registerPurchaseOrderRoutes(app: Express) {
       // first's committed quantities. Every read goes through tx (a pool read would deadlock
       // when the pool holds one connection).
       const out = await withLedgerTx(async (tx) => {
+        // Lock order: PO row, then its lines. Re-check the status under the lock.
+        const locked = await txRows<{ status: string }>(
+          tx,
+          `SELECT status FROM purchase_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`,
+          [po.id, po.companyId]
+        );
+        const status = locked[0]?.status;
+        if (!status) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+        if (!["approved", "partially_received", "received"].includes(status)) {
+          throw new DomainError(
+            "PO_NOT_APPROVED",
+            409,
+            { status },
+            "Only approved purchase orders can be billed"
+          );
+        }
         const allLines = await tx
           .select({ id: purchaseOrderLines.id })
           .from(purchaseOrderLines)
           .where(eq(purchaseOrderLines.purchaseOrderId, po.id));
         // Lines billed only by pre-deploy voided bills free up before the remaining check.
-        await recomputePoBilledQuantity(
+        // The recompute counts only bill lines that still carry purchase_order_line_id. A live
+        // bill on this PO with an unlinked line (edits before the link was kept) would have its
+        // quantity freed and the PO billed twice, so then keep the stored quantities (old
+        // behaviour) and skip the recompute.
+        const unlinked = await txRows(
           tx,
-          po.companyId,
-          allLines.map((l) => l.id),
-          { enforce: false }
+          `SELECT 1 FROM vendor_bills vb
+             JOIN bill_line_items bli ON bli.bill_id = vb.id
+            WHERE vb.purchase_order_id = $1 AND vb.company_id = $2
+              AND vb.status NOT IN ('rejected', 'void')
+              AND bli.purchase_order_line_id IS NULL
+            LIMIT 1`,
+          [po.id, po.companyId]
         );
+        if (unlinked.length === 0) {
+          await recomputePoBilledQuantity(
+            tx,
+            po.companyId,
+            allLines.map((l) => l.id),
+            { enforce: false }
+          );
+        }
         const lines = await tx
           .select()
           .from(purchaseOrderLines)
