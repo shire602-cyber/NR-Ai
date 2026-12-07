@@ -167,30 +167,29 @@ describe("T-627 one journal entry, one bank line", () => {
     });
   });
 
-  it("invoice path: a payment entry journal-matched mid-apply is refused and rolled back", async () => {
-    const { t, ids, glId } = await setup("T627I", "1050.00", "in");
-    const c = await t.as.post(`${base(t)}/invoices`, {
-      customerName: "Race Customer LLC",
-      date: "2026-10-01",
-      dueDate: "2026-10-31",
-      lines: [{ description: "Consulting", quantity: 1, unitPrice: 1000, vatRate: 5 }],
-    });
-    expect(c.status, c.text).toBe(200);
-    const s = await t.as.patch(`/api/invoices/${c.body.id}/status`, { status: "sent" });
-    expect(s.status, s.text).toBe(200);
-
-    // Deterministic interleaving: after A's payment entry E commits (line A is "processing" with
-    // no match row yet), line B journal-matches E; then A's final transaction runs.
-    const original =
-      resolve<(input: unknown) => Promise<{ journalEntryId: string }>>("invoices.recordPayment");
-    let bResult: { status: number; text: string; body: { code?: string } } | null = null;
+  /**
+   * Deterministic interleaving: after A's payment entry E commits (line A is "processing" with no
+   * match row yet), line B journal-matches E; then A's final transaction runs and is refused.
+   * The payment is NOT rolled back: the reversal is refused because B now claims E, so the
+   * payment and E stay live and belong to B's match.
+   */
+  async function interleave(
+    service: "invoices.recordPayment" | "bills.recordPayment",
+    t: Tenant,
+    ids: string[],
+    docId: string,
+    matchedType: "invoice" | "bill",
+    entryOf: () => Promise<string>
+  ) {
+    const original = resolve<(input: unknown) => Promise<unknown>>(service);
+    let bResult: { status: number; text: string } | null = null;
     provide(
-      "invoices.recordPayment",
+      service,
       async (input: unknown) => {
         const r = await original(input);
         bResult = await t.as.post(
           `${base(t)}/bank-statements/${ids[1]}/match`,
-          matchBody(r.journalEntryId)
+          matchBody(await entryOf())
         );
         return r;
       },
@@ -199,17 +198,16 @@ describe("T-627 one journal entry, one bank line", () => {
     let a;
     try {
       a = await t.as.post(`${base(t)}/bank-statements/${ids[0]}/match`, {
-        matchedType: "invoice",
-        matchedId: c.body.id,
+        matchedType,
+        matchedId: docId,
       });
     } finally {
-      provide("invoices.recordPayment", original, { replace: true });
+      provide(service, original as never, { replace: true });
     }
+    expect(bResult, `A said ${a.status} ${a.text}`).not.toBeNull();
     expect(bResult!.status, bResult!.text).toBe(201);
     expect(a.status, a.text).toBe(409);
     expect(a.body.code).toBe("ENTRY_ALREADY_MATCHED");
-    void glId;
-    // B holds the only live match on the entry; A is unmatched and its payment was rolled back.
     const live1 = await h.sql<{ bank_transaction_id: string }>(
       `SELECT bank_transaction_id FROM bank_transaction_matches
         WHERE company_id = $1 AND status IN ('active','pending')`,
@@ -221,5 +219,78 @@ describe("T-627 one journal entry, one bank line", () => {
       [ids[0]]
     );
     expect(lineA.is_reconciled).toBe(false);
+    const entryId = await entryOf();
+    const [e] = await h.sql<{ reversed_by_entry_id: string | null }>(
+      `SELECT reversed_by_entry_id FROM journal_entries WHERE id = $1`,
+      [entryId]
+    );
+    expect(e.reversed_by_entry_id).toBeNull();
+  }
+
+  it("invoice path: a payment entry journal-matched mid-apply is refused, payment stays", async () => {
+    const { t, ids } = await setup("T627I", "1050.00", "in");
+    const c = await t.as.post(`${base(t)}/invoices`, {
+      customerName: "Race Customer LLC",
+      date: "2026-10-01",
+      dueDate: "2026-10-31",
+      lines: [{ description: "Consulting", quantity: 1, unitPrice: 1000, vatRate: 5 }],
+    });
+    expect(c.status, c.text).toBe(200);
+    const s = await t.as.patch(`/api/invoices/${c.body.id}/status`, { status: "sent" });
+    expect(s.status, s.text).toBe(200);
+    const entryOf = async () =>
+      (
+        await h.sql<{ journal_entry_id: string }>(
+          `SELECT journal_entry_id FROM invoice_payments WHERE invoice_id = $1`,
+          [c.body.id]
+        )
+      )[0].journal_entry_id;
+    await interleave("invoices.recordPayment", t, ids, c.body.id, "invoice", entryOf);
+    const pays = await h.sql<{ id: string }>(
+      `SELECT id FROM invoice_payments WHERE invoice_id = $1`,
+      [c.body.id]
+    );
+    expect(pays).toHaveLength(1);
+    const [inv] = await h.sql<{ status: string }>(`SELECT status FROM invoices WHERE id = $1`, [
+      c.body.id,
+    ]);
+    expect(inv.status).toBe("paid");
+  });
+
+  it("bill path: a payment entry journal-matched mid-apply is not reversed by the rollback", async () => {
+    const { t, ids } = await setup("T627B", "1050.00", "out");
+    const created = await t.as.post(`${base(t)}/bills`, {
+      vendor_name: "Race Vendor LLC",
+      vendor_trn: "100000000000003",
+      bill_number: `B-${Math.random().toString(36).slice(2, 8)}`,
+      bill_date: "2026-10-01",
+      due_date: "2026-10-31",
+      line_items: [{ description: "Service", quantity: 1, unit_price: 1000, vat_rate: 5 }],
+    });
+    expect(created.status, created.text).toBe(200);
+    const billId = created.body.id as string;
+    const appr = await t.as.post(`/api/bills/${billId}/approve`, {});
+    expect(appr.status, appr.text).toBe(200);
+    const entryOf = async () =>
+      (
+        await h.sql<{ journal_entry_id: string }>(
+          `SELECT je.id AS journal_entry_id FROM journal_entries je
+             JOIN bill_payments bp ON bp.id::text = je.source_id::text
+            WHERE bp.bill_id = $1 AND bp.kind = 'payment' AND je.source = 'bill_payment'
+              AND je.entry_kind IS DISTINCT FROM 'reversal'`,
+          [billId]
+        )
+      )[0].journal_entry_id;
+    await interleave("bills.recordPayment", t, ids, billId, "bill", entryOf);
+    const pays = await h.sql<{ status: string }>(
+      `SELECT status FROM bill_payments WHERE bill_id = $1 AND kind = 'payment'`,
+      [billId]
+    );
+    expect(pays).toEqual([{ status: "active" }]);
+    const [bill] = await h.sql<{ status: string }>(
+      `SELECT status FROM vendor_bills WHERE id = $1`,
+      [billId]
+    );
+    expect(bill.status).toBe("paid");
   });
 });

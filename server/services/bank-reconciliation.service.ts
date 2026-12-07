@@ -758,7 +758,8 @@ async function reverseBillPayment(
   paymentId: string,
   billId: string | null,
   actorId: string,
-  reason: string
+  reason: string,
+  allowBankMatched = false
 ): Promise<void> {
   await resolve<ReverseBillPayment>("bills.reversePayment")({
     companyId,
@@ -767,7 +768,9 @@ async function reverseBillPayment(
     actorId,
     reason,
     tx,
-    allowBankMatched: true, // T-437: this is the unmatch / rollback seam itself
+    // T-437: only the unmatch seam passes true. T-627: rollback of an unfinished apply passes
+    // false, because this line owns no match row yet, so any claim belongs to another line.
+    allowBankMatched,
   });
 }
 
@@ -1926,8 +1929,18 @@ async function applyPaymentAllocations(
       } catch (err) {
         // PAYMENT_ALREADY_VOIDED is the expected outcome when the guard fired because the payment
         // was already voided: nothing is left to reverse.
-        if ((err as { code?: string }).code === "PAYMENT_ALREADY_VOIDED") {
+        const code = (err as { code?: string }).code;
+        if (code === "PAYMENT_ALREADY_VOIDED") {
           log.info({ allocation: a }, "Compensation skipped: payment already voided");
+          continue;
+        }
+        // T-627: another bank line claimed the payment entry while this apply was in flight; the
+        // payment now belongs to that match and is released only by unmatching it.
+        if (code === "PAYMENT_BANK_MATCHED" || code === "PAYMENT_REVERSAL_REVIEW_REQUIRED") {
+          log.info(
+            { allocation: a, code },
+            "Compensation skipped: payment claimed by another match"
+          );
           continue;
         }
         log.error(
@@ -2609,7 +2622,7 @@ export async function unmatchTransaction(input: {
           for (const r of rev) reversedEntryIds.push(r.original.id);
         }
       } else if (m.targetType === "bill" && m.paymentId) {
-        await reverseBillPayment(tx, companyId, m.paymentId, m.targetId, actorId, reason);
+        await reverseBillPayment(tx, companyId, m.paymentId, m.targetId, actorId, reason, true);
         reversedPayments.push(m.paymentId);
         if (m.journalEntryId) reversedEntryIds.push(m.journalEntryId);
       }
