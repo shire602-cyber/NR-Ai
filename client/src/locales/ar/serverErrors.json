@@ -1090,6 +1090,7 @@
   "serverErrors.issue.currency_must_be_a_3_letter_iso_4217_code": "استخدم رمز عملة من 3 أحرف، مثل AED.",
   "serverErrors.issue.discounttype_and_discountvalue_must_be_given_together": "أدخل نوع الخصم وقيمته معًا.",
   "serverErrors.issue.each_invoice_can_be_listed_once": "يمكن إدراج كل فاتورة مرة واحدة فقط.",
+  "serverErrors.issue.each_quote_line_can_be_listed_once": "يمكن إدراج كل بند من عرض السعر مرة واحدة فقط.",
   "serverErrors.issue.emirates_id_birth_year_is_invalid": "سنة الميلاد في الهوية الإماراتية غير صالحة.",
   "serverErrors.issue.emirates_id_check_digit_is_invalid": "رقم التحقق في الهوية الإماراتية غير صالح.",
   "serverErrors.issue.emirates_id_must_be_784_yyyy_nnnnnnn_c": "يجب أن تكون الهوية الإماراتية بصيغة 784-YYYY-NNNNNNN-C.",
