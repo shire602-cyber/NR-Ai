@@ -149,6 +149,77 @@ export function resolveAllowedOrigins(
   return allowed;
 }
 
+/** T-658: largest CSP report body read from an unauthenticated caller. */
+export const CSP_REPORT_MAX_BYTES = 16 * 1024;
+/** Extra bytes dropped (not buffered) after a 413 so the client can read it before the close. */
+const CSP_REPORT_DRAIN_BYTES = 64 * 1024;
+
+/**
+ * Parses `application/csp-report`, `application/reports+json` and `application/json` bodies for
+ * /api/csp-report with a hard byte cap. Other content types are left unread (the handler ignores them).
+ * An oversize declared length is refused before reading; an oversize stream stops being read, gets a
+ * 413 and the connection is closed once the response is flushed.
+ */
+export function readCspReportBody(req: Request, res: Response, next: NextFunction): void {
+  if (req.method !== "POST") return next();
+  const ctype = (req.headers["content-type"] || "").toLowerCase();
+  if (!/csp-report|reports\+json|application\/json/.test(ctype)) return next();
+
+  const tooLarge = () => {
+    res.status(413).json(sizeErrorBody(req, "PAYLOAD_TOO_LARGE"));
+    // Destroying at once would reset the connection before the client reads the 413, so drop
+    // (never buffer) a bounded amount more, then close.
+    let dropped = 0;
+    let closing = false;
+    const timer = setTimeout(() => req.destroy(), 2000);
+    timer.unref();
+    req.on("data", (c: Buffer) => {
+      dropped += c.length;
+      if (dropped > CSP_REPORT_DRAIN_BYTES && !closing) {
+        // Brief grace so the 413 is read before the socket is reset (a reset discards it on Windows).
+        closing = true;
+        setTimeout(() => req.destroy(), 100).unref();
+      }
+    });
+    req.on("close", () => clearTimeout(timer));
+    req.resume();
+  };
+  const declared = parseInt(req.headers["content-length"] || "0", 10);
+  if (declared > CSP_REPORT_MAX_BYTES) return tooLarge();
+
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let done = false;
+  const onData = (chunk: Buffer | string) => {
+    if (done) return;
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    size += buf.length;
+    if (size > CSP_REPORT_MAX_BYTES) {
+      done = true;
+      req.removeListener("data", onData);
+      chunks.length = 0;
+      tooLarge();
+      return;
+    }
+    chunks.push(buf);
+  };
+  req.on("data", onData);
+  req.on("end", () => {
+    if (done) return;
+    done = true;
+    try {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      req.body = raw ? JSON.parse(raw) : {};
+    } catch {
+      req.body = {};
+    }
+    next();
+  });
+  req.on("error", () => {
+    done = true;
+  });
+}
+
 /**
  * Apply all security middleware to the Express app.
  * Must be called BEFORE route registration.
@@ -162,27 +233,20 @@ export function applySecurityMiddleware(app: Express): void {
   // ─── Per-request CSP nonce (must run before helmet) ───────
   app.use(cspNonce);
 
-  // CSP violation reports come in as POST with JSON content type — accept
-  // both standard `application/csp-report` and `application/json` payloads.
-  app.use("/api/csp-report", (req, res, next) => {
-    const ctype = (req.headers["content-type"] || "").toLowerCase();
-    if (ctype.includes("csp-report")) {
-      // helmet's CSP report-uri sends application/csp-report; parse manually
-      let raw = "";
-      req.setEncoding("utf8");
-      req.on("data", (c) => (raw += c));
-      req.on("end", () => {
-        try {
-          req.body = raw ? JSON.parse(raw) : {};
-        } catch {
-          req.body = {};
-        }
-        next();
-      });
-      return;
-    }
-    next();
-  });
+  // CSP violation reports come in as unauthenticated POSTs. Rate-limit by IP first,
+  // then read at most CSP_REPORT_MAX_BYTES (T-658): a chunked body has no Content-Length,
+  // so the cap is enforced while reading, not just from the header.
+  app.use(
+    "/api/csp-report",
+    buildLimiter("csp-report", {
+      windowMs: 60_000,
+      max: 60,
+      message: "Too many reports. Please try again later.",
+      keyGenerator: clientIp,
+      skipIf: (req) => req.method !== "POST",
+    })
+  );
+  app.use("/api/csp-report", readCspReportBody);
   app.post("/api/csp-report", cspReportHandler);
 
   // ─── Helmet: Security Headers ─────────────────────────────
