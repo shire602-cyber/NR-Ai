@@ -388,7 +388,9 @@ export class IntegrationStorage extends ContactStorage {
     id: string,
     type: string,
     leaseMs: number
-  ): Promise<{ outcome: "claimed"; lease: string } | { outcome: "processed" | "busy" }> {
+  ): Promise<
+    { outcome: "claimed"; lease: string } | { outcome: "processed" } | { outcome: "busy" }
+  > {
     const inserted = await db.execute(
       sql`INSERT INTO stripe_events (id, type, status, processed_at)
           VALUES (${id}, ${type}, 'processing', now())

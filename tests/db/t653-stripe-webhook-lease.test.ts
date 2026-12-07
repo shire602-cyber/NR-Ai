@@ -137,3 +137,36 @@ it("T-653: only the lease holder can complete or release a claim", async () => {
   expect(await storage.completeStripeEvent(id, takeover.lease)).toBe(true);
   expect((await storage.claimStripeEvent(id, "x", 60_000)).outcome).toBe("processed");
 });
+
+it("T-653: a slow owner is fenced out after a takeover", async () => {
+  const { storage } = await import("../../server/storage");
+  const id = eventId();
+  const a = await storage.claimStripeEvent(id, "x", 60_000);
+  if (a.outcome !== "claimed") throw new Error("A should claim");
+  await h.sql(
+    `UPDATE stripe_events SET processed_at = now() - interval '10 minutes' WHERE id = $1`,
+    [id]
+  );
+  const b = await storage.claimStripeEvent(id, "x", 60_000);
+  if (b.outcome !== "claimed") throw new Error("B should take over");
+  expect(await storage.completeStripeEvent(id, a.lease)).toBe(false);
+  expect((await row(id)).status).toBe("processing");
+  expect(await storage.completeStripeEvent(id, b.lease)).toBe(true);
+  expect((await row(id)).status).toBe("processed");
+});
+
+it("T-653: two racing takeovers of a stale claim produce exactly one owner", async (ctx) => {
+  ctx.skip(!h.concurrencySupported);
+  const { storage } = await import("../../server/storage");
+  const id = eventId();
+  await h.sql(
+    `INSERT INTO stripe_events (id, type, status, processed_at)
+     VALUES ($1, 'x', 'processing', now() - interval '10 minutes')`,
+    [id]
+  );
+  const results = await Promise.all([
+    storage.claimStripeEvent(id, "x", 60_000),
+    storage.claimStripeEvent(id, "x", 60_000),
+  ]);
+  expect(results.filter((r) => r.outcome === "claimed")).toHaveLength(1);
+});

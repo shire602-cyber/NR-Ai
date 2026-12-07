@@ -385,9 +385,12 @@ export const STRIPE_EVENT_LEASE_MS = 5 * 60 * 1000;
  *  - stale 'processing' claim: taken over with a compare-and-set on the exact old lease token.
  *  - dispatch error: the claim is released (lease holder only) and the error rethrown (5xx), so
  *    Stripe's retry is processed.
- * A time lease alone is not exactly-once, so every dispatched handler is idempotent (see
- * docs notes in the T-653 PR): billing documents and credits use unique keys, the growth ledger
- * uses idempotency keys, and the subscription handlers set state from Stripe.
+ * A time lease alone is not exactly-once, so a takeover can dispatch a handler twice. Audit:
+ * invoice.paid (billing documents ON CONFLICT, referral credits claimed by unique key, growth
+ * event keyed on the invoice), charge.refunded (growth event keyed on the payment), and the
+ * checkout/subscription handlers (state set from Stripe objects, entity-lost keyed on the
+ * subscription) are idempotent. invoice.payment_failed is NOT: its dunning_stage bump repeats on a
+ * takeover (notice stage only, no money; the email is deduped). Tracked as T-737.
  */
 export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
   const claim = await storage.claimStripeEvent(event.id, event.type, STRIPE_EVENT_LEASE_MS);
