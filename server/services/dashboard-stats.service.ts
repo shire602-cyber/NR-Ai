@@ -39,8 +39,7 @@ import {
   type IsoDate,
   type PlTotals,
 } from "../reporting";
-import { computeCtLiability } from "../../shared/ct-workpaper";
-import { UAE_CT_EXEMPTION_THRESHOLD } from "../constants";
+import { ctLedgerPreview } from "./corporate-tax/ledger-preview";
 import { baseCurrencyOf } from "../ledger/currency";
 import { isCtFunctionalCurrencyAed } from "./corporate-tax/repository";
 
@@ -517,13 +516,9 @@ export async function getDashboardStats(companyId: string, input: DashboardStats
   // figure labelled AED. The client shows the dash and a note naming the currency.
   const baseCurrency = baseCurrencyOf(company);
   const ctAvailable = isCtFunctionalCurrencyAed(baseCurrency);
-  const ct = computeCtLiability({
-    totalRevenue: ctRevenue,
-    totalExpenses: ctExpenses,
-    totalDeductions: 0,
-    exemptionThreshold: UAE_CT_EXEMPTION_THRESHOLD,
-    taxRate: 0.09,
-  });
+  // T-738: the same computation as the CT screen and the saved return (prior losses, interest
+  // carried forward, SBR cap, QFZP profile), not a bare band calculation.
+  const ct = ctAvailable ? (await ctLedgerPreview(companyId, ytdFrom, today)).liability : null;
 
   return {
     reportCurrency: baseCurrency,
@@ -620,8 +615,8 @@ export async function getDashboardStats(companyId: string, input: DashboardStats
       periodTo: today,
       revenue: ctRevenue,
       expenses: ctExpenses,
-      taxableIncome: ctAvailable ? ct.taxableIncome : null,
-      estimatedLiability: ctAvailable ? ct.taxPayable : null,
+      taxableIncome: ct ? ct.taxableIncome : null,
+      estimatedLiability: ct ? ct.taxPayable : null,
       estimateUnavailable: ctAvailable
         ? null
         : { code: "CT_FUNCTIONAL_CURRENCY_NOT_AED" as const, baseCurrency },
