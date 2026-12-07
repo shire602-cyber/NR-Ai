@@ -335,7 +335,7 @@ export async function scanAndClassifyTransactions(
         // An existing no-key row already says so; leave it for the scan after a key is set.
         if (txn.queue_id) continue;
         // No OpenAI available — store with zero confidence
-        await pool.query(
+        await insertQueueRowOnce(
           `INSERT INTO ai_gl_queue
          (company_id, bank_transaction_id, description, amount, transaction_date,
           ai_confidence, ai_reason, few_shot_examples_used, status)
@@ -531,7 +531,7 @@ async function recordFailure(
     );
     return;
   }
-  await pool.query(
+  await insertQueueRowOnce(
     `INSERT INTO ai_gl_queue
      (company_id, bank_transaction_id, description, amount, transaction_date,
       ai_confidence, ai_reason, few_shot_examples_used, status)
@@ -548,6 +548,44 @@ async function recordFailure(
       "pending_review",
     ]
   );
+}
+
+/**
+ * T-649: insert a new ai_gl_queue row for a bank line unless the company already has one.
+ * The route scan and the scheduler can scan the same company at once; both see "no queue row"
+ * and both would insert. The insert runs in its own short transaction under a per-company
+ * advisory lock, and re-checks for a row for that bank line inside the lock, so exactly one
+ * wins. The lock covers only this insert (never the model call), and the transaction holds a
+ * single dedicated client with no nested pool query. Writes ai_gl_queue only; no ledger
+ * posting. `insertSql` takes ($1 company_id, $2 bank_transaction_id, ...). Returns whether a
+ * row was inserted.
+ */
+async function insertQueueRowOnce(insertSql: string, params: unknown[]): Promise<boolean> {
+  const companyId = params[0];
+  const bankTransactionId = params[1];
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
+      `ai-gl-scan:${String(companyId)}`,
+    ]);
+    const existing = await client.query(
+      `SELECT 1 FROM ai_gl_queue WHERE company_id = $1 AND bank_transaction_id = $2 LIMIT 1`,
+      [companyId, bankTransactionId]
+    );
+    if ((existing.rowCount ?? 0) > 0) {
+      await client.query("COMMIT");
+      return false;
+    }
+    await client.query(insertSql, params);
+    await client.query("COMMIT");
+    return true;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /**
@@ -585,7 +623,7 @@ async function saveSuggestion(
     );
     return (res.rowCount ?? 0) > 0;
   }
-  await pool.query(
+  const inserted = await insertQueueRowOnce(
     `INSERT INTO ai_gl_queue
      (company_id, bank_transaction_id, description, amount, transaction_date,
       suggested_account_id, suggested_category, ai_confidence, ai_reason,
@@ -605,7 +643,7 @@ async function saveSuggestion(
       "pending_review",
     ]
   );
-  return true;
+  return inserted;
 }
 
 /**
