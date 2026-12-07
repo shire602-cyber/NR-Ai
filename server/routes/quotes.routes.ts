@@ -45,6 +45,7 @@ import { generateQuotePDF } from "../services/pdf-quote.service";
 import { buildQuoteEmail, hasEmailProvider, sendEmail } from "../services/email.service";
 import { resolveEmailLanguage } from "../services/email-layout";
 import { issuePortalLink } from "../services/portal-access.service";
+import { quoteStageDiscounts } from "../services/quote-progress-billing";
 import { publicBaseUrl } from "../services/payments";
 import {
   quoteSendEmailSchema,
@@ -558,10 +559,24 @@ export async function convertQuoteAtomically(
     }
     if (!bill.length) throw new DomainError("QUOTE_FULLY_BILLED", 409);
 
-    // A document discount on the quote applies pro-rata to what is billed only
-    // when the whole quote is billed in one go; partial bills carry line discounts.
-    const wholeQuote =
-      !body.lines?.length && lines.every((l) => Number(l.billedQuantity ?? 0) === 0);
+    // Staged billing keeps the quote's discounts: each line's amount discount and the
+    // document discount are pro-rated by the billed share in integer fils, and the
+    // final stage takes the rounding remainder (see quote-progress-billing.ts).
+    const billQtyOf = new Map(bill.map((b) => [b.line.id, b.quantity]));
+    const stage = quoteStageDiscounts(
+      lines.map((l) => ({
+        quantity: Number(l.quantity),
+        billedBefore: Number(l.billedQuantity ?? 0),
+        billQty: billQtyOf.get(l.id) ?? 0,
+        unitPriceFils: toFils(l.unitPrice, { rounding: "halfUp" }),
+        vatRate: Number(l.vatRate),
+        vatSupplyType: l.vatSupplyType ?? null,
+        discountType: l.discountType ?? null,
+        discountValue: l.discountValue ?? null,
+      })),
+      { type: quote.discountType, value: quote.discountValue }
+    );
+    const stageOf = new Map(lines.map((l, i) => [l.id, stage.lines[i]]));
     const { rows, totals } = prepareSalesLines(
       bill.map(({ line, quantity }) => ({
         description: line.description,
@@ -569,21 +584,14 @@ export async function convertQuoteAtomically(
         unitPrice: toFils(line.unitPrice, { rounding: "halfUp" }),
         vatRate: Number(line.vatRate),
         vatSupplyType: (line.vatSupplyType as SupplyType | null) ?? null,
-        discountType:
-          line.discountType === "amount" && quantity !== Number(line.quantity)
-            ? null
-            : ((line.discountType as "amount" | "percent" | null) ?? null),
-        discountValue:
-          line.discountType === "amount" && quantity !== Number(line.quantity)
-            ? null
-            : (line.discountValue ?? null),
+        discountType: stageOf.get(line.id)?.discountType ?? null,
+        discountValue: stageOf.get(line.id)?.discountValue ?? null,
         productId: line.productId ?? null,
         costCenterId: line.costCenterId ?? null,
       })),
       {
-        ...(wholeQuote
-          ? { discountType: quote.discountType, discountValue: quote.discountValue }
-          : {}),
+        discountType: stage.document?.discountType ?? null,
+        discountValue: stage.document?.discountValue ?? null,
       }
     );
     await assertPlaceOfSupply(
@@ -621,8 +629,8 @@ export async function convertQuoteAtomically(
         subtotal: Number(fromFils(totals.subtotalFils)),
         vatAmount: Number(fromFils(totals.vatFils)),
         total: Number(fromFils(totals.totalFils)),
-        discountType: wholeQuote ? quote.discountType : null,
-        discountValue: wholeQuote ? quote.discountValue : null,
+        discountType: stage.document?.discountType ?? null,
+        discountValue: stage.document?.discountValue ?? null,
         discountAmount: Number(fromFils(totals.discountFils)),
         notes: quote.notes,
         sourceQuoteId: quote.id,
