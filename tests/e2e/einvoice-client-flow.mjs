@@ -175,6 +175,10 @@ async function prepareCompany(cid, token, label) {
     name: "Desert Rose Catering FZ-LLC",
     nameAr: "ديزرت روز للتموين",
     email: `ap+${RUN}${label}@desertrose.example`,
+    // T-717: a UAE buyer without a TRN now gets the official placeholder endpoint, and a foreign
+    // buyer on a zero-rated supply gets the export one. A foreign buyer on this standard-rated
+    // supply is never guessed, so it still raises EINVOICE_BUYER_ENDPOINT_MISSING.
+    country: "DE",
   });
   if (contact.status >= 300) throw new Error(`contact failed ${contact.status}`);
   const ids = [];
