@@ -129,45 +129,48 @@ export function registerVATAutopilotRoutes(app: Express) {
   // ─── Auto-calculate the current (or specified) period ─────────────────────
   // T-700: GET is read-only (a live calculation, nothing stored). Saving the snapshot to
   // vat_return_periods is the POST below, which carries the tax permission.
-  const calculateHandler = (persist: boolean) =>
-    asyncHandler(async (req: Request, res: Response) => {
-      const params = companyIdParamSchema.safeParse(req.params);
-      if (!params.success) return badRequest(res, params.error);
-      const input = calculateQuerySchema.safeParse(persist ? req.body : req.query);
-      if (!input.success) return badRequest(res, input.error);
+  async function runCalculate(persist: boolean, req: Request, res: Response) {
+    const params = companyIdParamSchema.safeParse(req.params);
+    if (!params.success) return badRequest(res, params.error);
+    const input = calculateQuerySchema.safeParse(persist ? req.body : req.query);
+    if (!input.success) return badRequest(res, input.error);
 
-      const { companyId } = params.data;
-      const uid = userId(req);
-      if (!uid) return res.status(401).json({ message: "Unauthenticated", code: "AUTH_REQUIRED" });
-      await assertCompanyReachable(req.user!, companyId);
+    const { companyId } = params.data;
+    const uid = userId(req);
+    if (!uid) return res.status(401).json({ message: "Unauthenticated", code: "AUTH_REQUIRED" });
+    await assertCompanyReachable(req.user!, companyId);
 
-      // Optional period override for historical calculations.
-      const period = await parsePeriod(companyId, input.data);
+    // Optional period override for historical calculations.
+    const period = await parsePeriod(companyId, input.data);
 
-      if (persist) await assertTrialAccess(companyId, req.user!);
-      try {
-        const calc = await calculateVatReturn(companyId, period);
-        let periodId: string | null = null;
-        let snapshotSaved = false;
-        if (persist) {
-          // A filed/submitted period keeps its stored snapshot: the live figures are returned
-          // with snapshotSaved false (T-620).
-          ({ periodId, saved: snapshotSaved } = await upsertCalculatedPeriod(calc));
-        }
-        res.json({ ...calc, periodId, snapshotSaved });
-      } catch (err) {
-        const mapped = mapCalculationError(err);
-        res.status(mapped.status).json({ message: mapped.message, code: mapped.code });
+    if (persist) await assertTrialAccess(companyId, req.user!);
+    try {
+      const calc = await calculateVatReturn(companyId, period);
+      let periodId: string | null = null;
+      let snapshotSaved = false;
+      if (persist) {
+        // A filed/submitted period keeps its stored snapshot: the live figures are returned
+        // with snapshotSaved false (T-620).
+        ({ periodId, saved: snapshotSaved } = await upsertCalculatedPeriod(calc));
       }
-    });
+      res.json({ ...calc, periodId, snapshotSaved });
+    } catch (err) {
+      const mapped = mapCalculationError(err);
+      res.status(mapped.status).json({ message: mapped.message, code: mapped.code });
+    }
+  }
 
-  app.get("/api/vat/autopilot/calculate/:companyId", authMiddleware, calculateHandler(false));
+  app.get(
+    "/api/vat/autopilot/calculate/:companyId",
+    authMiddleware,
+    asyncHandler((req: Request, res: Response) => runCalculate(false, req, res))
+  );
 
   app.post(
     "/api/vat/autopilot/calculate/:companyId",
     authMiddleware,
     strictBody(calculateBodySchema),
-    calculateHandler(true)
+    asyncHandler((req: Request, res: Response) => runCalculate(true, req, res))
   );
 
   // ─── List all periods (with status, calculation snapshot, deadline) ───────
