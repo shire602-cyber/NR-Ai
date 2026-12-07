@@ -13,7 +13,8 @@ import { storage } from "../storage";
 import { authMiddleware, adminMiddleware, optionalAuthUser } from "../middleware/auth";
 import { asyncHandler } from "../middleware/errorHandler";
 import { createLogger } from "../config/logger";
-import { getPoolStats, pingDb, pool } from "../db";
+import { db, getPoolStats, pingDb, pool } from "../db";
+import { max } from "drizzle-orm";
 import { activeProviderName } from "../outbox/providers";
 import { tokenEncryptionKeyConfigured } from "../services/secret-vault";
 import { countJobFailuresLast24h } from "../platform/job-registry";
@@ -170,10 +171,17 @@ export function registerAdminHealthRoutes(app: Express): void {
     asyncHandler(async (req: Request, res: Response) => {
       const companies = await storage.getAllCompanies();
 
+      // Latest invoice created_at per company, aggregated in SQL (never load every invoice).
+      const lastInvoiceRows = await db
+        .select({ companyId: schema.invoices.companyId, last: max(schema.invoices.createdAt) })
+        .from(schema.invoices)
+        .groupBy(schema.invoices.companyId);
+      const lastInvoiceAt = new Map<string, Date>();
+      for (const r of lastInvoiceRows) if (r.last) lastInvoiceAt.set(r.companyId, new Date(r.last));
+
       const healthData = await Promise.all(
         companies.map(async (company) => {
           try {
-            const invoices = await storage.getInvoicesByCompanyId(company.id);
             const complianceTasksList = await storage.getComplianceTasks(company.id);
 
             // Overdue invoices: Dubai due day before Dubai today with an open balance, by the
@@ -211,9 +219,8 @@ export function registerAdminHealthRoutes(app: Express): void {
 
             // Find last activity (most recent invoice or task update)
             const allDates: Date[] = [];
-            invoices.forEach((inv) => {
-              if (inv.createdAt) allDates.push(new Date(inv.createdAt));
-            });
+            const lastInvoice = lastInvoiceAt.get(company.id);
+            if (lastInvoice) allDates.push(lastInvoice);
             complianceTasksList.forEach((task) => {
               if (task.createdAt) allDates.push(new Date(task.createdAt));
             });
