@@ -1888,6 +1888,15 @@ async function assertPaymentsStillActive(
   }
 }
 
+/** T-729: one payment a rolled-back bank match could not reverse. */
+interface CompensationFailure {
+  paymentId: string | null;
+  targetType: string;
+  targetId: string | null;
+  journalEntryId: string | null;
+  code: string;
+}
+
 /** Invoice / bill allocations: each payment posts through its own module, then the line is locked in. */
 async function applyPaymentAllocations(
   input: ApplyMatchInput,
@@ -1901,7 +1910,8 @@ async function applyPaymentAllocations(
   const { companyId, actorId } = input;
   const done: PlannedAllocation[] = [];
   const explicitRate = input.target.kind === "invoice" ? input.target.exchangeRate : undefined;
-  const compensate = async () => {
+  const compensate = async (): Promise<CompensationFailure[]> => {
+    const failures: CompensationFailure[] = [];
     for (const a of done.reverse()) {
       try {
         if (a.targetType === "invoice" && a.paymentId) {
@@ -1943,12 +1953,32 @@ async function applyPaymentAllocations(
           );
           continue;
         }
+        // T-729: an unexpected failure leaves the posted payment orphaned; report it to the caller
+        // so a person is told (audit row + line flagged), not only the log.
+        failures.push({
+          paymentId: a.paymentId,
+          targetType: a.targetType,
+          targetId: a.targetId,
+          journalEntryId: a.journalEntryId,
+          code: code ?? "UNKNOWN",
+        });
         log.error(
-          { err: (err as Error).message, allocation: a },
+          {
+            err: (err as Error).message,
+            companyId,
+            lineId: txn.id,
+            paymentId: a.paymentId,
+            targetType: a.targetType,
+            targetId: a.targetId,
+            journalEntryId: a.journalEntryId,
+            code: code ?? "UNKNOWN",
+            allocation: a,
+          },
           "Compensation after failed match failed"
         );
       }
     }
+    return failures;
   };
 
   // Lock the line first so two concurrent applies cannot both pay the invoice.
@@ -2110,12 +2140,27 @@ async function applyPaymentAllocations(
       journalEntryIds: result.inserted.map((m) => m.journalEntryId).filter((x): x is string => !!x),
     };
   } catch (err) {
-    await compensate();
+    const failures = await compensate();
+    if (failures.length > 0) {
+      // T-729: never let the audit write mask the original error.
+      try {
+        await audit(input, "bank.match_compensation_failed", {
+          after: { lineId: txn.id, failures },
+        });
+      } catch (auditErr) {
+        log.error(
+          { err: (auditErr as Error).message, companyId, lineId: txn.id },
+          "Could not record bank match compensation failure"
+        );
+      }
+    }
     await db
       .update(bankTransactions)
       .set({
         matchStatus: txn.matchStatus === "matched" ? "unmatched" : txn.matchStatus,
-        matchedType: null,
+        // T-729: orphaned payments remain, so hand the line to a person (same state as T-628
+        // recovery review) instead of silently making it matchable again.
+        matchedType: failures.length > 0 ? RECOVERY_REVIEW_TYPE : null,
         processingSince: null,
       })
       .where(
