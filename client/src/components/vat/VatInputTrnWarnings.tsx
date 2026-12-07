@@ -16,6 +16,7 @@ export interface VatIssueLike {
   supplyDate?: string;
   rateDate?: string;
   rateSource?: string;
+  rateAgeDays?: number;
   rate?: string;
   baseCurrency?: string;
 }

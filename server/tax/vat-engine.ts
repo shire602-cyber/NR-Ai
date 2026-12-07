@@ -132,6 +132,12 @@ export interface VatContribution {
    * amount back at the official rate would not reproduce what the invoice shows.
    */
   aedBoxes?: BoxDelta;
+  /**
+   * With aedBoxes: the functional-currency boxes converted at the official rate. Only the VAT
+   * group reconciliation uses it, so a member's AED ledger (converted the same way) is compared
+   * like with like and shows no false variance from the document-vs-official rate difference.
+   */
+  reconBoxes?: BoxDelta;
   /** A1 (C6): direct attribution of the input VAT (default residual). */
   attribution?: InputVatAttribution;
 }
@@ -163,6 +169,7 @@ export interface VatIssue {
   supplyDate?: string;
   rateDate?: string;
   rateSource?: string;
+  rateAgeDays?: number;
   rate?: string;
   baseCurrency?: string;
 }
@@ -666,12 +673,21 @@ async function convertToFilingCurrency(
   const warned = new Set<string>();
   const missing = new Set<string>();
   for (const c of contributions) {
-    if (missing.has(c.date)) continue;
     if (c.aedBoxes) {
+      const reconBoxes: BoxDelta = {};
+      try {
+        for (const [key, value] of Object.entries(c.boxes) as Array<[Vat201Key, number]>) {
+          if (value) reconBoxes[key] = (await toAed(companyId, value, c.date, tx)).fils;
+        }
+        c.reconBoxes = reconBoxes;
+      } catch (err) {
+        if (!(err instanceof DomainError && err.code === "NO_EXCHANGE_RATE")) throw err;
+      }
       c.baseBoxes = c.boxes;
       c.boxes = c.aedBoxes;
       continue;
     }
+    if (missing.has(c.date)) continue;
     const converted: BoxDelta = {};
     try {
       for (const [key, value] of Object.entries(c.boxes) as Array<[Vat201Key, number]>) {
@@ -690,11 +706,14 @@ async function convertToFilingCurrency(
             severity: "warning",
             message:
               r.warningCode === "VAT_FX_RATE_STALE"
-                ? `Supplies dated ${c.date} were converted from ${company.baseCurrency} to AED at the official ${r.rateSource.toUpperCase()} rate of ${r.rateDate} (${r.rate}): no official rate is published for that date.`
-                : `Supplies dated ${c.date} were converted from ${company.baseCurrency} to AED at the company's own rate (${r.rate}, ${r.rateSource}, dated ${r.rateDate}): no official CBUAE rate is available within 7 days.`,
+                ? `Supplies dated ${c.date} were converted from ${company.baseCurrency} to AED at the official ${r.rateSource.toUpperCase()} rate of ${r.rateDate} (${r.rate}), ${r.rateAgeDays} day(s) before the supply date: no more recent official rate is available.`
+                : r.rateScope === "company"
+                  ? `Supplies dated ${c.date} were converted from ${company.baseCurrency} to AED at the company's own rate (${r.rate}, dated ${r.rateDate}): no official CBUAE rate is available within 7 days.`
+                  : `Supplies dated ${c.date} were converted from ${company.baseCurrency} to AED at a non-official stored rate (${r.rate}, source ${r.rateSource}, dated ${r.rateDate}): no official CBUAE rate is available within 7 days.`,
             supplyDate: c.date,
             rateDate: r.rateDate,
             rateSource: r.rateSource,
+            rateAgeDays: r.rateAgeDays,
             rate: r.rate,
             baseCurrency: company.baseCurrency,
           });
@@ -1343,33 +1362,42 @@ async function collectVendorDebitNotes(
       });
       continue;
     }
-    const rate = rateText(n.currency, n.exchange_rate, baseCurrency) ?? "1";
-    const vat = toBaseFils(fils(n.vat_amount), rate);
-    if (vat === 0) continue;
-    const net = toBaseFils(fils(n.subtotal), rate);
-    // A1 (C2): the note mirrors its bill. Legacy rows (no treatment) reversed the full VAT.
-    const recoverable =
-      n.recoverable_vat_amount === null || n.recoverable_vat_amount === undefined
-        ? vat
-        : Math.min(vat, toBaseFils(fils(n.recoverable_vat_amount), rate));
-    const kind = n.vat_treatment === "reverse_charge" ? "reverse_charge" : "standard";
-    const boxes = purchaseDelta(kind, -net, -vat, -recoverable);
-    if (kind === "standard" && recoverable === 0) continue; // blocked VAT: never in Box 9
+    const bookRate = rateText(n.currency, n.exchange_rate, baseCurrency) ?? "1";
+    const build = (rate: string): VatContribution | null => {
+      const vat = toBaseFils(fils(n.vat_amount), rate);
+      if (vat === 0) return null;
+      const net = toBaseFils(fils(n.subtotal), rate);
+      // A1 (C2): the note mirrors its bill. Legacy rows (no treatment) reversed the full VAT.
+      const recoverable =
+        n.recoverable_vat_amount === null || n.recoverable_vat_amount === undefined
+          ? vat
+          : Math.min(vat, toBaseFils(fils(n.recoverable_vat_amount), rate));
+      const kind = n.vat_treatment === "reverse_charge" ? "reverse_charge" : "standard";
+      if (kind === "standard" && recoverable === 0) return null; // blocked VAT: never in Box 9
+      return {
+        sourceType: "vendor_debit_note",
+        sourceId: n.id,
+        reference: n.debit_note_number,
+        date: isoOf(n.note_date),
+        counterparty: n.vendor_name ?? null,
+        counterpartyTrn: n.vendor_trn ? String(n.vendor_trn).trim() || null : null,
+        emirate: null,
+        family: "purchase",
+        boxes: purchaseDelta(kind, -net, -vat, -recoverable),
+        category: "purchases",
+        inLedger: true,
+        attribution: attributionOf(n.input_vat_attribution),
+      };
+    };
+    const booked = build(bookRate);
+    if (!booked) continue;
     counts.vendorDebitNotes += 1;
-    push({
-      sourceType: "vendor_debit_note",
-      sourceId: n.id,
-      reference: n.debit_note_number,
-      date: isoOf(n.note_date),
-      counterparty: n.vendor_name ?? null,
-      counterpartyTrn: n.vendor_trn ? String(n.vendor_trn).trim() || null : null,
-      emirate: null,
-      family: "purchase",
-      boxes,
-      category: "purchases",
-      inLedger: true,
-      attribution: attributionOf(n.input_vat_attribution),
-    });
+    // T-634: an AED debit note mirrors its AED bill at the document's own AED amounts.
+    const aed =
+      String(n.currency ?? "").toUpperCase() === VAT_FILING_CURRENCY && bookRate !== "1"
+        ? build("1")
+        : null;
+    push(aed ? { ...booked, aedBoxes: aed.boxes } : booked);
   }
 }
 
@@ -1399,46 +1427,73 @@ async function collectReceipts(
   );
   for (const r of rows) {
     if (r.supplier_trn && eliminateTrns.has(String(r.supplier_trn).trim())) continue;
-    const rate = rateText(r.currency, r.exchange_rate, baseCurrency) ?? "1";
+    const bookRate = rateText(r.currency, r.exchange_rate, baseCurrency) ?? "1";
     const split: Array<{ amount: unknown; vatAmount?: unknown }> =
       Array.isArray(r.lines) && r.lines.length > 0
         ? r.lines
         : [{ amount: r.amount, vatAmount: r.vat_amount }];
     // Mirror receipt posting: each component converted on its own.
-    let netBase = 0;
-    let vatBase = 0;
-    for (const c of split) {
-      netBase += toBaseFils(fils(c.amount), rate);
-      vatBase += toBaseFils(fils(c.vatAmount ?? 0), rate);
-    }
-    let recoverable = vatBase;
-    let supplyType: string = "standard_rated";
-    if (r.t_id) {
-      vatBase = fils(r.t_vat);
-      recoverable = fils(r.t_rec);
-      netBase = fils(r.t_net) || netBase;
-      supplyType = r.t_supply || supplyType;
-    }
-    const kind = purchaseKindFor({
-      supplyType,
-      vatFils: vatBase,
-      reverseCharge: r.reverse_charge,
-    });
-    if (kind === "not_reportable") continue;
+    const sums = (rate: string) => {
+      let net = 0;
+      let vat = 0;
+      for (const c of split) {
+        net += toBaseFils(fils(c.amount), rate);
+        vat += toBaseFils(fils(c.vatAmount ?? 0), rate);
+      }
+      return { net, vat };
+    };
+    const book = sums(bookRate);
+    const build = (rate: string): VatContribution | null => {
+      const cur = sums(rate);
+      let netBase = cur.net;
+      let vatBase = cur.vat;
+      let recoverable = vatBase;
+      let supplyType: string = "standard_rated";
+      if (r.t_id) {
+        if (rate === bookRate) {
+          vatBase = fils(r.t_vat);
+          recoverable = fils(r.t_rec);
+          netBase = fils(r.t_net) || netBase;
+        } else {
+          // The treatment row is stored in the functional currency: scale it to the AED
+          // document by the same ratio (document amount / booked amount) for T-634.
+          const rv = book.vat === 0 ? 0 : cur.vat / book.vat;
+          const rn = book.net === 0 ? 0 : cur.net / book.net;
+          vatBase = Math.round(fils(r.t_vat) * rv);
+          recoverable = Math.min(vatBase, Math.round(fils(r.t_rec) * rv));
+          netBase = Math.round(fils(r.t_net) * rn) || netBase;
+        }
+        supplyType = r.t_supply || supplyType;
+      }
+      const kind = purchaseKindFor({
+        supplyType,
+        vatFils: vatBase,
+        reverseCharge: r.reverse_charge,
+      });
+      if (kind === "not_reportable") return null;
+      return {
+        sourceType: "receipt",
+        sourceId: r.id,
+        reference: r.merchant ?? null,
+        date: isoOf(r.d),
+        counterparty: r.merchant ?? null,
+        counterpartyTrn: r.supplier_trn ?? null,
+        emirate: null,
+        family: "purchase",
+        boxes: purchaseDelta(kind, netBase, vatBase, recoverable),
+        category: "receipts",
+        inLedger: true,
+      };
+    };
+    const booked = build(bookRate);
+    if (!booked) continue;
     counts.receipts += 1;
-    push({
-      sourceType: "receipt",
-      sourceId: r.id,
-      reference: r.merchant ?? null,
-      date: isoOf(r.d),
-      counterparty: r.merchant ?? null,
-      counterpartyTrn: r.supplier_trn ?? null,
-      emirate: null,
-      family: "purchase",
-      boxes: purchaseDelta(kind, netBase, vatBase, recoverable),
-      category: "receipts",
-      inLedger: true,
-    });
+    // T-634: an AED receipt of a foreign-books company is filed at its own AED amounts.
+    const aed =
+      String(r.currency ?? "").toUpperCase() === VAT_FILING_CURRENCY && bookRate !== "1"
+        ? build("1")
+        : null;
+    push(aed ? { ...booked, aedBoxes: aed.boxes } : booked);
   }
 }
 
@@ -2305,9 +2360,18 @@ async function computeGroup(
     throwBlocking(blockingIssues(issues));
   const boxesFils = deriveTotals(boxes);
   const recon = parts.map((p) => p.reconciliation);
+  // T-634: a member's AED document (aedBoxes) is filed at its own AED figures, while the member's
+  // ledger is converted at the official rate. The reconciliation therefore compares like with like
+  // (the same documents converted at the official rate, reconBoxes); the filed boxes differ from
+  // that by exactly the document-vs-official rate difference on AED documents.
+  const reconBoxesTotal = emptyBoxes();
+  const reconContributions = contributions.map((c) =>
+    c.reconBoxes ? { ...c, boxes: c.reconBoxes } : c
+  );
+  for (const c of reconContributions) addDelta(reconBoxesTotal, c.boxes);
   const reconciliation = buildReconciliation({
-    boxes: boxesFils,
-    contributions,
+    boxes: deriveTotals(reconBoxesTotal),
+    contributions: reconContributions,
     ledgerByCategory: mergeLedgerMaps(ledgers),
     hasVatAccounts: recon.some((r) => r.hasVatAccounts),
   });

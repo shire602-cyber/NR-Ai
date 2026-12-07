@@ -648,17 +648,26 @@ export interface VatFilingConversion {
   fils: number;
   rate: string;
   baseCurrency: string;
-  /** Where the rate came from: identity (AED books), the official CBUAE/FTA/peg rate, or a company rate. */
+  /** Where the rate came from: identity (AED books), the official CBUAE/FTA/peg rate, or another stored rate. */
   basis: "identity" | "official" | "company";
   /** Date of the rate row actually used (the supply date for identity and the peg). */
   rateDate: string;
   rateSource: string;
-  /** Set when the filing is not at the exact-date official rate; the return shows a warning. */
+  /** Days between the rate row and the supply date. */
+  rateAgeDays: number;
+  /** "company" for a company's own row, "system" for a platform row (official or not). */
+  rateScope: string;
+  /** Set when the filing is not at an acceptable official rate; the return shows a warning. */
   warningCode?: VatFxWarningCode;
 }
 
 /** Official rows are published on weekdays: a supply date may use the latest one within a week. */
 export const VAT_OFFICIAL_RATE_MAX_AGE_DAYS = 7;
+/**
+ * CBUAE publishes on working days only: the previous published rate, up to this many days back
+ * (a weekend or a holiday), is used without a warning. 4-7 days back is flagged stale.
+ */
+export const VAT_OFFICIAL_RATE_QUIET_DAYS = 3;
 
 /**
  * W5-C (R14-19): VAT returns are filed in AED whatever the functional currency. Converts a
@@ -667,10 +676,13 @@ export const VAT_OFFICIAL_RATE_MAX_AGE_DAYS = 7;
  *
  * T-634 (UAE VAT Law Art 69; the way Xero / Zoho Books UAE behave): filing is never blocked by a
  * missing official rate, and the return always says which rate it used.
- *  1. the official (CBUAE/FTA/peg) rate dated the supply date: no warning;
- *  2. else the latest official rate within 7 days before it: VAT_FX_RATE_STALE;
- *  3. else the company's own rate (or any other stored rate): VAT_FX_RATE_UNOFFICIAL;
- *  4. only with no rate at all does it refuse with NO_EXCHANGE_RATE (nothing to convert with).
+ *  1. the latest official (CBUAE/FTA/peg) rate on or before the supply date, within 7 days: no
+ *     warning up to 3 days back (weekend, holiday), VAT_FX_RATE_STALE for 4-7 days back;
+ *  2. else a company row within 7 days: VAT_FX_RATE_UNOFFICIAL;
+ *  3. else the latest official row of any age: VAT_FX_RATE_STALE, the message states its age;
+ *  4. else any other stored rate: VAT_FX_RATE_UNOFFICIAL;
+ *  5. only with no rate at all does it refuse with NO_EXCHANGE_RATE (nothing to convert with).
+ * A row dated after the supply date is never used.
  */
 export async function toVatFilingCurrency(
   companyId: string,
@@ -689,11 +701,18 @@ export async function toVatFilingCurrency(
       basis: "identity",
       rateDate: asOfIso,
       rateSource: "identity",
+      rateAgeDays: 0,
+      rateScope: "identity",
     };
   }
   const maxAgeDays = VAT_OFFICIAL_RATE_MAX_AGE_DAYS;
+  const isOfficial = (r: ConvertResult) =>
+    r.scope === "system" && (r.source === "cbuae" || r.source === "fta" || r.source === PEG_SOURCE);
+  const pegged = isPeggedPair(baseCurrency, VAT_FILING_CURRENCY);
+
+  let oldOfficial: ConvertResult | null = null;
   let c: ConvertResult | null = null;
-  let official = false;
+  let warn: VatFxWarningCode | undefined;
   try {
     const r = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
       tx,
@@ -702,36 +721,52 @@ export async function toVatFilingCurrency(
     });
     if (!r.stale) {
       c = r;
-      official = true;
+      // The dirham is fixed to the dollar, so a dated USD/AED row is never "stale".
+      warn = pegged || r.ageDays <= VAT_OFFICIAL_RATE_QUIET_DAYS ? undefined : "VAT_FX_RATE_STALE";
+    } else {
+      oldOfficial = r;
     }
   } catch (err) {
     if (!(err instanceof DomainError) || err.code !== "NO_EXCHANGE_RATE") throw err;
   }
   if (!c) {
-    // No usable official rate: the company rate (or any stored rate). NO_EXCHANGE_RATE only when
-    // there is nothing at all, which the engine reports on the return.
-    c = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
-      tx,
-      maxAgeDays,
-    });
-    official = c.source === "cbuae" || c.source === "fta" || c.source === PEG_SOURCE;
+    let other: ConvertResult | null = null;
+    try {
+      other = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
+        tx,
+        maxAgeDays,
+      });
+    } catch (err) {
+      if (!(err instanceof DomainError) || err.code !== "NO_EXCHANGE_RATE") throw err;
+    }
+    if (other && other.scope === "company" && !other.stale) {
+      c = other;
+      warn = "VAT_FX_RATE_UNOFFICIAL";
+    } else if (oldOfficial) {
+      c = oldOfficial;
+      warn = "VAT_FX_RATE_STALE";
+    } else if (other) {
+      c = other;
+      warn = isOfficial(other) ? "VAT_FX_RATE_STALE" : "VAT_FX_RATE_UNOFFICIAL";
+    } else {
+      throw new DomainError(
+        "NO_EXCHANGE_RATE",
+        422,
+        { from: baseCurrency, to: VAT_FILING_CURRENCY, date: asOfIso, rateType: "spot" },
+        `No ${baseCurrency}→${VAT_FILING_CURRENCY} exchange rate on or before ${asOfIso}`
+      );
+    }
   }
-  // The dirham is fixed to the dollar, so a dated USD/AED row is never "stale".
-  const exactOfficial =
-    official && (c.date === asOfIso || isPeggedPair(baseCurrency, VAT_FILING_CURRENCY));
-  const warningCode: VatFxWarningCode | undefined = exactOfficial
-    ? undefined
-    : official
-      ? "VAT_FX_RATE_STALE"
-      : "VAT_FX_RATE_UNOFFICIAL";
   return {
     filingCurrency: VAT_FILING_CURRENCY,
     fils: c.convertedFils,
     rate: c.rateText,
     baseCurrency,
-    basis: official ? "official" : "company",
+    basis: isOfficial(c) ? "official" : "company",
     rateDate: c.date,
     rateSource: c.source,
-    ...(warningCode ? { warningCode } : {}),
+    rateAgeDays: c.ageDays,
+    rateScope: c.scope,
+    ...(warn ? { warningCode: warn } : {}),
   };
 }

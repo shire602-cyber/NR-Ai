@@ -40,6 +40,7 @@ export function VatFxRateWarnings({ issues }: { issues: VatIssueLike[] | null | 
               rate: i.rate ?? "—",
               source: i.rateSource ?? "—",
               rateDate: i.rateDate ?? "—",
+              ageDays: i.rateAgeDays ?? 0,
             })}
           </li>
         ))}
