@@ -65,6 +65,12 @@ describe("W5-B e-commerce adapters", () => {
     expect(minorToMajor(-3360, "KWD")).toBe("-3.36");
   });
 
+  it("[T-606] UGX is two-decimal in Stripe's API (amount 500 is UGX 5), not zero-decimal", () => {
+    expect(minorToMajor(500, "UGX")).toBe("5.00");
+    expect(minorToMajor(-123456, "ugx")).toBe("-1234.56");
+    expect(minorToMajor(500, "JPY")).toBe("500");
+  });
+
   it("[T-568] sync follows has_more past 20 pages and throws at the safety cap", async () => {
     const key = ["rk", "test", "x".repeat(12)].join("_");
     const ctxFor = (): Parameters<typeof syncStripePayouts>[0] =>

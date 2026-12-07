@@ -12,7 +12,13 @@ import { PlatformAuthError, PlatformError, type AdapterContext, type SyncCounts 
 
 const API = "https://api.stripe.com/v1";
 
-/** Currencies Stripe expresses without minor units. */
+/**
+ * Currencies Stripe expresses without minor units. UGX is deliberately absent
+ * (T-606): Stripe documents it (like ISK) as a zero-decimal currency that the
+ * API still expresses with two decimals, i.e. balance-transaction amounts are
+ * 100x the whole-shilling value (amount=500 is UGX 5). Treating it as
+ * zero-decimal here would overstate every UGX line by 100x.
+ */
 const ZERO_DECIMAL = new Set([
   "BIF",
   "CLP",
@@ -24,7 +30,6 @@ const ZERO_DECIMAL = new Set([
   "MGA",
   "PYG",
   "RWF",
-  "UGX",
   "VND",
   "VUV",
   "XAF",
