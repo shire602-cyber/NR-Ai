@@ -33,6 +33,7 @@ export default function SetupPanel() {
     handleExportWorkspacePackToSheets,
     isExporting,
     navigate,
+    packSourcesLoading,
     personaScopeDescription,
     reportWorkspacePanelClass,
     selectedCompanyId,
@@ -948,7 +949,7 @@ export default function SetupPanel() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={isExporting}
+                      disabled={isExporting || packSourcesLoading}
                       onClick={() => handleExportWorkspacePack(workspace)}
                       data-testid={`button-export-workspace-pack-${workspace.persona}`}
                     >
@@ -959,7 +960,7 @@ export default function SetupPanel() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={isExporting || !selectedCompanyId}
+                      disabled={isExporting || packSourcesLoading || !selectedCompanyId}
                       onClick={() => handleExportWorkspacePackToSheets(workspace)}
                       {...sheetsGate("settings.company")}
                       data-testid={`button-export-workspace-pack-sheets-${workspace.persona}`}
