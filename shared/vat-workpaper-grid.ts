@@ -470,10 +470,18 @@ const headerAliases: Record<string, string[]> = {
     "customer trn",
   ],
   emirate: ["emirate", "place of supply", "place", "pos"],
-  taxableAmount: ["taxable", "taxable amount", "net amount", "net", "amount before vat", "amount"],
-  vatAmount: ["vat", "vat amount", "tax amount", "output vat", "input vat"],
-  grossAmount: ["gross", "gross amount", "total", "invoice total", "bill total"],
-  adjustmentAmount: ["adjustment", "adjustment amount", "adj"],
+  taxableAmount: [
+    "taxable",
+    "taxable amount",
+    "taxable aed",
+    "net amount",
+    "net",
+    "amount before vat",
+    "amount",
+  ],
+  vatAmount: ["vat", "vat amount", "vat aed", "tax amount", "output vat", "input vat"],
+  grossAmount: ["gross", "gross amount", "gross aed", "total", "invoice total", "bill total"],
+  adjustmentAmount: ["adjustment", "adjustment amount", "adjustment aed", "adj"],
   notes: ["notes", "description", "memo", "remarks"],
 };
 
@@ -485,6 +493,50 @@ function headerIndex(headerCells: string[], field: keyof typeof headerAliases) {
 function hasRecognisedVatHeader(cells: string[]) {
   const keys = Object.keys(headerAliases) as Array<keyof typeof headerAliases>;
   return keys.some((key) => headerIndex(cells, key) >= 0);
+}
+
+/** The workpaper export puts a title block above the header; a real header names this many fields. */
+const HEADER_SCAN_LINES = 25;
+const HEADER_SCAN_MIN_FIELDS = 3;
+
+function recognisedFieldCount(cells: string[]) {
+  const keys = Object.keys(headerAliases) as Array<keyof typeof headerAliases>;
+  return keys.filter((key) => headerIndex(cells, key) >= 0).length;
+}
+
+/** Finds the header line: the first line (a lone recognised field is enough), else a strong match within the first lines. */
+function findVatHeaderLine(lines: string[]): number {
+  if (hasRecognisedVatHeader(parseDelimitedVatLine(lines[0]))) return 0;
+  const limit = Math.min(lines.length, HEADER_SCAN_LINES);
+  for (let i = 1; i < limit; i++) {
+    if (recognisedFieldCount(parseDelimitedVatLine(lines[i])) >= HEADER_SCAN_MIN_FIELDS) return i;
+  }
+  return -1;
+}
+
+/**
+ * Rows the workpaper export adds around the data (header-found mode only): a section row (one
+ * text, possibly repeated across merged cells) and the "Totals" row.
+ */
+function isExportDecorationRow(cells: string[], headerCells: string[]) {
+  const filled = cells.filter((cell) => cell.trim() !== "");
+  if (filled.length === 0) return true;
+  const first = filled[0].trim();
+  const looksNumeric = /^[-+(]?[\d.,]+\)?$/.test(first.replace(/\s/g, ""));
+  if (!looksNumeric && filled.every((cell) => cell.trim() === first)) return true;
+  const invoiceIdx = headerIndex(headerCells, "invoiceNumber");
+  const dateIdx = headerIndex(headerCells, "documentDate");
+  const hasKey =
+    (invoiceIdx >= 0 && (cells[invoiceIdx] ?? "").trim() !== "") ||
+    (dateIdx >= 0 && (cells[dateIdx] ?? "").trim() !== "");
+  return !hasKey && filled.some((cell) => /^totals?/i.test(cell.trim()));
+}
+
+/** A Status column on an exported sheet that says anything but approved keeps the row a draft. */
+function exportedAsDraft(cells: string[], statusIdx: number) {
+  if (statusIdx < 0) return false;
+  const value = compactKey(cells[statusIdx]);
+  return value !== "" && value !== "approved";
 }
 
 function pickCell(
@@ -515,13 +567,22 @@ export function parseVatPasteRows(
   const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
   if (lines.length === 0) return [];
 
-  const firstCells = parseDelimitedVatLine(lines[0]);
-  const headerCells = hasRecognisedVatHeader(firstCells) ? firstCells : null;
-  const rows = headerCells ? lines.slice(1) : lines;
+  const headerLine = findVatHeaderLine(lines);
+  const headerCells = headerLine >= 0 ? parseDelimitedVatLine(lines[headerLine]) : null;
+  const statusIdx = headerCells
+    ? headerCells.findIndex((cell) => compactKey(cell) === "status")
+    : -1;
+  const rows = headerCells
+    ? lines
+        .slice(headerLine + 1)
+        .map((line) => parseDelimitedVatLine(line))
+        .filter((cells) => !isExportDecorationRow(cells, headerCells))
+        // An exported row marked excluded stays out of the workpaper; it must not return approved.
+        .filter((cells) => statusIdx < 0 || compactKey(cells[statusIdx]) !== "excluded")
+    : lines.map((line) => parseDelimitedVatLine(line));
 
   return rows
-    .map((line, index) => {
-      const cells = parseDelimitedVatLine(line);
+    .map((cells, index) => {
       const issues: VatRowIssue[] = [];
       const rowNumber = index + 1;
       const taxableAmount = moneyFromCell(
@@ -581,7 +642,10 @@ export function parseVatPasteRows(
         grossAmount,
         adjustmentAmount,
         // A row we could not fully read is never approved on import.
-        status: issues.length > 0 ? ("draft" as const) : ("approved" as const),
+        status:
+          issues.length > 0 || exportedAsDraft(cells, statusIdx)
+            ? ("draft" as const)
+            : ("approved" as const),
         sourceMethod: "import" as const,
         notes: pickCell(cells, headerCells, "notes", 9) || null,
         auditReason: "Bulk pasted by bookkeeper",

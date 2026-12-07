@@ -298,3 +298,51 @@ standard sale	INV-4	1000	`,
     });
   });
 });
+
+describe("T-735 header after a title block", () => {
+  const header = [
+    "Invoice No.",
+    "Date",
+    "Customer / Vendor",
+    "TRN",
+    "Emirate",
+    "Category",
+    "Taxable (AED)",
+    "VAT (AED)",
+    "Adjustment (AED)",
+    "Gross (AED)",
+    "Status",
+  ].join("\t");
+
+  it("finds the header below a title block and reads the AED columns", () => {
+    const text = [
+      "Ticked - VAT Workpaper",
+      "Client\tAcme\tTRN\t100123456700003",
+      "Status\tdraft\tGenerated\tnow",
+      "",
+      header,
+      Array(11).fill("Standard-rated sale").join("\t"),
+      "INV-1\t2026-08-01\tAcme\t\tDubai\tStandard-rated sale\t1000\t50\t0\t1050\tapproved",
+      "INV-2\t2026-08-02\tBeta\t\tDubai\tStandard-rated sale\t500\t25\t0\t525\texcluded",
+      "\t\t\t\t\tTotals (approved rows)\t1000\t50\t0\t1050\t",
+    ].join("\n");
+    const rows = parseVatPasteRows(text, "");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      rowCategory: "standard_sale",
+      invoiceNumber: "INV-1",
+      taxableAmount: 1000,
+      vatAmount: 50,
+      grossAmount: 1050,
+      status: "approved",
+    });
+  });
+
+  it("does not take a weak meta line as the header: positional behaviour is unchanged", () => {
+    const rows = parseVatPasteRows(
+      "Status\tdraft\nstandard sale\tINV-1\t2026-08-01\tAcme\t\tdubai\t1000\t50",
+      "dubai"
+    );
+    expect(rows.some((row) => row.invoiceNumber === "INV-1")).toBe(true);
+  });
+});

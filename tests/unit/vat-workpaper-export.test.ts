@@ -5,6 +5,7 @@ import { parseVatPasteRows } from "../../client/src/lib/vat-workpaper-grid";
 import { calculateVatWorkpaperTotals } from "../../server/services/firm-vat-workspace.service";
 import {
   buildVatWorkpaperTemplateWorkbook,
+  parseVatWorkbookRows,
   buildVatWorkpaperWorkbook,
   vatWorkpaperExportFilename,
 } from "../../server/services/vat-workpaper-export.service";
@@ -199,5 +200,32 @@ describe("VAT workpaper Excel export", () => {
 
     // Category reference sheet exists for the accountant.
     expect(workbook.getWorksheet("Categories")).toBeDefined();
+  });
+
+  it("T-735: the exported workpaper re-imports: title block, sections and totals are skipped", async () => {
+    const buffer = await buildVatWorkpaperWorkbook(fakeDetail());
+    const parsed = await parseVatWorkbookRows(buffer, "");
+
+    // 3 approved rows come back; the excluded row is not re-imported as approved.
+    expect(parsed).toHaveLength(3);
+    expect(parsed.flatMap((row) => row.issues)).toEqual([]);
+    expect(parsed.map((row) => row.invoiceNumber).sort()).toEqual([
+      "BILL-77",
+      "INV-1001",
+      "INV-1002",
+    ]);
+    expect(parsed.map((row) => row.rowCategory).sort()).toEqual([
+      "standard_expense",
+      "standard_sale",
+      "zero_rated_sale",
+    ]);
+    const sale = parsed.find((row) => row.invoiceNumber === "INV-1001")!;
+    expect(sale).toMatchObject({
+      taxableAmount: 1000,
+      vatAmount: 50,
+      grossAmount: 1050,
+      status: "approved",
+    });
+    expect(parsed.reduce((sum, row) => sum + row.taxableAmount, 0)).toBe(3400);
   });
 });
