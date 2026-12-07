@@ -592,11 +592,15 @@ export function registerIntegrationRoutes(app: Express) {
       }
 
       // Import expenses from sheet
-      const expenses = await readSheet(() => googleSheets.importExpensesFromSheet(spreadsheetId), {
-        operation: "import-expenses",
-        spreadsheetId,
-      });
-      if (!expenses) return spreadsheetNotFound(res);
+      const parsedExpenses = await readSheet(
+        () => googleSheets.importExpensesFromSheet(spreadsheetId),
+        {
+          operation: "import-expenses",
+          spreadsheetId,
+        }
+      );
+      if (!parsedExpenses) return spreadsheetNotFound(res);
+      const { expenses, rejected } = parsedExpenses;
 
       const createdCount = await saveSheetImport(
         {
@@ -629,6 +633,7 @@ export function registerIntegrationRoutes(app: Express) {
       res.json({
         message: "Expenses imported successfully",
         recordCount: createdCount,
+        rejected,
       });
     })
   );

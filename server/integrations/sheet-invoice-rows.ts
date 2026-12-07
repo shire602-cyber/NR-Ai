@@ -33,7 +33,7 @@ function cellText(cell: unknown): string {
 }
 
 /** "1,234.50" -> 123450; "" -> null (blank); unparseable -> undefined. */
-function parseAmount(cell: unknown): number | null | undefined {
+export function parseSheetAmount(cell: unknown): number | null | undefined {
   if (typeof cell === "number") return tryToFils(cell) ?? undefined;
   const text = cellText(cell);
   if (text === "") return null;
@@ -52,7 +52,7 @@ export function parseSheetInvoiceRows(rows: unknown[][]): {
   rows.forEach((row, index) => {
     const rowNumber = index + 2;
     const invoiceNumber = cellText(row[0]);
-    const subtotal = parseAmount(row[6]);
+    const subtotal = parseSheetAmount(row[6]);
     // Fully blank amount rows are skipped as before (not an error).
     if (subtotal === null && !invoiceNumber) return;
     const reject = (error: string) => rejected.push({ rowNumber, invoiceNumber, error });
@@ -60,11 +60,11 @@ export function parseSheetInvoiceRows(rows: unknown[][]): {
     if (subtotal === undefined || subtotal === null)
       return reject("Subtotal is missing or not a valid amount");
     if (subtotal <= 0) return reject("Subtotal must be greater than zero");
-    const vat = parseAmount(row[7]);
+    const vat = parseSheetAmount(row[7]);
     if (vat === undefined) return reject("VAT amount is not a valid amount");
     const vatFils = vat ?? 0;
     if (vatFils < 0) return reject("VAT amount cannot be negative");
-    const stated = parseAmount(row[8]);
+    const stated = parseSheetAmount(row[8]);
     if (stated === undefined) return reject("Total is not a valid amount");
 
     const totalFils = subtotal + vatFils;
