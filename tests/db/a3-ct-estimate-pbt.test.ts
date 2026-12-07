@@ -62,6 +62,58 @@ describe("A3 H3: CT estimates are on profit before tax", () => {
     expect(ct.estimatedLiability).toBe(25_200);
   });
 
+  it("T-738: a return pulled from books equals the preview (25,200 both)", async () => {
+    const t = await seed();
+    const c = `/api/companies/${t.company.id}`;
+    const preview = await t.as.get(
+      `${c}/corporate-tax/calculate?periodStart=2026-01-01&periodEnd=2026-12-31`
+    );
+    expect(preview.status, preview.text).toBe(200);
+    expect(preview.body.taxPayable).toBe(25_200);
+    const r = await t.as.post(`${c}/corporate-tax/returns`, {
+      taxPeriodStart: "2026-01-01",
+      taxPeriodEnd: "2026-12-31",
+    });
+    expect(r.status, r.text).toBe(201);
+    const computed = await t.as.post(`/api/corporate-tax/returns/${r.body.id}/compute`, {});
+    expect(computed.status, computed.text).toBe(200);
+    expect(computed.body.return.taxPayable).toBe(25_200);
+  });
+
+  it("T-738: a tagged CT account outside the income-tax section and an untagged 5210 are both excluded", async () => {
+    const t = await h.createTenant({ name: "T738Excl", planId: "professional" });
+    const c = `/api/companies/${t.company.id}`;
+    const mk = async (code: string, nameEn: string) => {
+      const r = await t.as.post(`${c}/accounts`, { code, nameEn, type: "expense" });
+      expect(r.status, r.text).toBeLessThan(300);
+      return r.body.id as string;
+    };
+    const tagged = await mk("5890", "Tax booked as admin");
+    await mk("5210", "Income tax expense");
+    await h.sql(`UPDATE accounts SET tax_tag = 'corporate_tax_expense' WHERE id = $1`, [tagged]);
+    await postJournalEntry(t, {
+      date: "2026-03-31",
+      lines: [
+        { code: "1020", debit: 1_000_000 },
+        { code: "4020", credit: 1_000_000 },
+      ],
+    });
+    await postJournalEntry(t, {
+      date: "2026-03-31",
+      lines: [
+        { code: "5890", debit: 10_000 },
+        { code: "5210", debit: 20_000 },
+        { code: "1020", credit: 30_000 },
+      ],
+    });
+    const preview = await t.as.get(
+      `${c}/corporate-tax/calculate?periodStart=2026-01-01&periodEnd=2026-12-31`
+    );
+    expect(preview.status, preview.text).toBe(200);
+    expect(preview.body.totalExpenses).toBe(0);
+    expect(preview.body.taxPayable).toBe(56_250);
+  });
+
   it("cash-flow forecast: the corporate-tax outflow uses the same base", async () => {
     const t = await seed();
     await h.sql(

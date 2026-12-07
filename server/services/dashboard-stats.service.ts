@@ -40,8 +40,11 @@ import {
   type PlTotals,
 } from "../reporting";
 import { ctLedgerPreview } from "./corporate-tax/ledger-preview";
+import { createLogger } from "../config/logger";
 import { baseCurrencyOf } from "../ledger/currency";
 import { isCtFunctionalCurrencyAed } from "./corporate-tax/repository";
+
+const log = createLogger("dashboard-stats");
 
 export type DashboardPreset = "month" | "quarter" | "ytd" | "custom";
 
@@ -435,6 +438,7 @@ export async function getDashboardStats(companyId: string, input: DashboardStats
     bank,
     vat,
     counts,
+    ctPreview,
   ] = await Promise.all([
     profitAndLoss({ companyId, from: period.from, to: period.to }, q),
     profitAndLoss({ companyId, from: prior.from, to: prior.to }, q),
@@ -465,6 +469,21 @@ export async function getDashboardStats(companyId: string, input: DashboardStats
            AS has_bill_payments`,
       [companyId]
     ),
+    // T-738: the same computation as the CT screen and the saved return (prior losses, interest
+    // carried forward, SBR cap, QFZP profile). T-377: AED only. A failure nulls the CT tile, not
+    // the dashboard (as VAT).
+    isCtFunctionalCurrencyAed(baseCurrencyOf(company))
+      ? ctLedgerPreview(companyId, ytdFrom, today).catch((err: unknown) => {
+          log.warn(
+            {
+              companyId,
+              error: err instanceof Error ? err.message : String(err),
+            },
+            "dashboard CT estimate unavailable"
+          );
+          return null;
+        })
+      : Promise.resolve(null),
   ]);
 
   const cashPosition = aed(cash.reduce((s, c) => s + Math.round(c.balance * 100), 0));
@@ -508,17 +527,17 @@ export async function getDashboardStats(companyId: string, input: DashboardStats
   const previous = summarise(plPrior, prior.from, prior.to);
   const previousYear = summarise(plPriorYear, prevYear.from, prevYear.to);
 
-  const ctRevenue = Math.max(0, plYtd.totalIncome);
-  // Estimate on profit before tax (A3 H3, IAS 12): a posted corporate-tax provision is the
-  // estimate's own result, so deducting it would understate the tax (as the executive summary).
-  const ctExpenses = Math.max(0, plYtd.totalExpenses - (plYtd.incomeTaxExpense ?? 0));
-  // T-377: the CT bands and rate are AED; a non-AED company gets no estimate, never a base-currency
-  // figure labelled AED. The client shows the dash and a note naming the currency.
+  // Revenue and expenses come from the preview (profit before tax, as the screen and the return);
+  // the P&L is only the fallback when no estimate was computed (non-AED company or a failure).
+  const ctRevenue = ctPreview ? ctPreview.totalRevenue : Math.max(0, plYtd.totalIncome);
+  const ctExpenses = ctPreview
+    ? ctPreview.totalExpenses
+    : Math.max(0, plYtd.totalExpenses - (plYtd.incomeTaxExpense ?? 0));
+  // T-377: a non-AED company gets no estimate, never a base-currency figure labelled AED. The
+  // client shows the dash and a note naming the currency.
   const baseCurrency = baseCurrencyOf(company);
   const ctAvailable = isCtFunctionalCurrencyAed(baseCurrency);
-  // T-738: the same computation as the CT screen and the saved return (prior losses, interest
-  // carried forward, SBR cap, QFZP profile), not a bare band calculation.
-  const ct = ctAvailable ? (await ctLedgerPreview(companyId, ytdFrom, today)).liability : null;
+  const ct = ctPreview ? ctPreview.liability : null;
 
   return {
     reportCurrency: baseCurrency,

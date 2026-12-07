@@ -39,14 +39,8 @@ export async function ctLedgerPreview(
   const totalRevenue = Math.max(0, pl.totalIncome);
   const totalExpenses = Math.max(
     0,
-    Math.round(
-      // T-738: profit before tax. The P&L income-tax section is the provision too (the dashboard
-      // and statement pack always excluded it); an account tagged corporate_tax_expense may sit
-      // in that section, so take the larger, never both.
-      (pl.totalExpenses -
-        Math.max(books.tags.corporateTaxExpenseExcluded, pl.incomeTaxExpense ?? 0)) *
-        100
-    ) / 100
+    // T-738: readCtBooks excludes the provision per account (tag or income-tax account).
+    Math.round((pl.totalExpenses - books.tags.corporateTaxExpenseExcluded) * 100) / 100
   );
   // C2 (NL4): the same bridge as the return: add-backs and exempt income from the tagged
   // accounts (entertainment 50%, fines, donations, exempt dividends: Arts. 22, 23, 28, 33)

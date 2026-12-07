@@ -17,6 +17,7 @@ import {
   loadAccounts,
   type CtLineTreatmentTotal,
 } from "../../reporting";
+import { isIncomeTaxAccount } from "../../reporting/classify";
 
 /**
  * T-406: corporate tax is computed in AED, but the books are read in the company's functional
@@ -591,7 +592,10 @@ export async function readCtBooks(
     const fils = account.type === "income" ? t.credit - t.debit : t.debit - t.credit;
     const amount = aed(fils);
     if (amount === 0) continue;
-    if (tag === "corporate_tax_expense") {
+    // T-738: profit before tax. An account is the provision when tagged corporate_tax_expense or
+    // when it is the P&L income-tax account (5200/5210 or an income-tax sub-type): one per-account
+    // union, shared by the preview, dashboard, statement pack and a return pulled from books.
+    if (tag === "corporate_tax_expense" || isIncomeTaxAccount(account)) {
       tags.corporateTaxExpenseExcluded += amount;
       continue;
     }

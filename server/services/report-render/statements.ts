@@ -27,6 +27,7 @@ import { baseCurrencyOf } from "../../ledger/currency";
 import { computeVat201 } from "../../tax/vat-engine";
 import { journalLineText } from "./journal-text";
 import { ctLedgerPreview } from "../corporate-tax/ledger-preview";
+import { createLogger } from "../../config/logger";
 import {
   bilingualDate,
   amountHeader,
@@ -41,6 +42,8 @@ import {
   type RenderRow,
   type RenderedReport,
 } from "./model";
+
+const log = createLogger("report-render-statements");
 
 /** VAT 201 boxes are filed in AED whatever the functional currency. */
 const VAT_AMOUNT_HEADER: Bilingual = { en: "Amount (AED)", ar: "المبلغ (درهم)" };
@@ -1033,11 +1036,28 @@ export async function computeExecutiveSummary(
 ): Promise<ExecutiveSummary> {
   const settings = await loadCompany(companyId);
   const fyStart = fiscalYearStart(p.to, settings.fiscalYearStartMonth);
-  const [pl, cash, ar, ap] = await Promise.all([
+  const [pl, cash, ar, ap, ctEstimate] = await Promise.all([
     profitAndLoss({ companyId, from: p.from, to: p.to }),
     cashAccounts(companyId, p.to),
     agedReceivables({ companyId, asOf: p.to }),
     agedPayables({ companyId, asOf: p.to }),
+    // T-738: the same figure as the CT screen and the saved return (prior losses, interest carried
+    // forward, SBR cap, QFZP profile), on profit before tax. Only an AED company has an estimate;
+    // a failure leaves the line out rather than failing the pack (as VAT below).
+    baseCurrencyOf(settings).toUpperCase() === "AED"
+      ? ctLedgerPreview(companyId, fyStart, p.to)
+          .then((preview) => preview.liability.taxPayable)
+          .catch((err: unknown) => {
+            log.warn(
+              {
+                companyId,
+                error: err instanceof Error ? err.message : String(err),
+              },
+              "executive summary CT estimate unavailable"
+            );
+            return null;
+          })
+      : Promise.resolve(null),
   ]);
   let vatPayable: number | null = null;
   let vatComplete = false;
@@ -1051,12 +1071,6 @@ export async function computeExecutiveSummary(
   } catch {
     vatPayable = null;
   }
-  // T-738: the same figure as the CT screen and the saved return (prior losses, interest carried
-  // forward, SBR cap, QFZP profile), on profit before tax. Only an AED company has an estimate.
-  const ctEstimate =
-    baseCurrencyOf(settings).toUpperCase() === "AED"
-      ? (await ctLedgerPreview(companyId, fyStart, p.to)).liability.taxPayable
-      : null;
   const overdue = (r: AgingReport) => round2(r.totals.total - r.totals.current);
   return {
     from: p.from,
