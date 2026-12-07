@@ -31,15 +31,16 @@ function setRows(kind: ImportKind, dates: string[]) {
       rejected: [],
     });
   } else {
-    sheets.importExpensesFromSheet.mockResolvedValue(
-      dates.map((date, index) => ({
+    sheets.importExpensesFromSheet.mockResolvedValue({
+      expenses: dates.map((date, index) => ({
         date,
         merchant: `Merchant ${index + 1}`,
         category: "Office",
         amount: 105,
         vatAmount: 5,
-      }))
-    );
+      })),
+      rejected: [],
+    });
   }
 }
 

@@ -39,7 +39,7 @@ beforeEach(() => {
     }));
   }
   sheets.importInvoicesFromSheet.mockResolvedValue({ invoices: [], rejected: [] });
-  sheets.importExpensesFromSheet.mockResolvedValue([]);
+  sheets.importExpensesFromSheet.mockResolvedValue({ expenses: [], rejected: [] });
 });
 
 function record(companyId: string, cols: { externalId?: string; externalUrl?: string }) {

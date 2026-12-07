@@ -179,6 +179,36 @@ function cellText(cell: unknown): string {
   return cell === null || cell === undefined ? "" : String(cell);
 }
 
+/**
+ * T-656: an unformatted "5%" cell arrives as 0.05. Re-read the range as display text and, where a
+ * numeric cell displays with a trailing "%", put the display text back so the amount parser
+ * rejects it (a percentage is not a money amount).
+ */
+export function overlayPercentCells(
+  raw: ReadonlyArray<ReadonlyArray<unknown>>,
+  formatted: ReadonlyArray<ReadonlyArray<unknown>>
+): unknown[][] {
+  return raw.map((row, r) =>
+    row.map((cell, c) => {
+      const shown = formatted[r]?.[c];
+      return typeof cell === "number" && typeof shown === "string" && shown.trim().endsWith("%")
+        ? shown
+        : cell;
+    })
+  );
+}
+
+async function readAmountsFromSheet(spreadsheetId: string, range: string): Promise<unknown[][]> {
+  const raw = await readFromSheet(spreadsheetId, range);
+  const sheets = await getGoogleSheetsClient();
+  const shown = await sheets.spreadsheets.values.get({
+    spreadsheetId,
+    range,
+    valueRenderOption: "FORMATTED_VALUE",
+  });
+  return overlayPercentCells(raw, shown.data.values || []);
+}
+
 export async function readFromSheet(spreadsheetId: string, range: string): Promise<unknown[][]> {
   const sheets = await getGoogleSheetsClient();
 
@@ -476,7 +506,7 @@ export async function importInvoicesFromSheet(spreadsheetId: string) {
   }
 
   // Read from first sheet
-  const data = await readFromSheet(spreadsheetId, `${firstSheet}!A:K`);
+  const data = await readAmountsFromSheet(spreadsheetId, `${firstSheet}!A:K`);
 
   if (data.length < 2) {
     return { invoices: [], rejected: [] };
@@ -525,6 +555,7 @@ export function parseSheetExpenseRows(rows: ReadonlyArray<ReadonlyArray<unknown>
     const vat = parseSheetAmount(row[5]);
     if (vat === undefined) return reject("VAT amount is not a valid amount");
     if (vat !== null && vat < 0) return reject("VAT amount cannot be negative");
+    if (vat !== null && vat > amount) return reject("VAT amount cannot exceed the amount");
     expenses.push({
       rowNumber,
       date: cellText(row[0]),
@@ -556,7 +587,7 @@ export async function importExpensesFromSheet(spreadsheetId: string) {
   }
 
   // Read from first sheet
-  const data = await readFromSheet(spreadsheetId, `${firstSheet}!A:H`);
+  const data = await readAmountsFromSheet(spreadsheetId, `${firstSheet}!A:H`);
 
   if (data.length < 2) {
     return { expenses: [], rejected: [] };

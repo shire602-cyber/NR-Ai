@@ -34,7 +34,8 @@ function cellText(cell: unknown): string {
 
 /** "1,234.50" -> 123450; "" -> null (blank); unparseable -> undefined. */
 export function parseSheetAmount(cell: unknown): number | null | undefined {
-  if (typeof cell === "number") return tryToFils(cell) ?? undefined;
+  // Numeric cells arrive as raw doubles (61.725, 0.1+0.2): round half-up. Text stays strict.
+  if (typeof cell === "number") return tryToFils(cell, { rounding: "halfUp" }) ?? undefined;
   const text = cellText(cell);
   if (text === "") return null;
   const cleaned = text.replace(/,/g, "");
