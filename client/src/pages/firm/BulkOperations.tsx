@@ -554,9 +554,7 @@ function VatQueueTab({ clients: _clients }: { clients: ClientWithStats[] }) {
                 <p className="text-sm text-muted-foreground">
                   <T k="pages.readyToFile" />
                 </p>
-                <p className="text-2xl font-bold mt-1">
-                  {countReadyToFile(queue)}
-                </p>
+                <p className="text-2xl font-bold mt-1">{countReadyToFile(queue)}</p>
               </CardContent>
             </Card>
           </div>
