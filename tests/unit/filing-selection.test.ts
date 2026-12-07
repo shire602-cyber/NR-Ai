@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   filingSelectionKey,
   isCurrentSelection,
-  packAfterLoad,
+  visiblePack,
   type FilingSelection,
 } from "../../client/src/pages/firm/filingSelection";
 
@@ -22,13 +22,16 @@ describe("T-687 filing pack follows the current selection", () => {
     expect(isCurrentSelection(a, { ...a, periodEnd: "2026-04-30" })).toBe(false);
   });
 
-  it("keeps a pack that arrives for the current selection", () => {
+  it("shows the pack for the selection it was loaded for", () => {
     const pack = { id: "pack-A" };
-    expect(packAfterLoad(pack, a, { ...a })).toBe(pack);
+    expect(visiblePack({ selection: a, pack }, { ...a })).toBe(pack);
   });
 
-  it("drops a pack that arrives after the selection changed", () => {
-    expect(packAfterLoad({ id: "pack-A" }, a, { ...a, companyId: "B" })).toBeNull();
+  it("hides the pack once the selection changes, so Record filing cannot post another selection", () => {
+    const loaded = { selection: a, pack: { id: "pack-A" } };
+    expect(visiblePack(loaded, { ...a, companyId: "B" })).toBeNull();
+    expect(visiblePack(loaded, { ...a, periodEnd: "2026-04-30" })).toBeNull();
+    expect(visiblePack(null, a)).toBeNull();
   });
 
   it("builds distinct keys for values that would collide when concatenated", () => {

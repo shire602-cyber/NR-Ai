@@ -7,7 +7,7 @@
  */
 import { uaeToday } from "@shared/uae-date";
 import { DatePicker } from "@/components/ui/date-picker";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { T } from "@/components/layout/T";
 import { PageHeader } from "@/components/ui/page-header";
@@ -45,7 +45,7 @@ import { formatDate } from "@/lib/format-date";
 import { formatMoneyText } from "@/lib/format-money";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { displayTaskTitle } from "./task-title";
-import { packAfterLoad, type FilingSelection } from "./filingSelection";
+import { visiblePack, type FilingSelection } from "./filingSelection";
 
 type Dict = Record<string, string>;
 
@@ -797,23 +797,21 @@ function FilingTab({
   const [filingType, setFilingType] = useState("vat201");
   const [periodStart, setPeriodStart] = useState("");
   const [periodEnd, setPeriodEnd] = useState("");
-  const [pack, setPack] = useState<FilingPack | null>(null);
+  const [loaded, setLoaded] = useState<{ selection: FilingSelection; pack: FilingPack } | null>(
+    null
+  );
   const [filedOn, setFiledOn] = useState(today());
   const [reference, setReference] = useState("");
   const selection: FilingSelection = { companyId, filingType, periodStart, periodEnd };
-  const selectionRef = useRef(selection);
-  selectionRef.current = selection;
-  // Any selection change drops the loaded pack: it belongs to the previous selection.
-  useEffect(() => {
-    setPack(null);
-  }, [companyId, filingType, periodStart, periodEnd]);
+  // A pack is only shown for the selection it was loaded for: any selection change hides it.
+  const pack = visiblePack(loaded, selection);
   const load = useMutation({
     mutationFn: async (sel: FilingSelection) =>
       (await apiRequest(
         "GET",
         `/api/firm/clients/${sel.companyId}/filing-pack?filingType=${sel.filingType}&periodStart=${sel.periodStart}&periodEnd=${sel.periodEnd}`
       )) as FilingPack,
-    onSuccess: (res, sel) => setPack(packAfterLoad(res, sel, selectionRef.current)),
+    onSuccess: (res, sel) => setLoaded({ selection: sel, pack: res }),
     onError: notify.fail,
   });
   const record = useMutation({
@@ -827,7 +825,7 @@ function FilingTab({
       }),
     onSuccess: () => {
       notify.ok(t["firm.filingRecorded"]);
-      load.mutate(selectionRef.current);
+      load.mutate(selection);
     },
     onError: notify.fail,
   });

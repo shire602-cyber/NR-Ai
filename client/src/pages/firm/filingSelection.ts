@@ -18,11 +18,14 @@ export function isCurrentSelection(requested: FilingSelection, current: FilingSe
   return filingSelectionKey(requested) === filingSelectionKey(current);
 }
 
-/** The pack to show after a load response: the response if it is for the current selection. */
-export function packAfterLoad<P>(
-  res: P,
-  requested: FilingSelection,
+/**
+ * The pack to show: the loaded one only while the selection is still the one it was loaded for.
+ * Any change of client, filing type or period hides it (and a late response for an older
+ * selection is never shown).
+ */
+export function visiblePack<P>(
+  loaded: { selection: FilingSelection; pack: P } | null,
   current: FilingSelection
 ): P | null {
-  return isCurrentSelection(requested, current) ? res : null;
+  return loaded && isCurrentSelection(loaded.selection, current) ? loaded.pack : null;
 }
