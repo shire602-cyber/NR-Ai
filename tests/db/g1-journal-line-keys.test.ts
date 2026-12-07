@@ -142,6 +142,16 @@ describe("G1: journal lines carry keys and render Arabic", () => {
     const detail = await t.as.get(`/api/journal/${entry!.id}`);
     expect(detail.status, detail.text).toBe(200);
     expect(detail.body.lines.some((l: { lineKey: string | null }) => l.lineKey)).toBe(true);
+    // T-765: the account on a journal line says whether it is a system account, so the UI marks
+    // only user-created account names translate="no" (list and detail payloads alike).
+    for (const l of detail.body.lines as Array<{ account?: { isSystemAccount?: unknown } }>) {
+      expect(typeof l.account?.isSystemAccount).toBe("boolean");
+    }
+    for (const l of (
+      entry as unknown as { lines: Array<{ account?: { isSystemAccount?: unknown } }> }
+    ).lines) {
+      expect(typeof l.account?.isSystemAccount).toBe("boolean");
+    }
 
     // 4. A reversal keeps each line's key (so the Arabic ledger reads it too).
     const { reverseEntry } = await import("../../server/ledger");

@@ -557,7 +557,8 @@ export default function ChartOfAccounts() {
               </SelectItem>
               {candidates.map((a) => (
                 <SelectItem key={a.id} value={a.id}>
-                  {a.code} · {accountDisplayName(a, locale)}
+                  {a.code} ·{" "}
+                  <span translate={accountNameTranslate(a)}>{accountDisplayName(a, locale)}</span>
                 </SelectItem>
               ))}
             </SelectContent>

@@ -533,6 +533,7 @@ export function registerJournalRoutes(app: Express) {
                   nameEn: r.account.nameEn,
                   nameAr: r.account.nameAr,
                   type: r.account.type,
+                  isSystemAccount: r.account.isSystemAccount,
                 }
               : undefined,
           })
