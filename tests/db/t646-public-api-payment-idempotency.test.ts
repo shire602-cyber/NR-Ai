@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { accountByCode, useHarness, type Tenant } from "./harness";
-import { dubaiToday } from "../helpers/dates";
+import { dubaiDaysAgo, dubaiToday } from "../helpers/dates";
 
 const h = useHarness();
 
@@ -13,7 +13,7 @@ const withKey = (key: string, extra: Record<string, string> = {}) => ({
   headers: { Authorization: `ApiKey ${key}`, ...extra },
 });
 
-async function setup(t: Tenant) {
+async function setup(t: Tenant, invoiceDate: string = dubaiToday()) {
   const created = await t.as.post(`/api/companies/${t.company.id}/api-keys`, {
     name: "Idem",
     scopes: ["read:invoices", "write:payments"],
@@ -21,7 +21,7 @@ async function setup(t: Tenant) {
   expect(created.status, created.text).toBe(201);
   const c = await t.as.post(`/api/companies/${t.company.id}/invoices`, {
     customerName: "Idem Customer",
-    date: dubaiToday(),
+    date: invoiceDate,
     lines: [{ description: "Service", quantity: 1, unitPrice: 1000, vatRate: 5 }],
   });
   expect(c.status, c.text).toBe(200);
@@ -116,6 +116,62 @@ describe("T-646 public API payment idempotency", () => {
     expect(bad.status).toBe(400);
     expect(bad.body.code).toBe("INVALID_IDEMPOTENCY_KEY");
     expect(await paymentCount(invoiceId)).toBe(1);
+  });
+
+  it("replays after the invoice is fully paid (the stored receipt, not a paid-invoice error)", async () => {
+    const t = await h.createTenant();
+    const { apiKey, invoiceId, bankId } = await setup(t);
+    const url = `/api/v1/invoices/${invoiceId}/payments`;
+    const body = { amount: "1050.00", date: dubaiToday(), paymentAccountId: bankId };
+    const opts = withKey(apiKey, { "Idempotency-Key": "paid-key-00001" });
+    const first = await h.anon.post(url, body, opts);
+    expect(first.status, first.text).toBe(201);
+    expect(first.body.invoice.status).toBe("paid");
+    const again = await h.anon.post(url, body, opts);
+    expect(again.status, again.text).toBe(201);
+    expect(again.body).toEqual(first.body);
+    expect(await paymentCount(invoiceId)).toBe(1);
+  });
+
+  it("a replay after the keyed payment was reversed on another day shows it as voided", async () => {
+    const t = await h.createTenant();
+    const day = dubaiDaysAgo(5);
+    const { apiKey, invoiceId, bankId } = await setup(t, day);
+    const url = `/api/v1/invoices/${invoiceId}/payments`;
+    const body = { amount: "100.00", date: day, paymentAccountId: bankId };
+    const opts = withKey(apiKey, { "Idempotency-Key": "void-key-00001" });
+    const first = await h.anon.post(url, body, opts);
+    expect(first.status, first.text).toBe(201);
+    expect(first.body.payment.voided).toBeUndefined();
+    const { reverseInvoicePayment } = await import("../../server/services/invoice-payment.service");
+    const reversed = await reverseInvoicePayment({
+      companyId: t.company.id,
+      paymentId: first.body.payment.id,
+      actorId: t.user.id,
+      reason: "Returned",
+      date: dubaiToday(),
+    });
+    expect(reversed.reversed).toBe(true);
+    const rows = await paymentCount(invoiceId);
+    expect(rows).toBe(2); // the kept original and its negative reversal row
+    const again = await h.anon.post(url, body, opts);
+    expect(again.status, again.text).toBe(201);
+    expect(again.body.payment.id).toBe(first.body.payment.id);
+    expect(again.body.payment.voided).toBe(true);
+    expect(await paymentCount(invoiceId)).toBe(2);
+  });
+
+  it("a user note shaped like a key is refused and never matches a keyed lookup", async () => {
+    const t = await h.createTenant();
+    const { invoiceId, bankId } = await setup(t);
+    const r = await t.as.post(`/api/companies/${t.company.id}/invoices/${invoiceId}/payments`, {
+      amount: "10.00",
+      date: dubaiToday(),
+      paymentAccountId: bankId,
+      notes: "idempotency-key:note-key-00001",
+    });
+    expect(r.status, r.text).toBe(422);
+    expect(r.body.code).toBe("INVALID_PAYMENT_NOTES");
   });
 
   it("another company's invoice stays a 404 even with a key", async () => {

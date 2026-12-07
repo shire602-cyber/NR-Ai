@@ -73,7 +73,7 @@ import {
   syncDepositStatus,
 } from "./customer-deposits.service";
 import { getRate } from "./fx/rates";
-import { findKeyedPayment } from "./invoice-payment-idempotency";
+import { assertNotesNotKeyShaped, findKeyedPayment } from "./invoice-payment-idempotency";
 import {
   ALLOWANCE_FOR_DOUBTFUL_DEBTS_CODE,
   allowanceForDoubtfulDebtsFils,
@@ -162,6 +162,7 @@ export async function recordInvoicePayment(input: RecordPaymentInput) {
   };
   let invoice = await loadInvoice();
   if (!invoice) throw new DomainError("INVOICE_NOT_FOUND", 404, undefined, "Invoice not found");
+  if (!input.idempotencyKey) assertNotesNotKeyShaped(input.notes);
   // T-646: a repeat of a keyed request replays before any write-off reinstatement or state check
   // (the invoice may be fully paid by now); storage re-checks under the invoice lock for races.
   if (input.idempotencyKey) {

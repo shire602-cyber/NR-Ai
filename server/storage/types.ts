@@ -941,6 +941,8 @@ export interface IStorage {
     invoice: Invoice;
     journalEntryId: string;
     totalPaid: number;
+    /** T-646: true when a keyed repeat returned the stored receipt (nothing was written). */
+    idempotentReplay?: true;
   }>;
   /**
    * Delete an invoice safely. Refuses if any associated journal entry is

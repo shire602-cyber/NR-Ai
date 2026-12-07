@@ -590,6 +590,14 @@ export class SalesStorage extends LedgerStorage {
         e.code = "INVOICE_COMPANY_MISMATCH";
         throw e;
       }
+      if (input.idempotencyKey && input.notes) {
+        throw new DomainError(
+          "INVALID_PAYMENT_NOTES",
+          422,
+          undefined,
+          "Payment notes cannot be combined with an Idempotency-Key."
+        );
+      }
       // T-646: under the invoice lock, a repeat of a keyed request replays the stored receipt.
       if (input.idempotencyKey) {
         const replay = await findKeyedPayment(tx, {
