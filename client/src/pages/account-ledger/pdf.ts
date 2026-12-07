@@ -29,21 +29,23 @@ export interface LedgerPdfEntry extends LedgerCsvEntry {
   memo?: string | null;
 }
 
-export interface LedgerPdfInput extends LedgerCsvInput<LedgerPdfEntry> {
+export interface LedgerPdfInput<
+  E extends LedgerPdfEntry = LedgerPdfEntry,
+> extends LedgerCsvInput<E> {
   truncated?: boolean;
 }
 
 /** The text of one entry (the page passes its localized line text, as the CSV does). */
-export type LedgerPdfEntryText = (entry: LedgerPdfEntry) => string;
+export type LedgerPdfEntryText<E extends LedgerPdfEntry = LedgerPdfEntry> = (entry: E) => string;
 
 /** Entry text as printed, cut to the description column width. */
-const columnText = (entryText: LedgerPdfEntryText, entry: LedgerPdfEntry): string =>
+const columnText = <E extends LedgerPdfEntry>(entryText: LedgerPdfEntryText<E>, entry: E): string =>
   (entryText(entry) || "").slice(0, 40);
 
 /** Whether any text the PDF will print needs the Arabic font (so English ledgers skip the download). */
-export function ledgerPdfNeedsArabic(
-  ledger: LedgerPdfInput,
-  entryText: LedgerPdfEntryText
+export function ledgerPdfNeedsArabic<E extends LedgerPdfEntry>(
+  ledger: LedgerPdfInput<E>,
+  entryText: LedgerPdfEntryText<E>
 ): boolean {
   if (hasArabic(ledger.account.nameEn)) return true;
   return (ledger.allEntries || ledger.entries).some((e) => hasArabic(columnText(entryText, e)));
@@ -75,10 +77,10 @@ export function registerArabicFont(doc: LedgerPdfDoc, fontBase64: string): void 
  * orders it itself once an embedded font is active); everything else keeps Helvetica.
  * `fontBase64` is required only when {@link ledgerPdfNeedsArabic} is true.
  */
-export function renderAccountLedgerPdf(
+export function renderAccountLedgerPdf<E extends LedgerPdfEntry>(
   doc: LedgerPdfDoc,
-  ledger: LedgerPdfInput,
-  entryText: LedgerPdfEntryText,
+  ledger: LedgerPdfInput<E>,
+  entryText: LedgerPdfEntryText<E>,
   opts: { periodLabel: string; generatedAt: Date; fontBase64?: string | null }
 ): void {
   if (opts.fontBase64) registerArabicFont(doc, opts.fontBase64);
