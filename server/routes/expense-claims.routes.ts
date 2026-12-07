@@ -134,9 +134,9 @@ interface ClaimRow {
   currency: string;
 }
 
-/** T-619: approvers (documents.approve) see every claim; everyone else only their own. */
+/** T-619/T-698: roles holding claims.read_all see every claim; everyone else only their own. */
 async function canSeeAllClaims(req: Request, companyId: string): Promise<boolean> {
-  return userHoldsCompanyPermission(req.user!.id, companyId, "documents.approve", req.user);
+  return userHoldsCompanyPermission(req.user!.id, companyId, "claims.read_all", req.user);
 }
 
 /**

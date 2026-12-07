@@ -13,12 +13,22 @@ describe("T-669 recurring-invoice forecast gross", () => {
   });
 
   it("percent discount comes off before VAT: 200 - 10% = 180, VAT 9, gross 189", () => {
-    const line = { ...base, vatSupplyType: "standard_rated", discountType: "percent", discountValue: 10 };
+    const line = {
+      ...base,
+      vatSupplyType: "standard_rated",
+      discountType: "percent",
+      discountValue: 10,
+    };
     expect(recurringInvoiceGrossAed([line])).toBe(189);
   });
 
   it("amount discount comes off before VAT: 200 - 50 = 150, VAT 7.50, gross 157.50", () => {
-    const line = { ...base, vatSupplyType: "standard_rated", discountType: "amount", discountValue: 50 };
+    const line = {
+      ...base,
+      vatSupplyType: "standard_rated",
+      discountType: "amount",
+      discountValue: 50,
+    };
     expect(recurringInvoiceGrossAed([line])).toBe(157.5);
   });
 

@@ -39,6 +39,7 @@ const PERMISSION_LABELS: Record<Permission, Bilingual> = {
   "period.lock": { en: "Lock periods", ar: "إقفال الفترات" },
   "period.unlock": { en: "Unlock periods", ar: "فتح الفترات المقفلة" },
   "migration.approve": { en: "Approve data migrations", ar: "اعتماد ترحيل البيانات" },
+  "claims.read_all": { en: "View all expense claims", ar: "عرض جميع مطالبات المصروفات" },
 };
 
 /** Role-by-permission matrix; loaded on demand the first time the dialog is opened. */
