@@ -119,7 +119,7 @@
   "serverErrors.BILL_NOT_FOUND": "The bill could not be found.",
   "serverErrors.BILL_NOT_PAYABLE": "Only approved or partly paid bills can be paid.",
   "serverErrors.BILL_NOT_PENDING": "Only pending bills can be approved.",
-  "serverErrors.BILL_POSTED": "This bill is already posted and can no longer be edited.",
+  "serverErrors.BILL_POSTED": "This bill is already posted and can no longer be edited or deleted.",
   "serverErrors.BILL_STATE_CHANGED": "This bill changed while you were working. Reload it and try again.",
   "serverErrors.BILL_ZERO_TOTAL": "A bill cannot be posted with a zero total.",
   "serverErrors.BUDGET_ACCOUNT_INVALID": "Choose an income or expense account for the budget line.",
