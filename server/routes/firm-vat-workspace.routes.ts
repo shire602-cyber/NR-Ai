@@ -52,6 +52,7 @@ import {
 import { strictBody } from "../http/strict-body";
 import { parsedBody } from "../http/parsed-body";
 import {
+  vatWorkpaperBulkRowsBody,
   vatWorkpaperBulkStatusBody,
   vatWorkpaperRowBody,
   vatWorkpaperRowPatchBody,
@@ -668,6 +669,36 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
         req,
       });
 
+      res.status(201).json({ created: created.length });
+    })
+  );
+
+  // T-641: the pasted rows land in one transaction: every row validates or none is saved.
+  router.post(
+    "/:id/rows/bulk",
+    strictBody(vatWorkpaperBulkRowsBody),
+    asyncHandler(async (req: Request, res: Response) => {
+      const parsedParams = uuidParamSchema.safeParse(req.params);
+      if (!parsedParams.success)
+        return res.status(400).json({ message: "Invalid VAT workpaper id" });
+      const detail = await requireWorkpaperAccess(req, res, parsedParams.data.id);
+      if (!detail) return;
+
+      const parsed = parsedBody<z.output<typeof vatWorkpaperBulkRowsBody>>(req);
+      const created = await addVatWorkpaperRowsBulk(
+        parsedParams.data.id,
+        req.user!.id,
+        parsed.rows
+      );
+      await recordAudit({
+        userId: req.user?.id,
+        companyId: detail.workpaper.companyId,
+        action: "firm_vat_workpaper_rows_bulk_create",
+        entityType: "vat_workpaper",
+        entityId: detail.workpaper.id,
+        after: { created: created.length },
+        req,
+      });
       res.status(201).json({ created: created.length });
     })
   );
