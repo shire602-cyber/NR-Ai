@@ -598,7 +598,9 @@ async function linkForEvent(event: VerifiedPaymentEvent): Promise<PaymentLink | 
 
 /**
  * The invoice payment already recorded for a gateway reference (company and invoice scoped).
- * A payment with a later reversal row (T-122: negative row referencing it) is not live.
+ * A payment with a later reversal row (T-122: negative row referencing it) is not live. A
+ * same-day reversal deletes the row instead, so a reclaimed event then records the payment
+ * again (intended: the customer did pay).
  */
 async function findPaymentByReference(
   q: LedgerTx,
@@ -698,6 +700,26 @@ async function applyPaidEvent(
         return { kind: "linked" as const, id: found.liveId, invoiceStatus: inv.status };
       }
       if (found.reversed) return { kind: "reversed" as const };
+      // A3 (same rule as recordInvoicePayment): a receipt on a written-off invoice first
+      // reinstates the write-off, in this transaction. A fully written-off invoice is 'paid'
+      // (terminal), so recordPayment({ tx }) alone would refuse it with INVOICE_TERMINAL.
+      if (inv.invoiceType !== "credit_note" && ["paid", "partial"].includes(inv.status)) {
+        const { invoiceWrittenOffFils, reinstateWriteOffs } =
+          await import("../invoice-payment.service");
+        const written = await invoiceWrittenOffFils(tx, link.companyId, inv.id);
+        const open = await invoiceOpenFils(tx, inv);
+        if (written > 0 && amountFils > open) {
+          await reinstateWriteOffs({
+            companyId: link.companyId,
+            invoiceId: inv.id,
+            date: todayDubai(),
+            reason: "Bad debt recovered: payment received",
+            userId: actor,
+            neededFils: amountFils,
+            tx,
+          });
+        }
+      }
       const out = await recordPayment({
         tx,
         invoiceId: link.invoiceId,

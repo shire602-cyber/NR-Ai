@@ -304,4 +304,74 @@ describe("T-652 payment gateway event lease", () => {
       provide("invoices.recordPayment", real as never, { replace: true });
     }
   });
+
+  async function writeOff(t: Tenant, invId: string, amount?: number) {
+    const r = await t.as.post(`/api/companies/${t.company.id}/invoices/${invId}/write-off`, {
+      date: dubaiToday(),
+      reason: "Insolvency",
+      ...(amount ? { amount } : {}),
+    });
+    expect(r.status, r.text).toBe(201);
+  }
+  const glNet = async (t: Tenant, code: string) =>
+    Number(
+      (
+        await h.sql<{ n: string }>(
+          `SELECT COALESCE(SUM(jl.debit - jl.credit), 0)::text AS n FROM journal_lines jl
+             JOIN journal_entries je ON je.id = jl.entry_id JOIN accounts a ON a.id = jl.account_id
+            WHERE je.company_id = $1 AND je.status = 'posted' AND a.code = $2`,
+          [t.company.id, code]
+        )
+      )[0].n
+    );
+
+  it("a fully written-off invoice paid online reinstates and records one payment; a replay posts nothing", async () => {
+    const { t, inv, post } = await setup();
+    await writeOff(t, inv.id);
+    expect((await h.sql(`SELECT status FROM invoices WHERE id = $1`, [inv.id]))[0].status).toBe(
+      "paid"
+    );
+    const res = await post();
+    expect(res.status, res.text).toBe(200);
+    expect(res.body.status).toBe("processed");
+    const methods = await h.sql<{ method: string }>(
+      `SELECT method FROM invoice_payments WHERE invoice_id = $1 ORDER BY method`,
+      [inv.id]
+    );
+    expect(methods.filter((m) => m.method === "online").length).toBe(1);
+    expect(methods.some((m) => m.method.includes("reinstat"))).toBe(true);
+    expect((await h.sql(`SELECT status FROM invoices WHERE id = $1`, [inv.id]))[0].status).toBe(
+      "paid"
+    );
+    const before = (await paymentRows(inv.id)).length;
+    const journalsBefore = (
+      await h.sql(`SELECT id FROM journal_entries WHERE company_id = $1`, [t.company.id])
+    ).length;
+    const replay = await post();
+    expect(replay.status).toBe(200);
+    expect(replay.body.status).toBe("duplicate");
+    expect((await paymentRows(inv.id)).length).toBe(before);
+    expect(
+      (await h.sql(`SELECT id FROM journal_entries WHERE company_id = $1`, [t.company.id])).length
+    ).toBe(journalsBefore);
+  });
+
+  it("a partly written-off invoice paid in full online reinstates the write-off and recovers the bad debt", async () => {
+    const { t, inv, post } = await setup();
+    await writeOff(t, inv.id, 400);
+    const badDebtBefore = await glNet(t, "5120");
+    const res = await post();
+    expect(res.status, res.text).toBe(200);
+    expect(res.body.status).toBe("processed");
+    const rows = await h.sql<{ method: string }>(
+      `SELECT method FROM invoice_payments WHERE invoice_id = $1`,
+      [inv.id]
+    );
+    expect(rows.filter((m) => m.method === "online").length).toBe(1);
+    expect(rows.some((m) => m.method.includes("reinstat"))).toBe(true);
+    expect(await glNet(t, "1040")).toBe(0);
+    // Reinstating reverses the bad-debt expense the write-off booked.
+    expect(badDebtBefore).toBe(400);
+    expect(await glNet(t, "5120")).toBe(0);
+  });
 });
