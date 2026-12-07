@@ -230,14 +230,22 @@ function periodLabel(
   return `${formatDate(period.periodStart, locale)} - ${formatDate(period.periodEnd, locale)} (${t[FREQUENCY_KEY[period.frequency]] ?? period.frequency})`;
 }
 
-function calculationPath(companyId: string, period: VatPeriodSummary, readOnly: boolean): string {
-  const params = new URLSearchParams({
+function calculationBody(period: VatPeriodSummary) {
+  return {
     periodStart: period.periodStart,
     periodEnd: period.periodEnd,
     frequency: period.frequency,
-  });
-  if (readOnly) params.set("persist", "false");
-  return `/api/vat/autopilot/calculate/${companyId}?${params.toString()}`;
+  };
+}
+
+/** T-700: GET is a read-only preview; saving the snapshot is the POST. */
+function calculate(companyId: string, period: VatPeriodSummary, readOnly: boolean) {
+  const path = `/api/vat/autopilot/calculate/${companyId}`;
+  if (readOnly) {
+    const params = new URLSearchParams(calculationBody(period));
+    return apiRequest("GET", `${path}?${params.toString()}`);
+  }
+  return apiRequest("POST", path, calculationBody(period));
 }
 
 // ─── Page ───────────────────────────────────────────────────────────────────
@@ -294,7 +302,7 @@ export function VatPeriodsPanel() {
   const calcMutation = useMutation<CalculationResult, Error, VatPeriodSummary>({
     mutationFn: (period) => {
       if (!companyId) throw new Error(t["compliance.autopilotChooseCompanyFirst"]);
-      return apiRequest("GET", calculationPath(companyId, period, readOnly));
+      return calculate(companyId, period, readOnly);
     },
     onSuccess: (calc) => {
       setSelectedPeriodKey(
