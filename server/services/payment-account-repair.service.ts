@@ -20,6 +20,8 @@ import { membershipInForceRaw } from "./firm/link-window";
 import { pool } from "../db";
 import { fromFils, toFils } from "../../shared/money";
 import { resolve } from "../platform/service-registry";
+import { withLedgerTx } from "../ledger";
+import type { LedgerTx } from "../ledger/types";
 import { primaryBankGlAccountId } from "./payment-accounts.service";
 import { assertPeriodNotLocked } from "./period-lock.service";
 import { liveReceiptSql } from "../reporting/settlement";
@@ -123,7 +125,7 @@ export async function findMispostedPayments(
 export interface RepairOutcome {
   paymentId: string;
   kind: MispostedPayment["kind"];
-  status: "repaired" | "skipped";
+  status: "repaired" | "skipped" | "failed";
   detail: string;
 }
 
@@ -142,6 +144,7 @@ type ReverseBill = (i: {
   billId?: string | null;
   actorId: string;
   reason: string;
+  tx?: LedgerTx;
 }) => Promise<unknown>;
 type RecordBill = (i: {
   billId: string;
@@ -154,12 +157,14 @@ type RecordBill = (i: {
   reference?: string | null;
   notes?: string | null;
   actorId: string;
+  tx?: LedgerTx;
 }) => Promise<unknown>;
 type ReverseInvoice = (i: {
   companyId: string;
   paymentId: string;
   actorId: string;
   reason: string;
+  tx?: LedgerTx;
 }) => Promise<unknown>;
 type RecordInvoice = (i: {
   invoiceId: string;
@@ -172,6 +177,7 @@ type RecordInvoice = (i: {
   paymentAccountId: string;
   paymentExchangeRate?: number | null;
   createdBy: string;
+  tx?: LedgerTx;
 }) => Promise<unknown>;
 
 /**
@@ -200,54 +206,65 @@ export async function repairMispostedPayments(
       out.push({ ...base, status: "skipped", detail: "no company user to act as" });
       continue;
     }
+    // Narrowed by the guard above; a const keeps the narrowing inside the transaction callback.
+    const targetAccountId: string = f.targetAccountId;
     const reason = `Reclass: payment posted to ${f.postedAccountCode} moved to the bank account`;
     try {
+      // T-625: reverse and re-record in ONE ledger transaction. A failure in the second step
+      // rolls the reversal back, so the original payment and its journal stay intact.
       // The re-recorded payment keeps its date: refuse up front when that period is locked, so
       // a reversal is never left without its replacement.
       await assertPeriodNotLocked(f.companyId, f.date);
-      if (f.kind === "bill_payment") {
-        await resolve<ReverseBill>("bills.reversePayment")({
-          companyId: f.companyId,
-          paymentId: f.paymentId,
-          billId: f.documentId,
-          actorId,
-          reason,
-        });
-        await resolve<RecordBill>("bills.recordPayment")({
-          billId: f.documentId,
-          companyId: f.companyId,
-          amountFils: toFils(f.amount),
-          date: f.date,
-          paymentAccountId: f.targetAccountId,
-          exchangeRate: f.exchangeRate,
-          method: f.method,
-          reference: f.reference,
-          notes: reason,
-          actorId,
-        });
-      } else {
-        await resolve<ReverseInvoice>("invoices.reversePayment")({
-          companyId: f.companyId,
-          paymentId: f.paymentId,
-          actorId,
-          reason,
-        });
-        await resolve<RecordInvoice>("invoices.recordPayment")({
-          invoiceId: f.documentId,
-          companyId: f.companyId,
-          amount: Number(fromFils(toFils(f.amount))),
-          date: new Date(`${f.date}T00:00:00Z`),
-          method: f.method ?? "bank",
-          reference: f.reference,
-          notes: reason,
-          paymentAccountId: f.targetAccountId,
-          paymentExchangeRate: f.exchangeRate ? Number(f.exchangeRate) : null,
-          createdBy: actorId,
-        });
-      }
+      await withLedgerTx(async (tx) => {
+        if (f.kind === "bill_payment") {
+          await resolve<ReverseBill>("bills.reversePayment")({
+            companyId: f.companyId,
+            paymentId: f.paymentId,
+            billId: f.documentId,
+            actorId,
+            reason,
+            tx,
+          });
+          await resolve<RecordBill>("bills.recordPayment")({
+            billId: f.documentId,
+            companyId: f.companyId,
+            amountFils: toFils(f.amount),
+            date: f.date,
+            paymentAccountId: f.targetAccountId,
+            exchangeRate: f.exchangeRate,
+            method: f.method,
+            reference: f.reference,
+            notes: reason,
+            actorId,
+            tx,
+          });
+        } else {
+          await resolve<ReverseInvoice>("invoices.reversePayment")({
+            companyId: f.companyId,
+            paymentId: f.paymentId,
+            actorId,
+            reason,
+            tx,
+          });
+          await resolve<RecordInvoice>("invoices.recordPayment")({
+            invoiceId: f.documentId,
+            companyId: f.companyId,
+            amount: Number(fromFils(toFils(f.amount))),
+            date: new Date(`${f.date}T00:00:00Z`),
+            method: f.method ?? "bank",
+            reference: f.reference,
+            notes: reason,
+            paymentAccountId: targetAccountId,
+            paymentExchangeRate: f.exchangeRate ? Number(f.exchangeRate) : null,
+            createdBy: actorId,
+            tx,
+          });
+        }
+      });
       out.push({ ...base, status: "repaired", detail: `moved to account ${f.targetAccountId}` });
     } catch (err) {
-      out.push({ ...base, status: "skipped", detail: (err as Error).message });
+      // Nothing was changed (the transaction rolled back); report it as a failure, not a skip.
+      out.push({ ...base, status: "failed", detail: (err as Error).message });
     }
   }
   return out;
