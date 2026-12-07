@@ -136,9 +136,17 @@ describe("T-634 toVatFilingCurrency official / stale / unofficial", () => {
     });
   });
 
-  it("a USD company with a different company rate files at the AED/USD peg, no warning", async () => {
+  it("a USD company with its own rate and no official row files at its own rate, marked unofficial", async () => {
     const t = await h.createTenant({ name: "UsdCo", companyColumns: { base_currency: "USD" } });
     await own(t.company.id, "USD", 4, "2026-07-01");
+    const r = await (await toVat())(t.company.id, 10_000, "2026-07-10");
+    expect(r.fils).toBe(40_000);
+    expect(r.rate).toBe("4.000000");
+    expect(r.warningCode).toBe("VAT_FX_RATE_UNOFFICIAL");
+  });
+
+  it("a USD company with no stored rate at all files at the built-in peg, no warning", async () => {
+    const t = await h.createTenant({ name: "UsdPeg", companyColumns: { base_currency: "USD" } });
     const r = await (await toVat())(t.company.id, 10_000, "2026-07-10");
     expect(r.fils).toBe(36_725);
     expect(r.warningCode).toBeUndefined();

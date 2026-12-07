@@ -717,6 +717,9 @@ export async function toVatFilingCurrency(
     const r = await convert(companyId, baseFils, baseCurrency, VAT_FILING_CURRENCY, asOfIso, {
       tx,
       officialOnly: true,
+      // The built-in peg is not an official row: without one, the lookup below applies the
+      // company's own rate first, as before T-634.
+      pegDefault: false,
       maxAgeDays,
     });
     if (!r.stale) {
@@ -747,7 +750,13 @@ export async function toVatFilingCurrency(
       warn = "VAT_FX_RATE_STALE";
     } else if (other) {
       c = other;
-      warn = isOfficial(other) ? "VAT_FX_RATE_STALE" : "VAT_FX_RATE_UNOFFICIAL";
+      // The fixed AED/USD peg is the rate itself: nothing to warn about.
+      warn =
+        other.source === PEG_SOURCE
+          ? undefined
+          : isOfficial(other)
+            ? "VAT_FX_RATE_STALE"
+            : "VAT_FX_RATE_UNOFFICIAL";
     } else {
       throw new DomainError(
         "NO_EXCHANGE_RATE",
