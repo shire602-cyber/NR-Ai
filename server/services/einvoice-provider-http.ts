@@ -408,6 +408,7 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
         // problems say nothing about the invoice and stay retryable (T-645).
         status: isBusinessRejection(r.status) ? "rejected" : "failed",
         errorCode: isBusinessRejection(r.status) ? null : httpErrorCode(r.status),
+        conflict: r.status === 409 ? true : undefined,
         detail: res.detail ?? `HTTP ${r.status}`,
         raw: r.json ?? r.text,
       };

@@ -977,6 +977,8 @@ async function sendQueuedSubmission(
   const knownProvider = providerRequiresLegalEntity(provider);
   const result = await provider.submit(submission).catch(transportFailure);
   if (result.numberAlreadyHeld) return needsLink();
+  // T-709: a 409 after an ambiguous attempt means the ASP likely already holds this document.
+  if (claim.ambiguous && result.conflict && !result.providerMessageId) return needsLink();
   if (result.providerMessageId) return result;
   if (claim.ambiguous && knownProvider) {
     // A later failed replay says nothing about whether the original request was accepted.
