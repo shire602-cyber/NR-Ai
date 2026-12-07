@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import {
   accessCookieName,
   getAccessTokenFromRequest,
+  hasMalformedCookie,
   parseCookieHeader,
 } from "../../server/services/auth-cookies.service";
 
@@ -13,6 +14,12 @@ describe("T-648 malformed cookie percent-escapes", () => {
     const parsed = parseCookieHeader("a=%E0%A4%A; token=x");
     expect(parsed.token).toBe("x");
     expect(parsed.a).toBe("%E0%A4%A");
+  });
+
+  it("hasMalformedCookie flags undecodable escapes only", () => {
+    expect(hasMalformedCookie("x=%E0%A4%A")).toBe(true);
+    expect(hasMalformedCookie("a=1; t=a%20b")).toBe(false);
+    expect(hasMalformedCookie(undefined)).toBe(false);
   });
 
   it("still decodes well-formed values", () => {

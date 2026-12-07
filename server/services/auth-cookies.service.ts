@@ -30,6 +30,26 @@ export function parseCookieHeader(header: string | undefined): Record<string, st
   return result;
 }
 
+/**
+ * True when any cookie value in the header has an undecodable percent-escape.
+ * parseCookieHeader tolerates these (so HTTP requests keep working and a bad auth
+ * cookie fails token verification as "Invalid token"); the socket handshake uses this
+ * to refuse such a header outright, as T-078 requires, rather than treat it as absent.
+ */
+export function hasMalformedCookie(header: string | undefined): boolean {
+  if (!header) return false;
+  for (const part of header.split(";")) {
+    const [rawName, ...rawValue] = part.trim().split("=");
+    if (!rawName || rawValue.length === 0) continue;
+    try {
+      decodeURIComponent(rawValue.join("="));
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 function baseCookieOptions(): CookieOptions {
   return authCookieBaseOptions();
 }
