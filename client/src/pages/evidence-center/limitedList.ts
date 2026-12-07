@@ -14,7 +14,11 @@ export interface LimitedList<T> {
 }
 
 /** Pure slicing rule shared by every list: never hide rows without saying how many exist. */
-export function limitList<T>(items: readonly T[], limit: number, expanded: boolean): LimitedList<T> {
+export function limitList<T>(
+  items: readonly T[],
+  limit: number,
+  expanded: boolean
+): LimitedList<T> {
   const truncated = items.length > limit;
   const rows = expanded || !truncated ? [...items] : items.slice(0, limit);
   return { rows, total: items.length, shown: rows.length, truncated, expanded };
