@@ -402,6 +402,7 @@
   "activityLog.action.firm_vat_workpaper_row_delete": "VAT workpaper row deleted",
   "activityLog.action.firm_vat_workpaper_row_post": "VAT workpaper row posted",
   "activityLog.action.firm_vat_workpaper_row_update": "VAT workpaper row updated",
+  "activityLog.action.firm_vat_workpaper_rows_bulk_create": "VAT workpaper rows added in bulk",
   "activityLog.action.firm_vat_workpaper_rows_bulk_status": "VAT workpaper rows status changed",
   "activityLog.action.firm_vat_workpaper_scan_logged": "VAT workpaper scan logged",
   "activityLog.action.fiscal_year.close": "Fiscal year closed",

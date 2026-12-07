@@ -402,6 +402,7 @@
   "activityLog.action.firm_vat_workpaper_row_delete": "حذف صف من ورقة عمل ضريبة القيمة المضافة",
   "activityLog.action.firm_vat_workpaper_row_post": "ترحيل صف من ورقة عمل ضريبة القيمة المضافة",
   "activityLog.action.firm_vat_workpaper_row_update": "تحديث صف في ورقة عمل ضريبة القيمة المضافة",
+  "activityLog.action.firm_vat_workpaper_rows_bulk_create": "إضافة صفوف جماعية إلى ورقة عمل ضريبة القيمة المضافة",
   "activityLog.action.firm_vat_workpaper_rows_bulk_status": "تغيير حالة صفوف ورقة عمل ضريبة القيمة المضافة",
   "activityLog.action.firm_vat_workpaper_scan_logged": "تسجيل فحص ورقة عمل ضريبة القيمة المضافة",
   "activityLog.action.fiscal_year.close": "إقفال السنة المالية",

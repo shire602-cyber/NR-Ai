@@ -1106,8 +1106,15 @@ export function registerAuthRoutes(app: Express): void {
     }
 
     // Rotation: the consumed token can never be replayed.
-    await blacklistToken(refreshToken);
+    const consumed = await blacklistToken(refreshToken);
     if (!sessionId) {
+      // T-733: legacy tokens have no session row to compare-and-set, so the blacklist insert is the
+      // single-winner gate. A twin request that lost the insert gets no session and no token pair.
+      if (!consumed) {
+        return res
+          .status(401)
+          .json({ message: "Refresh token has been revoked", code: "TOKEN_REVOKED" });
+      }
       // Legacy refresh token (issued before sessions): start a session now.
       sessionId = randomUUID();
       const newRefresh = generateRefreshToken(user, sessionId, mfaClaims);
