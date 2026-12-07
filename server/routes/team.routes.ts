@@ -530,17 +530,20 @@ export function registerTeamRoutes(app: Express) {
       }
 
       const token = newToken();
-      const invitation = await storage.createCompanyInvitation({
-        companyId,
-        email,
-        role,
-        tokenHash: token.hash,
-        invitedBy: userId,
-        status: "pending",
-        expiresAt: invitationDeadline,
-        lastSentAt: databaseUtcNow,
-        sendCount: 1,
-      });
+      const invitation = await storage.createCompanyInvitation(
+        {
+          companyId,
+          email,
+          role,
+          tokenHash: token.hash,
+          invitedBy: userId,
+          status: "pending",
+          expiresAt: invitationDeadline,
+          lastSentAt: databaseUtcNow,
+          sendCount: 1,
+        },
+        { requireTokenVersion: req.authTokenVersion ?? 0 }
+      );
       const delivery = await deliverInvitation(invitation, token.raw, company.name);
 
       await recordAudit({
