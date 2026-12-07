@@ -6,6 +6,7 @@ import {
   parseVatPasteRows,
   vat201CopyGroups,
   vatRowCategoryLabel,
+  vatIssueRows,
   vatRowHasBlockingIssue,
   vatRowImportPayload,
 } from "../../client/src/lib/vat-workpaper-grid";
@@ -107,27 +108,73 @@ describe("VAT workpaper grid helpers", () => {
 standard sale	INV-1	12O0	60`,
         "dubai"
       );
-      expect(row.issues).toEqual([{ field: "taxableAmount", code: "invalid_amount", raw: "12O0" }]);
+      expect(row.issues).toEqual([
+        { field: "taxableAmount", code: "invalid_amount", raw: "12O0", row: 1 },
+      ]);
       expect(row.status).toBe("draft");
       expect(vatRowHasBlockingIssue(row)).toBe(true);
+      expect(() => vatRowImportPayload(row)).toThrow();
     });
 
-    it("returns null for an unknown category and imports the row as a draft with a warning", () => {
+    it("returns null for an unknown category and blocks the row; no category is filled in", () => {
       expect(normalizeVatRowCategory("banana")).toBeNull();
       expect(normalizeVatRowCategory(undefined)).toBeNull();
-      const [row] = parseVatPasteRows(
+      const rows = parseVatPasteRows(
         `${header}
+standard sale	INV-1	100	5
 banana	INV-2	1000	50`,
         "dubai"
       );
+      const row = rows[1];
       expect(row.rowCategory).toBeNull();
       expect(row.status).toBe("draft");
-      expect(row.issues).toEqual([{ field: "category", code: "unknown_category", raw: "banana" }]);
-      expect(vatRowHasBlockingIssue(row)).toBe(false);
-      const payload = vatRowImportPayload(row, "standard_expense");
-      expect(payload.rowCategory).toBe("standard_expense");
+      expect(row.issues).toEqual([
+        { field: "category", code: "unknown_category", raw: "banana", row: 2 },
+      ]);
+      expect(vatRowHasBlockingIssue(row)).toBe(true);
+      expect(vatIssueRows(rows, "unknown_category")).toEqual([2]);
+      expect(() => vatRowImportPayload(row)).toThrow();
+      // A clean row converts, without the parse issues.
+      const payload = vatRowImportPayload(rows[0]);
+      expect(payload.rowCategory).toBe("standard_sale");
       expect(payload).not.toHaveProperty("issues");
-      expect(payload.status).toBe("draft");
+    });
+
+    it("uses the form category only when the paste has no category column", () => {
+      const noColumn = parseVatPasteRows(
+        "invoice no\ttaxable amount\tVAT amount\nINV-5\t1000\t50",
+        "dubai",
+        { fallbackCategory: "standard_expense" }
+      );
+      expect(noColumn[0]).toMatchObject({
+        rowCategory: "standard_expense",
+        status: "approved",
+        issues: [],
+      });
+      // With a category column, an unknown value is still blocked despite the fallback.
+      const withColumn = parseVatPasteRows(`${header}\nbanana\tINV-6\t1000\t50`, "dubai", {
+        fallbackCategory: "standard_expense",
+      });
+      expect(withColumn[0].rowCategory).toBeNull();
+      expect(vatRowHasBlockingIssue(withColumn[0])).toBe(true);
+    });
+
+    it("does not guess a category from mixed or negated wording", () => {
+      for (const text of [
+        "zero-rated purchase",
+        "exempt purchase",
+        "wholesale purchase",
+        "non-recoverable expense",
+        "blocked expense",
+        "out of scope purchase",
+      ]) {
+        expect(normalizeVatRowCategory(text), text).toBeNull();
+      }
+      // Exact and clear matches are unchanged.
+      expect(normalizeVatRowCategory("standard_expense")).toBe("standard_expense");
+      expect(normalizeVatRowCategory("Standard expenses")).toBe("standard_expense");
+      expect(normalizeVatRowCategory("Zero rated sales")).toBe("zero_rated_sale");
+      expect(normalizeVatRowCategory("Reverse charge input")).toBe("reverse_charge_input");
     });
 
     it("leaves a valid amount and category unchanged and approved", () => {

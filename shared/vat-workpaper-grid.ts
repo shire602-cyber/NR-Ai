@@ -99,7 +99,7 @@ export const vat201CopyGroups = [
 ] as const;
 
 export interface ParsedVatPasteRow {
-  /** null when the category text is not recognised: the row then imports as a draft. */
+  /** null when the category text is not recognised: the row is blocked from import. */
   rowCategory: VatRowCategory | null;
   vat201Box?: string | null;
   invoiceNumber: string | null;
@@ -131,20 +131,40 @@ export interface VatRowIssue {
   code: "invalid_amount" | "unknown_category";
   /** The cell text as typed, for the message. */
   raw: string;
-}
-
-/** Rows that must not be saved at all (a typed amount could not be read). */
-export function vatRowHasBlockingIssue(row: { issues: VatRowIssue[] }): boolean {
-  return row.issues.some((issue) => issue.code === "invalid_amount");
+  /** 1-based data row (the header line is not counted). */
+  row: number;
 }
 
 /**
- * Payload for the rows API: drops `issues` (the API bodies are strict) and gives a row with an
- * unknown category the caller's fallback category, which is only safe because it stays a draft.
+ * Rows that must not be saved at all: an amount could not be read, or the category is unknown.
+ * No category is ever guessed or filled in; the user fixes the text or picks a category.
  */
-export function vatRowImportPayload(row: ParsedVatPasteRow, fallbackCategory: VatRowCategory) {
-  const { issues: _issues, ...rest } = row;
-  return { ...rest, rowCategory: row.rowCategory ?? fallbackCategory };
+export function vatRowHasBlockingIssue(row: { issues: VatRowIssue[] }): boolean {
+  return row.issues.length > 0;
+}
+
+/** Data rows (1-based) with an issue of the given code, for the "fix these rows" message. */
+export function vatIssueRows(
+  rows: Array<{ issues: VatRowIssue[] }>,
+  code: VatRowIssue["code"]
+): number[] {
+  const out = new Set<number>();
+  for (const row of rows) {
+    for (const issue of row.issues) if (issue.code === code) out.add(issue.row);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/**
+ * Payload for the rows API: drops `issues` (the API bodies are strict). A row with an issue
+ * cannot be turned into a payload; callers block the import first.
+ */
+export function vatRowImportPayload(row: ParsedVatPasteRow) {
+  if (row.issues.length > 0 || !row.rowCategory) {
+    throw new Error("VAT row has unresolved issues and cannot be imported");
+  }
+  const { issues: _issues, rowCategory, ...rest } = row;
+  return { ...rest, rowCategory };
 }
 
 function compactKey(value: string | undefined) {
@@ -187,11 +207,12 @@ function parseDelimitedVatLine(line: string) {
 function moneyFromCell(
   value: string | undefined,
   field: VatRowIssueField,
-  issues: VatRowIssue[]
+  issues: VatRowIssue[],
+  row: number
 ): number {
   const result = evaluateAmountStrict(value);
   if (result.error) {
-    issues.push({ field, code: "invalid_amount", raw: String(value ?? "").trim() });
+    issues.push({ field, code: "invalid_amount", raw: String(value ?? "").trim(), row });
     return 0;
   }
   return result.value ?? 0;
@@ -326,20 +347,32 @@ export function normalizeVatRowCategory(value: string | undefined): VatRowCatego
     (category) => category.value === normalized || keySlug(category.label) === normalized
   );
   if (match) return match.value;
-  if (
-    normalized.includes("reverse") &&
-    normalized.includes("charge") &&
-    normalized.includes("input")
-  )
-    return "reverse_charge_input";
-  if (normalized.includes("reverse") && normalized.includes("charge"))
-    return "reverse_charge_output";
-  if (normalized.includes("zero")) return "zero_rated_sale";
-  if (normalized.includes("exempt")) return "exempt_sale";
-  if (normalized.includes("import") && normalized.includes("adjust")) return "import_adjustment";
-  if (normalized.includes("import")) return "import";
-  if (normalized.includes("sale") || normalized.includes("output")) return "standard_sale";
-  if (normalized.includes("expense") || normalized.includes("purchase")) return "standard_expense";
+
+  // Beyond exact value/label matches only whole words are used, never substrings, and any
+  // wording that mixes sale and purchase sides, or negates a category, is not guessed.
+  const words = new Set(
+    normalized
+      .split("_")
+      .filter(Boolean)
+      .map((word) => word.replace(/s$/, ""))
+  );
+  const has = (...list: string[]) => list.some((word) => words.has(word));
+  if (has("non", "not", "blocked", "disallowed", "nonrecoverable", "unrecoverable")) return null;
+  if (words.has("out") && words.has("scope")) return null;
+
+  const purchaseSide = has("purchase", "expense", "input");
+  if (words.has("reverse") && words.has("charge")) {
+    return purchaseSide ? "reverse_charge_input" : "reverse_charge_output";
+  }
+  // Substring on purpose: "wholesale purchase" mixes sides and must not be guessed either way.
+  const saleSide = ["zero", "exempt", "sale", "output"].some((word) => normalized.includes(word));
+  if (saleSide && purchaseSide) return null;
+  if (words.has("zero")) return "zero_rated_sale";
+  if (words.has("exempt")) return "exempt_sale";
+  if (words.has("import") && has("adjust", "adjustment")) return "import_adjustment";
+  if (words.has("import")) return "import";
+  if (has("sale", "output")) return "standard_sale";
+  if (has("expense", "purchase")) return "standard_expense";
   return null;
 }
 
@@ -412,7 +445,16 @@ function pickCell(
   return cells[fallbackIndex];
 }
 
-export function parseVatPasteRows(text: string, defaultEmirate: string): ParsedVatPasteRow[] {
+/**
+ * `opts.fallbackCategory` is the category the user picked in the form. It applies only when the
+ * paste has no category column (no category header; for a headerless paste, column 1 is not a
+ * known category). With a category column an unknown value stays a blocking issue.
+ */
+export function parseVatPasteRows(
+  text: string,
+  defaultEmirate: string,
+  opts: { fallbackCategory?: VatRowCategory } = {}
+): ParsedVatPasteRow[] {
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -424,37 +466,48 @@ export function parseVatPasteRows(text: string, defaultEmirate: string): ParsedV
   const rows = headerCells ? lines.slice(1) : lines;
 
   return rows
-    .map((line) => {
+    .map((line, index) => {
       const cells = parseDelimitedVatLine(line);
       const issues: VatRowIssue[] = [];
+      const rowNumber = index + 1;
       const taxableAmount = moneyFromCell(
         pickCell(cells, headerCells, "taxableAmount", 6),
         "taxableAmount",
-        issues
+        issues,
+        rowNumber
       );
       const vatAmount = moneyFromCell(
         pickCell(cells, headerCells, "vatAmount", 7),
         "vatAmount",
-        issues
+        issues,
+        rowNumber
       );
       const adjustmentAmount = moneyFromCell(
         pickCell(cells, headerCells, "adjustmentAmount", 10),
         "adjustmentAmount",
-        issues
+        issues,
+        rowNumber
       );
       const explicitGross = moneyFromCell(
         pickCell(cells, headerCells, "grossAmount", 8),
         "grossAmount",
-        issues
+        issues,
+        rowNumber
       );
       const grossAmount = explicitGross || taxableAmount + vatAmount + adjustmentAmount;
       const rawCategory = pickCell(cells, headerCells, "category", 0);
-      const rowCategory = normalizeVatRowCategory(rawCategory);
+      const parsedCategory = normalizeVatRowCategory(rawCategory);
+      const hasCategoryColumn = headerCells
+        ? headerIndex(headerCells, "category") >= 0
+        : parsedCategory !== null;
+      const rowCategory =
+        !hasCategoryColumn && opts.fallbackCategory ? opts.fallbackCategory : parsedCategory;
       if (!rowCategory) {
         issues.push({
           field: "category",
           code: "unknown_category",
           raw: (rawCategory ?? "").trim(),
+          row: rowNumber,
         });
       }
 
@@ -480,7 +533,7 @@ export function parseVatPasteRows(text: string, defaultEmirate: string): ParsedV
     })
     .filter(
       (row) =>
-        vatRowHasBlockingIssue(row) ||
+        row.issues.some((issue) => issue.code === "invalid_amount") ||
         row.invoiceNumber ||
         row.counterpartyName ||
         row.taxableAmount ||

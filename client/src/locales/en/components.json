@@ -1071,6 +1071,6 @@
   "components.stepUp.failed": "That code could not be verified. Try again.",
   "components.vwChooseRowFirst": "Choose a VAT row to update first.",
   "components.vwAmountInvalid": "One or more amounts could not be read. Enter a number or a simple sum such as 7800+1850.",
-  "components.vwPasteBadAmounts": "{count, plural, one {# pasted row has} other {# pasted rows have}} an amount that could not be read. Fix the amount before importing.",
-  "components.vwPasteUnknownCategory": "{count, plural, one {# row has} other {# rows have}} an unknown category and will be saved as a draft for review."
+  "components.vwPasteBadAmounts": "An amount could not be read on row(s) {rows}. Nothing is imported until you fix the amount.",
+  "components.vwPasteUnknownCategory": "The category is not recognised on row(s) {rows}. Nothing is imported until you fix the category text or choose a default category (used when the paste has no category column)."
 }

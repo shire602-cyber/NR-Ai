@@ -1300,5 +1300,7 @@
   "serverErrors.TIME_ENTRY_NOT_BILLABLE": "سجل الوقت هذا غير قابل للفوترة، لذا لا يمكن شطبه.",
   "serverErrors.INVALID_HOURLY_RATE": "يجب أن يكون سعر الساعة 0.01 درهم على الأقل.",
   "serverErrors.ACCOUNT_CHANGED": "تغيّر حسابك أثناء تحديث كلمة المرور. سجّل الدخول مرة أخرى.",
-  "serverErrors.APPROVER_ROLE_REQUIRED": "يمكن فقط لمستخدم لديه صلاحية المعتمد ترحيل هذا القيد."
+  "serverErrors.APPROVER_ROLE_REQUIRED": "يمكن فقط لمستخدم لديه صلاحية المعتمد ترحيل هذا القيد.",
+  "serverErrors.VAT_IMPORT_UNKNOWN_CATEGORY": "بعض الصفوف في الملف لها فئة غير معروفة، لذلك لم يُستورد شيء. صحّح الفئة في تلك الصفوف ثم أعد الاستيراد.",
+  "serverErrors.VAT_IMPORT_UNREADABLE_AMOUNT": "بعض الصفوف في الملف لها مبلغ تعذّرت قراءته، لذلك لم يُستورد شيء. صحّح المبلغ في تلك الصفوف ثم أعد الاستيراد."
 }

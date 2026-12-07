@@ -15,7 +15,7 @@ import { assertFirmLinkAllowsWrite, isFirmClient } from "../services/firm/scope"
 import { authMiddleware } from "../middleware/auth";
 import { firmContextOf, requireFirmAdmin } from "../middleware/rbac";
 import { canPrepareFirmWorkpaper, canReviewFirmWorkpaper } from "../../shared/access";
-import { vatRowHasBlockingIssue, vatRowImportPayload } from "../../shared/vat-workpaper-grid";
+import { vatIssueRows, vatRowImportPayload } from "../../shared/vat-workpaper-grid";
 import { asyncHandler } from "../middleware/errorHandler";
 import {
   deleteObject,
@@ -629,19 +629,31 @@ export function registerFirmVatWorkspaceRoutes(app: Express): void {
       }
 
       // A row with an amount that cannot be read is rejected, never saved as 0.
-      const unreadable = rows.filter(vatRowHasBlockingIssue).length;
-      if (unreadable > 0) {
-        return res.status(400).json({
-          message: `${unreadable} row(s) have an amount that could not be read. Fix the workbook and import again.`,
-        });
+      const unreadableRows = vatIssueRows(rows, "invalid_amount");
+      if (unreadableRows.length > 0) {
+        throw new DomainError(
+          "VAT_IMPORT_UNREADABLE_AMOUNT",
+          400,
+          { rows: unreadableRows },
+          `Amount could not be read on data row(s) ${unreadableRows.join(", ")}. Fix the workbook and import again.`
+        );
+      }
+      // An unknown category is never guessed or defaulted: nothing is created.
+      const unknownCategoryRows = vatIssueRows(rows, "unknown_category");
+      if (unknownCategoryRows.length > 0) {
+        throw new DomainError(
+          "VAT_IMPORT_UNKNOWN_CATEGORY",
+          400,
+          { rows: unknownCategoryRows },
+          `Category not recognised on data row(s) ${unknownCategoryRows.join(", ")}. Fix the workbook and import again.`
+        );
       }
 
-      // Unknown categories stay drafts (parsed status), with a placeholder category to review.
       const created = await addVatWorkpaperRowsBulk(
         parsedParams.data.id,
         req.user!.id,
         rows.map((row) => ({
-          ...vatRowImportPayload(row, "standard_expense"),
+          ...vatRowImportPayload(row),
           auditReason: "Imported from Excel file",
         }))
       );

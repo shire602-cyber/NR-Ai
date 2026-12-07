@@ -1300,5 +1300,7 @@
   "serverErrors.TIME_ENTRY_NOT_BILLABLE": "This time entry is not billable, so it cannot be written off.",
   "serverErrors.INVALID_HOURLY_RATE": "The hourly rate must be at least AED 0.01.",
   "serverErrors.ACCOUNT_CHANGED": "Your account changed while your password was being updated. Sign in again.",
-  "serverErrors.APPROVER_ROLE_REQUIRED": "Only a user with the approver role can post this entry."
+  "serverErrors.APPROVER_ROLE_REQUIRED": "Only a user with the approver role can post this entry.",
+  "serverErrors.VAT_IMPORT_UNKNOWN_CATEGORY": "Some rows in the workbook have a category that is not recognised, so nothing was imported. Correct the category on those rows and import again.",
+  "serverErrors.VAT_IMPORT_UNREADABLE_AMOUNT": "Some rows in the workbook have an amount that could not be read, so nothing was imported. Correct the amount on those rows and import again."
 }

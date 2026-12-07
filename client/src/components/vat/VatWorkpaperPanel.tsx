@@ -54,9 +54,12 @@ import { resolveSelectedId } from "@/lib/selection";
 import {
   defaultVatAmount,
   evaluateAmountExpression,
+  evaluateAmountStrict,
   parseVatPasteRows,
   vatEmirates,
+  vatIssueRows,
   vatRowHasBlockingIssue,
+  vatRowImportPayload,
   vatRowCategories,
   vatRowCategoryLabel,
   type VatRowCategory,
@@ -165,11 +168,6 @@ function normalizeEmirateValue(value: string | null | undefined) {
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
   return vatEmirates.some((emirate) => emirate.value === normalized) ? normalized : "dubai";
-}
-
-function hasPasteCategoryColumn(text: string) {
-  const firstLine = text.split(/\r?\n/).find((line) => line.trim()) ?? "";
-  return /\b(category|vat category|source category|type)\b/i.test(firstLine);
 }
 
 export default function VatWorkpaperPanel({
@@ -304,12 +302,14 @@ export default function VatWorkpaperPanel({
   });
 
   const addRowMutation = useMutation({
-    mutationFn: () =>
-      apiRequest(
+    mutationFn: () => {
+      if (manualAmountsInvalid) throw new Error(translateNow("components.vwAmountInvalid"));
+      return apiRequest(
         "POST",
         `/api/companies/${companyId}/vat-workpapers/${selectedWorkpaperId}/rows`,
         rowPayload()
-      ),
+      );
+    },
     onSuccess: () => {
       invalidateWorkpapers();
       resetRowForm();
@@ -372,21 +372,18 @@ export default function VatWorkpaperPanel({
 
   const pastePreviewRows = useMemo(() => {
     if (!pastedRows.trim()) return [];
-    const hasCategory = hasPasteCategoryColumn(pastedRows);
-    return parseVatPasteRows(pastedRows, rowForm.emirate).map((row) => {
-      const rowCategory = (hasCategory ? row.rowCategory : null) ?? rowForm.rowCategory;
-      // Without a category column the form category applies, so the missing category is not an issue.
-      const issues = hasCategory ? row.issues : row.issues.filter((i) => i.field !== "category");
-      const status = issues.length > 0 ? ("draft" as const) : ("approved" as const);
+    // The form's category applies only when the paste has no category column.
+    return parseVatPasteRows(pastedRows, rowForm.emirate, {
+      fallbackCategory: rowForm.rowCategory,
+    }).map((row) => {
       const taxableAmount = toMoney(row.taxableAmount);
       const vatAmount = row.vatAmount
         ? toMoney(row.vatAmount)
-        : defaultVatFor(rowCategory, taxableAmount);
+        : row.rowCategory
+          ? defaultVatFor(row.rowCategory, taxableAmount)
+          : 0;
       return {
         ...row,
-        issues,
-        status,
-        rowCategory,
         emirate: normalizeEmirateValue(row.emirate || rowForm.emirate),
         taxableAmount,
         vatAmount,
@@ -395,27 +392,37 @@ export default function VatWorkpaperPanel({
     });
   }, [pastedRows, rowForm.emirate, rowForm.rowCategory]);
 
-  const pastePreviewBadRows = pastePreviewRows.filter(vatRowHasBlockingIssue).length;
-  const pastePreviewDraftRows = pastePreviewRows.filter(
-    (row) => !vatRowHasBlockingIssue(row) && row.status === "draft"
-  ).length;
+  const pasteBadAmountRows = vatIssueRows(pastePreviewRows, "invalid_amount");
+  const pasteUnknownCategoryRows = vatIssueRows(pastePreviewRows, "unknown_category");
+  const pasteBlocked = pastePreviewRows.some(vatRowHasBlockingIssue);
 
   const importRowsMutation = useMutation({
     mutationFn: () => {
       if (!selectedWorkpaperId) throw new Error(translateNow("components.vwSelectFirst"));
       if (pastePreviewRows.length === 0) throw new Error(translateNow("components.vwPasteFirst"));
-      if (pastePreviewBadRows > 0) {
+      if (pasteBlocked) {
         throw new Error(
-          formatMessage(translateNow("components.vwPasteBadAmounts"), {
-            count: pastePreviewBadRows,
-          })
+          [
+            pasteBadAmountRows.length > 0
+              ? formatMessage(translateNow("components.vwPasteBadAmounts"), {
+                  rows: pasteBadAmountRows.join(", "),
+                })
+              : "",
+            pasteUnknownCategoryRows.length > 0
+              ? formatMessage(translateNow("components.vwPasteUnknownCategory"), {
+                  rows: pasteUnknownCategoryRows.join(", "),
+                })
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
         );
       }
       // The bulk body is strict: send only the row fields, not the parse issues.
       return apiRequest(
         "POST",
         `/api/companies/${companyId}/vat-workpapers/${selectedWorkpaperId}/rows/bulk`,
-        { rows: pastePreviewRows.map(({ issues: _issues, ...row }) => row) }
+        { rows: pastePreviewRows.map(vatRowImportPayload) }
       );
     },
     onSuccess: (result: { created: number }) => {
@@ -543,7 +550,18 @@ export default function VatWorkpaperPanel({
   const outputAmount = Number(totals.box8TotalAmount ?? 0);
   const inputAmount = Number(totals.box11TotalAmount ?? 0);
 
+  // An amount that cannot be read is an error, never 0: derived VAT and gross are left alone.
+  const amountIsBad = (value: string) => evaluateAmountStrict(value).error;
+  const badTaxable = amountIsBad(rowForm.taxableAmount);
+  const badVat = amountIsBad(rowForm.vatAmount);
+  const badGross = amountIsBad(rowForm.grossAmount);
+  const manualAmountsInvalid = badTaxable || badVat || badGross;
+
   const updateRowAmount = (value: string) => {
+    if (amountIsBad(value)) {
+      setRowForm((form) => ({ ...form, taxableAmount: value }));
+      return;
+    }
     const taxableAmount = toMoney(value);
     const vatAmount = defaultVatFor(rowForm.rowCategory, taxableAmount);
     setRowForm((form) => ({
@@ -555,6 +573,10 @@ export default function VatWorkpaperPanel({
   };
 
   const updateRowVatAmount = (value: string) => {
+    if (amountIsBad(value) || badTaxable) {
+      setRowForm((form) => ({ ...form, vatAmount: value }));
+      return;
+    }
     const taxableAmount = toMoney(rowForm.taxableAmount);
     const vatAmount = toMoney(value);
     setRowForm((form) => ({
@@ -565,6 +587,10 @@ export default function VatWorkpaperPanel({
   };
 
   const updateRowCategory = (rowCategory: VatRowCategory) => {
+    if (badTaxable) {
+      setRowForm((form) => ({ ...form, rowCategory }));
+      return;
+    }
     const taxableAmount = toMoney(rowForm.taxableAmount);
     const vatAmount = defaultVatFor(rowCategory, taxableAmount);
     setRowForm((form) => ({
@@ -899,7 +925,8 @@ export default function VatWorkpaperPanel({
                   </TableCell>
                   <TableCell>
                     <Input
-                      className="h-8 min-w-28 text-end"
+                      className={`h-8 min-w-28 text-end ${badTaxable ? "border-destructive" : ""}`}
+                      aria-invalid={badTaxable}
                       inputMode="decimal"
                       placeholder="0.00"
                       value={rowForm.taxableAmount}
@@ -909,7 +936,8 @@ export default function VatWorkpaperPanel({
                   </TableCell>
                   <TableCell>
                     <Input
-                      className="h-8 min-w-28 text-end"
+                      className={`h-8 min-w-28 text-end ${badVat ? "border-destructive" : ""}`}
+                      aria-invalid={badVat}
                       inputMode="decimal"
                       placeholder="0.00"
                       value={rowForm.vatAmount}
@@ -919,7 +947,8 @@ export default function VatWorkpaperPanel({
                   </TableCell>
                   <TableCell>
                     <Input
-                      className="h-8 min-w-28 text-end"
+                      className={`h-8 min-w-28 text-end ${badGross ? "border-destructive" : ""}`}
+                      aria-invalid={badGross}
                       inputMode="decimal"
                       placeholder="0.00"
                       value={rowForm.grossAmount}
@@ -935,11 +964,22 @@ export default function VatWorkpaperPanel({
                     <Button
                       size="sm"
                       onClick={() => addRowMutation.mutate()}
-                      disabled={!selectedWorkpaperId || addRowMutation.isPending}
+                      disabled={
+                        !selectedWorkpaperId || manualAmountsInvalid || addRowMutation.isPending
+                      }
                       data-testid="button-add-vat-workpaper-row"
                     >
                       <T k="components.vwAdd" />
                     </Button>
+                    {manualAmountsInvalid && (
+                      <p
+                        role="alert"
+                        className="mt-1 text-xs text-destructive"
+                        data-testid="vat-row-amount-error"
+                      >
+                        {translateNow("components.vwAmountInvalid")}
+                      </p>
+                    )}
                   </TableCell>
                 </TableRow>
                 {detailQuery.isLoading ? (
@@ -1071,17 +1111,17 @@ export default function VatWorkpaperPanel({
               </p>
               <p className="text-lg font-semibold">{pastePreviewRows.length}</p>
             </div>
-            {pastePreviewBadRows > 0 && (
+            {pasteBadAmountRows.length > 0 && (
               <p role="alert" className="text-xs text-destructive">
                 {formatMessage(translateNow("components.vwPasteBadAmounts"), {
-                  count: pastePreviewBadRows,
+                  rows: pasteBadAmountRows.join(", "),
                 })}
               </p>
             )}
-            {pastePreviewDraftRows > 0 && (
-              <p className="text-xs text-amber-600">
+            {pasteUnknownCategoryRows.length > 0 && (
+              <p role="alert" className="text-xs text-destructive">
                 {formatMessage(translateNow("components.vwPasteUnknownCategory"), {
-                  count: pastePreviewDraftRows,
+                  rows: pasteUnknownCategoryRows.join(", "),
                 })}
               </p>
             )}
@@ -1091,7 +1131,7 @@ export default function VatWorkpaperPanel({
               disabled={
                 !selectedWorkpaperId ||
                 pastePreviewRows.length === 0 ||
-                pastePreviewBadRows > 0 ||
+                pasteBlocked ||
                 importRowsMutation.isPending
               }
               data-testid="button-import-vat-workpaper-paste"

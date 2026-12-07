@@ -57,6 +57,7 @@ import {
   evaluateAmountExpression,
   evaluateAmountStrict,
   parseVatPasteRows,
+  vatIssueRows,
   vatRowHasBlockingIssue,
   vatRowImportPayload,
   vat201CopyGroups,
@@ -563,54 +564,57 @@ export function VatWorkspaceDialog({
       }),
   });
 
+  // The form's category applies only when the paste has no category column.
   const pastePreviewRows = useMemo(
-    () => parseVatPasteRows(pastedVatRows, rowForm.emirate),
-    [pastedVatRows, rowForm.emirate]
+    () =>
+      parseVatPasteRows(pastedVatRows, rowForm.emirate, {
+        fallbackCategory: rowForm.rowCategory,
+      }),
+    [pastedVatRows, rowForm.emirate, rowForm.rowCategory]
   );
 
-  const pastePreviewBadRows = pastePreviewRows.filter(vatRowHasBlockingIssue).length;
-  const pastePreviewDraftRows = pastePreviewRows.filter(
-    (row) => !vatRowHasBlockingIssue(row) && row.status === "draft"
-  ).length;
+  const pasteBadAmountRows = vatIssueRows(pastePreviewRows, "invalid_amount");
+  const pasteUnknownCategoryRows = vatIssueRows(pastePreviewRows, "unknown_category");
+  const pasteBlocked = pastePreviewRows.some(vatRowHasBlockingIssue);
 
   const importRowsMutation = useMutation({
     mutationFn: async () => {
       if (!selectedWorkpaperId) throw new Error(translateNow("components.vwSelectFirst"));
-      const rowsToImport = parseVatPasteRows(pastedVatRows, rowForm.emirate);
+      const rowsToImport = pastePreviewRows;
       if (rowsToImport.length === 0) throw new Error(translateNow("components.vwPasteFirst"));
-      const badRows = rowsToImport.filter(vatRowHasBlockingIssue).length;
-      if (badRows > 0) {
+      if (pasteBlocked) {
         throw new Error(
-          formatMessage(translateNow("components.vwPasteBadAmounts"), { count: badRows })
+          [
+            pasteBadAmountRows.length > 0
+              ? formatMessage(translateNow("components.vwPasteBadAmounts"), {
+                  rows: pasteBadAmountRows.join(", "),
+                })
+              : "",
+            pasteUnknownCategoryRows.length > 0
+              ? formatMessage(translateNow("components.vwPasteUnknownCategory"), {
+                  rows: pasteUnknownCategoryRows.join(", "),
+                })
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
         );
       }
       for (const row of rowsToImport) {
         await apiRequest(
           "POST",
           `/api/firm/vat-workpapers/${selectedWorkpaperId}/rows`,
-          vatRowImportPayload(row, rowForm.rowCategory)
+          vatRowImportPayload(row)
         );
       }
-      return {
-        approved: rowsToImport.filter((row) => row.status === "approved").length,
-        drafts: rowsToImport.filter((row) => row.status === "draft").length,
-      };
+      return rowsToImport.length;
     },
-    onSuccess: ({ approved, drafts }: { approved: number; drafts: number }) => {
+    onSuccess: (count: number) => {
       invalidateWorkspace();
       setPastedVatRows("");
       toast({
         title: translateNow("toasts.vatRowsImported2"),
-        description: [
-          approved > 0
-            ? formatMessage(translateNow("toasts.rowsAddedAsApproved"), { count: approved })
-            : "",
-          drafts > 0
-            ? formatMessage(translateNow("components.vwPasteUnknownCategory"), { count: drafts })
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" "),
+        description: formatMessage(translateNow("toasts.rowsAddedAsApproved"), { count }),
       });
     },
     onError: (e: any) =>
@@ -1665,17 +1669,17 @@ export function VatWorkspaceDialog({
                           className="min-h-36 tabular-nums text-xs"
                           data-testid="textarea-vat-paste-rows"
                         />
-                        {pastePreviewBadRows > 0 && (
+                        {pasteBadAmountRows.length > 0 && (
                           <p role="alert" className="text-xs text-destructive">
                             {formatMessage(translateNow("components.vwPasteBadAmounts"), {
-                              count: pastePreviewBadRows,
+                              rows: pasteBadAmountRows.join(", "),
                             })}
                           </p>
                         )}
-                        {pastePreviewDraftRows > 0 && (
-                          <p className="text-xs text-amber-600">
+                        {pasteUnknownCategoryRows.length > 0 && (
+                          <p role="alert" className="text-xs text-destructive">
                             {formatMessage(translateNow("components.vwPasteUnknownCategory"), {
-                              count: pastePreviewDraftRows,
+                              rows: pasteUnknownCategoryRows.join(", "),
                             })}
                           </p>
                         )}
@@ -1701,7 +1705,7 @@ export function VatWorkspaceDialog({
                             disabled={
                               !selectedWorkpaperId ||
                               pastePreviewRows.length === 0 ||
-                              pastePreviewBadRows > 0 ||
+                              pasteBlocked ||
                               importRowsMutation.isPending
                             }
                           >
