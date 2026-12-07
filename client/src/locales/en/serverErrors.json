@@ -289,7 +289,7 @@
   "serverErrors.EINVOICE_TERMS_VERSION_MISMATCH": "The partner’s terms changed while you were reading. Reload and review the new terms.",
   "serverErrors.EINVOICE_TIN_MISSING": "Enter the company’s 10-digit TIN or 15-digit UAE TRN in company settings first.",
   "serverErrors.EINVOICE_BUYER_ENDPOINT_MISMATCH": "The buyer's Peppol 0235 address must match the first 10 digits of the buyer's VAT TRN.",
-  "serverErrors.EINVOICE_BUYER_IDENTIFIER_REQUIRED": "A UAE buyer without a TRN needs a buyer identifier (trade licence or other legal registration number) to use the predefined address 9900000098.",
+  "serverErrors.EINVOICE_BUYER_IDENTIFIER_REQUIRED": "A UAE buyer without a TRN needs a buyer identifier (trade licence or other legal registration number) to use the predefined address 9900000098, or add the buyer's TRN.",
   "serverErrors.EINVOICE_REVERSE_CHARGE_BUYER_TRN_REQUIRED": "A reverse-charge invoice needs the buyer's TRN. The predefined address 9900000098 is only for a buyer without a TRN.",
   "serverErrors.EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED": "An export needs the buyer's street, city and state or region as the delivery address.",
   "serverErrors.EINVOICE_BUYER_CHANGE_UNAVAILABLE": "You can only change the e-invoice buyer on a paid cash sale before any submission attempt.",
@@ -325,6 +325,7 @@
   "serverErrors.ENTRY_NOT_POSTED": "Only posted entries can be reversed or voided.",
   "serverErrors.ENTRY_NUMBER_CONFLICT": "Another entry just took this number. Try again.",
   "serverErrors.ENTRY_UNBALANCED": "The journal entry is not balanced. Total debits must equal total credits.",
+  "serverErrors.EVENT_IN_PROGRESS": "This payment event is still being processed. The provider will retry shortly.",
   "serverErrors.EVIDENCE_DRAFT_CHANGED": "The draft changed. Refresh the Evidence Center and review the exact request again.",
   "serverErrors.EVIDENCE_ISSUE_NOT_FOUND": "The evidence issue could not be found.",
   "serverErrors.EXCHANGE_RATE_REQUIRED": "Enter the exchange rate for this foreign-currency document.",
@@ -389,6 +390,9 @@
   "serverErrors.VAT_POSTING_AMOUNT_MISMATCH": "This row's VAT does not match the VAT rate on its taxable amount, so it cannot be posted. Correct the row, or enter the invoice or bill directly.",
   "serverErrors.VAT_RATE_MISMATCH": "The VAT amount does not match the VAT rate for this category. Correct the amount, or give a reason for the override.",
   "serverErrors.VAT_PRE_REGISTRATION_EXCLUDED": "Some documents are dated before the VAT registration date and are not on this return. Eligible pre-registration input tax can be claimed with an input correction return adjustment.",
+
+  "serverErrors.VAT_FX_RATE_STALE": "This return was converted to AED at the latest official CBUAE rate before the supply date, because none is published for that date. Check the rate before filing.",
+  "serverErrors.VAT_FX_RATE_UNOFFICIAL": "No official CBUAE rate is available within 7 days of the supply date, so the company's own rate or another non-official stored rate was used. Add the official rate or confirm this one before filing.",
   "serverErrors.INSUFFICIENT_DATA": "Add invoices, vendor bills or scheduled cash items before generating a forecast.",
   "serverErrors.INSUFFICIENT_SCOPE": "This API key does not have permission for this action.",
   "serverErrors.INSUFFICIENT_STOCK": "There is not enough stock on hand. Record a stock receipt first, or reduce the quantity.",
@@ -1086,6 +1090,7 @@
   "serverErrors.issue.currency_must_be_a_3_letter_iso_4217_code": "Use a 3-letter currency code, such as AED.",
   "serverErrors.issue.discounttype_and_discountvalue_must_be_given_together": "Enter both the discount type and the discount value.",
   "serverErrors.issue.each_invoice_can_be_listed_once": "Each invoice can be listed only once.",
+  "serverErrors.issue.each_quote_line_can_be_listed_once": "Each quote line can be listed only once.",
   "serverErrors.issue.emirates_id_birth_year_is_invalid": "The birth year in the Emirates ID is not valid.",
   "serverErrors.issue.emirates_id_check_digit_is_invalid": "The Emirates ID check digit is not valid.",
   "serverErrors.issue.emirates_id_must_be_784_yyyy_nnnnnnn_c": "The Emirates ID must look like 784-YYYY-NNNNNNN-C.",
@@ -1239,6 +1244,7 @@
   "serverErrors.MIGRATION_FILE_NOT_IN_SCOPE": "Remove this file or change the migration scope. The chosen scope does not accept it.",
   "serverErrors.MIGRATION_FILE_TOO_LARGE": "Split the file into smaller files. It has too many rows or characters.",
   "serverErrors.MIGRATION_INVALID_STATE": "Refresh the migration and check its status. This step is not available in the current status.",
+  "serverErrors.BATCH_STATE_CHANGED": "This migration changed while you were working. Reload it and try again.",
   "serverErrors.MIGRATION_BATCH_LOCKED": "Discard the approval or reverse the migration first. It can no longer be edited.",
   "serverErrors.MIGRATION_REQUIRED_FILE_MISSING": "Upload the required files and fix their column mapping. The draft cannot be created without them.",
   "serverErrors.MIGRATION_UNRESOLVED_ROWS": "Resolve or exclude every unresolved row. The migration cannot continue while rows are unresolved.",
@@ -1301,5 +1307,7 @@
   "serverErrors.TIME_ENTRY_NOT_BILLABLE": "This time entry is not billable, so it cannot be written off.",
   "serverErrors.INVALID_HOURLY_RATE": "The hourly rate must be at least AED 0.01.",
   "serverErrors.ACCOUNT_CHANGED": "Your account changed while your password was being updated. Sign in again.",
-  "serverErrors.APPROVER_ROLE_REQUIRED": "Only a user with the approver role can post this entry."
+  "serverErrors.APPROVER_ROLE_REQUIRED": "Only a user with the approver role can post this entry.",
+  "serverErrors.VAT_IMPORT_UNKNOWN_CATEGORY": "Some rows in the workbook have a category that is not recognised, so nothing was imported. Correct the category on those rows and import again.",
+  "serverErrors.VAT_IMPORT_UNREADABLE_AMOUNT": "Some rows in the workbook have an amount that could not be read, so nothing was imported. Correct the amount on those rows and import again."
 }

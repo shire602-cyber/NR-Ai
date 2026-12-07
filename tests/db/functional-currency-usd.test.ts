@@ -173,13 +173,13 @@ describe("R14-19 non-AED functional currency", () => {
     expect(byCur.body.currencies[0]).toMatchObject({ currency: "USD", isBase: true });
     expect(byCur.body.isBalanced).toBe(true);
 
-    // VAT is filed in AED: a USD amount converts at the document-date rate (1 USD = 4 AED here).
+    // VAT is filed in AED at the official rate (T-634): the company 1 USD = 4 AED rate is ignored and the AED/USD peg (3.6725) applies.
     const { resolve } = await import("../../server/platform/service-registry");
     const toVat = resolve<FxToVatFilingCurrency>("fx.toVatFilingCurrency");
     expect(await toVat(u.company.id, 5_500, daysAgo(1))).toMatchObject({
       filingCurrency: "AED",
       baseCurrency: "USD",
-      fils: 22_000,
+      fils: 20_199,
     });
   });
 });

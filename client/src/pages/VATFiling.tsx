@@ -50,7 +50,7 @@ import { VatLoadFailed, VatRefreshNotice, VatWaiting } from "@/components/vat/Va
 import VatReturnControls from "@/components/vat/VatReturnControls";
 import VatFilingActions from "@/components/vat/VatFilingActions";
 import { summariseVatReturns, vatChecklist, vatFilingStage } from "@/lib/vat-filing-stage";
-import { effectiveNetVatDeclared, selectEffectiveVatReturns } from "@shared/vat-effective-returns";
+import { effectiveNetVatDeclared, vatReturnTableRows } from "@shared/vat-effective-returns";
 import { AskNajmaButton } from "@/components/firm/AskNajmaButton";
 import VatWorkpaperPanel from "@/components/vat/VatWorkpaperPanel";
 import { VatPeriodPreview } from "@/components/vat/VatPeriodPreview";
@@ -403,10 +403,8 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
   // F02: card total and drilldown list use the same effective-version selector so they always agree.
   // effectiveNetVatDeclared(vatReturns) counts each company/period once at its effective version.
   const effectiveVatTotal = useMemo(() => effectiveNetVatDeclared(vatReturns ?? []), [vatReturns]);
-  const effectiveVatReturns = useMemo(
-    () => selectEffectiveVatReturns(vatReturns ?? []),
-    [vatReturns]
-  );
+  // The history table lists every version (drafts and superseded rows too); totals stay effective-only.
+  const vatReturnRows = useMemo(() => vatReturnTableRows(vatReturns ?? []), [vatReturns]);
 
   // The company's own VAT tax period (stagger and filing frequency), not the calendar quarter.
   const currentQuarter = useMemo(
@@ -464,6 +462,14 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
       status: active?.status ?? "none",
     };
   }, [vatReturns, currentQuarter]);
+
+  // Rows that are not the effective version of their period (drafts, ready, superseded) are listed
+  // but excluded from the summary totals; this label says so.
+  const notCountedBadge = (
+    <Badge variant="outline" data-testid="vat-return-not-counted">
+      {t["compliance.vatReturnNotCounted"]}
+    </Badge>
+  );
 
   // E2 (J3-r2): the badge follows the filing stage (ready, filed, paid / refund received).
   const getStatusBadge = (
@@ -1561,7 +1567,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
               ) : (
                 <>
                   <div className="grid gap-3 md:hidden" data-testid="mobile-vat-return-list">
-                    {effectiveVatReturns.map((vatReturn) => (
+                    {vatReturnRows.map(({ vatReturn, isEffective }) => (
                       <Card key={vatReturn.id}>
                         <CardContent className="p-4 space-y-3">
                           <div className="flex items-start justify-between gap-3">
@@ -1585,7 +1591,10 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                                 })}
                               </p>
                             </div>
-                            {getStatusBadge(vatReturn)}
+                            <div className="flex flex-col items-end gap-1">
+                              {getStatusBadge(vatReturn)}
+                              {!isEffective && notCountedBadge}
+                            </div>
                           </div>
                           <div className="grid grid-cols-3 gap-3 text-sm">
                             <div>
@@ -1687,7 +1696,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {effectiveVatReturns.map((vatReturn) => (
+                        {vatReturnRows.map(({ vatReturn, isEffective }) => (
                           <TableRow key={vatReturn.id} data-testid={`row-return-${vatReturn.id}`}>
                             <TableCell className="font-medium">
                               {format(parseCalendarDate(vatReturn.periodStart), "MMM yyyy", dfOpts)}{" "}
@@ -1716,7 +1725,12 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
                               <Money amount={Math.abs(vatReturn.box14PayableTax || 0)} />
                               {(vatReturn.box14PayableTax || 0) >= 0 ? "" : ")"}
                             </TableCell>
-                            <TableCell>{getStatusBadge(vatReturn)}</TableCell>
+                            <TableCell>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {getStatusBadge(vatReturn)}
+                                {!isEffective && notCountedBadge}
+                              </div>
+                            </TableCell>
                             <TableCell data-numeric>
                               <div className="flex items-center justify-end gap-2">
                                 <Button
