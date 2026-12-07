@@ -93,6 +93,8 @@ import {
 import { apiUrl } from "@/lib/api";
 import { failedDownloadMessage } from "@/lib/validation-messages";
 import { CtYearEndPanel } from "./corporateTax/CtYearEndPanel";
+import { CtAdjustmentsEditor } from "./corporateTax/CtAdjustmentsEditor";
+import { CtSbrElection } from "./corporateTax/CtSbrElection";
 
 const ctTr = (locale: string, en: string, ar: string) => (locale === "ar" ? ar : en);
 
@@ -159,7 +161,14 @@ interface CalculationResult {
   taxRate: number;
   taxPayable: number;
   totalAddBacks?: number;
-  smallBusinessRelief?: { eligible: boolean; elected: boolean; applied: boolean };
+  smallBusinessRelief?: {
+    eligible: boolean;
+    elected: boolean;
+    applied: boolean;
+    note?: string;
+    taxPayableWithRelief?: number;
+    taxPayableWithoutRelief?: number;
+  };
   journalEntriesProcessed: number;
 }
 
@@ -366,6 +375,8 @@ export default function CorporateTax() {
     const id = setTimeout(() => setSettledDeductions(clampDeduction(deductions)), 500);
     return () => clearTimeout(id);
   }, [deductions]);
+  // T-566: the Small Business Relief election the preview asks the server to apply.
+  const [sbrElected, setSbrElected] = useState(false);
   const {
     calculation,
     calculate,
@@ -376,10 +387,11 @@ export default function CorporateTax() {
     periodStart,
     periodEnd,
     deductions: settledDeductions,
+    sbrElected,
     request: (requested, signal) =>
       apiRequest(
         "GET",
-        `/api/companies/${requested.companyId}/corporate-tax/calculate?periodStart=${requested.periodStart}&periodEnd=${requested.periodEnd}&deductions=${requested.deductions ?? 0}`,
+        `/api/companies/${requested.companyId}/corporate-tax/calculate?periodStart=${requested.periodStart}&periodEnd=${requested.periodEnd}&deductions=${requested.deductions ?? 0}${requested.sbrElected ? "&sbrElected=true" : ""}`,
         undefined,
         undefined,
         { signal }
@@ -480,6 +492,17 @@ export default function CorporateTax() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settledDeductions]);
+  // T-566: toggling the election asks the server for the figures with and without relief.
+  const lastSbr = useRef(sbrElected);
+  useEffect(() => {
+    if (lastSbr.current === sbrElected) return;
+    lastSbr.current = sbrElected;
+    if (hadCalculation.current && companyId && !hasManualWorkpaper) {
+      silentRefetch.current = true;
+      calculate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sbrElected]);
 
   const adjustedCalculation = deriveScreenFigures({
     calculation: shownCalculation,
@@ -1200,14 +1223,14 @@ export default function CorporateTax() {
                       <Money amount={adjustedCalculation.taxPayable} currency={"AED"} />
                     </span>
                   </div>
-                  {adjustedCalculation.smallBusinessRelief?.applied ? (
-                    <p className="text-xs" data-testid="text-ct-sbr-state">
-                      <T k="corporateTax.sbrApplied" />
-                    </p>
-                  ) : adjustedCalculation.smallBusinessRelief?.eligible ? (
-                    <p className="text-xs" data-testid="text-ct-sbr-state">
-                      <T k="corporateTax.sbrEligibleNotElected" />
-                    </p>
+                  {!hasManualWorkpaper && shownCalculation?.smallBusinessRelief ? (
+                    <CtSbrElection
+                      idPrefix="ct-preview"
+                      elected={sbrElected}
+                      onChange={setSbrElected}
+                      disabled={isCalculating}
+                      state={shownCalculation.smallBusinessRelief}
+                    />
                   ) : null}
                   <p className="text-xs text-muted-foreground">
                     <T k="corporateTax.figureEstimateHint" />
@@ -1598,7 +1621,7 @@ export default function CorporateTax() {
 
       {/* View Detail Dialog */}
       <Dialog open={viewDialogOpen} onOpenChange={setViewDialogOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
               <T k="pageLabels.corporateTaxReturnDetails" />
@@ -1730,6 +1753,17 @@ export default function CorporateTax() {
                   </div>
                 </div>
               ) : null}
+
+              <CtAdjustmentsEditor
+                key={viewReturn.id}
+                taxReturn={viewReturn}
+                onUpdated={(saved) => {
+                  setViewReturn((current) =>
+                    current ? ({ ...current, ...saved } as CorporateTaxReturn) : current
+                  );
+                  refreshReturns();
+                }}
+              />
             </div>
           )}
           <DialogFooter>

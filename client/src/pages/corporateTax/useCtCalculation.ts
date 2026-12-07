@@ -7,6 +7,8 @@ interface Selection {
   periodEnd: string;
   /** Typed deduction the server applies in the preview (T-565). */
   deductions?: number;
+  /** Small Business Relief election the server applies in the preview (T-566). */
+  sbrElected?: boolean;
 }
 
 interface Attempt {
@@ -15,7 +17,7 @@ interface Attempt {
 }
 
 const selectionKey = (s: Selection) =>
-  JSON.stringify([s.companyId, s.periodStart, s.periodEnd, s.deductions ?? 0]);
+  JSON.stringify([s.companyId, s.periodStart, s.periodEnd, s.deductions ?? 0, s.sbrElected === true]);
 
 /**
  * The ledger calculation for the selected company and period. A result exists only after a
