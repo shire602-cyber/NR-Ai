@@ -76,6 +76,22 @@ const STATUS_MAP: Record<string, EInvoiceStatus> = {
   withdrawn: "cancelled",
 };
 
+/** Only these HTTP statuses mean the provider refused the document itself. */
+export function isBusinessRejection(httpStatus: number): boolean {
+  return httpStatus === 400 || httpStatus === 409 || httpStatus === 422;
+}
+
+/** Error code naming the cause of a non-business HTTP failure. */
+export function httpErrorCode(httpStatus: number): string {
+  if (httpStatus === 401 || httpStatus === 403) return "PROVIDER_AUTH";
+  // 408/429 and 5xx are the provider being slow or down: the request may have landed.
+  if (httpStatus === 408 || httpStatus === 429 || httpStatus >= 500) return "TRANSPORT_ERROR";
+  // Any other refused request (402, 404, 405, 406, 410, 413, 415, ...) was not processed. It must
+  // not use the ambiguous TRANSPORT_ERROR code, or resends are blocked as ALREADY_SUBMITTED.
+  if (httpStatus >= 400 && httpStatus < 500) return "PROVIDER_ENDPOINT";
+  return "TRANSPORT_ERROR";
+}
+
 export function mapProviderStatus(
   raw: unknown,
   extra: Record<string, string> = {}
@@ -375,6 +391,7 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
       return {
         providerMessageId: "",
         status: "failed",
+        errorCode: "TRANSPORT_ERROR",
         detail: `Transport error contacting the service provider: ${msg}`,
       };
     }
@@ -387,11 +404,10 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
       const res = this.result(r.json, "", "failed");
       return {
         ...res,
-        // 4xx (other than 408/429) is a business rejection; 5xx/408/429 is retryable.
-        status:
-          r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429
-            ? "rejected"
-            : "failed",
+        // Only 400/409/422 mean "the document was refused". Auth, endpoint and server
+        // problems say nothing about the invoice and stay retryable (T-645).
+        status: isBusinessRejection(r.status) ? "rejected" : "failed",
+        errorCode: isBusinessRejection(r.status) ? null : httpErrorCode(r.status),
         detail: res.detail ?? `HTTP ${r.status}`,
         raw: r.json ?? r.text,
       };
@@ -418,13 +434,17 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
       return {
         providerMessageId,
         status: "failed",
+        errorCode: "TRANSPORT_ERROR",
         detail: `Transport error polling the service provider: ${(err as Error)?.message ?? "unknown"}`,
       };
     }
     if (!r.ok) {
+      // A failed poll says nothing about the document: always a transient code, so the
+      // poller keeps the prior status (T-645).
       return {
         providerMessageId,
         status: "failed",
+        errorCode: httpErrorCode(r.status),
         detail: str(pick(r.json, this.mapping.response.message)) ?? `HTTP ${r.status}`,
         raw: r.json ?? r.text,
       };
