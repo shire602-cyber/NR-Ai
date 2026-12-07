@@ -23,6 +23,7 @@ import {
   vatReturns,
 } from "../../../shared/schema";
 import { firmReceivablesAed } from "../../services/firm/receivables.service";
+import { companyIdsManagedByOtherFirm } from "../../services/firm/nr-vat-group-scope";
 import { db } from "../../db";
 import { aed, ledgerBalanceCheckByCompany } from "../../reporting";
 import { getAccessibleCompanyIds } from "../../middleware/rbac";
@@ -104,6 +105,7 @@ export async function buildBookkeeperDashboard(userId: string, firmRole: string,
   const clientIds = clientList.map((client) => client.id);
   if (clientIds.length === 0) return emptyBookkeeperDashboard();
   const servicePlans = await loadActiveServicePlans(clientIds);
+  const otherFirmClientIds = await companyIdsManagedByOtherFirm(clientIds);
 
   const now = new Date();
 
@@ -267,7 +269,8 @@ export async function buildBookkeeperDashboard(userId: string, firmRole: string,
     const vatPeriodStartMonth = resolveNrClientVatPeriodStartMonth(
       company.name,
       company.vatPeriodStartMonth,
-      "client"
+      "client",
+      otherFirmClientIds.has(company.id)
     );
     const vatCohort = vatCohortFromPeriodStart(vatPeriodStartMonth, company.vatFilingFrequency);
     const plannedVat = currentVatPeriodForCompany(

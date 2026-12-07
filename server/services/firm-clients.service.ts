@@ -338,9 +338,11 @@ export function vatPeriodStartMonthForNrClientName(
 export function resolveNrClientVatPeriodStartMonth(
   name: string | null | undefined,
   configuredPeriodStartMonth: number | string | null | undefined,
-  companyType?: string | null
+  companyType?: string | null,
+  managedByOtherFirm = false
 ): number {
-  const isFirmClient = companyType == null || companyType === "client";
+  // The name table is NR's own clients; a client another firm manages never inherits it (T-664).
+  const isFirmClient = !managedByOtherFirm && (companyType == null || companyType === "client");
   return (
     (isFirmClient ? vatPeriodStartMonthForNrClientName(name) : undefined) ??
     normaliseMonth(configuredPeriodStartMonth)
@@ -349,7 +351,8 @@ export function resolveNrClientVatPeriodStartMonth(
 
 export function withNrClientVatGroup<
   T extends { name: string; companyType?: string | null; vatPeriodStartMonth?: number | null },
->(company: T): T & { nrVatGroup?: NrClientVatGroup } {
+>(company: T, managedByOtherFirm = false): T & { nrVatGroup?: NrClientVatGroup } {
+  if (managedByOtherFirm) return company;
   if (company.companyType != null && company.companyType !== "client") return company;
   const group = nrClientVatGroupForName(company.name);
   if (!group) return company;

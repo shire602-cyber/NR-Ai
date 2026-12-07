@@ -26,6 +26,7 @@ import {
   type FirmClientTransaction,
 } from "../../services/firm/clients.service";
 import type { FirmContext } from "../../services/firm/scope";
+import { companyIdsManagedByOtherFirm } from "../../services/firm/nr-vat-group-scope";
 import { requireFirmCompanyMfa } from "../../services/security/policy";
 import { firmContextOf, getAccessibleCompanyIds } from "../../middleware/rbac";
 import { parseSpreadsheet } from "../../services/spreadsheet.service";
@@ -126,7 +127,10 @@ export const handleGetFirmClients = async (req: Request, res: Response) => {
   }
 
   const q = queryString(req.query.q).trim();
-  let rows = (clientCompanies as unknown as ClientRow[]).map((c) => withNrClientVatGroup(c));
+  const otherFirmClientIds = await companyIdsManagedByOtherFirm(clientCompanies.map((c) => c.id));
+  let rows = (clientCompanies as unknown as ClientRow[]).map((c) =>
+    withNrClientVatGroup(c, otherFirmClientIds.has(c.id as string))
+  );
   if (q) {
     rows = rows.filter((c) =>
       matchesSearchText(
@@ -243,7 +247,10 @@ export const handleGetFirmClientsSummary = async (req: Request, res: Response) =
     ]);
   const servicePlan = servicePlanMap.get(companyId) ?? servicePlanFromEngagement(undefined);
 
-  const organisedCompany = withNrClientVatGroup(company);
+  const organisedCompany = withNrClientVatGroup(
+    company,
+    (await companyIdsManagedByOtherFirm([company.id])).has(company.id)
+  );
 
   res.json({
     company: {
