@@ -473,7 +473,10 @@ export async function getDashboardStats(companyId: string, input: DashboardStats
     // carried forward, SBR cap, QFZP profile). T-377: AED only. A failure nulls the CT tile, not
     // the dashboard (as VAT).
     isCtFunctionalCurrencyAed(baseCurrencyOf(company))
-      ? ctLedgerPreview(companyId, ytdFrom, today).catch((err: unknown) => {
+      ? ctLedgerPreview(companyId, ytdFrom, today, 0, {
+          q,
+          baseCurrency: baseCurrencyOf(company),
+        }).catch((err: unknown) => {
           log.warn(
             {
               companyId,

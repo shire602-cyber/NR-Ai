@@ -10,7 +10,7 @@ import {
   type CtBridgeAdjustment,
   type CtComputationResult,
 } from "../../../shared/ct-workpaper";
-import { profitAndLoss } from "../../reporting";
+import { profitAndLoss, type Queryable } from "../../reporting";
 import { computeCtWithPriorFacts, ledgerAdjustmentsFromBooks } from "./engine";
 import { getCtProfile, getPriorCtFacts, readCtBooks } from "./repository";
 
@@ -28,11 +28,17 @@ export async function ctLedgerPreview(
   companyId: string,
   from: string,
   to: string,
-  deductions = 0
+  deductions = 0,
+  /**
+   * A caller that already loads the same ledger reads (the dashboard) passes its request-scoped
+   * cache and the base currency it holds, so the preview repeats none of them. The figures are
+   * the same either way.
+   */
+  opts: { q?: Queryable; baseCurrency?: string } = {}
 ): Promise<CtLedgerPreview> {
   const [pl, books, prior, profile] = await Promise.all([
-    profitAndLoss({ companyId, from, to }),
-    readCtBooks(companyId, from, to),
+    profitAndLoss({ companyId, from, to }, opts.q),
+    readCtBooks(companyId, from, to, opts),
     getPriorCtFacts(companyId, from),
     getCtProfile(companyId),
   ]);
