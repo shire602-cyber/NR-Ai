@@ -26,11 +26,7 @@ import type { Queryable } from "../connectors/pq";
 import { PlatformUnreachableError } from "./http";
 import { PlatformAuthError, PlatformError, type AdapterContext, type SyncCounts } from "./types";
 import { normaliseShopDomain, syncShopify, verifyShopify } from "./shopify";
-import {
-  CURSOR_KEY as STRIPE_CURSOR_KEY,
-  syncStripePayouts,
-  verifyStripeKey,
-} from "./stripe-payouts";
+import { syncStripePayouts, verifyStripeKey, withoutStripeCursors } from "./stripe-payouts";
 
 export { setEcommerceHttpClient } from "./http";
 
@@ -62,19 +58,6 @@ function mapPlatformError(err: unknown): never {
     throw new DomainError("PLATFORM_ERROR", 502, undefined, err.message);
   }
   throw err;
-}
-
-/** `settings` JSON with the Stripe resume cursor (and its saved start time) removed. */
-function withoutStripeCursor(raw: string | null): string | null {
-  if (!raw) return raw;
-  try {
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return raw;
-    delete parsed[STRIPE_CURSOR_KEY];
-    return Object.keys(parsed).length ? JSON.stringify(parsed) : null;
-  } catch {
-    return raw;
-  }
 }
 
 /** Verify credentials with the platform, then store an encrypted, connected integration. */
@@ -138,11 +121,20 @@ export async function connectIntegration(
       )
     );
   if (existing) {
+    const keyChanged = decryptSecret(existing.apiKey) !== (input.apiKey ?? null);
     const [row] = await db
       .update(ecommerceIntegrations)
-      // New credentials may be another Stripe account or mode: a saved resume
-      // cursor from the old key would be rejected on every sync.
-      .set({ ...values, settings: withoutStripeCursor(existing.settings) })
+      .set({
+        ...values,
+        // T-747: a different Stripe key may be another account or mode. Its saved
+        // cursors would be rejected, and the old lastSyncAt would make the new
+        // account import only from the old watermark, so start over (importing is
+        // idempotent by balance-transaction id, so a rescan is safe). The same key
+        // re-entered keeps its position.
+        ...(input.platform === "stripe_payouts" && keyChanged
+          ? { settings: withoutStripeCursors(existing.settings), lastSyncAt: null }
+          : {}),
+      })
       .where(eq(ecommerceIntegrations.id, existing.id))
       .returning();
     return row;
@@ -337,11 +329,14 @@ export async function syncIntegration(
   const startedAt = new Date();
   try {
     const ctx = makeContext(integration, actorUserId);
-    const counts =
+    const { syncedThrough, ...counts } =
       integration.platform === "shopify" ? await syncShopify(ctx) : await syncStripePayouts(ctx);
+    // A resumed run that finished an earlier run's head pass is only complete up
+    // to where that head pass began; the next sync re-reads from there.
+    const watermark = syncedThrough && syncedThrough < startedAt ? syncedThrough : startedAt;
     await db
       .update(ecommerceIntegrations)
-      .set({ syncStatus: "success", lastSyncAt: startedAt, syncError: null, updatedAt: new Date() })
+      .set({ syncStatus: "success", lastSyncAt: watermark, syncError: null, updatedAt: new Date() })
       .where(eq(ecommerceIntegrations.id, integration.id));
     return { ...counts, status: "success" };
   } catch (err) {
