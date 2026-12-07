@@ -240,7 +240,7 @@ export function applySecurityMiddleware(app: Express): void {
     "/api/csp-report",
     buildLimiter("csp-report", {
       windowMs: 60_000,
-      max: 60,
+      max: 1200, // a browser posts one report per violation per page; normal browsing must not 429
       message: "Too many reports. Please try again later.",
       keyGenerator: clientIp,
       skipIf: (req) => req.method !== "POST",
