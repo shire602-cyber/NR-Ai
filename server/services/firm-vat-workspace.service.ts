@@ -1065,7 +1065,9 @@ export async function postVatWorkpaperRowToLedger(
         ((row.rowCategory === "reverse_charge_input" || row.rowCategory === "import") &&
           vatFils > 0);
       const expectedVatFils = postsAtStandardRate ? mulRate(netFils, "0.05") : 0;
-      if (vatFils !== expectedVatFils) {
+      // Import VAT is the customs-declared amount (Box 6), carried on the bill as
+      // import_vat_amount, so it is not rate-checked.
+      if (row.rowCategory !== "import" && vatFils !== expectedVatFils) {
         throw new DomainError(
           "VAT_POSTING_AMOUNT_MISMATCH",
           422,
@@ -1073,7 +1075,7 @@ export async function postVatWorkpaperRowToLedger(
           `Row VAT ${(vatFils / 100).toFixed(2)} does not match the ${postsAtStandardRate ? "5%" : "0%"} ` +
             `rate on ${(netFils / 100).toFixed(2)} (${(expectedVatFils / 100).toFixed(2)}). ` +
             "Posting would put a different VAT amount in the ledger than the workpaper shows; " +
-            "correct the row or record the entry as a manual journal."
+            "correct the row, or enter the invoice or bill directly."
         );
       }
 
@@ -1098,6 +1100,7 @@ export async function postVatWorkpaperRowToLedger(
             notes: `Posted from VAT workpaper row ${rowId}`,
             reverse_charge: row.rowCategory === "reverse_charge_input",
             is_import: row.rowCategory === "import",
+            ...(row.rowCategory === "import" ? { import_vat_amount: vatFils } : {}),
             line_items: [
               {
                 description,
