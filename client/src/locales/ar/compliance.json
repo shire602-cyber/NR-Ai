@@ -253,5 +253,6 @@
   "compliance.vatReturnsRefreshFailedTitle": "تعذّر تحديث إقرارات ضريبة القيمة المضافة",
   "compliance.vatReturnsRefreshFailedBody": "تُعرض آخر إقرارات تم تحميلها. أعد المحاولة للحصول على أحدث البيانات.",
   "compliance.vatReturnsUnavailable": "ستظهر إقرارات ضريبة القيمة المضافة هنا بعد تحميلها.",
+  "compliance.vatReturnNotCounted": "غير مشمول في الإجماليات",
   "compliance.deleteTaskConfirm": "هل أنت متأكد من حذف هذه المهمة؟"
 }
