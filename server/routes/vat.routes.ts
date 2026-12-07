@@ -14,6 +14,11 @@ import { assertReportAccess, deprecate } from "../reporting/http";
 import { readRange } from "../reporting";
 import { recordAudit } from "../services/audit.service";
 import {
+  renderVat201Pdf,
+  type Vat201PdfCompany,
+  type Vat201PdfReturn,
+} from "../services/pdf-vat201.service";
+import {
   addVatWorkpaperRow,
   addVatWorkpaperRowsBulk,
   bulkUpdateVatWorkpaperRowStatus,
@@ -750,6 +755,32 @@ export function registerVATRoutes(app: Express) {
         prepareVat201PortalSheet(shaped),
         ...prepareVat201ForExport(shaped, info),
       ]);
+    })
+  );
+
+  // VAT 201 PDF (server-rendered so Arabic shapes correctly). Figures are the stored boxes.
+  app.get(
+    "/api/vat-returns/:id/pdf",
+    authMiddleware,
+    asyncHandler(async (req: Request, res: Response) => {
+      const access = await requireReturnAccess(req, res);
+      if (!access) return;
+      const company = await storage.getCompany(access.existing.companyId);
+      if (!company) throw new DomainError("NOT_FOUND", 404, undefined, "Not found");
+      const pdf = await renderVat201Pdf(
+        access.existing as unknown as Vat201PdfReturn,
+        company as Vat201PdfCompany
+      );
+      const name = vat201ExportFilename(
+        exportShape(access.existing as unknown as Record<string, unknown>),
+        { name: company.name, trnVatNumber: company.trnVatNumber }
+      );
+      res.set({
+        "Content-Type": "application/pdf",
+        "Content-Disposition": `attachment; filename="${name}.pdf"`,
+        "Content-Length": pdf.length.toString(),
+      });
+      res.send(pdf);
     })
   );
 

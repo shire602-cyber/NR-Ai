@@ -46,6 +46,9 @@ import VAT201Form from "@/components/VAT201Form";
 
 import { formatDate as formatDisplayDate, parseCalendarDate } from "@/lib/format-date";
 import { companyAddressLine, vatStaggerLabel } from "@/lib/company-address";
+import { apiUrl } from "@/lib/api";
+import { failedDownloadMessage } from "@/lib/validation-messages";
+import { getAuthHeaders } from "@/lib/auth";
 import { VatLoadFailed, VatRefreshNotice, VatWaiting } from "@/components/vat/VatQueryNotice";
 import VatReturnControls from "@/components/vat/VatReturnControls";
 import VatFilingActions from "@/components/vat/VatFilingActions";
@@ -72,7 +75,6 @@ import {
   FileSpreadsheet,
   CalendarClock,
 } from "lucide-react";
-import jsPDF from "jspdf";
 
 const VatPeriodsPanel = lazy(() =>
   import("@/pages/VATAutopilot").then((m) => ({ default: m.VatPeriodsPanel }))
@@ -666,280 +668,31 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
     submitMutation.mutate({ id: selectedReturn.id });
   };
 
-  const handleExportPDF = (vatReturn: VATReturn) => {
-    const doc = new jsPDF("p", "mm", "a4");
-    const pageWidth = doc.internal.pageSize.getWidth();
-    const margin = 15;
-    let y = 15;
-
-    const formatNum = (num: number) =>
-      num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-    doc.setFillColor(0, 100, 0);
-    doc.rect(0, 0, pageWidth, 25, "F");
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(16);
-    doc.text("VAT RETURN - VAT 201", pageWidth / 2, 12, { align: "center" });
-    doc.setFontSize(10);
-    doc.text("Federal Tax Authority | الهيئة الاتحادية للضرائب", pageWidth / 2, 20, {
-      align: "center",
-    });
-
-    doc.setTextColor(0, 0, 0);
-    y = 35;
-
-    doc.setFontSize(9);
-    doc.setFont("helvetica", "bold");
-    doc.text("TAXPAYER INFORMATION", margin, y);
-    y += 6;
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
-    doc.text(`TRN: ${company?.trnVatNumber || "N/A"}`, margin, y);
-    doc.text(
-      `VAT Period: ${format(parseCalendarDate(vatReturn.periodStart), "dd/MM/yyyy")} - ${format(parseCalendarDate(vatReturn.periodEnd), "dd/MM/yyyy")}`,
-      pageWidth / 2,
-      y
-    );
-    y += 5;
-    doc.text(`Legal Name: ${company?.name || "N/A"}`, margin, y);
-    doc.text(
-      `Due Date: ${format(parseCalendarDate(vatReturn.dueDate), "dd/MM/yyyy")}`,
-      pageWidth / 2,
-      y
-    );
-    y += 5;
-    doc.text(`Address: ${company?.address || "N/A"}`, margin, y);
-    y += 8;
-
-    doc.setFillColor(240, 240, 240);
-    doc.rect(margin, y, pageWidth - 2 * margin, 7, "F");
-    doc.setFont("helvetica", "bold");
-    doc.text("VAT ON SALES AND ALL OTHER OUTPUTS", margin + 2, y + 5);
-    y += 12;
-
-    doc.setFont("helvetica", "normal");
-    const salesHeaders = ["Description", "Amount (AED)", "VAT (AED)", "Adjustment"];
-    const colWidths = [80, 35, 35, 30];
-    let x = margin;
-    salesHeaders.forEach((h, i) => {
-      doc.text(h, x, y);
-      x += colWidths[i];
-    });
-    y += 4;
-    doc.line(margin, y, pageWidth - margin, y);
-    y += 5;
-
-    const emirates = [
-      {
-        name: "1a. Abu Dhabi",
-        a: vatReturn.box1aAbuDhabiAmount,
-        v: vatReturn.box1aAbuDhabiVat,
-        adj: vatReturn.box1aAbuDhabiAdj,
-      },
-      {
-        name: "1b. Dubai",
-        a: vatReturn.box1bDubaiAmount,
-        v: vatReturn.box1bDubaiVat,
-        adj: vatReturn.box1bDubaiAdj,
-      },
-      {
-        name: "1c. Sharjah",
-        a: vatReturn.box1cSharjahAmount,
-        v: vatReturn.box1cSharjahVat,
-        adj: vatReturn.box1cSharjahAdj,
-      },
-      {
-        name: "1d. Ajman",
-        a: vatReturn.box1dAjmanAmount,
-        v: vatReturn.box1dAjmanVat,
-        adj: vatReturn.box1dAjmanAdj,
-      },
-      {
-        name: "1e. Umm Al Quwain",
-        a: vatReturn.box1eUmmAlQuwainAmount,
-        v: vatReturn.box1eUmmAlQuwainVat,
-        adj: vatReturn.box1eUmmAlQuwainAdj,
-      },
-      {
-        name: "1f. Ras Al Khaimah",
-        a: vatReturn.box1fRasAlKhaimahAmount,
-        v: vatReturn.box1fRasAlKhaimahVat,
-        adj: vatReturn.box1fRasAlKhaimahAdj,
-      },
-      {
-        name: "1g. Fujairah",
-        a: vatReturn.box1gFujairahAmount,
-        v: vatReturn.box1gFujairahVat,
-        adj: vatReturn.box1gFujairahAdj,
-      },
-    ];
-
-    emirates.forEach((e) => {
-      x = margin;
-      doc.text(e.name, x, y);
-      doc.text(formatNum(e.a || 0), x + colWidths[0] + colWidths[1] - 5, y, { align: "right" });
-      doc.text(formatNum(e.v || 0), x + colWidths[0] + colWidths[1] + colWidths[2] - 5, y, {
-        align: "right",
+  // The PDF is rendered on the server (Arabic-capable fonts and shaping); the figures are the
+  // stored return boxes.
+  const handleExportPDF = async (vatReturn: VATReturn) => {
+    try {
+      const response = await fetch(apiUrl(`/api/vat-returns/${vatReturn.id}/pdf`), {
+        headers: { ...getAuthHeaders() },
+        credentials: "include",
       });
-      doc.text(
-        formatNum(e.adj || 0),
-        x + colWidths[0] + colWidths[1] + colWidths[2] + colWidths[3] - 5,
-        y,
-        { align: "right" }
-      );
-      y += 5;
-    });
-
-    const otherSales = [
-      {
-        name: "2. Tourist Refunds",
-        a: vatReturn.box2TouristRefundAmount,
-        v: vatReturn.box2TouristRefundVat,
-      },
-      {
-        name: "3. Reverse Charge",
-        a: vatReturn.box3ReverseChargeAmount,
-        v: vatReturn.box3ReverseChargeVat,
-      },
-      { name: "4. Zero Rated", a: vatReturn.box4ZeroRatedAmount, v: 0 },
-      { name: "5. Exempt", a: vatReturn.box5ExemptAmount, v: 0 },
-      { name: "6. Imports", a: vatReturn.box6ImportsAmount, v: vatReturn.box6ImportsVat },
-      {
-        name: "7. Import Adjustments",
-        a: vatReturn.box7ImportsAdjAmount,
-        v: vatReturn.box7ImportsAdjVat,
-      },
-    ];
-
-    otherSales.forEach((e) => {
-      x = margin;
-      doc.text(e.name, x, y);
-      doc.text(formatNum(e.a || 0), x + colWidths[0] + colWidths[1] - 5, y, { align: "right" });
-      if (e.v !== null)
-        doc.text(formatNum(e.v || 0), x + colWidths[0] + colWidths[1] + colWidths[2] - 5, y, {
-          align: "right",
-        });
-      y += 5;
-    });
-
-    y += 2;
-    doc.setFont("helvetica", "bold");
-    doc.setFillColor(230, 230, 230);
-    doc.rect(margin, y - 4, pageWidth - 2 * margin, 6, "F");
-    doc.text("8. TOTAL OUTPUT", margin + 2, y);
-    doc.text(
-      formatNum(vatReturn.box8TotalAmount || 0),
-      margin + colWidths[0] + colWidths[1] - 5,
-      y,
-      { align: "right" }
-    );
-    doc.text(
-      formatNum(vatReturn.box8TotalVat || 0),
-      margin + colWidths[0] + colWidths[1] + colWidths[2] - 5,
-      y,
-      { align: "right" }
-    );
-    y += 10;
-
-    doc.setFillColor(240, 240, 240);
-    doc.rect(margin, y, pageWidth - 2 * margin, 7, "F");
-    doc.text("VAT ON EXPENSES AND ALL OTHER INPUTS", margin + 2, y + 5);
-    y += 12;
-
-    doc.setFont("helvetica", "normal");
-    x = margin;
-    salesHeaders.forEach((h, i) => {
-      doc.text(h, x, y);
-      x += colWidths[i];
-    });
-    y += 4;
-    doc.line(margin, y, pageWidth - margin, y);
-    y += 5;
-
-    const expenses = [
-      {
-        name: "9. Standard Rated Expenses",
-        a: vatReturn.box9ExpensesAmount,
-        v: vatReturn.box9ExpensesVat,
-        adj: vatReturn.box9ExpensesAdj,
-      },
-      {
-        name: "10. Reverse Charge (Input)",
-        a: vatReturn.box10ReverseChargeAmount,
-        v: vatReturn.box10ReverseChargeVat,
-        adj: 0,
-      },
-    ];
-
-    expenses.forEach((e) => {
-      x = margin;
-      doc.text(e.name, x, y);
-      doc.text(formatNum(e.a || 0), x + colWidths[0] + colWidths[1] - 5, y, { align: "right" });
-      doc.text(formatNum(e.v || 0), x + colWidths[0] + colWidths[1] + colWidths[2] - 5, y, {
-        align: "right",
+      if (!response.ok) throw new Error(await failedDownloadMessage(response));
+      const url = URL.createObjectURL(await response.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `VAT201-${format(parseCalendarDate(vatReturn.periodStart), "yyyy-MM")}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      toast({
+        title: t["statements.exportFailed"],
+        description: error instanceof Error ? error.message : undefined,
+        variant: "destructive",
       });
-      doc.text(
-        formatNum(e.adj || 0),
-        x + colWidths[0] + colWidths[1] + colWidths[2] + colWidths[3] - 5,
-        y,
-        { align: "right" }
-      );
-      y += 5;
-    });
-
-    y += 2;
-    doc.setFont("helvetica", "bold");
-    doc.setFillColor(230, 230, 230);
-    doc.rect(margin, y - 4, pageWidth - 2 * margin, 6, "F");
-    doc.text("11. TOTAL INPUT", margin + 2, y);
-    doc.text(
-      formatNum(vatReturn.box11TotalAmount || 0),
-      margin + colWidths[0] + colWidths[1] - 5,
-      y,
-      { align: "right" }
-    );
-    doc.text(
-      formatNum(vatReturn.box11TotalVat || 0),
-      margin + colWidths[0] + colWidths[1] + colWidths[2] - 5,
-      y,
-      { align: "right" }
-    );
-    y += 12;
-
-    doc.setFillColor(0, 100, 0);
-    doc.rect(margin, y, pageWidth - 2 * margin, 25, "F");
-    doc.setTextColor(255, 255, 255);
-    doc.setFontSize(10);
-    y += 6;
-    doc.text("NET VAT DUE", margin + 2, y);
-    y += 6;
-    doc.text(`12. Total Due Tax: AED ${formatNum(vatReturn.box12TotalDueTax || 0)}`, margin + 5, y);
-    y += 5;
-    doc.text(
-      `13. Recoverable Tax: AED ${formatNum(vatReturn.box13RecoverableTax || 0)}`,
-      margin + 5,
-      y
-    );
-    y += 5;
-    doc.setFontSize(12);
-    const netTax = vatReturn.box14PayableTax || 0;
-    doc.text(
-      `14. ${netTax >= 0 ? "Payable" : "Refundable"}: AED ${formatNum(Math.abs(netTax))}`,
-      margin + 5,
-      y
-    );
-
-    doc.setTextColor(100, 100, 100);
-    doc.setFontSize(7);
-    doc.text(
-      `Generated: ${format(new Date(), "dd/MM/yyyy HH:mm")} | www.tax.gov.ae`,
-      pageWidth / 2,
-      285,
-      { align: "center" }
-    );
-
-    doc.save(`VAT201-${format(parseCalendarDate(vatReturn.periodStart), "yyyy-MM")}.pdf`);
+      return;
+    }
 
     toast({
       title: translateNow("toasts.pdfExported"),
@@ -1021,9 +774,7 @@ function CompanyVatFiling({ workspace }: { workspace: ReturnType<typeof useDefau
           companyAddressLine(company, (code) => {
             const key = `pageLabels.companySettings.country.${code.toUpperCase()}`;
             return t[key] && t[key] !== key ? t[key] : code;
-          }) ||
-          company.address ||
-          undefined,
+          }) || undefined,
         phone: company.contactPhone || company.phone || undefined,
       },
       periodInfo: {
