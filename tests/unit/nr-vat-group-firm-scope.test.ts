@@ -12,7 +12,7 @@ describe("NR VAT-group override is scoped to NR clients", () => {
 
   it("NR's own client still gets the group month", () => {
     expect(resolveNrClientVatPeriodStartMonth(NAME, 1, "client", false)).toBe(2);
-    expect(resolveNrClientVatPeriodStartMonth(NAME, 1, "client")).toBe(2);
+    expect(resolveNrClientVatPeriodStartMonth(NAME, 1, "client", false)).toBe(2);
   });
 
   it("another firm's client with the same name keeps its configured month", () => {
@@ -37,7 +37,7 @@ describe("NR VAT-group override is scoped to NR clients", () => {
 
   it("withNrClientVatGroup tags NR's client and leaves another firm's untouched", () => {
     const company = { name: NAME, companyType: "client", vatPeriodStartMonth: 1 };
-    const nr = withNrClientVatGroup(company);
+    const nr = withNrClientVatGroup(company, false);
     expect(nr.vatPeriodStartMonth).toBe(2);
     expect(nr.nrVatGroup?.key).toBe("group_2");
 

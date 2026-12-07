@@ -11,6 +11,7 @@ import { parsedBody } from "../http/parsed-body";
 import { DomainError } from "../errors";
 import { frequencyOf, nextVatDeadline } from "../tax/vat-periods";
 import { resolveNrClientVatPeriodStartMonth } from "../services/firm-clients.service";
+import { companyIdsManagedByOtherFirm } from "../services/firm/nr-vat-group-scope";
 import { isVatFilingRecorded } from "../../shared/vat-filing-status";
 import { todayDubai } from "../../shared/accounting-date";
 import { receivableOpenSql } from "../reporting/settlement";
@@ -176,7 +177,8 @@ export function registerReminderRoutes(app: Express) {
         const startMonth = resolveNrClientVatPeriodStartMonth(
           company.name,
           company.vatPeriodStartMonth,
-          company.companyType
+          company.companyType,
+          (await companyIdsManagedByOtherFirm([company.id])).has(company.id)
         );
         // A period whose return is already filed (same check as the VAT workspace and the
         // calendar) is not the next deadline, even while its due date is still ahead.

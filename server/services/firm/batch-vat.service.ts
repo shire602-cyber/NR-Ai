@@ -25,6 +25,8 @@ export interface BatchVatCompany {
   companyType?: string | null;
   vatFilingFrequency?: string | null;
   vatPeriodStartMonth?: number | null;
+  /** Another firm (not NR) manages this client: NR's VAT-group name table does not apply. */
+  managedByOtherFirm?: boolean;
 }
 
 export interface BatchVatRow {
@@ -76,7 +78,8 @@ export function batchVatPeriod(
   const startMonth = resolveNrClientVatPeriodStartMonth(
     company.name,
     company.vatPeriodStartMonth,
-    company.companyType
+    company.companyType,
+    company.managedByOtherFirm === true
   );
   const w = currentVatPeriodForCompany(now, startMonth, company.vatFilingFrequency);
   return { from: isoDay(w.periodStart), to: isoDay(w.periodEnd) };

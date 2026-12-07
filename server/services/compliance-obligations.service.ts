@@ -123,6 +123,7 @@ interface CompanyFacts {
 }
 
 import { resolveNrClientVatPeriodStartMonth } from "./firm-clients.service";
+import { companyIdsManagedByOtherFirm } from "./firm/nr-vat-group-scope";
 // E1: one rule for "does this period belong to the books", shared with the VAT Periods tab.
 import {
   isFiledReturnStatus,
@@ -153,7 +154,8 @@ async function loadCompanyFacts(companyId: string): Promise<CompanyFacts | null>
     vatPeriodStartMonth: resolveNrClientVatPeriodStartMonth(
       row.name,
       Number(row.vat_period_start_month) || 1,
-      row.company_type ?? null
+      row.company_type ?? null,
+      (await companyIdsManagedByOtherFirm([companyId])).has(companyId)
     ),
     fiscalYearStartMonth: Number(row.fiscal_year_start_month) || 1,
     corporateTaxId: row.corporate_tax_id ?? null,

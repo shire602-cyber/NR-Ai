@@ -30,6 +30,7 @@ import {
 } from "../services/firm/bulk.service";
 import { assertFirmLinkAllowsWrite, listAccessibleClientIds } from "../services/firm/scope";
 import type { VerifiedVatGroup } from "../ledger/vat-group-scope";
+import { tagManagedByOtherFirm } from "../services/firm/nr-vat-group-scope";
 import { firmMfaRequirement } from "../services/security/firm-company-mfa";
 import { resolveBulkOcrVatAmount } from "../services/firm/bulk-ocr-vat";
 import { requireFirmCompanyMfa } from "../services/security/policy";
@@ -585,9 +586,11 @@ router.post(
     const scope = parsedBody<z.output<typeof bulkScopeSchema>>(req);
     const targetIds = await resolveBulkTargets(firmContextOf(res), scope.companyIds);
     if (!(await requireFirmCompanyMfa(req.user!, res, targetIds))) return;
-    const clientCompanies: (typeof companies.$inferSelect)[] = targetIds.length
-      ? await db.select().from(companies).where(inArray(companies.id, targetIds))
-      : [];
+    const clientCompanies = await tagManagedByOtherFirm(
+      targetIds.length
+        ? await db.select().from(companies).where(inArray(companies.id, targetIds))
+        : []
+    );
 
     // Figures come only from the VAT 201 engine (credit notes, bad-debt relief, zero-rated, exempt,
     // out-of-scope, reverse charge and tax-point rules). With no period given each company is read
@@ -881,10 +884,9 @@ router.post(
     const companyIds = await resolveBulkTargets(firmContextOf(res), scope.companyIds);
     if (companyIds.length === 0) return res.json([]);
 
-    const targetCompanies = await db
-      .select()
-      .from(companies)
-      .where(inArray(companies.id, companyIds));
+    const targetCompanies = await tagManagedByOtherFirm(
+      await db.select().from(companies).where(inArray(companies.id, companyIds))
+    );
 
     // T-115: every check is scoped to the period being closed ([first day, day after last day)).
     const periodFrom = dayStart(resolved.start);
@@ -919,23 +921,25 @@ router.post(
       vatFilingFrequency: string | null;
       vatPeriodStartMonth: number | null;
       companyType: string | null;
+      managedByOtherFirm: boolean;
     };
     const staggerLookups = new Map<string, Promise<StaggerSource | undefined>>();
     const staggerOwner = (id: string) => {
       let lookup = staggerLookups.get(id);
       if (!lookup) {
-        lookup = (async () =>
-          (
-            await db
-              .select({
-                name: companies.name,
-                vatFilingFrequency: companies.vatFilingFrequency,
-                vatPeriodStartMonth: companies.vatPeriodStartMonth,
-                companyType: companies.companyType,
-              })
-              .from(companies)
-              .where(eq(companies.id, id))
-          )[0])();
+        lookup = (async () => {
+          const [row] = await db
+            .select({
+              id: companies.id,
+              name: companies.name,
+              vatFilingFrequency: companies.vatFilingFrequency,
+              vatPeriodStartMonth: companies.vatPeriodStartMonth,
+              companyType: companies.companyType,
+            })
+            .from(companies)
+            .where(eq(companies.id, id));
+          return row ? (await tagManagedByOtherFirm([row]))[0] : undefined;
+        })();
         staggerLookups.set(id, lookup);
       }
       return lookup;
@@ -1022,7 +1026,8 @@ router.post(
             resolveNrClientVatPeriodStartMonth(
               stagger.name,
               stagger.vatPeriodStartMonth,
-              stagger.companyType ?? "client"
+              stagger.companyType ?? "client",
+              stagger.managedByOtherFirm
             ),
             resolved.start,
             resolved.end

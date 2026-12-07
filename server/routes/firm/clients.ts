@@ -324,7 +324,8 @@ export const handlePostFirmClients = async (req: Request, res: Response) => {
       {
         ...companyInput,
         vatPeriodStartMonth:
-          companyInput.vatPeriodStartMonth ?? vatPeriodStartMonthForNrClientName(companyInput.name),
+          companyInput.vatPeriodStartMonth ??
+          (ctx.isNr ? vatPeriodStartMonthForNrClientName(companyInput.name) : undefined),
       },
       serviceScope,
       "Firm created client"
@@ -501,11 +502,14 @@ type PreparedClientImportRow =
   | { row: number; client: ImportedClient }
   | { error: ClientImportRowError };
 
-function prepareClientImport(rows: Record<string, unknown>[]): PreparedClientImportRow[] {
+function prepareClientImport(
+  rows: Record<string, unknown>[],
+  applyNrVatGroup: boolean
+): PreparedClientImportRow[] {
   const seenNames = new Set<string>();
   return rows.map((raw, index) => {
     const row = index + 1;
-    const mapped = mapImportRow(raw);
+    const mapped = mapImportRow(raw, applyNrVatGroup);
     if ("error" in mapped) {
       return { error: { row, name: "", code: "NAME_REQUIRED", error: mapped.error } };
     }
@@ -580,7 +584,7 @@ export const handlePostFirmClientsImport = async (req: Request, res: Response) =
     });
   }
 
-  const prepared = prepareClientImport(rows);
+  const prepared = prepareClientImport(rows, firmContextOf(res).isNr);
   const results = await withFirmClientProvisioning(firmContextOf(res), async (ctx, tx) => {
     const created: { id: string; name: string }[] = [];
     const errors: ClientImportRowError[] = [];

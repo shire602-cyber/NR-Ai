@@ -577,7 +577,10 @@ async function loadCompanyConfig(companyId: string): Promise<CompanyVatConfig | 
             vat_filing_frequency,
             COALESCE(vat_period_start_month, 1) AS vat_period_start_month,
             COALESCE(vat_auto_calculate, true) AS vat_auto_calculate,
-            COALESCE(exempt_supply_ratio, 0) AS exempt_supply_ratio
+            COALESCE(exempt_supply_ratio, 0) AS exempt_supply_ratio,
+            EXISTS (SELECT 1 FROM firm_client_links l WHERE l.company_id = companies.id
+                      AND l.status = 'active'
+                      AND l.firm_id <> '00000000-0000-4000-8000-000000000001') AS other_firm_client
      FROM companies
      WHERE id = $1`,
     [companyId]
@@ -592,7 +595,8 @@ async function loadCompanyConfig(companyId: string): Promise<CompanyVatConfig | 
     vatPeriodStartMonth: resolveNrClientVatPeriodStartMonth(
       String(r.name),
       Number(r.vat_period_start_month) || 1,
-      (r.company_type as string | null) ?? null
+      (r.company_type as string | null) ?? null,
+      r.other_firm_client === true
     ),
     vatAutoCalculate: Boolean(r.vat_auto_calculate),
     exemptSupplyRatio: Number(r.exempt_supply_ratio) || 0,
@@ -1039,7 +1043,10 @@ export async function listDueDates(
   const companyRes = await pool.query(
     `SELECT id, name, company_type, trn_vat_number,
             COALESCE(vat_filing_frequency, 'Quarterly') AS vat_filing_frequency,
-            COALESCE(vat_period_start_month, 1) AS vat_period_start_month
+            COALESCE(vat_period_start_month, 1) AS vat_period_start_month,
+            EXISTS (SELECT 1 FROM firm_client_links l WHERE l.company_id = companies.id
+                      AND l.status = 'active'
+                      AND l.firm_id <> '00000000-0000-4000-8000-000000000001') AS other_firm_client
      FROM companies
      WHERE id = ANY($1::uuid[])`,
     [companyIds]
@@ -1066,7 +1073,8 @@ export async function listDueDates(
     const periodStartMonth = resolveNrClientVatPeriodStartMonth(
       String(c.name),
       Number(c.vat_period_start_month),
-      (c.company_type as string | null) ?? null
+      (c.company_type as string | null) ?? null,
+      c.other_firm_client === true
     );
     const synthetic = listRecentPeriods(freq, periodStartMonth, 8, now);
     const syntheticKeys = new Set(synthetic.map((period) => periodKey(period.start, period.end)));

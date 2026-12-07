@@ -25,6 +25,10 @@ import { createLogger } from "../config/logger";
 import { db, ensureCriticalSchema } from "../db";
 import { and, eq, exists, inArray } from "drizzle-orm";
 import { companies as companyTable, journalEntries } from "../../shared/schema";
+import {
+  companyIdsManagedByOtherFirm,
+  withNrVatGroupForCompany,
+} from "../services/firm/nr-vat-group-scope";
 import { withNrClientVatGroup } from "../services/firm-clients.service";
 
 const log = createLogger("companies");
@@ -242,6 +246,7 @@ export function registerCompanyRoutes(app: Express) {
                 )
               );
       const bookedCompanyIds = new Set(postedDocuments.map(({ companyId }) => companyId));
+      const otherFirmCompanyIds = await companyIdsManagedByOtherFirm(companies.map(({ id }) => id));
       const enforceTrialLock = billingEnforced() && !bypassesTrialLock(req.user!);
       res.set("Cache-Control", "private, no-store").json(
         await Promise.all(
@@ -258,7 +263,7 @@ export function registerCompanyRoutes(app: Express) {
               };
             }
             return {
-              ...withNrClientVatGroup(company),
+              ...withNrClientVatGroup(company, otherFirmCompanyIds.has(company.id)),
               myRole,
               hasPostedDocuments: bookedCompanyIds.has(company.id),
             };
@@ -331,7 +336,7 @@ export function registerCompanyRoutes(app: Express) {
       // Seed Chart of Accounts
       await seedChartOfAccounts(company.id);
 
-      res.json(withNrClientVatGroup(company));
+      res.json(await withNrVatGroupForCompany(company));
     })
   );
 
@@ -349,7 +354,7 @@ export function registerCompanyRoutes(app: Express) {
         return res.status(404).json({ message: "Company not found", code: "COMPANY_NOT_FOUND" });
       }
 
-      res.json(withNrClientVatGroup(company));
+      res.json(await withNrVatGroupForCompany(company));
     })
   );
 
@@ -424,7 +429,7 @@ export function registerCompanyRoutes(app: Express) {
     // Nothing updatable survived (e.g. only a no-op companyType): return the company unchanged
     // rather than issuing an UPDATE with no columns, which the driver rejects.
     if (Object.keys(updateData).length === 0) {
-      return res.json(withNrClientVatGroup(current));
+      return res.json(await withNrVatGroupForCompany(current));
     }
 
     try {
@@ -451,10 +456,9 @@ export function registerCompanyRoutes(app: Express) {
         extra: { fields: Object.keys(updateData).filter((k) => k !== "logoUrl") },
       });
       log.info({ id: company.id, route }, "Company updated");
+      const organised = await withNrVatGroupForCompany(company);
       res.json(
-        company.trnVatNumber
-          ? { ...withNrClientVatGroup(company), trnVerification: TRN_VERIFICATION }
-          : withNrClientVatGroup(company)
+        company.trnVatNumber ? { ...organised, trnVerification: TRN_VERIFICATION } : organised
       );
     } catch (err: unknown) {
       if (handleCompanyWriteError(err, { route, id, userId }, res)) {
@@ -574,7 +578,7 @@ export function registerCompanyRoutes(app: Express) {
       await assertCompanyReachable(req.user!, id);
 
       const company = await storage.updateCompany(id, { onboardingCompleted: true });
-      res.json(withNrClientVatGroup(company));
+      res.json(await withNrVatGroupForCompany(company));
     })
   );
 

@@ -2,6 +2,7 @@ import { and, eq, inArray, ne } from "drizzle-orm";
 import { db } from "../../db";
 import { firmClientLinks } from "../../../shared/schema";
 import { NR_FIRM_ID } from "./scope";
+import { withNrClientVatGroup, type NrClientVatGroup } from "../firm-clients.service";
 
 /**
  * Of these companies, the ids another firm (not NR) actively manages. The hard-coded NR
@@ -24,4 +25,25 @@ export async function companyIdsManagedByOtherFirm(
       )
     );
   return new Set(rows.map((r) => r.companyId).filter((id): id is string => id != null));
+}
+
+/** Each row with `managedByOtherFirm` set from one batched lookup (never one query per row). */
+export async function tagManagedByOtherFirm<T extends { id: string }>(
+  rows: readonly T[]
+): Promise<(T & { managedByOtherFirm: boolean })[]> {
+  const other = await companyIdsManagedByOtherFirm(rows.map((r) => r.id));
+  return rows.map((r) => ({ ...r, managedByOtherFirm: other.has(r.id) }));
+}
+
+/** One company: its NR VAT-group tag, unless another firm manages it (T-664). */
+export async function withNrVatGroupForCompany<
+  T extends {
+    id: string;
+    name: string;
+    companyType?: string | null;
+    vatPeriodStartMonth?: number | null;
+  },
+>(company: T): Promise<T & { nrVatGroup?: NrClientVatGroup }> {
+  const other = await companyIdsManagedByOtherFirm([company.id]);
+  return withNrClientVatGroup(company, other.has(company.id));
 }
