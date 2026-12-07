@@ -739,7 +739,7 @@ export function VatPeriodsPanel() {
                   </Link>
                 </Button>
               )}
-              {currentPeriodId && currentPeriodStatus === "paid" && (
+              {currentPeriodStatus === "paid" && (
                 <Badge variant="secondary" className="text-xs">
                   <CheckCircle2 className="h-3 w-3 me-1" />
                   <T k="compliance.autopilotStagePaid" />

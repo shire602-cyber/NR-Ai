@@ -155,6 +155,15 @@ describe("T-704 Open return link without a period id", { timeout: 120_000 }, () 
     expect(byTestId("link-open-vat-return")).not.toBeNull();
   });
 
+  it("shows the Paid badge for a paid period with no period id", async () => {
+    await openCalculated("paid");
+    // One "Paid" is the Periods table status, the other the badge beside the form actions.
+    const paid = [...document.querySelectorAll("*")].filter(
+      (e) => e.children.length <= 1 && e.textContent?.trim() === "Paid"
+    );
+    expect(paid.length).toBeGreaterThanOrEqual(2);
+  });
+
   it("is not shown for a draft period", async () => {
     await openCalculated("draft");
     expect(byTestId("link-open-vat-return")).toBeNull();

@@ -835,7 +835,8 @@ export async function listPeriodsForCompany(
       storedByKey.has(periodKey(p.start, p.end))
   );
 
-  const returns = (await loadReturnLifecycle([companyId])).get(companyId) ?? new Map();
+  const returns =
+    (await loadReturnLifecycle([companyId])).get(companyId) ?? new Map<string, ReturnLifecycle>();
   const withLifecycle = (
     lifecycle: ReturnLifecycle | null,
     stored: { output: number; input: number; net: number; calculated: boolean }
@@ -882,7 +883,7 @@ export async function listPeriodsForCompany(
     if (periodEnd.getTime() > oldestSyntheticEnd) continue;
 
     const due = new Date(row.due_date);
-    const lifecycle = returns.get(periodEndDate(periodEnd)) ?? null;
+    const lifecycle = returns.get(lifecycleKey(row.period_start, periodEnd)) ?? null;
     summaries.push({
       id: String(row.id),
       companyId,
@@ -1102,14 +1103,12 @@ export async function listDueDates(
         const end = lifecycleKeyEnd(key);
         return max && max > end ? max : end;
       }, null);
-    // A period is done when its own start+end return is filed, or it ends before the latest filed
-    // end. One that ends ON the latest filed end is done only through its own return: a filed
-    // monthly March return does not file the quarterly Q1 period that also ends on 31 March.
+    // A period is done when its own start+end return is filed, or it ends after nothing filed:
+    // everything up to the latest filed end is covered. (The own-key lookup keeps a filed monthly
+    // March return from standing in for the quarterly Q1 period's figures and status below.)
     const stillToFile = (start: Date, end: Date) => {
       const day = periodEndDate(end);
-      return (
-        !returns.get(lifecycleKey(start, end))?.filed && (!lastFiledEnd || day >= lastFiledEnd)
-      );
+      return !returns.get(lifecycleKey(start, end))?.filed && (!lastFiledEnd || day > lastFiledEnd);
     };
     const scheduled =
       synthetic.find(

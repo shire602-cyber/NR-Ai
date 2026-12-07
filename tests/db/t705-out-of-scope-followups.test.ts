@@ -113,6 +113,8 @@ it("T-705: Sales by Product reads a custom non-system 4035 as standard sales and
      VALUES ($1, '4035', 'Setup income', 'income', 'revenue', false) RETURNING id`,
     [a.company.id]
   );
+  // The tenant's own 4035 is refused only when the out-of-scope default account is looked up by
+  // code (getOrCreateAccount); a line that names the account itself posts to it (see t611).
   const idA = await foreignInvoice(a, "GBP", 4.6, { vatRate: 5, revenueAccountId: custom.id });
   const cnA = await a.as.post(`${base(a)}/invoices/${idA}/credit-note`, { date });
   expect(cnA.status, cnA.text).toBe(201);

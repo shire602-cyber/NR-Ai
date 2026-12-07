@@ -155,10 +155,15 @@ describe("T-620 calculate never overwrites a filed VAT period", () => {
       reason: "Late purchase invoice",
     });
     expect(amend.status, amend.text).toBe(201);
-    const [orig] = await h.sql<{ status: string }>("SELECT status FROM vat_returns WHERE id = $1", [
-      returnId,
-    ]);
-    expect(["filed", "amended"]).toContain(orig.status);
+    const drafts = await h.sql<{ status: string }>(
+      "SELECT status FROM vat_returns WHERE amends_return_id = $1",
+      [returnId]
+    );
+    expect(drafts.map((d) => d.status)).toEqual(["draft"]);
+    // The filed original stays the period's effective return while its amendment is open.
+    const { loadReturnLifecycle } = await import("../../server/services/vat-autopilot.service");
+    const life = (await loadReturnLifecycle([t.company.id])).get(t.company.id);
+    expect(life?.get("2026-01-01|2026-03-31")).toMatchObject({ returnId, filed: true });
     const before = await readPeriod(periodId!);
     const calc = await t.as.get(url);
     expect(calc.status, calc.text).toBe(200);

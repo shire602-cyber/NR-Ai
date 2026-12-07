@@ -60,12 +60,39 @@ it("T-704: a filed monthly March return does not leak onto the quarterly Q1 peri
   expect(typeof stored.body.output_vat).toBe("string");
   expect(Number(stored.body.output_vat)).not.toBe(777.77);
 
-  // Due dates: the March return does not file Q1, so it is not shown as the Q1 return.
-  const due = await t.as.get(`/api/vat/autopilot/due-dates?companyId=${t.company.id}`);
-  expect(due.status, due.text).toBe(200);
-  for (const row of due.body as any[]) {
-    if (row.companyId === t.company.id) expect(row.lifecycle?.returnId).not.toBe(march.id);
+  // A stored period row with no synthetic slot still shows its own filed return: the March
+  // return's own period row (monthly, older than the quarterly window's oldest end).
+  const [oldRow] = await h.sql<{ id: string }>(
+    `INSERT INTO vat_return_periods
+       (company_id, period_start, period_end, due_date, status, frequency)
+     VALUES ($1, '2020-03-01T00:00:00.000Z', '2020-03-31T23:59:59.999Z', '2020-04-28',
+             'draft', 'monthly')
+     RETURNING id`,
+    [t.company.id]
+  );
+  await h.sql(
+    `INSERT INTO vat_returns
+       (company_id, period_start, period_end, due_date, status, fta_reference_number,
+        box12_total_due_tax, created_by, vat_stagger)
+     VALUES ($1, '2020-03-01T00:00:00.000Z', '2020-03-31T23:59:59.999Z', '2020-04-28', 'filed',
+             'ET-OLD', 55, $2, 'monthly')`,
+    [t.company.id, t.user.id]
+  );
+  const list2 = await t.as.get(`/api/vat/autopilot/periods/${t.company.id}`);
+  const old = (list2.body as any[]).find((p) => p.id === oldRow.id);
+  expect(old?.lifecycle).toMatchObject({ filed: true });
+  expect(old?.outputVat).toBe(55);
+
+  // Due dates at a fixed clock. The filed March return ends on Q1's end but is not Q1's return:
+  // whatever period is chosen, no lifecycle of another start+end is attached to it.
+  const { listDueDates } = await import("../../server/services/vat-autopilot.service");
+  const dues = await listDueDates([t.company.id], new Date("2026-04-10T00:00:00Z"));
+  const mine = dues.find((d) => d.companyId === t.company.id);
+  expect(mine).toBeTruthy();
+  if (mine?.periodEnd.toISOString().slice(0, 10) === "2026-03-31") {
+    expect(mine.lifecycle?.returnId).not.toBe(march.id);
   }
+  expect(mine?.lifecycle?.returnId).not.toBe(march.id);
 
   // Detail, finalised branch: the Q1 return's own figures, in the same string shape.
   await h.sql(
