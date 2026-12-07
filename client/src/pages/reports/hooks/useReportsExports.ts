@@ -24,7 +24,7 @@ import {
   type ExportData,
 } from "@/lib/export";
 import { format } from "date-fns";
-import { ledgerExportBlocked, packSourcesReady } from "../model/exportGuards";
+import { ledgerExportBlocked, packSourcesPending, packSourcesReady } from "../model/exportGuards";
 import { useCompanyPermission } from "@/hooks/useCompanyPermission";
 import type { ReportsWorkspaceStateState } from "./useReportsWorkspaceState";
 import type { ReportsComparisonsAndCloseState } from "./useReportsComparisonsAndClose";
@@ -107,6 +107,13 @@ export function useReportsExports({
   vatSummary,
 }: UseReportsExportsDeps) {
   const { can: canExportSheets } = useCompanyPermission();
+  const packSourcesLoading = packSourcesPending({
+    reportLoadErrors,
+    profitLoss,
+    balanceSheet,
+    vatSummary,
+    trialBalance,
+  });
   const handleExportWorkspacePack = async (
     workspace: ReportsWorkspaceSummariesState["workspaceSummaries"][number]
   ) => {
@@ -469,6 +476,7 @@ export function useReportsExports({
   });
 
   return {
+    packSourcesLoading,
     handleExportWorkspacePack,
     handleExportWorkspacePackToSheets,
     handleExportExcel,
