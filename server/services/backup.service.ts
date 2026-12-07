@@ -925,7 +925,9 @@ async function clearDroppedReferences(
       const gone = dropped.get(`${f.ref_table}.${f.ref_columns[0]}`)!;
       const candidates = [
         ...new Set(
-          rows.map((r) => r[col]).filter((v) => v !== null && v !== undefined && gone.has(String(v)))
+          rows
+            .map((r) => r[col])
+            .filter((v) => v !== null && v !== undefined && gone.has(String(v)))
         ),
       ].map(String);
       if (!candidates.length) continue;
