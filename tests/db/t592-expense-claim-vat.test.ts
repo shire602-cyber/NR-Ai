@@ -123,6 +123,19 @@ describe("T-592 expense-claim input VAT on the VAT 201", () => {
     expect(later.reconciliation.unexplainedInputFils).toBe(0);
   });
 
+  it("nets a same-period reversal of an approved claim to zero", async () => {
+    const t = await h.createTenant({ companyColumns: COMPANY });
+    const id = await approvedClaim(t, [claimItem()]);
+    const rej = await t.as.post(`/api/expense-claims/${id}/reject-approved`, { reason: "Dup" });
+    expect(rej.status, rej.text).toBe(200);
+    const { computeVat201 } = await import("../../server/tax/vat-engine");
+    const vat = await computeVat201({ companyId: t.company.id, ...Q1, allowIncomplete: true });
+    expect(vat.boxes.box9ExpensesAmount).toBe(0);
+    expect(vat.boxes.box9ExpensesVat).toBe(0);
+    expect(vat.boxes.box9ExpensesAdj).toBe(0);
+    expect(vat.reconciliation.unexplainedInputFils).toBe(0);
+  });
+
   it("reports only the recoverable item of a mixed claim in Box 9", async () => {
     const t = await h.createTenant({ companyColumns: COMPANY });
     await approvedClaim(t, [
