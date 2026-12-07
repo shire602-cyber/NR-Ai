@@ -42,6 +42,7 @@ import {
   bankLinesUrl,
   counterpartsKey,
   counterpartsUrl,
+  counterpartWindow,
   fetchBankLines,
   isBankLinesKey,
   type BankLinesPage,
@@ -443,6 +444,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     isLoading: isLoadingTransactions,
     error: transactionsError,
     isSuccess: transactionsSuccess,
+    isPlaceholderData,
     fetchStatus: transactionsFetchStatus,
     refetch: refetchTransactions,
   } = useQuery<BankLinesPage<BankTransaction>>({
@@ -459,6 +461,11 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     const timer = setTimeout(() => setDebouncedSearch(next), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [searchQuery]);
+  // Rows leaving the last page (reconciled or deleted) can leave it past the end: step back.
+  // (Adjusting our own state during render, the documented alternative to an effect.)
+  if (page > 0 && pageData && !isPlaceholderData && pageData.rows.length === 0) {
+    setPageState({ sig: filterSig, page: page - 1 });
+  }
   const updateSearch = (value: string) => {
     setSearchQuery(value);
     if (value.trim() === "") setDebouncedSearch("");
@@ -948,7 +955,10 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
   // The dialog's line is read from the current list, not the row captured when it opened, so a
   // rolled-back or optimistic row is never resurrected from a stale copy.
   const dialogLine = selectedTransaction
-    ? (pageRows.find((x) => x.id === selectedTransaction.id) ?? null)
+    ? (pageRows.find((x) => x.id === selectedTransaction.id) ??
+      // While the page is refetching (or paused) the row may be absent for a moment; keep the
+      // dialog's own copy rather than dropping its actions. It is gone once the read settles.
+      (transactionsFetchStatus !== "idle" ? selectedTransaction : null))
     : null;
 
   const handleOpenMatch = (transaction: BankTransaction) => {
@@ -1029,6 +1039,20 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
       />
 
       {/* ── Summary: exceptions first. Spec 2.6: no KPI row while there are no bank lines. ── */}
+      {/* The figures are a server aggregate: never show 0s while it loads or after it failed. */}
+      {reportData === undefined && reportError ? (
+        <ErrorState compact testId="error-bank-summary" onRetry={() => void refetchReport()} />
+      ) : reportData === undefined && reportFetchStatus === "fetching" ? (
+        <div
+          className="mobile-keep-cols grid grid-cols-2 gap-4 lg:grid-cols-4"
+          aria-busy="true"
+          data-testid="bank-summary-loading"
+        >
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-24 w-full" />
+          ))}
+        </div>
+      ) : null}
       {stats.total > 0 && (
         <div className="mobile-keep-cols grid grid-cols-2 gap-4 lg:grid-cols-4">
           <StatCard
@@ -1145,6 +1169,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                 onRetry: () => {
                   if (accountsError) void refetchAccounts();
                   if (transactionsError) void refetchTransactions();
+                  if (reportError) void refetchReport();
                 },
               }}
               // A paused or failed load is never "empty"; cached rows stay with a notice.
@@ -1158,7 +1183,12 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
                       : transactionsError
                         ? "error"
                         : transactionsSuccess
-                          ? "empty"
+                          ? // Pick the empty state only once the report says what exists.
+                            reportData !== undefined
+                            ? "empty"
+                            : reportError
+                              ? "error"
+                              : "loading"
                           : "loading"
               }
               columnLabels={[t.date, t.description, t.amount, t.status]}
@@ -2402,11 +2432,21 @@ function BankLineActions({
   // opposite side, with the exact amount in the same currency), not from a loaded full list.
   const counterpartDirection = transaction.amount > 0 ? "debit" : "credit";
   const counterpartAmount = otherCurrency !== lineCurrency ? "" : fromFils(bankFils);
+  // Across currencies there is no exact amount to narrow by, so the search is limited to a
+  // window around the line's date (and the picker says when more lines exist than it shows).
+  const cpWindow =
+    otherCurrency !== lineCurrency ? counterpartWindow(transaction.transactionDate) : undefined;
   const { data: counterpartPage } = useQuery<BankLinesPage<BankTransaction>>({
-    queryKey: counterpartsKey(companyId, otherAccount, counterpartDirection, counterpartAmount),
+    queryKey: counterpartsKey(
+      companyId,
+      otherAccount,
+      counterpartDirection,
+      counterpartAmount,
+      cpWindow
+    ),
     queryFn: ({ signal }) =>
       fetchBankLines<BankTransaction>(
-        counterpartsUrl(companyId, otherAccount, counterpartDirection, counterpartAmount),
+        counterpartsUrl(companyId, otherAccount, counterpartDirection, counterpartAmount, cpWindow),
         signal
       ),
     enabled: mode === "transfer" && !!otherAccount,
@@ -2693,6 +2733,18 @@ function BankLineActions({
                 ))}
               </SelectContent>
             </Select>
+            {counterpartPage && counterpartPage.total > counterpartPage.rows.length && (
+              <p
+                className="mt-1 text-caption text-muted-foreground"
+                data-testid="counterparts-truncated"
+              >
+                {formatMessage(t["screens.showingRange"], {
+                  from: 1,
+                  to: counterpartPage.rows.length,
+                  total: counterpartPage.total,
+                })}
+              </p>
+            )}
           </div>
           {needsOtherAmount && (
             <TransferOtherAmount

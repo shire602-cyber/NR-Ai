@@ -51,14 +51,42 @@ export const counterpartsKey = (
   companyId: string | null | undefined,
   otherAccount: string,
   direction: "credit" | "debit",
-  absAmount: string
-) => [...prefix(companyId), "cp", otherAccount, direction, absAmount] as const;
+  absAmount: string,
+  window?: CounterpartWindow
+) =>
+  [
+    ...prefix(companyId),
+    "cp",
+    otherAccount,
+    direction,
+    absAmount,
+    ...(window ? [window.from, window.to] : []),
+  ] as const;
+
+/** Cross-currency candidates are limited to this many days either side of the line's date. */
+export const COUNTERPART_WINDOW_DAYS = 30;
+export interface CounterpartWindow {
+  from: string;
+  to: string;
+}
+
+/** `date` (YYYY-MM-DD or an ISO timestamp) +/- COUNTERPART_WINDOW_DAYS, as YYYY-MM-DD. */
+export function counterpartWindow(date: string): CounterpartWindow {
+  const base = new Date(`${date.slice(0, 10)}T00:00:00Z`).getTime();
+  const day = 86_400_000;
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  return {
+    from: iso(base - COUNTERPART_WINDOW_DAYS * day),
+    to: iso(base + COUNTERPART_WINDOW_DAYS * day),
+  };
+}
 
 export function counterpartsUrl(
   companyId: string,
   otherAccount: string,
   direction: "credit" | "debit",
-  absAmount: string
+  absAmount: string,
+  window?: CounterpartWindow
 ): string {
   const params = new URLSearchParams({
     bankAccountId: otherAccount,
@@ -67,6 +95,10 @@ export function counterpartsUrl(
     limit: String(COUNTERPART_LIMIT),
   });
   if (absAmount) params.set("absAmount", absAmount);
+  if (window) {
+    params.set("from", window.from);
+    params.set("to", window.to);
+  }
   return `/api/companies/${companyId}/bank-statements/transactions?${params}`;
 }
 

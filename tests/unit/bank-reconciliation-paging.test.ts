@@ -56,6 +56,7 @@ const report = {
 };
 
 let urls: string[];
+let dataset = allLines;
 
 beforeAll(async () => {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
@@ -72,6 +73,7 @@ beforeEach(() => {
   setAuthHint();
   window.history.pushState({}, "", "/bank-reconciliation");
   urls = [];
+  dataset = allLines;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -81,10 +83,19 @@ beforeEach(() => {
       if (/\/api\/companies$/.test(url)) return json([{ id: "c-1", name: "Oasis" }]);
       if (url.includes("/bank-statements/transactions?")) {
         const q = new URL(url, "http://localhost").searchParams;
+        if (q.get("bankAccountId") === "a-2") {
+          // Transfer counterparts: 100 rows returned of 130 that exist in the window.
+          const cp = Array.from({ length: 100 }, (_, i) => ({
+            ...line(1000 + i),
+            bankStatementAccountId: "a-2",
+            amount: 25,
+          }));
+          return json(cp, { "X-Total-Count": "130" });
+        }
         const search = q.get("search");
         const rows = search
-          ? allLines.filter((l) => l.description.includes(search.toUpperCase()))
-          : allLines;
+          ? dataset.filter((l) => l.description.includes(search.toUpperCase()))
+          : dataset;
         const offset = Number(q.get("offset"));
         return json(rows.slice(offset, offset + Number(q.get("limit"))), {
           "X-Total-Count": String(rows.length),
@@ -94,6 +105,7 @@ beforeEach(() => {
       if (url.endsWith("/bank-accounts"))
         return json([
           { id: "a-1", nameEn: "Operating", bankName: "ADCB", currency: "AED", isActive: true },
+          { id: "a-2", nameEn: "Dollar", bankName: "ADCB", currency: "USD", isActive: true },
         ]);
       return json([]);
     })
@@ -235,4 +247,59 @@ describe("dashboard needs-you strip reads the bank report (T-732)", () => {
     expect(lineUrls()).toEqual([]);
     expect(document.body.textContent).toContain("120");
   }, 180_000);
+});
+
+describe("bank page edge cases (T-732 review)", () => {
+  it("steps back a page when the refetch leaves the last page empty", async () => {
+    dataset = allLines.slice(0, 60);
+    const client = await mountPage("en");
+    await act(async () => byTestId("button-bank-next-page")!.click());
+    await flush();
+    expect(rows()).toHaveLength(10);
+    dataset = allLines.slice(0, 50);
+    await act(async () => void client.invalidateQueries());
+    await flush();
+    expect(rows()).toHaveLength(50);
+    expect(byTestId("empty-state-bank-transactions")).toBeNull();
+    expect(byTestId("bank-lines-range")).toBeNull();
+  }, 180_000);
+
+  it("limits cross-currency transfer candidates to a date window and says when the list is cut", async () => {
+    await mountPage("en");
+    await act(async () => byTestId("button-match-t-1")!.click());
+    await flush();
+    const { translateNow } = await import("../../client/src/lib/i18n");
+    const transfer = Array.from(
+      byTestId("bank-line-actions")!.querySelectorAll<HTMLButtonElement>("button")
+    ).find((b) => b.textContent?.trim() === translateNow("banking.line.transfer"))!;
+    await act(async () => transfer.click());
+    const trigger =
+      byTestId("bank-line-actions")!.querySelectorAll<HTMLElement>('[role="combobox"]')[0]!;
+    await act(async () => {
+      trigger.focus();
+      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
+      o.textContent?.includes("Dollar")
+    )!;
+    await act(async () => option.click());
+    await flush();
+    const cpUrl = urls.find((u) => u.includes("bankAccountId=a-2"))!;
+    // The line is dated 2026-06-13: the window is +/- 30 days, and no exact amount is sent.
+    expect(cpUrl).toContain("from=2026-05-14");
+    expect(cpUrl).toContain("to=2026-07-13");
+    expect(cpUrl).not.toContain("absAmount");
+    expect(byTestId("counterparts-truncated")!.textContent).toMatch(/100.*130/);
+  }, 180_000);
+});
+
+describe("counterpartWindow", () => {
+  it("is +/- 30 days around the line date", async () => {
+    const { counterpartWindow } =
+      await import("../../client/src/pages/bank-reconciliation/bank-lines-query");
+    expect(counterpartWindow("2026-03-05T10:00:00Z")).toEqual({
+      from: "2026-02-03",
+      to: "2026-04-04",
+    });
+  });
 });
