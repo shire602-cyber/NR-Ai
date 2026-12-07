@@ -949,7 +949,9 @@ export default function SetupPanel() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={isExporting || packSourcesLoading}
+                      disabled={isExporting}
+                      aria-disabled={packSourcesLoading || undefined}
+                      className="aria-disabled:opacity-50"
                       onClick={() => handleExportWorkspacePack(workspace)}
                       data-testid={`button-export-workspace-pack-${workspace.persona}`}
                     >
@@ -960,7 +962,9 @@ export default function SetupPanel() {
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={isExporting || packSourcesLoading || !selectedCompanyId}
+                      disabled={isExporting || !selectedCompanyId}
+                      aria-disabled={packSourcesLoading || undefined}
+                      className="aria-disabled:opacity-50"
                       onClick={() => handleExportWorkspacePackToSheets(workspace)}
                       {...sheetsGate("settings.company")}
                       data-testid={`button-export-workspace-pack-sheets-${workspace.persona}`}

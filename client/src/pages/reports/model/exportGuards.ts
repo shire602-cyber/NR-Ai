@@ -23,8 +23,10 @@ export function packSourcesReady(s: PackSources): boolean {
 }
 
 /**
- * True while a pack source is still on its way (no data and no error yet). The pack buttons stay
- * disabled meanwhile, so a click is never silently dropped by packSourcesReady (T-708).
+ * True while a pack source is still on its way (no data and no error yet). The pack buttons are
+ * aria-disabled meanwhile, not `disabled`: the attribute would drop them out of the Tab order
+ * (T-712). A click still reaches the handler, which answers with a toast instead of dropping it
+ * (T-708).
  */
 export function packSourcesPending(s: PackSources): boolean {
   const e = s.reportLoadErrors;

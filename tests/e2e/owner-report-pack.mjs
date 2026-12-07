@@ -45,6 +45,11 @@ async function openReportPack(page, persona, locale, minimumSheets) {
   await page.goto(new URL("/reports?workspace=setup&persona=" + persona, base).href);
   const button = page.getByTestId("button-export-workspace-pack-" + persona);
   await button.waitFor({ state: "visible" });
+  // The pack buttons are aria-disabled (still focusable) while the four pack sources load, and
+  // click() only auto-waits on the real disabled attribute: wait for the sources explicitly (T-708).
+  await page
+    .locator(`[data-testid="button-export-workspace-pack-${persona}"]:not([aria-disabled="true"])`)
+    .waitFor({ state: "visible" });
   assert.equal(await page.locator("html").getAttribute("lang"), locale);
 
   const downloaded = page.waitForEvent("download").catch(() => null);
