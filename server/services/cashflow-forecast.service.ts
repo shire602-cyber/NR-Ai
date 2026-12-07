@@ -420,10 +420,19 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
   } else if (ctRows.length > 0) {
     const ytdFrom = fiscalYearStart(today, fy.fiscalYearStartMonth);
     // T-739: the dashboard's computation (losses b/f, interest c/f, prior SBR cap, QFZP).
-    const { liability: ct } = await ctLedgerPreview(companyId, ytdFrom, today, 0, {
+    // T-742: a CT read error omits the CT item (as the dashboard does), never fails the forecast.
+    const ct = await ctLedgerPreview(companyId, ytdFrom, today, 0, {
       baseCurrency: baseCurrencyOf(fy),
-    });
-    if (ct.taxPayable > 0) {
+    })
+      .then((p) => p.liability)
+      .catch((err: unknown) => {
+        log.warn(
+          { companyId, error: err instanceof Error ? err.message : String(err) },
+          "forecast CT estimate unavailable"
+        );
+        return null;
+      });
+    if (ct && ct.taxPayable > 0) {
       const r = ctRows[0];
       out.push({
         kind: "corporate_tax",
