@@ -13,7 +13,7 @@ import {
   type Invoice,
 } from "../../../shared/schema";
 import { storage } from "../../storage";
-import { validateForEInvoicing } from "../einvoice.service";
+import { buyerEndpointDefault, validateForEInvoicing } from "../einvoice.service";
 import { canEditEInvoiceTransaction, canRemediateCashSaleBuyer } from "./applicability";
 import { parseEInvoiceTransaction } from "../../../shared/validators/sales-documents";
 import { loadEInvoiceContext } from "./context";
@@ -112,6 +112,8 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
   const lines = await storage.getInvoiceLinesByInvoiceId(invoice.id);
   const ctx = await loadEInvoiceContext(invoice, company, lines);
   const issues = validateForEInvoicing(invoice, lines, company, ctx);
+  // T-717: which official placeholder address (if any) the buyer is sent with; never stored.
+  const buyerEndpointDefaulted = buyerEndpointDefault(invoice, lines, ctx)?.kind ?? null;
   const receiptConflict = conflictingProviderReceipt(invoice, doc);
   const providerDocumentId = receiptConflict
     ? null
@@ -360,6 +362,7 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
           (!legacyRecovery && canRecoverAcubeSubmission(invoice, doc))),
     },
     issues: applicable ? issues : [],
+    buyerEndpointDefaulted: applicable ? buyerEndpointDefaulted : null,
     cashSaleBuyer: canRemediateCashSaleBuyer(invoice, doc)
       ? { buyerType: invoice.buyerType }
       : null,

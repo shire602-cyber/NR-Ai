@@ -164,7 +164,9 @@ export function tinFromTrn(trn: string | null | undefined): string | null {
  * section wording is not reproduced in docs/ yet: to be confirmed). The bundled schematron
  * already exempts both values (ibr-101-ae, ibr-180-ae, ibr-183-ae, see
  * docs/einvoicing-pint-ae-1.0.5.md). 9900000099 is for an export, 9900000098 for a domestic
- * buyer without a TRN. They are never auto-filled: the user records them on the customer.
+ * buyer without a TRN. Since T-717 they are filled in automatically at validation and XML-build
+ * time (buyerEndpointDefault in einvoice.service.ts) when the buyer has neither a TRN nor an
+ * endpoint and the case is clear; they are never written back to the customer.
  */
 export const PREDEFINED_EXPORT_ENDPOINT = "9900000099";
 export const PREDEFINED_DOMESTIC_ENDPOINT = "9900000098";

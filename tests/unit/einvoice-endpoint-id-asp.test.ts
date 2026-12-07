@@ -139,11 +139,14 @@ describe("PINT AE EndpointID: A-Cube", () => {
 });
 
 describe("PINT AE EndpointID: a buyer with no endpoint and no valid TRN", () => {
+  // T-717: a UAE (or zero-rated export) buyer without a TRN now gets the official placeholder
+  // address, so the refusal case is a buyer whose country is unknown (never guessed).
   const noAddressBuyer = {
     ...uaeBuyer,
     trn: null,
     endpointId: null,
     endpointScheme: null,
+    country: null,
   };
 
   it("the data check names the fix (customer.endpointId, EINVOICE_BUYER_ENDPOINT_MISSING)", () => {

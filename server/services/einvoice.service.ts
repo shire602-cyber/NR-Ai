@@ -556,6 +556,12 @@ export function generateEInvoiceXML(
     email: customer?.email ?? null,
     phone: customer?.phone ?? null,
   };
+  // T-717: official placeholder address for a buyer with no TRN and no endpoint (not stored).
+  const defaultedEndpoint = buyerEndpointDefault(inv as unknown as Invoice, lines, { customer });
+  if (defaultedEndpoint) {
+    buyer.endpointId = defaultedEndpoint.endpointId;
+    buyer.endpointScheme = PEPPOL_SCHEME_UAE_TIN;
+  }
   const buyerCountry = countryCode(buyer.country);
   const flags: Partial<Record<TransactionFlag, boolean>> = {
     exports: buyerCountry !== "AE" && categories.includes("Z"),
@@ -1015,6 +1021,40 @@ export function frozenEInvoiceAmountsMatch(
   }
 }
 
+export type BuyerEndpointDefaultKind = "export" | "domestic";
+
+/**
+ * T-717 (owner decision N-05): the buyer has no TRN and no Peppol endpoint, so the PINT AE
+ * predefined scheme-0235 address is used. 9900000099 only for an export (foreign buyer with a
+ * zero-rated line), 9900000098 only for a UAE buyer. A foreign buyer without a zero-rated line,
+ * or a missing or unrecognised country, is never guessed: null, and the data check keeps
+ * EINVOICE_BUYER_ENDPOINT_MISSING. A user-entered endpoint or TRN always wins. Derived on the fly
+ * (validation and XML build); never written back to the customer. Walk-in B2C sales stay out of
+ * e-invoicing.
+ */
+export function buyerEndpointDefault(
+  invoice: Invoice,
+  lines: InvoiceLine[],
+  ctx: { customer?: Partial<EInvoiceParty> } = {}
+): { kind: BuyerEndpointDefaultKind; endpointId: string } | null {
+  if (isB2cCashSale(invoice)) return null;
+  const inv = invoice as InvoiceLike;
+  // A cash sale of unknown buyer type may be a walk-in consumer: never default it.
+  const cashBuyer = (invoice as Invoice).buyerType;
+  if (invoice.source === "cash_sale" && cashBuyer !== "business" && cashBuyer !== "government") {
+    return null;
+  }
+  const trn = (ctx.customer?.trn ?? (inv.einvoiceBuyerContactId ? null : inv.customerTrn))?.trim();
+  if (trn || ctx.customer?.endpointId?.trim()) return null;
+  const country = ctx.customer?.country?.trim() ? resolveCountryCode(ctx.customer.country) : null;
+  if (!country) return null;
+  if (country === "AE") {
+    return { kind: "domestic", endpointId: PREDEFINED_DOMESTIC_ENDPOINT };
+  }
+  const zeroRated = lines.some((line) => vatCategoryFor(line, inv.reverseCharge) === "Z");
+  return zeroRated ? { kind: "export", endpointId: PREDEFINED_EXPORT_ENDPOINT } : null;
+}
+
 /** Check the stored invoice data before generating a UBL document. */
 export function validateForEInvoicing(
   invoice: Invoice,
@@ -1151,8 +1191,13 @@ export function validateForEInvoicing(
   const buyerTrn = (
     ctx.customer?.trn ?? (invoice.einvoiceBuyerContactId ? null : invoice.customerTrn)
   )?.trim();
-  const buyerEndpoint = ctx.customer?.endpointId?.trim();
-  const buyerScheme = ctx.customer?.endpointScheme?.trim() || PEPPOL_SCHEME_UAE_TIN;
+  // T-717: a buyer with no TRN and no endpoint gets the official predefined 0235 address when the
+  // case is clear (derived here, never written back to the customer).
+  const defaultedEndpoint = buyerEndpointDefault(invoice, lines, ctx);
+  const buyerEndpoint = ctx.customer?.endpointId?.trim() || defaultedEndpoint?.endpointId;
+  const buyerScheme = defaultedEndpoint
+    ? PEPPOL_SCHEME_UAE_TIN
+    : ctx.customer?.endpointScheme?.trim() || PEPPOL_SCHEME_UAE_TIN;
   // Predefined 0235 endpoints (guideline 10.2.2 / 10.4, see pint-ae-codes.ts): 9900000099 only
   // for an export, 9900000098 only for a domestic buyer without a TRN. They skip the "starts with
   // 1" and TRN-match checks; any other 99 value stays EINVOICE_BUYER_ENDPOINT_INVALID.
@@ -1235,8 +1280,9 @@ export function validateForEInvoicing(
       BUYER_ENDPOINT_MISSING,
       "Buyer has no electronic address (IBT-049): add the buyer's 15-digit TRN to the invoice " +
         "or customer, or record the customer's Peppol endpoint (scheme 0235 with its 10-digit TIN, " +
-        "or its own Peppol scheme and ID). Without a TRN use the predefined 0235 endpoint " +
-        "9900000098 (domestic buyer) or 9900000099 (export) (PINT-EndpointID)"
+        "or its own Peppol scheme and ID). A buyer without a TRN is sent with the official " +
+        "0235 address 9900000098 (UAE buyer) or 9900000099 (export) once the customer's country " +
+        "is set to a valid ISO code and, for a foreign buyer, the supply is zero-rated (PINT-EndpointID)"
     );
   } else if (buyerEndpointIssue === "invalid") {
     add(

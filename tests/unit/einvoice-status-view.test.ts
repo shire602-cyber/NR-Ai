@@ -28,6 +28,7 @@ vi.mock("../../server/storage", () => ({
 }));
 vi.mock("../../server/services/einvoice.service", () => ({
   validateForEInvoicing: mocks.issues,
+  buyerEndpointDefault: () => null,
 }));
 vi.mock("../../server/services/einvoice/context", () => ({
   loadEInvoiceContext: async () => ({ customer: null }),
