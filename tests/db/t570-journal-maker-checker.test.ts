@@ -2,7 +2,8 @@
  * T-570: a non-creator without an approver role (bookkeeper holds ledger.post) must not be able to
  * post another user's pending / above-threshold manual journal through POST /post or PUT status=posted.
  */
-import { describe, expect, it } from "vitest";
+import pg from "pg";
+import { describe, expect, it, vi } from "vitest";
 import { useHarness, type Tenant } from "./harness";
 
 const h = useHarness();
@@ -189,11 +190,42 @@ describe("T-570 journal maker-checker bypass", () => {
     expect(await statusOf(plain)).toBe("posted");
   });
 
-  it("[T-598] race: a concurrent edit-and-submit versus a non-approver post never posts an unapproved above-threshold entry", async () => {
+  it("[T-598] kernel, no threshold: the creator of a pending draft gets 409; an approver stamps approval", async () => {
+    const { maker, checker, draft } = await setup();
+    const { postDraft } = await import("../../server/ledger");
+    const id = await draft(50);
+    const companyId = (
+      await h.sql<{ company_id: string }>(`SELECT company_id FROM journal_entries WHERE id=$1`, [
+        id,
+      ])
+    )[0].company_id;
+    await h.sql(`UPDATE journal_entries SET approval_status='pending' WHERE id=$1`, [id]);
+
+    await expect(
+      postDraft(id, { actorId: maker.user.id, companyId }, { actorMayApprove: true })
+    ).rejects.toMatchObject({ statusCode: 409, code: "APPROVAL_REQUIRED" });
+    expect(await statusOf(id)).toBe("draft");
+
+    await postDraft(id, { actorId: checker.user.id, companyId }, { actorMayApprove: true });
+    const row = (
+      await h.sql<{ status: string; approval_status: string; approved_by: string; at: boolean }>(
+        `SELECT status, approval_status, approved_by, (approved_at IS NOT NULL) AS at
+           FROM journal_entries WHERE id=$1`,
+        [id]
+      )
+    )[0];
+    expect(row).toMatchObject({
+      status: "posted",
+      approval_status: "approved",
+      approved_by: checker.user.id,
+      at: true,
+    });
+  });
+
+  it("[T-598] race:a concurrent edit-and-submit versus a non-approver post never posts an unapproved above-threshold entry", async () => {
     const { maker, bookkeeper, draft, debit, credit } = await setup();
     const { postDraft, updateDraftEntry, submitForApproval } = await import("../../server/ledger");
     const THRESHOLD_FILS = 10_000;
-    const outcomes = new Set<string>();
 
     for (let i = 0; i < 6; i++) {
       const id = await draft(50); // below the 100 AED threshold
@@ -241,7 +273,6 @@ describe("T-570 journal maker-checker bypass", () => {
 
       if (postR.status === "fulfilled") {
         // The post won: it posted the pre-edit total and the edit lost.
-        outcomes.add("post-won");
         expect(row.status).toBe("posted");
         expect(Number(row.total)).toBe(50);
         expect(row.approved_by).toBeNull();
@@ -251,7 +282,6 @@ describe("T-570 journal maker-checker bypass", () => {
         });
       } else {
         // The edit won (or at least landed first): the post was refused and nothing was posted.
-        outcomes.add("post-refused");
         expect((postR as PromiseRejectedResult).reason).toMatchObject({
           code: expect.stringMatching(/^(APPROVER_ROLE_REQUIRED|ENTRY_NOT_DRAFT)$/),
         });
@@ -261,6 +291,54 @@ describe("T-570 journal maker-checker bypass", () => {
       if (row.status === "posted")
         expect(Number(row.total) * 100).toBeLessThanOrEqual(THRESHOLD_FILS);
     }
-    expect(outcomes.size).toBeGreaterThan(0);
+  });
+
+  it("[T-598] deterministic: a draft marked pending while the post waits on the row lock is refused without a threshold", async (ctx) => {
+    // Needs a second connection holding a row lock: impossible on PGlite (pool of one).
+    ctx.skip(!h.concurrencySupported);
+    const { bookkeeper, draft } = await setup();
+    const { postDraft } = await import("../../server/ledger");
+    const id = await draft(50);
+    const companyId = (
+      await h.sql<{ company_id: string }>(`SELECT company_id FROM journal_entries WHERE id=$1`, [
+        id,
+      ])
+    )[0].company_id;
+
+    const side = new pg.Client({ connectionString: h.databaseUrl });
+    let posting: Promise<unknown> | undefined;
+    try {
+      await side.connect();
+      await side.query("BEGIN");
+      const { rows } = await side.query<{ pid: number }>(
+        `SELECT pg_backend_pid() AS pid, (SELECT id FROM journal_entries WHERE id = $1 FOR UPDATE) AS locked`,
+        [id]
+      );
+      posting = postDraft(
+        id,
+        { actorId: bookkeeper.user.id, companyId },
+        { actorMayApprove: false }
+      ).catch((e: unknown) => e);
+      await vi.waitFor(
+        async () => {
+          const blocked = await h.sql(
+            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+              AND $1::int = ANY(pg_blocking_pids(pid))`,
+            [rows[0].pid]
+          );
+          expect(blocked.length).toBeGreaterThan(0);
+        },
+        { timeout: 8_000, interval: 25 }
+      );
+      // Simulate submit-for-approval landing while the post waits.
+      await side.query(`UPDATE journal_entries SET approval_status='pending' WHERE id=$1`, [id]);
+      await side.query("COMMIT");
+      const err = await posting;
+      expect(err).toMatchObject({ statusCode: 403, code: "APPROVER_ROLE_REQUIRED" });
+      expect(await statusOf(id)).toBe("draft");
+    } finally {
+      await side.end();
+      await Promise.allSettled([posting]);
+    }
   });
 });

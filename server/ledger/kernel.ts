@@ -570,12 +570,11 @@ export async function postDraft(
       updatedAt: new Date(),
     };
     const threshold = opts.approvalThresholdFils;
-    if (
-      opts.actorMayApprove === false &&
-      pre.createdBy !== actorId &&
+    // A pending draft needs a checker whatever the threshold; above the threshold likewise.
+    const needsApproval =
       pre.approvalStatus !== "approved" &&
-      (pre.approvalStatus === "pending" || (threshold != null && totals.debitFils > threshold))
-    ) {
+      (pre.approvalStatus === "pending" || (threshold != null && totals.debitFils > threshold));
+    if (opts.actorMayApprove === false && pre.createdBy !== actorId && needsApproval) {
       throw new DomainError(
         "APPROVER_ROLE_REQUIRED",
         403,
@@ -583,13 +582,13 @@ export async function postDraft(
         "Only an approver role can approve and post this entry"
       );
     }
-    if (threshold != null && totals.debitFils > threshold && pre.approvalStatus !== "approved") {
+    if (needsApproval) {
       if (pre.createdBy === actorId) {
         throw new DomainError(
           "APPROVAL_REQUIRED",
           409,
-          { thresholdFils: threshold, totalFils: totals.debitFils },
-          "This entry is above the approval threshold and must be approved by another user"
+          { thresholdFils: threshold ?? null, totalFils: totals.debitFils },
+          "This entry needs approval and must be approved by another user"
         );
       }
       patch.approvalStatus = "approved";

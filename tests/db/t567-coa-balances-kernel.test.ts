@@ -171,6 +171,7 @@ describe("T-600: accounts-with-balances aligned with the trial balance", () => {
     const tb = await t.as.get(
       `/api/companies/${t.company.id}/reports/trial-balance?from=2026-03-01&to=2026-03-31&format=json`
     );
+    expect(tb.status, tb.text).toBe(200);
     const tbRows = tb.body.rows as Array<{ accountId: string; balance: number }>;
     expect(tbRows.find((r) => r.accountId === bank.id)!.balance).toBe(rb.balance);
     expect(tbRows.find((r) => r.accountId === income.id)!.balance).toBe(ri.balance);
