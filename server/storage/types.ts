@@ -934,11 +934,15 @@ export interface IStorage {
     paymentAccountCurrency?: string | null;
     receivableAccountId: string;
     createdBy: string;
+    /** T-646: dedupe key (kept in notes); a repeat under the invoice lock replays the receipt. */
+    idempotencyKey?: string | null;
   }): Promise<{
     payment: InvoicePayment;
     invoice: Invoice;
     journalEntryId: string;
     totalPaid: number;
+    /** T-646: true when a keyed repeat returned the stored receipt (nothing was written). */
+    idempotentReplay?: true;
   }>;
   /**
    * Delete an invoice safely. Refuses if any associated journal entry is

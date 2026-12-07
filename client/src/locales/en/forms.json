@@ -458,6 +458,7 @@
   "forms.serverErrors.WRITE_OFF_EXCEEDS_BALANCE": "The write-off is more than the open balance.",
   "forms.serverErrors.PAYMENT_ACCOUNT_NOT_FOUND": "Choose the bank or cash account that received the payment.",
   "forms.serverErrors.PAYMENT_ACCOUNT_NOT_CASH_OR_BANK": "Payments can only go to a cash or bank account.",
+  "forms.serverErrors.INVALID_PAYMENT_NOTES": "Payment notes cannot start with idempotency-key: because that prefix is reserved.",
   "forms.serverErrors.PAYMENT_METHOD_RESERVED": "This payment method is set by the system. Choose another one.",
   "forms.serverErrors.REINSTATE_BEFORE_WRITE_OFF": "A write-off cannot be reinstated before the date it was written off.",
   "forms.serverErrors.REINSTATEMENT_NOT_REVERSIBLE": "A reinstatement cannot be reversed. Write the invoice off again instead.",
