@@ -4,7 +4,7 @@
  * endpoint; the three call sites in einvoice.service.ts must always agree.
  */
 import { describe, expect, it, vi } from "vitest";
-import { buyerEndpointDefault } from "../../server/services/einvoice.service";
+import { buyerEndpointDefault, generateEInvoiceXML } from "../../server/services/einvoice.service";
 import { isExportSupply } from "../../server/services/einvoice/pint-ae-codes";
 import { preflightEInvoice } from "../../server/services/einvoice-submit.service";
 import { fixtureCompany, PINT_AE_FIXTURES } from "../fixtures/pint-ae/fixtures";
@@ -78,9 +78,11 @@ describe("export rule agreement across the three call sites", () => {
     const codes = checked.issues.map((i) => i.code);
     expect(codes).not.toContain("EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED");
     expect(codes).toContain("EINVOICE_BUYER_ENDPOINT_MISSING");
-    const xml = checked.built?.xml ?? "";
+    // preflight withholds the XML when there are issues: build it directly.
+    const xml = generateEInvoiceXML(sOnlyInvoice, lines, fixtureCompany, noEndpoint).xml;
+    expect(xml).toMatch(/<cbc:ProfileExecutionID>[01]{7}0<\/cbc:ProfileExecutionID>/);
+    expect(xml).not.toContain("<cac:DeliveryLocation>");
     expect(xml).not.toContain("9900000099");
-    expect(xml).not.toMatch(/<cbc:ProfileExecutionID>[01]{7}1<\/cbc:ProfileExecutionID>/);
   });
 
   it("an unresolvable buyer country is not treated as an export anywhere", async () => {
@@ -92,8 +94,9 @@ describe("export rule agreement across the three call sites", () => {
     const codes = checked.issues.map((i) => i.code);
     expect(codes).toContain("EINVOICE_BUYER_COUNTRY_UNRESOLVED");
     expect(codes).not.toContain("EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED");
-    expect(checked.built?.xml ?? "").not.toMatch(
-      /<cbc:ProfileExecutionID>[01]{7}1<\/cbc:ProfileExecutionID>/
-    );
+    const xml = generateEInvoiceXML(exportFx.invoice, exportFx.lines, fixtureCompany, customer).xml;
+    expect(xml).toMatch(/<cbc:ProfileExecutionID>[01]{7}0<\/cbc:ProfileExecutionID>/);
+    expect(xml).not.toContain("<cac:DeliveryLocation>");
+    expect(xml).not.toContain("9900000099");
   });
 });

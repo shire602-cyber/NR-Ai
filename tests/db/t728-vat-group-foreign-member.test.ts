@@ -106,6 +106,7 @@ describe("T-728 VAT group with a USD-books member holding an AED invoice", () =>
     const { rep, member } = await setup();
     const invoiceId = await issueAedInvoice(member);
 
+    const { blockingIssues } = await import("../../server/tax/vat-engine");
     const grouped = await compute(rep, true);
     expect(grouped.group).toBeTruthy();
 
@@ -121,6 +122,15 @@ describe("T-728 VAT group with a USD-books member holding an AED invoice", () =>
     const reconVat = Math.round(1_350 * USD_PEG);
     expect(c.reconBoxes?.box1bDubaiVat).toBe(reconVat);
     expect(reconVat).not.toBe(5_000);
+    // Net: USD 270.00 = 27,000 fils x 3.6725 = 99,157.5, rounded half up.
+    expect(c.reconBoxes?.box1bDubaiAmount).toBe(99_158);
+    // The foreign member converts at the official peg: no blocking, missing or unofficial rate.
+    expect(blockingIssues(grouped.issues)).toEqual([]);
+    expect(
+      grouped.issues.filter(
+        (i) => i.code === "NO_EXCHANGE_RATE" || i.code === "VAT_FX_RATE_UNOFFICIAL"
+      )
+    ).toEqual([]);
 
     // The reconciliation is built from reconBoxes, so it ties to the member ledger converted at
     // the same official rate: no difference, nothing unexplained.

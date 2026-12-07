@@ -387,8 +387,9 @@ export async function computeVat201(
 
 /**
  * T-728: scale a functional-currency treatment amount (fils) to the AED document by
- * value * cur / book with one integer-first rounding. A zero booked amount scales to 0 (the
- * caller falls back to the document figure where it needs one).
+ * value * cur / book. The multiply comes first so there is a single rounding, which is exact
+ * while value * cur stays below 2^53, as in the bill path. A zero booked amount scales to 0
+ * (the caller falls back to the document figure where it needs one).
  */
 export function scaleTreatmentFils(value: number, cur: number, book: number): number {
   return book === 0 ? 0 : Math.round((value * cur) / book);
@@ -1468,8 +1469,9 @@ async function collectReceipts(
           netBase = fils(r.t_net) || netBase;
         } else {
           // The treatment row is stored in the functional currency: scale it to the AED
-          // document by the same ratio (document amount / booked amount) for T-634, with the
-          // multiply first so the single rounding is exact (T-728, like the bill path).
+          // document by the same ratio (document amount / booked amount) for T-634. The multiply
+          // comes first so there is a single rounding, exact while value * cur stays below 2^53
+          // (T-728, like the bill path).
           vatBase = scaleTreatmentFils(fils(r.t_vat), cur.vat, book.vat);
           recoverable = Math.min(vatBase, scaleTreatmentFils(fils(r.t_rec), cur.vat, book.vat));
           netBase = scaleTreatmentFils(fils(r.t_net), cur.net, book.net) || netBase;
