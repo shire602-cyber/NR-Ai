@@ -5,6 +5,7 @@ import { localizeServerWarning } from "@/lib/validation-messages";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   keepPreviousData,
+  useQueries,
   useQuery,
   useMutation,
   useMutationState,
@@ -43,6 +44,7 @@ import {
   counterpartsKey,
   counterpartsUrl,
   counterpartWindow,
+  COUNTERPART_LIMIT,
   fetchBankLines,
   isBankLinesKey,
   type BankLinesPage,
@@ -958,7 +960,7 @@ function CompanyBankReconciliation({ company }: { company: ReturnType<typeof use
     ? (pageRows.find((x) => x.id === selectedTransaction.id) ??
       // While the page is refetching (or paused) the row may be absent for a moment; keep the
       // dialog's own copy rather than dropping its actions. It is gone once the read settles.
-      (transactionsFetchStatus !== "idle" ? selectedTransaction : null))
+      (transactionsFetchStatus === "fetching" ? selectedTransaction : null))
     : null;
 
   const handleOpenMatch = (transaction: BankTransaction) => {
@@ -2434,23 +2436,44 @@ function BankLineActions({
   const counterpartAmount = otherCurrency !== lineCurrency ? "" : fromFils(bankFils);
   // Across currencies there is no exact amount to narrow by, so the search is limited to a
   // window around the line's date (and the picker says when more lines exist than it shows).
+  const crossCurrency = otherCurrency !== lineCurrency;
+  // "Show all dates" drops the window; the page count belongs to the account and window chosen.
+  const [allDates, setAllDates] = useState(false);
+  const [cpPaging, setCpPaging] = useState({ sig: "", pages: 1 });
+  const cpSig = `${otherAccount}|${allDates}`;
+  const cpPages = cpPaging.sig === cpSig ? cpPaging.pages : 1;
   const cpWindow =
-    otherCurrency !== lineCurrency ? counterpartWindow(transaction.transactionDate) : undefined;
-  const { data: counterpartPage } = useQuery<BankLinesPage<BankTransaction>>({
-    queryKey: counterpartsKey(
-      companyId,
-      otherAccount,
-      counterpartDirection,
-      counterpartAmount,
-      cpWindow
-    ),
-    queryFn: ({ signal }) =>
-      fetchBankLines<BankTransaction>(
-        counterpartsUrl(companyId, otherAccount, counterpartDirection, counterpartAmount, cpWindow),
-        signal
+    crossCurrency && !allDates ? counterpartWindow(transaction.transactionDate) : undefined;
+  const counterpartQueries = useQueries({
+    queries: Array.from({ length: cpPages }, (_, i) => ({
+      queryKey: counterpartsKey(
+        companyId,
+        otherAccount,
+        counterpartDirection,
+        counterpartAmount,
+        cpWindow,
+        i * COUNTERPART_LIMIT
       ),
-    enabled: mode === "transfer" && !!otherAccount,
+      queryFn: ({ signal }: { signal?: AbortSignal }) =>
+        fetchBankLines<BankTransaction>(
+          counterpartsUrl(
+            companyId,
+            otherAccount,
+            counterpartDirection,
+            counterpartAmount,
+            cpWindow,
+            i * COUNTERPART_LIMIT
+          ),
+          signal
+        ),
+      enabled: mode === "transfer" && !!otherAccount,
+    })),
   });
+  const counterpartRows = counterpartQueries.flatMap((q) => q.data?.rows ?? []);
+  const counterpartTotal = counterpartQueries[0]?.data?.total ?? 0;
+  const counterpartPage = counterpartQueries[0]?.data
+    ? { rows: counterpartRows, total: counterpartTotal }
+    : undefined;
   const counterparts = (counterpartPage?.rows ?? NO_ROWS).filter(
     (x) =>
       x.bankStatementAccountId === otherAccount &&
@@ -2733,6 +2756,25 @@ function BankLineActions({
                 ))}
               </SelectContent>
             </Select>
+            {cpWindow && (
+              <p
+                className="mt-1 text-caption text-muted-foreground"
+                data-testid="counterparts-range"
+              >
+                {formatMessage(t["banking.line.counterpartRange"], {
+                  from: cpWindow.from,
+                  to: cpWindow.to,
+                })}{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  data-testid="counterparts-all-dates"
+                  onClick={() => setAllDates(true)}
+                >
+                  {t["banking.line.counterpartAllDates"]}
+                </button>
+              </p>
+            )}
             {counterpartPage && counterpartPage.total > counterpartPage.rows.length && (
               <p
                 className="mt-1 text-caption text-muted-foreground"
@@ -2742,7 +2784,15 @@ function BankLineActions({
                   from: 1,
                   to: counterpartPage.rows.length,
                   total: counterpartPage.total,
-                })}
+                })}{" "}
+                <button
+                  type="button"
+                  className="underline"
+                  data-testid="counterparts-load-more"
+                  onClick={() => setCpPaging({ sig: cpSig, pages: cpPages + 1 })}
+                >
+                  {t["banking.line.counterpartLoadMore"]}
+                </button>
               </p>
             )}
           </div>

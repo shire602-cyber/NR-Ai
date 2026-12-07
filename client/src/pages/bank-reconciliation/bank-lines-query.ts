@@ -52,7 +52,8 @@ export const counterpartsKey = (
   otherAccount: string,
   direction: "credit" | "debit",
   absAmount: string,
-  window?: CounterpartWindow
+  window?: CounterpartWindow,
+  offset = 0
 ) =>
   [
     ...prefix(companyId),
@@ -61,6 +62,7 @@ export const counterpartsKey = (
     direction,
     absAmount,
     ...(window ? [window.from, window.to] : []),
+    ...(offset > 0 ? [offset] : []),
   ] as const;
 
 /** Cross-currency candidates are limited to this many days either side of the line's date. */
@@ -86,7 +88,8 @@ export function counterpartsUrl(
   otherAccount: string,
   direction: "credit" | "debit",
   absAmount: string,
-  window?: CounterpartWindow
+  window?: CounterpartWindow,
+  offset = 0
 ): string {
   const params = new URLSearchParams({
     bankAccountId: otherAccount,
@@ -94,6 +97,7 @@ export function counterpartsUrl(
     direction,
     limit: String(COUNTERPART_LIMIT),
   });
+  if (offset > 0) params.set("offset", String(offset));
   if (absAmount) params.set("absAmount", absAmount);
   if (window) {
     params.set("from", window.from);

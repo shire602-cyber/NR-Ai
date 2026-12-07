@@ -57,6 +57,7 @@ const report = {
 
 let urls: string[];
 let dataset = allLines;
+let cpInWindow = 5;
 
 beforeAll(async () => {
   (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class {
@@ -74,6 +75,7 @@ beforeEach(() => {
   window.history.pushState({}, "", "/bank-reconciliation");
   urls = [];
   dataset = allLines;
+  cpInWindow = 5;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
@@ -84,13 +86,29 @@ beforeEach(() => {
       if (url.includes("/bank-statements/transactions?")) {
         const q = new URL(url, "http://localhost").searchParams;
         if (q.get("bankAccountId") === "a-2") {
-          // Transfer counterparts: 100 rows returned of 130 that exist in the window.
-          const cp = Array.from({ length: 100 }, (_, i) => ({
+          // Open credits of the other account: `cpInWindow` dated 2026-06-10 plus one old line.
+          const inWindow = Array.from({ length: cpInWindow }, (_, i) => ({
             ...line(1000 + i),
             bankStatementAccountId: "a-2",
+            transactionDate: "2026-06-10",
             amount: 25,
           }));
-          return json(cp, { "X-Total-Count": "130" });
+          const old = {
+            ...line(9999),
+            bankStatementAccountId: "a-2",
+            transactionDate: "2025-01-01",
+            description: "OLD LINE",
+            amount: 25,
+          };
+          const from = q.get("from");
+          const to = q.get("to");
+          const pool = [...inWindow, old].filter(
+            (l) => (!from || l.transactionDate >= from) && (!to || l.transactionDate <= to)
+          );
+          const off = Number(q.get("offset") ?? 0);
+          return json(pool.slice(off, off + Number(q.get("limit"))), {
+            "X-Total-Count": String(pool.length),
+          });
         }
         const search = q.get("search");
         const rows = search
@@ -264,7 +282,7 @@ describe("bank page edge cases (T-732 review)", () => {
     expect(byTestId("bank-lines-range")).toBeNull();
   }, 180_000);
 
-  it("limits cross-currency transfer candidates to a date window and says when the list is cut", async () => {
+  async function openTransferPicker() {
     await mountPage("en");
     await act(async () => byTestId("button-match-t-1")!.click());
     await flush();
@@ -273,23 +291,64 @@ describe("bank page edge cases (T-732 review)", () => {
       byTestId("bank-line-actions")!.querySelectorAll<HTMLButtonElement>("button")
     ).find((b) => b.textContent?.trim() === translateNow("banking.line.transfer"))!;
     await act(async () => transfer.click());
-    const trigger =
-      byTestId("bank-line-actions")!.querySelectorAll<HTMLElement>('[role="combobox"]')[0]!;
-    await act(async () => {
-      trigger.focus();
-      trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    });
-    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find((o) =>
-      o.textContent?.includes("Dollar")
-    )!;
-    await act(async () => option.click());
+    const combo = (i: number) =>
+      byTestId("bank-line-actions")!.querySelectorAll<HTMLElement>('[role="combobox"]')[i]!;
+    const open = async (i: number) => {
+      await act(async () => {
+        combo(i).focus();
+        combo(i).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      return Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'));
+    };
+    const dollar = (await open(0)).find((o) => o.textContent?.includes("Dollar"))!;
+    await act(async () => dollar.click());
     await flush();
+    const options = async () => {
+      const list = await open(1);
+      const names = list.map((o) => o.textContent ?? "");
+      await act(async () => {
+        document.activeElement!.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+        );
+      });
+      await flush(4);
+      return names;
+    };
+    return { options };
+  }
+
+  it("lists only candidates inside the date window, shows the range, and Show all dates reaches the rest", async () => {
+    const { options } = await openTransferPicker();
     const cpUrl = urls.find((u) => u.includes("bankAccountId=a-2"))!;
     // The line is dated 2026-06-13: the window is +/- 30 days, and no exact amount is sent.
     expect(cpUrl).toContain("from=2026-05-14");
     expect(cpUrl).toContain("to=2026-07-13");
     expect(cpUrl).not.toContain("absAmount");
+    expect(byTestId("counterparts-range")!.textContent).toContain("2026-05-14");
+    expect(byTestId("counterparts-range")!.textContent).toContain("2026-07-13");
+    expect((await options()).some((n) => n.includes("OLD LINE"))).toBe(false);
+
+    await act(async () => byTestId("counterparts-all-dates")!.click());
+    await flush();
+    const widened = urls.filter((u) => u.includes("bankAccountId=a-2")).at(-1)!;
+    expect(widened).not.toContain("from=");
+    expect(byTestId("counterparts-range")).toBeNull();
+    expect((await options()).some((n) => n.includes("OLD LINE"))).toBe(true);
+  }, 180_000);
+
+  it("reaches candidates beyond the first 100 with Load more (offset paging)", async () => {
+    cpInWindow = 130;
+    const { options } = await openTransferPicker();
     expect(byTestId("counterparts-truncated")!.textContent).toMatch(/100.*130/);
+    expect((await options()).some((n) => n.includes("LINE 1129"))).toBe(false);
+
+    await act(async () => byTestId("counterparts-load-more")!.click());
+    await flush();
+    expect(urls.some((u) => u.includes("bankAccountId=a-2") && u.includes("offset=100"))).toBe(
+      true
+    );
+    expect(byTestId("counterparts-truncated")).toBeNull();
+    expect((await options()).some((n) => n.includes("LINE 1129"))).toBe(true);
   }, 180_000);
 });
 
