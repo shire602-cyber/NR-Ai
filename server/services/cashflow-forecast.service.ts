@@ -177,12 +177,14 @@ async function loadScheduledItems(companyId: string, from: IsoDate, to: IsoDate)
 }
 
 /**
- * T-669: one run's gross (AED, VAT inclusive) of a recurring-invoice template. Stored lines carry
+ * T-669: one run's gross (VAT inclusive, in the template currency, not converted) of a
+ * recurring-invoice template. Stored lines carry
  * unit prices in major units; the line discount is applied before VAT, through the same
  * prepareSalesLines / computeSalesDocument path that prices the invoice itself. A template that
- * does not price (bad JSON shape, invalid discount) contributes nothing.
+ * does not price (bad JSON shape, invalid discount: a DomainError) contributes nothing and
+ * is logged with the template id; any other error is rethrown.
  */
-export function recurringInvoiceGrossAed(lines: unknown): number {
+export function recurringInvoiceGross(lines: unknown, templateId?: string): number {
   if (!Array.isArray(lines)) return 0;
   try {
     const { totals } = prepareSalesLines(
@@ -198,7 +200,9 @@ export function recurringInvoiceGrossAed(lines: unknown): number {
       }))
     );
     return aed(totals.totalFils);
-  } catch {
+  } catch (err) {
+    if (!(err instanceof DomainError)) throw err;
+    log.warn({ templateId, error: err.message }, "recurring invoice template does not price");
     return 0;
   }
 }
@@ -218,7 +222,7 @@ async function loadRecurringInvoices(companyId: string, today: IsoDate, to: IsoD
     } catch {
       continue;
     }
-    const gross = recurringInvoiceGrossAed(lines);
+    const gross = recurringInvoiceGross(lines, String(r.id));
     if (gross <= 0) continue;
     let run: IsoDate | null = String(r.next_run);
     let guard = 0;
@@ -350,6 +354,7 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
   const out: ForecastItem[] = [];
   /** Base currency when a due CT estimate was withheld because it is not AED (T-377). */
   let ctWithheldBase: string | null = null;
+  let ctUnavailable = false;
   const [accounts, totals, fy] = await Promise.all([
     loadAccounts(companyId),
     accountTotals(companyId, { to: today }),
@@ -430,6 +435,7 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
           { companyId, error: err instanceof Error ? err.message : String(err) },
           "forecast CT estimate unavailable"
         );
+        ctUnavailable = true;
         return null;
       });
     if (ct && ct.taxPayable > 0) {
@@ -447,7 +453,7 @@ async function loadTaxDues(companyId: string, today: IsoDate, to: IsoDate) {
       });
     }
   }
-  return { items: out, ctWithheldBase };
+  return { items: out, ctWithheldBase, ctUnavailable };
 }
 
 async function resolveCashAccounts(companyId: string, today: IsoDate, accountIds: string[]) {
@@ -561,6 +567,9 @@ export async function generateCashFlowForecast(
     assumptionCopy.push(
       cashForecastCopy("cashForecast.assumeCtNeedsAed", { currency: taxDues.ctWithheldBase })
     );
+  }
+  if (taxDues.ctUnavailable) {
+    assumptionCopy.push(cashForecastCopy("cashForecast.assumeCtUnavailable"));
   }
   for (const a of opts.adjustments ?? []) {
     items.push({

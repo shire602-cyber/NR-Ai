@@ -101,6 +101,12 @@ describe("T-742 forecast CT outflow edge cases", () => {
       const f = await t.as.get(`/api/companies/${t.company.id}/cashflow/forecast?days=90`);
       expect(f.status, f.text).toBe(200);
       expect(spy).toHaveBeenCalled();
+      expect(
+        f.body.assumptionMessages.some(
+          (m: { key: string }) => m.key === "cashForecast.assumeCtUnavailable"
+        )
+      ).toBe(true);
+      expect(f.body.assumptions).toContain("Corporate tax estimate unavailable, not included.");
       expect(f.body.items.filter((i: { kind: string }) => i.kind === "corporate_tax")).toHaveLength(
         0
       );
