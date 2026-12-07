@@ -680,7 +680,8 @@ async function apiChecks(co) {
   );
   // A foreign buyer on a standard-rated supply is never guessed: the endpoint issue stays.
   const foreign = await api("POST", `/api/companies/${co.companyId}/customer-contacts`, co.token, {
-    name: "Rhein Trading GmbH",
+    name: "Rhein Trading LLC",
+    nameAr: "راين للتجارة",
     country: "DE",
   });
   const fInv = await api("POST", `/api/companies/${co.companyId}/invoices`, co.token, {
