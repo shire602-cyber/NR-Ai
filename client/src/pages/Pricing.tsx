@@ -291,7 +291,11 @@ export default function Pricing() {
             />
             <p className="mk-caption">
               <WhenPriced fallback={null}>
-                {() => formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })}
+                {() =>
+                  yearlySavePercent() > 0
+                    ? formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })
+                    : null
+                }
               </WhenPriced>
             </p>
           </div>

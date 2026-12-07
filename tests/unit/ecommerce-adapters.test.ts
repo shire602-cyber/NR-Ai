@@ -10,6 +10,7 @@ import {
 } from "../../server/services/ecommerce/shopify";
 import {
   MAX_SYNC_PAGES,
+  feeLineAmount,
   minorToMajor,
   syncStripePayouts,
 } from "../../server/services/ecommerce/stripe-payouts";
@@ -29,7 +30,26 @@ vi.mock("../../server/services/connectors/draft-documents", () => ({
   createDraftInvoice: () => draftHook.create(),
 }));
 
-afterEach(() => setEcommerceHttpClient(null));
+const pqCalls = vi.hoisted(() => [] as { text: string; params: unknown[] }[]);
+vi.mock("../../server/services/connectors/pq", () => ({
+  pq: async (text: string, params: unknown[] = []) => {
+    pqCalls.push({ text, params });
+    if (text.includes("FOR UPDATE")) {
+      return {
+        rows: [
+          { settings: '{"stripeSyncCursor":{"after":"txn_5","startedAt":1700000000000},"x":1}' },
+        ],
+        rowCount: 1,
+      };
+    }
+    return { rows: [], rowCount: 0 };
+  },
+}));
+
+afterEach(() => {
+  setEcommerceHttpClient(null);
+  pqCalls.length = 0;
+});
 
 const XERO_ENV = {
   XERO_CLIENT_ID: "cid",
@@ -65,14 +85,86 @@ describe("W5-B e-commerce adapters", () => {
     expect(minorToMajor(-3360, "KWD")).toBe("-3.36");
   });
 
+  it("[T-606] UGX is two-decimal in Stripe's API (amount 500 is UGX 5), not zero-decimal", () => {
+    expect(minorToMajor(500, "UGX")).toBe("5.00");
+    expect(minorToMajor(-123456, "ugx")).toBe("-1234.56");
+    // True zero-decimal currencies stay whole units.
+    expect(minorToMajor(500, "JPY")).toBe("500");
+  });
+
+  it("[T-605] fee line is round(net) - round(amount) and skipped when it rounds to 0.00", () => {
+    // KWD 10.005 charge, 0.0015 fee: net 10.0035. Rounded lines 10.01 (amount) and 10.00 (net).
+    expect(feeLineAmount({ amount: 10005, net: 10003, currency: "KWD" })).toBe("-0.01");
+    // amount 1.235 -> 1.24, net 1.230 -> 1.23: the lines tie to net.
+    expect(feeLineAmount({ amount: 1235, net: 1230, currency: "OMR" })).toBe("-0.01");
+    // A 0.4 fils fee vanishes at 2dp: no fee line.
+    expect(feeLineAmount({ amount: 10000, net: 9996, currency: "KWD" })).toBeNull();
+    expect(feeLineAmount({ amount: 1000, net: 970, currency: "AED" })).toBe("-0.30");
+    expect(feeLineAmount({ amount: 1000, net: 1000, currency: "AED" })).toBeNull();
+  });
+
+  const resumeSettings = '{"stripeSyncCursor":{"after":"txn_5","startedAt":1700000000000},"x":1}';
+  const resumeCtx = (): Parameters<typeof syncStripePayouts>[0] =>
+    ({
+      companyId: "c1",
+      credentials: { apiKey: ["rk", "test", "x".repeat(12)].join("_"), accessToken: null },
+      integration: { id: "i1", lastSyncAt: null, settings: resumeSettings },
+      heartbeat: async () => undefined,
+      transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+      recordTransaction: async () => null,
+    }) as never;
+  const onePage = {
+    status: 200,
+    headers: {},
+    body: {
+      data: [
+        { id: "txn_9", amount: 1, fee: 0, net: 1, currency: "usd", type: "charge", created: 1 },
+      ],
+      has_more: false,
+    },
+  };
+
+  it("[T-605] a resumed sync reads the tail, then a head pass from the interrupted start, then clears the cursor", async () => {
+    const urls: string[] = [];
+    setEcommerceHttpClient(async (url: string) => {
+      urls.push(url);
+      return onePage;
+    });
+    await syncStripePayouts(resumeCtx());
+    expect(urls).toHaveLength(2);
+    expect(urls[0]).toContain("starting_after=txn_5");
+    // Head pass: created[gte] = start (1700000000s) minus 3600, no starting_after.
+    expect(urls[1]).toContain("created[gte]=1699996400");
+    expect(urls[1]).not.toContain("starting_after");
+    const clear = pqCalls.filter((c) => c.text.includes("UPDATE ecommerce_integrations")).pop();
+    expect(clear?.params[0]).toBe('{"x":1}');
+  });
+
+  it("[T-605] a 4xx on the saved cursor drops it and restarts from the head", async () => {
+    const urls: string[] = [];
+    setEcommerceHttpClient(async (url: string) => {
+      urls.push(url);
+      return url.includes("starting_after=txn_5")
+        ? { status: 400, headers: {}, body: {} }
+        : onePage;
+    });
+    await syncStripePayouts(resumeCtx());
+    expect(urls[0]).toContain("starting_after=txn_5");
+    expect(urls[1]).not.toContain("starting_after");
+    expect(urls).toHaveLength(2);
+    const clear = pqCalls.filter((c) => c.text.includes("UPDATE ecommerce_integrations")).pop();
+    expect(clear?.params[0]).toBe('{"x":1}');
+  });
+
   it("[T-568] sync follows has_more past 20 pages and throws at the safety cap", async () => {
     const key = ["rk", "test", "x".repeat(12)].join("_");
     const ctxFor = (): Parameters<typeof syncStripePayouts>[0] =>
       ({
         companyId: "c1",
         credentials: { apiKey: key, accessToken: null },
-        integration: { lastSyncAt: null },
+        integration: { id: "i1", lastSyncAt: null, settings: null },
         heartbeat: async () => undefined,
+        transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
         recordTransaction: async () => null,
       }) as never;
     let calls = 0;

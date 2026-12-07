@@ -10,5 +10,6 @@
   "corporateTaxScreen.basedOnEntries": "Based on {count} posted journal entries in the selected period.",
   "corporateTaxScreen.basedOnManual": "Based on the manual corporate tax workpaper rows above.",
   "corporateTaxScreen.notesOptional": "Notes (optional)",
+  "corporateTaxScreen.figuresOutOfDate": "These figures are out of date and are being updated. Saving is paused until they refresh.",
   "corporateTaxScreen.saveAsDraft": "Save as Draft"
 }
