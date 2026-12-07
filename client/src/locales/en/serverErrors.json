@@ -1322,5 +1322,6 @@
   "serverErrors.DRAFT_ROWS_PENDING": "Approve or exclude every draft row before the review is signed off.",
   "serverErrors.REVIEW_REQUIRED": "The workpaper must be reviewed before it can be marked as filed.",
   "serverErrors.RETURN_NOT_GENERATED": "Generate the VAT return from the reviewed workpaper before marking it as filed.",
-  "serverErrors.VAT_WORKPAPER_STATUS_CHANGED": "The workpaper was changed by someone else. Reload the page and try again."
+  "serverErrors.VAT_WORKPAPER_STATUS_CHANGED": "The workpaper was changed by someone else. Reload the page and try again.",
+  "serverErrors.INVALID_LIST_QUERY": "The list could not be filtered with those options. Clear the filters and try again."
 }

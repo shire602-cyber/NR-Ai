@@ -1322,5 +1322,6 @@
   "serverErrors.DRAFT_ROWS_PENDING": "اعتمد كل سطر مسودة أو استبعده قبل اعتماد المراجعة.",
   "serverErrors.REVIEW_REQUIRED": "يجب مراجعة ورقة العمل قبل تحديدها كمقدّمة.",
   "serverErrors.RETURN_NOT_GENERATED": "أنشئ إقرار ضريبة القيمة المضافة من ورقة العمل المراجعة قبل تحديدها كمقدّمة.",
-  "serverErrors.VAT_WORKPAPER_STATUS_CHANGED": "تم تغيير ورقة العمل بواسطة شخص آخر. أعد تحميل الصفحة وحاول مجددًا."
+  "serverErrors.VAT_WORKPAPER_STATUS_CHANGED": "تم تغيير ورقة العمل بواسطة شخص آخر. أعد تحميل الصفحة وحاول مجددًا.",
+  "serverErrors.INVALID_LIST_QUERY": "تعذر تصفية القائمة بهذه الخيارات. امسح عوامل التصفية وحاول مجددًا."
 }
