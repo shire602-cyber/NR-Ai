@@ -541,6 +541,7 @@ export interface IStorage {
   bulkCreateBankTransactions(transactions: InsertBankTransaction[]): Promise<BankTransaction[]>;
   getBankTransactionById(id: string, companyId: string): Promise<BankTransaction | undefined>;
   getBankTransactionsByCompanyId(companyId: string): Promise<BankTransaction[]>;
+  getIncludedBankTransactionsByCompanyId(companyId: string): Promise<BankTransaction[]>;
   getUnreconciledBankTransactions(companyId: string): Promise<BankTransaction[]>;
   // W3-C: reconcileBankTransaction was removed. Every reconcile path goes through
   // services/bank-reconciliation.service.ts applyMatch (it wrote raw Dr Bank / Cr AR journals).
