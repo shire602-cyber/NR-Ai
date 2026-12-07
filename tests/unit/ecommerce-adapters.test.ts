@@ -72,6 +72,7 @@ describe("W5-B e-commerce adapters", () => {
         companyId: "c1",
         credentials: { apiKey: key, accessToken: null },
         integration: { lastSyncAt: null },
+        heartbeat: async () => undefined,
         recordTransaction: async () => null,
       }) as never;
     let calls = 0;
@@ -196,6 +197,7 @@ describe("T-569 Shopify order and invoice are created together", () => {
       actorUserId: null,
       integration: { shopDomain: "x.myshopify.com", lastSyncAt: null },
       credentials: { accessToken: "t", apiKey: null },
+      heartbeat: async () => undefined,
       recordTransaction: async (i: { externalId: string }) => {
         if (rows.has(i.externalId)) return null;
         rows.set(i.externalId, null);
