@@ -66,4 +66,24 @@ describe("T-695 import recoverable share", () => {
     expect(totals.box13RecoverableTax).toBe(500);
     expect(totals.box14PayableTax).toBe(0);
   });
+
+  it("mixed workpaper: a legacy import keeps the mirror next to a pulled partial-recovery import", () => {
+    const legacy = {
+      rowCategory: "import",
+      vat201Box: "box6ImportsAmount",
+      emirate: null,
+      taxableAmount: 10000,
+      vatAmount: 500,
+      adjustmentAmount: 0,
+      status: "approved",
+      sourceMethod: "manual",
+      sourceDocumentId: null,
+    };
+    const totals = calculateVatWorkpaperTotals([legacy, ...pulledRows(25_000)] as any);
+    expect(totals.box6ImportsVat).toBe(1000);
+    expect(totals.box10ReverseChargeVat).toBe(250);
+    // Legacy 500 mirrored in full + pulled import's recoverable 250.
+    expect(totals.box13RecoverableTax).toBe(750);
+    expect(totals.box14PayableTax).toBe(250);
+  });
 });
