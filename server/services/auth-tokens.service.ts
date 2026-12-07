@@ -204,8 +204,10 @@ export async function rotateRefreshSession(
   nextToken: string,
   expiresAt: Date,
   meta: SessionMeta
-): Promise<void> {
-  await db
+): Promise<boolean> {
+  // Compare-and-set (T-647): only the request presenting the session's current token hash on a
+  // live session rotates it. A concurrent twin matches 0 rows and must take the reuse path.
+  const rows = await db
     .update(refreshSessions)
     .set({
       tokenHash: hashToken(nextToken),
@@ -215,7 +217,15 @@ export async function rotateRefreshSession(
       userAgent: meta.userAgent?.slice(0, 512) ?? null,
       ipAddress: meta.ipAddress ?? null,
     })
-    .where(eq(refreshSessions.id, sessionId));
+    .where(
+      and(
+        eq(refreshSessions.id, sessionId),
+        eq(refreshSessions.tokenHash, hashToken(previousToken)),
+        isNull(refreshSessions.revokedAt)
+      )
+    )
+    .returning({ id: refreshSessions.id });
+  return rows.length > 0;
 }
 
 export async function revokeRefreshSession(

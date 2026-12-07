@@ -1123,13 +1123,31 @@ export function registerAuthRoutes(app: Express): void {
       return res.json({ token: newToken, refreshToken: newRefresh });
     }
     const newRefreshToken = generateRefreshToken(user, sessionId, mfaClaims);
-    await rotateRefreshSession(
+    const rotated = await rotateRefreshSession(
       sessionId,
       refreshToken,
       newRefreshToken,
       new Date(Date.now() + REFRESH_TOKEN_TTL_MS),
       meta
     );
+    if (!rotated) {
+      // T-647: a concurrent refresh of the same token already rotated it. Treat as replay.
+      const revoked = await revokeRefreshSession(sessionId, { reuse: true });
+      if (!revoked) {
+        // Already revoked by a twin request: no second reuse audit.
+        return res
+          .status(401)
+          .json({ message: "Session has been revoked", code: "SESSION_REVOKED" });
+      }
+      await auditSecurityEvent(req, "auth.token_reuse_detected", user.id, { sessionId });
+      log.warn(
+        { userId: user.id, sessionId },
+        "Concurrent refresh replay detected; session revoked"
+      );
+      return res
+        .status(401)
+        .json({ message: "Refresh token has been revoked", code: "TOKEN_REVOKED" });
+    }
     const newToken = generateToken(user, sessionId, mfaClaims);
     setAuthCookies(res, newToken, newRefreshToken);
 
