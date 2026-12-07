@@ -154,6 +154,25 @@ describe("R09-15 unpaid leave and overtime rules", () => {
     expect(overtimePayFils(basic10k, 10, "1.25")).toBe(52_083);
     expect(overtimePayFils(basic10k, 10, "1.5")).toBe(62_500);
   });
+
+  it("T-599b: overtime is priced on overtimeBasisFils (the unprorated basic), not the prorated basic", () => {
+    const prorated = Math.round((basic10k * 22) / 31);
+    const line = calculatePayrollLine({
+      ...wages(prorated, 0),
+      nationality: "IN",
+      overtimeHours: 10,
+      overtimeMultiplier: "1.25",
+      overtimeBasisFils: basic10k,
+    });
+    expect(line.overtimeFils).toBe(52_083);
+    const onProrated = calculatePayrollLine({
+      ...wages(prorated, 0),
+      nationality: "IN",
+      overtimeHours: 10,
+      overtimeMultiplier: "1.25",
+    });
+    expect(onProrated.overtimeFils).toBeLessThan(52_083);
+  });
 });
 
 describe("R09-17 settlement maths", () => {
