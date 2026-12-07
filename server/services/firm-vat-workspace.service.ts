@@ -1055,6 +1055,30 @@ export async function postVatWorkpaperRowToLedger(
         row.invoiceNumber ? `VAT ${row.rowCategory} ${row.invoiceNumber}` : `VAT ${row.rowCategory}`
       ).slice(0, 500);
 
+      // T-633: invoices and bills derive VAT from a rate, so a row is only postable when its own
+      // VAT is exactly what a supported rate (5% standard, 0% zero-rated/exempt) produces on its
+      // net. Otherwise the journal would carry a different VAT line than the workpaper and the
+      // VAT 201. Refuse rather than silently re-derive.
+      const postsAtStandardRate =
+        row.rowCategory === "standard_sale" ||
+        row.rowCategory === "standard_expense" ||
+        ((row.rowCategory === "reverse_charge_input" || row.rowCategory === "import") &&
+          vatFils > 0);
+      const expectedVatFils = postsAtStandardRate ? mulRate(netFils, "0.05") : 0;
+      // Import VAT is the customs-declared amount (Box 6), carried on the bill as
+      // import_vat_amount, so it is not rate-checked.
+      if (row.rowCategory !== "import" && vatFils !== expectedVatFils) {
+        throw new DomainError(
+          "VAT_POSTING_AMOUNT_MISMATCH",
+          422,
+          { expectedVat: expectedVatFils / 100, vatAmount: vatFils / 100 },
+          `Row VAT ${(vatFils / 100).toFixed(2)} does not match the ${postsAtStandardRate ? "5%" : "0%"} ` +
+            `rate on ${(netFils / 100).toFixed(2)} (${(expectedVatFils / 100).toFixed(2)}). ` +
+            "Posting would put a different VAT amount in the ledger than the workpaper shows; " +
+            "correct the row, or enter the invoice or bill directly."
+        );
+      }
+
       const isPurchase =
         row.rowCategory === "standard_expense" ||
         row.rowCategory === "reverse_charge_input" ||
@@ -1076,6 +1100,7 @@ export async function postVatWorkpaperRowToLedger(
             notes: `Posted from VAT workpaper row ${rowId}`,
             reverse_charge: row.rowCategory === "reverse_charge_input",
             is_import: row.rowCategory === "import",
+            ...(row.rowCategory === "import" ? { import_vat_amount: vatFils } : {}),
             line_items: [
               {
                 description,

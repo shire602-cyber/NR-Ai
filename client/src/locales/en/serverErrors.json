@@ -385,6 +385,8 @@
   "serverErrors.INBOUND_NO_CREDIT_LINES": "This supplier credit note has no lines to convert.",
   "serverErrors.INPUT_VAT_ACCOUNT_MISSING": "The Input VAT account (1050) is missing from your chart of accounts. Add it, then try again.",
   "serverErrors.INPUT_VAT_NO_SUPPLIER_TRN": "Input VAT can only be recovered when the supplier's TRN is recorded. Add it to the supplier.",
+  "serverErrors.VAT_POSTING_AMOUNT_MISMATCH": "This row's VAT does not match the VAT rate on its taxable amount, so it cannot be posted. Correct the row, or enter the invoice or bill directly.",
+  "serverErrors.VAT_RATE_MISMATCH": "The VAT amount does not match the VAT rate for this category. Correct the amount, or give a reason for the override.",
   "serverErrors.VAT_PRE_REGISTRATION_EXCLUDED": "Some documents are dated before the VAT registration date and are not on this return. Eligible pre-registration input tax can be claimed with an input correction return adjustment.",
   "serverErrors.INSUFFICIENT_DATA": "Add invoices, vendor bills or scheduled cash items before generating a forecast.",
   "serverErrors.INSUFFICIENT_SCOPE": "This API key does not have permission for this action.",
