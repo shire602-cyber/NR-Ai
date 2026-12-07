@@ -11,6 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useTranslation } from "@/lib/i18n";
 import { CtSbrElection, type CtSbrState } from "./CtSbrElection";
+import type { CtSbrIneligibleReason } from "./sbrReasons";
 
 interface StoredAdjustment {
   id: string;
@@ -31,7 +32,7 @@ interface ServerComputation {
   smallBusinessRelief?: {
     eligible: boolean;
     applied: boolean;
-    ineligibleReason?: "revenue_cap" | "prior_period_cap" | "sunset" | "qfzp";
+    ineligibleReason?: CtSbrIneligibleReason;
   };
 }
 
@@ -58,13 +59,6 @@ interface WorkpaperSlice {
   elections?: { smallBusinessReliefElected?: boolean };
   computation?: ServerComputation;
 }
-
-const REASON_KEYS = {
-  revenue_cap: "corporateTax.sbrReasonRevenueCap",
-  prior_period_cap: "corporateTax.sbrReasonPriorPeriodCap",
-  sunset: "corporateTax.sbrReasonSunset",
-  qfzp: "corporateTax.sbrReasonQfzp",
-} as const;
 
 const AMOUNT_PATTERN = /^\d+(\.\d{1,2})?$/;
 const EDITABLE_STATUSES = new Set(["draft", "computed"]);
@@ -123,12 +117,16 @@ export function CtAdjustmentsEditor({
   const [computation, setComputation] = useState<ServerComputation | undefined>(wp.computation);
   const ledgerRows = wp.ledgerAdjustments ?? [];
 
-  const absorb = (saved: CtEditableReturn & { computation?: ServerComputation }) => {
+  // `keepRows`: the election PATCH must not overwrite adjustment edits that are not saved yet.
+  const absorb = (
+    saved: CtEditableReturn & { computation?: ServerComputation },
+    keepRows = false
+  ) => {
     const { computation: next, ...ret } = saved;
     const savedWp = (ret.workpaper ?? {}) as WorkpaperSlice;
     setComputation(next ?? savedWp.computation);
     setElected(savedWp.elections?.smallBusinessReliefElected ?? ret.smallBusinessRelief === true);
-    setRows((savedWp.adjustments ?? []).map(toDraft));
+    if (!keepRows) setRows((savedWp.adjustments ?? []).map(toDraft));
     onUpdated(ret);
   };
 
@@ -140,7 +138,7 @@ export function CtAdjustmentsEditor({
       apiRequest("PATCH", `/api/corporate-tax/returns/${taxReturn.id}`, {
         smallBusinessReliefElected: next,
       }),
-    onSuccess: absorb,
+    onSuccess: (saved) => absorb(saved, true),
     onError: fail(t["corporateTax.sbrSaveFailed"]),
   });
   const saveMutation = useMutation({
@@ -185,7 +183,7 @@ export function CtAdjustmentsEditor({
     ? {
         eligible: relief.eligible,
         applied: relief.applied,
-        reasonKey: relief.ineligibleReason ? REASON_KEYS[relief.ineligibleReason] : undefined,
+        ineligibleReason: relief.ineligibleReason,
       }
     : null;
 

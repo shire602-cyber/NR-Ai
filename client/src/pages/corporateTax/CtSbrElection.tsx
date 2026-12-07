@@ -2,15 +2,14 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Money } from "@/components/ui/money";
 import { T } from "@/components/layout/T";
+import { SBR_REASON_KEYS, type CtSbrIneligibleReason } from "./sbrReasons";
 
 /** What the server said about Small Business Relief (preview or saved computation). */
 export interface CtSbrState {
   eligible: boolean;
   applied: boolean;
-  /** Server text explaining eligibility; only the ledger preview carries it. */
-  note?: string;
-  /** Catalog key for the reason relief is unavailable (saved computation). */
-  reasonKey?: string;
+  /** Why relief is unavailable; shown with catalog copy so it follows the UI language. */
+  ineligibleReason?: CtSbrIneligibleReason | null;
   taxPayableWithRelief?: number;
   taxPayableWithoutRelief?: number;
 }
@@ -75,10 +74,9 @@ export function CtSbrElection({
               <T k="corporateTax.sbrNotEligible" />
             </p>
           )}
-          {state.note ? <p className="text-muted-foreground">{state.note}</p> : null}
-          {!state.note && state.reasonKey ? (
+          {state.ineligibleReason && SBR_REASON_KEYS[state.ineligibleReason] ? (
             <p className="text-muted-foreground">
-              <T k={state.reasonKey} />
+              <T k={SBR_REASON_KEYS[state.ineligibleReason]} />
             </p>
           ) : null}
           {showFigures ? (

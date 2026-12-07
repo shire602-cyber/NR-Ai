@@ -165,7 +165,7 @@ interface CalculationResult {
     eligible: boolean;
     elected: boolean;
     applied: boolean;
-    note?: string;
+    ineligibleReason?: "revenue_cap" | "prior_period_cap" | "sunset" | "qfzp" | null;
     taxPayableWithRelief?: number;
     taxPayableWithoutRelief?: number;
   };
@@ -553,6 +553,7 @@ export default function CorporateTax() {
       deductions,
       rows: workpaperRows,
       notes,
+      sbrElected,
     });
     if (body) saveDraftMutation.mutate(body);
   };

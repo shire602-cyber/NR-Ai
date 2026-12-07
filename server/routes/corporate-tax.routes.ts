@@ -732,6 +732,7 @@ export function registerCorporateTaxRoutes(app: Express) {
           taxPayableWithRelief: 0,
           taxPayableWithoutRelief: liability.taxPayable,
           note: sbrNote(liability.smallBusinessRelief.ineligibleReason),
+          ineligibleReason: liability.smallBusinessRelief.ineligibleReason ?? null,
         },
         journalEntriesProcessed: entries,
       });

@@ -51,7 +51,7 @@ const CALC = {
     eligible: true,
     elected: false,
     applied: false,
-    note: "Server eligibility note",
+    ineligibleReason: null,
     taxPayableWithRelief: 0,
     taxPayableWithoutRelief: 2250,
   },
@@ -102,6 +102,7 @@ const returnRow = (status: string) => ({
 let root: Root;
 let container: HTMLElement;
 let calls: { method: string; url: string; body: any }[];
+let reliefOverride: Record<string, unknown> | null = null;
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
 const setValue = async (el: HTMLInputElement | HTMLSelectElement, value: string) => {
@@ -130,9 +131,16 @@ function stubFetch() {
         return Promise.resolve(
           json({
             ...CALC,
-            smallBusinessRelief: { ...CALC.smallBusinessRelief, elected, applied: elected },
+            smallBusinessRelief: reliefOverride ?? {
+              ...CALC.smallBusinessRelief,
+              elected,
+              applied: elected,
+            },
           })
         );
+      }
+      if (method === "POST" && url.endsWith("/corporate-tax/returns")) {
+        return Promise.resolve(json(returnRow("draft"), 201));
       }
       if (method === "PATCH") {
         return Promise.resolve(
@@ -180,6 +188,7 @@ describe("T-566 CT SBR election and adjustments", () => {
     queryClient.clear();
     toast.mockClear();
     calls = [];
+    reliefOverride = null;
     stubFetch();
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -205,7 +214,6 @@ describe("T-566 CT SBR election and adjustments", () => {
     )!;
     await act(async () => calcButton.click());
     await vi.waitFor(() => expect(byTestId("ct-preview-sbr-switch")).not.toBeNull());
-    expect(byTestId("ct-preview-sbr").textContent).toContain("Server eligibility note");
     expect(byTestId("ct-preview-sbr").textContent).toContain(
       translateNow("corporateTax.sbrWithoutRelief")
     );
@@ -305,6 +313,78 @@ describe("T-566 CT SBR election and adjustments", () => {
     }
     expect((container.querySelector("#m-1-amount") as HTMLInputElement).disabled).toBe(true);
     expect(calls.filter((c) => c.method !== "GET")).toHaveLength(0);
+  });
+
+  async function calculatePreview() {
+    await act(async () => {
+      root.render(
+        createElement(QueryClientProvider, { client: queryClient }, createElement(CorporateTax))
+      );
+    });
+    await flush();
+    const label = translateNow("hr.calculate");
+    const calcButton = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === label
+    )!;
+    await act(async () => calcButton.click());
+    await vi.waitFor(() => expect(byTestId("ct-preview-sbr-switch")).not.toBeNull());
+  }
+
+  it("shows the ineligible reason from catalog copy in Arabic, never the server's English note", async () => {
+    reliefOverride = {
+      eligible: false,
+      elected: false,
+      applied: false,
+      note: "English only server note",
+      ineligibleReason: "revenue_cap",
+    };
+    await loadLocale("ar");
+    await act(async () => useI18n.getState().setLocale("ar"));
+    await calculatePreview();
+    const text = byTestId("ct-preview-sbr").textContent ?? "";
+    const reason = translateNow("corporateTax.sbrReasonRevenueCap");
+    expect(reason).toMatch(/[؀-ۿ]/);
+    expect(text).toContain(reason);
+    expect(text).not.toContain("English only server note");
+  });
+
+  it("carries the preview election in the create body", async () => {
+    await calculatePreview();
+    await act(async () => byTestId("ct-preview-sbr-switch").click());
+    await vi.waitFor(() =>
+      expect(calls.filter((c) => c.url.includes("sbrElected=true")).length).toBe(1)
+    );
+    await vi.waitFor(() =>
+      expect(byTestId("ct-preview-sbr-verdict").textContent).toContain(
+        translateNow("corporateTax.sbrApplied")
+      )
+    );
+    const label = translateNow("corporateTaxScreen.saveAsDraft");
+    const save = () =>
+      [...container.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === label
+      ) as HTMLButtonElement;
+    await vi.waitFor(() => expect(save().disabled).toBe(false));
+    await act(async () => save().click());
+    await vi.waitFor(() =>
+      expect(
+        calls.some((c) => c.method === "POST" && c.url.endsWith("/corporate-tax/returns"))
+      ).toBe(true)
+    );
+    const create = calls.find(
+      (c) => c.method === "POST" && c.url.endsWith("/corporate-tax/returns")
+    )!;
+    expect(create.body.smallBusinessReliefElected).toBe(true);
+  });
+
+  it("keeps unsaved adjustment edits when the election is toggled", async () => {
+    await renderEditor("draft");
+    await setValue(container.querySelector("#m-1-amount") as HTMLInputElement, "777");
+    await act(async () => byTestId("ct-return-sbr-switch").click());
+    await vi.waitFor(() => expect(patches()).toHaveLength(1));
+    expect(patches()[0].body).toEqual({ smallBusinessReliefElected: true });
+    await flush();
+    expect((container.querySelector("#m-1-amount") as HTMLInputElement).value).toBe("777");
   });
 
   it("shows Arabic labels", async () => {
