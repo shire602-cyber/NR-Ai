@@ -31,6 +31,7 @@ import {
 import { assertFirmLinkAllowsWrite, listAccessibleClientIds } from "../services/firm/scope";
 import type { VerifiedVatGroup } from "../ledger/vat-group-scope";
 import { firmMfaRequirement } from "../services/security/firm-company-mfa";
+import { resolveBulkOcrVatAmount } from "../services/firm/bulk-ocr-vat";
 import { requireFirmCompanyMfa } from "../services/security/policy";
 import { asyncHandler } from "../middleware/errorHandler";
 import { db } from "../db";
@@ -344,8 +345,7 @@ export async function runOCR(
   const subtotal = parseFloat(String(result.subtotal)) || 0;
   const parsedVatPercent = parseFloat(String(result.vatPercent));
   const vatPercent = Number.isFinite(parsedVatPercent) ? parsedVatPercent : 5;
-  const vatAmount =
-    parseFloat(String(result.vatAmount)) || parseFloat(((subtotal * vatPercent) / 100).toFixed(2));
+  const vatAmount = resolveBulkOcrVatAmount(result.vatAmount, subtotal, vatPercent);
   const category =
     typeof result.category === "string" && BULK_VALID_CATEGORIES.includes(result.category)
       ? result.category
