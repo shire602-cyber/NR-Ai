@@ -2157,7 +2157,14 @@ async function applyPaymentAllocations(
     await db
       .update(bankTransactions)
       .set({
-        matchStatus: txn.matchStatus === "matched" ? "unmatched" : txn.matchStatus,
+        // T-729: a flagged line keeps matchStatus 'suggested' (as in T-628 recovery review) so the
+        // existing unmatch path accepts it (NOT_MATCHED only fires for non-suggested lines).
+        matchStatus:
+          failures.length > 0
+            ? "suggested"
+            : txn.matchStatus === "matched"
+              ? "unmatched"
+              : txn.matchStatus,
         // T-729: orphaned payments remain, so hand the line to a person (same state as T-628
         // recovery review) instead of silently making it matchable again.
         matchedType: failures.length > 0 ? RECOVERY_REVIEW_TYPE : null,
