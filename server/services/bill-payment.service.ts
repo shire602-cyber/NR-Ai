@@ -1440,6 +1440,14 @@ export async function voidBillPayment(args: {
     if (p.kind === "reversal") throw new DomainError("PAYMENT_IS_REVERSAL", 409);
     if (p.status !== "active") throw new DomainError("PAYMENT_ALREADY_VOIDED", 409);
     if (!args.allowBankMatched) {
+      // T-713: lock the payment's journal entry before the claims query so a concurrent journal
+      // match (which locks the same entry) cannot commit between this check and the reversal.
+      await txRows(
+        tx,
+        `SELECT id FROM journal_entries
+          WHERE company_id = $1 AND source = $3 AND source_id = $2 FOR UPDATE`,
+        [args.companyId, args.paymentId, BILL_PAYMENT_JE_SOURCE]
+      );
       // T-437: a payment matched to a bank line is released only by unmatching that line, else the
       // reconciled line is stranded on a voided payment and the later unmatch fails with 409.
       const claims = await txRows<{ id: string }>(
