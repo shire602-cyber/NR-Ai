@@ -89,6 +89,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useDefaultCompany } from "@/hooks/useDefaultCompany";
 import { apiRequest, queryClient, refreshAfterWrite } from "@/lib/queryClient";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { formatMovementQuantity } from "@/lib/inventoryMovement";
 import type { Product, InventoryMovement } from "@shared/schema";
 import { isValidGtin, RCM_GOODS_TYPES } from "@shared/vat-classification";
 
@@ -745,8 +746,7 @@ export default function Inventory() {
                     </TableCell>
                     <TableCell data-numeric="" data-cell="amount" className="font-medium">
                       <span dir="ltr">
-                        {movement.type === "sale" ? "−" : "+"}
-                        {Math.abs(movement.quantity)}
+                        {formatMovementQuantity(movement.type, movement.quantity)}
                       </span>
                     </TableCell>
                     {movement.unitCost != null ? (
