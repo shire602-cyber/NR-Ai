@@ -32,6 +32,11 @@ beforeEach(() => {
   stripe.listSubscriptions.mockReturnValue([]);
 });
 
+/** Stripe SDK errors carry their class name in `type`; the SDK itself is mocked here. */
+function stripeError(type: string, message: string) {
+  return Object.assign(new Error(message), { type });
+}
+
 async function setup() {
   const t = await h.createTenant();
   const companyId = t.company.id;
@@ -72,7 +77,9 @@ async function setup() {
 it("[T-654] clears the reservation when session creation fails, so the next checkout proceeds", async () => {
   const { checkout, reservation, restore } = await setup();
   try {
-    stripe.createSession.mockRejectedValueOnce(new Error("stripe is down"));
+    stripe.createSession.mockRejectedValueOnce(
+      stripeError("StripeInvalidRequestError", "stripe is down")
+    );
     await expect(checkout()).rejects.toThrow("stripe is down");
     expect(stripe.createSession).toHaveBeenCalledTimes(1);
     expect(await reservation()).toBeNull();
@@ -86,6 +93,25 @@ it("[T-654] clears the reservation when session creation fails, so the next chec
   }
 });
 
+it.each(["StripeConnectionError", "StripeAPIError"])(
+  "[T-654] keeps the reservation after an ambiguous %s, so a retry cannot open a second checkout",
+  async (type) => {
+    const { checkout, reservation, restore } = await setup();
+    try {
+      stripe.createSession.mockRejectedValueOnce(stripeError(type, "socket hang up"));
+      await expect(checkout()).rejects.toThrow("socket hang up");
+      const held = await reservation();
+      expect(held).not.toBeNull();
+
+      await expect(checkout()).rejects.toMatchObject({ code: "STRIPE_CHECKOUT_IN_PROGRESS" });
+      expect(stripe.createSession).toHaveBeenCalledTimes(1);
+      expect((await reservation())?.getTime()).toBe(held!.getTime());
+    } finally {
+      restore();
+    }
+  }
+);
+
 it("[T-654] restores the previous reservation and never clobbers a newer one", async () => {
   const { companyId, checkout, reservation, restore } = await setup();
   try {
@@ -96,7 +122,9 @@ it("[T-654] restores the previous reservation and never clobbers a newer one", a
       companyId,
       old,
     ]);
-    stripe.createSession.mockRejectedValueOnce(new Error("stripe is down"));
+    stripe.createSession.mockRejectedValueOnce(
+      stripeError("StripeInvalidRequestError", "stripe is down")
+    );
     await expect(checkout()).rejects.toThrow("stripe is down");
     expect((await reservation())?.getTime()).toBe(old.getTime());
 
@@ -108,7 +136,7 @@ it("[T-654] restores the previous reservation and never clobbers a newer one", a
         companyId,
         newer,
       ]);
-      throw new Error("stripe timed out");
+      throw stripeError("StripeInvalidRequestError", "stripe timed out");
     });
     await expect(checkout()).rejects.toThrow("stripe timed out");
     expect((await reservation())?.getTime()).toBe(newer.getTime());

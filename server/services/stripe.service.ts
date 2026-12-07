@@ -166,7 +166,7 @@ async function reserveCheckout(
   subscription: Subscription,
   customerId: string,
   legacySessionCutoff: number
-): Promise<number | null> {
+): Promise<{ expiresAt: number; previous: Date | null } | null> {
   const previous = company.stripeFirstCheckoutExpiresAt ?? null;
 
   // Check Stripe even if creation lost its response or the completion webhook is delayed.
@@ -214,7 +214,21 @@ async function reserveCheckout(
     [company.id, new Date(expiresAt * 1000), previous, subscription.stripeCheckoutCompleted]
   );
   if (!result.rowCount) throw checkoutInProgress();
-  return expiresAt;
+  return { expiresAt, previous };
+}
+
+const DEFINITE_STRIPE_REJECTIONS = new Set([
+  "StripeInvalidRequestError",
+  "StripeAuthenticationError",
+  "StripePermissionError",
+  "StripeRateLimitError",
+  "StripeIdempotencyError",
+]);
+
+/** True only for Stripe 4xx rejections, where no checkout session was created. */
+function isDefiniteStripeRejection(err: unknown): boolean {
+  const type = (err as { type?: unknown } | null)?.type;
+  return typeof type === "string" && DEFINITE_STRIPE_REJECTIONS.has(type);
 }
 
 /**
@@ -281,15 +295,16 @@ export async function createCheckoutSession(
 
   // A first paid invoice can earn a referral discount even after the product trial ends.
   const firstSubscription = !subscription.stripeCheckoutCompleted && subscription.planId === "free";
-  const checkoutExpiry = await reserveCheckout(
+  const reserved = await reserveCheckout(
     stripeClient,
     company,
     subscription,
     customerId,
     legacySessionCutoff
   );
-  if (checkoutExpiry === null) return successUrl;
-  const previousReservation = company.stripeFirstCheckoutExpiresAt ?? null;
+  if (reserved === null) return successUrl;
+  const { expiresAt: checkoutExpiry, previous: previousReservation } = reserved;
+  let createAttempted = false;
   try {
     const quantity = perSeat() ? await billableSeats(companyId) : 1;
     // Referee reward: a percent-off coupon applied to the first paid invoice.
@@ -302,6 +317,7 @@ export async function createCheckoutSession(
         : 0;
     const hasRemainingTrial = trialEnd >= Math.ceil(Date.now() / 1000) + CHECKOUT_MIN_TRIAL_SECONDS;
 
+    createAttempted = true;
     const session = await stripeClient.checkout.sessions.create(
       {
         customer: customerId,
@@ -332,9 +348,13 @@ export async function createCheckoutSession(
 
     return session.url;
   } catch (err) {
-    // The reservation was committed before Stripe was called; give it back so the company is not
-    // locked out for the whole reservation window. Compare-and-set: only clear what we set.
-    await releaseCheckoutReservation(companyId, checkoutExpiry, previousReservation);
+    // The reservation was committed before Stripe was called. Give it back only when no session
+    // can exist: the create call was never made, or Stripe definitively rejected it. After an
+    // ambiguous failure (connection error, timeout, 5xx) the session may exist or still be
+    // created, and the reservation is the only guard against a second checkout.
+    if (!createAttempted || isDefiniteStripeRejection(err)) {
+      await releaseCheckoutReservation(companyId, checkoutExpiry, previousReservation);
+    }
     throw err;
   }
 }
