@@ -39,6 +39,7 @@ import {
   PAID_PLAN_IDS,
   isCheckoutPlanId,
   isPaidPlanId,
+  publicLimits,
 } from "../../shared/plans";
 import {
   LIFTED_CAP,
@@ -136,14 +137,14 @@ export function registerBillingRoutes(app: Express) {
           hasStripeCustomer: Boolean(row.stripeCustomerId),
           hasStripeSubscription: Boolean(row.stripeSubscriptionId),
         },
-        limits: ent?.limits ?? getTierLimits(subscription.planId),
+        limits: publicLimits(ent?.limits ?? getTierLimits(subscription.planId)),
         entitlement: ent
           ? {
               state: ent.state,
               planId: ent.planId,
               storedPlanId: ent.storedPlanId,
               features: ent.features,
-              limits: ent.limits,
+              limits: publicLimits(ent.limits),
               trialEndsAt: ent.trialEndsAt,
               // STEP4: informational (the gates never read it).
               chosenPlan: ent.chosenPlan,

@@ -48,6 +48,8 @@ export const NOTIFICATION_EVENT_TYPES = [
   "payroll.approved",
   "compliance.deadline_due",
   "task.due",
+  // T-719: the owner's AI credits reached 80% or 100% of the month's allowance.
+  "ai.allowance",
 ] as const;
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
 
@@ -91,6 +93,7 @@ const TYPE_RULES: Record<
     notificationType: "deadline",
   },
   "task.due": { category: null, emailByDefault: true, notificationType: "deadline" },
+  "ai.allowance": { category: null, emailByDefault: true, notificationType: "system" },
 };
 
 export interface Channels {

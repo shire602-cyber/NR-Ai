@@ -74,6 +74,8 @@ export const NOTIFICATION_TITLE_TEMPLATES: readonly CopyTemplate[] = [
   T("notification.reportDeliveryFailed.title", "Report delivery failed: {title}"),
   T("notification.reportDeliveryQueued.title", "Report delivery queued: {title}"),
   T("notification.aiDraftsReview.title", "AI draft journal entries to review: {count}"),
+  T("notification.aiAllowanceNear.title", "80% of this month's AI credits used"),
+  T("notification.aiAllowanceReached.title", "This month's AI credits are used up"),
 ];
 
 // Duplicate notices are more specific than the normal import completion message.
@@ -91,6 +93,14 @@ const STATEMENT_IMPORT_MESSAGES = [
 
 /** Notification messages, most specific first. `prefix` messages carry trailing catalog text. */
 export const NOTIFICATION_MESSAGE_TEMPLATES: readonly CopyTemplate[] = [
+  T(
+    "notification.aiAllowanceNear.message",
+    "You have used {used} of your {limit} AI credits this month. Upgrade your plan or wait for the monthly reset to keep using AI features."
+  ),
+  T(
+    "notification.aiAllowanceReached.message",
+    "You have used all {limit} AI credits for this month. AI features resume next month, or upgrade your plan to continue."
+  ),
   T(
     "notification.aiDraftsReview.message",
     "The AI categorised {count} bank transaction(s) with high confidence. Review and approve each draft journal entry before it posts to the ledger."
