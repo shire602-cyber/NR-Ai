@@ -367,6 +367,57 @@ async function assertNoRetainedPayment(tx: LedgerTx, line: BankTransaction) {
   if (retained) throw new DomainError("BANK_RETAINED_PAYMENT_REVIEW_REQUIRED", 409);
 }
 
+/**
+ * T-627: inside the match transaction (bank line already locked), lock the existing journal entry a
+ * journal or receipt match is about to claim and re-run the "already taken" check. Lock order is
+ * always bank line, then entry, so two lines racing for one entry serialise here and the loser
+ * gets 409 ENTRY_ALREADY_MATCHED instead of a second active match.
+ */
+async function lockAndCheckEntryFree(
+  tx: LedgerTx,
+  companyId: string,
+  allocations: PlannedAllocation[]
+): Promise<void> {
+  const ids = Array.from(
+    new Set(
+      allocations
+        .filter(
+          (a) =>
+            !a.createdJournal &&
+            a.journalEntryId &&
+            (a.targetType === "journal" || a.targetType === "receipt")
+        )
+        .map((a) => a.journalEntryId as string)
+    )
+  ).sort();
+  for (const entryId of ids) {
+    const [entry] = await tx
+      .select({ id: journalEntries.id })
+      .from(journalEntries)
+      .where(and(eq(journalEntries.id, entryId), eq(journalEntries.companyId, companyId)))
+      .for("update");
+    if (!entry) throw notFound("JOURNAL_ENTRY_NOT_FOUND", "Journal entry not found");
+    const [taken] = await tx
+      .select({ id: bankTransactionMatches.id })
+      .from(bankTransactionMatches)
+      .where(
+        and(
+          eq(bankTransactionMatches.companyId, companyId),
+          eq(bankTransactionMatches.journalEntryId, entryId),
+          inArray(bankTransactionMatches.status, ["active", "pending"])
+        )
+      )
+      .limit(1);
+    if (taken)
+      throw new DomainError(
+        "ENTRY_ALREADY_MATCHED",
+        409,
+        undefined,
+        "That entry is already matched to another bank line"
+      );
+  }
+}
+
 async function lockTxn(tx: LedgerTx, companyId: string, txnId: string): Promise<BankTransaction> {
   const [row] = await tx
     .select()
@@ -1660,6 +1711,7 @@ async function applyMatchCore(input: ApplyMatchInput): Promise<ApplyMatchResult>
     if (locked.isReconciled) throw new DomainError("ALREADY_RECONCILED", 409);
     if (locked.excludedAt) throw new DomainError("TRANSACTION_EXCLUDED", 409);
     const allocations = ledgerWork ? await ledgerWork(tx) : plan;
+    await lockAndCheckEntryFree(tx, companyId, allocations);
     const pending = allocations.every((a) => a.status === "pending");
     const inserted: BankTransactionMatch[] = [];
     for (const [i, a] of allocations.entries()) {
