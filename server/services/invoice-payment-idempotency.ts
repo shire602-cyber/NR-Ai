@@ -7,8 +7,8 @@
  * invoice row lock, so two concurrent requests with one key cannot both insert.
  *
  * T-722: the receipt row does not outlive a same-day void (the row is deleted) or a payment-account
- * repair (re-recorded without the key). So the key is also remembered in a claim row in
- * `usage_counters` (reserved period `idem`, the same no-schema pattern as the invoice quota
+ * repair (re-recorded without the key; the repair does not carry it forward). So the key is also
+ * remembered in a claim row in `usage_counters` (reserved period `idem`, the same no-schema pattern as the invoice quota
  * claims), written in the same transaction as the payment. A repeat whose receipt row is gone but
  * whose claim remains is refused (409), never recorded a second time.
  */
@@ -44,7 +44,7 @@ export async function recordPaymentIdempotencyClaim(
   await exec.execute(sql`
     INSERT INTO usage_counters (company_id, period, metric, count, updated_at)
          VALUES (${companyId}, ${CLAIM_PERIOD}, ${claimMetric(invoiceId, key)}, 1, now())
-    ON CONFLICT (company_id, period, metric) DO NOTHING`);
+    ON CONFLICT (company_id, period, metric) DO UPDATE SET updated_at = now()`);
   // Expired claims are pruned here so the reserved period cannot grow without bound.
   await exec.execute(sql`
     DELETE FROM usage_counters
@@ -123,7 +123,7 @@ export async function findKeyedPayment(
         "IDEMPOTENCY_KEY_VOIDED",
         409,
         undefined,
-        "The payment recorded with this Idempotency-Key was voided. Use a new key to record it again."
+        "The payment recorded with this Idempotency-Key is no longer retrievable under it (voided or moved). Check the invoice's payments before recording again."
       );
     }
     return null;

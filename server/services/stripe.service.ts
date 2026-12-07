@@ -442,8 +442,8 @@ export const STRIPE_EVENT_LEASE_MS = 5 * 60 * 1000;
  * invoice.paid (billing documents ON CONFLICT, referral credits claimed by unique key, growth
  * event keyed on the invoice), charge.refunded (growth event keyed on the payment), and the
  * checkout/subscription handlers (state set from Stripe objects, entity-lost keyed on the
- * subscription) are idempotent. invoice.payment_failed is NOT: its dunning_stage bump repeats on a
- * takeover (notice stage only, no money; the email is deduped). Tracked as T-737.
+ * subscription) are idempotent. invoice.payment_failed is idempotent per Stripe invoice attempt too
+ * (T-737: dunning_stage = LEAST(GREATEST(dunning_stage, attempt_count), 3); the email is deduped).
  */
 export async function handleWebhookEvent(event: Stripe.Event): Promise<void> {
   const claim = await storage.claimStripeEvent(event.id, event.type, STRIPE_EVENT_LEASE_MS);

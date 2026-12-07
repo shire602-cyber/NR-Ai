@@ -367,6 +367,7 @@
   "serverErrors.HANDOFF_REVIEW_REQUIRED": "Review the handoff gaps shown, then confirm to continue.",
   "serverErrors.HEADER_NOT_FOUND": "No header row was found. Map the columns manually.",
   "serverErrors.IDEMPOTENCY_KEY_REUSED": "This request was already processed with different details. Reload and try again.",
+  "serverErrors.IDEMPOTENCY_KEY_VOIDED": "The payment recorded with this key is no longer available under it. Check the invoice's payments before recording it again.",
   "serverErrors.IMAGE_REQUIRED": "Attach an image or document to read.",
   "serverErrors.IMPAIRMENT_EXCEEDS_CARRYING": "The impairment is more than the asset's carrying amount.",
   "serverErrors.IMPORT_ALREADY_UNDONE": "This import has already been undone.",

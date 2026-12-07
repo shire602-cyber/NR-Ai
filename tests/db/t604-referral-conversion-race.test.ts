@@ -37,8 +37,12 @@ it("T-604: parallel recordReferralConversion bumps the counters once and creates
   const credits = await h.sql(`SELECT beneficiary FROM billing_credits WHERE referral_id = $1`, [
     ref.id,
   ]);
+  // Exactly one referrer credit, and at most one referee credit (when a referee reward is
+  // configured). The single Stripe balance call per claim is covered by
+  // tests/unit/referral-credit-idempotency.test.ts.
   const sides = credits.map((c) => c.beneficiary as string);
-  expect(new Set(sides).size).toBe(sides.length);
+  expect(sides.filter((x) => x === "referrer")).toHaveLength(1);
+  expect(sides.filter((x) => x === "referee").length).toBeLessThanOrEqual(1);
   const rewardPerReferral = Number(code1.total_rewards_earned);
 
   // A later replay of the same delivery changes nothing.

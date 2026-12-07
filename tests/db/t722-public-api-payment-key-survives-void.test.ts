@@ -75,6 +75,43 @@ describe("T-722 payment idempotency key survives a void", () => {
     expect(await paymentCount(invoiceId)).toBe(1);
   });
 
+  it("a retry after a payment-account repair is refused and does not double-pay", async () => {
+    const t = await h.createTenant();
+    const { apiKey, invoiceId, bankId } = await setup(t);
+    const url = `/api/v1/invoices/${invoiceId}/payments`;
+    const body = { amount: "100.00", date: dubaiToday(), paymentAccountId: bankId };
+    const opts = withKey(apiKey, { "Idempotency-Key": "repair-key-0001" });
+    const first = await h.anon.post(url, body, opts);
+    expect(first.status, first.text).toBe(201);
+
+    const bank = await t.as.post(`/api/companies/${t.company.id}/bank-accounts`, {
+      nameEn: "Emirates NBD",
+      bankName: "Emirates NBD",
+    });
+    expect(bank.status, bank.text).toBe(201);
+    const { findMispostedPayments, repairMispostedPayments } =
+      await import("../../server/services/payment-account-repair.service");
+    const found = await findMispostedPayments(t.company.id);
+    expect(found).toHaveLength(1);
+    const outcomes = await repairMispostedPayments(found, { actorId: t.user.id });
+    expect(outcomes).toEqual([expect.objectContaining({ status: "repaired" })]);
+    const net = async () =>
+      Number(
+        (
+          await h.sql(
+            `SELECT coalesce(sum(amount), 0) AS s FROM invoice_payments WHERE invoice_id = $1`,
+            [invoiceId]
+          )
+        )[0].s
+      );
+    expect(await net()).toBe(100);
+
+    const retry = await h.anon.post(url, body, opts);
+    expect(retry.status, retry.text).toBe(409);
+    expect(retry.body.code).toBe("IDEMPOTENCY_KEY_VOIDED");
+    expect(await net()).toBe(100);
+  });
+
   it("the claim is per invoice: the same key on another invoice is a new request", async () => {
     const t = await h.createTenant();
     const a = await setup(t);

@@ -367,6 +367,7 @@
   "serverErrors.HANDOFF_REVIEW_REQUIRED": "راجع فجوات التسليم المعروضة ثم أكّد للمتابعة.",
   "serverErrors.HEADER_NOT_FOUND": "لم يُعثر على صف العناوين. اربط الأعمدة يدويًا.",
   "serverErrors.IDEMPOTENCY_KEY_REUSED": "تمت معالجة هذا الطلب سابقًا ببيانات مختلفة. أعد التحميل وحاول مرة أخرى.",
+  "serverErrors.IDEMPOTENCY_KEY_VOIDED": "لم تعد الدفعة المسجلة بهذا المفتاح متاحة تحته. راجع دفعات الفاتورة قبل تسجيلها مرة أخرى.",
   "serverErrors.IMAGE_REQUIRED": "أرفق صورة أو مستندًا للقراءة.",
   "serverErrors.IMPAIRMENT_EXCEEDS_CARRYING": "قيمة الانخفاض أكبر من القيمة الدفترية للأصل.",
   "serverErrors.IMPORT_ALREADY_UNDONE": "تم التراجع عن هذا الاستيراد بالفعل.",
