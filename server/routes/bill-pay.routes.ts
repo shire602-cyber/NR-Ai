@@ -64,6 +64,8 @@ import {
   resolvePaymentAccount,
   runRecurringBill,
   updateBillInPlace,
+  recomputePoBilledForBill,
+  deleteBillReleasingPo,
   voidBillPayment,
 } from "../services/bill-payment.service";
 import {
@@ -323,8 +325,8 @@ export function registerBillPayRoutes(app: Express) {
     asyncHandler(async (req: Request, res: Response) => {
       const bill = await loadBill(req);
       assertTransition(billMachine, String(bill.status), "pending");
-      const row = await withLedgerTx((tx) =>
-        transitionRow(
+      const row = await withLedgerTx(async (tx) => {
+        const moved = await transitionRow(
           tx,
           vendorBillsTable,
           bill.id,
@@ -335,8 +337,13 @@ export function registerBillPayRoutes(app: Express) {
             machine: billMachine,
             where: eq(vendorBillsTable.companyId, bill.company_id),
           }
-        )
-      );
+        );
+        // T-629: a rejected bill gave its PO quantity back; resubmitting takes it again.
+        if (moved) {
+          await recomputePoBilledForBill(tx, bill.company_id, bill.id, { enforce: true });
+        }
+        return moved;
+      });
       if (!row) throw new DomainError("BILL_STATE_CHANGED", 409);
       res.json(await billWithLines(bill.id));
     })
@@ -482,6 +489,7 @@ export function registerBillPayRoutes(app: Express) {
         );
         if (!row) throw new DomainError("BILL_STATE_CHANGED", 409);
         await clearApprovalDecisions(tx, bill.company_id, "bill", bill.id);
+        await recomputePoBilledForBill(tx, bill.company_id, bill.id, { enforce: false });
       });
       await recordAudit({
         userId: actor.id,
@@ -653,6 +661,7 @@ export function registerBillPayRoutes(app: Express) {
         );
         if (!row) throw new DomainError("BILL_STATE_CHANGED", 409);
         await clearApprovalDecisions(tx, bill.company_id, "bill", bill.id);
+        await recomputePoBilledForBill(tx, bill.company_id, bill.id, { enforce: false });
         return reversals.map((r) => r.reversal.id);
       });
       await recordAudit({
@@ -710,10 +719,7 @@ export function registerBillPayRoutes(app: Express) {
           "Vendor bill"
         );
       }
-      await pool.query("DELETE FROM vendor_bills WHERE id = $1 AND company_id = $2", [
-        bill.id,
-        bill.company_id,
-      ]);
+      await deleteBillReleasingPo(bill.company_id, bill.id);
       await recordAudit({
         userId: req.user!.id,
         companyId: bill.company_id,
