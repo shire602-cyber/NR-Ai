@@ -135,7 +135,7 @@
   "corporateTax.adjRecomputed": "تمت إعادة احتساب الإقرار",
   "corporateTax.adjSaveFailed": "تعذر حفظ التسويات.",
   "corporateTax.adjRecomputeFailed": "تعذرت إعادة احتساب الإقرار.",
-  "corporateTax.adjInvalid": "تحتاج كل تسوية إلى فئة ومبلغ غير سالب بمنزلتين عشريتين كحد أقصى.",
+  "corporateTax.adjInvalid": "تحتاج كل تسوية إلى فئة ومبلغ أكبر من صفر بمنزلتين عشريتين كحد أقصى.",
   "corporateTax.adjEmpty": "لا توجد تسويات يدوية.",
   "corporateTax.adjLedgerTitle": "من الدفاتر (للقراءة فقط)",
   "corporateTax.adjLedgerHint": "تأتي هذه من الحسابات الموسومة وسطور القيود. اسحب ورقة العمل من الدفاتر لتحديثها.",
@@ -143,5 +143,6 @@
   "corporateTax.adjResultTaxableIncome": "الدخل الخاضع للضريبة (من الخادم)",
   "corporateTax.adjResultTaxPayable": "الضريبة المستحقة (من الخادم)",
   "corporateTax.adjResultAddBacks": "الإضافات (من الخادم)",
-  "corporateTax.adjResultDeductions": "الخصومات (من الخادم)"
+  "corporateTax.adjResultDeductions": "الخصومات (من الخادم)",
+  "corporateTax.adjUnsaved": "تغييرات غير محفوظة: لا تتضمنها الأرقام أدناه بعد."
 }

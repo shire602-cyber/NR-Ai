@@ -75,9 +75,13 @@ const toDraft = (a: StoredAdjustment): DraftRow => ({
   accountId: a.accountId,
 });
 
+const isPositiveAmount = (amount: string) =>
+  AMOUNT_PATTERN.test(amount.trim()) && Number(amount.trim()) > 0;
+
 const isValid = (row: DraftRow) =>
-  CT_ADJUSTMENT_CATEGORY_KEYS.includes(row.category as never) &&
-  AMOUNT_PATTERN.test(row.amount.trim());
+  CT_ADJUSTMENT_CATEGORY_KEYS.includes(row.category as never) && isPositiveAmount(row.amount);
+
+const signature = (rows: DraftRow[]) => JSON.stringify(rows.map(toBody));
 
 /** Body rows exactly as the server's strict schema takes them (empty text fields omitted). */
 const toBody = (row: DraftRow) => ({
@@ -114,6 +118,10 @@ export function CtAdjustmentsEditor({
     wp.elections?.smallBusinessReliefElected ?? taxReturn.smallBusinessRelief === true
   );
   const [rows, setRows] = useState<DraftRow[]>(() => (wp.adjustments ?? []).map(toDraft));
+  // The manual rows as the server last returned them, to tell unsaved edits apart.
+  const [savedSignature, setSavedSignature] = useState(() =>
+    signature((wp.adjustments ?? []).map(toDraft))
+  );
   const [computation, setComputation] = useState<ServerComputation | undefined>(wp.computation);
   const ledgerRows = wp.ledgerAdjustments ?? [];
 
@@ -126,7 +134,9 @@ export function CtAdjustmentsEditor({
     const savedWp = (ret.workpaper ?? {}) as WorkpaperSlice;
     setComputation(next ?? savedWp.computation);
     setElected(savedWp.elections?.smallBusinessReliefElected ?? ret.smallBusinessRelief === true);
-    if (!keepRows) setRows((savedWp.adjustments ?? []).map(toDraft));
+    const savedRows = (savedWp.adjustments ?? []).map(toDraft);
+    setSavedSignature(signature(savedRows));
+    if (!keepRows) setRows(savedRows);
     onUpdated(ret);
   };
 
@@ -259,7 +269,7 @@ export function CtAdjustmentsEditor({
                 value={row.amount}
                 disabled={locked}
                 {...write}
-                aria-invalid={!AMOUNT_PATTERN.test(row.amount.trim())}
+                aria-invalid={!isPositiveAmount(row.amount)}
                 onChange={(event) => update(row.id, { amount: event.target.value })}
               />
             </div>
@@ -350,6 +360,12 @@ export function CtAdjustmentsEditor({
           {t["corporateTax.adjRecompute"]}
         </Button>
       </div>
+
+      {signature(rows) !== savedSignature ? (
+        <p className="text-xs text-destructive" data-testid="ct-adjustments-unsaved">
+          {t["corporateTax.adjUnsaved"]}
+        </p>
+      ) : null}
 
       {computation ? (
         <dl className="grid grid-cols-2 gap-1 text-xs" data-testid="ct-server-computation">

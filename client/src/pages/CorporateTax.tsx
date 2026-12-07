@@ -529,6 +529,7 @@ export default function CorporateTax() {
       setLastCalc(null);
       setNotes("");
       setDeductions(0);
+      setSbrElected(false);
       setWorkpaperRows(defaultWorkpaperRows(locale));
     },
     onError: (error: any) => {
@@ -1761,6 +1762,12 @@ export default function CorporateTax() {
                 onUpdated={(saved) => {
                   setViewReturn((current) =>
                     current ? ({ ...current, ...saved } as CorporateTaxReturn) : current
+                  );
+                  // Reopening before the list refetch lands must show the saved rows, not stale ones.
+                  queryClient.setQueryData<CorporateTaxReturn[]>(returnsKey, (list) =>
+                    list?.map((row) =>
+                      row.id === saved.id ? ({ ...row, ...saved } as CorporateTaxReturn) : row
+                    )
                   );
                   refreshReturns();
                 }}

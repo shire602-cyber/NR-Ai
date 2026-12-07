@@ -103,6 +103,8 @@ let root: Root;
 let container: HTMLElement;
 let calls: { method: string; url: string; body: any }[];
 let reliefOverride: Record<string, unknown> | null = null;
+let listFetches = 0;
+let listRows: unknown[] = [];
 
 const flush = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))));
 const setValue = async (el: HTMLInputElement | HTMLSelectElement, value: string) => {
@@ -161,7 +163,11 @@ function stubFetch() {
           json({ return: returnRow("computed"), computation: { ...COMPUTATION, taxPayable: 2400 } })
         );
       }
-      if (url.endsWith("/corporate-tax/returns")) return Promise.resolve(json([]));
+      if (url.endsWith("/corporate-tax/returns")) {
+        listFetches += 1;
+        if (listFetches > 1) return new Promise<Response>(() => {}); // a refetch that never lands
+        return Promise.resolve(json(listRows));
+      }
       if (url.endsWith("/related-parties")) return Promise.resolve(json([]));
       return Promise.resolve(json({}));
     })
@@ -189,6 +195,8 @@ describe("T-566 CT SBR election and adjustments", () => {
     toast.mockClear();
     calls = [];
     reliefOverride = null;
+    listFetches = 0;
+    listRows = [];
     stubFetch();
     container = document.createElement("div");
     document.body.appendChild(container);
@@ -275,6 +283,8 @@ describe("T-566 CT SBR election and adjustments", () => {
     await act(async () => byTestId("button-ct-adjustment-add").click());
     const rows = container.querySelectorAll('[data-testid^="ct-adjustment-manual-"]');
     expect(rows).toHaveLength(1);
+    // A new row starts at zero, which is not a valid adjustment.
+    expect((byTestId("button-ct-adjustments-save") as HTMLButtonElement).disabled).toBe(true);
     const amount = rows[0].querySelector('input[inputmode="decimal"]') as HTMLInputElement;
     await setValue(amount, "12.345");
     expect((byTestId("button-ct-recompute") as HTMLButtonElement).disabled).toBe(true);
@@ -385,6 +395,48 @@ describe("T-566 CT SBR election and adjustments", () => {
     expect(patches()[0].body).toEqual({ smallBusinessReliefElected: true });
     await flush();
     expect((container.querySelector("#m-1-amount") as HTMLInputElement).value).toBe("777");
+  });
+
+  it("shows an unsaved-changes hint for edited rows and clears it after saving", async () => {
+    await renderEditor("draft");
+    expect(container.querySelector('[data-testid="ct-adjustments-unsaved"]')).toBeNull();
+    await setValue(container.querySelector("#m-1-amount") as HTMLInputElement, "5");
+    expect(byTestId("ct-adjustments-unsaved").textContent).toBe(
+      translateNow("corporateTax.adjUnsaved")
+    );
+    await act(async () => byTestId("button-ct-adjustments-save").click());
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-testid="ct-adjustments-unsaved"]')).toBeNull()
+    );
+  });
+
+  it("reopens a saved return with the saved rows before the list refetch lands", async () => {
+    listRows = [returnRow("draft")];
+    await act(async () => {
+      root.render(
+        createElement(QueryClientProvider, { client: queryClient }, createElement(CorporateTax))
+      );
+    });
+    const view = () =>
+      container.querySelector(
+        `button[aria-label="${translateNow("screens.viewDetails")}"]`
+      ) as HTMLButtonElement;
+    await vi.waitFor(() => expect(view()).not.toBeNull());
+    await act(async () => view().click());
+    await vi.waitFor(() => expect(document.querySelector("#m-1-amount")).not.toBeNull());
+    await setValue(document.querySelector("#m-1-amount") as HTMLInputElement, "321");
+    await act(async () =>
+      (document.querySelector('[data-testid="button-ct-adjustments-save"]') as HTMLElement).click()
+    );
+    await vi.waitFor(() => expect(patches()).toHaveLength(1));
+    await flush();
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await vi.waitFor(() => expect(document.querySelector("#m-1-amount")).toBeNull());
+    await act(async () => view().click());
+    await vi.waitFor(() => expect(document.querySelector("#m-1-amount")).not.toBeNull());
+    expect((document.querySelector("#m-1-amount") as HTMLInputElement).value).toBe("321");
   });
 
   it("shows Arabic labels", async () => {
