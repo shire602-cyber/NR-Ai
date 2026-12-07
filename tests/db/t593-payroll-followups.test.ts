@@ -150,10 +150,11 @@ describe("T-599 rebuild fields, overtime basis, left-the-period items", () => {
     const [id] = await itemIds(t, run);
     expect((await t.as.patch(`/api/payroll-items/${id}`, { overtimeHours: 10 })).status).toBe(200);
 
-    expect((await terminate(t, employeeId, "2026-06-15")).status).toBe(200);
+    // A terminated employee cannot be patched, so change the department first.
     expect(
       (await t.as.patch(`/api/employees/${employeeId}`, { department: "Operations" })).status
     ).toBe(200);
+    expect((await terminate(t, employeeId, "2026-06-15")).status).toBe(200);
     // Simulate a stale fund on the stored item: the rebuild must rewrite it like an insert.
     await h.sql(`UPDATE payroll_items SET pension_fund = 'adpf' WHERE id = $1`, [id]);
     await calculate(t, run);
