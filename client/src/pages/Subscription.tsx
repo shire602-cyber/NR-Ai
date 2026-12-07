@@ -730,7 +730,9 @@ export default function Subscription() {
               <p className="text-small text-muted-foreground">
                 <WhenPriced fallback={null}>
                   {() =>
-                    formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })
+                    yearlySavePercent() > 0
+                      ? formatMessage(t["marketing.prYearlyNote"], { percent: yearlySavePercent() })
+                      : null
                   }
                 </WhenPriced>
               </p>
