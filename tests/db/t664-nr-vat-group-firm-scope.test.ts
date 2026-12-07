@@ -63,6 +63,7 @@ async function autopilotPeriodEndMonths(t: Tenant): Promise<number[]> {
   const { listDueDates } = await import("../../server/services/vat-autopilot.service");
   const views = await listDueDates([t.company.id], new Date());
   const months = views.map((v) => v.periodEnd.getUTCMonth() + 1);
+  expect(months.length).toBeGreaterThan(0); // no case may pass with no periods returned
   return [...new Set(months)].sort((a, b) => a - b);
 }
 

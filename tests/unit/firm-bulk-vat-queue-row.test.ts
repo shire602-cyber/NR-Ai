@@ -20,6 +20,7 @@ const company = {
   trnVatNumber: "100000000000003",
   vatPeriodStartMonth: 1,
   vatFilingFrequency: "Quarterly",
+  nrTableEligible: true,
 };
 const NOW = new Date("2026-11-29T08:00:00Z");
 

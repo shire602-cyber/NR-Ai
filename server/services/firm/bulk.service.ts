@@ -505,8 +505,8 @@ export interface VatQueueCompany {
   vatPeriodStartMonth: number | null;
   vatFilingFrequency: string | null;
   companyType?: string | null;
-  /** Another firm (not NR) manages this client: NR's VAT-group name table does not apply. */
-  nrTableEligible?: boolean;
+  /** The NR VAT-group name table may apply (NR link in force or no firm link; T-664). */
+  nrTableEligible: boolean;
 }
 
 /** Nameless (all null) when the caller may not see the representative. */
@@ -595,7 +595,7 @@ export function resolveVatQueuePeriod(
     company.name,
     company.vatPeriodStartMonth,
     company.companyType ?? "client",
-    company.nrTableEligible === true
+    company.nrTableEligible
   );
   const window = currentVatPeriodForCompany(now, startMonth, company.vatFilingFrequency);
   const from = isoDay(window.periodStart);

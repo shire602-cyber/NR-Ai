@@ -21,5 +21,8 @@ export function nrTableEligibleSql(companyIdRef: string): SQL {
 
 /** The same predicate as plain SQL text, for the raw `pool.query` readers (no bind parameters). */
 export function nrTableEligibleSqlText(companyIdRef: string): string {
-  return new PgDialect().sqlToQuery(nrTableEligibleSql(companyIdRef)).sql;
+  const { sql: text, params } = new PgDialect().sqlToQuery(nrTableEligibleSql(companyIdRef));
+  if (params.length !== 0)
+    throw new Error("nrTableEligibleSqlText: fragment must have no bind params");
+  return text;
 }
