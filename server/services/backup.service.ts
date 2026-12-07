@@ -209,6 +209,8 @@ interface FkRow {
   ref_columns: string[];
   /** ON DELETE CASCADE: the referenced row owns this row. */
   cascades?: boolean;
+  /** Catalog type of the referenced column (format_type), used to compare without a text cast. */
+  ref_type?: string;
 }
 
 export async function buildBackupManifest(client: Queryable = pool): Promise<BackupManifest> {
@@ -254,6 +256,7 @@ export async function buildBackupManifest(client: Queryable = pool): Promise<Bac
               c.confrelid::regclass::text AS ref_table, af.attname AS ref_column,
               CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable,
               (c.confdeltype = 'c') AS cascades,
+              format_type(af.atttypid, af.atttypmod) AS ref_type,
               ARRAY(SELECT attname::text FROM unnest(c.conkey) WITH ORDINALITY k(num, ord)
                     JOIN pg_attribute ON attrelid = c.conrelid AND attnum = k.num ORDER BY k.ord) AS columns,
               ARRAY(SELECT attname::text FROM unnest(c.confkey) WITH ORDINALITY k(num, ord)
@@ -854,11 +857,113 @@ function planRestore(
  */
 async function dropChildrenOfLiveParents(
   client: Queryable,
-  plan: RestoreTable[],
+  initial: RestoreTable[],
   fks: FkRow[]
 ): Promise<RestoreTable[]> {
-  const names = new Set(plan.map((e) => e.table.name));
   const dropped = new Map<string, Set<string>>();
+  let plan = initial;
+  for (;;) {
+    plan = await dropOwnedChildren(client, plan, fks, dropped);
+    const next = await clearDroppedReferences(client, plan, fks, dropped);
+    plan = next.plan;
+    // Removing a row that referenced a dropped row (NOT NULL column) can orphan its own children.
+    if (!next.removed) return plan;
+  }
+}
+
+/** Only a type name that came from the catalog and looks like one is ever interpolated. */
+const SAFE_TYPE = /^[a-z][a-z0-9_ ]*(\(\d+(,\d+)?\))?( with(out)? time zone)?$/i;
+
+/**
+ * Which of `values` exist in the referenced column of f.ref_table. Compares in the column's own
+ * type (index-friendly) and returns the values as text; falls back to a text compare only when
+ * the catalog type is unavailable.
+ */
+async function liveValues(client: Queryable, f: FkRow, values: string[]): Promise<string[]> {
+  const refCol = f.ref_columns[0];
+  const typed = f.ref_type && SAFE_TYPE.test(f.ref_type);
+  const { rows } = await client.query(
+    typed
+      ? `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)} = ANY($1::${f.ref_type}[])`
+      : `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)}::text = ANY($1::text[])`,
+    [values]
+  );
+  return (rows as Array<{ v: string }>).map((r) => r.v);
+}
+
+/**
+ * After the cascade pass: a kept row whose non-cascade FK points at a dropped row that is not live
+ * would fail the insert. Null the column when it is nullable (bill_line_items.purchase_order_line_id);
+ * a NOT NULL column cannot be nulled, so that row is dropped with the row it depended on (and its
+ * own children follow on the next cascade pass). Runs after all drops, so plan order is irrelevant.
+ */
+async function clearDroppedReferences(
+  client: Queryable,
+  plan: RestoreTable[],
+  fks: FkRow[],
+  dropped: Map<string, Set<string>>
+): Promise<{ plan: RestoreTable[]; removed: boolean }> {
+  let removed = false;
+  const out: RestoreTable[] = [];
+  for (const entry of plan) {
+    const refs = fks.filter(
+      (f) =>
+        !f.cascades &&
+        f.table_name === entry.table.name &&
+        f.columns.length === 1 &&
+        entry.table.columns.includes(f.columns[0]) &&
+        (dropped.get(`${f.ref_table}.${f.ref_columns[0]}`)?.size ?? 0) > 0
+    );
+    if (!refs.length || entry.rowCount === 0) {
+      out.push(entry);
+      continue;
+    }
+    let rows = JSON.parse(entry.json) as Record<string, unknown>[];
+    let changed = false;
+    for (const f of refs) {
+      const col = f.columns[0];
+      const gone = dropped.get(`${f.ref_table}.${f.ref_columns[0]}`)!;
+      const candidates = [
+        ...new Set(
+          rows.map((r) => r[col]).filter((v) => v !== null && v !== undefined && gone.has(String(v)))
+        ),
+      ].map(String);
+      if (!candidates.length) continue;
+      // A dropped snapshot row that still exists live (same id) is a valid target.
+      const live = new Set(await liveValues(client, f, candidates));
+      const missing = new Set(candidates.filter((v) => !live.has(v)));
+      if (!missing.size) continue;
+      const hit = (r: Record<string, unknown>) =>
+        r[col] !== null && r[col] !== undefined && missing.has(String(r[col]));
+      changed = true;
+      if (f.is_nullable === "YES") {
+        rows = rows.map((r) => (hit(r) ? { ...r, [col]: null } : r));
+      } else {
+        const lost = rows.filter(hit);
+        rows = rows.filter((r) => !hit(r));
+        removed = true;
+        const referenced = new Set(
+          fks.filter((x) => x.ref_table === entry.table.name).map((x) => x.ref_columns[0])
+        );
+        for (const refCol of referenced) {
+          const set = dropped.get(`${entry.table.name}.${refCol}`) ?? new Set<string>();
+          for (const r of lost) if (r[refCol] != null) set.add(String(r[refCol]));
+          dropped.set(`${entry.table.name}.${refCol}`, set);
+        }
+      }
+    }
+    out.push(changed ? { ...entry, json: JSON.stringify(rows), rowCount: rows.length } : entry);
+  }
+  return { plan: out, removed };
+}
+
+async function dropOwnedChildren(
+  client: Queryable,
+  plan: RestoreTable[],
+  fks: FkRow[],
+  dropped: Map<string, Set<string>>
+): Promise<RestoreTable[]> {
+  const names = new Set(plan.map((e) => e.table.name));
   const out: RestoreTable[] = [];
   for (const entry of plan) {
     const t = entry.table;
@@ -876,27 +981,41 @@ async function dropChildrenOfLiveParents(
       continue;
     }
     const rows = JSON.parse(entry.json) as Record<string, unknown>[];
-    const skip = new Set<number>();
+    // Per owner FK: the set of values that are live or dropped ("gone from the restore").
+    const stateByOwner = new Map<FkRow, { live: Set<string>; lost: Set<string> }>();
     for (const f of owners) {
       const col = f.columns[0];
       const refCol = f.ref_columns[0];
       const values = [
         ...new Set(rows.map((r) => r[col]).filter((v) => v !== null && v !== undefined)),
       ].map(String);
-      if (!values.length) continue;
-      const { rows: live } = await client.query(
-        `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)}::text = ANY($1::text[])`,
-        [values]
+      const live = new Set(values.length ? await liveValues(client, f, values) : []);
+      // Dropped by this merge and not live under the same id: that owner will not exist.
+      const lost = new Set(
+        [...(dropped.get(`${f.ref_table}.${refCol}`) ?? [])].filter((v) => !live.has(v))
       );
-      const liveSet = new Set((live as Array<{ v: string }>).map((r) => r.v));
-      const gone = dropped.get(`${f.ref_table}.${refCol}`);
-      rows.forEach((r, i) => {
-        const v = r[col];
-        if (v !== null && v !== undefined && (liveSet.has(String(v)) || gone?.has(String(v)))) {
-          skip.add(i);
-        }
-      });
+      stateByOwner.set(f, { live, lost });
     }
+    // A child with several cascade owners (stocktake_lines, purchase_order_receipt_lines,
+    // vat_workpaper_attachments) is dropped only when every owner it points at is live or dropped;
+    // an owner this same merge restores keeps the child. A child of an owner that was dropped and
+    // is not live cannot be inserted (its FK would fail), so it is dropped even if another owner
+    // is restorable.
+    const skip = new Set<number>();
+    rows.forEach((r, i) => {
+      let owned = false;
+      let orphan = false;
+      let allGone = true;
+      for (const f of owners) {
+        const v = r[f.columns[0]];
+        if (v === null || v === undefined) continue;
+        owned = true;
+        const s = stateByOwner.get(f)!;
+        if (s.lost.has(String(v))) orphan = true;
+        else if (!s.live.has(String(v))) allGone = false;
+      }
+      if (owned && (orphan || allGone)) skip.add(i);
+    });
     if (!skip.size) {
       out.push(entry);
       continue;
