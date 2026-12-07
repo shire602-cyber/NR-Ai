@@ -69,6 +69,7 @@ const { pool, closePool } = await import("../../server/db");
 
 const describe = (n: AuditNote) => ({
   noteId: n.noteId,
+  billId: n.billId,
   number: n.number,
   noteDate: n.noteDate,
   entryId: n.entryId,
@@ -91,7 +92,9 @@ const section = (notes: AuditNote[]) =>
 
 try {
   if (!jsonOnly) {
-    console.error("-- SQL ($1 = company id or NULL, $2 = 'unregistered' or 'dated'):");
+    console.error(
+      "-- SQL ($1 = company id or NULL, $2 = 'unregistered', 'bill_recovered' or 'dated'):"
+    );
     console.error(AUDIT_SQL);
   }
   const client = await pool.connect();

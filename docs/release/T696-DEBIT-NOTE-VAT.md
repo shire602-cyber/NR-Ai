@@ -69,4 +69,10 @@ Caveats:
   transaction as the correction (company-scoped update through the ledger transaction). Without the
   flag it is left alone. Decide with the adviser before running.
 - Section 2 (T-697) and the bill-recovered section are tax decisions and are not applied here.
-- Voiding a debit note after the correction does not reverse the correction yet (tracked separately).
+- Do not run `--apply` until the voidDebitNote reversal lands (this PR): until then, voiding a note
+  after its correction leaves the correction standing.
+- Stand-alone notes (no `bill_id`) are selected on today's registration flag only. The adviser must
+  confirm per company that its registration never changed before applying. The per-note output shows
+  `billId` (null for stand-alone).
+- `--zero-recoverable` also applies to a note already corrected by an earlier run, and writes an audit
+  row (`debit_note.zero_recoverable_vat`) in the same transaction.

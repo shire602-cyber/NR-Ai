@@ -222,4 +222,59 @@ describe("T-696 debit note VAT audit", () => {
     expect(await vatNet(t, control.noteId)).toBe(500);
     expect(await vatNet(t, asset.noteId)).toBe(500);
   });
+
+  it("a note voided between plan and apply is skipped", async () => {
+    const t = await h.createTenant({
+      companyColumns: { trn_vat_number: null, tax_registration_type: "Non-registered" },
+    });
+    const n = await seedOldNote(t, "DN-VOID", "2026-03-10");
+    const [found] = await findAffectedNotes(q, "unregistered", t.company.id);
+    const plan = planCorrection(found);
+    await h.sql(`UPDATE vendor_debit_notes SET status = 'void' WHERE id = $1`, [n.noteId]);
+    const { applyCorrections } = await import("../../scripts/ops/t696-apply");
+    const res = await applyCorrections([{ note: found, plan }], t.user.id);
+    expect(res[0]).toMatchObject({ status: "skipped", reason: "note is void or missing" });
+    expect(await vatNet(t, n.noteId)).toBe(500);
+  });
+
+  it("a reversed correction replays as failed; --zero-recoverable also applies when already corrected", async () => {
+    const t = await h.createTenant({
+      companyColumns: { trn_vat_number: null, tax_registration_type: "Non-registered" },
+    });
+    const n = await seedOldNote(t, "DN-REV", "2026-03-10");
+    const [found] = await findAffectedNotes(q, "unregistered", t.company.id);
+    const plan = planCorrection(found);
+    const { applyCorrections } = await import("../../scripts/ops/t696-apply");
+    const first = await applyCorrections([{ note: found, plan }], t.user.id);
+    expect(first[0].status).toBe("posted");
+
+    // Already corrected: the opt-in zeroing still happens and is audited.
+    const again = await applyCorrections([{ note: found, plan }], t.user.id, {
+      zeroRecoverable: true,
+    });
+    expect(again[0].status).toBe("already_corrected");
+    const [rec] = await h.sql<{ r: string }>(
+      `SELECT recoverable_vat_amount::text AS r FROM vendor_debit_notes WHERE id = $1`,
+      [n.noteId]
+    );
+    expect(Number(rec.r)).toBe(0);
+    const audits = await h.sql(
+      `SELECT 1 FROM audit_logs WHERE company_id = $1 AND action = 'debit_note.zero_recoverable_vat'
+          AND resource_id = $2`,
+      [t.company.id, n.noteId]
+    );
+    expect(audits).toHaveLength(1);
+
+    // Mark the correction as reversed (fixture): the audit lists the note again and apply refuses.
+    await h.sql(
+      `UPDATE journal_entries SET reversed_by_entry_id = $2
+        WHERE id = $1 AND company_id = $3`,
+      [first[0].entryId, n.entryId, t.company.id]
+    );
+    const [again2] = await findAffectedNotes(q, "unregistered", t.company.id);
+    expect(again2.noteId).toBe(n.noteId);
+    const res = await applyCorrections([{ note: again2, plan: planCorrection(again2) }], t.user.id);
+    expect(res[0].status).toBe("failed");
+    expect(res[0].reason).toMatch(/reversed/);
+  });
 });

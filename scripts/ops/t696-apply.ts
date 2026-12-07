@@ -9,6 +9,8 @@
 import { sql } from "drizzle-orm";
 import { postJournal, withLedgerTx } from "../../server/ledger";
 import { ledgerQueryable, rowsOf } from "../../server/ledger/tx";
+import type { LedgerTx } from "../../server/ledger/types";
+import { recordAudit } from "../../server/services/audit.service";
 import {
   CORRECTION_SOURCE,
   findAffectedNotes,
@@ -32,6 +34,32 @@ export interface ApplyOptions {
    * reports input VAT the company never recovered. Adviser decision: see the doc.
    */
   zeroRecoverable?: boolean;
+}
+
+/** Set recoverable_vat_amount to 0 (company-scoped) and audit it, in the caller's transaction. */
+async function zeroRecoverable(tx: LedgerTx, note: AuditNote, actorId: string): Promise<void> {
+  const before = rowsOf<{ r: string }>(
+    await tx.execute(
+      sql`SELECT recoverable_vat_amount::text AS r FROM vendor_debit_notes
+           WHERE id = ${note.noteId} AND company_id = ${note.companyId}`
+    )
+  )[0]?.r;
+  if (before === undefined || Number(before) === 0) return;
+  await tx.execute(
+    sql`UPDATE vendor_debit_notes SET recoverable_vat_amount = 0
+         WHERE id = ${note.noteId} AND company_id = ${note.companyId}`
+  );
+  await recordAudit({
+    userId: actorId,
+    companyId: note.companyId,
+    action: "debit_note.zero_recoverable_vat",
+    entityType: "vendor_debit_note",
+    entityId: note.noteId,
+    before: { recoverableVatAmount: before },
+    after: { recoverableVatAmount: "0", reason: "T-696" },
+    required: true,
+    tx,
+  });
 }
 
 export async function applyCorrections(
@@ -69,9 +97,9 @@ export async function applyCorrections(
                      AND reversed_by_entry_id IS NULL LIMIT 1`
             )
           );
-          return done[0]
-            ? { ...base, status: "already_corrected", entryId: done[0].id }
-            : { ...base, status: "skipped", reason: "no longer affected" };
+          if (!done[0]) return { ...base, status: "skipped", reason: "no longer affected" };
+          if (opts.zeroRecoverable) await zeroRecoverable(tx, note, actorId);
+          return { ...base, status: "already_corrected", entryId: done[0].id };
         }
         const freshPlan = planCorrection(fresh);
         if (!freshPlan.lines || freshPlan.skipReason) {
@@ -111,12 +139,7 @@ export async function applyCorrections(
             reason: "earlier correction was reversed, handle manually",
           };
         }
-        if (opts.zeroRecoverable) {
-          await tx.execute(
-            sql`UPDATE vendor_debit_notes SET recoverable_vat_amount = 0
-                 WHERE id = ${note.noteId} AND company_id = ${note.companyId}`
-          );
-        }
+        if (opts.zeroRecoverable) await zeroRecoverable(tx, note, actorId);
         return { ...base, status: replayed ? "already_corrected" : "posted", entryId: entry.id };
       });
       results.push(result);
