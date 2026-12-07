@@ -125,3 +125,5 @@ real page differs from the shapes `parseCbuae` understands, record it as a fixtu
 parser. Until official rows exist the VAT 201 still files: it uses the company rate and shows the
 `VAT_FX_RATE_UNOFFICIAL` warning (see `toVatFilingCurrency`: official rate on the supply date, else
 the latest official rate within 7 days with `VAT_FX_RATE_STALE`, else the company rate).
+
+USD books always file at the 3.6725 peg with no warning; the company USD rate is used only for cash and settlement.
