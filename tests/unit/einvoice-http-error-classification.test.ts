@@ -65,15 +65,6 @@ describe("HTTP ASP adapter error classification (T-645)", () => {
     });
   }
 
-  it("submit: only a 409 carries the conflict flag (T-709)", async () => {
-    expect((await provider(respond(409)).submit(submission)).conflict).toBe(true);
-    for (const status of [400, 422, 503]) {
-      expect((await provider(respond(status)).submit(submission)).conflict, String(status)).toBe(
-        undefined
-      );
-    }
-  });
-
   it("getStatus: a 422 poll still yields a transient code, not a verdict on the document", async () => {
     const r = await provider(respond(422)).getStatus("doc-1");
     expect(r.status).toBe("failed");

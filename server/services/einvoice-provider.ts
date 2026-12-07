@@ -80,12 +80,6 @@ export interface EInvoiceProviderResult {
    * invoice, so the workflow records "needs link" instead of a rejection.
    */
   numberAlreadyHeld?: boolean;
-  /**
-   * T-709: the ASP answered HTTP 409 (document conflict). On a first attempt this is a business
-   * rejection; after an ambiguous (timed-out) attempt the ASP probably already holds this exact
-   * document, so the workflow records "needs link" instead.
-   */
-  conflict?: boolean;
   /** The exact document can be corrected under its original number and source. */
   correctableRejection?: boolean;
 }
