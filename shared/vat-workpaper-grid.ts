@@ -99,7 +99,8 @@ export const vat201CopyGroups = [
 ] as const;
 
 export interface ParsedVatPasteRow {
-  rowCategory: VatRowCategory;
+  /** null when the category text is not recognised: the row is blocked from import. */
+  rowCategory: VatRowCategory | null;
   vat201Box?: string | null;
   invoiceNumber: string | null;
   documentDate: string | null;
@@ -110,10 +111,60 @@ export interface ParsedVatPasteRow {
   vatAmount: number;
   grossAmount: number;
   adjustmentAmount: number;
-  status: "approved";
+  status: "approved" | "draft";
   sourceMethod: "import";
   notes: string | null;
   auditReason: string;
+  /** Problems found while reading the row. Strip with `vatRowImportPayload` before saving. */
+  issues: VatRowIssue[];
+}
+
+export type VatRowIssueField =
+  | "category"
+  | "taxableAmount"
+  | "vatAmount"
+  | "grossAmount"
+  | "adjustmentAmount";
+
+export interface VatRowIssue {
+  field: VatRowIssueField;
+  code: "invalid_amount" | "unknown_category";
+  /** The cell text as typed, for the message. */
+  raw: string;
+  /** 1-based data row (the header line is not counted). */
+  row: number;
+}
+
+/**
+ * Rows that must not be saved at all: an amount could not be read, or the category is unknown.
+ * No category is ever guessed or filled in; the user fixes the text or picks a category.
+ */
+export function vatRowHasBlockingIssue(row: { issues: VatRowIssue[] }): boolean {
+  return row.issues.length > 0;
+}
+
+/** Data rows (1-based) with an issue of the given code, for the "fix these rows" message. */
+export function vatIssueRows(
+  rows: Array<{ issues: VatRowIssue[] }>,
+  code: VatRowIssue["code"]
+): number[] {
+  const out = new Set<number>();
+  for (const row of rows) {
+    for (const issue of row.issues) if (issue.code === code) out.add(issue.row);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/**
+ * Payload for the rows API: drops `issues` (the API bodies are strict). A row with an issue
+ * cannot be turned into a payload; callers block the import first.
+ */
+export function vatRowImportPayload(row: ParsedVatPasteRow) {
+  if (row.issues.length > 0 || !row.rowCategory) {
+    throw new Error("VAT row has unresolved issues and cannot be imported");
+  }
+  const { issues: _issues, rowCategory, ...rest } = row;
+  return { ...rest, rowCategory };
 }
 
 function compactKey(value: string | undefined) {
@@ -153,8 +204,18 @@ function parseDelimitedVatLine(line: string) {
   return cells;
 }
 
-function moneyFromCell(value: string | undefined) {
-  return evaluateAmountExpression(value);
+function moneyFromCell(
+  value: string | undefined,
+  field: VatRowIssueField,
+  issues: VatRowIssue[],
+  row: number
+): number {
+  const result = evaluateAmountStrict(value);
+  if (result.error) {
+    issues.push({ field, code: "invalid_amount", raw: String(value ?? "").trim(), row });
+    return 0;
+  }
+  return result.value ?? 0;
 }
 
 function dateFromCell(value: string | undefined) {
@@ -191,12 +252,30 @@ function roundAmount(value: Decimal): number {
  * doubles as a calculator: "7800+1850" → 9650, "100*1.05" → 105, "(20+5)/2" →
  * 12.5. Strips AED / currency symbols, thousands separators and spaces, and
  * accepts Arabic-Indic digits. Supports + - * / and parentheses with a small
- * recursive-descent parser (no eval). Anything malformed returns 0.
+ * recursive-descent parser (no eval). Anything malformed returns 0 here; callers that save
+ * the value must use `evaluateAmountStrict`, which reports the error instead.
  */
 export function evaluateAmountExpression(input: string | number | null | undefined): number {
-  if (typeof input === "number") return roundAmount(new AmountDecimal(input));
+  return evaluateAmountStrict(input).value ?? 0;
+}
+
+export interface AmountEvaluation {
+  /** null for an empty cell or an unreadable one. */
+  value: number | null;
+  /** true when non-empty input could not be read as an amount. */
+  error: boolean;
+}
+
+/** Like `evaluateAmountExpression`, but an empty cell is `{ value: null }` and junk is an error. */
+export function evaluateAmountStrict(input: string | number | null | undefined): AmountEvaluation {
+  const bad: AmountEvaluation = { value: null, error: true };
+  if (typeof input === "number") {
+    return Number.isFinite(input)
+      ? { value: roundAmount(new AmountDecimal(input)), error: false }
+      : bad;
+  }
   const raw = String(input ?? "").trim();
-  if (!raw) return 0;
+  if (!raw) return { value: null, error: false };
 
   // Normalise Arabic-Indic digits and the Arabic decimal/thousands marks.
   const ARABIC = "٠١٢٣٤٥٦٧٨٩";
@@ -205,11 +284,11 @@ export function evaluateAmountExpression(input: string | number | null | undefin
     .replace(/٫/g, ".") // Arabic decimal separator
     .replace(/aed|د\.إ|dhs?/gi, "")
     .replace(/[,،٬\s]/g, "");
-  if (!s) return 0;
+  if (!s) return bad;
 
   // Only digits, decimal points and the four operators / parentheses are valid.
   // Anything else is malformed → 0 (no eval, no guessing a number out of junk).
-  if (!/^[0-9+\-*/().]+$/.test(s)) return 0;
+  if (!/^[0-9+\-*/().]+$/.test(s)) return bad;
 
   let i = 0;
   const parseExpression = (): Decimal => {
@@ -254,33 +333,80 @@ export function evaluateAmountExpression(input: string | number | null | undefin
 
   try {
     const result = parseExpression();
-    if (i !== s.length) return 0; // trailing garbage → reject
-    return roundAmount(result);
+    if (i !== s.length || !result.isFinite()) return bad; // trailing garbage or x/0 → reject
+    return { value: roundAmount(result), error: false };
   } catch {
-    return 0;
+    return bad;
   }
 }
 
-export function normalizeVatRowCategory(value: string | undefined): VatRowCategory {
+/** Maps typed category text to a category; null when it is not recognised (never a silent default). */
+export function normalizeVatRowCategory(value: string | undefined): VatRowCategory | null {
   const normalized = keySlug(value);
   const match = vatRowCategories.find(
     (category) => category.value === normalized || keySlug(category.label) === normalized
   );
   if (match) return match.value;
-  if (
-    normalized.includes("reverse") &&
-    normalized.includes("charge") &&
-    normalized.includes("input")
-  )
-    return "reverse_charge_input";
-  if (normalized.includes("reverse") && normalized.includes("charge"))
-    return "reverse_charge_output";
-  if (normalized.includes("zero")) return "zero_rated_sale";
-  if (normalized.includes("exempt")) return "exempt_sale";
-  if (normalized.includes("import") && normalized.includes("adjust")) return "import_adjustment";
-  if (normalized.includes("import")) return "import";
-  if (normalized.includes("sale") || normalized.includes("output")) return "standard_sale";
-  return "standard_expense";
+
+  // Beyond exact value/label matches only whole words are used, never substrings, and any
+  // wording that mixes sale and purchase sides, or negates a category, is not guessed.
+  const words = new Set(
+    normalized
+      .split("_")
+      .filter(Boolean)
+      .map((word) => word.replace(/s$/, ""))
+  );
+  const has = (...list: string[]) => list.some((word) => words.has(word));
+  // Any word outside the VAT vocabulary (a typo such as "standrd") makes the text unknown.
+  const VOCABULARY = new Set([
+    "standard",
+    "rated",
+    "rate",
+    "zero",
+    "exempt",
+    "sale",
+    "output",
+    "expense",
+    "purchase",
+    "input",
+    "import",
+    "adjust",
+    "adjustment",
+    "reverse",
+    "charge",
+    "supply",
+    "supplie",
+    "vat",
+    "tourist",
+    "refund",
+    "manual",
+    "by",
+    "emirate",
+    "export",
+    "0",
+    "5",
+  ]);
+  for (const word of words) if (!VOCABULARY.has(word)) return null;
+  if (has("non", "not", "blocked", "disallowed", "nonrecoverable", "unrecoverable")) return null;
+  if (words.has("out") && words.has("scope")) return null;
+
+  // Exports may be zero-rated or standard-rated: without an explicit rate word, do not pick one.
+  if (words.has("export") && !has("zero", "0", "standard", "5")) return null;
+
+  const purchaseSide = has("purchase", "expense", "input");
+  if (words.has("reverse") && words.has("charge")) {
+    return purchaseSide ? "reverse_charge_input" : "reverse_charge_output";
+  }
+  // Substring on purpose: "wholesale purchase" mixes sides and must not be guessed either way.
+  const saleSide = ["zero", "exempt", "sale", "output"].some((word) => normalized.includes(word));
+  if (saleSide && purchaseSide) return null;
+  if (words.has("zero")) return "zero_rated_sale";
+  if (words.has("exempt")) return "exempt_sale";
+  if (words.has("import") && has("adjust", "adjustment")) return "import_adjustment";
+  if (words.has("import")) return "import";
+  if (has("sale", "output")) return "standard_sale";
+  if (has("expense", "purchase")) return "standard_expense";
+  return null;
 }
 
 export function vatRowCategoryLabel(value: string | undefined) {
@@ -352,7 +478,16 @@ function pickCell(
   return cells[fallbackIndex];
 }
 
-export function parseVatPasteRows(text: string, defaultEmirate: string): ParsedVatPasteRow[] {
+/**
+ * `opts.fallbackCategory` is the category the user picked in the form. It applies only when the
+ * paste has no category column (no category header; for a headerless paste, column 1 is not a
+ * known category). With a category column an unknown value stays a blocking issue.
+ */
+export function parseVatPasteRows(
+  text: string,
+  defaultEmirate: string,
+  opts: { fallbackCategory?: VatRowCategory } = {}
+): ParsedVatPasteRow[] {
   const lines = text
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -364,16 +499,56 @@ export function parseVatPasteRows(text: string, defaultEmirate: string): ParsedV
   const rows = headerCells ? lines.slice(1) : lines;
 
   return rows
-    .map((line) => {
+    .map((line, index) => {
       const cells = parseDelimitedVatLine(line);
-      const taxableAmount = moneyFromCell(pickCell(cells, headerCells, "taxableAmount", 6));
-      const vatAmount = moneyFromCell(pickCell(cells, headerCells, "vatAmount", 7));
-      const adjustmentAmount = moneyFromCell(pickCell(cells, headerCells, "adjustmentAmount", 10));
-      const explicitGross = moneyFromCell(pickCell(cells, headerCells, "grossAmount", 8));
+      const issues: VatRowIssue[] = [];
+      const rowNumber = index + 1;
+      const taxableAmount = moneyFromCell(
+        pickCell(cells, headerCells, "taxableAmount", 6),
+        "taxableAmount",
+        issues,
+        rowNumber
+      );
+      const vatAmount = moneyFromCell(
+        pickCell(cells, headerCells, "vatAmount", 7),
+        "vatAmount",
+        issues,
+        rowNumber
+      );
+      const adjustmentAmount = moneyFromCell(
+        pickCell(cells, headerCells, "adjustmentAmount", 10),
+        "adjustmentAmount",
+        issues,
+        rowNumber
+      );
+      const explicitGross = moneyFromCell(
+        pickCell(cells, headerCells, "grossAmount", 8),
+        "grossAmount",
+        issues,
+        rowNumber
+      );
       const grossAmount = explicitGross || taxableAmount + vatAmount + adjustmentAmount;
+      const rawCategory = pickCell(cells, headerCells, "category", 0);
+      const parsedCategory = normalizeVatRowCategory(rawCategory);
+      // With a header, the category column exists only if the header names one. A headerless
+      // paste has the category in column 1 by position, so the fallback applies only when that
+      // cell is empty; any other text that does not normalise is an unknown category.
+      const hasCategoryColumn = headerCells
+        ? headerIndex(headerCells, "category") >= 0
+        : String(rawCategory ?? "").trim() !== "";
+      const rowCategory =
+        !hasCategoryColumn && opts.fallbackCategory ? opts.fallbackCategory : parsedCategory;
+      if (!rowCategory) {
+        issues.push({
+          field: "category",
+          code: "unknown_category",
+          raw: (rawCategory ?? "").trim(),
+          row: rowNumber,
+        });
+      }
 
       return {
-        rowCategory: normalizeVatRowCategory(pickCell(cells, headerCells, "category", 0)),
+        rowCategory,
         vat201Box: pickCell(cells, headerCells, "vat201Box", 11) || null,
         invoiceNumber: pickCell(cells, headerCells, "invoiceNumber", 1) || null,
         documentDate: dateFromCell(pickCell(cells, headerCells, "documentDate", 2)),
@@ -384,14 +559,17 @@ export function parseVatPasteRows(text: string, defaultEmirate: string): ParsedV
         vatAmount,
         grossAmount,
         adjustmentAmount,
-        status: "approved" as const,
+        // A row we could not fully read is never approved on import.
+        status: issues.length > 0 ? ("draft" as const) : ("approved" as const),
         sourceMethod: "import" as const,
         notes: pickCell(cells, headerCells, "notes", 9) || null,
         auditReason: "Bulk pasted by bookkeeper",
+        issues,
       };
     })
     .filter(
       (row) =>
+        row.issues.some((issue) => issue.code === "invalid_amount") ||
         row.invoiceNumber ||
         row.counterpartyName ||
         row.taxableAmount ||
