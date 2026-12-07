@@ -19,6 +19,7 @@ import {
   accounts,
   companies,
   customerContacts,
+  invoicePayments,
   invoices,
   paymentLinks,
   type Invoice,
@@ -486,8 +487,11 @@ async function companyActor(companyId: string, preferred?: string | null): Promi
   return rows[0].user_id as string;
 }
 
+/** A 'processing' gateway event older than this is treated as a crashed run and reclaimed (T-652). */
+export const GATEWAY_EVENT_LEASE_MINUTES = 10;
+
 export interface WebhookOutcome {
-  status: "processed" | "duplicate" | "ignored";
+  status: "processed" | "duplicate" | "ignored" | "in_progress";
   paymentId?: string;
   invoiceStatus?: string;
 }
@@ -511,7 +515,30 @@ export async function handleGatewayWebhook(
      VALUES ($1, $2, $3, 'processing') ON CONFLICT DO NOTHING RETURNING event_id`,
     [event.provider, event.eventId, event.type]
   );
-  if (!claimed.rows.length) return { status: "duplicate" };
+  let reclaimed = false;
+  if (!claimed.rows.length) {
+    // T-652: a run that crashed after claiming leaves the event 'processing' forever. Past the
+    // lease, one retry takes it over (the UPDATE is the atomic claim; received_at is the lease).
+    const taken = await pool.query(
+      `UPDATE payment_gateway_events SET received_at = now()
+        WHERE provider = $1 AND event_id = $2 AND outcome = 'processing'
+          AND received_at < now() - ($3::int * interval '1 minute')
+        RETURNING event_id`,
+      [event.provider, event.eventId, GATEWAY_EVENT_LEASE_MINUTES]
+    );
+    if (taken.rows.length) {
+      reclaimed = true;
+    } else {
+      const [row] = (
+        await pool.query(
+          `SELECT outcome FROM payment_gateway_events WHERE provider = $1 AND event_id = $2`,
+          [event.provider, event.eventId]
+        )
+      ).rows;
+      // A live lease: the route answers 503 + Retry-After so the provider retries later.
+      return { status: row?.outcome === "processing" ? "in_progress" : "duplicate" };
+    }
+  }
 
   const finish = (outcome: string, linkId?: string | null, detail?: string) =>
     pool.query(
@@ -534,7 +561,7 @@ export async function handleGatewayWebhook(
       await finish("ignored", link.id);
       return { status: "ignored" };
     }
-    const out = await applyPaidEvent(link, event, adapter);
+    const out = await applyPaidEvent(link, event, adapter, reclaimed);
     await finish(out.status, link.id);
     return out;
   } catch (err) {
@@ -570,20 +597,49 @@ async function linkForEvent(event: VerifiedPaymentEvent): Promise<PaymentLink | 
 async function applyPaidEvent(
   link: PaymentLink,
   event: VerifiedPaymentEvent,
-  adapter: PaymentProviderAdapter
+  adapter: PaymentProviderAdapter,
+  reclaimed = false
 ): Promise<WebhookOutcome> {
-  // Claim the link: exactly one paid event can move it to processing.
+  const reference = `${event.provider}:${event.paymentReference ?? event.sessionId ?? event.eventId}`;
+  // A reclaimed event may already have recorded its payment before the crash: link, never re-record.
+  const existingPayment = reclaimed
+    ? (
+        await db
+          .select({ id: invoicePayments.id })
+          .from(invoicePayments)
+          .where(
+            and(
+              eq(invoicePayments.companyId, link.companyId),
+              eq(invoicePayments.invoiceId, link.invoiceId),
+              eq(invoicePayments.reference, reference)
+            )
+          )
+          .limit(1)
+      )[0]
+    : undefined;
+  // Claim the link: exactly one paid event can move it to processing. A reclaimed event may
+  // also take over a link its crashed run left in 'processing'.
   const claimed = await db
     .update(paymentLinks)
     .set({ status: "processing", updatedAt: new Date() })
     .where(
       and(
         eq(paymentLinks.id, link.id),
-        inArray(paymentLinks.status, ["active", "expired", "cancelled"])
+        inArray(
+          paymentLinks.status,
+          reclaimed
+            ? ["active", "expired", "cancelled", "processing"]
+            : ["active", "expired", "cancelled"]
+        )
       )
     )
     .returning({ id: paymentLinks.id });
-  if (!claimed.length) return { status: "duplicate" };
+  if (!claimed.length) {
+    if (reclaimed && existingPayment && link.status === "paid") {
+      return { status: "processed", paymentId: existingPayment.id };
+    }
+    return { status: "duplicate" };
+  }
 
   const amountFils = event.amountFils ?? link.amountFils;
   if (event.currency && event.currency.toUpperCase() !== link.currency.toUpperCase()) {
@@ -603,24 +659,31 @@ async function applyPaidEvent(
   const recordPayment = resolve<RecordInvoicePaymentService>("invoices.recordPayment");
   const actor = await companyActor(link.companyId, link.createdBy);
   const depositAccountId = link.depositAccountId ?? (await ensureClearingAccount(link.companyId));
-  let result: Awaited<ReturnType<RecordInvoicePaymentService>>;
+  let result: { payment: { id: string }; invoice: { status: string } };
   try {
-    result = await recordPayment({
-      invoiceId: link.invoiceId,
-      companyId: link.companyId,
-      amount: Number(fromFils(amountFils)),
-      // F06: the Dubai business date (UTC midnight), not the raw instant, which the posting
-      // path reads as a UTC date and so booked 00:00-04:00 Dubai receipts to the day before.
-      date: toAccountingDate(new Date())!.date,
-      method: "online",
-      reference: `${event.provider}:${event.paymentReference ?? event.sessionId ?? event.eventId}`,
-      notes: `Online payment via ${adapter.label.en} (link ${link.id})`,
-      paymentAccountId: depositAccountId,
-      createdBy: actor,
-      actorUserId: null,
-      // The customer has paid this money: any excess over the open balance is a credit.
-      allowCredit: true,
-    });
+    if (existingPayment) {
+      const [inv] = await db
+        .select({ status: invoices.status })
+        .from(invoices)
+        .where(and(eq(invoices.id, link.invoiceId), eq(invoices.companyId, link.companyId)));
+      result = { payment: { id: existingPayment.id }, invoice: { status: inv?.status ?? "paid" } };
+    } else
+      result = await recordPayment({
+        invoiceId: link.invoiceId,
+        companyId: link.companyId,
+        amount: Number(fromFils(amountFils)),
+        // F06: the Dubai business date (UTC midnight), not the raw instant, which the posting
+        // path reads as a UTC date and so booked 00:00-04:00 Dubai receipts to the day before.
+        date: toAccountingDate(new Date())!.date,
+        method: "online",
+        reference,
+        notes: `Online payment via ${adapter.label.en} (link ${link.id})`,
+        paymentAccountId: depositAccountId,
+        createdBy: actor,
+        actorUserId: null,
+        // The customer has paid this money: any excess over the open balance is a credit.
+        allowCredit: true,
+      });
   } catch (err) {
     await db
       .update(paymentLinks)

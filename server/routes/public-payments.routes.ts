@@ -91,6 +91,11 @@ export function registerPublicPaymentRoutes(app: Express): void {
       }
       try {
         const out = await handleGatewayWebhook(req.params.provider, rawBody(req), headers);
+        if (out.status === "in_progress") {
+          // Another delivery holds the event lease: ask the provider to retry (a 200 would end retries).
+          res.setHeader("Retry-After", "60");
+          return res.status(503).json({ code: "EVENT_IN_PROGRESS", ...out });
+        }
         res.json({ received: true, ...out });
       } catch (err) {
         if (err instanceof WebhookSignatureError) {

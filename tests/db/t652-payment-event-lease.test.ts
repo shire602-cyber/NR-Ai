@@ -1,0 +1,190 @@
+/**
+ * T-652: a gateway event whose run crashed after claiming it ('processing') is reclaimable once
+ * its lease (received_at) has expired, and completes the payment exactly once.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { useHarness, type Tenant } from "./harness";
+import { dubaiToday } from "../helpers/dates";
+
+const h = useHarness();
+const SECRET = "whsec_test_t652";
+
+function enableStripe() {
+  process.env.STRIPE_SECRET_KEY = "sk_test_t652";
+  process.env.INVOICE_PAYMENTS_ENABLED = "true";
+  process.env.STRIPE_INVOICE_WEBHOOK_SECRET = SECRET;
+}
+
+afterEach(async () => {
+  delete process.env.STRIPE_SECRET_KEY;
+  delete process.env.INVOICE_PAYMENTS_ENABLED;
+  delete process.env.STRIPE_INVOICE_WEBHOOK_SECRET;
+  const { setStripeFetch } = await import("../../server/services/payments");
+  setStripeFetch(null);
+});
+
+const calls: Array<{ url: string; body?: string }> = [];
+async function mockStripe(feeFils = 320) {
+  const { setStripeFetch } = await import("../../server/services/payments");
+  calls.length = 0;
+  setStripeFetch(async (url, init) => {
+    calls.push({ url, body: init.body });
+    if (url.endsWith("/checkout/sessions")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: `cs_test_${Math.random().toString(36).slice(2)}`,
+          url: "https://checkout.stripe.com/c/pay/cs_test",
+        }),
+      };
+    }
+    if (url.includes("/payment_intents/")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          latest_charge: { balance_transaction: { fee: feeFils, currency: "aed" } },
+        }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({ error: { message: "not mocked" } }) };
+  });
+}
+
+async function issuedInvoice(t: Tenant) {
+  const c = await t.as.post(`/api/companies/${t.company.id}/customer-contacts`, {
+    name: "Card Payer LLC",
+    email: "payer@card.example",
+  });
+  const inv = await t.as.post(`/api/companies/${t.company.id}/invoices`, {
+    contactId: c.body.id,
+    date: dubaiToday(),
+    lines: [{ description: "Subscription", quantity: 1, unitPrice: 1000, vatRate: 5 }],
+  });
+  expect(inv.status, inv.text).toBe(200);
+  const s = await t.as.patch(`/api/invoices/${inv.body.id}/status`, { status: "sent" });
+  expect(s.status, s.text).toBe(200);
+  return inv.body as { id: string; number: string };
+}
+
+async function signedEvent(
+  linkId: string,
+  sessionId: string,
+  eventId = "evt_test_1",
+  amount = 105000
+) {
+  const { signStripePayload } = await import("../../server/services/payments");
+  const payload = JSON.stringify({
+    id: eventId,
+    type: "checkout.session.completed",
+    data: {
+      object: {
+        id: sessionId,
+        payment_status: "paid",
+        amount_total: amount,
+        currency: "aed",
+        payment_intent: "pi_test_123",
+        client_reference_id: linkId,
+        metadata: { payment_link_id: linkId },
+      },
+    },
+  });
+  return { payload, signature: signStripePayload(payload, SECRET) };
+}
+
+async function setup() {
+  enableStripe();
+  await mockStripe(0);
+  const t = await h.createTenant();
+  const inv = await issuedInvoice(t);
+  const share = await t.as.post(`/api/invoices/${inv.id}/share`);
+  const checkout = await h.anon.post(`/api/portal/public-invoices/${share.body.token}/pay`, {});
+  expect(checkout.status, checkout.text).toBe(200);
+  const [link] = await h.sql(
+    `SELECT id, provider_session_id FROM payment_links WHERE invoice_id = $1`,
+    [inv.id]
+  );
+  const eventId = `evt_t652_${Math.random().toString(36).slice(2)}`;
+  const evt = await signedEvent(link.id, link.provider_session_id, eventId);
+  const post = () =>
+    h.anon.post("/api/webhooks/invoice-payments/stripe", undefined, {
+      raw: evt.payload,
+      headers: { "Content-Type": "application/json", "Stripe-Signature": evt.signature },
+    });
+  return { t, inv, link, post, eventId };
+}
+const paymentRows = (invId: string) =>
+  h.sql(`SELECT id, reference FROM invoice_payments WHERE invoice_id = $1`, [invId]);
+const crash = async (linkId: string, eventId: string, ageMinutes: number) => {
+  await h.sql(
+    `UPDATE payment_gateway_events SET outcome = 'processing',
+       received_at = now() - ($1::int * interval '1 minute') WHERE event_id = $2`,
+    [ageMinutes, eventId]
+  );
+  await h.sql(`UPDATE payment_links SET status = 'processing' WHERE id = $1`, [linkId]);
+};
+
+describe("T-652 payment gateway event lease", () => {
+  it("a stale processing event is reclaimed and records the payment exactly once", async () => {
+    const { inv, link, post, eventId } = await setup();
+    await h.sql(
+      `INSERT INTO payment_gateway_events (provider, event_id, type, outcome, received_at)
+       VALUES ('stripe', $1, 'checkout.session.completed', 'processing',
+               now() - interval '30 minutes')`,
+      [eventId]
+    );
+    await h.sql(`UPDATE payment_links SET status = 'processing' WHERE id = $1`, [link.id]);
+    const retry = await post();
+    expect(retry.status, retry.text).toBe(200);
+    expect(retry.body.status).toBe("processed");
+    expect((await paymentRows(inv.id)).length).toBe(1);
+    const [row] = await h.sql(`SELECT status FROM payment_links WHERE id = $1`, [link.id]);
+    expect(row.status).toBe("paid");
+    const again = await post();
+    expect(again.body.status).toBe("duplicate");
+    expect((await paymentRows(inv.id)).length).toBe(1);
+  });
+
+  it("a payment recorded before the crash is linked, not recorded twice", async () => {
+    const { inv, link, post, eventId } = await setup();
+    expect((await post()).body.status).toBe("processed");
+    const [before] = await paymentRows(inv.id);
+    await crash(link.id, eventId, 30);
+    await h.sql(
+      `UPDATE payment_links SET invoice_payment_id = NULL, paid_at = NULL WHERE id = $1`,
+      [link.id]
+    );
+    const retry = await post();
+    expect(retry.status, retry.text).toBe(200);
+    expect(retry.body.status).toBe("processed");
+    expect(retry.body.paymentId).toBe(before.id);
+    const rows = await paymentRows(inv.id);
+    expect(rows.length).toBe(1);
+    const [row] = await h.sql(
+      `SELECT status, invoice_payment_id FROM payment_links WHERE id = $1`,
+      [link.id]
+    );
+    expect(row.status).toBe("paid");
+    expect(row.invoice_payment_id).toBe(before.id);
+  });
+
+  it("a fresh processing event is not reclaimed: 503 with Retry-After, nothing posted", async () => {
+    const { inv, link, post, eventId } = await setup();
+    await h.sql(
+      `INSERT INTO payment_gateway_events (provider, event_id, type, outcome)
+       VALUES ('stripe', $1, 'checkout.session.completed', 'processing')`,
+      [eventId]
+    );
+    const res = await post();
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBeTruthy();
+    expect((await paymentRows(inv.id)).length).toBe(0);
+    const [ev] = await h.sql(`SELECT outcome FROM payment_gateway_events WHERE event_id = $1`, [
+      eventId,
+    ]);
+    expect(ev.outcome).toBe("processing");
+    const [l] = await h.sql(`SELECT status FROM payment_links WHERE id = $1`, [link.id]);
+    expect(l.status).not.toBe("paid");
+  });
+});
