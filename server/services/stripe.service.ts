@@ -166,7 +166,7 @@ async function reserveCheckout(
   subscription: Subscription,
   customerId: string,
   legacySessionCutoff: number
-): Promise<number | null> {
+): Promise<{ expiresAt: number; previous: Date | null } | null> {
   const previous = company.stripeFirstCheckoutExpiresAt ?? null;
 
   // Check Stripe even if creation lost its response or the completion webhook is delayed.
@@ -214,7 +214,44 @@ async function reserveCheckout(
     [company.id, new Date(expiresAt * 1000), previous, subscription.stripeCheckoutCompleted]
   );
   if (!result.rowCount) throw checkoutInProgress();
-  return expiresAt;
+  return { expiresAt, previous };
+}
+
+const DEFINITE_STRIPE_REJECTIONS = new Set([
+  "StripeInvalidRequestError",
+  "StripeAuthenticationError",
+  "StripePermissionError",
+  "StripeRateLimitError",
+  "StripeIdempotencyError",
+]);
+
+/** True only for Stripe 4xx rejections, where no checkout session was created. */
+function isDefiniteStripeRejection(err: unknown): boolean {
+  const type = (err as { type?: unknown } | null)?.type;
+  return typeof type === "string" && DEFINITE_STRIPE_REJECTIONS.has(type);
+}
+
+/**
+ * Puts the reservation back to its previous value, only if it is still the one this call set (a
+ * newer reservation is never cleared). Best effort: the original error is what the caller sees.
+ */
+async function releaseCheckoutReservation(
+  companyId: string,
+  reservedExpiry: number,
+  previous: Date | null
+): Promise<void> {
+  try {
+    await pq(
+      `UPDATE companies SET stripe_first_checkout_expires_at = $3
+        WHERE id = $1 AND stripe_first_checkout_expires_at = $2`,
+      [companyId, new Date(reservedExpiry * 1000), previous]
+    );
+  } catch (releaseErr) {
+    log.warn(
+      { companyId, err: errorMessage(releaseErr) },
+      "Could not release checkout reservation after a failed session create"
+    );
+  }
 }
 
 export async function createCheckoutSession(
@@ -258,52 +295,68 @@ export async function createCheckoutSession(
 
   // A first paid invoice can earn a referral discount even after the product trial ends.
   const firstSubscription = !subscription.stripeCheckoutCompleted && subscription.planId === "free";
-  const checkoutExpiry = await reserveCheckout(
+  const reserved = await reserveCheckout(
     stripeClient,
     company,
     subscription,
     customerId,
     legacySessionCutoff
   );
-  if (checkoutExpiry === null) return successUrl;
-  const quantity = perSeat() ? await billableSeats(companyId) : 1;
-  // Referee reward: a percent-off coupon applied to the first paid invoice.
-  const coupon = firstSubscription ? await refereeCouponFor(companyId) : null;
-  const vatTaxRate = process.env.STRIPE_TAX_RATE_VAT;
+  if (reserved === null) return successUrl;
+  const { expiresAt: checkoutExpiry, previous: previousReservation } = reserved;
+  let createAttempted = false;
+  try {
+    const quantity = perSeat() ? await billableSeats(companyId) : 1;
+    // Referee reward: a percent-off coupon applied to the first paid invoice.
+    const coupon = firstSubscription ? await refereeCouponFor(companyId) : null;
+    const vatTaxRate = process.env.STRIPE_TAX_RATE_VAT;
 
-  const trialEnd =
-    firstSubscription && subscription.trialEndsAt
-      ? Math.floor(subscription.trialEndsAt.getTime() / 1000)
-      : 0;
-  const hasRemainingTrial = trialEnd >= Math.ceil(Date.now() / 1000) + CHECKOUT_MIN_TRIAL_SECONDS;
+    const trialEnd =
+      firstSubscription && subscription.trialEndsAt
+        ? Math.floor(subscription.trialEndsAt.getTime() / 1000)
+        : 0;
+    const hasRemainingTrial = trialEnd >= Math.ceil(Date.now() / 1000) + CHECKOUT_MIN_TRIAL_SECONDS;
 
-  const session = await stripeClient.checkout.sessions.create(
-    {
-      customer: customerId,
-      mode: "subscription",
-      line_items: [
-        { price: priceId, quantity, ...(vatTaxRate ? { tax_rates: [vatTaxRate] } : {}) },
-      ],
-      success_url: successUrl,
-      cancel_url: cancelUrl,
-      metadata: {
-        companyId,
-        planId,
-        billingCycle,
-        firstCheckoutExpiry: String(checkoutExpiry),
+    createAttempted = true;
+    const session = await stripeClient.checkout.sessions.create(
+      {
+        customer: customerId,
+        mode: "subscription",
+        line_items: [
+          { price: priceId, quantity, ...(vatTaxRate ? { tax_rates: [vatTaxRate] } : {}) },
+        ],
+        success_url: successUrl,
+        cancel_url: cancelUrl,
+        metadata: {
+          companyId,
+          planId,
+          billingCycle,
+          firstCheckoutExpiry: String(checkoutExpiry),
+        },
+        expires_at: checkoutExpiry,
+        ...(coupon ? { discounts: [{ coupon }] } : {}),
+        ...(process.env.STRIPE_AUTOMATIC_TAX === "true"
+          ? { automatic_tax: { enabled: true } }
+          : {}),
+        subscription_data: {
+          metadata: { companyId, planId, billingCycle },
+          ...(hasRemainingTrial ? { trial_end: trialEnd } : {}),
+        },
       },
-      expires_at: checkoutExpiry,
-      ...(coupon ? { discounts: [{ coupon }] } : {}),
-      ...(process.env.STRIPE_AUTOMATIC_TAX === "true" ? { automatic_tax: { enabled: true } } : {}),
-      subscription_data: {
-        metadata: { companyId, planId, billingCycle },
-        ...(hasRemainingTrial ? { trial_end: trialEnd } : {}),
-      },
-    },
-    { idempotencyKey: `checkout-session:${companyId}:${checkoutExpiry}` }
-  );
+      { idempotencyKey: `checkout-session:${companyId}:${checkoutExpiry}` }
+    );
 
-  return session.url;
+    return session.url;
+  } catch (err) {
+    // The reservation was committed before Stripe was called. Give it back only when no session
+    // can exist: the create call was never made, or Stripe definitively rejected it. After an
+    // ambiguous failure (connection error, timeout, 5xx) the session may exist or still be
+    // created, and the reservation is the only guard against a second checkout.
+    if (!createAttempted || isDefiniteStripeRejection(err)) {
+      await releaseCheckoutReservation(companyId, checkoutExpiry, previousReservation);
+    }
+    throw err;
+  }
 }
 
 /**
