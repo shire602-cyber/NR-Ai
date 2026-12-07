@@ -231,6 +231,13 @@ function makeContext(
 }
 
 /**
+ * A 'syncing' claim older than this is treated as abandoned (the process died
+ * mid-sync) and may be taken over. Running syncs refresh updated_at per page
+ * (ctx.heartbeat), so a healthy long sync is never taken over.
+ */
+export const SYNC_CLAIM_STALE_SECONDS = 15 * 60;
+
+/**
  * Run a sync to completion. 503 when not connected or unreachable; the row
  * records `success` only after every page was imported.
  */
@@ -248,8 +255,11 @@ export async function syncIntegration(
   }
   const claimed = await pool.query(
     `UPDATE ecommerce_integrations SET sync_status = 'syncing', sync_error = NULL, updated_at = now()
-      WHERE id = $1 AND COALESCE(sync_status, 'never') <> 'syncing' RETURNING id`,
-    [integration.id]
+      WHERE id = $1
+        AND (COALESCE(sync_status, 'never') <> 'syncing'
+             OR updated_at < now() - make_interval(secs => $2::double precision))
+      RETURNING id`,
+    [integration.id, SYNC_CLAIM_STALE_SECONDS]
   );
   if (!claimed.rows.length) {
     throw new DomainError("SYNC_IN_PROGRESS", 409, undefined, "A sync is already running");
