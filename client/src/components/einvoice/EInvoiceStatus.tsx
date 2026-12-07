@@ -63,6 +63,7 @@ import {
   type EInvoiceStatusView,
 } from "./einvoice-meta";
 import { EInvoiceTransactionForm } from "./EInvoiceTransactionForm";
+import { NeedsLinkActions } from "./NeedsLinkActions";
 import { einvoiceStatusKey, useEInvoiceStatus } from "./use-einvoice";
 import "./einvoice-theme.css";
 
@@ -697,6 +698,9 @@ export function EInvoicePanel({ invoiceId, onEdit, compact, className }: EInvoic
               { provider: providerName || "ASP" }
             )}
           </p>
+          {delivery.status === "needs_link" && (
+            <NeedsLinkActions invoiceId={invoiceId} onDone={invalidate} />
+          )}
         </div>
       )}
 

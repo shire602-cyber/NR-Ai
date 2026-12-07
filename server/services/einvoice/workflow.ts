@@ -82,9 +82,11 @@ import {
   resetRevisionReporting,
   sha256Hex,
   SUBMISSION_LEASE_MS,
+  submissionMayHaveLanded,
   submissionTriedProvider,
   trackedRevisionReporting,
   upsertEInvoiceDocument,
+  withSubmissionPatch,
   type EInvoiceDb,
 } from "./store";
 import { applyTracks, recordValidationEvent, type HistorySource } from "./history";
@@ -171,6 +173,27 @@ const RETRYABLE_BEFORE_HANDOFF: ReadonlySet<string> = new Set([
   "ACUBE_RATE_LIMITED",
 ]);
 
+/**
+ * HTTP-adapter refusals that say the request was not processed. On their own they leave a document
+ * resendable; after an ambiguous attempt they say nothing about the earlier request, so they retry
+ * while retries remain and then need a link (T-709).
+ */
+const RETRYABLE_UNPROCESSED: ReadonlySet<string> = new Set([
+  "PROVIDER_THROTTLED",
+  "PROVIDER_AUTH",
+  "PROVIDER_ENDPOINT",
+]);
+
+/** The provider's own id for a document it already holds: resume polling it as a normal submission. */
+function linkedSubmission(result: EInvoiceProviderResult): EInvoiceProviderResult {
+  return {
+    providerMessageId: result.providerMessageId,
+    status: "submitted",
+    detail: null,
+    raw: result.raw,
+  };
+}
+
 export function canRecoverAcubeSubmission(
   invoice: Pick<Invoice, "einvoiceProviderMessageId">,
   doc: EInvoiceDocument | undefined
@@ -179,7 +202,9 @@ export function canRecoverAcubeSubmission(
     !invoice.einvoiceProviderMessageId &&
     doc?.provider === "acube" &&
     !doc.providerMessageId &&
-    (doc.deliveryStatus === "needs_link" || AMBIGUOUS_CODES.has(doc.lastErrorCode ?? ""))
+    (doc.deliveryStatus === "needs_link" ||
+      AMBIGUOUS_CODES.has(doc.lastErrorCode ?? "") ||
+      submissionMayHaveLanded(doc))
   );
 }
 
@@ -335,7 +360,7 @@ async function enqueueEInvoiceSubmissionInner(args: QueueArgs): Promise<QueueRes
       (existing?.provider &&
         existing.provider !== "mock" &&
         !existing.nextRetryAt &&
-        AMBIGUOUS_CODES.has(existing.lastErrorCode ?? ""))
+        (AMBIGUOUS_CODES.has(existing.lastErrorCode ?? "") || submissionMayHaveLanded(existing)))
     ) {
       return {
         ok: false,
@@ -653,7 +678,10 @@ async function claimQueuedSubmission(
       );
       return null;
     }
-    const ambiguous = !!doc.submitClaimedAt || AMBIGUOUS_CODES.has(doc.lastErrorCode ?? "");
+    const ambiguous =
+      !!doc.submitClaimedAt ||
+      AMBIGUOUS_CODES.has(doc.lastErrorCode ?? "") ||
+      submissionMayHaveLanded(doc);
     let built = frozenEInvoice(invoice, doc);
     if (!built) {
       await stopQueuedSubmission(tx, invoice, "EINVOICE_SCHEMA_INVALID", now, ambiguous);
@@ -794,7 +822,12 @@ function unissuedInvoiceCode(invoice: Invoice) {
   return invoice.status === "draft" ? "EINVOICE_INVOICE_NOT_ISSUED" : "EINVOICE_INVOICE_VOID";
 }
 
-type SubmissionDispatch = { result: EInvoiceProviderResult; providerAttempted: boolean };
+type SubmissionDispatch = {
+  result: EInvoiceProviderResult;
+  providerAttempted: boolean;
+  /** The claim followed an attempt that may have reached the provider (set by the worker). */
+  claimAmbiguous?: boolean;
+};
 
 function blockedSubmission(claim: SubmissionClaim, errorCode: string): SubmissionDispatch {
   return {
@@ -938,6 +971,7 @@ async function stopQueuedSubmission(
   ambiguous = false
 ) {
   const status = ambiguous ? "submitted" : "failed";
+  const held = ambiguous ? await getEInvoiceDocument(invoice.companyId, invoice.id, tx) : undefined;
   await applyTracks(
     invoice.companyId,
     invoice.id,
@@ -948,7 +982,15 @@ async function stopQueuedSubmission(
     {
       source: "job",
       now,
-      document: { status, nextRetryAt: null, submitClaimedAt: null },
+      document: {
+        status,
+        nextRetryAt: null,
+        submitClaimedAt: null,
+        // Sticky (T-709): a document stopped after an uncertain attempt stays held for the operator.
+        ...(held?.provider && held.provider !== "mock" && documentSubmissionMetadata(held)
+          ? { validation: withSubmissionPatch(held, { mayHaveLanded: true }) }
+          : {}),
+      },
     },
     tx
   );
@@ -974,23 +1016,47 @@ async function sendQueuedSubmission(
     scopeFingerprint: claim.scope ?? undefined,
     context,
   };
-  const knownProvider = providerRequiresLegalEntity(provider);
+  // A provider with no read-only lookup (the HTTP adapter) needs the same "may have landed"
+  // handling as A-Cube; only the mock provider keeps its own simple retry.
+  const tracksAmbiguity = providerRequiresLegalEntity(provider) || provider.name !== "mock";
   const result = await provider.submit(submission).catch(transportFailure);
+  return interpretSubmitResult(result, {
+    claimAmbiguous: claim.ambiguous,
+    tracksAmbiguity,
+    attempt: claim.attempt,
+    now,
+  });
+}
+
+/**
+ * What a provider's answer to a dispatched submission means for the document (pure; T-709).
+ * `claimAmbiguous`: an earlier attempt may have reached the provider (sticky flag, a retryable
+ * transport code, or a worker that died after its claim).
+ */
+export function interpretSubmitResult(
+  result: EInvoiceProviderResult,
+  ctx: { claimAmbiguous: boolean; tracksAmbiguity: boolean; attempt: number; now: Date }
+): EInvoiceProviderResult {
+  const { claimAmbiguous, tracksAmbiguity, attempt, now } = ctx;
   if (result.numberAlreadyHeld) return needsLink();
+  if (result.errorCode === "PROVIDER_CONFLICT") {
+    // A 409 on a fresh send is a refusal of the document. After an ambiguous attempt it means the
+    // ASP most likely holds it: adopt the id its answer carries, else ask the operator to link it.
+    if (!claimAmbiguous || !tracksAmbiguity) return { ...result, providerMessageId: "" };
+    return result.providerMessageId ? linkedSubmission(result) : needsLink();
+  }
   if (result.providerMessageId) return result;
-  if (claim.ambiguous && knownProvider) {
+  if (claimAmbiguous && tracksAmbiguity) {
     // A later failed replay says nothing about whether the original request was accepted.
+    const code = result.errorCode ?? "";
     const retryable =
-      AMBIGUOUS_CODES.has(result.errorCode ?? "") ||
-      RETRYABLE_BEFORE_HANDOFF.has(result.errorCode ?? "");
-    return retryable && nextRetryAt(claim.attempt, now) ? transportFailure() : needsLink();
+      AMBIGUOUS_CODES.has(code) ||
+      RETRYABLE_BEFORE_HANDOFF.has(code) ||
+      RETRYABLE_UNPROCESSED.has(code);
+    return retryable && nextRetryAt(attempt, now) ? transportFailure() : needsLink();
   }
   if (result.status !== "failed" && result.status !== "rejected") return transportFailure();
-  if (
-    AMBIGUOUS_CODES.has(result.errorCode ?? "") &&
-    !nextRetryAt(claim.attempt, now) &&
-    knownProvider
-  )
+  if (AMBIGUOUS_CODES.has(result.errorCode ?? "") && !nextRetryAt(attempt, now) && tracksAmbiguity)
     return needsLink();
   return result;
 }
@@ -1053,11 +1119,21 @@ async function persistSubmissionOutcome(args: {
     (!providerRequiresLegalEntity(provider) ||
       AMBIGUOUS_CODES.has(errorCode) ||
       RETRYABLE_BEFORE_HANDOFF.has(errorCode));
+  // T-709: sticky "the ASP may hold this document". Set when a dispatched attempt ends without an
+  // answer or the worker died after its claim; only the operator release clears it.
+  const mayHaveLanded =
+    provider.name !== "mock" &&
+    (metadata?.mayHaveLanded === true ||
+      (!r.providerMessageId &&
+        ((dispatch.providerAttempted && AMBIGUOUS_CODES.has(errorCode)) ||
+          delivery === "needs_link" ||
+          dispatch.claimAmbiguous === true)));
   const validationSnapshot = metadata
     ? {
         ...built.validation,
         submission: {
           ...metadata,
+          mayHaveLanded,
           providerAttempted:
             dispatch.providerAttempted || submissionTriedProvider(current) || result.handedOver,
           reportingRequired: required,
@@ -1125,8 +1201,9 @@ async function processQueuedSubmission(
 ) {
   const claim = await claimQueuedSubmission(candidate, provider, now);
   if (!claim) return null;
-  const dispatch = await dispatchQueuedSubmission(claim, provider, now);
-  if (!dispatch) return null;
+  const dispatched = await dispatchQueuedSubmission(claim, provider, now);
+  if (!dispatched) return null;
+  const dispatch: SubmissionDispatch = { ...dispatched, claimAmbiguous: claim.ambiguous };
   const { companyId, id } = claim.invoice;
   return db.transaction(async (tx) => {
     const invoice = await lockEInvoiceInvoice(companyId, id, tx);
@@ -1175,6 +1252,19 @@ async function lookupAcubeSubmission(
   return result?.providerMessageId ? result : null;
 }
 
+/** The id a not-found-poll hold still carries on the invoice and document, else null (T-709). */
+export function providerDocumentMissingId(
+  invoice: Pick<Invoice, "einvoiceProviderMessageId">,
+  doc: EInvoiceDocument | undefined
+): string | null {
+  return doc?.deliveryStatus === "needs_link" &&
+    doc.lastErrorCode === "EINVOICE_PROVIDER_DOC_MISSING" &&
+    !!doc.providerMessageId &&
+    doc.providerMessageId === invoice.einvoiceProviderMessageId
+    ? doc.providerMessageId
+    : null;
+}
+
 /** Adopt a provider reference after a successful, document-specific read-only proof. */
 export async function adoptRecoveredEInvoice(args: {
   invoice: Invoice;
@@ -1203,14 +1293,18 @@ export async function adoptRecoveredEInvoice(args: {
     ]);
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
     const invoice = await lockEInvoiceInvoice(originalInvoice.companyId, originalInvoice.id, tx);
-    if (!invoice || invoice.einvoiceProviderMessageId) return null;
+    if (!invoice) return null;
     if (args.actorId)
       await assertCanVerifyEInvoiceTracking(args.actorId, invoice.companyId, tx, "share");
     const current = await getEInvoiceDocument(invoice.companyId, invoice.id, tx, "update");
     const metadata = documentSubmissionMetadata(current);
+    // T-746: a document whose recorded id the provider stopped recognising (needs_link after
+    // repeated not-found polls) keeps that id until an operator proves the replacement here.
+    const missingId = providerDocumentMissingId(invoice, current);
+    if (invoice.einvoiceProviderMessageId && !missingId) return null;
     if (
       !current ||
-      current.providerMessageId ||
+      (current.providerMessageId && !missingId) ||
       current.provider !== document.provider ||
       metadata?.operationId !== original.operationId ||
       metadata?.environment !== original.environment ||
@@ -1243,6 +1337,7 @@ export async function adoptRecoveredEInvoice(args: {
         resourceType: "invoice",
         resourceId: invoice.id,
         details: JSON.stringify({
+          ...(missingId ? { before: { providerMessageId: missingId } } : {}),
           after: {
             provider: provider.name,
             environment: provider.environment,
@@ -1408,6 +1503,94 @@ export async function frozenEInvoiceOwner(
   }
 }
 
+/** A provider that keeps answering "unknown id" for this long, this many times, has lost the document. */
+const DOC_MISSING_MIN_AGE_MS = 24 * 60 * 60_000;
+const DOC_MISSING_MIN_POLLS = 3;
+
+/** Any successful poll ends a run of consecutive not-found polls. */
+function resetNotFoundPolls<V extends { submission?: unknown }>(
+  validation: V,
+  current: EInvoiceDocument | undefined
+): V {
+  if (!documentSubmissionMetadata(current)?.notFoundPolls) return validation;
+  const submission = validation.submission;
+  return {
+    ...validation,
+    submission: {
+      ...(submission && typeof submission === "object" ? submission : {}),
+      notFoundPolls: 0,
+    },
+  };
+}
+
+/**
+ * T-709: count a poll the provider answered "unknown id". A submitted document (never accepted)
+ * that the provider has not recognised in 3 consecutive polls over more than 24h since submission
+ * is held as needs_link with EINVOICE_PROVIDER_DOC_MISSING: polling stops, the recorded id stays
+ * (only an operator link or release replaces it) and the document may have landed.
+ */
+async function recordProviderDocMissing(args: {
+  invoice: Invoice;
+  provider: EInvoiceProvider;
+  now: Date;
+  source: HistorySource;
+}) {
+  const { invoice, provider, now } = args;
+  await db.transaction(async (tx) => {
+    const fresh = await lockEInvoiceInvoice(invoice.companyId, invoice.id, tx);
+    const current = await getEInvoiceDocument(invoice.companyId, invoice.id, tx, "update");
+    const metadata = documentSubmissionMetadata(current);
+    if (
+      !fresh ||
+      !current ||
+      !metadata ||
+      !fresh.einvoiceProviderMessageId ||
+      fresh.einvoiceProviderMessageId !== invoice.einvoiceProviderMessageId ||
+      current.providerMessageId !== fresh.einvoiceProviderMessageId ||
+      current.provider !== provider.name ||
+      metadata.environment !== provider.environment ||
+      fresh.einvoiceStatus !== "submitted" ||
+      current.deliveryStatus === "needs_link"
+    )
+      return;
+    const polls = metadata.notFoundPolls + 1;
+    const since = fresh.einvoiceSubmittedAt ?? current.submittedAt;
+    const lost =
+      polls >= DOC_MISSING_MIN_POLLS &&
+      !!since &&
+      now.getTime() - since.getTime() > DOC_MISSING_MIN_AGE_MS;
+    if (!lost) {
+      await upsertEInvoiceDocument(
+        invoice.companyId,
+        invoice.id,
+        { validation: withSubmissionPatch(current, { notFoundPolls: polls }) },
+        tx
+      );
+      return;
+    }
+    await applyTracks(
+      invoice.companyId,
+      invoice.id,
+      { delivery: "needs_link", errorCode: "EINVOICE_PROVIDER_DOC_MISSING", errorMessage: null },
+      {
+        source: args.source,
+        provider: provider.name,
+        now,
+        document: {
+          nextRetryAt: null,
+          submitClaimedAt: null,
+          validation: withSubmissionPatch(current, {
+            mayHaveLanded: true,
+            notFoundPolls: polls,
+            previousProviderMessageId: current.providerMessageId,
+          }),
+        },
+      },
+      tx
+    );
+  });
+}
+
 export async function refreshAndPersist(args: {
   invoice: Invoice;
   company: Company;
@@ -1445,7 +1628,12 @@ export async function refreshAndPersist(args: {
     now,
     ref,
   });
-  if (!result.ok) return result;
+  if (!result.ok) {
+    if (result.providerNotFound) {
+      await recordProviderDocMissing({ invoice, provider, now, source: args.source ?? "user" });
+    }
+    return result;
+  }
   const r = result.result;
   const delivery: DeliveryStatus = r.delivery ?? deliveryFromLegacy(r.status);
   let reporting = reportingForResult(
@@ -1529,11 +1717,16 @@ export async function refreshAndPersist(args: {
         document: {
           ...result.document,
           status: legacy,
-          validation: pinDocumentReporting(
-            replacesRevision ? { validation: resetRevisionReporting(current, required) } : current,
-            required,
-            null,
-            now
+          validation: resetNotFoundPolls(
+            pinDocumentReporting(
+              replacesRevision
+                ? { validation: resetRevisionReporting(current, required) }
+                : current,
+              required,
+              null,
+              now
+            ),
+            current
           ),
           ...((acube || replacesRevision) && reporting !== "reported" ? { reportedAt: null } : {}),
           clearedAt:
@@ -1660,7 +1853,10 @@ async function stopUnpinnedSubmission(candidate: EInvoiceDocument, now: Date) {
     }
     const ambiguous =
       doc.provider !== "mock" &&
-      (doc.attempts > 0 || !!doc.submitClaimedAt || AMBIGUOUS_CODES.has(doc.lastErrorCode ?? ""));
+      (doc.attempts > 0 ||
+        !!doc.submitClaimedAt ||
+        AMBIGUOUS_CODES.has(doc.lastErrorCode ?? "") ||
+        submissionMayHaveLanded(doc));
     await stopQueuedSubmission(tx, invoice, "EINVOICE_PROVIDER_NOT_CONFIGURED", now, ambiguous);
   });
 }
@@ -1682,13 +1878,19 @@ async function deferQueuedSubmission(candidate: EInvoiceDocument, now: Date) {
         .from(companies)
         .where(eq(companies.id, invoice.companyId));
       if (!company || company.deletedAt || company.partner !== doc.provider) {
-        const ambiguous = !!doc.submitClaimedAt || AMBIGUOUS_CODES.has(doc.lastErrorCode ?? "");
+        const ambiguous =
+          !!doc.submitClaimedAt ||
+          AMBIGUOUS_CODES.has(doc.lastErrorCode ?? "") ||
+          submissionMayHaveLanded(doc);
         await stopQueuedSubmission(tx, invoice, "EINVOICE_PROVIDER_NOT_CONFIGURED", now, ambiguous);
         return;
       }
     } else if (isUnregisteredProvider(doc.provider)) {
       // The provider is no longer in the build: nothing can send this, so stop it for follow-up.
-      const ambiguous = !!doc.submitClaimedAt || AMBIGUOUS_CODES.has(doc.lastErrorCode ?? "");
+      const ambiguous =
+        !!doc.submitClaimedAt ||
+        AMBIGUOUS_CODES.has(doc.lastErrorCode ?? "") ||
+        submissionMayHaveLanded(doc);
       await stopQueuedSubmission(tx, invoice, "EINVOICE_PROVIDER_NOT_CONFIGURED", now, ambiguous);
       return;
     }

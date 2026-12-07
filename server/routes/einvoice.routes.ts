@@ -69,6 +69,7 @@ import {
   listInboundDocuments,
   listInboundVendorCredits,
   lockEInvoiceInvoice,
+  submissionMayHaveLanded,
   submissionProviderPin,
   submissionTriedProvider,
   upsertBuyerEndpoint,
@@ -109,6 +110,15 @@ import {
 import { einvoiceStatusView, projectEInvoiceDocument } from "../services/einvoice/status-view";
 import { applyTracks, recordValidationEvent } from "../services/einvoice/history";
 import { isUnregisteredProvider, requiresNewDocument } from "../services/einvoice/tracks";
+import {
+  linkEInvoiceToProviderDocument,
+  releaseEInvoiceForResend,
+} from "../services/einvoice/recovery";
+import {
+  linkEInvoiceBody,
+  releaseEInvoiceBody,
+  type LinkEInvoiceBody,
+} from "../../shared/validators/einvoice-recovery";
 import { runProviderEvents, runProviderPoll } from "../services/einvoice/provider-events";
 import {
   LEGAL_ID_TYPES,
@@ -474,6 +484,7 @@ export function registerEInvoiceRoutes(app: Express) {
           prior?.providerMessageId ||
           invoice.einvoiceProviderMessageId ||
           submissionTriedProvider(prior) ||
+          submissionMayHaveLanded(prior) ||
           (prior?.attempts ?? 0) > 0 ||
           needsLegacySubmissionRecovery(invoice, prior) ||
           prior?.deliveryStatus === "needs_link" ||
@@ -769,6 +780,54 @@ export function registerEInvoiceRoutes(app: Express) {
         detail: result.update.einvoiceStatusDetail ?? null,
         reasons: result.documentRow.rejectionReasons,
       });
+    })
+  );
+
+  // T-746: operator exit from needs_link, 1 of 2. Link the provider's own document id. The id is
+  // checked with one read-only status lookup on the pinned provider; nothing is transmitted.
+  app.post(
+    "/api/invoices/:id/einvoice/link",
+    authMiddleware,
+    requireCustomer,
+    requireInvoiceEInvoiceAccess("tax.submit"),
+    strictBody(linkEInvoiceBody),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { invoice, company } = await loadInvoiceAndCompany(req);
+      await assertScopedCompanyPermission(req.user, company.id, "tax.submit");
+      const { providerMessageId } = validated<LinkEInvoiceBody>(req);
+      const document = await getEInvoiceDocument(company.id, invoice.id);
+      if (document?.deliveryStatus !== "needs_link") {
+        throw new DomainError("EINVOICE_NOT_NEEDS_LINK", 409);
+      }
+      const provider = await activeProvider(company.id, document);
+      await linkEInvoiceToProviderDocument({
+        invoice,
+        company,
+        provider,
+        providerMessageId,
+        actorId: userOf(req),
+      });
+      res.json(
+        await einvoiceStatusView((await storage.getInvoice(invoice.id, company.id))!, company)
+      );
+    })
+  );
+
+  // T-746: operator exit from needs_link, 2 of 2. The operator confirmed with the provider that it
+  // does not hold the document, so it may be sent again. Sends nothing itself.
+  app.post(
+    "/api/invoices/:id/einvoice/release",
+    authMiddleware,
+    requireCustomer,
+    requireInvoiceEInvoiceAccess("tax.submit"),
+    strictBody(releaseEInvoiceBody),
+    asyncHandler(async (req: Request, res: Response) => {
+      const { invoice, company } = await loadInvoiceAndCompany(req);
+      await assertScopedCompanyPermission(req.user, company.id, "tax.submit");
+      await releaseEInvoiceForResend({ invoice, actorId: userOf(req) });
+      res.json(
+        await einvoiceStatusView((await storage.getInvoice(invoice.id, company.id))!, company)
+      );
     })
   );
 

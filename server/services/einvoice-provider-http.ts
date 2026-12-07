@@ -84,8 +84,11 @@ export function isBusinessRejection(httpStatus: number): boolean {
 /** Error code naming the cause of a non-business HTTP failure. */
 export function httpErrorCode(httpStatus: number): string {
   if (httpStatus === 401 || httpStatus === 403) return "PROVIDER_AUTH";
-  // 408/429 and 5xx are the provider being slow or down: the request may have landed.
-  if (httpStatus === 408 || httpStatus === 429 || httpStatus >= 500) return "TRANSPORT_ERROR";
+  // 408/429 are an answer: the provider declined to process the request, so it did not land.
+  // Retryable, but never ambiguous (the workflow does not treat it as "may have landed").
+  if (httpStatus === 408 || httpStatus === 429) return "PROVIDER_THROTTLED";
+  // 5xx is the provider failing mid-request: the request may have landed.
+  if (httpStatus >= 500) return "TRANSPORT_ERROR";
   // Any other refused request (402, 404, 405, 406, 410, 413, 415, ...) was not processed. It must
   // not use the ambiguous TRANSPORT_ERROR code, or resends are blocked as ALREADY_SUBMITTED.
   if (httpStatus >= 400 && httpStatus < 500) return "PROVIDER_ENDPOINT";
@@ -404,10 +407,20 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
       const res = this.result(r.json, "", "failed");
       return {
         ...res,
+        // An id in an auth/throttle/5xx error body is not a document id: never hand it over.
+        providerMessageId: isBusinessRejection(r.status) ? res.providerMessageId : "",
         // Only 400/409/422 mean "the document was refused". Auth, endpoint and server
         // problems say nothing about the invoice and stay retryable (T-645).
         status: isBusinessRejection(r.status) ? "rejected" : "failed",
-        errorCode: isBusinessRejection(r.status) ? null : httpErrorCode(r.status),
+        // A 409 is a rejection on a fresh send, but after an ambiguous attempt it usually means
+        // the ASP already holds this document: the workflow reads PROVIDER_CONFLICT (and the id
+        // the 409 body may carry) to choose between a rejection, a link and needs_link.
+        errorCode:
+          r.status === 409
+            ? "PROVIDER_CONFLICT"
+            : isBusinessRejection(r.status)
+              ? null
+              : httpErrorCode(r.status),
         detail: res.detail ?? `HTTP ${r.status}`,
         raw: r.json ?? r.text,
       };
@@ -440,11 +453,15 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
     }
     if (!r.ok) {
       // A failed poll says nothing about the document: always a transient code, so the
-      // poller keeps the prior status (T-645).
+      // poller keeps the prior status (T-645). 404/410 get their own code: repeated for a day
+      // they mean the ASP no longer knows this id, which the workflow counts.
       return {
         providerMessageId,
         status: "failed",
-        errorCode: httpErrorCode(r.status),
+        errorCode:
+          r.status === 404 || r.status === 410
+            ? "PROVIDER_DOCUMENT_NOT_FOUND"
+            : httpErrorCode(r.status),
         detail: str(pick(r.json, this.mapping.response.message)) ?? `HTTP ${r.status}`,
         raw: r.json ?? r.text,
       };
