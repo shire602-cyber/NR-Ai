@@ -13,13 +13,19 @@ export function refreshCookieName(): string {
   return isProduction() ? "__Host-muhasib-refresh" : "muhasib-refresh";
 }
 
-function parseCookieHeader(header: string | undefined): Record<string, string> {
+export function parseCookieHeader(header: string | undefined): Record<string, string> {
   const result: Record<string, string> = {};
   if (!header) return result;
   for (const part of header.split(";")) {
     const [rawName, ...rawValue] = part.trim().split("=");
     if (!rawName || rawValue.length === 0) continue;
-    result[rawName] = decodeURIComponent(rawValue.join("="));
+    const raw = rawValue.join("=");
+    try {
+      result[rawName] = decodeURIComponent(raw);
+    } catch {
+      // A malformed percent-escape must not break the request: keep the raw value.
+      result[rawName] = raw;
+    }
   }
   return result;
 }

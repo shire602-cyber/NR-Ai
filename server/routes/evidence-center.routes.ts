@@ -233,7 +233,13 @@ export function registerEvidenceCenterRoutes(app: Express) {
       }
 
       const center = await buildEvidenceCenter(authorized.companyId);
-      const issueId = decodeURIComponent(req.params.issueId);
+      // Express already decoded the param; a second decode throws on a literal "%".
+      let issueId = req.params.issueId;
+      try {
+        issueId = decodeURIComponent(issueId);
+      } catch {
+        // keep the value as received
+      }
       const issue = [...center.missingEvidence, ...center.filingRiskScan].find(
         (candidate) => candidate.id === issueId
       );
