@@ -18,6 +18,7 @@ import {
   renderPage,
   resetHarness,
   setFixtures,
+  setResponse,
   unmountPage,
 } from "./helpers/form-harness";
 import { loadLocale, useI18n } from "../../client/src/lib/i18n";
@@ -115,6 +116,8 @@ async function renderAutopilot(role: CompanyRole) {
     [`/api/vat/autopilot/periods/${COMPANY_ID}`]: [PERIOD],
     [`/api/vat/autopilot/calculate/${COMPANY_ID}`]: CALC,
   });
+  // T-700: the Calculate button saves the snapshot with a POST.
+  setResponse(`/api/vat/autopilot/calculate/${COMPANY_ID}`, CALC);
   const { VatPeriodsPanel } = await import("../../client/src/pages/VATAutopilot.tsx");
   await renderPage(VatPeriodsPanel);
   await flush(5);
