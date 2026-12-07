@@ -1801,9 +1801,16 @@ export async function createDebitNote(args: {
   tx?: LedgerTx;
 }) {
   const { companyId, input } = args;
+  // T-701: a linked note reads the bill's VAT and posted entry under the bill's row lock, so a
+  // concurrent bill edit / re-post cannot change them between the read and the note's posting.
+  // Open the transaction here and re-enter with it; the bill is locked before the first read.
+  if (input.bill_id && !args.tx) {
+    return withLedgerTx((tx) => createDebitNote({ ...args, tx }));
+  }
   // Inside a caller's transaction (inbound credit note conversion) every read below runs on that
   // transaction: a pool read would wait on the connection the caller holds (T-077).
   const readTx = args.tx;
+  if (input.bill_id && readTx) await lockBill(readTx, input.bill_id, companyId);
   let vendorName = input.vendor_name ?? null;
   let vendorId = input.vendor_id ?? null;
   let billVat: DebitNoteBillVat | null = null;
@@ -1926,8 +1933,17 @@ export async function createDebitNote(args: {
   const accounts = await loadCompanyAccounts(companyId, readTx);
   const inputVat = accounts.find((a) => a.isVatAccount && a.vatType === "input" && usable(a));
   const general = await ensureAccountByCode(companyId, ACCOUNT_CODES.GENERAL_EXPENSE, readTx);
+  // T-701: a supplier-VAT bill that posted no VAT (zero-rated, exempt, or booked while the
+  // company was unregistered) has no VAT to reverse, so a note line never defaults to 5% on it.
+  // Reverse-charge and import bills keep their own treatment in planDebitNoteVat.
+  const billPostedNoSupplierVat =
+    !!billVat &&
+    !billVat.reverseCharge &&
+    !billVat.isImport &&
+    billVat.vatFils <= 0 &&
+    postedRegistered !== true;
   const lineCalcs = input.lines.map((l) => {
-    const vat = l.vat_rate === 0 ? 0 : mulRate(l.amount, "0.05");
+    const vat = l.vat_rate === 0 || billPostedNoSupplierVat ? 0 : mulRate(l.amount, "0.05");
     if (l.account_id && !usable(accounts.find((a) => a.id === l.account_id))) {
       throw new DomainError("ACCOUNT_NOT_FOUND", 404, { accountId: l.account_id });
     }
