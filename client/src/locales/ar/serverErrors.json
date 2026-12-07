@@ -324,6 +324,7 @@
   "serverErrors.ENTRY_NOT_POSTED": "لا يمكن عكس أو إبطال إلا القيود المرحّلة.",
   "serverErrors.ENTRY_NUMBER_CONFLICT": "حصل قيد آخر على هذا الرقم للتو. حاول مرة أخرى.",
   "serverErrors.ENTRY_UNBALANCED": "القيد غير متوازن. يجب أن يتساوى إجمالي المدين مع إجمالي الدائن.",
+  "serverErrors.EVENT_IN_PROGRESS": "لا يزال حدث الدفع هذا قيد المعالجة. سيعيد المزوّد المحاولة بعد قليل.",
   "serverErrors.EVIDENCE_DRAFT_CHANGED": "تغيّرت المسودة. حدّث مركز الأدلة وراجع الطلب بدقة مرة أخرى.",
   "serverErrors.EVIDENCE_ISSUE_NOT_FOUND": "تعذّر العثور على بند الأدلة.",
   "serverErrors.EXCHANGE_RATE_REQUIRED": "أدخل سعر الصرف لهذا المستند بعملة أجنبية.",

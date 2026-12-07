@@ -324,6 +324,7 @@
   "serverErrors.ENTRY_NOT_POSTED": "Only posted entries can be reversed or voided.",
   "serverErrors.ENTRY_NUMBER_CONFLICT": "Another entry just took this number. Try again.",
   "serverErrors.ENTRY_UNBALANCED": "The journal entry is not balanced. Total debits must equal total credits.",
+  "serverErrors.EVENT_IN_PROGRESS": "This payment event is still being processed. The provider will retry shortly.",
   "serverErrors.EVIDENCE_DRAFT_CHANGED": "The draft changed. Refresh the Evidence Center and review the exact request again.",
   "serverErrors.EVIDENCE_ISSUE_NOT_FOUND": "The evidence issue could not be found.",
   "serverErrors.EXCHANGE_RATE_REQUIRED": "Enter the exchange rate for this foreign-currency document.",
