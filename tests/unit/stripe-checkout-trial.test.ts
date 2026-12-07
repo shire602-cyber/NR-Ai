@@ -13,7 +13,9 @@ const stripe = vi.hoisted(() => ({
   getSubscription: vi.fn(),
   updateSubscription: vi.fn(),
   writeStripeReconciliation: vi.fn(),
-  createStripeEvent: vi.fn().mockResolvedValue(true),
+  claimStripeEvent: vi.fn().mockResolvedValue({ outcome: "claimed", lease: "2026-01-01 00:00:00" }),
+  completeStripeEvent: vi.fn().mockResolvedValue(true),
+  releaseStripeEvent: vi.fn().mockResolvedValue(undefined),
   pq: vi.fn(),
   anchorEInvoiceSubscription: vi.fn().mockResolvedValue(undefined),
   clearEInvoiceLastPlan: vi.fn().mockResolvedValue(undefined),
@@ -43,7 +45,9 @@ vi.mock("../../server/storage", () => ({
       if (data) await stripe.writeStripeReconciliation(subscription, data);
       return result;
     }) satisfies IStorage["reconcileStripeSubscription"],
-    createStripeEvent: stripe.createStripeEvent,
+    claimStripeEvent: stripe.claimStripeEvent,
+    completeStripeEvent: stripe.completeStripeEvent,
+    releaseStripeEvent: stripe.releaseStripeEvent,
   },
 }));
 // The e-invoice allowance markers live in usage_counters (database); covered in tests/db.
