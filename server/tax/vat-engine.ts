@@ -94,6 +94,7 @@ export type VatSourceType =
   | "bill"
   | "vendor_debit_note"
   | "receipt"
+  | "expense_claim"
   | "fixed_asset_disposal"
   | "fixed_asset_acquisition"
   | "bad_debt_relief"
@@ -296,6 +297,7 @@ const DOC_SOURCES = new Set([
   "bill",
   "bill_reversal",
   "receipt",
+  "expense_claim",
   "vendor_debit_note",
   "vat_bad_debt_relief",
   "fixed_asset",
@@ -435,6 +437,7 @@ async function computeSingle(
     bills: 0,
     vendorDebitNotes: 0,
     receipts: 0,
+    expenseClaims: 0,
     fixedAssetDisposals: 0,
     badDebtRelief: 0,
     returnAdjustments: 0,
@@ -449,6 +452,7 @@ async function computeSingle(
   await collectBills(companyId, from, to, eliminateTrns, push, excluded, counts, tx);
   await collectVendorDebitNotes(companyId, from, to, eliminateTrns, push, excluded, counts, tx);
   await collectReceipts(companyId, from, to, eliminateTrns, push, counts, tx);
+  await collectExpenseClaims(companyId, from, to, push, counts, tx);
   await collectFixedAssetDisposals(companyId, from, to, company, push, issues, counts, tx);
   await collectFixedAssetAcquisitions(companyId, from, to, push, counts, tx);
   await collectBadDebtRelief(companyId, from, to, push, counts, tx);
@@ -729,7 +733,7 @@ async function collectInvoices(
     // read: posted VAT, and posted net per revenue account (classified with the posting's own
     // code-to-role mapping, `revenueRoleForCode`).
     const { rows } = await ledgerQueryable(tx).query(
-      `SELECT je.source_id, a.code, a.type, a.is_vat_account,
+      `SELECT je.source_id, a.code, a.type, a.is_vat_account, a.is_system_account,
               COALESCE(SUM(jl.debit - jl.credit), 0) AS net
          FROM journal_entries je
          JOIN journal_lines jl ON jl.entry_id = je.id
@@ -740,7 +744,7 @@ async function collectInvoices(
           -- T-500: the realised-FX rounding line of a capped credit note is never a supply (keyed by
           -- line, not account: an invoice line may point its revenue at 4090).
           AND jl.line_key IS DISTINCT FROM 'realisedFxGain'
-        GROUP BY je.source_id, a.code, a.type, a.is_vat_account`,
+        GROUP BY je.source_id, a.code, a.type, a.is_vat_account, a.is_system_account`,
       [companyId, foreignCreditIds]
     );
     for (const row of rows) {
@@ -751,7 +755,8 @@ async function collectInvoices(
           (postedRemainderVat.get(row.source_id) ?? 0) + fils(row.net)
         );
       } else if (row.type === "income") {
-        const family = POSTED_ROLE_FAMILY[revenueRoleForCode(String(row.code))];
+        const family =
+          POSTED_ROLE_FAMILY[revenueRoleForCode(String(row.code), row.is_system_account === true)];
         const byFamily = postedRemainderNet.get(row.source_id) ?? new Map<Vat201Family, number>();
         byFamily.set(family, (byFamily.get(family) ?? 0) + fils(row.net));
         postedRemainderNet.set(row.source_id, byFamily);
@@ -773,7 +778,7 @@ async function collectInvoices(
     // posted credit amounts gives the correct Box 1 whatever the layout, without duplicating the
     // bucket computation here. income-account filter: skip AR, VAT payable, etc.
     const { rows: invRows } = await ledgerQueryable(tx).query(
-      `SELECT je.source_id, a.code,
+      `SELECT je.source_id, a.code, a.is_system_account,
               COALESCE(SUM(jl.credit - jl.debit), 0) AS net
          FROM journal_entries je
          JOIN journal_lines jl ON jl.entry_id = je.id
@@ -782,11 +787,12 @@ async function collectInvoices(
           AND (je.memo_key IN ('salesInvoice', 'debitNote') OR je.memo_key IS NULL)
           AND je.status = 'posted' AND je.entry_kind <> 'reversal' AND je.reversed_by_entry_id IS NULL
           AND a.type = 'income'
-        GROUP BY je.source_id, a.code`,
+        GROUP BY je.source_id, a.code, a.is_system_account`,
       [companyId, foreignInvoiceIds]
     );
     for (const row of invRows) {
-      const family = POSTED_ROLE_FAMILY[revenueRoleForCode(String(row.code))];
+      const family =
+        POSTED_ROLE_FAMILY[revenueRoleForCode(String(row.code), row.is_system_account === true)];
       if (!family) continue;
       const byFamily = postedInvoiceNet.get(row.source_id) ?? new Map<Vat201Family, number>();
       byFamily.set(family, (byFamily.get(family) ?? 0) + fils(row.net));
@@ -1347,6 +1353,70 @@ async function collectReceipts(
       boxes: purchaseDelta(kind, netBase, vatBase, recoverable),
       category: "receipts",
       inLedger: true,
+    });
+  }
+}
+
+// ─── Expense claims (T-592) ──────────────────────────────────────────────
+
+/**
+ * An approved expense claim posts Dr expense / Dr 1050 (recoverable input VAT) / Cr 2045 with
+ * journal source 'expense_claim'. The recoverable VAT is exactly the input-VAT debit of that
+ * entry (it is zero for a company that is not VAT registered or an item without a valid tax
+ * invoice), so the return reads it from the entry; the Box 9 amount is the net of the claim
+ * items whose VAT was recovered. A reversal of the approval (reject-approved) reports the negative amounts in its own period, so a
+ * later-period reversal claws the VAT back there while the original stays in its own period.
+ */
+async function collectExpenseClaims(
+  companyId: string,
+  from: string,
+  to: string,
+  push: (c: VatContribution) => void,
+  counts: Record<string, number>,
+  tx?: LedgerTx
+) {
+  const vatAccounts = (await loadVatAccounts(companyId, tx)).filter((a) => a.vatType === "input");
+  if (vatAccounts.length === 0) return;
+  const { rows } = await ledgerQueryable(tx).query(
+    `SELECT c.id, je.id AS entry_id, c.claim_number, to_char(je.date, 'YYYY-MM-DD') AS d,
+            (je.entry_kind = 'reversal') AS is_reversal,
+            (SELECT COALESCE(SUM(ROUND(jl.debit * 100) - ROUND(jl.credit * 100)), 0)
+               FROM journal_lines jl
+              WHERE jl.entry_id = je.id AND jl.account_id = ANY($4::uuid[])) AS vat_fils,
+            (SELECT COALESCE(SUM(ROUND(i.amount * 100)), 0)
+               FROM expense_claim_items i
+              WHERE i.claim_id = c.id AND i.vat_recoverable = true
+                AND COALESCE(i.vat_amount, 0) > 0) AS net_fils
+       FROM journal_entries je
+       LEFT JOIN journal_entries orig
+         ON orig.id = je.reversed_entry_id AND orig.company_id = je.company_id
+       JOIN expense_claims c ON c.company_id = je.company_id
+        AND c.id = CASE WHEN je.entry_kind = 'reversal' THEN orig.source_id ELSE je.source_id END
+      WHERE je.company_id = $1
+        AND je.date >= $2::date AND je.date <= $3::date
+        AND je.status = 'posted'
+        AND ((je.entry_kind <> 'reversal' AND je.source = 'expense_claim')
+          OR (je.entry_kind = 'reversal' AND orig.source = 'expense_claim'))`,
+    [companyId, from, to, vatAccounts.map((a) => a.id)]
+  );
+  for (const r of rows) {
+    const vatFils = Number(r.vat_fils);
+    if (vatFils === 0) continue;
+    const netFils = r.is_reversal ? -Number(r.net_fils) : Number(r.net_fils);
+    counts.expenseClaims += r.is_reversal ? 0 : 1;
+    push({
+      sourceType: "expense_claim",
+      sourceId: r.entry_id,
+      reference: r.claim_number ?? null,
+      date: r.d,
+      counterparty: null,
+      counterpartyTrn: null,
+      emirate: null,
+      family: "purchase",
+      boxes: purchaseDelta("standard", netFils, vatFils, vatFils),
+      category: "expense_claims",
+      inLedger: true,
+      ledgerSource: "expense_claim",
     });
   }
 }

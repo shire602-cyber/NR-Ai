@@ -106,5 +106,9 @@
   "corporateTax.deferredReversed": "Reversed",
   "corporateTax.deferredPostedShort": "Posted",
   "corporateTax.nonAedBaseTitle": "Corporate tax is not available for this base currency",
-  "corporateTax.nonAedBaseBody": "Corporate tax is calculated in AED, and this company's base currency is not AED. Calculating, creating, pulling from the books and accruing are switched off until AED conversion is supported."
+  "corporateTax.nonAedBaseBody": "Corporate tax is calculated in AED, and this company's base currency is not AED. Calculating, creating, pulling from the books and accruing are switched off until AED conversion is supported.",
+  "corporateTax.totalAddBacks": "Add-backs (non-deductible items)",
+  "corporateTax.sbrApplied": "Small Business Relief applies: taxable income is treated as nil.",
+  "corporateTax.sbrEligibleNotElected": "Eligible for Small Business Relief (not elected).",
+  "corporateTax.serverDeductions": "Deductions and exempt income (from the calculation)"
 }

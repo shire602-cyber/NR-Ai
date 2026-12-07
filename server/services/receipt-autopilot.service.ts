@@ -15,8 +15,8 @@
  * we still record the best internal result so the receipt is never lost.
  */
 
-import { journalLine, journalMemo } from "@shared/journal-memo";
 import { validIsoDateOrToday } from "@shared/accounting-date";
+import { journalMemo } from "@shared/journal-memo";
 import type OpenAI from "openai";
 import { createOpenAI, resolveOpenAiChatKey } from "./ai/openai-client";
 import { createMeteredOpenAI } from "./ai/usage-meter";
@@ -31,6 +31,9 @@ import { getEnv } from "../config/env";
 import { isFeatureDisabled } from "../config/pilot-exclusions";
 import { createLogger } from "../config/logger";
 import { assertPeriodNotLocked } from "./period-lock.service";
+import { planReceiptJournal } from "./receipt-posting.service";
+import { saveReceiptVatTreatment } from "../tax/vat-recovery";
+import { withLedgerTx } from "../ledger";
 import { recordAudit } from "./audit.service";
 import {
   classifyReceipt,
@@ -721,7 +724,6 @@ async function autoPostJournalEntry(input: AutoPostInput): Promise<string> {
     ocr,
     expenseAccountId,
     paymentAccountId,
-    accounts,
     classification,
   } = input;
   const txnDate = new Date(validIsoDateOrToday(ocr.date));
@@ -738,79 +740,40 @@ async function autoPostJournalEntry(input: AutoPostInput): Promise<string> {
     );
   }
 
-  const net = round2(Number(ocr.amount) || 0);
-  const vat = round2(Number(ocr.vatAmount) || 0);
-  // Always derive total from net + vat for the journal entry. OCR can return
-  // values whose sum disagrees with the reported total by more than the
-  // 0.01 tolerance enforced by assertBalanced(); using OCR's total here would
-  // throw on every retry and silently force the receipt into manual review.
-  // The receipt row preserves the original ocr.total separately.
-  const total = round2(net + vat);
-
-  // Try to find a "VAT Input" / "Input VAT" / "Recoverable VAT" account so we
-  // split the entry. If we can't find one, the gross goes to the expense.
-  const vatInputAccount = accounts.find(
-    (a) => a.isVatAccount && a.vatType === "input" && a.isActive && !a.isArchived
-  );
-
+  // T-573: plan the journal exactly as a manual post does (planReceiptJournal): a company that is
+  // not VAT registered recovers nothing, blocked input VAT (entertainment, company rules) goes to
+  // the expense, only the recoverable share hits Input VAT, and the treatment is saved for the
+  // VAT 201 (Box 9). The total is always net + VAT from the receipt row, so it balances.
   const merchantLabel = typeof ocr.merchant === "string" ? ocr.merchant : "";
-  const lines: Array<{
-    accountId: string;
-    debit: number;
-    credit: number;
-    description: string;
-    lineKey?: string;
-    lineParams?: Record<string, string>;
-    systemVat?: boolean;
-  }> = [];
-  if (vatInputAccount && vat > 0) {
-    lines.push({ accountId: expenseAccountId, debit: net, credit: 0, description: merchantLabel });
-    lines.push({
-      accountId: vatInputAccount.id,
-      debit: vat,
-      credit: 0,
-      ...journalLine("autopilotInputVat", { merchant: merchantLabel }),
-      // The VAT derived here sits on the input-VAT control account; the kernel's control-account
-      // gate lets it through only when flagged (as receipt-posting.service does).
-      systemVat: true,
-    });
-    lines.push({
-      accountId: paymentAccountId,
-      debit: 0,
-      credit: total,
-      description: merchantLabel,
-    });
-  } else {
-    lines.push({
-      accountId: expenseAccountId,
-      debit: total,
-      credit: 0,
-      description: merchantLabel,
-    });
-    lines.push({
-      accountId: paymentAccountId,
-      debit: 0,
-      credit: total,
-      description: merchantLabel,
-    });
-  }
-
-  // Kernel post through the same atomic receipt claim as a manual post (source "receipt",
-  // sourceId = receipt id): the receipt is marked posted in the same transaction, a concurrent
-  // post cannot create a second entry, and revise/reverseBySource work on autopilot receipts.
-  const { entry } = await storage.postReceiptAtomic({
-    receiptId,
-    companyId,
-    userId: uploadedBy,
-    accountId: expenseAccountId,
-    paymentAccountId,
-    entryDate: txnDate,
-    ...journalMemo("receiptAutopilot", {
-      party: merchantLabel,
-      method: classification.method,
-      pct: (classification.confidence * 100).toFixed(0),
-    }),
-    lines,
+  const receipt = await storage.getReceipt(receiptId, companyId);
+  if (!receipt) throw new DomainError("RECEIPT_NOT_FOUND", 404);
+  const entry = await withLedgerTx(async (tx) => {
+    const plan = await planReceiptJournal(receipt, { expenseAccountId, paymentAccountId }, tx);
+    // Kernel post through the same atomic receipt claim as a manual post (source "receipt",
+    // sourceId = receipt id): the receipt is marked posted in the same transaction, a concurrent
+    // post cannot create a second entry, and revise/reverseBySource work on autopilot receipts.
+    const posted = await storage.postReceiptAtomic(
+      {
+        receiptId,
+        companyId,
+        userId: uploadedBy,
+        accountId: plan.expenseAccountId ?? expenseAccountId,
+        paymentAccountId,
+        exchangeRate: plan.exchangeRate,
+        exchangeRateSource: plan.exchangeRateSource,
+        baseCurrencyAmount: plan.baseCurrencyAmount,
+        entryDate: txnDate,
+        ...journalMemo("receiptAutopilot", {
+          party: merchantLabel,
+          method: classification.method,
+          pct: (classification.confidence * 100).toFixed(0),
+        }),
+        lines: plan.lines,
+      },
+      tx
+    );
+    await saveReceiptVatTreatment({ receiptId, companyId, ...plan.vatTreatment }, tx);
+    return posted.entry;
   });
   return entry.id;
 }
@@ -886,10 +849,6 @@ function pickPaymentAccount(all: Account[], skip: Set<string> = new Set()): stri
     (a) => a.type === "asset" && a.subType === "current_asset" && a.isActive && !a.isArchived
   );
   return fallback?.id ?? null;
-}
-
-function round2(value: number): number {
-  return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
 // =============================================

@@ -111,6 +111,9 @@ async function rateFor(companyId: string, currency: string, date: string): Promi
   return r.rate;
 }
 
+/** Safety cap: 500 pages x 250 = 125,000 orders per run (same rule as Stripe payouts). */
+export const MAX_SYNC_PAGES = 500;
+
 /** Import orders and refunds. Each external id is processed at most once. */
 export async function syncShopify(ctx: AdapterContext): Promise<SyncCounts> {
   const counts: SyncCounts = { imported: 0, skipped: 0, documents: 0, pending: 0 };
@@ -120,7 +123,12 @@ export async function syncShopify(ctx: AdapterContext): Promise<SyncCounts> {
     ? `&updated_at_min=${encodeURIComponent(new Date(ctx.integration.lastSyncAt).toISOString())}`
     : "";
   let path = `/orders.json?status=any&limit=250${since}`;
-  for (let page = 0; page < 20; page++) {
+  for (let page = 0; ; page++) {
+    if (page >= MAX_SYNC_PAGES) {
+      throw new PlatformError(
+        `Shopify returned more than ${MAX_SYNC_PAGES} pages of orders; the sync was stopped so no history is skipped.`
+      );
+    }
     const res = await shopifyGet(shop, token, path);
     const orders = ((res.body as { orders?: ShopifyOrder[] })?.orders ?? []) as ShopifyOrder[];
     for (const order of orders) await importOrder(ctx, order, counts);
@@ -130,6 +138,44 @@ export async function syncShopify(ctx: AdapterContext): Promise<SyncCounts> {
   }
   await retryPendingRefunds(ctx, counts);
   return counts;
+}
+
+/** Create the draft invoice for an order and link it; false when the order has nothing billable. */
+async function createOrderInvoice(
+  ctx: AdapterContext,
+  order: ShopifyOrder,
+  externalId: string
+): Promise<boolean> {
+  if (order.cancelled_at || !order.line_items.length) return false;
+  const lines = order.line_items
+    .filter((li) => li.quantity > 0 && Number(li.price) > 0)
+    .map((li) => {
+      const taxed = (li.tax_lines ?? []).some((t) => Number(t.price) > 0);
+      return {
+        description: li.title.slice(0, 1000),
+        quantity: li.quantity,
+        unitPrice: toFils(li.price),
+        vatRate: taxed ? 0.05 : 0,
+        vatSupplyType: taxed ? ("standard_rated" as const) : ("zero_rated" as const),
+      };
+    });
+  if (!lines.length) return false;
+  const date = dateOnly(order.created_at);
+  const rate = await rateFor(ctx.companyId, order.currency, date);
+  const invoice = await createDraftInvoice(
+    ctx.companyId,
+    {
+      customerName: customerName(order).slice(0, 300),
+      date,
+      currency: order.currency.toUpperCase(),
+      exchangeRate: rate,
+      notes: `Imported from Shopify order ${order.name}. Review VAT treatment before issuing.`,
+      lines,
+    },
+    ctx.actorUserId
+  );
+  await ctx.linkDocument(externalId, invoice.id);
+  return true;
 }
 
 async function importOrder(ctx: AdapterContext, order: ShopifyOrder, counts: SyncCounts) {
@@ -147,38 +193,18 @@ async function importOrder(ctx: AdapterContext, order: ShopifyOrder, counts: Syn
     metadata: { orderId: order.id, name: order.name },
   });
   if (!inserted) {
-    counts.skipped++;
+    // The order row exists. If an earlier run stored it but failed before the draft
+    // invoice was created and linked (invoice_id still NULL), create it now so the
+    // order is not stuck as "already imported" with no invoice.
+    const existing = await ctx.documentFor(externalId);
+    if (!existing && (await createOrderInvoice(ctx, order, externalId))) {
+      counts.documents++;
+    } else {
+      counts.skipped++;
+    }
   } else {
     counts.imported++;
-    if (!order.cancelled_at && order.line_items.length) {
-      const date = dateOnly(order.created_at);
-      const rate = await rateFor(ctx.companyId, order.currency, date);
-      const invoice = await createDraftInvoice(
-        ctx.companyId,
-        {
-          customerName: customerName(order).slice(0, 300),
-          date,
-          currency: order.currency.toUpperCase(),
-          exchangeRate: rate,
-          notes: `Imported from Shopify order ${order.name}. Review VAT treatment before issuing.`,
-          lines: order.line_items
-            .filter((li) => li.quantity > 0 && Number(li.price) > 0)
-            .map((li) => {
-              const taxed = (li.tax_lines ?? []).some((t) => Number(t.price) > 0);
-              return {
-                description: li.title.slice(0, 1000),
-                quantity: li.quantity,
-                unitPrice: toFils(li.price),
-                vatRate: taxed ? 0.05 : 0,
-                vatSupplyType: taxed ? "standard_rated" : "zero_rated",
-              };
-            }),
-        },
-        ctx.actorUserId
-      );
-      await ctx.linkDocument(externalId, invoice.id);
-      counts.documents++;
-    }
+    if (await createOrderInvoice(ctx, order, externalId)) counts.documents++;
   }
   for (const refund of order.refunds ?? []) await importRefund(ctx, order, refund, counts);
 }

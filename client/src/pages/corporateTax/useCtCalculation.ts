@@ -5,6 +5,8 @@ interface Selection {
   companyId: string | null | undefined;
   periodStart: string;
   periodEnd: string;
+  /** Typed deduction the server applies in the preview (T-565). */
+  deductions?: number;
 }
 
 interface Attempt {
@@ -12,7 +14,8 @@ interface Attempt {
   controller: AbortController;
 }
 
-const selectionKey = (s: Selection) => JSON.stringify([s.companyId, s.periodStart, s.periodEnd]);
+const selectionKey = (s: Selection) =>
+  JSON.stringify([s.companyId, s.periodStart, s.periodEnd, s.deductions ?? 0]);
 
 /**
  * The ledger calculation for the selected company and period. A result exists only after a

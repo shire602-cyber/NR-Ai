@@ -291,6 +291,16 @@ const DOC_SHAPES = Object.entries(JOURNAL_DOC_TEMPLATES)
   }))
   .sort((a, b) => b.kind.length - a.kind.length);
 
+/**
+ * A catalog entry, or undefined when it is not loaded. The client's lookup view of a catalog that
+ * is still loading echoes the key for a missing entry (so `t[key]` is never undefined); that echo
+ * must never be rendered as the template (it printed `journal.memo.line.docOnly` on screen).
+ */
+function catalogText(t: Translations, key: string): string | undefined {
+  const value = t[key];
+  return value && value !== key ? value : undefined;
+}
+
 function localizeValues(t: Translations, values: Record<string, string>): Record<string, string> {
   if (values.doc && !values.docKind) {
     for (const shape of DOC_SHAPES) {
@@ -303,7 +313,7 @@ function localizeValues(t: Translations, values: Record<string, string>): Record
   }
   if (values.method) {
     const methodKey = METHOD_KEYS[values.method.toLowerCase()];
-    values.method = (methodKey && t[methodKey]) || values.method;
+    values.method = (methodKey && catalogText(t, methodKey)) || values.method;
   }
   return values;
 }
@@ -326,14 +336,14 @@ export function localizeJournalMemo(
   // Render from the stored key when the shown text is the entry's own memo (a line description
   // that differs from the memo goes through the pattern matcher below).
   if (source?.memoKey && isJournalMemoKey(source.memoKey) && (source.memo ?? text) === text) {
-    const template = t[journalMemoCatalogKey(source.memoKey)];
+    const template = catalogText(t, journalMemoCatalogKey(source.memoKey));
     if (template) {
       return formatMessage(template, localizeValues(t, { ...(source.memoParams ?? {}) }), t);
     }
   }
   for (const shape of ALL_SHAPES) {
     const match = text.match(shape.pattern);
-    const template = t[shape.key];
+    const template = catalogText(t, shape.key);
     if (!match || !template) continue;
     const values: Record<string, string> = {};
     shape.params.forEach((name, i) => {
@@ -365,7 +375,7 @@ export function localizeJournalLine(
   const text = line.description ?? "";
   if (locale !== "ar") return text;
   if (line.lineKey && isJournalLineKey(line.lineKey)) {
-    const template = t[journalLineCatalogKey(line.lineKey)];
+    const template = catalogText(t, journalLineCatalogKey(line.lineKey));
     if (template) {
       return formatMessage(template, localizeValues(t, { ...(line.lineParams ?? {}) }), t);
     }

@@ -22,6 +22,7 @@ import {
 const source = (over: Partial<EmailSourceRef> = {}): EmailSourceRef => ({
   id: "s1",
   companyId: "c1",
+  firmId: "u1",
   senderEmail: "billing@acme.ae",
   status: "active",
   requireDkimPass: true,

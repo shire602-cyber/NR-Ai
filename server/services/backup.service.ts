@@ -207,6 +207,8 @@ interface FkRow {
   is_nullable: string;
   columns: string[];
   ref_columns: string[];
+  /** ON DELETE CASCADE: the referenced row owns this row. */
+  cascades?: boolean;
 }
 
 export async function buildBackupManifest(client: Queryable = pool): Promise<BackupManifest> {
@@ -251,6 +253,7 @@ export async function buildBackupManifest(client: Queryable = pool): Promise<Bac
       `SELECT c.conrelid::regclass::text AS table_name, a.attname AS column_name,
               c.confrelid::regclass::text AS ref_table, af.attname AS ref_column,
               CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS is_nullable,
+              (c.confdeltype = 'c') AS cascades,
               ARRAY(SELECT attname::text FROM unnest(c.conkey) WITH ORDINALITY k(num, ord)
                     JOIN pg_attribute ON attrelid = c.conrelid AND attnum = k.num ORDER BY k.ord) AS columns,
               ARRAY(SELECT attname::text FROM unnest(c.confkey) WITH ORDINALITY k(num, ord)
@@ -839,6 +842,77 @@ function planRestore(
     table.protectedFromDelete = deleteProtection(entry);
   }
   return plan;
+}
+
+/**
+ * Merge keeps existing rows as they are. A child row (journal_lines, invoice_lines,
+ * bill_line_items, ...) belongs to its cascade-owning parent: when that parent already
+ * exists live, the live child set is authoritative (the ledger kernel rewrites lines with
+ * new ids on edit) and the snapshot's child rows must not be added back. Children of a
+ * skipped child are skipped too. Must run before any insert, so parents restored by this
+ * same merge still bring their children.
+ */
+async function dropChildrenOfLiveParents(
+  client: Queryable,
+  plan: RestoreTable[],
+  fks: FkRow[]
+): Promise<RestoreTable[]> {
+  const names = new Set(plan.map((e) => e.table.name));
+  const dropped = new Map<string, Set<string>>();
+  const out: RestoreTable[] = [];
+  for (const entry of plan) {
+    const t = entry.table;
+    const owners = fks.filter(
+      (f) =>
+        t.scope === "child" &&
+        f.table_name === t.name &&
+        f.cascades &&
+        f.ref_table !== t.name &&
+        names.has(f.ref_table) &&
+        f.columns.length === 1
+    );
+    if (!owners.length || entry.rowCount === 0) {
+      out.push(entry);
+      continue;
+    }
+    const rows = JSON.parse(entry.json) as Record<string, unknown>[];
+    const skip = new Set<number>();
+    for (const f of owners) {
+      const col = f.columns[0];
+      const refCol = f.ref_columns[0];
+      const values = [
+        ...new Set(rows.map((r) => r[col]).filter((v) => v !== null && v !== undefined)),
+      ].map(String);
+      if (!values.length) continue;
+      const { rows: live } = await client.query(
+        `SELECT ${q(refCol)}::text AS v FROM ${q(f.ref_table)} WHERE ${q(refCol)}::text = ANY($1::text[])`,
+        [values]
+      );
+      const liveSet = new Set((live as Array<{ v: string }>).map((r) => r.v));
+      const gone = dropped.get(`${f.ref_table}.${refCol}`);
+      rows.forEach((r, i) => {
+        const v = r[col];
+        if (v !== null && v !== undefined && (liveSet.has(String(v)) || gone?.has(String(v)))) {
+          skip.add(i);
+        }
+      });
+    }
+    if (!skip.size) {
+      out.push(entry);
+      continue;
+    }
+    const referenced = new Set(
+      fks.filter((f) => f.ref_table === t.name).map((f) => f.ref_columns[0])
+    );
+    for (const refCol of referenced) {
+      const set = dropped.get(`${t.name}.${refCol}`) ?? new Set<string>();
+      for (const i of skip) if (rows[i][refCol] != null) set.add(String(rows[i][refCol]));
+      dropped.set(`${t.name}.${refCol}`, set);
+    }
+    const kept = rows.filter((_, i) => !skip.has(i));
+    out.push({ ...entry, json: JSON.stringify(kept), rowCount: kept.length });
+  }
+  return out;
 }
 
 function deleteProtection(
@@ -1968,7 +2042,8 @@ export async function restoreCompanyBackup(
               ],
       });
     }
-    const plan = planRestore(snapshot, manifest, manifest.tables);
+    let plan = planRestore(snapshot, manifest, manifest.tables);
+    if (args.mode === "merge") plan = await dropChildrenOfLiveParents(client, plan, manifest.fks);
     await validateSnapshotRows(client, plan);
     if (args.mode === "replace") {
       await validateReplaceExternalState(client, args.companyId, plan);

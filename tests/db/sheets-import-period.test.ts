@@ -17,18 +17,19 @@ type ImportKind = "invoices" | "expenses";
 
 function setRows(kind: ImportKind, dates: string[]) {
   if (kind === "invoices") {
-    sheets.importInvoicesFromSheet.mockResolvedValue(
-      dates.map((issueDate, index) => ({
+    sheets.importInvoicesFromSheet.mockResolvedValue({
+      invoices: dates.map((issueDate, index) => ({
         issueDate,
         invoiceNumber: `SHEET-${index + 1}`,
         customerName: `Customer ${index + 1}`,
         customerTrn: "",
-        subtotal: 100,
-        vatAmount: 5,
-        total: 105,
+        subtotalFils: 10000,
+        vatFils: 500,
+        totalFils: 10500,
         status: "draft",
-      }))
-    );
+      })),
+      rejected: [],
+    });
   } else {
     sheets.importExpensesFromSheet.mockResolvedValue(
       dates.map((date, index) => ({

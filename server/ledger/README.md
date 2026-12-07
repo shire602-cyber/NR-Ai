@@ -85,13 +85,14 @@ await postJournal(
 Amounts: `debit` / `credit` are major units (decimal string, or a number with at most 2 decimals);
 `debitFils` / `creditFils` are integer fils. Use one form per side.
 
-### `postDraft(entryId, ctx, { approvalThresholdFils? })`
+### `postDraft(entryId, ctx, { approvalThresholdFils?, actorMayApprove? })`
 
 One conditional `UPDATE ... WHERE id = $1 AND status = 'draft' RETURNING`. Zero rows ->
 `409 ENTRY_NOT_DRAFT`. Writes exactly one `journal.post` audit row in the same transaction.
 Re-validates the stored lines (exact balance, active accounts), the period lock and the date.
 Maker-checker: above the threshold and not approved, the creator gets `409 APPROVAL_REQUIRED`; a
-different user posting stamps `approval_status = 'approved'`, `approved_by`, `approved_at`.
+different user posting stamps `approval_status = 'approved'`, `approved_by`, `approved_at`. With `actorMayApprove: false` that different user gets
+`403 APPROVER_ROLE_REQUIRED` instead (checked under the row lock; pending or above threshold).
 
 ### `reverseEntry(entryId, { date?, reason? }, ctx)` / `voidEntry(entryId, { reason? }, ctx)`
 
