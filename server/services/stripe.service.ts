@@ -1023,10 +1023,11 @@ export async function recordPaymentFailure(invoice: {
   const sub = await companyByStripeCustomer(invoice.customer);
   if (!sub) return null;
   const { rows } = await pq<{ dunning_stage: number }>(
-    `UPDATE subscriptions SET status = 'past_due', dunning_stage = LEAST(dunning_stage + 1, 3),
+    `UPDATE subscriptions SET status = 'past_due',
+            dunning_stage = LEAST(GREATEST(dunning_stage, $2::int), 3),
             last_payment_failed_at = now(), updated_at = now()
       WHERE company_id = $1 RETURNING dunning_stage`,
-    [sub.company_id]
+    [sub.company_id, Math.max(1, invoice.attemptCount ?? 1)]
   );
   const stage = rows[0]?.dunning_stage ?? 1;
   const { rows: to } = await pq<{ email: string | null }>(
