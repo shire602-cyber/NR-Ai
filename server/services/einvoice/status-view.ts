@@ -14,6 +14,7 @@ import {
 } from "../../../shared/schema";
 import { storage } from "../../storage";
 import { buyerEndpointDefault, validateForEInvoicing } from "../einvoice.service";
+import { first, parseXml, textAt } from "./dom";
 import { canEditEInvoiceTransaction, canRemediateCashSaleBuyer } from "./applicability";
 import { parseEInvoiceTransaction } from "../../../shared/validators/sales-documents";
 import { loadEInvoiceContext } from "./context";
@@ -106,6 +107,22 @@ export function projectEInvoiceDocument(
   };
 }
 
+/** The placeholder buyer address recorded in a frozen document, or null. */
+export function frozenBuyerEndpointDefault(xml: string): "export" | "domestic" | null {
+  try {
+    const party = first(
+      parseXml(xml).documentElement as unknown as Element,
+      "cac:AccountingCustomerParty/cac:Party"
+    );
+    const endpoint = party ? first(party, "cbc:EndpointID") : null;
+    if (!party || endpoint?.getAttribute("schemeID") !== "0235") return null;
+    const value = textAt(party, "cbc:EndpointID")?.trim();
+    return value === "9900000099" ? "export" : value === "9900000098" ? "domestic" : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function einvoiceStatusView(invoice: Invoice, company: Company, now = new Date()) {
   const doc = await getEInvoiceDocument(company.id, invoice.id);
   const events = await listDocumentEvents(company.id, invoice.id, 100);
@@ -113,7 +130,10 @@ export async function einvoiceStatusView(invoice: Invoice, company: Company, now
   const ctx = await loadEInvoiceContext(invoice, company, lines);
   const issues = validateForEInvoicing(invoice, lines, company, ctx);
   // T-717: which official placeholder address (if any) the buyer is sent with; never stored.
-  const buyerEndpointDefaulted = buyerEndpointDefault(invoice, lines, ctx)?.kind ?? null;
+  // Once a document is frozen, what it carries is the truth; live data only applies before that.
+  const buyerEndpointDefaulted = invoice.einvoiceXml
+    ? frozenBuyerEndpointDefault(invoice.einvoiceXml)
+    : (buyerEndpointDefault(invoice, lines, ctx)?.kind ?? null);
   const receiptConflict = conflictingProviderReceipt(invoice, doc);
   const providerDocumentId = receiptConflict
     ? null

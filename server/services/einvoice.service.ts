@@ -1027,8 +1027,10 @@ export type BuyerEndpointDefaultKind = "export" | "domestic";
  * T-717 (owner decision N-05): the buyer has no TRN and no Peppol endpoint, so the PINT AE
  * predefined scheme-0235 address is used. 9900000099 only for an export (foreign buyer with a
  * zero-rated line), 9900000098 only for a UAE buyer. A foreign buyer without a zero-rated line,
- * or a missing or unrecognised country, is never guessed: null, and the data check keeps
- * EINVOICE_BUYER_ENDPOINT_MISSING. A user-entered endpoint or TRN always wins. Derived on the fly
+ * or an unrecognised country, is never guessed: null, and the data check keeps
+ * EINVOICE_BUYER_ENDPOINT_MISSING. Country comes from the caller's customer: an inline buyer
+ * with no country is unknown, but a linked contact with a blank or default country is already
+ * treated as AE by loadEInvoiceBuyer (the existing convention), so it is domestic here. A user-entered endpoint or TRN always wins. Derived on the fly
  * (validation and XML build); never written back to the customer. Walk-in B2C sales stay out of
  * e-invoicing.
  */
@@ -1303,7 +1305,7 @@ export function validateForEInvoicing(
       add(
         "customer.legalId",
         "EINVOICE_BUYER_IDENTIFIER_REQUIRED",
-        "A UAE buyer without a TRN needs a buyer identifier (trade licence or other legal registration number) when using the predefined endpoint 9900000098 (ibr-135-ae)"
+        "A UAE buyer without a TRN needs a buyer identifier (trade licence or other legal registration number) when using the predefined endpoint 9900000098 (ibr-135-ae); or add the buyer's TRN"
       );
     }
     // ibr-103-ae: reverse charge needs the buyer's VAT identifier (IBT-048), which has no TRN here.

@@ -129,7 +129,7 @@
   "einvoicing.issue_EINVOICE_PRINCIPAL_SAME_AS_SELLER": "The principal ID must be different from the seller TRN.",
   "einvoicing.issue_EINVOICE_BUYER_ENDPOINT_INVALID": "The buyer's Peppol scheme 0235 requires a 10-digit TIN starting with 1, or the predefined 9900000099 (export, non-UAE buyer with a zero-rated line) or 9900000098 (UAE buyer without a TRN).",
   "einvoicing.issue_EINVOICE_BUYER_COUNTRY_UNRESOLVED": "The buyer country is not recognised. Enter an ISO 3166-1 country code (for example DE or AE) on the customer.",
-  "einvoicing.issue_EINVOICE_BUYER_IDENTIFIER_REQUIRED": "A UAE buyer without a TRN needs a buyer identifier (trade licence or other legal registration number) to use the predefined address 9900000098.",
+  "einvoicing.issue_EINVOICE_BUYER_IDENTIFIER_REQUIRED": "A UAE buyer without a TRN needs a buyer identifier (trade licence or other legal registration number) to use the predefined address 9900000098, or add the buyer's TRN.",
   "einvoicing.issue_EINVOICE_REVERSE_CHARGE_BUYER_TRN_REQUIRED": "A reverse-charge invoice needs the buyer's TRN. The predefined address 9900000098 is only for a buyer without a TRN.",
   "einvoicing.issue_EINVOICE_EXPORT_DELIVERY_ADDRESS_REQUIRED": "An export needs the buyer's street, city and state or region as the delivery address.",
   "einvoicing.issue_EINVOICE_LINES_REQUIRED": "Add at least one line to the invoice.",

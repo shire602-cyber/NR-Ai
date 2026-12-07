@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   configuration: vi.fn(),
   entity: vi.fn(),
   issues: vi.fn(),
+  endpointDefault: vi.fn(),
   environment: vi.fn(),
 }));
 
@@ -28,7 +29,7 @@ vi.mock("../../server/storage", () => ({
 }));
 vi.mock("../../server/services/einvoice.service", () => ({
   validateForEInvoicing: mocks.issues,
-  buyerEndpointDefault: () => null,
+  buyerEndpointDefault: mocks.endpointDefault,
 }));
 vi.mock("../../server/services/einvoice/context", () => ({
   loadEInvoiceContext: async () => ({ customer: null }),
@@ -76,6 +77,7 @@ beforeEach(() => {
   mocks.configuration.mockResolvedValue(null);
   mocks.environment.mockReturnValue("sandbox");
   mocks.issues.mockReturnValue([]);
+  mocks.endpointDefault.mockReturnValue(null);
 });
 
 it("leaves an invoice without a connection in draft with transmission blocked", async () => {
@@ -295,4 +297,32 @@ it("projects a scheduled retry as queued without exposing submission metadata", 
     reportedAt: null,
     validation: { valid: false },
   });
+});
+
+const frozen = (endpoint: string, scheme = "0235") =>
+  `<Invoice xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"><cac:AccountingCustomerParty><cac:Party><cbc:EndpointID schemeID="${scheme}">${endpoint}</cbc:EndpointID></cac:Party></cac:AccountingCustomerParty></Invoice>`;
+
+it("reports the placeholder buyer address kind before a document is frozen", async () => {
+  mocks.endpointDefault.mockReturnValue({ kind: "domestic", endpointId: "9900000098" });
+  expect((await einvoiceStatusView(invoice, company, now)).buyerEndpointDefaulted).toBe("domestic");
+});
+
+it("has no placeholder note when the invoice is not applicable", async () => {
+  mocks.endpointDefault.mockReturnValue({ kind: "domestic", endpointId: "9900000098" });
+  const view = await einvoiceStatusView(
+    { ...invoice, source: "cash_sale", buyerType: "consumer" } as Invoice,
+    company,
+    now
+  );
+  expect(view.applicable).toBe(false);
+  expect(view.buyerEndpointDefaulted).toBeNull();
+});
+
+it("reads the placeholder from the frozen XML, not live customer data", async () => {
+  mocks.endpointDefault.mockReturnValue({ kind: "domestic", endpointId: "9900000098" });
+  const view = (xml: string) =>
+    einvoiceStatusView({ ...invoice, einvoiceXml: xml } as Invoice, company, now);
+  expect((await view(frozen("9900000099"))).buyerEndpointDefaulted).toBe("export");
+  expect((await view(frozen("1007654321"))).buyerEndpointDefaulted).toBeNull();
+  expect((await view(frozen("9900000098", "9930"))).buyerEndpointDefaulted).toBeNull();
 });
