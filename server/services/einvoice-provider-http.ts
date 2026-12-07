@@ -76,6 +76,18 @@ const STATUS_MAP: Record<string, EInvoiceStatus> = {
   withdrawn: "cancelled",
 };
 
+/** Only these HTTP statuses mean the provider refused the document itself. */
+export function isBusinessRejection(httpStatus: number): boolean {
+  return httpStatus === 400 || httpStatus === 409 || httpStatus === 422;
+}
+
+/** Error code naming the cause of a non-business HTTP failure. */
+export function httpErrorCode(httpStatus: number): string {
+  if (httpStatus === 401 || httpStatus === 403) return "PROVIDER_AUTH";
+  if (httpStatus === 404 || httpStatus === 405) return "PROVIDER_ENDPOINT";
+  return "TRANSPORT_ERROR";
+}
+
 export function mapProviderStatus(
   raw: unknown,
   extra: Record<string, string> = {}
@@ -375,6 +387,7 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
       return {
         providerMessageId: "",
         status: "failed",
+        errorCode: "TRANSPORT_ERROR",
         detail: `Transport error contacting the service provider: ${msg}`,
       };
     }
@@ -387,11 +400,10 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
       const res = this.result(r.json, "", "failed");
       return {
         ...res,
-        // 4xx (other than 408/429) is a business rejection; 5xx/408/429 is retryable.
-        status:
-          r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429
-            ? "rejected"
-            : "failed",
+        // Only 400/409/422 mean "the document was refused". Auth, endpoint and server
+        // problems say nothing about the invoice and stay retryable (T-645).
+        status: isBusinessRejection(r.status) ? "rejected" : "failed",
+        errorCode: isBusinessRejection(r.status) ? null : httpErrorCode(r.status),
         detail: res.detail ?? `HTTP ${r.status}`,
         raw: r.json ?? r.text,
       };
@@ -418,13 +430,17 @@ export class HttpEInvoiceProvider implements EInvoiceProvider {
       return {
         providerMessageId,
         status: "failed",
+        errorCode: "TRANSPORT_ERROR",
         detail: `Transport error polling the service provider: ${(err as Error)?.message ?? "unknown"}`,
       };
     }
     if (!r.ok) {
+      // A failed poll says nothing about the document: always a transient code, so the
+      // poller keeps the prior status (T-645).
       return {
         providerMessageId,
         status: "failed",
+        errorCode: httpErrorCode(r.status),
         detail: str(pick(r.json, this.mapping.response.message)) ?? `HTTP ${r.status}`,
         raw: r.json ?? r.text,
       };
