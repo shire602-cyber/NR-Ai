@@ -343,6 +343,21 @@ export function evaluateAmountStrict(input: string | number | null | undefined):
 /** Maps typed category text to a category; null when it is not recognised (never a silent default). */
 export function normalizeVatRowCategory(value: string | undefined): VatRowCategory | null {
   const normalized = keySlug(value);
+  const direct = classifyVatCategorySlug(normalized);
+  if (direct) return direct;
+  // A trailing emirate name ("Standard-rated expense (Dubai)", "Zero-rated sale - Sharjah") is
+  // harmless noise; remove it and classify what is left with the same strict rules. Only a known
+  // emirate is removed, never other words, so a typo or a negation in a suffix is not dropped.
+  for (const emirate of vatEmirates) {
+    const suffix = `_${emirate.value}`;
+    if (normalized.endsWith(suffix) && normalized.length > suffix.length) {
+      return classifyVatCategorySlug(normalized.slice(0, -suffix.length));
+    }
+  }
+  return null;
+}
+
+function classifyVatCategorySlug(normalized: string): VatRowCategory | null {
   const match = vatRowCategories.find(
     (category) => category.value === normalized || keySlug(category.label) === normalized
   );
@@ -488,10 +503,9 @@ export function parseVatPasteRows(
   defaultEmirate: string,
   opts: { fallbackCategory?: VatRowCategory } = {}
 ): ParsedVatPasteRow[] {
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  // Only the line ending is removed: leading empty tab cells (an empty category) must stay so the
+  // columns keep their positions. Entirely blank lines are skipped.
+  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== "");
   if (lines.length === 0) return [];
 
   const firstCells = parseDelimitedVatLine(lines[0]);

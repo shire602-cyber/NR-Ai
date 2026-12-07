@@ -182,6 +182,53 @@ banana	INV-2	1000	50`,
       expect(known.rowCategory).toBe("standard_sale");
     });
 
+    it("keeps a leading empty tab cell so columns stay aligned and the fallback applies (T-736)", () => {
+      const opts = { fallbackCategory: "standard_expense" as const };
+      const text = `\tINV-9\t2026-08-01\tAcme\t100123456700003\tsharjah\t1000\t50\r\n\r\n   \r\n`;
+      const rows = parseVatPasteRows(text, "dubai", opts);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        rowCategory: "standard_expense",
+        invoiceNumber: "INV-9",
+        documentDate: "2026-08-01",
+        counterpartyName: "Acme",
+        counterpartyTrn: "100123456700003",
+        emirate: "sharjah",
+        taxableAmount: 1000,
+        vatAmount: 50,
+        status: "approved",
+        issues: [],
+      });
+      // Without a fallback the empty category is still blocked, never guessed.
+      const [blocked] = parseVatPasteRows(text, "dubai");
+      expect(blocked.rowCategory).toBeNull();
+      expect(blocked.invoiceNumber).toBe("INV-9");
+      expect(vatRowHasBlockingIssue(blocked)).toBe(true);
+    });
+
+    it("accepts a trailing emirate on an otherwise exact label and still rejects risky text (T-736)", () => {
+      expect(normalizeVatRowCategory("Standard-rated expense (Dubai)")).toBe("standard_expense");
+      expect(normalizeVatRowCategory("Standard-rated sale (Abu Dhabi)")).toBe("standard_sale");
+      // Decision: an explicit rate plus an emirate suffix maps; the emirate adds no ambiguity.
+      expect(normalizeVatRowCategory("Zero-rated sale - Sharjah")).toBe("zero_rated_sale");
+      expect(normalizeVatRowCategory("Reverse charge (input) - Dubai")).toBe(
+        "reverse_charge_input"
+      );
+      // Only emirates are dropped: other suffix words, typos and negations still block.
+      for (const text of [
+        "Standard-rated expense (Dubai branch)",
+        "Standard-rated expense (non-recoverable)",
+        "Standard-rated expense (blocked) Dubai",
+        "Standrd sale (Dubai)",
+        "Export sales (Dubai)",
+        "Zero-rated purchase (Dubai)",
+        "Out of scope - Dubai",
+        "Dubai",
+      ]) {
+        expect(normalizeVatRowCategory(text), text).toBeNull();
+      }
+    });
+
     it("does not pick a rate for exports without an explicit rate word", () => {
       expect(normalizeVatRowCategory("export sales")).toBeNull();
       expect(normalizeVatRowCategory("exports")).toBeNull();
