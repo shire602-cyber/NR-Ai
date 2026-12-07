@@ -24,6 +24,7 @@
  */
 import { TRIAL_DAYS, trialEndDate } from "./trial";
 import { getPriceBook } from "./plan-prices";
+import { toFils } from "./money";
 
 export const PAID_PLAN_IDS = ["starter", "professional", "enterprise"] as const;
 export type PaidPlanId = (typeof PAID_PLAN_IDS)[number];
@@ -362,6 +363,43 @@ export function yearlySavingPercent(id: PaidPlanId): number {
 /** The largest yearly saving across plans, for copy that does not name one plan ("up to N%"). */
 export function maxYearlySavingPercent(): number {
   return Math.max(...PAID_PLAN_IDS.map(yearlySavingPercent));
+}
+
+// ── Referral offer (N-08 / N-19) ─────────────────────────────────────────────────────────────
+
+/**
+ * The referral offer as multiples of the price book, never as amounts. One month each way: the
+ * referee's welcome discount and the referrer's account credit are each one month of the plan the
+ * referee first pays for. Credit only, never cash. The referrer is credited at the referee's
+ * first non-zero paid invoice, at most `maxRewardedPerWindow` times per rolling
+ * `rewardWindowDays`, and only when that invoice falls within `refereeWindowDays` of the referee's
+ * sign-up. Prices are read from the live price book at the time of the reward and never changed.
+ */
+export const REFERRAL_OFFER = {
+  referrerMonths: 1,
+  refereeMonths: 1,
+  maxRewardedPerWindow: 12,
+  rewardWindowDays: 365,
+  refereeWindowDays: 90,
+} as const;
+
+/**
+ * One month of a plan in fils from the live price book: the plan's monthly price, or a twelfth of
+ * the yearly price for the E-invoicing package (annual only). Null for a plan with no book price
+ * (managed, practice, free), which earns no referral credit.
+ */
+export function referralMonthFils(planId: string): number | null {
+  if (planId === EINVOICE_PLAN_ID) return Math.round(toFils(einvoiceYearlyPrice()) / 12);
+  if (isPaidPlanId(planId)) return toFils(PLAN_MONTHLY_PRICES[planId]);
+  return null;
+}
+
+/** Referral credit in fils for `months` of `planId`, capped at one month of the top plan (N-19). */
+export function referralCreditFils(planId: string, months: number): number | null {
+  const month = referralMonthFils(planId);
+  if (month === null) return null;
+  const cap = toFils(PLAN_MONTHLY_PRICES[TOP_PLAN_ID]) * Math.max(1, months);
+  return Math.min(month * months, cap);
 }
 
 // ── Entitlement: what a company may do right now ─────────────────────────────────────────────

@@ -43,7 +43,9 @@ describe("T-028 referral capture at registration", () => {
     expect(rows[0].status).toBe("unverified");
     expect(rows[0].referee_email).toBe(email.toLowerCase());
     expect(rows[0].referrer_id).toBe(ref.id);
-    expect(Number(rows[0].referee_reward_amount)).toBe(20);
+    // T-718: the legacy 50 / 20 code columns are ignored; no amount is copied onto the referral.
+    expect(rows[0].referee_reward_amount).toBeNull();
+    expect(rows[0].referrer_reward_amount).toBeNull();
     const [code] = await h.sql(`SELECT total_referrals FROM referral_codes WHERE code = $1`, [
       ref.code,
     ]);

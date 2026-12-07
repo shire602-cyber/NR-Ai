@@ -6,6 +6,8 @@ import {
   NO_PLAN_LIMITS,
   PLAN_DEFINITIONS,
   PRACTICE_LIMITS,
+  REFERRAL_OFFER,
+  referralCreditFils,
   isBillingCycle,
   isCheckoutPlanId,
   type BillingCycle,
@@ -24,6 +26,7 @@ import { enqueueEmail } from "../outbox";
 import {
   PLAN_PRICE_MAP,
   currentPrice,
+  ensurePriceBook,
   planForStripePrice,
   stripePriceIdFor,
 } from "./billing/plan-prices";
@@ -307,8 +310,8 @@ export async function createCheckoutSession(
   let createAttempted = false;
   try {
     const quantity = perSeat() ? await billableSeats(companyId) : 1;
-    // Referee reward: a percent-off coupon applied to the first paid invoice.
-    const coupon = firstSubscription ? await refereeCouponFor(companyId) : null;
+    // Referee reward: one month off the first paid invoice, from the price book.
+    const coupon = firstSubscription ? await refereeCouponFor(companyId, planId) : null;
     const vatTaxRate = process.env.STRIPE_TAX_RATE_VAT;
 
     const trialEnd =
@@ -927,7 +930,10 @@ export async function recordPaidSubscriptionInvoice(invoice: {
   );
   // A zero-total invoice (trial start) is not a paid conversion.
   if (invoice.total > 0) {
-    await recordReferralConversion(sub.company_id, { stripeInvoiceId: invoice.id });
+    await recordReferralConversion(sub.company_id, {
+      stripeInvoiceId: invoice.id,
+      discountFils: invoice.discountFils ?? 0,
+    });
   }
   return { companyId: sub.company_id, invoiceNumber };
 }
@@ -1068,23 +1074,21 @@ interface PendingReferral {
   status: string;
   referral_code_id: string;
   referrer_id: string;
-  referee_reward_amount: string | null;
-  referrer_reward_amount: string | null;
-  referee_reward_type: string | null;
 }
 
 /**
  * T-029: a referral is rewardable only if it was recorded before the company's first paid
  * subscription invoice (`currentInvoiceId` is the invoice being processed and does not count
  * as earlier). An existing paying customer who posts a code later therefore earns nothing.
+ * T-718: the referee account must also be inside `REFERRAL_OFFER.refereeWindowDays` of its
+ * sign-up (users.created_at). The legacy per-code reward columns are not read.
  */
 async function pendingReferralForCompany(
   companyId: string,
   currentInvoiceId: string | null = null
 ): Promise<PendingReferral | null> {
   const { rows } = await pq<PendingReferral>(
-    `SELECT r.id, r.status, r.referral_code_id, r.referrer_id, r.referee_reward_amount, r.referrer_reward_amount,
-            rc.referee_reward_type
+    `SELECT r.id, r.status, r.referral_code_id, r.referrer_id
        FROM referrals r
        JOIN referral_codes rc ON rc.id = r.referral_code_id
        JOIN company_users cu ON cu.company_id = $1 AND cu.role = 'owner'
@@ -1095,43 +1099,51 @@ async function pendingReferralForCompany(
              OR (r.referee_id IS NULL AND lower(r.referee_email) = lower(u.email)))
         AND r.referrer_id <> u.id
         AND (r.expires_at IS NULL OR r.expires_at > now())
+        AND u.created_at > now() - make_interval(days => $3::int)
         AND NOT EXISTS (
           SELECT 1 FROM billing_documents bd
            WHERE bd.company_id = $1 AND bd.kind = 'invoice' AND bd.status = 'paid'
              AND COALESCE(bd.paid_at, bd.issued_at) <= r.created_at
              AND ($2::text IS NULL OR bd.stripe_invoice_id IS DISTINCT FROM $2::text))
       ORDER BY (r.referee_id IS NOT NULL) DESC, r.created_at ASC LIMIT 1`,
-    [companyId, currentInvoiceId]
+    [companyId, currentInvoiceId, REFERRAL_OFFER.refereeWindowDays]
   );
   return rows[0] ?? null;
 }
 
-/** Percent-off coupon for a referred company's first checkout. */
-async function refereeCouponFor(companyId: string): Promise<string | null> {
+/** One month off a referred company's first checkout, from the price book (REFERRAL_OFFER). */
+async function refereeCouponFor(companyId: string, planId: string): Promise<string | null> {
   const stripeClient = getStripe();
+  if (!stripeClient) return null;
   const referral = await pendingReferralForCompany(companyId);
-  if (!stripeClient || !referral || referral.referee_reward_type !== "discount") return null;
-  const pct = Number(referral.referee_reward_amount ?? 0);
-  if (!(pct > 0 && pct <= 100)) return null;
+  if (!referral) return null;
+  await ensurePriceBook();
+  const amountFils = referralCreditFils(planId, REFERRAL_OFFER.refereeMonths);
+  if (!amountFils || amountFils <= 0) return null;
   const coupon = await stripeClient.coupons.create({
-    percent_off: pct,
+    amount_off: amountFils,
+    currency: "aed",
     duration: "once",
-    name: `Referral ${pct}% off first invoice`,
+    name: "Referral welcome: one month off the first invoice",
     metadata: { referralId: referral.id, companyId },
   });
   return coupon.id;
 }
 
 /**
- * Conversion = the referred customer's first paid subscription invoice.
- * Records both rewards in billing_credits (idempotent per referral and
- * beneficiary). The referrer's credit is applied as a Stripe customer
- * balance credit when Stripe is configured and the referrer's company has a
- * Stripe customer; otherwise it stays `ledgered` for manual application.
+ * Conversion = the referred customer's first non-zero paid subscription invoice (T-718).
+ * The referrer gets one month of the plan the referee paid for, from the price book, as a billing
+ * credit (never cash), at most REFERRAL_OFFER.maxRewardedPerWindow per rolling window. The
+ * referee's own credit row is written only when a discount was actually applied to the invoice
+ * (`discountFils > 0`, the welcome coupon). Both rows, the status flip and the cap check run in one
+ * transaction under a per-referrer lock (storage.claimReferralReward), so a replay or concurrent
+ * delivery writes nothing twice. The referrer's credit is then applied as a Stripe customer
+ * balance credit when Stripe is configured and the referrer's company has a Stripe customer;
+ * otherwise it stays `ledgered` for manual application.
  */
 export async function recordReferralConversion(
   companyId: string,
-  opts: { stripeInvoiceId?: string | null } = {}
+  opts: { stripeInvoiceId?: string | null; discountFils?: number } = {}
 ): Promise<{ referralId: string; credits: number } | null> {
   const referral = await pendingReferralForCompany(companyId, opts.stripeInvoiceId ?? null);
   if (!referral) return null;
@@ -1140,126 +1152,112 @@ export async function recordReferralConversion(
     `SELECT user_id FROM company_users WHERE company_id = $1 AND role = 'owner' LIMIT 1`,
     [companyId]
   );
-  let credits = 0;
 
-  // Referee: percent off the first invoice (applied by the checkout coupon when Stripe is live).
-  const refereeValue = Number(referral.referee_reward_amount ?? 0);
-  if (refereeValue > 0) {
-    const discount = referral.referee_reward_type === "discount";
-    const status = stripeClient && opts.stripeInvoiceId ? "applied_stripe" : "ledgered";
-    const res = await pq(
-      `INSERT INTO billing_credits (company_id, user_id, referral_id, beneficiary, kind, percent_off,
-          amount_fils, status, stripe_ref, note, applied_at)
-       VALUES ($1, $2, $3, 'referee', $4, $5, $6, $7, $8, $9, $10)
-       ON CONFLICT (referral_id, beneficiary) WHERE referral_id IS NOT NULL DO NOTHING`,
-      [
-        companyId,
-        owner[0]?.user_id ?? null,
-        referral.id,
-        discount ? "percent_off" : "credit",
-        discount ? refereeValue : null,
-        discount ? 0 : Math.round(refereeValue * 100),
-        status,
-        opts.stripeInvoiceId ?? null,
-        "Referral welcome reward on the first paid invoice",
-        status === "applied_stripe" ? new Date() : null,
-      ]
+  // The credit is one month of the plan the referee paid for (the invoice's plan, else the
+  // subscription's), read from the live price book. No priced plan: nothing to credit.
+  await ensurePriceBook();
+  const { rows: planRows } = await pq<{ plan_id: string | null }>(
+    `SELECT COALESCE(
+              (SELECT bd.plan_id FROM billing_documents bd
+                WHERE bd.company_id = $1 AND bd.kind = 'invoice' AND bd.stripe_invoice_id = $2
+                LIMIT 1),
+              (SELECT s.plan_id FROM subscriptions s WHERE s.company_id = $1 LIMIT 1)
+            ) AS plan_id`,
+    [companyId, opts.stripeInvoiceId ?? null]
+  );
+  const referrerFils = referralCreditFils(
+    planRows[0]?.plan_id ?? "",
+    REFERRAL_OFFER.referrerMonths
+  );
+  if (!referrerFils || referrerFils <= 0) {
+    log.warn(
+      { referralId: referral.id },
+      "Referral not rewarded: the paid plan has no price-book month"
     );
-    credits += res.rowCount;
+    return null;
   }
 
-  // Referrer: fixed AED credit on their own subscription.
-  const referrerFils = Math.round(Number(referral.referrer_reward_amount ?? 0) * 100);
-  if (referrerFils > 0) {
-    const { rows: refCo } = await pq<{ company_id: string; stripe_customer_id: string | null }>(
-      `SELECT s.company_id, s.stripe_customer_id FROM company_users cu
-         JOIN subscriptions s ON s.company_id = cu.company_id
-        WHERE cu.user_id = $1 AND cu.role = 'owner' ORDER BY s.stripe_customer_id NULLS LAST LIMIT 1`,
-      [referral.referrer_id]
+  const { rows: refCo } = await pq<{ company_id: string; stripe_customer_id: string | null }>(
+    `SELECT s.company_id, s.stripe_customer_id FROM company_users cu
+       JOIN subscriptions s ON s.company_id = cu.company_id
+      WHERE cu.user_id = $1 AND cu.role = 'owner' ORDER BY s.stripe_customer_id NULLS LAST LIMIT 1`,
+    [referral.referrer_id]
+  );
+  const customer = refCo[0]?.stripe_customer_id;
+  const refereeDiscount = Math.max(0, Math.round(opts.discountFils ?? 0));
+  const claim = await storage.claimReferralReward({
+    referralId: referral.id,
+    referrerId: referral.referrer_id,
+    referrerCompanyId: refCo[0]?.company_id ?? null,
+    refereeCompanyId: companyId,
+    refereeUserId: owner[0]?.user_id ?? null,
+    referrerCreditFils: referrerFils,
+    referee:
+      refereeDiscount > 0
+        ? {
+            amountFils: refereeDiscount,
+            status: stripeClient && opts.stripeInvoiceId ? "applied_stripe" : "ledgered",
+            stripeRef: opts.stripeInvoiceId ?? null,
+          }
+        : null,
+    maxRewarded: REFERRAL_OFFER.maxRewardedPerWindow,
+    windowDays: REFERRAL_OFFER.rewardWindowDays,
+  });
+  const credits = claim.credits;
+
+  if (claim.outcome === "capped") {
+    log.info({ referralId: referral.id }, "Referral not rewarded: referrer is at the rolling cap");
+    return { referralId: referral.id, credits };
+  }
+  if (claim.outcome === "already") {
+    // Claimed by an earlier or concurrent delivery. Never touch Stripe here; flag a stuck claim.
+    const { rows: existing } = await pq<{ status: string; stripe_ref: string | null }>(
+      `SELECT status, stripe_ref FROM billing_credits
+        WHERE referral_id = $1 AND beneficiary = 'referrer'`,
+      [referral.id]
     );
-    const customer = refCo[0]?.stripe_customer_id;
-    // Claim the row first as `ledgered` (the existing pending state; no new column or migration).
-    // Only the call that actually inserted it may apply the Stripe credit, so a webhook retry or a
-    // concurrent duplicate finds the claim and never touches Stripe a second time.
-    const res = await pq(
-      `INSERT INTO billing_credits (company_id, user_id, referral_id, beneficiary, kind, amount_fils,
-          status, stripe_ref, note, applied_at)
-       VALUES ($1, $2, $3, 'referrer', 'credit', $4, 'ledgered', NULL, $5, NULL)
-       ON CONFLICT (referral_id, beneficiary) WHERE referral_id IS NOT NULL DO NOTHING`,
-      [
-        refCo[0]?.company_id ?? null,
-        referral.referrer_id,
-        referral.id,
-        referrerFils,
-        "Referral reward: a customer you referred started a paid plan",
-      ]
-    );
-    if (res.rowCount === 0) {
-      // Already claimed by an earlier attempt. Never retry Stripe here; flag a stuck claim.
-      const { rows: existing } = await pq<{ status: string; stripe_ref: string | null }>(
-        `SELECT status, stripe_ref FROM billing_credits
-          WHERE referral_id = $1 AND beneficiary = 'referrer'`,
-        [referral.id]
+    if (existing[0]?.status === "ledgered" && !existing[0].stripe_ref) {
+      log.warn(
+        { referralId: referral.id },
+        "Referral credit is ledgered and not applied in Stripe; needs manual application"
       );
-      if (existing[0]?.status === "ledgered" && !existing[0].stripe_ref) {
-        log.warn(
-          { referralId: referral.id },
-          "Referral credit is ledgered and not applied in Stripe; needs manual application"
-        );
-      }
-    } else if (stripeClient && customer) {
-      let txnId: string | null = null;
+    }
+    return { referralId: referral.id, credits };
+  }
+
+  // Only the call that claimed the row applies the Stripe credit.
+  if (stripeClient && customer) {
+    let txnId: string | null = null;
+    try {
+      // The idempotency key also protects a crash between this call and the update below.
+      const txn = await stripeClient.customers.createBalanceTransaction(
+        customer,
+        {
+          amount: -referrerFils,
+          currency: "aed",
+          description: `Referral reward (${referral.id})`,
+        },
+        { idempotencyKey: `referral-reward:${referral.id}:referrer` }
+      );
+      txnId = txn.id;
+    } catch (err) {
+      log.warn({ err, referralId: referral.id }, "Stripe credit failed; reward ledgered");
+    }
+    if (txnId) {
       try {
-        // The idempotency key also protects a crash between this call and the update below.
-        const txn = await stripeClient.customers.createBalanceTransaction(
-          customer,
-          {
-            amount: -referrerFils,
-            currency: "aed",
-            description: `Referral reward (${referral.id})`,
-          },
-          { idempotencyKey: `referral-reward:${referral.id}:referrer` }
+        await pq(
+          `UPDATE billing_credits SET status = 'applied_stripe', stripe_ref = $2, applied_at = now()
+            WHERE referral_id = $1 AND beneficiary = 'referrer'`,
+          [referral.id, txnId]
         );
-        txnId = txn.id;
       } catch (err) {
-        log.warn({ err, referralId: referral.id }, "Stripe credit failed; reward ledgered");
-      }
-      if (txnId) {
-        try {
-          await pq(
-            `UPDATE billing_credits SET status = 'applied_stripe', stripe_ref = $2, applied_at = now()
-              WHERE referral_id = $1 AND beneficiary = 'referrer'`,
-            [referral.id, txnId]
-          );
-        } catch (err) {
-          // The money is already credited in Stripe; do not apply it again manually.
-          log.error(
-            { err, referralId: referral.id, stripeTransactionId: txnId },
-            "Referral credit applied in Stripe, row not marked"
-          );
-        }
+        // The money is already credited in Stripe; do not apply it again manually.
+        log.error(
+          { err, referralId: referral.id, stripeTransactionId: txnId },
+          "Referral credit applied in Stripe, row not marked"
+        );
       }
     }
-    credits += res.rowCount;
   }
-
-  // T-604: only the call that actually moves the referral to `rewarded` may bump the counters;
-  // a concurrent or replayed delivery matches no row and must not double-count.
-  const flipped = await pq(
-    `UPDATE referrals SET status = 'rewarded', qualified_at = COALESCE(qualified_at, now()),
-            rewarded_at = now(), referee_reward_status = 'credited', referrer_reward_status = 'credited',
-            referee_id = COALESCE(referee_id, $2)
-      WHERE id = $1 AND status <> 'rewarded'`,
-    [referral.id, owner[0]?.user_id ?? null]
-  );
-  if (flipped.rowCount === 0) return { referralId: referral.id, credits };
-  // An `unverified` row was never counted in total_referrals; count it now so successful <= total.
-  await pq(
-    `UPDATE referral_codes SET successful_referrals = successful_referrals + 1,
-            total_referrals = total_referrals + $3,
-            total_rewards_earned = total_rewards_earned + $2
-      WHERE id = $1`,
-    [referral.referral_code_id, referrerFils / 100, referral.status === "unverified" ? 1 : 0]
-  );
   return { referralId: referral.id, credits };
 }

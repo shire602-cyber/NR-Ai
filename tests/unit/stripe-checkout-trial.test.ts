@@ -56,6 +56,11 @@ vi.mock("../../server/services/billing/einvoice-allowance", () => ({
   clearEInvoiceLastPlan: stripe.clearEInvoiceLastPlan,
 }));
 vi.mock("../../server/services/connectors/pq", () => ({ pq: stripe.pq }));
+// The price book is primed by tests/setup.ts; do not reload it from the database here.
+vi.mock("../../server/services/billing/plan-prices", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../server/services/billing/plan-prices")>()),
+  ensurePriceBook: vi.fn(async () => undefined),
+}));
 
 import {
   changeSubscriptionPlan,
@@ -94,7 +99,7 @@ describe("Stripe checkout product trial and referral", () => {
         return { rowCount: 1, rows: [] };
       }
       return {
-        rows: [{ id: "referral", referee_reward_type: "discount", referee_reward_amount: 10 }],
+        rows: [{ id: "referral" }],
       };
     });
     vi.spyOn(Date, "now").mockReturnValue(now.getTime());
@@ -132,7 +137,10 @@ describe("Stripe checkout product trial and referral", () => {
     } else {
       expect(session.subscription_data).not.toHaveProperty("trial_end");
     }
-    expect(stripe.createCoupon).toHaveBeenCalledWith(expect.objectContaining({ duration: "once" }));
+    // T-718: one month of the plan from the price book (starter monthly 55 AED = 5500 fils).
+    expect(stripe.createCoupon).toHaveBeenCalledWith(
+      expect.objectContaining({ duration: "once", amount_off: 5500, currency: "aed" })
+    );
     expect(session.discounts).toEqual([{ coupon: "referral-discount" }]);
   });
 
@@ -427,7 +435,7 @@ describe("Stripe checkout product trial and referral", () => {
           return { rowCount: 1, rows: [] };
         }
         return {
-          rows: [{ id: "referral", referee_reward_type: "discount", referee_reward_amount: 10 }],
+          rows: [{ id: "referral" }],
         };
       });
       const request = () =>

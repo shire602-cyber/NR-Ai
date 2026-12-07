@@ -654,9 +654,18 @@ export interface IStorage {
     referrerId: string;
     refereeId: string;
     signupSource: string;
-    referrerRewardAmount: number | null;
-    refereeRewardAmount: number | null;
   }): Promise<{ referral: Referral; created: boolean } | null>;
+  claimReferralReward(input: {
+    referralId: string;
+    referrerId: string;
+    referrerCompanyId: string | null;
+    refereeCompanyId: string;
+    refereeUserId: string | null;
+    referrerCreditFils: number;
+    referee: { amountFils: number; status: string; stripeRef: string | null } | null;
+    maxRewarded: number;
+    windowDays: number;
+  }): Promise<{ outcome: "claimed" | "already" | "capped"; credits: number }>;
   activateVerifiedReferrals(user: { id: string }): Promise<Referral[]>;
   createCappedReferralNotification(
     notification: InsertNotification,

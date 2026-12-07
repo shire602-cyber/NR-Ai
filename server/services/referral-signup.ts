@@ -58,9 +58,9 @@ export async function notifyReferrer(referrerId: string): Promise<void> {
  *
  * The referee email comes from the account just created, never from the request. Unknown,
  * inactive or expired codes, self-referral and a repeat for the same account are skipped
- * quietly; this never throws, so a bad code can never fail registration. Reward amounts are
- * copied from the code exactly as `/api/referral/track-signup` does; crediting stays in
- * `recordReferralConversion`. T-029: the referral is `unverified` until the email is verified.
+ * quietly; this never throws, so a bad code can never fail registration. No reward amount is
+ * copied from the code (the legacy amount columns are ignored); crediting, from the price book,
+ * stays in `recordReferralConversion`. T-029: the referral is `unverified` until the email is verified.
  */
 export async function recordSignupReferral(
   rawCode: string | undefined,
@@ -85,8 +85,6 @@ export async function recordSignupReferral(
       referrerId: referralCode.userId,
       refereeId: user.id,
       signupSource: "link",
-      referrerRewardAmount: referralCode.referrerRewardValue ?? null,
-      refereeRewardAmount: referralCode.refereeRewardValue ?? null,
     });
     if (!recorded?.created) return null;
     const { referral } = recorded;

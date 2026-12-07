@@ -9,6 +9,7 @@ import { buildLimiter } from "../middleware/rateLimit";
 import { zText } from "../../shared/validators/primitives";
 import { generateReferralCode } from "../services/referral-code";
 import { notifyReferrer } from "../services/referral-signup";
+import { REFERRAL_OFFER } from "../../shared/plans";
 
 // T-029: track-signup writes rows and notifies a user, so it is throttled per user.
 const trackSignupLimiter = buildLimiter("referral-track-signup", {
@@ -46,10 +47,6 @@ export function registerReferralRoutes(app: Express) {
           userId,
           code,
           isActive: true,
-          referrerRewardType: "credit",
-          referrerRewardValue: 50, // AED 50 credit
-          refereeRewardType: "discount",
-          refereeRewardValue: 20, // 20% discount
           totalReferrals: 0,
           successfulReferrals: 0,
           totalRewardsEarned: 0,
@@ -106,10 +103,12 @@ export function registerReferralRoutes(app: Express) {
         });
       }
 
+      // The offer is multiples of the price book (REFERRAL_OFFER), never stored amounts: the
+      // legacy per-code reward columns are ignored.
       res.json({
         valid: true,
-        discount: referralCode.refereeRewardValue,
-        discountType: referralCode.refereeRewardType,
+        refereeMonths: REFERRAL_OFFER.refereeMonths,
+        referrerMonths: REFERRAL_OFFER.referrerMonths,
       });
     })
   );
@@ -148,8 +147,6 @@ export function registerReferralRoutes(app: Express) {
         referrerId: referralCode.userId,
         refereeId: userId,
         signupSource: source || "link",
-        referrerRewardAmount: referralCode.referrerRewardValue ?? null,
-        refereeRewardAmount: referralCode.refereeRewardValue ?? null,
       });
       if (recorded?.created && recorded.referral.status === "pending") {
         await notifyReferrer(referralCode.userId);

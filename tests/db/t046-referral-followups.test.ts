@@ -94,8 +94,6 @@ describe("T-046 referral row and counter are one transaction", () => {
       referrerId: ref.userId,
       refereeId: referee.user.id,
       signupSource: "link",
-      referrerRewardAmount: 50,
-      refereeRewardAmount: 20,
     };
     await failCounter("t046_fail_bump", ref.code);
     try {
@@ -122,8 +120,6 @@ describe("T-046 referral row and counter are one transaction", () => {
       referrerId: ref.userId,
       refereeId: referee.user.id,
       signupSource: "link",
-      referrerRewardAmount: 50,
-      refereeRewardAmount: 20,
     });
     expect(made?.referral.status).toBe("unverified");
     await failCounter("t046_fail_activate", ref.code);

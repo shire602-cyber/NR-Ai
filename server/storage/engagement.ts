@@ -321,8 +321,6 @@ export class EngagementStorage extends InsightStorage {
     referrerId: string;
     refereeId: string;
     signupSource: string;
-    referrerRewardAmount: number | null;
-    refereeRewardAmount: number | null;
   }): Promise<{ referral: Referral; created: boolean } | null> {
     return db.transaction(async (tx) => {
       await tx.execute(
@@ -351,8 +349,6 @@ export class EngagementStorage extends InsightStorage {
           signupSource: input.signupSource,
           referrerRewardStatus: "pending",
           refereeRewardStatus: "pending",
-          referrerRewardAmount: input.referrerRewardAmount,
-          refereeRewardAmount: input.refereeRewardAmount,
         })
         .returning();
       if (verified) {
@@ -362,6 +358,93 @@ export class EngagementStorage extends InsightStorage {
           .where(eq(referralCodes.id, input.referralCodeId));
       }
       return { referral, created: true };
+    });
+  }
+
+  /**
+   * T-718: reward one referral exactly once, and within the referrer's cap. Everything runs in one
+   * transaction under a per-referrer advisory lock: re-read the referral's status, count the
+   * referrer's rewarded referrals in the rolling window, write the credit rows, and move the
+   * referral to `rewarded` (or `expired` with reward status `capped`). Two concurrent deliveries
+   * therefore serialise; the second sees `rewarded` and writes nothing. The caller applies the
+   * Stripe credit only when this returns `claimed`.
+   */
+  async claimReferralReward(input: {
+    referralId: string;
+    referrerId: string;
+    referrerCompanyId: string | null;
+    refereeCompanyId: string;
+    refereeUserId: string | null;
+    referrerCreditFils: number;
+    /** The referee's welcome credit, present only when a coupon was applied to the invoice. */
+    referee: { amountFils: number; status: string; stripeRef: string | null } | null;
+    maxRewarded: number;
+    windowDays: number;
+  }): Promise<{ outcome: "claimed" | "already" | "capped"; credits: number }> {
+    return db.transaction(async (tx) => {
+      await tx.execute(
+        sql`SELECT pg_advisory_xact_lock(hashtext(${`referral-reward:${input.referrerId}`}))`
+      );
+      const current = await tx.execute(
+        sql`SELECT status, referral_code_id FROM referrals WHERE id = ${input.referralId} FOR UPDATE`
+      );
+      const row = current.rows[0] as { status: string; referral_code_id: string } | undefined;
+      if (!row || row.status === "rewarded" || row.status === "expired") {
+        return { outcome: "already" as const, credits: 0 };
+      }
+      let credits = 0;
+      if (input.referee && input.referee.amountFils > 0) {
+        const inserted = await tx.execute(
+          sql`INSERT INTO billing_credits (company_id, user_id, referral_id, beneficiary, kind,
+                 amount_fils, status, stripe_ref, note, applied_at)
+              VALUES (${input.refereeCompanyId}, ${input.refereeUserId}, ${input.referralId}, 'referee',
+                 'credit', ${input.referee.amountFils}, ${input.referee.status}, ${input.referee.stripeRef},
+                 'Referral welcome discount on the first paid invoice',
+                 ${input.referee.status === "applied_stripe" ? sql`now()` : sql`NULL`})
+              ON CONFLICT (referral_id, beneficiary) WHERE referral_id IS NOT NULL DO NOTHING
+              RETURNING id`
+        );
+        credits += inserted.rows.length;
+      }
+      const counted = await tx.execute(
+        sql`SELECT count(*)::int AS n FROM referrals
+             WHERE referrer_id = ${input.referrerId} AND status = 'rewarded'
+               AND rewarded_at > now() - make_interval(days => ${input.windowDays})`
+      );
+      const rewarded = Number((counted.rows[0] as { n: number } | undefined)?.n ?? 0);
+      if (rewarded >= input.maxRewarded) {
+        await tx.execute(
+          sql`UPDATE referrals SET status = 'expired', referrer_reward_status = 'capped',
+                     referee_id = COALESCE(referee_id, ${input.refereeUserId})
+               WHERE id = ${input.referralId}`
+        );
+        return { outcome: "capped" as const, credits };
+      }
+      const referrerRow = await tx.execute(
+        sql`INSERT INTO billing_credits (company_id, user_id, referral_id, beneficiary, kind,
+               amount_fils, status, stripe_ref, note, applied_at)
+            VALUES (${input.referrerCompanyId}, ${input.referrerId}, ${input.referralId}, 'referrer',
+               'credit', ${input.referrerCreditFils}, 'ledgered', NULL,
+               'Referral reward: a customer you referred started a paid plan', NULL)
+            ON CONFLICT (referral_id, beneficiary) WHERE referral_id IS NOT NULL DO NOTHING
+            RETURNING id`
+      );
+      credits += referrerRow.rows.length;
+      await tx.execute(
+        sql`UPDATE referrals SET status = 'rewarded', qualified_at = COALESCE(qualified_at, now()),
+                   rewarded_at = now(), referee_reward_status = 'credited',
+                   referrer_reward_status = 'credited',
+                   referee_id = COALESCE(referee_id, ${input.refereeUserId})
+             WHERE id = ${input.referralId}`
+      );
+      // An `unverified` row was never counted in total_referrals; count it now so successful <= total.
+      await tx.execute(
+        sql`UPDATE referral_codes SET successful_referrals = successful_referrals + 1,
+                   total_referrals = total_referrals + ${row.status === "unverified" ? 1 : 0},
+                   total_rewards_earned = total_rewards_earned + ${input.referrerCreditFils / 100}
+             WHERE id = ${row.referral_code_id}`
+      );
+      return { outcome: "claimed" as const, credits };
     });
   }
 
